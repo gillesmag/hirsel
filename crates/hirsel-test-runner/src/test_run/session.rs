@@ -72,6 +72,7 @@ impl Context<'_> {
 
 /// One test of one round on one engine, from its configured options to its outcome.
 pub(super) struct Unit {
+    place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
     test: DefPath,
     seed: Option<u64>,
     engine: Engine,
@@ -102,12 +103,14 @@ type Next = Result<LaunchSpec, (TestOutcome, Source)>;
 impl Unit {
     pub(super) fn new(
         test: DefPath,
+        place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
         seed: Option<u64>,
         engine: Engine,
         options: Result<NativeOptions, NativeStop>,
     ) -> Self {
         Self {
             test,
+            place_seed,
             seed,
             engine,
             phase: Phase::Start(options),
@@ -122,7 +125,10 @@ impl Unit {
         ran: Option<Result<Ran, String>>,
     ) -> Result<LaunchSpec, TestResult> {
         match self.advance(product, cx, ran) {
-            Ok(Ok(spec)) => Ok(spec),
+            Ok(Ok(mut spec)) => {
+                spec.place_seed.clone_from(&self.place_seed);
+                Ok(spec)
+            }
             Ok(Err(done)) => Err(Ok(done)),
             Err(stop) => {
                 self.phase = Phase::Done;
@@ -556,7 +562,13 @@ impl TestSession {
                 // An evaluated test runs on its worker, never in a launch.
                 exclusive.push(needs && engine != Engine::Eval);
                 runs_of.push((test.clone(), *seed, engine));
-                units.push(Unit::new(test.clone(), *seed, engine, configured));
+                units.push(Unit::new(
+                    test.clone(),
+                    runs.place_seed(test).cloned(),
+                    *seed,
+                    engine,
+                    configured,
+                ));
             }
         }
         // Only an explanation plans ahead; a run plans each test as it builds it.

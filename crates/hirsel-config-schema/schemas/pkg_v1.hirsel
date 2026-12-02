@@ -151,6 +151,12 @@ pub type Tests: codec {
 pub type TestRun: codec {
     root_limit: Option[u64],
     grant_change: Option[GrantChange],
+    place_seed: Option[PlaceSeed],
+}
+
+pub type PlaceSeed: codec {
+    key: Bytes,
+    body: Bytes,
 }
 
 pub type GrantChange: codec = ReplaceAll(List[Grant]) | ReplaceDirs(List[Directory]) | ReplaceNonDir(List[

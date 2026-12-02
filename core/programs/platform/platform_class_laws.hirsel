@@ -544,11 +544,8 @@ fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// A harness run's seed (launch.md "The `places` service": under `hirsel test` and `hirsel
-// dev` a run that declares a `places.Seed` is a class child of its harness, under the empty
-// application key with empty seed bytes, registered at its first seed request). The reply
-// is `Ok`, an empty seed, an empty key and the spec's PlaceKey of the empty key; a second
-// start reads the same seed, and the class lists that one child.
+// The default harness child is registered under the empty key. A second start reads the
+// same row and the class still lists exactly one child.
 @test
 fn harness_run_is_a_class_child(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 2u32)
@@ -557,12 +554,28 @@ fn harness_run_is_a_class_child(c: Clock, rnd: Random) -> Result[(), ()] waits {
     seed_part(mut want, "")
     seed_part(mut want, "")
     seed_part(mut want, PLACE_EMPTY)
-    expect(harness_seed(mut r.h, repos()) == want,
+    expect(harness_seed(mut r.h, repos(), b"", b"") == want,
         "harness seed: the run is not the empty key's child with an empty seed")
-    expect(harness_seed(mut r.h, repos()) == want,
+    expect(harness_seed(mut r.h, repos(), b"", b"") == want,
         "harness seed: a second start did not read the same seed")
     expect(listed(r, None, 10u32) == "=\(PLACE_EMPTY)",
         "harness seed: the class does not list exactly the run's child")
     unplug(mut r)
+    Ok(())
+}
+
+// These tests read the startup grant itself. Only the first has a place_seed in its TestRun.
+@test
+fn harness_run_reads_chosen_seed(seed: places.Seed) -> Result[(), ()] {
+    expect(places.seed_bytes(seed) == b"\xff\x00directory\x80",
+        "harness dropped or changed the seed body")
+    expect(places.seed_key(seed) == b"r\x00-1", "harness dropped or changed the application key")
+    Ok(())
+}
+
+@test
+fn harness_run_reads_default_seed(seed: places.Seed) -> Result[(), ()] {
+    expect(places.seed_bytes(seed) == b"", "default seed body is not empty")
+    expect(places.seed_key(seed) == b"", "default application key is not empty")
     Ok(())
 }

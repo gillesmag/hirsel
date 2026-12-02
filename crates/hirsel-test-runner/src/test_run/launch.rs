@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct LaunchSpec {
+    pub(super) place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
     program: OsString,
     args: Vec<OsString>,
     /// Set (Some) or removed (None) over the runner's own environment.
@@ -88,6 +89,7 @@ impl LaunchSpec {
         timeout: Option<Duration>,
     ) -> Self {
         Self {
+            place_seed: None,
             image: None,
             program: command.get_program().to_owned(),
             args: command.get_args().map(ToOwned::to_owned).collect(),
@@ -132,7 +134,12 @@ impl LaunchSpec {
             let services = hirsel_launch::services(path)?;
             services.direct(&mut command)?;
             if services.needs_places() {
-                let harness = hirsel_launch::places::Harness::start(&places_harness()?)?;
+                let seed = self.place_seed.unwrap_or_default();
+                let harness = hirsel_launch::places::Harness::start(
+                    &places_harness()?,
+                    &seed.key,
+                    &seed.body,
+                )?;
                 harness.connect(&mut command, self.slots.above())?;
                 _places = Some(harness);
             }

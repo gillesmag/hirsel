@@ -258,7 +258,7 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
         }
     }
     options.grant_mask &= taken;
-    options.grant_mask |= taken & (1 << named("Places"));
+    options.grant_mask |= taken & ((1 << named("Places")) | (1 << named("Seed")));
     options.directories.truncate(directories);
     options.limit_entry_grants(exec, loaders);
     if taken & (1 << named("Net")) == 0 {
@@ -398,6 +398,7 @@ impl<'product> TestProduct<'product> {
         };
         session::Unit::new(
             test.clone(),
+            None,
             None,
             Engine::Native(options.backend),
             Ok(options.clone()),

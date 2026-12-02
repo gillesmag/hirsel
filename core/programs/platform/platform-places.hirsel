@@ -308,7 +308,7 @@ fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, frame: By
     launcher.Request]) waits {
     let body = match (place_frame(frame), group_row(h, c.group.name)) {
         (Some(PlaceFrame(ask: AskSeed, ..)), Ok(Some(row))) if row.incarnation ==
-            c.group.incarnation => child_seed(h, c.group.name, row),
+            c.group.incarnation => child_seed(h, c.group.name, clone(row.class)),
         (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {
             let class = ClassId(hub: string.from(c.group.name), param: string.from(param))
             place_serve(mut h, class, front_origin(row), f, mut out)
@@ -321,8 +321,7 @@ fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, frame: By
 // The seed reply of group `place`: the seed bytes of its first `ensure`, its application key
 // and its PlaceKey, which is its group name. A group that is not a registered class child
 // has no seed.
-fn child_seed(h: Host, place: String, row: GroupRow) -> Bytes waits {
-    let class: Option[ClassId] = clone(row.class)
+fn child_seed(h: Host, place: String, take class: Option[ClassId]) -> Bytes waits {
     let Some(of) = class else {
         return place_denied("`\(place)` is not a class child")
     }
@@ -342,15 +341,13 @@ fn seed_reply(seed: Bytes, key: Bytes, place: String) -> Bytes {
     out
 }
 
-// The seed of a harness run (launch.md "The `places` service"): a run that declares a
-// `places.Seed` under `hirsel test` or `hirsel dev` is the child of `class` under the empty
-// application key with empty seed bytes, registered by its first seed request through the
-// catalog's own `ensure`.
-pub fn harness_seed(mut h: Host, class: ClassId) -> Bytes waits {
-    let empty: Bytes = list.new()
-    match place_ensure(mut h, class, clone(empty), clone(empty)) {
-        Ok((PlaceCreated(place), _)) => seed_reply(empty, empty, place),
-        Ok((PlaceExists(place), _)) => seed_reply(empty, empty, place),
-        Error(why) => place_refused(why),
+// A harness registers the run at its first seed request. Like a deployed child, every
+// start reads the catalog row of the first ensure.
+pub fn harness_seed(mut h: Host, take class: ClassId, key: Bytes, seed: Bytes) -> Bytes waits {
+    let place = match place_ensure(mut h, class, key, seed) {
+        Ok((PlaceCreated(take p), _)) => take p,
+        Ok((PlaceExists(take p), _)) => take p,
+        Error(why) => return place_refused(why),
     }
+    child_seed(h, place, Some(take class))
 }

@@ -1,10 +1,10 @@
 hirsel.builtin.rules.v1
-source 865b1b27fee7bde30f984ca54d4f962e79657e88f9d75ac6f5bc644581af9881
-witness 26384
-14916
-[1,"pkg_v1",[{"module":"pkg_v1","name":"Workspace","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"dev","shape":{"Option":{"Map":{"Named":2}}},"default":null},{"name":"dev_edges","shape":{"Option":{"Map":{"Map":{"Scalar":"String"}}}},"default":null},{"name":"members","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"charge","shape":{"Option":{"Named":5}},"default":null},{"name":"dependencies","shape":{"Option":{"Map":{"Named":6}}},"default":null},{"name":"root_package","shape":{"Option":{"Named":9}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":28}}},"default":null}]}},{"module":"pkg_v1","name":"ToolchainPin","body":{"Record":[{"name":"request","shape":{"Scalar":"String"},"default":null},{"name":"release","shape":{"Scalar":"String"},"default":null},{"name":"record_sha256","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"DevPlace","body":{"Record":[{"name":"workdir","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"sdk","shape":{"Option":{"List":{"Named":3}}},"default":null},{"name":"arguments","shape":{"Option":{"List":{"Named":4}}},"default":null}]}},{"module":"pkg_v1","name":"DevSdk","body":{"Sum":[{"name":"Ts","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Swift","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"DevArgument","body":{"Sum":[{"name":"Literal","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Peer","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Origin","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Charge","body":{"Sum":[{"name":"ChargeV1","fields":{"Positional":[]}},{"name":"WorkspaceCharge","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Dependency","body":{"Sum":[{"name":"Toolchain","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Path","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Published","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Inherit","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Capability","body":{"Sum":[{"name":"Args","fields":{"Positional":[]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Dir","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[]}},{"name":"Exec","fields":{"Positional":[]}},{"name":"Foreign","fields":{"Positional":[]}},{"name":"Secret","fields":{"Positional":[]}},{"name":"Cred","fields":{"Positional":[]}},{"name":"Env","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Loader","fields":{"Positional":[]}},{"name":"Places","fields":{"Positional":[]}},{"name":"Seed","fields":{"Positional":[]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Locator","body":{"Sum":[{"name":"Store","fields":{"Positional":[]}},{"name":"Archive","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Url","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Git","fields":{"Labelled":[{"name":"url","shape":{"Scalar":"String"},"default":null},{"name":"rev","shape":{"Scalar":"String"},"default":null},{"name":"reference","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"dir","shape":{"Option":{"Scalar":"String"}},"default":null}]}},{"name":"Registry","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Package","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"name","shape":{"Scalar":"String"},"default":null},{"name":"version","shape":{"Scalar":"String"},"default":null},{"name":"min_hirsel","shape":{"Scalar":"String"},"default":""},{"name":"description","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"stated_loops","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"charge","shape":{"Named":5},"default":null},{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"dependencies","shape":{"Map":{"Named":6}},"default":null},{"name":"program","shape":{"Option":{"Named":10}},"default":null},{"name":"compute_exports","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"compute_state","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"compute","shape":{"Option":{"Named":17}},"default":null},{"name":"guest_archives","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null},{"name":"build","shape":{"Option":{"Named":18}},"default":null},{"name":"place","shape":{"Option":{"Named":19}},"default":null},{"name":"tests","shape":{"Option":{"Named":20}},"default":null},{"name":"foreign","shape":{"Option":{"Map":{"Named":25}}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":28}}},"default":null},{"name":"schemas","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null}]},"validate":"check_package"},{"module":"pkg_v1","name":"Program","body":{"Record":[{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"grants","shape":{"Option":{"List":{"Named":11}}},"default":null},{"name":"exports","shape":{"Option":{"Map":{"Named":15}}},"default":null}]}},{"module":"pkg_v1","name":"Grant","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":12},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":13}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":14},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"DirectoryKind","body":{"Sum":[{"name":"ConfigDir","fields":{"Positional":[]}},{"name":"CacheDir","fields":{"Positional":[]}},{"name":"DataDir","fields":{"Positional":[]}},{"name":"StateDir","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"NetRule","body":{"Sum":[{"name":"Listen","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"Connect","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null},{"name":"public_only","shape":{"Option":{"Scalar":"Bool"}},"default":null}]}},{"name":"UdpBind","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UdpSend","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UnixRoot","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixListen","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixConnect","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixBind","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixSend","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"Resolve","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Tls","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Binding","body":{"Sum":[{"name":"Environment","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"File","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Export","body":{"Record":[{"name":"role","shape":{"Named":16},"default":null},{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Role","body":{"Sum":[{"name":"Replay","fields":{"Positional":[]}},{"name":"Publish","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Compute","body":{"Record":[{"name":"memory_pages","shape":{"Scalar":"U32"},"default":128},{"name":"stack_bytes","shape":{"Scalar":"U32"},"default":1048576},{"name":"cleanup_bytes","shape":{"Scalar":"U32"},"default":16384}]}},{"module":"pkg_v1","name":"Build","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"recording","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"workers","shape":{"Option":{"Scalar":"U32"}},"default":null}]}},{"module":"pkg_v1","name":"Place","body":{"Record":[{"name":"n_place","shape":{"Option":{"Scalar":"U64"}},"default":null}]}},{"module":"pkg_v1","name":"Tests","body":{"Record":[{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grants","shape":{"List":{"Named":11}},"default":null},{"name":"runs","shape":{"Map":{"Named":21}},"default":null},{"name":"refusals","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"TestRun","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grant_change","shape":{"Option":{"Named":22}},"default":null}]}},{"module":"pkg_v1","name":"GrantChange","body":{"Sum":[{"name":"ReplaceAll","fields":{"Positional":[{"List":{"Named":11}}]}},{"name":"ReplaceDirs","fields":{"Positional":[{"List":{"Named":23}}]}},{"name":"ReplaceNonDir","fields":{"Positional":[{"List":{"Named":24}}]}}]}},{"module":"pkg_v1","name":"Directory","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":12},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"NonDirGrant","body":{"Sum":[{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":13}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":14},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"ForeignModule","body":{"Sum":[{"name":"Native","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"thread","shape":{"Option":{"Named":26}},"default":null},{"name":"archives","shape":{"List":{"Named":27}},"default":null}]}},{"name":"Contained","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null}]}}]}},{"module":"pkg_v1","name":"Thread","body":{"Sum":[{"name":"Any","fields":{"Positional":[]}},{"name":"Own","fields":{"Positional":[]}},{"name":"Initial","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"ArchiveFile","body":{"Record":[{"name":"target","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null},{"name":"system","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"Selection","body":{"Record":[{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null}]}}]]64
-d3fec682b3a548ac85404b66d098e98a0d0ed171f50f19ffa4faf79b030198796
-pkg_v129
+source f8259025e94e3abb837793ad491902d8d30e27f98bff8b3fe1c00e6118280b24
+witness 26861
+15159
+[1,"pkg_v1",[{"module":"pkg_v1","name":"Workspace","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"dev","shape":{"Option":{"Map":{"Named":2}}},"default":null},{"name":"dev_edges","shape":{"Option":{"Map":{"Map":{"Scalar":"String"}}}},"default":null},{"name":"members","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"charge","shape":{"Option":{"Named":5}},"default":null},{"name":"dependencies","shape":{"Option":{"Map":{"Named":6}}},"default":null},{"name":"root_package","shape":{"Option":{"Named":9}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":29}}},"default":null}]}},{"module":"pkg_v1","name":"ToolchainPin","body":{"Record":[{"name":"request","shape":{"Scalar":"String"},"default":null},{"name":"release","shape":{"Scalar":"String"},"default":null},{"name":"record_sha256","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"DevPlace","body":{"Record":[{"name":"workdir","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"sdk","shape":{"Option":{"List":{"Named":3}}},"default":null},{"name":"arguments","shape":{"Option":{"List":{"Named":4}}},"default":null}]}},{"module":"pkg_v1","name":"DevSdk","body":{"Sum":[{"name":"Ts","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Swift","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"DevArgument","body":{"Sum":[{"name":"Literal","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Peer","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Origin","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Charge","body":{"Sum":[{"name":"ChargeV1","fields":{"Positional":[]}},{"name":"WorkspaceCharge","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Dependency","body":{"Sum":[{"name":"Toolchain","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Path","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Published","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Inherit","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Capability","body":{"Sum":[{"name":"Args","fields":{"Positional":[]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Dir","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[]}},{"name":"Exec","fields":{"Positional":[]}},{"name":"Foreign","fields":{"Positional":[]}},{"name":"Secret","fields":{"Positional":[]}},{"name":"Cred","fields":{"Positional":[]}},{"name":"Env","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Loader","fields":{"Positional":[]}},{"name":"Places","fields":{"Positional":[]}},{"name":"Seed","fields":{"Positional":[]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Locator","body":{"Sum":[{"name":"Store","fields":{"Positional":[]}},{"name":"Archive","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Url","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Git","fields":{"Labelled":[{"name":"url","shape":{"Scalar":"String"},"default":null},{"name":"rev","shape":{"Scalar":"String"},"default":null},{"name":"reference","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"dir","shape":{"Option":{"Scalar":"String"}},"default":null}]}},{"name":"Registry","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Package","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"name","shape":{"Scalar":"String"},"default":null},{"name":"version","shape":{"Scalar":"String"},"default":null},{"name":"min_hirsel","shape":{"Scalar":"String"},"default":""},{"name":"description","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"stated_loops","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"charge","shape":{"Named":5},"default":null},{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"dependencies","shape":{"Map":{"Named":6}},"default":null},{"name":"program","shape":{"Option":{"Named":10}},"default":null},{"name":"compute_exports","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"compute_state","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"compute","shape":{"Option":{"Named":17}},"default":null},{"name":"guest_archives","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null},{"name":"build","shape":{"Option":{"Named":18}},"default":null},{"name":"place","shape":{"Option":{"Named":19}},"default":null},{"name":"tests","shape":{"Option":{"Named":20}},"default":null},{"name":"foreign","shape":{"Option":{"Map":{"Named":26}}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":29}}},"default":null},{"name":"schemas","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null}]},"validate":"check_package"},{"module":"pkg_v1","name":"Program","body":{"Record":[{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"grants","shape":{"Option":{"List":{"Named":11}}},"default":null},{"name":"exports","shape":{"Option":{"Map":{"Named":15}}},"default":null}]}},{"module":"pkg_v1","name":"Grant","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":12},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":13}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":14},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"DirectoryKind","body":{"Sum":[{"name":"ConfigDir","fields":{"Positional":[]}},{"name":"CacheDir","fields":{"Positional":[]}},{"name":"DataDir","fields":{"Positional":[]}},{"name":"StateDir","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"NetRule","body":{"Sum":[{"name":"Listen","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"Connect","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null},{"name":"public_only","shape":{"Option":{"Scalar":"Bool"}},"default":null}]}},{"name":"UdpBind","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UdpSend","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UnixRoot","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixListen","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixConnect","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixBind","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixSend","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"Resolve","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Tls","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Binding","body":{"Sum":[{"name":"Environment","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"File","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Export","body":{"Record":[{"name":"role","shape":{"Named":16},"default":null},{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Role","body":{"Sum":[{"name":"Replay","fields":{"Positional":[]}},{"name":"Publish","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Compute","body":{"Record":[{"name":"memory_pages","shape":{"Scalar":"U32"},"default":128},{"name":"stack_bytes","shape":{"Scalar":"U32"},"default":1048576},{"name":"cleanup_bytes","shape":{"Scalar":"U32"},"default":16384}]}},{"module":"pkg_v1","name":"Build","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"recording","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"workers","shape":{"Option":{"Scalar":"U32"}},"default":null}]}},{"module":"pkg_v1","name":"Place","body":{"Record":[{"name":"n_place","shape":{"Option":{"Scalar":"U64"}},"default":null}]}},{"module":"pkg_v1","name":"Tests","body":{"Record":[{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grants","shape":{"List":{"Named":11}},"default":null},{"name":"runs","shape":{"Map":{"Named":21}},"default":null},{"name":"refusals","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"TestRun","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grant_change","shape":{"Option":{"Named":22}},"default":null},{"name":"place_seed","shape":{"Option":{"Named":25}},"default":null}]}},{"module":"pkg_v1","name":"GrantChange","body":{"Sum":[{"name":"ReplaceAll","fields":{"Positional":[{"List":{"Named":11}}]}},{"name":"ReplaceDirs","fields":{"Positional":[{"List":{"Named":23}}]}},{"name":"ReplaceNonDir","fields":{"Positional":[{"List":{"Named":24}}]}}]}},{"module":"pkg_v1","name":"Directory","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":12},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"NonDirGrant","body":{"Sum":[{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":13}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":14},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"PlaceSeed","body":{"Record":[{"name":"key","shape":{"Scalar":"Bytes"},"default":null},{"name":"body","shape":{"Scalar":"Bytes"},"default":null}]}},{"module":"pkg_v1","name":"ForeignModule","body":{"Sum":[{"name":"Native","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"thread","shape":{"Option":{"Named":27}},"default":null},{"name":"archives","shape":{"List":{"Named":28}},"default":null}]}},{"name":"Contained","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null}]}}]}},{"module":"pkg_v1","name":"Thread","body":{"Sum":[{"name":"Any","fields":{"Positional":[]}},{"name":"Own","fields":{"Positional":[]}},{"name":"Initial","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"ArchiveFile","body":{"Record":[{"name":"target","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null},{"name":"system","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"Selection","body":{"Record":[{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null}]}}]]64
+86e1029d4e5eb1b33ca9a2dbbb87afe0b59f4075746a0e9aa3a71358ab1aa1166
+pkg_v130
 6
 pkg_v19
 Workspace0
@@ -52,7 +52,7 @@ root_package4
 selections4
 3
 6
-28
+29
 0
 0
 6
@@ -410,13 +410,13 @@ tests4
 foreign4
 3
 6
-25
+26
 0
 10
 selections4
 3
 6
-28
+29
 0
 7
 schemas4
@@ -852,7 +852,7 @@ String0
 6
 pkg_v17
 TestRun0
-2
+3
 10
 root_limit4
 0
@@ -862,6 +862,11 @@ u640
 grant_change4
 6
 22
+0
+10
+place_seed4
+6
+25
 0
 0
 6
@@ -1009,6 +1014,19 @@ Telemetry1
 0
 0
 6
+pkg_v19
+PlaceSeed0
+2
+3
+key0
+5
+Bytes0
+4
+body0
+5
+Bytes0
+0
+6
 pkg_v113
 ForeignModule1
 2
@@ -1022,12 +1040,12 @@ String0
 6
 thread4
 6
-26
+27
 0
 8
 archives2
 6
-27
+28
 0
 9
 Contained0
@@ -1095,7 +1113,7 @@ locator6
 8
 0
 0
-90
+94
 840
 1058
 8
@@ -1118,7 +1136,7 @@ Ok1
 Error1
 0
 1
-076
+080
 840
 1050
 8
@@ -1147,7 +1165,7 @@ dependencies21
 root_package28
 808
 10
-selections73
+selections77
 72
 80
 8
@@ -1693,10 +1711,10 @@ place54
 tests56
 528
 7
-foreign66
+foreign70
 552
 10
-selections73
+selections77
 576
 7
 schemas48
@@ -2305,22 +2323,25 @@ refusals45
 8
 4
 59
-80
+128
 8
-72
-48
+120
+96
 0
-48
-56
+96
+112
 8
 5
-2
-32
+3
+80
 10
 root_limit51
-0
+48
 12
 grant_change60
+0
+10
+place_seed66
 32
 40
 8
@@ -2489,8 +2510,8 @@ Loader1
 04
 9
 Telemetry0
-24
-32
+48
+56
 8
 6
 1
@@ -2509,11 +2530,53 @@ Some1
 0
 1
 067
+48
+48
+8
+5
+2
+0
+3
+key68
+24
+4
+body68
+24
+24
+8
+3
+69
+0
+1
+1
+1
+1
+2
+u824
+32
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+071
 24
 24
 8
 4
-68
+72
 104
 8
 96
@@ -2539,10 +2602,10 @@ Native3
 symbols4
 48
 6
-thread69
+thread73
 24
 8
-archives71
+archives75
 9
 Contained3
 48
@@ -2573,7 +2636,7 @@ None0
 Some1
 0
 1
-070
+074
 1
 8
 1
@@ -2593,7 +2656,7 @@ Initial0
 24
 8
 3
-72
+76
 1
 96
 104
@@ -2631,12 +2694,12 @@ None0
 Some1
 0
 1
-074
+078
 24
 24
 8
 4
-75
+79
 152
 8
 144
@@ -2660,10 +2723,10 @@ locator27
 3
 0
 7
-outcome77
+outcome81
 48
 6
-issues80
+issues84
 72
 9
 truncated31
@@ -2687,7 +2750,7 @@ Limit1
 ValidatorFault1
 8
 1
-078
+082
 40
 40
 8
@@ -2698,7 +2761,7 @@ ValidatorFault1
 source4
 24
 4
-span79
+span83
 16
 16
 8
@@ -2714,7 +2777,7 @@ end52
 24
 8
 3
-81
+85
 1
 120
 128
@@ -2732,10 +2795,10 @@ message4
 path18
 72
 7
-primary82
+primary86
 96
 7
-related84
+related88
 24
 24
 8
@@ -2743,10 +2806,10 @@ related84
 2
 16
 4
-role83
+role87
 0
 4
-span79
+span83
 1
 8
 1
@@ -2785,7 +2848,7 @@ None0
 Some1
 0
 1
-082
+086
 40
 33
 8
@@ -2793,7 +2856,7 @@ Some1
 3
 0
 8
-findings86
+findings90
 24
 4
 room52
@@ -2804,7 +2867,7 @@ truncated31
 24
 8
 3
-87
+91
 1
 128
 136
@@ -2819,10 +2882,10 @@ code4
 message4
 0
 7
-primary88
+primary92
 40
 7
-related89
+related93
 40
 40
 8
@@ -2853,15 +2916,15 @@ None0
 Some1
 0
 1
-088
+092
 0
 1
 9
 29
-85
+89
 hirsel.rules.v1
 1
-0 89437
+0 90305
 core v1
 item i0 = builtin@1/schema/check_package
 item i1 = builtin@1/schema/single_line
@@ -2875,7 +2938,7 @@ item i8 = std@1/data/copy_mark
 item i9 = std@1/data/issue
 item i10 = std@1/data/path
 item i11 = std@1/string/trim
-type t0 = own "builtin@1/schema/Package" codec f60 show layout [layout, string, string, string, layout, layout, layout, fixed "<Map>", fixed "<Map>", layout, layout, layout, layout, layout, layout, layout, layout, layout, layout, layout] { toolchain: t1, name: seq u8, version: seq u8, min_hirsel: seq u8, description: t6, stated_loops: t9, charge: t12, sources: t14, dependencies: t16, program: t24, compute_exports: t48, compute_state: t6, compute: t52, guest_archives: t56, build: t58, place: t68, tests: t72, foreign: t88, selections: t100, schemas: t56 }
+type t0 = own "builtin@1/schema/Package" codec f62 show layout [layout, string, string, string, layout, layout, layout, fixed "<Map>", fixed "<Map>", layout, layout, layout, layout, layout, layout, layout, layout, layout, layout, layout] { toolchain: t1, name: seq u8, version: seq u8, min_hirsel: seq u8, description: t6, stated_loops: t9, charge: t12, sources: t14, dependencies: t16, program: t24, compute_exports: t48, compute_state: t6, compute: t52, guest_archives: t56, build: t58, place: t68, tests: t72, foreign: t92, selections: t104, schemas: t56 }
 type t1 = own "core@1/core/Option[builtin@1/schema/ToolchainPin]" codec f5 send | None { } | Some { 0: t2 }
 type t2 = own "builtin@1/schema/ToolchainPin" codec f4 show layout [string, string, string] { request: seq u8, release: seq u8, record_sha256: seq u8 }
 type t3 = own "std@1/codec/Codec[builtin@1/schema/ToolchainPin]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
@@ -2947,10 +3010,10 @@ type t68 = own "core@1/core/Option[builtin@1/schema/Place]" codec f39 send | Non
 type t69 = own "builtin@1/schema/Place" codec f38 send { n_place: t60 }
 type t70 = own "std@1/codec/Codec[builtin@1/schema/Place]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
 type t71 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Place]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t72 = own "core@1/core/Option[builtin@1/schema/Tests]" codec f48 send | None { } | Some { 0: t73 }
-type t73 = own "builtin@1/schema/Tests" codec f47 show layout [fixed "<Map>", layout, layout, fixed "<Map>", layout] { sources: t14, root_limit: t60, grants: seq t27, runs: t74, refusals: t48 }
-type t74 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/TestRun]" clone f45 codec f46 send show fixed "<Map>" [] { entries: map seq u8 t75 }
-type t75 = own "builtin@1/schema/TestRun" codec f44 { root_limit: t60, grant_change: t76 }
+type t72 = own "core@1/core/Option[builtin@1/schema/Tests]" codec f50 send | None { } | Some { 0: t73 }
+type t73 = own "builtin@1/schema/Tests" codec f49 show layout [fixed "<Map>", layout, layout, fixed "<Map>", layout] { sources: t14, root_limit: t60, grants: seq t27, runs: t74, refusals: t48 }
+type t74 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/TestRun]" clone f47 codec f48 send show fixed "<Map>" [] { entries: map seq u8 t75 }
+type t75 = own "builtin@1/schema/TestRun" codec f46 { root_limit: t60, grant_change: t76, place_seed: t84 }
 type t76 = own "core@1/core/Option[builtin@1/schema/GrantChange]" codec f43 send | None { } | Some { 0: t77 }
 type t77 = own "builtin@1/schema/GrantChange" codec f42 | ReplaceAll { 0: seq t27 } | ReplaceDirs { 0: seq t78 } | ReplaceNonDir { 0: seq t80 }
 type t78 = own "builtin@1/schema/Directory" codec f40 show layout [string, layout, string, string] | Dir { 0: seq u8 } | ScopedDir { kind: t28, app: seq u8 } | ReadOnlyDir { 0: seq u8 }
@@ -2959,68 +3022,72 @@ type t80 = own "builtin@1/schema/NonDirGrant" codec f41 show layout [layout, ele
 type t81 = own "std@1/codec/Codec[builtin@1/schema/NonDirGrant]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
 type t82 = own "std@1/codec/Codec[builtin@1/schema/GrantChange]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
 type t83 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/GrantChange]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t84 = own "std@1/codec/Codec[builtin@1/schema/TestRun]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t85 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/TestRun]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t86 = own "std@1/codec/Codec[builtin@1/schema/Tests]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t87 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Tests]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t88 = own "core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]" codec f55 send show layout [fixed "<Map>"] | None { } | Some { 0: t89 }
-type t89 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]" clone f53 codec f54 send show fixed "<Map>" [] { entries: map seq u8 t90 }
-type t90 = own "builtin@1/schema/ForeignModule" codec f52 show layout [string, layout, layout, string, string, string] | Native { symbols: seq u8, thread: t91, archives: seq t95 } | Contained { symbols: seq u8, file: seq u8, sha256: seq u8 }
-type t91 = own "core@1/core/Option[builtin@1/schema/Thread]" value u8 codec f50 send | None { } | Some { 0: t92 }
-type t92 = own "builtin@1/schema/Thread" value u8 codec f49 send | Any { } | Own { } | Initial { }
-type t93 = own "std@1/codec/Codec[builtin@1/schema/Thread]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t94 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Thread]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t95 = own "builtin@1/schema/ArchiveFile" codec f51 show layout [string, string, string, layout] { target: seq u8, file: seq u8, sha256: seq u8, system: t48 }
-type t96 = own "std@1/codec/Codec[builtin@1/schema/ArchiveFile]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t97 = own "std@1/codec/Codec[builtin@1/schema/ForeignModule]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t98 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t99 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t100 = own "core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]" codec f59 send show layout [fixed "<Map>"] | None { } | Some { 0: t101 }
-type t101 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]" clone f57 codec f58 send show fixed "<Map>" [] { entries: map seq u8 t102 }
-type t102 = own "builtin@1/schema/Selection" codec f56 show layout [string, layout] { root: seq u8, locator: t20 }
-type t103 = own "std@1/codec/Codec[builtin@1/schema/Selection]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t104 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t105 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t106 = own "std@1/codec/Codec[builtin@1/schema/Package]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t107 = scoped "std@1/data/Check[builtin@1/schema/Package]" show fixed "<Check>" [] { findings: seq t108, room: u64, truncated: bool }
-type t108 = own "std@1/data/Finding" show layout [string, string, layout, layout] { code: seq u8, message: seq u8, primary: t109, related: t110 }
-type t109 = own "std@1/data/Mark" show layout [string, layout] { selector: seq u8, ordinal: t60 }
-type t110 = own "core@1/core/Option[std@1/data/Mark]" send | None { } | Some { 0: t109 }
-type t111 = scoped "std@1/data/Place[builtin@1/schema/Package]" show fixed "<Place>" [] { mark: t109 }
-type t112 = scoped "core@1/core/Option[std@1/data/Place[builtin@1/schema/Package]]" send show layout [fixed "<Place>"] | None { } | Some { 0: t111 }
-type t113 = own "core@1/core/List[u8]" codec f63 send held seq u8 { items: seq u8 }
-type t114 = own "std@1/codec/Codec[core@1/core/List[u8]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t115 = own "core@1/core/Option[(char, u64)]" codec f65 send | None { } | Some { 0: t116 }
-type t116 = own "(char, u64)" codec f64 send { 0: char, 1: u64 }
-type t117 = own "std@1/codec/Codec[(char, u64)]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t118 = own "core@1/core/Result[(char, u64), std@1/codec/DecodeError]" send | Ok { 0: t116 } | Error { 0: t119 }
-type t119 = own "std@1/codec/DecodeError" send | Truncated { 0: u64 } | Invalid { 0: u64 } | Utf8 { 0: u64 } | Duplicate { 0: u64 } | Trailing { 0: u64 } | Schema { 0: u64 } | Value { 0: u64 }
-type t120 = own "core@1/core/Result[(), std@1/codec/EncodeError]" send | Ok { 0: t121 } | Error { 0: t122 }
-type t121 = own "()" nothing send { }
-type t122 = own "std@1/codec/EncodeError" send | CountOverflow { 0: u64 }
-type t123 = own "std@1/codec/Schema" send show fixed "<Schema>" [] { cur: seq u8, saved: seq seq u8, open: seq u64, keys: seq seq u8, defs: seq seq u8, defaults: seq t124, aliases: seq t125, storage: t126 }
-type t124 = own "std@1/codec/SchemaDefault" send show layout [layout, string, layout] { def: u64, field: seq u8, value: seq u8 }
-type t125 = own "std@1/codec/SchemaAlias" send show layout [layout, string, string] { def: u64, entry: seq u8, old: seq u8 }
-type t126 = own "core@1/core/Option[std@1/codec_storage/Graph]" send show layout [fixed "<Graph>"] | None { } | Some { 0: t127 }
-type t127 = own "std@1/codec_storage/Graph" send show fixed "<Graph>" [] { nodes: seq t128, current: t60, available: bool, key: bool }
-type t128 = own "std@1/codec_storage/Node" send { identity: seq u8, descriptor: seq u8, edges: seq t129, nominal: bool }
-type t129 = own "std@1/codec_storage/Edge" send { offset: u64, target: u64 }
-type t130 = scoped "std@1/codec_sink/Sink" show fixed "<Sink>" [] { emit: borrow }
-type t131 = own "char" value char send held char { 0: char }
-type t132 = own "std@1/codec/Codec[char]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t133 = own "core@1/core/Result[char, std@1/codec/DecodeError]" send | Ok { 0: char } | Error { 0: t119 }
-type t134 = own "std@1/codec/Codec[u64]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t135 = own "core@1/core/Result[u64, std@1/codec/DecodeError]" send | Ok { 0: u64 } | Error { 0: t119 }
-type t136 = own "std@1/codec/Codec[core@1/core/Option[(char, u64)]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t137 = own "core@1/core/List[std@1/data/Finding]" send held seq t108 { items: seq t108 }
-type t138 = own "u8" value u8 send held u8 { 0: u8 }
-type t139 = own "core@1/core/Option[char]" value u32 codec f69 send | None { } | Some { 0: char }
-type t140 = own "std@1/codec/Codec[core@1/core/Option[char]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t84 = own "core@1/core/Option[builtin@1/schema/PlaceSeed]" codec f45 send | None { } | Some { 0: t85 }
+type t85 = own "builtin@1/schema/PlaceSeed" codec f44 { key: seq u8, body: seq u8 }
+type t86 = own "std@1/codec/Codec[builtin@1/schema/PlaceSeed]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t87 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/PlaceSeed]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t88 = own "std@1/codec/Codec[builtin@1/schema/TestRun]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t89 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/TestRun]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t90 = own "std@1/codec/Codec[builtin@1/schema/Tests]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t91 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Tests]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t92 = own "core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]" codec f57 send show layout [fixed "<Map>"] | None { } | Some { 0: t93 }
+type t93 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]" clone f55 codec f56 send show fixed "<Map>" [] { entries: map seq u8 t94 }
+type t94 = own "builtin@1/schema/ForeignModule" codec f54 show layout [string, layout, layout, string, string, string] | Native { symbols: seq u8, thread: t95, archives: seq t99 } | Contained { symbols: seq u8, file: seq u8, sha256: seq u8 }
+type t95 = own "core@1/core/Option[builtin@1/schema/Thread]" value u8 codec f52 send | None { } | Some { 0: t96 }
+type t96 = own "builtin@1/schema/Thread" value u8 codec f51 send | Any { } | Own { } | Initial { }
+type t97 = own "std@1/codec/Codec[builtin@1/schema/Thread]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t98 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Thread]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t99 = own "builtin@1/schema/ArchiveFile" codec f53 show layout [string, string, string, layout] { target: seq u8, file: seq u8, sha256: seq u8, system: t48 }
+type t100 = own "std@1/codec/Codec[builtin@1/schema/ArchiveFile]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t101 = own "std@1/codec/Codec[builtin@1/schema/ForeignModule]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t102 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t103 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t104 = own "core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]" codec f61 send show layout [fixed "<Map>"] | None { } | Some { 0: t105 }
+type t105 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]" clone f59 codec f60 send show fixed "<Map>" [] { entries: map seq u8 t106 }
+type t106 = own "builtin@1/schema/Selection" codec f58 show layout [string, layout] { root: seq u8, locator: t20 }
+type t107 = own "std@1/codec/Codec[builtin@1/schema/Selection]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t108 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t109 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t110 = own "std@1/codec/Codec[builtin@1/schema/Package]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t111 = scoped "std@1/data/Check[builtin@1/schema/Package]" show fixed "<Check>" [] { findings: seq t112, room: u64, truncated: bool }
+type t112 = own "std@1/data/Finding" show layout [string, string, layout, layout] { code: seq u8, message: seq u8, primary: t113, related: t114 }
+type t113 = own "std@1/data/Mark" show layout [string, layout] { selector: seq u8, ordinal: t60 }
+type t114 = own "core@1/core/Option[std@1/data/Mark]" send | None { } | Some { 0: t113 }
+type t115 = scoped "std@1/data/Place[builtin@1/schema/Package]" show fixed "<Place>" [] { mark: t113 }
+type t116 = scoped "core@1/core/Option[std@1/data/Place[builtin@1/schema/Package]]" send show layout [fixed "<Place>"] | None { } | Some { 0: t115 }
+type t117 = own "core@1/core/List[u8]" codec f65 send held seq u8 { items: seq u8 }
+type t118 = own "std@1/codec/Codec[core@1/core/List[u8]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t119 = own "core@1/core/Option[(char, u64)]" codec f67 send | None { } | Some { 0: t120 }
+type t120 = own "(char, u64)" codec f66 send { 0: char, 1: u64 }
+type t121 = own "std@1/codec/Codec[(char, u64)]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t122 = own "core@1/core/Result[(char, u64), std@1/codec/DecodeError]" send | Ok { 0: t120 } | Error { 0: t123 }
+type t123 = own "std@1/codec/DecodeError" send | Truncated { 0: u64 } | Invalid { 0: u64 } | Utf8 { 0: u64 } | Duplicate { 0: u64 } | Trailing { 0: u64 } | Schema { 0: u64 } | Value { 0: u64 }
+type t124 = own "core@1/core/Result[(), std@1/codec/EncodeError]" send | Ok { 0: t125 } | Error { 0: t126 }
+type t125 = own "()" nothing send { }
+type t126 = own "std@1/codec/EncodeError" send | CountOverflow { 0: u64 }
+type t127 = own "std@1/codec/Schema" send show fixed "<Schema>" [] { cur: seq u8, saved: seq seq u8, open: seq u64, keys: seq seq u8, defs: seq seq u8, defaults: seq t128, aliases: seq t129, storage: t130 }
+type t128 = own "std@1/codec/SchemaDefault" send show layout [layout, string, layout] { def: u64, field: seq u8, value: seq u8 }
+type t129 = own "std@1/codec/SchemaAlias" send show layout [layout, string, string] { def: u64, entry: seq u8, old: seq u8 }
+type t130 = own "core@1/core/Option[std@1/codec_storage/Graph]" send show layout [fixed "<Graph>"] | None { } | Some { 0: t131 }
+type t131 = own "std@1/codec_storage/Graph" send show fixed "<Graph>" [] { nodes: seq t132, current: t60, available: bool, key: bool }
+type t132 = own "std@1/codec_storage/Node" send { identity: seq u8, descriptor: seq u8, edges: seq t133, nominal: bool }
+type t133 = own "std@1/codec_storage/Edge" send { offset: u64, target: u64 }
+type t134 = scoped "std@1/codec_sink/Sink" show fixed "<Sink>" [] { emit: borrow }
+type t135 = own "char" value char send held char { 0: char }
+type t136 = own "std@1/codec/Codec[char]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t137 = own "core@1/core/Result[char, std@1/codec/DecodeError]" send | Ok { 0: char } | Error { 0: t123 }
+type t138 = own "std@1/codec/Codec[u64]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t139 = own "core@1/core/Result[u64, std@1/codec/DecodeError]" send | Ok { 0: u64 } | Error { 0: t123 }
+type t140 = own "std@1/codec/Codec[core@1/core/Option[(char, u64)]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t141 = own "core@1/core/List[std@1/data/Finding]" send held seq t112 { items: seq t112 }
+type t142 = own "u8" value u8 send held u8 { 0: u8 }
+type t143 = own "core@1/core/Option[char]" value u32 codec f71 send | None { } | Some { 0: char }
+type t144 = own "std@1/codec/Codec[core@1/core/Option[char]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
 static d0 = align 1 hex 7061636b6167652e6465736372697074696f6e
 static d1 = align 1 hex 6465736372697074696f6e206973206e6f742061206e6f6e656d7074792073696e676c65206c696e65
 static d2 = align 1 hex 6465736372697074696f6e
 static d3 = align 1 hex 646174612e69737375653a20646961676e6f73746963206c696d6974
-sig g0 = (&view t0, &mut t107) -> ()
+sig g0 = (&view t0, &mut t111) -> ()
 sig g1 = () -> () dest t3
 sig g2 = () -> () dest t5
 sig g3 = () -> () dest t8
@@ -3059,39 +3126,41 @@ sig g35 = () -> () dest t79
 sig g36 = () -> () dest t81
 sig g37 = () -> () dest t82
 sig g38 = () -> () dest t83
-sig g39 = () -> () dest t84
-sig g40 = () -> () dest t85
-sig g41 = () -> () dest t86
-sig g42 = () -> () dest t87
-sig g43 = () -> () dest t93
-sig g44 = () -> () dest t94
-sig g45 = () -> () dest t96
-sig g46 = () -> () dest t97
-sig g47 = () -> () dest t98
-sig g48 = () -> () dest t99
-sig g49 = () -> () dest t103
-sig g50 = () -> () dest t104
-sig g51 = () -> () dest t105
-sig g52 = () -> () dest t106
-sig g53 = (&view t7) -> (bool)
-sig g54 = (ptr, u64) -> (ptr, u64)
-sig g55 = (&view t0, &view t7) -> () dest view t111 in (0)
-sig g56 = (&mut t107, &view t7, &view t7, &view t111, &view t112) -> ()
-sig g57 = (&view t7) -> () dest view t7 in (0)
-sig g58 = () -> () dest t114
-sig g59 = () -> () dest t117
-sig g60 = () -> () dest t136
-sig g61 = (&view t7, u64) -> () dest t115
-sig g62 = (&mut t137) -> ()
-sig g63 = (u64) -> (u64)
-sig g64 = (u64) -> ()
-sig g65 = (&mut t113, u64) -> ()
-sig g66 = (&view t7) -> () dest t7
-sig g67 = (u64, u64, u64) -> ()
-sig g68 = () -> () dest t140
-sig g69 = (&view t7, u64, u64) -> () dest view t7 in (0)
-sig g70 = (char) -> (bool)
-sig g71 = (&view t109) -> () dest t109
+sig g39 = () -> () dest t86
+sig g40 = () -> () dest t87
+sig g41 = () -> () dest t88
+sig g42 = () -> () dest t89
+sig g43 = () -> () dest t90
+sig g44 = () -> () dest t91
+sig g45 = () -> () dest t97
+sig g46 = () -> () dest t98
+sig g47 = () -> () dest t100
+sig g48 = () -> () dest t101
+sig g49 = () -> () dest t102
+sig g50 = () -> () dest t103
+sig g51 = () -> () dest t107
+sig g52 = () -> () dest t108
+sig g53 = () -> () dest t109
+sig g54 = () -> () dest t110
+sig g55 = (&view t7) -> (bool)
+sig g56 = (ptr, u64) -> (ptr, u64)
+sig g57 = (&view t0, &view t7) -> () dest view t115 in (0)
+sig g58 = (&mut t111, &view t7, &view t7, &view t115, &view t116) -> ()
+sig g59 = (&view t7) -> () dest view t7 in (0)
+sig g60 = () -> () dest t118
+sig g61 = () -> () dest t121
+sig g62 = () -> () dest t140
+sig g63 = (&view t7, u64) -> () dest t119
+sig g64 = (&mut t141) -> ()
+sig g65 = (u64) -> (u64)
+sig g66 = (u64) -> ()
+sig g67 = (&mut t117, u64) -> ()
+sig g68 = (&view t7) -> () dest t7
+sig g69 = (u64, u64, u64) -> ()
+sig g70 = () -> () dest t144
+sig g71 = (&view t7, u64, u64) -> () dest view t7 in (0)
+sig g72 = (char) -> (bool)
+sig g73 = (&view t113) -> () dest t113
 inst n0 = builtin@1/schema/check_package [] []
 inst n1 = builtin@1/schema/ToolchainPin$codec [] []
 inst n2 = std@1/codec/of_option [t2] ["codec[builtin@1/schema/ToolchainPin]"]
@@ -3133,45 +3202,47 @@ inst n37 = builtin@1/schema/Directory$codec [] []
 inst n38 = builtin@1/schema/NonDirGrant$codec [] []
 inst n39 = builtin@1/schema/GrantChange$codec [] []
 inst n40 = std@1/codec/of_option [t77] ["codec[builtin@1/schema/GrantChange]"]
-inst n41 = builtin@1/schema/TestRun$codec [] []
-inst n42 = core@1/map/Map.$clone [t7, t75] ["key[core@1/core/String]"]
-inst n43 = std@1/codec/of_map [t7, t75] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/TestRun]"]
-inst n44 = builtin@1/schema/Tests$codec [] []
-inst n45 = std@1/codec/of_option [t73] ["codec[builtin@1/schema/Tests]"]
-inst n46 = builtin@1/schema/Thread$codec [] []
-inst n47 = std@1/codec/of_option [t92] ["codec[builtin@1/schema/Thread]"]
-inst n48 = builtin@1/schema/ArchiveFile$codec [] []
-inst n49 = builtin@1/schema/ForeignModule$codec [] []
-inst n50 = core@1/map/Map.$clone [t7, t90] ["key[core@1/core/String]"]
-inst n51 = std@1/codec/of_map [t7, t90] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/ForeignModule]"]
-inst n52 = std@1/codec/of_option [t89] ["codec[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]"]
-inst n53 = builtin@1/schema/Selection$codec [] []
-inst n54 = core@1/map/Map.$clone [t7, t102] ["key[core@1/core/String]"]
-inst n55 = std@1/codec/of_map [t7, t102] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/Selection]"]
-inst n56 = std@1/codec/of_option [t101] ["codec[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]"]
-inst n57 = builtin@1/schema/Package$codec [] []
-inst n58 = builtin@1/schema/single_line [] []
-inst n59 = std@1/data/path [t0] []
-inst n60 = std@1/data/issue [t0] []
-inst n61 = std@1/codec/of_bytes [] []
-inst n62 = std@1/codec/$tuple_of [t116, t117, t118, t120, t113, t123, t130, t131, t132, t133, t61, t134, t135] []
-inst n63 = std@1/codec/of_option [t116] ["codec[(char, u64)]"]
-inst n64 = std@1/string/trim [] []
-inst n65 = core@1/string/next_scalar [] []
-inst n66 = core@1/list/grow [t108] []
-inst n67 = core@1/list/grow_by [t138] []
-inst n68 = core@1/string/from [] []
-inst n69 = std@1/codec/of_option [t131] ["codec[char]"]
-inst n70 = core@1/string/slice [] []
-inst n71 = std@1/char/is_whitespace [] []
-inst n72 = std@1/data/copy_mark [] []
+inst n41 = builtin@1/schema/PlaceSeed$codec [] []
+inst n42 = std@1/codec/of_option [t85] ["codec[builtin@1/schema/PlaceSeed]"]
+inst n43 = builtin@1/schema/TestRun$codec [] []
+inst n44 = core@1/map/Map.$clone [t7, t75] ["key[core@1/core/String]"]
+inst n45 = std@1/codec/of_map [t7, t75] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/TestRun]"]
+inst n46 = builtin@1/schema/Tests$codec [] []
+inst n47 = std@1/codec/of_option [t73] ["codec[builtin@1/schema/Tests]"]
+inst n48 = builtin@1/schema/Thread$codec [] []
+inst n49 = std@1/codec/of_option [t96] ["codec[builtin@1/schema/Thread]"]
+inst n50 = builtin@1/schema/ArchiveFile$codec [] []
+inst n51 = builtin@1/schema/ForeignModule$codec [] []
+inst n52 = core@1/map/Map.$clone [t7, t94] ["key[core@1/core/String]"]
+inst n53 = std@1/codec/of_map [t7, t94] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/ForeignModule]"]
+inst n54 = std@1/codec/of_option [t93] ["codec[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]"]
+inst n55 = builtin@1/schema/Selection$codec [] []
+inst n56 = core@1/map/Map.$clone [t7, t106] ["key[core@1/core/String]"]
+inst n57 = std@1/codec/of_map [t7, t106] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/Selection]"]
+inst n58 = std@1/codec/of_option [t105] ["codec[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]"]
+inst n59 = builtin@1/schema/Package$codec [] []
+inst n60 = builtin@1/schema/single_line [] []
+inst n61 = std@1/data/path [t0] []
+inst n62 = std@1/data/issue [t0] []
+inst n63 = std@1/codec/of_bytes [] []
+inst n64 = std@1/codec/$tuple_of [t120, t121, t122, t124, t117, t127, t134, t135, t136, t137, t61, t138, t139] []
+inst n65 = std@1/codec/of_option [t120] ["codec[(char, u64)]"]
+inst n66 = std@1/string/trim [] []
+inst n67 = core@1/string/next_scalar [] []
+inst n68 = core@1/list/grow [t112] []
+inst n69 = core@1/list/grow_by [t142] []
+inst n70 = core@1/string/from [] []
+inst n71 = std@1/codec/of_option [t135] ["codec[char]"]
+inst n72 = core@1/string/slice [] []
+inst n73 = std@1/char/is_whitespace [] []
+inst n74 = std@1/data/copy_mark [] []
 fn f0 = n0 g0 {
   slot s0 = t7
   slot s1 = t7
   slot s2 = t7
-  slot s3 = t111
-  slot s4 = t112
-  addr a0 = v1 : t107
+  slot s3 = t115
+  slot s4 = t116
+  addr a0 = v1 : t111
   addr a1 = v0 : t0
   addr a2 = a1 field 4 : t6
   addr a3 = v2 : t6
@@ -3191,25 +3262,25 @@ fn f0 = n0 g0 {
   addr a17 = a16 byte v34 : ptr
   addr a18 = a16 byte v35 : u64
   addr a19 = a16 byte v36 : u64
-  addr a20 = s3 : t111
+  addr a20 = s3 : t115
   addr a21 = v0 : t0
   addr a22 = v37 : t7
-  addr a23 = s4 : t112
-  addr a24 = v10 : t107
+  addr a23 = s4 : t116
+  addr a24 = v10 : t111
   addr a25 = v19 : t7
   addr a26 = v28 : t7
-  addr a27 = v38 : t111
-  addr a28 = v39 : t112
-  addr a29 = v39 : t112
-  addr a30 = v38 : t111
+  addr a27 = v38 : t115
+  addr a28 = v39 : t116
+  addr a29 = v39 : t116
+  addr a30 = v38 : t115
   addr a31 = v37 : t7
   addr a32 = v28 : t7
   addr a33 = v19 : t7
   addr a34 = v37 : t7
   addr a35 = v28 : t7
   addr a36 = v19 : t7
-  addr a37 = v39 : t112
-  addr a38 = v38 : t111
+  addr a37 = v39 : t116
+  addr a38 = v38 : t115
   addr a39 = v37 : t7
   addr a40 = v28 : t7
   addr a41 = v19 : t7
@@ -3232,7 +3303,7 @@ b1:
   v7: ptr = pointer a6 at i0 80..90
   step at i0 121..138
   address a7 at i0 121..138
-  v8: bool = call f1 g53 (&a7) at i0 121..138
+  v8: bool = call f1 g55 (&a7) at i0 121..138
   v9: bool = not v8 at i0 120..138
   branch v9, b2, b7 at i0 120..138 decision
 b2:
@@ -3242,7 +3313,7 @@ b2:
   v11: u64 = const 19 at i0 175..196
   v12: u64 = const 0 at i0 175..196
   v13: ptr = static d0 at i0 175..196
-  v14: ptr, v15: u64 = call rt.static_string g54 (v13, v11) at i0 175..196
+  v14: ptr, v15: u64 = call rt.static_string g56 (v13, v11) at i0 175..196
   v16: u64 = const 0 at i0 175..196
   address a9 at i0 175..196
   store a9, v14 at i0 175..196
@@ -3258,7 +3329,7 @@ b2:
   v20: u64 = const 41 at i0 198..241
   v21: u64 = const 0 at i0 198..241
   v22: ptr = static d1 at i0 198..241
-  v23: ptr, v24: u64 = call rt.static_string g54 (v22, v20) at i0 198..241
+  v23: ptr, v24: u64 = call rt.static_string g56 (v22, v20) at i0 198..241
   v25: u64 = const 0 at i0 198..241
   address a13 at i0 198..241
   store a13, v23 at i0 198..241
@@ -3274,7 +3345,7 @@ b2:
   v29: u64 = const 11 at i0 276..289
   v30: u64 = const 0 at i0 276..289
   v31: ptr = static d2 at i0 276..289
-  v32: ptr, v33: u64 = call rt.static_string g54 (v31, v29) at i0 276..289
+  v32: ptr, v33: u64 = call rt.static_string g56 (v31, v29) at i0 276..289
   v34: u64 = const 0 at i0 276..289
   address a17 at i0 276..289
   store a17, v32 at i0 276..289
@@ -3290,7 +3361,7 @@ b2:
   address a20 at i0 259..290
   address a21 at i0 259..290
   address a22 at i0 259..290
-  call f2 g55 (&a20, &a21, &a22) fail b3 at i0 259..290
+  call f2 g57 (&a20, &a21, &a22) fail b3 at i0 259..290
   v38: ptr = pointer a20 at i0 259..290
   live s4 at i0 292..296
   address a23 at i0 292..296
@@ -3302,11 +3373,11 @@ b2:
   address a26 at i0 153..297
   address a27 at i0 153..297
   address a28 at i0 153..297
-  call f3 g56 (&a24, &a25, &a26, &a27, &a28) fail b4 at i0 153..297
+  call f3 g58 (&a24, &a25, &a26, &a27, &a28) fail b4 at i0 153..297
   address a29 at i0 139..307
-  drop a29 t112 at i0 139..307
+  drop a29 t116 at i0 139..307
   address a30 at i0 139..307
-  drop a30 t111 at i0 139..307
+  drop a30 t115 at i0 139..307
   address a31 at i0 139..307
   drop a31 t7 at i0 139..307
   address a32 at i0 139..307
@@ -3324,9 +3395,9 @@ b3:
   propagate at i0 259..290
 b4:
   address a37 at i0 153..297
-  drop a37 t112 at i0 153..297
+  drop a37 t116 at i0 153..297
   address a38 at i0 153..297
-  drop a38 t111 at i0 153..297
+  drop a38 t115 at i0 153..297
   address a39 at i0 153..297
   drop a39 t7 at i0 153..297
   address a40 at i0 153..297
@@ -3345,25 +3416,25 @@ b8:
 b9:
   jump b6 at i0 73..313
 }
-fn f1 = n58 g53 {
+fn f1 = n60 g55 {
   slot s0 = t7
   slot s1 = u64
-  slot s2 = t115
+  slot s2 = t119
   addr a0 = s0 : t7
   addr a1 = v0 : t7
-  addr a2 = v1 : t113
+  addr a2 = v1 : t117
   addr a3 = a2 field 0 seq len : u64
   addr a4 = s1 : u64
-  addr a5 = s2 : t115
+  addr a5 = s2 : t119
   addr a6 = v0 : t7
-  addr a7 = v8 : t115
-  addr a8 = v8 : t115
-  addr a9 = a8 case 1 0 : t116
-  addr a10 = v8 : t115
-  addr a11 = a10 case 1 0 : t116
-  addr a12 = v13 : t116
+  addr a7 = v8 : t119
+  addr a8 = v8 : t119
+  addr a9 = a8 case 1 0 : t120
+  addr a10 = v8 : t119
+  addr a11 = a10 case 1 0 : t120
+  addr a12 = v13 : t120
   addr a13 = a12 field 1 : u64
-  addr a14 = v13 : t116
+  addr a14 = v13 : t120
   addr a15 = a14 field 0 : char
 b0(v0: ptr):
   stack_check at i1 37..368
@@ -3371,7 +3442,7 @@ b0(v0: ptr):
   live s0 at i1 62..83
   address a0 at i1 62..83
   address a1 at i1 62..83
-  call f61 g57 (&a0, &a1) at i1 62..83
+  call f63 g59 (&a0, &a1) at i1 62..83
   v1: ptr = pointer a0 at i1 62..83
   step at i1 46..84
   builtin_use core@1/string/byte_len at i1 46..84
@@ -3398,7 +3469,7 @@ b4:
   live s2 at i1 175..203
   address a5 at i1 175..203
   address a6 at i1 175..203
-  call f62 g61 (&a5, &a6, v7) at i1 175..203
+  call f64 g63 (&a5, &a6, v7) at i1 175..203
   v8: ptr = pointer a5 at i1 175..203
   address a7 at i1 157..172
   v9: u32 = case a7 at i1 157..172
@@ -3452,10 +3523,10 @@ b14:
   v26: bool = const true at i1 362..366
   return v26 at i1 37..368
 }
-fn f2 = n59 g55 {
-  addr a0 = v0 : t111
-  addr a1 = a0 field 0 : t109
-  addr a2 = v3 : t109
+fn f2 = n61 g57 {
+  addr a0 = v0 : t115
+  addr a1 = a0 field 0 : t113
+  addr a2 = v3 : t113
   addr a3 = a2 field 0 : t7
   addr a4 = v4 : t7
   addr a5 = v2 : t7
@@ -3472,7 +3543,7 @@ b0(v0: ptr, v1: ptr, v2: ptr):
   address a4 at i10 97..118
   step at i10 97..118
   address a5 at i10 97..118
-  call f68 g66 (&a4, &a5) at i10 97..118
+  call f70 g68 (&a4, &a5) at i10 97..118
   v5: ptr = pointer a4 at i10 97..118
   address a6 at i10 129..133
   v6: ptr = pointer a6 at i10 129..133
@@ -3483,15 +3554,15 @@ b0(v0: ptr, v1: ptr, v2: ptr):
   v9: ptr = pointer a0 at i10 70..135
   return at i10 64..137
 }
-fn f3 = n60 g56 {
+fn f3 = n62 g58 {
   slot s0 = t7
-  slot s1 = t109
-  slot s2 = t109
-  slot s3 = t110
+  slot s1 = t113
+  slot s2 = t113
+  slot s3 = t114
   slot s4 = bool
-  slot s5 = t108
-  slot s6 = t110
-  addr a0 = v0 : t107
+  slot s5 = t112
+  slot s6 = t114
+  addr a0 = v0 : t111
   addr a1 = a0 field 1 : u64
   addr a2 = a0 field 2 : bool
   addr a3 = s0 : t7
@@ -3501,67 +3572,67 @@ fn f3 = n60 g56 {
   addr a7 = v17 : t7
   addr a8 = v17 : t7
   addr a9 = a0 field 1 : u64
-  addr a10 = v4 : t112
-  addr a11 = v4 : t112
-  addr a12 = a11 case 1 0 : t111
-  addr a13 = v24 : t111
-  addr a14 = a13 field 0 : t109
-  addr a15 = v25 : t109
-  addr a16 = s1 : t109
-  addr a17 = v26 : t109
-  addr a18 = s2 : t109
-  addr a19 = v28 : t109
-  addr a20 = s3 : t110
-  addr a21 = a20 case 1 0 : t109
-  addr a22 = v29 : t109
-  addr a23 = v32 : t110
+  addr a10 = v4 : t116
+  addr a11 = v4 : t116
+  addr a12 = a11 case 1 0 : t115
+  addr a13 = v24 : t115
+  addr a14 = a13 field 0 : t113
+  addr a15 = v25 : t113
+  addr a16 = s1 : t113
+  addr a17 = v26 : t113
+  addr a18 = s2 : t113
+  addr a19 = v28 : t113
+  addr a20 = s3 : t114
+  addr a21 = a20 case 1 0 : t113
+  addr a22 = v29 : t113
+  addr a23 = v32 : t114
   addr a24 = s4 : bool
-  addr a25 = a0 field 0 : t137
-  addr a26 = v34 : t137
-  addr a27 = v35 : t137
+  addr a25 = a0 field 0 : t141
+  addr a26 = v34 : t141
+  addr a27 = v35 : t141
   addr a28 = a27 field 0 seq len : u64
-  addr a29 = v35 : t137
+  addr a29 = v35 : t141
   addr a30 = a29 field 0 seq cap : u64
-  addr a31 = s5 : t108
-  addr a32 = v40 : t108
+  addr a31 = s5 : t112
+  addr a32 = v40 : t112
   addr a33 = a32 field 0 : t7
   addr a34 = v41 : t7
   addr a35 = v1 : t7
   addr a36 = a32 field 1 : t7
   addr a37 = v43 : t7
   addr a38 = v2 : t7
-  addr a39 = a32 field 2 : t109
-  addr a40 = v45 : t109
-  addr a41 = v3 : t111
-  addr a42 = a41 field 0 : t109
-  addr a43 = v46 : t109
-  addr a44 = v47 : t109
-  addr a45 = a32 field 3 : t110
-  addr a46 = v49 : t110
-  addr a47 = v32 : t110
+  addr a39 = a32 field 2 : t113
+  addr a40 = v45 : t113
+  addr a41 = v3 : t115
+  addr a42 = a41 field 0 : t113
+  addr a43 = v46 : t113
+  addr a44 = v47 : t113
+  addr a45 = a32 field 3 : t114
+  addr a46 = v49 : t114
+  addr a47 = v32 : t114
   addr a48 = v42 : t7
   addr a49 = v44 : t7
   addr a50 = v42 : t7
-  addr a51 = v52 : t108
-  addr a52 = v35 : t137
-  addr a53 = v35 : t137
+  addr a51 = v52 : t112
+  addr a52 = v35 : t141
+  addr a53 = v35 : t141
   addr a54 = a53 field 0 seq len : u64
-  addr a55 = v35 : t137
+  addr a55 = v35 : t141
   addr a56 = a55 field 0 seq data : ptr
-  addr a57 = v54 byte v56 : t108
-  addr a58 = v57 : t108
-  addr a59 = v52 : t108
-  addr a60 = v35 : t137
+  addr a57 = v54 byte v56 : t112
+  addr a58 = v57 : t112
+  addr a59 = v52 : t112
+  addr a60 = v35 : t141
   addr a61 = a60 field 0 seq len : u64
-  addr a62 = v35 : t137
+  addr a62 = v35 : t141
   addr a63 = a62 field 0 seq len : u64
-  addr a64 = v35 : t137
+  addr a64 = v35 : t141
   addr a65 = a64 field 0 seq len : u64
-  addr a66 = v35 : t137
+  addr a66 = v35 : t141
   addr a67 = a66 field 0 seq data : ptr
-  addr a68 = v63 byte v65 : t108
-  addr a69 = v4 : t112
-  addr a70 = s6 : t110
+  addr a68 = v63 byte v65 : t112
+  addr a69 = v4 : t116
+  addr a70 = s6 : t114
 b0(v0: ptr, v1: ptr, v2: ptr, v3: ptr, v4: ptr):
   address a0 at i9 115..500
   stack_check at i9 115..500
@@ -3579,7 +3650,7 @@ b1:
   v9: u64 = const 28 at i9 178..208
   v10: u64 = const 0 at i9 178..208
   v11: ptr = static d3 at i9 178..208
-  v12: ptr, v13: u64 = call rt.static_string g54 (v11, v9) at i9 178..208
+  v12: ptr, v13: u64 = call rt.static_string g56 (v11, v9) at i9 178..208
   v14: u64 = const 0 at i9 178..208
   address a4 at i9 178..208
   store a4, v12 at i9 178..208
@@ -3623,21 +3694,21 @@ b5:
   live s1 at i9 303..313
   address a16 at i9 303..313
   address a17 at i9 303..313
-  v27: u64 = held_size t109 at i9 303..313
+  v27: u64 = held_size t113 at i9 303..313
   copy a16, a17, v27 at i9 303..313
   v28: ptr = pointer a16 at i9 303..313
   step at i9 293..314
   live s2 at i9 293..314
   address a18 at i9 293..314
   address a19 at i9 293..314
-  call f72 g71 (&a18, &a19) at i9 293..314
+  call f74 g73 (&a18, &a19) at i9 293..314
   v29: ptr = pointer a18 at i9 293..314
   live s3 at i9 288..315
   address a20 at i9 288..315
   set_case a20, 1 at i9 288..315
   address a21 at i9 288..315
   address a22 at i9 288..315
-  v30: u64 = held_size t109 at i9 288..315
+  v30: u64 = held_size t113 at i9 288..315
   copy a21, a22, v30 at i9 288..315
   v31: ptr = pointer a20 at i9 288..315
   jump b6(v31) at i9 288..315
@@ -3671,14 +3742,14 @@ b8(v40: ptr):
   address a34 at i9 389..406
   step fail b9 at i9 389..406
   address a35 at i9 389..406
-  call f68 g66 (&a34, &a35) fail b9 at i9 389..406
+  call f70 g68 (&a34, &a35) fail b9 at i9 389..406
   v42: ptr = pointer a34 at i9 389..406
   address a36 at i9 417..437
   v43: ptr = pointer a36 at i9 417..437
   address a37 at i9 417..437
   step fail b10 at i9 417..437
   address a38 at i9 417..437
-  call f68 g66 (&a37, &a38) fail b10 at i9 417..437
+  call f70 g68 (&a37, &a38) fail b10 at i9 417..437
   v44: ptr = pointer a37 at i9 417..437
   address a39 at i9 456..479
   v45: ptr = pointer a39 at i9 456..479
@@ -3690,7 +3761,7 @@ b8(v40: ptr):
   v47: ptr = pointer a43 at i9 466..478
   step fail b11 at i9 456..479
   address a44 at i9 456..479
-  call f72 g71 (&a40, &a44) fail b11 at i9 456..479
+  call f74 g73 (&a40, &a44) fail b11 at i9 456..479
   v48: ptr = pointer a40 at i9 456..479
   address a45 at i9 490..496
   v49: ptr = pointer a45 at i9 490..496
@@ -3698,34 +3769,34 @@ b8(v40: ptr):
   v50: bool = const false at i9 490..496
   store a24, v50 at i9 490..496
   address a47 at i9 375..497
-  v51: u64 = held_size t110 at i9 375..497
+  v51: u64 = held_size t114 at i9 375..497
   copy a46, a47, v51 at i9 375..497
   v52: ptr = pointer a32 at i9 375..497
   step fail b12 at i9 349..498
   builtin_use core@1/list/push at i9 349..498
   branch v38, b13 cold, b15 at i9 349..498
 b9:
-  drop a23 t110 at i9 389..406
+  drop a23 t114 at i9 389..406
   propagate at i9 389..406
 b10:
   address a48 at i9 417..437
   drop a48 t7 at i9 417..437
-  drop a23 t110 at i9 417..437
+  drop a23 t114 at i9 417..437
   propagate at i9 417..437
 b11:
   address a49 at i9 456..479
   drop a49 t7 at i9 456..479
   address a50 at i9 456..479
   drop a50 t7 at i9 456..479
-  drop a23 t110 at i9 456..479
+  drop a23 t114 at i9 456..479
   propagate at i9 456..479
 b12:
   address a51 at i9 349..498
-  drop a51 t108 at i9 349..498
+  drop a51 t112 at i9 349..498
   propagate at i9 349..498
 b13:
   address a52 at i9 349..498
-  call f66 g62 (&a52) fail b12 cold at i9 349..498
+  call f68 g64 (&a52) fail b12 cold at i9 349..498
   jump b14 at i9 349..498
 b14:
   address a53 at i9 349..498
@@ -3734,13 +3805,13 @@ b14:
   address a55 at i9 349..498
   address a56 at i9 349..498
   v54: ptr = read a56 at i9 349..498
-  v55: u64 = held_size t108 at i9 349..498
+  v55: u64 = held_size t112 at i9 349..498
   v56: u64 = wrapping_mul v53, v55 at i9 349..498
   address a57 at i9 349..498
   v57: ptr = pointer a57 at i9 349..498
   address a58 at i9 349..498
   address a59 at i9 349..498
-  v58: u64 = held_size t108 at i9 349..498
+  v58: u64 = held_size t112 at i9 349..498
   copy a58, a59, v58 at i9 349..498
   jump b15 at i9 349..498
 b15:
@@ -3760,7 +3831,7 @@ b16:
   address a66 at i9 375..497
   address a67 at i9 375..497
   v63: ptr = read a67 at i9 375..497
-  v64: u64 = held_size t108 at i9 375..497
+  v64: u64 = held_size t112 at i9 375..497
   v65: u64 = wrapping_mul v62, v64 at i9 375..497
   address a68 at i9 375..497
   v66: ptr = pointer a68 at i9 375..497
@@ -3816,62 +3887,64 @@ fn f41 = n38 g36 extern
 fn f42 = n39 g37 extern
 fn f43 = n40 g38 extern
 fn f44 = n41 g39 extern
-fn f45 = n42 g6 extern
-fn f46 = n43 g40 extern
-fn f47 = n44 g41 extern
+fn f45 = n42 g40 extern
+fn f46 = n43 g41 extern
+fn f47 = n44 g6 extern
 fn f48 = n45 g42 extern
 fn f49 = n46 g43 extern
 fn f50 = n47 g44 extern
 fn f51 = n48 g45 extern
 fn f52 = n49 g46 extern
-fn f53 = n50 g6 extern
-fn f54 = n51 g47 extern
-fn f55 = n52 g48 extern
+fn f53 = n50 g47 extern
+fn f54 = n51 g48 extern
+fn f55 = n52 g6 extern
 fn f56 = n53 g49 extern
-fn f57 = n54 g6 extern
-fn f58 = n55 g50 extern
-fn f59 = n56 g51 extern
+fn f57 = n54 g50 extern
+fn f58 = n55 g51 extern
+fn f59 = n56 g6 extern
 fn f60 = n57 g52 extern
-fn f61 = n64 g57 {
+fn f61 = n58 g53 extern
+fn f62 = n59 g54 extern
+fn f63 = n66 g59 {
   slot s0 = u64
-  slot s1 = t115
-  slot s2 = t113
+  slot s1 = t119
+  slot s2 = t117
   slot s3 = u64
   slot s4 = u64
-  slot s5 = t115
-  slot s6 = t116
+  slot s5 = t119
+  slot s6 = t120
   slot s7 = t7
   addr a0 = s0 : u64
-  addr a1 = s1 : t115
+  addr a1 = s1 : t119
   addr a2 = v1 : t7
-  addr a3 = v4 : t115
-  addr a4 = v4 : t115
-  addr a5 = a4 case 1 0 : t116
-  addr a6 = v4 : t115
-  addr a7 = a6 case 1 0 : t116
-  addr a8 = v9 : t116
+  addr a3 = v4 : t119
+  addr a4 = v4 : t119
+  addr a5 = a4 case 1 0 : t120
+  addr a6 = v4 : t119
+  addr a7 = a6 case 1 0 : t120
+  addr a8 = v9 : t120
   addr a9 = a8 field 1 : u64
-  addr a10 = v9 : t116
+  addr a10 = v9 : t120
   addr a11 = a10 field 0 : char
-  addr a12 = s2 : t113
-  addr a13 = v1 : t113
-  addr a14 = v15 : t113
+  addr a12 = s2 : t117
+  addr a13 = v1 : t117
+  addr a14 = v15 : t117
   addr a15 = a14 field 0 seq len : u64
   addr a16 = s3 : u64
   addr a17 = s4 : u64
-  addr a18 = v15 : t113
-  addr a19 = v24 : t113
+  addr a18 = v15 : t117
+  addr a19 = v24 : t117
   addr a20 = a19 field 0 seq len : u64
-  addr a21 = v24 : t113
+  addr a21 = v24 : t117
   addr a22 = a21 field 0 seq data : ptr
   addr a23 = v27 index v23 : u8
-  addr a24 = s5 : t115
+  addr a24 = s5 : t119
   addr a25 = v1 : t7
-  addr a26 = v37 : t115
-  addr a27 = a26 case 1 0 : t116
-  addr a28 = s6 : t116
-  addr a29 = v41 : t116
-  addr a30 = v43 : t116
+  addr a26 = v37 : t119
+  addr a27 = a26 case 1 0 : t120
+  addr a28 = s6 : t120
+  addr a29 = v41 : t120
+  addr a30 = v43 : t120
   addr a31 = a30 field 0 : char
   addr a32 = s7 : t7
   addr a33 = v1 : t7
@@ -3890,7 +3963,7 @@ b1:
   live s1 at i11 102..127
   address a1 at i11 102..127
   address a2 at i11 102..127
-  call f62 g61 (&a1, &a2, v3) at i11 102..127
+  call f64 g63 (&a1, &a2, v3) at i11 102..127
   v4: ptr = pointer a1 at i11 102..127
   address a3 at i11 84..99
   v5: u32 = case a3 at i11 84..99
@@ -3911,7 +3984,7 @@ b2:
   address a11 at i11 89..98
   v11: char = read a11 at i11 89..98
   step at i11 142..163
-  v12: bool = call f71 g70 (v11) at i11 142..163
+  v12: bool = call f73 g72 (v11) at i11 142..163
   v13: bool = not v12 at i11 141..163
   branch v13, b3, b18 at i11 141..163 decision
 b3:
@@ -3922,7 +3995,7 @@ b4:
   live s2 at i11 230..248
   address a12 at i11 230..248
   address a13 at i11 230..248
-  v14: u64 = held_size t113 at i11 230..248
+  v14: u64 = held_size t117 at i11 230..248
   copy a12, a13, v14 at i11 230..248
   v15: ptr = pointer a12 at i11 230..248
   step at i11 266..277
@@ -3981,7 +4054,7 @@ b10:
   live s5 at i11 428..453
   address a24 at i11 428..453
   address a25 at i11 428..453
-  call f62 g61 (&a24, &a25, v36) at i11 428..453
+  call f64 g63 (&a24, &a25, v36) at i11 428..453
   v37: ptr = pointer a24 at i11 428..453
   step at i11 414..454
   builtin_use core@1/option/unwrap at i11 414..454
@@ -3996,14 +4069,14 @@ b11:
   live s6 at i11 414..454
   address a28 at i11 414..454
   address a29 at i11 414..454
-  v42: u64 = held_size t116 at i11 414..454
+  v42: u64 = held_size t120 at i11 414..454
   copy a28, a29, v42 at i11 414..454
   v43: ptr = pointer a28 at i11 414..454
   address a30 at i11 405..411
   address a31 at i11 405..411
   v44: char = read a31 at i11 405..411
   step at i11 467..488
-  v45: bool = call f71 g70 (v44) at i11 467..488
+  v45: bool = call f73 g72 (v44) at i11 467..488
   v46: bool = not v45 at i11 466..488
   branch v46, b12, b14 at i11 466..488 decision
 b12:
@@ -4015,7 +4088,7 @@ b13:
   live s7 at i11 545..568
   address a32 at i11 545..568
   address a33 at i11 545..568
-  call f70 g69 (&a32, &a33, v47, v48) at i11 545..568
+  call f72 g71 (&a32, &a33, v47, v48) at i11 545..568
   v49: ptr = pointer a32 at i11 545..568
   address a34 at i11 44..570
   address a35 at i11 44..570
@@ -4044,51 +4117,51 @@ b19:
 b20:
   jump b4 at i11 74..217
 }
-fn f62 = n65 g61 {
-  slot s0 = t113
+fn f64 = n67 g63 {
+  slot s0 = t117
   slot s1 = u32
-  slot s2 = t139
-  addr a0 = v0 : t115
-  addr a1 = s0 : t113
-  addr a2 = v1 : t113
-  addr a3 = v4 : t113
+  slot s2 = t143
+  addr a0 = v0 : t119
+  addr a1 = s0 : t117
+  addr a2 = v1 : t117
+  addr a3 = v4 : t117
   addr a4 = a3 field 0 seq len : u64
-  addr a5 = v4 : t113
-  addr a6 = v8 : t113
+  addr a5 = v4 : t117
+  addr a6 = v8 : t117
   addr a7 = a6 field 0 seq len : u64
-  addr a8 = v8 : t113
+  addr a8 = v8 : t117
   addr a9 = a8 field 0 seq data : ptr
   addr a10 = v11 index v2 : u8
-  addr a11 = v4 : t113
-  addr a12 = v17 : t113
+  addr a11 = v4 : t117
+  addr a12 = v17 : t117
   addr a13 = a12 field 0 seq len : u64
-  addr a14 = v17 : t113
+  addr a14 = v17 : t117
   addr a15 = a14 field 0 seq data : ptr
   addr a16 = v20 index v5 : u8
   addr a17 = s1 : u32
-  addr a18 = v4 : t113
-  addr a19 = v34 : t113
+  addr a18 = v4 : t117
+  addr a19 = v34 : t117
   addr a20 = a19 field 0 seq len : u64
-  addr a21 = v34 : t113
+  addr a21 = v34 : t117
   addr a22 = a21 field 0 seq data : ptr
   addr a23 = v37 index v33 : u8
-  addr a24 = v4 : t113
-  addr a25 = v50 : t113
+  addr a24 = v4 : t117
+  addr a25 = v50 : t117
   addr a26 = a25 field 0 seq len : u64
-  addr a27 = v50 : t113
+  addr a27 = v50 : t117
   addr a28 = a27 field 0 seq data : ptr
   addr a29 = v53 index v49 : u8
-  addr a30 = v4 : t113
-  addr a31 = v66 : t113
+  addr a30 = v4 : t117
+  addr a31 = v66 : t117
   addr a32 = a31 field 0 seq len : u64
-  addr a33 = v66 : t113
+  addr a33 = v66 : t117
   addr a34 = a33 field 0 seq data : ptr
   addr a35 = v69 index v65 : u8
-  addr a36 = a0 case 1 0 : t116
-  addr a37 = v78 : t116
-  addr a38 = s2 : t139
+  addr a36 = a0 case 1 0 : t120
+  addr a37 = v78 : t120
+  addr a38 = s2 : t143
   addr a39 = a38 case 1 0 : char
-  addr a40 = v82 : t139
+  addr a40 = v82 : t143
   addr a41 = a40 case 1 0 : char
   addr a42 = a37 field 0 : char
   addr a43 = a37 field 1 : u64
@@ -4098,7 +4171,7 @@ b0(v0: ptr, v1: ptr, v2: u64):
   live s0 at i5 84..102
   address a1 at i5 84..102
   address a2 at i5 84..102
-  v3: u64 = held_size t113 at i5 84..102
+  v3: u64 = held_size t117 at i5 84..102
   copy a1, a2, v3 at i5 84..102
   v4: ptr = pointer a1 at i5 84..102
   builtin_use core@1/list/len at i5 115..126
@@ -4359,24 +4432,24 @@ b47:
 b48:
   raise bounds at i5 228..233
 }
-fn f63 = n61 g58 extern
-fn f64 = n62 g59 extern
 fn f65 = n63 g60 extern
-fn f66 = n66 g62 {
-  addr a0 = v0 : t137
-  addr a1 = v1 : t137
+fn f66 = n64 g61 extern
+fn f67 = n65 g62 extern
+fn f68 = n68 g64 {
+  addr a0 = v0 : t141
+  addr a1 = v1 : t141
   addr a2 = a1 field 0 seq len : u64
-  addr a3 = v1 : t137
+  addr a3 = v1 : t141
   addr a4 = a3 field 0 seq cap : u64
-  addr a5 = v1 : t137
-  addr a6 = v1 : t137
+  addr a5 = v1 : t141
+  addr a6 = v1 : t141
   addr a7 = a6 field 0 seq data : ptr
   addr a8 = v51 : u8
   addr a9 = v48 : u8
   addr a10 = v1 byte v53 : u64
-  addr a11 = v1 : t137
+  addr a11 = v1 : t141
   addr a12 = a11 field 0 seq data : ptr
-  addr a13 = v1 : t137
+  addr a13 = v1 : t141
   addr a14 = a13 field 0 seq cap : u64
 b0(v0: ptr):
   address a0 at i2 28..54
@@ -4389,13 +4462,13 @@ b0(v0: ptr):
   address a3 at i2 34..52
   address a4 at i2 34..52
   v4: u64 = read a4 at i2 34..52
-  v5: u64 = call rt.byte_capacity[t137] g63 (v4) at i2 34..52
+  v5: u64 = call rt.byte_capacity[t141] g65 (v4) at i2 34..52
   v6: u64, v7: bool = checked_add v3, v2 at i2 34..52
   v8: bool = gt v6, v5 at i2 34..52
   v9: bool = bitor v8, v7 at i2 34..52
   branch v9, b1 cold, b6 at i2 34..52
 b1:
-  v10: u64 = held_size t108 at i2 34..52
+  v10: u64 = held_size t112 at i2 34..52
   v11: u64 = const 0 at i2 34..52
   v12: bool = eq v10, v11 at i2 34..52
   jump b2 at i2 34..52
@@ -4408,7 +4481,7 @@ b2:
   v19: u64 = max v6, v15 at i2 34..52
   v20: u64 = max v19, v16 at i2 34..52
   v21: u64 = const 136 at i2 34..52
-  v22: u64 = held_size t108 at i2 34..52
+  v22: u64 = held_size t112 at i2 34..52
   v23: u64, v24: bool = checked_mul v20, v21 at i2 34..52
   v25: u64 = const 7 at i2 34..52
   v26: u64, v27: bool = checked_add v23, v25 at i2 34..52
@@ -4443,7 +4516,7 @@ b7:
 b8(v46: u64, v47: u64):
   raise capacity v46, v47 at i2 34..52
 b9:
-  v48: ptr, v49: u64 = alloc for seq t108 v34 align 8 charge v33 overflow v31 at i2 34..52
+  v48: ptr, v49: u64 = alloc for seq t112 v34 align 8 charge v33 overflow v31 at i2 34..52
   v50: bool = ne v48, v36 at i2 34..52
   branch v50, b10, b13 at i2 34..52
 b10:
@@ -4461,7 +4534,7 @@ b12:
   v53: u64 = const 16 at i2 34..52
   address a10 at i2 34..52
   v54: u64 = read a10 at i2 34..52
-  call rt.release_static_bytes g64 (v54) at i2 34..52
+  call rt.release_static_bytes g66 (v54) at i2 34..52
   address a11 at i2 34..52
   address a12 at i2 34..52
   store a12, v48 at i2 34..52
@@ -4474,21 +4547,21 @@ b13:
 b14:
   jump b4(v29) at i2 34..52
 }
-fn f67 = n67 g65 {
-  addr a0 = v0 : t113
-  addr a1 = v2 : t113
+fn f69 = n69 g67 {
+  addr a0 = v0 : t117
+  addr a1 = v2 : t117
   addr a2 = a1 field 0 seq len : u64
-  addr a3 = v2 : t113
+  addr a3 = v2 : t117
   addr a4 = a3 field 0 seq cap : u64
-  addr a5 = v2 : t113
-  addr a6 = v2 : t113
+  addr a5 = v2 : t117
+  addr a6 = v2 : t117
   addr a7 = a6 field 0 seq data : ptr
   addr a8 = v51 : u8
   addr a9 = v48 : u8
   addr a10 = v2 byte v53 : u64
-  addr a11 = v2 : t113
+  addr a11 = v2 : t117
   addr a12 = a11 field 0 seq data : ptr
-  addr a13 = v2 : t113
+  addr a13 = v2 : t117
   addr a14 = a13 field 0 seq cap : u64
 b0(v0: ptr, v1: u64):
   address a0 at i3 48..83
@@ -4500,13 +4573,13 @@ b0(v0: ptr, v1: u64):
   address a3 at i3 54..81
   address a4 at i3 54..81
   v4: u64 = read a4 at i3 54..81
-  v5: u64 = call rt.byte_capacity[t113] g63 (v4) at i3 54..81
+  v5: u64 = call rt.byte_capacity[t117] g65 (v4) at i3 54..81
   v6: u64, v7: bool = checked_add v3, v1 at i3 54..81
   v8: bool = gt v6, v5 at i3 54..81
   v9: bool = bitor v8, v7 at i3 54..81
   branch v9, b1 cold, b6 at i3 54..81
 b1:
-  v10: u64 = held_size t138 at i3 54..81
+  v10: u64 = held_size t142 at i3 54..81
   v11: u64 = const 0 at i3 54..81
   v12: bool = eq v10, v11 at i3 54..81
   jump b2 at i3 54..81
@@ -4519,7 +4592,7 @@ b2:
   v19: u64 = max v6, v15 at i3 54..81
   v20: u64 = max v19, v16 at i3 54..81
   v21: u64 = const 1 at i3 54..81
-  v22: u64 = held_size t138 at i3 54..81
+  v22: u64 = held_size t142 at i3 54..81
   v23: u64, v24: bool = checked_mul v20, v21 at i3 54..81
   v25: u64 = const 7 at i3 54..81
   v26: u64, v27: bool = checked_add v23, v25 at i3 54..81
@@ -4572,7 +4645,7 @@ b12:
   v53: u64 = const 16 at i3 54..81
   address a10 at i3 54..81
   v54: u64 = read a10 at i3 54..81
-  call rt.release_static_bytes g64 (v54) at i3 54..81
+  call rt.release_static_bytes g66 (v54) at i3 54..81
   address a11 at i3 54..81
   address a12 at i3 54..81
   store a12, v48 at i3 54..81
@@ -4585,53 +4658,53 @@ b13:
 b14:
   jump b4(v29) at i3 54..81
 }
-fn f68 = n68 g66 {
-  slot s0 = t113
-  slot s1 = t113
-  slot s2 = t113
+fn f70 = n70 g68 {
+  slot s0 = t117
+  slot s1 = t117
+  slot s2 = t117
   slot s3 = bool
-  slot s4 = t113
+  slot s4 = t117
   addr a0 = v0 : t7
-  addr a1 = s0 : t113
-  addr a2 = v1 : t113
-  addr a3 = v3 : t113
+  addr a1 = s0 : t117
+  addr a2 = v1 : t117
+  addr a3 = v3 : t117
   addr a4 = a3 field 0 seq len : u64
-  addr a5 = s1 : t113
-  addr a6 = v8 : t113
+  addr a5 = s1 : t117
+  addr a6 = v8 : t117
   addr a7 = a6 field 0 seq data : ptr
-  addr a8 = v8 : t113
+  addr a8 = v8 : t117
   addr a9 = a8 field 0 seq len : u64
-  addr a10 = v8 : t113
+  addr a10 = v8 : t117
   addr a11 = a10 field 0 seq cap : u64
-  addr a12 = s2 : t113
-  addr a13 = v10 : t113
+  addr a12 = s2 : t117
+  addr a13 = v10 : t117
   addr a14 = s3 : bool
-  addr a15 = v13 : t113
+  addr a15 = v13 : t117
   addr a16 = a15 field 0 seq len : u64
-  addr a17 = v3 : t113
+  addr a17 = v3 : t117
   addr a18 = a17 field 0 seq len : u64
-  addr a19 = v13 : t113
+  addr a19 = v13 : t117
   addr a20 = a19 field 0 seq len : u64
-  addr a21 = v13 : t113
+  addr a21 = v13 : t117
   addr a22 = a21 field 0 seq cap : u64
-  addr a23 = v13 : t113
-  addr a24 = v13 : t113
+  addr a23 = v13 : t117
+  addr a24 = v13 : t117
   addr a25 = a24 field 0 seq data : ptr
   addr a26 = v28 byte v30 : u8
-  addr a27 = v3 : t113
+  addr a27 = v3 : t117
   addr a28 = a27 field 0 seq data : ptr
   addr a29 = v32 : u8
   addr a30 = v31 : u8
-  addr a31 = v13 : t113
+  addr a31 = v13 : t117
   addr a32 = a31 field 0 seq len : u64
-  addr a33 = s4 : t113
-  addr a34 = v37 : t113
+  addr a33 = s4 : t117
+  addr a34 = v37 : t117
   addr a35 = v39 : t7
-  addr a36 = v57 : t113
+  addr a36 = v57 : t117
   addr a37 = a36 field 0 seq data : ptr
-  addr a38 = v57 : t113
+  addr a38 = v57 : t117
   addr a39 = a38 field 0 seq len : u64
-  addr a40 = v57 : t113
+  addr a40 = v57 : t117
   addr a41 = a40 field 0 seq cap : u64
 b0(v0: ptr, v1: ptr):
   address a0 at i4 33..217
@@ -4639,7 +4712,7 @@ b0(v0: ptr, v1: ptr):
   live s0 at i4 49..67
   address a1 at i4 49..67
   address a2 at i4 49..67
-  v2: u64 = held_size t113 at i4 49..67
+  v2: u64 = held_size t117 at i4 49..67
   copy a1, a2, v2 at i4 49..67
   v3: ptr = pointer a1 at i4 49..67
   builtin_use core@1/list/len at i4 152..165
@@ -4671,7 +4744,7 @@ b2:
   live s2 at i4 122..123
   address a12 at i4 122..123
   address a13 at i4 122..123
-  v11: u64 = held_size t113 at i4 122..123
+  v11: u64 = held_size t117 at i4 122..123
   copy a12, a13, v11 at i4 122..123
   live s3 at i4 122..123
   address a14 at i4 122..123
@@ -4691,23 +4764,23 @@ b2:
   address a21 at i4 171..194
   address a22 at i4 171..194
   v17: u64 = read a22 at i4 171..194
-  v18: u64 = call rt.byte_capacity[t113] g63 (v17) at i4 171..194
+  v18: u64 = call rt.byte_capacity[t117] g65 (v17) at i4 171..194
   v19: u64, v20: bool = checked_add v16, v15 at i4 171..194
   v21: bool = gt v19, v18 at i4 171..194
   branch v21, b3 cold, b5 at i4 171..194
 b3:
   address a23 at i4 171..194
-  call f67 g65 (&a23, v15) fail b4 cold at i4 171..194
+  call f69 g67 (&a23, v15) fail b4 cold at i4 171..194
   jump b5 at i4 171..194
 b4:
-  drop a12 t113 at i4 171..194
+  drop a12 t117 at i4 171..194
   propagate at i4 171..194
 b5:
   v22: u64 = const 1 at i4 171..194
   v23: u64 = saturating_mul v15, v22 at i4 171..194
   v24: u64 = const 12 at i4 171..194
   v25: u64 = const 0 at i4 171..194
-  call rt.work_steps g67 (v23, v24, v25) fail b4 at i4 171..194
+  call rt.work_steps g69 (v23, v24, v25) fail b4 at i4 171..194
   v26: u64 = const 0 at i4 171..194
   v27: bool = ne v15, v26 at i4 171..194
   branch v27, b6, b7 at i4 171..194
@@ -4739,7 +4812,7 @@ b7:
   live s4 at i4 208..214
   address a33 at i4 208..214
   address a34 at i4 208..214
-  v38: u64 = held_size t113 at i4 208..214
+  v38: u64 = held_size t117 at i4 208..214
   copy a33, a34, v38 at i4 208..214
   v39: ptr = pointer a33 at i4 208..214
   builtin_use core@1/string/of_bytes at i4 199..215
@@ -4783,47 +4856,47 @@ b12:
 b13:
   jump b10(v49) at i4 133..166
 }
-fn f69 = n69 g68 extern
-fn f70 = n70 g69 {
-  slot s0 = t113
-  slot s1 = t113
+fn f71 = n71 g70 extern
+fn f72 = n72 g71 {
+  slot s0 = t117
+  slot s1 = t117
   slot s2 = t7
-  addr a0 = s0 : t113
-  addr a1 = v1 : t113
-  addr a2 = v5 : t113
+  addr a0 = s0 : t117
+  addr a1 = v1 : t117
+  addr a2 = v5 : t117
   addr a3 = a2 field 0 seq len : u64
-  addr a4 = v5 : t113
+  addr a4 = v5 : t117
   addr a5 = a4 field 0 seq data : ptr
   addr a6 = v7 byte v12 : u8
-  addr a7 = s1 : t113
-  addr a8 = v15 : t113
+  addr a7 = s1 : t117
+  addr a8 = v15 : t117
   addr a9 = a8 field 0 seq data : ptr
-  addr a10 = v15 : t113
+  addr a10 = v15 : t117
   addr a11 = a10 field 0 seq cap : u64
-  addr a12 = v15 : t113
+  addr a12 = v15 : t117
   addr a13 = a12 field 0 seq len : u64
-  addr a14 = v5 : t113
+  addr a14 = v5 : t117
   addr a15 = a14 field 0 seq len : u64
-  addr a16 = v5 : t113
-  addr a17 = v18 : t113
+  addr a16 = v5 : t117
+  addr a17 = v18 : t117
   addr a18 = a17 field 0 seq len : u64
-  addr a19 = v18 : t113
+  addr a19 = v18 : t117
   addr a20 = a19 field 0 seq data : ptr
   addr a21 = v21 index v2 : u8
-  addr a22 = v5 : t113
-  addr a23 = v29 : t113
+  addr a22 = v5 : t117
+  addr a23 = v29 : t117
   addr a24 = a23 field 0 seq len : u64
-  addr a25 = v29 : t113
+  addr a25 = v29 : t117
   addr a26 = a25 field 0 seq data : ptr
   addr a27 = v32 index v16 : u8
   addr a28 = s2 : t7
   addr a29 = v15 : t7
   addr a30 = v0 : t7
   addr a31 = v35 : t7
-  addr a32 = v5 : t113
-  addr a33 = v38 : t113
+  addr a32 = v5 : t117
+  addr a33 = v38 : t117
   addr a34 = a33 field 0 seq len : u64
-  addr a35 = v38 : t113
+  addr a35 = v38 : t117
   addr a36 = a35 field 0 seq data : ptr
   addr a37 = v41 index v3 : u8
 b0(v0: ptr, v1: ptr, v2: u64, v3: u64):
@@ -4831,7 +4904,7 @@ b0(v0: ptr, v1: ptr, v2: u64, v3: u64):
   live s0 at i6 85..103
   address a0 at i6 85..103
   address a1 at i6 85..103
-  v4: u64 = held_size t113 at i6 85..103
+  v4: u64 = held_size t117 at i6 85..103
   copy a0, a1, v4 at i6 85..103
   v5: ptr = pointer a0 at i6 85..103
   builtin_use core@1/list/slice at i6 169..190
@@ -4955,7 +5028,7 @@ b16:
 b17:
   raise bounds at i6 169..190
 }
-fn f71 = n71 g70 {
+fn f73 = n73 g72 {
 b0(v0: char):
   stack_check at i7 38..342
   step at i7 55..69
@@ -5041,18 +5114,18 @@ b25:
   v40: bool = eq v1, v39 at i7 174..186
   jump b8(v40) at i7 174..186
 }
-fn f72 = n72 g71 {
+fn f74 = n74 g73 {
   slot s0 = t60
-  addr a0 = v0 : t109
+  addr a0 = v0 : t113
   addr a1 = a0 field 0 : t7
   addr a2 = v2 : t7
-  addr a3 = v1 : t109
+  addr a3 = v1 : t113
   addr a4 = a3 field 0 : t7
   addr a5 = v3 : t7
   addr a6 = v4 : t7
   addr a7 = a0 field 1 : t60
   addr a8 = v6 : t60
-  addr a9 = v1 : t109
+  addr a9 = v1 : t113
   addr a10 = a9 field 1 : t60
   addr a11 = v7 : t60
   addr a12 = s0 : t60
@@ -5071,7 +5144,7 @@ b0(v0: ptr, v1: ptr):
   v4: ptr = pointer a5 at i8 63..73
   step at i8 51..74
   address a6 at i8 51..74
-  call f68 g66 (&a2, &a6) at i8 51..74
+  call f70 g68 (&a2, &a6) at i8 51..74
   v5: ptr = pointer a2 at i8 51..74
   address a7 at i8 85..94
   v6: ptr = pointer a7 at i8 85..94

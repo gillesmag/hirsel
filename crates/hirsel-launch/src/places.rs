@@ -2,7 +2,7 @@
 //! services"): the installed `places_harness` helper, which keeps one session's classes
 //! and children in the platform host's own catalog code, and one connection to it per run.
 use std::{
-    io::{self, BufRead as _, BufReader},
+    io::{self, BufRead as _, BufReader, Write as _},
     os::{
         fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd},
         unix::{net::UnixStream, process::CommandExt as _},
@@ -18,16 +18,16 @@ pub struct Harness {
 
 impl Harness {
     /// Start `helper` in a fresh directory and wait until it listens.
-    pub fn start(helper: &Path) -> io::Result<Self> {
+    pub fn start(helper: &Path, key: &[u8], body: &[u8]) -> io::Result<Self> {
         let dir = std::env::temp_dir().join(format!(
             "hirsel-places-{}-{}",
             std::process::id(),
             hirsel_core_ids::hex::encode(&nonce()?)
         ));
         std::fs::create_dir(&dir)?;
-        let mut child = match Command::new(helper)
+        let child = match Command::new(helper)
             .current_dir(&dir)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
         {
@@ -40,11 +40,22 @@ impl Harness {
                 ));
             }
         };
+        let mut harness = Self { helper: child, dir };
+        // std.codec's (Bytes, Bytes). Closing stdin ends the helper's startup input.
+        {
+            let mut input = harness.helper.stdin.take().expect("piped stdin");
+            for field in [key, body] {
+                let len = u32::try_from(field.len()).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "place seed field exceeds u32")
+                })?;
+                input.write_all(&len.to_le_bytes())?;
+                input.write_all(field)?;
+            }
+        }
         let mut line = String::new();
-        let ready = BufReader::new(child.stdout.take().expect("piped stdout"))
+        let ready = BufReader::new(harness.helper.stdout.take().expect("piped stdout"))
             .read_line(&mut line)
             .is_ok_and(|_| line == "ready\n");
-        let harness = Self { helper: child, dir };
         if !ready {
             return Err(io::Error::other(
                 "the places harness ended before it listened",

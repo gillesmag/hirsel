@@ -168,8 +168,16 @@ pub fn private_directory(path: &str) -> bool {
         .all(|c| matches!(c, Component::CurDir | Component::Normal(_)))
 }
 
+/// The catalog inputs for a test run's class child.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+pub struct PlaceSeed {
+    pub key: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
 #[derive(Clone, serde::Serialize)]
 struct Run {
+    place_seed: Option<PlaceSeed>,
     limit: u64,
     grants: Grants,
 }
@@ -187,7 +195,11 @@ impl TestRuns {
     /// The command line's configuration, for a package that declares none.
     pub fn given(limit: u64, grants: Grants) -> Self {
         Self {
-            package: Run { limit, grants },
+            package: Run {
+                limit,
+                grants,
+                place_seed: None,
+            },
             named: BTreeMap::new(),
         }
     }
@@ -195,6 +207,10 @@ impl TestRuns {
     pub fn for_test(&self, test: &DefPath) -> (u64, &Grants) {
         let run = self.named.get(test).unwrap_or(&self.package);
         (run.limit, &run.grants)
+    }
+
+    pub fn place_seed(&self, test: &DefPath) -> Option<&PlaceSeed> {
+        self.named.get(test)?.place_seed.as_ref()
     }
 
     /// A configuration naming a test the package does not have is refused.
@@ -255,6 +271,7 @@ impl TestRuns {
     fn from_config(config: &cfg::Tests, path: &Path) -> io::Result<Self> {
         let refuse = |message: String| io::Error::other(format!("{}: {message}", path.display()));
         let package = Run {
+            place_seed: None,
             limit: config
                 .root_limit
                 .map(|value| hirsel_config_schema::launch::TEST_ROOT.check(value))
@@ -292,6 +309,10 @@ impl TestRuns {
             named.insert(
                 test,
                 Run {
+                    place_seed: run.place_seed.as_ref().map(|seed| PlaceSeed {
+                        key: seed.key.clone(),
+                        body: seed.body.clone(),
+                    }),
                     limit: run
                         .root_limit
                         .map(|value| hirsel_config_schema::launch::TEST_RUN_ROOT.check(value))

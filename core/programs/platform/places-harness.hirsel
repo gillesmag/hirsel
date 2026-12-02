@@ -7,8 +7,8 @@
 // The class of a request is the Hub's `Places` parameter at the request's position,
 // approved at its first request. A child is registered and never
 // started: there is no Front, so `Reach.base` is the child's Front route alone. A run that
-// holds a `places.Seed` is itself the child of the Hub's class `seed` under the empty
-// application key with empty seed bytes, and its seed request answers that child's seed
+// holds a `places.Seed` is itself the child of the Hub's class `seed` under the key and
+// seed supplied at startup, and its seed request answers from that child's row
 // (`platform.harness_seed`). Every class it approves is fixed, so `publish` answers
 // `Denied("the class is not open")`, and `upgrade` and every call through `places.on`
 // answer `Denied`, as a host answers them for a fixed class (launch.md "Open classes").
@@ -145,12 +145,13 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option
 
 // The answer to one request frame. The harness registers children and starts none, so it
 // carries out no launcher request the catalog decides.
-fn answer(mut h: platform.Host, mut approved: List[u64], frame: Bytes) -> Bytes waits {
+fn answer(mut h: platform.Host, mut approved: List[u64], seed: (Bytes, Bytes), frame: Bytes) ->
+    Bytes waits {
     let Some(take f) = platform.place_frame(frame) else {
         return platform.place_unavailable()
     }
     if let AskSeed = f.ask {
-        return platform.harness_seed(mut h, seed_class())
+        return platform.harness_seed(mut h, seed_class(), seed.0, seed.1)
     }
     let Some(class) = class_at(mut h, mut approved, f.param) else {
         return platform.place_unavailable()
@@ -159,7 +160,17 @@ fn answer(mut h: platform.Host, mut approved: List[u64], frame: Bytes) -> Bytes 
     platform.place_serve(mut h, class, "", f, mut decided)
 }
 
-pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, out: Stdout) -> Result[(), Exit] waits {
+pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdout) -> Result[(),
+    Exit] waits {
+    let mut bytes_in: Bytes = list.new()
+    if let Error(_) = std.io.read_all(input, mut bytes_in) {
+        return Error(Exit(status: 74u8))
+    }
+    let codec: std.codec.Codec[(Bytes, Bytes)] = std.codec.of()
+    let seed = match std.codec.decode(codec, bytes_in) {
+        Ok(take pair) => take pair,
+        Error(_) => return Error(Exit(status: 65u8)),
+    }
     let db = match store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
         store.default_settings())) {
         Ok(take db) => take db,
@@ -202,7 +213,7 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, out: Stdout) -> Result[
                 }
             },
             Asked(take frame, take reply) => {
-                let _ = channel.send(reply, answer(mut h, mut approved, frame))
+                let _ = channel.send(reply, answer(mut h, mut approved, seed, frame))
             },
         }
     }

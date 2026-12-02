@@ -257,7 +257,7 @@ impl Supervisor<'_> {
             let helper = crate::operator_cli::installed("places_harness")?;
             let _ = self
                 .places
-                .set(hirsel_launch::places::Harness::start(&helper)?);
+                .set(hirsel_launch::places::Harness::start(&helper, &[], &[])?);
         }
         Ok(self.places.get())
     }

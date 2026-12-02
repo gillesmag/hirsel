@@ -3490,16 +3490,20 @@ operation for the classes of that group only, whatever the request says. A class
 read from the same service at startup. `hirsel dev` and `hirsel test` supply a harness
 provider, the installation's `places_harness` helper, which keeps the classes and their
 children in memory with the platform host's own catalog code, under the rules of "Place
-classes" below. `hirsel test` grants each `Places` parameter of a test itself and starts
-a harness for each run that has one, so a test never sees another test's Places. `hirsel dev` starts one for the session, the first time
-an image needs it, and gives each start of the program a new stream to it, so the
-session's Places outlive a restart. The class of a request is the program's `Places`
-parameter at its position, approved at its first request. The harness registers a Place
-and never starts it: `Reach.base` is the Place's Front route alone. A run that declares
-a `places.Seed` is itself a class child of its harness: the child of the harness's class
-`seed` under the empty application key, with empty seed bytes, registered by the catalog's
-`ensure` at its first seed request, so every start of it reads the same seed. `hirsel run` and `hirsel launcher run` supply no
-`places` service, so a program with a `Places` or `Seed` parameter does not start there.
+classes" below. Each test with a `Places` or `places.Seed` parameter gets its own harness,
+so a test never sees another test's Places. `hirsel dev` starts a harness the first time
+an image needs one. Each start of the program gets a new stream to it, so the session's
+Places outlive a restart. The class of a request is the program's `Places` parameter at
+its position, approved at its first request. The harness registers each Place and never
+starts it. Its `Reach.base` is the Place's Front route alone.
+
+A run that declares a `places.Seed` is a child of the harness's class `seed`. A test can
+choose its application key and seed bytes in its named `TestRun` in `hirsel.hcfg`, for
+example `place_seed: Some(PlaceSeed(key: b"repo", body: b"seed"))`. Both byte strings
+are empty when the field is omitted and in dev sessions. At the first seed request the
+harness registers the child with the catalog's `ensure`. Every start reads that row.
+`hirsel run` and `hirsel launcher run` supply no `places` service, so a program with a
+`Places` or `Seed` parameter does not start there.
 For this service the line ends `; run it under a platform host, hirsel dev or hirsel test`.
 
 The other descriptors a launcher may pass (the serving lifecycle endpoint, socket
