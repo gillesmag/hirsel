@@ -1,0 +1,172 @@
+// The Edge Front's HTTP/2 path for tools/tests/h2spec_gate.py: the TLS edge offering ALPN
+// ["h2", "http/1.1"] for `localhost` on 127.0.0.1, handing each connection to a Front
+// group, whose Place serves `GET /` and `POST /` through an ordinary std.router.
+// h2spec (RFC 9113 / RFC 7541) is the oracle; this program only serves.
+fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
+    let mut l = take line
+    string.push(mut l, "\n")
+    match stdout.write(out, l) {
+        Ok(()) => Ok(()),
+        Error(_) => Error(())
+    }
+}
+
+// A body longer than one DATA frame at h2spec's 1-octet windows and short of the
+// 65535-octet initial window, so flow-control cases see DATA to account.
+fn page() -> Bytes {
+    let mut body: Bytes = list.with_capacity(1024)
+    for i in 0u64 .. 1024u64 {
+        list.push(mut body, b'a' + int.narrow(i % 26u64))
+    }
+    take body
+}
+
+fn get_root(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder, _s: ()) ->
+    Result[std.http.Outcome, std.http.HandlerError] {
+    let mut reply = std.http.response(200, page(), false)?
+    std.http.header(mut reply, b"content-type", b"text/plain")?
+    Ok(Reply(take reply))
+}
+
+fn post_root(_req: std.http.Request, _scratch: Region, mut out: std.http.Responder, _s: ()) ->
+    Result[std.http.Outcome, std.http.HandlerError] waits {
+    let mut body: Bytes = list.new()
+    let _ = std.http.read_body(mut out, mut body)
+    let mut reply = std.http.response(200, page(), false)?
+    std.http.header(mut reply, b"content-type", b"text/plain")?
+    Ok(Reply(take reply))
+}
+
+fn edge_for_localhost(r: Random, clock: Clock) -> Option[runner.Edge] waits {
+    let mut raw: Bytes = list.with_capacity(32)
+    host.random(r, mut raw)
+    let Ok(take kek) = secret.seal(take raw, "wrap") else {
+        return None
+    }
+    // Keys from a host Random are opaque and cannot go under a sealed KEK; the fixture's
+    // certificate comes from a seeded virtual Random, as edge.hirsel's do.
+    let v = provide.random(5175)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let Ok(take ca_key) = secret.sign_key(P256, v, "sign(p256)", mut ca_public) else {
+        return None
+    }
+    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("h2spec fixture CA"))
+    let mut leaf_public: Bytes = list.with_capacity(65)
+    let Ok(take leaf_key) = secret.sign_key(P256, v, "tls_serve sign(p256)", mut leaf_public) else {
+        return None
+    }
+    let mut sans: List[std.x509_build.San] = list.new()
+    list.push(mut sans, Dns(string.from("localhost")))
+    let start = std.time.from_unix_ms(0)?
+    let end = std.time.from_unix_ms(4102444800000)?
+    let mut leaf: Bytes = list.new()
+    if let Error(_) = std.x509_build.leaf_p256(mut leaf, issuer, v, leaf_public, 2, string.from(
+        "localhost"), sans, start, end) {
+        return None
+    }
+    let mut chain: Bytes = list.new()
+    if let Error(_) = std.pem.write(mut chain, Certificate, leaf, 65536) {
+        return None
+    }
+    let mut wrapped: Bytes = list.with_capacity(256)
+    if let Error(_) = secret.wrap(kek, leaf_key, mut wrapped) {
+        return None
+    }
+    let mut keks: List[std.https.Kek] = list.new()
+    list.push(mut keks, std.https.Kek(generation: 1, key: secret.share(kek)))
+    let e = runner.front_edge(std.https.edge(take keks))
+    let row = std.https.Row(name: string.from("localhost"), chain: take chain,
+        key_wrap: take wrapped, kek_gen: 1, not_after_ns: 4102444800000000000u64)
+    if let Error(_) = std.https.install(runner.edge_certificates(e), take row, r, host.wall_ms(
+        clock) * 1000000u64) {
+        return None
+    }
+    let mut routes: List[runner.EdgeRoute] = list.new()
+    let mut names: List[String] = list.new()
+    list.push(mut names, string.from("localhost"))
+    list.push(mut routes, runner.EdgeRoute(names: take names, forward: EdgeHttp(clone(b"h2spec"))))
+    runner.publish_edge_routes(e, take routes)
+    Some(take e)
+}
+
+type Dispatch: send {
+    arrivals: Receiver[runner.EdgeArrival],
+    control: runner.FrontControl,
+}
+
+// The one route goes to the one group, by the protocol ALPN chose.
+fn dispatch(take job: Dispatch) waits {
+    let Dispatch(arrivals: take arrivals, control: take control) = take job
+    while let Ok(take arrival) = channel.receive(arrivals) {
+        let runner.EdgeArrival(key: _, protocol, reader: take r, writer: take w, peer, accepted) =
+            take arrival
+        let _ = match protocol {
+            EdgeHttp1 => runner.hand_front_client(control, take r, take w, peer, accepted),
+            EdgeHttp2 => runner.hand_front_h2_client(control, take r, take w, peer, accepted),
+        }
+    }
+}
+
+fn run_https(take job: (Listener, runner.Edge, runner.FrontDirectory, Sender[runner.EdgeArrival],
+    Net, Random, Clock, Tasks)) waits {
+    let (take l, take e, take directory, take handoff, n, r, clock, tasks) = take job
+    runner.serve_edge_https(take l, e, directory, handoff, n, r, clock, tasks)
+}
+
+fn run_place(take job: (std.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
+    std.router.Router[()])) -> Result[(), std.http.ServeError] waits {
+    let (take front, clock, tasks, err, take cfg, take routes) = take job
+    std.http.serve(Sessions(take front), clock, tasks, err, take cfg, take routes, ())
+}
+
+// Serves until killed; writes `listening <port>` once the edge listens.
+pub fn serve(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr) -> Result[(),
+    ()] waits {
+    let Some(take e) = edge_for_localhost(r, clock) else {
+        return Error(())
+    }
+    let mut cfg = std.http.defaults()
+    cfg.sockets_max = 16
+    cfg.conns_max = 16
+    cfg.ip_sockets_max = 16
+    cfg.http_max = 16
+    let funding = runner.FrontFunding(frame_limit: 16384u64, row_bytes: 16356u64,
+        group_bytes: 8388608u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
+        service_bytes: 262144u64)
+    let Ok((take control, take front, take _owner)) = runner.local_edge_front(tasks, clock, cfg,
+        funding) else {
+        return Error(())
+    }
+    let mut built: std.router.Builder[()] = std.router.builder()
+    if let Error(_) = std.router.add(mut built, "GET", "/", std.router.raw(get_root)) {
+        return Error(())
+    }
+    if let Error(_) = std.router.add(mut built, "POST", "/", std.router.raw(post_root)) {
+        return Error(())
+    }
+    let Ok(take routes) = std.router.build(take built) else {
+        return Error(())
+    }
+    let place = task.spawn(tasks, bytes 16777216, (take front, clock, tasks, err, clone(cfg),
+        take routes), run_place)
+    let Ok((take directory, _directory_task)) = runner.front_directory(tasks, None) else {
+        return Error(())
+    }
+    let Ok((take https, address)) = host.listen(n, std.net.localhost(0), 64) else {
+        return Error(())
+    }
+    let (handoff, arrivals): (Sender[runner.EdgeArrival], Receiver[runner.EdgeArrival]) =
+        channel.new(16)
+    let dispatching = task.spawn(tasks, bytes 131072, Dispatch(arrivals: take arrivals,
+        control: take control), dispatch)
+    let serving = task.spawn(tasks, bytes runner.EDGE_HTTPS_TASK_BYTES, (take https, take e,
+        runner.share_directory(directory), take handoff, n, r, clock, tasks), run_https)
+    let mut ready = string.from("listening ")
+    string.push_u64(mut ready, int.widen(address.port))
+    log(out, take ready)?
+    let _ = task.join(take serving)
+    let _ = task.join(take dispatching)
+    let _ = task.join(take place)
+    Ok(())
+}

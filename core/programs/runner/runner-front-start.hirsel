@@ -130,6 +130,49 @@ pub fn local_http_front(take listener: Listener, tasks: Tasks, clock: Clock,
     Ok((take http, LocalHttpFront(group: take group, sessions: take sessions)))
 }
 
+type EdgeFrontStart: send {
+    link: FrontLink,
+    commands: FrontMailbox,
+    tasks: Tasks,
+    clock: Clock,
+    config: std.http.Config,
+    limits: GroupLimits,
+}
+
+fn run_edge_front(take seed: EdgeFrontStart) -> Result[(), NetError] waits {
+    let EdgeFrontStart(link: take link, commands: take commands, tasks, clock, config: take cfg,
+        limits) = take seed
+    run_front_group(RoutedOnly, take link, tasks, clock, take cfg, limits, Some(take commands),
+        None)
+}
+
+/// Start a local host's Front with no listener of its own: it serves only the connections
+/// an edge hands it through the returned control (`hand_front_client`,
+/// `hand_front_h2_client`). As with `local_http_front`, only the exchange receiver and the
+/// route publication sender enter the HTTP Place.
+pub fn local_edge_front(tasks: Tasks, clock: Clock, config: std.http.Config,
+    funding: FrontFunding) -> Result[(FrontControl, std.http_front.Front, LocalHttpFront),
+    StartError] {
+    let (take control, take commands) = front_group_control(config.sockets_max)
+    let (take to_place, take from_front) = front_link_inbox(
+        funding.frame_limit) ?=> hosting_shortage
+    let (take to_front, take from_place) = front_link_inbox(
+        funding.frame_limit) ?=> hosting_shortage
+    let limits = GroupLimits(generation: 1u64, frame: funding.frame_limit,
+        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes, scratch: 4u64 *
+        funding.frame_limit)
+    let job = EdgeFrontStart(link: LocalLink(take from_place, take to_place),
+        commands: take commands, tasks, clock, config: clone(config), limits)
+    let group = task.try_spawn(tasks, bytes funding.group_bytes, take job, run_edge_front) ?=> |(
+        cap, _)| hosting_shortage(cap)
+    let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[std.http_front.Exchange]) =
+        channel.new(config.sockets_max)
+    let (take routes, _, take sessions) = start_front_transport(LocalLink(take from_front,
+        take to_front), tasks, 1u64, config.sockets_max, funding, Router(take to))?
+    let http = std.http_front.Front(routes: take routes, exchanges: take exchanges)
+    Ok((take control, take http, LocalHttpFront(group: take group, sessions: take sessions)))
+}
+
 type ProvidedFrontStart: send {
     listener: Listener,
     link: FrontLink,

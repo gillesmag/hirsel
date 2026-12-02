@@ -95,3 +95,11 @@ def runner_gates(out, call, Raw):
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + ']) + ["tools/tests/wire_gate.py", "tools/tests/wire_build.py", "tools/tests/wire_wsock.py", "tools/tests/wire_finish.py", "tools/tests/wire_admission.py", "tools/tests/wire_migration.py", "tools/tests/wire_process.py", "tools/loopback_peer.py", "core/tools/std_socket.c"]')))
+    # The Edge Front's HTTP/2 path under h2spec --strict (pinned in the script): 147/147.
+    out.append("\n" + call("hirsel_script_test", name="core-h2spec", script="tools/tests/h2spec_gate.py",
+                            host=True,
+                            args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-h2spec/hirsel"],
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                       "HIRSEL_H2SPEC": "//tools/buck2:h2spec[h2spec]"},
+                            data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + ']) + ["tools/tests/h2spec_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))

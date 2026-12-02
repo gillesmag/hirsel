@@ -65,6 +65,22 @@ jobs:
           python3 tools/toolchain-dist/notices.py --check-crates
       - name: Build the compiler and runtime
         run: .buck2/bin/buck2 build -j4 //:hirsel-cli-bin-hirsel //:core-driver-runtime-pic
+      - name: Select the h2spec gate
+        id: h2spec
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Every scheduled and dispatched run; a pull request when the h2 front path changes.
+          if [[ "$EVENT" != pull_request ]] || git diff --name-only "$BASE" HEAD -- \
+              'core/programs/runner/runner-front-*.hirsel' core/programs/runner/hirsel.hcfg \
+              core/programs/hirsel.lock core/vendor core/programs/wire/h2spec.hirsel \
+              'core/std/http*.hirsel' tools/tests/h2spec_gate.py tools/buck2/BUCK | grep -q .; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run h2spec --strict against the Edge Front's HTTP/2 path
+        if: steps.h2spec.outputs.run == 'true'
+        run: .buck2/bin/buck2 test -j4 //:core-h2spec
       - name: Check release std and compute archive reproducibility
         run: |
           compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
