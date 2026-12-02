@@ -3354,15 +3354,11 @@ pub fn framing(b: Bytes, h: View[http1.Head], body_max: u64) -> Result[Framing, 
         body_max)
 }
 
-/// RFC 9112 §6.3 response framing. Bodiless responses pass hypothetical
-/// length metadata through untouched. Only chunked transfer coding is decoded.
+/// RFC 9112 §6.3 response framing. The body limit applies to payload bytes.
 pub fn response_framing(b: Bytes, h: View[http1.Head], head_request: bool, body_max: u64) -> Result[
     Framing, BodyError] noalloc {
-    if head_request || h.status == 204 || h.status == 304 || h.status < 200 {
-        return Ok(Empty)
-    }
-    http_connection_fields.message_framing(b, h, http_connection_fields.collect_framing(b, h),
-        body_max, CloseDelimited)
+    let (frame, _) = http_connection_fields.response_metadata(b, h, head_request, body_max)?
+    Ok(frame)
 }
 
 pub type Decoder {

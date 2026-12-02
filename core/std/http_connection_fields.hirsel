@@ -574,3 +574,27 @@ pub fn message_framing(b: Bytes, h: View[http1.Head], fields: FramingFields, bod
     }
     Ok(ContentLength(size))
 }
+
+pkg fn response_metadata(b: Bytes, h: View[http1.Head], head_request: bool, body_max: u64) ->
+    Result[(http.Framing, Option[u64]), http.BodyError] noalloc {
+    let empty = head_request || h.status == 204 || h.status == 304 || h.status < 200
+    let fields = collect_framing(b, h)
+    if empty && fields.lengths == 0 {
+        return Ok((Empty, None))
+    }
+    let limit = if empty {
+        18446744073709551615u64
+    } else {
+        body_max
+    }
+    let frame = message_framing(b, h, fields, limit, CloseDelimited)?
+    let length = match frame {
+        ContentLength(n) => Some(n),
+        _ => None,
+    }
+    Ok((if empty {
+        Empty
+    } else {
+        frame
+    }, length))
+}

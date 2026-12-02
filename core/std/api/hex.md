@@ -9,7 +9,15 @@ or any non-hex byte, including whitespace. Both follow the
 [output buffer](../API.md#output-buffers) rule: they append without reading what
 `out` holds, accept empty input, and reserve their whole output before the first
 write, so a Capacity failure leaves `out` unchanged. A fresh value is a new
-buffer: `let mut text = string.new(); hex.encode(mut text, digest)`.
+buffer. For an `Inline[u8, 32]` digest, borrow its bytes directly.
+
+```hirsel
+fn digest_hex(digest: Inline[u8, 32]) -> String {
+    let mut text = string.new()
+    std.hex.encode(mut text, bytebuf.view_inline(digest, 0, 32))
+    take text
+}
+```
 
 `hex.encode_byte` returns the two ASCII digits of one byte without allocation.
 Pass `true` for wire formats that require upper-case digits.

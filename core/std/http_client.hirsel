@@ -130,11 +130,17 @@ pub fn encode_chunk_prefix(mut out: Bytes, size: u64) -> Result[(), Error] {
 pub opaque type ResponseHead: send {
     raw: Bytes,
     parsed: http1.Head,
+    advertised_length: Option[u64],
     persistent: bool
 }
 
 pub fn status(h: ResponseHead) -> u16 noalloc {
     h.parsed.status
+}
+
+/// The validated Content-Length, including metadata on a HEAD response.
+pub fn advertised_length(h: ResponseHead) -> Option[u64] noalloc {
+    h.advertised_length
 }
 
 pub fn version(h: ResponseHead) -> u8 noalloc {
@@ -179,7 +185,7 @@ fn reader_with_input(input_bytes: u64) -> Reader {
     let input: Bytes = list.with_capacity(input_bytes)
     let raw: Bytes = list.with_capacity(http1.HEAD_MAX)
     Reader(input: take input, at: 0, eof: false, head: ResponseHead(raw: take raw,
-        parsed: http1.head(), persistent: false), pending: http1.head(),
+        parsed: http1.head(), advertised_length: None, persistent: false), pending: http1.head(),
         cursor: http1.response_cursor(), body: None)
 }
 
@@ -275,10 +281,12 @@ fn next_head(mut r: Reader, head_request: bool, body_max: u64, at_continue: bool
             }
             continue
         }
-        let frame = match http.response_framing(wire, view h, head_request, body_max) {
+        let (frame, length) = match http_connection_fields.response_metadata(wire, view h,
+            head_request, body_max) {
             Ok(value) => value,
             Error(e) => return Error(framing_error(e)),
         }
+        r.head.advertised_length = length
         r.head.persistent = frame != CloseDelimited && persistent(wire, view h)
         list.clear(mut r.head.raw)
         let _ = list.append(mut r.head.raw, list.slice(wire, 0, h.end))
@@ -919,7 +927,7 @@ pub fn end_empty(mut c: Connection) -> bool noalloc {
 /// A copy of the response head, charged where it is made, that outlives the connection.
 pub fn copy_head(c: Connection) -> ResponseHead {
     ResponseHead(raw: clone(c.wire.head.raw), parsed: c.wire.head.parsed,
-        persistent: c.wire.head.persistent)
+        advertised_length: c.wire.head.advertised_length, persistent: c.wire.head.persistent)
 }
 
 pub fn close(take c: Connection) noalloc {}
@@ -946,7 +954,7 @@ pub fn limit_response(mut c: Connection, max: u64) -> Result[http.Framing, Error
 pub fn close_response(take c: Connection) -> ResponseHead noalloc {
     let mut owned = take c
     replace(mut owned.wire.head, ResponseHead(raw: list.new(), parsed: http1.head(),
-        persistent: false))
+        advertised_length: None, persistent: false))
 }
 
 /// Whether the connection holds a final response head and none of its body

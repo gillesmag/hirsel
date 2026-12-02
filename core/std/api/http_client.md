@@ -55,6 +55,8 @@ ends with a zero chunk.
 
 `head(connection)` borrows the current `ResponseHead`. Its status, HTTP
 minor version, reason and ordered fields remain available during body reads.
+`advertised_length(head)` returns the validated Content-Length as an `Option[u64]`,
+including on HEAD and 304 responses. An absent field gives `None`.
 Field names and values retain their wire spelling. The parser skips interim
 1xx responses and refuses protocol switching. HEAD, 204 and 304 have no
 body. Other responses use Content-Length, chunked coding, or a clean EOF
