@@ -42,6 +42,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "buck2"))
 from linux_cut import TARGETS, build_host, qualify
 from release_record import encode, sha
+from release_version import package_minimum
 
 HOME = Path.home()
 SHARE = HOME / ".local/share/hirsel-canary"
@@ -140,8 +141,7 @@ def precedence(match):
 
 
 def rolling_tag(commit, instant):
-    """`v<core>-canary.<YYYYMMDDHHMMSS>.g<commit7>`, `<core>` one patch above the newest
-    release tag by SemVer precedence, including releases cut outside main."""
+    """Use the higher of the package minimum and the next patch after the newest release tag."""
     newest = None
     for name in git("tag", "--list", "v*").splitlines():
         match = TAGGED.fullmatch(name)
@@ -154,8 +154,11 @@ def rolling_tag(commit, instant):
             newest = match
     if newest is None:
         raise Red("no stable or prerelease tag found")
+    next_core = (int(newest[1]), int(newest[2]), int(newest[3]) + 1)
+    minimum_core = tuple(map(int, package_minimum(CHECKOUT).split(".")))
+    major, minor, patch = max(next_core, minimum_core)
     stamp = datetime.fromtimestamp(instant, timezone.utc).strftime("%Y%m%d%H%M%S")
-    return f"v{newest[1]}.{newest[2]}.{int(newest[3]) + 1}-canary.{stamp}.g{commit[:7]}"
+    return f"v{major}.{minor}.{patch}-canary.{stamp}.g{commit[:7]}"
 
 
 # The checkout and the floor-image builder ------------------------------------

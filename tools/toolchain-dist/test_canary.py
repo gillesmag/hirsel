@@ -21,7 +21,7 @@ class CanaryTest(unittest.TestCase):
         self.remote.mkdir()
         self.git("init", "--quiet", "-b", "main")
         self.git("remote", "add", "origin", str(self.remote))
-        self.git("commit", "--quiet", "--allow-empty", "-m", "main")
+        self.commit("docs/spec/package-minimum-base", "0.4.4\n")
         with patch.dict(os.environ, HOME=str(self.home), HIRSEL_CANARY_REPOSITORY=str(self.remote),
                         HIRSEL_CANARY_PUBLISH="0", TMPDIR=str(self.home / "tmp")):
             self.main = runpy.run_path(str(HERE / "canary"))["main"]
@@ -48,6 +48,16 @@ class CanaryTest(unittest.TestCase):
 
     def attempt(self):
         return json.loads(self.state.read_text())["last_attempt"]
+
+    def test_tag_core_meets_the_package_minimum(self):
+        self.git("tag", "v0.4.2-pre")
+        commit = self.git("rev-parse", "HEAD")
+
+        def finish_build(*args):
+            raise self.main.__globals__["Red"]("test builder stops before signing")
+
+        self.assertEqual(self.tick(build=finish_build), 1)
+        self.assertRegex(self.attempt()["tag"], rf"^v0\.4\.4-canary\.[0-9]{{14}}\.g{commit[:7]}$")
 
     def test_tag_orders_off_main_release_above_main_and_ignores_rolling_tags(self):
         main = self.git("rev-parse", "HEAD")

@@ -14,14 +14,19 @@ IDENTIFIERS = r'[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*'
 RELEASE_TAG = re.compile(rf'v({CORE})(?:-({IDENTIFIERS}))?(?:\+{IDENTIFIERS})?')
 
 
+def package_minimum(root=ROOT):
+    minimum = (root / MINIMUM_FILE).read_text().strip()
+    if not re.fullmatch(CORE, minimum):
+        raise ValueError(f'{MINIMUM_FILE} must contain MAJOR.MINOR.PATCH')
+    return minimum
+
+
 def check_release_tag(tag):
     match = RELEASE_TAG.fullmatch(tag)
     if not match or any(part.isdigit() and len(part) > 1 and part.startswith('0')
                         for part in (match[2] or '').split('.')):
         raise ValueError(f'invalid release tag: {tag}')
-    minimum = (ROOT / MINIMUM_FILE).read_text().strip()
-    if not re.fullmatch(CORE, minimum):
-        raise ValueError(f'{MINIMUM_FILE} must contain MAJOR.MINOR.PATCH')
+    minimum = package_minimum()
     if tuple(map(int, match[1].split('.'))) < tuple(map(int, minimum.split('.'))):
         raise ValueError(f'{tag} is below the package minimum {minimum} in {MINIMUM_FILE}')
     return match[1]

@@ -64,8 +64,9 @@ digits `YYYYMMDDHHMMSS` of `published_at` in UTC, and `<commit7>` is the first s
 `commit`. A record that disagrees with either is refused, and so is any other tag whose first
 prerelease identifier is `canary` or `nightly`. For a rolling record, `published_at` is the
 instant the builder fixed the tag before building, because the tag is compiled into the
-toolchain. A rolling tag is not a Git tag. `<core>` is one patch above the newest release tag
-reachable from the commit, so a rolling build orders above that release and below the next one.
+toolchain. A rolling tag is not a Git tag. A nightly takes the next patch after the newest
+release tag reachable from the commit. A canary follows the rule in
+[Publish rolling releases](#publish-rolling-releases).
 
 A record has one commit for all its hosts. Canary, Nightly and the initial
 tagged release contain both Linux hosts. A tagged release can add the macOS
@@ -377,8 +378,9 @@ one cut at a time.
    touches an input to that check or the main sentinel records a newer green within main's
    history. Infrastructure failures remain retryable.
 2. Run the plan checks and the full qualification above for the current commit of main.
-   The canary version core increments the patch of the highest stable or prerelease Git
-   tag by SemVer precedence, including releases cut outside main.
+   For the canary version core, increment the patch of the highest stable or prerelease Git
+   tag by SemVer precedence, including releases cut outside main. Use the higher of that
+   core and `docs/spec/package-minimum-base` in the qualified commit.
 3. For each new canary, upload its assets, then write the record at both addresses, then its
    commit pointer, then its channel pointer. A reader that sees a pointer can fetch
    everything it names.
