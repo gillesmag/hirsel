@@ -4,6 +4,7 @@
 // frame is refused whole, since it can carry any request.
 pub fn link_asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Request] waits {
     match operator.decode_ask(body) {
+        Some(RegistrationAsk(_)) => asked(mut h, conn, body, now),
         Some(NodeAsk) => asked(mut h, conn, body, now),
         Some(AssignAsk(..)) => asked(mut h, conn, body, now),
         Some(MoveAsk(..)) => asked(mut h, conn, body, now),
@@ -167,6 +168,10 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         },
         HistoricalAsk(name, incarnation, activation) => {
             let observed = historical(h, name, incarnation, activation)
+            answer_observation(mut h, conn, take observed)
+        },
+        RegistrationAsk(cursor) => {
+            let observed = next_registration(h, cursor)
             answer_observation(mut h, conn, take observed)
         },
         NodeAsk => {

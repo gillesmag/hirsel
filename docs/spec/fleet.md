@@ -1375,9 +1375,17 @@ The catalog host starts the link endpoint through the launcher, as it starts `ce
 - **What it does.** It joins the roster under the node and incarnation it was started with, passes each order to the host as `AssignAsk`,
   `MoveAsk` or `RemoveAsk` and returns the host's answer to an assignment, repeats its
   last answer to a resent order, and reports the host's `max_places`, which it reads with
-  `NodeAsk` once a second, every 100 ms. The host verifies every order, and its
-  Fleet link listener answers no other request, so the helper is an untrusted relay like
-  any other: it can neither deploy, back up nor read a row.
+  `NodeAsk` once a second, every 100 ms. The host verifies every order.
+- **Registration.** The helper pages through the catalog with `RegistrationAsk`. A group
+  advertises its name, incarnation and optional parent class. A class advertises its
+  Hub, parameter, fixed template digest (when present), approved grants digest and child
+  limit. The class secret, seed and application key stay in the catalog. Inventory reads
+  leave cold children asleep. The controller records each announcement under the
+  authenticated node and incarnation. The helper sends a row in chunks that fit the
+  datagram limit. The controller acknowledges offsets for that row's digest and
+  publishes the row after verifying its complete contents. A withdrawal retains its version so a delayed
+  announcement cannot restore it. A lookup returns metadata only for the current
+  serving or draining incarnation.
 - **Failures.** With no link identity in `STATE/fleet` the helper ends and `hirsel host
   show` says `LinkIdentityMissing`. A helper crash changes no host state: the node's
   incarnation is the catalog's, so every assignment and reservation stands.

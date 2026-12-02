@@ -627,7 +627,7 @@ fn fleet_move_under_started_controller(network: Net, clock: Clock, random: Rando
     let mut cl = move_cluster(network, clock, random, tasks)
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push_u64(mut endpoint, int.widen(cl.port))
-    cl.control = result.unwrap(live.control_start(cl.db, 0, clone(cl.control.table),
+    cl.control = result.unwrap(live.control_start(cl.db, 0, clone(cl.control.tables),
         fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
         barrier_window_ms: None), Some(live.FleetBucket(net: network, bucket: fleet_root(
         take endpoint), access: "AKIAFLEETMOVE", key: secret.share(cl.key))), tasks, clock, random))
@@ -1860,6 +1860,82 @@ fn fleet_invite_admits_only_the_invited_pin(network: Net, clock: Clock, random: 
     }
     if again != seed {
         fail("the same invitation answered another seed")
+    }
+    move_done(take cl)
+}
+
+fn relay_registration(mut cl: MoveCluster, clock: Clock, random: Random,
+    row: platform.operator.RegistrationRow) waits {
+    let mut offer = live.offer_registration(row)
+    let started = host.mono_ns(clock)
+    loop {
+        live.send_registration(mut cl.b.hub, 0u64, offer)
+        move_step(mut cl, clock, random)
+        for received in cl.b.incoming {
+            if let Message(node: 0u64, data: data, ..) = received {
+                if let Some(RegistrationAck(digest, next)) = live.decode(data) {
+                    if live.registration_ack(mut offer, digest, next) {
+                        return
+                    }
+                }
+            }
+        }
+        check_time(clock, started, "the controller did not acknowledge the registration")
+    }
+}
+
+/// Only the authenticated host's registry changes. After withdrawal, replaying an
+/// older announcement cannot restore the child or create an assignment.
+@test
+fn fleet_cold_registration_is_host_scoped(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let key: platform.operator.RegistrationKey = GroupRegistration(
+        "cqywgowna4nfawyuskx6wphjmrmjpzbpm")
+    let mut hub_name = string.new()
+    for _ in 0u64 .. 1200u64 {
+        string.push(mut hub_name, "h")
+    }
+    let facts: platform.operator.RegistrationFacts = RegisteredGroup(9u64, Some(
+        platform.operator.RegisteredParent(hub: take hub_name, param: "repos")))
+    let row = platform.operator.RegistrationRow(at: clone(key), version: 15u64, facts: Some(clone(
+        facts)))
+    let held = drain_of(cl, 1u64).held
+    relay_registration(mut cl, clock, random, row)
+    let start = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        let RegisteredRecord(got) = operator_ask(mut cl, Registered(1u64, clone(key))) else {
+            fail("the controller did not answer the registration lookup")
+        }
+        if got == Some(clone(facts)) {
+            break
+        }
+        check_time(clock, start, "the cold child did not reach the controller")
+    }
+    let other = operator_ask(mut cl, Registered(2u64, clone(key)))
+    if let RegisteredRecord(None) = other {} else {
+        fail("one host announced a registration on another host")
+    }
+    let gone = platform.operator.RegistrationRow(at: clone(key), version: 16u64, facts: None)
+    relay_registration(mut cl, clock, random, gone)
+    let removed = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        let RegisteredRecord(got) = operator_ask(mut cl, Registered(1u64, clone(key))) else {
+            fail("the controller did not answer the withdrawal lookup")
+        }
+        if got == None {
+            break
+        }
+        check_time(clock, removed, "the child stayed registered after withdrawal")
+    }
+    relay_registration(mut cl, clock, random, row)
+    if let RegisteredRecord(None) = operator_ask(mut cl, Registered(1u64, clone(key))) {} else {
+        fail("a replay resurrected the child")
+    }
+    if drain_of(cl, 1u64).held != held {
+        fail("registering a cold child consumed a slot")
     }
     move_done(take cl)
 }

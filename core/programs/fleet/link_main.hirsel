@@ -17,8 +17,6 @@ const NODE_POLL_NS: u64 = 1000000000u64
 
 const REPORT_NS: u64 = 100000000u64
 
-const REPLY: u64 = 1048576u64
-
 fn refuse(err: Stderr, text: String, status: u8) -> Exit waits {
     let mut line = string.from("hirsel fleet_link: ")
     string.push(mut line, text)
@@ -46,7 +44,7 @@ fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
 
 fn ask_host(n: Net, c: Clock, ask: platform.operator.Ask) -> Option[
     platform.operator.Answer] waits {
-    platform.operator.exchange(n, "host", "fleet-link.sock", ask, REPLY, At(c,
+    platform.operator.exchange(n, "host", "fleet-link.sock", ask, live.REGISTRATION_FRAME, At(c,
         std.clock.deadline_after_ms(host.mono_ns(c), HOST_MS)))
 }
 
@@ -131,6 +129,8 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     let mut settled: Option[(u64, u64, live.Outcome)] = None
     // The last move the host answered, by Place and generation.
     let mut moved: Option[(u64, u64)] = None
+    let mut cursor: Option[platform.operator.RegistrationKey] = None
+    let mut pending: Option[live.RegistrationOffer] = None
     // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
     let mut slots = 0u64
     let mut checked = 0u64
@@ -149,6 +149,21 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
         for e in incoming {
             let Message(node: from, data: data, ..) = e else {
                 continue
+            }
+            if from == controller {
+                if let Some(RegistrationAck(digest, offset)) = live.decode(data) {
+                    let finished = match pending {
+                        Some(mut offer) => live.registration_ack(mut offer, digest, offset),
+                        None => false,
+                    }
+                    if finished {
+                        let Some(take done) = replace(mut pending, None) else {
+                            fail("acknowledged registration disappeared")
+                        }
+                        cursor = Some(clone(done.key))
+                    }
+                    continue
+                }
             }
             if let Some((place, take order, take claim, take signature)) = live.move_order(from,
                 controller, data) {
@@ -177,6 +192,22 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
             reported = host.mono_ns(c)
             let report: live.Wire = MoveReport(slots, 0u64)
             live.send(mut hub, controller, 0u64, report)
+            if let None = pending {
+                if let Some(RegistrationAnswer(next)) = ask_host(n, c, RegistrationAsk(clone(
+                    cursor))) {
+                    match next {
+                        Some(row_offer) => {
+                            pending = Some(live.offer_registration(row_offer))
+                        },
+                        None => {
+                            cursor = None
+                        },
+                    }
+                }
+            }
+            if let Some(offer) = view pending {
+                live.send_registration(mut hub, controller, offer)
+            }
         }
     }
 }

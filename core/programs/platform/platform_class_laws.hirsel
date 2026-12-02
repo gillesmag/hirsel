@@ -635,3 +635,55 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
         "/disk/hub/\(fresh)", "the re-created class reused the removed child's identity or Store")
     Ok(())
 }
+
+fn link_registration(mut r: Rig, cursor: Option[operator.RegistrationKey]) -> Option[
+    operator.RegistrationRow] waits {
+    let n = list.len(r.got)
+    link_send(mut r, 41u64 + n, RegistrationAsk(clone(cursor)))
+    expect(list.len(r.got) == n + 1u64, "registration did not answer once")
+    let reply: operator.Answer = clone(r.got[n].answer)
+    let RegistrationAnswer(row) = take reply else {
+        fail("the Fleet listener did not answer registration")
+    }
+    clone(row)
+}
+
+/// The Fleet link sees the committed class and cold child, and later sees the child's
+/// removal. The link's registration reads never wake a child or take a Fleet seat.
+@test
+fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = class_rig(c, rnd, 4u32)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
+    expect(is_created(ensure_of(mut r, "r-1", "seed"), PLACE_R1), "fixture child")
+    let first = option.unwrap(link_registration(mut r, None))
+    let group_key: operator.RegistrationKey = clone(first.at)
+    let GroupRegistration(name) = take group_key else {
+        fail("first record must be a group")
+    }
+    let group_facts: Option[operator.RegistrationFacts] = clone(first.facts)
+    let Some(RegisteredGroup(incarnation, parent)) = take group_facts else {
+        fail("the cold child was missing from registration")
+    }
+    expect(name == PLACE_R1 && incarnation != 0u64 && parent == Some(operator.RegisteredParent(
+        hub: "hub", param: "repos")), "the cold child's PlaceKey or class changed")
+    let hub = option.unwrap(link_registration(mut r, Some(clone(first.at))))
+    let class = option.unwrap(link_registration(mut r, Some(clone(hub.at))))
+    let class_key: operator.RegistrationKey = clone(class.at)
+    let ClassRegistration(owner, param) = take class_key else {
+        fail("the class was missing from registration")
+    }
+    let class_facts: Option[operator.RegistrationFacts] = clone(class.facts)
+    let Some(RegisteredClass(Some(template), _, children)) = take class_facts else {
+        fail("the fixed class lost its template")
+    }
+    expect(owner == "hub" && param == "repos" && children == 4u32 && template == image(),
+        "the class metadata differs from its approval")
+    expect(list.len(r.starts) == 0u64 && is_none(must(group_place(r.h, PLACE_R1), "group seat")),
+        "exporting registration woke or seated the child")
+    let reqs = result.unwrap(place_remove(mut r.h, repos(), b"r-1"))
+    pump(mut r, take reqs)
+    let gone = option.unwrap(link_registration(mut r, None))
+    expect(gone.at == first.at && gone.facts == None && gone.version > first.version,
+        "retiring a child must withdraw its registration")
+    Ok(())
+}

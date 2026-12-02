@@ -327,6 +327,8 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
         if is_none(built) && same_class_template(old, line) {
             row.image = clone(old.image)
         }
+    } else {
+        st(store.put(mut tx, t.class_names, class, 1u8))?
     }
     st(store.put(mut tx, t.classes, class, row))
 }

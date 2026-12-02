@@ -213,7 +213,7 @@ pub fn deploy(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: host_lin
         generation))
     let row = PlaceRow(kernel: take kernel, head_store: None)
     let sent = Delivery(order: take order, signature: take signature, outcome: None)
-    let ran = store.run(mut db, None, (store.copy_env(c.table), place, store.copy_env(row),
+    let ran = store.run(mut db, None, (store.copy_env(c.tables.places), place, store.copy_env(row),
         store.copy_env(d.table), store.copy_env(sent)), fn(mut tx, input) -> Result[(),
         store.Error] {
         store.put(mut tx, input.0, input.1, clone(input.2))?
@@ -353,8 +353,8 @@ pub fn delivery_message(mut d: Deliveries, mut c: Control, mut db: store.Db, fro
     if !frees {
         return save_delivery(mut d, mut db, place, take answered)
     }
-    let ran = store.run(mut db, None, (store.copy_env(c.table), place, store.copy_env(d.table),
-        store.copy_env(answered)), fn(mut tx, input) -> Result[(), store.Error] {
+    let ran = store.run(mut db, None, (store.copy_env(c.tables.places), place, store.copy_env(
+        d.table), store.copy_env(answered)), fn(mut tx, input) -> Result[(), store.Error] {
         let _ = store.delete(mut tx, input.0, input.1)?
         store.put(mut tx, input.2, input.1, clone(input.3))
     }) ?=> |_| Storage

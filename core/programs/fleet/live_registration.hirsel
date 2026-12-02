@@ -1,0 +1,113 @@
+// The authenticated datagram supplies node and incarnation. A key withdrawn
+// at version V keeps that version so a delayed older announcement cannot undo it.
+fn registration_key(node: u64, key: platform.operator.RegistrationKey) -> Bytes {
+    let co: std.codec.Codec[(u64, platform.operator.RegistrationKey)] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    let _ = result.unwrap(std.codec.encode(co, mut raw, (node, clone(key))))
+    let digest = std.sha256.hash(raw)
+    let mut key_bytes: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut key_bytes, digest[i])
+    }
+    take key_bytes
+}
+
+fn registered(db: store.Db, tables: ControlTables, node: u64,
+    key: platform.operator.RegistrationKey) -> Result[Option[RegisteredRow], MoveError] waits {
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    Ok(store.get(reader, store.snapshot(db), tables.registrations, registration_key(node,
+        key)) ?=> |_| Storage)
+}
+
+fn register_host(mut db: store.Db, tables: ControlTables, node: u64, incarnation: u64,
+    row: platform.operator.RegistrationRow) -> Result[(), MoveError] waits {
+    if let Some(old) = registered(db, tables, node, row.at)? {
+        if old.incarnation > incarnation || old.incarnation == incarnation && old.version >=
+            row.version {
+            return Ok(())
+        }
+    }
+    let entry = RegisteredRow(incarnation, version: row.version, facts: clone(row.facts))
+    let ran = store.run(mut db, None, (store.copy_env(tables.registrations), registration_key(node,
+        row.at), store.copy_env(entry)), fn(mut tx, e) -> Result[(), store.Error] {
+        store.put(mut tx, e.0, e.1, clone(e.2))
+    }) ?=> |_| Storage
+    let Committed(take done) = take ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    Ok(())
+}
+
+// Each RPC contains one part of a catalog answer and fits the 1,024-byte link body.
+// Both the digest and the next offset are needed: delayed ACKs can belong to a prior row.
+const REGISTRATION_PART: u64 = 960u64
+
+pub type RegistrationOffer {
+    key: platform.operator.RegistrationKey,
+    raw: Bytes,
+    digest: Inline[u8, 32],
+    next: u64
+}
+
+pub fn offer_registration(row: platform.operator.RegistrationRow) -> RegistrationOffer {
+    let co: std.codec.Codec[platform.operator.RegistrationRow] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    let _ = result.unwrap(std.codec.encode(co, mut raw, row))
+    let digest = std.sha256.hash(raw)
+    RegistrationOffer(key: clone(row.at), raw: take raw, digest, next: 0)
+}
+
+pub fn send_registration(mut hub: host_links.HostLinks, controller: u64, offer: RegistrationOffer) {
+    let size = list.len(offer.raw)
+    let end = order.min(offer.next + REGISTRATION_PART, size)
+    send(mut hub, controller, 0, Registration(offer.digest, offer.next, size, clone(list.slice(
+        offer.raw, offer.next, end))))
+}
+
+pub fn registration_ack(mut offer: RegistrationOffer, digest: Inline[u8, 32], next: u64) -> bool {
+    if digest != offer.digest || next > list.len(offer.raw) {
+        return false
+    }
+    offer.next = next
+    next == list.len(offer.raw)
+}
+
+type RegistrationInput {
+    incarnation: u64,
+    digest: Inline[u8, 32],
+    raw: Bytes
+}
+
+// The Fleet listener's maximum answer frame also bounds its one partial row per host.
+pub const REGISTRATION_FRAME: u64 = 1048576u64
+
+fn receive_registration(mut c: Control, mut db: store.Db, node: u64, incarnation: u64,
+    digest: Inline[u8, 32], at: u64, size: u64, part: Bytes) -> Result[u64, MoveError] waits {
+    if size > REGISTRATION_FRAME || at >= size || list.len(part) != order.min(REGISTRATION_PART,
+        size - at) {
+        return Ok(0)
+    }
+    let previous = map.remove(mut c.inventory, node)
+    let mut input = match take previous {
+        Some(take old) if old.digest == digest && old.incarnation == incarnation => take old,
+        _ => RegistrationInput(incarnation, digest, raw: list.new()),
+    }
+    if at == list.len(input.raw) {
+        list.append(mut input.raw, part)
+    }
+    let next = list.len(input.raw)
+    if next < size {
+        map.insert(mut c.inventory, node, take input)
+        return Ok(next)
+    }
+    if next != size || std.sha256.hash(input.raw) != digest {
+        return Ok(0)
+    }
+    let co: std.codec.Codec[platform.operator.RegistrationRow] = std.codec.of()
+    let Ok(take row) = std.codec.decode(co, input.raw) else {
+        return Ok(0)
+    }
+    register_host(mut db, c.tables, node, incarnation, row)?
+    Ok(size)
+}

@@ -29,6 +29,7 @@ pub opaque type Tables {
     reservations: store.Table[String, ReservationRow],
     // Place classes and the index of each class's children by PlaceKey (launch.md "Place
     // classes").
+    class_names: store.Table[ClassId, u8],
     classes: store.Table[ClassId, ClassRow],
     class_children: store.Table[ChildKey, ChildRow],
 }
@@ -74,6 +75,7 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
             std.codec.of())?,
         reservations: declared(mut d, "platform.reservations", std.codec.key_string(),
             std.codec.of())?,
+        class_names: declared(mut d, "platform.class_names", class_id_key(), std.codec.of_u8())?,
         classes: declared(mut d, "platform.classes", class_id_key(), std.codec.of())?,
         class_children: declared(mut d, "platform.class_children", class_child_key(),
             std.codec.of())?,
