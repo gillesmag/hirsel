@@ -1643,6 +1643,8 @@ The host starts Places on helper units. Each generation receives its sessions ov
 
 Under a launcher the same Front stream also carries the exchanges that clients of other groups' listeners address to this Place below `/place/<key>/` ([Place routes](../../../docs/spec/launch.md)). The Place sees them as its own, with the target stripped of `/place/<key>` (`/hirsel…` for its Wire, the app route's own path otherwise), and cannot tell them apart. When the Place's stream ends the Front answers such a client with `503 {"refused":"place_stopped"}` before a response byte, or with WebSocket close 1012 `place_stopped` in an upgraded session.
 
+A live destination Front that has no room for a relayed HTTP/1 exchange refuses it before sending an Open to the Place. The accepting Front attempts an empty HTTP 503 with `Retry-After: 1`, `Content-Length: 0` and `Connection: close` on the client's transport.
+
 A local WebSocket opens with peer `Local`, method `GET`, target `/hirsel` and the matched route. The same admission limiter, Hello binding, grant ledger and close rules apply to local and network sessions. Admission and drain checks precede the 101. A refused admission gets HTTP 503. A stopped generation's route answers Closed. A caller must route again to reach a new generation. The Front parks intake at an idle fence on either transport. An in-process status reader uses the lease's `Status`; the network status route is HTTP.
 
 **External access.** A host can route traffic from one listener to several Places. A process-launched child can also run its Front with its inherited listener. HTTP requests, SSE, managed subscription routes and upgrades reach the selected Place over its Front connection.

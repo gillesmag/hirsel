@@ -983,28 +983,22 @@ pub type Accepted: cross {
     to: Client[Bytes]
 }
 
-/// One direction of an in-process session. A put sends at most `LOCAL_CHUNK` bytes, the
-/// receive loan a socket read fills, so a reader holds no more input than over TCP and
-/// any frame up to `max_frame` passes in pieces, as over a stream.
+/// One direction of an in-process session. The inbox reserves one chunk, and any
+/// frame up to `max_frame` passes in ordered pieces, as over a stream.
 pub fn local_conn(config: Config) -> Result[(Client[Bytes], Inbox[Bytes]), Error] {
     if !valid(config) {
         return Error(Configuration)
     }
-    let made: Result[(Client[Bytes], Inbox[Bytes]), Capacity] = conn.new(LOCAL_ITEMS,
-        bytes LOCAL_ROOM)
+    let made: Result[(Client[Bytes], Inbox[Bytes]), Capacity] = conn.new(1u64, bytes LOCAL_CHUNK)
     Ok(made ?=> Allocation)
 }
 
-const LOCAL_CHUNK: u64 = RECEIVE_LOAN_BYTES
-
-const LOCAL_ITEMS: u64 = 8u64
-
-const LOCAL_ROOM: u64 = 4u64 * LOCAL_CHUNK
+const LOCAL_CHUNK: u64 = 256u64
 
 /// What one direction of an in-process session admits (CONC-17): each end of a session
 /// pays this for the connection it receives on, the place's owner on top of its floor.
 pub fn local_session_bytes() -> u64 noalloc {
-    64u64 + LOCAL_ITEMS * bytes[Bytes] + LOCAL_ROOM
+    64u64 + bytes[Bytes] + LOCAL_CHUNK
 }
 
 /// The place's side of an admitted dial. The source is loopback, so no binding

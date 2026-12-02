@@ -258,6 +258,7 @@ type ClientReadOrder: send =
 type ClientWriteOrder: send =
     WriteFrame(u64, Bytes)
     | RefuseHead(u16, bool, Sender[()])
+    | RefuseLeg(FrontLegRefusal)
     | CloseFrame(Bytes, bool)
     | WriteUnit(u64, FrontRelease, Bytes, u64)
     | AnswerClose(Bytes, Sender[()])
@@ -305,6 +306,7 @@ type FrontEvent: send =
     | WithdrawListener(Sender[Listener])
     | ListenerReleased
     | Handed(u64, ReadHalf, Bytes)
+    | HandedLocal(u64, Inbox[Bytes])
     | RowBytes(u64, Bytes)
     | SharedReady
     | BeginRelay(u64, LegId, Sender[FrontEvent])
@@ -658,6 +660,7 @@ type FrontWriteJob: send {
     sink: std.wsock.Out,
     clock: Clock,
     write_ms: u64,
+    refuse_ms: u64,
     orders: Receiver[ClientWriteOrder],
     events: Sender[FrontEvent],
     stop: Option[EdgeStop],
@@ -697,11 +700,11 @@ fn front_binding_close(mut output: std.wsock.Out, session: u64, clock: Clock, ev
 }
 
 fn write_front_unit_bytes(mut output: std.wsock.Out, session: u64, release: FrontRelease,
-    data: Bytes, clock: Clock, deadline: u64, close_ms: u64, events: Sender[FrontEvent]) ->
-    bool waits {
+    data: Bytes, clock: Clock, deadline: u64, close_ms: u64, events: Sender[FrontEvent],
+    mut seen: FrontSentFrames) -> bool waits {
     let mut at = 0u64
     while at < list.len(data) {
-        let boundary = release.starts_frame && at == 0u64
+        let boundary = release.starts_frame && at == 0u64 && front_frame_boundary(seen)
         if std.stream.auth_lapsed(clock, release.auth_end) {
             return front_binding_close(mut output, session, clock, events, close_ms, boundary,
                 4401u16)
@@ -734,8 +737,10 @@ fn write_front_unit_bytes(mut output: std.wsock.Out, session: u64, release: Fron
             }
             continue
         }
-        match std.wsock.put(mut output, list.slice(data, at, list.len(data)), At(clock, until)) {
+        let remaining = list.slice(data, at, list.len(data))
+        match std.wsock.put(mut output, remaining, At(clock, until)) {
             Ok(n) if n > 0u64 => {
+                track_front_frames(mut seen, remaining, n)
                 at += n
             },
             Error(TimedOut) if until < stop || std.stream.auth_lapsed(clock, release.auth_end) =>
@@ -747,11 +752,12 @@ fn write_front_unit_bytes(mut output: std.wsock.Out, session: u64, release: Fron
 }
 
 fn write_front_client(take job: FrontWriteJob) waits {
-    let FrontWriteJob(sink: take sink, clock, write_ms, orders: take orders, events: take events,
-        stop: take edge_stop, alt_svc: take alt_svc_cfg) = take job
+    let FrontWriteJob(sink: take sink, clock, write_ms, refuse_ms, orders: take orders,
+        events: take events, stop: take edge_stop, alt_svc: take alt_svc_cfg) = take job
     let mut output = take sink
     let mut started = false
     let mut encoding = FrontHttp1Pass
+    let mut seen = front_sent_frames()
     while let Ok(take instruction) = channel.receive(orders) {
         let deadline = clamp_edge_deadline(edge_stop, std.clock.deadline_after_ms(host.mono_ns(
             clock), write_ms))
@@ -785,7 +791,7 @@ fn write_front_client(take job: FrontWriteJob) waits {
             },
             WriteUnit(session, release, take data, close_ms) => {
                 if !write_front_unit_bytes(mut output, session, release, data, clock, deadline,
-                    close_ms, events) {
+                    close_ms, events, mut seen) {
                     return
                 }
                 if let Error(_) = channel.send(events, ToPlace(Sent(session))) {
@@ -793,9 +799,8 @@ fn write_front_client(take job: FrontWriteJob) waits {
                 }
             },
             CloseFrame(take data, last) => {
-                match std.wsock.put(mut output, data, At(clock, deadline)) {
-                    Ok(n) if n > 0u64 && !last => {},
-                    _ => return,
+                if !send_front_close(mut output, seen, data, At(clock, deadline)) || last {
+                    return
                 }
             },
             RefuseHead(code, new_request, take done) => {
@@ -813,8 +818,10 @@ fn write_front_client(take job: FrontWriteJob) waits {
                 let _ = channel.try_send(done, ())
                 return
             },
+            RefuseLeg(_) => return,
             ServeLeg(take leg) => {
-                if !write_front_leg(mut output, take leg, mut encoding, clock, write_ms) {
+                if !write_front_leg(mut output, take leg, mut encoding, clock, write_ms, refuse_ms,
+                    edge_stop) {
                     return
                 }
                 encoding = FrontHttp1Pass
@@ -965,6 +972,7 @@ type FrontGroup {
     connections: Map[u64, FrontConnection],
     sessions: Map[u64, u64],
     rows: Map[u64, FrontRow],
+    local_inputs: Map[u64, Inbox[Bytes]],
     shared: SharedReceive,
     piece: Bytes,
     scratch_left: u64,
@@ -1034,17 +1042,7 @@ fn read_front_dial(take job: DialReadJob) -> bool waits {
         front_upgraded_reads(Local(take inbox), list.new(), credit, session, orders, events)
         return true
     }
-    // A local dial has no socket for the shared receive. The connection and the
-    // group's inbox bound what this task holds.
-    while let Ok(take part) = conn.receive(inbox) {
-        if list.len(part) == 0u64 {
-            break
-        }
-        if let Error(_) = channel.send(events, RowBytes(session, take part)) {
-            return true
-        }
-    }
-    match channel.send(events, RowBytes(session, list.new())) {
+    match channel.send(events, HandedLocal(session, take inbox)) {
         Ok(()) => false,
         Error(_) => true,
     }
@@ -1092,6 +1090,9 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
 fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepted: u64) ->
     bool waits {
     if front_sockets_full(group) || map.len(group.connections) >= group.cfg.sockets_max {
+        if let LocalClient(take dial, _, _) = take arrival {
+            let _ = std.wsock.try_refuse(take dial, 503u16)
+        }
         return true
     }
     if group.last_connection == 18446744073709551615u64 {
@@ -1157,8 +1158,8 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
         EdgeH2Client(..) => return true,
     }
     let job = FrontWriteJob(sink: take output, clock: group.clock, write_ms: group.cfg.write_ms,
-        orders: take frames, events: channel.sender(group.events), stop: take write_stop,
-        alt_svc: take write_alt_svc)
+        refuse_ms: group.cfg.refuse_ms, orders: take frames, events: channel.sender(group.events),
+        stop: take write_stop, alt_svc: take write_alt_svc)
     let Ok(take writing) = task.try_spawn(group.tasks, bytes group.limits.writer_bytes, (id,
         take job), front_write_until_close) else {
         let _ = task.cancel_join(take reading)
@@ -1198,6 +1199,10 @@ fn stop_front_client_notify(mut group: FrontGroup, id: u64, notify_h2: bool) -> 
     if let Some(s) = session {
         report = Some(Closed(s, Lost))
         let _ = map.remove(mut group.sessions, s)
+        if let Some(take input) = map.remove(mut group.local_inputs, s) {
+            let _ = host.shared_forget(mut group.shared, s)
+            drop(take input)
+        }
         if let Some(take row) = map.remove(mut group.rows, s) {
             if row.shared {
                 let _ = host.shared_remove(mut group.shared, s)
@@ -1676,11 +1681,12 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
     })
     register_front_place(routing, to)
     let mut group = FrontGroup(connections: map.new(), sessions: map.new(), rows: map.new(),
-        shared: take shared, piece: list.with_capacity(std.wsock.RECEIVE_LOAN_BYTES),
-        scratch_left: limits.scratch, spans: list.new(), batch: list.new(), closing: deque.new(),
-        slow: deque.new(), last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits,
-        index: arc.new(take index), clock, tasks, events: take to, legs: map.new(),
-        routing: take routing, h2_connections: map.new(), draining_work: map.new())
+        local_inputs: map.new(), shared: take shared, piece: list.with_capacity(
+        std.wsock.RECEIVE_LOAN_BYTES), scratch_left: limits.scratch, spans: list.new(),
+        batch: list.new(), closing: deque.new(), slow: deque.new(), last_connection: 0u64,
+        last_session: 0u64, cfg: take cfg, limits, index: arc.new(take index), clock, tasks,
+        events: take to, legs: map.new(), routing: take routing, h2_connections: map.new(),
+        draining_work: map.new())
     let mut pending = false
     let mut parked = false
     let mut withdrawn = false
@@ -1738,6 +1744,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             SharedReady => front_shared_ready(mut group, out),
             Handed(s, take half, take tail) => front_handed(mut group, s, take half, take tail,
                 out),
+            HandedLocal(s, take input) => front_local_handed(mut group, s, take input, out),
             RowBytes(s, take data) => if list.len(data) == 0u64 {
                 front_row_end(mut group, s, out)
             } else {

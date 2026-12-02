@@ -245,6 +245,70 @@ fn row_law_receive_until(mut law: FramedLaw, until: Until) -> Option[FrontIn] wa
     decode_front_input(list.slice(raw, 4u64, list.len(raw)))
 }
 
+// A Place may hand off the public prefix before deciding an Event's suffix.
+// While the decision is pending, the Front can end the stream but cannot put
+// a Close frame on it. Check the real peer after the prefix receipt.
+@test
+fn front_close_preserves_frame_boundary(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    String] waits {
+    let mut law = framed_law(n, c, tasks)
+    let (session, take source, _sink) = framed_law_client(mut law, n)
+    let mut reader = take source
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    let prefix = b"\x82\x04a"
+    framed_law_send(mut law, Unit(session, FrontRelease(auth_end: None, guarded: false,
+        starts_frame: true), clone(prefix)))
+    let Some(Sent(written)) = row_law_receive_until(mut law, until) else {
+        return Error("the prefix had no receipt")
+    }
+    if written != session {
+        return Error("the prefix receipt named the wrong session")
+    }
+    let mut seen: Bytes = list.with_capacity(4u64)
+    if !read_exact(mut reader, mut seen, 3u64, until) || seen != prefix {
+        return Error("the peer did not receive the exact frame prefix")
+    }
+    framed_law_send(mut law, Close(session, 4402u16))
+    list.clear(mut seen)
+    match host.recv_bounded(mut reader, mut seen, 4u64, until) {
+        Ok(0u64) => {},
+        Error(Reset) => {},
+        Ok(_) => return Error("the Front wrote a Close inside the unfinished data frame"),
+        Error(_) => return Error("the peer remained open after the unfinished frame was withdrawn"),
+    }
+    let Some(Closed(ended, _)) = row_law_receive_until(mut law, until) else {
+        return Error("the Front lost the terminal report for the unfinished frame")
+    }
+    if ended != session {
+        return Error("the terminal report named the wrong session")
+    }
+    let (next, take next_source, _next_sink) = framed_law_client(mut law, n)
+    let mut next_reader = take next_source
+    framed_law_send(mut law, Unit(next, FrontRelease(auth_end: None, guarded: false,
+        starts_frame: true), clone(prefix)))
+    let Some(Sent(first)) = row_law_receive_until(mut law, until) else {
+        return Error("the second prefix had no receipt")
+    }
+    if first != next {
+        return Error("the second prefix receipt named the wrong session")
+    }
+    framed_law_send(mut law, Unit(next, FrontRelease(auth_end: None, guarded: false,
+        starts_frame: false), b"bcd"))
+    let Some(Sent(last)) = row_law_receive_until(mut law, until) else {
+        return Error("the suffix had no receipt")
+    }
+    if last != next {
+        return Error("the suffix receipt named the wrong session")
+    }
+    framed_law_send(mut law, Close(next, 4402u16))
+    let mut complete: Bytes = list.with_capacity(10u64)
+    if !read_exact(mut next_reader, mut complete, 10u64, until) || complete !=
+        b"\x82\x04abcd\x88\x02\x11\x32" {
+        return Error("the Front did not send the Close after the complete data frame")
+    }
+    Ok(())
+}
+
 fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool) -> Result[(),
     String] waits {
     let (clock, take handle) = provide.clock(0u64, 0u64)

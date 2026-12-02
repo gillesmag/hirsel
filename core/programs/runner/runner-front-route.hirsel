@@ -16,6 +16,15 @@ type RouteLeg: send {
     writes: Sender[ClientWriteOrder],
 }
 
+type FrontLegRefusal: send = Full | InvalidTarget
+
+fn front_leg_refusal_status(refusal: FrontLegRefusal) -> u16 noalloc {
+    match refusal {
+        Full => 503u16,
+        InvalidTarget => 400u16,
+    }
+}
+
 type LegWriter: send {
     id: LegId,
     frames: Receiver[ClientWriteOrder],
@@ -548,13 +557,27 @@ fn answer_reserved_target(routing: Option[FrontRouting], writes: Sender[ClientWr
 
 // Where the frames a Place wrote to an upgraded client stand: between two frames, and
 // whether the last complete frame was a Close.
-type LegFrames {
-    head: Bytes,
+type FrontSentFrames {
+    head: Inline[u8, 14],
+    have: u64,
     left: u64,
     closed: bool,
 }
 
-fn track_leg_frames(mut seen: LegFrames, data: Bytes, count: u64) {
+fn front_sent_frames() -> FrontSentFrames noalloc {
+    FrontSentFrames(head: [0u8; 14], have: 0u64, left: 0u64, closed: false)
+}
+
+fn front_frame_boundary(seen: FrontSentFrames) -> bool noalloc {
+    seen.have == 0u64 && seen.left == 0u64
+}
+
+fn send_front_close(mut output: std.wsock.Out, seen: FrontSentFrames, data: Bytes, until: Until) ->
+    bool waits {
+    front_frame_boundary(seen) && write_front_bytes(mut output, data, until)
+}
+
+fn track_front_frames(mut seen: FrontSentFrames, data: Bytes, count: u64) noalloc {
     let mut at = 0u64
     while at < count {
         if seen.left > 0u64 {
@@ -563,9 +586,10 @@ fn track_leg_frames(mut seen: LegFrames, data: Bytes, count: u64) {
             at += skip
             continue
         }
-        list.push(mut seen.head, data[at])
+        seen.head[seen.have] = data[at]
+        seen.have += 1u64
         at += 1u64
-        let have = list.len(seen.head)
+        let have = seen.have
         if have < 2u64 {
             continue
         }
@@ -596,7 +620,7 @@ fn track_leg_frames(mut seen: LegFrames, data: Bytes, count: u64) {
         }
         seen.closed = seen.head[0u64] & 15u8 == 8u8
         seen.left = payload
-        list.clear(mut seen.head)
+        seen.have = 0u64
     }
 }
 
@@ -605,12 +629,12 @@ fn track_leg_frames(mut seen: LegFrames, data: Bytes, count: u64) {
 // typed refusal if no response byte was written, or a named close between two frames
 // of an upgraded session.
 fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding: FrontHttp1Encoding,
-    clock: Clock, write_ms: u64) -> bool waits {
+    clock: Clock, write_ms: u64, refuse_ms: u64, stop: Option[EdgeStop]) -> bool waits {
     let LegWriter(id, frames: take frames, port: take port, done: take done,
         refused: take refused) = take leg
     let mut wrote = false
     let mut switched = false
-    let mut seen = LegFrames(head: list.with_capacity(14u64), left: 0u64, closed: false)
+    let mut seen = front_sent_frames()
     loop {
         let arrived = channel.receive(frames)
         let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), write_ms)
@@ -628,13 +652,13 @@ fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding:
                 }
                 wrote = true
                 if switched {
-                    track_leg_frames(mut seen, data, count)
+                    track_front_frames(mut seen, data, count)
                 }
                 let _ = channel.send(port, ToPlace(Written(session, count)))
             },
             Ok(WriteUnit(session, release, take data, close_ms)) => {
                 if !write_front_unit_bytes(mut output, session, release, data, clock, deadline,
-                    close_ms, port) {
+                    close_ms, port, mut seen) {
                     let _ = channel.send(port, RelayGone(id))
                     return false
                 }
@@ -644,12 +668,9 @@ fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding:
             // The Front loop of the serving Place made this Close frame.
             Ok(CloseFrame(take data, last)) => {
                 seen.closed = true
-                match std.wsock.put(mut output, data, At(clock, deadline)) {
-                    Ok(n) if n > 0u64 && !last => {},
-                    _ => {
-                        let _ = channel.send(port, RelayGone(id))
-                        return false
-                    },
+                if !send_front_close(mut output, seen, data, At(clock, deadline)) || last {
+                    let _ = channel.send(port, RelayGone(id))
+                    return false
                 }
             },
             Ok(LegSwitched) => {
@@ -657,6 +678,17 @@ fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding:
             },
             Ok(FinishHttp1) => {
                 front_http1_end(mut encoding, mut output, At(clock, deadline))
+                return false
+            },
+            Ok(RefuseLeg(reason)) => {
+                if !wrote {
+                    if let Stream(mut half) = output {
+                        let end = clamp_edge_deadline(stop, std.clock.deadline_after_ms(
+                            host.mono_ns(clock), refuse_ms))
+                        let _ = std.http_writer.reply_error_until(mut half,
+                            front_leg_refusal_status(reason), clock, end, None)
+                    }
+                }
                 return false
             },
             Ok(LegDone) => {
@@ -683,9 +715,8 @@ fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding:
                 }
                 if !wrote {
                     let _ = write_front_bytes(mut output, place_refusal(true), At(clock, deadline))
-                } else if switched && !seen.closed && seen.left == 0u64 && list.len(seen.head) ==
-                    0u64 {
-                    let _ = write_front_bytes(mut output, b"\x88\x0f\x03\xf4place_stopped", At(
+                } else if switched && !seen.closed {
+                    let _ = send_front_close(mut output, seen, b"\x88\x0f\x03\xf4place_stopped", At(
                         clock, deadline))
                 }
                 return false
@@ -777,8 +808,8 @@ fn write_reader_leg(take work: WriteLegJob) waits {
         until) else {
         return
     }
-    write_front_client(FrontWriteJob(sink: Local(take to), clock, write_ms, orders: take orders,
-        events: take events, stop: None, alt_svc: None))
+    write_front_client(FrontWriteJob(sink: Local(take to), clock, write_ms, refuse_ms: write_ms,
+        orders: take orders, events: take events, stop: None, alt_svc: None))
 }
 
 fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn]) -> bool waits {
@@ -925,16 +956,19 @@ fn front_leg_connection(group: FrontGroup, leg: LegId) -> Option[u64] noalloc {
     }
 }
 
-// Admit an exchange another loop relayed. A refusal drops its queues, which answers
-// the client as for a stopped Place.
+// The accepting group owns the physical reply, including when a live destination is full.
 fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontIn]) -> bool waits {
     let RouteLeg(id, opening: take opening, orders: take orders, writes: take writes) = take leg
-    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection ==
-        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64 || !none(
-        front_leg_connection(group, id)) {
-        return true
+    if !none(front_leg_connection(group, id)) {
+        return false
     }
     let Some(route_key) = leg_route_key(group.index, opening.method, opening.uri) else {
+        let _ = channel.try_send(writes, RefuseLeg(InvalidTarget))
+        return true
+    }
+    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection ==
+        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64 {
+        let _ = channel.try_send(writes, RefuseLeg(Full))
         return true
     }
     let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace, ..) =

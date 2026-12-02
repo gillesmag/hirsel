@@ -1775,12 +1775,20 @@ type SwapLawFront {
 
 fn swap_law_front(take listener: Listener, workers: Tasks, time: Clock, generation: u64,
     take routing: Option[FrontRouting]) -> SwapLawFront {
+    swap_law_front_config(take listener, workers, time, generation, take routing,
+        std.http.defaults())
+}
+
+fn swap_law_front_config(take listener: Listener, workers: Tasks, time: Clock, generation: u64,
+    take routing: Option[FrontRouting], take cfg: std.http.Config) -> SwapLawFront {
     let (take host_side, take place_side) = local_front_link()
     let (take control, take commands) = front_group_control(8u64)
     let group = task.spawn(workers, bytes 4194304u64, (take listener, take host_side, take commands,
-        workers, time, generation, take routing), fn(take seed) -> Result[(), NetError] waits {
-        let (take owner, take link, take command_queue, tasks, clock, g, take routes) = take seed
-        run_front_group(NetworkListener(take owner), take link, tasks, clock, std.http.defaults(),
+        workers, time, generation, take routing, take cfg), fn(take seed) -> Result[(),
+        NetError] waits {
+        let (take owner, take link, take command_queue, tasks, clock, g, take routes, take config) =
+            take seed
+        run_front_group(NetworkListener(take owner), take link, tasks, clock, take config,
             GroupLimits(generation: g, frame: 4096u64, reader_bytes: 262144u64,
             writer_bytes: 131072u64, scratch: 4096u64), Some(take command_queue), take routes)
     })

@@ -112,3 +112,45 @@ fn test_local_dial_parity(clock: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> Result[(), String] waits {
     law_local_dial_parity(clock, random, tasks, net, trace_sink)
 }
+
+@test
+fn test_local_write_room(clock: Clock, tasks: Tasks) -> Result[(), String] waits {
+    let cfg = std.wsock.defaults(std.http_origin.native_origin())
+    let (to, inbox) = result.unwrap(std.wsock.local_conn(cfg))
+    let mut output: std.wsock.Out = Local(take to)
+    let mut payload: Bytes = list.with_capacity(513u64)
+    for i in 0u64 .. 513u64 {
+        list.push(mut payload, int.truncate(i % 251u64))
+    }
+    let Ok(256u64) = std.wsock.put(mut output, payload, Never) else {
+        return Error("local write committed more than one 256-byte part")
+    }
+    let now = host.mono_ns(clock)
+    let Error(TimedOut) = std.wsock.put(mut output, list.slice(payload, 256u64, 513u64), At(clock,
+        std.clock.deadline_after_ms(now, 10u64))) else {
+        return Error("full local inbox accepted a second part before the write deadline")
+    }
+    let peer = task.spawn(tasks, bytes 16384u64, take inbox, fn(take input: Inbox[Bytes]) ->
+        Bytes waits {
+        let mut received: Bytes = list.with_capacity(513u64)
+        while list.len(received) < 513u64 {
+            let part = result.unwrap(conn.receive(input))
+            list.append(mut received, part)
+        }
+        take received
+    })
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 1000u64))
+    let Ok(256u64) = std.wsock.put(mut output, list.slice(payload, 256u64, 513u64), until) else {
+        return Error("local write did not resume after the peer freed room")
+    }
+    let Ok(1u64) = std.wsock.put(mut output, list.slice(payload, 512u64, 513u64), until) else {
+        return Error("local write did not resume after the peer freed room")
+    }
+    if result.unwrap(task.join(take peer)) != payload {
+        return Error("local write changed or reordered bytes after timeout")
+    }
+    let Error(Reset) = std.wsock.put(mut output, payload, until) else {
+        return Error("local write did not observe the peer closing its inbox")
+    }
+    Ok(())
+}

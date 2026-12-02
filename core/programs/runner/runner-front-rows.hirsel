@@ -343,6 +343,16 @@ fn front_shared_ready(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits
             taken = 0u64
         }
         taken += 1u64
+        let local = if map.len(group.local_inputs) == 0u64 {
+            Error(TimedOut)
+        } else {
+            host.shared_writable(mut group.shared)
+        }
+        if let Ok((session, _)) = local {
+            if !front_local_ready(mut group, session, out) {
+                return false
+            }
+        }
         let mut piece = replace(mut group.piece, list.new())
         list.clear(mut piece)
         let got = host.shared_take(mut group.shared, mut piece)
@@ -351,6 +361,9 @@ fn front_shared_ready(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits
             Ok((session, _)) => front_row_bytes(mut group, session, piece, out),
             Error(_) => {
                 group.piece = take piece
+                if let Ok(_) = local {
+                    continue
+                }
                 return true
             },
         }
@@ -359,6 +372,50 @@ fn front_shared_ready(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits
             return false
         }
     }
+}
+
+fn front_local_handed(mut group: FrontGroup, session: u64, take input: Inbox[Bytes], out: Sender[
+    FrontIn]) -> bool waits {
+    if !map.contains(group.rows, session) {
+        return true
+    }
+    if let Error(_) = host.shared_watch(mut group.shared, input, session) {
+        return front_row_end(mut group, session, out)
+    }
+    map.insert(mut group.local_inputs, session, take input)
+    true
+}
+
+fn front_local_ready(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> bool waits {
+    let received = {
+        let Some(input) = map.get(group.local_inputs, session) else {
+            return true
+        }
+        conn.try_receive(input)
+    }
+    match take received {
+        Ok(take part) => {
+            if !front_row_bytes(mut group, session, part, out) {
+                return false
+            }
+        },
+        Error(Closed) => return front_row_end(mut group, session, out),
+        Error(Capacity(_)) => {
+            let Some(connection) = front_connection_of(group, session) else {
+                return true
+            }
+            return finish_front_client(mut group, connection, out)
+        },
+        Error(Empty) => {},
+    }
+    let armed = match map.get(group.local_inputs, session) {
+        Some(input) => match host.shared_watch(mut group.shared, input, session) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => true,
+    }
+    armed || front_row_end(mut group, session, out)
 }
 
 fn front_handed(mut group: FrontGroup, session: u64, take half: ReadHalf, take tail: Bytes,
