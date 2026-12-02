@@ -9,16 +9,22 @@
 //   publish `[5][tree]` and upgrade `[6][key][fates]` (core/places.hirsel writes both);
 // - `param` is the position of the Hub's `Places` parameter, `scope` is `n` followed by
 //   that many key prefixes, and `template` is `n`, 0 or 1, followed by that many template
-//   hashes: the template `places.on` narrowed the grant to;
+//   hashes: the template `places.on` narrowed the grant to. The host answers `Denied` to
+//   an ask whose key does not start with every prefix, and lists only children whose key
+//   does;
 // - tags: 0 Ok, 1 Full `[kind][n]`, 2 Conflict, 3 Gone, 4 Denied, 5 Unavailable,
 //   6 Unpublished, 7 Uncompiled, 8 Red, 9 Invalid, 10 Busy, 11 Unsettled, 12 Failed.
+// What an ask does to the one Place its key names: ensure with a seed, remove, or upgrade
+// with fates.
+pub type KeyedAsk: send = KeyEnsure(Bytes) | KeyRemove | KeyUpgrade(Bytes)
+
+// Every ask that names a Place is an `AskKeyed` of its application key, which is where
+// `place_serve` holds the key to the frame's scope.
 pub type PlaceAsk: send =
-    AskEnsure(Bytes, Bytes)
-    | AskRemove(Bytes)
+    AskKeyed(Bytes, KeyedAsk)
     | AskList(Option[String], u64)
     | AskSeed
     | AskPublish(Bytes)
-    | AskUpgrade(Bytes, Bytes)
     | AskUnknown
 
 pub type PlaceFrame: send {
@@ -79,9 +85,9 @@ pub fn place_frame(frame: Bytes) -> Option[PlaceFrame] {
         1u8 => {
             let key = place_field(frame, mut c)
             let seed = place_field(frame, mut c)
-            AskEnsure(take key, take seed)
+            AskKeyed(take key, KeyEnsure(take seed))
         },
-        2u8 => AskRemove(place_field(frame, mut c)),
+        2u8 => AskKeyed(place_field(frame, mut c), KeyRemove),
         3u8 => {
             let mut after: Option[String] = None
             if list.len(frame) > c.at && frame[c.at] == 1u8 {
@@ -107,7 +113,7 @@ pub fn place_frame(frame: Bytes) -> Option[PlaceFrame] {
         6u8 => {
             let key = place_field(frame, mut c)
             let fates = place_field(frame, mut c)
-            AskUpgrade(take key, take fates)
+            AskKeyed(take key, KeyUpgrade(take fates))
         },
         _ => return Some(PlaceFrame(ask: AskUnknown, param: 0u64, scope: list.new(),
             template: None)),
@@ -206,7 +212,24 @@ pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, m
         return place_tag(PLACE_DENIED)
     }
     match f.ask {
-        AskEnsure(key, seed) => match place_ensure(mut h, class, key, seed) {
+        AskKeyed(key, what) => {
+            if !in_scope(key, f.scope) {
+                return place_tag(PLACE_DENIED)
+            }
+            place_keyed(mut h, class, origin, key, what, mut out)
+        },
+        AskList(after, limit) => place_listing(h, class, origin, clone(after), limit, f.scope),
+        AskSeed => place_tag(PLACE_DENIED),
+        AskPublish(_) => place_denied("the class is not open"),
+        AskUnknown => place_tag(PLACE_DENIED),
+    }
+}
+
+// The reply to an ask of the child `key` names, which the caller found in the frame's scope.
+fn place_keyed(mut h: Host, class: ClassId, origin: String, key: Bytes, what: KeyedAsk,
+    mut out: List[launcher.Request]) -> Bytes waits {
+    match what {
+        KeyEnsure(seed) => match place_ensure(mut h, class, key, seed) {
             Ok((got, take requests)) => {
                 for take r in take requests {
                     list.push(mut out, take r)
@@ -222,7 +245,7 @@ pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, m
             },
             Error(why) => place_refused(why),
         },
-        AskRemove(key) => match place_remove(mut h, class, key) {
+        KeyRemove => match place_remove(mut h, class, key) {
             Ok(take requests) => {
                 for take r in take requests {
                     list.push(mut out, take r)
@@ -231,11 +254,7 @@ pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, m
             },
             Error(why) => place_refused(why),
         },
-        AskList(after, limit) => place_listing(h, class, origin, clone(after), limit, f.scope),
-        AskSeed => place_tag(PLACE_DENIED),
-        AskPublish(_) => place_denied("the class is not open"),
-        AskUpgrade(_, _) => place_tag(PLACE_DENIED),
-        AskUnknown => place_tag(PLACE_DENIED),
+        KeyUpgrade(_) => place_tag(PLACE_DENIED),
     }
 }
 

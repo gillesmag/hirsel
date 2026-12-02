@@ -272,3 +272,149 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
         "L5: a retiring child's route did not end at the commit that marks it retiring")
     Ok(())
 }
+
+// The spec's PlaceKey formula for the class secret 00 01 .. 1f, computed independently as
+// the vectors at the top of this file are:
+//   "a/1" -> cxlhaacrdofuqrupigwfauuz6fotwq6sj
+//   "b/1" -> c5jq4mla2iqrly2jht64r7qfa6vj44npg
+const PLACE_A1: String = "cxlhaacrdofuqrupigwfauuz6fotwq6sj"
+
+const PLACE_B1: String = "c5jq4mla2iqrly2jht64r7qfa6vj44npg"
+
+fn frame_field(mut out: Bytes, text: String) {
+    list.put_word_le(mut out, string.byte_len(text))
+    list.append(mut out, string.as_bytes(text))
+}
+
+// A `places` request frame (launch.md "The `places` service"; the layout is the client's,
+// crates/hirsel-rt-host/src/places.rs): `request`, then parameter 0, the grant's `within`
+// prefixes and no template.
+fn place_request(take request: Bytes, scope: List[String]) -> Bytes {
+    let mut out = take request
+    list.put_word_le(mut out, 0u64)
+    list.put_word_le(mut out, list.len(scope))
+    for p in scope {
+        frame_field(mut out, p)
+    }
+    list.put_word_le(mut out, 0u64)
+    out
+}
+
+fn ensure_request(key: String, seed: String, scope: List[String]) -> Bytes {
+    let mut b: Bytes = list.new()
+    list.push(mut b, 1u8)
+    frame_field(mut b, key)
+    frame_field(mut b, seed)
+    place_request(take b, scope)
+}
+
+fn remove_request(key: String, scope: List[String]) -> Bytes {
+    let mut b: Bytes = list.new()
+    list.push(mut b, 2u8)
+    frame_field(mut b, key)
+    place_request(take b, scope)
+}
+
+fn list_request(limit: u64, scope: List[String]) -> Bytes {
+    let mut b: Bytes = list.new()
+    list.push(mut b, 3u8)
+    list.push(mut b, 0u8)
+    list.put_word_le(mut b, limit)
+    place_request(take b, scope)
+}
+
+// The grant's `within` prefixes: none for the class's own grant.
+fn within(first: String, second: String) -> List[String] {
+    let mut scope: List[String] = list.new()
+    if first != "" {
+        list.push(mut scope, string.from(first))
+    }
+    if second != "" {
+        list.push(mut scope, string.from(second))
+    }
+    scope
+}
+
+// The host's reply to `frame` as the `places` service gives it, with the launcher requests
+// it decided carried out.
+fn place_served(mut r: Rig, frame: Bytes) -> Bytes waits {
+    let Some(take f) = place_frame(frame) else {
+        fail("scope law: the frame is not a request")
+    }
+    let mut requests: List[launcher.Request] = list.new()
+    let reply = place_serve(mut r.h, repos(), "https://hub.test", f, mut requests)
+    pump(mut r, take requests)
+    reply
+}
+
+// Whether `reply` is the one-byte reply `tag`: 0 Ok, 3 Gone, 4 Denied.
+fn replied(reply: Bytes, tag: u8) -> bool {
+    list.len(reply) == 1u64 && reply[0u64] == tag
+}
+
+// Whether `reply` is `ensure`'s Ok of the child `place`, created or already there.
+fn ensured(reply: Bytes, created: u8, place: String) -> bool {
+    let mut want: Bytes = list.new()
+    list.push(mut want, 0u8)
+    list.push(mut want, created)
+    frame_field(mut want, place)
+    list.len(reply) >= list.len(want) && list.slice(reply, 0u64, list.len(want)) == want
+}
+
+// Whether `reply` is `list`'s Ok of exactly the child `key` at `place`.
+fn listed_one(reply: Bytes, key: String, place: String) -> bool {
+    let mut want: Bytes = list.new()
+    list.push(mut want, 0u8)
+    list.put_word_le(mut want, 1u64)
+    frame_field(mut want, key)
+    frame_field(mut want, place)
+    list.len(reply) >= list.len(want) && list.slice(reply, 0u64, list.len(want)) == want
+}
+
+// `within` at the host (capabilities.md CAP-7: "On the narrowed value `ensure` and `remove`
+// of any other key answer `Error(Denied)` without a host effect, and `list` returns only
+// children whose key has the prefix. Narrowing twice keeps both limits"). The `places`
+// service holds every frame to its own scope: a frame scoped to `a/` that asks `ensure` or
+// `remove` of `b/1` is answered Denied, commits nothing, asks the launcher nothing, creates
+// no group and leaves no tombstone, so the class's own grant still finds `b/1` there. In
+// scope, `ensure`, `list` and `remove` answer as they do for the class's own grant.
+@test
+fn class_scope_binds_every_keyed_ask(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = class_rig(c, rnd, 4u32)
+    let a = within("a/", "")
+    let before = catalog_version(r)
+    let quiet = list.len(r.asked)
+    expect(replied(place_served(mut r, ensure_request("b/1", "seed", a)), 4u8),
+        "scope: ensure of a key outside the frame's scope was not Denied")
+    expect(catalog_version(r) == before && list.len(r.asked) == quiet && !has_group(r, PLACE_B1),
+        "scope: a Denied ensure had a host effect")
+    expect(ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 1u8,
+        PLACE_B1), "scope: the class's own grant did not create the child")
+    let held = catalog_version(r)
+    let still = list.len(r.asked)
+    expect(replied(place_served(mut r, remove_request("b/1", a)), 4u8),
+        "scope: remove of a key outside the frame's scope was not Denied")
+    expect(catalog_version(r) == held && list.len(r.asked) == still && has_group(r, PLACE_B1),
+        "scope: a Denied remove had a host effect")
+    expect(ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 0u8,
+        PLACE_B1), "scope: a Denied remove left the key Gone")
+    // Both prefixes must match: `a/1` starts with `a/` and not with `a/x`.
+    let ax = within("a/", "a/x")
+    expect(replied(place_served(mut r, ensure_request("a/1", "seed", ax)), 4u8) && catalog_version(
+        r) == held && !has_group(r, PLACE_A1),
+        "scope: ensure of a key outside one of two prefixes was not Denied without effect")
+    expect(ensured(place_served(mut r, ensure_request("a/1", "seed", a)), 1u8, PLACE_A1),
+        "scope: ensure of a key in scope did not create the child")
+    let created_a1 = catalog_version(r)
+    let asked_a1 = list.len(r.asked)
+    expect(replied(place_served(mut r, remove_request("a/1", ax)), 4u8) && catalog_version(r) ==
+        created_a1 && list.len(r.asked) == asked_a1 && has_group(r, PLACE_A1),
+        "scope: remove of a key outside one of two prefixes was not Denied without effect")
+    expect(listed_one(place_served(mut r, list_request(10u64, a)), "a/1", PLACE_A1),
+        "scope: list did not name exactly the child in scope")
+    expect(replied(place_served(mut r, remove_request("a/1", a)), 0u8),
+        "scope: remove of a key in scope was refused")
+    expect(replied(place_served(mut r, ensure_request("a/1", "seed", a)), 3u8) && !has_group(r,
+        PLACE_A1), "scope: a key removed in scope was not Gone")
+    Ok(())
+}
