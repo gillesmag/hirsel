@@ -69,7 +69,7 @@ def python_gates(out, call, Raw, reads, root):
     "core/programs/checkbox/**", "core/programs/checkbox_rules/*",
     "core/programs/wasm_numbers/*", "core/programs/store/*.hirsel",
     "core/programs/store/hirsel.hcfg", "core/programs/runner/**/*.hirsel",
-    "core/programs/runner/hirsel.hcfg", "sdk/client/**", "tools/perf_board/*.py",
+    "core/programs/runner/hirsel.hcfg", "core/vendor/**", "sdk/client/**", "tools/perf_board/*.py",
 ], exclude = ["core/std/tests/**", "sdk/client/dist/**", "sdk/client/node_modules/**"]) + [
     "tools/capped", "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_sr.py",
     "tools/perf_canary_feed.py", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
@@ -131,7 +131,7 @@ def python_gates(out, call, Raw, reads, root):
                             visibility=["//bench/perf-canary:"],
                             srcs=Raw('''{p: p for p in glob([
     "sdk/client/**", "bench/store-transfer/*.hirsel", "core/core/*.hirsel", "core/std/**/*.hirsel",
-    "core/programs/store/**/*.hirsel", "core/programs/runner/**/*.hirsel",
+    "core/programs/store/**/*.hirsel", "core/programs/runner/**/*.hirsel", "core/vendor/**",
 ], exclude = ["core/std/tests/**", "sdk/client/dist/**", "sdk/client/node_modules/**"]) + [
     "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg",
     "bench/store-transfer/producer.py", "bench/store-transfer/symbols.py", "bench/store-transfer/transfer-client.ts",

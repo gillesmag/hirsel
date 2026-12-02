@@ -54,7 +54,7 @@ genrule(
         work="$PWD/$OUT.work"
         mkdir "$work"
         trap 'rm -rf "$work"' EXIT
-        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data"
+        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
         export HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=2G
         mkdir "$work/lib"
         cp -L "$SRCDIR/tools/hirsel" "$work/hirsel"
@@ -83,7 +83,7 @@ genrule(
         trap 'rm -rf "$work"' EXIT
         cp -RL "$SRCDIR/programs/." "$work"
         cp -RL "$SRCDIR/bench" "$SRCDIR/hirsel.hcfg" "$work"
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         "$(location :native-tools)/hirsel" build "$work/bench" --release \
             --grant Clock --grant Stdout --dir . --set build.root_limit=268435456 \
             --store "$work/store-cache" -o "$OUT"
@@ -100,7 +100,7 @@ genrule(
         work="$PWD/$OUT.work"
         mkdir "$work"
         trap 'rm -rf "$work"' EXIT
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         PYTHONPATH="$SRCDIR/checkout/core/tools" python3 -c '
 import os, sys
 from pathlib import Path
@@ -135,7 +135,7 @@ genrule(
         packages="$SRCDIR/toolchain/packages"
         root="$work/toolchain"
         """ + INSTALLED_SH + """
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=3G
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=3G
         python3 "$SRCDIR/checkout/bench/place-density/run.py" --prepare \\
             --hirsel "$root/hirsel" "$work/prepared"
         """.format(PLACE_RECIPE_REQUEST[0]) + TAR_SH + """-I 'gzip -1 -n' -cf "$OUT" -C "$work/prepared" .
@@ -156,7 +156,7 @@ genrule(
         work="$PWD/$OUT.work"
         mkdir "$work"
         trap 'rm -rf "$work"' EXIT
-        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data"
+        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
         export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         python3 "$SRCDIR/checkout/core/tools/sdk_package.py" "$(location :native-tools)/hirsel" \
             "$(location //:fast-perf-canary-pic-runtime)" "$(location //tools/buck2:sdk-node)" "$OUT" \
@@ -176,7 +176,7 @@ genrule(
         work="$PWD/$OUT.work"
         mkdir "$work"
         trap 'rm -rf "$work"' EXIT
-        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data"
+        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
         export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
         python3 "$SRCDIR/checkout/bench/store-transfer/producer.py" --prepare-canary \
             --compiler "$(location :native-tools)/hirsel" \
@@ -203,7 +203,7 @@ genrule(
         work="$PWD/$OUT.work"
         mkdir "$work"
         trap 'rm -rf "$work"' EXIT
-        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data"
+        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
         export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
         PYTHONPATH="$SRCDIR/harness/core/tools:$SRCDIR/checkout/core/tools" python3 -c '
 import os, sys
@@ -241,7 +241,7 @@ genrule(
         mkdir "$work"
         trap 'rm -rf "$work"' EXIT
         cp -RL "$SRCDIR/source" "$work/source"
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         "$(location :native-tools)/hirsel" build "$work/source" --release \
             --grant Clock --grant Stdout --set build.root_limit=268435456 \
             --store "$work/store" -o "$OUT"
@@ -258,7 +258,7 @@ genrule(
         work="$PWD/$OUT.work"
         mkdir "$work"
         trap 'rm -rf "$work"' EXIT
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         PYTHONPATH="$SRCDIR/checkout/bench/structures" python3 -c '
 import sys
 from pathlib import Path
