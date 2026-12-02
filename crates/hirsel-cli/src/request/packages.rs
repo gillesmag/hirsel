@@ -347,7 +347,7 @@ pub(super) fn images(
         .collect();
     let stores = hirsel_core_driver::image::ImageStores {
         checked: &shipped,
-        produced: &hirsel_core_driver::store::collect::images()?,
+        produced: &request.store.join("images"),
     };
     Ok(hirsel_core_driver::image::use_package_images(
         compiler,

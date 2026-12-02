@@ -15,16 +15,42 @@ pub(super) fn libraries(explicit: Option<&Path>, checkout_sources: bool) -> Opti
     })
 }
 
-pub(super) fn store(explicit: Option<PathBuf>, install: Option<&Path>, dir: &Path) -> PathBuf {
-    explicit
-        .or_else(|| install.map(|root| root.join("core-packages")))
-        .unwrap_or_else(|| hirsel_core_driver::store::default_path(dir))
+pub(super) fn store(
+    command: &str,
+    explicit: Option<PathBuf>,
+    install: Option<&Path>,
+) -> io::Result<(PathBuf, hirsel_core_driver::Store)> {
+    use hirsel_core_driver::Store;
+    let product = matches!(command, "image" | "core-product" | "std-product");
+    let path = match (explicit, install) {
+        (Some(path), _) => path,
+        (_, Some(install)) => install.join("core-packages"),
+        _ => {
+            let root = hirsel_pkg::user_config::compiler_store()?;
+            if !product {
+                let store = Store::cas(&root)?;
+                return Ok((root, store));
+            }
+            Store::cas(&root)?;
+            root.join(if command == "image" {
+                "products/image"
+            } else {
+                "products"
+            })
+        }
+    };
+    let store = if install.is_some() || product {
+        Store::new(&path)?
+    } else {
+        Store::cas(&path)?
+    };
+    Ok((path, store))
 }
 
 pub(super) fn core_product(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     match explicit {
         Some(path) => Ok(path),
-        None => Ok(hirsel_pkg::user_config::cache_root()?.join("core-packages")),
+        None => Ok(hirsel_pkg::user_config::compiler_store()?.join("products")),
     }
 }
 

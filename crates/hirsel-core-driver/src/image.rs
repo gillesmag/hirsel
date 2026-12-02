@@ -743,7 +743,7 @@ impl Driver {
         if require_complete && !product.accepted() {
             return Ok((product, None));
         }
-        let store = Store::new(&store_path)?;
+        let store = Store::cas_artifact(&store_path)?;
         let mut files = Vec::new();
         let mut sources = Map::default();
         for file in &product.files {

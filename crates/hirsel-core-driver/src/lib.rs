@@ -251,7 +251,7 @@ impl Driver {
         {
             return Ok(Checked::Unchanged);
         }
-        let store = self.check_store(&request.store)?;
+        let store = self.check_store(&request.store, produce)?;
         meter.finish("load/request identity and store");
         let record = record.map(|record| (record, record.key(snapshot)));
         if let Some((record, key)) = record {

@@ -206,14 +206,46 @@ fn portable_cache_restores_only_signed_compilation_work() {
     project(&builder, 17);
     let cold = build(&builder, 17);
     assert!(cold > 0);
-    // The portable cache is the builder's depot directory, copied.
-    let copy = Command::new("cp")
-        .arg("-R")
-        .arg(builder.path("endpoint"))
-        .arg(runner.path("endpoint"))
-        .status()
-        .unwrap();
-    assert!(copy.success());
+    let export = runner.path("endpoint");
+    PackageLaw::pass(run(
+        &builder,
+        &["cache", "export", export.to_str().unwrap()],
+    ));
+    let bounded = runner.path("bounded");
+    PackageLaw::pass(run(
+        &builder,
+        &[
+            "cache",
+            "export",
+            bounded.to_str().unwrap(),
+            "--max-bytes",
+            "1",
+        ],
+    ));
+    assert_eq!(tree_bytes(&bounded), 0);
+    assert!(!builder.path("app/.hirsel-core").exists());
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&PackageLaw::pass(run(&builder, args))).unwrap()
+    };
+    let info = json(&["-C", "app", "cache", "info", "--json"]);
+    assert_eq!(
+        info["store"],
+        builder.path("cache/hirsel/store").to_str().unwrap()
+    );
+    assert!(
+        info["export_key"]
+            .as_str()
+            .unwrap()
+            .starts_with(info["restore_prefix"].as_str().unwrap())
+    );
+    let stats = || json(&["cache", "stats", "--json"]);
+    assert!(stats()["pack_count"].as_u64().unwrap() > 0);
+    PackageLaw::pass(run(&builder, &["cache", "gc"]));
+    assert!(stats()["pack_count"].as_u64().unwrap() > 0);
+    PackageLaw::pass(run(&builder, &["cache", "gc", "--max-bytes", "1"]));
+    assert_eq!(stats()["pack_count"], 0);
+    PackageLaw::pass(run(&builder, &["cache", "clean"]));
+    assert!(!builder.path("cache/hirsel/store").exists());
     fn tree_bytes(dir: &std::path::Path) -> u64 {
         (std::fs::read_dir(dir).unwrap())
             .map(|entry| {

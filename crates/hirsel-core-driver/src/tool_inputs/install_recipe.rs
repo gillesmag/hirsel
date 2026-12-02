@@ -178,7 +178,7 @@ pub(super) fn installed_toolchain(
     if !installed.system.keys().eq(recipe.system.libraries.keys()) {
         return Err(refused("names the wrong system stubs".into()));
     }
-    let host_tools = host_tools()?;
+    let host_tools = recipes()?;
     let real_root = root.canonicalize()?;
     let system_files: BTreeMap<_, _> = installed
         .system
@@ -289,7 +289,7 @@ fn resolve_operands(
             _ => return Err(io::Error::other("names inputs outside the installation")),
         }
     }
-    let store = host_tools()?;
+    let store = recipes()?;
     let files = paths
         .iter()
         .map(|path| recorded(path, &store))

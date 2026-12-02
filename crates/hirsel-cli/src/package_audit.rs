@@ -100,9 +100,8 @@ pub(crate) fn check_with_libraries(
         })
         .map(|(id, root)| (id.compiler_id(), *root))
         .collect();
-    let cache =
-        hirsel_core_driver::store::Store::cas(&hirsel_core_driver::store::collect::user()?)?;
-    let store = hirsel_core_driver::store::default_path(&resolved.workspace.directory);
+    let store = hirsel_pkg::user_config::compiler_store()?;
+    let cache = hirsel_core_driver::Store::cas(&store)?;
     for id in resolved
         .workspace
         .members

@@ -386,7 +386,7 @@ fn fault(store: &Path, fault: Fault) {
     match fault {
         Fault::None => {}
         Fault::MissingRoot => {
-            let store = crate::store::Store::new(store).unwrap();
+            let store = crate::store::Store::cas(store).unwrap();
             let root = store
                 .selection(crate::check_index::SELECTION)
                 .unwrap()
@@ -420,7 +420,7 @@ struct LayerLaw {
 }
 /// The declared-state record a store selects: its key and its payload.
 fn layer_record(store: &Path) -> Option<(ContentHash, Vec<u8>)> {
-    let store = crate::store::Store::new(store).unwrap();
+    let store = crate::store::Store::cas(store).unwrap();
     let key = store.selection(crate::layers::SELECTION).unwrap()?;
     Some((key, store.get(key).unwrap()?))
 }

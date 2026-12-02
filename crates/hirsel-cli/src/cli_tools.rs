@@ -283,7 +283,7 @@ fn explain_library(name: &str, json: bool) -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
-const SCAFFOLD_GITIGNORE: &str = "program\n.hirsel-core/\n.hirsel-debug/\n";
+const SCAFFOLD_GITIGNORE: &str = "program\n.hirsel-debug/\n";
 
 // A gated document: see docs/gated-documents.txt.
 const SCAFFOLD_AGENTS_MD: &str = include_str!("scaffold/AGENTS.md");

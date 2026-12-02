@@ -1,4 +1,4 @@
-use super::{ContentHash, Link, Path, PathBuf, host_tools, io, recorded};
+use super::{ContentHash, Link, Path, PathBuf, io, recipes, recorded};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -19,7 +19,7 @@ pub(crate) fn tool_dir(link: &Link) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn tool_digest(path: &Path) -> io::Result<ContentHash> {
-    Ok(recorded(path, &host_tools()?)?.content)
+    Ok(recorded(path, &recipes()?)?.content)
 }
 
 pub(super) fn install(bin: &Path, root: &Path) -> io::Result<BTreeMap<String, ContentHash>> {

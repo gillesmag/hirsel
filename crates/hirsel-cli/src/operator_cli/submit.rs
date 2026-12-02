@@ -167,7 +167,8 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     }
     if inputs.recipe.is_some() && inputs.code.is_none() {
         inputs.code = Some(
-            hirsel_core_driver::store::default_path(&std::env::current_dir().map_err(Failure::io)?)
+            hirsel_pkg::user_config::compiler_store()
+                .map_err(Failure::io)?
                 .join("code-store"),
         );
     }

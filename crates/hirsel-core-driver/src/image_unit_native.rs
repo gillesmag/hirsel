@@ -514,7 +514,7 @@ fn run_and_build_share_the_release_unit() {
     let clang = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/clang");
     let libraries = core_sources().parent().unwrap().canonicalize().unwrap();
     let cache = dir.path().join("bounds/cas/sides");
-    let cas = cache.join("hirsel/cas");
+    let cas = cache.join("hirsel/store");
     let metrics = dir.path().join("metrics.json");
     let store = dir.path().join("store");
     let invoke = |command, expected_exit, stage| {

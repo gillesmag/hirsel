@@ -244,7 +244,7 @@ fn run_materializes_only_in_the_cache_by_default() {
         };
         assert_eq!(
             listing("."),
-            names(&["app", "cache", "compiler-store", "fixtures", "packages"])
+            names(&["app", "cache", "fixtures", "packages"])
         );
         assert_eq!(
             listing("app"),

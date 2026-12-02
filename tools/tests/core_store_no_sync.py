@@ -183,7 +183,7 @@ class StoreNoSync(unittest.TestCase):
                 store = work / "check-store"
                 metrics = work / "metrics.json"
                 cache = xdg / "hirsel/core-packages"
-                allowed = (store, metrics, cache, xdg / "hirsel/cas")
+                allowed = (store, metrics, cache, xdg / "hirsel/store")
                 before = tree(root, allowed)
                 checked = cli("check", source, "--libraries", ROOT / "core",
                               "--core-product", cache, "--store", store,

@@ -882,6 +882,10 @@ fn run_compiler(
         cache,
         remote_settings,
         compiler,
+        invocation.options.iter().find_map(|opt| match opt {
+            Opt::Store(path) => Some(std::path::Path::new(path)),
+            _ => None,
+        }),
     )?;
     let json = invocation.options.contains(&Opt::Json);
     let name = invocation.command.name;

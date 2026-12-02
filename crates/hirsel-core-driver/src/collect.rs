@@ -10,29 +10,22 @@
 //! packs mapped through any flip (`packs`), and copies forward what it read.
 //! Linked executables are never stored: `links/` beside the packs holds a
 //! bounded set of link slots (`native_debug::detached::slots`).
-use super::Store;
+use super::{Store, hpack, packs};
 use hirsel_core_ids::ContentHash;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Link slots (`native_debug::detached::slots`): linked images, which are
 /// not entries of the store.
 pub(crate) const LINKS: &str = "links";
-/// The per-user store's directory name.
-const USER: &str = "cas";
-
-/// The user's content store: every build's objects and records, beside the
-/// package cache in the user's hirsel cache directory.
-pub fn user() -> io::Result<PathBuf> {
-    Ok(hirsel_pkg::user_config::cache_root()?.join(USER))
+pub fn capacity() -> io::Result<u64> {
+    Ok(hirsel_pkg::user_config::load()
+        .map_err(io::Error::other)?
+        .and_then(|c| c.store_capacity_bytes)
+        .unwrap_or(packs::CAPACITY))
 }
-/// The user's package images (PKG §10), beside the content store: each a
-/// store of its own, named by its image key.
-pub fn images() -> io::Result<PathBuf> {
-    Ok(hirsel_pkg::user_config::cache_root()?.join("images"))
-}
-
+pub use hirsel_pkg::user_config::compiler_store as user;
 impl Store {
     /// The content store at `root`.
     pub fn cas(root: &Path) -> io::Result<Self> {
@@ -53,26 +46,6 @@ impl Store {
             ContentHash::of_parts("hirsel.store-side.v1", [&self.origin[..], &key.0[..]]).0;
         side
     }
-
-    /// Remove `path`, a directory or file, by renaming it into a scratch
-    /// directory first, so a crash leaves a temporary, never half of it.
-    pub fn retire(&self, path: &Path) -> io::Result<()> {
-        let at = |e| self.failed(path, e);
-        if present(fs::symlink_metadata(path)).map_err(at)?.is_none() {
-            return Ok(());
-        }
-        let trash = self.scratch()?;
-        present(fs::rename(path, trash.path().join("retired"))).map_err(at)?;
-        Ok(())
-    }
-}
-
-fn present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
 }
 
 /// Each object record in the content store at `root`, by its key, with its
@@ -91,4 +64,108 @@ pub(crate) fn cached_objects(root: &Path) -> std::collections::BTreeMap<ContentH
             ))
         })
         .collect()
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct Usage {
+    pub entries: u64,
+    pub bytes: u64,
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct Generation {
+    pub packs: usize,
+    pub allocated_bytes: u64,
+    pub by_kind: std::collections::BTreeMap<String, Usage>,
+    pub by_origin: std::collections::BTreeMap<String, Usage>,
+}
+
+#[derive(serde::Serialize)]
+pub struct Stats {
+    pub capacity: u64,
+    pub pack_count: usize,
+    pub generations: std::collections::BTreeMap<u64, Generation>,
+}
+
+pub fn stats(root: &Path) -> io::Result<Stats> {
+    let capacity = capacity()?;
+    if !root.join(super::PACKS).try_exists()? {
+        return Ok(Stats {
+            capacity,
+            pack_count: 0,
+            generations: Default::default(),
+        });
+    }
+    let packs = packs::Packs::new(root.join(super::PACKS), hpack::Key::user()?, capacity);
+    let mut generations = std::collections::BTreeMap::new();
+    for generation in packs.generations()? {
+        generations.insert(generation, packs.usage(generation)?);
+    }
+    Ok(Stats {
+        capacity,
+        pack_count: generations.values().map(|g| g.packs).sum(),
+        generations,
+    })
+}
+
+pub fn gc(root: &Path, capacity: u64) -> io::Result<u64> {
+    if !root.join(super::PACKS).try_exists()? {
+        return Ok(0);
+    }
+    let packs = packs::Packs::new(root.join(super::PACKS), hpack::Key::user()?, capacity);
+    let generations = packs.generations()?;
+    let Some(&active) = generations.last() else {
+        return Ok(0);
+    };
+    let before = generations
+        .iter()
+        .try_fold(0, |sum, &g| packs.allocated(g).map(|size| sum + size))?;
+    packs.flip(active)?;
+    // A reduced capacity for this run can also retire the generation just closed.
+    if packs.allocated(active)? > capacity && packs.generations()?.last() == Some(&(active + 1)) {
+        packs.flip(active + 1)?;
+    }
+    let after = packs
+        .generations()?
+        .into_iter()
+        .try_fold(0, |sum, g| packs.allocated(g).map(|size| sum + size))?;
+    Ok(before.saturating_sub(after))
+}
+
+pub fn clean(root: &Path) -> io::Result<()> {
+    if !root.try_exists()? {
+        return Ok(());
+    }
+    if !fs::symlink_metadata(root)?.is_dir()
+        || !root.join("FORMAT").is_file()
+        || fs::read(root.join("FORMAT"))? != FORMAT
+    {
+        return Err(io::Error::other(
+            "refusing to clean a directory without the compiler store format",
+        ));
+    }
+    let parent = root
+        .parent()
+        .ok_or_else(|| io::Error::other("store has no parent"))?;
+    let trash = tempfile::tempdir_in(parent)?;
+    fs::rename(root, trash.path().join("store"))?;
+    trash.close()
+}
+
+const FORMAT: &[u8] = b"hirsel store 1\n";
+
+pub(super) fn claim(root: &Path) -> io::Result<()> {
+    // Only claim an empty directory. An explicit --store can point at an
+    // existing workspace, which cache clean must never retire.
+    if fs::read_dir(root)?.next().is_none() {
+        let marker = root.join("FORMAT");
+        let mut stage = tempfile::NamedTempFile::new_in(root)?;
+        std::io::Write::write_all(&mut stage, FORMAT)?;
+        match stage.persist_noclobber(marker) {
+            Ok(_) => (),
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e.error),
+        }
+    }
+    Ok(())
 }

@@ -22,7 +22,7 @@ fn scaffold_in_existing_git_directory_preserves_existing_files_and_refuses_clobb
     );
     let gitignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
     assert!(gitignore.contains("program\n"));
-    assert!(gitignore.contains(".hirsel-core/\n"));
+    assert!(!gitignore.contains(".hirsel-core"));
     assert!(gitignore.contains(".hirsel-debug/\n"));
     let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
     assert!(agents.contains("hirsel explain primer"));

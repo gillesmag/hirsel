@@ -97,13 +97,6 @@ pub struct TestCache {
 }
 
 impl TestCache {
-    pub fn select_root(explicit: Option<&Path>) -> io::Result<PathBuf> {
-        match explicit {
-            Some(path) => Ok(path.to_owned()),
-            None => Ok(hirsel_pkg::user_config::cache_root()?.join("core-packages/test-results")),
-        }
-    }
-
     /// A cache that cannot be opened leaves every test to execute.
     pub fn open(root: &Path) -> Option<Self> {
         let cache = Self::at(root)?;
@@ -126,7 +119,7 @@ impl TestCache {
     }
 
     fn at(root: &Path) -> Option<Self> {
-        let root = std::path::absolute(root).ok()?.join("passes-v6");
+        let root = std::path::absolute(root).ok()?;
         Some(Self {
             store: Store::flat_reader(&root),
             root,
@@ -134,7 +127,7 @@ impl TestCache {
     }
 
     pub(super) fn root(&self) -> &Path {
-        self.root.parent().expect("pass store has a parent")
+        &self.root
     }
 
     /// Store a snapshot's canonical `bytes` under `digest`, as one

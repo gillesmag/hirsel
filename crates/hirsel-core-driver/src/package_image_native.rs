@@ -73,7 +73,7 @@ type Images = std::collections::BTreeMap<String, ImageFiles>;
 
 /// Every package image in `law`'s user cache: its key and its files' bytes.
 fn package_images(law: &PackageLaw) -> Images {
-    package_images_in(&law.path("cache/hirsel/images"))
+    package_images_in(&law.path("cache/hirsel/store/images"))
 }
 /// Every package image in the images directory `images`, by key.
 fn package_images_in(images: &std::path::Path) -> Images {
@@ -123,9 +123,8 @@ fn package_l45_a_second_workspace_checks_no_dependency_body() {
         metrics["counters"]["body_keys"].as_u64().unwrap()
     };
     body_keys("first");
-    // The second workspace keeps a store of its own; only the user's images
-    // are shared.
-    std::fs::remove_dir_all(law.path("compiler-store")).unwrap();
+    // Discard ordinary check records. Only the package images stay warm.
+    std::fs::remove_dir_all(law.path("cache/hirsel/store/packs")).unwrap();
     // `main` is the one body the second workspace checks.
     assert_eq!(body_keys("second"), 1);
 }
@@ -312,7 +311,7 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     // and those it received or checked over a received one.
     let images = |name: &str| {
         let (mut own, mut received) = (BTreeSet::new(), BTreeSet::new());
-        let images = law.path(&format!("{name}/cache/hirsel/images"));
+        let images = law.path(&format!("{name}/cache/hirsel/store/images"));
         for entry in std::fs::read_dir(images).into_iter().flatten() {
             let entry = entry.unwrap();
             let file = entry.file_name().into_string().unwrap();
@@ -347,7 +346,7 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     let upper = received.iter().find(|key| **key != lower).unwrap().clone();
     let both: BTreeSet<String> = [lower.clone(), upper.clone()].into();
     // An endpoint whose largest page of `p1`'s image no longer has its digest.
-    let page = package_images_in(&law.path("p1/cache/hirsel/images"))[&lower]
+    let page = package_images_in(&law.path("p1/cache/hirsel/store/images"))[&lower]
         .values()
         .max_by_key(|bytes| bytes.len())
         .map(|bytes| {
@@ -712,11 +711,12 @@ fn package_image_digests(law: &PackageLaw, cache: &str) -> serde_json::Value {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
     };
-    let images = package_images_in(&law.path(&format!("{cache}/hirsel/images")));
+    let images = package_images_in(&law.path(&format!("{cache}/hirsel/store/images")));
     let mut out = serde_json::Map::new();
     for (key, files) in images {
         let store =
-            crate::store::Store::image(&law.path(&format!("{cache}/hirsel/images/{key}"))).unwrap();
+            crate::store::Store::image(&law.path(&format!("{cache}/hirsel/store/images/{key}")))
+                .unwrap();
         let root = store.selection("image-root").unwrap().unwrap().to_string();
         let pages: serde_json::Map<_, _> = files
             .iter()

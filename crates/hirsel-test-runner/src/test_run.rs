@@ -593,7 +593,7 @@ impl<'product> TestProduct<'product> {
         } else {
             options.with_bound_exec()?.into_owned()
         };
-        let store = hirsel_core_driver::code_store::CodeStore::cache(&options.cas, "code")?;
+        let store = hirsel_core_driver::code_store::CodeStore::cache(&options.cas)?;
         let publication = self.0.publish_release(
             test,
             &reached,

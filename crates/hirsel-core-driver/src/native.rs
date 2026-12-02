@@ -197,7 +197,7 @@ impl CheckProduct {
         self.preflight_foreign_link(&reached, entry, options, &inputs)?;
         reached.require_native(self, entry, options)?;
         let root = Identity::plain(entry.clone());
-        let code = crate::code_store::CodeStore::cache(&options.cas, "code")?;
+        let code = crate::code_store::CodeStore::cache(&options.cas)?;
         let mut units = self
             .release_units(
                 &root,
@@ -504,7 +504,7 @@ impl CheckProduct {
         if options.llvm_release() || options.output_kind == OutputKind::StaticLibrary {
             let reached = self.reachable_recipe(entry, options)?;
             let options = options.with_bound_exec()?;
-            let code = crate::code_store::CodeStore::cache(&options.cas, "code")?;
+            let code = crate::code_store::CodeStore::cache(&options.cas)?;
             let publication = self.publish_release(
                 entry,
                 &reached,

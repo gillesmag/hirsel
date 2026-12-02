@@ -38,7 +38,7 @@ fn workspace_members(law: &PackageLaw, members: &[&str]) {
 /// `law.run(args)` under HIRSEL_JOBS=`jobs`, from empty compiler, code and
 /// content stores.
 fn cold(law: &PackageLaw, args: &[&str], jobs: &str) -> (Option<i32>, String, String) {
-    for store in ["compiler-store", "code-store", "cache"] {
+    for store in ["code-store", "cache"] {
         let _ = std::fs::remove_dir_all(law.path(store));
     }
     let mut command = law.command(args, "packages");

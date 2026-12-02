@@ -7,6 +7,8 @@ pub type Config {
     routes: List[Route],
     /// Settings for the remote artifact cache.
     cache: Option[Remote],
+    /// Target disk capacity of the compiler store, in bytes.
+    store_capacity_bytes: Option[u64],
     foreign: Option[ForeignSettings],
 }
 

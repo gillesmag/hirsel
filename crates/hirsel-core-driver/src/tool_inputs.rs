@@ -219,10 +219,6 @@ fn recorded(path: &Path, store: &Store) -> io::Result<RecipeFile> {
     }
     Ok(seen)
 }
-fn host_tools() -> io::Result<Store> {
-    Store::new(&hirsel_pkg::user_config::cache_root()?.join("core-packages/host-tools"))
-}
-
 #[cfg(test)]
 thread_local! {
     /// Tests stand in for another libLLVM: the file whose content LLVM keys take.
@@ -237,11 +233,11 @@ thread_local! {
 pub(crate) fn llvm_library() -> io::Result<ContentHash> {
     #[cfg(test)]
     if let Some(path) = LLVM_LIBRARY.with_borrow(Clone::clone) {
-        return Ok(recorded(&path, &host_tools()?)?.content);
+        return Ok(recorded(&path, &recipes()?)?.content);
     }
     static CONTENT: std::sync::LazyLock<io::Result<ContentHash>> = std::sync::LazyLock::new(|| {
         let path = hirsel_llvm_lazy::llvm_library().map_err(io::Error::other)?;
-        Ok(recorded(path, &host_tools()?)?.content)
+        Ok(recorded(path, &recipes()?)?.content)
     });
     CONTENT
         .as_ref()

@@ -79,7 +79,6 @@ fn error() -> Result[(), ()] { Error(()) }
     let client = law.dir.path().to_owned();
     let elsewhere = law.path("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
-    let results = law.path("cache/hirsel/core-packages/test-results");
     let runtime = law.path("runtime");
     let shared = |command: &mut std::process::Command| {
         command
@@ -87,19 +86,6 @@ fn error() -> Result[(), ()] { Error(()) }
             .env("XDG_RUNTIME_DIR", &runtime)
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
     };
-    fn files(root: &Path, at: &Path, into: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
-        for entry in std::fs::read_dir(at).into_iter().flatten() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                files(root, &path, into);
-            } else {
-                into.insert(
-                    path.strip_prefix(root).unwrap().to_owned(),
-                    std::fs::read(&path).unwrap(),
-                );
-            }
-        }
-    }
     let run = || {
         let mut request = hirsel_native_fixtures::process::tape_request_command(&args, &client);
         shared(request.env("PWD", &client));
@@ -110,40 +96,45 @@ fn error() -> Result[(), ()] { Error(()) }
         for row in report["tests"].as_array_mut().unwrap() {
             row.as_object_mut().unwrap().remove("wall_ms");
         }
-        let mut written = std::collections::BTreeMap::new();
-        files(&results, &results, &mut written);
-        (status, report, written, stderr)
+        (status, report, stderr)
     };
     let one_shot = run();
     let rows = one_shot.1["tests"].as_array().unwrap();
     let row = |name: &str| rows.iter().find(|row| row["definition"] == name).unwrap();
-    assert_eq!(one_shot.0, Some(1), "{}", one_shot.3);
+    assert_eq!(one_shot.0, Some(1), "{}", one_shot.2);
     assert_eq!(
         row("local/app@1/main/reads_pwd")["stdout"],
         client.to_str().unwrap()
     );
     assert_eq!(row("local/app@1/main/error")["passed"], false);
     assert_eq!(row("local/app@1/main/determined")["passed"], true);
-    assert!(!one_shot.2.is_empty(), "the determined pass is stored");
+    let cached = |report: &serde_json::Value| {
+        let determined = report["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["definition"] == "local/app@1/main/determined")
+            .unwrap();
+        assert_eq!(determined["source"], "cached");
+    };
+    cached(&run().1);
     assert!(
-        !one_shot.3.contains("hirsel-request-phases"),
+        !one_shot.2.contains("hirsel-request-phases"),
         "{}",
-        one_shot.3
+        one_shot.2
     );
-    std::fs::remove_dir_all(&results).unwrap();
+    std::fs::remove_dir_all(&store).unwrap();
 
     let server = start_resident(&runtime, &elsewhere, shared);
     let served = run();
+    cached(&run().1);
     stop_resident(&runtime, &client, server);
     assert!(
-        served.3.contains("hirsel-request-phases"),
+        served.2.contains("hirsel-request-phases"),
         "the server did not serve: {}",
-        served.3
+        served.2
     );
-    assert_eq!(
-        (&served.0, &served.1, &served.2),
-        (&one_shot.0, &one_shot.1, &one_shot.2)
-    );
+    assert_eq!((&served.0, &served.1), (&one_shot.0, &one_shot.1));
 }
 
 /// S4 bug law: one server answers every directory and environment. A request

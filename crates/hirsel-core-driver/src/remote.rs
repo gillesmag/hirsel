@@ -40,6 +40,9 @@
 //! served request never waits.
 #[path = "remote_depot.rs"]
 mod depot;
+#[path = "remote_export.rs"]
+mod export;
+pub use export::export;
 #[path = "remote_image.rs"]
 mod image;
 #[path = "remote_upload.rs"]
@@ -234,10 +237,14 @@ pub fn for_request(
     config: Option<Config>,
     cli: Assignments,
     compiler: CompilerIdentity,
+    store: Option<&Path>,
 ) -> Result<Option<Arc<Remote>>, String> {
     match config {
         Some(config) => {
-            let cache = super::collect::user().map_err(|error| error.to_string())?;
+            let cache = store
+                .map(Path::to_owned)
+                .map_or_else(super::collect::user, Ok)
+                .map_err(|error| error.to_string())?;
             Remote::new(config, transport, cli, compiler, &cache).map(|remote| remote.map(Arc::new))
         }
         None => {
@@ -619,6 +626,7 @@ pub struct Capabilities {
     pub compiler: String,
     pub host: &'static str,
     location: Option<PathBuf>,
+    depot: Option<String>,
     pub trusted_builders: BTreeSet<String>,
     pub trusted_checkers: BTreeSet<String>,
     pub signer: Option<String>,
@@ -628,6 +636,19 @@ pub struct Capabilities {
 
 /// The capabilities under the current user's remote configuration `config`.
 pub fn info(compiler: CompilerIdentity, config: Option<Config>) -> Result<Capabilities, String> {
+    let depot = config.as_ref().map(|c| c.url.clone());
+    if let Some(url) = depot.as_deref()
+        && depot::directory(url).is_none()
+    {
+        let parsed = url
+            .parse::<ureq::http::Uri>()
+            .map_err(|_| "invalid depot URL")?;
+        if parsed.authority().is_none_or(|a| a.as_str().contains('@')) || parsed.query().is_some() {
+            return Err(
+                "depot URL requires a host and cannot contain credentials or a query".into(),
+            );
+        }
+    }
     let location = (config.as_ref())
         .and_then(|c| depot::directory(c.url.trim_end_matches('/')))
         .map(Path::to_owned);
@@ -651,6 +672,7 @@ pub fn info(compiler: CompilerIdentity, config: Option<Config>) -> Result<Capabi
         compiler: compiler.0.to_string(),
         host: crate::host::HOST_TARGET.triple(),
         location,
+        depot,
         trusted_builders: session
             .as_ref()
             .map_or_else(BTreeSet::new, |r| ids(&r.trusted)),

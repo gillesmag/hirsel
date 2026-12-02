@@ -328,7 +328,7 @@ def main():
     parser.add_argument("--logs", type=Path, required=True)
     user_cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     parser.add_argument("--test-cache", type=Path,
-                        default=user_cache / "hirsel/core-packages/test-results")
+                        default=user_cache / "hirsel/store")
     parser.add_argument("--compiler-scratch", type=Path,
                         help="Parent directory for build stores and caches. Law scratch uses "
                              "HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")

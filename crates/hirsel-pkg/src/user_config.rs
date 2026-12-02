@@ -43,3 +43,12 @@ pub fn cache_root() -> io::Result<PathBuf> {
             )
         })
 }
+
+/// The compiler's store. A package store has its own verification and lifecycle.
+pub fn compiler_store() -> io::Result<PathBuf> {
+    match std::env::var_os("HIRSEL_CACHE_DIR") {
+        Some(path) if PathBuf::from(&path).is_absolute() => Ok(path.into()),
+        Some(_) => Err(io::Error::other("HIRSEL_CACHE_DIR must be absolute")),
+        None => Ok(cache_root()?.join("store")),
+    }
+}

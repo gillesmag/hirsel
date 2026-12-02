@@ -54,6 +54,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
             CacheOption::Backend(engine) => backend = Some(engine.parse::<Backend>()?),
             CacheOption::Setting(value) => assignments.insert(&value)?,
             CacheOption::Json => {}
+            _ => unreachable!("cache info options"),
         }
     }
     if targets.is_empty() {
@@ -112,6 +113,14 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
     }
     let mut result = serde_json::to_value(&cap)?;
     result["host_archive_sha256"] = serde_json::to_value(archive)?;
+    let prefix = format!(
+        "hirsel-{}-{}-{}-",
+        cap.format, cap.store_version, cap.compiler
+    );
+    result["export_key"] = serde_json::to_value(key.map(|key| format!("{prefix}{key}")))?;
+    result["restore_prefix"] = prefix.into();
+    result["store"] = serde_json::to_value(hirsel_pkg::user_config::compiler_store()?)?;
+    result["capacity"] = hirsel_core_driver::store::collect::capacity()?.into();
     result["cache_key"] = serde_json::to_value(key)?;
     Ok(result)
 }
@@ -120,8 +129,77 @@ pub(crate) fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     request: Request<CacheOption>,
 ) -> Result<i32, Error> {
-    let config = hirsel_pkg::user_config::load()?.and_then(|c| c.cache);
-    let capabilities = remote::info(compiler, config)?;
-    println!("{}", info(capabilities, request.options)?);
+    use hirsel_core_driver::store::collect;
+    use std::{path::Path, time::Duration};
+    let root = collect::user()?;
+    let json = request
+        .options
+        .iter()
+        .any(|o| matches!(o, CacheOption::Json));
+    let max = request
+        .options
+        .iter()
+        .find_map(|o| match o {
+            CacheOption::MaxBytes(value) => Some(value.parse::<u64>()),
+            _ => None,
+        })
+        .transpose()?;
+    match request.command.name {
+        "cache stats" => {
+            let stats = collect::stats(&root)?;
+            if json {
+                println!("{}", serde_json::to_string(&stats)?);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&stats)?);
+            }
+        }
+        "cache gc" => println!(
+            "{} bytes freed",
+            collect::gc(&root, max.unwrap_or(collect::capacity()?))?
+        ),
+        "cache clean" => collect::clean(&root)?,
+        "cache export" => {
+            let dest = request.positional.ok_or("cache export requires DIR")?;
+            let age = request
+                .options
+                .iter()
+                .find_map(|o| match o {
+                    CacheOption::OlderThan(age) => Some(age.as_str()),
+                    _ => None,
+                })
+                .map(|age| -> Result<Duration, Error> {
+                    if let Some(days) = age.strip_suffix('d') {
+                        return Ok(Duration::from_secs(
+                            days.parse::<u64>()?
+                                .checked_mul(86400)
+                                .ok_or("age too large")?,
+                        ));
+                    }
+                    hirsel_cli_args::wait_duration(age)
+                        .map_err(|_| "invalid --older-than duration".into())
+                })
+                .transpose()?;
+            let config = hirsel_pkg::user_config::load()?
+                .and_then(|c| c.cache)
+                .ok_or("cache export requires a file depot")?;
+            remote::export(
+                compiler,
+                config,
+                Path::new(&dest),
+                max.unwrap_or(u64::MAX),
+                age,
+            )?;
+        }
+        "cache info" => {
+            let config = hirsel_pkg::user_config::load()?.and_then(|c| c.cache);
+            let value = info(remote::info(compiler, config)?, request.options)?;
+            if json {
+                println!("{value}");
+            } else {
+                println!("{value:#}");
+            }
+        }
+        _ => unreachable!("cache command"),
+    }
     Ok(0)
 }

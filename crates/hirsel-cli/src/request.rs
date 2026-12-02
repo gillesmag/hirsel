@@ -11,7 +11,6 @@ use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
 use hirsel_pkg::package_lock::{Lock, Mode};
 use hirsel_pkg::package_manifest::name;
-use hirsel_test_runner::test_run::TestCache;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -387,10 +386,10 @@ fn run_compiler_request(
         installed.as_ref(),
         dev.as_deref_mut(),
     )?;
-    let directory = dir.as_deref().unwrap_or(Path::new("."));
     let bundled = installed.is_some() || inspect_library.is_some();
     let libraries = environment::libraries(libraries.as_deref(), checkout || !bundled);
-    let store = environment::store(store, install_root.as_deref(), directory);
+    let (store, request_store) = environment::store(command, store, install_root.as_deref())?;
+    let pass_store = test_cache.unwrap_or_else(|| store.clone());
     let code_store = CodeStore::for_request(command, emit_recipe, code_store, &store)?;
     let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target);
     let select_runtime = || {
@@ -413,7 +412,7 @@ fn run_compiler_request(
             select_runtime()?,
             select_link(cc)?,
             output_path.unwrap_or_else(|| output::default_path(output_kind)),
-            hirsel_core_driver::store::collect::user()?,
+            store.clone(),
         );
         options.output_kind = output_kind;
         options.require_entry_grants = output_kind == OutputKind::Executable;
@@ -612,7 +611,9 @@ fn run_compiler_request(
                 compiler,
                 &request,
                 owner,
-                &environment::core_product(core_product.clone())?,
+                &core_product
+                    .clone()
+                    .unwrap_or_else(|| request.store.join("products")),
                 ProductLibraries::for_request(source_tree, source_std),
                 packages::image_remote(command, remote.as_deref()),
                 installed.as_ref(),
@@ -623,10 +624,6 @@ fn run_compiler_request(
             meter.result.image_selection = Some("image used: package images".into());
         }
     }
-    // The request's store keeps scratch; executables and request records live
-    // in the content store, and the old flat `native` store is removed.
-    let request_store = hirsel_core_driver::Store::new(&request.store)?;
-    request_store.retire(&request.store.join("native"))?;
     let foreign_replay = replay_command
         && request
             .inputs
@@ -669,7 +666,7 @@ fn run_compiler_request(
                 archive,
                 link,
                 output_path.unwrap_or(default_output),
-                hirsel_core_driver::store::collect::user()?,
+                request.store.clone(),
             );
             options.output_kind = output_kind;
             options.require_entry_grants =
@@ -737,9 +734,8 @@ fn run_compiler_request(
             && !(source_tree && source_std)
             && (native_command || core_product.is_some());
         let roots = module::exports(output_kind)?;
-        let product_root = use_product
-            .then(|| environment::core_product(core_product))
-            .transpose()?;
+        let product_root =
+            use_product.then(|| core_product.unwrap_or_else(|| request.store.join("products")));
         if test_command
             && !(test_explain || link_only || test_schedule.list)
             && !refusal_cases.is_empty()
@@ -909,7 +905,7 @@ fn run_compiler_request(
             test_since,
             comparison,
             corpus_path,
-            test_cache: TestCache::select_root(test_cache.as_deref())?,
+            test_cache: pass_store,
             test_sim,
             test_replay,
             test_laws,
@@ -949,7 +945,7 @@ fn run_compiler_request(
         let bundle = debug_bundle::Beside::new(options.standalone, options);
         let assembled = if use_recipe {
             let local_code = (!recipe_command && !grant_lines && !place_module)
-                .then(|| CodeStore::cache(&options.cas, "code"))
+                .then(|| CodeStore::cache(&options.cas))
                 .transpose()?;
             match product.publish_release(
                 entry,

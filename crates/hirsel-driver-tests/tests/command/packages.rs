@@ -718,7 +718,7 @@ fn package_l41_ceilings_share_one_image() {
     workspace("wide", "Clock");
     workspace("narrow", "");
     let images = || {
-        std::fs::read_dir(law.path("cache/hirsel/images"))
+        std::fs::read_dir(law.path("cache/hirsel/store/images"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
             .collect::<std::collections::BTreeSet<_>>()

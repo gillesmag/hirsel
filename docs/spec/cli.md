@@ -733,10 +733,11 @@ executable and detached debug file in a link slot, `links/<link key>` inside the
 content store directory, and deliver a reflink of it, or a copy where the
 filesystem has none. A build keeps its 8 most recently used link slots and
 removes the rest. A slot that fails its check is linked again. `hirsel test` links
-each test into the request's temporary directory and keeps no image. The content store is `hirsel/cas` under an
-absolute `$XDG_CACHE_HOME`, or `$HOME/.cache/hirsel/cas` if only `$HOME` supplies
+each test into the request's temporary directory and keeps no image. The content store is `hirsel/store` under an
+absolute `$XDG_CACHE_HOME`, or `$HOME/.cache/hirsel/store` if only `$HOME` supplies
 an absolute path. A build that needs the user cache refuses if neither path is
-available. A build keeps its checked code objects beside the content store, in
+available. An absolute `HIRSEL_CACHE_DIR` replaces that path. An explicit
+`--store DIR` selects a request store. A build keeps checked code objects in
 packs that a MAC under the user's store key vouches for. The key is
 `hirsel/store.key` under an absolute `$XDG_STATE_HOME`, or
 `$HOME/.local/state/hirsel/store.key`, created on first use. A cache directory
@@ -872,7 +873,7 @@ ranges by `pread`; a write holds the directory's `.lock`. A file endpoint
 makes no connection, so an `--offline` or `--frozen` request still reads and
 writes there; such a request skips an HTTP endpoint.
 
-To carry a cache between jobs, save and restore the depot directory whole
+To carry a cache between jobs, run `hirsel cache export DIR` and save DIR
 (for example with the Actions cache). A runner whose configuration lists the
 builder in `trusted` reads it like any depot: every catalog, index and entry
 is checked against the builder's signature again, so a damaged or foreign
@@ -881,7 +882,21 @@ directory only misses.
 `hirsel cache info --json` reports the depot form (`hpack`), the `file://`
 depot directory, the store version, compiler identity and host that scope its
 catalogs, the trusted builder IDs, trusted checker IDs, the signer ID and the
-transfer limits.
+transfer limits. It includes the compiler store path, capacity, and an
+`export_key` and `restore_prefix` for CI.
+
+`hirsel cache stats [--json]` reads pack indexes and reports allocated bytes,
+pack counts and stored bytes and entries by kind and origin per generation.
+`hirsel cache gc [--max-bytes N]` rotates the generations synchronously and
+prints bytes freed. `store_capacity_bytes` in the user configuration sets
+the capacity. A command-line override applies to this invocation.
+`hirsel cache clean` renames the compiler store aside and removes it.
+`cache export DIR [--max-bytes N] [--older-than D]` selects signed packs in
+most-recently-used order from the configured file depot. The byte limit
+includes catalogs. D takes a duration in seconds, minutes, hours or days
+(`s`, `m`, `h`, `d`). The destination must be absent or empty. The exporter
+can merge and re-sign small packs belonging to its signing key. It preserves
+other builders' signed catalogs and immutable pack bytes.
 
 Use the `cache_key` returned by `hirsel -C DIR cache info --json` verbatim
 as the Actions cache key. The command discovers the workspace containing DIR.
@@ -1340,7 +1355,7 @@ to the program. Runs that use host readiness or request live interleavings
 keep their configured dispatcher.
 
 `--test-cache DIR` selects the trusted host pass store. By default it is
-`hirsel/core-packages/test-results` under the user's cache directory.
+`hirsel/store` under the user's cache directory.
 `--rerun` executes the selected tests. `--test-timeout` bounds child execution.
 
 The terminal report ends with one summary of the test run rows. Each row counts

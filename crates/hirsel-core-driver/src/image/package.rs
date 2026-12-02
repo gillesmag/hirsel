@@ -545,7 +545,7 @@ impl Driver {
                 .collect::<io::Result<Vec<Option<u32>>>>()?
                 .into(),
         );
-        let store = Store::new(&store_path)?;
+        let store = Store::cas_artifact(&store_path)?;
         // Pages are named under the key, which names no path of the checking host.
         let namespace = key;
         let indexed = Arc::new(crate::image_index::DiskIndex::new(&store_path)?);
@@ -575,7 +575,7 @@ impl Driver {
                         offsets.insert((file.file, i as u32), item.file_offset);
                     }
                 }
-                let checked = Store::new(scratch.path())?;
+                let checked = Store::cas_artifact(scratch.path())?;
                 let mut definitions = Map::default();
                 for (path, body) in &product.definitions {
                     store.adopt(&checked, body.record)?;

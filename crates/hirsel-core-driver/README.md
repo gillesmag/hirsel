@@ -75,7 +75,7 @@ directory; `--libraries` supplies another source root. Installed product builds
 need no extracted library source files.
 
 Native objects, executables and records live in the user's content store,
-`$XDG_CACHE_HOME/hirsel/cas` (or `$HOME/.cache/hirsel/cas`), which every build
+`$XDG_CACHE_HOME/hirsel/store` (or `$HOME/.cache/hirsel/store`), which every build
 of the user's shares. A blob (an object, its debug rows, a release part, a std
 part's bitcode, an image unit, a code pack, a linked executable and its
 detached debug file) is the file `o/<sha256>` of its bytes; a record is `k/<key>`, a frame that names blobs by digest and carries an

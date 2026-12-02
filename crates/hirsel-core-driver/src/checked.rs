@@ -569,11 +569,17 @@ pub(super) fn derived_sites(result: &mut CheckProduct, modules: &[ModuleInput]) 
 }
 
 impl Driver {
-    pub(super) fn check_store(&self, path: &std::path::Path) -> io::Result<crate::Store> {
+    pub(super) fn check_store(
+        &self,
+        path: &std::path::Path,
+        product: bool,
+    ) -> io::Result<crate::Store> {
         if self.package_check {
             Ok(crate::Store::for_package_check())
+        } else if product {
+            crate::Store::cas_artifact(path)
         } else {
-            crate::Store::new(path)
+            crate::Store::cas(path)
         }
     }
 }

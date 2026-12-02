@@ -60,6 +60,7 @@ flags! {
     PackageStore ["--package-store"] "DIR" => "Select the verified library store.";
     VendorArchive ["--archive"] "FILE" => "Name the single-file form of the locked package closure.";
     WorkingDirectory ["-C"] "DIR" => "Resolve the cache workspace from this directory.";
+    OlderThan ["--older-than"] "D" => "Omit packs last used more than D ago (s, m, h or d).";
     MaxBytes ["--max-bytes"] "N" => "Bound the complete transfer in bytes.";
     ClosureMaxPackages ["--max-packages"] "N" => "Bound the number of libraries, including the head.";
     Locked ["--locked"] => "Require a current workspace lock and write none.";

@@ -331,3 +331,22 @@ fn scratch_comparison_uses_visible_keys_and_payload_bytes() {
             .contains("only in second run")
     );
 }
+
+#[test]
+fn read_after_flip_survives_the_next_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let process = || Packs::new(dir.path().into(), Key::of(&[5; 32]), CAPACITY);
+    let mut writer = process();
+    let hot = sample(0, 1, 200);
+    let cold = sample(0, 2, 200);
+    put(&mut writer, &hot);
+    put(&mut writer, &cold);
+    writer.commit().unwrap();
+    writer.flip(0).unwrap();
+    let mut reader = process();
+    assert_eq!(read(&mut reader, hot.0).as_ref(), Some(&hot.1));
+    reader.commit().unwrap();
+    writer.flip(1).unwrap();
+    assert_eq!(read(&mut process(), hot.0), Some(hot.1));
+    assert_eq!(read(&mut process(), cold.0), None);
+}

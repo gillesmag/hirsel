@@ -82,6 +82,7 @@ pub(crate) struct Packs {
     key: Key,
     capacity: Option<u64>,
     listed: bool,
+    active: Option<u64>,
     /// Packs of the active and the previous generation, newest first.
     packs: Vec<Listed>,
     pending: FxHashMap<Keyed, Arc<[u8]>>,
@@ -110,6 +111,7 @@ impl Packs {
             key,
             capacity,
             listed: false,
+            active: None,
             packs: Vec::new(),
             pending: FxHashMap::default(),
             uncached: FxHashMap::default(),
@@ -126,7 +128,7 @@ impl Packs {
     }
 
     /// The generations present, oldest first.
-    fn generations(&self) -> io::Result<Vec<u64>> {
+    pub(super) fn generations(&self) -> io::Result<Vec<u64>> {
         let mut found = Vec::new();
         let Some(rows) = present(fs::read_dir(&self.root))? else {
             return Ok(found);
@@ -186,6 +188,7 @@ impl Packs {
             .map(|listed| ((listed.generation, listed.stamp), listed.pack))
             .collect();
         let generations = self.generations()?;
+        self.active = generations.last().copied();
         let visible = if self.capacity.is_some() {
             2
         } else {
@@ -239,7 +242,7 @@ impl Packs {
         if !self.listed {
             self.list()?;
         }
-        let active = self.packs.first().map(|listed| listed.generation);
+        let active = self.active;
         for listed in &self.packs {
             if let Some(at) = listed.pack.find(name.0, &name.1, |id| *id == origin)
                 && let Some(bytes) = listed.pack.entry(at)
@@ -426,7 +429,7 @@ impl Packs {
     }
 
     /// The bytes allocated to `generation`'s packs.
-    fn allocated(&self, generation: u64) -> io::Result<u64> {
+    pub(super) fn allocated(&self, generation: u64) -> io::Result<u64> {
         let mut bytes = 0;
         for stamp in self.stamps(generation)? {
             if let Some(metadata) = present(fs::metadata(self.path(generation, &stamp)))? {
@@ -438,7 +441,7 @@ impl Packs {
 
     /// Start generation `active + 1` and remove every older one than
     /// `active`. Another process that started it first flipped instead.
-    fn flip(&self, active: u64) -> io::Result<()> {
+    pub(super) fn flip(&self, active: u64) -> io::Result<()> {
         match fs::DirBuilder::new()
             .mode(0o700)
             .create(self.generation(active + 1))
@@ -717,6 +720,9 @@ impl Packs {
         Ok(true)
     }
 }
+
+#[path = "pack_usage.rs"]
+mod usage;
 
 #[cfg(test)]
 mod tests;

@@ -840,7 +840,7 @@ hirsel_toolchain_packages = rule(
 )
 
 def _dev_fixture_cache_impl(ctx):
-    # The content store ($XDG_CACHE_HOME/hirsel/cas) and the store key that
+    # The content store ($XDG_CACHE_HOME/hirsel/store) and the store key that
     # vouches for its code packs (state/hirsel/store.key) after the dev_laws
     # fixture's builds: the workspace dev_fixture.sh lays out, at each release
     # the laws install, built with the flags `hirsel dev` gives its build child

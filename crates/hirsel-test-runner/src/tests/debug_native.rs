@@ -17,7 +17,7 @@ fn debug_keeps_failing_tapes_that_replay_the_failure() {
         )
     };
     law.write("app/main.hirsel", source("3u64"));
-    let tapes = law.path("cache/hirsel/core-packages/test-results/tapes");
+    let tapes = law.path("cache/hirsel/store/tapes");
     let kept = || {
         let mut names = std::fs::read_dir(&tapes)
             .unwrap()

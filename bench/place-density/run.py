@@ -573,7 +573,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="place-inputs-", dir=args.output.parent) as directory:
             work = Path(directory).resolve()
             recipe = publish(compiler, work, assembly_cache=work / "assembly-cache")
-            (work / "assembly-cache/hirsel/cas").rename(args.output / "cas")
+            (work / "assembly-cache/hirsel/store").rename(args.output / "cas")
             (args.output / "recipe").write_text(recipe + "\n")
             (work / "code").rename(args.output / "code")
         return 0
@@ -585,7 +585,7 @@ def main():
             recipe = (args.prepared / "recipe").read_text().strip()
             (scratch / "code").symlink_to(args.prepared.resolve() / "code", target_is_directory=True)
             # Admission writes new CAS records. Give it a private disk-backed copy.
-            cache = Path(os.environ["XDG_CACHE_HOME"]) / "hirsel/cas"
+            cache = Path(os.environ["XDG_CACHE_HOME"]) / "hirsel/store"
             cache.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(["cp", "-aL", "--reflink=auto", args.prepared / "cas", cache], check=True)
             if args.canary == "density":

@@ -258,7 +258,7 @@ impl Driver {
                     &section,
                 ),
             )?;
-            let store = crate::Store::new(&store)?;
+            let store = crate::Store::cas(&store)?;
             if let Some(wasm) = store.get(key)? {
                 hirsel_core_contained::compile::check_compute_abi(&wasm, profile.memory_pages)
                     .map_err(io::Error::other)?;

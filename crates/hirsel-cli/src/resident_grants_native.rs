@@ -72,7 +72,9 @@ fn reads_env(e: Env, out: Stdout) -> Result[(), ()] waits {
     };
     configure("HIRSEL_TEST_FIXTURE");
     assert_eq!(run(), "visible");
-    assert!(law.path("app/.hirsel-core").is_dir() && law.path("cache/hirsel/cas/keys").is_dir());
+    assert!(
+        !law.path("app/.hirsel-core").exists() && law.path("cache/hirsel/store/packs").is_dir()
+    );
     configure("HIRSEL_TEST_OTHER");
     assert_eq!(run(), "denied");
 

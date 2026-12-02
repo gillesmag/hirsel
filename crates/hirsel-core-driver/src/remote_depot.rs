@@ -91,6 +91,7 @@ pub(super) struct Endpoint {
     slots: Arc<Slots>,
     /// False once the remote refused a write as unauthorized.
     writes: Arc<AtomicBool>,
+    touched: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 /// A `GET`'s answer.
@@ -145,6 +146,7 @@ impl Endpoint {
                 busy: Mutex::new(0),
                 freed: Condvar::new(),
             }),
+            touched: Default::default(),
             writes: Arc::new(AtomicBool::new(true)),
         })
     }
@@ -234,6 +236,9 @@ impl Endpoint {
         let agent = match &self.at {
             At::File(dir) => {
                 let file = open_file(&dir.join(path)).ok()?;
+                if self.touched.lock().unwrap().insert(path.to_owned()) {
+                    let _ = file.set_modified(std::time::SystemTime::now());
+                }
                 let mut bytes = vec![0; usize::try_from(len).ok()?];
                 return file.read_exact_at(&mut bytes, start).ok().map(|()| bytes);
             }
@@ -293,7 +298,7 @@ impl Endpoint {
 }
 
 /// Open `path` for reading: a regular file, not through a symlink.
-fn open_file(path: &Path) -> io::Result<File> {
+pub(super) fn open_file(path: &Path) -> io::Result<File> {
     let file = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -669,16 +674,7 @@ fn index(
     let kept_store = keep.clone().origin(builder.id);
     let opened = |index: Vec<u8>| {
         let pack = Pack::signed_index(index, len, &builder.public)?;
-        (0..pack.rows())
-            .all(|at| {
-                let row = pack.row(at);
-                match row.kind {
-                    kind::RECORD => true,
-                    kind::BLOB => pack.hash(at) == Some(row.name),
-                    _ => false,
-                }
-            })
-            .then_some(pack)
+        valid_entries(&pack).then_some(pack)
     };
     if let Some(entry) = kept_store.entry(kind::DEPOT, ContentHash(name))?
         && let Some(pack) = opened(entry.to_vec())
@@ -696,4 +692,15 @@ fn index(
     };
     kept_store.put_entry(kind::DEPOT, ContentHash(name), index.into())?;
     Ok(Some(pack))
+}
+
+pub(super) fn valid_entries(pack: &Pack) -> bool {
+    (0..pack.rows()).all(|at| {
+        let row = pack.row(at);
+        match row.kind {
+            kind::RECORD => true,
+            kind::BLOB => pack.hash(at) == Some(row.name),
+            _ => false,
+        }
+    })
 }

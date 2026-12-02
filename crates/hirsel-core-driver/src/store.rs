@@ -134,6 +134,8 @@ pub(crate) mod kind {
     /// the builder's packs; in a local store, under the builder's origin, a
     /// catalog or a pack's index as received.
     pub(crate) const DEPOT: u8 = 6;
+    /// Checked code object kinds start here (ObjectKind::code).
+    pub(crate) const CODE: u8 = 7;
 }
 /// Temporaries, beside the records on the same filesystem (`Store::new`).
 const TMP: &str = "tmp";
@@ -371,7 +373,7 @@ impl Shared {
             Some(packs) => packs,
             None => packs.insert(match self.trust {
                 Trust::Cache => {
-                    packs::Packs::new(self.root.clone(), hpack::Key::user()?, packs::CAPACITY)
+                    packs::Packs::new(self.root.clone(), hpack::Key::user()?, collect::capacity()?)
                 }
                 Trust::Product => packs::Packs::product(self.root.clone()),
             }),
@@ -388,10 +390,6 @@ impl Drop for Shared {
             let _ = packs.commit();
         }
     }
-}
-
-pub fn default_path(directory: &Path) -> PathBuf {
-    directory.join(".hirsel-core")
 }
 
 fn lock(file: &File, flags: libc::c_int) -> io::Result<bool> {
@@ -452,12 +450,17 @@ impl Drop for Scratch {
 impl Store {
     /// The flat store at `root`, a product's (`Trust::Product`).
     pub fn new(root: &Path) -> io::Result<Self> {
-        Self::open(root, Trust::Product)
+        Self::cas_artifact(root)
     }
 
     fn open(root: &Path, trust: Trust) -> io::Result<Self> {
         let store = Self::flat(root, None, trust);
-        fs::create_dir_all(root).map_err(|e| store.failed(root, e))?;
+        std::os::unix::fs::DirBuilderExt::mode(fs::DirBuilder::new().recursive(true), 0o700)
+            .create(root)
+            .map_err(|e| store.failed(root, e))?;
+        if trust == Trust::Cache {
+            collect::claim(root)?;
+        }
         store.sweep()?;
         Ok(store)
     }
@@ -477,7 +480,7 @@ impl Store {
 
     /// Open a flat record directory without creating it.
     pub fn flat_reader(root: &Path) -> Self {
-        Self::flat(root, None, Trust::Product)
+        Self::flat(root, None, Trust::Cache)
     }
 
     pub(super) fn for_package_check() -> Self {
@@ -488,7 +491,7 @@ impl Store {
         )
     }
     pub(crate) fn image(root: &Path) -> io::Result<Self> {
-        let mut store = Self::new(root)?;
+        let mut store = Self::cas_artifact(root)?;
         store.image = true;
         Ok(store)
     }

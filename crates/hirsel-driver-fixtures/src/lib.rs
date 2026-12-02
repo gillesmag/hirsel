@@ -174,10 +174,6 @@ impl<C: PackageCommand> PackageLaw<C> {
                     self.libraries.to_str().unwrap().into(),
                 ]);
             }
-            args.extend([
-                "--store".into(),
-                self.path("compiler-store").to_str().unwrap().into(),
-            ]);
         }
         if matches!(arguments[0], "build") {
             args.extend([
@@ -269,8 +265,6 @@ impl<C: PackageCommand> PackageLaw<C> {
             self.path("packages").to_str().unwrap().into(),
             "--libraries".into(),
             self.libraries.to_str().unwrap().into(),
-            "--store".into(),
-            self.path("compiler-store").to_str().unwrap().into(),
         ]);
         let mut command = C::command(&arguments, &self.path(dir));
         command.env("XDG_CACHE_HOME", self.path("cache"));

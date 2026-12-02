@@ -147,7 +147,7 @@ impl Signer {
     }
 
     /// `puts` as one signed pack: its bytes and its listing.
-    fn pack(&self, puts: Vec<Put<Entry>>) -> io::Result<(Vec<u8>, Listing)> {
+    pub(super) fn pack(&self, puts: Vec<Put<Entry>>) -> io::Result<(Vec<u8>, Listing)> {
         let mut bytes = Vec::new();
         let len = hpack::write_sealed(&mut bytes, hpack::Seal::Signed(&|m| self.sign(m)), puts)?;
         let index_at = hpack::index_start(&bytes).expect("a written pack has an index");
@@ -254,14 +254,7 @@ impl Remote {
             rows.extend_from_slice(packs);
             rows.sort();
             rows.dedup_by_key(|row| row.0);
-            let puts = rows
-                .iter()
-                .map(|&(name, len, index_at)| {
-                    let bytes = [len.to_le_bytes(), index_at.to_le_bytes()].concat();
-                    put(kind::DEPOT, ContentHash(name), hpack::LOCAL, owned(bytes))
-                })
-                .collect();
-            let Ok((bytes, _)) = signer.pack(puts) else {
+            let Ok(bytes) = signer.catalog_pack(&rows) else {
                 return;
             };
             let condition = match &catalog.etag {

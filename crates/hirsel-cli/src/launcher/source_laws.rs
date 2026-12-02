@@ -778,9 +778,7 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
         "no pass was recorded under STATE/test-results"
     );
     assert!(
-        !user_cache
-            .join("hirsel/core-packages/test-results")
-            .exists(),
+        !user_cache.join("hirsel/store/locks").exists(),
         "the gate wrote the user's pass cache"
     );
 }

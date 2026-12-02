@@ -233,8 +233,6 @@ fn generated_place_serves_authenticated_rows() {
     checked(command("check").arg("--locked"));
     checked(command("test").args(["--test-timeout", "300"]));
     checked(command("sdk").args(["ts", ".", "--output", "web/dist/sdk/main"]));
-    // Dev uses its own compiler store. Release the build scratch before starting it.
-    fs::remove_dir_all(law.path("app/.hirsel-core")).unwrap();
 
     let node = workspace
         .join(std::env::var_os("HIRSEL_PLACE_TEST_NODE").unwrap())

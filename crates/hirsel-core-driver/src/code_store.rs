@@ -182,8 +182,8 @@ impl CodeStore {
     /// The cache store `name` beside the content store at `cas`, under the
     /// user's store key. A resident compiler is one process: its requests
     /// share the store's packs, so a row is checked once per process.
-    pub fn cache(cas: &Path, name: &str) -> io::Result<Self> {
-        Self::keyed(cas, name, hpack::Key::user()?)
+    pub fn cache(cas: &Path) -> io::Result<Self> {
+        Self::keyed(cas, "packs", hpack::Key::user()?)
     }
 
     fn keyed(cas: &Path, name: &str, key: hpack::Key) -> io::Result<Self> {
@@ -192,7 +192,7 @@ impl CodeStore {
             Ok::<_, io::Error>(Arc::new(Mutex::new(packs::Packs::new(
                 root.clone(),
                 key,
-                packs::CAPACITY,
+                crate::store::collect::capacity()?,
             ))))
         })?;
         // Another process may have committed, merged or flipped since the
@@ -213,9 +213,7 @@ impl CodeStore {
     ) -> io::Result<Self> {
         let mut code = match path {
             Some(path) => Self::new(path),
-            None if command == "build" => {
-                Self::cache(&crate::store::collect::user()?, "code-store")?
-            }
+            None if command == "build" => Self::cache(compiler)?,
             None => Self::new(compiler.join("code-store")),
         };
         if emit_recipe {
@@ -242,10 +240,10 @@ impl CodeStore {
         crate::meter::law_report::lookup(
             || -> io::Result<Object> {
                 if let Some(packs) = &self.packs {
-                    let Some(entry) = packs
-                        .lock()
-                        .unwrap()
-                        .get((kind.code(), hash.0), hpack::LOCAL)?
+                    let Some(entry) = packs.lock().unwrap().get(
+                        (super::store::kind::CODE + kind.code(), hash.0),
+                        hpack::LOCAL,
+                    )?
                     else {
                         return Err(io::ErrorKind::NotFound.into());
                     };
@@ -280,7 +278,10 @@ impl CodeStore {
             Some(packs) => Ok(packs
                 .lock()
                 .unwrap()
-                .get((kind.code(), object.hash.0), hpack::LOCAL)?
+                .get(
+                    (super::store::kind::CODE + kind.code(), object.hash.0),
+                    hpack::LOCAL,
+                )?
                 .is_some_and(|entry| entry.as_ref().len() as u64 == object.len)),
             None => self.path(kind, object.hash).try_exists(),
         }
@@ -410,10 +411,11 @@ impl CodeStore {
         };
         if let Some(packs) = &self.packs {
             if !self.contains(kind, object)? {
-                packs
-                    .lock()
-                    .unwrap()
-                    .put((kind.code(), object.hash.0), hpack::LOCAL, shared())?;
+                packs.lock().unwrap().put(
+                    (super::store::kind::CODE + kind.code(), object.hash.0),
+                    hpack::LOCAL,
+                    shared(),
+                )?;
             }
             return Ok(object);
         }
