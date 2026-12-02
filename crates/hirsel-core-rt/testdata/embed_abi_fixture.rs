@@ -337,7 +337,7 @@ pub extern "C" fn embed_abi_fixture_header() -> HirselBytes {
 pub extern "C" fn embed_abi_fixture_discriminants(visit: extern "C" fn(HirselBytes, i64)) {
     macro_rules! visit_codes {
         ($($code:ident),+ $(,)?) => {
-            $(visit(HirselBytes::from_slice(stringify!($code).as_bytes()), i64::from($code));)+
+            $(visit(HirselBytes::from_slice(stringify!($code).as_bytes()), i64::try_from($code).unwrap());)+
         };
     }
     visit_codes!(
@@ -364,5 +364,6 @@ pub extern "C" fn embed_abi_fixture_discriminants(visit: extern "C" fn(HirselByt
         HIRSEL_READY_SEND,
         HIRSEL_READY_END,
         HIRSEL_READY_OPEN,
+        HIRSEL_DIAL_TOKEN_MAX,
     );
 }
