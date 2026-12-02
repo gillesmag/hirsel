@@ -54,15 +54,15 @@ fn admission(c: Compiler) -> bool waits {
         Error(_) => fail("valid fixture refused")
     }
     if checked.facts_bytes !=
-        b"{\"authority\":{\"carried\":{\"checked/inspect\":{\"returns\":[],\"takes\":[\"Net\",\"Compiler\",\"function\"]}},\"reached\":{\"checked/inspect\":{\"contained\":[],\"kinds\":[\"Net\"],\"operations\":[\"host.resolve\"],\"provided\":[],\"unresolved\":null}},\"verdict\":[\"Net\"]},\"bindings\":[[\"dep\",\"github.com/example/leaf@1\",\"exact\",\"f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d\"]],\"header\":{\"charge\":\"charge-v1\",\"identity\":\"github.com/example/checked@1\",\"version\":\"1.0.0\"},\"interface\":{\"modules\":[{\"extends_core\":false,\"items\":[{\"definition\":\"github.com/example/checked@1/checked/inspect\",\"doc\":\"Carries designations and resolves a hostname.\",\"kind\":\"function\",\"name\":\"inspect\",\"signature\":\"pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits\"}],\"path\":[\"checked\"]}],\"package\":{\"name\":\"github.com/example/checked\",\"version\":\"1\"},\"version\":1},\"root\":\"b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b\"}" ||
+        b"{\"authority\":{\"carried\":{\"checked/inspect\":{\"returns\":[],\"takes\":[\"Net\",\"Compiler\",\"function\"]}},\"reached\":{\"checked/inspect\":{\"contained\":[],\"kinds\":[\"Net\"],\"operations\":[\"host.resolve\"],\"provided\":[],\"unresolved\":null}},\"verdict\":[\"Net\"]},\"bindings\":[[\"dep\",\"github.com/example/leaf@1\",\"exact\",\"f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d\"]],\"header\":{\"charge\":\"charge-v1\",\"identity\":\"github.com/example/checked@1\",\"min_hirsel\":\"0.4.4\",\"version\":\"1.0.0\"},\"interface\":{\"modules\":[{\"extends_core\":false,\"items\":[{\"definition\":\"github.com/example/checked@1/checked/inspect\",\"doc\":\"Carries designations and resolves a hostname.\",\"kind\":\"function\",\"name\":\"inspect\",\"signature\":\"pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits\"}],\"path\":[\"checked\"]}],\"package\":{\"name\":\"github.com/example/checked\",\"version\":\"1\"},\"version\":1},\"root\":\"b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b\"}" ||
         checked.facts_digest !=
-        "66a53f99159a203b84c01a257b484051d93c6f31b4eaa991ecfd500942d3054b" || string.byte_len(
+        "613a4d25b77d4cbf32261f91db0665499eb1fbb3829b96e53482e75c8382f495" || string.byte_len(
         checked.compiler_id) != 64 {
         fail("canonical facts or compiler identity")
     }
     if checked.root != "b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b" ||
         checked.header.identity != "github.com/example/checked@1" || checked.header.version !=
-        "1.0.0" || checked.header.charge != "charge-v1" {
+        "1.0.0" || checked.header.min_hirsel != "0.4.4" || checked.header.charge != "charge-v1" {
         fail("header")
     }
     if list.len(checked.bindings) != 1 {

@@ -750,10 +750,12 @@ sys.stderr.write('confinement-denied-secret\\n'); sys.exit(1)",
     let parent_home = std::env::var("HOME").unwrap_or_default();
     let env_py = "\
 import os, sys
-allowed = {'HIRSEL_MEMORY_LIMIT','HOME','TMPDIR','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_RUNTIME_DIR'}
+allowed = {'HIRSEL_MEMORY_LIMIT','HIRSEL_JOBS','HOME','TMPDIR','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_RUNTIME_DIR'}
 extra = sorted(k for k in os.environ if k not in allowed and not (k == 'LC_CTYPE' and os.environ[k] == 'C.UTF-8'))
 if extra:
     sys.stderr.write(f'ENV_LEAK:{extra}\\n'); sys.exit(1)
+if os.environ.get('HIRSEL_JOBS') != '1':
+    sys.stderr.write('HIRSEL_JOBS is not 1\\n'); sys.exit(1)
 scratch = os.path.realpath(__SERVICE_SCRATCH__)
 parent_home = os.path.realpath(__PARENT_HOME__) if __PARENT_HOME__ else ''
 def within(path, root):
