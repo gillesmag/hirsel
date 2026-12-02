@@ -192,6 +192,7 @@ fn switch(install: &Path, work: &Path) {
                 places: BTreeMap::new(),
             })),
             places: BTreeMap::new(),
+            admitted: None,
         };
         ContainedWorker::scope(|runtime| {
             order(

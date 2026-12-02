@@ -370,23 +370,49 @@ struct Host<'a> {
     installer: &'static hirsel_code::ServingInstaller,
     board: Arc<Mutex<Board>>,
     places: BTreeMap<Child, Held>,
+    admitted: Option<AdmittedPacked>,
+}
+
+/// Keep the last checked launch and descriptor facts without retaining the
+/// verified Core closure or pinning native code while the Place is idle.
+struct AdmittedPacked {
+    code: PathBuf,
+    plan: LaunchPlan,
+    recipe: hirsel_mod::ServingRecipe,
 }
 
 impl Host<'_> {
     /// Admit the release at `root` and install its Place module, for a release
     /// whose launch plan a pool Execution can serve.
     fn admit(
-        &self,
+        &mut self,
         code: &std::path::Path,
         root: ContentHash,
         module: &std::path::Path,
     ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage), Error> {
-        let (release, plan) = admit_packed(self.compiler, code, root)?;
-        let recipe = release.serving_recipe()?.ok_or("the release is no Place")?;
+        if self
+            .admitted
+            .as_ref()
+            .is_none_or(|admitted| admitted.code != code || admitted.recipe.root != root)
+        {
+            let (release, plan) = admit_packed(self.compiler, code, root)?;
+            let recipe = release.serving_recipe()?.ok_or("the release is no Place")?;
+            self.admitted = Some(AdmittedPacked {
+                code: code.to_owned(),
+                plan,
+                recipe,
+            });
+        }
+        let admitted = self.admitted.as_ref().expect("admitted above");
         let bytes = std::fs::read(module)?;
-        let image = PackedImage::open(self.installer, &recipe, &bytes, hirsel_mod::digest(&bytes))
-            .map_err(|refusal| format!("install: {refusal:?}"))?;
-        Ok((plan, recipe, image))
+        let image = PackedImage::open(
+            self.installer,
+            &admitted.recipe,
+            &bytes,
+            hirsel_mod::digest(&bytes),
+        )
+        .map_err(|refusal| format!("install: {refusal:?}"))?;
+        Ok((admitted.plan.clone(), admitted.recipe.clone(), image))
     }
 
     fn start(
@@ -678,6 +704,7 @@ pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
             installer,
             board,
             places: BTreeMap::new(),
+            admitted: None,
         };
         ContainedWorker::scope(|runtime| host.orders(runtime, orders))
             .map_err(|stop| format!("{stop:?}"))?

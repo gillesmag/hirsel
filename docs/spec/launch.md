@@ -2906,6 +2906,22 @@ replaces that Place cold: it stops the head and, after the head's end, starts th
 release under the same child. A candidate the head refuses is given up at once, which
 releases its lease.
 
+**Cold-wake budget.** The packed Cranelift recovery fixture has a 1,000 ms budget for the first
+`GET /hirsel/status` after the group reports `Cold`. The timer starts before the client
+connects and ends when it has read the complete `200 ready` response. It includes the
+wait in the listener backlog, the host's start order, Place execution startup, native
+module loading, Store open and recovery, Front registration, and the response.
+
+The probe uses a release build, the default idle interval, and the same pack host across
+the idle stop and wake. The pack host keeps the last admitted release's launch plan and
+serving descriptors in memory. It opens the assembled native module on wake and checks
+it against those descriptors. The budget measures this fixture under those conditions.
+
+Run [`cold_wake_probe.py`](../../tools/tests/cold_wake_probe.py) from the repository root
+with the release bundle directory as its argument. Use a private `TMPDIR` and set
+`HIRSEL_MEMORY_LIMIT=8G` for the deploy setup. The probe checks the response, serving
+generation, pack host PID, and elapsed time.
+
 **Move envelope.** For install mode (tag 0), the fields are the generation, install
 kind and `move_envelope`. For serving mode (tag 1), the fields are the generation and
 the serving record, whose last field after `witness` is `move_envelope`. Both encode
