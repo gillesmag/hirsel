@@ -1,0 +1,215 @@
+// A Front group on a loopback listener whose Place end the law plays: frames up to
+// `frame` bytes on the link and `scratch` bytes of Front-wide message scratch.
+fn framed_law_sized(n: Net, c: Clock, tasks: Tasks, frame: u64, scratch: u64) -> FramedLaw waits {
+    let loopback = std.net.localhost(0u16)
+    let (take listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
+    let (take host_link, take place_link) = local_front_link()
+    let group = task.spawn(tasks, bytes 4194304u64, (take listener, take host_link, tasks, c,
+        GroupLimits(generation: 1u64, frame, reader_bytes: 262144u64, writer_bytes: 131072u64,
+        scratch)), fn(take job) waits {
+        let (take owner, take link, workers, clock, limits) = take job
+        let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
+            std.http.defaults(), limits, None, None)
+    })
+    let (take source, take sink) = split_front_link(take place_link)
+    let mut law = FramedLaw(input: take source, output: take sink, address, group: take group,
+        frame)
+    let mut published: List[(String, String)] = list.new()
+    list.push(mut published, ("GET", "/hirsel"))
+    framed_law_send(mut law, Routes(take published))
+    take law
+}
+
+fn framed_law(n: Net, c: Clock, tasks: Tasks) -> FramedLaw waits {
+    framed_law_sized(n, c, tasks, 4096u64, 4096u64)
+}
+
+// Upgrade one client and switch its session to the Front's decoder with messages
+// up to `maximum` bytes. The 101 is on the client's socket before Framed, as the
+// Place's listener orders them.
+fn framed_law_open(mut law: FramedLaw, n: Net, maximum: u64) -> (u64, ReadHalf, WriteHalf) waits {
+    let client = result.unwrap(host.connect(n, law.address, Never))
+    let (take from_front, take to_front) = net.split(take client)
+    let mut reader = take from_front
+    let mut writer = take to_front
+    let head =
+        b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    result.unwrap(host.send_pair(mut writer, head, b"", Never))
+    let Open(session, ..) = framed_law_receive(mut law) else {
+        fail("no Open")
+    }
+    framed_law_send(mut law, Credit(session, list.len(head)))
+    let mut seen = 0u64
+    while seen < list.len(head) {
+        let Chunk(_, take part) = framed_law_receive(mut law) else {
+            fail("no head")
+        }
+        seen += list.len(part)
+    }
+    let reply =
+        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    let mut spans: List[(u64, u64)] = list.new()
+    list.push(mut spans, (session, list.len(reply)))
+    framed_law_send(mut law, Frames(take spans, clone(reply)))
+    let Written(..) = framed_law_receive(mut law) else {
+        fail("no Written")
+    }
+    let mut echoed: Bytes = list.with_capacity(list.len(reply))
+    if !read_exact(mut reader, mut echoed, list.len(reply), Never) {
+        fail("no 101")
+    }
+    framed_law_send(mut law, Framed(session, maximum, 1000u64))
+    (session, take reader, take writer)
+}
+
+fn framed_law_client(mut law: FramedLaw, n: Net) -> (u64, ReadHalf, WriteHalf) waits {
+    framed_law_open(mut law, n, 1024u64)
+}
+
+// The Place's view until `session` has published `count` messages: the
+// sessions it was told closed, with their causes.
+fn row_law_messages(mut law: FramedLaw, session: u64, count: u64) -> List[(u64, FrontCause)] waits {
+    let mut closed: List[(u64, FrontCause)] = list.new()
+    let mut seen = 0u64
+    while seen < count {
+        match framed_law_receive(mut law) {
+            Messages(take spans, _) => for (from, _) in spans {
+                if from == session {
+                    seen += 1u64
+                }
+            },
+            Closed(id, take cause) => list.push(mut closed, (id, take cause)),
+            _ => (),
+        }
+    }
+    take closed
+}
+
+fn row_law_refused(take source: ReadHalf, c: Clock) -> bool waits {
+    let mut reader = take source
+    let mut close: Bytes = list.with_capacity(4u64)
+    read_exact(mut reader, mut close, 4u64, At(c, host.mono_ns(c) + 5000000000u64)) && close ==
+        b"\x88\x02\x03\xf5"
+}
+
+fn row_law_told(closed: List[(u64, FrontCause)], session: u64) -> bool {
+    for (id, cause) in closed {
+        if id == session {
+            return match cause {
+                Violation(1013u16) => true,
+                _ => false,
+            }
+        }
+    }
+    false
+}
+
+// RUNNER-SPEC §3 (Network sessions): beyond transport credit the Front holds one
+// max_frame of backlog per session, item overhead included, and closes the
+// session that overflows it with 1013. A session within its backlog keeps it and
+// publishes all of it once credited. Messages of 8 bytes cost 40 against
+// 1024 + 32: 20 fit, 64 overflow.
+@test
+fn front_backlog_overflow_closes_its_session_alone(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    u64] waits {
+    let mut law = framed_law(n, c, tasks)
+    let (flood, take flood_source, take flood_sink) = framed_law_client(mut law, n)
+    let (kept, _, take kept_sink) = framed_law_client(mut law, n)
+    let message = framed_law_frame(130u8, b"\x02\x00\x00\x00good")
+    let mut twenty: Bytes = list.new()
+    for _ in 0u64 .. 20u64 {
+        list.append(mut twenty, message)
+    }
+    let mut kept_writer = take kept_sink
+    result.unwrap(host.send_pair(mut kept_writer, twenty, b"", Never))
+    let mut many: Bytes = list.new()
+    for _ in 0u64 .. 64u64 {
+        list.append(mut many, message)
+    }
+    let mut flood_writer = take flood_sink
+    result.unwrap(host.send_pair(mut flood_writer, many, b"", Never))
+    if !row_law_refused(take flood_source, c) {
+        return Error(1u64)
+    }
+    framed_law_send(mut law, Credit(kept, 20u64))
+    let closed = row_law_messages(mut law, kept, 20u64)
+    if row_law_told(closed, kept) {
+        return Error(2u64)
+    }
+    let mut late = closed
+    while !row_law_told(late, flood) {
+        let Closed(id, take cause) = framed_law_receive(mut law) else {
+            return Error(3u64)
+        }
+        late = list.new()
+        list.push(mut late, (id, take cause))
+    }
+    let FramedLaw(group: take group, ..) = take law
+    let _ = task.cancel_join(take group)
+    let _ = take kept_writer
+    let _ = take flood_writer
+    Ok(())
+}
+
+// A masked frame of a `total`-byte message whose first `sent` payload bytes are the
+// tag and filler: the header the decoder judges a message by, and a prefix of it.
+fn row_law_large(total: u64, sent: u64) -> Bytes {
+    let mut frame: Bytes = list.with_capacity(8u64 + sent)
+    list.append(mut frame, b"\x82\xfe")
+    list.push(mut frame, (int.truncate(total / 256u64) : u8))
+    list.push(mut frame, (int.truncate(total % 256u64) : u8))
+    list.append(mut frame, b"\x00\x00\x00\x00\x02\x00\x00\x00")
+    for _ in 4u64 .. sent {
+        list.push(mut frame, 7u8)
+    }
+    take frame
+}
+
+fn row_law_fill(count: u64) -> Bytes {
+    let mut fill: Bytes = list.with_capacity(count)
+    for _ in 0u64 .. count {
+        list.push(mut fill, 7u8)
+    }
+    take fill
+}
+
+// RUNNER-SPEC §3 (Network sessions): a non-Call message larger than the 8,192-byte
+// receive loan needs a session maximum of Front-wide scratch. With scratch for one,
+// a second session that starts such a message while the first holds it is closed
+// with 1013; the first completes and publishes, and its scratch then serves a third.
+@test
+fn front_scratch_exhaustion_closes_the_session_that_needs_it(n: Net, c: Clock, tasks: Tasks) ->
+    Result[(), u64] waits {
+    let mut law = framed_law_sized(n, c, tasks, 65536u64, 16384u64)
+    let (holder, _, take holder_sink) = framed_law_open(mut law, n, 16384u64)
+    let (second, take second_source, take second_sink) = framed_law_open(mut law, n, 16384u64)
+    let mut holder_writer = take holder_sink
+    result.unwrap(host.send_pair(mut holder_writer, row_law_large(10000u64, 8u64), b"", Never))
+    let _ = host.sleep_until(c, host.mono_ns(c) + 300000000u64)
+    let mut second_writer = take second_sink
+    result.unwrap(host.send_pair(mut second_writer, row_law_large(10000u64, 8u64), b"", Never))
+    if !row_law_refused(take second_source, c) {
+        return Error(1u64)
+    }
+    result.unwrap(host.send_pair(mut holder_writer, row_law_fill(9992u64), b"", Never))
+    framed_law_send(mut law, Credit(holder, 1u64))
+    let closed = row_law_messages(mut law, holder, 1u64)
+    if row_law_told(closed, holder) {
+        return Error(2u64)
+    }
+    let (third, _, take third_sink) = framed_law_open(mut law, n, 16384u64)
+    let mut third_writer = take third_sink
+    result.unwrap(host.send_pair(mut third_writer, row_law_large(10000u64, 10000u64), b"", Never))
+    framed_law_send(mut law, Credit(third, 1u64))
+    let later = row_law_messages(mut law, third, 1u64)
+    if row_law_told(later, third) {
+        return Error(3u64)
+    }
+    let FramedLaw(group: take group, ..) = take law
+    let _ = task.cancel_join(take group)
+    let _ = take holder_writer
+    let _ = take second_writer
+    let _ = take third_writer
+    let _ = second
+    Ok(())
+}

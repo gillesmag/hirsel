@@ -245,6 +245,7 @@ pkg_v1.Package(
             ("runner-front-h2-law.hirsel", "runner"),
             ("runner-front-edge-law.hirsel", "runner"),
             ("runner-front-fairness-law.hirsel", "runner"),
+            ("runner-front-row-law.hirsel", "runner"),
             ("runner_spoke_laws.hirsel", "runner"),
             ("runner_placing_laws.hirsel", "runner"),
             ("runner_room_client_law.hirsel", "runner"),

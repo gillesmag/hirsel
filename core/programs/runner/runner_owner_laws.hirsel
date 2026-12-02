@@ -1570,73 +1570,18 @@ type FramedLaw {
     output: FrontOutput,
     address: Addr,
     group: Task[()],
+    frame: u64,
 }
 
 fn framed_law_send(mut law: FramedLaw, take msg: FrontOut) waits {
     let data = option.unwrap(encode_front_output(msg))
-    if !write_front_frame(mut law.output, data, 4096u64) {
+    if !write_front_frame(mut law.output, data, law.frame) {
         fail("the Front left")
     }
 }
 
 fn framed_law_receive(mut law: FramedLaw) -> FrontIn waits {
-    option.unwrap(decode_front_input(option.unwrap(next_front_frame(mut law.input, 4096u64))))
-}
-
-fn framed_law(n: Net, c: Clock, tasks: Tasks) -> FramedLaw waits {
-    let loopback = std.net.localhost(0u16)
-    let (take listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
-    let (take host_link, take place_link) = local_front_link()
-    let group = task.spawn(tasks, bytes 4194304u64, (take listener, take host_link, tasks, c), fn(
-        take job) waits {
-        let (take owner, take link, workers, clock) = take job
-        let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
-            std.http.defaults(), GroupLimits(generation: 1u64, frame: 4096u64,
-            reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 4096u64), None, None)
-    })
-    let (take source, take sink) = split_front_link(take place_link)
-    let mut law = FramedLaw(input: take source, output: take sink, address, group: take group)
-    let mut published: List[(String, String)] = list.new()
-    list.push(mut published, ("GET", "/hirsel"))
-    framed_law_send(mut law, Routes(take published))
-    take law
-}
-
-// Upgrade one client and switch its session to the Front's decoder. The 101 is
-// on the client's socket before Framed, as the Place's listener orders them.
-fn framed_law_client(mut law: FramedLaw, n: Net) -> (u64, ReadHalf, WriteHalf) waits {
-    let client = result.unwrap(host.connect(n, law.address, Never))
-    let (take from_front, take to_front) = net.split(take client)
-    let mut reader = take from_front
-    let mut writer = take to_front
-    let head =
-        b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
-    result.unwrap(host.send_pair(mut writer, head, b"", Never))
-    let Open(session, ..) = framed_law_receive(mut law) else {
-        fail("no Open")
-    }
-    framed_law_send(mut law, Credit(session, list.len(head)))
-    let mut seen = 0u64
-    while seen < list.len(head) {
-        let Chunk(_, take part) = framed_law_receive(mut law) else {
-            fail("no head")
-        }
-        seen += list.len(part)
-    }
-    let reply =
-        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
-    let mut spans: List[(u64, u64)] = list.new()
-    list.push(mut spans, (session, list.len(reply)))
-    framed_law_send(mut law, Frames(take spans, clone(reply)))
-    let Written(..) = framed_law_receive(mut law) else {
-        fail("no Written")
-    }
-    let mut echoed: Bytes = list.with_capacity(list.len(reply))
-    if !read_exact(mut reader, mut echoed, list.len(reply), Never) {
-        fail("no 101")
-    }
-    framed_law_send(mut law, Framed(session, 1024u64, 1000u64))
-    (session, take reader, take writer)
+    option.unwrap(decode_front_input(option.unwrap(next_front_frame(mut law.input, law.frame))))
 }
 
 // The client's Hello. The Front refuses a Call that arrives before it, so grant laws open with one.
