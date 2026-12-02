@@ -1,0 +1,123 @@
+pub type RrfError = InvalidWeight | Overflow
+
+fn by_key_then_contribution[K](a: RankedHit[K], b: RankedHit[K]) -> Order {
+    let order = list.compare_bytes(a.raw, b.raw)
+    if order == Equal {
+        float.total_order(a.hit.score, b.hit.score)
+    } else {
+        order
+    }
+}
+
+/// Reciprocal rank fusion, best first. Each list contributes its nonnegative
+/// finite weight divided by the rank constant plus the one-based rank. A key
+/// contributes at most once per list, at its first rank. Equal fused scores
+/// rank in the supplied key codec's order. Overflow refuses ranks whose
+/// denominator exceeds u64 or fused scores outside the finite f64 range.
+pub fn rrf[K](primary: std.codec.Key[K], take lists: List[(List[Hit[K]], f64)],
+    rank_constant: u64) -> Result[List[Hit[K]], RrfError] {
+    let mut parts: List[RankedHit[K]] = list.new()
+    for take (take hits, weight) in take lists {
+        if !std.float.is_finite(weight) || float.lt(weight, 0.0) {
+            return Error(InvalidWeight)
+        }
+        let mut position = 0u64
+        let mut seen: std.set.Set[Bytes] = std.set.new()
+        for take Hit(key: take key, ..) in take hits {
+            position += 1
+            let raw = key_bytes(primary, key)
+            if std.set.insert(mut seen, clone(raw)) {
+                let Some(denominator) = int.checked_add(rank_constant, position) else {
+                    return Error(Overflow)
+                }
+                let divisor: f64 = float.from_int(denominator)
+                let part = (weight + 0.0) / divisor
+                list.push(mut parts, RankedHit(raw: take raw, hit: Hit(key: take key, score: part),
+                    member: Individual))
+            }
+        }
+    }
+    // Sort contributions within each key before adding them. The addition
+    // order must be independent of the order of the input lists.
+    std.list.sort(mut parts, by_key_then_contribution)
+    let mut fused: List[RankedHit[K]] = list.new()
+    for take part in take parts {
+        let n = list.len(fused)
+        if n != 0 && fused[n - 1].raw == part.raw {
+            let score = fused[n - 1].hit.score + part.hit.score
+            if !std.float.is_finite(score) {
+                return Error(Overflow)
+            }
+            fused[n - 1].hit.score = score
+        } else {
+            list.push(mut fused, take part)
+        }
+    }
+    Ok(ranked_hits(take fused))
+}
+
+pub type HybridError = Vector(vector.Error) | Fusion(RrfError)
+
+type VectorRank[K] {
+    key: K,
+    raw: Bytes,
+    score: i64
+}
+
+fn by_vector_rank[K](a: VectorRank[K], b: VectorRank[K]) -> Order {
+    if a.score > b.score {
+        Less
+    } else if a.score < b.score {
+        Greater
+    } else {
+        list.compare_bytes(a.raw, b.raw)
+    }
+}
+
+/// Fuse the supplied BM25 ranking with an exact vector ranking of its first
+/// `window` hits. Read the candidate rows from `tx` in a single batch. A
+/// candidate absent from the transaction contributes only its BM25 rank.
+/// The weights are in lexical, vector order.
+pub fn hybrid_rrf[K, V](tx: store.Tx, s: Text[K, V], take lexical: List[Hit[K]], q: List[i8],
+    window: u64, metric: vector.Metric, extract: StaticFn[fn(K, V) -> Result[List[i8], Capacity]],
+    weights: (f64, f64), rank_constant: u64) -> Result[List[Hit[K]], HybridError] {
+    let count = if window < list.len(lexical) {
+        window
+    } else {
+        list.len(lexical)
+    }
+    let primary = s.derived.primary
+    let mut ranked_vectors: List[VectorRank[K]] = list.with_capacity(count)
+    if count != 0 {
+        let mut keys: List[K] = list.with_capacity(count)
+        for i in 0u64 .. count {
+            let raw = key_bytes(primary, lexical[i].key)
+            let key = std.codec.decode_key(primary, raw) ?=> |e| Vector(Store(Decode(e)))
+            list.push(mut keys, take key)
+        }
+        let rows = store.fetch_many(tx, s.docs, keys) ?=> |e| Vector(Store(e))
+        let mut i = 0u64
+        for take key in take keys {
+            if let Some(row) = view rows[i] {
+                let code = (code.callable(extract))(key, row) ?=> |c| Vector(Store(Full(Allocation(
+                    c))))
+                if list.len(code) != list.len(q) {
+                    return Error(Vector(Dimensions(list.len(q), list.len(code))))
+                }
+                let raw = key_bytes(primary, key)
+                list.push(mut ranked_vectors, VectorRank(key: take key, raw: take raw,
+                    score: vector.score(metric, q, code)))
+            }
+            i += 1
+        }
+    }
+    std.list.sort(mut ranked_vectors, by_vector_rank)
+    let mut vectors: List[Hit[K]] = list.with_capacity(list.len(ranked_vectors))
+    for take VectorRank(key: take key, ..) in take ranked_vectors {
+        list.push(mut vectors, Hit(key: take key, score: 0.0))
+    }
+    let mut lists: List[(List[Hit[K]], f64)] = list.new()
+    list.push(mut lists, (take lexical, weights.0))
+    list.push(mut lists, (take vectors, weights.1))
+    Ok(rrf(s.derived.primary, take lists, rank_constant) ?=> |e| Fusion(e))
+}

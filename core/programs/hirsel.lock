@@ -332,7 +332,7 @@ edges = ["hirsel.ai/h2@4", "std@1", "store@1"]
 id = "search@1"
 version = "1.0.0"
 source = "member:search"
-edges = ["std@1", "store@1"]
+edges = ["std@1", "store@1", "vector@1"]
 
 [[package]]
 id = "sframe@1"

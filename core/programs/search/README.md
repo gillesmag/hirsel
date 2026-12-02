@@ -113,6 +113,27 @@ order. The caller's predicate still verifies each candidate that can rank.
 `search.rank(texts, text, params)` ranks a list of strings without a store. A hit's
 key is the string's position.
 
+## Fuzzy and hybrid queries
+
+`search.query_fuzzy(tx, s, text, k, max_edits, prefix_len, max_expansions, params, allows)`
+uses Optimal String Alignment distance on the analyzed query and corpus
+terms. Insertions, deletions, substitutions and adjacent transpositions
+operate on Unicode scalars. Each query token's first `prefix_len` scalars
+must match exactly, up to the length of the token. The query accepts up to
+two edits and a budget of up to 1,024 distinct expanded terms. Exceeding
+the expansion budget returns `TooManyExpansions`. Rows rank first by
+their closest matching term, then by BM25 within that distance tier.
+
+`search.rrf(primary, lists, rank_constant)` combines ranked hit lists with
+nonnegative finite weights. A key contributes `weight / (rank_constant +
+rank)` at its first one-based rank in each list. Equal fused scores rank
+by the supplied key codec. Input list order does not affect the result.
+
+`search.hybrid_rrf` takes an existing BM25 ranking and adds a vector ranking
+of its first `window` candidates. It fetches the source rows in one
+batch and uses the supplied `vector@1` extractor and metric for exact
+scores. Pass the lexical weight first and the vector weight second.
+
 ## Snippets
 
 `search.snippet(analyzer, query_text, document_text, max_chars)` returns a

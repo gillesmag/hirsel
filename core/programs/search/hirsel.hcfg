@@ -4,6 +4,8 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [
         ("search.hirsel", "search"),
+        ("fuzzy.hirsel", "search"),
+        ("rrf.hirsel", "search"),
         ("blockmax.hirsel", "search"),
         ("tokenizer.hirsel", "search"),
         ("unicode.hirsel", "search"),
@@ -11,6 +13,7 @@ pkg_v1.Package(
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Telemetry, Tasks])),
+        ("vector", Path(package: "vector", major: 1, path: "../vector", authority: [Dir, Clock, Random])),
     ],
     tests: Some(Tests(
         sources: [("merge_law.hirsel", "search"), ("tests.hirsel", "tests"), ("example.hirsel", "example")],

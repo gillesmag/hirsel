@@ -1389,3 +1389,279 @@ fn sparse_filter_skips_scores(clock: Clock, random: Random) -> Result[(), ()] wa
     result.unwrap(store.close(take db))
     Ok(())
 }
+
+fn singleton_hit(key: u64) -> List[search.Hit[u64]] {
+    let mut hits: List[search.Hit[u64]] = list.new()
+    list.push(mut hits, search.Hit(key: key, score: 0.0))
+    take hits
+}
+
+/// bug: floating-point accumulation uses caller order or equal scores use
+/// insertion order. The exact sum 2^53 + 1 + 1 is representable, although
+/// adding either one to 2^53 alone rounds back to 2^53.
+@test
+fn rrf_list_order_does_not_change_fused_ranks() -> Result[(), ()] {
+    for large_at in 0u64 .. 3 {
+        for first_tie in[2u64, 3u64] {
+            let mut lists: List[(List[search.Hit[u64]], f64)] = list.new()
+            list.push(mut lists, (singleton_hit(first_tie), 1.0))
+            for i in 0u64 .. 3 {
+                list.push(mut lists, (singleton_hit(1), if i == large_at {
+                    9007199254740992.0
+                } else {
+                    1.0
+                }))
+            }
+            list.push(mut lists, (singleton_hit(5 - first_tie), 1.0))
+            let fused = result.unwrap(search.rrf(std.codec.key_u64(), take lists, 0))
+            let mut actual: List[(u64, u64)] = list.new()
+            for hit in fused {
+                list.push(mut actual, (hit.key, float.to_bits64(hit.score)))
+            }
+            let mut expected: List[(u64, u64)] = list.new()
+            list.push(mut expected, (1, float.to_bits64(9007199254740994.0)))
+            list.push(mut expected, (2, float.to_bits64(1.0)))
+            list.push(mut expected, (3, float.to_bits64(1.0)))
+            assert(actual == expected)
+        }
+    }
+    Ok(())
+}
+
+fn oracle_scalars(text: String) -> List[char] {
+    let mut chars: List[char] = list.new()
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(text, at) {
+        list.push(mut chars, c)
+        at = next
+    }
+    take chars
+}
+
+// Full-matrix OSA, with no pruning and no expansion budget.
+fn oracle_osa(a: List[char], b: List[char], prefix: u64) -> Option[u64] {
+    let common = if prefix < list.len(a) {
+        prefix
+    } else {
+        list.len(a)
+    }
+    if list.len(b) < common {
+        return None
+    }
+    for i in 0u64 .. common {
+        if a[i] != b[i] {
+            return None
+        }
+    }
+    let m = list.len(a) - common
+    let n = list.len(b) - common
+    let width = n + 1
+    let mut costs: List[u64] = list.with_capacity((m + 1) * width)
+    for i in 0u64 .. m + 1 {
+        for j in 0u64 .. width {
+            let value = if i == 0 || j == 0 {
+                i + j
+            } else {
+                let left = a[common + i - 1]
+                let right = b[common + j - 1]
+                let mut least = costs[(i - 1) * width + j - 1] + (if left == right {
+                    0u64
+                } else {
+                    1u64
+                })
+                if costs[(i - 1) * width + j] < least {
+                    least = costs[(i - 1) * width + j] + 1
+                }
+                if costs[i * width + j - 1] < least {
+                    least = costs[i * width + j - 1] + 1
+                }
+                if i > 1 && j > 1 && left == b[common + j - 2] && right == a[common + i - 2] &&
+                    costs[(i - 2) * width + j - 2] < least {
+                    least = costs[(i - 2) * width + j - 2] + 1
+                }
+                least
+            }
+            list.push(mut costs, value)
+        }
+    }
+    Some(costs[m * width + n])
+}
+
+fn fuzzy_look[V](db: store.Db, text: search.Text[u64, V], query: String, k: u64, edits: u64,
+    prefix: u64, expansions: u64) -> Result[List[search.Hit[u64]], search.FuzzyError] waits {
+    let read = result.unwrap(store.reader(db, 0u64))
+    let env = (store.copy_env(text), store.copy_env(query), k, edits, prefix, expansions)
+    let looked = result.unwrap(store.look(read, store.snapshot(db), None, env, fn(tx, input) ->
+        Result[List[search.Hit[u64]], search.FuzzyError] {
+        search.query_fuzzy(tx, input.0, input.1, input.2, input.3, input.4, input.5,
+            search.defaults(), scoped fn(_id: u64) -> bool {
+            true
+        })
+    }))
+    let Seen(take found) = take looked else {
+        fail("fuzzy law: the look did not run")
+    }
+    clone(found.value)
+}
+
+/// bug: a non-viable prefix seek skips a viable sibling, a transposition
+/// leaf or a multibyte term, or expansion stops silently at its budget.
+@test
+fn fuzzy_prefix_seeks_match_full_osa_matrix(clock: Clock, random: Random) -> Result[(), ()] waits {
+    let (take opened, docs, text) = open_docs(clock, random, stop_the())
+    let mut db = take opened
+    let mut terms: List[String] = list.new()
+    for word in["a", "ab", "abd", "ac", "az", "ba", "baa", "bac", "bad", "bca", "bcd", "caa", "ca",
+        "cab", "cba", "da", "dab", "zzzzzz", "éa", "éab", "éba", "ça", "èab"] {
+        list.push(mut terms, string.from(word))
+    }
+    for code in 0u64 .. 243 {
+        let mut word = string.new()
+        let mut digits = code
+        for _ in 0u64 .. 5 {
+            string.push_char(mut word, option.unwrap(char.from_u32(97u32 + int.narrow(digits % 3))))
+            digits /= 3
+        }
+        list.push(mut terms, take word)
+    }
+    let held: List[String] = clone(terms)
+    let loaded = result.unwrap(store.run(mut db, None, (store.copy_env(docs), take held), fn(mut tx,
+        input) -> Result[(), store.Error] {
+        for key in 0u64 .. list.len(input.1) {
+            store.put(mut tx, input.0, key, doc(input.1[key], true))?
+        }
+        Ok(())
+    }))
+    if let Committed(_) = loaded {} else {
+        fail("fuzzy law: fixture write did not commit")
+    }
+    project_idle(mut db)
+    for query in["abc", "cab", "cbaaa", "bbaca", "éab"] {
+        let q = oracle_scalars(query)
+        for edits in 0u64 .. 3 {
+            for prefix in[0u64, 1u64, 2u64] {
+                let mut expected: List[u64] = list.new()
+                for key in 0u64 .. list.len(terms) {
+                    if let Some(distance) = oracle_osa(q, oracle_scalars(terms[key]), prefix) {
+                        if distance <= edits {
+                            list.push(mut expected, key)
+                        }
+                    }
+                }
+                let hits = result.unwrap(fuzzy_look(db, text, query, list.len(terms), edits, prefix,
+                    1024))
+                let mut actual: List[u64] = list.new()
+                for hit in hits {
+                    list.push(mut actual, hit.key)
+                }
+                list.sort_ordered(mut actual)
+                assert(actual == expected)
+            }
+        }
+    }
+    assert(match fuzzy_look(db, text, "abc", 1, 2, 0, 1) {
+        Error(TooManyExpansions(1)) => true,
+        _ => false,
+    })
+    assert(match fuzzy_look(db, text, "abc", 1, 3, 0, 1024) {
+        Error(EditLimit(3)) => true,
+        _ => false,
+    })
+    assert(match fuzzy_look(db, text, "abc", 1, 2, 0, 1025) {
+        Error(ExpansionLimit(1025)) => true,
+        _ => false,
+    })
+    Ok(())
+}
+
+/// bug: the ranking uses lexical score or key order across edit tiers.
+/// The 1-edit row has higher term frequency and the earlier primary key.
+/// A row matching both tiers must appear once, among the exact hits.
+@test
+fn fuzzy_exact_beats_higher_bm25_one_edit(clock: Clock, random: Random) -> Result[(), ()] waits {
+    let (take opened, docs, text) = open_analyzed(clock, random)
+    let mut db = take opened
+    let loaded = result.unwrap(store.run(mut db, None, docs, fn(mut tx, table) -> Result[(),
+        store.Error] {
+        store.put(mut tx, table, 1u64, one_term(string.from("bed"), 100, 100))?
+        store.put(mut tx, table, 2u64, one_term(string.from("red"), 1, 100))?
+        let mut both = one_term(string.from("red"), 1, 100)
+        list.push(mut both.terms, (string.from("bed"), 1u64))
+        store.put(mut tx, table, 3u64, take both)
+    }))
+    if let Committed(_) = loaded {} else {
+        fail("fuzzy law: tier fixture write did not commit")
+    }
+    project_idle(mut db)
+    let hits = result.unwrap(fuzzy_look(db, text, "red", 3, 1, 0, 2))
+    let mut actual: List[u64] = list.new()
+    for hit in hits {
+        list.push(mut actual, hit.key)
+    }
+    let mut expected: List[u64] = list.new()
+    list.push(mut expected, 2)
+    list.push(mut expected, 3)
+    list.push(mut expected, 1)
+    assert(actual == expected)
+    assert(float.gt(hits[1].score, hits[2].score))
+    let top = result.unwrap(fuzzy_look(db, text, "red", 1, 1, 0, 2))
+    assert(top[0].key == 2)
+    Ok(())
+}
+
+fn hybrid_code(id: u64, row: Doc) -> Result[List[i8], Capacity] {
+    let mut code: List[i8] = list.new()
+    if id == 1 || id == 3 || id == LAST_ID {
+        let value: i8 = int.narrow(string.byte_len(row.body))
+        list.push(mut code, if id == LAST_ID {
+            value - 1i8
+        } else {
+            value
+        })
+    }
+    Ok(take code)
+}
+
+/// bug: rescore the whole lexical list, fuse raw scores, or drop lexical
+/// hits outside the vector window. Only the first three rows have vectors
+/// of the query width. Their exact dot-product order is 3, LAST_ID, 1.
+@test
+fn hybrid_fuses_exact_vectors_inside_the_lexical_window(clock: Clock, random: Random) -> Result[(),
+    ()] waits {
+    let (take opened, docs, text) = open_docs(clock, random, stop_the())
+    let mut db = take opened
+    load_fixture(mut db, docs)
+    let reader = result.unwrap(store.reader(db, 0u64))
+    let looked = result.unwrap(store.look(reader, store.snapshot(db), None, store.copy_env(text),
+        fn(tx, index) -> Result[List[search.Hit[u64]], search.HybridError] {
+        let lexical = result.unwrap(search.query(tx, index, "red blue red", 10, search.defaults(),
+            scoped fn(_id: u64) -> bool {
+            true
+        }))
+        let mut query: List[i8] = list.new()
+        list.push(mut query, 1i8)
+        search.hybrid_rrf(tx, index, take lexical, query, 3, Dot, code.describe(hybrid_code), (1.0,
+            2.0), 1)
+    }))
+    let Seen(take found) = take looked else {
+        fail("hybrid law: the look did not run")
+    }
+    let answer: Result[List[search.Hit[u64]], search.HybridError] = clone(found.value)
+    let fused = result.unwrap(take answer)
+    let expected: Inline[(u64, f64), 5] =[(3u64, 1.0 + 1.0 / 3.0), (1u64, 1.0), (LAST_ID, 1.0 /
+        4.0 + 2.0 / 3.0), (2u64, 1.0 / 5.0), (4u64, 1.0 / 6.0)]
+    let mut actual_keys: List[u64] = list.new()
+    let mut expected_keys: List[u64] = list.new()
+    for hit in fused {
+        list.push(mut actual_keys, hit.key)
+    }
+    for (key, _) in expected {
+        list.push(mut expected_keys, key)
+    }
+    assert(actual_keys == expected_keys)
+    for i in 0u64 .. 5 {
+        let (_, score) = expected[i]
+        assert(float.eq(fused[i].score, score))
+    }
+    Ok(())
+}

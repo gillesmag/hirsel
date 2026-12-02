@@ -1,0 +1,252 @@
+pub type FuzzyError =
+    Store(store.Error)
+    | EditLimit(u64)
+    | ExpansionLimit(u64)
+    | TooManyExpansions(u64)
+
+const MAX_FUZZY_EDITS: u64 = 2
+
+const MAX_FUZZY_EXPANSIONS: u64 = 1024
+
+type FuzzyMatch = Near(u64) | Outside | SkipPrefix(u64)
+
+fn lesser(a: u64, b: u64) -> u64 {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+// OSA on the two suffixes after their required common prefix. A DP row
+// holds only the diagonals with |i - j| <= edits. Adjacent transposition
+// uses the row two scalars back and the same diagonal.
+fn fuzzy_match(needle: List[char], term: String, start: u64, edits: u64) -> FuzzyMatch {
+    let over = edits + 1
+    let mut previous: Inline[u64, 5] =[over; 5]
+    let mut older: Inline[u64, 5] =[over; 5]
+    let width = list.len(needle)
+    for j in 0u64 .. lesser(width, edits) + 1 {
+        previous[edits + j] = j
+    }
+    let mut i = 0u64
+    let mut at = start
+    let mut prior = '\0'
+    while let Some((c, next)) = string.next_scalar(term, at) {
+        i += 1
+        let mut current: Inline[u64, 5] =[over; 5]
+        let lo = if i > edits {
+            i - edits
+        } else {
+            0u64
+        }
+        let hi = lesser(width, i + edits)
+        let mut best = over
+        for j in lo .. hi + 1 {
+            let slot = j + edits - i
+            let mut cost = over
+            if slot < 2 * edits {
+                cost = lesser(cost, previous[slot + 1] + 1)
+            }
+            if j != 0 {
+                if slot != 0 {
+                    cost = lesser(cost, current[slot - 1] + 1)
+                }
+                let mismatch = if c == needle[j - 1] {
+                    0u64
+                } else {
+                    1u64
+                }
+                cost = lesser(cost, previous[slot] + mismatch)
+                if i > 1 && j > 1 && c == needle[j - 2] && prior == needle[j - 1] {
+                    cost = lesser(cost, older[slot] + 1)
+                }
+            }
+            current[slot] = cost
+            best = lesser(best, cost)
+        }
+        // Past this point every continuation exceeds the budget. A
+        // transposition from an older row would already have cost one
+        // insertion or deletion in this row, so it cannot revive it.
+        if best == over {
+            return SkipPrefix(next)
+        }
+        older = previous
+        previous = current
+        prior = c
+        at = next
+    }
+    if i > width + edits || width > i + edits {
+        return Outside
+    }
+    let cost = previous[width + edits - i]
+    if cost <= edits {
+        Near(cost)
+    } else {
+        Outside
+    }
+}
+
+// The first string after the range of strings with the given byte prefix.
+// UTF-8 byte order agrees with scalar order. Walk backwards over trailing
+// maximal scalars and skip the surrogate interval when incrementing.
+fn after_prefix(term: String, end: u64) -> Option[String] {
+    let mut at = end
+    let raw = string.as_bytes(term)
+    while at != 0 {
+        at -= 1
+        while raw[at] & 192u8 == 128u8 {
+            at -= 1
+        }
+        let (c, _) = option.unwrap(string.next_scalar(term, at))
+        let scalar = char.to_u32(c)
+        if scalar != 0x10ffff {
+            let next = if scalar == 0xd7ff {
+                0xe000u32
+            } else {
+                scalar + 1
+            }
+            let mut out = string.from(string.slice(term, 0, at))
+            string.push_char(mut out, option.unwrap(char.from_u32(next)))
+            return Some(take out)
+        }
+    }
+    None
+}
+
+type Expansion {
+    term: String,
+    distance: u64,
+    df: u64
+}
+
+fn expand_token(tx: store.Tx, stats: store.Aggregate[Term], token: String, edits: u64,
+    prefix_len: u64, limit: u64, mut indices: Map[String, u64], mut expansions: List[Expansion]) ->
+    Result[(), FuzzyError] {
+    let mut start = 0u64
+    let mut prefix_count = 0u64
+    let mut needle: List[char] = list.new()
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(token, at) {
+        if edits == 0 || prefix_count < prefix_len {
+            start = next
+            prefix_count += 1
+        } else {
+            list.push(mut needle, c)
+        }
+        at = next
+    }
+    let prefix = string.slice(token, 0, start)
+    let upper: store.Bound[Term] = match after_prefix(token, start) {
+        Some(take end) => Excluded(Posting(take end, 0, 0)),
+        None => Unbounded,
+    }
+    let mut lower = string.from(prefix)
+    loop {
+        let mut terms = store.group_range(tx, stats, Included(Posting(take lower, 0, 0)), clone(
+            upper)) ?=> |e| Store(e)
+        loop {
+            let Some((take group, totals)) = store.next_group(mut terms) ?=> |e| Store(e) else {
+                return Ok(())
+            }
+            let Posting(take term, _, _) = take group else {
+                fail("search: a posting range returned a corpus group")
+            }
+            match fuzzy_match(needle, term, start, edits) {
+                SkipPrefix(end) => {
+                    let Some(take next) = after_prefix(term, end) else {
+                        return Ok(())
+                    }
+                    if !std.string.starts_with(next, prefix) {
+                        return Ok(())
+                    }
+                    lower = take next
+                    break
+                },
+                Near(distance) => {
+                    if let Some(slot) = map.get(indices, term) {
+                        expansions[slot].distance = lesser(expansions[slot].distance, distance)
+                        continue
+                    }
+                    let slot = list.len(expansions)
+                    if slot == limit {
+                        return Error(TooManyExpansions(limit))
+                    }
+                    map.insert(mut indices, clone(term), slot)
+                    list.push(mut expansions, Expansion(term: take term, distance: distance,
+                        df: totals.count))
+                },
+                Outside => {},
+            }
+        }
+    }
+}
+
+/// Rank rows by their smallest edit distance to any analyzed query token.
+/// Within a distance tier use BM25 on the terms in that tier, with ties in
+/// primary key order. The score is `max_edits - distance` plus BM25 scaled
+/// into [0, 0.5]. Edits are Optimal String Alignment operations on
+/// Unicode scalars after the first `prefix_len` scalars (or the whole token
+/// if shorter), which must match exactly. `max_expansions` counts distinct
+/// live terms across the query. A query exceeding it returns an error.
+pub fn query_fuzzy[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, max_edits: u64,
+    prefix_len: u64, max_expansions: u64, params: Bm25, allows: scoped fn(K) -> bool) -> Result[
+    List[Hit[K]], FuzzyError] {
+    if max_edits > MAX_FUZZY_EDITS {
+        return Error(EditLimit(max_edits))
+    }
+    if max_expansions > MAX_FUZZY_EXPANSIONS {
+        return Error(ExpansionLimit(max_expansions))
+    }
+    let mut hits: List[Hit[K]] = list.new()
+    if k == 0 {
+        return Ok(take hits)
+    }
+    let corpus = store.totals(tx, s.stats, Corpus) ?=> |e| Store(e)
+    if corpus.sum == 0 {
+        return Ok(take hits)
+    }
+    let mut indices: Map[String, u64] = map.new()
+    let mut expansions: List[Expansion] = list.new()
+    let mut seen: std.set.Set[String] = std.set.new()
+    for take token in tokenize(tokenizer(clone(s.stop_words)), text) {
+        if std.set.insert(mut seen, clone(token)) {
+            expand_token(tx, s.stats, token, max_edits, prefix_len, max_expansions, mut indices,
+                mut expansions)?
+        }
+    }
+    let tokens: f64 = float.from_int(corpus.sum)
+    let n: f64 = float.from_int(corpus.count)
+    let mut asked: std.set.Set[Bytes] = std.set.new()
+    for distance in 0u64 .. max_edits + 1 {
+        let mut terms: List[Weighted] = list.new()
+        for expansion in expansions {
+            if expansion.distance == distance {
+                list.push(mut terms, Weighted(term: clone(expansion.term),
+                    weight: inverse_frequency(corpus.count, expansion.df)))
+            }
+        }
+        if list.len(terms) == 0 {
+            continue
+        }
+        let scoring = Scoring(terms: take terms, params: params, mean: tokens / n)
+        let found = query_ranked(tx, s, k - list.len(hits), scoring, Every, scoped fn(_key: K) ->
+            u64 {
+            0
+        }, scoped fn(key: K) -> Result[Membership, store.Error] {
+            if std.set.insert(mut asked, key_bytes(s.derived.primary, key)) && allows(key) {
+                Ok(Individual)
+            } else {
+                Ok(Excluded)
+            }
+        }) ?=> |e| Store(e)
+        let tier: f64 = float.from_int(max_edits - distance)
+        for take Hit(key: take key, score: score) in take found {
+            list.push(mut hits, Hit(key: take key, score: tier + 0.5 * (score / (1.0 + score))))
+        }
+        if list.len(hits) == k {
+            break
+        }
+    }
+    Ok(take hits)
+}
