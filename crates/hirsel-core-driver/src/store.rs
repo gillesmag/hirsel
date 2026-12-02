@@ -602,8 +602,12 @@ impl Store {
         if let Some(records) = &self.records {
             return Ok(records.read((kind, key.0))?.map(Entry::Pending));
         }
-        for shared in self.shipped.iter().chain(&self.own) {
-            if let Some(entry) = shared.with(|packs| packs.get((kind, key.0), self.origin))? {
+        // A shipped image writes its entries at the product's local origin.
+        // Only the user's side is namespaced by the image identity.
+        for (shared, origin) in [(&self.shipped, hpack::LOCAL), (&self.own, self.origin)] {
+            if let Some(shared) = shared
+                && let Some(entry) = shared.with(|packs| packs.get((kind, key.0), origin))?
+            {
                 crate::meter::count(crate::meter::Count::FilesOpened, 1);
                 return Ok(Some(entry));
             }

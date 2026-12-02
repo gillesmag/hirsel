@@ -157,7 +157,7 @@ fn a_prebuilt_image_compiles_no_plain_library_object() {
     let dir = tempfile::tempdir().unwrap();
     let prebuilt = prebuild_std(&dir.path().join("prebuilt"));
     let fresh = prebuild_std(&dir.path().join("fresh"));
-    let options = |name: &str| native_options(Backend::Cranelift, &dir.path().join(name));
+    let options = |name: &str| standalone_options(Backend::Cranelift, &dir.path().join(name));
     let (empty, _) = prebuild_check(&prebuilt, &dir.path().join("prebuild"), vec![], None);
     let host = options("prebuild");
     let report = empty
