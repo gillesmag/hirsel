@@ -5,6 +5,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_cut:
+        type: boolean
+        required: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
@@ -17,7 +22,7 @@ jobs:
   core:
     name: Core build and laws
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: ${{ inputs.release_cut && 240 || 75 }}
     defaults:
       run:
         shell: bash
@@ -36,7 +41,7 @@ jobs:
       - name: Install host dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap lld python3-venv zstd
+          sudo apt-get install -y bubblewrap lld python3-venv strace zstd
           # The Exec law pins this system tool with O_NOFOLLOW.
           if [[ -L /bin/cat ]]; then
             ls -l /bin/cat
@@ -81,7 +86,7 @@ jobs:
             echo run=true >> "$GITHUB_OUTPUT"
           fi
       - name: Run h2spec --strict against the Edge Front's HTTP/2 path
-        if: steps.h2spec.outputs.run == 'true'
+        if: steps.h2spec.outputs.run == 'true' && !inputs.release_cut
         run: .buck2/bin/buck2 test -j4 //:core-h2spec
       - name: Check release std and compute archive reproducibility
         run: |
@@ -89,6 +94,7 @@ jobs:
           tools/toolchain-dist/check-repro --std-jobs "$compiler" --output "$RUNNER_TEMP/std-repro"
           python3 tools/tests/native_toolchain.py ComputeArchive
       - name: Run compiler, diagnostic catalogue, runtime, driver and standard library laws
+        if: ${{ !inputs.release_cut }}
         run: |
           .buck2/bin/buck2 test -j4 \
             //:hirsel-core-front-unittest //:hirsel-core-diag-unittest //:hirsel-core-ir-unittest \
@@ -96,12 +102,17 @@ jobs:
             //:hirsel-core-rt-unittest-openat2 //:core-driver-comptime-native \
             //:core-m1-cranelift //:store-restore-directory //:store-archive-recovery //:store-host-recovery //:core-sdk-recovery
       - name: Apply and recheck driver diagnostic fixes
+        if: ${{ !inputs.release_cut }}
         run: "tools/test-filter -j 4 //:hirsel-core-driver-unittest -- tests::diagnostic_fixes::"
       - name: Recheck provisional native-only laws on the evaluator
         if: github.event_name == 'schedule'
         run: .buck2/bin/buck2 test -j4 //:core-evaluator -- --test-arg=--probe-native-only
       - name: Check the scalar compute SDK release ceiling
+        if: ${{ !inputs.release_cut }}
         run: tools/test-filter //:hirsel-sdk-unittest -- tests::sdk_compute_loader_fits_release_ceiling --exact
+      - name: Run the full Linux test and law suites
+        if: inputs.release_cut
+        run: tools/toolchain-dist/full-tests
       - name: Check formatting and source metadata
         run: python3 tools/buck2/fmt.py --check --full-tree
 

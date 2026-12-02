@@ -32,10 +32,10 @@ class CanaryTest(unittest.TestCase):
                        GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
         return subprocess.check_output(["git", "-C", self.remote, *args], text=True, env=fixture).strip()
 
-    def tick(self, **overrides):
+    def tick(self, *arguments, **overrides):
         with patch.dict(self.main.__globals__, mem_available=lambda: 10**12, **overrides), \
              patch.dict(os.environ, HIRSEL_CANARY_PUBLISH="0", TMPDIR=str(self.home / "tmp")), \
-             patch.object(sys, "argv", ["canary", "tick"]):
+             patch.object(sys, "argv", ["canary", "tick", *arguments]):
             return self.main()
 
     def commit(self, path, text):
@@ -92,7 +92,7 @@ class CanaryTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0)
 
         def tick():
-            return self.tick(ensure_builder=lambda: None, in_builder=builder)
+            return self.tick(ensure_builder=lambda: None, in_builder=builder, full_tests=lambda commit: None)
 
         self.assertEqual(tick(), 1)
         unrelated = self.commit("docs/usage.md", "unrelated")
@@ -142,6 +142,74 @@ class CanaryTest(unittest.TestCase):
         changed = self.commit("NOTICES.md", "different")
         self.assertEqual(self.tick(ensure_builder=lambda: None, in_builder=builder), 1)
         self.assertEqual(checks, [failed, changed])
+
+    def test_full_test_failure_prevents_signing_and_publication(self):
+        self.git("tag", "v0.4.3-pre")
+        requested = self.git("rev-parse", "HEAD")
+        phases = []
+
+        def cheap_gates(*command, **kwargs):
+            self.assertEqual(command[:2], ("python3", "tools/toolchain-dist/release-gates"))
+            phases.append("release gates")
+
+        real_run = self.main.__globals__["run"]
+
+        def host_run(*command, **kwargs):
+            if command[0] != sys.executable:
+                return real_run(*command, **kwargs)
+            checkout = kwargs["cwd"]
+            self.assertNotEqual(checkout, self.main.__globals__["CHECKOUT"])
+            commit = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
+            self.assertEqual(commit, requested)
+            phases.append(command[1])
+            if command[1] == "tools/toolchain-dist/full-tests":
+                raise subprocess.CalledProcessError(1, command)
+
+        def publish(*args):
+            self.fail("a red candidate reached publication")
+
+        local_signature = self.home / "signed"
+        self.assertEqual(self.tick("--publish", "--sign-into", str(local_signature),
+                                   ensure_builder=lambda: None, in_builder=cheap_gates,
+                                   run=host_run, publish=publish), 1)
+        self.assertEqual(phases, ["release gates", "tools/buck2/prepare.py", "tools/toolchain-dist/full-tests"])
+        self.assertEqual(self.attempt()["failed_check"], "full tests")
+        self.assertNotIn("last_green", json.loads(self.state.read_text()))
+        self.assertFalse(local_signature.exists())
+
+    def test_install_live_disables_the_timer_without_starting_the_service(self):
+        calls = []
+
+        def systemctl(*command, **kwargs):
+            calls.append(command)
+
+        with patch.dict(self.main.__globals__, run=systemctl), \
+             patch.object(sys, "argv", ["canary", "install", "--live"]):
+            self.assertEqual(self.main(), 0)
+        self.assertEqual(calls, [
+            ("systemctl", "--user", "daemon-reload"),
+            ("systemctl", "--user", "disable", "--now", "hirsel-canary.timer"),
+        ])
+        units = self.home / ".config/systemd/user"
+        self.assertIn("canary tick", (units / "hirsel-canary.service").read_text())
+        self.assertIn("HIRSEL_CANARY_PUBLISH=1",
+                      (units / "hirsel-canary.service.d/publish.conf").read_text())
+
+    def test_commit_without_the_full_gate_cannot_replace_the_service_checkout(self):
+        self.git("tag", "v0.4.3-pre")
+        old = self.git("rev-parse", "HEAD")
+        current = self.commit("tools/toolchain-dist/full-tests", "qualification")
+
+        def red(*args):
+            raise self.main.__globals__["Red"]("stop after updating the checkout")
+
+        self.assertEqual(self.tick(build=red), 1)
+        self.assertEqual(self.tick("--commit", old, build=red), 1)
+        attempt = json.loads(self.state.read_text())["last_manual_attempt"]
+        self.assertIn("full qualification gate", attempt["reason"])
+        checkout = self.main.__globals__["CHECKOUT"]
+        self.assertEqual(subprocess.check_output(
+            ["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip(), current)
 
 
 if __name__ == "__main__":

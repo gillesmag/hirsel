@@ -16,6 +16,11 @@ on:
         type: choice
         default: none
         options: [none, linux-platform, unexplained-skip]
+  workflow_call:
+    inputs:
+      release_cut:
+        type: boolean
+        required: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event.schedule }}
@@ -53,6 +58,7 @@ jobs:
           CONTROL: ${{ inputs.control || 'none' }}
           EVENT: ${{ github.event_name }}
           PACKED_PLACES: ${{ inputs.packed_places || false }}
+          RELEASE_CUT: ${{ inputs.release_cut || false }}
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           {
@@ -81,8 +87,8 @@ jobs:
             if [[ "$EVENT" != workflow_dispatch || "$PACKED_PLACES" != true || "$CONTROL" != none ]]; then
               echo 'packed_places_reason=Dormant packed Places measurement runs only when requested on manual dispatch.'
             fi
-            if [[ "$EVENT" != workflow_dispatch ]]; then
-              echo 'mac_compute_reason=The freestanding Wasm toolchain is qualified on manual runs.'
+            if [[ "$EVENT" != workflow_dispatch && "$RELEASE_CUT" != true ]]; then
+              echo 'mac_compute_reason=The freestanding Wasm toolchain is qualified on manual runs and release cuts.'
             fi
             if [[ "$CONTROL" == none && "$EVENT" != schedule && "$EVENT" != workflow_dispatch ]]; then
               echo 'ios_comparison_reason=iOS counter host comparison runs only on scheduled or manual runs.'

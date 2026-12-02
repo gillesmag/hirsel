@@ -81,6 +81,18 @@ jobs:
           print(f'darwin_runner={by_target[darwin]}')
           PY
 
+  test-linux:
+    needs: plan
+    uses: ./.github/workflows/linux-ci.yml
+    with:
+      release_cut: true
+
+  test-darwin:
+    needs: plan
+    uses: ./.github/workflows/mac-ci.yml
+    with:
+      release_cut: true
+
   build-linux:
     needs: [plan]
     strategy:
@@ -507,7 +519,7 @@ jobs:
             "$RUNNER_TEMP/candidate"
 
   publish:
-    needs: [plan, build-linux, build-darwin, assemble, smoke, smoke-darwin]
+    needs: [plan, test-linux, test-darwin, build-linux, build-darwin, assemble, smoke, smoke-darwin]
     if: github.ref_type == 'tag' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:

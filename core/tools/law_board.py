@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the core workspace's law suites and collect S4 counts.
 
-`nightly` runs every workspace member's suite with `--laws`, then every pinned external
-library revision under tools/pins from its pinned commit. `s4` collects the S4 counts."""
+`workspace` runs every workspace member's suite with `--laws`. `nightly` also
+runs every external library revision under tools/pins. `s4` collects the S4 counts."""
 
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -108,14 +108,24 @@ def run_package(args, member, env, compiler_scratch):
         command += ['--set', 'tests.root_limit=67108864']
     for grant in FOREIGN_GRANTS.get(member, ()):
         command += ["--grant", grant]
-    return run_tests(member, command, env, logs)
+    if args.mode == "workspace":
+        command.append("--rerun")
+    return run_tests(member, command, env, logs, fresh=args.mode == "workspace")
 
 
-def run_tests(label, command, env, logs):
+def run_tests(label, command, env, logs, *, fresh=False):
     """Run a package and, if it used the pass cache, repeat one cached test."""
     status, report = run_test_report(command, env, logs / "tests.jsonl", logs / "stderr.log")
     empty = status == 2 and report.get("tests") == []
     print(f"{label}: {'no tests' if empty else f'exit {status}'}", flush=True)
+    if fresh:
+        if empty:
+            return 0
+        rows = report.get("tests", [])
+        if status or not rows or any(row.get("source") != "executed" or not row.get("passed") for row in rows):
+            print((logs / "stderr.log").read_text(), file=sys.stderr, end="")
+            return status or 1
+        return 0
     cached = sorted(row["definition"] for row in report.get("tests", [])
                     if row.get("source") == "cached")
     if cached:
@@ -313,7 +323,7 @@ def collect_s4(compiler, logs, compiler_scratch, *, sdk=None, transfer=None, sub
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("nightly", "s4"))
+    parser.add_argument("mode", choices=("nightly", "workspace", "s4"))
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--logs", type=Path, required=True)
     user_cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
@@ -362,7 +372,12 @@ def main():
         for member in selected:
             with package_environment(member, compiler_scratch) as env:
                 status |= int(run_package(args, member, env, compiler_scratch) != 0)
-        if args.packages is None:
+        if args.mode == "workspace":
+            reports = (read_test_report(args.logs / member / "tests.jsonl")[0] for member in selected)
+            if not any(report.get("tests") for report in reports):
+                print("workspace: no completed test bodies", file=sys.stderr)
+                return 1
+        elif args.packages is None:
             status |= run_pins(args, compiler_scratch)
     return status
 

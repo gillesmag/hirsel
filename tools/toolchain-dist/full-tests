@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Run the Linux cut's Rust tests and Hirsel laws with the prepared Buck graph."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import uuid
+
+
+ROOT = Path(__file__).resolve().parents[2]
+BUCK = ROOT / ".buck2/bin/buck2"
+TOOLCHAIN = "root//:hirsel-toolchain"
+# Select the runnable leaves, including native/host shards and the script gates
+# for std, core, program, package and SDK laws. Inventory targets only list
+# cases. The reporter fixture contains an intentional failing test.
+TESTS = (
+    'kind("^_rust_test$", //:) except filter("-inventory$", //:) except //:test-report-fixture'
+)
+
+
+def main():
+    targets = subprocess.check_output([BUCK, "uquery", TESTS], cwd=ROOT, text=True).splitlines()
+    if not targets:
+        raise SystemExit("full-tests: Buck selected no test targets")
+    threads = "2" if os.getloadavg()[0] > 24 else "4"
+    print(f"full-tests: running {len(targets)} Buck test targets", flush=True)
+    subprocess.run([BUCK, "test", "-j", threads, "--ignore-tests-attribute",
+                    "-c", f"hirsel.qualification_run={uuid.uuid4().hex}", *targets],
+                   cwd=ROOT, check=True)
+    built = subprocess.check_output([BUCK, "build", "-j", threads, "--show-full-json-output", TOOLCHAIN],
+                                    cwd=ROOT, text=True)
+    compiler = Path(json.loads(built)[TOOLCHAIN]) / "hirsel"
+    with tempfile.TemporaryDirectory(prefix="release-laws-", dir=ROOT / "buck-out") as directory:
+        work = Path(directory)
+        env = dict(os.environ, HIRSEL_JOBS=threads,
+                   HIRSEL_LAWS_SCRATCH_DIR=os.environ.get("TMPDIR", "/dev/shm"))
+        subprocess.run([sys.executable, "core/tools/law_board.py", "workspace", "--compiler", compiler,
+                        "--logs", work / "logs", "--compiler-scratch", work, "--test-cache", work / "cache"],
+                       cwd=ROOT, env=env, check=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Build, qualify, sign and publish a `canary` of main from the signing host's timer.
+"""Build, qualify, sign and publish a manual `canary` of main.
 
     canary install [--live]     install hirsel-canary.{service,timer} as user units
-    canary tick [--publish]     one timer run (docs/spec/release-statements.md, "Publish rolling releases")
+    canary tick [--publish]     run a cut (docs/spec/release-statements.md, "Publish rolling releases")
     canary tick --commit SHA --sign-into DIR
                                 a manual run: build SHA and sign the record and pointers into DIR
 
-`install` leaves the timer disabled and publication off. `install --live` turns
-publication on (a drop-in sets HIRSEL_CANARY_PUBLISH=1) and enables and starts
-the timer; running `install` again turns both off.
+`install` disables the timer. `install --live` enables publication through a
+service drop-in. Start the service with `systemctl --user start hirsel-canary.service`.
 
 A tick builds from one fixed checkout (CHECKOUT) so Buck2 and the pool stay
 warm between ticks; it never kills that daemon. The Linux bundle must link
@@ -51,6 +50,7 @@ from release_record import encode, sha
 HOME = Path.home()
 SHARE = HOME / ".local/share/hirsel-canary"
 CHECKOUT = SHARE / "checkout"
+TEST_CHECKOUT = SHARE / "test-checkout"
 STATE = HOME / ".local/state/hirsel-canary"
 SENTINEL = HOME / ".local/share/hirsel-main-sentinel/state.json"
 UNITS = HOME / ".config/systemd/user"
@@ -61,6 +61,7 @@ REMOTE_HOOK = HOME / ".config/hirsel/buck2-remote-config"
 BUILDER = "hirsel-canary-builder"
 BUILDER_TEMP = "/tmp/hirsel-canary"
 MAIN = "refs/hirsel-canary/main"
+FULL_TESTS = "tools/toolchain-dist/full-tests"
 HOST = "x86_64-unknown-linux-gnu"
 SMOKE_IMAGE = "ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b"
 RUSTUP_INIT_VERSION = "1.29.3"
@@ -112,8 +113,8 @@ def output(*command, **kwargs):
     return subprocess.check_output([str(part) for part in command], text=True, **kwargs).strip()
 
 
-def git(*args, **kwargs):
-    return output("git", "-C", CHECKOUT, *args, **kwargs)
+def git(*args, checkout=CHECKOUT, **kwargs):
+    return output("git", "-C", checkout, *args, **kwargs)
 
 
 def write_json(path, value):
@@ -182,12 +183,12 @@ def fetch_main():
     return git("rev-parse", MAIN)
 
 
-def update_checkout(commit):
-    run("git", "-C", CHECKOUT, "checkout", "--quiet", "--force", "--detach", commit)
-    run("git", "-C", CHECKOUT, "clean", "--quiet", "-ffd")
-    if git("status", "--porcelain", "--untracked-files=all"):
+def update_checkout(commit, checkout):
+    run("git", "-C", checkout, "checkout", "--quiet", "--force", "--detach", commit)
+    run("git", "-C", checkout, "clean", "--quiet", "-ffd")
+    if git("status", "--porcelain", "--untracked-files=all", checkout=checkout):
         raise Red("the canary checkout is not clean after checkout")
-    if git("rev-parse", "HEAD") != commit:
+    if git("rev-parse", "HEAD", checkout=checkout) != commit:
         raise Red("the canary checkout is not at the attempted commit")
 
 
@@ -330,6 +331,16 @@ def buck_phase(name, timings, report):
             raise
 
 
+def full_tests(commit):
+    # Host shards need the host's systemd and kernel facilities. Give their
+    # Buck daemon a checkout separate from the manylinux builder's daemon.
+    if not (TEST_CHECKOUT / ".git").exists():
+        run("git", "-C", CHECKOUT, "worktree", "add", "--detach", TEST_CHECKOUT, commit)
+    update_checkout(commit, TEST_CHECKOUT)
+    run(sys.executable, "tools/buck2/prepare.py", cwd=TEST_CHECKOUT)
+    run(sys.executable, FULL_TESTS, cwd=TEST_CHECKOUT)
+
+
 def build(tag, commit, work, timings):
     """Build and qualify the Linux host; return the sealed release directory and the
     qualifier and verifier executables."""
@@ -346,6 +357,8 @@ def build(tag, commit, work, timings):
             if failure := read_json(failure_path, {}):
                 raise InputRed(failure["check"], failure["inputs"]) from error
             raise
+    with phase("full tests", timings):
+        full_tests(commit)
     prefix, release, helpers = work / "prefix", work / "release", work / "helpers"
     for path in (prefix, release, helpers, work / "pack"):
         shutil.rmtree(path, ignore_errors=True)
@@ -587,7 +600,10 @@ def tick(args):
             write_json(STATE / "status.json", status)
             timings = {}
             try:
-                update_checkout(commit)
+                # The service starts from this checkout on the next invocation.
+                if args.commit and not git("ls-tree", commit, "--", FULL_TESTS):
+                    raise Red("commit does not contain the full qualification gate")
+                update_checkout(commit, CHECKOUT)
                 tag = rolling_tag(commit, now)
                 attempt["tag"] = tag
                 log(f"{tag} from {commit}")
@@ -644,18 +660,15 @@ def install(args):
     else:
         dropin.unlink(missing_ok=True)
     run("systemctl", "--user", "daemon-reload")
-    if args.live:
-        run("systemctl", "--user", "enable", "--now", "hirsel-canary.timer")
-    else:
-        run("systemctl", "--user", "disable", "--now", "hirsel-canary.timer")
-    log("installed; publication and timer " + ("on" if args.live else "off"))
+    run("systemctl", "--user", "disable", "--now", "hirsel-canary.timer")
+    log("manual service installed with publication " + ("on" if args.live else "off"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     installer = commands.add_parser("install")
-    installer.add_argument("--live", action="store_true", help="turn publication on and enable the timer")
+    installer.add_argument("--live", action="store_true", help="enable publication when the service is started")
     ticker = commands.add_parser("tick")
     ticker.add_argument("--publish", action="store_true", help="upload and publish (also HIRSEL_CANARY_PUBLISH=1)")
     ticker.add_argument("--commit", help="build this commit instead of main's head (manual runs)")

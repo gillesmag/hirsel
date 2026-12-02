@@ -10,7 +10,8 @@ changes. An existing release tag must be reachable from origin's main or its
 release branch. It refuses unless, in this order:
 
 1. the pinned actionlint passes on that commit's workflows (tools/check_workflows.py);
-2. the main sentinel (~/.local/share/hirsel-main-sentinel/state.json) says the
+2. for workflows outside release publication and validation, the main sentinel
+   (~/.local/share/hirsel-main-sentinel/state.json) says the
    commit, or its base on origin/main, is green on the toolchain stage (a red perf
    canary only warns). A missing, unknown or red state refuses; `--no-sentinel
    REASON` overrides that and appends the reason to
@@ -40,6 +41,7 @@ from release_version import RELEASE_TAG, check_release_tag  # noqa: E402
 SENTINEL = Path.home() / '.local/share/hirsel-main-sentinel/state.json'
 OVERRIDES = Path.home() / '.local/share/hirsel-ci-dispatch/overrides.jsonl'
 PROBED = {'release.yml', 'nightly.yml'}
+RELEASE_WORKFLOWS = {'release.yml', 'release-validate.yml'}
 IN_FLIGHT = {'queued', 'in_progress', 'waiting', 'requested', 'pending'}
 
 
@@ -187,14 +189,15 @@ def main(argv):
     print(f'ci-dispatch: {workflow} at {args.ref} ({commit[:12]})', flush=True)
     if not check_workflows(ROOT):
         return refuse('actionlint')
-    verdict = sentinel_verdict(commit)
-    if verdict is not None:
-        if args.no_sentinel is None:
-            return refuse(verdict + ' (override with --no-sentinel REASON)')
-        print(f'ci-dispatch: {verdict}', flush=True)
-        log_override(workflow, args.ref, commit, args.no_sentinel)
-    else:
-        print('ci-dispatch: sentinel green', flush=True)
+    if workflow not in RELEASE_WORKFLOWS:
+        verdict = sentinel_verdict(commit)
+        if verdict is not None:
+            if args.no_sentinel is None:
+                return refuse(verdict + ' (override with --no-sentinel REASON)')
+            print(f'ci-dispatch: {verdict}', flush=True)
+            log_override(workflow, args.ref, commit, args.no_sentinel)
+        else:
+            print('ci-dispatch: sentinel green', flush=True)
     running = in_flight(workflow, args.ref)
     if running:
         ids = ', '.join(str(run['databaseId']) for run in running)

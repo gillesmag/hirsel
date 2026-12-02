@@ -150,7 +150,7 @@ The root signer refuses a scope outside this grammar. A reader gives a scope it 
 recognize no authority and applies the other grants, so a later scope cannot stop an
 installed reader from accepting the authorization that introduces it.
 
-Unattended publication signs with the rolling key, which is separate from the operator-held
+Rolling publication signs with the rolling key, which is separate from the operator-held
 host signer. Its grants are the record scopes `canary` and `nightly` and the pointer scopes
 `canary`, `nightly` and `commit`. It cannot sign a tagged record or a channel or series
 pointer. It can point any commit selector at a rolling record, which is why a commit selector
@@ -207,24 +207,26 @@ The operator supplies the signed record to the catalog producer.
 
 ### Rolling qualification
 
-A rolling record is signed by the rolling key on the signing host, by a timer and without
-an operator. The class states which evidence the signer checked. Neither rolling class
-trains or applies PGO or BOLT profiles, and neither builds twice to compare the bytes.
+A rolling record is signed by the rolling key on the signing host. The class states which
+evidence the signer checked. Neither rolling class trains or applies PGO or BOLT profiles
+or builds twice to compare the bytes.
 
 A `canary` record has no builder independent of the signing host and no GitHub attestation.
 Before signing, the host has done all of the following, in this order, for one commit.
 
-1. Fetched main from the repository and built from a clean checkout of exactly that commit,
-   with the rolling tag as the release version.
-2. Built each host bundle with `tools/toolchain-dist/build`, which compiles and runs a
+1. Fetched main from the repository and checked out exactly that commit. Ran the notices,
+   licence, installer and size checks for the rolling release version.
+2. Passed the Linux Buck2 Rust unit and integration tests and Hirsel std, core and program
+   laws, including the program workspace and the package and SDK gates.
+3. Built each host bundle with `tools/toolchain-dist/build`, which compiles and runs a
    program on both native backends from a renamed prefix.
-3. Passed that tool's fresh-machine check on each bundle and its installer worker: the glibc
+4. Passed that tool's fresh-machine check on each bundle and its installer worker: the glibc
    floor of every ELF file, then the fresh-machine sequence in an empty root.
-4. Packed the release inventory, installed it from that directory with the installer worker
+5. Packed the release inventory, installed it from that directory with the installer worker
    in a clean container, and passed `tools/toolchain-dist/smoke`.
-5. Checked each archive's `hirsel-build.json` for the commit, an empty patch and the
+6. Checked each archive's `hirsel-build.json` for the commit, an empty patch and the
    record's tag as its `version`, and its runtime inventory against the registered targets.
-6. Uploaded the inventory, downloaded every asset again from its public URL, and compared
+7. Uploaded the inventory, downloaded every asset again from its public URL, and compared
    each size and SHA-256 with the values the record binds.
 
 A `nightly` record is built by `.github/workflows/nightly.yml`, which builds every host from
@@ -241,10 +243,10 @@ it signs; the run's artifacts stand in for a GitHub release.
 3. `gh attestation verify` accepts every asset for this repository, that workflow,
    `refs/heads/main` and the commit.
 4. Each archive's source identity and runtime inventory, as for a tagged release.
-5. The upload comparison in step 6 above.
+5. The upload comparison in step 7 above.
 
-A failed check signs nothing, publishes no statement and leaves every pointer unchanged. The
-previous record stays selected and its pointer is still renewed.
+A failed qualification leaves the previous record selected. The host can still renew the
+pointer to that record.
 
 The trust directory retains the authorization and signed record for `v0.4.2-pre`. The active
 authorization retains the historical tag grant, so the catalog can verify that record directly.
@@ -263,9 +265,11 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
    and stable cuts with that version. Each cut uses a new tag. If a cut needs fixes, land them
    on the release branch and choose the next unused version. The dispatcher and Release
    plan refuse tags below the version in `docs/spec/package-minimum-base`.
-2. Wait for the host validation jobs and for GitHub Releases to publish the complete asset
-   inventory and its attestations. For a stable tag, also wait for `validate / repro` to
-   pass. `sign-release` requires the stable rebuild to match the published archive.
+2. Release runs Linux and macOS tests and laws on the tagged commit after the plan passes.
+   The workflow requires both results and the packaged installer, SDK and witness checks
+   before GitHub Releases publishes the assets and attestations. For a stable tag, wait for
+   `validate / repro` to pass. `sign-release` requires the stable rebuild to match the
+   published archive.
 3. On the signing host, build `//:hirsel-distribution-bin-hirsel-release` and run
    `tools/toolchain-dist/sign-release` as shown above. Keep the key on that host and pass
    its path as `--key`. Keep the signed output for the next step.
@@ -315,27 +319,32 @@ pointer, verifies it, and signs the next sequence. It writes the object only if 
 one is still the one it read. An absent object, including a withdrawn release, is an ordinary
 absent release for the reader.
 
-The signing host runs the producer from a timer. One run does the following.
+On the signing host, run `tools/toolchain-dist/canary install --live` from the canary
+checkout, then start a cut with `systemctl --user start hirsel-canary.service`. Installation
+leaves `hirsel-canary.timer` disabled. For a manual CLI run, use
+`tools/toolchain-dist/canary tick --publish`<!-- doc-ref: external -->.
+Omit `--publish`<!-- doc-ref: external --> to qualify without uploading.
+An explicit `--commit`<!-- doc-ref: external --> must contain the full qualification gate. The host lock admits
+one cut at a time.
 
 1. Skip the build when the host is short of memory or main is unchanged since the last green
    attempt. When a check records a source failure, skip subsequent heads until a commit
    touches an input to that check or the main sentinel records a newer green within main's
    history. Infrastructure failures remain retryable.
-2. Run the same notices, crate licence, installer and size checks as the Release plan before
-   building the `canary` bundle for the current commit of main. Its version core increments
-   the patch of the highest stable or prerelease Git tag by SemVer precedence, including
-   releases cut outside main. The timer never starts a second build while the service is active.
-3. Qualify any finished Nightly run that has no record yet.
-4. For each new record: upload its assets, then write the record at both addresses, then its
+2. Run the plan checks and the full qualification above for the current commit of main.
+   The canary version core increments the patch of the highest stable or prerelease Git
+   tag by SemVer precedence, including releases cut outside main.
+3. For each new canary, upload its assets, then write the record at both addresses, then its
    commit pointer, then its channel pointer. A reader that sees a pointer can fetch
    everything it names.
-5. Re-sign a `canary` or `nightly` pointer that is close to its expiry with a later one. An
-   expired rolling pointer means the producer has stopped, and readers refuse it.
-6. Withdraw rolling releases past their retention: delete the commit pointer, then both
+4. Re-sign the `canary` pointer near expiry with a later expiry. Readers refuse expired
+   rolling pointers.
+5. Withdraw canaries past their retention. Delete the commit pointer, then both
    record addresses, then the assets. The records the `canary` and `nightly` pointers select
    are never withdrawn. A commit pointer to a rolling record expires no later than that
    record's withdrawal. A pinned rolling release fails as absent once withdrawn.
 
-Retention, the timer's period, its skip thresholds and the pointer lifetimes are operator
-settings of the producer. A tagged release is promoted by the runbook above, and its commit
+Use the Nightly evidence checks above to publish a finished Nightly run. Retention, skip
+thresholds and pointer lifetimes are operator settings. A tagged release is promoted
+by the runbook above, and its commit
 pointer is written to the catalog store by the host signer in that promotion.
