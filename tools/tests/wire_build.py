@@ -57,7 +57,7 @@ def main():
             command.extend(['--grant', 'Tasks'])
         if name in ('client_probe', 'admission'):
             command.extend(['--grant', 'Random'])
-        if name == 'admission':
+        if name in ('admission', 'migration'):
             command.extend(['--grant', 'Telemetry'])
         if mode == 'migration':
             command.extend(['--grant', 'Random', '--grant', 'Process', '--grant', 'Stderr',
