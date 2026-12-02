@@ -164,6 +164,7 @@ pub type Error: shareable + cross =
     | MigrationFault
     | PreviewSource
     | PreviewExpired
+    | BelowFloor
     | ExportDirectory
     | Fenced(u64)                  // another holder's bytes are in the head; the value is this holder's epoch. Whether an outstanding group applied is unknown until the next claim (§12.3)
     | Lost                         // open's claim lost: another claimant won, a genesis race was lost, or [`store.claim_ms`](../../../docs/operator-settings.md#store-claim-ms) ran out (§12.3)
@@ -816,7 +817,7 @@ pub fn position(mut db: Db, receipt: Ticket) -> Result[Position, Error] waits   
 
 ```hirsel signatures store/store
 pub type CallId { store: StoreId, branch: u32, version: u64 }
-pub type CallInfo { id: CallId, at: u64, seed: u64 }
+pub type CallInfo { id: CallId, at: u64, seed: u64, trace: Option[std.telemetry.Context] }
 ```
 
 - `id` is the store identity, the branch and the version this written commit will have. It is unique across stores (given a Random identity, C4), across forks (because a branch id is never reused, §2.6), and across written commits (a skipped zero-mutation `run` returns `Done.info = None`, F2).
@@ -3607,9 +3608,9 @@ pub fn journal_slot(mut s: JournalService) -> Result[JournalSlot, Error] waits
 pub fn streamed(take a: Authority, take slot: JournalSlot) -> Result[Authority, Error]   // a writer Authority whose opens attach
 pub fn stream_reader(take a: Authority, root: StreamRoot) -> Result[Authority, Error]   // a read-only Authority (§12.11.9)
 pub fn close_journal_service(take s: JournalService) -> Result[(), Error] waits
-pub type JanitorAsk                                              // one ask of the service's janitor (§12.11.6 A4)
+pub type JanitorAsk = host_stream.JanitorAsk                     // one ask of the service's janitor (§12.11.6 A4)
 pub type JanitorClose = JanitorClosed | JanitorCleaned
-pub fn journal_janitor_asks(mut s: JournalService) -> Result[List[JanitorAsk], Error] waits   // drains the asks raised since the last call
+pub fn journal_janitor_asks(mut s: JournalService) -> Result[List[host_stream.JanitorAsk], Error] waits   // drains the asks raised since the last call
 pub fn janitor_ask_prefix(ask: JanitorAsk) -> String             // the key prefix of the Place the ask names
 pub fn janitor_ask_claim(ask: JanitorAsk) -> Result[Claim, Error]   // the head pair the ask was raised over
 pub fn janitor_close(tasks: Tasks, mut service: JournalService, take authority: Authority, c: Clock, r: Random, input: Opening, take attempt: Bytes, ask: JanitorAsk) -> Result[JanitorClose, Error] waits

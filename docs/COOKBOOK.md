@@ -359,11 +359,16 @@ type AccountV1: codec was app.Account { owner: String, cents: u64 }
 type Account: codec { owner: String, cents: u64, dollars: u64 }
 
 fn account_v1(mut _reads: store.Lookup, _env: (), take old: AccountV1) -> Result[Account, Capacity] {
-    Ok(Account(owner: old.owner, cents: old.cents, dollars: old.cents / 100))
+    let AccountV1(owner: take owner, cents) = take old
+    Ok(Account(owner: take owner, cents: cents, dollars: cents / 100))
 }
 
-// in the schema callback, above declare_table of "accounts":
-store.evolve(mut d, "accounts", store.read_list(0, list.new()), (), code.describe(account_v1))?
+fn declare_accounts(mut d: store.Declare) -> Result[store.Table[u64, Account], store.Error] {
+    store.evolve(mut d, "accounts", store.read_list(0, list.new()), (), code.describe(account_v1))?
+    let value: std.codec.Codec[Account] = std.codec.of()
+    let accounts = store.declare_table(mut d, "accounts", std.codec.key_u64(), value)?
+    store.finish(mut d, take accounts)
+}
 ```
 
 A hop that reads nothing lists no reads. A store whose `accounts` rows are `AccountV1` has every row carried through the hop and written once, in the release's schema commit, as one schema number. A store already at `Account`, or a fresh one, is left alone, so the line stays for as long as any store may still hold the old shape. Hops chain: a third release adds a `store.evolve` line for `account_v2` from `AccountV2 was app.Account`, and a store at either earlier shape reaches the newest. `store.compact(mut d, "accounts")?` rewrites a table that holds several schema numbers into one with no hop. The rehearsal prints `backfill accounts (evolve): read 41, wrote 41`. Two hops that read the stored shape are SE207, and a line that never reaches the declared type is SE208.
@@ -371,7 +376,9 @@ A hop that reads nothing lists no reads. A store whose `accounts` rows are `Acco
 A table filled from another one, or a table under a new key, is a seed. State each table it fills with `store.seed_target` and the seed with `store.seed_from`, above their declarations; the fold runs once for each source row and emits target rows:
 
 ```hirsel
-type Owners: inert + send { owners: store.Target[String, u64], orgs: store.Table[u64, Org] }
+type Grant: codec { org: u64 }
+type Org: codec { owner: String }
+type Owners: send { owners: store.Target[String, u64], orgs: store.Table[u64, Org] }
 
 fn owner_of(mut out: store.Seed, mut reads: store.Lookup, env: Owners, grant: u64, take g: Grant) ->
     Result[(), store.Error] {
@@ -379,18 +386,22 @@ fn owner_of(mut out: store.Seed, mut reads: store.Lookup, env: Owners, grant: u6
     let Some(org) = store.look_table(mut reads, env.orgs, g.org)? else {
         return Ok(())
     }
-    store.emit(mut out, env.owners, clone(org.owner), grant)
+    store.emit(mut out, env.owners, org.owner, grant)
 }
 
-// in the schema callback, below the declarations of "grants" and "orgs" (handles
-// `grants` and `orgs`) and above the declaration of "owners":
-let owners = store.seed_target(mut d, "owners", std.codec.key_string(), std.codec.of_u64())?
-let mut filled: List[store.Owned] = list.new()
-list.push(mut filled, store.owns(owners))
-let mut read: List[store.ReadHandle] = list.new()
-list.push(mut read, store.reads_table(orgs))
-store.seed_from(mut d, "owners-from-grants", grants, filled, store.read_list(1, read),
-    Owners(owners: owners, orgs: orgs), code.describe(owner_of))?
+// Call after declaring "grants" and "orgs".
+fn declare_owners(mut d: store.Declare, grants: store.Table[u64, Grant], orgs: store.Table[u64, Org]) ->
+    Result[store.Table[String, u64], store.Error] {
+    let owners = store.seed_target(mut d, "owners", std.codec.key_string(), std.codec.of_u64())?
+    let mut filled: List[store.Owned] = list.new()
+    list.push(mut filled, store.owns(owners))
+    let mut read: List[store.ReadHandle] = list.new()
+    list.push(mut read, store.reads_table(orgs))
+    store.seed_from(mut d, "owners-from-grants", grants, filled, store.read_list(1, read),
+        Owners(owners: take owners, orgs: clone(orgs)), code.describe(owner_of))?
+    let table = store.declare_table(mut d, "owners", std.codec.key_string(), std.codec.of_u64())?
+    store.finish(mut d, take table)
+}
 ```
 
 A store that holds `grants` rows and no `owners` table gets `owners` built from them in the release's schema commit; a store that already holds `owners`, or no grants, is left alone. Two grants may write one owner only with equal values: different values refuse the release as SE303 with both grant keys and the owner key. To change a table's key, state the old shape with `store.former_table(mut d, "pairs", old_key, old_value)` and seed the new `pairs` from it with `store.seed_from_former`; the seed drops the old table in the same commit. The rehearsal prints `backfill owners (seed owners-from-grants): read 41, wrote 40`.
