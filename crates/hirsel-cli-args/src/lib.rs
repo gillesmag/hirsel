@@ -1,6 +1,7 @@
 //! Each command selects its argument schema and the request it constructs.
 mod requests;
 pub use requests::*;
+pub mod agent_contract;
 mod types;
 use types::{
     Argument, CommandSchema, Flag, Kind, Multiplicity, NoOption, Positionals, Schema, Switch, Value,
