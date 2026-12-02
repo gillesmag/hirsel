@@ -1,0 +1,52 @@
+// Only the authenticated operator dispatch queues placements. The Fleet link
+// listener grants the worker its Node view and signed orders only.
+pub type PlacementCall: send {
+    conn: u64,
+    command: operator.Placement
+}
+
+pub type PlacementLane: send {
+    network: Net,
+    clock: Clock,
+    root: String,
+    calls: Receiver[PlacementCall],
+    replies: Sender[Input]
+}
+
+pub fn attach_placement(mut h: Host, take queue: Sender[PlacementCall]) {
+    h.placement = Some(take queue)
+}
+
+fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) {
+    let queued = match view h.placement {
+        Some(queue) => match channel.try_send(queue, PlacementCall(conn, command: clone(command))) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => false,
+    }
+    if !queued {
+        refuse(mut h, conn, BusyClass, "the Fleet controller queue is unavailable")
+    }
+}
+
+// This worker can wait for the local controller without delaying the catalog's
+// launcher, deadline and lifecycle events. Loss of the reply leaves the ID retryable.
+pub fn placement_loop(take lane: PlacementLane) waits {
+    while let Ok(take call) = channel.receive(lane.calls) {
+        let until: Until = At(lane.clock,
+            std.clock.deadline_after_ms(host.mono_ns(lane.clock), 5000))
+        let found = operator.exchange(lane.network, lane.root, "placement.sock",
+            PlacementAsk(clone(call.command)), 1048576, until)
+        let placement_reply: operator.Answer = match take found {
+            Some(PlacementAnswer(take id, take verdict)) if id == call.command.request =>
+                PlacementAnswer(take id, take verdict),
+            _ => ErrorAnswer(BusyClass,
+                "Fleet controller unavailable; retry the same placement request ID"),
+        }
+        if let Error(_) = channel.send(lane.replies,
+            PlacementReply(call.conn, take placement_reply)) {
+            return
+        }
+    }
+}

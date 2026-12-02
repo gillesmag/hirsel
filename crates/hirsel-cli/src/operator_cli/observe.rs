@@ -5,10 +5,8 @@ use super::{
     wait::Wait,
 };
 use crate::{
-    launcher::session::{Group, Wire},
-    operator::{
-        Answer, Ask, DeskPlan, EventPosition, Health, Lifecycle, OperationPhase, Seed, Workload,
-    },
+    launcher::session::Group,
+    operator::{Answer, Ask, DeskPlan, EventPosition, Health, Lifecycle, OperationPhase, Workload},
 };
 use hirsel_cli_args::{ObserveOption as O, Request};
 use hirsel_core_ids::{ContentHash, hex};
@@ -171,12 +169,11 @@ fn observe(
     env: &mut Envelope<'_>,
     stream: Option<&mut Stream<'_>>,
 ) -> Result<(), Failure> {
-    let (mut context, mut group, mut after, mut seed) = (None, None, None, None);
+    let (mut context, mut group, mut after) = (None, None, None);
     let (mut ready, mut follow) = (false, false);
     for option in req.options {
         match option {
             O::Context(value) => context = Some(value),
-            O::FleetSeed(value) => seed = Some(value),
             O::GroupName(value) => group = Some(value),
             O::After(value) => after = Some(value),
             O::Ready => ready = true,
@@ -187,13 +184,8 @@ fn observe(
     if follow || ready {
         env.contract = "wait";
     }
-    if matches!(env.command, "host show" | "host enroll") {
-        return node(
-            context.as_deref(),
-            req.positional.as_deref(),
-            seed.as_deref(),
-            env,
-        );
+    if env.command == "host show" {
+        return node(context.as_deref(), env);
     }
     if context.as_deref() == Some("dev") {
         if env.command != "status" || group.is_some() {
@@ -284,38 +276,12 @@ fn observe(
     Ok(())
 }
 
-/// `host show` and `host enroll`: this host's node identity and place-slot ledger
-/// (RUNNER-SPEC §14.12), read from its catalog.
-fn node(
-    context: Option<&str>,
-    positional: Option<&str>,
-    seed: Option<&str>,
-    env: &mut Envelope<'_>,
-) -> Result<(), Failure> {
-    let ask = if env.command == "host enroll" {
-        let id = positional
-            .and_then(|value| value.parse::<u64>().ok())
-            .filter(|id| *id != 0)
-            .ok_or_else(|| Failure::input("node", "NODE is a positive integer"))?;
-        let seed = seed
-            .and_then(hex::decode)
-            .and_then(|raw| Seed::decode(&raw).ok())
-            .filter(|seed| seed.fleet_key.len() == 32)
-            .ok_or_else(|| {
-                Failure::input(
-                    "seed",
-                    "--seed is the join seed `hirsel fleet invite` printed",
-                )
-            })?;
-        env.contract = "submit";
-        Ask::Enroll(id, seed)
-    } else {
-        Ask::Node
-    };
+/// Read the host's node identity and place-slot ledger from the catalog.
+fn node(context: Option<&str>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let target = Target::resolve(context)?;
     let authority = target.authority()?;
     env.target = serde_json::to_value(&target).unwrap();
-    let Answer::Node(node) = answer(&target, authority, &ask, None)? else {
+    let Answer::Node(node) = answer(&target, authority, &Ask::Node, None)? else {
         return Err(Failure::damaged("expected node ledger"));
     };
     env.result = json!({

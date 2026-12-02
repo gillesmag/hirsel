@@ -87,7 +87,7 @@ hirsel dev -- --origin '{origin}'       # open the loopback address dev prints
 
 In another terminal in `app`, run `hirsel dev token` and paste the token into the page.
 
-`hirsel new --lib` creates a library. Follow the [first-day guide](docs/FIRST-DAY.md) to add a library, develop a Place and deploy it. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy`, or across a Fleet with `hirsel fleet deploy` ([CLI spec](docs/spec/cli.md)).
+`hirsel new --lib` creates a library. Follow the [first-day guide](docs/FIRST-DAY.md) to add a library, develop a Place and deploy it. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy` ([CLI spec](docs/spec/cli.md)).
 
 ### Publish a library
 

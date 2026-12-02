@@ -60,6 +60,9 @@
     "libexec/hirsel/certs_host": {
       "contents": "the host of the Hirsel certificate Place certs@1, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/fleet_redeem": {
+      "contents": "the Hirsel Fleet enrollment client, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/fleet_link": {
       "contents": "the Hirsel Fleet host link helper, linked with the shipped runtime archive"
     },

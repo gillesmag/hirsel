@@ -191,12 +191,8 @@ flags! {
     SecretGeneration ["--generation"] "N" => "The generation the recipient must be ready to install.";
     Encrypted ["--encrypted"] => "Read a ciphertext envelope produced for this host and generation.";
     FleetState ["--state"] "DIR" => "Controller state directory: store, identity/key.der and cert.der (link identity), identity/assign.der and assign.pub (the Fleet's Ed25519 assignment key) and the operator socket fleet.sock.";
-    FleetNode ["--node"] "N" => "The controller's own node number in the roster.";
-    FleetListen ["--listen"] "IP:PORT" => "UDP address of this process's Fleet links, or with `fleet invite` of the invited host's.";
-    FleetPlace ["--place"] "P" => "The Fleet Place number the group is deployed as.";
-    FleetHost ["--host"] "N" => "Deploy to this roster node. Without it the controller chooses the serving host with the most free Place slots.";
-    FleetPin ["--pin"] "HEX" => "SHA-256 SPKI pin of the invited host's link certificate, as 64 hex digits.";
-    FleetSeed ["--seed"] "SEED" => "The join seed `fleet invite` printed: the controller's roster row, the Fleet's assignment key and the bucket coordinates.";
+    FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";
+    FleetExpiry ["--expires-at"] "UNIX_MS" => "Expire the join token at this Unix timestamp in milliseconds.";
     FleetHosts ["--hosts"] "N" => "Number of simulated hosts (e.g. 50 or 1000).";
     FleetRounds ["--rounds"] "R" => "Number of steady-state move churn rounds.";
     FleetPlaces ["--places"] "P" => "Number of simulated durable Places.";

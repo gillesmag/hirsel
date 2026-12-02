@@ -9,7 +9,7 @@
 // `fleet.bucket.*` settings name one. Each start commits the next controller incarnation before it opens a link, so a
 // receipt an earlier process issued never names the process that answers now.
 //
-// `ask` is `hirsel fleet status`, `drain`, `deploy` and `invite`. Every exchange is one
+// `ask` is `hirsel fleet status`, `drain` and `invite`. Every exchange is one
 // connection carrying one `live.OperatorAsk` frame and one `live.OperatorAnswer` frame.
 const FRAME: u64 = 1048576u64
 
@@ -30,6 +30,7 @@ type Request: send {
 
 type Accepter: send {
     listener: UnixListener,
+    placement: bool,
     clock: Clock,
     to: Sender[Request]
 }
@@ -41,7 +42,7 @@ fn within(c: Clock, ms: u64) -> Until {
 // Posts each connection's one request with the half its answer goes out on. A connection
 // that sends no whole request in time is dropped; the listener admits only the owner's UID.
 fn accept_operators(take seed: Accepter) -> () waits {
-    let Accepter(listener: take listener, clock: clock, to: take to) = take seed
+    let Accepter(listener: take listener, placement, clock: clock, to: take to) = take seed
     let mut l = take listener
     while let Ok(take s) = host.accept_unix(mut l, Never) {
         let (take input, take output) = net.split(take s)
@@ -49,9 +50,20 @@ fn accept_operators(take seed: Accepter) -> () waits {
         let Some(take body) = runner.read_frame(mut r, FRAME, within(clock, EXCHANGE_MS)) else {
             continue
         }
-        let co: std.codec.Codec[live.OperatorAsk] = std.codec.of()
-        let Ok(take asked) = std.codec.decode(co, body) else {
-            continue
+        let asked: live.OperatorAsk = if placement {
+            let Some(PlacementAsk(take command)) = platform.operator.decode_ask(body) else {
+                continue
+            }
+            PlaceCommand(take command)
+        } else {
+            let co: std.codec.Codec[live.OperatorAsk] = std.codec.of()
+            let Ok(take admin) = std.codec.decode(co, body) else {
+                continue
+            }
+            if let PlaceCommand(_) = admin {
+                continue
+            }
+            take admin
         }
         if let Error(_) = channel.send(to, Request(ask: take asked, output: take output)) {
             return
@@ -158,8 +170,9 @@ fn bucket_settings(vars: Env, keys: Dir) -> live.BucketSettings waits {
         }
     }
     live.BucketSettings(endpoint: setting(vars, "HIRSEL_FLEET_BUCKET_ENDPOINT"),
-        aws_region: setting(vars, "HIRSEL_FLEET_BUCKET_REGION"), name: setting(vars,
-        "HIRSEL_FLEET_BUCKET_NAME"), prefix: setting(vars, "HIRSEL_FLEET_BUCKET_PREFIX"),
+        aws_region: setting(vars, "HIRSEL_FLEET_BUCKET_REGION"),
+        name: setting(vars, "HIRSEL_FLEET_BUCKET_NAME"),
+        prefix: setting(vars, "HIRSEL_FLEET_BUCKET_PREFIX"),
         access: setting(vars, "HIRSEL_FLEET_BUCKET_ACCESS"), key: take key)
 }
 
@@ -256,11 +269,9 @@ fn dns_api(vars: Env, keys: Dir) -> Option[certs.DnsApi] waits {
 
 pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, err: Stderr,
     vars: Env) -> Result[(), Exit] waits {
-    let (Some(node_text), Some(listen_text)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
-        return Error(refuse(err, "control", "expected NODE and LISTEN", 64u8))
-    }
-    let Ok(node) = int.parse_uint(node_text, 10u32) else {
-        return Error(refuse(err, "control", "--node expects an unsigned integer", 64u8))
+    let node = 1u64
+    let Some(listen_text) = args.get(argv, 0u64) else {
+        return Error(refuse(err, "control", "expected LISTEN", 64u8))
     }
     let Ok(listen) = std.net.parse_addr(listen_text) else {
         return Error(refuse(err, "control", "--listen expects IP:PORT", 64u8))
@@ -270,8 +281,8 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
             "STATE/identity needs key.der (PKCS#8 P-256) and cert.der", 66u8))
     }
     let Ok(pin) = host_links.identity_pin(identity) else {
-        return Error(refuse(err, "control", "STATE/identity/cert.der has no usable public key",
-            66u8))
+        return Error(
+            refuse(err, "control", "STATE/identity/cert.der has no usable public key", 66u8))
     }
     let places = match live.fleet_bucket(n, bucket_settings(vars, keys)) {
         Ok(take found) => take found,
@@ -286,8 +297,8 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control",
             "STATE/identity needs assign.der (PKCS#8 Ed25519) and its public key assign.pub", 66u8))
     }
-    let Ok(take opened) = store.open(tasks, d, c, r, store.writer_opening(Directory, 2147483648u64,
-        store.default_settings())) else {
+    let Ok(take opened) = store.open(tasks, d, c, r,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings())) else {
         return Error(refuse(err, "control", "cannot open STATE/store", 74u8))
     }
     let mut db = take opened
@@ -352,8 +363,8 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     }
     let _dns = if let Some(take name) = setting(vars, "HIRSEL_FLEET_DNS_NAME") {
         let (Some(take api), Some(take edges)) = (dns_api(vars, keys), edge_addresses(keys)) else {
-            return Error(refuse(err, "control", "invalid fleet DNS settings, dns.key or dns.hosts",
-                64u8))
+            return Error(
+                refuse(err, "control", "invalid fleet DNS settings, dns.key or dns.hosts", 64u8))
         }
         let (send, inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
             1u64)
@@ -363,8 +374,9 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
             return Error(refuse(err, "control", "cannot read Fleet DNS withdrawal intents", 74u8))
         }
         control.dns = Some(take configured)
-        Some(task.spawn(tasks, bytes 8388608u64, DnsLane(line: certs.Line(net: n, clock: c,
-            trust: System, wait_ms: 1000u64), inbox: take inbox), run_dns))
+        Some(task.spawn(tasks, bytes 8388608u64, DnsLane(
+            line: certs.Line(net: n, clock: c, trust: System, wait_ms: 1000u64), inbox: take inbox),
+            run_dns))
     } else {
         None
     }
@@ -372,8 +384,8 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries
-    let Ok((take udp, _)) = host.udp_bind(n, listen, UdpOptions(slots: 64, slot_bytes: 1536,
-        recv_bytes: 0, send_bytes: 0)) else {
+    let Ok((take udp, _)) = host.udp_bind(n, listen,
+        UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)) else {
         return Error(refuse(err, "control", "cannot bind --listen", 75u8))
     }
     let mut socket = take udp
@@ -381,8 +393,15 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control", "cannot listen on STATE/fleet.sock", 75u8))
     }
     let (to, from): (Sender[Request], Receiver[Request]) = channel.new(16u64)
-    let _accepting = task.spawn(tasks, bytes 4194304u64, Accepter(listener: take listener, clock: c,
-        to: take to), accept_operators)
+    let Ok(take place_listener) = host.listen_unix(n, "fleet", "placement.sock", 16u16) else {
+        return Error(refuse(err, "control", "cannot listen on STATE/placement.sock", 75u8))
+    }
+    let _accepting = task.spawn(tasks, bytes 4194304u64,
+        Accepter(listener: take listener, placement: false, clock: c, to: channel.sender(to)),
+        accept_operators)
+    let _placements = task.spawn(tasks, bytes 4194304u64,
+        Accepter(listener: take place_listener, placement: true, clock: c, to: take to),
+        accept_operators)
     let mut incoming: List[host_links.Incoming] = list.new()
     loop {
         if let Error(_) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS,
@@ -405,6 +424,13 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
                     }
                 },
                 PlaceMessage(..) => (),
+                JoinDatagram(conn, raw) => {
+                    if let Error(_) = live.serve_join(mut db, mut hub, cell, deliveries, conn, raw,
+                        c) {
+                        return Error(refuse(err, "control", "the join transaction failed", 74u8))
+                    }
+                },
+                JoinConnected(_) => (),
                 Refused(_) => (),
             }
         }
@@ -423,9 +449,37 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         while let Ok(take req) = channel.try_receive(from) {
             let Request(ask: take asked, output: take output) = take req
             let mut w = take output
-            reply(mut w, live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked),
-                c)
+            let answer = live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked)
+            if let DeployRefused(Storage) = answer {
+                return Error(refuse(err, "control", "the placement transaction failed", 74u8))
+            }
+            if let PlaceCommand(command) = asked {
+                let wire: platform.operator.Answer = PlacementAnswer(clone(command.request),
+                    placement_verdict(answer))
+                if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
+                    let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
+                }
+            } else {
+                reply(mut w, answer, c)
+            }
         }
+    }
+}
+
+fn placement_verdict(answer: live.OperatorAnswer) -> platform.operator.PlacementResult {
+    match answer {
+        Deployed(node, incarnation) => PlacementAccepted(node, incarnation),
+        DeployRefused(UnknownPlace) => PlacementDenied(InvalidClass, "UnknownPlace"),
+        DeployRefused(TargetNotServing) => PlacementDenied(BusyClass, "TargetNotServing"),
+        DeployRefused(TargetUnhealthy) => PlacementDenied(BusyClass, "TargetUnhealthy"),
+        DeployRefused(TargetFull) => PlacementDenied(FullClass, "TargetFull"),
+        DeployRefused(Busy) => PlacementDenied(BusyClass, "Busy"),
+        DeployRefused(NoHead) => PlacementDenied(BusyClass, "NoHead"),
+        DeployRefused(GroupName) => PlacementDenied(InvalidClass, "GroupName"),
+        DeployRefused(InvalidRequest) => PlacementDenied(InvalidClass, "InvalidRequest"),
+        DeployRefused(PlacementConflict) => PlacementDenied(ConflictClass, "PlacementConflict"),
+        DeployRefused(MoveSetting(name)) => PlacementDenied(InvalidClass, clone(name)),
+        _ => PlacementDenied(StoreClass, "Storage"),
     }
 }
 
@@ -646,182 +700,37 @@ fn refusal(a: live.OperatorAnswer) -> String {
     take out
 }
 
-fn deploy_refusal(e: live.MoveError) -> String {
-    match e {
-        UnknownPlace => "the controller has no such Place number",
-        TargetNotServing => "the named host is not serving",
-        TargetUnhealthy => "the controller does not hear the named host",
-        TargetFull => "no eligible host has a free Place slot",
-        Busy => "the Place is already deployed",
-        GroupName => "GROUP is 1 to 128 bytes",
-        _ => "the controller could not record the deploy",
-    }
-}
-
-fn outcome_word(o: Option[live.Outcome]) -> String {
-    match o {
-        None => "pending",
-        Some(Taken) => "taken",
-        Some(Refusal(_)) => "refused",
-    }
-}
-
-// One deploy line: the order as the controller recorded it and the host's answer to it.
-fn deploy_text(place: u64, order: live.Order, outcome: Option[live.Outcome], json: bool) -> String {
-    let mut out = string.from("")
-    if json {
-        std.json.write(mut out, false, scoped fn(w: std.json.Writer, mut w_out: String) {
-            std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut o: String,
-                mut f: std.json.Items) {
-                std.json.field_u64(obj, mut o, mut f, "place", place)
-                std.json.field_string(obj, mut o, mut f, "group", order.group)
-                std.json.field_u64(obj, mut o, mut f, "host", order.node)
-                std.json.field_u64(obj, mut o, mut f, "incarnation", order.incarnation)
-                std.json.field_u64(obj, mut o, mut f, "generation", order.generation)
-                std.json.field_string(obj, mut o, mut f, "outcome", outcome_word(outcome))
-                if let Some(Refusal(why)) = outcome {
-                    std.json.field_string(obj, mut o, mut f, "refusal", why)
-                }
-            })
-        })
-        string.push(mut out, "\n")
-        return take out
-    }
-    string.push(mut out, "deploy ")
-    string.push(mut out, outcome_word(outcome))
-    string.push(mut out, "  place ")
-    string.push_u64(mut out, place)
-    string.push(mut out, "  group ")
-    string.push(mut out, order.group)
-    string.push(mut out, "  host ")
-    string.push_u64(mut out, order.node)
-    string.push(mut out, "  incarnation ")
-    string.push_u64(mut out, order.incarnation)
-    string.push(mut out, "  generation ")
-    string.push_u64(mut out, order.generation)
-    if let Some(Refusal(why)) = outcome {
-        string.push(mut out, "  refusal: ")
-        string.push(mut out, why)
-    }
-    string.push(mut out, "\n")
-    take out
-}
-
-// `deploy FORMAT PLACE HOST GROUP MODE LIMIT_MS`, HOST `-` for the controller's choice. The
-// deploy is recorded once; its line is the order and the host's answer so far. A wait
-// rereads the record until the host answered: `Taken` exits 0, a refusal exits 1.
-fn ask_deploy(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr) -> Result[(),
-    Exit] waits {
-    let verb = "deploy"
-    let (Some(place_text), Some(host_text), Some(group), Some(mode), Some(limit_text)) = (args.get(
-        argv, 2u64), args.get(argv, 3u64), args.get(argv, 4u64), args.get(argv, 5u64), args.get(
-        argv, 6u64)) else {
-        return Error(refuse(err, verb, "expected PLACE, HOST, GROUP, a mode and a limit", 64u8))
-    }
-    let (Ok(place), Ok(limit_ms)) = (int.parse_uint(place_text, 10u32), int.parse_uint(limit_text,
-        10u32)) else {
-        return Error(refuse(err, verb, "--place and the limit expect unsigned integers", 64u8))
-    }
-    let named: Option[u64] = if host_text == "-" {
-        None
-    } else {
-        match int.parse_uint(host_text, 10u32) {
-            Ok(node) => Some(node),
-            Error(_) => return Error(refuse(err, verb, "--host expects an unsigned integer", 64u8)),
-        }
-    }
-    let started = host.mono_ns(c)
-    match exchange(n, c, Deploy(place, named, string.from(group))) {
-        Some(Deployed(_, _)) => (),
-        Some(DeployRefused(why)) => return Error(refuse(err, verb, deploy_refusal(why), 1u8)),
-        Some(other) => return Error(refuse(err, verb, refusal(other), 1u8)),
-        None => return Error(refuse(err, verb, "no controller answers on STATE/fleet.sock", 75u8)),
-    }
-    let mut misses = 0u64
-    loop {
-        match exchange(n, c, DeployRecord(place)) {
-            Some(DeployRecorded(order, outcome)) => {
-                misses = 0u64
-                if outcome != None || mode != "wait" {
-                    let _ = stdout.write(out, deploy_text(place, order, outcome, json))
-                    return match outcome {
-                        Some(Refusal(_)) => Error(Exit(status: 1u8)),
-                        _ => Ok(()),
-                    }
-                }
-            },
-            Some(other) => return Error(refuse(err, verb, refusal(other), 75u8)),
-            None => {
-                misses += 1u64
-                if misses == POLL_MISSES {
-                    return Error(refuse(err, verb,
-                        "the controller stopped answering; the deploy stays recorded", 75u8))
-                }
-            },
-        }
-        if limit_ms > 0u64 && (host.mono_ns(c) - started) / 1000000u64 >= limit_ms {
-            return Error(refuse(err, verb,
-                "the deploy is recorded and its host has not answered yet", 75u8))
-        }
-        std.clock.sleep_ns(c, POLL_NS)
-    }
-}
-
-// `invite FORMAT NODE PIN LISTEN`: PIN is the 64 hex digits of the SHA-256 SPKI pin of the
-// host's link identity. Prints the join seed as hex (fleet.md FLT-10): the controller's own
-// roster row, the Fleet's assignment public key and the bucket coordinates, which the host
-// pins with `hirsel host enroll NODE --seed`.
 fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr) -> Result[(),
     Exit] waits {
-    let verb = "invite"
-    let (Some(node_text), Some(pin_text), Some(listen_text)) = (args.get(argv, 2u64), args.get(argv,
-        3u64), args.get(argv, 4u64)) else {
-        return Error(refuse(err, verb, "expected NODE, PIN and LISTEN", 64u8))
+    let expiry = match args.get(argv, 2u64) {
+        Some(text) => match int.parse_uint(text, 10u32) {
+            Ok(ms) => Some(ms),
+            Error(_) => return Error(refuse(err, "invite", "invalid expiration", 64u8)),
+        },
+        None => None,
     }
-    let Ok(node) = int.parse_uint(node_text, 10u32) else {
-        return Error(refuse(err, verb, "NODE expects an unsigned integer", 64u8))
-    }
-    let Some(pin) = live.pin_from_hex(pin_text) else {
-        return Error(refuse(err, verb, "--pin is 64 hex digits", 64u8))
-    }
-    let Ok(listen) = std.net.parse_addr(listen_text) else {
-        return Error(refuse(err, verb, "--listen expects IP:PORT", 64u8))
-    }
-    match exchange(n, c, InviteNode(node, pin, fleet_kernel.roster.listen_addr(listen))) {
-        Some(Invited(seed)) => {
-            let seed_hex = live.seed_hex(seed)
-            let mut text = string.from("")
+    match exchange(n, c, MintInvite(expiry)) {
+        Some(Invitation(token)) => {
+            let mut line = string.new()
             if json {
-                std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
-                    std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut o: String,
-                        mut f: std.json.Items) {
-                        std.json.field_u64(obj, mut o, mut f, "node", node)
-                        std.json.field_string(obj, mut o, mut f, "seed", seed_hex)
-                    })
-                })
-                string.push(mut text, "\n")
-            } else {
-                string.push(mut text, "invited node ")
-                string.push_u64(mut text, node)
-                string.push(mut text, "\nseed ")
-                string.push(mut text, seed_hex)
-                string.push(mut text, "\n")
+                string.push(mut line, "{\"token\":\"")
             }
-            let _ = stdout.write(out, text)
+            string.push(mut line, token)
+            if json {
+                string.push(mut line, "\"}")
+            }
+            string.push(mut line, "\n")
+            let _ = stdout.write(out, line)
             Ok(())
         },
-        Some(NotInvitable(taken)) => {
-            let mut why = string.from("node ")
-            string.push_u64(mut why, taken)
-            string.push(mut why, " is taken under another pin or address, or the roster is full")
-            Error(refuse(err, verb, why, 1u8))
-        },
-        Some(other) => Error(refuse(err, verb, refusal(other), 1u8)),
-        None => Error(refuse(err, verb, "no controller answers on STATE/fleet.sock", 75u8)),
+        Some(InviteDenied(Expired)) => Error(refuse(err, "invite", "expiry is in the past", 64u8)),
+        Some(InviteDenied(_)) => Error(refuse(err, "invite", "cannot persist invitation", 74u8)),
+        Some(other) => Error(refuse(err, "invite", refusal(other), 1u8)),
+        None => Error(refuse(err, "invite", "no controller answers on STATE/fleet.sock", 75u8)),
     }
 }
 
-// `status FORMAT`, `drain FORMAT NODE MODE LIMIT_MS`, `deploy ...` or `invite ...`, as
+// `status FORMAT`, `drain FORMAT NODE MODE LIMIT_MS` or `invite ...`, as
 // `hirsel fleet` passes them: FORMAT
 // is `json` or `text`, MODE is `wait` or `once`, and a zero limit waits without end. A drain
 // prints its acceptance at once. A wait then rereads the record by its receipt, one
@@ -841,9 +750,6 @@ pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr) -> Result[(),
             Some(other) => Error(refuse(err, verb, refusal(other), 1u8)),
             None => Error(refuse(err, verb, "no controller answers on STATE/fleet.sock", 75u8)),
         }
-    }
-    if verb == "deploy" {
-        return ask_deploy(n, c, argv, json, out, err)
     }
     if verb == "invite" {
         return ask_invite(n, c, argv, json, out, err)

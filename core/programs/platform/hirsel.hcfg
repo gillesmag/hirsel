@@ -39,6 +39,7 @@ pkg_v1.Package(
         ("platform-tables.hirsel", "platform"),
         ("platform-registration.hirsel", "platform"),
         ("platform-fleet.hirsel", "platform"),
+        ("platform-placement.hirsel", "platform"),
         ("platform-journal.hirsel", "platform"),
         ("journal-wire.hirsel", "journal_wire"),
         ("platform-refusals.hirsel", "platform"),

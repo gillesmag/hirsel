@@ -305,24 +305,26 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let Some(operator_path) = args.get(argv, 4u64) else {
         return Error(Exit(status: 64u8))
     }
-    let config = platform.Settings(max_places: Some(number(argv, 2)?), idle_ms: Some(number(argv,
-        3)?), operator: Some(platform.OperatorSettings(admission_ms: Some(number(argv, 5)?),
-        cutover_pause_ms: Some(number(argv, 6)?), source_bytes: Some(number(argv, 7)?),
-        manifest_bytes: Some(number(argv, 8)?), diagnostics_bytes: Some(number(argv, 9)?),
-        reply_bytes: Some(number(argv, 10)?), workload_page: Some(number(argv, 16)?),
-        event_retention: Some(number(argv, 17)?), event_page: Some(number(argv, 18)?))),
-        restart: Some(platform.RestartSettings(backoff_first: Some(number(argv, 11)?), max: Some(
-        number(argv, 12)?), healthy_reset: Some(number(argv, 13)?))), gc: Some(platform.GcSettings(
+    let config = platform.Settings(max_places: Some(number(argv, 2)?),
+        idle_ms: Some(number(argv, 3)?), operator: Some(platform.OperatorSettings(
+        admission_ms: Some(number(argv, 5)?), cutover_pause_ms: Some(number(argv, 6)?),
+        source_bytes: Some(number(argv, 7)?), manifest_bytes: Some(number(argv, 8)?),
+        diagnostics_bytes: Some(number(argv, 9)?), reply_bytes: Some(number(argv, 10)?),
+        workload_page: Some(number(argv, 16)?), event_retention: Some(number(argv, 17)?),
+        event_page: Some(number(argv, 18)?))), restart: Some(platform.RestartSettings(
+        backoff_first: Some(number(argv, 11)?), max: Some(number(argv, 12)?),
+        healthy_reset: Some(number(argv, 13)?))), gc: Some(platform.GcSettings(
         interval: Some(number(argv, 14)?), publication_grace: Some(number(argv, 15)?))),
-        places: Some(platform.PlacesSettings(key_bytes: Some(number(argv, 19)?), seed_bytes: Some(
-        number(argv, 20)?), image_bytes: Some(number(argv, 27)?), publish: Some(
-        platform.PlacesPublishSettings(cpu_seconds: Some(number(argv, 22)?), memory_bytes: Some(
-        number(argv, 23)?), wall_ms: Some(number(argv, 24)?), slots: Some(number(argv, 26)?))))),
-        edge_keks: Some(number(argv, 21)?), fleet: Some(platform.FleetSettings(listen: fleet_listen(
-        argv, 25), bucket_credential: fleet_listen(argv, 29))))
+        places: Some(platform.PlacesSettings(key_bytes: Some(number(argv, 19)?),
+        seed_bytes: Some(number(argv, 20)?), image_bytes: Some(number(argv, 27)?), publish: Some(
+        platform.PlacesPublishSettings(cpu_seconds: Some(number(argv, 22)?),
+        memory_bytes: Some(number(argv, 23)?), wall_ms: Some(number(argv, 24)?),
+        slots: Some(number(argv, 26)?))))), edge_keks: Some(number(argv, 21)?), fleet: Some(
+        platform.FleetSettings(listen: fleet_listen(argv, 25),
+        bucket_credential: fleet_listen(argv, 29))))
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
-    let db = match store.open(tasks, d, c, r, store.writer_opening(Directory, 2147483648u64,
-        store.default_settings())) {
+    let db = match store.open(tasks, d, c, r,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings())) {
         Ok(take db) => take db,
         Error(_) => return Error(Exit(status: 74u8))
     }
@@ -348,17 +350,18 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let (take input, take output) = net.split(take socket)
     let mut w = take output
     let (to, from): (Sender[platform.Input], Receiver[platform.Input]) = channel.new(64u64)
-    let reading = task.spawn(tasks, bytes 33554432u64, Reader(input: take input, to: channel.sender(
-        to)), read_events)
+    let reading = task.spawn(tasks, bytes 33554432u64,
+        Reader(input: take input, to: channel.sender(to)), read_events)
     // The Fleet link endpoint's own listener, bound after the operator's.
     let link_listener = match host.listen_unix(n, root, LINK_SOCKET, 16u16) {
         Ok(take l) => take l,
         Error(_) => return Error(Exit(status: 74u8))
     }
-    let accepting = task.spawn(tasks, bytes 1048576u64, Accepter(listener: take listener,
-        link: false, to: channel.sender(to)), accept_operators)
-    let link_accepting = task.spawn(tasks, bytes 1048576u64, Accepter(listener: take link_listener,
-        link: true, to: channel.sender(to)), accept_operators)
+    let accepting = task.spawn(tasks, bytes 1048576u64,
+        Accepter(listener: take listener, link: false, to: channel.sender(to)), accept_operators)
+    let link_accepting = task.spawn(tasks, bytes 1048576u64,
+        Accepter(listener: take link_listener, link: true, to: channel.sender(to)),
+        accept_operators)
     let collecting = task.spawn(tasks, bytes 4096u64, (c, channel.sender(to),
         platform.collection_interval_ns_of(policy)), collect_periodically)
     let operators = channel.sender(to)
@@ -366,6 +369,12 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let mut next_conn = 1u64
     let mut h = take h0
     platform.set_publish_toolchain(mut h, take identity)
+    let (placement_to, placement_from): (Sender[platform.PlacementCall], Receiver[
+        platform.PlacementCall]) = channel.new(16)
+    platform.attach_placement(mut h, take placement_to)
+    let placing = task.spawn(tasks, bytes 4194304u64, platform.PlacementLane(network: n, clock: c,
+        root: string.from(root), calls: take placement_from, replies: channel.sender(to)),
+        platform.placement_loop)
     let mut driving = platform.driver(tasks, c, take to)
     let mut sent = true
     for req in hello {
@@ -386,8 +395,8 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
                 let (take rd, take wr) = net.split(take s)
                 let (frames, queue): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
                 // A host without room for one more connection closes it; it never traps.
-                let Ok(take reader) = task.try_spawn(tasks, bytes READER_BYTES, Operator(conn: conn,
-                    link: link, input: take rd, to: channel.sender(operators)),
+                let Ok(take reader) = task.try_spawn(tasks, bytes READER_BYTES,
+                    Operator(conn: conn, link: link, input: take rd, to: channel.sender(operators)),
                     read_operator) else {
                     continue
                 }
@@ -397,9 +406,9 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
                     let _ = task.cancel_join(take reader)
                     continue
                 }
-                map.insert(mut conns, conn, Conn(reading: Some(take reader), frames: Some(
-                    take frames), writing: take writer, queued_bytes: 0u64, busy: false,
-                    closing: false, incoming: list.new(), ready: list.new()))
+                map.insert(mut conns, conn, Conn(reading: Some(take reader),
+                    frames: Some(take frames), writing: take writer, queued_bytes: 0u64,
+                    busy: false, closing: false, incoming: list.new(), ready: list.new()))
                 continue
             },
             Ok(take i) => take i,
@@ -440,6 +449,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
             break
         }
     }
+    let _ = task.cancel_join(take placing)
     platform.stop(take driving)
     let _ = task.cancel_join(take collecting)
     let _ = task.cancel_join(take accepting)

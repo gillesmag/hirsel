@@ -91,6 +91,8 @@ fn run_controller(mut root: TestHost, mut db: store.Db, cell: store.Cell[
                     }
                 },
                 PlaceMessage(..) => (),
+                JoinDatagram(..) => (),
+                JoinConnected(_) => (),
                 Refused(_) => (),
             }
         }
@@ -190,21 +192,21 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
     let mut chain: List[Bytes] = list.new()
     list.push(mut chain, take cert)
     let identity: quic.handshake.Identity = Identity(chain: take chain, key: take key, alg: P256)
-    let (take sock, _) = result.unwrap(host.udp_bind(net, address(node), UdpOptions(slots: 64,
-        slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
+    let (take sock, _) = result.unwrap(host.udp_bind(net, address(node),
+        UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
     if node == 0 {
-        let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-            16777216u64, store.default_settings())))
+        let mut db = result.unwrap(store.memory(clock, random,
+            store.writer_opening(Memory, 16777216u64, store.default_settings())))
         let mut decl = result.unwrap(store.declare(db, Migrate))
         let cell = result.unwrap(host_links.declare(mut decl))
         let _ = result.unwrap(store.seal(mut db, take decl))
         for n in 0u64 .. 3 {
-            let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: n, pin: read_pin(
-                dir, n), listen: fleet_kernel.roster.listen_addr(address(n)),
+            let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: n,
+                pin: read_pin(dir, n), listen: fleet_kernel.roster.listen_addr(address(n)),
                 compute_egress_bps: None, compute_ingress_bps: None)))
         }
-        let mut root = test_host(clock, random, node, 5, take identity, take sock, result.unwrap(
-            host_links.load(db, cell)))
+        let mut root = test_host(clock, random, node, 5, take identity, take sock,
+            result.unwrap(host_links.load(db, cell)))
         if scenario == 2 {
             bench_desk(mut root, mut db, cell, clock, out, creates)
         } else {

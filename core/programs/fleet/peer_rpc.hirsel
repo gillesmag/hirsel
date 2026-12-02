@@ -43,14 +43,16 @@ pub type Incoming =
     Admission(JoinRequest)
     | Refused(fleet_kernel.roster.RosterError)
     | Message(node: u64, incarnation: u64, nonce: u64, data: Bytes)
+    | JoinConnected(quic.ConnectionHandle)
+    | JoinDatagram(quic.ConnectionHandle, Bytes)
     | PlaceMessage(node: u64, incarnation: u64, nonce: u64, msg: PlaceWire)
 
 pub fn bootstrap(h: HostLinks) -> Result[JoinRequest, fleet_kernel.roster.RosterError] {
     if h.local.node != h.local.controller {
         return Error(NotPinned)
     }
-    Ok(JoinRequest(node: h.local.node, incarnation: h.local.incarnation, pin: identity_pin(
-        h.identity)?))
+    Ok(JoinRequest(node: h.local.node, incarnation: h.local.incarnation,
+        pin: identity_pin(h.identity)?))
 }
 
 fn transmit(mut h: HostLinks, dst: u64, take body: Body) -> Result[(), LinkError] {
@@ -65,8 +67,9 @@ fn transmit(mut h: HostLinks, dst: u64, take body: Body) -> Result[(), LinkError
     let mut raw: Bytes = list.new()
     std.codec.encode(co, mut raw, msg) ?=> |_| BadFrame
     let framed = quic.framed_from(quic.payload_whole(shared.new(take raw)))
-    quic.send_datagram(mut h.ep, link.handle, take framed, quic.Priority(urgency: 0, then_high: 0,
-        order: 0, then: 0), quic.DatagramTag(owner: dst, tag: 0)) ?=> |e| Transport(e)
+    quic.send_datagram(mut h.ep, link.handle, take framed,
+        quic.Priority(urgency: 0, then_high: 0, order: 0, then: 0),
+        quic.DatagramTag(owner: dst, tag: 0)) ?=> |e| Transport(e)
     Ok(())
 }
 
@@ -150,8 +153,8 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
                 quic.close(mut h.ep, handle, 3, b"stale incarnation")
                 let _ = map.remove(mut h.links, m.node)
             } else {
-                list.push(mut out, Admission(JoinRequest(node: m.node, incarnation: msg.incarnation,
-                    pin: m.pin)))
+                list.push(mut out,
+                    Admission(JoinRequest(node: m.node, incarnation: msg.incarnation, pin: m.pin)))
             }
         }
         return
@@ -186,8 +189,8 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
         },
         Rpc(nonce: nonce, data: take data) => {
             if may_rpc(h, m.node) && list.len(data) <= RPC_BODY_MAX {
-                list.push(mut out, Message(node: m.node, incarnation: m.incarnation, nonce,
-                    data: take data))
+                list.push(mut out,
+                    Message(node: m.node, incarnation: m.incarnation, nonce, data: take data))
             }
         },
         PlaceFrame(receiver, nonce, take data) => {
@@ -287,6 +290,11 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
     for event in events {
         match event {
             Connected(c: c, alpn: protocol) => {
+                if protocol == JOIN_ALPN {
+                    map.insert(mut h.joining, c, true)
+                    list.push(mut out, JoinConnected(c))
+                    continue
+                }
                 if protocol == COMPUTE_ALPN {
                     continue
                 }
@@ -301,6 +309,9 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
                 }
             },
             Closed(c, why) => {
+                if let Some(_) = map.remove(mut h.joining, c) {
+                    continue
+                }
                 if let Some(_) = compute_node(h, c) {
                     continue
                 }
@@ -320,7 +331,13 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
                     close_compute(mut h, node)
                 }
             },
-            Datagram(c, packet) => receive_frame(mut h, c, packet, mut out),
+            Datagram(c, packet) => {
+                if map.contains(h.joining, c) {
+                    list.push(mut out, JoinDatagram(c, clone(quic.payload_bytes(packet))))
+                } else {
+                    receive_frame(mut h, c, packet, mut out)
+                }
+            },
             _ => (),
         }
     }

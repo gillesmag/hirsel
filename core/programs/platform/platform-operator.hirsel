@@ -1,3 +1,11 @@
+// One answer for an operator connection; `close` ends that connection's exchange after it.
+pub type Sent: send {
+    conn: u64,
+    answer: operator.Answer,
+    close: bool,
+    observed_mono_ns: Option[u64]
+}
+
 // One frame from connection `conn` of the Fleet link listener (launch.md "The Fleet link
 // listener"). Its peer is the Fleet link endpoint, a relay the host does not trust: it is
 // answered the node view and the orders the host verifies, and nothing else. A pinned
@@ -42,6 +50,7 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         _ => take frame,
     }
     match ask {
+        PlacementAsk(command) => forward_placement(mut h, conn, command),
         IdentifyAsk => say(mut h, conn, CatalogAnswer(catalog.hi, catalog.lo), false),
         PinnedAsk(_, _, _) => refuse(mut h, conn, ProtocolClass, "nested pinned request"),
         // A deploy waits for the session's inventory to be reconciled, so it can neither
@@ -52,8 +61,8 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             let allowed = stack_allow(h, d, Some(operator.ask_bytes(ask)), false)
             let since = list.len(h.outbox)
             match take allowed {
-                Ok(Some(review)) => decide(mut h, conn, d, review.digest, Approve(clone(
-                    review.fates)), now, mut out),
+                Ok(Some(review)) => decide(mut h, conn, d, review.digest,
+                    Approve(clone(review.fates)), now, mut out),
                 Ok(None) => begin(mut h, conn, ask, d, target, input, foreign, exec, spec, now,
                     mut out),
                 Error(e) => stack_refuse(mut h, conn, e),
@@ -121,8 +130,8 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             let allowed = stack_allow(h, d, Some(operator.ask_bytes(ask)), false)
             let since = list.len(h.outbox)
             match take allowed {
-                Ok(Some(review)) => decide(mut h, conn, d, review.digest, Approve(clone(
-                    review.fates)), now, mut out),
+                Ok(Some(review)) => decide(mut h, conn, d, review.digest,
+                    Approve(clone(review.fates)), now, mut out),
                 Ok(None) => register(mut h, conn, ask, d, spec, input, foreign, exec, target, now,
                     mut out),
                 Error(e) => stack_refuse(mut h, conn, e),
@@ -178,7 +187,10 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             let observed = node_view(h)
             answer_observation(mut h, conn, take observed)
         },
-        EnrollAsk(node, seed) => {
+        EnrollAsk(node, seed, pin, signature) if list.len(pin) != 32 || !ed25519.verify(
+            seed.fleet_key, operator.enrollment_message(node, pin, operator.seed_digest(seed)),
+            signature) => refuse(mut h, conn, DeniedClass, "invalid Fleet enrollment signature"),
+        EnrollAsk(node, seed, _, _) => {
             let observed = match enroll_turn(mut h, node, seed) {
                 Ok(()) => {
                     start_link(mut h, now.mono_ns, mut out)
@@ -192,8 +204,8 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         AssignAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         AssignAsk(group, place, node, incarnation, generation, sig) => {
-            let observed = match assign_turn(mut h, Assignment(group: clone(group), place, node,
-                incarnation, generation), sig) {
+            let observed = match assign_turn(mut h,
+                Assignment(group: clone(group), place, node, incarnation, generation), sig) {
                 Ok(take assigned_launches) => {
                     for launch in assigned_launches {
                         list.push(mut out, clone(launch))
@@ -207,8 +219,8 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         MoveAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         MoveAsk(group, place, node, incarnation, generation, claim, sig) => {
-            let observed = match move_turn(mut h, Assignment(group: clone(group), place, node,
-                incarnation, generation), claim, sig) {
+            let observed = match move_turn(mut h,
+                Assignment(group: clone(group), place, node, incarnation, generation), claim, sig) {
                 Ok(take moved_launches) => {
                     for launch in moved_launches {
                         list.push(mut out, clone(launch))
@@ -293,13 +305,13 @@ fn drain_later(mut h: Host, mut out: List[launcher.Request]) {
 }
 
 fn say(mut h: Host, conn: u64, take a: operator.Answer, is_last: bool) {
-    list.push(mut h.outbox, Sent(conn: conn, answer: take a, close: is_last,
-        observed_mono_ns: None))
+    list.push(mut h.outbox,
+        Sent(conn: conn, answer: take a, close: is_last, observed_mono_ns: None))
 }
 
 fn say_observed(mut h: Host, conn: u64, take a: operator.Answer) {
-    list.push(mut h.outbox, Sent(conn: conn, answer: take a, close: true, observed_mono_ns: Some(
-        h.observed_mono_ns)))
+    list.push(mut h.outbox,
+        Sent(conn: conn, answer: take a, close: true, observed_mono_ns: Some(h.observed_mono_ns)))
 }
 
 fn answer_observation(mut h: Host, conn: u64, take observed: Result[operator.Answer, Refused]) {
@@ -377,8 +389,8 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
     Ok(operator.Workload(group: group_of(name, g.incarnation), observed_at: h.observed_ms,
         age_ms: 0u64, activation: g.activation, assembly: clone(g.assembly), generation: generation,
         store_id: store_id, health: health, operation: take operation,
-        class_rollouts: class_rollouts(h, snap, name)?, template_failure: template_failure(h, snap,
-        name, g)?))
+        class_rollouts: class_rollouts(h, snap, name)?,
+        template_failure: template_failure(h, snap, name, g)?))
 }
 
 fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[GroupRow,
@@ -436,8 +448,8 @@ fn historical(h: Host, name: String, incarnation: Option[u64], activation: u64) 
     let root = match st(store.get(reader, store.snapshot(h.db), h.t.activations, (g.incarnation,
         activation)))? {
         Some(root) if roots_release(g, root) => root,
-        _ => return Ok(ErrorAnswer(UnknownActivationClass,
-            "no retained release at this activation")),
+        _ => return Ok(
+            ErrorAnswer(UnknownActivationClass, "no retained release at this activation")),
     }
     Ok(HistoricalAnswer(subject_of(h, name)?, take root))
 }
@@ -584,8 +596,8 @@ fn age_workload(take row: operator.Workload, observed_mono_ns: u64, mono_ns: u64
 fn stamp_answer_age(take input: operator.Answer, observed_mono_ns: u64, mono_ns: u64) ->
     operator.Answer {
     match take input {
-        WorkloadAnswer(take row) => WorkloadAnswer(age_workload(take row, observed_mono_ns,
-            mono_ns)),
+        WorkloadAnswer(take row) => WorkloadAnswer(
+            age_workload(take row, observed_mono_ns, mono_ns)),
         WorkloadsAnswer(take rows, take next) => {
             let mut aged: List[operator.Workload] = list.with_capacity(list.len(rows))
             for take row in rows {
@@ -612,8 +624,8 @@ pub fn outgoing(mut h: Host, mono_ns: u64) -> List[Sent] {
             Some(at) => stamp_answer_age(take input, at, mono_ns),
             None => take input,
         }
-        list.push(mut out, Sent(conn: conn, answer: take stamped, close: terminal,
-            observed_mono_ns: observed))
+        list.push(mut out,
+            Sent(conn: conn, answer: take stamped, close: terminal, observed_mono_ns: observed))
     }
     out
 }

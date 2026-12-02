@@ -318,8 +318,6 @@ commands! {
         [Retirement] Retire(RetireOption), None: HELP, GroupName as Once, DeleteStore as Once, Plan as Once, Context as Once, RequestId as Once, Json as Once;
     "host show", "host show [--context NAME|/FILE] [--json]", "Read this host's node identity, place slots, reservations and assignments.";
         [Node] Observe(ObserveOption), None: HELP, Context as Once, Json as Once;
-    "host enroll", "host enroll NODE --seed SEED [--context NAME|/FILE] [--json]", "Record the node ID the Fleet enrolled this host as and pin its join seed: the Fleet's assignment key and bucket coordinates.";
-        [NodeEnroll] Observe(ObserveOption), One: HELP, FleetSeed as Once, Context as Once, Json as Once;
     "dev launcher", "dev launcher --control SOCKET --state DIR [--operator-listen SOCKET] [--platform-host FILE] [--settings FILE] [--set KEY=VALUE]", "Run a development launcher with direct-child tracking.";
         Launcher(LauncherOption), None: Setting as Repeatable, Control, HostState, OperatorListen, PlatformHost, SettingsFile as Once, HELP;
     "launcher", "launcher --control SOCKET --state DIR [--operator-listen SOCKET] [--platform-host FILE] [--settings FILE] [--set KEY=VALUE]", "Hold the groups' listeners and start their children under a delegated cgroup.";
@@ -390,18 +388,16 @@ commands! {
         [Expiry] Store(StoreOption), One: HELP, KeepFrom as Once, ArchiveAt as Once, Json;
     "store restore", "store restore --from SOURCE --target SELECTOR --to DEST [--plan] [--json]", "Select an exact boundary for a fresh child. Approve publication with op decide.";
         [Restore] Store(StoreOption), None: RestoreFrom as Once, RestoreTarget as Once, RestoreTo as Once, Plan as Once, Json, HELP;
-    "fleet", "fleet <control|status|drain|invite|deploy|sim>", "Run a Fleet controller, ask it, or simulate a Fleet.";
+    "fleet", "fleet <control|status|drain|invite|sim>", "Run a Fleet controller, ask it, or simulate a Fleet.";
         Simple(NoOption), Namespace: HELP;
-    "fleet control", "fleet control --state DIR --node N --listen IP:PORT", "Run the Fleet controller in the foreground. It keeps the roster and the control table in STATE/store, reads its identity from STATE/identity, and answers operators on STATE/fleet.sock.";
-        Fleet(FleetOption), None: HELP, FleetState as Once, FleetNode as Once, FleetListen as Once;
+    "fleet control", "fleet control --state DIR --listen IP:PORT", "Run the Fleet controller in the foreground. It keeps the roster and the control table in STATE/store, reads its identity from STATE/identity, and answers operators on STATE/fleet.sock.";
+        Fleet(FleetOption), None: HELP, FleetState as Once, FleetListen as Once;
     "fleet status", "fleet status --state DIR [--json]", "Print the controller's record of every roster node.";
         Fleet(FleetOption), None: HELP, FleetState as Once, Json as Once;
     "fleet drain", "fleet drain NODE --state DIR [--wait[=DURATION]] [--json]", "Close admission to NODE and print the receipt. The controller then moves its Places away; --wait rereads the record by that receipt until the drain is completed.";
         Fleet(FleetOption), One: HELP, FleetState as Once, Wait as Once, Json as Once;
-    "fleet invite", "fleet invite NODE --pin HEX --listen IP:PORT --state DIR [--json]", "Invite a host into the roster as NODE under its link certificate's pin and print the join seed and the Fleet's assignment public key.";
-        Fleet(FleetOption), One: HELP, FleetState as Once, FleetPin as Once, FleetListen as Once, Json as Once;
-    "fleet deploy", "fleet deploy GROUP --place P [--host N] --state DIR [--wait[=DURATION]] [--json]", "Deploy a group the host has registered as Place P. The controller signs the order and delivers it to the host; --wait returns once the host answered.";
-        Fleet(FleetOption), One: HELP, FleetState as Once, FleetPlace as Once, FleetHost as Once, Wait as Once, Json as Once;
+    "fleet invite", "fleet invite --state DIR [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
+        Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;
     "fleet sim", "fleet sim [package-dir] [--hosts N] [--seed S] [--rounds R] [--places P] [--partitions K] [--json] [options]", "Run the installed Fleet simulator with seeded faults and check invariants and SM1 traces. Pass a package directory to build from source with build options.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, SimSeed, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,

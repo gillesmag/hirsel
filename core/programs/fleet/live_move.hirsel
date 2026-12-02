@@ -33,6 +33,8 @@ pub type MoveError: codec + key + send =
     | NoHead
     | MoveSetting(String)
     | GroupName
+    | PlacementConflict
+    | InvalidRequest
 
 pub type Wire: codec + key + send =
     MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)

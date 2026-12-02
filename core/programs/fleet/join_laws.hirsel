@@ -1,0 +1,131 @@
+/// bug: Minting an invitation changes membership, or the same bearer admits two keys.
+/// oracle: The public controller command mints two independent tokens. Only redemption
+/// adds a row. A successful host proves the allocated pin on its normal Fleet link.
+/// Reuse and expiry keep the durable roster byte-for-byte unchanged.
+@test
+fn fleet_join_token_admits_once(network: Net, clock: Clock, random: Random, tasks: Tasks) -> Result[
+    (), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (take sock, at) = bind_host(network, V4(127, 0, 0, 4))
+    let key = cluster_key(random)
+    let pin = result.unwrap(host_links.identity_pin(key))
+    let listen = fleet_kernel.roster.listen_addr(at)
+    let before = roster_image(cl)
+    let expiry = host.wall_ms(clock) + 60000
+    let Invitation(first) = operator_ask(mut cl, MintInvite(Some(expiry))) else {
+        fail("controller refused the first invitation")
+    }
+    let Invitation(second) = operator_ask(mut cl, MintInvite(Some(expiry))) else {
+        fail("controller refused the second invitation")
+    }
+    if before != roster_image(cl) || first == second {
+        fail("mint changed membership or reused its secret")
+    }
+    let token = option.unwrap(live.join_token(first))
+    let rows: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
+    let row = result.unwrap(std.codec.decode(rows, token.seed.controller))
+    if row.node != 0 || row.incarnation != 5 || token.expiry_ms != expiry || token.seed.fleet_key !=
+        unhex(FLEET_PUBLIC) {
+        fail("invitation names the wrong controller, Fleet or expiry")
+    }
+    let (take bootstrap_socket, _) = bind_host(network, V4(127, 0, 0, 5))
+    let mut peer = test_host(clock, random, 0xffffffffffffffff, 1, copy_key(key),
+        take bootstrap_socket, clone(cl.initial))
+    let mut invalid = option.unwrap(live.join_request(first, key, listen, random))
+    invalid.listen.port = 0u16
+    let JoinDenied(Invalid) = redeem_request(mut cl, mut peer, clock, random, invalid) else {
+        fail("a proof admitted a different listen address")
+    }
+    if before != roster_image(cl) {
+        fail("an invalid proof changed the roster")
+    }
+    let request = option.unwrap(live.join_request(first, key, listen, random))
+    let Joined(node, attestation) = redeem_request(mut cl, mut peer, clock, random, request) else {
+        fail("the controller refused a new host")
+    }
+    let pin_bytes = fleet_kernel.roster.pin_digest(pin)
+    let enrollment = platform.operator.enrollment_message(node,
+        bytebuf.view_inline(pin_bytes, 0, 32), platform.operator.seed_digest(token.seed))
+    if !ed25519.verify(token.seed.fleet_key, enrollment, attestation) {
+        fail("unsigned enrollment")
+    }
+    if node != 3 {
+        fail("node ID did not follow the durable roster")
+    }
+    let installed = roster_image(cl)
+    let stranger = cluster_key(random)
+    let replay = option.unwrap(live.join_request(first, stranger, listen, random))
+    let JoinDenied(Spent) = redeem_request(mut cl, mut peer, clock, random, replay) else {
+        fail("consumed token authorized a second key")
+    }
+    if roster_image(cl) != installed {
+        fail("replay changed the durable roster")
+    }
+    let Invitation(stale) = operator_ask(mut cl, MintInvite(Some(host.wall_ms(clock) + 100))) else {
+        fail("mint refused an expiring token")
+    }
+    let stale_request = option.unwrap(live.join_request(stale, stranger, listen, random))
+    let mut joiner = test_host(clock, random, node, 8, take key, take sock, clone(cl.initial))
+    let started = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        tick(mut joiner, clock)
+        if let Some(m) = host_links.member(cl.root.hub, node) {
+            if m.status == Serving && m.incarnation == 8 && m.pin == pin && host_links.connected(
+                joiner.hub, 0) {
+                break
+            }
+        }
+        check_time(clock, started, "the admitted host did not join")
+    }
+    let after = roster_image(cl)
+    let stale_token = option.unwrap(live.join_token(stale))
+    while host.wall_ms(clock) < stale_token.expiry_ms {
+        move_step(mut cl, clock, random)
+    }
+    let JoinDenied(Expired) = redeem_request(mut cl, mut peer, clock, random, stale_request) else {
+        fail("expired token authorized a new host")
+    }
+    if after != roster_image(cl) {
+        fail("expiry changed the durable roster")
+    }
+    let distinct = option.unwrap(live.join_request(second, stranger, listen, random))
+    let Joined(4, _) = redeem_request(mut cl, mut peer, clock, random, distinct) else {
+        fail("independent invitation did not allocate the next node")
+    }
+    move_done(take cl)
+}
+
+fn roster_image(cl: MoveCluster) -> Bytes waits {
+    let current = result.unwrap(host_links.load(cl.db, cl.cell))
+    let codec: std.codec.Codec[fleet_kernel.roster.Roster] = std.codec.of()
+    let mut image: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut image, current))
+    image
+}
+
+fn redeem_request(mut cl: MoveCluster, mut peer: TestHost, clock: Clock, random: Random,
+    proof: live.JoinProof) -> live.JoinVerdict waits {
+    let own = option.unwrap(host_links.member(cl.root.hub, 0))
+    let conn = result.unwrap(host_links.connect_join(mut peer.hub, own))
+    let co: std.codec.Codec[live.JoinProof] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut raw, proof))
+    let start = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        tick(mut peer, clock)
+        for event in peer.incoming {
+            match event {
+                JoinConnected(c) if c == conn => result.unwrap(
+                    host_links.join_datagram(mut peer.hub, c, clone(raw))),
+                JoinDatagram(c, reply) if c == conn => {
+                    let answers: std.codec.Codec[live.JoinVerdict] = std.codec.of()
+                    return result.unwrap(std.codec.decode(answers, reply))
+                },
+                _ => (),
+            }
+        }
+        check_time(clock, start, "the pinned join endpoint did not reply")
+    }
+}

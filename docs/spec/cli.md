@@ -1116,27 +1116,24 @@ coordinates, its incarnation,
 `max_places`, the slots running places hold, the slots reserved for incoming moves and the
 free remainder, each reservation, and each group's last assignment. An assignment is
 `current` when this
-incarnation took it. `hirsel host enroll NODE --seed SEED` records the node ID the
-Fleet enrolled this host as, pins the join seed `hirsel fleet invite` printed (the
-controller's roster row, the Fleet's Ed25519 assignment public key and the bucket
-coordinates, [FLT-10](fleet.md#flt-10-a-host-runs-a-bucket-backed-place)) and prints the
-same ledger. The host accepts assignments and reservations only under that key. A host
-that already has another node ID or another seed refuses.
+incarnation took it. The catalog pins the public seed and controller-allocated node
+at enrollment. The host accepts assignments and reservations only under the pinned
+Fleet assignment key.
 
-`hirsel fleet control --state DIR --node N --listen IP:PORT` runs the Fleet controller
+`hirsel fleet control --state DIR --listen IP:PORT` runs the Fleet controller
 ([FLT-4](fleet.md#flt-4-scoped-takeover-barrier-membership-routing-and-drain)).
 `hirsel fleet status --state DIR [--json]` prints the controller and one record per roster
 node: incarnation, `serving`, `draining` or `drained`, Places held, incoming permits and
 owed releases. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` closes
 admission to NODE and prints `drain accepted` with the receipt. `--wait` returns once the
 record is completed, and exits 75 if the receipt went stale, the controller stopped
-answering or DURATION passed. `hirsel fleet invite NODE --pin HEX --listen IP:PORT --state
-DIR [--json]` invites a host by the SPKI pin of its link identity and prints the join seed
-and the Fleet's assignment public key. `hirsel fleet
-deploy GROUP --place P [--host N] --state DIR [--wait[=DURATION]] [--json]` deploys the
-host's registered GROUP as Place P and prints the order with the host's answer; `--wait`
-returns once the host answered, 0 for `taken` and 1 for a refusal. All five need an
-installed toolchain.
+answering or DURATION passed. `hirsel fleet invite --state DIR [--expires-at UNIX_MS] [--json]`
+prints a single-use `hj1_` bearer or a JSON object with a `token` field. Expiry
+defaults to 15 minutes from minting. The controller allocates the node when a
+host redeems the token. Placement plans use the controlling catalog's
+`PlacementAsk` with a 16-byte request ID, a group, a Place number, an optional set of
+eligible nodes and the assignment or move action. The returned verdict identifies
+the original request and the chosen node and incarnation, or the cause of refusal.
 
 `hirsel status --group NAME[@INCARNATION] [--ready] [--json]` reads one host snapshot.
 Plain status exits 0 for a readable group. Readiness exits 0 for serving evidence whose

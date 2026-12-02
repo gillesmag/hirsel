@@ -1,0 +1,252 @@
+// The bearer contains a fresh Ed25519 seed. Its public key identifies the invitation
+// in the controller Store. The redeeming host signs the same request with both keys.
+// Neither the bearer nor its seed goes on the network.
+pub type JoinToken: codec + send {
+    seed: platform.operator.Seed,
+    expiry_ms: u64,
+    secret_seed: Bytes
+}
+
+pub type InviteRow: codec + send {
+    expiry_ms: u64,
+    seed_digest: Bytes,
+    spent: bool
+}
+
+pub type JoinProof: codec + send {
+    invitation: Bytes,
+    certificate: Bytes,
+    listen: fleet_kernel.roster.Listen,
+    bearer_signature: Bytes,
+    host_signature: Bytes
+}
+
+pub type JoinError: codec + send =
+    Invalid
+    | Expired
+    | Spent
+    | Roster(fleet_kernel.roster.RosterError)
+    | StoreFailure
+
+pub type JoinVerdict: codec + send = Joined(u64, Bytes) | JoinDenied(JoinError)
+
+pub fn invite_declare(mut d: store.Declare) -> Result[store.Table[Bytes, InviteRow], store.Error] {
+    let co: std.codec.Codec[InviteRow] = std.codec.of()
+    let decl = store.declare_table(mut d, "fleet.invitations", std.codec.key_bytes(), co)?
+    store.finish(mut d, take decl)
+}
+
+fn spend_key(token: JoinToken, mut public: Bytes) -> Option[Secret] {
+    if list.len(token.secret_seed) != 32 {
+        return None
+    }
+    let co: std.codec.Codec[JoinToken] = std.codec.of()
+    let mut body = string.into_bytes(string.from("hirsel fleet invite v1\x00"))
+    if let Error(_) = std.codec.encode(co, mut body, token) {
+        return None
+    }
+    let digest = std.sha256.hash(body)
+    let Ok(take seed) = secret.seal(clone(bytebuf.view_inline(digest, 0, 32)),
+        "seed(ed25519)") else {
+        return None
+    }
+    match secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut public) {
+        Ok(take key) => Some(take key),
+        Error(_) => None,
+    }
+}
+
+pub fn join_token(text: String) -> Option[JoinToken] {
+    if !std.string.starts_with(text, "hj1_") {
+        return None
+    }
+    let mut body: Bytes = list.new()
+    let raw = string.as_bytes(text)
+    if !std.base64.decode_url(mut body, list.slice(raw, 4, list.len(raw)), false) {
+        return None
+    }
+    let co: std.codec.Codec[JoinToken] = std.codec.of()
+    match std.codec.decode(co, body) {
+        Ok(take t) if list.len(t.secret_seed) == 32 && list.len(t.seed.fleet_key) == 32 => Some(
+            take t),
+        _ => None,
+    }
+}
+
+fn mint_invite(mut db: store.Db, invites: store.Table[Bytes, InviteRow],
+    take seed: platform.operator.Seed, expiry: Option[u64], clock: Clock, random: Random) ->
+    OperatorAnswer waits {
+    let now = host.wall_ms(clock)
+    let expiry_ms = match expiry {
+        Some(value) => value,
+        None => int.saturating_add(now, 900000u64),
+    }
+    if expiry_ms <= now {
+        return InviteDenied(Expired)
+    }
+    let mut fresh: Bytes = list.with_capacity(32)
+    host.random(random, mut fresh)
+    let token = JoinToken(seed: take seed, expiry_ms, secret_seed: take fresh)
+    let mut public: Bytes = list.with_capacity(32)
+    let Some(_) = spend_key(token, mut public) else {
+        return InviteDenied(Invalid)
+    }
+    let co: std.codec.Codec[JoinToken] = std.codec.of()
+    let mut body: Bytes = list.new()
+    if let Error(_) = std.codec.encode(co, mut body, token) {
+        return InviteDenied(Invalid)
+    }
+    let mut text = string.from("hj1_")
+    std.base64.encode_url(mut text, body, false)
+    let ran = store.run(mut db, None, (store.copy_env(invites), take public, expiry_ms,
+        platform.operator.seed_digest(token.seed)), fn(mut tx, e) -> Result[bool, store.Error] {
+        if let Some(_) = store.fetch(tx, e.0, e.1)? {
+            return Ok(false)
+        }
+        store.put(mut tx, e.0, e.1,
+            InviteRow(expiry_ms: e.2, seed_digest: clone(e.3), spent: false))?
+        Ok(true)
+    })
+    if let Ok(Committed(take done)) = take ran {
+        if done.value {
+            if let Ok(()) = store.durable(mut db, done.ticket) {
+                return Invitation(take text)
+            }
+        }
+    }
+    InviteDenied(StoreFailure)
+}
+
+fn join_message(invitation: Bytes, pin: fleet_kernel.roster.Pin,
+    listen: fleet_kernel.roster.Listen) -> Bytes {
+    let mut out = string.into_bytes(string.from("hirsel fleet join v1\x00"))
+    let co: std.codec.Codec[(Bytes, fleet_kernel.roster.Pin, fleet_kernel.roster.Listen)] =
+        std.codec.of()
+    result.unwrap(std.codec.encode(co, mut out, (clone(invitation), pin, listen)))
+    out
+}
+
+pub fn join_request(text: String, id: quic.handshake.Identity, listen: fleet_kernel.roster.Listen,
+    random: Random) -> Option[JoinProof] {
+    let token = join_token(text)?
+    let mut invitation: Bytes = list.with_capacity(32)
+    let bearer = spend_key(token, mut invitation)?
+    match id {
+        Identity(chain: chain, key: key, ..) => {
+            if list.len(chain) == 0 {
+                return None
+            }
+            let Ok(pin) = host_links.identity_pin(id) else {
+                return None
+            }
+            let message = join_message(invitation, pin, listen)
+            let mut bearer_signature: Bytes = list.with_capacity(64)
+            let mut host_signature: Bytes = list.with_capacity(64)
+            if let Ok(64) = secret.sign(bearer, Ed25519, random, message,
+                mut bearer_signature) {} else {
+                return None
+            }
+            if let Ok(64) = secret.sign(key, P256, random, message, mut host_signature) {} else {
+                return None
+            }
+            Some(JoinProof(invitation: take invitation, certificate: clone(chain[0]), listen,
+                bearer_signature: take bearer_signature, host_signature: take host_signature))
+        },
+    }
+}
+
+// The token and the host key independently authorize this exact listen address and pin.
+// The controller allocates above the highest durable node, including tombstones.
+pub fn redeem(mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
+    fleet_kernel.roster.Roster], d: Deliveries, proof: JoinProof, clock: Clock) ->
+    JoinVerdict waits {
+    let P256(point) = std.x509_key.read(proof.certificate) else {
+        return JoinDenied(Invalid)
+    }
+    let Ok(pin) = host_links.certificate_pin(proof.certificate) else {
+        return JoinDenied(Invalid)
+    }
+    let message = join_message(proof.invitation, pin, proof.listen)
+    if !ed25519.verify(proof.invitation, message, proof.bearer_signature) || !p256.verify(point,
+        message, proof.host_signature) {
+        return JoinDenied(Invalid)
+    }
+    let layout = (store.copy_env(cell), store.copy_env(d.invitations))
+    let peer: (Bytes, fleet_kernel.roster.Pin, fleet_kernel.roster.Listen) = (clone(
+        proof.invitation), pin, proof.listen)
+    let limits = (host.wall_ms(clock), host_links.controller_member_bound(hub))
+    if limits.1 == 0 {
+        return JoinDenied(Roster(NotPinned))
+    }
+    let ran = store.run(mut db, None, (take layout, take peer, limits), fn(mut tx, e) -> Result[
+        Result[(fleet_kernel.roster.Member, Bytes), JoinError], store.Error] {
+        let Some(grant) = store.fetch(tx, e.0 .1, e.1 .0)? else {
+            return Ok(Error(Invalid))
+        }
+        if grant.spent {
+            return Ok(Error(Spent))
+        }
+        if e.2 .0 >= grant.expiry_ms {
+            return Ok(Error(Expired))
+        }
+        let Some(take saved) = store.cell_fetch(tx, e.0 .0)? else {
+            return Ok(Error(Roster(Unknown)))
+        }
+        let mut roster = take saved
+        let mut last = 0u64
+        for (node, _) in roster.rows {
+            last = order.max(last, node)
+        }
+        let Some(node) = int.checked_add(last, 1u64) else {
+            return Ok(Error(Roster(Full)))
+        }
+        let row = fleet_kernel.roster.enroll(mut roster, e.2 .1, node, e.1 .1, e.1 .2, None, None)
+        let member = match row {
+            Ok(m) => m,
+            Error(reason) => return Ok(Error(Roster(reason))),
+        }
+        store.cell_set(mut tx, e.0 .0, take roster)?
+        store.put(mut tx, e.0 .1, e.1 .0, InviteRow(expiry_ms: grant.expiry_ms,
+            seed_digest: clone(grant.seed_digest), spent: true))?
+        Ok(Ok((member, clone(grant.seed_digest))))
+    })
+    let Ok(Committed(take done)) = take ran else {
+        return JoinDenied(StoreFailure)
+    }
+    if let Error(_) = store.durable(mut db, done.ticket) {
+        return JoinDenied(StoreFailure)
+    }
+    match done.value {
+        Ok((m, digest)) => {
+            if let Error(_) = host_links.install(mut hub, m) {
+                return JoinDenied(StoreFailure)
+            }
+            let pin_bytes = fleet_kernel.roster.pin_digest(m.pin)
+            let attestation = platform.operator.enrollment_message(m.node,
+                bytebuf.view_inline(pin_bytes, 0, 32), digest)
+            match sign_bytes(d.signer, attestation) {
+                Some(take sig) => Joined(m.node, take sig),
+                None => JoinDenied(StoreFailure),
+            }
+        },
+        Error(e) => JoinDenied(e),
+    }
+}
+
+pub fn serve_join(mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
+    fleet_kernel.roster.Roster], d: Deliveries, conn: quic.ConnectionHandle, raw: Bytes,
+    clock: Clock) -> Result[(), JoinError] waits {
+    let requests: std.codec.Codec[JoinProof] = std.codec.of()
+    let verdict = match std.codec.decode(requests, raw) {
+        Ok(take proof) => redeem(mut db, mut hub, cell, d, proof, clock),
+        Error(_) => JoinDenied(Invalid),
+    }
+    if let JoinDenied(StoreFailure) = verdict {
+        return Error(StoreFailure)
+    }
+    let replies: std.codec.Codec[JoinVerdict] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    result.unwrap(std.codec.encode(replies, mut encoded, verdict))
+    let _ = host_links.join_datagram(mut hub, conn, take encoded)
+    Ok(())
+}

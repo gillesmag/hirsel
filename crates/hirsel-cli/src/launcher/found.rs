@@ -79,6 +79,24 @@ fn identity(state: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+pub(crate) fn prepare_sockets(state: &Path) -> io::Result<()> {
+    for name in ["fleet.sock", "placement.sock"] {
+        let path = state.join(name);
+        match UnixStream::connect(&path) {
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!("another controller owns {}", path.display()),
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => fs::remove_file(path)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct Controller {
     pub(super) watch: Watch,
     process: spawn::Spawned,
@@ -87,19 +105,10 @@ impl Controller {
     pub(super) fn start(poll: &Readiness, state: &Path, listen: &str) -> Result<Self, Error> {
         identity(state)?;
         super::private_dir(state.join("store"))?;
-        let socket = state.join("fleet.sock");
-        if let Err(e) = UnixStream::connect(&socket) {
-            if e.kind() == io::ErrorKind::ConnectionRefused {
-                fs::remove_file(socket)?;
-            } else if e.kind() != io::ErrorKind::NotFound {
-                return Err(e.into());
-            }
-        } else {
-            return Err("another controller already owns fleet.sock".into());
-        }
+        prepare_sockets(state)?;
         let helper = installed("fleet_control")?;
         let mut cmd = Command::new(&helper);
-        cmd.args(["1", listen]);
+        cmd.arg(listen);
         let services = hirsel_launch::services(&helper)?;
         services.designate(&mut cmd)?;
         spawn::clear_activation(&mut cmd);

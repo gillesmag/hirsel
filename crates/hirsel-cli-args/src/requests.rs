@@ -209,11 +209,8 @@ pub enum LeanOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FleetOption {
     FleetState(String),
-    FleetNode(String),
     FleetListen(String),
-    FleetPlace(String),
-    FleetHost(String),
-    FleetPin(String),
+    FleetExpiry(String),
     Wait(Option<std::time::Duration>),
     Json,
 }
@@ -252,7 +249,6 @@ pub enum DeployOption {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ObserveOption {
     Context(String),
-    FleetSeed(String),
     GroupName(String),
     After(String),
     Ready,

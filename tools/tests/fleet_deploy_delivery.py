@@ -1,6 +1,6 @@
 """FLT-4 deploy delivery across processes, through the host's own link helper (FLT-10 slice 3).
 
-bug: `hirsel fleet deploy` records a Place on the controller and no host ever starts it,
+bug: Fleet placement records a Place on the controller and no host ever starts it,
 because nothing carries the signed Assignment from the controller process to the host process;
 or the link needs an operator command beside the host, dies with the host's incarnation and
 must be joined again by hand, or a link fault raises the node's incarnation.
@@ -17,6 +17,7 @@ no state directory: the orders travel only on the Fleet link.
 """
 from contextlib import contextmanager
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -130,6 +132,88 @@ def until(what, check, limit=60):
         assert time.monotonic() < deadline, what
         time.sleep(.02)
     return found
+
+
+def field(body):
+    return struct.pack("<I", len(body)) + body
+
+
+def exchange(path, body):
+    with socket.socket(socket.AF_UNIX) as peer:
+        peer.settimeout(10)
+        peer.connect(str(path))
+        peer.sendall(field(body))
+        with peer.makefile("rb") as stream:
+            size, = struct.unpack("<I", stream.read(4))
+            reply = stream.read(size)
+            assert len(reply) == size
+            return reply
+
+
+@contextmanager
+def controlling_host(hirsel, state, env):
+    command = [hirsel, "dev", "launcher", "--control", state / "launcher.sock", "--state", state,
+               "--operator-listen", state / "operator.sock", "--set", "host.max_places=1"]
+    with process(command, env, state / "operator.sock"):
+        identity = pin_host(state, state / "context.hcfg")
+        yield struct.pack("<QQ", int(identity[:16], 16), int(identity[16:], 16))
+
+
+def enroll_host(hirsel, worker, control, listen, env):
+    invite = subprocess.check_output([hirsel, "fleet", "invite", "--state", control, "--json"],
+                                     text=True, env=env)
+    token = json.loads(invite)["token"]
+    assert token.startswith("hj1_")
+    helper = hirsel.parent / "libexec/hirsel/fleet_redeem"
+    subprocess.run([helper, listen], input=token, text=True, cwd=worker, env=env, check=True)
+
+
+def place_host(control, catalog, group, place, expected="taken"):
+    """Read the recorded host delivery after the controlling catalog accepts placement."""
+    operator = control / "operator.sock"
+    def request():
+        request_id = uuid4().bytes
+        body = (struct.pack("<I", 32) + field(request_id) + field(group.encode())
+                + struct.pack("<QIIQ?", place, 1, 1, 2, False))
+        pinned = struct.pack("<I", 11) + catalog + field(body)
+        for unauthorized in (body, pinned):
+            denied = exchange(control / "fleet-link.sock", unauthorized)
+            assert denied.startswith(struct.pack("<II", 4, 1)), denied.hex()
+        answer = exchange(operator, pinned)
+        prefix = struct.pack("<I", 23) + field(request_id)
+        assert answer.startswith(prefix), answer.hex()
+        result = answer[len(prefix):]
+        if result.startswith(struct.pack("<I", 1)):
+            reason = result[8:]
+            assert reason in [field(v) for v in (b"TargetUnhealthy", b"TargetNotServing", b"TargetFull")], result
+            return None
+        assert exchange(operator, pinned) == answer
+        kind, node, incarnation = struct.unpack("<IQQ", result)
+        assert kind == 0 and node == 2
+        return node, incarnation
+    node, incarnation = until("the controller could not place the group", request)
+
+    def delivered():
+        reply = io.BytesIO(exchange(control / "fleet.sock", struct.pack("<IQ", 4, place)))
+        def number(fmt):
+            return struct.unpack(fmt, reply.read(struct.calcsize(fmt)))[0]
+        def word():
+            return reply.read(number("<I")).decode()
+        assert number("<I") == 10  # DeployRecorded(Order, Option[Outcome])
+        order = dict(group=word(), place=number("<Q"), host=number("<Q"),
+                     incarnation=number("<Q"), generation=number("<Q"))
+        assert (order["group"], order["place"], order["host"], order["incarnation"]) == (
+            group, place, node, incarnation), order
+        if number("<I") == 0:
+            return None
+        if number("<I") == 0:
+            assert expected == "taken", order
+        else:
+            assert expected == "refused", order
+            order["refusal"] = word()
+        assert not reply.read()
+        return order
+    return until("the host did not answer the signed order", delivered)
 
 
 class SeatHandler(ArchiveHandler):
@@ -246,8 +330,9 @@ def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code):
 
 
 def drill(hirsel, work, recipe, code, objects=None, credentials=True):
-    state, control = work / "host", work / "control"
+    state, control = work / "host", work / "controlling"
     state.mkdir(mode=0o700)
+    control.mkdir(mode=0o700)
     (control / "identity").mkdir(mode=0o700, parents=True)
     pin = work / "context.hcfg"
     env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), TMPDIR=str(work))
@@ -259,7 +344,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
 
     link_identity(control / "identity", "controller")
     fleet_key = assignment_key(control / "identity")
-    host_pin = link_identity(state / "fleet", "host")
+    link_identity(state / "fleet", "host")
     control_addr, host_addr, group_addr, api_addr = address(), address(), address(), address()
     launcher = [hirsel, "dev", "launcher", "--control", state / "launcher.sock", "--state", state, "--operator-listen", state / "operator.sock", "--set", "host.max_places=4",
                 "--set", "host.idle_ms=2000", "--set", f"host.fleet.listen={host_addr}"]
@@ -277,16 +362,14 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
         control_env.update(HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{objects.server_port}",
                            HIRSEL_FLEET_BUCKET_REGION="us-east-1", HIRSEL_FLEET_BUCKET_NAME="drill",
                            HIRSEL_FLEET_BUCKET_PREFIX="fleet/", HIRSEL_FLEET_BUCKET_ACCESS="reader")
-    with process(launcher, env, state / "operator.sock") as host, \
-            process([hirsel, "fleet", "control", "--state", control, "--node", "1", "--listen", control_addr],
+    with controlling_host(hirsel, control, env) as catalog, process(launcher, env, state / "operator.sock") as host, \
+            process([hirsel, "fleet", "control", "--state", control, "--listen", control_addr],
                     control_env, control / "fleet.sock"):
         pin_host(state, pin)
 
         def enroll():
-            invited = run("fleet", "invite", "2", "--pin", host_pin, "--listen", host_addr,
-                          "--state", control, "--json")
-            assert invited["node"] == 2, invited
-            enrolled = run("host", "enroll", "2", "--seed", invited["seed"], "--context", pin, "--json")
+            enroll_host(hirsel, state, control, host_addr, env)
+            enrolled = run("host", "show", "--context", pin, "--json")
             assert enrolled["result"]["node"] == "2" and enrolled["result"]["fleet_key"] == fleet_key, enrolled
             assert (enrolled["result"]["bucket"] is None) == (objects is None), enrolled
             assert enrolled["result"]["assignments"] == [], enrolled
@@ -327,22 +410,8 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
         assert list(helper.values()) == [incarnation], (helper, incarnation)
 
         def deploy(group, place, holder, outcome="taken"):
-            """Ask until the controller places `group`; every refusal leaves it unstarted."""
-            args = ["fleet", "deploy", group, "--place", str(place), "--host", "2", "--state", control,
-                    "--wait=60s", "--json"]
-            # The controller places only on a host whose link is up; until then it refuses
-            # and records nothing, so the same request is asked again.
-            deadline = time.monotonic() + 60
-            while True:
-                p = subprocess.run([hirsel, *args], env=env, text=True, capture_output=True)
-                if p.returncode == 0 or (outcome == "refused" and p.returncode == 1 and p.stdout):
-                    order = json.loads(p.stdout)
-                    if order.get("outcome") == outcome:
-                        assert p.returncode == (0 if outcome == "taken" else 1), order
-                        return order
-                assert holder.poll() is None, "the launcher exited"
-                assert time.monotonic() < deadline, (p.returncode, p.stdout, p.stderr)
-                time.sleep(.1)
+            assert holder.poll() is None
+            return place_host(control, catalog, group, place, outcome)
 
         if objects is not None:
             place = 173

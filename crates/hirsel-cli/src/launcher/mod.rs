@@ -18,7 +18,7 @@ mod cutovers;
 mod deleting;
 pub(crate) mod dev;
 mod embedded_host;
-mod found;
+pub(crate) mod found;
 mod grants;
 #[cfg(test)]
 mod incident_law;

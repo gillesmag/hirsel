@@ -97,7 +97,7 @@ pub(crate) fn prepare(
     Ok(None)
 }
 
-/// `fleet control`, `status`, `drain`, `invite` and `deploy`: enter the state
+/// `fleet control`, `status`, `drain` and `invite`: enter the state
 /// directory, which the installed helpers' grants name as their working directory, and
 /// run the helper.
 pub(crate) fn controller(
@@ -107,16 +107,13 @@ pub(crate) fn controller(
         return Err("a resident compiler serves build and run requests only".into());
     }
     let name = invocation.command.name;
-    let (mut state, mut node, mut listen, mut wait, mut json) = (None, None, None, None, false);
-    let (mut place, mut host, mut pin) = (None, None, None);
+    let (mut state, mut listen, mut wait, mut json) = (None, None, None, false);
+    let mut expiry = None;
     for option in invocation.options {
         match option {
             FleetOption::FleetState(dir) => state = Some(dir),
-            FleetOption::FleetNode(n) => node = Some(n),
             FleetOption::FleetListen(addr) => listen = Some(addr),
-            FleetOption::FleetPlace(p) => place = Some(p),
-            FleetOption::FleetHost(n) => host = Some(n),
-            FleetOption::FleetPin(hex) => pin = Some(hex),
+            FleetOption::FleetExpiry(ms) => expiry = Some(ms),
             FleetOption::Wait(limit) => wait = Some(limit),
             FleetOption::Json => json = true,
         }
@@ -124,14 +121,11 @@ pub(crate) fn controller(
     let state = state.ok_or_else(|| format!("{name} requires --state DIR"))?;
     let (helper, input, arguments) = match name {
         "fleet control" => {
-            let node = node.ok_or("fleet control requires --node N")?;
-            node.parse::<u64>()
-                .map_err(|_| "--node expects an unsigned integer")?;
             let listen = listen.ok_or("fleet control requires --listen IP:PORT")?;
             listen
                 .parse::<std::net::SocketAddr>()
                 .map_err(|_| "--listen expects IP:PORT")?;
-            ("fleet_control", "fleet controller", vec![node, listen])
+            ("fleet_control", "fleet controller", vec![listen])
         }
         "fleet status" => {
             let format = if json { "json" } else { "text" };
@@ -142,58 +136,14 @@ pub(crate) fn controller(
             )
         }
         "fleet invite" => {
-            let target = invocation.positional.ok_or("fleet invite requires NODE")?;
-            target
-                .parse::<u64>()
-                .map_err(|_| "NODE expects an unsigned integer")?;
-            let pin = pin.ok_or("fleet invite requires --pin HEX")?;
-            if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err("--pin is 64 hex digits".into());
+            let format = if json { "json" } else { "text" };
+            let mut args = vec!["invite".to_owned(), format.to_owned()];
+            if let Some(ms) = expiry {
+                ms.parse::<u64>()
+                    .map_err(|_| "--expires-at expects Unix milliseconds")?;
+                args.push(ms);
             }
-            let listen = listen.ok_or("fleet invite requires --listen IP:PORT")?;
-            listen
-                .parse::<std::net::SocketAddr>()
-                .map_err(|_| "--listen expects IP:PORT")?;
-            let format = if json { "json" } else { "text" };
-            (
-                "fleet_ask",
-                "fleet operator client",
-                vec!["invite".to_owned(), format.to_owned(), target, pin, listen],
-            )
-        }
-        "fleet deploy" => {
-            let group = invocation.positional.ok_or("fleet deploy requires GROUP")?;
-            let place = place.ok_or("fleet deploy requires --place P")?;
-            place
-                .parse::<u64>()
-                .map_err(|_| "--place expects an unsigned integer")?;
-            let host = match host {
-                Some(n) => {
-                    n.parse::<u64>()
-                        .map_err(|_| "--host expects an unsigned integer")?;
-                    n
-                }
-                None => "-".to_owned(),
-            };
-            let (mode, limit) = match wait {
-                None => ("once", 0u128),
-                Some(None) => ("wait", 0u128),
-                Some(Some(limit)) => ("wait", limit.as_millis().max(1)),
-            };
-            let format = if json { "json" } else { "text" };
-            (
-                "fleet_ask",
-                "fleet operator client",
-                vec![
-                    "deploy".to_owned(),
-                    format.to_owned(),
-                    place,
-                    host,
-                    group,
-                    mode.to_owned(),
-                    limit.to_string(),
-                ],
-            )
+            ("fleet_ask", "fleet operator client", args)
         }
         _ => {
             let target = invocation.positional.ok_or("fleet drain requires NODE")?;
@@ -223,6 +173,7 @@ pub(crate) fn controller(
     let installed = toolchain::require_installation(&compiler_executable()?, name, "")?;
     let helper = toolchain::installed_input(installed.libexec(helper), input)?;
     std::env::set_current_dir(&state).map_err(|e| format!("--state {state}: {e}"))?;
+    crate::operator::check_state(std::path::Path::new("."))?;
     if name == "fleet control" {
         for dir in ["store", "identity"] {
             match std::fs::create_dir(dir) {
@@ -232,20 +183,7 @@ pub(crate) fn controller(
                 _ => {}
             }
         }
-        // A listener binds an empty slot. A socket no process accepts on is a stopped
-        // controller's; one that accepts is a running controller, which keeps the slot.
-        match std::os::unix::net::UnixStream::connect("fleet.sock") {
-            Ok(_) => {
-                return Err(
-                    format!("a Fleet controller already runs on {state}/fleet.sock").into(),
-                );
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
-                std::fs::remove_file("fleet.sock")
-                    .map_err(|e| format!("--state {state}/fleet.sock: {e}"))?;
-            }
-            Err(_) => {}
-        }
+        crate::launcher::found::prepare_sockets(std::path::Path::new("."))?;
     }
     Ok(Launch {
         image: helper.clone(),

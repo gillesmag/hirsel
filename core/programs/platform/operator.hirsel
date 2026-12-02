@@ -276,9 +276,8 @@ pub type Ask: codec + send =
     | RetireAsk(Bytes, Precondition, Disposal)
     // Node: this host's fleet identity and place-slot ledger (RUNNER-SPEC §14.12). Does no work.
     | NodeAsk
-    // Enroll(node, seed): record the `NodeId` fleet@1 enrolled this host as and the join seed
-    // `hirsel fleet invite` printed for it (fleet.md FLT-10), then answer as Node.
-    | EnrollAsk(u64, Seed)
+    // Record a controller-signed allocation after token redemption, then answer as Node.
+    | EnrollAsk(u64, Seed, Bytes, Bytes)
     // Assign(group, place, node, incarnation, generation, signature): a signed assignment from
     // fleet@1 (RUNNER-SPEC §14.12.2), relayed by the host's Fleet link endpoint. The host verifies
     // it under its pinned Fleet key, wakes the group, and answers as Node.
@@ -303,6 +302,7 @@ pub type Ask: codec + send =
     | StackJobResultAsk(Bytes, Bytes, StackSelection, StackJobResult)
     | LauncherIncidentAsk
     | RegistrationAsk(Option[RegistrationKey])
+    | PlacementAsk(Placement)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -351,7 +351,7 @@ pub type BucketCoordinates: codec + key + send {
     prefix: String
 }
 
-// The join seed `hirsel fleet invite` prints and `hirsel host enroll --seed` pins
+// The public seed carried in a join token and pinned at enrollment
 // (fleet.md FLT-10): the controller's roster row as fleet@1 encodes it, the Fleet's 32-byte
 // Ed25519 assignment public key, and the bucket coordinates the controller runs with. A
 // controller with no bucket named writes None.
@@ -364,6 +364,22 @@ pub type Seed: codec + key + send {
 // A host as fleet@1 sees it. `places` counts the §14.2 slots running places hold and
 // `reserved` the slots its reservations hold; the two share `max_places`. `seed` is the
 // join seed pinned at enrollment.
+// The controller signs the allocated node, joining host pin and public seed.
+pub fn seed_digest(seed: Seed) -> Bytes {
+    let co: std.codec.Codec[Seed] = std.codec.of()
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut body, seed))
+    let digest = std.sha256.hash(body)
+    clone(bytebuf.view_inline(digest, 0, 32))
+}
+
+pub fn enrollment_message(node: u64, pin: Bytes, digest: Bytes) -> Bytes {
+    let co: std.codec.Codec[(u64, Bytes, Bytes)] = std.codec.of()
+    let mut body = string.into_bytes(string.from("hirsel fleet enrollment v1\x00"))
+    result.unwrap(std.codec.encode(co, mut body, (node, clone(pin), clone(digest))))
+    body
+}
+
 pub type Node: codec + send {
     enrolled: Option[u64],
     incarnation: u64,
@@ -463,6 +479,20 @@ pub type DeskRead: codec + send {
     read_bytes: u64,
     refused: u64
 }
+
+// A deployment planner supplies its stable request ID and the hosts allowed by its
+// spread policy. None permits every worker. An empty set permits none.
+pub type Placement: codec + key + send {
+    request: Bytes,
+    group: String,
+    place: u64,
+    allowed: Option[List[u64]],
+    move_existing: bool
+}
+
+pub type PlacementResult: codec + send =
+    PlacementAccepted(u64, u64)
+    | PlacementDenied(Class, String)
 
 pub type RequestId: codec + send {
     first: u64,
@@ -696,6 +726,7 @@ pub type Answer: codec + send =
     | StackStatusAnswer(Bytes, bool, List[StackReceipt])
     | LauncherIncidentAnswer(Option[LauncherIncident])
     | RegistrationAnswer(Option[RegistrationRow])
+    | PlacementAnswer(Bytes, PlacementResult)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

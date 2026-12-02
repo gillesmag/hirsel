@@ -530,17 +530,14 @@ window:
   again. A controller answers only a receipt its own incarnation issued. Any other receipt
   is refused with the answering controller's identity, and the operator must issue the
   drain again. A drain of a node that has stopped answering is accepted and completes
-  when a destination has won the head of each Place it held. A fourth request, a deploy,
-  places the genesis of a Place: it names the Place, the group the host runs for it (1 to
-  128 bytes, else `GroupName`) and optionally a host. A named host
-  that is not `Serving` (draining, revoked or only invited) is refused `TargetNotServing`,
-  one the controller does not hear `TargetUnhealthy`, one with no free slot `TargetFull`,
-  and nothing is recorded. With no named host the eligible host with the most free slots
-  takes it. The answer is the host and the host incarnation the assignment binds,
-  after the row is durable. The controller learns the head pair from its first head read
-  once that host has created the Place's Store. Law `fleet_deploy_skips_draining_host`.
+  when a destination has won the head of each Place it held. Initial placement
+  selects a serving host for a group of 1 to 128 bytes. A pinned host can refuse
+  with `TargetNotServing`, `TargetUnhealthy` or `TargetFull`. The placement
+  verdict identifies the selected node and its incarnation. After that host creates
+  the Place's Store, the controller learns the head pair from its first head read.
+  Law `fleet_deploy_skips_draining_host`.
 - **Deploy delivery.** A deploy reaches its host as a signed order on the Fleet link the
-  host dialed. The order is `(group, node, incarnation, generation)`, and its signature is
+  host dialed. The order is `(group, place, node, incarnation, generation)`, and its signature is
   the Fleet key's Ed25519 signature over the assignment bytes of RUNNER-SPEC §14.12.2,
   which the host verifies under the key it pinned at enrollment. The link and anything
   that relays the order are therefore untrusted. The controller signs once, at the deploy,
@@ -556,18 +553,17 @@ window:
   incarnation at the next generation and commits it before sending. A fifth request reads
   a Place's order and its answer; with no answer the order is still pending. Law
   `fleet_deploy_delivers_signed_order`.
-- **Invitations.** A sixth request invites a host: a node number, the SPKI pin of the
-  host's link identity and its listen address. The controller commits the roster's
-  invitation and answers the join seed: its own roster row and the Fleet's assignment
-  public key. The same invitation again answers the same seed. A node number that is
-  taken under another pin or address is refused and nothing changes. A host whose pin the
-  roster does not hold fails the link handshake and gains no row. Law
-  `fleet_invite_admits_only_the_invited_pin`.
+- **Invitations.** Minting an `hj1_` token commits its public verifier and expiry.
+  Redemption on the pinned QUIC protocol `hirsel-fleet-join-1` binds a host identity
+  and listen address to the next roster ID. The controller signs the allocated ID,
+  the host's public pin and the digest of the invitation's public seed for the host
+  catalog. The catalog verifies this receipt before it starts a Fleet link. Law
+  `fleet_join_token_admits_once`.
 - **The host's link endpoint.** The `fleet_link` helper
   ([FLT-10](#flt-10-a-host-runs-a-bucket-backed-place)) is a host's endpoint. The host's
   launcher runs it in the host state directory while the host is enrolled and has
   `host.fleet.listen` set. `STATE/fleet` holds the host's link identity `key.der`
-  (PKCS#8 P-256) and `cert.der`, whose SPKI pin the invitation named. The endpoint joins
+  (PKCS#8 P-256) and `cert.der`, whose SPKI pin the controller enrolled. The endpoint joins
   the roster under the node number and incarnation the host started it with and asks
   the host on `STATE/fleet-link.sock`. Every 100 ms it reports the host's `max_places`, which it rereads with `NodeAsk` once a
   second, to the controller as the slots the host offers, with progress 0. The endpoint
@@ -581,24 +577,27 @@ window:
   `fleet-deploy-delivery` (`tools/tests/fleet_deploy_delivery.py`): a controller process
   and a host process share no state directory, no operator command runs beside the host,
   and a deploy starts a registered group that had idled out.
-- **Deploy and invite commands.** `hirsel fleet invite NODE --pin HEX --listen IP:PORT
-  --state DIR [--json]` sends the invitation and prints the node and the join seed
-  ([FLT-10](#flt-10-a-host-runs-a-bucket-backed-place)), which the host operator passes
-  to `hirsel host enroll NODE --seed SEED`. `hirsel fleet deploy GROUP --place P [--host N] --state DIR
-  [--wait[=DURATION]] [--json]` sends the deploy and prints the order with the host's
-  answer so far: `pending`, `taken` or `refused`. With `--wait` it rereads the order every
-  200 ms until the host answered. `taken` exits 0 and a refusal exits 1. It exits 75 when
-  DURATION passes first or the controller stops answering for 5 seconds. The order stays
-  recorded and the controller keeps sending it. A deploy the controller refuses exits 1
-  and records nothing. GROUP names a group the host already has registered; a host that
-  does not know it refuses the order.
+- **Operator placement.** The controlling host accepts `PlacementAsk` on its
+  operator ingress. The separate Fleet link listener denies this request. The host
+  forwards it to `placement.sock` below its private state directory.
+  The controller commits a verdict for the 16-byte request ID. Repeating the same
+  command returns that verdict, including a refusal. Reusing the ID with different
+  fields returns a conflict. For an assignment the same transaction stores the
+  Place and signed order. For a move it stores the permit with the verdict before
+  the move pump sends a signed order. Admission and delivery have distinct results.
+  An eligible node must be serving, reachable, recently heard and have a free slot.
+  The optional node list restricts eligibility. The controller chooses the least
+  occupied node, then the most remaining capacity, then the lowest node ID. A move
+  excludes the current holder and follows the fenced head protocol.
+- **Minting a token.** `hirsel fleet invite --state DIR [--expires-at UNIX_MS]
+  [--json]` prints a single-use token. Minting leaves the roster unchanged.
 - **Founding one host.** On first startup, `hirsel up` runs the local controller as node 1.
   The service stores its P-256 link identity and Ed25519 assignment key under
   `/var/lib/hirsel/identity`. Its controller records the roster in a Directory Store under
   `/var/lib/hirsel/store`. The control Place requires no bucket on a single host.
   `hirsel fleet status --state /var/lib/hirsel`, run as the service user, reads the
   controller's durable membership. A restart reopens the same Store and identity.
-- **The controller process.** `hirsel fleet control --state DIR --node N --listen IP:PORT`
+- **The controller process.** `hirsel fleet control --state DIR --listen IP:PORT`
   runs the controller in the foreground (`fleet_control/main`, installed as
   `libexec/hirsel/fleet_control`). `DIR/store` holds the roster, the control table, the delivery
   table and the controller incarnation. `DIR/identity` holds the link identity `key.der`
@@ -615,7 +614,7 @@ window:
   no head, so a deployed Place's row never binds to a Store and every move is refused
   `NoHead`. `DIR/fleet.sock` is the operator socket, open to the
   owner's UID. Each start commits the next controller incarnation before it opens a link,
-  so a receipt from an earlier process is stale. A first start enrolls node N under the
+  so a receipt from an earlier process is stale. A first start enrolls controller node 1 under the
   identity's pin and `--listen`. A later start with another key refuses. The process
   admits invited nodes, drives the links, runs the moves a drain needs, and answers one
   operator request per connection, as one length-prefixed request frame and one answer
@@ -816,8 +815,8 @@ post-send stall.
 
 The `fleet_kernel@1/roster` module defines operator invitations, joins, drain intent and
 revocations. Fleet's `host_links` module persists those changes in the control Place's
-`fleet.roster` cell. An invitation assigns a NodeId, an IPv4 or IPv6
-listen address and a SHA-256 SPKI pin. The joining host starts with the controller's enrolled
+`fleet.roster` cell. Token redemption assigns the NodeId to the verified SHA-256 SPKI pin and IPv4 or IPv6
+listen address. The joining host starts with the controller's enrolled
 row and its own private key. It dials the controller and presents its catalog incarnation
 over mutually pinned QUIC with ALPN `hirsel-fleet-4`. The roster row includes the optional
 Compute ingress and egress rates from enrollment (COMP-10); earlier row formats are not
@@ -961,12 +960,16 @@ the same Place on its own Store.
   Forwarding a network client's or group's exchange over the same link confers no
   ingress grant.
 
-**What enrollment carries.** Enrollment moves public data only. An invitation holds a
-node number, the SPKI pin of the host's link identity and its listen address (FLT-4).
-The join seed holds the controller's roster row, the Fleet's Ed25519 assignment
-public key and the bucket coordinates (FLT-10), which `hirsel host enroll` records in the
-host's catalog (RUNNER-SPEC §14.12.1). No secret crosses a Fleet link, the operator socket or a roster row at
-enrollment, and the platform host's own entry takes no `Secret` and no `Cred`.
+**What enrollment carries.** The token carries the controller’s pinned link address
+and identity, the assignment public key, public bucket coordinates, an absolute expiry
+in Unix milliseconds and a fresh 32-byte secret. The operator transfers the token
+privately. The joining host dials the pinned controller and proves possession of both
+the token and its own link key over the requested pin and listen address. The
+controller commits the consumed invitation and new roster row in one transaction
+before returning the node ID. IDs increase past revoked nodes. Invalid proofs, expired
+tokens and spent tokens leave membership unchanged. The controller stores the public
+invitation verifier. Neither the bearer secret nor bucket credentials enter the roster.
+The host catalog pins the public seed and the allocated node (RUNNER-SPEC §14.12.1).
 
 A secret reaches a deployed Execution in one way: as an entry grant
 ([TLS-5](tls.md#tls-5-secrets), [TLS-7](tls.md#tls-7-credential-grants)) of the
@@ -1076,10 +1079,9 @@ The bucket's coordinates are public and have one source, the Fleet.
   and the bucket coordinates the controller runs with (`fleet.bucket.endpoint`,
   `fleet.bucket.aws_region`, `fleet.bucket.name`, `fleet.bucket.prefix`). A controller
   with no bucket named writes an empty coordinate set.
-- **`hirsel host enroll NODE --seed SEED`** records the node number and the whole seed in
-  the catalog's `platform.node` row once, for the life of the catalog. `EnrollAsk`
-  carries the seed. The same node and seed again is a no-op. Any other is `Denied`. The
-  command takes no separate Fleet key. Enrollment still moves public data only (FLT-9).
+- **The host catalog** records the controller-allocated node and the public seed in
+  `platform.node` for the life of the catalog. The same node and seed is idempotent.
+  A conflicting enrollment is denied.
 - **A host sets no coordinate.** The settings it adds are `host.fleet.listen` (the link
   endpoint's IP:PORT), and the bucket credentials: either `host.bucket.access` with
   `host.bucket.key`, the access key id and the `Secret` source of the secret key, or
@@ -1422,9 +1424,9 @@ Three points reach below Fleet, and each slice that depends on one names it.
    over the layout without `place` is `Denied`; a second Place for a group and a second
    group for a Place are `Place(recorded)` with the generation floor unmoved. Law
    `fleet_deploy_delivers_signed_order` runs on the new order. Depends on nothing.
-2. **Enrollment by seed.** The seed's bucket coordinates, `hirsel host enroll NODE
-   --seed`, `EnrollAsk` with the seed, the `platform.node` row. Law `node_incarnation`
-   gains: a second seed is `Denied` and the row is unchanged. Depends on nothing.
+2. **Enrollment.** The controller allocates the ID at token redemption. The host
+   pins the seed's coordinates and assignment key in `platform.node`. Law
+   `node_incarnation` checks refusal of a conflicting seed.
 3. **The link helper.** `fleet_link`, its start and restart by the host,
    `host.fleet.listen`, and the deletions. Law `fleet-deploy-delivery` drives a host
    that no operator command runs beside: a deploy starts the group; after the host

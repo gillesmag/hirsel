@@ -22,7 +22,6 @@ pub(crate) enum ReadContract {
     TapeExport,
     Workloads,
     Node,
-    NodeEnroll,
     Workload,
     Lifecycle,
     DevStream,

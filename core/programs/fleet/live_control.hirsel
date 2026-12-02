@@ -147,8 +147,8 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
 fn fixed_control_row_bytes() -> u64 {
     let id = fleet_kernel.move_kernel.id16_zero()
     let pair = fleet_kernel.move_kernel.HeadPair(epoch: 0, holder: id)
-    let head = fleet_kernel.move_kernel.HeadView(pair, origin: Some(
-        fleet_kernel.move_kernel.next_origin(None, 1, id, Permit)))
+    let head = fleet_kernel.move_kernel.HeadView(pair,
+        origin: Some(fleet_kernel.move_kernel.next_origin(None, 1, id, Permit)))
     let mut kernel = fleet_kernel.move_kernel.init_state(0, 0, 0, 0, head)
     kernel.barrier = BarrierPending(0, 0)
     let permit = fleet_kernel.move_kernel.PermitRow(attempt: id, expect: pair, target_node: 0,
@@ -235,8 +235,8 @@ pub fn control_start(db: store.Db, me: u64, take tables: ControlTables,
         return Ok(take c)
     }
     c.bucket = Some(platform.operator.BucketCoordinates(endpoint: clone(at.bucket.endpoint),
-        aws_region: clone(at.bucket.aws_region), name: clone(at.bucket.bucket), prefix: clone(
-        at.bucket.prefix)))
+        aws_region: clone(at.bucket.aws_region), name: clone(at.bucket.bucket),
+        prefix: clone(at.bucket.prefix)))
     c.source = Some(HeadSource(at: take at, tasks, clock, random))
     for place in row_places(c) {
         attach_head(mut c, place)?
@@ -311,45 +311,10 @@ pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnati
     attach_head(mut c, place)?
     let unread = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(epoch: 0,
         holder: fleet_kernel.move_kernel.id16_zero()), origin: None)
-    save(mut c, mut db, place, PlaceRow(kernel: fleet_kernel.move_kernel.init_state(place, 1, node,
-        incarnation, unread), head_store: None))?
+    save(mut c, mut db, place, PlaceRow(
+        kernel: fleet_kernel.move_kernel.init_state(place, 1, node, incarnation, unread),
+        head_store: None))?
     observe(mut c, mut db, place)
-}
-
-/// The host a deploy goes to, with the incarnation the roster holds for it. A named
-/// host must be `Serving` (a draining, revoked or invited host is `TargetNotServing`),
-/// heard, and have a free slot. With no named host the eligible host with the most free
-/// slots takes it.
-pub fn deploy_target(c: Control, hub: host_links.HostLinks, named: Option[u64]) -> Result[(u64,
-    u64), MoveError] {
-    let mut node: u64 = 0
-    if let Some(wanted) = named {
-        let Some(m) = host_links.member(hub, wanted) else {
-            return Error(TargetNotServing)
-        }
-        if wanted == c.me || m.status != Serving {
-            return Error(TargetNotServing)
-        }
-        let Some(seen) = fresh_witness(c, hub, wanted) else {
-            return Error(TargetUnhealthy)
-        }
-        if !reachable(hub, wanted) {
-            return Error(TargetUnhealthy)
-        }
-        if seen.slots <= reserved(c, wanted) {
-            return Error(TargetFull)
-        }
-        node = wanted
-    } else {
-        let Some(chosen) = destination(c, hub, c.me) else {
-            return Error(TargetFull)
-        }
-        node = chosen
-    }
-    let Some(host) = host_links.member(hub, node) else {
-        return Error(TargetNotServing)
-    }
-    Ok((node, host.incarnation))
 }
 
 /// Current holder node and head epoch of a place, as clients route by them. None
@@ -366,6 +331,14 @@ pub fn route(c: Control, place: u64) -> Option[(u64, u64)] noalloc {
 /// expects the pair a head read just before it found.
 pub fn request_move(mut c: Control, mut db: store.Db, hub: host_links.HostLinks, place: u64,
     target: u64) -> Result[fleet_kernel.move_kernel.Id16, MoveError] waits {
+    let row = prepare_move(mut c, mut db, hub, place, target)?
+    let attempt = row.kernel.open_permits[0].attempt
+    save(mut c, mut db, place, take row)?
+    Ok(attempt)
+}
+
+fn prepare_move(mut c: Control, mut db: store.Db, hub: host_links.HostLinks, place: u64,
+    target: u64) -> Result[PlaceRow, MoveError] waits {
     if !map.contains(c.rows, place) {
         return Error(UnknownPlace)
     }
@@ -391,15 +364,12 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: host_links.HostLinks,
     if row.head_store == None {
         return Error(NoHead)
     }
-    let (take kernel, _) = fleet_kernel.move_kernel.step_with(c.policy, row.kernel, RequestMove(
-        target, m.incarnation, row.kernel.desired_generation + 1, 0))
+    let (take kernel, _) = fleet_kernel.move_kernel.step_with(c.policy, row.kernel,
+        RequestMove(target, m.incarnation, row.kernel.desired_generation + 1, 0))
     if list.len(kernel.open_permits) != 1 || list.len(row.kernel.open_permits) != 0 {
         return Error(Busy)
     }
-    let attempt = kernel.open_permits[0].attempt
-    save(mut c, mut db, place, PlaceRow(kernel: take kernel, head_store: row.head_store))?
-    map.insert(mut c.sent_at, place, 0)
-    Ok(attempt)
+    Ok(PlaceRow(kernel: take kernel, head_store: row.head_store))
 }
 
 // The report of `node`'s current incarnation, if its worker sent one within the window.
@@ -566,9 +536,9 @@ pub type OperatorAsk: codec + send =
     FleetStatus
     | DrainNode(u64)
     | DrainRecord(DrainReceipt)
-    | Deploy(u64, Option[u64], String)
+    | PlaceCommand(platform.operator.Placement)
     | DeployRecord(u64)
-    | InviteNode(u64, fleet_kernel.roster.Pin, fleet_kernel.roster.Listen)
+    | MintInvite(Option[u64])
     | Registered(u64, platform.operator.RegistrationKey)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
@@ -586,8 +556,8 @@ pub type OperatorAnswer: codec + send =
     | DeployRefused(MoveError)
     | DeployRecorded(Order, Option[Outcome])
     | NoDeploy(u64)
-    | Invited(platform.operator.Seed)
-    | NotInvitable(u64)
+    | Invitation(String)
+    | InviteDenied(JoinError)
     | RegisteredRecord(Option[platform.operator.RegistrationFacts])
     | RegistryUnavailable
 
@@ -595,10 +565,8 @@ pub type OperatorAnswer: codec + send =
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
 /// only the receipt this controller incarnation issued. `Deploy` commits the Place's
 /// row and its signed order before it answers the host that was chosen, and
-/// `DeployRecord` reads the order and the host's answer to it. `InviteNode` commits the
-/// roster's invitation and answers the join seed (fleet.md FLT-10): the controller's own
-/// row, the Fleet's assignment public key and the bucket coordinates the controller runs
-/// with. The same invitation again answers the same seed.
+/// DeployRecord reads the order and host verdict. MintInvite creates an expiring
+/// invitation without reserving a roster slot.
 pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: host_links.HostLinks,
     cell: store.Cell[fleet_kernel.roster.Roster], ask: OperatorAsk) -> OperatorAnswer waits {
     let me = host_links.local_node(hub)
@@ -612,8 +580,8 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
                 return RegisteredRecord(None)
             }
             match registered(db, c.tables, node, key) {
-                Ok(Some(row)) if row.incarnation == m.incarnation => RegisteredRecord(clone(
-                    row.facts)),
+                Ok(Some(row)) if row.incarnation == m.incarnation => RegisteredRecord(
+                    clone(row.facts)),
                 Ok(_) => RegisteredRecord(None),
                 Error(_) => RegistryUnavailable,
             }
@@ -653,8 +621,9 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
                         steering.after_drain(mut configured, mut db, node)
                     }
                     match drain_status(c, hub, node) {
-                        Some(take status) => DrainAccepted(DrainReceipt(node, controller: me,
-                            controller_incarnation: incarnation), take status),
+                        Some(take status) => DrainAccepted(
+                            DrainReceipt(node, controller: me, controller_incarnation: incarnation),
+                            take status),
                         None => UnknownNode(node),
                     }
                 },
@@ -672,8 +641,7 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
                 None => UnknownNode(receipt.node),
             }
         },
-        Deploy(place, named, group) => match deploy(mut c, mut d, mut db, hub, place, named,
-            group) {
+        PlaceCommand(command) => match place_command(mut c, mut d, mut db, hub, command) {
             Ok((node, bound_to)) => Deployed(node, bound_to),
             Error(e) => DeployRefused(e),
         },
@@ -681,29 +649,22 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
             Some(take row) => DeployRecorded(clone(row.order), clone(row.outcome)),
             None => NoDeploy(place),
         },
-        InviteNode(node, pin, listen) => {
+        MintInvite(expiry) => {
             let Some(own) = host_links.member(hub, me) else {
                 return NotController
             }
-            if let Some(known) = host_links.member(hub, node) {
-                if known.pin == pin && known.listen == listen && known.status != Revoked {
-                    return Invited(join_seed(c, d, own))
-                }
-                return NotInvitable(node)
+            if host_links.controller_member_bound(hub) == 0 {
+                return NotController
             }
-            match host_links.configure(mut hub, mut db, cell, Invite(node, pin, listen,
-                compute_egress_bps: None, compute_ingress_bps: None)) {
-                Ok(_) => Invited(join_seed(c, d, own)),
-                Error(NotPinned) => NotController,
-                Error(_) => NotInvitable(node),
-            }
+            mint_invite(mut db, d.invitations, join_seed(c, d, own), expiry,
+                host_links.wall_clock(hub), d.signer.random)
         },
     }
 }
 
 fn join_seed(c: Control, d: Deliveries, own: fleet_kernel.roster.Member) -> platform.operator.Seed {
-    platform.operator.Seed(controller: seed_bytes(own), fleet_key: fleet_key(d), bucket: clone(
-        c.bucket))
+    platform.operator.Seed(controller: seed_bytes(own), fleet_key: fleet_key(d),
+        bucket: clone(c.bucket))
 }
 
 /// Read the head of every assigned place, repeat the pending claim of
@@ -736,9 +697,9 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: host_links.HostLi
                 if now - at_or_zero(c.sent_at, place) >= SERVE_NS && (m.status == Serving ||
                     m.status == Draining) {
                     map.insert(mut c.sent_at, place, now)
-                    let own = fleet_kernel.move_kernel.ClaimAuth(expect: Some(
-                        row.kernel.known_head.pair), attempt: head_attempt(row.kernel.known_head),
-                        class: Continue)
+                    let own = fleet_kernel.move_kernel.ClaimAuth(
+                        expect: Some(row.kernel.known_head.pair),
+                        attempt: head_attempt(row.kernel.known_head), class: Continue)
                     send(mut hub, m.node, 0, MoveClaim(place, own, m.incarnation))
                 }
             }
@@ -810,8 +771,8 @@ pub fn control_message(mut c: Control, mut db: store.Db, mut hub: host_links.Hos
                     old.advanced_ns,
                 _ => now,
             }
-            map.insert(mut c.witness, from, Witness(node: from, incarnation, slots, progress,
-                heard_ns: now, advanced_ns))
+            map.insert(mut c.witness, from,
+                Witness(node: from, incarnation, slots, progress, heard_ns: now, advanced_ns))
         },
         _ => (),
     }

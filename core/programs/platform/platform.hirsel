@@ -146,14 +146,6 @@ pub type RequestRow: codec + send {
     gate: Option[launcher.Green]
 }
 
-// One answer for an operator connection; `close` ends that connection's exchange after it.
-pub type Sent: send {
-    conn: u64,
-    answer: operator.Answer,
-    close: bool,
-    observed_mono_ns: Option[u64]
-}
-
 // A recording pin (launch.md "Host assembly"): the assembly record a recorded serving
 // process ran, kept as a root until `expires`, in Unix seconds. Keyed by the 16-byte
 // recording ID that the tape's Run routing block names.
@@ -413,6 +405,7 @@ pub opaque type Host {
     // This open's node row: its incarnation is fixed for the life of the process.
     node: NodeRow,
     link: LinkState,
+    placement: Option[Sender[PlacementCall]],
     // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
     journal: JournalState,
@@ -492,8 +485,8 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
                 return Error(Busy(counts.dirty))
             }
         } else {
-            st(store.put(mut tx, call_env.1 .meta, 0u64, Meta(dirty: 0u64, next_incarnation: 1u64,
-                next_attempt: 1u64)))?
+            st(store.put(mut tx, call_env.1 .meta, 0u64,
+                Meta(dirty: 0u64, next_incarnation: 1u64, next_attempt: 1u64)))?
         }
         st(store.put(mut tx, call_env.1 .config, 0u64, call_env.0))?
         Ok(next_node(mut tx, call_env.1)?)
@@ -504,9 +497,9 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
         launcher_incident: None, events: take events, collecting: Unfenced, owners: map.new(),
         shown: map.new(), outbox: list.new(), later: list.new(), unsynced: None, failed: false,
         next_backup: 1u64, desks: map.new(), next_desk: 1u64, publishes: list.new(),
-        upgrades: map.new(), next_publish: 1u64, toolchain: list.new(), node: NodeRow(
-        enrolled: None, incarnation: 0u64), link: link_idle(), routes_sent: None,
-        journal: journal_idle())
+        upgrades: map.new(), next_publish: 1u64, toolchain: list.new(),
+        node: NodeRow(enrolled: None, incarnation: 0u64), link: link_idle(), placement: None,
+        routes_sent: None, journal: journal_idle())
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?
@@ -545,8 +538,8 @@ fn child_of(name: String, incarnation: u64, gen: u64) -> launcher.Child {
 // cutover keeps the deadline of OLD's original write pause.
 fn cutover_command(name: String, incarnation: u64, old: u64, control: bool,
     attempt: launcher.Attempt, digest: Bytes, pause_ms: u64, retry: bool) -> launcher.Request {
-    Command(deploy_owner(name, incarnation, old, control), HostCutover(attempt_bytes(attempt),
-        clone(digest), pause_ms, retry))
+    Command(deploy_owner(name, incarnation, old, control),
+        HostCutover(attempt_bytes(attempt), clone(digest), pause_ms, retry))
 }
 
 // The decision on the attempt is durable: the launcher forgets OLD's saved answer.
@@ -566,8 +559,8 @@ fn group_row(h: Host, name: String) -> Result[Option[GroupRow], Refused] waits {
 }
 
 fn host_config(h: Host) -> Result[LiveLimits, Refused] waits {
-    match st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.config,
-        0u64))? {
+    match st(
+        store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.config, 0u64))? {
         Some(c) => Ok(c),
         None => Error(Missing("config"))
     }
@@ -800,8 +793,8 @@ fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.R
     list.push(mut out, serving_launch(name, g, gen, activation, assembly, c.idle_ms, None, witness,
         group_seat(h, name)?))
     let mut v = vol_read(h, name)
-    v.run = Some(Run(gen: gen, phase: Requested, selected: launcher.Selection(
-        activation: activation, assembly: clone(assembly))))
+    v.run = Some(Run(gen: gen, phase: Requested,
+        selected: launcher.Selection(activation: activation, assembly: clone(assembly))))
     v.retry_at = None
     v.failing = v.failing && !is_none(g.recovery)
     v.reprobe = false
@@ -841,8 +834,8 @@ fn activate(mut h: Host, name: String, mut out: List[launcher.Request]) -> Resul
     let c = host_config(h)?
     list.push(mut out, serving_launch(name, g, gen, g.activation, g.assembly, c.idle_ms, None, None,
         group_seat(h, name)?))
-    set_run(mut h, name, Some(Run(gen: gen, phase: Requested, selected: launcher.Selection(
-        activation: g.activation, assembly: clone(g.assembly)))))
+    set_run(mut h, name, Some(Run(gen: gen, phase: Requested,
+        selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)))))
     dequeue(mut h, name)
     Ok(())
 }
@@ -1198,8 +1191,9 @@ fn commit_cut(mut h: Host, name: String, take cut: Cut, now: Now, mut out: List[
     let hub_cut = !is_none(active_upgrade(h, name))
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(name), store.copy_env(candidate), store.copy_env(
-            t)), fn(mut tx, call_env) -> Result[(), Refused] {
+        store.run(mut h.db, None,
+            (store.copy_env(name), store.copy_env(candidate), store.copy_env(t)), fn(mut tx,
+            call_env) -> Result[(), Refused] {
             let Some(found_w) = st(store.fetch(tx, call_env.2 .wake, call_env.0))? else {
                 return Error(Unknown)
             }
@@ -1334,8 +1328,8 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
                 d.outcome = Failed("drift")
                 let mut class = abort_class("drift")
                 if let Some(request) = view d.request {
-                    if let Some(RequestRow(principal: Hub(_, _), ..)) = st(store.fetch(tx,
-                        call_env.1 .requests, request))? {
+                    if let Some(RequestRow(principal: Hub(_, _), ..)) = st(
+                        store.fetch(tx, call_env.1 .requests, request))? {
                         class = BusyClass
                     }
                 }
@@ -1365,8 +1359,8 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
     if let Some(c) = discarded {
         list.push(mut out, Stop(child_of(name, g.incarnation, c)))
     }
-    list.push(mut out, Command(deploy_owner(name, g.incarnation, cut.old, cut.control), HostExport(
-        attempt_bytes(retry.attempt), true)))
+    list.push(mut out, Command(deploy_owner(name, g.incarnation, cut.old, cut.control),
+        HostExport(attempt_bytes(retry.attempt), true)))
     // A request row that cannot be read gives no fates, which can only hold the retry for
     // the operator, never settle a held run another way.
     let retry_held = match view retry.request {
@@ -1377,12 +1371,12 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
         None => runner.fate.none(),
     }
     let p = Prep(control: cut.control, attempt: retry.attempt, retry_of: retry.retry_of,
-        incarnation: g.incarnation, old: cut.old, assembly: clone(retry.assembly), image: clone(
-        retry.image), target: string.new(), n_place: 0u64, stage: Exporting, describe: clone(
-        retry.describe), release: clone(retry.release), helper: None, aborting: false,
-        discarded: discarded, old_exported: list.new(), preview: clone(retry.preview),
-        scanned: false, required_entries: list.new(), old_binding: clone(retry.old_binding),
-        held: retry_held, holding: false)
+        incarnation: g.incarnation, old: cut.old, assembly: clone(retry.assembly),
+        image: clone(retry.image), target: string.new(), n_place: 0u64, stage: Exporting,
+        describe: clone(retry.describe), release: clone(retry.release), helper: None,
+        aborting: false, discarded: discarded, old_exported: list.new(),
+        preview: clone(retry.preview), scanned: false, required_entries: list.new(),
+        old_binding: clone(retry.old_binding), held: retry_held, holding: false)
     let mut v = vol_read(h, name)
     v.cut = None
     v.prep = Some(p)
@@ -1855,8 +1849,8 @@ fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits
             if let Done(_) = r.status {
                 return Ok(None)
             }
-            finish_request(mut tx, call_env.3, r.group.name, call_env.1, FailedPhase(call_env.0,
-                string.from(call_env.2), operator.no_report()))?
+            finish_request(mut tx, call_env.3, r.group.name, call_env.1,
+                FailedPhase(call_env.0, string.from(call_env.2), operator.no_report()))?
             discard_class_replacements(mut tx, call_env.3, r.group.name, call_env.1)?
             let Some(RegisterAsk(_, _, _, _, _, _, _)) = operator.decode_ask(r.begin) else {
                 return Ok(None)
@@ -2438,8 +2432,8 @@ fn keep_pin_turn(mut h: Host, id: Bytes, assembly: Bytes, expires: u64) -> Resul
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(assembly), store.copy_env(expires),
             store.copy_env(id), store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
-            st(store.put(mut tx, call_env.3 .pins, call_env.2, Pin(assembly: clone(call_env.0),
-                expires: call_env.1)))
+            st(store.put(mut tx, call_env.3 .pins, call_env.2,
+                Pin(assembly: clone(call_env.0), expires: call_env.1)))
         })
     }
     decided(mut h, take made)
@@ -2468,8 +2462,9 @@ fn forget_pin_turn(mut h: Host, id: Bytes) -> Result[(), Refused] waits {
 // `now` is before the expiry, in Unix seconds, and `Gone` from the expiry on or when no
 // pin exists. A store error is an error, never `Gone`.
 pub fn resolve_pin(h: Host, id: Bytes, now: u64) -> Result[operator.Resolved, Refused] waits {
-    Ok(pin_answer(st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
-        h.t.pins, id))?, now))
+    Ok(pin_answer(
+        st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.pins, id))?,
+        now))
 }
 
 // The one pin rule both owners apply: the live host and the offline reader.

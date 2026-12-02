@@ -117,6 +117,7 @@ policy_record!(EdgePolicy {
     headers,
     strip_cookie
 });
+list!(u64);
 list!(EdgeField);
 list!(EdgePolicy);
 list!(EntryLine);

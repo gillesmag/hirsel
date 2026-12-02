@@ -1,5 +1,7 @@
 const ALPN: String = "hirsel-fleet-4"
 
+const JOIN_ALPN: String = "hirsel-fleet-join-1"
+
 const COMPUTE_ALPN: String = "hirsel-compute-1"
 
 const RETRY_NS: u64 = 250000000
@@ -106,10 +108,12 @@ fn bind_transport(cfg: TransportSettings) -> Result[LinkPolicy, LinkError] {
     }
     let retry = quic.bind_retry(quic.RetrySettings(retry_life: None,
         retry_policy: cfg.retry_policy), unvalidated) ?=> |e| Transport(RetrySetting(e))
-    let flow = quic.bind_flow(quic.FlowSettings(max_gaps: Some(transport_setting(cfg.max_gaps,
-        8u16)), congestion_controller: cfg.congestion_controller))
-    Ok(LinkPolicy(max_idle_ms, max_datagram_frame, flow, limits: quic.EndpointLimits(connections,
-        unvalidated, datagram_bytes), cid, retry, max_mtu, members))
+    let flow = quic.bind_flow(quic.FlowSettings(
+        max_gaps: Some(transport_setting(cfg.max_gaps, 8u16)),
+        congestion_controller: cfg.congestion_controller))
+    Ok(LinkPolicy(max_idle_ms, max_datagram_frame, flow,
+        limits: quic.EndpointLimits(connections, unvalidated, datagram_bytes), cid, retry, max_mtu,
+        members))
 }
 
 /// The live member bound `cfg` sets, for edits committed without open links.
@@ -139,7 +143,8 @@ pub opaque type HostLinks {
     // asks for the row after it.
     cursor: u64,
     sync_after: u64,
-    compute: ComputeLinks
+    compute: ComputeLinks,
+    joining: Map[quic.ConnectionHandle, bool]
 }
 
 pub type LinkError =
@@ -170,11 +175,16 @@ fn chain_pin(chain: List[Bytes]) -> Result[fleet_kernel.roster.Pin,
     if list.len(chain) == 0 {
         return Error(NotPinned)
     }
-    let Some(range) = std.x509_key.spki_range(chain[0]) else {
+    certificate_pin(chain[0])
+}
+
+pub fn certificate_pin(cert: Bytes) -> Result[fleet_kernel.roster.Pin,
+    fleet_kernel.roster.RosterError] {
+    let Some(range) = std.x509_key.spki_range(cert) else {
         return Error(NotPinned)
     }
     let mut hash = std.sha256.start()
-    std.sha256.add(mut hash, chain[0], range.start, range.end)
+    std.sha256.add(mut hash, cert, range.start, range.end)
     Ok(fleet_kernel.roster.spki(std.sha256.finish(hash)))
 }
 
@@ -198,6 +208,17 @@ fn transport(policy: LinkPolicy, take accepted: Option[List[quic.handshake.Pin]]
         flow: policy.flow, alpn: take alpn, client_pins: take accepted)
 }
 
+fn endpoint_config(random: Random, policy: LinkPolicy) -> quic.EndpointConfig {
+    let mut reset: Bytes = list.with_capacity(32)
+    host.random(random, mut reset)
+    let mut token: Bytes = list.with_capacity(32)
+    host.random(random, mut token)
+    quic.EndpointConfig(member: 0, members: 1, cid: policy.cid, max_mtu: policy.max_mtu,
+        retry: policy.retry, ack: quic.ack_defaults(), path: quic.path_defaults(),
+        reset_key: result.unwrap(secret.seal(take reset, "mac")),
+        token_key: result.unwrap(secret.seal(take token, "kdf")), limits: policy.limits)
+}
+
 pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, controller: u64,
     take id: quic.handshake.Identity, take members: fleet_kernel.roster.Roster,
     settings: TransportSettings, compute: ComputeTransportSettings) -> Result[HostLinks,
@@ -210,26 +231,24 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
     if incarnation == 0 || seed.status == Revoked {
         return Error(Membership(Conflict))
     }
-    let mut reset: Bytes = list.with_capacity(32)
-    host.random(random, mut reset)
-    let mut token: Bytes = list.with_capacity(32)
-    host.random(random, mut token)
-    let config = quic.EndpointConfig(member: 0, members: 1, cid: policy.cid,
-        max_mtu: policy.max_mtu, retry: policy.retry, ack: quic.ack_defaults(),
-        path: quic.path_defaults(), reset_key: result.unwrap(secret.seal(take reset, "mac")),
-        token_key: result.unwrap(secret.seal(take token, "kdf")), limits: policy.limits)
+    let config = endpoint_config(random, policy)
     let mut profiles: List[quic.ListenerProfile] = list.with_capacity(2)
     list.push(mut profiles, quic.ListenerProfile(identity: Some(identity_copy(id)),
         transport: transport(policy, Some(pins(members, local)))))
     list.push(mut profiles, quic.ListenerProfile(identity: Some(identity_copy(id)),
         transport: compute_transport(compute_policy, Some(pins(members, local)))))
+    if local == controller {
+        list.push(mut profiles, quic.ListenerProfile(identity: Some(identity_copy(id)),
+            transport: join_transport(policy)))
+    }
     let ep = quic.endpoint(random, take config, take profiles) ?=> |e| Transport(e)
     let local_host = fleet_kernel.health.LocalHost(node: local, incarnation, controller)
     let connections: u64 = int.widen(policy.limits.connections)
     let funded = connections >= 2 * (policy.members - 1)
     Ok(HostLinks(ep: take ep, policy, clock, health: fleet_kernel.health.empty(), identity: take id,
         local: local_host, members: take members, links: map.new(), retry: map.new(), cursor: 0,
-        sync_after: 0, compute: compute_links(compute_policy, funded, policy.max_mtu)))
+        sync_after: 0, compute: compute_links(compute_policy, funded, policy.max_mtu),
+        joining: map.new()))
 }
 
 pub fn member(h: HostLinks, node: u64) -> Option[fleet_kernel.roster.Member] {
@@ -416,4 +435,91 @@ pub fn shutdown(mut h: HostLinks, mut socket: UdpSocket, clock: Clock) -> Result
     let mut events: List[quic.Event] = list.new()
     quic.drive(mut h.ep, clock, mut socket, mut events, host.mono_ns(clock)) ?=> |e| Network(e)
     Ok(())
+}
+
+pub fn controller_member_bound(h: HostLinks) -> u64 {
+    if h.local.node == h.local.controller {
+        h.policy.members
+    } else {
+        0u64
+    }
+}
+
+pub fn wall_clock(h: HostLinks) -> Clock {
+    h.clock
+}
+
+fn join_transport(policy: LinkPolicy) -> quic.TransportConfig {
+    let mut t = transport(policy, None)
+    list.clear(mut t.alpn)
+    list.push(mut t.alpn, JOIN_ALPN)
+    take t
+}
+
+// Dial only the controller SPKI from the operator-supplied token. This connection
+// carries enrollment frames alone, and never qualifies for roster or Compute traffic.
+pub fn connect_join(mut h: HostLinks, controller: fleet_kernel.roster.Member) -> Result[
+    quic.ConnectionHandle, LinkError] {
+    dial_join(mut h.ep, h.clock, h.policy, controller)
+}
+
+fn dial_join(mut ep: quic.Endpoint, clock: Clock, policy: LinkPolicy,
+    controller: fleet_kernel.roster.Member) -> Result[quic.ConnectionHandle, LinkError] {
+    let mut expected: List[quic.handshake.Pin] = list.new()
+    list.push(mut expected, Spki(fleet_kernel.roster.pin_digest(controller.pin)))
+    Ok(quic.connect(mut ep, host.mono_ns(clock), fleet_kernel.roster.socket_addr(controller.listen),
+        "fleet", take expected, None, join_transport(policy)) ?=> |e| Transport(e))
+}
+
+pub fn join_datagram(mut h: HostLinks, handle: quic.ConnectionHandle, take body: Bytes) -> Result[
+    (), LinkError] {
+    if !map.contains(h.joining, handle) {
+        return Error(NotConnected)
+    }
+    send_join(mut h.ep, handle, take body)
+}
+
+fn send_join(mut ep: quic.Endpoint, handle: quic.ConnectionHandle, take body: Bytes) -> Result[(),
+    LinkError] {
+    let framed = quic.framed_from(quic.payload_whole(shared.new(take body)))
+    Ok(quic.send_datagram(mut ep, handle, take framed,
+        quic.Priority(urgency: 0, then_high: 0, order: 0, then: 0),
+        quic.DatagramTag(owner: 0, tag: 0)) ?=> |e| Transport(e))
+}
+
+// Bootstrap has no NodeId or client listener. The client pins the controller from
+// the token and sends one proof. A lost verdict is reported as an unknown outcome.
+pub fn exchange_join(clock: Clock, random: Random, mut socket: UdpSocket,
+    controller: fleet_kernel.roster.Member, take proof: Bytes, until: u64) -> Option[Bytes] waits {
+    let Ok(policy) = bind_transport(transport_defaults()) else {
+        return None
+    }
+    let Ok(take opened) = quic.endpoint(random, endpoint_config(random, policy), list.new()) else {
+        return None
+    }
+    let mut ep = take opened
+    let Ok(conn) = dial_join(mut ep, clock, policy, controller) else {
+        return None
+    }
+    let mut events: List[quic.Event] = list.new()
+    while host.mono_ns(clock) < until {
+        list.clear(mut events)
+        if let Error(_) = quic.drive(mut ep, clock, mut socket, mut events, until) {
+            return None
+        }
+        for event in events {
+            match event {
+                Connected(c: id, alpn: protocol) if id == conn && protocol == JOIN_ALPN => {
+                    if let Error(_) = send_join(mut ep, conn, clone(proof)) {
+                        return None
+                    }
+                },
+                Datagram(id, payload) if id == conn => return Some(
+                    clone(quic.payload_bytes(payload))),
+                Closed(id, _) if id == conn => return None,
+                _ => (),
+            }
+        }
+    }
+    None
 }

@@ -112,8 +112,8 @@ fn fleet_bucket(network: Net, port: u16, key: Secret) -> live.PlaceBucket {
 // The Place's head as the bucket holds it now, read by a client of the law's own.
 fn head_of(cl: MoveCluster, network: Net, clock: Clock, random: Random, place: u64) ->
     fleet_kernel.move_kernel.HeadView waits {
-    let mut client = result.unwrap(live.place_client(place_bucket(network, cl.port, cl.key, place),
-        cl.tasks, clock, random))
+    let mut client = result.unwrap(
+        live.place_client(place_bucket(network, cl.port, cl.key, place), cl.tasks, clock, random))
     let (_, head) = result.unwrap(live.place_head(mut client, None, 15000u64))
     head
 }
@@ -129,13 +129,13 @@ fn move_done(take cl: MoveCluster) -> Result[(), ()] waits {
 fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Tasks, slots2: u64) ->
     MoveCluster waits {
     let (take listener, at) = result.unwrap(host.listen(network, std.net.localhost(0u16), 64u16))
-    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
-        "fleet-move-bucket-secret-key-0000")), "kdf"))
+    let key = result.unwrap(
+        secret.seal(string.into_bytes(string.from("fleet-move-bucket-secret-key-0000")), "kdf"))
     let service = s3.sim.Loopback(bucket: "fleet-move", access_key: "AKIAFLEETMOVE",
         aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
         max_body: 16777216u64)
-    let bucket = task.spawn(tasks, bytes 16777216u64, MoveBucket(listener: take listener,
-        service: take service, clock: clock), move_bucket_serve)
+    let bucket = task.spawn(tasks, bytes 16777216u64,
+        MoveBucket(listener: take listener, service: take service, clock: clock), move_bucket_serve)
     let (take s0, a0) = bind_host(network, std.net.LOCALHOST_V4)
     let (take s1, a1) = bind_host(network, V4(127, 0, 0, 2))
     let (take s2, a2) = bind_host(network, V4(127, 0, 0, 3))
@@ -143,25 +143,25 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
     let k1 = cluster_key(random)
     let k2 = cluster_key(random)
     let spare_key = copy_key(k1)
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 16777216u64,
-        store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 16777216u64, store.default_settings())))
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let cell = result.unwrap(host_links.declare(mut decl))
     let table = result.unwrap(live.control_declare(mut decl))
     let sent = result.unwrap(live.delivery_declare(mut decl))
     let dns_intents = result.unwrap(steering.declare(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
-    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 0, pin: result.unwrap(
-        host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0),
-        compute_egress_bps: None, compute_ingress_bps: None)))
-    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 1, pin: result.unwrap(
-        host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(a1),
-        compute_egress_bps: None, compute_ingress_bps: None)))
-    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 2, pin: result.unwrap(
-        host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(a2),
-        compute_egress_bps: None, compute_ingress_bps: None)))
-    let mut root = test_host(clock, random, 0, 5, take k0, take s0, result.unwrap(host_links.load(
-        db, cell)))
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 0,
+        pin: result.unwrap(host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(
+        a0), compute_egress_bps: None, compute_ingress_bps: None)))
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 1,
+        pin: result.unwrap(host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(
+        a1), compute_egress_bps: None, compute_ingress_bps: None)))
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 2,
+        pin: result.unwrap(host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(
+        a2), compute_egress_bps: None, compute_ingress_bps: None)))
+    let mut root = test_host(clock, random, 0, 5, take k0, take s0,
+        result.unwrap(host_links.load(db, cell)))
     let own = result.unwrap(host_links.bootstrap(root.hub))
     let seed = result.unwrap(host_links.admit(mut root.hub, mut db, cell, own))
     let mut initial = fleet_kernel.roster.empty()
@@ -181,8 +181,8 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
         fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
         barrier_window_ms: None)))
     for place in 1u64 .. PLACES + 1 {
-        let client = result.unwrap(live.place_client(place_bucket(network, at.port, key, place),
-            tasks, clock, random))
+        let client = result.unwrap(
+            live.place_client(place_bucket(network, at.port, key, place), tasks, clock, random))
         result.unwrap(live.control_attach(mut control, place, take client))
     }
     let deliveries = result.unwrap(live.delivery_open(db, take sent, fleet_signer(random)))
@@ -225,8 +225,8 @@ fn seed_place(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, nod
 fn fleet_host(clock: Clock, random: Random, node: u64, incarnation: u64, group: String) ->
     platform.Host waits {
     let config = platform.settings(Some(4u64), Some(1000u64))
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings())))
     for _ in 1u64 .. incarnation {
         let Ok((take earlier, _)) = platform.open(take db, random, config) else {
             fail("fixture: the platform host did not open")
@@ -262,11 +262,12 @@ fn seed_group(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, gro
     let cfg = lease_directory.DirectoryConfig(partition_id: place, drift_ppm: 200,
         default_lease_ns: 50000000, max_lease_cap_ns: 60000000000, first_renew_ns: 50000000,
         wait_unit: Nanoseconds)
-    let pair = result.unwrap(live.worker_genesis(mut cl.w1, clock, random, place, cfg, 0u64,
-        999u64))
+    let pair = result.unwrap(
+        live.worker_genesis(mut cl.w1, clock, random, place, cfg, 0u64, 999u64))
     cl.answer1 = Some(Taken)
-    if live.deploy(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub, place, Some(1),
-        group) != Ok((1, 6)) || pair.epoch != 1 || routed(cl, place) != (1, 1) {
+    if live.place_command(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub,
+        placement(int.narrow(place), place, Some(1), group, false)) != Ok((1, 6)) || pair.epoch !=
+        1 || routed(cl, place) != (1, 1) {
         fail("fixture: the controller did not deploy the Place onto its genesis head")
     }
     pair
@@ -291,6 +292,11 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                         epoch, result: clone(outcome)))
                 }
             },
+            JoinDatagram(conn, raw) => {
+                result.unwrap(live.serve_join(mut cl.db, mut cl.root.hub, cl.cell, cl.deliveries,
+                    conn, raw, clock))
+            },
+            JoinConnected(_) => (),
             Refused(_) => (),
         }
     }
@@ -306,20 +312,20 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                 result.unwrap(live.worker_place(mut cl.w1, mut cl.b.hub, clock, from, inc, id, msg))
             }
             if let Message(node: from, data: data, ..) = e {
-                result.unwrap(live.worker_message(mut cl.w1, mut cl.b.hub, clock, random, from,
-                    data))
+                result.unwrap(
+                    live.worker_message(mut cl.w1, mut cl.b.hub, clock, random, from, data))
                 if let Some((place, take order, take signature)) = live.assign_order(from, 0,
                     data) {
                     if let Some(answer) = cl.answer1 {
                         live.assign_answer(mut cl.b.hub, 0, place, order.generation, clone(answer))
                     }
-                    list.push(mut cl.orders1, Ordered(place, order: take order,
-                        signature: take signature))
+                    list.push(mut cl.orders1,
+                        Ordered(place, order: take order, signature: take signature))
                 }
                 if let Some((_, take order, take claim, take signature)) = live.move_order(from, 0,
                     data) {
-                    list.push(mut cl.moves1, MovedOrder(order: take order, claim: take claim,
-                        signature: take signature))
+                    list.push(mut cl.moves1,
+                        MovedOrder(order: take order, claim: take claim, signature: take signature))
                 }
             }
         }
@@ -361,8 +367,8 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                 }
             }
             if !hosted {
-                result.unwrap(live.worker_message(mut cl.w2, mut cl.c.hub, clock, random, from,
-                    data))
+                result.unwrap(
+                    live.worker_message(mut cl.w2, mut cl.c.hub, clock, random, from, data))
             }
         }
     }
@@ -401,8 +407,8 @@ fn place_ask(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, op: 
         if now - sent > 5000000 {
             sent = now
             if let Some(m) = peer {
-                let _ = host_links.place_send_to(mut cl.root.hub, node, m.incarnation, id, PlaceOp(
-                    place, epoch, clone(op)))
+                let _ = host_links.place_send_to(mut cl.root.hub, node, m.incarnation, id,
+                    PlaceOp(place, epoch, clone(op)))
             }
         }
         move_step(mut cl, clock, random)
@@ -559,9 +565,10 @@ fn fleet_live_move_keeps_committed_keys(network: Net, clock: Clock, random: Rand
     if !nondecreasing(epochs, 1, 2) {
         fail("an acknowledgement came from an older head epoch")
     }
-    let renew = lease_directory.RenewReq(key: 15u64, holder: lease_directory.HolderId(node: 0,
-        incarnation: 5, session_key_digest: (0, 0, 0, 0)), term: 1, seq: 1, lease_ns: 0,
-        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200, max_rtt_ns: 1000000000)
+    let renew = lease_directory.RenewReq(key: 15u64,
+        holder: lease_directory.HolderId(node: 0, incarnation: 5, session_key_digest: (0, 0, 0, 0)),
+        term: 1, seq: 1, lease_ns: 0, holder_boot_ns: std.clock.boot_ns(clock),
+        reported_drift_ppm: 200, max_rtt_ns: 1000000000)
     let Granted(_) = place_ask(mut cl, clock, random, 1, OpRenew(renew), None, mut epochs) else {
         fail("the new holder refused a renewal")
     }
@@ -600,9 +607,10 @@ fn fleet_move_deposes_previous_holder(network: Net, clock: Clock, random: Random
     if live.holding(cl.w1, 1) != Some(genesis) {
         fail("fixture: the previous holder must not have learned of the move")
     }
-    let late = lease_directory.ClaimReq(key: 9u64, holder: lease_directory.HolderId(node: 0,
-        incarnation: 5, session_key_digest: (0, 0, 0, 0)), expect_term: 0,
-        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200, payload: room(9))
+    let late = lease_directory.ClaimReq(key: 9u64,
+        holder: lease_directory.HolderId(node: 0, incarnation: 5, session_key_digest: (0, 0, 0, 0)),
+        expect_term: 0, holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200,
+        payload: room(9))
     if place_ask(mut cl, clock, random, 1, OpClaim(late), Some((1, 1)), mut epochs) != NotHolder {
         fail("the previous holder answered a write after the move settled")
     }
@@ -629,8 +637,9 @@ fn fleet_move_under_started_controller(network: Net, clock: Clock, random: Rando
     string.push_u64(mut endpoint, int.widen(cl.port))
     cl.control = result.unwrap(live.control_start(cl.db, 0, clone(cl.control.tables),
         fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
-        barrier_window_ms: None), Some(live.FleetBucket(net: network, bucket: fleet_root(
-        take endpoint), access: "AKIAFLEETMOVE", key: secret.share(cl.key))), tasks, clock, random))
+        barrier_window_ms: None), Some(live.FleetBucket(net: network,
+        bucket: fleet_root(take endpoint), access: "AKIAFLEETMOVE", key: secret.share(cl.key))),
+        tasks, clock, random))
     let reported = host.mono_ns(clock)
     while !map.contains(cl.control.witness, 1) || !map.contains(cl.control.witness, 2) {
         move_step(mut cl, clock, random)
@@ -642,14 +651,20 @@ fn fleet_move_under_started_controller(network: Net, clock: Clock, random: Rando
         wait_unit: Nanoseconds)
     let _ = result.unwrap(live.worker_genesis(mut cl.w1, clock, random, 1, cfg, 0u64, 999u64))
     cl.answer1 = Some(Taken)
-    if live.deploy(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub, 1, Some(1), "a") !=
-        Ok((1, 6)) {
+    if live.place_command(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub,
+        placement(1, 1, Some(1), "a", false)) != Ok((1, 6)) {
         fail("fixture: the controller did not deploy the Place to node 1")
     }
-    let attempt = match live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2) {
-        Ok(permit) => permit,
-        Error(NoHead) => fail("the started controller refused the move NoHead"),
-        Error(_) => fail("the started controller refused the move"),
+    let move_request = placement(2, 1, None, "a", true)
+    let Deployed(2, 7) = operator_ask(mut cl, PlaceCommand(clone(move_request))) else {
+        fail("the started controller refused to place the group on the other worker")
+    }
+    let attempt = permit_auth(cl, 1).attempt
+    let Deployed(2, 7) = operator_ask(mut cl, PlaceCommand(take move_request)) else {
+        fail("replaying the move did not return the same durable verdict")
+    }
+    if permit_auth(cl, 1).attempt != attempt {
+        fail("move replay created another permit")
     }
     let start = host.mono_ns(clock)
     while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
@@ -671,8 +686,8 @@ fn fleet_move_under_started_controller(network: Net, clock: Clock, random: Rando
 fn opened_at(pair: fleet_kernel.move_kernel.HeadPair) -> runner.PlaceReady {
     let store.Claim(holder: take holder, ..) = live.head_claim(pair)
     let read = runner.PlaceRead(store_hi: 1u64, store_lo: 2u64, binding: list.new(), n_place: None,
-        prepared: list.new(), witness_present: false, claim: Some(runner.PlaceClaim(
-        epoch: pair.epoch, holder: take holder, attempt: list.new())))
+        prepared: list.new(), witness_present: false,
+        claim: Some(runner.PlaceClaim(epoch: pair.epoch, holder: take holder, attempt: list.new())))
     let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, read))
@@ -713,8 +728,8 @@ fn fleet_moved_place_restarts_under_continue(network: Net, clock: Clock, random:
     let _ = platform.event(mut h, Placed(clone(first), PlaceOpened(opened_at(moved))), now)
     // The first process ends, and worker 2 comes back as a fresh process.
     cl.w2 = live.open_worker(0, PLACES, cl.tasks, fleet_bucket(network, cl.port, cl.key), 20000000)
-    let again = platform.event(mut h, Ended(clone(first), platform.launcher.End(status: Code(1i32),
-        report: None, readable: false)), now)
+    let again = platform.event(mut h, Ended(clone(first),
+        platform.launcher.End(status: Code(1i32), report: None, readable: false)), now)
     cl.host2 = Some(take h)
     let mut restarted = false
     for request in again {
@@ -786,8 +801,8 @@ fn exited(code: i32) -> platform.launcher.End {
 // head's included, changes it.
 fn place_objects(cl: MoveCluster, network: Net, clock: Clock, random: Random, place: u64) -> List[(
     String, s3.ETag)] waits {
-    let mut client = result.unwrap(live.place_client(place_bucket(network, cl.port, cl.key, place),
-        cl.tasks, clock, random))
+    let mut client = result.unwrap(
+        live.place_client(place_bucket(network, cl.port, cl.key, place), cl.tasks, clock, random))
     let due = s3.deadline_after_ms(client, 15000u64)
     let mut found: List[s3.Entry] = list.with_capacity(int.widen(s3.LIST_PAGE_MAX))
     let page = result.unwrap(s3.list(mut client, mut found, "", "", s3.LIST_PAGE_MAX, due))
@@ -898,15 +913,15 @@ fn fleet_own_continue_window_is_recovered(network: Net, clock: Clock, random: Ra
         fail("fixture: the start after the lost open presents another claim")
     }
     let _ = platform.event(mut h, Launched(clone(third), Started), now)
-    let Some((actual, origin)) = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock,
-        random, 1, envelope)) else {
+    let Some((actual, origin)) = result.unwrap(
+        live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1, envelope)) else {
         fail("fixture: the start over the left pair was not refused")
     }
     if actual.epoch != claimed.epoch {
         fail("fixture: the refusal names another head")
     }
-    let _ = platform.event(mut h, Placed(clone(third), PlaceDeposed(actual.epoch, clone(
-        actual.holder), origin)), now)
+    let _ = platform.event(mut h,
+        Placed(clone(third), PlaceDeposed(actual.epoch, clone(actual.holder), origin)), now)
     fresh_worker2(mut cl, network)
     let (_, next) = one_start(platform.event(mut h, Ended(clone(third), exited(1i32)), now),
         "the host parked its own lost Continue claim")
@@ -937,15 +952,15 @@ fn fleet_own_permit_window_is_recovered(network: Net, clock: Clock, random: Rand
     let (second, envelope) = one_start(platform.event(mut h, Ended(clone(first), exited(1i32)),
         now), "the host did not start the group again after its child ended")
     let _ = platform.event(mut h, Launched(clone(second), Started), now)
-    let Some((actual, origin)) = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock,
-        random, 1, envelope)) else {
+    let Some((actual, origin)) = result.unwrap(
+        live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1, envelope)) else {
         fail("fixture: the repeated Permit was not refused")
     }
     if actual.epoch != moved.epoch {
         fail("fixture: the refusal names another head")
     }
-    let _ = platform.event(mut h, Placed(clone(second), PlaceDeposed(actual.epoch, clone(
-        actual.holder), origin)), now)
+    let _ = platform.event(mut h,
+        Placed(clone(second), PlaceDeposed(actual.epoch, clone(actual.holder), origin)), now)
     fresh_worker2(mut cl, network)
     let (_, next) = one_start(platform.event(mut h, Ended(clone(second), exited(1i32)), now),
         "the host parked its own lost Permit claim")
@@ -999,8 +1014,9 @@ fn fleet_moved_place_is_never_reclaimed(network: Net, clock: Clock, random: Rand
     let _ = platform.event(mut h2, Launched(clone(first2), Started), now)
     let _ = platform.event(mut h2, Placed(clone(first2), PlaceOpened(opened_at(moved))), now)
     fresh_worker2(mut cl, network)
-    let (second2, envelope2) = one_start(platform.event(mut h2, Ended(clone(first2), exited(1i32)),
-        now), "node 2's host did not start the group again")
+    let (second2, envelope2) = one_start(
+        platform.event(mut h2, Ended(clone(first2), exited(1i32)), now),
+        "node 2's host did not start the group again")
     cl.host2 = Some(take h2)
     let _ = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1, envelope2))
     let Serving(gen2) = second2.role else {
@@ -1015,8 +1031,9 @@ fn fleet_moved_place_is_never_reclaimed(network: Net, clock: Clock, random: Rand
         fail("fixture: the moved head is not node 2's Continue")
     }
     // Node 1's first start ends, and its host starts the group again over the genesis pair.
-    let (second1, envelope1) = one_start(platform.event(mut h1, Ended(clone(first1), exited(1i32)),
-        now), "node 1's host did not start the group again")
+    let (second1, envelope1) = one_start(
+        platform.event(mut h1, Ended(clone(first1), exited(1i32)), now),
+        "node 1's host did not start the group again")
     let Serving(gen1) = second1.role else {
         fail("fixture: node 1's restart is not a serving start")
     }
@@ -1024,23 +1041,23 @@ fn fleet_moved_place_is_never_reclaimed(network: Net, clock: Clock, random: Rand
         fail("fixture: node 1's restart is not the group's second generation")
     }
     let _ = platform.event(mut h1, Launched(clone(second1), Started), now)
-    let Some((actual, origin)) = result.unwrap(live.worker_launch(mut cl.w1, mut cl.b.hub, clock,
-        random, 1, envelope1)) else {
+    let Some((actual, origin)) = result.unwrap(
+        live.worker_launch(mut cl.w1, mut cl.b.hub, clock, random, 1, envelope1)) else {
         fail("node 1's start over the genesis pair was not refused")
     }
-    let deposed = platform.event(mut h1, Placed(clone(second1), PlaceDeposed(actual.epoch, clone(
-        actual.holder), origin)), now)
+    let deposed = platform.event(mut h1,
+        Placed(clone(second1), PlaceDeposed(actual.epoch, clone(actual.holder), origin)), now)
     let ended = platform.event(mut h1, Ended(clone(second1), exited(1i32)), now)
     let mut started1 = 0u64
     for (_, envelope) in serving_starts(deposed) {
         started1 += 1
-        let _ = result.unwrap(live.worker_launch(mut cl.w1, mut cl.b.hub, clock, random, 1,
-            envelope))
+        let _ = result.unwrap(
+            live.worker_launch(mut cl.w1, mut cl.b.hub, clock, random, 1, envelope))
     }
     for (_, envelope) in serving_starts(ended) {
         started1 += 1
-        let _ = result.unwrap(live.worker_launch(mut cl.w1, mut cl.b.hub, clock, random, 1,
-            envelope))
+        let _ = result.unwrap(
+            live.worker_launch(mut cl.w1, mut cl.b.hub, clock, random, 1, envelope))
     }
     if started1 != 0 || place_objects(cl, network, clock, random, 1) != objects || head_of(cl,
         network, clock, random, 1) != head {
@@ -1067,8 +1084,8 @@ fn fleet_round_trip_move_returns_to_its_first_host(network: Net, clock: Clock, r
     let mut cl = move_cluster(network, clock, random, tasks)
     cl.host2 = Some(fleet_host(clock, random, 2, 7, "a"))
     let place = 100u64
-    let client = result.unwrap(live.place_client(place_bucket(network, cl.port, cl.key, place),
-        cl.tasks, clock, random))
+    let client = result.unwrap(
+        live.place_client(place_bucket(network, cl.port, cl.key, place), cl.tasks, clock, random))
     result.unwrap(live.control_attach(mut cl.control, place, take client))
     let genesis = seed_group(mut cl, clock, random, place, "a")
     let ordered = host.mono_ns(clock)
@@ -1094,8 +1111,8 @@ fn fleet_round_trip_move_returns_to_its_first_host(network: Net, clock: Clock, r
         check_time(clock, start, "the move to node 2 did not settle from the head")
     }
     await_vacated(mut cl, clock, random, place)
-    let stopped = platform.event(mut h1, Ended(clone(first1), platform.launcher.End(status: Code(
-        0i32), report: Some(None), readable: false)), now)
+    let stopped = platform.event(mut h1, Ended(clone(first1),
+        platform.launcher.End(status: Code(0i32), report: Some(None), readable: false)), now)
     if list.len(serving_starts(stopped)) != 0 {
         fail("fixture: node 1's host started the group again after it stopped idle")
     }
@@ -1123,10 +1140,10 @@ fn fleet_round_trip_move_returns_to_its_first_host(network: Net, clock: Clock, r
     let Some(take moved) = take sent else {
         fail("the controller sent node 1 no signed move back")
     }
-    let starts = match platform.assign_move(mut h1, platform.Assignment(group: clone(
-        moved.order.group), place: moved.order.place, node: moved.order.node,
-        incarnation: moved.order.incarnation, generation: moved.order.generation), clone(
-        moved.claim), clone(moved.signature)) {
+    let starts = match platform.assign_move(mut h1, platform.Assignment(
+        group: clone(moved.order.group), place: moved.order.place, node: moved.order.node,
+        incarnation: moved.order.incarnation, generation: moved.order.generation),
+        clone(moved.claim), clone(moved.signature)) {
         Ok(requests) => serving_starts(requests),
         Error(_) => list.new(),
     }
@@ -1327,15 +1344,16 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
     }
     let before = durable_bytes(cl, network, clock, random, 2)
     // The consumed permit, repeated by the controller.
-    deliver_to_target(mut cl, clock, random, 0, MoveClaim(1, fleet_kernel.move_kernel.ClaimAuth(
-        expect: Some(first), attempt, class: Permit), 6))
+    deliver_to_target(mut cl, clock, random, 0, MoveClaim(1,
+        fleet_kernel.move_kernel.ClaimAuth(expect: Some(first), attempt, class: Permit), 6))
     // A claim over the current pair that the controller did not send.
     let guess = fleet_kernel.move_kernel.Id16(lo: 2, hi: 1)
-    deliver_to_target(mut cl, clock, random, 2, MoveClaim(1, fleet_kernel.move_kernel.ClaimAuth(
-        expect: Some(actual), attempt: guess, class: Permit), 6))
+    deliver_to_target(mut cl, clock, random, 2, MoveClaim(1,
+        fleet_kernel.move_kernel.ClaimAuth(expect: Some(actual), attempt: guess, class: Permit), 6))
     // A continuation of a pair this host does not hold.
-    deliver_to_target(mut cl, clock, random, 0, MoveClaim(1, fleet_kernel.move_kernel.ClaimAuth(
-        expect: Some(actual), attempt: guess, class: Continue), 6))
+    deliver_to_target(mut cl, clock, random, 0, MoveClaim(1,
+        fleet_kernel.move_kernel.ClaimAuth(expect: Some(actual), attempt: guess, class: Continue),
+        6))
     if live.holding(cl.w1, 1) != None {
         fail("a stale claim made the deposed host serve the place")
     }
@@ -1343,9 +1361,10 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
         place_ask(mut cl, clock, random, 1, OpRead(0), Some((2, 1)), mut epochs) != NotHolder {
         fail("a request at the old head epoch was served")
     }
-    let stale = lease_directory.ClaimReq(key: 0u64, holder: lease_directory.HolderId(node: 9,
-        incarnation: 9, session_key_digest: (0, 0, 0, 0)), expect_term: 0,
-        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200, payload: b"late")
+    let stale = lease_directory.ClaimReq(key: 0u64,
+        holder: lease_directory.HolderId(node: 9, incarnation: 9, session_key_digest: (0, 0, 0, 0)),
+        expect_term: 0, holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200,
+        payload: b"late")
     // The new holder answers every claim `Quarantined` until its takeover wait ends.
     let mut late = place_ask(mut cl, clock, random, 1, OpClaim(clone(stale)), None, mut epochs)
     if let Denied(Quarantined(until)) = late {
@@ -1355,8 +1374,8 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
     if late != Denied(Stale(1)) {
         fail("a stale term claim was not refused")
     }
-    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
-        true)))
+    let _ = result.unwrap(
+        host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
     if live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1) != Error(TargetNotServing) {
         fail("a draining node was given a permit")
     }
@@ -1364,8 +1383,8 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
         fail("a refused request changed durable state")
     }
     // A permit names one incarnation. The node restarts before it can claim.
-    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
-        false)))
+    let _ = result.unwrap(
+        host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, false)))
     cl.pump_moves = false
     let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
     let outdated = permit_auth(cl, 2)
@@ -1456,8 +1475,8 @@ fn fleet_settlement_two_node_cordon(network: Net, clock: Clock, random: Random, 
     Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     begin_open_move(mut cl, clock, random)
-    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
-        true)))
+    let _ = result.unwrap(
+        host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
     expect_recovery(mut cl, clock, random, 2)
     move_done(take cl)
 }
@@ -1470,8 +1489,8 @@ fn fleet_settlement_drain_incoming(network: Net, clock: Clock, random: Random, t
     let mut cl = move_cluster(network, clock, random, tasks)
     let _ = seed_place(mut cl, clock, random, 1, 2)
     let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1))
-    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
-        true)))
+    let _ = result.unwrap(
+        host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
     let status = drain_of(cl, 1)
     if status.completed || status.incoming_permits != 1 {
         fail("open incoming permit disappeared from drain")
@@ -1537,8 +1556,8 @@ fn fleet_drain_moves_every_place(network: Net, clock: Clock, random: Random, tas
         list.push(mut two, (key, claim_key(mut cl, clock, random, 2, key, 0, mut others)))
     }
     let start = host.mono_ns(clock)
-    let row = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
-        true)))
+    let row = result.unwrap(
+        host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
     let mut key: u64 = 6
     while !drain_of(cl, 1).completed || key < 10 {
         list.push(mut one, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
@@ -1592,8 +1611,8 @@ fn fleet_drain_status_evidence(network: Net, clock: Clock, random: Random, tasks
     if idle.accepted || idle.completed || idle.held != 2 {
         fail("a serving node reads as draining")
     }
-    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
-        true)))
+    let _ = result.unwrap(
+        host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
     let accepted = drain_of(cl, 1)
     if !accepted.accepted || accepted.completed || accepted.held != 2 || accepted.controller != 0 ||
         accepted.controller_incarnation != 5 || accepted.incarnation != 6 {
@@ -1631,6 +1650,22 @@ fn fleet_drain_status_evidence(network: Net, clock: Clock, random: Random, tasks
         fail("a permit was issued to a destination with no free slot")
     }
     move_done(take cl)
+}
+
+fn placement(id: u8, place: u64, node: Option[u64], group: String, moving: bool) ->
+    platform.operator.Placement {
+    let mut request: Bytes = list.new()
+    list.fill(mut request, 16, id)
+    let allowed: Option[List[u64]] = match node {
+        Some(n) => {
+            let mut hosts: List[u64] = list.new()
+            list.push(mut hosts, n)
+            Some(take hosts)
+        },
+        None => None,
+    }
+    platform.operator.Placement(request: take request, group: clone(group), place,
+        allowed: take allowed, move_existing: moving)
 }
 
 fn operator_ask(mut cl: MoveCluster, ask: live.OperatorAsk) -> live.OperatorAnswer waits {
@@ -1720,19 +1755,31 @@ fn fleet_deploy_skips_draining_host(network: Net, clock: Clock, random: Random, 
     let DrainAccepted(_, _) = operator_ask(mut cl, DrainNode(1)) else {
         fail("drain was not accepted")
     }
-    let DeployRefused(why) = operator_ask(mut cl, Deploy(1, Some(1), "a")) else {
+    let DeployRefused(why) = operator_ask(mut cl,
+        PlaceCommand(placement(1, 1, Some(1), "a", false))) else {
         fail("a deploy to a draining host was assigned there")
     }
     if why != TargetNotServing || drain_of(cl, 1).held != 0 || drain_of(cl, 2).held != 0 {
         fail("the refused deploy left a row or named another cause")
     }
-    let Deployed(node, bound_to) = operator_ask(mut cl, Deploy(1, None, "a")) else {
+    let Deployed(node, bound_to) = operator_ask(mut cl,
+        PlaceCommand(placement(2, 1, None, "a", false))) else {
         fail("a deploy with a serving host free was refused")
     }
     if node != 2 || bound_to != 7 || drain_of(cl, 2).held != 1 || drain_of(cl, 1).held != 0 {
         fail("the deploy was not assigned to the serving host")
     }
-    move_done(take cl)
+    move_done(take cl)?
+    let mut spread = move_cluster_offering(network, clock, random, tasks, 1)
+    let Deployed(1, 6) = operator_ask(mut spread, PlaceCommand(placement(3, 1, None, "a",
+        false))) else {
+        fail("equal occupancy did not prefer greater capacity")
+    }
+    let Deployed(2, 7) = operator_ask(mut spread, PlaceCommand(placement(4, 2, None, "b",
+        false))) else {
+        fail("placement used a second slot before the empty host")
+    }
+    move_done(take spread)
 }
 
 // The order of `place` and the host's answer to it, as the controller recorded them.
@@ -1754,11 +1801,23 @@ fn deploy_outcome(mut cl: MoveCluster, place: u64) -> Option[live.Outcome] waits
 fn fleet_deploy_delivers_signed_order(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
     Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
-    let Deployed(node, bound_to) = operator_ask(mut cl, Deploy(1, Some(1), "a")) else {
+    let Deployed(node, bound_to) = operator_ask(mut cl,
+        PlaceCommand(placement(1, 1, Some(1), "a", false))) else {
         fail("a deploy to a serving host was refused")
+    }
+    let Deployed(replayed, same_incarnation) = operator_ask(mut cl,
+        PlaceCommand(placement(1, 1, Some(1), "a", false))) else {
+        fail("retry of the accepted placement lost its durable verdict")
+    }
+    if replayed != node || same_incarnation != bound_to {
+        fail("placement retry changed the chosen host")
     }
     if node != 1 || bound_to != 6 {
         fail("the deploy names another host or incarnation")
+    }
+    let DeployRefused(PlacementConflict) = operator_ask(mut cl,
+        PlaceCommand(placement(1, 2, None, "b", false))) else {
+        fail("reusing a request ID for different placement changed the verdict")
     }
     let start = host.mono_ns(clock)
     while list.len(cl.orders1) < 2 {
@@ -1784,7 +1843,8 @@ fn fleet_deploy_delivers_signed_order(network: Net, clock: Clock, random: Random
         check_time(clock, answered, "the host's answer was not recorded")
     }
     cl.answer1 = Some(Refusal("unknown group"))
-    let Deployed(_, _) = operator_ask(mut cl, Deploy(2, Some(1), "b")) else {
+    let Deployed(_, _) = operator_ask(mut cl, PlaceCommand(placement(3, 2, Some(1), "b",
+        false))) else {
         fail("a second deploy to a host with a free slot was refused")
     }
     if drain_of(cl, 1).held != 2 {
@@ -1799,67 +1859,13 @@ fn fleet_deploy_delivers_signed_order(network: Net, clock: Clock, random: Random
     if deploy_outcome(mut cl, 2) != refusal || drain_of(cl, 1).held != 1 {
         fail("a refused order still holds the host's slot")
     }
-    let Deployed(elsewhere, _) = operator_ask(mut cl, Deploy(2, Some(2), "b")) else {
+    let Deployed(elsewhere, _) = operator_ask(mut cl,
+        PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
         fail("a refused place could not be deployed again")
     }
     if elsewhere != 2 || deploy_record(mut cl, 2) != (live.Order(group: "b", place: 2, node: 2,
         incarnation: 7, generation: 2), None) {
         fail("the second deploy reused the refused order's generation")
-    }
-    move_done(take cl)
-}
-
-/// bug: A host nobody invited joins the roster of a running controller, an invitation commits a row its host cannot join under, or a second invitation replaces the pin of a node number already given out.
-/// oracle: FLT-6. Host 3 holds a key the roster has no pin for and dials for 300 ms: the controller's roster has no node 3 and no link to it, and host 3 holds no row of its own. `InviteNode(3, pin, listen)` answers the controller's own row (node 0, incarnation 5) and the Fleet key, the RFC 8032 TEST 1 public key. The same host then joins as node 3 `Serving` at incarnation 8 under that pin. An invitation of node 3 under host 1's pin is `NotInvitable(3)`, and the same invitation again answers the same seed.
-@test
-fn fleet_invite_admits_only_the_invited_pin(network: Net, clock: Clock, random: Random,
-    tasks: Tasks) -> Result[(), ()] waits {
-    let mut cl = move_cluster(network, clock, random, tasks)
-    let (take sock, at) = bind_host(network, V4(127, 0, 0, 4))
-    let key = cluster_key(random)
-    let pin = result.unwrap(host_links.identity_pin(key))
-    let listen = fleet_kernel.roster.listen_addr(at)
-    let mut joiner = test_host(clock, random, 3, 8, take key, take sock, clone(cl.initial))
-    let start = host.mono_ns(clock)
-    while host.mono_ns(clock) - start < 300000000 {
-        move_step(mut cl, clock, random)
-        tick(mut joiner, clock)
-        if host_links.member(cl.root.hub, 3) != None || host_links.member(joiner.hub, 3) != None ||
-            host_links.connected(cl.root.hub, 3) {
-            fail("an uninvited host joined the roster")
-        }
-    }
-    let Invited(seed) = operator_ask(mut cl, InviteNode(3, pin, listen)) else {
-        fail("an invitation of a free node number was refused")
-    }
-    let rows: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
-    let Ok(row) = std.codec.decode(rows, seed.controller) else {
-        fail("the join seed carries no roster row")
-    }
-    if row.node != 0 || row.incarnation != 5 || seed.fleet_key != unhex(FLEET_PUBLIC) {
-        fail("the join seed is not the controller's row and the Fleet key")
-    }
-    let invited = host.mono_ns(clock)
-    loop {
-        move_step(mut cl, clock, random)
-        tick(mut joiner, clock)
-        if let Some(m) = host_links.member(cl.root.hub, 3) {
-            if m.status == Serving && m.incarnation == 8 && m.pin == pin && host_links.connected(
-                joiner.hub, 0) {
-                break
-            }
-        }
-        check_time(clock, invited, "the invited host did not join")
-    }
-    let other = result.unwrap(host_links.identity_pin(cl.spare_key))
-    let NotInvitable(3) = operator_ask(mut cl, InviteNode(3, other, listen)) else {
-        fail("a second invitation replaced the pin of a joined node")
-    }
-    let Invited(again) = operator_ask(mut cl, InviteNode(3, pin, listen)) else {
-        fail("the same invitation was refused")
-    }
-    if again != seed {
-        fail("the same invitation answered another seed")
     }
     move_done(take cl)
 }
@@ -1896,10 +1902,10 @@ fn fleet_cold_registration_is_host_scoped(network: Net, clock: Clock, random: Ra
     for _ in 0u64 .. 1200u64 {
         string.push(mut hub_name, "h")
     }
-    let facts: platform.operator.RegistrationFacts = RegisteredGroup(9u64, Some(
-        platform.operator.RegisteredParent(hub: take hub_name, param: "repos")))
-    let row = platform.operator.RegistrationRow(at: clone(key), version: 15u64, facts: Some(clone(
-        facts)))
+    let facts: platform.operator.RegistrationFacts = RegisteredGroup(9u64,
+        Some(platform.operator.RegisteredParent(hub: take hub_name, param: "repos")))
+    let row = platform.operator.RegistrationRow(at: clone(key), version: 15u64,
+        facts: Some(clone(facts)))
     let held = drain_of(cl, 1u64).held
     relay_registration(mut cl, clock, random, row)
     let start = host.mono_ns(clock)

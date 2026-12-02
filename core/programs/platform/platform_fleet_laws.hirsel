@@ -61,14 +61,13 @@ fn join_seed_under(key: Bytes, prefix: String) -> operator.Seed {
 @test
 fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let keyed = Settings(max_places: Some(2u64), idle_ms: Some(1000u64), operator: None,
-        restart: None, gc: None, places: None, edge_keks: Some(1u64),
-        fleet: None)
+        restart: None, gc: None, places: None, edge_keks: Some(1u64), fleet: None)
     let bare = rig(c, rnd, 2u64)
     expect(launches(bare, "certs@1") == 0u64 && is_none(wake_row(bare.h, "certs@1")),
         "certs: a host with no edge KEK holds or starts certs@1")
-    let r = rig_on(result.unwrap(store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings()))), rnd, launcher.fake(), keyed, Now(wall_ms: T0,
-        mono_ns: SECOND_NS))
+    let r = rig_on(result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
+        rnd, launcher.fake(), keyed, Now(wall_ms: T0, mono_ns: SECOND_NS))
     expect(launches(r, "certs@1") == 1u64, "certs: the first open did not start certs@1 once")
     let mut built_in = false
     for l in r.sent {
@@ -175,8 +174,9 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(unpinned && launches(r, "a") == before,
         "assignment: a host with no pinned fleet key accepted an assignment")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
-    let forged = match assign(mut r.h, Assignment(group: "a", place: 1u64, node: 7u64,
-        incarnation: 1u64, generation: 2u64), signed_a_7_1_1()) {
+    let forged = match assign(mut r.h,
+        Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+        signed_a_7_1_1()) {
         Error(Denied(_)) => true,
         _ => false
     }
@@ -198,8 +198,9 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(unplaced && launches(r, "a") == before,
         "assignment: a signature over the layout without its Place was accepted")
-    let other = match assign(mut r.h, Assignment(group: "a", place: 1u64, node: 8u64,
-        incarnation: 1u64, generation: 1u64), signed_a_8_1_1()) {
+    let other = match assign(mut r.h,
+        Assignment(group: "a", place: 1u64, node: 8u64, incarnation: 1u64, generation: 1u64),
+        signed_a_8_1_1()) {
         Error(Denied(_)) => true,
         _ => false
     }
@@ -213,15 +214,17 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     pump(mut r, take again)
     expect(launches(r, "a") == before + 1u64,
         "assignment: a replay of the same generation woke the group again")
-    let moved_place = match assigned(assign(mut r.h, Assignment(group: "a", place: 2u64, node: 7u64,
-        incarnation: 1u64, generation: 2u64), signed_a_place2_7_1_2())) {
+    let moved_place = match assigned(assign(mut r.h,
+        Assignment(group: "a", place: 2u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+        signed_a_place2_7_1_2())) {
         Place(recorded) => recorded == 1u64,
         _ => false
     }
     expect(moved_place, "assignment: a second Place for a group was not Place(1)")
     let b_before = launches(r, "b")
-    let shared = match assigned(assign(mut r.h, Assignment(group: "b", place: 1u64, node: 7u64,
-        incarnation: 1u64, generation: 1u64), signed_b_7_1_1())) {
+    let shared = match assigned(assign(mut r.h,
+        Assignment(group: "b", place: 1u64, node: 7u64, incarnation: 1u64, generation: 1u64),
+        signed_b_7_1_1())) {
         Place(recorded) => recorded == 1u64,
         _ => false
     }
@@ -240,8 +243,9 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(stale_boot,
         "assignment: a restarted host accepted an assignment signed for its previous incarnation")
-    let below = match assigned(assign(mut r2.h, Assignment(group: "a", place: 1u64, node: 7u64,
-        incarnation: 2u64, generation: 0u64), signed_a_7_2_0())) {
+    let below = match assigned(assign(mut r2.h,
+        Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 2u64, generation: 0u64),
+        signed_a_7_2_0())) {
         Stale(n) => n == 1u64,
         _ => false
     }
@@ -278,8 +282,9 @@ fn permit_claim() -> Bytes {
     }
     let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, mut raw, store.ClaimAuth(expect: Some(store.Claim(
-        epoch: 1u64, holder: take holder)), attempt: take attempt, class: Permit)))
+    result.unwrap(std.codec.encode(codec, mut raw, store.ClaimAuth(
+        expect: Some(store.Claim(epoch: 1u64, holder: take holder)), attempt: take attempt,
+        class: Permit)))
     raw
 }
 
@@ -404,8 +409,9 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // m's assignment consumes its reservation: m takes 1 slot, 2 are free.
     add(mut r, "m", "t")
     add(mut r, "a", "t")
-    let reqs = must(assign(mut r.h, Assignment(group: "m", place: 3u64, node: 7u64,
-        incarnation: 1u64, generation: 2u64), assign_m_2()), "assign m")
+    let reqs = must(assign(mut r.h,
+        Assignment(group: "m", place: 3u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+        assign_m_2()), "assign m")
     pump(mut r, take reqs)
     op_wake(mut r, "a")
     let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
@@ -430,18 +436,34 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
 /// oracle: RUNNER-SPEC §14.12. With `max_places` 3: a new host answers unenrolled at incarnation 1 with nothing held. After `EnrollAsk(7)`, m's assignment at generation 2 (which consumes m's 2 reserved slots and starts m) and a 1-slot reservation for n, the ledger is node 7, 1 place, 1 reserved slot, n at (generation 1, capacity 1) and m at (incarnation 1, generation 2). `EnrollAsk(8)` is `DeniedClass`. After a restart the answer is incarnation 2 with no reservation and m's assignment still at incarnation 1.
 @test
 fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 3u64)
+    let mut config = settings(Some(3u64), Some(1000u64))
+    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file:bucket.key")))
+    let mut r = rig_on(result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings()))), rnd, launcher.fake(), config,
+        Now(wall_ms: T0, mono_ns: SECOND_NS))
     let NodeAnswer(fresh) = observe_answer(mut r, NodeAsk) else {
         fail("node: no ledger from a new host")
     }
     expect(fresh.enrolled == None && fresh.incarnation == 1u64 && fresh.max_places == 3u64 &&
         fresh.places == 0u64 && fresh.reserved == 0u64 && list.len(fresh.reservations) == 0u64 &&
         list.len(fresh.assignments) == 0u64, "node: a new host does not read empty")
-    let NodeAnswer(named) = observe_answer(mut r, EnrollAsk(7u64, join_seed())) else {
+    let mut pin: Bytes = list.new()
+    list.fill(mut pin, 32, 1u8)
+    let sig = fleet_signed_by_key(rnd,
+        operator.enrollment_message(7, pin, operator.seed_digest(join_seed())))
+    let ErrorAnswer(DeniedClass, _) = observe_answer(mut r,
+        EnrollAsk(8, join_seed(), clone(pin), clone(sig))) else {
+        fail("catalog accepted an ID the controller did not sign")
+    }
+    let NodeAnswer(named) = observe_answer(mut r,
+        EnrollAsk(7u64, join_seed(), clone(pin), clone(sig))) else {
         fail("node: enrollment refused")
     }
     expect(named.enrolled == Some(7u64), "node: the enrollment answer names no node")
-    let other = match observe_answer(mut r, EnrollAsk(8u64, join_seed())) {
+    let other = match observe_answer(mut r, EnrollAsk(8u64, join_seed(), clone(pin),
+        fleet_signed_by_key(rnd,
+        operator.enrollment_message(8, pin, operator.seed_digest(join_seed()))))) {
         ErrorAnswer(DeniedClass, _) => true,
         _ => false
     }
@@ -449,8 +471,9 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(accepted(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2()))),
         "node: m gen 1 refused")
     add(mut r, "m", "t")
-    let reqs = must(assign(mut r.h, Assignment(group: "m", place: 3u64, node: 7u64,
-        incarnation: 1u64, generation: 2u64), assign_m_2()), "assign m")
+    let reqs = must(assign(mut r.h,
+        Assignment(group: "m", place: 3u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+        assign_m_2()), "assign m")
     pump(mut r, take reqs)
     let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
         capacity: 1u64)
@@ -467,7 +490,7 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
         ledger.assignments[0u64].place == 3u64 && ledger.assignments[0u64].incarnation == 1u64 &&
         ledger.assignments[0u64].generation == 2u64,
         "node: the ledger does not list m's assignment")
-    let mut r2 = restart(take r, 3u64)
+    let mut r2 = restart_with(take r, config)
     let NodeAnswer(reopened) = observe_answer(mut r2, NodeAsk) else {
         fail("node: no ledger after a restart")
     }
@@ -577,8 +600,8 @@ fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
         }
     }
     for directory in directories {
-        runner.register_challenge(directory, clone(string.as_bytes(LAW_TOKEN)), clone(
-            string.as_bytes(LAW_AUTHORIZATION)))
+        runner.register_challenge(directory, clone(string.as_bytes(LAW_TOKEN)),
+            clone(string.as_bytes(LAW_AUTHORIZATION)))
     }
     let mut body: Bytes = clone(b"\r\n\r\n")
     list.append(mut body, string.as_bytes(LAW_AUTHORIZATION))

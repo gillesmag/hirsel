@@ -12,7 +12,7 @@ from threading import Event
 from urllib.request import urlopen
 
 from fleet_deploy_delivery import (
-    address, assignment_key, descendants, group_spec, link_identity, pin_host,
+    address, assignment_key, controlling_host, descendants, enroll_host, place_host, group_spec, link_identity, pin_host,
     process, serving, submit_fixture, until,
 )
 from store_archive_server import ArchiveHandler, ArchiveServer, KEYS
@@ -77,12 +77,13 @@ def kill_child(host, pid):
 
 
 def run_case(hirsel, work, interrupt_close):
-    state, control = work / "host", work / "control"
+    state, control = work / "host", work / "controlling"
     state.mkdir(mode=0o700)
+    control.mkdir(mode=0o700)
     identity = control / "identity"
     link_identity(identity, "controller")
     assignment_key(identity)
-    host_pin = link_identity(state / "fleet", "host")
+    link_identity(state / "fleet", "host")
     (identity / "bucket.key").write_bytes(KEYS["reader"])
     (identity / "bucket.key").chmod(0o600)
     bucket_key = state / "bucket.key"
@@ -118,7 +119,8 @@ def run_case(hirsel, work, interrupt_close):
         control_env = dict(env, HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{bucket.server_port}",
                            HIRSEL_FLEET_BUCKET_REGION="us-east-1", HIRSEL_FLEET_BUCKET_NAME="drill",
                            HIRSEL_FLEET_BUCKET_PREFIX="fleet/", HIRSEL_FLEET_BUCKET_ACCESS="reader")
-        stack.enter_context(process([hirsel, "fleet", "control", "--state", control, "--node", "1",
+        catalog = stack.enter_context(controlling_host(hirsel, control, env))
+        stack.enter_context(process([hirsel, "fleet", "control", "--state", control,
                                      "--listen", controller_addr], control_env, control / "fleet.sock"))
         stack.callback(bucket.release_claim.set)
         stack.callback(bucket.pause_poll.clear)
@@ -127,9 +129,7 @@ def run_case(hirsel, work, interrupt_close):
         def run(*args):
             return json.loads(subprocess.check_output([hirsel, *args], env=env, text=True))
 
-        seed = run("fleet", "invite", "2", "--pin", host_pin, "--listen", host_addr, "--state",
-                   control, "--json")["seed"]
-        run("host", "enroll", "2", "--seed", seed, "--context", pin, "--json")
+        enroll_host(hirsel, state, control, host_addr, env)
 
         def helper():
             pids = [pid for pid, argv in descendants(host.pid) if argv[0].endswith("/fleet_janitor")]
@@ -155,12 +155,7 @@ def run_case(hirsel, work, interrupt_close):
                             "--context", str(pin), "--spec", str(spec), "--create", "--wait", "--json"], env=env)
 
         def deploy(name, number):
-            args = [hirsel, "fleet", "deploy", name, "--host", "2", "--place", str(number),
-                    "--state", control, "--wait=60s", "--json"]
-            def taken():
-                reply = subprocess.run(args, env=env, text=True, capture_output=True)
-                return reply.returncode == 0 and json.loads(reply.stdout)["outcome"] == "taken"
-            until(f"controller did not deliver {name}", taken)
+            place_host(control, catalog, name, number)
 
         def status(name):
             return run("status", "--group", name, "--context", pin, "--json")["result"]

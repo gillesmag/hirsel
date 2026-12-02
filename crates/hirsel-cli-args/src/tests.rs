@@ -337,3 +337,37 @@ fn bare_box_host_entrypoints() {
         }
     }
 }
+
+#[test]
+fn fleet_invite_uses_controller_allocated_identity() {
+    let parse = |args: &[&str]| crate::parse(args.iter().map(|word| (*word).to_owned()));
+    let Ok(Action::Invoke(crate::Invocation::Fleet(request))) = parse(&[
+        "fleet",
+        "invite",
+        "--state",
+        "ctl",
+        "--expires-at",
+        "123",
+        "--json",
+    ]) else {
+        panic!("fleet invite did not select the Fleet controller");
+    };
+    assert_eq!(request.command.name, "fleet invite");
+    assert!(request.positional.is_none());
+    for args in [
+        &[
+            "fleet",
+            "invite",
+            "8",
+            "--pin",
+            "abcd",
+            "--listen",
+            "127.0.0.1:99",
+        ][..],
+        &["fleet", "control", "--node", "8"],
+        &["host", "enroll", "8", "--seed", "abcd"],
+        &["fleet", "deploy", "group", "--place", "1", "--host", "8"],
+    ] {
+        assert!(parse(args).is_err(), "accepted retired arguments {args:?}");
+    }
+}
