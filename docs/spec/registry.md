@@ -160,13 +160,14 @@ audience depends on its claim profile's **audience mode**:
 
 Use the actual compact JWS ASCII bytes for `token_sha256`. Verify with the issuer's public
 JWKS over TLS and its pinned asymmetric algorithm allowlist, using `std.jwt.jwks_public` and
-`verify_jwt_public`. The registry holds each configured issuer's key set for a bounded
-time and fetches it off the sequencer loop, with at most one fetch in flight per issuer;
-submissions for that issuer wait on the fetch, and a read never does. A token whose kid is
-not in the held set refetches it at most once per refetch interval, and a token whose key is
-still not in the set gets the 503 refusal. Require an unambiguous key, issuer, the audience above, unexpired
-exp, valid nbf when present, iat no later than admission, and the profile's signed claims. No
-key URL or algorithm supplied by the token selects the trust policy.
+`verify_jwt_public`. The registry fetches each configured issuer's pinned JWKS at startup and
+refreshes it on a timer, with at most one fetch in flight per issuer. It uses the held keys
+until they expire. A submission can wait for an in-flight fetch if the registry has no
+current keys. Reads continue during refresh. A token whose kid is absent from the current
+keys gets the 503 refusal. Submissions never start a refresh. Require an unambiguous key,
+the pinned issuer, the audience above, unexpired exp, valid nbf when present, iat no later
+than admission, and the profile's signed claims. The registry selects the key URL and
+algorithms from its own configuration.
 
 ### Claim profiles
 
@@ -346,8 +347,10 @@ the last check passes**:
 6. Genesis lookups, for an unclaimed scope only.
 7. Frame sizes, P, and §2 compiler admission.
 
-Steps 1 to 3 do no I/O. **A submission whose proof fails at step 4 never reaches an outside
-lookup or a compile.**
+Steps 1 to 3 make no outbound requests. The decoder refuses at step 3 before it processes
+frames. The HTTP handler can discard the remaining body within its byte and time limits
+to deliver the refusal to clients that send the entire request before reading the reply.
+**A submission whose proof fails at step 4 never reaches a genesis lookup or a compile.**
 
 Quotas are admission policy derived from the committed logs. A count covers the committed
 entries whose `time` lies within the window ending at admission time, plus the submission:
