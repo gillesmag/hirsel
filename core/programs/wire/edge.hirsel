@@ -301,7 +301,7 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
 
 // Builds the fixture edge certificate set for `edge_feed_follows_catalog`: fixture CA rows
 // for web.test, web2.test and stream.test (until A8b wires `certs@1` rows into the ingress).
-fn fixture_edge_certs(c: Clock, r: Random) -> Option[std.https.Server] {
+fn fixture_edge_certs(c: Clock, r: Random) -> Option[std.https.Server] waits {
     let mut raw: Bytes = list.with_capacity(32)
     host.random(r, mut raw)
     let Ok(take kek) = secret.seal(take raw, "wrap") else {

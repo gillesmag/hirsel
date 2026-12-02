@@ -342,6 +342,7 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
         release: vec![4; 32],
         ready_ns: 1,
         read: Vec::new(),
+        describe: Vec::new(),
     };
     write_frame(&mut opened, &HostReply::Opened(ready)).unwrap();
     fs::write(work.join("opened"), opened).unwrap();
