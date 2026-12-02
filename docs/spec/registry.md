@@ -160,9 +160,11 @@ audience depends on its claim profile's **audience mode**:
 
 Use the actual compact JWS ASCII bytes for `token_sha256`. Verify with the issuer's public
 JWKS over TLS and its pinned asymmetric algorithm allowlist, using `std.jwt.jwks_public` and
-`verify_jwt_public`. The registry refreshes each configured issuer's key set on its own
-schedule; a submission never causes a key fetch, and a token whose key is not in the current
-set gets the 503 refusal. Require an unambiguous key, issuer, the audience above, unexpired
+`verify_jwt_public`. The registry holds each configured issuer's key set for a bounded
+time and fetches it off the sequencer loop, with at most one fetch in flight per issuer;
+submissions for that issuer wait on the fetch, and a read never does. A token whose kid is
+not in the held set refetches it at most once per refetch interval, and a token whose key is
+still not in the set gets the 503 refusal. Require an unambiguous key, issuer, the audience above, unexpired
 exp, valid nbf when present, iat no later than admission, and the profile's signed claims. No
 key URL or algorithm supplied by the token selects the trust policy.
 
