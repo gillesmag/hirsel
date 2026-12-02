@@ -789,10 +789,7 @@ pub unsafe fn finalizer_begin(context: &mut Context, pointer: std::ptr::NonNull<
     // SAFETY: the emitter supplies the live resource's uniquely owned metadata.
     let resource = unsafe { &mut *block::resource(pointer) };
     resource.previous_resource = context.active_resource;
-    resource.previous = Some(std::mem::replace(
-        &mut context.current,
-        resource.grant.take().unwrap(),
-    ));
+    resource.previous = Some(context.swap_funding(resource.grant.take().unwrap()));
     // SAFETY: the state stays alive through finalizer_end and field cleanup.
     context.active_resource = unsafe { block::resource(pointer) };
     context
@@ -818,7 +815,7 @@ pub unsafe fn finalizer_end(context: &mut Context, pointer: std::ptr::NonNull<u8
         drop(resource.cell.take());
     }
     context.current.handover(resource.creator);
-    context.current = resource.previous.take().unwrap();
+    context.swap_funding(resource.previous.take().unwrap());
     context.active_resource = resource.previous_resource;
     context.current.normalize();
     context.current.bind();

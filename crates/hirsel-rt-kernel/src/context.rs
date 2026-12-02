@@ -43,6 +43,13 @@ pub struct Context {
     pub site_owner: *const crate::cause_data::CauseData,
     // Contained allocations use the entry that carries their exact logical charge.
     pub(crate) allocation_custody: u8,
+    /// Open byte-bound depth, frozen at CONTEXT_BOUND_DEPTH (PACK-2 ABI >= 18).
+    pub bound_depth: usize,
+    /// Pointer to the active expanded domain's free-list head, frozen at
+    /// CONTEXT_LIMIT_FAST (PACK-2 ABI >= 18). Null until the first `limit_enter`
+    /// arms `unwind_bounds`, on domain transitions, and whenever observation or
+    /// testing hooks are compiled in.
+    pub(crate) limit_fast: *mut u8,
     pub run: *const crate::process::Config,
     /// The limit `stack_limit` returns to when the cleanup margin is restored.
     pub stack_floor: usize,
@@ -51,7 +58,6 @@ pub struct Context {
     owns_heap: bool,
     pub cancel_shield: usize,
     pub finalizing: usize,
-    pub bound_depth: usize,
     unwind_bounds: Option<fn(&mut Self)>,
     pub primary: Option<causes::OwnedCell>,
     pub causes: causes::Causes,
@@ -144,6 +150,8 @@ pub fn map_keys(key: &[u8; 16]) -> MapKeys {
 }
 
 const _: () = {
+    assert!(std::mem::offset_of!(Context, current) == abi_layout::CONTEXT_CURRENT_LIMIT);
+    assert!(std::mem::offset_of!(Context, events) == abi_layout::CONTEXT_EVENTS);
     assert!(std::mem::offset_of!(Context, map_fast_salt) == abi_layout::CONTEXT_MAP_FAST_SALT);
     assert!(std::mem::offset_of!(Context, heap_heads) == abi_layout::CONTEXT_HEAP_HEADS);
     assert!(std::mem::offset_of!(Context, execution) == abi_layout::CONTEXT_EXECUTION);
@@ -153,6 +161,8 @@ const _: () = {
     assert!(
         std::mem::offset_of!(Context, allocation_custody) == abi_layout::CONTEXT_ALLOCATION_CUSTODY
     );
+    assert!(std::mem::offset_of!(Context, bound_depth) == abi_layout::CONTEXT_BOUND_DEPTH);
+    assert!(std::mem::offset_of!(Context, limit_fast) == abi_layout::CONTEXT_LIMIT_FAST);
 };
 
 impl Context {
@@ -290,6 +300,7 @@ impl Context {
             cancel_shield: 0,
             finalizing: 0,
             bound_depth: 0,
+            limit_fast: std::ptr::null_mut(),
             unwind_bounds: None,
             primary: None,
             causes: causes::Causes::default(),
@@ -311,9 +322,17 @@ impl Context {
         }
     }
 
+    /// Replace the active funding domain and invalidate the cached fast-path pointer.
+    #[inline]
+    pub fn swap_funding(&mut self, next: Funding) -> Funding {
+        self.limit_fast = std::ptr::null_mut();
+        std::mem::replace(&mut self.current, next)
+    }
+
     #[cfg(feature = "testing")]
     pub fn reset_test_limit(&mut self, bytes: u64) {
-        self.current = self.current.new_root(bytes);
+        let next = self.current.new_root(bytes);
+        self.swap_funding(next);
         self.root_limit = bytes;
         self.current.bind();
     }
@@ -388,9 +407,20 @@ impl Context {
         Ok(())
     }
 
+    #[inline(always)]
     fn entered_bound(&mut self) {
         self.bound_depth = self.bound_depth.wrapping_add(1);
         self.unwind_bounds = Some(Self::unwind_bounds);
+        #[cfg(not(any(
+            feature = "prof",
+            feature = "record",
+            feature = "unit-check",
+            feature = "testing",
+            feature = "charge-observation"
+        )))]
+        {
+            self.limit_fast = self.current.fast_scope_ptr();
+        }
     }
 
     fn unwind_bounds(&mut self) {

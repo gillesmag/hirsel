@@ -142,7 +142,11 @@ impl Function<'_, '_, '_> {
             return Ok(());
         }
         if !self.contain.plan.left.contains(&self.contain.row) {
-            self.c_call(name, &[P], &[], &[self.context])?;
+            if name == hirsel_core_limit_exit {
+                self.limit_exit_fast()?;
+            } else {
+                self.c_call(name, &[P], &[], &[self.context])?;
+            }
             return Ok(());
         }
         let slot = self.contain.leave_credit.unwrap();
@@ -158,7 +162,11 @@ impl Function<'_, '_, '_> {
         self.b.ins().stack_store(types::I64, rest, slot, 0);
         self.b.ins().jump(done, &[]);
         self.b.switch_to_block(own);
-        self.c_call(name, &[P], &[], &[self.context])?;
+        if name == hirsel_core_limit_exit {
+            self.limit_exit_fast()?;
+        } else {
+            self.c_call(name, &[P], &[], &[self.context])?;
+        }
         self.b.ins().jump(done, &[]);
         self.b.switch_to_block(done);
         Ok(())

@@ -974,10 +974,7 @@ impl FunctionEmitter<'_> {
                 } else if self.empty_bounds.enters.contains(&admitted) {
                     self.empty_bound(&n)
                 } else {
-                    let (p, room) =
-                        self.allocation(hirsel_core_limit_enter, &[ptr(CONTEXT), word(n)]);
-                    let yes = self.cmp(Predicate::Ne, &Type::Ptr, &p, &Value::Null);
-                    (self.zext(&Type::I1, &yes, &Type::I8), room)
+                    self.limit_enter_fast(&n)
                 };
                 self.put(admitted, &yes);
                 self.put(available, &room);

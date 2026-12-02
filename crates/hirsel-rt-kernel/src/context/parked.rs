@@ -352,6 +352,7 @@ impl Custody {
             cancel_shield: scopes.cancel_shield,
             finalizing: scopes.finalizing,
             bound_depth: scopes.bound_depth,
+            limit_fast: ptr::null_mut(),
             unwind_bounds: scopes.unwind_bounds,
             primary: self.primary,
             causes: scopes.causes,

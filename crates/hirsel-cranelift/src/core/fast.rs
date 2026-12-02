@@ -22,6 +22,165 @@ impl Function<'_, '_, '_> {
     pub fn current_limit(&mut self) -> Value {
         self.load_word(self.context, memory_layout::CONTEXT_CURRENT_LIMIT)
     }
+    pub fn limit_enter_fast(&mut self, bytes: Value) -> Result<(Value, Value)> {
+        if self.observe_charge || self.testing {
+            let values = self.c_call(
+                hirsel_core_limit_enter,
+                &[P, U],
+                &[P, U, U],
+                &[self.context, bytes],
+            )?;
+            let ok = self.b.ins().icmp_imm_s(IntCC::NotEqual, values[0], 0);
+            return Ok((ok, values[2]));
+        }
+        let check_slot = self.b.create_block();
+        let check_room = self.b.create_block();
+        let fast = self.b.create_block();
+        let slow = self.cold_block();
+        let done = self.b.create_block();
+        self.b.append_block_param(done, types::I8);
+        self.b.append_block_param(done, types::I64);
+
+        let fast_ptr = self.load_word(self.context, memory_layout::CONTEXT_LIMIT_FAST);
+        self.b.ins().brif(fast_ptr, check_slot, &[], slow, &[]);
+
+        self.b.switch_to_block(check_slot);
+        let slot = self.load_word(fast_ptr, memory_layout::LIMIT_FAST_FREE);
+        self.b.ins().brif(slot, check_room, &[], slow, &[]);
+
+        self.b.switch_to_block(check_room);
+        let parent = self.current_limit();
+        let available = self.load_word(parent, memory_layout::LIMIT_AVAILABLE);
+        let fits = self
+            .b
+            .ins()
+            .icmp(IntCC::UnsignedLessThanOrEqual, bytes, available);
+        self.b.ins().brif(fits, fast, &[], slow, &[]);
+
+        self.b.switch_to_block(fast);
+        let left = self.b.ins().isub(available, bytes);
+        self.store_word(parent, memory_layout::LIMIT_AVAILABLE, left);
+        let slot_state = self.load_word(slot, memory_layout::SLOT_STATE);
+        let next_free = self.load_word(slot_state, memory_layout::SLOT_STATE_NEXT_FREE);
+        self.store_word(fast_ptr, memory_layout::LIMIT_FAST_FREE, next_free);
+        self.store_word(slot, memory_layout::LIMIT_AVAILABLE, bytes);
+        let parent_state = self.load_word(parent, memory_layout::SLOT_STATE);
+        let owner = self.load_word(parent_state, memory_layout::SLOT_STATE_OWNER);
+        let inbox = self.load_word(parent_state, memory_layout::SLOT_STATE_INBOX);
+        let inbox_refs = self.load_word(inbox, memory_layout::INBOX_REFERENCES);
+        let inbox_refs = self.b.ins().iadd_imm(inbox_refs, 1);
+        self.store_word(inbox, memory_layout::INBOX_REFERENCES, inbox_refs);
+        self.store_word(slot_state, memory_layout::SLOT_STATE_OWNER, owner);
+        self.store_word(slot_state, memory_layout::SLOT_STATE_CAPACITY, bytes);
+        self.store_word(slot_state, memory_layout::SLOT_STATE_LIVE_PARENT, parent);
+        self.store_word(slot_state, memory_layout::SLOT_STATE_INBOX, inbox);
+        let zero64 = self.b.ins().iconst(types::I64, 0);
+        self.store_word(slot_state, memory_layout::SLOT_STATE_PARENT, zero64);
+        self.store_word(slot_state, memory_layout::SLOT_STATE_NEXT_FREE, zero64);
+        let zero32 = self.b.ins().iconst(types::I32, 0);
+        self.b.ins().store(
+            Flags::trusted(),
+            zero32,
+            slot_state,
+            memory_layout::SLOT_STATE_RANK as i32,
+        );
+        self.store_word(self.context, memory_layout::CONTEXT_CURRENT_LIMIT, slot);
+        let depth = self.load_word(self.context, memory_layout::CONTEXT_BOUND_DEPTH);
+        let depth = self.b.ins().iadd_imm(depth, 1);
+        self.store_word(self.context, memory_layout::CONTEXT_BOUND_DEPTH, depth);
+        let one8 = self.b.ins().iconst(types::I8, 1);
+        self.b.ins().jump(done, &[one8.into(), zero64.into()]);
+
+        self.b.switch_to_block(slow);
+        let values = self.c_call(
+            hirsel_core_limit_enter,
+            &[P, U],
+            &[P, U, U],
+            &[self.context, bytes],
+        )?;
+        let ok = self.b.ins().icmp_imm_s(IntCC::NotEqual, values[0], 0);
+        self.b.ins().jump(done, &[ok.into(), values[2].into()]);
+
+        self.b.switch_to_block(done);
+        let params = self.b.block_params(done);
+        Ok((params[0], params[1]))
+    }
+    pub fn limit_exit_fast(&mut self) -> Result<()> {
+        if self.observe_charge || self.testing {
+            self.c_call(hirsel_core_limit_exit, &[P], &[], &[self.context])?;
+            return Ok(());
+        }
+        let check_cap = self.b.create_block();
+        let check_parent = self.b.create_block();
+        let check_parent_union = self.b.create_block();
+        let check_children = self.b.create_block();
+        let check_inbox = self.b.create_block();
+        let fast = self.b.create_block();
+        let slow = self.cold_block();
+        let done = self.b.create_block();
+
+        let fast_ptr = self.load_word(self.context, memory_layout::CONTEXT_LIMIT_FAST);
+        self.b.ins().brif(fast_ptr, check_cap, &[], slow, &[]);
+
+        self.b.switch_to_block(check_cap);
+        let old = self.current_limit();
+        let old_state = self.load_word(old, memory_layout::SLOT_STATE);
+        let refs = self.load_word(old_state, memory_layout::SLOT_STATE_REFS);
+        let sole_ref = self.b.ins().icmp_imm_s(IntCC::Equal, refs, 1);
+        let avail = self.load_word(old, memory_layout::LIMIT_AVAILABLE);
+        let cap = self.load_word(old_state, memory_layout::SLOT_STATE_CAPACITY);
+        let full = self.b.ins().icmp(IntCC::Equal, avail, cap);
+        let empty = self.b.ins().band(sole_ref, full);
+        self.b.ins().brif(empty, check_parent, &[], slow, &[]);
+
+        self.b.switch_to_block(check_parent);
+        let parent = self.load_word(old_state, memory_layout::SLOT_STATE_LIVE_PARENT);
+        self.b
+            .ins()
+            .brif(parent, check_parent_union, &[], slow, &[]);
+
+        self.b.switch_to_block(check_parent_union);
+        let parent_state = self.load_word(parent, memory_layout::SLOT_STATE);
+        let parent_union = self.load_word(parent_state, memory_layout::SLOT_STATE_PARENT);
+        self.b
+            .ins()
+            .brif(parent_union, slow, &[], check_children, &[]);
+
+        self.b.switch_to_block(check_children);
+        let children = self.load_word(old_state, memory_layout::SLOT_STATE_CHILDREN);
+        self.b.ins().brif(children, slow, &[], check_inbox, &[]);
+
+        self.b.switch_to_block(check_inbox);
+        let inbox = self.load_word(old_state, memory_layout::SLOT_STATE_INBOX);
+        let inbox_refs = self.load_word(inbox, memory_layout::INBOX_REFERENCES);
+        let stays_live = self
+            .b
+            .ins()
+            .icmp_imm_s(IntCC::UnsignedGreaterThan, inbox_refs, 1);
+        self.b.ins().brif(stays_live, fast, &[], slow, &[]);
+
+        self.b.switch_to_block(fast);
+        let inbox_refs = self.b.ins().iadd_imm(inbox_refs, -1);
+        self.store_word(inbox, memory_layout::INBOX_REFERENCES, inbox_refs);
+        let free_head = self.load_word(fast_ptr, memory_layout::LIMIT_FAST_FREE);
+        self.store_word(old_state, memory_layout::SLOT_STATE_NEXT_FREE, free_head);
+        self.store_word(fast_ptr, memory_layout::LIMIT_FAST_FREE, old);
+        self.store_word(self.context, memory_layout::CONTEXT_CURRENT_LIMIT, parent);
+        let parent_avail = self.load_word(parent, memory_layout::LIMIT_AVAILABLE);
+        let parent_avail = self.b.ins().iadd(parent_avail, avail);
+        self.store_word(parent, memory_layout::LIMIT_AVAILABLE, parent_avail);
+        let depth = self.load_word(self.context, memory_layout::CONTEXT_BOUND_DEPTH);
+        let depth = self.b.ins().iadd_imm(depth, -1);
+        self.store_word(self.context, memory_layout::CONTEXT_BOUND_DEPTH, depth);
+        self.b.ins().jump(done, &[]);
+
+        self.b.switch_to_block(slow);
+        self.c_call(hirsel_core_limit_exit, &[P], &[], &[self.context])?;
+        self.b.ins().jump(done, &[]);
+
+        self.b.switch_to_block(done);
+        Ok(())
+    }
     fn cold_block(&mut self) -> ir::Block {
         let block = self.b.create_block();
         self.b.set_cold_block(block);

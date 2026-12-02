@@ -114,6 +114,25 @@ pub const CONTEXT_MAP_STRONG_KEY: usize = 96;
 pub const CONTEXT_SITE_OWNER: usize = 128;
 /// Nonzero selects the charge-carrying allocator for contained execution.
 pub const CONTEXT_ALLOCATION_CUSTODY: usize = 136;
+/// Frozen reusable-slot byte-bound fast path offsets (PACK-2 ABI >= 18).
+/// `CONTEXT_LIMIT_FAST` is null until `hirsel_core_limit_enter` arms
+/// `unwind_bounds` and caches the expanded domain's free-list head, and stays
+/// null whenever `prof`, `record`, `unit-check`, `testing` or
+/// `charge-observation` is compiled in.
+pub const CONTEXT_BOUND_DEPTH: usize = 144;
+pub const CONTEXT_LIMIT_FAST: usize = 152;
+pub const SLOT_STATE: usize = 24;
+pub const LIMIT_FAST_FREE: usize = 0;
+pub const SLOT_STATE_CHILDREN: usize = 0;
+pub const SLOT_STATE_OWNER: usize = 8;
+pub const SLOT_STATE_CAPACITY: usize = 16;
+pub const SLOT_STATE_LIVE_PARENT: usize = 24;
+pub const SLOT_STATE_INBOX: usize = 32;
+pub const SLOT_STATE_REFS: usize = 40;
+pub const SLOT_STATE_PARENT: usize = 48;
+pub const SLOT_STATE_NEXT_FREE: usize = 56;
+pub const SLOT_STATE_RANK: usize = 64;
+pub const INBOX_REFERENCES: usize = 0;
 // MEM-30: while a step bound is current the window at CONTEXT_STEPS holds at
 // most one slice; with none current it starts at 2^62. A larger word means no
 // bound is current.

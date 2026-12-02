@@ -62,8 +62,15 @@ impl Payer {
             .operations
             .slot(self.local().addr(), available);
     }
+    #[inline(always)]
     pub(super) fn links(self) -> *mut Links {
         self.slot().state().links.get()
+    }
+    /// # Safety
+    /// This payer's domain is already expanded.
+    #[inline(always)]
+    pub(super) unsafe fn links_expanded(self) -> *mut Links {
+        unsafe { self.slot().state_expanded().links.get() }
     }
     #[inline(always)]
     pub fn canonical(self) -> Self {

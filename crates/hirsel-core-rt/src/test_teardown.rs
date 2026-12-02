@@ -59,7 +59,7 @@ pub unsafe extern "C" fn hirsel_core_test_db_teardown(
     // step bounds while preserving the task's primary cause cell.
     let budget = ctx.root_limit.max(128 * 1024 * 1024);
     let teardown_funding = hirsel_rt_kernel::limit::Scheduler::root(budget);
-    let previous_funding = std::mem::replace(&mut ctx.current, teardown_funding);
+    let previous_funding = ctx.swap_funding(teardown_funding);
     ctx.current.bind();
     let previous_steps = ctx.steps;
     let previous_step_bounds = std::mem::take(&mut ctx.step_bounds);
@@ -74,7 +74,7 @@ pub unsafe extern "C" fn hirsel_core_test_db_teardown(
     ctx.cancel_shield -= 1;
     ctx.step_bounds = previous_step_bounds;
     ctx.steps = previous_steps;
-    let used_funding = std::mem::replace(&mut ctx.current, previous_funding);
+    let used_funding = ctx.swap_funding(previous_funding);
     ctx.current.bind();
     drop(used_funding);
     status

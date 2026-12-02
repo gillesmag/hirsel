@@ -104,7 +104,11 @@ impl FunctionEmitter<'_> {
             return;
         }
         if !self.contain.left.contains(&self.row) {
-            self.runtime_void(name, &[ptr(CONTEXT)]);
+            if name == hirsel_core_limit_exit {
+                self.limit_exit_fast();
+            } else {
+                self.runtime_void(name, &[ptr(CONTEXT)]);
+            }
             return;
         }
         let credit = self.load(&Type::I64, &CREDIT.into(), 8);
@@ -121,7 +125,11 @@ impl FunctionEmitter<'_> {
         self.store(&Type::I64, &rest, &CREDIT.into(), 8);
         self.br(done);
         self.block(own);
-        self.runtime_void(name, &[ptr(CONTEXT)]);
+        if name == hirsel_core_limit_exit {
+            self.limit_exit_fast();
+        } else {
+            self.runtime_void(name, &[ptr(CONTEXT)]);
+        }
         self.br(done);
         self.block(done);
     }

@@ -26,6 +26,32 @@ impl FullSlot {
     }
 }
 
+impl SlotState {
+    pub(super) fn vacant(_id: usize) -> Self {
+        Self {
+            children: Default::default(),
+            links: UnsafeCell::new(Links {
+                live: Live::EMPTY,
+                refs: 1,
+                parent: None,
+                next_free: None,
+                rank: 0,
+                #[cfg(any(feature = "unit-check", feature = "testing"))]
+                occupied: false,
+                #[cfg(feature = "record")]
+                ordinal: 0,
+            }),
+            pending: AtomicU64::new(0),
+            pending_zeros: AtomicUsize::new(0),
+            next_pending: UnsafeCell::new(None),
+            queue: UnsafeCell::new(Queue::EMPTY),
+            handover: Cell::new(None),
+            #[cfg(feature = "unit-check")]
+            id: _id,
+        }
+    }
+}
+
 impl Slot {
     fn new(domain: NonNull<Domain>, capacity: u64) -> Self {
         Self {
@@ -39,17 +65,27 @@ impl Slot {
     }
 
     /// Called under this Unit's custody or the closed mailbox's retirement lock.
+    #[inline(always)]
     pub(super) fn state(&self) -> &SlotState {
         let domain = unsafe { self.domain.as_ref() };
-        if std::ptr::eq(self, domain.first.get()) {
+        if domain.compact() {
             &domain.expanded().first
         } else {
-            // SAFETY: bind installed this pointer before publishing the nested slot.
+            // SAFETY: bind (or expand for domain.first) installed this pointer.
             unsafe { self.detail.get().state.as_ref() }
         }
     }
+
+    /// # Safety
+    /// This slot's domain is already expanded, so `detail.state` is installed
+    /// even for `domain.first`.
+    #[inline(always)]
+    pub(super) unsafe fn state_expanded(&self) -> &SlotState {
+        unsafe { self.detail.get().state.as_ref() }
+    }
 }
 
+#[repr(C)]
 pub(super) struct Expanded {
     pub(super) forest: UnsafeCell<Forest>,
     pub(super) remote: UnsafeCell<Remote>,
@@ -73,9 +109,62 @@ const DOMAIN_SIZE: usize = match (size_of::<Mutex<()>>(), align_of::<Mutex<()>>(
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Domain>() == DOMAIN_SIZE);
 
+const _: () = {
+    assert!(std::mem::offset_of!(Funding, payer) == 0);
+    assert!(size_of::<Funding>() == size_of::<*mut Slot>());
+    assert!(std::mem::offset_of!(Slot, local) == abi_layout::LIMIT_AVAILABLE);
+    assert!(std::mem::offset_of!(Slot, domain) == abi_layout::SLOT_DOMAIN);
+    assert!(std::mem::offset_of!(Slot, detail) == abi_layout::SLOT_STATE);
+    assert!(std::mem::offset_of!(Domain, pending) == abi_layout::DOMAIN_PENDING);
+    assert!(std::mem::offset_of!(Forest, free) == abi_layout::LIMIT_FAST_FREE);
+    assert!(std::mem::offset_of!(SlotState, children) == abi_layout::SLOT_STATE_CHILDREN);
+    assert!(
+        std::mem::offset_of!(SlotState, links)
+            + std::mem::offset_of!(Links, live)
+            + std::mem::offset_of!(Live, owner)
+            == abi_layout::SLOT_STATE_OWNER
+    );
+    assert!(
+        std::mem::offset_of!(SlotState, links)
+            + std::mem::offset_of!(Links, live)
+            + std::mem::offset_of!(Live, capacity)
+            == abi_layout::SLOT_STATE_CAPACITY
+    );
+    assert!(
+        std::mem::offset_of!(SlotState, links)
+            + std::mem::offset_of!(Links, live)
+            + std::mem::offset_of!(Live, parent)
+            == abi_layout::SLOT_STATE_LIVE_PARENT
+    );
+    assert!(
+        std::mem::offset_of!(SlotState, links)
+            + std::mem::offset_of!(Links, live)
+            + std::mem::offset_of!(Live, inbox)
+            == abi_layout::SLOT_STATE_INBOX
+    );
+    assert!(
+        std::mem::offset_of!(SlotState, links) + std::mem::offset_of!(Links, refs)
+            == abi_layout::SLOT_STATE_REFS
+    );
+    assert!(
+        std::mem::offset_of!(SlotState, links) + std::mem::offset_of!(Links, parent)
+            == abi_layout::SLOT_STATE_PARENT
+    );
+    assert!(
+        std::mem::offset_of!(SlotState, links) + std::mem::offset_of!(Links, next_free)
+            == abi_layout::SLOT_STATE_NEXT_FREE
+    );
+    assert!(
+        std::mem::offset_of!(SlotState, links) + std::mem::offset_of!(Links, rank)
+            == abi_layout::SLOT_STATE_RANK
+    );
+    assert!(std::mem::offset_of!(Inbox, references) == abi_layout::INBOX_REFERENCES);
+};
+
 impl Domain {
     pub(super) fn initial_capacity(&self) -> u64 {
-        // SAFETY: only a nested slot replaces its capacity with a state pointer.
+        // SAFETY: every caller reads this before expansion replaces the root's
+        // capacity with a state pointer.
         unsafe { (*self.first.get()).detail.get().capacity }
     }
 
@@ -88,11 +177,22 @@ impl Domain {
 
     #[inline(always)]
     pub(super) fn expanded(&self) -> &Expanded {
-        self.extra.get_or_init(|| self.expand())
+        self.extra
+            .get()
+            .map(Box::as_ref)
+            .unwrap_or_else(|| self.expand())
+    }
+
+    /// # Safety
+    /// The domain is already expanded (`!self.compact()`).
+    #[inline(always)]
+    pub(super) unsafe fn expanded_unchecked(&self) -> &Expanded {
+        debug_assert!(self.extra.get().is_some());
+        unsafe { self.extra.get().unwrap_unchecked() }
     }
 
     #[cold]
-    fn expand(&self) -> Box<Expanded> {
+    fn expand(&self) -> &Expanded {
         let root = NonNull::new(self.first.get()).unwrap();
         let first = SlotState::vacant(0);
         // With one root, only handles and zero charges hold structural pins.
@@ -110,11 +210,11 @@ impl Domain {
             {
                 links.occupied = true;
             }
-            Box::new(Expanded {
+            let boxed = Box::new(Expanded {
                 forest: UnsafeCell::new(Forest {
+                    free: None,
                     first: root,
                     slots: Default::default(),
-                    free: None,
                     retired_bytes: 0,
                     zeros: self.zeros.get(),
                     #[cfg(any(feature = "unit-check", feature = "testing"))]
@@ -129,7 +229,14 @@ impl Domain {
                 reap_inboxes: Cell::new(None),
                 #[cfg(feature = "record")]
                 made: Cell::new(1),
-            })
+            });
+            // Install the box before taking a pointer into it. Expansion and
+            // published slot state are both under the same exclusive custody.
+            let expanded = self.extra.get_or_init(|| boxed);
+            (*self.first.get()).detail.set(SlotDetail {
+                state: NonNull::from(&expanded.first),
+            });
+            expanded
         }
     }
 

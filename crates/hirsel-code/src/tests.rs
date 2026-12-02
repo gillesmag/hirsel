@@ -17,7 +17,6 @@ unsafe impl Signature for Other {
 }
 
 const IDENTITY: ContentHash = ContentHash([0xaa; 32]);
-const ABI: ContentHash = ContentHash([1; 32]);
 
 extern "C" fn double(x: u64) -> u64 {
     2 * x
@@ -85,7 +84,7 @@ fn image(k: u64) -> hirsel_mod::Image {
             target: TARGET,
             backend: Backend::Cranelift,
             policy: 0,
-            abi: ABI,
+            abi: hirsel_mod::abi(),
             compiler: ContentHash([2; 32]),
             coreir: ContentHash([k as u8; 32]),
             text_align: 64,
@@ -116,7 +115,7 @@ fn image(k: u64) -> hirsel_mod::Image {
 
 fn config() -> Config {
     Config {
-        abi: ABI,
+        abi: hirsel_mod::abi(),
         policy: 0,
         mask: Mask::PURE,
         band_bytes: 16 << 20,
@@ -353,8 +352,12 @@ fn a_loaded_entry_runs_and_a_refused_module_installs_nothing() {
         assert_eq!(loader.installed(), before);
         refusal
     };
+    let abi17 = ContentHash::of_parts(
+        "hirsel.mod-abi.v1",
+        [&17u32.to_le_bytes()[..], &hirsel_mod::rows_digest().0],
+    );
     assert_eq!(
-        refused(&|image| image.header.abi = ContentHash([7; 32]), &loader),
+        refused(&|image| image.header.abi = abi17, &loader),
         Some(Refusal::Mismatch("abi"))
     );
     assert_eq!(

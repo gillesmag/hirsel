@@ -36,6 +36,7 @@ use root::{Expanded, FullSlot};
 mod operations;
 pub use operations::Operations;
 
+#[repr(C)]
 #[derive(Clone, Copy)]
 struct Live {
     owner: u64,
@@ -53,13 +54,14 @@ impl Live {
 }
 // Shared routing and lifetime data is separate from the ABI balances. A
 // foreign commit can inspect links or change pins while the owner debits.
+#[repr(C)]
 struct Links {
+    live: Live,
     refs: usize,
     // The union edge owns a pin, just like the lexical parent in Live.
     parent: Option<Payer>,
-    rank: u32,
-    live: Live,
     next_free: Option<NonNull<Slot>>,
+    rank: u32,
     #[cfg(any(feature = "unit-check", feature = "testing"))]
     occupied: bool,
     /// The record's limit ordinal in its unit's recording (recording.md).
@@ -75,14 +77,15 @@ pub struct Slot {
     detail: Cell<SlotDetail>,
 }
 
-// The embedded root stores its capacity. Every other published slot stores
-// the address of its routing state in the same pinned page.
+// The embedded root stores its capacity while compact, and the address of its
+// routing state once expanded. Every nested slot stores its routing state.
 #[derive(Clone, Copy)]
 union SlotDetail {
     capacity: u64,
     state: NonNull<SlotState>,
 }
 
+#[repr(C)]
 struct SlotState {
     children: UnsafeCell<Option<std::sync::Arc<DomainPool>>>,
     links: UnsafeCell<Links>,
@@ -95,41 +98,13 @@ struct SlotState {
     #[cfg(feature = "unit-check")]
     id: usize,
 }
-const _: () = assert!(std::mem::offset_of!(Slot, local) == abi_layout::LIMIT_AVAILABLE);
-const _: () = assert!(std::mem::offset_of!(Slot, domain) == abi_layout::SLOT_DOMAIN);
-const _: () = assert!(std::mem::offset_of!(Domain, pending) == abi_layout::DOMAIN_PENDING);
-
-impl SlotState {
-    fn vacant(_id: usize) -> Self {
-        Self {
-            children: Default::default(),
-            links: UnsafeCell::new(Links {
-                refs: 1,
-                parent: None,
-                rank: 0,
-                live: Live::EMPTY,
-                next_free: None,
-                #[cfg(any(feature = "unit-check", feature = "testing"))]
-                occupied: false,
-                #[cfg(feature = "record")]
-                ordinal: 0,
-            }),
-            pending: AtomicU64::new(0),
-            pending_zeros: AtomicUsize::new(0),
-            next_pending: UnsafeCell::new(None),
-            queue: UnsafeCell::new(Queue::EMPTY),
-            handover: Cell::new(None),
-            #[cfg(feature = "unit-check")]
-            id: _id,
-        }
-    }
-}
-
+#[repr(C)]
 struct Forest {
+    // Frozen at LIMIT_FAST_FREE (offset 0) for inline reusable-slot fast paths.
+    free: Option<NonNull<Slot>>,
     // Points to the first slot in the same domain allocation.
     first: NonNull<Slot>,
     slots: crate::limit::SlotPages<FullSlot>,
-    free: Option<NonNull<Slot>>,
     // Read/written only after the last local handle retires.
     retired_bytes: u64,
     zeros: usize,
@@ -213,16 +188,18 @@ impl Forest {
         unsafe { FullSlot::bind(full) }
     }
 
+    #[inline(always)]
     fn pop_vacant(&mut self) -> Option<NonNull<Slot>> {
         let slot = self.free?;
         // SAFETY: the running owner uniquely owns each vacant slot.
-        self.free = unsafe { (*slot.as_ref().state().links.get()).next_free };
+        self.free = unsafe { (*slot.as_ref().state_expanded().links.get()).next_free };
         Some(slot)
     }
 
+    #[inline(always)]
     fn return_vacant(&mut self, slot: NonNull<Slot>) {
         // SAFETY: the caller transfers this unoccupied slot's lease.
-        unsafe { (*slot.as_ref().state().links.get()).next_free = self.free };
+        unsafe { (*slot.as_ref().state_expanded().links.get()).next_free = self.free };
         self.free = Some(slot);
     }
 
@@ -235,7 +212,7 @@ impl Forest {
     fn initialize(slot: NonNull<Slot>, live: Live) -> Payer {
         // SAFETY: the free list transfers its sole pin; charge and union rank are zero.
         unsafe { (*slot.as_ref().local.get()).available = live.capacity };
-        let r = unsafe { &mut *slot.as_ref().state().links.get() };
+        let r = unsafe { &mut *slot.as_ref().state_expanded().links.get() };
         r.parent = None;
         r.rank = 0;
         r.next_free = None;
@@ -766,18 +743,43 @@ impl Funding {
             }
         }
     }
+    /// Pointer to this domain's expanded free-list head, for the inline
+    /// reusable-slot fast path. Only called after entering a bound (so the
+    /// domain is already expanded).
+    #[cfg(not(any(
+        feature = "prof",
+        feature = "record",
+        feature = "unit-check",
+        feature = "testing",
+        feature = "charge-observation"
+    )))]
     #[inline(always)]
+    pub(crate) fn fast_scope_ptr(&self) -> *mut u8 {
+        // SAFETY: an active nested bound guarantees the domain is expanded.
+        let exp = unsafe { self.payer.get().slot().domain.as_ref().expanded_unchecked() };
+        exp.forest.get().cast()
+    }
     /// # Safety
-    /// The slot is the unmodified head returned by this funding domain.
+    /// `slot` is the unmodified head returned by `self.reusable_slot()`.
+    #[inline(always)]
     pub unsafe fn enter_reused(&mut self, bytes: u64, slot: NonNull<Slot>) -> Result<(), Capacity> {
-        let live = self.reserve_scope(bytes)?;
-        let domain = self.payer.get().slot().domain;
-        // SAFETY: the running owner has custody of its domain's free list.
+        self.debit_scope(bytes)?;
+        let parent = self.payer.get();
+        // SAFETY: `reusable_slot` proved the domain is already expanded, so
+        // every slot (including `domain.first`) has its `SlotState` in `detail`.
         unsafe {
-            (*domain.as_ref().expanded().forest.get()).free =
-                (*slot.as_ref().state().links.get()).next_free
-        };
-        self.payer.set(Forest::initialize(slot, live));
+            let source = (*parent.links_expanded()).live;
+            let live = Live {
+                owner: source.owner,
+                inbox: source.inbox,
+                capacity: bytes,
+                parent: Some(parent),
+            };
+            let domain = parent.slot().domain;
+            let forest = &mut *domain.as_ref().expanded_unchecked().forest.get();
+            forest.free = (*slot.as_ref().state_expanded().links.get()).next_free;
+            self.payer.set(Forest::initialize(slot, live));
+        }
         Ok(())
     }
     #[inline(always)]
@@ -789,8 +791,9 @@ impl Funding {
         if (links.refs != 1 || available != links.live.capacity) && !self.withdraw_cells() {
             return self.exit_survivors();
         }
-        // SAFETY: lexical parent identities are untagged, retained slot pointers.
-        if unsafe { (*parent.unwrap().links()).parent.is_some() } {
+        // SAFETY: lexical parent identities are untagged, retained slot pointers
+        // in the same expanded domain.
+        if unsafe { (*parent.unwrap().links_expanded()).parent.is_some() } {
             return self.exit_forwarded_parent();
         }
         let unused = self.recycle_scope(parent.unwrap());
@@ -849,25 +852,26 @@ impl Funding {
     #[inline(always)]
     fn recycle_scope(&mut self, parent: Payer) -> u64 {
         let old = self.payer.get();
-        // SAFETY: the sole context pin and full room prove this record has no survivors.
+        // SAFETY: the sole context pin and full room prove this record has no
+        // survivors, and this nested scope belongs to an expanded domain.
         unsafe {
-            let r = &mut *old.links();
+            let state = old.slot().state_expanded();
+            let r = &mut *state.links.get();
             let unused = (*old.local()).available;
-            let f = &mut *old.0.as_ref().domain.as_ref().expanded().forest.get();
+            let domain = old.0.as_ref().domain.as_ref();
+            let f = &mut *domain.expanded_unchecked().forest.get();
             // `Forest::initialize` resets rank before the slot can be observed
             // again. Keeping this free-list path from writing it avoids one
             // redundant store on every empty-scope exit.
-            r.live
-                .inbox
-                .as_ref()
-                .release(old.0.as_ref().domain.as_ref());
+            r.live.inbox.as_ref().release(domain);
             r.live = Live::EMPTY;
             #[cfg(any(feature = "unit-check", feature = "testing"))]
             {
                 r.occupied = false;
             }
-            (&mut *old.slot().state().children.get()).take();
-            f.return_vacant(old.0);
+            (&mut *state.children.get()).take();
+            r.next_free = f.free;
+            f.free = Some(old.0);
             self.payer.set(parent);
             unused
         }

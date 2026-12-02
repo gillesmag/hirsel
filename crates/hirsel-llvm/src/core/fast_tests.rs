@@ -388,3 +388,81 @@ int main(void) {{
         assert_eq!(run.stderr, b"run stop: CountOverflow\n", "{kind}");
     }
 }
+
+#[test]
+fn non_empty_bounds_inline_reusable_slot_fast_path_with_cold_fallback() {
+    let module = text::parse(
+        r#"core v1
+sig g0 = (u64) -> (bool, u64)
+inst n0 = tests@0/reusable_bound/main [] []
+fn f0 = n0 g0 {
+b0(v0: u64):
+  v1: u64 = const 0
+  v2: u64 = const 3
+  v3: u64 = const 1
+  v4: u64 = const 16
+  v5: ptr = const 0x0
+  v6: bool = const true
+  jump b1(v1, v6, v1)
+b1(v7: u64, v8: bool, v9: u64):
+  v10: bool = lt v7, v2
+  branch v10, b2, b6
+b2:
+  v11: bool, v12: u64 = limit_enter v0
+  branch v11, b3, b7
+b3:
+  v13: ptr, v14: u64 = alloc for seq u8 v4 align 8 charge v4
+  v15: bool = ne v13, v5
+  branch v15, b4, b5
+b4:
+  free v13 charge v4
+  limit_exit
+  v16: u64 = wrapping_add v7, v3
+  jump b1(v16, v11, v12)
+b5:
+  limit_exit
+  return v15, v14
+b6:
+  return v8, v9
+b7:
+  return v11, v12
+}
+"#,
+    )
+    .unwrap();
+    wf::module(&module).unwrap();
+    let ir = emit_ir_target_with_facts(
+        &module,
+        Target::X86_64Linux,
+        false,
+        facts_enabled(),
+        SourceEmission {
+            batch_steps: true,
+            test_hooks: false,
+            relocatable_sites: false,
+            debug_lines: false,
+            fixed_sites: &[],
+        },
+    )
+    .unwrap();
+    assert!(ir.contains("limit_enter_fast"));
+    assert!(ir.contains("limit_exit_fast"));
+    assert!(
+        ir.lines()
+            .any(|line| line.contains("@hirsel_core_limit_enter(") && line.contains(" cold"))
+    );
+    assert!(
+        ir.lines()
+            .any(|line| line.contains("@hirsel_core_limit_exit(") && line.contains(" cold"))
+    );
+    let cases = [0u64, 16, 32, 101]
+        .into_iter()
+        .map(|charge| Case {
+            function: FuncId(0),
+            args: vec![charge],
+            limit: 100,
+            injection: None,
+        })
+        .collect::<Vec<_>>();
+    agree_cases(&module, &cases, true);
+}

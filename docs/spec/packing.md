@@ -157,7 +157,9 @@ code and revision words of a PROG-9 descriptor distances from the descriptor, an
 revision carrier a length word followed by its bytes. ABI revision 15 preserves Registry
 owners when the checked adapter captures alone would permit freezing. ABI revision 16
 records the operation and closed capture type of each binding candidate. ABI revision 17 binds the serving handoff
-to its closed result type and same-image descriptor. Installation requires the matching ABI digest.
+to its closed result type and same-image descriptor. ABI revision 18 freezes the task and
+funding offsets used by native reusable-slot byte bounds (PACK-11). Installation requires the
+matching ABI digest.
 
 ### Fixups
 
@@ -875,9 +877,12 @@ line. Loaded and linked code read its words at the offsets below.
 | 48 | 8 | `heap_heads` | the task heap's size-class free-list heads; null until code pops blocks inline |
 | 56 | 8 | `execution` | the record of the execution this task runs for (PACK-13) |
 
-The prepared map hash key follows at 64 and the strong key at 96. A change to any of these
-offsets changes the runtime ABI revision (PACK-2), so a module built for another layout is
-refused `Mismatch(abi)`.
+The prepared map hash key follows at 64 and the strong key at 96. Native byte bounds
+also use the open byte-bound depth at 144 and the active domain's reusable-slot free-list
+pointer at 152. A null pointer selects the runtime row; otherwise native code may take and
+return eligible slots using the frozen funding layout. A change to any of these offsets
+changes the runtime ABI revision (PACK-2), so a module built for another layout is refused
+`Mismatch(abi)`.
 
 A step account's identity is a number that is never zero and never used twice in a
 process. A task takes identities from the process in ranges of 64 and takes its first

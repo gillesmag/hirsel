@@ -122,7 +122,8 @@ pub fn rows_digest() -> ContentHash {
 /// Revision 15 retains registrations with live owners outside the checked rows.
 /// Revision 16 identifies each binding operation and its closed capture type.
 /// Revision 17 binds the same-image serving handoff to its closed result.
-pub const ABI: u32 = 17;
+/// Revision 18 freezes the reusable-slot byte-bound fast path offsets in Context and SlotState.
+pub const ABI: u32 = 18;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {

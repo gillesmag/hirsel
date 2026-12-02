@@ -173,6 +173,163 @@ impl FunctionEmitter<'_> {
         let room = self.select(&Type::I64, &fits, &int(0), &available);
         (admitted, room)
     }
+
+    /// Reusable-slot fast path for `bound bytes` entry. Falls back to the cold
+    /// runtime entry on first entry of a task (before `unwind_bounds` is armed),
+    /// empty free list, insufficient room, or when observation/testing hooks
+    /// are enabled.
+    pub(super) fn limit_enter_fast(&mut self, bytes: &Value) -> (Value, Value) {
+        if self.observe_charge || self.test_hooks {
+            let (p, room) = self.allocation(
+                hirsel_core_limit_enter,
+                &[ptr(CONTEXT), word(bytes.clone())],
+            );
+            let yes = self.cmp(Predicate::Ne, &Type::Ptr, &p, &Value::Null);
+            return (self.zext(&Type::I1, &yes, &Type::I8), room);
+        }
+        let i64 = Type::I64;
+        let n = self.counter();
+        let check_slot = Label::new("limit_enter_slot", n);
+        let check_room = Label::new("limit_enter_room", n);
+        let fast = Label::new("limit_enter_fast", n);
+        let slow = Label::new("limit_enter_slow", n);
+        let done = Label::new("limit_enter_done", n);
+
+        let fast_ptr = self.load_native(&CONTEXT, CONTEXT_LIMIT_FAST, Type::Ptr);
+        let has_fast = self.cmp(Predicate::Ne, &Type::Ptr, &fast_ptr, &Value::Null);
+        self.likely(&has_fast, check_slot, slow);
+
+        self.block(check_slot);
+        let slot = self.load_native(&fast_ptr, LIMIT_FAST_FREE, Type::Ptr);
+        let has_slot = self.cmp(Predicate::Ne, &Type::Ptr, &slot, &Value::Null);
+        self.likely(&has_slot, check_room, slow);
+
+        self.block(check_room);
+        let parent = self.current_payer();
+        let available = self.load_native(&parent, LIMIT_AVAILABLE, Type::I64);
+        let fits = self.cmp(Predicate::Ule, &i64, bytes, &available);
+        self.likely(&fits, fast, slow);
+
+        self.block(fast);
+        let left = self.bin(Binary::Sub, &i64, &available, bytes);
+        self.store_native(&parent, LIMIT_AVAILABLE, Type::I64, &left);
+        let slot_state = self.load_native(&slot, SLOT_STATE, Type::Ptr);
+        let next_free = self.load_native(&slot_state, SLOT_STATE_NEXT_FREE, Type::Ptr);
+        self.store_native(&fast_ptr, LIMIT_FAST_FREE, Type::Ptr, &next_free);
+        self.store_native(&slot, LIMIT_AVAILABLE, Type::I64, bytes);
+        let parent_state = self.load_native(&parent, SLOT_STATE, Type::Ptr);
+        let owner = self.load_native(&parent_state, SLOT_STATE_OWNER, Type::I64);
+        let inbox = self.load_native(&parent_state, SLOT_STATE_INBOX, Type::Ptr);
+        let inbox_refs = self.load_native(&inbox, INBOX_REFERENCES, Type::I64);
+        let inbox_refs = self.bin(Binary::Add, &i64, &inbox_refs, &int(1));
+        self.store_native(&inbox, INBOX_REFERENCES, Type::I64, &inbox_refs);
+        self.store_native(&slot_state, SLOT_STATE_OWNER, Type::I64, &owner);
+        self.store_native(&slot_state, SLOT_STATE_CAPACITY, Type::I64, bytes);
+        self.store_native(&slot_state, SLOT_STATE_LIVE_PARENT, Type::Ptr, &parent);
+        self.store_native(&slot_state, SLOT_STATE_INBOX, Type::Ptr, &inbox);
+        self.store_native(&slot_state, SLOT_STATE_PARENT, Type::Ptr, &Value::Null);
+        self.store_native(&slot_state, SLOT_STATE_NEXT_FREE, Type::Ptr, &Value::Null);
+        let rank_at = self.field_pointer(&slot_state, SLOT_STATE_RANK);
+        self.store(&Type::I32, &int(0), &rank_at, 4);
+        self.store_native(&CONTEXT, CONTEXT_CURRENT_LIMIT, Type::Ptr, &slot);
+        let depth = self.load_native(&CONTEXT, CONTEXT_BOUND_DEPTH, Type::I64);
+        let depth = self.bin(Binary::Add, &i64, &depth, &int(1));
+        self.store_native(&CONTEXT, CONTEXT_BOUND_DEPTH, Type::I64, &depth);
+        self.br(done);
+
+        self.block(slow);
+        let (p, room) = self.allocation_cold(
+            hirsel_core_limit_enter,
+            &[ptr(CONTEXT), word(bytes.clone())],
+        );
+        let yes = self.cmp(Predicate::Ne, &Type::Ptr, &p, &Value::Null);
+        let slow_ok = self.zext(&Type::I1, &yes, &Type::I8);
+        self.br(done);
+
+        self.block(done);
+        let admitted = self.emit(Operation::Phi(
+            &Type::I8,
+            &[(int(1), fast), (slow_ok, slow)],
+        ));
+        let room = self.emit(Operation::Phi(&i64, &[(int(0), fast), (room, slow)]));
+        (admitted, room)
+    }
+
+    /// Reusable-slot fast path for non-fused `bound bytes` exit.
+    pub(super) fn limit_exit_fast(&mut self) {
+        if self.observe_charge || self.test_hooks {
+            self.runtime_void(hirsel_core_limit_exit, &[ptr(CONTEXT)]);
+            return;
+        }
+        let i64 = Type::I64;
+        let n = self.counter();
+        let check_cap = Label::new("limit_exit_cap", n);
+        let check_parent = Label::new("limit_exit_parent", n);
+        let check_parent_union = Label::new("limit_exit_parent_union", n);
+        let check_children = Label::new("limit_exit_children", n);
+        let check_inbox = Label::new("limit_exit_inbox", n);
+        let fast = Label::new("limit_exit_fast", n);
+        let slow = Label::new("limit_exit_slow", n);
+        let done = Label::new("limit_exit_done", n);
+
+        let fast_ptr = self.load_native(&CONTEXT, CONTEXT_LIMIT_FAST, Type::Ptr);
+        let has_fast = self.cmp(Predicate::Ne, &Type::Ptr, &fast_ptr, &Value::Null);
+        self.likely(&has_fast, check_cap, slow);
+
+        self.block(check_cap);
+        let old = self.current_payer();
+        let old_state = self.load_native(&old, SLOT_STATE, Type::Ptr);
+        let refs = self.load_native(&old_state, SLOT_STATE_REFS, Type::I64);
+        let sole_ref = self.cmp(Predicate::Eq, &i64, &refs, &int(1));
+        let avail = self.load_native(&old, LIMIT_AVAILABLE, Type::I64);
+        let cap = self.load_native(&old_state, SLOT_STATE_CAPACITY, Type::I64);
+        let full = self.cmp(Predicate::Eq, &i64, &avail, &cap);
+        let empty = self.bin(Binary::And, &Type::I1, &sole_ref, &full);
+        self.likely(&empty, check_parent, slow);
+
+        self.block(check_parent);
+        let parent = self.load_native(&old_state, SLOT_STATE_LIVE_PARENT, Type::Ptr);
+        let has_parent = self.cmp(Predicate::Ne, &Type::Ptr, &parent, &Value::Null);
+        self.likely(&has_parent, check_parent_union, slow);
+
+        self.block(check_parent_union);
+        let parent_state = self.load_native(&parent, SLOT_STATE, Type::Ptr);
+        let parent_union = self.load_native(&parent_state, SLOT_STATE_PARENT, Type::Ptr);
+        let direct = self.cmp(Predicate::Eq, &Type::Ptr, &parent_union, &Value::Null);
+        self.likely(&direct, check_children, slow);
+
+        self.block(check_children);
+        let children = self.load_native(&old_state, SLOT_STATE_CHILDREN, Type::Ptr);
+        let no_children = self.cmp(Predicate::Eq, &Type::Ptr, &children, &Value::Null);
+        self.likely(&no_children, check_inbox, slow);
+
+        self.block(check_inbox);
+        let inbox = self.load_native(&old_state, SLOT_STATE_INBOX, Type::Ptr);
+        let inbox_refs = self.load_native(&inbox, INBOX_REFERENCES, Type::I64);
+        let stays_live = self.cmp(Predicate::Ugt, &i64, &inbox_refs, &int(1));
+        self.likely(&stays_live, fast, slow);
+
+        self.block(fast);
+        let inbox_refs = self.bin(Binary::Sub, &i64, &inbox_refs, &int(1));
+        self.store_native(&inbox, INBOX_REFERENCES, Type::I64, &inbox_refs);
+        let free_head = self.load_native(&fast_ptr, LIMIT_FAST_FREE, Type::Ptr);
+        self.store_native(&old_state, SLOT_STATE_NEXT_FREE, Type::Ptr, &free_head);
+        self.store_native(&fast_ptr, LIMIT_FAST_FREE, Type::Ptr, &old);
+        self.store_native(&CONTEXT, CONTEXT_CURRENT_LIMIT, Type::Ptr, &parent);
+        let parent_avail = self.load_native(&parent, LIMIT_AVAILABLE, Type::I64);
+        let parent_avail = self.bin(Binary::Add, &i64, &parent_avail, &avail);
+        self.store_native(&parent, LIMIT_AVAILABLE, Type::I64, &parent_avail);
+        let depth = self.load_native(&CONTEXT, CONTEXT_BOUND_DEPTH, Type::I64);
+        let depth = self.bin(Binary::Sub, &i64, &depth, &int(1));
+        self.store_native(&CONTEXT, CONTEXT_BOUND_DEPTH, Type::I64, &depth);
+        self.br(done);
+
+        self.block(slow);
+        self.cold_void(hirsel_core_limit_exit, &[ptr(CONTEXT)]);
+        self.br(done);
+
+        self.block(done);
+    }
     pub(super) fn inline_storage(&mut self, eligible: Value) -> Value {
         let custody = self.load_native(&CONTEXT, CONTEXT_ALLOCATION_CUSTODY, Type::I8);
         let local = self.cmp(Predicate::Eq, &Type::I8, &custody, &int(0));

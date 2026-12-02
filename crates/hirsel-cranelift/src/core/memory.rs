@@ -652,7 +652,6 @@ impl Function<'_, '_, '_> {
                 available,
                 bytes,
             } => {
-                let ctx = self.context;
                 let bytes = self.get(bytes);
                 if self.fused_limit_enter(admitted, available, bytes)? {
                     return Ok(());
@@ -666,11 +665,9 @@ impl Function<'_, '_, '_> {
                     self.set(available, room);
                     return Ok(());
                 }
-                let values =
-                    self.c_call(hirsel_core_limit_enter, &[p, u], &[p, u, u], &[ctx, bytes])?;
-                let ok = self.b.ins().icmp_imm_s(IntCC::NotEqual, values[0], 0);
+                let (ok, room) = self.limit_enter_fast(bytes)?;
                 self.set(admitted, ok);
-                self.set(available, values[2]);
+                self.set(available, room);
             }
             Inst::Step { fail } => self.step(fail)?,
             Inst::StackCheck { fail } => self.stack_check(fail)?,

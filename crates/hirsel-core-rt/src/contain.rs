@@ -62,6 +62,7 @@ pub unsafe extern "C" fn hirsel_core_contain_leave(context: *mut Context, layers
     // Specialize the same decoder so each runs straight through its three rows.
     unsafe {
         match layers {
+            0x13 => leave_layers(context, 0x13),
             0x123 => leave_layers(context, 0x123),
             0x213 => leave_layers(context, 0x213),
             _ => leave_layers(context, layers),

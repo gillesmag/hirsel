@@ -52,14 +52,15 @@ impl Queue {
     }
 }
 
+#[repr(C)]
 pub(super) struct Inbox {
+    pub(super) references: Cell<usize>,
     owner: u64,
-    references: Cell<usize>,
-    reaping: Cell<bool>,
     next_reap: Cell<Option<NonNull<Inbox>>>,
-    pending: AtomicBool,
     // Only the owner's Remote reads or writes the root list.
     head: UnsafeCell<Option<NonNull<Slot>>>,
+    reaping: Cell<bool>,
+    pending: AtomicBool,
 }
 #[cfg(feature = "unit-check")]
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,15 +100,21 @@ impl Inbox {
             next_reap: self.next_reap.get().map(|p| unsafe { p.as_ref().owner }),
         }
     }
+    #[inline(always)]
     pub(super) fn retain(&self) {
         self.references.set(self.references.get().wrapping_add(1));
     }
+    #[inline(always)]
     pub(super) fn release(&self, domain: &Domain) {
-        self.references.set(self.references.get().wrapping_sub(1));
-        self.schedule(domain);
+        let left = self.references.get().wrapping_sub(1);
+        self.references.set(left);
+        if left == 0 {
+            self.schedule(domain);
+        }
     }
+    #[cold]
     fn schedule(&self, domain: &Domain) {
-        if self.references.get() == 0 && !domain.compact() && !self.reaping.replace(true) {
+        if !domain.compact() && !self.reaping.replace(true) {
             self.next_reap.set(
                 domain
                     .expanded()
