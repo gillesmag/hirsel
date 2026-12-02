@@ -489,10 +489,11 @@ is core's plain record `{ steps: u64 }`. A loop limit
   levels, before the depth can exhaust the stack ([FAIL-15](failure.md#fail-15-run-stops)).
   At a **recursive** type, one a value of which can hold another value of the same type
   through any field (a box, a counted node, a list element, a variant payload), each visit
-  of such a value by derived `==`, ordering, and a map's key hashing and equality takes one
-  step on entry, before any of its fields is read; a visit of a value of a type that is not
-  recursive takes none. An index set charges this depth once over the entire query key.
-  Its exact comparison with a candidate uses that charge. A clone's work steps (below) bound its depth the same way: a box it copies takes one, and
+  of such a value by derived `==`, ordering, or key hashing takes one step on entry, before
+  any of its fields is read. Visits to non-recursive types take none. A map or index set
+  probe charges this depth once by hashing the entire query key. Its exact comparisons with
+  candidates use that charge, so the step count is independent of hash collisions.
+  A clone's work steps (below) bound its depth the same way: a box it copies takes one, and
   a sequence of `k` owning elements `ceil(k / 4)`, so every level takes at least one. A codec's
   encoder and decoder are generated code ([SEM-10](semantics.md#sem-10-codecs)), and each
   value they visit is entered by a call, which takes its step. Drop takes none: it frees in

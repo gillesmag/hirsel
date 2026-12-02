@@ -276,7 +276,7 @@ connection does not stop with `Deadlock`.
 Termination by the host writes nothing and its status is the host's.
 
 A value's depth alone never brings a walk the engine generates to the stack's end under a
-step bound: clone, `==`, ordering, a map's key hashing and equality, and a codec's encoder
+step bound: clone, `==`, ordering, key hashing, and a codec's encoder
 and decoder take a step at each level of a recursive value
 ([MEM-30](budgets.md#mem-30-step-bounds), depth steps), so inside `bound steps n` such a walk
 fails with `OutOfTime` after at most `n` levels, which the bound's scope catches.

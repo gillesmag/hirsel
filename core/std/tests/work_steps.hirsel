@@ -765,6 +765,122 @@ fn index_candidate_depth_steps() -> bool {
     }
 }
 
+// Each one-entry map uses one group. Among 129 keys at least two share a
+// seven-bit probe tag for any seed, so at least one miss compares a candidate.
+// Three steps pay for map.get and the query's Link and Nil visits.
+// expect: run map_collision_depth_steps() = true
+fn map_collision_depth_steps() -> bool {
+    for i in 0u64 .. 129 {
+        let mut m: Map[Chain, u64] = map.new()
+        map.insert(mut m, Link(i, box.new(Nil)), i)
+        for j in i + 1 .. 129 {
+            let query = Link(j, box.new(Nil))
+            let miss = bound steps 3 {
+                map.get(m, query)
+            }
+            match miss {
+                Ok(None) => (),
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
+// An equal stored key costs the same as a miss with the same query.
+// expect: run map_hit_depth_steps() = true
+fn map_hit_depth_steps() -> bool {
+    let mut m: Map[Option[Chain], u64] = map.new()
+    map.insert(mut m, Some(chain(100)), 42)
+    let query = Some(chain(100))
+    let enough = bound steps 102 {
+        map.get(m, query)
+    }
+    let short = bound steps 101 {
+        map.get(m, query)
+    }
+    match (enough, short) {
+        (Ok(Some(value)), Error(OutOfTime(steps: 101))) => value == 42,
+        _ => false,
+    }
+}
+
+fn one_chain_map() -> Map[Option[Chain], u64] {
+    let mut m: Map[Option[Chain], u64] = map.new()
+    map.insert(mut m, Some(chain(100)), 42)
+    m
+}
+
+fn one_chain_set() -> set.Set[Option[Chain]] {
+    let mut s: set.Set[Option[Chain]] = set.new()
+    let _ = set.insert(mut s, Some(chain(100)))
+    s
+}
+
+// Set and Map mutation probes share the same single-debit lookup.
+// expect: run map_set_probe_depth_steps() = true
+fn map_set_probe_depth_steps() -> bool {
+    for i in 0u64 .. 129 {
+        let mut s: set.Set[Chain] = set.new()
+        let _ = set.insert(mut s, Link(i, box.new(Nil)))
+        for j in i + 1 .. 129 {
+            let query = Link(j, box.new(Nil))
+            let miss = bound steps 5 {
+                set.contains(s, query)
+            }
+            match miss {
+                Ok(false) => (),
+                _ => return false,
+            }
+        }
+    }
+    let query = Some(chain(100))
+    let m_ins_short = one_chain_map()
+    let ins_short_key = Some(chain(100))
+    let ins_short = bound steps 101 {
+        let mut m = take m_ins_short
+        map.insert(mut m, take ins_short_key, 99)
+    }
+    let m_ins_ok = one_chain_map()
+    let ins_ok_key = Some(chain(100))
+    let ins_ok = bound steps 102 {
+        let mut m = take m_ins_ok
+        map.insert(mut m, take ins_ok_key, 99)
+    }
+    let m_rem_short = one_chain_map()
+    let rem_short = bound steps 101 {
+        let mut m = take m_rem_short
+        map.remove(mut m, query)
+    }
+    let m_rem_ok = one_chain_map()
+    let rem_ok = bound steps 102 {
+        let mut m = take m_rem_ok
+        map.remove(mut m, query)
+    }
+    let s = one_chain_set()
+    let set_short = bound steps 103 {
+        set.contains(s, query)
+    }
+    let set_ok = bound steps 104 {
+        set.contains(s, query)
+    }
+    let s_rem_short = one_chain_set()
+    let srem_short = bound steps 102 {
+        let mut cur = take s_rem_short
+        set.remove(mut cur, query)
+    }
+    let s_rem_ok = one_chain_set()
+    let srem_ok = bound steps 103 {
+        let mut cur = take s_rem_ok
+        set.remove(mut cur, query)
+    }
+    match (ins_short, ins_ok, rem_short, rem_ok, set_short, set_ok, srem_short, srem_ok) {
+        (Error(OutOfTime(steps: 101)), Ok(()), Error(OutOfTime(steps: 101)), Ok(Some(42)), Error(
+            OutOfTime(steps: 103)), Ok(true), Error(OutOfTime(steps: 102)), Ok(true)) => true,
+        _ => false,
+    }
+}
+
 // FAIL-15/16: a million links, far past any engine's stack, inside isolate and a bound
 // of 1,000. Each walk takes a step per level, so the bound stops it at about level
 // 1,000 and its scope catches OutOfTime; the stack never runs out (the 3202 pdeep

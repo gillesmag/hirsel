@@ -77,6 +77,7 @@ pub fn include_owned[K: key](mut s: IndexSet[K], take key: K) -> u64 {
     }
 }
 
+// Placement already charged the query's recursive depth before either probe.
 fn candidate_equal[K: key](stored: K, query: K) -> bool noalloc
 
 type Probe = Found(u64, u64) | Vacant(u64) | Crowded
@@ -123,7 +124,7 @@ fn probe[K: key, V](m: Map[K, V], k: K, p: u64, inserting: bool) -> Probe noallo
             let lane = first_lane(matches)
             let bucket = base | lane
             let entry = bucket_entry(m, bucket)
-            if slot_key(m, entry) == k {
+            if candidate_equal(slot_key(m, entry), k) {
                 return Found(entry, bucket)
             }
             matches = matches & int.wrapping_sub(matches, 1)
