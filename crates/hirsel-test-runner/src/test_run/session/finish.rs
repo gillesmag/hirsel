@@ -93,6 +93,9 @@ impl TestSession {
         let summary = Summary::from_rows(&rows);
         let failed = summary.failed != 0 || summary.timed_out != 0;
         drop(timing);
+        // Native builds and failed selections write after planning. Publish
+        // their packs before the caller can report completion and exit.
+        let _ = hirsel_core_driver::store::commit_all();
         let code = if units.no_tests { 2 } else { i32::from(failed) };
         report(
             units.reporter,
