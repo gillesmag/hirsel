@@ -67,7 +67,10 @@ pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, t
         trace_sink)
     let refusal = match local.route(short.door, A) {
         Error(Failed(take why)) => take why,
-        _ => return Error("expected the 512 KiB pool to refuse the default call window"),
+        _ => {
+            let _ = end_local(parent, take short)
+            return Error("expected the 512 KiB pool to refuse the default call window")
+        },
     }
     let _ = end_local(parent, take short)
     if string.find(refusal, 0u64, "cannot fund one call") == None || string.find(refusal, 0u64,
@@ -86,8 +89,14 @@ pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, t
             let _ = end_local(parent, take run)
             return Error("2890: a small dialed place is refused Full in a 4 MiB budget")
         },
-        Error(Failed(take why)) => return Error(take why),
-        Error(_) => fail("2890: route refused"),
+        Error(Failed(take why)) => {
+            let _ = end_local(parent, take run)
+            return Error(take why)
+        },
+        Error(_) => {
+            let _ = end_local(parent, take run)
+            return Error("2890: route refused")
+        },
     }
     let wanted = small_keys()
     let mut socket = std.wsock.defaults(std.http_origin.native_origin())

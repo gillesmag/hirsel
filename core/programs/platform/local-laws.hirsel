@@ -798,11 +798,16 @@ fn budget_schema(mut declaration: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
+// The place declares the default reply bounds: its sockets carry the frame they fit, and
+// its 2 MiB wire pool funds one call of the default call window.
 fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks: Tasks, n: Net,
     trace_sink: Telemetry) -> runner.PlaceConfig[(), (), ()] {
+    let mut session = local_wire()
+    session.socket.max_frame = runner.wire_socket_frame_floor()
+    session.n_pool = 2097152u64
     runner.PlaceConfig(startup: None, backing: take backing, sizes: store.default_settings(),
         selection: Reopen, place: code.describe(budget_place), n_place: 262144u64,
-        schema: code.describe(budget_schema), session: local_wire(), max_sessions: 1u64,
+        schema: code.describe(budget_schema), session: take session, max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(
         lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None,
@@ -848,10 +853,16 @@ fn serve_fits(take config: runner.PlaceConfig[(), (), ()], tasks: Tasks) -> Resu
     }
 }
 
-fn serve_share(take config: runner.PlaceConfig[(), (), ()]) -> u64 {
-    // platform.serve registers its place in its own task, so it keeps the Template too.
-    runtime.root_limit() - result.unwrap(runner.operate_bytes(config)) - runner.PLACE_KEEP -
-        config.n_place
+// platform.serve registers its place in its own task, so it keeps the Template too. A
+// limit below operate's own bytes and the keep has no share: that is a hosting refusal.
+fn serve_share(take config: runner.PlaceConfig[(), (), ()]) -> Result[u64, runner.StartError] {
+    let held = int.saturating_add(int.saturating_add(runner.operate_bytes(config)?,
+        runner.PLACE_KEEP), config.n_place)
+    let limit = runtime.root_limit()
+    if held > limit {
+        return Error(runner.hosting_shortage(Capacity(requested: held, available: limit)))
+    }
+    Ok(limit - held)
 }
 
 fn serve_shortfall(take config: runner.PlaceConfig[(), (), ()]) -> Result[runner.Ended,
@@ -875,7 +886,13 @@ fn test_platform_serve_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net
     let limited = serve_budget_config(runner.memory_backing(), c, r, tasks, n, trace_sink)
     let sizing = task.spawn(tasks, bytes 8388608u64, serve_budget_config(runner.memory_backing(), c,
         r, tasks, n, trace_sink), serve_share)
-    let share = result.unwrap(task.join(take sizing))
+    let share = match task.join(take sizing) {
+        Ok(Ok(fits)) => fits,
+        Ok(Error(Full(cap))) => return Error(
+            "L60: operate and the keep need \(cap.requested) of the child's \(cap.available)"),
+        Ok(Error(_)) => return Error("L60: operate refused the law's config"),
+        Error(_) => return Error("L60: the sizing child failed"),
+    }
     let Error(short) = store.planned(Memory, share, store.default_settings()) else {
         return Error("L60: the law's share must be short for a Memory store")
     }
