@@ -134,6 +134,12 @@ LIVE_TLS_CASES = {
     # The same CA, built in the same order from the same seed.
     'http_connection:http_connect_tls_lease':
         'Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
+    # HTTP-18 client identity: servers on 127.0.0.1 and 127.0.0.2 under that CA, and the
+    # TLS-9 fixture CA (crates/hirsel-core-rt/testdata/tls/server/ca.pem) for alpha.test.
+    **{f'http_fetch:{law}': ';'.join((
+        'Tls 127.0.0.1,127.0.0.2 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
+        'TlsClient alpha.test 0-65535 Roots=sha256:924ed5617f2b56749a7b1f2174d95109b7d9bddea17112055571e714f6dc7b4e'))
+       for law in ('fetch_identity_presents', 'fetch_identity_off_pattern', 'fetch_identity_not_redirected')},
 }
 
 

@@ -1377,3 +1377,353 @@ fn public_fetch_rebinding(tasks: Tasks) -> bool waits {
     first && second && redirect && mixed && dark && counted && local_clean && metadata_clean &&
         served
 }
+
+// HTTP-18 client identity (FE17-FE19). The client side is TLS-9's fixture in
+// crates/hirsel-core-rt/testdata/tls/server: its CA, whose sha256 the loopback TlsClient
+// rule pins, and the alpha.test leaf and key it signed. The servers hold a leaf for
+// 127.0.0.1 and 127.0.0.2 from websocket_over_tls's seeded CA, whose PEM the loopback Tls
+// rule pins (std_native.py LIVE_TLS_CASES).
+fn unhex(mut out: Bytes, text: Bytes) {
+    if !hex.decode(mut out, text) {
+        fail("fixture hex")
+    }
+}
+
+// TLS-9 fixture ca.pem.
+fn client_ca_pem() -> Bytes {
+    let mut out: Bytes = list.new()
+    unhex(mut out,
+        b"2d2d2d2d2d424547494e2043455254494649434154452d2d2d2d2d0a4d4949427054434341557567")
+    unhex(mut out,
+        b"4177494241674955485a59642b354e7248697751724b33396a6f4b6c357255736b48737743675949")
+    unhex(mut out,
+        b"4b6f5a497a6a3045417749770a487a45644d427347413155454177775553476c7963325673494652")
+    unhex(mut out,
+        b"4d557930354948526c63335167513045774942634e4d6a59784d5449314d5455314e6a51320a5768")
+    unhex(mut out,
+        b"67504d6a45794e6a45784d4445784e5455324e445a614d4238784854416242674e5642414d4d4645")
+    unhex(mut out,
+        b"6870636e4e6c6243425554464d744f5342305a584e300a49454e424d466b77457759484b6f5a497a")
+    unhex(mut out,
+        b"6a3043415159494b6f5a497a6a3044415163445167414538576e735a5556436548724a3671564d75")
+    unhex(mut out,
+        b"544535746969490a504a43643357307447624675794e4c5957364f2b4533735a5a35663569343231")
+    unhex(mut out,
+        b"6147714661654b474f794d5953346b663738337257635068387642662b614e6a0a4d474577485159")
+    unhex(mut out,
+        b"445652304f424259454645535639324f584c6e48726b4d6b323553794e6761485a4a33314b4d4238")
+    unhex(mut out,
+        b"4741315564497751594d426141464553560a39324f584c6e48726b4d6b323553794e6761485a4a33")
+    unhex(mut out,
+        b"314b4d41384741315564457745422f7751464d414d424166387744675944565230504151482f4241")
+    unhex(mut out,
+        b"51440a416749454d416f4743437147534d343942414d43413067414d455543495144743965413062")
+    unhex(mut out,
+        b"5671736a4e4a767554482f776e6c66384f384e36563432547276510a5456694232464a3047774967")
+    unhex(mut out,
+        b"56442b7a3563796c5833324d416e504664555866415775616c4864446e6a6b664e5057426a485749")
+    unhex(mut out, b"7843553d0a2d2d2d2d2d454e442043455254494649434154452d2d2d2d2d0a")
+    take out
+}
+
+// TLS-9 fixture alpha.der: the alpha.test leaf, with no extended key usage.
+fn alpha_leaf() -> Bytes {
+    let mut out: Bytes = list.new()
+    unhex(mut out,
+        b"3082018e30820134a0030201020203009aab300a06082a8648ce3d040302301f311d301b06035504")
+    unhex(mut out,
+        b"030c1448697273656c20544c532d3920746573742043413020170d3236313132353135353634365a")
+    unhex(mut out,
+        b"180f32313236313130313135353634365a30153113301106035504030c0a616c7068612e74657374")
+    unhex(mut out,
+        b"3059301306072a8648ce3d020106082a8648ce3d030107034200046dbfd6c4eb52456cefe4bbce6a")
+    unhex(mut out,
+        b"3f2437af260c42a92aea26c3e1c1a7e8cab7c48dac888cd20db55dece6bf5234e11566532ae54142")
+    unhex(mut out,
+        b"949d6d43692950509ce53fa367306530150603551d11040e300c820a616c7068612e74657374300c")
+    unhex(mut out,
+        b"0603551d130101ff04023000301d0603551d0e04160414e513b93e0c3f9d4b8be041ebb994cf1cf7")
+    unhex(mut out,
+        b"2b6be9301f0603551d230418301680144495f763972e71eb90c936e52c8d81a1d9277d4a300a0608")
+    unhex(mut out,
+        b"2a8648ce3d04030203480030450220565421c0b4ff2aa41d68bfadbffddf13e52f1072cc8099617c")
+    unhex(mut out,
+        b"eec9a9beb41fb30221008468b319c63a23c68c8998712cd5f03b8f8932d6922a13505ef87adbd6c0")
+    unhex(mut out, b"6cf6")
+    take out
+}
+
+// TLS-9 fixture alpha.p8: the alpha.test leaf's P-256 key.
+fn alpha_pkcs8() -> Bytes {
+    let mut out: Bytes = list.new()
+    unhex(mut out,
+        b"308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104205ce4d6fc")
+    unhex(mut out,
+        b"cd489c025e0fa82e9a1bab492dac3ada17ccc8cab68cd764e62b4b7ba144034200046dbfd6c4eb52")
+    unhex(mut out,
+        b"456cefe4bbce6a3f2437af260c42a92aea26c3e1c1a7e8cab7c48dac888cd20db55dece6bf5234e1")
+    unhex(mut out, b"1566532ae54142949d6d43692950509ce53f")
+    take out
+}
+
+// The pool's one entry: alpha.test's chain, and its key granted for 127.0.0.1 alone.
+fn alpha_identity() -> http_client.Identity {
+    let key = match secret.seal(alpha_pkcs8(), "mtls_client_id(127.0.0.1)") {
+        Ok(take k) => take k,
+        Error(_) => fail("alpha key"),
+    }
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, alpha_leaf())
+    http_client.Identity(names: string.from("127.0.0.1"), chain: take chain, key: take key)
+}
+
+fn presenting_pool(n: Net, c: Clock, tasks: Tasks, take roots: Bytes) -> http_client.Pool {
+    let mut identities: List[http_client.Identity] = list.new()
+    list.push(mut identities, alpha_identity())
+    result.unwrap(http_client.pool_presenting(n, c, tasks, Roots(take roots), take identities,
+        http_client.limits(1024)))
+}
+
+// A server leaf for 127.0.0.1 and 127.0.0.2, its key, and the PEM of the CA that signed
+// it, which websocket_over_tls draws first from the same seed.
+fn loopback_server() -> (List[Bytes], Secret, Bytes) {
+    let v = provide.random(6455)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
+    let issuer = x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("wss law CA"))
+    let mut ca: Bytes = list.new()
+    result.unwrap(x509_build.ca_p256(mut ca, issuer, v, 1, option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000))))
+    let mut roots: Bytes = list.new()
+    result.unwrap(pem.write(mut roots, Certificate, ca, 65536))
+    let mut public: Bytes = list.with_capacity(65)
+    let key = result.unwrap(secret.sign_key(P256, v, "tls_serve sign(p256)", mut public))
+    let mut sans: List[x509_build.San] = list.new()
+    list.push(mut sans, Address(V4(127, 0, 0, 1)))
+    list.push(mut sans, Address(V4(127, 0, 0, 2)))
+    let mut leaf: Bytes = list.new()
+    result.unwrap(x509_build.leaf_p256(mut leaf, issuer, v, public, 2, string.from("loopback"),
+        sans, option.unwrap(time.from_unix_ms(0)), option.unwrap(time.from_unix_ms(4102444800000))))
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take leaf)
+    (take chain, take key, take roots)
+}
+
+type TlsPeer: send {
+    net: Net,
+    listener: Listener,
+    clock: Clock,
+    deadline: u64,
+    verify: bool,
+    chain: List[Bytes],
+    key: Secret,
+    redirects: List[(String, String)]
+}
+
+/// What a TLS peer saw: the connections it accepted, the request bytes it read, and
+/// its last handshake refusal.
+type Seen: send {
+    conns: u64,
+    read: u64,
+    refused: Option[NetError]
+}
+
+fn handshake_refused(seen: Seen) -> bool {
+    match seen.refused {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn https_url(ip: String, port: u16, path: String) -> String {
+    let mut at = string.from("https://")
+    string.push(mut at, ip)
+    string.push(mut at, ":")
+    string.push_u64(mut at, int.widen(port))
+    string.push(mut at, path)
+    take at
+}
+
+// Answers each request on a connection: 307 to the location its target is routed to,
+// or else 200 with the client's verified name (verifying) or "plain". It waits for the
+// first connection until the deadline and for each later one 200 ms.
+fn tls_peer(take job: TlsPeer) -> Seen waits {
+    let TlsPeer(net: n, listener: take site, clock, deadline, verify, chain: take chain,
+        key: take key, redirects: take redirects) = take job
+    let mut accepting = take site
+    let mut seen = Seen(conns: 0, read: 0, refused: None)
+    let mut alpn: List[String] = list.new()
+    list.push(mut alpn, string.from("http/1.1"))
+    let roots = client_ca_pem()
+    loop {
+        let wait = if seen.conns == 0 {
+            deadline
+        } else {
+            host.mono_ns(clock) + 200000000
+        }
+        let Ok((take sock, _)) = host.accept(mut accepting, At(clock, wait)) else {
+            return take seen
+        }
+        seen.conns += 1
+        let Ok(take hello) = tls.hello(take sock, At(clock, deadline)) else {
+            continue
+        }
+        let opened = if verify {
+            match tls.accept_verified(n, take hello, chain, key, roots, alpn, At(clock, deadline)) {
+                Ok((take r, take w, _)) => Ok((take r, take w)),
+                Error(e) => Error(e),
+            }
+        } else {
+            match tls.accept(take hello, chain, key, alpn, At(clock, deadline)) {
+                Ok((take r, take w, _)) => Ok((take r, take w)),
+                Error(e) => Error(e),
+            }
+        }
+        let (rx, tx) = match opened {
+            Ok(take halves) => take halves,
+            Error(e) => {
+                seen.refused = Some(e)
+                continue
+            },
+        }
+        let mut input = take rx
+        let mut output = take tx
+        let mut wire: Bytes = list.with_capacity(2048)
+        loop {
+            let head = request_head(mut input, mut wire, At(clock, deadline))
+            seen.read += list.len(wire)
+            let Some(h) = head else {
+                break
+            }
+            let mut answer = if verify {
+                reply(200, "", string.as_bytes(tls.verified_name(output)))
+            } else {
+                reply(200, "", b"plain")
+            }
+            for (path, location) in redirects {
+                if list.slice(wire, h.target.start, h.target.end) == string.as_bytes(path) {
+                    answer = reply(307, route_to(location), b"")
+                }
+            }
+            if let Error(_) = send_all(mut output, answer, At(clock, deadline)) {
+                break
+            }
+        }
+    }
+}
+
+fn tls_listener(n: Net, a: u8) -> (Listener, Addr) waits {
+    result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, a), port: 0), 4))
+}
+
+fn spawn_peer(tasks: Tasks, n: Net, take site: Listener, c: Clock, end: u64, verify: bool,
+    take redirects: List[(String, String)]) -> Task[Seen] {
+    let (chain, key, _) = loopback_server()
+    task.spawn(tasks, bytes 262144, TlsPeer(net: n, listener: take site, clock: c, deadline: end,
+        verify, chain: take chain, key: take key, redirects: take redirects), tls_peer)
+}
+
+fn get_url(url: String) -> http_client.Fetch {
+    http_client.Fetch(method: "GET", url: string.from(url), headers: list.new(), body: list.new())
+}
+
+fn fetched_body(cl: http_client.Client, url: String, end: u64) -> Bytes waits {
+    match http_client.fetch(cl, get_url(url), end) {
+        Ok(take r) => body_of(take r),
+        Error(_) => b"error",
+    }
+}
+
+// FE17. A pool presents the entry for a covered name and reuses the identified
+// connection: two fetches to the verifying server are both answered with the fixture
+// leaf's name, alpha.test, and the server accepted one connection. Oracle: the
+// server's verifier and the name written in the fixture.
+// expect: run fetch_identity_presents(network) = true
+fn fetch_identity_presents(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (site, a) = tls_listener(n, 1)
+    let end = host.mono_ns(c) + 5000000000
+    let peer = spawn_peer(tasks, n, take site, c, end, true, list.new())
+    let (_, _, roots) = loopback_server()
+    let p = presenting_pool(n, c, tasks, take roots)
+    let cl = http_client.handle(p)
+    let url = https_url("127.0.0.1", a.port, "/")
+    let first = fetched_body(cl, url, end)
+    let second = fetched_body(cl, url, end)
+    {
+        let closing = take p
+    }
+    let seen = result.unwrap(task.join(take peer))
+    first == b"alpha.test" && second == b"alpha.test" && seen.conns == 1 && !handshake_refused(seen)
+}
+
+// FE18. A pool presents nothing off-pattern and never hands an identified connection to
+// a plain origin. The plain server asks for no certificate, so connect_presenting to it
+// is Tls(Unrequested) (TLS-1's client_credential_never_dropped): on 127.0.0.2, which no
+// pattern covers, it answers; on 127.0.0.1, which the entry covers, the fetch gives
+// Http(Connect(Tls(Unrequested))) and the server read no request byte. Oracle: TLS-1's
+// result table.
+// expect: run fetch_identity_off_pattern(network) = true
+fn fetch_identity_off_pattern(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (uncovered_site, uncovered) = tls_listener(n, 2)
+    let (covered_site, covered) = tls_listener(n, 1)
+    let end = host.mono_ns(c) + 5000000000
+    let plain = spawn_peer(tasks, n, take uncovered_site, c, end, false, list.new())
+    let refusing = spawn_peer(tasks, n, take covered_site, c, end, false, list.new())
+    let (_, _, roots) = loopback_server()
+    let p = presenting_pool(n, c, tasks, take roots)
+    let cl = http_client.handle(p)
+    let answered = fetched_body(cl, https_url("127.0.0.2", uncovered.port, "/"), end) == b"plain"
+    let unrequested = match http_client.fetch(cl, get_url(https_url("127.0.0.1", covered.port,
+        "/")), end) {
+        Error(Http(Connect(Tls(Unrequested)))) => true,
+        _ => false,
+    }
+    {
+        let closing = take p
+    }
+    let plain_seen = result.unwrap(task.join(take plain))
+    let refusing_seen = result.unwrap(task.join(take refusing))
+    answered && unrequested && plain_seen.conns == 1 && refusing_seen.conns == 1 &&
+        refusing_seen.read == 0
+}
+
+// FE19. An identity does not follow a redirect. The verifying server answers 307 to the
+// plain server on 127.0.0.2, which no pattern covers, and Follow returns the plain body.
+// The same 307 to a second verifying server on 127.0.0.2 gives
+// Uncertain(Receive(Tls(Protocol(116)))), and that server's accept_verified gave
+// Certificate(Absent). Oracle: the second server's verifier and RFC 8446 section 6.2's
+// certificate_required code.
+// expect: run fetch_identity_not_redirected(network) = true
+fn fetch_identity_not_redirected(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (first_site, first) = tls_listener(n, 1)
+    let (plain_site, plain_addr) = tls_listener(n, 2)
+    let (second_site, second) = tls_listener(n, 2)
+    let end = host.mono_ns(c) + 5000000000
+    let mut routes: List[(String, String)] = list.new()
+    list.push(mut routes, (string.from("/plain"), https_url("127.0.0.2", plain_addr.port, "/p")))
+    list.push(mut routes, (string.from("/verifier"), https_url("127.0.0.2", second.port, "/v")))
+    let redirecting = spawn_peer(tasks, n, take first_site, c, end, true, take routes)
+    let plain = spawn_peer(tasks, n, take plain_site, c, end, false, list.new())
+    let verifying = spawn_peer(tasks, n, take second_site, c, end, true, list.new())
+    let (_, _, roots) = loopback_server()
+    let p = presenting_pool(n, c, tasks, take roots)
+    let cl = http_client.handle(p)
+    let followed = fetched_body(cl, https_url("127.0.0.1", first.port, "/plain"), end) == b"plain"
+    let uncertain = match http_client.fetch(cl, get_url(https_url("127.0.0.1", first.port,
+        "/verifier")), end) {
+        Error(Uncertain(Receive(Tls(Protocol(116))))) => true,
+        _ => false,
+    }
+    {
+        let closing = take p
+    }
+    let _ = result.unwrap(task.join(take redirecting))
+    let plain_seen = result.unwrap(task.join(take plain))
+    let verifying_seen = result.unwrap(task.join(take verifying))
+    let absent = match verifying_seen.refused {
+        Some(Tls(Certificate(Absent))) => true,
+        _ => false,
+    }
+    followed && uncertain && !handshake_refused(plain_seen) && absent
+}
