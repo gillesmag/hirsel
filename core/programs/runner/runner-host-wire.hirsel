@@ -1,5 +1,5 @@
 // The host control socket's wire helpers, and the Deposed end (RUNNER-SPEC §14.6): a
-// place whose open was refused Superseded(actual, origin) stops serving, tells the host
+// place whose open was refused Superseded(actual, origin, _) stops serving, tells the host
 // the deposing pair and that head's ORIGIN, and ends Deposed. The host decides from the
 // ORIGIN whether the head is its own lost claim (fleet.md FLT-2 "Own-claim recovery").
 // Only an open's ClaimAuth check names the deposing pair. A running writer's
@@ -21,7 +21,7 @@ pub type InstallRefusal: codec + send =
 
 fn open_deposed(problem: StartError) -> Option[(store.Claim, Option[store.Origin])] {
     match problem {
-        Open(Store(Superseded(actual, origin))) => Some((clone(actual), match origin {
+        Open(Store(Superseded(actual, origin, _))) => Some((clone(actual), match origin {
             Some(o) => Some(clone(o)),
             None => None,
         })),

@@ -9,8 +9,8 @@ fn bucket_law_place(host_name: String) -> s3.Bucket {
     let mut endpoint = string.from("http://")
     string.push(mut endpoint, host_name)
     string.push(mut endpoint, ":8080")
-    s3.Bucket(endpoint: take endpoint, aws_region: string.from("us-east-1"), bucket: string.from(
-        "bucket"), prefix: string.from(""), style: Virtual)
+    s3.Bucket(endpoint: take endpoint, aws_region: string.from("us-east-1"),
+        bucket: string.from("bucket"), prefix: string.from(""), style: Virtual)
 }
 
 fn bucket_law_client(s: s3.bucket.Bucket, tasks: Tasks, host_name: String, seed: u64) -> Result[
@@ -76,12 +76,12 @@ fn bucket_law_adopt_auth() -> ClaimAuth {
     for i in 0u64 .. 16 {
         list.push(mut attempt, int.narrow(i + 1))
     }
-    ClaimAuth(expect: None, attempt: take attempt, class: Adopt)
+    ClaimAuth(expect: None, expect_progress: None, attempt: take attempt, class: Adopt)
 }
 
 fn bucket_law_options(create: bool) -> OpenPlan {
-    let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64,
-        default_settings()))
+    let mut options = result.unwrap(
+        bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64, default_settings()))
     options.create = create
     options.claim_auth = Some(bucket_law_adopt_auth())
     options
@@ -187,8 +187,8 @@ fn bucket_law_rows(mut db: Db) -> Result[u64, Error] waits {
 fn bucket_law_recover(tasks: Tasks, r: Random, s: s3.bucket.Bucket, host_name: String, seed: u64) ->
     Result[u64, Error] waits {
     let authority = bucket_law_authority(s, tasks, host_name, seed)?
-    let mut db = match open_authority_funded(tasks, take authority, s.time, r, bucket_law_options(
-        false)) {
+    let mut db = match open_authority_funded(tasks, take authority, s.time, r,
+        bucket_law_options(false)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: NotFound, ..)) => return Ok(0),
         Error(Refusal(error: take e, ..)) => return Error(take e),
@@ -284,7 +284,7 @@ fn bucket_law_fence(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(), 
     if let Ok(_) = healthy(a) {
         fail("bucket fence: the fenced writer stayed healthy")
     }
-    let directions: Inline[Residency, 2] =[Memory, Tiered]
+    let directions: Inline[Residency, 2] = [Memory, Tiered]
     for desired in directions {
         match set_residency(mut a, 4294967295, desired) {
             Error(Fenced(1)) => (),
@@ -403,44 +403,44 @@ fn bucket_m2_law_register(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(pages.
     let mut a_buffers = failure_result_from_rep(history.history_buffers(1024))?
     let mut b_buffers = failure_result_from_rep(history.history_buffers(1024))?
     let due = s3.deadline_after_ms(first, BUCKET_LAW_OP_MS)
-    let mut a = failure_result_from_rep(history.history_publish_genesis(mut first, store_key_to_rep(
-        StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata,
-        mut a_buffers, due, limits_to_rep(default_limits()), 0, None))?
-    failure_result_from_rep(history.history_claim_packet(mut a_buffers.packet,
-        history.register_head(a)))?
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first,
-        mut a, metadata, mut a_buffers, due))? else {
+    let mut a = failure_result_from_rep(history.history_publish_genesis(mut first,
+        store_key_to_rep(StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1,
+        metadata, mut a_buffers, due, limits_to_rep(default_limits()), 0, None))?
+    failure_result_from_rep(
+        history.history_claim_packet(mut a_buffers.packet, history.register_head(a)))?
+    let HistoryApplied(_) = failure_result_from_rep(
+        history.history_register_advance(mut first, mut a, metadata, mut a_buffers, due))? else {
         fail("genesis CLAIM did not advance")
     }
     bucket_m2_law_commit_packet(mut a_buffers.packet, history.register_head(a), 1)?
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first,
-        mut a, metadata, mut a_buffers, due))? else {
+    let HistoryApplied(_) = failure_result_from_rep(
+        history.history_register_advance(mut first, mut a, metadata, mut a_buffers, due))? else {
         fail("first commit did not advance")
     }
-    let _ = failure_result_from_rep(history.history_fetch(mut second, "head", mut b_buffers.witness,
-        due))?
+    let _ = failure_result_from_rep(
+        history.history_fetch(mut second, "head", mut b_buffers.witness, due))?
     let captured = failure_result_from_rep(history.history_decode_head(b_buffers.witness))?
-    let HistoryClaimed(take claimed) = history_replace_claim(mut second, captured.head, StoreId(
-        hi: 13, lo: 14), bucket_law_adopt_auth(), mut b_buffers, due, None)? else {
+    let HistoryClaimed(take claimed) = history_replace_claim(mut second, captured.head,
+        StoreId(hi: 13, lo: 14), bucket_law_adopt_auth(), mut b_buffers, due, None)? else {
         fail("second holder failed to claim")
     }
     let mut b = take claimed
-    failure_result_from_rep(history.history_claim_packet(mut b_buffers.packet,
-        history.register_head(b)))?
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut second,
-        mut b, metadata, mut b_buffers, due))? else {
+    failure_result_from_rep(
+        history.history_claim_packet(mut b_buffers.packet, history.register_head(b)))?
+    let HistoryApplied(_) = failure_result_from_rep(
+        history.history_register_advance(mut second, mut b, metadata, mut b_buffers, due))? else {
         fail("second holder's CLAIM did not advance")
     }
     bucket_m2_law_commit_packet(mut a_buffers.packet, history.register_head(a), 2)?
     let orphan = history.history_new_ref(4, 1, a_buffers.packet)
-    let refused = failure_result_from_rep(history.history_register_advance(mut first, mut a,
-        metadata, mut a_buffers, due))
+    let refused = failure_result_from_rep(
+        history.history_register_advance(mut first, mut a, metadata, mut a_buffers, due))
     if let Error(Fenced(1)) = refused {} else {
         fail("the stale holder's advance did not return Fenced")
     }
     bucket_m2_law_commit_packet(mut a_buffers.packet, history.register_head(a), 3)?
-    if let Error(Fenced(1)) = failure_result_from_rep(history.history_register_advance(mut first,
-        mut a, metadata, mut a_buffers, due)) {} else {
+    if let Error(Fenced(1)) = failure_result_from_rep(
+        history.history_register_advance(mut first, mut a, metadata, mut a_buffers, due)) {} else {
         fail("the stale holder lost its terminal error")
     }
     Ok((history.register_head(b).entry, orphan))
@@ -451,8 +451,8 @@ fn bucket_m2_law_register(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(pages.
 @test
 fn bucket_test_m2_register_fence(c: Clock, tasks: Tasks, seed_grant: Env, out: Stdout) -> Result[(),
     Error] waits {
-    trust_seed_gate("bucket_test_m2_register_fence", bucket_m2_register_fence_run(c, tasks,
-        seed_grant, out))
+    trust_seed_gate("bucket_test_m2_register_fence",
+        bucket_m2_register_fence_run(c, tasks, seed_grant, out))
 }
 
 fn bucket_m2_law_recover(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Error] waits {
@@ -474,8 +474,8 @@ fn bucket_m2_law_recover(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Erro
 @test
 fn bucket_test_m2_link_recovery(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    trust_seed_gate("bucket_test_m2_link_recovery", bucket_m2_link_recovery_run(c, tasks,
-        seed_grant))
+    trust_seed_gate("bucket_test_m2_link_recovery",
+        bucket_m2_link_recovery_run(c, tasks, seed_grant))
 }
 
 fn bucket_m2_law_retained() -> Result[(), Error] {
@@ -484,16 +484,16 @@ fn bucket_m2_law_retained() -> Result[(), Error] {
     let twenty_four = pages.HistoryRef(seq: 24, epoch: 2, len: 189, digest: 24)
     let mut earlier: List[pages.HistoryRef] = list.with_capacity(1)
     list.push(mut earlier, ten)
-    let before = history.HistoryMark(activation: history.HistoryActivation(number: 0,
-        binding: [0; 32]), manifest: twenty, floor: 10, retained: take earlier, depth: 0,
-        locate_at: 0, locate_end: 0)
+    let before = history.HistoryMark(
+        activation: history.HistoryActivation(number: 0, binding: [0; 32]), manifest: twenty,
+        floor: 10, retained: take earlier, depth: 0, locate_at: 0, locate_end: 0)
     let cut = failure_result_from_rep(object_writer.history_retain(before, twenty, 24, 1))?
     if cut.floor != 24 || list.len(cut.earlier) != 0 {
         fail("retain 1 kept an older checkpoint")
     }
-    let short = history.HistoryMark(activation: history.HistoryActivation(number: 0,
-        binding: [0; 32]), manifest: twenty_four, floor: 24, retained: list.new(), depth: 0,
-        locate_at: 0, locate_end: 0)
+    let short = history.HistoryMark(
+        activation: history.HistoryActivation(number: 0, binding: [0; 32]), manifest: twenty_four,
+        floor: 24, retained: list.new(), depth: 0, locate_at: 0, locate_end: 0)
     let widened = failure_result_from_rep(object_writer.history_retain(short, twenty_four, 28, 3))?
     if widened.floor != 24 || list.len(widened.earlier) != 1 || widened.earlier[0].seq != 24 {
         fail("raising retain revived a checkpoint")
@@ -512,11 +512,11 @@ fn bucket_test_m2_reclaim_candidates() -> Result[(), Error] {
     list.push(mut chain, history.HistoryLink(epoch: 2, len: 42, digest: 23))
     list.push(mut chain, history.HistoryLink(epoch: 2, len: 42, digest: 24))
     let mut live_bytes: Map[String, ()] = map.new()
-    map.insert(mut live_bytes, string.from(
-        "p-00000000000000000002-00000000000000000001-0000000000000002"), ())
+    map.insert(mut live_bytes,
+        string.from("p-00000000000000000002-00000000000000000001-0000000000000002"), ())
     let mut leased: Map[String, ()] = map.new()
-    map.insert(mut leased, string.from(
-        "e-00000000000000000009-00000000000000000001-0000000000000009"), ())
+    map.insert(mut leased,
+        string.from("e-00000000000000000009-00000000000000000001-0000000000000009"), ())
     let pass = object_writer.ReclaimPass(epoch: 2, recovered_checkpoint: 20, position: 24,
         checkpoint: 24, floor: 10, generation: 4, next_pack: 100, chain: take chain,
         live: take live_bytes, leased: take leased)
@@ -558,8 +558,8 @@ fn bucket_m2_pack_value() -> Bytes {
 }
 
 fn bucket_m2_seed_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, result.unwrap(bind_settings(Directory, 2147483648u64,
-        default_settings())))?
+    let mut db = open_funded(tasks, d, c, r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let data = bucket_m2_pack_value()
@@ -652,8 +652,8 @@ fn bucket_upload_checkpoint(d: Dir, tasks: Tasks, sim: s3.bucket.Bucket, require
     list.sort(mut refs, fn(a: pages.HistoryRef, b: pages.HistoryRef) -> Order {
         order.compare(a.seq, b.seq)
     })
-    let mut raw_manifest = failure_result_from_rep(manifest.disk_page_manifest_bytes(
-        store_key_to_rep(id), page_record))?
+    let mut raw_manifest = failure_result_from_rep(
+        manifest.disk_page_manifest_bytes(store_key_to_rep(id), page_record))?
     bucket_m2_object_header(mut raw_manifest, id, 1, page_record.generation)?
     let base = history.history_new_ref(page_record.generation, 1, raw_manifest)
     let mut compare: Bytes = list.with_capacity(65536)
@@ -684,15 +684,15 @@ fn bucket_m2_read_packs(d: Dir, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(
     if version(snap) != 2 || get(law_reader(snap), snap, rows, 7)? != Some(bucket_m2_pack_value()) {
         fail("the object checkpoint did not reconstruct its row")
     }
-    failure_result_from_rep(object_writer.teardown_validate_bucket_checkpoint(mut source.client,
-        head, source.deadline))
+    failure_result_from_rep(
+        object_writer.teardown_validate_bucket_checkpoint(mut source.client, head, source.deadline))
 }
 
 @test
 fn bucket_test_m2_paged_recovery(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
     Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_paged_recovery", bucket_m2_paged_recovery_run(d, c, r, tasks,
-        seed_grant))
+    trust_seed_gate("bucket_test_m2_paged_recovery",
+        bucket_m2_paged_recovery_run(d, c, r, tasks, seed_grant))
 }
 
 // Q5 shares one attempt budget and the client's backoff even when every
@@ -777,8 +777,8 @@ fn bucket_m2_law_probe(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Error]
     let mut new_client = bucket_law_client_with(sim, tasks, "s3.test", 2, true)?
     let mut endpoint_only = bucket_law_client(sim, tasks, "s3.test", 3)?
     let deadline = s3.deadline_after_ms(old, BUCKET_LAW_OP_MS)
-    if let Error(Endpoint(Insecure)) = failure_result_from_rep(history.history_check_endpoint(
-        mut endpoint_only, deadline)) {} else {
+    if let Error(Endpoint(Insecure)) = failure_result_from_rep(
+        history.history_check_endpoint(mut endpoint_only, deadline)) {} else {
         fail("a plain-http endpoint that is not the simulator was accepted")
     }
     let _ = take endpoint_only
@@ -805,15 +805,16 @@ fn bucket_m2_law_probe(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Error]
     if list.len(first.witness) != 0 {
         fail("304 returned head bytes")
     }
-    let _ = failure_result_from_rep(history.history_fetch(mut new_client, "head",
-        mut successor.witness, deadline))?
-    let HistoryClaimed(take claimed) = history_replace_claim(mut new_client, history.register_head(
-        previous), holder, bucket_law_adopt_auth(), mut successor, deadline, None)? else {
+    let _ = failure_result_from_rep(
+        history.history_fetch(mut new_client, "head", mut successor.witness, deadline))?
+    let HistoryClaimed(take claimed) = history_replace_claim(mut new_client,
+        history.register_head(previous), holder, bucket_law_adopt_auth(), mut successor, deadline,
+        None)? else {
         fail("second holder failed to claim")
     }
     let mut active = take claimed
-    failure_result_from_rep(history.history_claim_packet(mut successor.packet,
-        history.register_head(active)))?
+    failure_result_from_rep(
+        history.history_claim_packet(mut successor.packet, history.register_head(active)))?
     let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut new_client,
         mut active, metadata, mut successor, deadline))? else {
         fail("second holder's claim did not advance")
@@ -850,8 +851,8 @@ fn bucket_m2_law_admit(d: Dir, tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -
         fail("could not publish the checkpoint fixture")
     }
     let mut incumbent = history.fixture_register(head, tag)
-    let mut requested = result.unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64,
-        default_settings()))
+    let mut requested = result.unwrap(
+        bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64, default_settings()))
     requested.create = false
     requested.expect = Some(store_key_from_rep(head.store))
     requested.claim_auth = Some(bucket_law_adopt_auth())
@@ -885,29 +886,29 @@ fn bucket_m2_law_admit(d: Dir, tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -
 @test
 fn bucket_test_m2_admitted_claim(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
     Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_admitted_claim", bucket_m2_admitted_claim_run(d, c, r, tasks,
-        seed_grant))
+    trust_seed_gate("bucket_test_m2_admitted_claim",
+        bucket_m2_admitted_claim_run(d, c, r, tasks, seed_grant))
 }
 
 @test
 fn bucket_test_m2_fresh_order(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    trust_seed_gate("bucket_test_m2_fresh_order", bucket_m2_fresh_order_run(c, r, tasks,
-        seed_grant))
+    trust_seed_gate("bucket_test_m2_fresh_order",
+        bucket_m2_fresh_order_run(c, r, tasks, seed_grant))
 }
 
 @test
 fn bucket_test_m2_ack_history(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    trust_seed_gate("bucket_test_m2_ack_history", bucket_m2_ack_history_run(c, r, tasks,
-        seed_grant))
+    trust_seed_gate("bucket_test_m2_ack_history",
+        bucket_m2_ack_history_run(c, r, tasks, seed_grant))
 }
 
 @test
 fn bucket_test_m2_claim_witness(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    trust_seed_gate("bucket_test_m2_claim_witness", bucket_m2_claim_witness_run(c, r, tasks,
-        seed_grant))
+    trust_seed_gate("bucket_test_m2_claim_witness",
+        bucket_m2_claim_witness_run(c, r, tasks, seed_grant))
 }
 
 @test
@@ -915,8 +916,8 @@ fn bucket_test_m2_q5_matrix(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_gran
     (), DeployError] waits {
     let seed = bucket_law_seed(seed_grant, 541)
     let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), bucket_order_options(false))
-    let writes: Inline[Q5Operation, 3] =[GenesisWrite, ClaimWrite, ActivationWrite]
-    let schedules: Inline[Q5Fault, 6] =[AfterBody, BeforeBody, OvertakeDrop, OvertakeApply,
+    let writes: Inline[Q5Operation, 3] = [GenesisWrite, ClaimWrite, ActivationWrite]
+    let schedules: Inline[Q5Fault, 6] = [AfterBody, BeforeBody, OvertakeDrop, OvertakeApply,
         Retry500, ExhaustBeforeBody]
     let outcome: Result[(), DeployError] = bucket_law_admitted(bound bytes bucket_law_fixture_bytes(
         plan, 1) {
@@ -935,8 +936,8 @@ fn bucket_test_m2_q5_matrix(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_gran
 @test
 fn bucket_test_m2_genesis_debris(d: Dir, c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(),
     DeployError] waits {
-    trust_seed_deploy_gate("bucket_test_m2_genesis_debris", bucket_m2_genesis_debris_run(d, c,
-        tasks, seed_grant))
+    trust_seed_deploy_gate("bucket_test_m2_genesis_debris",
+        bucket_m2_genesis_debris_run(d, c, tasks, seed_grant))
 }
 
 fn check_cached_reopen(tasks: Tasks, sim: s3.bucket.Bucket, head: history.HistoryHead,
@@ -956,8 +957,8 @@ fn check_cached_reopen(tasks: Tasks, sim: s3.bucket.Bucket, head: history.Histor
         fail("cache changed the recovered row")
     }
     let mut marker: Bytes = list.with_capacity(64)
-    let _ = failure_result_from_rep(history.history_fetch(mut source.client, "cache-sample-end",
-        mut marker, due))
+    let _ = failure_result_from_rep(
+        history.history_fetch(mut source.client, "cache-sample-end", mut marker, due))
     Ok(())
 }
 
@@ -1012,7 +1013,7 @@ fn bucket_cache_samples(report: s3.sim.Report, samples: u64, out: Stdout) waits 
         } else {
             case_name
         })
-        for field in[gets, pack_gets] {
+        for field in [gets, pack_gets] {
             string.push(mut sample, " ")
             string.push_u64(mut sample, field)
         }
@@ -1037,7 +1038,7 @@ fn bucket_test_pack_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant:
     drop(take setup)
     let local = pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 1048576,
         warmup_budget_bytes: 0)
-    let arms: Inline[Option[pager.ObjectsCache], 4] =[None, None, Some(local), Some(local)]
+    let arms: Inline[Option[pager.ObjectsCache], 4] = [None, None, Some(local), Some(local)]
     for i in 0u64 .. BUCKET_LAW_ROUNDS {
         if i != 0 {
             result.unwrap(std.dir.remove_all(local.dir, history.OBJECTS_CACHE_DIR))
@@ -1115,8 +1116,8 @@ fn cache_fill_read(db: Db, rows: Table[u64, Bytes], local: pager.ObjectsCache,
 
 fn cache_fill_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks, cache_dir: Dir,
     blocked: String, nth: u64, cold: pages.HistoryRef) -> Result[bool, Error] waits {
-    let local = option.unwrap(history.pack_cache_directory(Some(pager.ObjectsCache(dir: cache_dir,
-        capacity_bytes: 1048576, warmup_budget_bytes: 0))))
+    let local = option.unwrap(history.pack_cache_directory(
+        Some(pager.ObjectsCache(dir: cache_dir, capacity_bytes: 1048576, warmup_budget_bytes: 0))))
     let (take initial, head) = bucket_upload_checkpoint(d, tasks, sim, 29, Some(local.dir))?
     let mut source = take initial
     let mut workspace = failure_result_from_rep(history.history_buffers(1024))?
@@ -1148,9 +1149,9 @@ fn cache_fill_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks, cache_
     result.unwrap(host.remove(local.dir, blocked))
     result.unwrap(host.remove(local.dir, history.history_key("p-", cold)))
     let following = task.spawn(tasks, bytes 16777216, CacheFillFollower(tasks,
-        endpoint: sim.endpoint, time: sim.time, cache_dir, slot: follower_slot(follower_owner(
-        service)?, plan)?, owner: identity(db), version: version(snapshot(db))),
-        cache_fill_follower)
+        endpoint: sim.endpoint, time: sim.time, cache_dir,
+        slot: follower_slot(follower_owner(service)?, plan)?, owner: identity(db),
+        version: version(snapshot(db))), cache_fill_follower)
     result.unwrap(s3.sim.requested(sim.endpoint, "GET", blocked, nth))
     cache_fill_marker(mut source, "cache-fill-warm-start")
     let published = cache_fill_read(db, rows, local, cold, mut source)
@@ -1163,8 +1164,8 @@ fn cache_fill_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks, cache_
 
 fn cache_fill_pack(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[pages.HistoryRef,
     Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l96_tiered_options(182375272, 65536,
-        500)?, 260 + 96 + 2048 + 96))?
+    let mut db = open_funded(tasks, d, c, r,
+        l70_source_plan(l96_tiered_options(182375272, 65536, 500)?, 260 + 96 + 2048 + 96))?
     let rows = archive_hold_table(mut db)?
     l96_put_bytes(mut db, rows, 1, b"warm")?
     l96_put_bytes(mut db, rows, 2, bucket_m2_pack_value())?
@@ -1183,11 +1184,11 @@ fn bucket_test_pack_cache_during_fill(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let cold = cache_fill_pack(checkpoint_dir, c, r, tasks)?
     let (owner, take record) = read_page_manifest_file(checkpoint_dir)?
     let seq = record.pack_root.pack
-    let blocked = history.history_key("p-", history.history_new_ref(seq, 1, bucket_checkpoint_pack(
-        checkpoint_dir, owner, seq)?))
+    let blocked = history.history_key("p-",
+        history.history_new_ref(seq, 1, bucket_checkpoint_pack(checkpoint_dir, owner, seq)?))
     // Each nonempty manifest list has one page. The scan request follows those reads.
     let mut nth = 1u64
-    for root in[record.pack_root, record.deferred_frees, record.lineage] {
+    for root in [record.pack_root, record.deferred_frees, record.lineage] {
         if root.stamp != 0 && root.pack == seq {
             nth += 1
         }
@@ -1239,7 +1240,7 @@ fn seq_bucket_capture(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[
     let mut model = seq_model()
     let main = main_branch(writer)
     let _ = seq_model_one(mut writer, main, fixture.events, mut model, 10)?
-    let acked = seq_model_commit(mut writer, main, fixture.events, mut model,[SeqInsert(21),
+    let acked = seq_model_commit(mut writer, main, fixture.events, mut model, [SeqInsert(21),
         SeqRemove(1), SeqNoop, SeqNoop])?
     durable(mut writer, acked)?
     let acked_model: SeqModel = clone(model)
@@ -1268,8 +1269,8 @@ fn seq_bucket_capture(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[
     let next_ack = seq_model_one(mut next_writer, new_main, rebound.events, mut model, 12)?
     durable(mut next_writer, next_ack)?
     bucket_law_checkpoint(mut next_writer)?
-    let current = fresh(mut replica, clock.deadline_after_ms(host.mono_ns(sim.time),
-        BUCKET_LAW_OP_MS))?
+    let current = fresh(mut replica,
+        clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS))?
     seq_model_fixture(read_handle, current, followed, model)?
     if law_counter_value(read_handle, current, followed.events.counter)? != Some(model.next) ||
         law_counter_value(read_handle, before, followed.events.counter)? != Some(acked_model.next) {
@@ -1391,8 +1392,8 @@ fn seq_cut_positions(report: s3.sim.Report) -> Result[(u64, u64), Error] {
 fn seq_cut_recover(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, through_second: bool) -> Result[
     (), Error] waits {
     let authority = bucket_law_authority(sim, tasks, "s3.test", 3745)?
-    let mut db = open_authority_funded(tasks, take authority, sim.time, r, bucket_law_options(
-        false)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut db = open_authority_funded(tasks, take authority, sim.time, r,
+        bucket_law_options(false)) ?=> |Refusal(error: take problem, ..)| take problem
     let fixture = seq_fixture(mut db, Open)?
     let mut model = seq_model()
     let _ = seq_model_apply(mut model, SeqInsert(92))
@@ -1410,15 +1411,15 @@ fn seq_cut_recover(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, through_secon
 fn seq_bucket_wire_cuts(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
     let seed = 3744u64
     let clean = s3.bucket.start(tasks, c, s3.bucket.spec(seed))
-    let complete = seq_cut_writer(SeqCutWriter(tasks, random: r, clock: clean.time,
-        endpoint: clean.endpoint))
+    let complete = seq_cut_writer(
+        SeqCutWriter(tasks, random: r, clock: clean.time, endpoint: clean.endpoint))
     let trace = bucket_law_finish(take clean)
     if complete? != (true, true) {
         fail("clean sequence Bucket control failed to acknowledge")
     }
     let (group_at, checkpoint_at) = seq_cut_positions(trace)?
-    for target in[group_at, checkpoint_at] {
-        for applied_cut in[false, true] {
+    for target in [group_at, checkpoint_at] {
+        for applied_cut in [false, true] {
             let mut holds: List[s3.sim.Hold] = list.new()
             // Release a suspended pre-CAS writer only after its successor claims.
             // After CAS, lose the reply and let the original writer resolve it.
@@ -1426,8 +1427,8 @@ fn seq_bucket_wire_cuts(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] 
                 s3.sim.Hold(method: "PUT", key: "head", from: target, count: 1, until: At(0),
                     then: ApplyLoseReply)
             } else {
-                s3.sim.Hold(method: "PUT", key: "head", from: target, count: 1, until: Applied(
-                    "PUT", "head", target + 1), then: Apply)
+                s3.sim.Hold(method: "PUT", key: "head", from: target, count: 1,
+                    until: Applied("PUT", "head", target + 1), then: Apply)
             }
             list.push(mut holds, take hold)
             let mut sim_spec = s3.bucket.spec(seed)

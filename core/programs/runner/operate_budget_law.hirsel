@@ -86,7 +86,7 @@ fn budget_adopt_auth() -> store.ClaimAuth {
     for i in 0u64 .. 16u64 {
         list.push(mut attempt, int.narrow(i + 1u64))
     }
-    store.ClaimAuth(expect: None, attempt: take attempt, class: Adopt)
+    store.ClaimAuth(expect: None, expect_progress: None, attempt: take attempt, class: Adopt)
 }
 
 fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,

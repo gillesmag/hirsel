@@ -25,7 +25,7 @@ fn permit_delivery(take d: PermitDelivery) -> Result[bool, Error] waits {
             let _ = take db
             Ok(true)
         },
-        Error(Refusal(error: Superseded(_, _), ..)) => Ok(false),
+        Error(Refusal(error: Superseded(_, _, _), ..)) => Ok(false),
         Error(Refusal(error: take problem, ..)) => Error(take problem),
     }
 }
@@ -33,9 +33,9 @@ fn permit_delivery(take d: PermitDelivery) -> Result[bool, Error] waits {
 // Store A at `pA/` with one row, closed; returns its pair.
 fn permit_store(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[Claim, Error] waits {
     let client = stream_service_client(s, tasks, 61, "pA/", "us-east-1")?
-    let mut a = open_authority_funded(tasks, object_authority(take client, "bucket",
-        BUCKET_LAW_OP_MS), s.time, r, bucket_order_options(true)) ?=> |Refusal(error: take p,
-        ..)| take p
+    let mut a = open_authority_funded(tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS), s.time, r,
+        bucket_order_options(true)) ?=> |Refusal(error: take p, ..)| take p
     bucket_law_commit(mut a, 1)?
     let pair = claim_of(a)?
     close(take a)?
@@ -82,11 +82,14 @@ fn bucket_claim_auth_permit_delivered_twice(c: Clock, r: Random, tasks: Tasks) -
 
 fn permit_twice_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[u64, Error] waits {
     let pair = permit_store(s, tasks, r)?
-    let auth = ClaimAuth(expect: Some(pair), attempt: claim_law_attempt(0x70), class: Permit)
-    let first = task.spawn(tasks, bytes 33554432, PermitDelivery(endpoint: s.endpoint,
-        clock: s.time, tasks, r, seed: 62, auth: clone(auth)), permit_delivery)
-    let second = task.spawn(tasks, bytes 33554432, PermitDelivery(endpoint: s.endpoint,
-        clock: s.time, tasks, r, seed: 63, auth: take auth), permit_delivery)
+    let auth = ClaimAuth(expect: Some(pair), expect_progress: None, attempt: claim_law_attempt(
+        0x70), class: Permit)
+    let first = task.spawn(tasks, bytes 33554432,
+        PermitDelivery(endpoint: s.endpoint, clock: s.time, tasks, r, seed: 62, auth: clone(auth)),
+        permit_delivery)
+    let second = task.spawn(tasks, bytes 33554432,
+        PermitDelivery(endpoint: s.endpoint, clock: s.time, tasks, r, seed: 63, auth: take auth),
+        permit_delivery)
     let mut claimed = 0u64
     match task.join(take first) {
         Ok(take ended) => if ended? {
@@ -116,8 +119,8 @@ fn bucket_claim_auth_deposed_standalone_meets_attached(c: Clock, r: Random, task
     let report = s3.bucket.finish(take s)
     outcome?
     bucket_law_head_history(report)?
-    if claim_law_count_puts(report, string.from("race-b-attached-retry"), Some(string.from(
-        "race-b-attached-end")), None) != 0 {
+    if claim_law_count_puts(report, string.from("race-b-attached-retry"),
+        Some(string.from("race-b-attached-end")), None) != 0 {
         fail("race (b): A's refused retry wrote")
     }
     Ok(())
@@ -130,20 +133,27 @@ fn deposed_attached_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
     let client_b = stream_service_client(s, tasks, 64, "pA/", "us-east-1")?
     let attached = streamed(object_authority(take client_b, "bucket", BUCKET_LAW_OP_MS), take slot)?
     let mut options_b = bucket_order_options(false)
-    options_b.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: claim_law_attempt(
-        0x71), class: Permit))
+    options_b.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), expect_progress: None,
+        attempt: claim_law_attempt(0x71), class: Permit))
     let mut b = open_authority_funded(tasks, take attached, s.time, r, options_b) ?=> |Refusal(
         error: take p, ..)| take p
     let pair_b = claim_of(b)?
     bucket_law_commit(mut b, 2)?
+    let mut probe_b = stream_service_client(s, tasks, 66, "pA/", "us-east-1")?
+    let before_cut = head_view(mut probe_b, None, BUCKET_LAW_OP_MS)?
+    bucket_law_checkpoint(mut b)?
+    let after_cut = head_view(mut probe_b, Some(before_cut.store), BUCKET_LAW_OP_MS)?
+    if after_cut.claim != before_cut.claim || after_cut.progress <= before_cut.progress {
+        fail("an attached checkpoint did not advance its head under the same claim")
+    }
     stream_service_marker(s, tasks, string.from("race-b-attached-retry"))?
     let client_a = stream_service_client(s, tasks, 65, "pA/", "us-east-1")?
     let mut options_a = bucket_order_options(false)
-    options_a.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: claim_law_attempt(
-        0x72), class: Continue))
+    options_a.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), expect_progress: None,
+        attempt: claim_law_attempt(0x72), class: Continue))
     match open_authority_funded(tasks, object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS),
         s.time, r, options_a) {
-        Error(Refusal(error: Superseded(take actual, take origin), ..)) => {
+        Error(Refusal(error: Superseded(take actual, take origin, _), ..)) => {
             if actual != pair_b {
                 fail("race (b): A's retry did not name B's pair")
             }
@@ -159,7 +169,148 @@ fn deposed_attached_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
         },
         Error(Refusal(error: take other, ..)) => return Error(take other),
     }
+    let standby_slot = journal_slot(mut service)?
+    let standby_client = stream_service_client(s, tasks, 67, "pA/", "us-east-1")?
+    let standby = streamed(object_authority(take standby_client, "bucket", BUCKET_LAW_OP_MS),
+        take standby_slot)?
+    let rejected = open_authority_funded(tasks, take standby, s.time, r,
+        progress_options(before_cut))
+    progress_check_refusal(progress_open_outcome(take rejected), after_cut)?
     stream_service_marker(s, tasks, string.from("race-b-attached-end"))?
     close(take b)?
     close_journal_service(take service)
+}
+
+fn progress_auth(seen: HeadView) -> ClaimAuth {
+    ClaimAuth(expect: Some(clone(seen.claim)), expect_progress: Some(seen.progress),
+        attempt: claim_law_attempt(0x74), class: Continue)
+}
+
+fn progress_options(seen: HeadView) -> OpenPlan {
+    let mut options = bucket_order_options(false)
+    options.expect = Some(seen.store)
+    options.claim_ms = BUCKET_LAW_OP_MS
+    options.claim_auth = Some(progress_auth(seen))
+    take options
+}
+
+fn progress_open(take d: PermitDelivery) -> Result[(), Error] waits {
+    let PermitDelivery(endpoint, clock, tasks, r, seed, auth: take auth) = take d
+    let client = bucket_endpoint_client(endpoint, s3.sim.endpoint_network(endpoint), clock, tasks,
+        "s3.test", seed, true, 0)?
+    let mut options = bucket_order_options(false)
+    options.claim_ms = BUCKET_LAW_OP_MS
+    options.claim_auth = Some(take auth)
+    progress_open_outcome(open_authority_funded(tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS), clock, r, options))
+}
+
+fn progress_open_outcome(take opened: Result[Db, Refusal]) -> Result[(), Error] {
+    match take opened {
+        Ok(take db) => {
+            let _ = take db
+            Ok(())
+        },
+        Error(Refusal(error: take p, ..)) => Error(take p),
+    }
+}
+
+fn progress_check_refusal(take outcome: Result[(), Error], winner: HeadView) -> Result[(), Error] {
+    match take outcome {
+        Error(Superseded(actual, origin, progress)) => {
+            if actual != winner.claim || progress != winner.progress || superseded_origin(origin) !=
+                winner.origin {
+                fail("the refusal did not name the current head")
+            }
+            Ok(())
+        },
+        Error(take p) => Error(take p),
+        Ok(()) => fail("the standby claimed after the incumbent committed a beat"),
+    }
+}
+
+@test
+fn bucket_claim_auth_progress(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30175))
+    let outcome = progress_case(sim, tasks, r)
+    let report = s3.bucket.finish(take sim)
+    outcome?
+    if claim_law_count_puts(report, string.from("before-stale"), Some(string.from("after-stale")),
+        None) != 0 {
+        fail("the stale progress-conditioned open wrote to the bucket")
+    }
+    bucket_law_head_history(report)?
+    trust_bucket_report(report)
+}
+
+fn progress_case(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let mut leader = bucket_order_open(tasks, r, sim.time, sim.endpoint, 1, true)?
+    let mut probe = bucket_law_client_with(sim, tasks, "s3.test", 2, true)?
+    let first = head_view(mut probe, None, BUCKET_LAW_OP_MS)?
+    let beat = bucket_order_commit(mut leader)?
+    durable(mut leader, beat)?
+    let current = head_view(mut probe, Some(first.store), BUCKET_LAW_OP_MS)?
+    if current.claim != first.claim || current.progress != first.progress + 1 {
+        fail("one empty beat must advance the sequence while keeping the claim")
+    }
+    claim_law_marker(sim, tasks, 3, string.from("before-stale"))?
+    let stale = bucket_law_authority(sim, tasks, "s3.test", 4)?
+    let rejected = open_authority_funded(tasks, take stale, sim.time, r, progress_options(first))
+    progress_check_refusal(progress_open_outcome(take rejected), current)?
+    claim_law_marker(sim, tasks, 5, string.from("after-stale"))?
+    let standby = bucket_law_authority(sim, tasks, "s3.test", 6)?
+    let resumed = open_authority_funded(tasks, take standby, sim.time, r, progress_options(
+        current)) ?=> |Refusal(error: take p, ..)| take p
+    let won = head_view(mut probe, Some(first.store), BUCKET_LAW_OP_MS)?
+    if won.claim.epoch != current.claim.epoch + 1 || won.claim.holder == current.claim.holder ||
+        won.progress <= current.progress || version(snapshot(resumed)) != 1 {
+        fail("the standby did not claim the unchanged head and recover its beat")
+    }
+    let _ = take leader
+    close(take resumed)
+}
+
+@test
+fn bucket_claim_auth_progress_cas_race(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let mut spec = s3.bucket.spec(30176)
+    // Create and CLAIM are PUTs 1 and 2. Suspend the standby's CAS until the
+    // incumbent's beat applies, after the standby has sent its stale tag.
+    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: "head", from: 3, count: 1,
+        until: Applied("PUT", "head", 4), then: Apply))
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let outcome = progress_cas_case(sim, tasks, r)
+    let report = s3.bucket.finish(take sim)
+    outcome?
+    let mut mismatches = 0u64
+    for q in report.requests {
+        if q.method == "PUT" && q.key == "head" && q.status == 412 && !q.applied {
+            mismatches += 1
+        }
+    }
+    if mismatches != 1 || list.len(report.head_writes) != 3 {
+        fail("the standby failed to attempt exactly one CAS against the old tag")
+    }
+    bucket_law_head_history(report)?
+    trust_bucket_report(report)
+}
+
+fn progress_cas_case(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let mut leader = bucket_order_open(tasks, r, sim.time, sim.endpoint, 1, true)?
+    let mut probe = bucket_law_client_with(sim, tasks, "s3.test", 2, true)?
+    let first = head_view(mut probe, None, BUCKET_LAW_OP_MS)?
+    let auth = progress_auth(first)
+    let standby = task.spawn(tasks, bytes 33554432,
+        PermitDelivery(endpoint: sim.endpoint, clock: sim.time, tasks, r, seed: 3, auth: take auth),
+        progress_open)
+    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "head", 3))
+    let beat = bucket_order_commit(mut leader)?
+    durable(mut leader, beat)?
+    let current = head_view(mut probe, Some(first.store), BUCKET_LAW_OP_MS)?
+    if current.claim != first.claim || current.progress != first.progress + 1 {
+        fail("the head after the race must still belong to the incumbent")
+    }
+    progress_check_refusal(result.unwrap(task.join(take standby)), current)?
+    let _ = take leader
+    Ok(())
 }

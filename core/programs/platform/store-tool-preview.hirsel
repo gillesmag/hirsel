@@ -50,8 +50,8 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
     let child = archive_parent(operand(argv, 4)?)?
     if verb == "preview-admit" {
         let until = count_arg(argv, 5)?
-        return match store.preview_admit(mut src, child, token, store.PreviewSettings(
-            until_ms: until), ARCHIVE_OP_MS) {
+        return match store.preview_admit(mut src, child, token,
+            store.PreviewSettings(until_ms: until), ARCHIVE_OP_MS) {
             Ok(hold) => preview_result(out, hold, until, "held"),
             Error(e) => preview_failure(err, e),
         }
@@ -64,8 +64,8 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
         }
     }
     if verb == "preview-extend" {
-        if let Error(e) = store.preview_extend(mut src, hold, store.PreviewSettings(
-            until_ms: count_arg(argv, 7)?), ARCHIVE_OP_MS) {
+        if let Error(e) = store.preview_extend(mut src, hold,
+            store.PreviewSettings(until_ms: count_arg(argv, 7)?), ARCHIVE_OP_MS) {
             return preview_failure(err, e)
         }
     } else if verb == "preview-mount" {
@@ -130,8 +130,9 @@ fn preview_bucket(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err
         Error(Store(e)) => return archive_failure(err, e),
         Error(e) => return refused(err, deploy_refusal(e)),
     }
-    let mut opts = store.writer_opening(Bucket(s3.LaneConfig(requested_lanes: 2,
-        lane_bytes: 83886080)), 2147483648u64, store.default_settings())
+    let mut opts = store.writer_opening(
+        Bucket(s3.LaneConfig(requested_lanes: 2, lane_bytes: 83886080)), 2147483648u64,
+        store.default_settings())
     let initial = match store.head_view(mut dst, Some(child), ARCHIVE_OP_MS) {
         Ok(take current) => take current,
         Error(e) => return archive_failure(err, e),
@@ -144,8 +145,8 @@ fn preview_bucket(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err
         list.push(mut permit, byte)
     }
     opts.expect = Some(child)
-    opts.claim_auth = Some(store.ClaimAuth(expect: Some(clone(initial.claim)), attempt: take permit,
-        class: Permit))
+    opts.claim_auth = Some(store.ClaimAuth(expect: Some(clone(initial.claim)),
+        expect_progress: None, attempt: take permit, class: Permit))
     let db = match store.open_preview_bucket(tasks, take dst, level, s3.opener(src), c, r, opts,
         ARCHIVE_OP_MS) {
         Ok(take db) => take db,

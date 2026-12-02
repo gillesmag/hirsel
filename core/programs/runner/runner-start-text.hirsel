@@ -36,8 +36,8 @@ fn push_store_error(mut line: String, problem: store.Error) {
             string.push(mut line, "the store's resident bound is full: ");
             push_capacity(mut line, cap)
         },
-        Full(OpeningShare(cap)) => push_start_shortage(mut line, grant_shortage(StoreShare,
-            cap.available, cap)),
+        Full(OpeningShare(cap)) => push_start_shortage(mut line,
+            grant_shortage(StoreShare, cap.available, cap)),
         Full(Allocation(cap)) => {
             string.push(mut line, "out of memory opening the store: ");
             push_capacity(mut line, cap)
@@ -114,7 +114,7 @@ fn push_store_error(mut line: String, problem: store.Error) {
         Fenced(_) => string.push(mut line, "another writer claimed the bucket store"),
         Lost => string.push(mut line, "the bucket store writer claim was lost"),
         BelowFloor => string.push(mut line, "the archive floor passed the boundary being read"),
-        Superseded(actual, _) => {
+        Superseded(actual, _, _) => {
             string.push(mut line, "the bucket store claim was superseded at epoch \(actual.epoch)")
         },
         Undecided => string.push(mut line, "the object store head write has an unknown outcome"),
@@ -330,8 +330,8 @@ pub fn start_text(problem: StartError) -> String {
                 "; start the build that wrote it, or stop it and start this build once with --hirsel-install to migrate the store to it")
         },
         Open(IdentityUnknown) => string.push(mut line, "release identity is unavailable"),
-        Open(StoreMismatch(expected, actual)) => string.push(mut line, store_mismatch(expected,
-            actual)),
+        Open(StoreMismatch(expected, actual)) => string.push(mut line,
+            store_mismatch(expected, actual)),
         Open(MailboxModeMismatch) => string.push(mut line,
             "publisher mailbox mode differs from registered entries"),
         Open(PublisherStopped) => string.push(mut line, "publisher stopped"),

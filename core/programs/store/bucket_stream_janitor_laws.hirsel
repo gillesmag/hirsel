@@ -20,8 +20,9 @@ fn stream_janitor_plan(sid: HostStreamId, max_slots: u32, max_pins: u32, pin_ttl
     limits.idle_poll_ms = Some(JANITOR_IDLE_MS)
     limits.pin_ttl_s = Some(pin_ttl_s)
     limits.index_every = Some(1)
-    StreamPlan(sid, prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(max_wait_ms: Some(
-        0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
+    StreamPlan(sid, prefix: string.from(STREAM_SERVICE_ROOT),
+        batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
+        stream: take limits)
 }
 
 fn stream_janitor_service(s: s3.bucket.Bucket, tasks: Tasks, r: Random, seed: u64,
@@ -50,7 +51,7 @@ fn stream_janitor_close_unless_stale(tasks: Tasks, mut service: JournalService,
     match stream_janitor_close_place(tasks, mut service, take authority, c, r,
         stream_janitor_options(false), claim_law_attempt(0x70), ask) {
         Ok(_) => Ok(()),
-        Error(Superseded(_, _)) => Ok(()),
+        Error(Superseded(_, _, _)) => Ok(()),
         Error(take other) => Error(take other),
     }
 }
@@ -81,8 +82,9 @@ fn bucket_stream_orphan_hold_no_head_task(c: Clock, r: Random, tasks: Tasks) -> 
     let Some(final_obj) = map.get(report.objects, reg_a) else {
         fail("L90-O(2): S_A reg missing")
     }
-    let final_reg = failure_result_from_rep(manifest.stream_register_decode(final_obj.data,
-        host_stream_id_to_rep(stream_law_sid()), 0))?
+    let final_reg = failure_result_from_rep(
+        manifest.stream_register_decode(final_obj.data, host_stream_id_to_rep(stream_law_sid()),
+        0))?
     if final_reg.inc != 1 || final_reg.collecting {
         fail("L90-O(2): foreign janitor unexpectedly elected on healthy S_A")
     }
@@ -122,8 +124,8 @@ fn stream_orphan_no_head_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Re
     let mut watch_c = host_stream.stream_foreign_watch(host_stream_id_to_rep(stream_law_sid()),
         host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)), true, JANITOR_HOLD_MS,
         JANITOR_IDLE_MS)
-    let mut lane_c = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(
-        stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 55, lo: 1))))?
+    let mut lane_c = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 55, lo: 1))))?
     lane_c.dir = string.from(watch_c.dir)
     let mut client_c = stream_service_client(s, tasks, 89, "", "us-east-1")?
     let mut janitor_ran = false
@@ -131,8 +133,9 @@ fn stream_orphan_no_head_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Re
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client_c, JANITOR_OP_MS)
-        if let Some(_) = failure_result_from_rep(host_stream.stream_foreign_watch_poll(mut watch_c,
-            mut lane_c, mut client_c, now, due))? {
+        if let Some(_) = failure_result_from_rep(
+            host_stream.stream_foreign_watch_poll(mut watch_c, mut lane_c, mut client_c, now,
+            due))? {
             let _ = take client_c
             let _ = close(take y_c)
             let _ = close_journal_service(take svc_a)
@@ -198,8 +201,9 @@ fn stream_l90c_register_full(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     let Some(final_obj) = map.get(report.objects, reg) else {
         fail("L90-C(1): reg missing")
     }
-    let final_reg = failure_result_from_rep(manifest.stream_register_decode(final_obj.data,
-        host_stream_id_to_rep(stream_law_sid()), 0))?
+    let final_reg = failure_result_from_rep(
+        manifest.stream_register_decode(final_obj.data, host_stream_id_to_rep(stream_law_sid()),
+        0))?
     if final_reg.inc != 1 {
         fail("L90-C(1): refused claimant elected on Full(Register)")
     }
@@ -270,8 +274,9 @@ fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks, deny: bool) ->
     let Some(final_obj) = map.get(report.objects, reg_a) else {
         fail("L90-C(2): S_A reg missing")
     }
-    let final_reg = failure_result_from_rep(manifest.stream_register_decode(final_obj.data,
-        host_stream_id_to_rep(stream_law_sid()), 0))?
+    let final_reg = failure_result_from_rep(
+        manifest.stream_register_decode(final_obj.data, host_stream_id_to_rep(stream_law_sid()),
+        0))?
     if final_reg.inc != 2 || !final_reg.collecting {
         fail("L90-C(2): S_A did not end in Collecting incarnation 2")
     }
@@ -305,8 +310,8 @@ fn stream_l90c_dead_collecting_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
     let mut no_need = host_stream.stream_foreign_watch(host_stream_id_to_rep(stream_law_sid()),
         host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)), false, JANITOR_HOLD_MS,
         JANITOR_IDLE_MS)
-    let mut no_lane = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(
-        stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 601, lo: 1))))?
+    let mut no_lane = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 601, lo: 1))))?
     no_lane.dir = string.from(no_need.dir)
     let mut no_client = stream_service_client(s, tasks, 86, "", "us-east-1")?
     for _ in 0u64 .. 10u64 {
@@ -325,16 +330,17 @@ fn stream_l90c_dead_collecting_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
     let mut watch_c = host_stream.stream_foreign_watch(host_stream_id_to_rep(stream_law_sid()),
         host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)), true, JANITOR_HOLD_MS,
         JANITOR_IDLE_MS)
-    let mut lane_c = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(
-        stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 602, lo: 1))))?
+    let mut lane_c = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 602, lo: 1))))?
     lane_c.dir = string.from(watch_c.dir)
     let mut client_c = stream_service_client(s, tasks, 87, "", "us-east-1")?
     let mut triggered: Option[host_stream.CollectingTrigger] = None
     for _ in 0u64 .. 20u64 {
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client_c, JANITOR_OP_MS)
-        if let Some(trig) = failure_result_from_rep(host_stream.stream_foreign_watch_poll(
-            mut watch_c, mut lane_c, mut client_c, now, due))? {
+        if let Some(trig) = failure_result_from_rep(
+            host_stream.stream_foreign_watch_poll(mut watch_c, mut lane_c, mut client_c, now,
+            due))? {
             triggered = Some(trig)
             break
         }
@@ -376,8 +382,8 @@ fn stream_l90c_dead_collecting_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
             fail("L90-C(2): Collecting sweep did not report a denied batch DELETE")
         }
         failure_result_from_rep(host_stream.stream_collecting_sweep(mut lane_c, mut gc, mut pfxs,
-            mut client_c, extra, host.mono_ns(s.time), s3.deadline_after_ms(client_c,
-            JANITOR_OP_MS)))?
+            mut client_c, extra, host.mono_ns(s.time),
+            s3.deadline_after_ms(client_c, JANITOR_OP_MS)))?
     } else {
         failure_result_from_rep(take first)?
     }
@@ -429,16 +435,17 @@ fn stream_l90c_paused_superseded_run(s: s3.bucket.Bucket, tasks: Tasks, r: Rando
     let mut watch_c = host_stream.stream_foreign_watch(host_stream_id_to_rep(stream_law_sid()),
         host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)), true, JANITOR_HOLD_MS,
         JANITOR_IDLE_MS)
-    let mut lane_c = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(
-        stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 610, lo: 1))))?
+    let mut lane_c = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 610, lo: 1))))?
     lane_c.dir = string.from(watch_c.dir)
     let mut client_c = stream_service_client(s, tasks, 86, "", "us-east-1")?
     let mut triggered: Option[host_stream.CollectingTrigger] = None
     for _ in 0u64 .. 24u64 {
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client_c, JANITOR_OP_MS)
-        if let Some(trig) = failure_result_from_rep(host_stream.stream_foreign_watch_poll(
-            mut watch_c, mut lane_c, mut client_c, now, due))? {
+        if let Some(trig) = failure_result_from_rep(
+            host_stream.stream_foreign_watch_poll(mut watch_c, mut lane_c, mut client_c, now,
+            due))? {
             triggered = Some(trig)
             break
         }
@@ -489,8 +496,8 @@ type RacingJanitorJob: send {
 fn stream_racing_janitor_task(take job: RacingJanitorJob) -> Result[bool, Error] waits {
     let RacingJanitorJob(endpoint, clock, tasks, seed, holder, trigger) = take job
     let mut client = stream_endpoint_client(endpoint, clock, tasks, seed, "", "us-east-1")?
-    let mut lane = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(
-        stream_law_sid()), 1, 8, store_key_to_rep(holder)))?
+    let mut lane = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(holder)))?
     lane.dir = host_stream.stream_key(host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
         host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())))
     let due = s3.deadline_after_ms(client, JANITOR_OP_MS)
@@ -521,8 +528,9 @@ fn stream_l90c_racing_janitors(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let Some(final_obj) = map.get(report.objects, reg) else {
         fail("L90-C(4): reg missing")
     }
-    let final_reg = failure_result_from_rep(manifest.stream_register_decode(final_obj.data,
-        host_stream_id_to_rep(stream_law_sid()), 0))?
+    let final_reg = failure_result_from_rep(
+        manifest.stream_register_decode(final_obj.data, host_stream_id_to_rep(stream_law_sid()),
+        0))?
     if final_reg.inc != 2 || !final_reg.collecting {
         fail("L90-C(4): loser rebuilt over fresh winner (expected inc == 2)")
     }
@@ -540,11 +548,11 @@ fn stream_l90c_racing_janitors_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random)
     let tok = StoreId(hi: 800, lo: 1)
     stream_unhold_raw_hold(s, tasks, 82, StoreId(hi: 1, lo: 1), 1, tok)?
     let j1 = task.spawn(tasks, bytes 16777216, RacingJanitorJob(endpoint: s.endpoint, clock: s.time,
-        tasks, seed: 210, holder: StoreId(hi: 901, lo: 1), trigger: TriggerServing(store_key_to_rep(
-        tok))), stream_racing_janitor_task)
+        tasks, seed: 210, holder: StoreId(hi: 901, lo: 1),
+        trigger: TriggerServing(store_key_to_rep(tok))), stream_racing_janitor_task)
     let j2 = task.spawn(tasks, bytes 16777216, RacingJanitorJob(endpoint: s.endpoint, clock: s.time,
-        tasks, seed: 211, holder: StoreId(hi: 902, lo: 1), trigger: TriggerServing(store_key_to_rep(
-        tok))), stream_racing_janitor_task)
+        tasks, seed: 211, holder: StoreId(hi: 902, lo: 1),
+        trigger: TriggerServing(store_key_to_rep(tok))), stream_racing_janitor_task)
     let w1 = result.unwrap(task.join(take j1))?
     let w2 = result.unwrap(task.join(take j2))?
     if w1 == w2 {

@@ -7,8 +7,8 @@ pub type HistoryWrite =
 pub fn history_fetch_head(mut client: s3.Client, mut raw_bytes: Bytes, deadline: u64) -> Result[
     s3.ETag, s3.Error] waits {
     list.clear(mut raw_bytes)
-    let (take outcome, take buffer) = s3.fetch(mut client, "head", replace(mut raw_bytes,
-        list.new()), deadline)
+    let (take outcome, take buffer) = s3.fetch(mut client, "head",
+        replace(mut raw_bytes, list.new()), deadline)
     raw_bytes = take buffer
     let meta = outcome?
     if meta.size != list.len(raw_bytes) || meta.etag.len == 0 {
@@ -98,9 +98,9 @@ pub type HistoryBuffers: send {
 pub fn history_buffers(packet_bytes: u64) -> Result[HistoryBuffers, types.Failure] {
     let room = order.max(packet_bytes, 152 + format.BINDING_BYTES)
     manifest.disk_allocation(scoped fn() -> Result[HistoryBuffers, types.Failure] {
-        Ok(HistoryBuffers(body: list.with_capacity(HISTORY_HEAD_LIMIT), witness: list.with_capacity(
-            HISTORY_HEAD_LIMIT), packet: list.with_capacity(room), compare: list.with_capacity(
-            room), key: string.with_capacity(HISTORY_BUFFER_KEY_BYTES)))
+        Ok(HistoryBuffers(body: list.with_capacity(HISTORY_HEAD_LIMIT),
+            witness: list.with_capacity(HISTORY_HEAD_LIMIT), packet: list.with_capacity(room),
+            compare: list.with_capacity(room), key: string.with_capacity(HISTORY_BUFFER_KEY_BYTES)))
     })
 }
 
@@ -138,8 +138,8 @@ pub fn history_fetch(mut client: s3.Client, key: String, mut raw: Bytes, deadlin
 
 pub fn history_create(mut client: s3.Client, key: String, mut raw: Bytes, mut compare: Bytes,
     deadline: u64) -> Result[(), types.Failure] waits {
-    let (take outcome, take buffer) = s3.store_if_retry(mut client, key, Absent, replace(mut raw,
-        list.new()), deadline)
+    let (take outcome, take buffer) = s3.store_if_retry(mut client, key, Absent,
+        replace(mut raw, list.new()), deadline)
     raw = take buffer
     match take outcome {
         Ok(Applied(_)) => Ok(()),
@@ -258,8 +258,8 @@ fn history_probe_tag() -> s3.ETag {
 // ignores them rewrites identical bytes and nothing changes.
 pub fn history_check_conditions(mut client: s3.Client, key: String, mut raw: Bytes,
     deadline: u64) -> Result[(), types.Failure] waits {
-    let (take absent, take returned) = s3.store_if_retry(mut client, key, Absent, replace(mut raw,
-        list.new()), deadline)
+    let (take absent, take returned) = s3.store_if_retry(mut client, key, Absent,
+        replace(mut raw, list.new()), deadline)
     raw = take returned
     match take absent {
         Ok(Mismatch) => (),
@@ -326,7 +326,7 @@ pub type HistoryClaimResult =
 // Keep only the bytes changed by the claim so the final GET can overwrite
 // the admitted buffer. All other bytes must match the prepared replacement.
 pub fn history_claim_saved(admitted: Bytes) -> Inline[u8, 48] {
-    let mut saved: Inline[u8, 48] =[0; 48]
+    let mut saved: Inline[u8, 48] = [0; 48]
     for i in 0u64 .. 8 {
         saved[i] = admitted[8 + i]
         saved[8 + i] = admitted[48 + i]
@@ -341,7 +341,7 @@ pub fn history_claim_saved_origin(admitted: Bytes, authority_end: u64) -> Option
     if list.len(admitted) == authority_end {
         return None
     }
-    let mut saved: Inline[u8, 65] =[0; 65]
+    let mut saved: Inline[u8, 65] = [0; 65]
     for i in 0u64 .. 65 {
         saved[i] = admitted[authority_end + i]
     }
@@ -381,8 +381,11 @@ pub fn history_claim_same(candidate_base: Bytes, saved: Inline[u8, 48], saved_or
     true
 }
 
-pub fn history_claim_changed(head: HistoryHead, observed: Bytes, backoff: bool) -> Result[
-    HistoryClaimResult, types.Failure] {
+pub fn history_claim_changed(head: HistoryHead, observed: Bytes, backoff: bool,
+    require_unchanged: bool) -> Result[HistoryClaimResult, types.Failure] {
+    if require_unchanged {
+        return Ok(HistoryClaimLost)
+    }
     let (_, field) = history_head_frame(observed)?
     if !history_pair_matches(head.pair, history_frame_pair(observed, field)) {
         return Ok(HistoryClaimLost)
@@ -450,8 +453,8 @@ pub fn issue_prepared_register(mut client: s3.Client, precondition: s3.Precondit
     match s3.store_if_issue(mut client, "head", precondition, take raw, deadline) {
         Ok(take pending) => Ok(IssuedRegisterHead(head, attach: take attach,
             pending: take pending)),
-        Error((take encoded, take problem)) => Error((PreparedRegisterHead(head,
-            attach: take attach, raw: take encoded), take problem)),
+        Error((take encoded, take problem)) => Error(
+            (PreparedRegisterHead(head, attach: take attach, raw: take encoded), take problem)),
     }
 }
 
@@ -459,8 +462,8 @@ pub fn finish_prepared_register(mut client: s3.Client, take issued: IssuedRegist
     mut body: Bytes, mut witness: Bytes, deadline: u64) -> RegisterClaimWrite waits {
     let IssuedRegisterHead(head, attach: take attach, pending: take pending) = take issued
     match history_write_head_finish(mut client, Ok(take pending), mut body, mut witness, deadline) {
-        HistoryApplied(tag) => RegisterClaimApplied(HistoryRegister(head, tag, terminal: None,
-            attach: take attach)),
+        HistoryApplied(tag) => RegisterClaimApplied(
+            HistoryRegister(head, tag, terminal: None, attach: take attach)),
         HistoryConflict(_) => RegisterClaimConflict,
         HistoryRefused(take problem) => RegisterClaimRefused(take problem),
         HistoryUndecided => RegisterClaimUndecided,
@@ -497,13 +500,13 @@ pub fn publish_register_head(mut client: s3.Client, mut register: HistoryRegiste
 }
 
 pub fn replace_admitted_claim(mut client: s3.Client, admitted: HistoryHead, candidate: HistoryHead,
-    mut buffers: HistoryBuffers, deadline: u64, attach: Option[format.Attach]) -> Result[
-    HistoryClaimResult, types.Failure] waits {
+    mut buffers: HistoryBuffers, deadline: u64, attach: Option[format.Attach],
+    require_unchanged: bool) -> Result[HistoryClaimResult, types.Failure] waits {
     let saved = history_claim_saved(buffers.witness)
     let authority_end = history_authority_end(buffers.witness)?
     let saved_origin = history_claim_saved_origin(buffers.witness, authority_end)
-    history_encode_base_head(mut buffers.body, candidate, list.slice(buffers.witness, 240,
-        authority_end))?
+    history_encode_base_head(mut buffers.body, candidate,
+        list.slice(buffers.witness, 240, authority_end))?
     let standalone_end = list.len(buffers.body)
     let ctx = format.DiskContext(store: candidate.store, role: 7, seq: candidate.entry.seq)
     if let Some(a) = attach {
@@ -515,15 +518,16 @@ pub fn replace_admitted_claim(mut client: s3.Client, admitted: HistoryHead, cand
     let observed = history_fetch(mut client, "head", mut buffers.witness, deadline)?
     if !history_claim_same(list.slice(buffers.body, 0, standalone_end), saved, saved_origin,
         buffers.witness) {
-        return history_claim_changed(admitted, buffers.witness, false)
+        return history_claim_changed(admitted, buffers.witness, false, require_unchanged)
     }
     let issued_head = history_write_head_issue(mut client, Match(observed.etag), mut buffers.body,
         deadline)
     match history_write_head_finish(mut client, take issued_head, mut buffers.body,
         mut buffers.witness, deadline) {
-        HistoryApplied(tag) => Ok(HistoryClaimed(HistoryRegister(head: candidate, tag,
-            terminal: None, attach: clone(attach)))),
-        HistoryConflict(_) => history_claim_changed(admitted, buffers.witness, true),
+        HistoryApplied(tag) => Ok(HistoryClaimed(
+            HistoryRegister(head: candidate, tag, terminal: None, attach: clone(attach)))),
+        HistoryConflict(_) => history_claim_changed(admitted, buffers.witness, true,
+            require_unchanged),
         HistoryRefused(take problem) => Error(Remote(take problem)),
         HistoryUndecided => Ok(HistoryClaimUncertain),
     }

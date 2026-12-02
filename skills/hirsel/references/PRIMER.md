@@ -338,8 +338,8 @@ Fixed-size values and deterministic budgets avoid heap traffic on hot paths:
 
 - `Inline[T, N]` is a fixed-length inline array of `N` elements (plain when `T` is plain,
   own when `T` is own), indexed with `u64` and zero heap allocation.
-- `Simd[T, N]` is a 16- or 32-byte plain vector of integer lanes (local, parameter, or
-  result only — never a struct field), operated on through `simd.*`, `list.lanes`, and
+- `Simd[T, N]` is a 16- or 32-byte plain vector of integer or float lanes (valid in locals,
+  parameters, results, and struct fields), operated on through `simd.*`, `list.lanes`, and
   `inline.lanes` with target-independent semantics.
 - `bytes[T]` gives the compile-time logical charge of `T`, and `bound steps n { .. }`
   caps loop back-edges and calls to `n` steps.

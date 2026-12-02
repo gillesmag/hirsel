@@ -9,8 +9,8 @@ fn history_load_admitted(mut read_source: history.ObjectPackRead, head: history.
         locations: take locations, ..) = take checkpoint_state
     let pages = manifest.recovered_pack_disk(page_record, take locations, take lists, take owners,
         list.new())
-    read_source.admitted_base = Some(history.recovered_open_base(page_record, take pages,
-        take retained))
+    read_source.admitted_base = Some(
+        history.recovered_open_base(page_record, take pages, take retained))
     Ok(take replay)
 }
 
@@ -44,17 +44,21 @@ fn history_check_claim_auth(options: BucketChoice, head: history.HistoryHead) ->
             if expected.epoch == 0 || list.len(expected.holder) != 16 {
                 return Error(Missing("claim_auth"))
             }
-            if !history_claim_matches_pair(expected, current) {
+            if !history_claim_matches_pair(expected, current) || (auth.expect_progress != None &&
+                auth.expect_progress != Some(head.entry.seq)) {
                 return Error(history_superseded_head(head)?)
             }
         },
         None => {
+            if auth.expect_progress != None {
+                return Error(Missing("claim_auth"))
+            }
             match auth.class {
                 // An operator Adopt is pinned to the first pair it admits:
                 // the open's later iterations check against that pair.
                 Adopt => return disk_allocation(scoped fn() -> Result[ClaimAuth, Error] {
-                    Ok(ClaimAuth(expect: Some(claim_from_pair(current)?), attempt: clone(
-                        auth.attempt), class: Adopt))
+                    Ok(ClaimAuth(expect: Some(claim_from_pair(current)?), expect_progress: None,
+                        attempt: clone(auth.attempt), class: Adopt))
                 }),
                 _ => return Error(Missing("claim_auth")),
             }
@@ -65,15 +69,14 @@ fn history_check_claim_auth(options: BucketChoice, head: history.HistoryHead) ->
     })
 }
 
-// The refusal of a stale `expect`: the head's pair and the ORIGIN decoded from the
-// same head, so the two always describe one head (STORE-SPEC §12.3).
+// All three witnesses describe the same head (STORE-SPEC §12.3).
 fn history_superseded_head(head: history.HistoryHead) -> Result[Error, Error] {
     let actual = claim_from_pair(head.pair)?
     let origin = match head.origin {
         Some(o) => Some(shared.new(origin_from_history(o)?)),
         None => None,
     }
-    Ok(Superseded(take actual, take origin))
+    Ok(Superseded(take actual, take origin, head.entry.seq))
 }
 
 // A validated successor (STORE-SPEC §12.3): the head that replaced the
@@ -81,12 +84,12 @@ fn history_superseded_head(head: history.HistoryHead) -> Result[Error, Error] {
 // that deposed the caller. A head that does not decode or names another
 // Store is not a validated successor and stays `Lost`.
 fn history_superseded_by(client: s3.Client, store: StoreId, observed: Bytes) -> Error {
-    let Ok((take capture, _)) = failure_result_from_rep(history.history_decode_head_attach(
-        observed)) else {
+    let Ok((take capture, _)) = failure_result_from_rep(
+        history.history_decode_head_attach(observed)) else {
         return Lost
     }
-    if let Error(_) = failure_result_from_rep(manifest.check_expected_store(
-        optional_store_key_to_rep(Some(store)), capture.head.store)) {
+    if let Error(_) = failure_result_from_rep(
+        manifest.check_expected_store(optional_store_key_to_rep(Some(store)), capture.head.store)) {
         return Lost
     }
     if let Error(_) = failure_result_from_rep(history.history_check_namespace(capture, client)) {
@@ -101,8 +104,8 @@ fn history_superseded_by(client: s3.Client, store: StoreId, observed: Bytes) -> 
 fn history_check_open(client: s3.Client, selected: history.HistoryCapture, requested_levels: List[
     String], authority_kind: u8, options: BucketChoice) -> Result[ClaimAuth, Error] {
     let current = selected.head
-    failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(options.expect),
-        current.store))?
+    failure_result_from_rep(
+        manifest.check_expected_store(optional_store_key_to_rep(options.expect), current.store))?
     failure_result_from_rep(history.history_check_namespace(selected, client))?
     if current.authority_kind != authority_kind {
         return Error(Unsupported(int.widen(current.authority_kind)))
@@ -145,10 +148,10 @@ fn refused_genesis[T](mut client: s3.Client, witness: Bytes, deadline: u64,
     let (take winner, _) = failure_result_from_rep(history.history_decode_head_attach(witness))?
     failure_result_from_rep(history.history_check_namespace(winner, client))?
     let head = winner.head
-    let (take mark, _) = failure_result_from_rep(history.history_checkpoint(mut client, head,
-        deadline))?
-    let recorded = failure_result_from_rep(history.history_read_manifest(mut client, head.store,
-        mark, head.checkpoint.seq, deadline))?
+    let (take mark, _) = failure_result_from_rep(
+        history.history_checkpoint(mut client, head, deadline))?
+    let recorded = failure_result_from_rep(
+        history.history_read_manifest(mut client, head.store, mark, head.checkpoint.seq, deadline))?
     check_genesis_choice(options.limits, options.streams_max, recorded.limits,
         recorded.streams_max)?
     Error(Lost)
@@ -169,7 +172,7 @@ fn history_open_genesis[T](mut client: s3.Client, r: Random, holder: StoreId, op
         if list.len(auth.attempt) != 16 {
             return Error(Missing("claim_auth"))
         }
-        if let Some(_) = auth.expect {
+        if auth.expect != None || auth.expect_progress != None {
             return Error(NotFound)
         }
     }
@@ -182,8 +185,8 @@ fn history_open_genesis[T](mut client: s3.Client, r: Random, holder: StoreId, op
     })?
     let mut initial = failure_result_from_rep(pager.journal_replay(take first, 0, limits))?
     initial.streams_max = genesis_stream_limit(plan)
-    failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(journal.journal_account(
-        initial))?, plan.resident_limit))?
+    failure_result_from_rep(catalog.over_ceiling(
+        failure_result_from_rep(journal.journal_account(initial))?, plan.resident_limit))?
     let prospective = match link {
         Some(attaching) => host_stream.slot_genesis(attaching),
         None => None,
@@ -263,8 +266,8 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
             Ok(take ready) => take ready,
             Error(HistoryMissing(take file, missing_seq)) => {
                 let verdict = failure_result_from_rep(history.history_witness(
-                    mut read_source.client, selected.head, Some(pair), file, missing_seq,
-                    mut workspace.witness, read_source.deadline))?
+                    mut read_source.client, selected.head, Some((pair, auth.expect_progress)), file,
+                    missing_seq, mut workspace.witness, read_source.deadline))?
                 match take verdict {
                     HistoryEvicted(take newer) if options.claim_ms != 0 => {
                         selected = take newer
@@ -282,10 +285,10 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
         let admitted_state = prepare_writer(store_key_from_rep(selected.head.store), next_epoch,
             history.has_deferred_pages(read_source.admitted_base), read_source.client, replay)?
         let head = selected.head
-        let authority_end = failure_result_from_rep(history.history_authority_end(
-            workspace.witness))?
-        let authority = failure_result_from_rep(types.copied(list.slice(workspace.witness, 240,
-            authority_end)))?
+        let authority_end = failure_result_from_rep(
+            history.history_authority_end(workspace.witness))?
+        let authority = failure_result_from_rep(
+            types.copied(list.slice(workspace.witness, 240, authority_end)))?
         if s3.deadline_after_ms(read_source.client, 0) >= read_source.deadline {
             return Error(Lost)
         }
@@ -302,8 +305,8 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
                         let place_prefix = open_place_prefix(read_source.client)?
                         let (inc, next_seq) = failure_result_from_rep(host_stream.slot_attach(
                             mut attaching, store_key_to_rep(store_key_from_rep(head.store)),
-                            head.pair.epoch + 1, place_prefix, limits_to_rep(limits_from_rep(
-                            replay.limits))))?
+                            head.pair.epoch + 1, place_prefix,
+                            limits_to_rep(limits_from_rep(replay.limits))))?
                         granted = Some((head.pair.epoch + 1, inc, next_seq))
                         (inc, next_seq)
                     },
@@ -320,8 +323,8 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
             HistoryClaimed(take result) => {
                 let mut register = take result
                 if let Some(mut attaching) = link {
-                    host_stream.slot_claim_frame(mut workspace.packet, history.register_head(
-                        register).pair.epoch, store_key_to_rep(holder))
+                    host_stream.slot_claim_frame(mut workspace.packet,
+                        history.register_head(register).pair.epoch, store_key_to_rep(holder))
                     failure_result_from_rep(host_stream.slot_send(attaching, workspace.packet, 0))?
                     match failure_result_from_rep(host_stream.slot_wait(mut attaching, 0)) {
                         Ok(()) => (),
@@ -341,8 +344,8 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
                     let (take moved, _) = failure_result_from_rep(
                         history.history_decode_head_attach(workspace.witness))?
                     if !history.history_pair_matches(moved.head.pair, head.pair) {
-                        return Error(history_superseded_by(read_source.client, store_key_from_rep(
-                            head.store), workspace.witness))
+                        return Error(history_superseded_by(read_source.client,
+                            store_key_from_rep(head.store), workspace.witness))
                     }
                     return Error(Lost)
                 }
@@ -364,8 +367,8 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
 fn history_rebase_suffix(mut read_source: history.ObjectPackRead, head: history.HistoryHead,
     from: pages.HistoryRef, take initial: pager.JournalReplay, ceiling: Option[u64]) -> Result[
     pager.JournalReplay, Error] waits {
-    let suffix = failure_result_from_rep(history.history_suffix(mut read_source.client, head, from,
-        read_source.deadline))?
+    let suffix = failure_result_from_rep(
+        history.history_suffix(mut read_source.client, head, from, read_source.deadline))?
     let mut replay = take initial
     history_apply_suffix(read_source.direct_floor, mut read_source.client, head, from.seq, suffix,
         mut replay, ceiling, read_source.deadline)?
@@ -375,8 +378,8 @@ fn history_rebase_suffix(mut read_source: history.ObjectPackRead, head: history.
 fn history_open_register(mut read_source: history.ObjectPackRead, c: Clock, r: Random,
     options: OpenPlan, requested_level: String, mut workspace: history.HistoryBuffers,
     op_ms: u64) -> Result[(history.HistoryRegister, pager.JournalReplay), Error] waits {
-    let config = history.object_history_config(s3.bucket_config(read_source.client), string.from(
-        requested_level))
+    let config = history.object_history_config(s3.bucket_config(read_source.client),
+        string.from(requested_level))
     let authority = failure_result_from_rep(history.history_config_bytes(config))?
     let mut unattached: Option[host_stream.SlotLink] = None
     let choice = funded_bucket_choice(options)
@@ -414,18 +417,28 @@ fn history_open_select(mut read_source: history.ObjectPackRead, r: Random, optio
             let (take capture, take attached) = failure_result_from_rep(
                 history.history_decode_head_attach(workspace.witness))?
             if has_slot {
+                if let Some(auth) = options.claim_auth {
+                    if auth.expect_progress != None {
+                        failure_result_from_rep(manifest.check_expected_store(
+                            optional_store_key_to_rep(options.expect), capture.head.store))?
+                        failure_result_from_rep(
+                            history.history_check_namespace(capture, read_source.client))?
+                        let _ = history_check_claim_auth(options, capture.head)?
+                        return Error(Conflict("claim_progress"))
+                    }
+                }
                 Some((take capture, take attached))
             } else {
                 // A stale ClaimAuth is refused `Superseded` before the
                 // attachment-mode refusal, so a deposed opener parks.
                 if let Some(a) = attached {
-                    failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
-                        options.expect), capture.head.store))?
-                    failure_result_from_rep(history.history_check_namespace(capture,
-                        read_source.client))?
+                    failure_result_from_rep(manifest.check_expected_store(
+                        optional_store_key_to_rep(options.expect), capture.head.store))?
+                    failure_result_from_rep(
+                        history.history_check_namespace(capture, read_source.client))?
                     let _ = history_check_claim_auth(options, capture.head)?
-                    return Error(Attached(optional_host_stream_id_from_rep(
-                        format.stream_attached_sid(a))))
+                    return Error(
+                        Attached(optional_host_stream_id_from_rep(format.stream_attached_sid(a))))
                 }
                 Some((take capture, None))
             }
@@ -434,8 +447,8 @@ fn history_open_select(mut read_source: history.ObjectPackRead, r: Random, optio
         Error(take failure) => return Error(take failure),
     }
     if authority_kind == 1 {
-        failure_result_from_rep(history.history_check_endpoint(mut read_source.client,
-            read_source.deadline))?
+        failure_result_from_rep(
+            history.history_check_endpoint(mut read_source.client, read_source.deadline))?
     }
     let holder = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
     Ok((holder, take selected))

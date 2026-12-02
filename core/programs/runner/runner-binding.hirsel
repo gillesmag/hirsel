@@ -388,14 +388,11 @@ fn decode_claim_auth(raw: Bytes) -> Result[Option[store.ClaimAuth], store.Error]
         return Ok(None)
     }
     let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
-    // fleet.md: Adopt (expect None) is a local operator action only, never
-    // a remote move command, so a move envelope carrying Adopt is refused.
+    // Move envelopes carry a pair-only Permit or Continue. Adopt is local,
+    // and FLT-3 progress conditioning belongs to a standalone controller open.
     match std.codec.decode(codec, raw) {
-        Ok(take auth) => match auth.class {
-            Adopt => Error(Missing("claim_auth")),
-            _ => Ok(Some(take auth)),
-        },
-        Error(_) => Error(Missing("claim_auth")),
+        Ok(take auth) if auth.class != Adopt && auth.expect_progress == None => Ok(Some(take auth)),
+        _ => Error(Missing("claim_auth")),
     }
 }
 

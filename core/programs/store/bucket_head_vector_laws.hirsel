@@ -33,8 +33,9 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
     if !history.history_pair_matches(dec1.head.pair, first.pair) || genesis_has_origin {
         fail("genesis current-format head did not round-trip with no ORIGIN")
     }
-    let second = history_claim_head(first, StoreId(hi: 13, lo: 14), ClaimAuth(expect: Some(
-        claim_from_pair(first.pair)?), attempt: clone(attempt2), class: Permit))?
+    let second = history_claim_head(first, StoreId(hi: 13, lo: 14), ClaimAuth(
+        expect: Some(claim_from_pair(first.pair)?), expect_progress: None, attempt: clone(attempt2),
+        class: Permit))?
     failure_result_from_rep(history.history_encode_head(mut raw, second, payload))?
     let dec2 = failure_result_from_rep(history.history_decode_head(raw))?
     let Some(o2) = dec2.head.origin else {
@@ -56,8 +57,9 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
         o2.permit_attempt) {
         fail("advance modified ORIGIN")
     }
-    let third = history_claim_head(group, StoreId(hi: 15, lo: 16), ClaimAuth(expect: Some(
-        claim_from_pair(group.pair)?), attempt: clone(attempt3), class: Continue))?
+    let third = history_claim_head(group, StoreId(hi: 15, lo: 16), ClaimAuth(
+        expect: Some(claim_from_pair(group.pair)?), expect_progress: None, attempt: clone(attempt3),
+        class: Continue))?
     failure_result_from_rep(history.history_encode_head(mut raw, third, payload))?
     let dec3 = failure_result_from_rep(history.history_decode_head(raw))?
     let Some(o3) = dec3.head.origin else {
@@ -67,8 +69,8 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
         o3.permit_attempt, o2.attempt) {
         fail("epoch 3 Continue ORIGIN did not preserve permit_epoch/permit_attempt")
     }
-    let fourth = history_claim_head(third, StoreId(hi: 17, lo: 18), ClaimAuth(expect: None,
-        attempt: clone(attempt4), class: Adopt))?
+    let fourth = history_claim_head(third, StoreId(hi: 17, lo: 18),
+        ClaimAuth(expect: None, expect_progress: None, attempt: clone(attempt4), class: Adopt))?
     failure_result_from_rep(history.history_encode_head(mut raw, fourth, payload))?
     let recovered = failure_result_from_rep(history.history_decode_head(raw))?
     let Some(o4) = recovered.head.origin else {

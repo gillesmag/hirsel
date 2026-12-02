@@ -518,7 +518,7 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
 fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartError] {
     // A failed durability barrier or close can leave the activation on disk.
     // Let a recovery open decide it if we reached the cut without proof.
-    if let Error(Open(Store(Superseded(actual, held)))) = result {
+    if let Error(Open(Store(Superseded(actual, held, _)))) = result {
         let origin: Option[store.Origin] = match held {
             Some(o) => Some(clone(o)),
             None => None,

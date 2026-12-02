@@ -12,8 +12,9 @@ fn stream_unhold_plan(max_slots: u32) -> StreamPlan {
     limits.max_slots = Some(max_slots)
     limits.hold_ms = Some(UNHOLD_HOLD_MS)
     limits.idle_poll_ms = Some(UNHOLD_IDLE_MS)
-    StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(
-        max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
+    StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT),
+        batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
+        stream: take limits)
 }
 
 fn stream_unhold_service(s: s3.bucket.Bucket, tasks: Tasks, r: Random, max_slots: u32) -> Result[
@@ -35,9 +36,9 @@ fn stream_unhold_options(create: bool) -> OpenPlan {
 fn stream_unhold_make_place(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
     Error] waits {
     let client = stream_service_client(s, tasks, 84, "p1/", "us-east-1")?
-    let mut made = open_authority_funded(tasks, object_authority(take client, "bucket",
-        UNHOLD_OP_MS), s.time, r, stream_unhold_options(true)) ?=> |Refusal(error: take problem,
-        ..)| take problem
+    let mut made = open_authority_funded(tasks,
+        object_authority(take client, "bucket", UNHOLD_OP_MS), s.time, r,
+        stream_unhold_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
     let _ = bucket_law_rows_table(mut made)?
     close(take made)
 }
@@ -99,8 +100,8 @@ fn stream_unhold_claim_task(take job: UnholdClaimant) -> Result[(), Error] waits
 fn stream_unhold_raw_hold(s: s3.bucket.Bucket, tasks: Tasks, seed: u64, store: StoreId, epoch: u64,
     token: StoreId) -> Result[(), Error] waits {
     let mut client = stream_service_client(s, tasks, seed, "", "us-east-1")?
-    let mut lane = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(
-        stream_law_sid()), 1, 8, store_key_to_rep(token)))?
+    let mut lane = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(token)))?
     lane.dir = host_stream.stream_key(host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
         host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())))
     let due = s3.deadline_after_ms(client, UNHOLD_OP_MS)
@@ -119,8 +120,8 @@ fn stream_unhold_reg_rows(report: s3.sim.Report, reg: String) -> Result[List[for
     let Some(final) = map.get(report.objects, reg) else {
         fail("reg object is missing")
     }
-    let body = failure_result_from_rep(manifest.stream_register_decode(final.data,
-        host_stream_id_to_rep(stream_law_sid()), 0))?
+    let body = failure_result_from_rep(
+        manifest.stream_register_decode(final.data, host_stream_id_to_rep(stream_law_sid()), 0))?
     let format.StreamRegister(rows: take rows, ..) = take body
     Ok(take rows)
 }
@@ -360,8 +361,8 @@ fn bucket_stream_unhold_idle_settle(c: Clock, r: Random, tasks: Tasks) -> Result
     // Check that head write #6 (0-indexed: #5 among applied head writes) raised `settles` to 1.
     let mut saw_settles = false
     for w in report.head_writes {
-        if let Ok((_, Some(a))) = failure_result_from_rep(history.history_decode_head_attach(
-            w.data)) {
+        if let Ok((_, Some(a))) = failure_result_from_rep(
+            history.history_decode_head_attach(w.data)) {
             if a.settles == 1 {
                 saw_settles = true
             }
@@ -428,8 +429,8 @@ fn bucket_stream_orphan_hold_close(c: Clock, r: Random, tasks: Tasks) -> Result[
     let Some(final_head) = map.get(report.objects, "p1/head") else {
         fail("L90-O(1): p1/head missing")
     }
-    let (_, take attach) = failure_result_from_rep(history.history_decode_head_attach(
-        final_head.data))?
+    let (_, take attach) = failure_result_from_rep(
+        history.history_decode_head_attach(final_head.data))?
     if let Some(_) = attach {
         fail("L90-O(1): close did not drop ATTACH")
     }
@@ -450,9 +451,9 @@ fn stream_orphan_close_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resu
     std.clock.sleep_ns(s.time, (2 * UNHOLD_IDLE_MS) * 1000000)
     // Verify standalone reopen sees the committed row settled by close.
     let client = stream_service_client(s, tasks, 231, "p1/", "us-east-1")?
-    let mut reopened = open_authority_funded(tasks, object_authority(take client, "bucket",
-        UNHOLD_OP_MS), s.time, r, stream_unhold_options(false)) ?=> |Refusal(error: take problem,
-        ..)| take problem
+    let mut reopened = open_authority_funded(tasks,
+        object_authority(take client, "bucket", UNHOLD_OP_MS), s.time, r,
+        stream_unhold_options(false)) ?=> |Refusal(error: take problem, ..)| take problem
     if bucket_law_rows(mut reopened)? != 1 {
         fail("L90-O(1): standalone reopen after close settle missed committed row")
     }
@@ -516,8 +517,8 @@ fn stream_crash_after_h_before_claim(c: Clock, r: Random, tasks: Tasks) -> Resul
         Ok(t) => t,
         Error(e) => return Error(Remote(e)),
     }
-    let (take capture, take attached) = failure_result_from_rep(history.history_decode_head_attach(
-        head_bytes))?
+    let (take capture, take attached) = failure_result_from_rep(
+        history.history_decode_head_attach(head_bytes))?
     let Some(old_attach) = take attached else {
         fail("L90-X(step 6): expected ATTACH")
     }
@@ -684,7 +685,7 @@ fn stream_unhold_race_claim(take job: RaceWinner) -> Result[bool, Error] waits {
             Ok(true)
         },
         // §12.3: the loser's H meets the winner's pair and is refused Superseded.
-        Error(Refusal(error: Superseded(_, _), ..)) => Ok(false),
+        Error(Refusal(error: Superseded(_, _, _), ..)) => Ok(false),
         Error(Refusal(error: take other, ..)) => Error(take other),
     }
 }
@@ -705,10 +706,12 @@ fn stream_crash_concurrent_claims(c: Clock, r: Random, tasks: Tasks) -> Result[(
     bucket_law_commit(mut a, 1)?
     let slot_b = journal_slot(mut service)?
     let slot_c = journal_slot(mut service)?
-    let tb = task.spawn(tasks, bytes 33554432, RaceWinner(endpoint: s.endpoint, clock: s.time,
-        tasks, r, slot: take slot_b, seed: 270), stream_unhold_race_claim)
-    let tc = task.spawn(tasks, bytes 33554432, RaceWinner(endpoint: s.endpoint, clock: s.time,
-        tasks, r, slot: take slot_c, seed: 271), stream_unhold_race_claim)
+    let tb = task.spawn(tasks, bytes 33554432,
+        RaceWinner(endpoint: s.endpoint, clock: s.time, tasks, r, slot: take slot_b, seed: 270),
+        stream_unhold_race_claim)
+    let tc = task.spawn(tasks, bytes 33554432,
+        RaceWinner(endpoint: s.endpoint, clock: s.time, tasks, r, slot: take slot_c, seed: 271),
+        stream_unhold_race_claim)
     let wb = result.unwrap(task.join(take tb))?
     let wc = result.unwrap(task.join(take tc))?
     if wb == wc {

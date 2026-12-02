@@ -113,9 +113,11 @@ fn race_a_delayed_move_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resu
     let att_b = claim_law_attempt(0x20)
     let att_c = claim_law_attempt(0x30)
     std.sim.message.send(mut q, std.sim.message.Message(from: 0, to: 2, name: string.from("move"),
-        value: ClaimAuth(expect: Some(clone(pair_a)), attempt: clone(att_b), class: Permit)))
+        value: ClaimAuth(expect: Some(clone(pair_a)), expect_progress: None, attempt: clone(att_b),
+        class: Permit)))
     std.sim.message.send(mut q, std.sim.message.Message(from: 0, to: 3, name: string.from("move"),
-        value: ClaimAuth(expect: Some(clone(pair_a)), attempt: clone(att_c), class: Permit)))
+        value: ClaimAuth(expect: Some(clone(pair_a)), expect_progress: None, attempt: clone(att_c),
+        class: Permit)))
     if let Some(_) = std.sim.message.receive(mut q, 2) {
         fail("race (a): held A->B move was delivered before c_won")
     }
@@ -138,7 +140,7 @@ fn race_a_delayed_move_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resu
     opts_b.claim_auth = Some(clone(msg_b.value))
     match open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time, r,
         opts_b) {
-        Error(Refusal(error: Superseded(actual, origin), ..)) => {
+        Error(Refusal(error: Superseded(actual, origin, _), ..)) => {
             if actual != pair_c {
                 fail("race (a): Superseded did not name C's pair")
             }
@@ -189,8 +191,8 @@ fn race_b_local_restart_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
     // Drop A (crash) while B takes over with Permit(pair_a).
     let _ = take a
     let mut opts_b = bucket_order_options(false)
-    opts_b.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: claim_law_attempt(
-        0x40), class: Permit))
+    opts_b.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), expect_progress: None,
+        attempt: claim_law_attempt(0x40), class: Permit))
     let mut b = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 2)?, s.time,
         r, opts_b) ?=> |Refusal(error: take p, ..)| take p
     let pair_b = claim_of(b)?
@@ -198,11 +200,11 @@ fn race_b_local_restart_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
     claim_law_marker(s, tasks, 91, string.from("race-b-before-retries"))?
     // 1. Deposed A's §14.5 local restart retry carries Continue(pair_a) -> Superseded(pair_b).
     let mut opts_retry = bucket_order_options(false)
-    opts_retry.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: claim_law_attempt(
-        0x41), class: Continue))
+    opts_retry.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), expect_progress: None,
+        attempt: claim_law_attempt(0x41), class: Continue))
     match open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time, r,
         opts_retry) {
-        Error(Refusal(error: Superseded(actual, origin), ..)) => {
+        Error(Refusal(error: Superseded(actual, origin, _), ..)) => {
             if actual != pair_b {
                 fail("race (b): local restart Superseded did not name B's pair")
             }
@@ -227,8 +229,8 @@ fn race_b_local_restart_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
     }
     // 3. Permit or Continue with expect: None -> Missing("claim_auth").
     let mut opts_bad_permit = bucket_order_options(false)
-    opts_bad_permit.claim_auth = Some(ClaimAuth(expect: None, attempt: claim_law_attempt(0x42),
-        class: Permit))
+    opts_bad_permit.claim_auth = Some(ClaimAuth(expect: None, expect_progress: None,
+        attempt: claim_law_attempt(0x42), class: Permit))
     match open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 5)?, s.time, r,
         opts_bad_permit) {
         Error(Refusal(error: Missing(what), ..)) if what == "claim_auth" => (),
@@ -248,15 +250,15 @@ fn bucket_claim_auth_race_c_stream_janitor_after_move(c: Clock, r: Random, tasks
     let outcome = race_c_janitor_run(s, tasks, r)
     let report = s3.bucket.finish(take s)
     outcome?
-    if claim_law_count_puts(report, string.from("race-c-before-janitor"), Some(string.from(
-        "race-c-after-janitor")), Some(string.from("pX/head"))) != 0 {
+    if claim_law_count_puts(report, string.from("race-c-before-janitor"),
+        Some(string.from("race-c-after-janitor")), Some(string.from("pX/head"))) != 0 {
         fail("race (c): stale janitor wrote X's head after B won")
     }
     let reg_b = host_stream.stream_key(host_stream.stream_root_dir(string.from(
-        STREAM_SERVICE_ROOT)), host_stream.stream_key(host_stream.stream_dir(host_stream_id_to_rep(
-        stream_janitor_sid_b())), string.from("reg")))
-    if claim_law_count_puts(report, string.from("race-c-before-janitor"), Some(string.from(
-        "race-c-after-janitor")), Some(reg_b)) != 0 {
+        STREAM_SERVICE_ROOT)), host_stream.stream_key(
+        host_stream.stream_dir(host_stream_id_to_rep(stream_janitor_sid_b())), string.from("reg")))
+    if claim_law_count_puts(report, string.from("race-c-before-janitor"),
+        Some(string.from("race-c-after-janitor")), Some(reg_b)) != 0 {
         fail("race (c): stale janitor wrote a Held row on S_B/reg")
     }
     Ok(())
@@ -302,8 +304,8 @@ fn race_c_janitor_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
         take slot_b)?
     let mut opts_b = stream_janitor_options(false)
     let att_b = claim_law_attempt(0x50)
-    opts_b.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: clone(att_b),
-        class: Permit))
+    opts_b.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), expect_progress: None,
+        attempt: clone(att_b), class: Permit))
     let mut x_b = open_authority_funded(tasks, take attached_b, s.time, r, opts_b) ?=> |Refusal(
         error: take p, ..)| take p
     let pair_b = claim_of(x_b)?
@@ -322,7 +324,7 @@ fn race_c_janitor_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
     let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(tasks, mut svc_a, take jauth, s.time, r,
         stream_janitor_options(false), claim_law_attempt(0x70), ask) {
-        Error(Superseded(actual, _)) => {
+        Error(Superseded(actual, _, _)) => {
             if actual != pair_b {
                 fail("race (c): janitor Superseded did not name B's pair")
             }
@@ -380,17 +382,19 @@ fn two_claimants_run(s: s3.bucket.Bucket, tasks: Tasks, holder1: StoreId, holder
     let mut c0 = bucket_law_client_with(s, tasks, "s3.test", 1, true)?
     let mut c1 = bucket_law_client_with(s, tasks, "s3.test", 2, true)?
     let mut c2 = bucket_law_client_with(s, tasks, "s3.test", 3, true)?
-    let meta = failure_result_from_rep(history.history_config_bytes(history.object_history_config(
-        s3.bucket_config(c0), "bucket")))?
+    let meta = failure_result_from_rep(
+        history.history_config_bytes(history.object_history_config(s3.bucket_config(c0),
+        "bucket")))?
     let mut b0 = failure_result_from_rep(history.history_buffers(1024))?
     let mut b1 = failure_result_from_rep(history.history_buffers(1024))?
     let mut b2 = failure_result_from_rep(history.history_buffers(1024))?
     let due = s3.deadline_after_ms(c0, BUCKET_LAW_OP_MS)
-    let a = failure_result_from_rep(history.history_publish_genesis(mut c0, store_key_to_rep(
-        StoreId(hi: 90, lo: 1)), store_key_to_rep(StoreId(hi: 91, lo: 1)), 1, meta, mut b0, due,
-        limits_to_rep(default_limits()), 0, None))?
+    let a = failure_result_from_rep(history.history_publish_genesis(mut c0,
+        store_key_to_rep(StoreId(hi: 90, lo: 1)), store_key_to_rep(StoreId(hi: 91, lo: 1)), 1, meta,
+        mut b0, due, limits_to_rep(default_limits()), 0, None))?
     let pair_a = claim_from_pair(history.register_head(a).pair)?
-    let auth = ClaimAuth(expect: Some(pair_a), attempt: clone(att), class: Permit)
+    let auth = ClaimAuth(expect: Some(pair_a), expect_progress: None, attempt: clone(att),
+        class: Permit)
     // Both claimants fetch the same genesis head and its ETag before either writes H.
     let m1 = failure_result_from_rep(history.history_fetch(mut c1, "head", mut b1.witness, due))?
     let m2 = failure_result_from_rep(history.history_fetch(mut c2, "head", mut b2.witness, due))?
@@ -400,10 +404,10 @@ fn two_claimants_run(s: s3.bucket.Bucket, tasks: Tasks, holder1: StoreId, holder
     let cand2 = history_claim_head(cap2.head, holder2, auth)?
     let auth_end1 = failure_result_from_rep(history.history_authority_end(b1.witness))?
     let auth_end2 = failure_result_from_rep(history.history_authority_end(b2.witness))?
-    failure_result_from_rep(history.history_encode_register_head(mut b1.body, cand1, list.slice(
-        b1.witness, 240, auth_end1), None))?
-    failure_result_from_rep(history.history_encode_register_head(mut b2.body, cand2, list.slice(
-        b2.witness, 240, auth_end2), None))?
+    failure_result_from_rep(history.history_encode_register_head(mut b1.body, cand1,
+        list.slice(b1.witness, 240, auth_end1), None))?
+    failure_result_from_rep(history.history_encode_register_head(mut b2.body, cand2,
+        list.slice(b2.witness, 240, auth_end2), None))?
     let mut winners = 0u64
     let issued_head = history.history_write_head_issue(mut c1, Match(m1.etag), mut b1.body, due)
     if let HistoryApplied(_) = history.history_write_head_finish(mut c1, take issued_head,
@@ -432,24 +436,24 @@ fn bucket_origin_survives_advance_cut_settle_and_head_view(c: Clock, r: Random, 
     let report = s3.bucket.finish(take s)
     let expected_origin = outcome?
     // Every 1-GET settlement window issued exactly 1 GET (and zero PUTs).
-    if claim_law_count_gets_between(report, string.from("hv-open-start"), string.from(
-        "hv-open-end")) != 1 || claim_law_count_puts(report, string.from("hv-open-start"), Some(
-        string.from("hv-open-end")), None) != 0 {
+    if claim_law_count_gets_between(report, string.from("hv-open-start"),
+        string.from("hv-open-end")) != 1 || claim_law_count_puts(report,
+        string.from("hv-open-start"), Some(string.from("hv-open-end")), None) != 0 {
         fail("settle_permit (Open) did not use exactly 1 GET and no write")
     }
     if claim_law_count_gets_between(report, string.from("hv-won-start"), string.from(
-        "hv-won-end")) != 1 || claim_law_count_puts(report, string.from("hv-won-start"), Some(
-        string.from("hv-won-end")), None) != 0 {
+        "hv-won-end")) != 1 || claim_law_count_puts(report, string.from("hv-won-start"),
+        Some(string.from("hv-won-end")), None) != 0 {
         fail("settle_permit (Won) did not use exactly 1 GET and no write")
     }
-    if claim_law_count_gets_between(report, string.from("hv-cont-start"), string.from(
-        "hv-cont-end")) != 1 || claim_law_count_puts(report, string.from("hv-cont-start"), Some(
-        string.from("hv-cont-end")), None) != 0 {
+    if claim_law_count_gets_between(report, string.from("hv-cont-start"),
+        string.from("hv-cont-end")) != 1 || claim_law_count_puts(report,
+        string.from("hv-cont-start"), Some(string.from("hv-cont-end")), None) != 0 {
         fail("settle_permit (Continue) did not use exactly 1 GET and no write")
     }
-    if claim_law_count_gets_between(report, string.from("hv-dead-start"), string.from(
-        "hv-dead-end")) != 1 || claim_law_count_puts(report, string.from("hv-dead-start"), Some(
-        string.from("hv-dead-end")), None) != 0 {
+    if claim_law_count_gets_between(report, string.from("hv-dead-start"),
+        string.from("hv-dead-end")) != 1 || claim_law_count_puts(report,
+        string.from("hv-dead-start"), Some(string.from("hv-dead-end")), None) != 0 {
         fail("settle_permit (Dead) did not use exactly 1 GET and no write")
     }
     // Check that every head write at epoch 3 (B's Continue + advance + cut)
@@ -514,8 +518,8 @@ fn origin_and_head_view_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
     let mut won_client = bucket_law_client_with(s, tasks, "s3.test", 62, true)?
     let won_view = head_view(mut won_client, Some(sid), BUCKET_LAW_OP_MS)?
     let _ = take won_client
-    opts_b2.claim_auth = Some(ClaimAuth(expect: Some(clone(won_view.claim)), attempt: clone(att_b2),
-        class: Continue))
+    opts_b2.claim_auth = Some(ClaimAuth(expect: Some(clone(won_view.claim)), expect_progress: None,
+        attempt: clone(att_b2), class: Continue))
     let mut b2 = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time,
         r, opts_b2) ?=> |Refusal(error: take p, ..)| take p
     let pair_b2 = claim_of(b2)?
@@ -541,8 +545,8 @@ fn origin_and_head_view_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
     // 4. C wins a new Permit(pair_b2, att_c) at epoch 4 -> B's old Permit settles HeadDead(pair_c)!
     let att_c = claim_law_attempt(0x72)
     let mut opts_c = bucket_order_options(false)
-    opts_c.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_b2)), attempt: clone(att_c),
-        class: Permit))
+    opts_c.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_b2)), expect_progress: None,
+        attempt: clone(att_c), class: Permit))
     let mut c_db = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 4)?,
         s.time, r, opts_c) ?=> |Refusal(error: take p, ..)| take p
     let pair_c = claim_of(c_db)?
@@ -582,12 +586,12 @@ fn permit_h_then_crash(s: s3.bucket.Bucket, tasks: Tasks, r: Random, take expect
     let mut client = bucket_law_client_with(s, tasks, "s3.test", 70, true)?
     let mut buffers = failure_result_from_rep(history.history_buffers(1024))?
     let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let fetched = failure_result_from_rep(history.history_fetch(mut client, "head",
-        mut buffers.witness, due))?
+    let fetched = failure_result_from_rep(
+        history.history_fetch(mut client, "head", mut buffers.witness, due))?
     let captured = failure_result_from_rep(history.history_decode_head(buffers.witness))?
     let holder = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
     let candidate = history_claim_head(captured.head, store_key_from_rep(holder), ClaimAuth(
-        expect: Some(take expect), attempt: take attempt, class: Permit))?
+        expect: Some(take expect), expect_progress: None, attempt: take attempt, class: Permit))?
     let authority_end = failure_result_from_rep(history.history_authority_end(buffers.witness))?
     failure_result_from_rep(history.history_encode_register_head(mut buffers.body, candidate,
         list.slice(buffers.witness, 240, authority_end), None))?
@@ -606,8 +610,8 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
     let id = StoreId(hi: 9, lo: 10)
     let base = pages.HistoryRef(seq: 1, epoch: 1, len: 189, digest: 0x2701)
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
-    let att: Inline[u8, 16] =[1; 16]
-    let zeros: Inline[u8, 16] =[0; 16]
+    let att: Inline[u8, 16] = [1; 16]
+    let zeros: Inline[u8, 16] = [0; 16]
     // 1. Epoch 2 missing ORIGIN -> Malformed.
     let e2_no_orig = history.HistoryHead(authority_kind: 1, store: store_key_to_rep(id),
         pair: history.HistoryPair(epoch: 2, holder: types.StoreKey(hi: 1, lo: 2)), activation: 0,
@@ -674,8 +678,9 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
     let mut old: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     list.append(mut old, list.slice(raw, 0, 72))
     list.set_word_le(mut old, 24, 10u32)
-    failure_result_from_rep(types.capacity(format.history_seal(mut old, format.DiskContext(
-        store: store_key_to_rep(id), role: 7, seq: format.read_le(raw, 56, 8)), 0, 0x0001)))?
+    failure_result_from_rep(types.capacity(format.history_seal(mut old,
+        format.DiskContext(store: store_key_to_rep(id), role: 7, seq: format.read_le(raw, 56, 8)),
+        0, 0x0001)))?
     list.append(mut old, list.slice(raw, 72, list.len(raw)))
     match failure_result_from_rep(history.history_decode_head(old)) {
         Error(Unsupported(10)) => (),

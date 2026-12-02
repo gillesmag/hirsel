@@ -57,8 +57,8 @@ pub fn journal_missing_prefixes(mut service: JournalService) -> Result[List[Stor
 
 pub fn journal_resolve_prefix(mut service: JournalService, store: StoreId, prefix: String) ->
     Result[(), Error] waits {
-    failure_result_from_rep(host_stream.resolve_prefix(mut service.inner, store_key_to_rep(store),
-        prefix))
+    failure_result_from_rep(
+        host_stream.resolve_prefix(mut service.inner, store_key_to_rep(store), prefix))
 }
 
 // The ask's Store, its claim under `attempt`, and `authority` attached to the reserved
@@ -66,7 +66,8 @@ pub fn journal_resolve_prefix(mut service: JournalService, store: StoreId, prefi
 fn janitor_claim(mut service: JournalService, take authority: Authority, take attempt: Bytes,
     ask: host_stream.JanitorAsk) -> Result[Option[(Authority, StoreId, ClaimAuth)], Error] waits {
     let expected = janitor_ask_claim(ask)?
-    let auth = ClaimAuth(expect: Some(take expected), attempt: take attempt, class: Continue)
+    let auth = ClaimAuth(expect: Some(take expected), expect_progress: None, attempt: take attempt,
+        class: Continue)
     if !journal_janitor_still(mut service, ask)? {
         return Ok(None)
     }

@@ -168,7 +168,7 @@ pub type Error: shareable + cross =
     | ExportDirectory
     | Fenced(u64)                  // another holder's bytes are in the head; the value is this holder's epoch. Whether an outstanding group applied is unknown until the next claim (§12.3)
     | Lost                         // open's claim lost: another claimant won, a genesis race was lost, or [`store.claim_ms`](../../../docs/operator-settings.md#store-claim-ms) ran out (§12.3)
-    | Superseded(Claim, Option[Shared[Origin]])   // the head's pair and the ORIGIN of that same head; None only at a genesis head (§12.3). Shared: a rare refusal must not widen every Store Result
+    | Superseded(Claim, Option[Shared[Origin]], u64)   // the head's pair, ORIGIN and entry sequence; None only at a genesis head (§12.3). Shared: a rare refusal must not widen every Store Result
     | Undecided                    // a head write's outcome stayed unknown after the Q5 rule; the claim is dead and only a later claim decides (§12.3)
     | Declared(String)             // the grant's level declaration differs from the store's at this level name; nothing written (§12.1, §12.4)
     | NotCurrent(u64)              // `opening.activation` differs from the head's; the value is the head's (§12.1)
@@ -3142,15 +3142,17 @@ Progress is conditional, and stated as such. An attempt succeeds when its replac
 ```hirsel signatures store/store
 pub type Claim: codec + key + shareable + cross { epoch: u64, holder: Bytes }                 // the head pair; holder is 16 bytes
 pub type ClaimClass: codec + key + shareable + cross = Permit | Continue | Adopt
-pub type ClaimAuth: codec + key + shareable + cross { expect: Option[Claim], attempt: Bytes, class: ClaimClass }   // opening.claim_auth
+pub type ClaimAuth: codec + key + shareable + cross { expect: Option[Claim], expect_progress: Option[u64], attempt: Bytes, class: ClaimClass }   // opening.claim_auth
 ```
 
 `history_check_claim_auth` checks it on every iteration of the claim loop, after §12.1's store, namespace, authority and level checks and before any write: before the H replace, an activation install, `slot_attach` or any §12.11 `Held` row. The attached claim (§12.11.5) runs the same check before its hold.
 - `claim_auth = None`, an `attempt` that is not 16 bytes, or an `expect` with epoch 0 or a holder that is not 16 bytes is `Missing("claim_auth")`. There is no default.
-- `expect = Some(pair)`: the head's (epoch, holder) must equal the pair byte for byte, else `Superseded(actual, origin)` with the head's pair and the ORIGIN decoded from the same head bytes (`None` only at a genesis head, O1). The refusal makes no further GET, so the pair and the ORIGIN always describe one head. A retry with the same auth can only be refused again; the incumbent's own same-pair advances keep matching.
-- `expect = None` is accepted only with class `Adopt`, else `Missing("claim_auth")`. Adopt is a local operator action on a namespace no Fleet manages (fleet.md); no move envelope may carry it (RUNNER-SPEC §14.6). An Adopt is pinned to the first pair it admits: the open's later iterations check against that pair.
-- Genesis takes `claim_auth` only with `expect = None` (any other is `NotFound`); the genesis head is epoch 1 and carries no ORIGIN.
-- **`Superseded(actual)` before `Attached` and `Lost`.** Whenever a claim, standalone or attached, finds the head claimed away from its pair (step 4's final GET, a witness GET, a Q5 GET of other bytes, or the attached-path re-check before it would return `Attached`), it returns `Superseded(actual, origin)` with the validated successor's pair and that head's ORIGIN. A caller that holds the attempt of its own earlier claim can so tell that claim from another claimant's (fleet.md FLT-2 "Own-claim recovery"); the Store itself adopts nothing and writes nothing on this path. The successor is validated as the same Store at this namespace; a head that does not decode, or names another Store, stays `Lost`.
+- `expect = Some(pair)`: the head's (epoch, holder) must equal the pair byte for byte, else `Superseded(actual, origin, progress)` with the pair, ORIGIN and entry sequence decoded from the same head bytes (ORIGIN is `None` only at a genesis head, O1). With `expect_progress = None`, the incumbent's advances keep matching as long as its pair stays the same.
+- `expect = None` is accepted only with class `Adopt` and `expect_progress = None`, else `Missing("claim_auth")`. Adopt is a local operator action on a namespace no Fleet manages (fleet.md); no move envelope may carry it (RUNNER-SPEC §14.6). An Adopt is pinned to the first pair it admits: the open's later iterations check against that pair.
+- Genesis takes `claim_auth` only with both expectations set to `None` (any other is `NotFound`); the genesis head is epoch 1 and carries no ORIGIN.
+- **`Superseded(actual)` before `Attached` and `Lost`.** Whenever a claim, standalone or attached, finds the head claimed away from its pair (step 4's final GET, a witness GET, a Q5 GET of other bytes, or the attached-path re-check before it would return `Attached`), it returns `Superseded(actual, origin, progress)` from the validated successor's head. A caller that holds the attempt of its own earlier claim can so tell that claim from another claimant's (fleet.md FLT-2 "Own-claim recovery"); the Store itself adopts nothing and writes nothing on this path. The successor is validated as the same Store at this namespace; a head that does not decode, or names another Store, stays `Lost`.
+- **Progress-conditioned claim.** With `expect_progress = Some(p)`, an existing standalone Bucket may be claimed only while its head still matches the expected pair and has entry sequence `p`. A stale sequence returns `Superseded(actual, origin, progress)` before any write, even if the pair still matches. Every recovery witness GET checks both expectations before reading the new head's checkpoint or rebasing. The final GET must return the admitted head bytes, and the replace uses that GET's exact ETag. If either the final GET or the Q5 mismatch witness finds different bytes for this Store, the result is `Superseded`. Q5 still recognizes the claimant's exact replacement bytes as an applied write.
+- **Streamed opens.** A Host Stream can acknowledge a commit without changing the Place's head (§12.11.4). The head's entry sequence cannot be used to condition a streamed open. A streamed opener checks the pair and expected progress first, then refuses matching progress with `Conflict("claim_progress")` before `slot_attach` or a `Held` write. A standalone opener meeting an attached head checks both expectations before returning `Attached`.
 - `holder` stays a fresh random 16 bytes per physical open. `attempt` is written only into ORIGIN and is never the holder: two claimants whose holders came from one attempt would write byte-identical H bodies, and the Q5 rule's byte-equality resolution would give both the claim.
 
 **ORIGIN (kind 0x00E0, MUST, 49 bytes).** Every claimed head records how its epoch was won: `epoch ‖ attempt ‖ class ‖ permit_epoch ‖ permit_attempt`. A claim at e + 1 writes `ORIGIN{e + 1, attempt, class}`. A Permit sets the permit fields to itself; Continue and Adopt inherit them from the prior ORIGIN (zero after genesis), so the winning Permit's attempt survives its winner's later Continue claims. Every same-epoch head write (advance, cut, settle, close-settle, direct service, activation install) re-encodes the captured head, so ORIGIN is copied byte for byte. Decoding:
@@ -3165,7 +3167,7 @@ A violation is `Corrupt(Fault)` (`Malformed`, or `Flags` for O2's flags). VP1 (`
 
 ```hirsel signatures store/store
 pub type Origin: codec + key + shareable + cross { epoch: u64, attempt: Bytes, class: ClaimClass, permit_epoch: u64, permit_attempt: Bytes }
-pub type HeadView { store: StoreId, activation: u64, binding: Bytes, claim: Claim, origin: Option[Origin] }
+pub type HeadView { store: StoreId, activation: u64, binding: Bytes, claim: Claim, progress: u64, origin: Option[Origin] }
 pub type HeadSettlement: codec + key + shareable + cross = HeadOpen | HeadWon(u64) | HeadDead(Claim)
 pub fn head_view(mut client: s3.Client, expect: Option[StoreId], op_ms: u64) -> Result[HeadView, Error] waits
 pub fn settle_permit(mut client: s3.Client, store: StoreId, predecessor: Claim, attempt: Bytes, op_ms: u64) -> Result[HeadSettlement, Error] waits
@@ -3173,6 +3175,7 @@ pub fn follower_head(f: Follower) -> Result[HeadView, Error]
 ```
 
 - `head_view` makes one GET of `head`, decodes it (ATTACH allowed), checks the expected Store and the namespace, and writes nothing. A missing head is `NotFound`.
+- `HeadView.progress` is the entry sequence carried in that head. Each standalone commit group advances it, including a group with an empty transaction used as an idle beat. It counts head entries, so a group can cover several transactions and a checkpoint also advances it. Inspection and follower capture report it from the head they already have.
 - `settle_permit` settles an outstanding Fleet Permit from one **fresh** GET of `store`'s head through the caller's trusted client; it never settles from a cached or caller-supplied view. Against `predecessor` (the pair the Permit named) and `attempt` (the Permit's unique id):
   - the head's pair equals `predecessor`: `HeadOpen`; the H may yet apply and the permit stays outstanding;
   - the head's epoch is at most `predecessor.epoch` (a regressed or sideways head): `Corrupt(Fault(Regressed))`, and nothing is closed;
@@ -3290,7 +3293,7 @@ pub fn fresh_snapshot(mut db: Db, deadline_ns: u64) -> Result[Snapshot, Error] w
 pub type Position: codec + shareable + cross { store: StoreId, branch: u32, version: u64 }
 pub fn position(mut db: Db, receipt: Ticket) -> Result[Position, Error] waits
 pub type Claim: codec + key + shareable + cross { epoch: u64, holder: Bytes }                                         // holder: the head's 16 bytes
-pub type HeadView { store: StoreId, activation: u64, binding: Bytes, claim: Claim, origin: Option[Origin] }
+pub type HeadView { store: StoreId, activation: u64, binding: Bytes, claim: Claim, progress: u64, origin: Option[Origin] }
 pub fn follower_head(f: Follower) -> Result[HeadView, Error]                         // the head the published state was loaded from
 pub fn claim_of(db: Db) -> Result[Claim, Error]                                      // this open's pair (objects@1, sim@1)
 ```

@@ -76,8 +76,8 @@ fn object_adoption_trace(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Buc
     let service = store.follower_service(tasks, option.unwrap(store.service_bytes(plans)))?
     let owner = store.follower_owner(service)?
     options.settings.head_poll_ms = Some(10000)
-    options.claim_auth = Some(store.ClaimAuth(expect: None, attempt: bytes_of(16u64, 1u8),
-        class: Adopt))
+    options.claim_auth = Some(store.ClaimAuth(expect: None, expect_progress: None,
+        attempt: bytes_of(16u64, 1u8), class: Adopt))
     let mut bare = store.open_authority(tasks, recovery_bucket_client(sim, tasks, 1), c, rnd,
         options) ?=> |store.Refusal(error: take problem, ..)| take problem
     let rows = store.bind_declaration(mut bare, Migrate, fn(mut d) -> Result[store.Table[u64, u64],
@@ -123,8 +123,9 @@ fn object_adoption_trace(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Buc
     let (adopted, take installed_read) = read_bucket_activation(mut readers, tasks, sim, 4, owner,
         plan, options.expect)?
     trace_current(mut host_test, adopted, take installed_read)
-    expect(adopted == 12 && rooted_at(host_test, image(), 12) && last_activation(host_test) == Some(
-        12), "T1 bucket: OLD was not relaunched at 12")
+    expect(
+        adopted == 12 && rooted_at(host_test, image(), 12) && last_activation(host_test) == Some(12),
+        "T1 bucket: OLD was not relaunched at 12")
     expect(collection_keeps(mut host_test, false, true),
         "T1 bucket: adoption did not leave OLD as the only root")
     store.close_follower_service(take service)
@@ -159,8 +160,8 @@ fn witness_store_options() -> store.Opening {
     }
     let mut plan = store.writer_opening(Bucket(lanes), 134217728u64, limits)
     plan.settings.head_poll_ms = Some(600000u64)
-    plan.claim_auth = Some(store.ClaimAuth(expect: None, attempt: bytes_of(16u64, 2u8),
-        class: Adopt))
+    plan.claim_auth = Some(store.ClaimAuth(expect: None, expect_progress: None,
+        attempt: bytes_of(16u64, 2u8), class: Adopt))
     take plan
 }
 
@@ -221,10 +222,12 @@ fn witness_observe(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
     match wanted {
         EarlierPrepared => expect(actual == 10 && installed_new(host_test, 10),
             "L54-W: prepared D did not prove activation 10"),
-        DifferentPrepared => expect(actual == 10 && failed_with(host_test,
-            "not installed after recovery"), "L54-W: prepared D prime proved D"),
-        StandaloneAtTen => expect(actual == 10 && failed_with(host_test,
-            "not installed after recovery"), "L54-W: standalone at 10 proved D"),
+        DifferentPrepared => expect(
+            actual == 10 && failed_with(host_test, "not installed after recovery"),
+            "L54-W: prepared D prime proved D"),
+        StandaloneAtTen => expect(
+            actual == 10 && failed_with(host_test, "not installed after recovery"),
+            "L54-W: standalone at 10 proved D"),
         SameClaimAbsent => {
             if let Some(Undecided(ProbeOld)) = deploy_outcome(host_test.h, "g") {} else {
                 fail("L54-W: absence under OLD's claim decided the attempt")
@@ -243,14 +246,14 @@ fn bucket_activation_witness_distinguishes_prepared(c: Clock, rnd: Random, tasks
         Some(active) => active,
         None => 1123u64
     }
-    let histories: Inline[WitnessHistory, 4] =[EarlierPrepared, DifferentPrepared, StandaloneAtTen,
+    let histories: Inline[WitnessHistory, 4] = [EarlierPrepared, DifferentPrepared, StandaloneAtTen,
         SameClaimAbsent]
     for history in histories {
         let mut request_holds: List[s3.sim.Hold] = list.with_capacity(1)
         if let EarlierPrepared = history {
             list.push(mut request_holds, s3.sim.Hold(method: "PUT", key: "head",
-                from: WITNESS_ACTIVATION_PUT, count: 1, until: Requested("GET", "head",
-                WITNESS_PROBE_GET), then: ApplyLoseReply))
+                from: WITNESS_ACTIVATION_PUT, count: 1,
+                until: Requested("GET", "head", WITNESS_PROBE_GET), then: ApplyLoseReply))
         }
         let sim = recovery_bucket_with(tasks, c, seed, take request_holds)
         let seen = witness_law_case(c, rnd, tasks, sim, history)
@@ -262,8 +265,8 @@ fn bucket_activation_witness_distinguishes_prepared(c: Clock, rnd: Random, tasks
             SameClaimAbsent => 3u64,
             _ => 10u64
         }
-        let authority_version = result.unwrap(std.codec.decode(std.codec.of_u64(), list.slice(
-            final_head.data, 112, 120)))
+        let authority_version = result.unwrap(
+            std.codec.decode(std.codec.of_u64(), list.slice(final_head.data, 112, 120)))
         if authority_version != want {
             fail("L54-W: the register missed the fixture activation")
         }
@@ -483,8 +486,8 @@ fn observe_moved_activation(c: Clock, rnd: Random, tasks: Tasks, seed: u64,
     schedule: MovedActivation) -> Result[(), store.Error] waits {
     let mut request_holds: List[s3.sim.Hold] = list.with_capacity(1)
     let rule: s3.sim.Hold = if schedule.prepared_applies {
-        s3.sim.Hold(method: "PUT", key: "head", from: WITNESS_ACTIVATION_PUT, count: 1, until: At(
-            50000000), then: ApplyLoseReply)
+        s3.sim.Hold(method: "PUT", key: "head", from: WITNESS_ACTIVATION_PUT, count: 1,
+            until: At(50000000), then: ApplyLoseReply)
     } else {
         s3.sim.Hold(method: "PUT", key: "head", from: WITNESS_ACTIVATION_PUT, count: 1,
             until: Never, then: Drop)
@@ -512,16 +515,16 @@ fn bucket_moved_activation_recovery(c: Clock, rnd: Random, tasks: Tasks, env_see
         Some(active) => active,
         None => 1123u64
     }
-    observe_moved_activation(c, rnd, tasks, seed, MovedActivation(prepared_applies: true,
-        one_identity: false, allow_other: false))?
-    observe_moved_activation(c, rnd, tasks, seed, MovedActivation(prepared_applies: false,
-        one_identity: false, allow_other: false))?
-    observe_moved_activation(c, rnd, tasks, seed, MovedActivation(prepared_applies: false,
-        one_identity: false, allow_other: true))?
-    observe_moved_activation(c, rnd, tasks, seed, MovedActivation(prepared_applies: false,
-        one_identity: true, allow_other: false))?
-    observe_moved_activation(c, rnd, tasks, seed, MovedActivation(prepared_applies: true,
-        one_identity: true, allow_other: false))?
+    observe_moved_activation(c, rnd, tasks, seed,
+        MovedActivation(prepared_applies: true, one_identity: false, allow_other: false))?
+    observe_moved_activation(c, rnd, tasks, seed,
+        MovedActivation(prepared_applies: false, one_identity: false, allow_other: false))?
+    observe_moved_activation(c, rnd, tasks, seed,
+        MovedActivation(prepared_applies: false, one_identity: false, allow_other: true))?
+    observe_moved_activation(c, rnd, tasks, seed,
+        MovedActivation(prepared_applies: false, one_identity: true, allow_other: false))?
+    observe_moved_activation(c, rnd, tasks, seed,
+        MovedActivation(prepared_applies: true, one_identity: true, allow_other: false))?
     refusal_write_follower(c, rnd, tasks, seed, false)?
     refusal_write_follower(c, rnd, tasks, seed, true)
 }

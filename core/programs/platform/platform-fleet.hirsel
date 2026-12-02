@@ -347,7 +347,7 @@ fn permit_epoch(claim: Bytes) -> Option[u64] {
     let Ok(auth) = std.codec.decode(codec, claim) else {
         return None
     }
-    if auth.class != Permit {
+    if auth.class != Permit || auth.expect_progress != None {
         return None
     }
     match auth.expect {
@@ -375,7 +375,7 @@ fn row_claim(g: GroupRow) -> Option[store.ClaimAuth] {
         return None
     }
     Some(store.ClaimAuth(expect: Some(store.Claim(epoch, holder: take holder)),
-        attempt: clone(g.claim_attempt), class: Continue))
+        expect_progress: None, attempt: clone(g.claim_attempt), class: Continue))
 }
 
 // The move envelope of every serving start of `g`: the row's claim, so all starts over one

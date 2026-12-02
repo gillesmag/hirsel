@@ -794,6 +794,8 @@ pkg_v1.Package(
             ("store@1/store/test_l96_e_tiered_and_last_conversion_admission", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l100_c_backup_restore_zero_live_pin_and_idle", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_claim_auth_race_a_delayed_move", TestRun(root_limit: Some(134217728))),
+            ("store@1/store/bucket_claim_auth_progress", TestRun(root_limit: Some(134217728))),
+            ("store@1/store/bucket_claim_auth_progress_cas_race", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_claim_auth_attempt_as_holder_negative", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_claim_auth_race_c_stream_janitor_after_move", TestRun(root_limit: Some(402653184))),
             ("store@1/store/test_f4_superseded_redefinition_and_tiered_catchup_diff", TestRun(root_limit: Some(536870912))),

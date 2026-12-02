@@ -6,5 +6,5 @@ fn history_replace_claim(mut client: s3.Client, admitted: history.HistoryHead, h
     format.Attach]) -> Result[history.HistoryClaimResult, Error] waits {
     let candidate = history_claim_head(admitted, holder, auth)?
     failure_result_from_rep(history.replace_admitted_claim(mut client, admitted, candidate,
-        mut buffers, deadline, attach))
+        mut buffers, deadline, attach, auth.expect_progress != None))
 }

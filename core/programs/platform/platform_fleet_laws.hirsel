@@ -283,8 +283,8 @@ fn permit_claim() -> Bytes {
     let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, store.ClaimAuth(
-        expect: Some(store.Claim(epoch: 1u64, holder: take holder)), attempt: take attempt,
-        class: Permit)))
+        expect: Some(store.Claim(epoch: 1u64, holder: take holder)), expect_progress: None,
+        attempt: take attempt, class: Permit)))
     raw
 }
 

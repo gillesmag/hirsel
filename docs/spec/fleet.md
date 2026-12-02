@@ -35,20 +35,19 @@ in `store.Opening.claim_auth` (STORE-SPEC §12.3 "ClaimAuth"):
 ```text
 pub type Claim: codec + key + shareable + cross { epoch: u64, holder: Bytes }   // holder: 16 bytes
 pub type ClaimClass: codec + key + shareable + cross = Permit | Continue | Adopt
-pub type ClaimAuth: codec + key + shareable + cross { expect: Option[Claim], attempt: Bytes, class: ClaimClass }   // attempt: 16 bytes
+pub type ClaimAuth: codec + key + shareable + cross { expect: Option[Claim], expect_progress: Option[u64], attempt: Bytes, class: ClaimClass }   // attempt: 16 bytes
 ```
 
 - **Checked before any write.** The store checks `expect` against the head's `(epoch, holder)`
   on every iteration of the open, before any write, including before any attached-stream
-  `Held` row (§12.11). On mismatch it returns `Superseded(actual, origin)` and writes nothing.
+  `Held` row (§12.11). On mismatch it returns `Superseded(actual, origin, progress)` and writes nothing.
   A missing or malformed auth is `Missing("claim_auth")`; there is no default.
 - **`Superseded` names the successor and how it claimed.** Whenever an open finds the head
   claimed away from its pair, including on the attached path where it would otherwise return
-  `Attached`, the answer is `Superseded(actual, origin)` for a validated successor (the same
-  Store at this namespace): the head's pair and the `ORIGIN` decoded from the same head bytes
-  (`None` only at a genesis head). The refusal makes no second read, so the two always
-  describe one head.
-- **Genesis and Adopt.** Genesis takes only `expect: None`. `expect: None` is otherwise
+  `Attached`, the answer is `Superseded(actual, origin, progress)` for a validated successor (the same
+  Store at this namespace). The pair, `ORIGIN` and entry sequence come from the same head bytes.
+  `ORIGIN` is `None` only at a genesis head.
+- **Genesis and Adopt.** Genesis takes only `expect: None` and `expect_progress: None`. `expect: None` is otherwise
   permitted only with `class = Adopt` from an explicit local operator action on a namespace no
   Fleet manages, never from a restart, wake, retry, janitor or remote message. A Runner move
   envelope that carries `Adopt` is refused (RUNNER-SPEC §14.6). An Adopt is pinned to the first
@@ -183,7 +182,7 @@ pub fn place_head(mut client: s3.Client, expect: Option[store.StoreId], op_ms: u
 ### Deposed end cause
 
 Runner adds one end cause, `Deposed(store.Claim, Option[store.Origin])`, answered to the host
-as `PlaceDeposed(epoch, holder, origin)`. Only an open refused `Superseded(actual, origin)` ends
+as `PlaceDeposed(epoch, holder, origin)`. Only an open refused `Superseded(actual, origin, progress)` ends
 `Deposed(actual, origin)`, because only it names the successor. A running writer's `Fenced(e)`
 names no holder and stays an ordinary error; the host's next launch with the same auth is
 refused `Superseded` before any write and ends `Deposed`. On `PlaceDeposed` the platform
@@ -442,7 +441,7 @@ Together, `ClaimAuth`, `ORIGIN` and `Deposed` close all three stale-open races a
 window:
 
 1. **Delayed `A -> B` move after `C` wins.** `B`'s delayed command names `expect = (e, h_A)`
-   while the head is `(e + 1, h_C)`; Store returns `Superseded((e + 1, h_C), origin)` before
+   while the head is `(e + 1, h_C)`; Store returns `Superseded((e + 1, h_C), origin, progress)` before
    any write, and `origin` names `C`'s claim, so `B` parks.
 2. **Deposed local retry duel.** `A`'s local supervisor retries with `expect = (e, h_A)` after
    `B` won `(e + 1, h_B)`; Store refuses `Superseded`, the head's `ORIGIN` names no claim of
@@ -477,7 +476,10 @@ window:
   commits an explicit beat). Only after observing unchanged progress for a full healthy window
   (plus jitter) does a candidate attempt takeover, conditioning its head CAS on **both** the
   probed `(epoch, holder)` **and** unchanged progress. A resumed beat resets suspicion and
-  prevents ordinary catch-up from deposing a recovered leader.
+  prevents ordinary catch-up from deposing a recovered leader. The standby reads `HeadView.claim`
+  and `HeadView.progress` together with `store.head_view` and passes both as expectations
+  in `store.ClaimAuth` (STORE-SPEC §12.3). Whole-Place move envelopes leave
+  `expect_progress` unset.
 
 ## FLT-4: Scoped takeover barrier, membership, routing and drain
 
