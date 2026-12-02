@@ -1,7 +1,7 @@
 # Runner
 
 Package `runner`, module `runner`, implements the entries of a place as a library:
-`Registry[G, H]`, `compute`, `granted`, `transact`, `query`/`query_as`/`query_as_via`, `describe`,
+`Registry[G, H]`, `compute`, `granted`, `transact`, `query`/`query_as`/`query_as_via`, `room`/`room_via`, `describe`,
 `operate`, wire serving, triggers, and cold-wake/deploy lifecycles.
 
 To use `runner`, add `runner = { major = 1 }` under `[dependencies]` in

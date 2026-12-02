@@ -77,6 +77,18 @@ pub fn room[G: send, H: shareable + inert + send, A: codec, S: codec, M: codec](
     H], admit: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[Grant], Capacity]],
     take declarations: Slots[H], state: std.codec.Codec[S], message: std.codec.Codec[M],
     bounds: RoomBounds, n: u64, arg_limit: u64, steps: u64) -> Result[(), RegisterError] {
+    room_via(mut r, admit, admit, as_query, take declarations, state, message, bounds, n, arg_limit,
+        steps)
+}
+
+/// A room whose admission view the registration reaches through `run` and `descriptor`, as
+/// `query_as_via` does for a view: `run` gets the member's Caller and makes the application's
+/// proof for the admission body. The entry is named by `definition`.
+pub fn room_via[G: send, H: shareable + inert + send, F, Env: inert + send, A: codec, S: codec,
+    M: codec](mut r: Registry[G, H], definition: StaticFn[F], descriptor: Env, run: fn(store.Tx, H,
+    Caller, take A, Env) -> Result[Answer[Grant], Capacity], take declarations: Slots[H],
+    state: std.codec.Codec[S], message: std.codec.Codec[M], bounds: RoomBounds, n: u64,
+    arg_limit: u64, steps: u64) -> Result[(), RegisterError] {
     if bounds.peers == 0u32 || bounds.state > STATE_MAX || bounds.message > MESSAGE_MAX ||
         arg_limit > ROOM_ARGS_MAX || room_live_minimum(bounds.state, bounds.message) > int.widen(
         LIVE_MAX) {
@@ -96,10 +108,10 @@ pub fn room[G: send, H: shareable + inert + send, A: codec, S: codec, M: codec](
         }
         RoomCodecs(state: take check_s, message: take check_m)
     }
-    let definition = RoomEntry(bounds, arg_limit, state_schema: take state_schema,
+    let entry = RoomEntry(bounds, arg_limit, state_schema: take state_schema,
         message_schema: take message_schema, codecs: take make, hooks: room_hooks, index)
-    register_query(mut r, admit, admit, as_query, true, take declarations, store.copy_env, n, steps,
-        Some(take definition))
+    register_query(mut r, definition, descriptor, run, true, take declarations, store.copy_env, n,
+        steps, Some(take entry))
 }
 
 fn room_live_minimum(state: u32, message: u32) -> u64 {
