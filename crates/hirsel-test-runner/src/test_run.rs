@@ -199,9 +199,21 @@ pub struct TestOutcome {
 
 impl TestOutcome {
     /// PROG-3 maps every Error, failure, stop and not-started outcome to
-    /// nonzero. A run that contradicts its recorded pass does not pass.
+    /// nonzero. A run that contradicts its recorded pass does not pass, nor
+    /// does one whose requested law rows could not be observed.
     pub fn passed(&self) -> bool {
-        !self.timed_out && self.output.status.success() && self.recorded.is_none()
+        !self.timed_out
+            && self.output.status.success()
+            && self.recorded.is_none()
+            && self.unobserved_laws().is_none()
+    }
+
+    /// Why the law rows this run asked for could not be observed.
+    pub fn unobserved_laws(&self) -> Option<&str> {
+        match &self.laws {
+            LawReport::Unobserved(cause) => Some(cause),
+            _ => None,
+        }
     }
 
     /// How a `nondeterministic` run differs from its recorded pass.
@@ -472,11 +484,9 @@ impl<'product> TestProduct<'product> {
                 command.env(hirsel_core_ids::launch::TEST_SCHEDULE_ENV, seed.to_string());
             }
         }
-        let observe = laws && !foreign;
-        let sites = observe
-            .then(|| laws::Sites::for_test(self.0, test, options.instance_limit).ok())
-            .flatten();
-        let pass = pass.filter(|_| !observe || sites.is_some());
+        let sites = (laws && !foreign)
+            .then(|| laws::Sites::for_test(self.0, test, options.instance_limit))
+            .transpose()?;
         let observe = Observe {
             laws: sites,
             coverage: options

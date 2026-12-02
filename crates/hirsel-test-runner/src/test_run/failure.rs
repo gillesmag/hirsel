@@ -79,6 +79,11 @@ fn of_run(outcome: &TestOutcome) -> Value {
     if outcome.timed_out {
         return failure("timed_out", None, None);
     }
+    if outcome.output.status.success()
+        && let Some(cause) = outcome.unobserved_laws()
+    {
+        return failure("unobserved", None, Some(cause.to_owned()));
+    }
     let stderr = String::from_utf8_lossy(&outcome.output.stderr);
     let lines: Vec<&str> = stderr.lines().filter(|line| !line.is_empty()).collect();
     let status = outcome.output.status;

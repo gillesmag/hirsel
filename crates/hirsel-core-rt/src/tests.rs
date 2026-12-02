@@ -533,9 +533,8 @@ fn the_header_numbers_every_event_kind_as_the_table_does() {
 #[cfg(target_os = "linux")]
 #[test]
 fn shared_heap_keeps_other_tasks_live_after_a_foreign_return() {
-    if hirsel_test_platform::process::run_with_child_flag(
+    if hirsel_test_platform::process::run_isolated(
         "tests::shared_heap_keeps_other_tasks_live_after_a_foreign_return",
-        "HIRSEL_SHARED_PAGE_TEST_CHILD",
     ) {
         return;
     }
@@ -680,9 +679,8 @@ fn migrated_context_keeps_the_slot_of_an_in_flight_foreign_return() {
 #[cfg(target_os = "linux")]
 #[test]
 fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
-    if hirsel_test_platform::process::run_with_child_flag(
+    if hirsel_test_platform::process::run_isolated(
         "tests::close_hands_an_in_flight_foreign_return_to_idle_purge",
-        "HIRSEL_FOREIGN_CLOSE_TEST_CHILD",
     ) {
         return;
     }
@@ -724,9 +722,8 @@ fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
 fn same_size_own_blocks_reuse_mappings_and_pack_small_slots() {
     // This law observes a cold mapping before measuring reuse. Run it apart
     // from other tests whose heaps can share a mapped slab range.
-    if hirsel_test_platform::process::run_with_child_flag(
+    if hirsel_test_platform::process::run_isolated(
         "tests::same_size_own_blocks_reuse_mappings_and_pack_small_slots",
-        "HIRSEL_COLD_SLAB_TEST_CHILD",
     ) {
         return;
     }
@@ -890,9 +887,8 @@ fn trimmed_slab_pages_keep_survivors_and_hand_each_slot_out_once() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn closed_task_heaps_unmap_their_emptied_pages() {
-    if hirsel_test_platform::process::run_with_child_flag(
+    if hirsel_test_platform::process::run_isolated(
         "tests::closed_task_heaps_unmap_their_emptied_pages",
-        "CLOSED_TASK_HEAPS_TEST_CHILD",
     ) {
         return;
     }

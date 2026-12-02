@@ -46,6 +46,11 @@ impl Suite {
         let observation = match laws {
             Some(LawReport::Observed(observation)) => observation,
             Some(LawReport::Foreign) => return None,
+            Some(LawReport::Unobserved(cause)) => {
+                self.unobserved
+                    .get_or_insert_with(|| format!("{test} unobserved: {cause}"));
+                return None;
+            }
             _ => {
                 self.unobserved
                     .get_or_insert_with(|| format!("{test} unobserved"));

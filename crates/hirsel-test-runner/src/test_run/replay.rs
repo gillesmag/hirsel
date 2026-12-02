@@ -44,8 +44,8 @@ impl TestProduct<'_> {
         cmd.env("HIRSEL_RECORD", &tape);
         let observe = Observe {
             laws: laws
-                .then(|| Sites::for_test(self.0, test, options.instance_limit).ok())
-                .flatten(),
+                .then(|| Sites::for_test(self.0, test, options.instance_limit))
+                .transpose()?,
             // The profile is the recorded run's; the replay writes none.
             coverage: record_options
                 .coverage

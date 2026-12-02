@@ -109,6 +109,13 @@ recording:
 - nothing it receives is built in program space;
 - when it fails, the run goes on unchanged and the row is `unobserved`.
 
+A test whose rows `--laws` asked for fails when they cannot be observed. Law sites the
+runner cannot resolve, or an observation file it cannot attach, stop the run (`stopped`).
+A run that writes no observation, or one the runner cannot read, fails with kind
+`unobserved` and the cause as `detail` ([test failures](spec/cli.md#test-failures)). A
+site the run never reached is not `unobserved`: it is absent from an observed row set.
+Only FFI-8's `unobserved (FFI-8)` passes without rows.
+
 Law observation is part of the recording build ([recording](recording.md)). It runs when
 that build starts with `HIRSEL_LAWS=PATH`, with `HIRSEL_RECORD` set or not, and it writes
 its rows to PATH. A build without the recording switch contains none of it, so a build

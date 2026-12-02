@@ -28,9 +28,18 @@ pub fn run_isolated(test: &str) -> bool {
     if std::env::var_os(CASE).as_deref() == Some(OsStr::new(test)) {
         return false;
     }
-    let output = command()
+    let mut child = command();
+    child.env(CASE, test);
+    run_exactly(child, test);
+    true
+}
+
+/// Run `child`, a libtest binary, on `test` alone, and require that it ran
+/// exactly that one test and it passed: a name that matches no test runs
+/// nothing, and that is no pass.
+pub fn run_exactly(mut child: Command, test: &str) {
+    let output = child
         .args(["--exact", test, "--format=terse"])
-        .env(CASE, test)
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -40,22 +49,4 @@ pub fn run_isolated(test: &str) -> bool {
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
-    true
-}
-
-pub fn run_with_child_flag(name: &str, child_flag: &str) -> bool {
-    if std::env::var_os(child_flag).is_some() {
-        return false;
-    }
-    let output = command()
-        .args(["--exact", name])
-        .env(child_flag, "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "child output: {:?}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    true
 }

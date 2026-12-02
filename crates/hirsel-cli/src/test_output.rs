@@ -57,6 +57,11 @@ impl Reporter for Output {
         }
         let mut reason = if outcome.timed_out {
             "execution timed out".to_owned()
+        } else if let Some(cause) = outcome
+            .unobserved_laws()
+            .filter(|_| outcome.output.status.success())
+        {
+            format!("laws unobserved, {cause}")
         } else {
             hirsel_launch::outcome_text(outcome.output.status)
         };

@@ -91,10 +91,15 @@ pub(crate) fn class_rank(class: &str) -> u8 {
     }
 }
 
+/// A run's law rows. A run that asked for them and cannot show them is
+/// `Unobserved` with its cause, and does not pass; only FFI-8's `Foreign`
+/// excludes a run from observation.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum LawReport {
+    /// The run did not ask for law rows.
     #[default]
-    Unobserved,
+    Off,
+    Unobserved(String),
     Foreign,
     Observed(Observation),
 }
@@ -125,7 +130,8 @@ impl LawReport {
 
     pub(crate) fn strength(&self) -> &str {
         match self {
-            Self::Unobserved => "unobserved",
+            Self::Off => "off",
+            Self::Unobserved(_) => "unobserved",
             Self::Foreign => "unobserved (FFI-8)",
             Self::Observed(observed) => observed
                 .rows
@@ -189,11 +195,11 @@ pub(super) struct LawCapture {
 }
 
 impl LawCapture {
-    pub(super) fn attach(command: &mut Command, sites: Sites) -> Option<Self> {
-        let directory = tempfile::tempdir().ok()?;
+    pub(super) fn attach(command: &mut Command, sites: Sites) -> std::io::Result<Self> {
+        let directory = tempfile::tempdir()?;
         let path = directory.path().join("laws");
         command.env("HIRSEL_LAWS", &path);
-        Some(Self {
+        Ok(Self {
             _directory: directory,
             path,
             sites,
@@ -201,58 +207,75 @@ impl LawCapture {
     }
 
     pub(super) fn report(&self) -> LawReport {
-        std::fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|summary| parse(&summary, &self.sites))
-            .map_or(LawReport::Unobserved, LawReport::Observed)
+        match std::fs::read_to_string(&self.path) {
+            Ok(summary) => {
+                parse(&summary, &self.sites).map_or_else(LawReport::Unobserved, LawReport::Observed)
+            }
+            Err(error) => LawReport::Unobserved(format!("no law observation: {error}")),
+        }
     }
 }
 
-fn parse(summary: &str, places: &Sites) -> Option<Observation> {
+fn parse(summary: &str, places: &Sites) -> Result<Observation, String> {
     let body = summary
-        .strip_prefix("hirsel-laws-observation 3\n")?
-        .strip_suffix("end\n")?;
+        .strip_prefix("hirsel-laws-observation 3\n")
+        .ok_or_else(|| {
+            let header = summary.lines().next().unwrap_or_default();
+            format!("law observation header {header:?} is not \"hirsel-laws-observation 3\"")
+        })?
+        .strip_suffix("end\n")
+        .ok_or("law observation does not end with \"end\"")?;
     let mut rows = BTreeMap::<(String, String), LawRow>::new();
     let mut reach = BTreeMap::new();
     for line in body.lines() {
-        let mut fields = line.split('\t');
-        let row = match fields.next()? {
-            "reach" => {
-                let key = fields.next()?.to_owned();
-                let mut count = || fields.next()?.parse::<u64>().ok();
-                let counts = [count()?, count()?];
-                if fields.next().is_some() || reach.insert(key, counts).is_some() {
-                    return None;
-                }
-                continue;
-            }
-            "witness" => {
-                let count = fields.next()?.parse::<u64>().ok()?;
-                let label = unhex(fields.next()?)?;
-                LawRow {
-                    callee: "sometimes".into(),
-                    site: label.clone(),
-                    class: "witnessed".into(),
-                    numbers: vec![count],
-                    bound: None,
-                    per_build: false,
-                    witnessed: BTreeMap::from([(label, count)]),
-                    kind: None,
-                }
-            }
-            "row" => prop_row(fields.by_ref(), places)?,
-            "model" => model_row(fields.by_ref(), places)?,
-            _ => return None,
-        };
-        if fields.next().is_some() {
-            return None;
-        }
-        combine(&mut rows, row)?;
+        parse_line(line, places, &mut rows, &mut reach)
+            .ok_or_else(|| format!("unreadable law observation line {line:?}"))?;
     }
-    Some(Observation {
+    Ok(Observation {
         rows: rows.into_values().collect(),
         reach,
     })
+}
+
+fn parse_line(
+    line: &str,
+    places: &Sites,
+    rows: &mut BTreeMap<(String, String), LawRow>,
+    reach: &mut BTreeMap<String, [u64; 2]>,
+) -> Option<()> {
+    let mut fields = line.split('\t');
+    let row = match fields.next()? {
+        "reach" => {
+            let key = fields.next()?.to_owned();
+            let mut count = || fields.next()?.parse::<u64>().ok();
+            let counts = [count()?, count()?];
+            if fields.next().is_some() || reach.insert(key, counts).is_some() {
+                return None;
+            }
+            return Some(());
+        }
+        "witness" => {
+            let count = fields.next()?.parse::<u64>().ok()?;
+            let label = unhex(fields.next()?)?;
+            LawRow {
+                callee: "sometimes".into(),
+                site: label.clone(),
+                class: "witnessed".into(),
+                numbers: vec![count],
+                bound: None,
+                per_build: false,
+                witnessed: BTreeMap::from([(label, count)]),
+                kind: None,
+            }
+        }
+        "row" => prop_row(fields.by_ref(), places)?,
+        "model" => model_row(fields.by_ref(), places)?,
+        _ => return None,
+    };
+    if fields.next().is_some() {
+        return None;
+    }
+    combine(rows, row)
 }
 
 fn combine(rows: &mut BTreeMap<(String, String), LawRow>, mut row: LawRow) -> Option<()> {

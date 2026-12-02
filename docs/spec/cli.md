@@ -1391,7 +1391,9 @@ Every unsuccessful run carries the same two facts on both outputs:
   (the program's `error: TEXT`, TEXT in `detail`), `exit` (another status, `status N`),
   `run_stop` (the stop's name), `not_started` (the reason), `signal` (`signal N`),
   `timed_out`, `stopped` (the runner stopped the run; `site` names a recording refusal
-  site) or `failure` (a failure with no cause line; its last stderr line). `site` and
+  site), `unobserved` (the run ended successfully but the law rows `--laws` asked for
+  could not be observed; the cause in `detail`) or `failure` (a failure with no cause
+  line; its last stderr line). `site` and
   `detail` are null when absent.
 - **Nondeterminism.** An executed determined run whose status, stdout, stderr or
   requested observations contradict the recorded pass under its key

@@ -141,11 +141,11 @@ impl LaunchSpec {
         }
         self.slots.pass(&mut command)?;
         let directory = private_directory(&mut command)?;
-        // A run whose law file has nowhere to go is unobserved, and so not stored.
         let observed = self.laws.is_some();
         let laws = self
             .laws
-            .and_then(|sites| LawCapture::attach(&mut command, sites));
+            .map(|sites| LawCapture::attach(&mut command, sites))
+            .transpose()?;
         let coverage = self
             .coverage
             .map(|map| CoverageCapture::attach(&mut command, map.map(Arc::new).as_ref()));
@@ -453,5 +453,31 @@ mod tests {
         });
         assert!(cache.disputed(key));
         assert!(cache.get(key, false, false).is_none());
+    }
+
+    /// A run that asked for law rows and wrote an observation the runner
+    /// cannot read does not pass.
+    #[test]
+    fn a_laws_run_whose_observation_cannot_be_parsed_fails() {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            r#"printf 'hirsel-laws-observation 99\nend\n' > "$HIRSEL_LAWS""#,
+        ]);
+        let observe = Observe {
+            laws: Some(Sites::default()),
+            coverage: None,
+            pass: None,
+            foreign: false,
+        };
+        let test = DefPath::from_full("app@1/main/unparseable").unwrap();
+        let outcome = LaunchSpec::new(&command, Default::default(), observe, None)
+            .run()
+            .unwrap()
+            .outcome(&test);
+        assert!(outcome.output.status.success());
+        assert!(!outcome.passed(), "{outcome:?}");
+        let cause = outcome.unobserved_laws().unwrap();
+        assert!(cause.contains("hirsel-laws-observation 99"), "{cause}");
     }
 }

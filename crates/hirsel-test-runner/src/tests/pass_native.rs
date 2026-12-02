@@ -184,19 +184,18 @@ fn reexec_with_closed_loader(test: &str) -> bool {
         return false;
     }
     let (_, test) = test.split_once("::").unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", test])
-        .env_remove("LD_LIBRARY_PATH")
-        .output()
-        .unwrap();
-    assert!(
-        child.status.success()
-            && String::from_utf8_lossy(&child.stdout).contains("test result: ok. 1 passed;"),
-        "{}\n{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.arg("--ignored").env_remove("LD_LIBRARY_PATH");
+    hirsel_test_platform::process::run_exactly(child, test);
     true
+}
+
+/// A child run that names no test of this binary runs nothing, and the
+/// parent must fail rather than read the empty run as a pass.
+#[test]
+#[should_panic]
+fn a_run_naming_a_nonexistent_test_fails() {
+    hirsel_test_platform::process::run_isolated("tests::no_test_has_this_name");
 }
 
 #[test]

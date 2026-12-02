@@ -239,6 +239,11 @@ impl Unit {
                 }
             }
             (Phase::Run(tape), Some(mut outcome)) => {
+                // A kept tape's replay writes no law rows.
+                if cx.laws && outcome.laws == super::LawReport::Off {
+                    outcome.laws =
+                        super::LawReport::Unobserved("the replay writes no law rows".into());
+                }
                 outcome.tape = tapes::end(tape, &outcome);
                 done(outcome)
             }
