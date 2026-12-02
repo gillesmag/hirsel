@@ -5951,8 +5951,9 @@ source, Directory included.
   row are unreadable until the row is audited and its fingerprints entered here. An index is
   read when the table it indexes is.
 - **Credential tables.** `platform.classes` holds a tenant class's `secret` and
-  `platform.class_children` a class child's `seed`. Neither, nor an index of either, is
-  read, whatever its schema.
+  `platform.class_children` a class child's `seed`. The catalog's Ed25519 attestation
+  seed is held in `platform.attestation`. Row reads of these tables and their indexes
+  are refused under every schema.
 
 A collection or index the rules refuse is listed with its form, rows and charge, with an
 empty key schema and no value schema, so no client can decode it and `inspect --schema`
@@ -5968,6 +5969,7 @@ prints nothing for it; `Get`, `Page`, `Count` and `ChangesPage` on it are refuse
 | `hirsel.publications` | publication holds, members, object lengths and chunks of published release objects | 12343019717176883586, 8382837259998426510 | none |
 | `hirsel.projections` | projector name to its binding, image, generations and passes | 15181607972603128505, 1616418157130856839 | none |
 | `hirsel.expiry` | the expiry index: deadline and the key of the row it expires | no value schema | none |
+| `platform.attestation` | singleton host identity | never read | the catalog attestation seed |
 | `platform.classes` | class name to its tenant class | never read | the class `secret` |
 | `platform.class_children` | class child to its record | never read | the child `seed` |
 

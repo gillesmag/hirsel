@@ -239,8 +239,13 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
     let Some(take identity) = read_identity(keys) else {
         return Error(refuse(err, "host link identity unavailable", 66))
     }
+    let Some(CatalogAttestationAnswer(take catalog)) = platform.operator.exchange(network, "host",
+        "operator.sock", CatalogAttestationAsk, 1048576u64,
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HOST_MS))) else {
+        return Error(refuse(err, "catalog attestation key unavailable", 75))
+    }
     let Some(take proof) = live.join_request(bearer, identity,
-        fleet_kernel.roster.listen_addr(listen), random) else {
+        fleet_kernel.roster.listen_addr(listen), catalog, random) else {
         return Error(refuse(err, "could not sign the enrollment request", 65))
     }
     let requests: std.codec.Codec[live.JoinProof] = std.codec.of()

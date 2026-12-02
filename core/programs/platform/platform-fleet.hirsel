@@ -66,6 +66,29 @@ pub type Assignment: send {
     generation: u64
 }
 
+fn catalog_signing_key(h: Host, mut public: Bytes) -> Result[Secret, Refused] {
+    let sealed = secret.seal(clone(h.attestation_seed), "seed(ed25519)") ?=> |_| Missing(
+        "catalog attestation seed")
+    let key = secret.sign_key_from_seed(Ed25519, sealed, "sign(ed25519)",
+        mut public) ?=> |_| Missing("catalog attestation key")
+    Ok(take key)
+}
+
+fn catalog_public_key(h: Host) -> Result[Bytes, Refused] {
+    let mut public: Bytes = list.with_capacity(32)
+    let _ = catalog_signing_key(h, mut public)?
+    Ok(take public)
+}
+
+fn signed_enrollment(h: Host, node: u64, seed: operator.Seed, pin: Bytes, signature: Bytes) ->
+    bool {
+    let Ok(key) = catalog_public_key(h) else {
+        return false
+    }
+    list.len(pin) == 32 && ed25519.verify(seed.fleet_key,
+        operator.enrollment_message(node, pin, operator.seed_digest(seed), key), signature)
+}
+
 // Opens this process's incarnation of the node (§14.12.1) inside the open's own transaction,
 // so it is durable before the host answers anything.
 fn next_node(mut tx: store.Tx, t: Tables) -> Result[NodeRow, Refused] {

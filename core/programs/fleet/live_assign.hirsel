@@ -47,7 +47,8 @@ pub type DeliveryTables {
     orders: store.Table[u64, Delivery],
     genesis: store.Table[GenesisRecipient, u64],
     invitations: store.Table[Bytes, InviteRow],
-    placements: store.Table[Bytes, PlacementReceipt]
+    placements: store.Table[Bytes, PlacementReceipt],
+    catalog_keys: store.Table[u64, Bytes]
 }
 
 /// Delivery rows keyed by Place number, as the controller's Place table is.
@@ -134,8 +135,13 @@ pub fn delivery_declare(mut d: store.Declare, before: store.Snapshot) -> Result[
     let orders_table = store.finish(mut d, take orders)?
     let key: std.codec.Key[GenesisRecipient] = std.codec.key_of()
     let genesis = store.declare_table(mut d, "fleet.genesis", take key, std.codec.of_u64())?
+    let key_value: std.codec.Codec[Bytes] = std.codec.of()
+    let keys = store.declare_table(mut d, "fleet.catalog_keys", std.codec.key_u64(),
+        take key_value)?
+    let catalog_keys = store.finish(mut d, take keys)?
     Ok(DeliveryTables(orders: orders_table, genesis: store.finish(mut d, take genesis)?,
-        invitations: invite_declare(mut d)?, placements: placement_declare(mut d)?))
+        invitations: invite_declare(mut d)?, placements: placement_declare(mut d)?,
+        catalog_keys: take catalog_keys))
 }
 
 /// Load the committed delivery rows. A restarted controller resends the unanswered

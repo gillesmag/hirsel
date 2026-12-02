@@ -25,6 +25,7 @@ pub opaque type Tables {
     deleting: store.Table[String, String],
     // Source blobs by group incarnation and SHA-256 (launch.md "Source by content").
     blobs: store.Table[Bytes, Bytes],
+    attestation: store.Table[u64, Bytes],
     node: store.Table[u64, NodeRow],
     genesis_floors: store.Table[u64, u64],
     assignments: store.Table[String, AssignmentRow],
@@ -74,6 +75,7 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
         meta: declared(mut d, "platform.meta", std.codec.key_u64(), std.codec.of())?,
         deleting: declared(mut d, "platform.deleting", std.codec.key_string(), std.codec.of())?,
         blobs: declared(mut d, "platform.blobs", std.codec.key_bytes(), std.codec.of_bytes())?,
+        attestation: declared(mut d, "platform.attestation", std.codec.key_u64(), std.codec.of())?,
         node: declared(mut d, "platform.node", std.codec.key_u64(), std.codec.of())?,
         genesis_floors: declared(mut d, "platform.genesis_floors", std.codec.key_u64(),
             std.codec.of_u64())?,
@@ -99,4 +101,50 @@ pub fn resolve_offline(d: Dir, c: Clock, id: Bytes, now: u64) -> Result[operator
     let pins: store.Table[Bytes, Pin] = store.read_only_table(reader, "platform.pins",
         std.codec.key_bytes(), std.codec.of())?
     Ok(pin_answer(store.read_only_get(reader, pins, id)?, now))
+}
+
+fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: Policy,
+    take events: List[operator.LifecycleEvent]) -> Result[(Host, List[launcher.Request]),
+    Refused] waits {
+    let mut db = take opened
+    let limits = LiveLimits(max_places: first.max_places, idle_ms: first.idle_ms)
+    let mut fresh: Bytes = list.with_capacity(32)
+    host.random(random, mut fresh)
+    let made = store.run(mut db, None, (store.copy_env(limits), store.copy_env(t), take fresh), fn(
+        mut tx, call_env) -> Result[(NodeRow, Bytes), Refused] {
+        if let Some(counts) = st(store.fetch(tx, call_env.1.meta, 0u64))? {
+            if counts.dirty > call_env.0.max_places {
+                return Error(Busy(counts.dirty))
+            }
+        } else {
+            st(store.put(mut tx, call_env.1.meta, 0u64,
+                Meta(dirty: 0u64, next_incarnation: 1u64, next_attempt: 1u64)))?
+        }
+        st(store.put(mut tx, call_env.1.config, 0u64, call_env.0))?
+        let table = view call_env.1.attestation
+        let seed = match st(store.fetch(tx, table, 0u64))? {
+            Some(take stored) => take stored,
+            None => {
+                st(store.put(mut tx, table, 0u64, clone(call_env.2)))?
+                clone(call_env.2)
+            },
+        }
+        Ok((next_node(mut tx, call_env.1)?, take seed))
+    })
+    let mut h = Host(db: take db, random: random, policy: clone(first), t: take t, vol: map.new(),
+        queue: list.new(), probes: 0u64, due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false,
+        clock_s: 0u64, observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64,
+        launcher_incident: None, events: take events, collecting: Unfenced, owners: map.new(),
+        shown: map.new(), outbox: list.new(), later: list.new(), unsynced: None, failed: false,
+        next_backup: 1u64, desks: map.new(), next_desk: 1u64, publishes: list.new(),
+        upgrades: map.new(), next_publish: 1u64, toolchain: list.new(),
+        node: NodeRow(enrolled: None, incarnation: 0u64), attestation_seed: list.new(),
+        link: link_idle(), placement: None, routes_sent: None, journal: journal_idle())
+    let (take node, take seed) = decided(mut h, take made)?
+    h.node = take node
+    h.attestation_seed = take seed
+    synced(mut h)?
+    let mut out: List[launcher.Request] = list.new()
+    list.push(mut out, Hello)
+    Ok((take h, take out))
 }

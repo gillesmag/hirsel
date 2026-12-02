@@ -315,6 +315,7 @@ pub type Ask: codec + send =
     | PlacementAsk(Placement)
     | SetOperatorKeyAsk(Bytes, bool)
     | FenceGenesisAsk(u64, u64, u64, u64, Bytes)
+    | CatalogAttestationAsk
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -385,10 +386,10 @@ pub fn seed_digest(seed: Seed) -> Bytes {
     clone(bytebuf.view_inline(digest, 0, 32))
 }
 
-pub fn enrollment_message(node: u64, pin: Bytes, digest: Bytes) -> Bytes {
-    let co: std.codec.Codec[(u64, Bytes, Bytes)] = std.codec.of()
-    let mut body = string.into_bytes(string.from("hirsel fleet enrollment v1\x00"))
-    result.unwrap(std.codec.encode(co, mut body, (node, clone(pin), clone(digest))))
+pub fn enrollment_message(node: u64, pin: Bytes, digest: Bytes, catalog: Bytes) -> Bytes {
+    let co: std.codec.Codec[(u64, Bytes, Bytes, Bytes)] = std.codec.of()
+    let mut body = string.into_bytes(string.from("hirsel fleet enrollment v2\x00"))
+    result.unwrap(std.codec.encode(co, mut body, (node, clone(pin), clone(digest), clone(catalog))))
     body
 }
 
@@ -740,6 +741,7 @@ pub type Answer: codec + send =
     | RegistrationAnswer(Option[RegistrationRow])
     | PlacementAnswer(Bytes, PlacementResult)
     | OperatorKeyAnswer(Bytes, bool)
+    | CatalogAttestationAnswer(Bytes)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

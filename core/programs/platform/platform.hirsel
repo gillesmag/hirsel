@@ -404,6 +404,7 @@ pub opaque type Host {
     toolchain: Bytes,
     // This open's node row: its incarnation is fixed for the life of the process.
     node: NodeRow,
+    attestation_seed: Bytes,
     link: LinkState,
     placement: Option[Sender[PlacementCall]],
     // The last encoded edge routing table sent to the launcher in this process.
@@ -471,41 +472,6 @@ fn synced(mut h: Host) -> Result[(), Refused] waits {
 fn turned_result[T](mut h: Host, take r: Result[T, Refused]) -> Result[T, Refused] waits {
     synced(mut h)?
     take r
-}
-
-fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: Policy,
-    take events: List[operator.LifecycleEvent]) -> Result[(Host, List[launcher.Request]),
-    Refused] waits {
-    let mut db = take opened
-    let limits = LiveLimits(max_places: first.max_places, idle_ms: first.idle_ms)
-    let made = store.run(mut db, None, (store.copy_env(limits), store.copy_env(t)), fn(mut tx,
-        call_env) -> Result[NodeRow, Refused] {
-        if let Some(counts) = st(store.fetch(tx, call_env.1.meta, 0u64))? {
-            if counts.dirty > call_env.0.max_places {
-                return Error(Busy(counts.dirty))
-            }
-        } else {
-            st(store.put(mut tx, call_env.1.meta, 0u64,
-                Meta(dirty: 0u64, next_incarnation: 1u64, next_attempt: 1u64)))?
-        }
-        st(store.put(mut tx, call_env.1.config, 0u64, call_env.0))?
-        Ok(next_node(mut tx, call_env.1)?)
-    })
-    let mut h = Host(db: take db, random: random, policy: clone(first), t: take t, vol: map.new(),
-        queue: list.new(), probes: 0u64, due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false,
-        clock_s: 0u64, observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64,
-        launcher_incident: None, events: take events, collecting: Unfenced, owners: map.new(),
-        shown: map.new(), outbox: list.new(), later: list.new(), unsynced: None, failed: false,
-        next_backup: 1u64, desks: map.new(), next_desk: 1u64, publishes: list.new(),
-        upgrades: map.new(), next_publish: 1u64, toolchain: list.new(),
-        node: NodeRow(enrolled: None, incarnation: 0u64), link: link_idle(), placement: None,
-        routes_sent: None, journal: journal_idle())
-    let node = decided(mut h, take made)?
-    h.node = node
-    synced(mut h)?
-    let mut out: List[launcher.Request] = list.new()
-    list.push(mut out, Hello)
-    Ok((take h, take out))
 }
 
 // The host's store, for a restart: the process ends and only the store survives.

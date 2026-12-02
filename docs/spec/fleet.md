@@ -556,8 +556,8 @@ window:
 - **Invitations.** Minting an `hj1_` token commits its public verifier and expiry.
   Redemption on the pinned QUIC protocol `hirsel-fleet-join-1` binds a host identity
   and listen address to the next roster ID. The controller signs the allocated ID,
-  the host's public pin and the digest of the invitation's public seed for the host
-  catalog. The catalog verifies this receipt before it starts a Fleet link. Law
+  the host's public pin, the invitation's public seed digest and the catalog's
+  Ed25519 attestation public key. The catalog verifies this receipt before it starts a Fleet link. Law
   `fleet_join_token_admits_once`.
 - **The host's link endpoint.** The `fleet_link` helper
   ([FLT-10](#flt-10-a-host-runs-a-bucket-backed-place)) is a host's endpoint. The host's
@@ -963,8 +963,10 @@ the same Place on its own Store.
 and identity, the assignment public key, public bucket coordinates, an absolute expiry
 in Unix milliseconds and a fresh 32-byte secret. The operator transfers the token
 privately. The joining host dials the pinned controller and proves possession of both
-the token and its own link key over the requested pin and listen address. The
-controller commits the consumed invitation and new roster row in one transaction
+the token and its own link key over the requested pin, listen address and catalog
+attestation public key. The trusted join helper reads that key from the local
+operator socket. The controller commits the consumed invitation, new roster row and
+attestation key for that node in one transaction
 before returning the node ID. IDs increase past revoked nodes. Invalid proofs, expired
 tokens and spent tokens leave membership unchanged. The controller stores the public
 invitation verifier. Neither the bearer secret nor bucket credentials enter the roster.

@@ -450,8 +450,11 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
         list.len(fresh.assignments) == 0u64, "node: a new host does not read empty")
     let mut pin: Bytes = list.new()
     list.fill(mut pin, 32, 1u8)
+    let CatalogAttestationAnswer(catalog) = observe_answer(mut r, CatalogAttestationAsk) else {
+        fail("catalog attestation key missing")
+    }
     let sig = fleet_signed_by_key(rnd,
-        operator.enrollment_message(7, pin, operator.seed_digest(join_seed())))
+        operator.enrollment_message(7, pin, operator.seed_digest(join_seed()), catalog))
     let ErrorAnswer(DeniedClass, _) = observe_answer(mut r,
         EnrollAsk(8, join_seed(), clone(pin), clone(sig))) else {
         fail("catalog accepted an ID the controller did not sign")
@@ -463,7 +466,7 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(named.enrolled == Some(7u64), "node: the enrollment answer names no node")
     let other = match observe_answer(mut r, EnrollAsk(8u64, join_seed(), clone(pin),
         fleet_signed_by_key(rnd,
-        operator.enrollment_message(8, pin, operator.seed_digest(join_seed()))))) {
+        operator.enrollment_message(8, pin, operator.seed_digest(join_seed()), catalog)))) {
         ErrorAnswer(DeniedClass, _) => true,
         _ => false
     }
@@ -677,5 +680,32 @@ fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[
     }
     expect(stale && must(group_place(h, "a"), "read assignment") == None,
         "the catalog did not refuse the signed genesis assignment at the Place floor")
+    Ok(())
+}
+
+@test
+fn catalog_attestation_survives_restart(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let conf = settings(Some(2u64), Some(1000u64))
+    let db = result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 16777216u64, store.default_settings())))
+    let (take host1, _) = must(open(take db, rnd, conf), "open")
+    let first = must(catalog_public_key(host1), "catalog key")
+    let (take host2, _) = must(open(close(take host1), rnd, conf), "reopen")
+    let second = must(catalog_public_key(host2), "catalog key after restart")
+    expect(list.len(first) == 32u64 && first == second, "catalog identity changed at restart")
+    let mut public: Bytes = list.with_capacity(32)
+    let key = must(catalog_signing_key(host2, mut public), "catalog signing key")
+    let mut sig: Bytes = list.with_capacity(64)
+    let message = b"catalog law"
+    let _ = result.unwrap(secret.sign(key, Ed25519, rnd, message, mut sig))
+    expect(ed25519.verify(first, message, sig),
+        "reopened catalog cannot attest under its enrolled key")
+    let desk = result.unwrap(
+        store.desk_session(result.unwrap(store.reader(host2.db, 0u64)), store.snapshot(host2.db)))
+    let reply = store.desk_answer(desk, Get(source: "platform.attestation", keys: [
+        b"\x00\x00\x00\x00\x00\x00\x00\x00"]))
+    let Refused(Reserved(_)) = reply else {
+        fail("Store desk exposed the catalog attestation table")
+    }
     Ok(())
 }

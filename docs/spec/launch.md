@@ -1786,8 +1786,8 @@ the operator and holds no grant on `operator.sock`. The host binds a second list
 `STATE/fleet-link.sock` (socket node 0600), after it adopts the operator's, and the
 endpoint connects there. Before it starts a host, the launcher removes the socket node the
 last host left. A connection on this listener carries the operator socket's frames and
-codec, and the host answers three requests on it: `NodeAsk`, `AssignAsk` and `MoveAsk`,
-each of which the host verifies itself or which reads only the node view. Every other
+codec, and the host answers node and registration reads, signed assignments, move orders and
+signed genesis fences on it. Every other
 request, a `PinnedAsk` included, is answered `Error(Denied, …)` before the host acts on it,
 so nothing sent there deploys, backs up, takes a snapshot or reads a desk frame
 (RUNNER-SPEC §14.13). (`platform.link_asked`.)
@@ -1819,6 +1819,8 @@ answered `Error(Protocol)` and closes only that exchange.
 | 25 TapeCapture(group, incarnation, durationMs) | Checks the selected group and optional incarnation for either authenticated operator principal. An empty group or zero duration returns `Error(Invalid)`. A missing group or mismatched incarnation returns `Error(UnknownGroup)`. The current Runner answers `Error(CaptureUnsupported)` (class 15) because a recording starts with the serving process. The request creates no pin, starts no generation and changes no recording setting. |
 | 30 LauncherIncident | Returns the launcher incident known to the host. Does no work. |
 | 33 SetOperatorKey(key, enabled) | Enroll or revoke the raw Ed25519 key. A key with the wrong length, a noncanonical encoding or small order is `Error(Invalid)`. |
+| 34 FenceGenesis(place, node, incarnation, generation, signature) | Verify the Fleet signature and raise the durable Place generation floor. |
+| 35 CatalogAttestation | Return the catalog attestation public key to the enrollment helper on the operator socket. |
 
 | Host → operator | Payload and rule |
 |---|---|
@@ -1833,6 +1835,7 @@ answered `Error(Protocol)` and closes only that exchange.
 | 18 Desk(G, pin, reply) | The pin the frame was answered at (0 when it was refused without one) and the `std.desk_frame` reply body, from the group's serving place: the host sends it `HostDesk(ask, asker, pin, frame)` (runner `HostCommand` tag 9) with asker `DeskOperator` and relays its `PlaceDesk(ask, pin, reply, note)` (`HostReply` tag 16). |
 | 21 LauncherIncident(incident) | An `Option[LauncherIncident]`. Incident tag 0 is `TelemetryRefusedSettings`, a Telemetry Unit exit with status 64. |
 | 24 OperatorKey(key, enabled) | Confirms the catalog synced the requested enrollment or revocation. |
+| 25 CatalogAttestation(key) | The catalog's Ed25519 public key for Fleet receipts. |
 
 A report is (fetchNs, assembleNs, pause, preview): two `Option[u64]`, a pause (0 NotStarted,
 1 AwaitWrite, 2 Measured(ns), 3 MeasurementLost, 4 StartFailed(detail)) and the deploy's

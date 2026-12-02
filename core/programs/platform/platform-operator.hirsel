@@ -256,8 +256,14 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
         NodeAsk => fleet_operator(mut h, conn, ask, now, mut out),
         AssignAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         MoveAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
-        EnrollAsk(node, seed, pin, signature) if list.len(pin) != 32 || !ed25519.verify(
-            seed.fleet_key, operator.enrollment_message(node, pin, operator.seed_digest(seed)),
+        CatalogAttestationAsk => {
+            let observed: Result[operator.Answer, Refused] = match catalog_public_key(h) {
+                Ok(take key) => Ok(CatalogAttestationAnswer(take key)),
+                Error(e) => Error(clone(e)),
+            }
+            answer_observation(mut h, conn, take observed)
+        },
+        EnrollAsk(node, seed, pin, signature) if !signed_enrollment(h, node, seed, pin,
             signature) => refuse(mut h, conn, DeniedClass, "invalid Fleet enrollment signature"),
         EnrollAsk(node, seed, _, _) => {
             let observed = match enroll_turn(mut h, node, seed) {
