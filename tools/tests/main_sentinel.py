@@ -249,5 +249,53 @@ class Cycle(unittest.TestCase):
         self.assertEqual((self.main(), self.alerts()), (repair, ['canary-hidden']))
 
 
+class Aggregate(unittest.TestCase):
+    """The aggregate a cycle builds after the toolchain, from Buck2's census of rule kinds."""
+
+    # Kinds as `buck2 uquery --output-attribute buck.type '//... - //third-party/...'` gave them at
+    # 87179b97. The hirsel-core-driver E0599 of 88129cae was red in the feature variant and in the
+    # Apple check that fmt.py --check builds; the old aggregate held only rust_* kinds under root//:.
+    CENSUS = {
+        'root//:hirsel-toolchain': 'hirsel_toolchain_bundle',
+        'root//:hirsel-toolchain-dist': 'hirsel_toolchain_bundle',
+        'root//:hirsel-toolchain-base': '_toolchain_base',
+        'root//:toolchain-packages': 'hirsel_toolchain_packages',
+        'root//:toolchain-package-certs': '_toolchain_package',
+        'root//:apple-check': 'filegroup',
+        'root//:apple-check-aarch64-apple-darwin': 'apple_metadata_check',
+        'root//:core-driver-runtime-pic': '_pic_staticlib',
+        'root//:hirsel-core-driver': 'rust_library',
+        'root//:hirsel-core-driver-features-1c406dea5077': 'rust_library',
+        'root//:hirsel-core-rt-standalone': 'rust_library',
+        'root//:hirsel-core-driver-unittest-harness': 'rust_binary',
+        'root//:hirsel-core-driver-unittest-shard-1': '_rust_test',
+        'root//tools/toolchain-dist/link-probe:probe': 'rust_binary',
+        'root//bench/perf-canary:board-awfy': 'genrule',
+        'root//:hirsel-core-rt-archives-darwin-import-law': '_darwin_import_law',
+    }
+
+    def test_every_first_party_rust_variant_and_every_shipped_or_gating_target_is_in_it(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        buck2 = root / '.buck2/bin/buck2'
+        buck2.parent.mkdir(parents=True)
+        buck2.write_text(f'#!/bin/sh\ncat <<\'EOF\'\n{json.dumps({name: {'buck.type': kind} for name, kind in self.CENSUS.items()})}\nEOF\n')
+        buck2.chmod(0o755)
+        self.assertEqual(sorted(entry.Checkout(root, root / 'tmp').aggregate()), [
+            '//:apple-check-aarch64-apple-darwin',
+            '//:core-driver-runtime-pic',
+            '//:hirsel-core-driver-features-1c406dea5077[check]',
+            '//:hirsel-core-driver-unittest-harness[check]',
+            '//:hirsel-core-driver[check]',
+            '//:hirsel-core-rt-standalone[check]',
+            '//:hirsel-toolchain-base',
+            '//:hirsel-toolchain-dist',
+            '//:toolchain-package-certs',
+            '//:toolchain-packages',
+            '//tools/toolchain-dist/link-probe:probe[check]',
+        ])
+
+
 if __name__ == '__main__':
     unittest.main()

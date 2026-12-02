@@ -11,9 +11,12 @@ revert the commit that broke it; judge the perf canary's inputs beside it.
 
 A cycle fetches origin/main into one fixed checkout (CHECKOUT). When main has
 moved it prepares the checkout if its generated inputs are stale and builds
-TARGET, plus the `[check]` output of every first-party Rust library and binary
-(test harnesses and feature variants included), on the pool with nothing
-materialized. The result goes to STATE (`state.json` in SHARE), replaced atomically:
+TARGET, then the aggregate: the `[check]` output of every first-party Rust library
+and binary (test harnesses and feature variants included), and every first-party
+target of a shipped or gating kind (BUILT: toolchain bundles, bases, package sets
+and packages, the Apple target checks fmt.py runs, the PIC runtimes), on the pool
+with nothing materialized. The aggregate comes from one census of the rule kinds
+under FIRST_PARTY, so a new variant of any of these kinds is in it. The result goes to STATE (`state.json` in SHARE), replaced atomically:
 
     {sha, state: green|red|unknown, checked_at, last_green_sha, first_red_sha, errors,
      canary_green_sha, canary_red_sha, canary_first_red_sha, canary_errors}
@@ -59,7 +62,7 @@ the revert through the land script. One commit, once: a conflict, an offender
 that is itself a revert, or a rebuild that is not green leaves the tree closed
 and writes an alert (the journal and `alerts.log` beside STATE). The next green arms it again.
 
-Operator settings: HIRSEL_MAIN_SENTINEL_AGGREGATE=off drops the Rust aggregate,
+Operator settings: HIRSEL_MAIN_SENTINEL_AGGREGATE=off drops the aggregate,
 HIRSEL_MAIN_SENTINEL_REVERT=off records and closes without reverting.
 """
 import argparse
@@ -87,7 +90,10 @@ TARGET = "//:hirsel-toolchain"
 CANARY = "//:fast-perf-canary-inputs"
 RELEASE = "//tools/buck2:release"
 CANARY_MAIN = "refs/hirsel-main-sentinel/canary"
-AGGREGATE = 'kind("rust_library|rust_binary", //:)'
+FIRST_PARTY = "//... - //third-party/..."
+CHECKED = {"rust_library", "rust_binary"}
+BUILT = {"hirsel_toolchain_bundle", "_toolchain_base", "hirsel_toolchain_packages", "_toolchain_package",
+         "apple_metadata_check", "_pic_staticlib"}
 BOOTSTRAP = 64
 # A change to any of these since the last preparation reruns it (config projections
 # and pins); generated.stale() covers the generator and everything it reads. A build
@@ -176,18 +182,26 @@ class Checkout:
         return None
 
     def aggregate(self):
-        """Each first-party Rust crate, test harness and feature variant, checked without linking."""
+        """Each first-party Rust crate, test harness and feature variant, checked without linking,
+        and each first-party target of a BUILT kind other than TARGET, built."""
         if os.environ.get("HIRSEL_MAIN_SENTINEL_AGGREGATE") == "off":
             return []
-        listed = subprocess.run([str(self.root / ".buck2/bin/buck2"), "uquery", AGGREGATE], cwd=self.root,
-                                capture_output=True, text=True)
+        listed = subprocess.run([str(self.root / ".buck2/bin/buck2"), "uquery", "--output-attribute", "buck.type",
+                                 FIRST_PARTY], cwd=self.root, capture_output=True, text=True)
         if listed.returncode:
             return None
-        return [f"{name.removeprefix('root')}[check]" for name in listed.stdout.split()]
+        targets = []
+        for name, attributes in sorted(json.loads(listed.stdout).items()):
+            name, kind = name.removeprefix("root"), attributes["buck.type"]
+            if kind in CHECKED:
+                targets.append(f"{name}[check]")
+            elif kind in BUILT and name != TARGET:
+                targets.append(name)
+        return targets
 
     def build(self, prepared, targets=None):
         """Build this tree: (`green`|`red`|`unknown`, errors, failed targets, prepared commit).
-        Without `targets`, the toolchain and then, when that is green, the Rust aggregate.
+        Without `targets`, the toolchain and then, when that is green, the aggregate.
         `self.took` holds the seconds each step took."""
         head, self.took = self.git("rev-parse", "HEAD"), {}
         fresh = self.stale(prepared)
@@ -205,12 +219,12 @@ class Checkout:
             fresh = True
 
     def groups(self, targets):
-        """`targets`, or the toolchain and then the Rust aggregate. CANARY builds for release."""
+        """`targets`, or the toolchain and then the aggregate. CANARY builds for release."""
         for name, group in ((("given", targets),) if targets else (("toolchain", [TARGET]), ("aggregate", None))):
             started = time.monotonic()
             group = self.aggregate() if group is None else group
             if group is None:
-                return "unknown", ["buck2 uquery of the Rust aggregate failed"], []
+                return "unknown", ["buck2 uquery of the aggregate failed"], []
             state, errors, failed = self.buck(group, RELEASE if CANARY in group else None) if group else ("green", [], [])
             self.took[name] = round(time.monotonic() - started)
             if state != "green":
