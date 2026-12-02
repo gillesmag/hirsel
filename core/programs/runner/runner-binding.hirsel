@@ -639,7 +639,10 @@ pub type HttpBindError: send =
     | BindingCapacity
     | BindMintFailed(Fault)
 
-type HttpBindingResult: send = Bound(Result[LiveBinding, BindRefusal]) | BindingExpired
+type HttpBindingResult: send =
+    Bound(Result[LiveBinding, BindRefusal])
+    | MintFailed(Fault)
+    | BindingExpired
 
 resource type BindingCompletion: send {
     to: Sender[HttpBindingResult],
@@ -651,15 +654,21 @@ resource type BindingCompletion: send {
 }
 
 type HttpBindingJob[G: send]: send {
-    app: BindingJob[G],
+    ask: BindAsk[G],
+    anonymous: Caller,
     completion: BindingCompletion
 }
 
+// The bind child asks the bind mint itself, as a session's hello child does, so the request's
+// deadline alarm bounds a stalled mint as it bounds the binding.
 fn run_http_binding[G: send](take job: HttpBindingJob[G]) -> () waits {
-    let HttpBindingJob(app: take app, completion: take done) = take job
+    let HttpBindingJob(ask: take ask, anonymous: take anonymous, completion: take done) = take job
     let mut completion = take done
-    let caller = run_binding(take app)
-    let _ = channel.try_send(completion.to, Bound(take caller))
+    let outcome: HttpBindingResult = match minted_binding(take ask, take anonymous) {
+        Ok((take app, _)) => Bound(run_binding(take app)),
+        Error(take fault) => MintFailed(take fault),
+    }
+    let _ = channel.try_send(completion.to, take outcome)
     completion.sent = true
 }
 
@@ -674,15 +683,12 @@ pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Optio
     let Some(take ask) = bind_ask(supplied, take credential) else {
         return Ok(admitted(take anonymous, None, take entries, arrived, arrived, budget, arg_max))
     }
-    let (take app, allowance) = match minted_binding(take ask, take anonymous) {
-        Ok(take made) => take made,
-        Error(take fault) => return Error(BindMintFailed(take fault)),
-    }
+    let allowance = hello_bytes(ask.allowance)
     let (to, from): (Sender[HttpBindingResult], Receiver[HttpBindingResult]) = channel.new(1u64)
     let completion = BindingCompletion(to: channel.sender(to), sent: false) ?=> |(_,
         _)| BindingCapacity
     let alarm = std.clock.alarm(tasks, clock, deadline, to, BindingExpired)
-    let job = HttpBindingJob(app: take app, completion: take completion)
+    let job = HttpBindingJob(ask: take ask, anonymous: take anonymous, completion: take completion)
     let run: fn(take HttpBindingJob[G]) -> () waits = run_http_binding
     let child = task.try_spawn(tasks, bytes allowance, take job, run) ?=> |(_, _)| BindingCapacity
     let answer = channel.receive(from)
@@ -703,6 +709,7 @@ pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Optio
             },
             Error(why) => Error(BindingRefused(why)),
         },
+        Ok(MintFailed(take fault)) => Error(BindMintFailed(take fault)),
         Ok(BindingExpired) => Error(BindingDeadline),
         _ => Error(BindingRefused(Rejected)),
     }

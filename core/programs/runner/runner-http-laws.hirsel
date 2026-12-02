@@ -1042,6 +1042,50 @@ fn test_l10j(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -
     http_law_run(c, r, tasks, n, GeneratedParity, trace_sink)
 }
 
+type BindStall: send {
+    mint: Sender[MintRequest[(), ()]],
+    told: Sender[bool],
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    deadline: u64,
+}
+
+fn bind_stall_run(take job: BindStall) -> () waits {
+    let BindStall(mint: take mint, told: take told, clock: clock, random: random, tasks: tasks,
+        deadline: deadline) = take job
+    let supplied = Some(BindGrant(wire: wire(code.describe(http_law_binding), 4096u64, 65536u64),
+        to: take mint, probes: None))
+    let expired = match bind_http(supplied, Some(b"stalled"), list.new(), random, clock, tasks,
+        deadline, 65536u64, HTTP_LAW_ARG_MAX) {
+        Error(BindingDeadline) => true,
+        _ => false,
+    }
+    let _ = channel.send(told, expired)
+}
+
+// A bind mint that never answers holds an HTTP bind no longer than the request's deadline,
+// which then ends it with BindingDeadline (§3 "Binding": the bind runs under the deadline).
+@test
+fn bind_waits_on_a_stalled_mint_only_until_its_deadline(c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), String] waits {
+    let (mint, stalled): (Sender[MintRequest[(), ()]], Receiver[MintRequest[(), ()]]) = channel.new(
+        1u64)
+    let (told, answers): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 50u64)
+    let binding = task.spawn(tasks, bytes 262144, BindStall(mint: take mint, told: take told,
+        clock: c, random: r, tasks: tasks, deadline: deadline), bind_stall_run)
+    let ended = channel.receive_until(answers, At(c, std.clock.deadline_after_ms(deadline,
+        2000u64)))
+    let _ = take stalled
+    let _ = task.cancel_join(take binding)
+    match ended {
+        Ok(true) => Ok(()),
+        Ok(false) => Error("a bind past its deadline did not end with BindingDeadline"),
+        Error(_) => Error("the bind waited on a stalled mint past its deadline"),
+    }
+}
+
 fn http_anonymous_callers(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let unbound: Option[BindGrant[()]] = None
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)
