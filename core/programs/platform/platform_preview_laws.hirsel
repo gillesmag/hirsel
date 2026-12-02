@@ -746,11 +746,34 @@ fn template_grants(mut r: Rig, a: launcher.Attempt, template: Bytes, take grants
     feed(mut r, take events)
 }
 
-// Template admission `a` assembles as `key`.
+// Template admission `a` assembles as `key` and passes its describe check.
 fn template_built(mut r: Rig, a: launcher.Attempt, key: Bytes) waits {
+    template_assembles(mut r, a, key)
+    let Some(c) = template_describer(r, a, key) else {
+        fail("L2: an assembled class template was not described")
+    }
+    helper_answers(mut r, c, describe_answer())
+}
+
+fn template_assembles(mut r: Rig, a: launcher.Attempt, key: Bytes) waits {
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, Assembled(a, clone(key), bytes_of(32u64, 99u8), 1u64, 1u64))
     feed(mut r, take events)
+}
+
+// The describe child the host started for template admission `a` of assembly `key`.
+fn template_describer(r: Rig, a: launcher.Attempt, key: Bytes) -> Option[launcher.Child] {
+    let mut found: Option[launcher.Child] = None
+    for q in r.asked {
+        if let Start(l) = q {
+            if let DescribeMode(x) = l.mode {
+                if same_attempt(x, a) && l.assembly == key {
+                    found = Some(launcher.Child(group: clone(l.group), role: Describe(a)))
+                }
+            }
+        }
+    }
+    take found
 }
 
 // Whether the Hub's one class records image `key` under a dedicated executor reaching

@@ -125,14 +125,14 @@ fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_
     if !assembling {
         return
     }
+    let template: Option[ClassId] = clone(d.template)
+    if let Some(_) = template {
+        template_describe(mut h, name, clone(d), key, mut out)
+        return
+    }
     let mut v = vol_read(h, name)
     v.admit = None
     vol_put(mut h, name, take v)
-    let template: Option[ClassId] = clone(d.template)
-    if let Some(class) = template {
-        template_assembled(mut h, name, d, class, key, summary, now, mut out)
-        return
-    }
     let Ok(Some(row)) = request_row(h, d.request) else {
         list.push(mut out, Release(a))
         return
@@ -380,9 +380,89 @@ fn template_admitted(mut h: Host, name: String, take d: Admitting, class: ClassI
     list.push(mut out, Assemble(a))
 }
 
-// Class `class`'s template is assembled as `key`. One commit records the class's image, with
-// the executor the template's own grants select, and gives request d a fresh attempt; the
-// template's reservation then ends and d's admission opens as at its Begin.
+// The template of admission d is assembled as `key`. The host runs its describe check once
+// (launch.md "Approval assembles the template"), as a describe child of the Hub's group under
+// the template admission's attempt, which keeps the assembly reserved until it answers.
+fn template_describe(mut h: Host, name: String, take d: Admitting, key: Bytes, mut out: List[
+    launcher.Request]) waits {
+    let mut adm = take d
+    let Ok(Some(g)) = group_row(h, name) else {
+        list.push(mut out, Release(adm.attempt))
+        fail_request(mut h, adm.request, UnknownGroupClass, "the group was removed")
+        return
+    }
+    list.push(mut out, helper_launch(name, g, key, DescribeMode(adm.attempt)))
+    adm.stage = Describing(clone(key))
+    let mut v = vol_read(h, name)
+    v.admit = Some(take adm)
+    vol_put(mut h, name, take v)
+}
+
+// The template admission whose describe child `c` is, with the assembly it describes.
+fn template_describing(h: Host, c: launcher.Child) -> Option[(Admitting, Bytes)] {
+    let Describe(a) = c.role else {
+        return None
+    }
+    let Some(d) = vol_read(h, c.group.name).admit else {
+        return None
+    }
+    let Describing(key) = d.stage else {
+        return None
+    }
+    if is_none(d.template) || !same_attempt(d.attempt, a) || d.incarnation != c.group.incarnation {
+        return None
+    }
+    Some((clone(d), clone(key)))
+}
+
+// A template's describe child answered `said` (true), or ended with no answer, `said` None
+// (launch.md "Approval assembles the template"). An answer that is a Describe records the
+// class's image; anything else refuses the approval as Invalid, naming the class parameter,
+// and records nothing. False when `c` is no template's describe child.
+fn template_described(mut h: Host, c: launcher.Child, said: Option[Bytes], why: String, now: Now,
+    mut out: List[launcher.Request]) -> bool waits {
+    let Some((take d, take key)) = template_describing(h, c) else {
+        return false
+    }
+    let name = string.from(c.group.name)
+    let template: Option[ClassId] = clone(d.template)
+    let Some(class) = template else {
+        return false
+    }
+    let summaries: Option[launcher.Summary] = clone(d.summary)
+    let Some(summary) = summaries else {
+        return false
+    }
+    let fault = match said {
+        Some(reply) => match runner.decode_description(reply) {
+            Ok(_) => None,
+            Error(_) => Some("its answer is not a Describe"),
+        },
+        None => Some("it ended without an answer: \(why)"),
+    }
+    let Some(cause) = fault else {
+        let mut v = vol_read(h, name)
+        v.admit = None
+        vol_put(mut h, name, take v)
+        template_assembled(mut h, name, d, class, key, summary, now, mut out)
+        return true
+    }
+    let text = "the template of Places `\(class.param)` failed its describe check: \(cause)"
+    let mut adm = take d
+    let a = adm.attempt
+    let request: Bytes = clone(adm.request)
+    adm.stage = Rejected(string.from(text))
+    let mut v = vol_read(h, name)
+    v.admit = Some(take adm)
+    vol_put(mut h, name, take v)
+    list.push(mut out, Release(a))
+    fail_request(mut h, request, InvalidClass, text)
+    true
+}
+
+// Class `class`'s template is assembled as `key` and described. One commit records the
+// class's image, with the executor the template's own grants select, and gives request d a
+// fresh attempt; the template's reservation then ends and d's admission opens as at its Begin.
 fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, key: Bytes,
     summary: launcher.Summary, now: Now, mut out: List[launcher.Request]) waits {
     let built = ClassImage(assembly: clone(key), executor: executor_of(summary.grants.added))
@@ -449,4 +529,16 @@ fn executor_of(grants: List[String]) -> Executor {
         }
     }
     Packed
+}
+
+fn sorted_unique(xs: List[String]) -> bool {
+    let mut i = 1u64
+    while i < list.len(xs) {
+        match order.compare(xs[i - 1u64], xs[i]) {
+            Less => (),
+            _ => return false,
+        }
+        i += 1u64
+    }
+    true
 }

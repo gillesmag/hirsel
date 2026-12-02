@@ -290,10 +290,12 @@ type Prep {
 // Uploading counts the keys the verifier has asked for and whether its last Need came:
 // the relay of each chunk reads this stage, so it holds no list that grows with the closure.
 // Receiving is a source's blobs on their way to the host, before the launcher has the input.
+// Describing is a class template's describe check of its assembly.
 pub type AdmitStage: codec + send =
     Uploading(u64, bool)
     | Confirming(String)
     | Assembling
+    | Describing(Bytes)
     | Unadmitted(launcher.Failure)
     | Rejected(String)
     | Receiving
@@ -1007,7 +1009,9 @@ fn ended(mut h: Host, c: launcher.Child, e: launcher.End, now: Now, mut out: Lis
             Code(x) => x == 0i32,
             Signal(_) => false
         }
-        helper_done(mut h, c, ok, status_text(e.status), mut out)
+        if ok || !template_described(mut h, c, None, status_text(e.status), now, mut out) {
+            helper_done(mut h, c, ok, status_text(e.status), mut out)
+        }
         list.push(mut out, Acknowledge(clone(c)));
         return
     }
@@ -1590,7 +1594,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         PlaceSought(key) => sought(mut h, key, now, mut out),
         Placed(c, reply) => placed(mut h, c, reply, now, mut out),
         CutoverResult(c, attempt, reply) => cutover_result(mut h, c, attempt, reply, now, mut out),
-        Answered(c, said) => answered(mut h, c, said, mut out),
+        Answered(c, said) => answered(mut h, c, said, now, mut out),
         Need(a, keys, done) => needed(mut h, a, keys, done),
         Admitted(a, root, summary, display) => admitted(mut h, a, root, summary, display, mut out),
         Assembled(a, key, digest, fetch, asm) => assembled(mut h, a, key, digest, fetch, asm, None,
@@ -1828,18 +1832,6 @@ fn prepare(mut h: Host, name: String, request: Bytes, attempt: launcher.Attempt,
     Ok(take out)
 }
 
-fn sorted_unique(xs: List[String]) -> bool {
-    let mut i = 1u64
-    while i < list.len(xs) {
-        match order.compare(xs[i - 1u64], xs[i]) {
-            Less => (),
-            _ => return false,
-        }
-        i += 1u64
-    }
-    true
-}
-
 // Why request d's admission cannot start now for group `name`, if it cannot.
 fn admission_refusal(h: Host, name: String, g: GroupRow, d: Bytes, input: operator.Input,
     foreign: List[String], exec: List[String], recorded: bool) -> Option[(operator.Class,
@@ -1917,6 +1909,7 @@ fn admission_of(h: Host, name: String, d: Bytes) -> Option[Admitting] {
             Uploading(_, _) => Some(clone(adm)),
             Confirming(_) => Some(clone(adm)),
             Assembling => Some(clone(adm)),
+            Describing(_) => Some(clone(adm)),
             Receiving => Some(clone(adm)),
             _ => None,
         },
@@ -2656,8 +2649,12 @@ fn prep_finish(mut h: Host, name: String, take p: Prep) waits {
 }
 
 // A helper child of a Preparing deploy answered on its standard output.
-fn answered(mut h: Host, c: launcher.Child, said: Bytes, mut out: List[launcher.Request]) waits {
+fn answered(mut h: Host, c: launcher.Child, said: Bytes, now: Now, mut out: List[
+    launcher.Request]) waits {
     let Some(g) = current(h, c) else {
+        return
+    }
+    if template_described(mut h, c, Some(clone(said)), "", now, mut out) {
         return
     }
     let name = string.from(c.group.name)

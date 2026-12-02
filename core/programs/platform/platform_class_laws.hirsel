@@ -418,3 +418,64 @@ fn class_scope_binds_every_keyed_ask(c: Clock, rnd: Random) -> Result[(), ()] wa
         PLACE_A1), "scope: a key removed in scope was not Gone")
     Ok(())
 }
+
+// The describe check of a class template (launch.md "The class line": "Approval assembles the
+// template. ... It runs the template's describe check once."). An assembled template is
+// described by one describe child of the Hub's group before the class records its image. A
+// describe child that ends without an answer, or answers bytes that are not a Describe,
+// refuses the approval as Invalid naming the class parameter: the class records no image and
+// the Hub's own release is never admitted. A template that answers a Describe records its
+// image and the Hub's admission follows.
+@test
+fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut plain: List[String] = list.new()
+    list.push(mut plain, "Clock")
+    let ended_t = bytes_of(32u64, 51u8)
+    let ended_d = request_id(51u64)
+    let ended_a = approve_hub(mut r, clone(ended_d), "ended", clone(ended_t))
+    template_grants(mut r, ended_a, clone(ended_t), clone(plain))
+    template_assembles(mut r, ended_a, bytes_of(32u64, 52u8))
+    let Some(ended_c) = template_describer(r, ended_a, bytes_of(32u64, 52u8)) else {
+        fail("describe check: an assembled template started no describe child")
+    }
+    let pending = class_rows(r, "ended")
+    expect(list.len(pending) == 1u64 && is_none(pending[0u64].1 .image),
+        "describe check: the class recorded its image before the describe answered")
+    let before = admits(r)
+    finish(mut r, ended_c, Code(2i32), None)
+    let ended_refused = match status_of(mut r, ended_d) {
+        Some(FailedPhase(class, why, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
+            string.starts_with(why, "the template of Places `repos` failed its describe check"),
+        _ => false,
+    }
+    expect(ended_refused && admits(r) == before && list.all(class_rows(r, "ended"), fn(row: (String,
+        ClassRow)) -> bool {
+        is_none(row.1 .image)
+    }), "describe check: a describe child that ended without an answer did not refuse the class")
+    let bad_t = bytes_of(32u64, 53u8)
+    let bad_d = request_id(53u64)
+    let bad_a = approve_hub(mut r, clone(bad_d), "garbled", clone(bad_t))
+    template_grants(mut r, bad_a, clone(bad_t), clone(plain))
+    template_assembles(mut r, bad_a, bytes_of(32u64, 54u8))
+    let Some(bad_c) = template_describer(r, bad_a, bytes_of(32u64, 54u8)) else {
+        fail("describe check: a second template started no describe child")
+    }
+    helper_answers(mut r, bad_c, bytes_of(3u64, 7u8))
+    let bad_refused = match status_of(mut r, bad_d) {
+        Some(FailedPhase(class, _, _)) => class_bytes(class) == class_bytes(InvalidClass),
+        _ => false,
+    }
+    expect(bad_refused && list.all(class_rows(r, "garbled"), fn(row: (String, ClassRow)) -> bool {
+        is_none(row.1 .image)
+    }), "describe check: an answer that is not a Describe did not refuse the class")
+    let good_t = bytes_of(32u64, 55u8)
+    let good_a = approve_hub(mut r, request_id(55u64), "good", clone(good_t))
+    template_grants(mut r, good_a, clone(good_t), take plain)
+    let ahead = admits(r)
+    template_built(mut r, good_a, bytes_of(32u64, 56u8))
+    expect(class_image_is(r, "good", bytes_of(32u64, 56u8), "") && admits(r) == ahead + 1u64,
+        "describe check: a template that described did not record its image and admit the Hub")
+    unplug(mut r)
+    Ok(())
+}
