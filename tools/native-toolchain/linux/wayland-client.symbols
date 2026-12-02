@@ -5,6 +5,10 @@
     "wl_buffer_interface": {"kind":"object","size":40},
     "wl_callback_interface": {"kind":"object","size":40},
     "wl_compositor_interface": {"kind":"object","size":40},
+    "wl_data_device_interface": {"kind":"object","size":40},
+    "wl_data_device_manager_interface": {"kind":"object","size":40},
+    "wl_data_offer_interface": {"kind":"object","size":40},
+    "wl_data_source_interface": {"kind":"object","size":40},
     "wl_display_cancel_read": {"kind":"function"},
     "wl_display_connect": {"kind":"function"},
     "wl_display_connect_to_fd": {"kind":"function"},
@@ -47,6 +51,7 @@
     "wl_shm_pool_interface": {"kind":"object","size":40},
     "wl_subcompositor_interface": {"kind":"object","size":40},
     "wl_subsurface_interface": {"kind":"object","size":40},
-    "wl_surface_interface": {"kind":"object","size":40}
+    "wl_surface_interface": {"kind":"object","size":40},
+    "wl_touch_interface": {"kind":"object","size":40}
   }
 }
