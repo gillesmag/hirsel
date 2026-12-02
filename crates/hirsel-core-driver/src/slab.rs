@@ -28,35 +28,46 @@ use hirsel_core_layout::Target;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The libc names a development object reaches besides the runtime's: Cranelift's
-/// default libcalls and the entry object's own calls.
-const LIBC: &[&str] = &[
-    "calloc",
-    "ceil",
-    "ceilf",
-    "fclose",
-    "floor",
-    "floorf",
-    "fma",
-    "fmaf",
-    "fopen",
-    "fputs",
-    "free",
-    "fwrite",
-    "memcmp",
-    "memcpy",
-    "memmove",
-    "memset",
-    "nearbyint",
-    "nearbyintf",
-    "stderr",
-    "strlen",
-    "trunc",
-    "truncf",
+/// The C library names the entry object calls (`native_entry`): its start, its
+/// argument and error paths, and its report writer.
+const ENTRY_LIBC: &[&str] = &[
+    "calloc", "fclose", "fopen", "fputs", "free", "fwrite", "perror", "stderr", "strlen",
 ];
 
+/// Whether Cranelift's `call` is a C library routine. The rest are Cranelift's
+/// own helpers, which no development object reaches: stack probes are inline,
+/// no code takes a TLS model, and every x86-64 level has SSSE3's `pshufb`.
+fn libc_libcall(call: cranelift_codegen::ir::LibCall) -> bool {
+    use cranelift_codegen::ir::LibCall::*;
+    match call {
+        CeilF32 | CeilF64 | FloorF32 | FloorF64 | TruncF32 | TruncF64 | NearestF32 | NearestF64
+        | FmaF32 | FmaF64 | Memcpy | Memset | Memmove | Memcmp => true,
+        Probestack | ElfTlsGetAddr | ElfTlsGetOffset | X86Pshufb => false,
+    }
+}
+
+/// The libc names a development object reaches besides the runtime's: the
+/// native import table's rows outside the runtime (the lowering's own C calls),
+/// Cranelift's C library libcalls under the names the objects import them by,
+/// and the entry object's calls.
+fn libc() -> impl Iterator<Item = String> {
+    let libcall = cranelift_module::default_libcall_names();
+    hirsel_mod::ROWS
+        .iter()
+        .map(|&(name, _)| name)
+        .filter(|name| !name.starts_with("hirsel_"))
+        .chain(ENTRY_LIBC.iter().copied())
+        .map(str::to_owned)
+        .chain(
+            cranelift_codegen::ir::LibCall::all_libcalls()
+                .iter()
+                .filter(|&&call| libc_libcall(call))
+                .map(move |&call| libcall(call)),
+        )
+}
+
 /// Whether a slab host runs programs for `target`: only this Linux host's own.
-fn hosts(target: Option<Target>) -> bool {
+pub(super) fn hosts(target: Option<Target>) -> bool {
     target == Some(crate::host::HOST_TARGET)
         && match crate::host::HOST_TARGET {
             Target::X86_64Linux | Target::Aarch64Linux => true,
@@ -143,14 +154,14 @@ pub(super) fn host(
 }
 
 /// Every global the runtime archive `archive` defines under the runtime's
-/// `hirsel_` prefix, and the libc names of [`LIBC`].
-fn runtime_names(archive: &[u8]) -> Result<Vec<String>, String> {
+/// `hirsel_` prefix, and the libc names of [`libc`].
+pub(super) fn runtime_names(archive: &[u8]) -> Result<Vec<String>, String> {
     let archive = object::read::archive::ArchiveFile::parse(archive).map_err(|e| e.to_string())?;
     let symbols = archive
         .symbols()
         .map_err(|e| e.to_string())?
         .ok_or("the runtime archive has no symbol index")?;
-    let mut names: Vec<String> = LIBC.iter().map(|&name| name.to_owned()).collect();
+    let mut names: Vec<String> = libc().collect();
     for symbol in symbols {
         let name = symbol.map_err(|e| e.to_string())?.name();
         if name.starts_with(b"hirsel_") {

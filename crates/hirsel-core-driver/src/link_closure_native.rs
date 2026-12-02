@@ -203,6 +203,68 @@ fn a_driver_copy_is_the_same_toolchain() {
     assert!(first == second, "a driver copy linked other bytes");
 }
 
+/// Every host symbol a slab image imports is one its slab host defines. Bug
+/// (6395): the host tabled a hand list of libc names that lacked `round`, the C
+/// call the lowering makes for `float.round`, so a development program using it
+/// stopped at start with "the slab host defines no round". The program reaches
+/// every core float operation at f64 and f32, each libcall Cranelift may emit
+/// for them, and the entry object's own calls; the oracle is the host's table.
+#[test]
+#[ignore = "explicit native integration target"]
+fn a_slab_image_imports_only_what_its_host_defines() {
+    if !slab::hosts(Some(crate::host::HOST_TARGET)) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = "
+fn ops64(x: f64, y: f64) -> f64 {
+    let a = float.sqrt(x) + float.abs(y) + float.floor(x) + float.ceil(x)
+    let b = float.trunc(x) + float.round(x) + float.round_even(x)
+    a + b + float.mul_add(x, y, x)
+}
+fn ops32(x: f32, y: f32) -> f32 {
+    let a = float.sqrt(x) + float.abs(y) + float.floor(x) + float.ceil(x)
+    let b = float.trunc(x) + float.round(x) + float.round_even(x)
+    a + b + float.mul_add(x, y, x)
+}
+pub fn main(arguments: Args) -> Result[(), Exit] {
+    let n: f64 = float.from_int(args.len(arguments))
+    let m = float.narrow(n)
+    let x = ops64(n + 0.5, n) + float.widen(ops32(m + 0.5f32, m))
+    if float.gt(x, 1000.0) { Error(Exit(status: 1)) } else { Ok(()) }
+}
+";
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let options = native_options(Backend::Cranelift, dir.path());
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let built = product.build(&entry, &options).unwrap();
+    let script = std::fs::read(&built.executable).unwrap();
+    let start =
+        hirsel_mod::slab::image_start(&script).expect("a development build is a slab script");
+    let image = hirsel_mod::slab::Image::parse(&script[start..]).unwrap();
+    let defined: BTreeSet<String> = slab::runtime_names(&std::fs::read(&options.runtime).unwrap())
+        .unwrap()
+        .into_iter()
+        .collect();
+    let undefined: BTreeSet<&str> = image
+        .imports
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !defined.contains(*name))
+        .collect();
+    assert!(
+        undefined.is_empty(),
+        "the slab host defines no {undefined:?}"
+    );
+}
+
 fn fixture_abi_section() -> &'static str {
     match crate::host::HOST_TARGET.object_format() {
         hirsel_core_layout::ObjectFormat::Elf => ".hirsel_abi",
