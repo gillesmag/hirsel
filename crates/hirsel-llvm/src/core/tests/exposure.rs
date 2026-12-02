@@ -1,6 +1,9 @@
 #[test]
 fn exposed_helpers_keep_imported_carrier_facts() {
-    let module = text::parse(include_str!("../../../tests/core_runtime/carrier-shadow.core")).unwrap();
+    let module = text::parse(include_str!(
+        "../../../tests/core_runtime/carrier-shadow.core"
+    ))
+    .unwrap();
     wf::module(&module).unwrap();
     let facts = hirsel_core_ir::roles::Facts::new(&module);
     let mut caller = module.clone();
@@ -98,4 +101,52 @@ b0(v0: u64):
         copies <= 1 + 450 / size(&module, 0),
         "{copies} copies of the recursion"
     );
+}
+
+#[test]
+fn erased_slot_moves_keep_view_buffers_out_of_alias_scopes() {
+    let source = r#"core v1
+type t0 = own "List[u8]" { items: seq u8 }
+sig g0 = (&view t0, &mut t0, u64) -> (u8)
+inst n0 = core@1/m/move_slot [] []
+fn f0 = n0 g0 {
+  addr a0 = v0 byte v3 : ptr
+  addr a1 = v1 byte v3 : ptr
+  addr a2 = v4 index v3 : u8
+  addr a3 = v5 index v3 : u8
+b0(v0: ptr, v1: ptr, v2: u64):
+  v3: u64 = const 0
+  address a0
+  address a1
+  v4: ptr = read a0
+  v5: ptr = read a1
+  address a2
+  address a3
+  copy a2, a3, v2
+  mark a2, v2, live : u8
+  v6: u8 = read a2
+  return v6
+}
+"#;
+    let read = source
+        .replace("  copy a2, a3, v2", "")
+        .replace("  mark a2, v2, live : u8", "");
+    let ordinary = text::parse(&read).unwrap();
+    wf::module(&ordinary).unwrap();
+    assert!(
+        emit_ir_with_facts(&ordinary, false, true)
+            .unwrap()
+            .contains("ViewBuffers")
+    );
+    let module = text::parse(source).unwrap();
+    wf::module(&module).unwrap();
+    let stripped = wf::without_marks(Cow::Borrowed(&module));
+    for module in [&module, stripped.as_ref()] {
+        let ir = emit_ir_with_facts(module, false, true).unwrap();
+        assert!(
+            ir.contains("llvm.memmove") || ir.contains("llvm.memcpy"),
+            "{ir}"
+        );
+        assert!(!ir.contains("ViewBuffers"), "{ir}");
+    }
 }

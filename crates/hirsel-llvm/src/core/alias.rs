@@ -20,8 +20,23 @@ impl Scopes {
         items: &mut Items,
     ) -> Option<Self> {
         let function = &module.functions[id.index()];
-        let addresses = facts.roles(module, id);
         let body = function.body.as_ref()?;
+        let mut addresses = facts.roles(module, id);
+        // A core slot move can write through a viewed header. Exposure has
+        // erased its marks and may have copied the move into its caller.
+        let viewed = |a: AddressId| addresses[a.index()] == Some(Role::ViewBuffers);
+        let moves_view = body.insts.iter().any(|inst| match *inst {
+            Inst::Copy { to, from, .. } | Inst::Move { to, from, .. } => viewed(to) || viewed(from),
+            Inst::Store { address, .. } => viewed(address),
+            _ => false,
+        });
+        if moves_view {
+            for role in &mut addresses {
+                if *role == Some(Role::ViewBuffers) {
+                    *role = None;
+                }
+            }
+        }
         let signature = &module.signatures[function.signature.index()];
         let params = body.blocks[0].params.get(&body.pools.values).unwrap();
         // Select whole mutable parameter roots only. A byte projection does not
