@@ -221,8 +221,9 @@ The scope's spelling selects its channels. There is no reserved list.
 - **DNS.** Query TXT for `_hirsel.HOST` through both of the registry's configured
   DNS-over-HTTPS resolvers, using `std.doh` (RFC 8484) and `std.dns` (RFC 1035). The channel
   proves the scope when both answers contain a character-string equal to the line. When
-  exactly one does, the enrollment refuses with `enrollment-refused` and both answers are
-  archived. When neither does, the registry checks HTTPS.
+  exactly one does, the enrollment refuses with `enrollment-refused`. The refusal message
+  gives both resolver hosts and the SHA-256 of each DNS response. When neither does, the registry
+  checks HTTPS.
 - **HTTPS.** Fetch `https://HOST/.well-known/hirsel-enroll`, a text document of at most
   4 KiB. The channel proves the scope when one of its lines equals the line.
 - **Description and bio.** The forge account or organization record proves the scope when
@@ -281,7 +282,8 @@ selects a route, a trust pin or content.
 cap of 64 KiB (16 KiB for key lists). The registry seals the read credential for the
 configured API host, sends it only there, and omits it from archived evidence. A 429, or
 a 403 with explicit rate-limit headers, puts that host into backoff. The registry refuses
-during backoff without retrying the lookup. After a lookup finishes without a proof for a
+during backoff without retrying the lookup and returns 503 with `["rate-limited"]`. After a
+lookup finishes without a proof for a
 scope, the registry answers subsequent lookups for that scope from a negative cache for
 10 minutes.
 
@@ -400,7 +402,7 @@ to either requires readmission. A quota refusal writes nothing. Private objects 
 admitted attempt may already exist if that attempt lost a race. A refusal returns
 429 with `["quota",budget,limit]`, where `budget` is `releases`, `bytes-day`, `bytes-total`,
 `frame`, `scopes-subject` or `scopes-global`. The compile queue gives each scope a fair share
-of PACK-3 seats; a full queue returns 503 with `Retry-After`.
+of PACK-3 seats. A full submission queue returns 503 with `["busy"]` and `Retry-After`.
 
 ### Public records
 
@@ -911,7 +913,9 @@ accept no trailer. Success returns `[checkpoint_origin,leaf_index,first_head_siz
 using a committed head, with null root for a rebind. An authenticated repeat returns the
 same locator. Use 403 for authority, 409 for label, generation or predecessor conflicts,
 422 for invalid input, 413 for size caps, 429 for quotas (§1) and 503 for a temporarily
-unavailable service or uncertain outcome. A 403, 409 or 422 body is `[code,message]` with a
+unavailable service or uncertain outcome. A 503 body is `["busy"]` for the submission
+queue, `["rate-limited"]` for a genesis host in backoff, or `["unavailable"]` for other
+transient failures. A 403, 409 or 422 body is `[code,message]` with a
 UTF-8 message and one of these codes: 403 `authority` (no grant, or a proof that does not
 verify), `role`, `token-reused`, `enrollment-refused` or `denied`; 409 `label-conflict`
 (including publishing a taken-down root), `stale-generation` (including a scope already bound

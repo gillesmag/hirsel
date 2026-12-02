@@ -190,7 +190,7 @@ pub(super) fn submit(
 
 /// Registry §3: a 403, 409 or 422 body is `[code,message]` with one of the codes listed for its
 /// status, a 422 may instead be `["min-hirsel",required,registry_version]`, and 500 and 503 are
-/// `["internal"]` and `["unavailable"]`.
+/// `["internal"]` and one of `["unavailable"]`, `["busy"]`, or `["rate-limited"]`.
 fn submit_refusal(origin: &dyn std::fmt::Display, status: u16, reply: &[u8]) -> String {
     let codes: &[&str] = match status {
         403 => &[
@@ -203,14 +203,13 @@ fn submit_refusal(origin: &dyn std::fmt::Display, status: u16, reply: &[u8]) -> 
         409 => &["label-conflict", "stale-generation", "predecessor"],
         422 => &["invalid", "no-owner", "owner-must-be-key", "check-failed"],
         500 | 503 => {
-            let code = if status == 500 {
-                "internal"
-            } else {
-                "unavailable"
+            let code = match (status, reply) {
+                (500, br#"["internal"]"#) => "internal",
+                (503, br#"["unavailable"]"#) => "unavailable",
+                (503, br#"["busy"]"#) => "busy",
+                (503, br#"["rate-limited"]"#) => "rate-limited",
+                _ => return format!("{origin}: invalid submit refusal (HTTP {status})"),
             };
-            if reply != format!("[{code:?}]").as_bytes() {
-                return format!("{origin}: invalid submit refusal (HTTP {status})");
-            }
             return format!("{origin}: {code} (HTTP {status})");
         }
         _ => return format!("{origin}: unexpected submit HTTP {status}"),
