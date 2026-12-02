@@ -12,6 +12,20 @@ from unittest.mock import patch
 from std_native import Contract, discover, first_stop, observation, owner, wrapper, test_module, manifest, evaluator_observation, test_observation, run
 
 
+def guest_stderr(output, definition, data):
+    path = output / (definition + '.stderr')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def runner_result(command, test):
+    output = Path(command[command.index('--test-outputs') + 1])
+    reported = dict(test)
+    guest_stderr(output, reported['definition'], reported.pop('stderr').encode())
+    return subprocess.CompletedProcess(command, int(not test['passed']),
+                                       json.dumps(dict(tests=[reported])).encode(), b'')
+
+
 class Walker(unittest.TestCase):
     def test_exec_policy_terminal_digest_vectors(self):
         from std_native import exec_fixture_digest
@@ -72,10 +86,10 @@ class Walker(unittest.TestCase):
                     return subprocess.CompletedProcess(argv, 0, json.dumps(observed).encode(), b'')
                 self.assertIn(['--grant', 'Tasks'], [argv[i:i+2] for i in range(len(argv)-1)])
                 if argv[1] == 'build':
-                    return subprocess.CompletedProcess(argv, 0, json.dumps(dict(native=dict(revision=build_revision))).encode(), b'')
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(dict(result=dict(native=dict(revision=build_revision)))).encode(), b'')
                 test = dict(definition='std@1/tests/task_law/native_contract', passed=True,
                             status=0, stdout='', stderr='')
-                return subprocess.CompletedProcess(argv, 0, json.dumps(dict(tests=[test])).encode(), b'')
+                return runner_result(argv, test)
             class Resident:
                 def __init__(self, binary):
                     self.binary = binary
@@ -122,25 +136,29 @@ class Walker(unittest.TestCase):
         case = Contract(Path('law.hirsel'), 1, 'law()', 'true', False)
         entry = 'std@1/tests/law/native_contract'
         test = dict(definition=entry, passed=True, status=0, stdout='', stderr='')
-        def result(tests, status=0):
-            return subprocess.CompletedProcess([], status, json.dumps(dict(tests=tests)).encode(), b'')
-        self.assertEqual(test_observation(case, result([test]), entry), (True, None))
-        for tests in [[], [test, test], [dict(test, definition='wrong')]]:
-            self.assertFalse(test_observation(case, result(tests), entry)[0])
-        self.assertIsNotNone(test_observation(case, result([test], 1), entry)[1])
-        self.assertFalse(test_observation(case, result([dict(test, stopped='link failed')]), entry)[0])
-        self.assertIsNotNone(test_observation(case, result([dict(test, timed_out=True)]), entry)[1])
-        fail = Contract(case.file, 1, 'law()', 'fail Bounds', False)
-        failed = dict(test, passed=False, status=101, stderr='Bounds at 3\n')
-        self.assertEqual(test_observation(fail, result([failed], 1), entry), (True, None))
-        self.assertIsNotNone(test_observation(case, result([failed], 1), entry)[1])
-        self.assertIsNotNone(test_observation(fail, result([dict(failed, status=None)], 1), entry)[1])
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            def result(tests, status=0):
+                for row in tests:
+                    guest_stderr(output, row['definition'], row.get('stderr', '').encode())
+                return subprocess.CompletedProcess([], status, json.dumps(dict(tests=tests)).encode(), b'')
+            self.assertEqual(test_observation(case, result([test]), entry, output), (True, None))
+            for tests in [[], [test, test], [dict(test, definition='wrong')]]:
+                self.assertFalse(test_observation(case, result(tests), entry, output)[0])
+            self.assertIsNotNone(test_observation(case, result([test], 1), entry, output)[1])
+            self.assertFalse(test_observation(case, result([dict(test, failure=dict(kind='stopped', detail='link failed'))]), entry, output)[0])
+            self.assertIsNotNone(test_observation(case, result([dict(test, timed_out=True)]), entry, output)[1])
+            fail = Contract(case.file, 1, 'law()', 'fail Bounds', False)
+            failed = dict(test, passed=False, status=101, stderr='Bounds at 3\n')
+            self.assertEqual(test_observation(fail, result([failed], 1), entry, output), (True, None))
+            self.assertIsNotNone(test_observation(case, result([failed], 1), entry, output)[1])
+            self.assertIsNotNone(test_observation(fail, result([dict(failed, status=None)], 1), entry, output)[1])
 
-        fail = Contract(case.file, 1, 'law()', 'fail Bounds', False, stderr='é'.encode())
-        annotated = dict(failed, stderr='éBounds at 3\n')
-        self.assertEqual(test_observation(fail, result([annotated], 1), entry), (True, None))
-        for stderr in ['Bounds at 3\n', 'ééBounds at 3\n', 'xBounds at 3\n', 'éOverflow at 3\n']:
-            self.assertIsNotNone(test_observation(fail, result([dict(failed, stderr=stderr)], 1), entry)[1])
+            fail = Contract(case.file, 1, 'law()', 'fail Bounds', False, stderr='é'.encode())
+            annotated = dict(failed, stderr='éBounds at 3\n')
+            self.assertEqual(test_observation(fail, result([annotated], 1), entry, output), (True, None))
+            for stderr in ['Bounds at 3\n', 'ééBounds at 3\n', 'xBounds at 3\n', 'éOverflow at 3\n']:
+                self.assertIsNotNone(test_observation(fail, result([dict(failed, stderr=stderr)], 1), entry, output)[1])
 
     def test_replay_requires_a_successful_playback(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -160,7 +178,7 @@ class Walker(unittest.TestCase):
                 failed = 'let _ = negative()' in adapted.read_text()
                 test = dict(definition='std@1/tests/law/native_contract', passed=not failed,
                             status=101 if failed else 0, stdout='', stderr='Bounds at 3\n' if failed else '')
-                return subprocess.CompletedProcess(command, int(failed), json.dumps(dict(tests=[test])).encode(), b'')
+                return runner_result(command, test)
 
             with patch('std_native.Case.run', side_effect=compiler), contextlib.redirect_stdout(io.StringIO()):
                 ordinary = run(root, root / 'compiler', root / 'runtime', cases, ['cranelift'], None, [])
@@ -190,7 +208,7 @@ class Walker(unittest.TestCase):
                 failed = 'let _ = two()' in adapted.read_text()
                 test = dict(definition='std@1/tests/law/native_contract', passed=not failed,
                             status=101 if failed else 0, stdout='', stderr='Bounds at 3\n' if failed else '')
-                return subprocess.CompletedProcess(command, int(failed), json.dumps(dict(tests=[test])).encode(), b'')
+                return runner_result(command, test)
             cases = discover(root, [])
             with patch('std_native.Case.run', side_effect=compiler), contextlib.redirect_stdout(io.StringIO()):
                 rows = run(root, root / 'compiler', root / 'runtime', cases, ['cranelift', 'llvm'], None, [])

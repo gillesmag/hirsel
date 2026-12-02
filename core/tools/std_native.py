@@ -261,13 +261,13 @@ def https_fixture(root):
             listener.shutdown(socket.SHUT_RDWR)
 
 
-def https_observation(case, result, tape, raw, token, peer):
+def https_observation(case, result, guest_output, tape, raw, token, peer):
     sealed = tape.read_bytes() if tape.is_file() else b''
     for value in (raw, token):
         for form in (value, base64.b64encode(value)):
-            if any(form in output for output in (result.stdout, result.stderr, sealed)):
+            if any(form in output for output in (result.stdout, result.stderr, *guest_output, sealed)):
                 return bool(sealed), 'a Secret representation escaped'
-    ran, cause = entry_observation(case, result)
+    ran, cause = entry_observation(case, result, guest_output)
     if not ran or cause:
         return ran and bool(sealed), cause
     if not sealed:
@@ -279,15 +279,22 @@ def https_observation(case, result, tape, raw, token, peer):
     return True, None
 
 
-def entry_observation(case, result):
-    diagnostics, _, stdout = result.stdout.partition(b'\n')
+def entry_observation(case, result, guest_output):
     try:
-        product = json.loads(diagnostics)
+        contract = json.loads(result.stdout)
     except ValueError:
-        return False, f'run did not report diagnostics: {result.stdout!r} {result.stderr!r}'
-    if not product.get('native') or product['diagnostics']:
-        return False, first_stop(product) or f'run did not build: {result.stderr!r}'
-    return True, observation(case, subprocess.CompletedProcess([], result.returncode, stdout, result.stderr))
+        return False, f'run did not report JSON: {result.stdout!r} {result.stderr!r}'
+    reply = contract.get('result') or {}
+    product = reply.get('build') or {}
+    if not product.get('native') or product.get('diagnostics'):
+        return False, (contract.get('error') or {}).get('detail') or first_stop(product)
+    guest = reply.get('guest')
+    if not guest:
+        return False, (contract.get('error') or {}).get('detail') or 'guest did not run'
+    status = guest['exit'] if guest['signal'] is None else 128 + guest['signal']
+    if status != result.returncode:
+        return True, f'run exited {result.returncode} but reported guest exit {status}'
+    return True, observation(case, subprocess.CompletedProcess([], status, *guest_output))
 
 
 def wrapper(case, port=None, metering=False):
@@ -802,14 +809,22 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                                    b'XDG_CACHE_HOME': os.fsencode(work / 'cache'),
                                    b'HIRSEL_TEST_METER_OUT': os.fsencode(meter_out)}
                     environment.pop(b'HIRSEL_TEST_METER_LIMIT', None)
+                if operation == 'run':
+                    guest_paths = [scratch / 'guest.stdout', scratch / 'guest.stderr']
+                    for path in guest_paths:
+                        path.write_bytes(b'')
+                    command = ['/bin/sh', '-ec', 'exec 3>"$1" 4>"$2"; shift 2; exec "$@"',
+                               'hirsel-run', *map(str, guest_paths), *command]
                 result = progress.run(command, cwd=host, capture_output=True, env=environment,
                                       on_start=client.set_result if https else None)
+                if operation == 'run':
+                    guest_output = tuple(path.read_bytes() for path in guest_paths)
                 if metering:
                     initial_meter = meter_out.read_text() if meter_out.exists() else None
                 if https:
-                    row['ran'], row['cause'] = https_observation(case, result, tape, raw, token, peer)
+                    row['ran'], row['cause'] = https_observation(case, result, guest_output, tape, raw, token, peer)
                 elif case.argv is not None:
-                    row['ran'], row['cause'] = entry_observation(case, result)
+                    row['ran'], row['cause'] = entry_observation(case, result, guest_output)
                 else:
                     row['ran'], row['cause'] = test_observation(case, result, entry, test_outputs, replay=replay)
                     for name, value in case.run_env if row['cause'] is None else ():
