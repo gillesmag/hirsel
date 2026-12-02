@@ -64,6 +64,7 @@ mod signature;
 mod simd;
 mod step_accounts;
 mod telemetry;
+mod udp;
 pub mod validate;
 mod work_tally;
 mod world_ops;
@@ -287,6 +288,7 @@ struct World {
     port_keys: BTreeMap<u64, (usize, u64, u16)>,
     /// A datagram retains the rule list of the grant that created it.
     datagrams: BTreeMap<u64, DatagramState>,
+    udp: udp::UdpPorts,
     next_port_key: u64,
 }
 const CELL_BASE: u64 = 0x80_0000;
@@ -305,7 +307,7 @@ const PORT_KEYS: u64 = 1 << 33;
 /// answers them only while the call is unsettled, as natively.
 struct PortCall {
     caller: usize,
-    words: [u64; 9],
+    words: [u64; 11],
     /// The `Op`'s data fields by field number.
     fields: Vec<Vec<u8>>,
     /// The caller's carrier that receives the staged reply bytes.
@@ -317,6 +319,29 @@ struct PortCall {
     finished: bool,
     /// A SendSecret's Secrets, narrowed to the stream's name at issue.
     secret: Option<Vec<EvalSecret>>,
+    udp: Option<udp::Call>,
+    requeued_at: Option<u64>,
+}
+
+impl PortCall {
+    fn new<const N: usize>(caller: usize, words: [u64; N]) -> Self {
+        let mut row = [0; 11];
+        row[..N].copy_from_slice(&words);
+        Self {
+            caller,
+            words: row,
+            fields: Vec::new(),
+            out: None,
+            staged: Vec::new(),
+            taken: false,
+            held: false,
+            answer: None,
+            finished: false,
+            secret: None,
+            udp: None,
+            requeued_at: None,
+        }
+    }
 }
 /// A served object's state (native `provide::State`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2050,147 +2075,6 @@ impl Machine<'_> {
         ((i >> 32) as usize, i & 0xffff_ffff)
     }
 
-    /// A caller's operation on a served port: queue it, ready the servers and
-    /// wait for its answer. A cancellation that takes effect before the
-    /// answer settles the call and fails Cancelled. `live` is whether the
-    /// call names one of the port's live objects of its operation's kind.
-    fn port_call(
-        &mut self,
-        t: &Task,
-        c: usize,
-        words: [u64; 9],
-        fields: Vec<Vec<u8>>,
-        out: Option<u64>,
-        live: bool,
-    ) -> X<Vec<u64>> {
-        self.port_call_with(t, c, words, fields, out, live, &mut None, None)
-    }
-
-    /// `port_call` for a Net call, with its `until` (NOTES 35) and, for a
-    /// SendSecret, its narrowed Secret. A deadline already reached times out
-    /// before queueing; one reached while the call waits settles it TimedOut,
-    /// and a later reply is Withdrawn.
-    #[allow(clippy::too_many_arguments)]
-    fn port_call_with(
-        &mut self,
-        t: &Task,
-        c: usize,
-        words: [u64; 9],
-        fields: Vec<Vec<u8>>,
-        out: Option<u64>,
-        live: bool,
-        secret: &mut Option<Vec<EvalSecret>>,
-        deadline: Option<Due>,
-    ) -> X<Vec<u64>> {
-        let VirtualCell::Port { vocab, sealed, .. } = &self.host.world.cells[c] else {
-            unreachable!()
-        };
-        let vocab = *vocab;
-        if self.host.world.withdrawn.contains(&c) {
-            return provide::withdrawn_call(vocab, words[0]);
-        }
-        if *sealed {
-            return Ok(port_outcome(vocab, words[0], port_closed(vocab, words[0])));
-        }
-        if !live {
-            // Not this port's live object of the operation's kind: Denied
-            // (IoError tag 2, NetError tag 1).
-            let denied = if matches!(vocab, Vocab::Net | Vocab::Exec) {
-                1
-            } else {
-                DENIED
-            };
-            return Ok(port_outcome(vocab, words[0], [0, denied, 0, 0, 0]));
-        }
-        let exec_error = vocab == Vocab::Exec && exec::exec_error_op(words[0]);
-        let deadline_error = if exec_error { 2 } else { 6 };
-        if deadline.is_some_and(|due| self.passed(due)) {
-            return Ok(port_outcome(vocab, words[0], [0, deadline_error, 0, 0, 0]));
-        }
-        let VirtualCell::Port {
-            next,
-            calls,
-            servers,
-            handles,
-            ..
-        } = &mut self.host.world.cells[c]
-        else {
-            unreachable!()
-        };
-        if vocab == Vocab::Dir && words[0] == DirOp::Close.word() {
-            if let Some(h) = handles.get_mut(&words[1]) {
-                h.state = PortState::Closing;
-            }
-        }
-        let id = *next;
-        *next += 1;
-        calls.insert(
-            id,
-            PortCall {
-                caller: t.k,
-                words,
-                fields,
-                out,
-                staged: Vec::new(),
-                taken: false,
-                held: false,
-                answer: None,
-                finished: false,
-                secret: secret.take(),
-            },
-        );
-        let servers: Vec<usize> = servers.iter().map(|&(k, _)| k).collect();
-        for k in servers {
-            self.ready_provider(k);
-        }
-        loop {
-            let (calls, ..) = self.host.world.cells[c].port();
-            let call = calls.get_mut(&id).unwrap();
-            if let Some(answer) = call.answer.clone() {
-                call.finished = true;
-                self.host.world.cells[c].prune(id);
-                return provide::answered(answer);
-            }
-            if deadline.is_some_and(|due| self.passed(due)) {
-                let cell = &mut self.host.world.cells[c];
-                let call = cell.port().0.get_mut(&id).unwrap();
-                call.finished = true;
-                cell.free_staged(id);
-                cell.closed_call(id);
-                cell.prune(id);
-                return Ok(port_outcome(vocab, words[0], [0, deadline_error, 0, 0, 0]));
-            }
-            self.host.sched.tasks[t.k].cancellable = t.shield == 0 && t.obligations.len() == 1;
-            let host = match deadline {
-                Some(Due::Host(at)) => Some(at),
-                Some(Due::Cell(clock, at)) => {
-                    self.cell_timer(clock, at, t.k);
-                    None
-                }
-                None => None,
-            };
-            self.park(Some(Wait::Network(host)));
-            if let Some(Due::Cell(clock, _)) = deadline {
-                self.remove_cell_timer(clock, t.k);
-            }
-            if std::mem::take(&mut self.host.sched.tasks[t.k].cancelled) {
-                let cell = &mut self.host.world.cells[c];
-                let call = cell.port().0.get_mut(&id).unwrap();
-                if call.answer.is_none() {
-                    call.finished = true;
-                    cell.free_staged(id);
-                    cell.closed_call(id);
-                    cell.prune(id);
-                    if matches!(vocab, Vocab::Net | Vocab::Exec) {
-                        let aborted = if exec_error { 3 } else { 7 };
-                        return Ok(port_outcome(vocab, words[0], [0, aborted, 0, 0, 0]));
-                    }
-                    self.check_cancel(t)?;
-                }
-            }
-        }
-    }
-
     /// A served Dir's port and server id for a Dir, HostFile or HostEntries
     /// handle: the root is the cell's own capability.
     fn port_handle(&self, h: u64) -> Option<(usize, u64)> {
@@ -2275,6 +2159,7 @@ impl Machine<'_> {
             for (id, op) in ids {
                 callers.extend(cell.settle(id, port_outcome(vocab, op, port_closed(vocab, op))));
             }
+            self.finish_udp_retirements(c);
         }
         for k in callers {
             self.ready_provider(k);
@@ -2539,6 +2424,9 @@ impl Machine<'_> {
             cell.free_staged(id);
             cell.prune(id);
             return Ok(ok(1));
+        }
+        if vocab == Vocab::Net && udp::operation(op) {
+            return self.udp_reply(c, id, a[2], &a[3..9]);
         }
         let Some((answer, kind)) = self.port_answer(c, id, a[2], &a[3..9]) else {
             let cell = &mut self.host.world.cells[c];

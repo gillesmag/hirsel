@@ -275,6 +275,7 @@ impl Machine<'_> {
             | HostOp::ProvideNet
             | HostOp::ProvideExec
             | HostOp::PortFill
+            | HostOp::UdpFillPackets
             | HostOp::StdinTerminal
             | HostOp::StdoutTerminal
             | HostOp::StderrTerminal
@@ -398,11 +399,12 @@ impl Machine<'_> {
                 ok(a[0] & !3, 0)
             }
             HostOp::NetJoin => vec![a[0], 1, 0, a[1]],
-            HostOp::UdpOpen
-            | HostOp::UdpRecv
-            | HostOp::UdpTryRecv
-            | HostOp::UdpSend
-            | HostOp::UdpFillPackets => error(1),
+            HostOp::UdpOpen | HostOp::UdpBind | HostOp::UdpBindGroup => {
+                return self.udp_create(t, op, a);
+            }
+            HostOp::UdpRecv | HostOp::UdpTryRecv | HostOp::UdpSend | HostOp::UdpLocalAddr => {
+                return self.udp_existing(t, op, a);
+            }
             // The evaluator's world has no poller to share a receive on.
             HostOp::SharedReceive
             | HostOp::SharedAdd
@@ -413,9 +415,6 @@ impl Machine<'_> {
             | HostOp::SharedSend
             | HostOp::SharedCommit
             | HostOp::SharedWritable => error(1),
-            HostOp::UdpBind | HostOp::UdpBindGroup | HostOp::UdpLocalAddr => {
-                vec![0, 1, 0, 0, 0, 0, 0, 0]
-            }
             HostOp::NetClass => unreachable!("net.class runs on the pure core"),
             HostOp::NetDenials => {
                 let provider = self.host.world.port_grants.get(&a[0]).copied();

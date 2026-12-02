@@ -23,7 +23,6 @@ fn start(tasks: Tasks, config: sim.udp.Config, seed: u64, take captures: List[si
     (network, clock, task.spawn(tasks, bytes 8388608, take server, sim.udp.serve))
 }
 
-// test-native-only: the served UDP provider and task scheduler are native.
 // expect: run udp_bind_slot_size(tasks) = true
 fn udp_bind_slot_size(tasks: Tasks) -> bool waits {
     let (network, _, take server) = start(tasks, sim.udp.defaults(), 1, list.new())
@@ -312,7 +311,6 @@ fn capture_law(tasks: Tasks) waits {
     result.unwrap(task.join(take server))
 }
 
-// test-native-only: the UDP provider, virtual Clock and task scheduler are native.
 // expect: run udp_network_laws(tasks) = true
 fn udp_network_laws(tasks: Tasks) -> bool waits {
     let first = trace(tasks, 442278)

@@ -28,10 +28,16 @@ impl VirtualCell {
         let VirtualCell::Port { calls, handles, .. } = self else {
             unreachable!("a port")
         };
-        let call = calls
-            .iter()
-            .find(|(_, c)| !c.taken && !c.finished && c.answer.is_none())
-            .map(|(&id, _)| id);
+        let mut call: Option<(u64, u64)> = None;
+        for (&id, entry) in calls {
+            if call.is_some_and(|(stamp, _)| id > stamp) {
+                break;
+            }
+            if !entry.taken && !entry.finished && entry.answer.is_none() {
+                let candidate = (entry.requeued_at.unwrap_or(id), id);
+                call = Some(call.map_or(candidate, |best| best.min(candidate)));
+            }
+        }
         let released = handles
             .iter()
             .flat_map(|(&h, r)| {
@@ -47,8 +53,8 @@ impl VirtualCell {
             })
             .min();
         match (call, released) {
-            (Some(c), Some((at, h, w))) if at < c => Some(Queued::Released(h, w)),
-            (Some(c), _) => Some(Queued::Call(c)),
+            (Some((stamp, _)), Some((at, h, w))) if at < stamp => Some(Queued::Released(h, w)),
+            (Some((_, id)), _) => Some(Queued::Call(id)),
             (None, Some((_, h, w))) => Some(Queued::Released(h, w)),
             (None, None) => None,
         }
@@ -58,6 +64,10 @@ impl VirtualCell {
         if let Some(call) = calls.get_mut(&id) {
             *used -= call.staged.len() as u64;
             call.staged = Vec::new();
+            if let Some(udp::Call::Receive { staged, .. }) = &mut call.udp {
+                *used -= udp::packet_charge(staged.len() as u64);
+                *staged = Vec::new();
+            }
         }
     }
     /// A Close call ends: a server that took it knows the file is gone; one
@@ -367,6 +377,7 @@ impl Machine<'_> {
                 }
                 port @ VirtualCell::Port { .. } => {
                     ready = withdraw_port(port);
+                    self.finish_udp_retirements(cell);
                     self.host.world.retire_port(cell);
                 }
             }
@@ -610,7 +621,10 @@ impl Machine<'_> {
                     _ if matches!(dir, Some(DirOp::Mkdtemp | DirOp::ReadAt | DirOp::Mkstemp)) => {
                         call.words[3]
                     }
-                    (Vocab::Net, 1 | 4 | NET_HELLO | NET_DATAGRAM_RECV) => call.words[2],
+                    (
+                        Vocab::Net,
+                        1 | 4 | NET_HELLO | NET_DATAGRAM_RECV | udp::RECV | udp::TRY_RECV,
+                    ) => call.words[2],
                     (Vocab::Net, NET_VERIFY) => call.words[5],
                     (Vocab::Exec, exec::RECV) => call.words[2].min(call.words[3]),
                     _ => 0,
@@ -626,6 +640,7 @@ impl Machine<'_> {
                 call.staged.extend_from_slice(&bytes[..take as usize]);
                 ok(take, 0)
             }
+            HostOp::UdpFillPackets => self.udp_fill_packets(a),
             HostOp::PortReply => {
                 return Some(self.port_reply(a));
             }
@@ -878,6 +893,7 @@ pub(super) fn port_reply_outcome(vocab: Vocab, op: u64, v: [u64; 5], inode: u64)
         (Vocab::Net, 2 | 3 | 6 | NET_PRESENT | NET_VERIFY | NET_LOCAL_ADDR | NET_PEER_ADDR) => {
             [&v[..4], &[0; 4]].concat()
         }
+        (Vocab::Net, udp::BIND | udp::LOCAL) => [&v[..4], &[0; 4]].concat(),
         (Vocab::Exec, exec::SPAWN) => [&v[..4], &[0; 3]].concat(),
         _ => v[..4].to_vec(),
     }

@@ -740,6 +740,7 @@ impl Machine<'_> {
         }
         // A dropped Hello declines: a served socket's server sees it released.
         self.host.world.tls_hellos.remove(&key);
+        self.retire_udp(key);
         if !self.port_socket_part(key, false) && !(PORT_KEYS..2 * PORT_KEYS).contains(&key) {
             self.host.world.network.sockets.release(key);
         }
