@@ -28,12 +28,18 @@ pub struct Admit {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Violation {
     pub at: u32,
-    pub when: u64,
+    /// The type parameters whose arguments make it a violation; empty when it always is.
+    pub when: crate::ParamSet,
     pub message: String,
 }
 
 impl Cx<'_, '_, '_> {
-    fn add_flow_violation(&mut self, n: NodeId, when: u64, message: impl FnOnce(&Self) -> String) {
+    fn add_flow_violation(
+        &mut self,
+        n: NodeId,
+        when: crate::ParamSet,
+        message: impl FnOnce(&Self) -> String,
+    ) {
         let at = self.span(n).start;
         // Keep the earliest witness for a fixed violation or a set of parameters.
         let violations = &self.out.flow.violations;
@@ -60,17 +66,21 @@ impl Cx<'_, '_, '_> {
         let i = ty.0 as usize;
         let facts = || holds_components(&self.p.decls, &self.t, ty);
         let (holds, parameters) = if let Some(shared) = self.shared_flow_holds.get(i) {
-            *shared.get_or_init(facts)
+            shared.get_or_init(facts).clone()
         } else {
             let i = i - self.shared_flow_holds.len();
             if i >= self.local_flow_holds.len() {
                 self.local_flow_holds.resize(i + 1, None);
             }
-            *self.local_flow_holds[i].get_or_insert_with(facts)
+            self.local_flow_holds[i].get_or_insert_with(facts).clone()
         };
         let holds = holds & (H_RESOURCE | H_CAPABILITY);
-        if holds != 0 || parameters != 0 {
-            let when = if holds != 0 { 0 } else { parameters };
+        if holds != 0 || !parameters.is_empty() {
+            let when = if holds != 0 {
+                crate::ParamSet::default()
+            } else {
+                parameters
+            };
             self.add_flow_violation(n, when, |cx| {
                 let shown = cx.shown(ty);
                 let name = &cx.fd.path;
@@ -82,13 +92,13 @@ impl Cx<'_, '_, '_> {
     }
 
     pub(super) fn flow_callable(&mut self, n: NodeId) {
-        self.add_flow_violation(n, 0, |cx| {
+        self.add_flow_violation(n, crate::ParamSet::default(), |cx| {
             format!("a call in `{}` goes through a callable value", cx.fd.path)
         });
     }
 
     pub(super) fn flow_waits(&mut self, n: NodeId) {
-        self.add_flow_violation(n, 0, |cx| {
+        self.add_flow_violation(n, crate::ParamSet::default(), |cx| {
             format!("a closure written in `{}` is declared `waits`", cx.fd.path)
         });
     }

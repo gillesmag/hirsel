@@ -233,7 +233,7 @@ fn held(program: &Program<'_>, ty: TyId, active: &mut BTreeSet<TyId>) -> u32 {
             let arguments = args
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| decl.opaque || decl.summary.holds_params & (1 << i) != 0)
+                .filter(|(i, _)| decl.opaque || decl.summary.holds_params.contains(*i))
                 .fold(0, |mask, (_, t)| mask | held(program, *t, active));
             core_kind(&decl.path)
                 | arguments

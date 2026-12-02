@@ -276,3 +276,65 @@ fn inferred_logical_size_overflow_is_refused() {
         );
     }
 }
+
+/// The rules a program's own functions are refused under, in order.
+fn refused_rules(source: &str) -> Vec<String> {
+    let p = declared(source);
+    let mut rules: Vec<String> = p.refusals.iter().map(|r| r.rule.clone()).collect();
+    for (i, f) in p.fns.iter().enumerate() {
+        if f.path.package_is("app", "1") {
+            let c = p.check_lower(i, &mut crate::Emitter::new());
+            assert!(c.gaps.is_empty(), "{source}: {:?}", c.gaps);
+            rules.extend(c.refusals.into_iter().map(|r| r.rule));
+        }
+    }
+    rules
+}
+
+/// A type with `n` parameters whose one field is parameter `field`, applied with `Socket`
+/// at `socket` and `u64` elsewhere.
+fn wide(n: usize, field: usize, socket: usize) -> (String, String) {
+    let params: Vec<String> = (0..n).map(|i| format!("T{i}")).collect();
+    let args: Vec<&str> = (0..n)
+        .map(|i| if i == socket { "Socket" } else { "u64" })
+        .collect();
+    (
+        format!("type W[{}] {{ field: T{field} }}\n", params.join(", ")),
+        format!("W[{}]", args.join(", ")),
+    )
+}
+
+/// S01-F2: a type parameter's position past 63 decides holds and kind like any other.
+/// A 64-bit position mask panicked on the shift at position 64 (checked builds) or read
+/// position 64 as position 0 (release), so a `Socket` there, with position 0 unused,
+/// was plain data: copied by `let`, cloned, put in a Cell, called inert and captured by
+/// an `own` closure. Oracle: the same uses of the one-parameter `One[Socket]` (OWN-3,
+/// MEM-17, MEM-29, LANG-12, LANG-14).
+#[test]
+fn type_parameters_past_63_hold_what_their_arguments_hold() {
+    let uses = [
+        "fn bad(x: TY) -> (TY, TY) { let y = x; (x, y) }",
+        "fn bad(x: TY) -> TY { clone(x) }",
+        "fn bad(c: Cell[TY]) {}",
+        "fn needs[A: inert](a: A) -> u64 { 1 }\nfn bad(x: TY) -> u64 { needs(x) }",
+        "fn bad(take x: TY) -> own fn() -> u64 { fn() -> u64 { let _ = x; 1 } }",
+    ];
+    for template in uses {
+        let oracle = refused_rules(&format!(
+            "type One[T] {{ field: T }}\n{}",
+            template.replace("TY", "One[Socket]")
+        ));
+        assert!(!oracle.is_empty(), "{template}: One[Socket] is refused");
+        for (n, field) in [(64, 63), (65, 64)] {
+            let (decl, ty) = wide(n, field, field);
+            let got = refused_rules(&format!("{decl}{}", template.replace("TY", &ty)));
+            assert_eq!(got, oracle, "{template} with {n} parameters");
+        }
+    }
+    // Exact, not fail-closed: a Socket at an unmentioned position past 63 holds nothing.
+    let (decl, ty) = wide(66, 64, 65);
+    let inert = format!(
+        "{decl}fn needs[A: inert](a: A) -> u64 {{ 1 }}\nfn ok(x: {ty}) -> u64 {{ needs(x) }}\n"
+    );
+    assert_eq!(refused_rules(&inert), Vec::<String>::new());
+}

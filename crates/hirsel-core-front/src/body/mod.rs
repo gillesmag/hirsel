@@ -1099,8 +1099,8 @@ struct Cx<'c, 'a, 'e> {
     static_fns: HashMap<ValueId, (FuncId, hirsel_core_ir::StaticId, Option<u64>)>,
     descriptor_recipes: templates::IdentityRecipes,
     flow_literals: HashSet<ValueId>,
-    shared_flow_holds: &'c [std::sync::OnceLock<(u8, u64)>],
-    local_flow_holds: Vec<Option<(u8, u64)>>,
+    shared_flow_holds: &'c [std::sync::OnceLock<(u8, crate::ParamSet)>],
+    local_flow_holds: Vec<Option<(u8, crate::ParamSet)>>,
     /// Each cleaned row's type, for LANG-8's `noalloc_drop`.
     drop_types: HashMap<TypeId, TyId>,
     /// The growth path is cold (growth.rs).

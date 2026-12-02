@@ -57,8 +57,7 @@ pub(crate) fn noalloc_drop(
                 let summary = &decls[d.index()].summary;
                 !summary.drop_admits
                     && xs.iter().enumerate().all(|(i, &x)| {
-                        (i < 64 && summary.holds_params & (1 << i) == 0)
-                            || holds(decls, t, x, params)
+                        !summary.holds_params.contains(i) || holds(decls, t, x, params)
                     })
             }
             _ => true,

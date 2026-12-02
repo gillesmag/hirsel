@@ -105,24 +105,26 @@ impl CheckProduct {
                 if let Ok(definition) = self.demand_body(&key.definition) {
                     let facts = &definition.check.flow;
                     let arguments = resolver.arguments(key).ok();
-                    let bad = arguments.as_ref().map_or(0, |args| {
-                        args.iter().enumerate().fold(0, |bits, (i, arg)| {
-                            bits | (u64::from(holds_authority(arg)) << i)
-                        })
-                    });
+                    let mut bad = hirsel_core_front::ParamSet::default();
+                    for (i, arg) in arguments.iter().flatten().enumerate() {
+                        if holds_authority(arg) {
+                            bad.insert(i);
+                        }
+                    }
                     if facts.waits {
                         witness = Some(format!("`{}` is declared `waits`", key.definition));
                     } else if let Some(fact) = facts
                         .violations
                         .iter()
-                        .filter(|fact| fact.when == 0 || fact.when & bad != 0)
+                        .filter(|fact| {
+                            fact.when.is_empty() || fact.when.first_common(&bad).is_some()
+                        })
                         .min_by_key(|fact| fact.at)
                     {
                         let mut message = fact.message.clone();
-                        if fact.when != 0
+                        if let Some(i) = fact.when.first_common(&bad)
                             && let Some(args) = arguments
                         {
-                            let i = (fact.when & bad).trailing_zeros() as usize;
                             message.push_str(&format!(" at `{}`", args[i].rows[0].shape.name));
                         }
                         witness = Some(message);

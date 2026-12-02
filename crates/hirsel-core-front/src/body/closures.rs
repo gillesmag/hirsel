@@ -1781,30 +1781,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         true
     }
     pub(super) fn capture_holds(&self, ty: TyId) -> u8 {
-        match self.t.kind(ty) {
-            // MEM-17: a clone body runs only for a value whose clone passed this check,
-            // so its parameters hold no resource, scoped value or opaque value.
-            TyKind::Param(i) if self.fd.clone_of.is_some() => {
-                crate::param_holds(self.params[*i as usize])
-                    & !(crate::H_RESOURCE | crate::H_SCOPED | crate::H_OPAQUE)
-            }
-            TyKind::Param(i) => crate::param_holds(self.params[*i as usize]),
-            TyKind::View(_) => crate::H_SCOPED,
-            TyKind::Region(_) => crate::H_SCOPED,
-            TyKind::Anchored(x, _) => self.capture_holds(*x) | crate::H_REGION,
-            TyKind::Tuple(xs) => xs.iter().fold(0, |h, &x| h | self.capture_holds(x)),
-            TyKind::Array(x, _) => self.capture_holds(*x),
-            TyKind::Adt(d, args) => {
-                let summary = &self.p.decls[d.index()].summary;
-                args.iter()
-                    .enumerate()
-                    .filter(|(i, _)| summary.holds_params & (1 << i) != 0)
-                    .fold(summary.holds, |h, (_, &x)| h | self.capture_holds(x))
-            }
-            TyKind::Fn(_, _, _, Callable::Scoped | Callable::ScopedView) => crate::H_SCOPED,
-            TyKind::Fn(_, _, _, Callable::Own | Callable::OwnSend) => crate::H_OPAQUE,
-            _ => 0,
-        }
+        // MEM-17: a clone body runs only for a value whose clone passed this check,
+        // so its parameters hold no resource, scoped value or opaque value.
+        let cloned = if self.fd.clone_of.is_some() {
+            !(crate::H_RESOURCE | crate::H_SCOPED | crate::H_OPAQUE)
+        } else {
+            !0
+        };
+        let params = &self.params;
+        let mut read = crate::decls::Params(|i: u32| {
+            crate::param_holds(params.get(i as usize).copied().unwrap_or(0)) & cloned
+        });
+        crate::decls::holds_of(&self.p.decls, &self.t, ty, &mut read)
     }
     fn capture_address(&mut self, slot: u32, n: NodeId) -> Option<ValueId> {
         let var = self.var(slot);

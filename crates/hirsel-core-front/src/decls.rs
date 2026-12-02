@@ -167,10 +167,13 @@ pub enum Repr {
 }
 
 mod encoding;
+mod holds;
 mod roles;
 mod type_queries;
 mod validation;
 use encoding::{EncodingWalk, derive_encoding};
+pub use holds::ParamSet;
+pub(crate) use holds::{Params, bounded, holds_components, holds_nothing, holds_of};
 pub use roles::Role;
 pub(crate) use roles::{is_core_prelude, is_grant_type, nominal_bounds};
 pub(crate) use type_queries::LayoutKinds;
@@ -211,7 +214,7 @@ pub struct Summary {
     /// The kind with every parameter taken as plain.
     pub kind_fixed: Option<Kind>,
     /// Parameters held inline (they decide kind, size and layout).
-    pub inline_params: u64,
+    pub inline_params: ParamSet,
     /// Argument positions that condition declared bounds (OWN-4). Phantom parameters
     /// condition nothing, including when hidden behind another phantom type.
     pub bound_params: Vec<u32>,
@@ -224,7 +227,7 @@ pub struct Summary {
     pub region_params: Vec<u32>,
     pub holds: u8,
     /// Parameters named anywhere in the fields: an argument there adds its holds.
-    pub holds_params: u64,
+    pub holds_params: ParamSet,
     /// Cleanup of a value reaches a finalizer that is not `noalloc`, with every
     /// parameter in `holds_params` taken as `noalloc_drop` (OWN-4).
     pub drop_admits: bool,
@@ -288,7 +291,7 @@ impl TypeDecl {
     pub fn holds_rigid(&self) -> u8 {
         let mut h = self.summary.holds;
         for (i, g) in self.generics.iter().enumerate() {
-            if self.summary.holds_params & (1 << i) != 0 {
+            if self.summary.holds_params.contains(i) {
                 h |= param_holds(g.bounds);
             }
         }
@@ -1564,7 +1567,7 @@ impl Program<'_> {
                 Repr::Scoped => Some(Kind::Scoped),
             },
         };
-        let mut inline = 0u64;
+        let mut inline = ParamSet::default();
         let fields: Vec<TyId> = if decl.role.is_some() {
             vec![]
         } else {
@@ -1574,7 +1577,7 @@ impl Program<'_> {
             stack.push((d, k, 0));
             let (fk, fp) = self.inline_ty(ty, state, stack);
             stack.pop();
-            inline |= fp;
+            inline.union(&fp);
             if self.decls[d.index()].repr == Repr::Own && self.decls[d.index()].role.is_none() {
                 kind_fixed = Some(join(kind_fixed.unwrap(), fk));
             }
@@ -1597,16 +1600,16 @@ impl Program<'_> {
         ty: TyId,
         state: &mut [Visit],
         stack: &mut Vec<(DeclId, usize, u32)>,
-    ) -> (Kind, u64) {
+    ) -> (Kind, ParamSet) {
         match self.types.kind(ty).clone() {
-            TyKind::Param(i) => (Kind::Plain, 1 << i),
+            TyKind::Param(i) => (Kind::Plain, ParamSet::one(i as usize)),
             TyKind::Tuple(xs) => {
                 let mut k = Kind::Plain;
-                let mut p = 0;
+                let mut p = ParamSet::default();
                 for x in xs {
                     let (xk, xp) = self.inline_ty(x, state, stack);
                     k = join(k, xk);
-                    p |= xp;
+                    p.union(&xp);
                 }
                 (k, p)
             }
@@ -1620,11 +1623,11 @@ impl Program<'_> {
                 stack.last_mut().unwrap().2 -= 1;
                 (Kind::Scoped, p)
             }
-            TyKind::Fn(..) => (kind(&self.decls, &self.types, ty, &[]), 0),
+            TyKind::Fn(..) => (kind(&self.decls, &self.types, ty, &[]), ParamSet::default()),
             TyKind::Adt(e, args) => {
                 if let Some(r) = self.decls[e.index()].role {
                     // An indirection: fixed size, its payload is not read (OWN-2).
-                    return (r.kind(), 0);
+                    return (r.kind(), ParamSet::default());
                 }
                 match if e.index() < self.decls.base_len() {
                     Visit::Done
@@ -1633,27 +1636,27 @@ impl Program<'_> {
                 } {
                     Visit::Open => {
                         self.cycle(e, stack);
-                        return (Kind::Own, 0);
+                        return (Kind::Own, ParamSet::default());
                     }
                     Visit::Todo => self.inline_visit(e, state, stack),
                     Visit::Done => {}
                 }
                 let s = &self.decls[e.index()].summary;
                 let mut k = s.kind_fixed.unwrap_or(Kind::Own);
-                let ip = s.inline_params;
-                let mut p = 0;
+                let ip = s.inline_params.clone();
+                let mut p = ParamSet::default();
                 for (i, a) in args.into_iter().enumerate() {
-                    if ip & (1 << i) != 0 {
+                    if ip.contains(i) {
                         let (ak, ap) = self.inline_ty(a, state, stack);
                         if self.decls[e.index()].repr == Repr::Own {
                             k = join(k, ak);
                         }
-                        p |= ap;
+                        p.union(&ap);
                     }
                 }
                 (k, p)
             }
-            _ => (Kind::Plain, 0),
+            _ => (Kind::Plain, ParamSet::default()),
         }
     }
 
@@ -1821,7 +1824,7 @@ impl Program<'_> {
         let mut refs: Vec<Vec<usize>> = vec![vec![]; n];
         for d in base..self.decls.len() {
             let decl = &self.decls[d];
-            let mut params = 0u64;
+            let mut params = ParamSet::default();
             let mut admits_below = false;
             let mut h = match decl.role {
                 Some(role) => role.holds(),
@@ -1836,18 +1839,15 @@ impl Program<'_> {
                 // A built-in holds what its arguments hold: `List[T]` holds a resource
                 // when `T` does (MEM-17 never clones it, LANG-14 never captures it).
                 if decl.role != Some(Role::FlowEndpoint) {
-                    params = (1u64 << decl.generics.len()) - 1;
+                    params = ParamSet::first(decl.generics.len());
                 }
             } else {
+                let mut fields = holds::Fields {
+                    params: &mut params,
+                    refs: &mut refs[d - base],
+                };
                 for f in decl.all_fields() {
-                    walk_holds(
-                        &self.decls,
-                        &self.types,
-                        f.ty,
-                        &mut h,
-                        &mut params,
-                        &mut refs[d - base],
-                    );
+                    h |= holds_of(&self.decls, &self.types, f.ty, &mut fields);
                 }
             }
             refs[d - base].retain_mut(|other| {
@@ -2125,99 +2125,6 @@ impl<'a> Tarjan<'a> {
                 self.out[m] = h;
             }
         }
-    }
-}
-
-/// The fixed holds set and the rigid parameters that contribute to it. This
-/// reads the actual fields' summaries, including for a type with `codec via`.
-pub(crate) fn holds_components(
-    decls: &crate::Rows<TypeDecl>,
-    t: &impl TyRead,
-    ty: TyId,
-) -> (u8, u64) {
-    match t.kind(ty) {
-        TyKind::Param(i) => (0, 1 << i),
-        TyKind::Tuple(xs) => xs.iter().fold((0, 0), |(holds, params), &x| {
-            let (h, p) = holds_components(decls, t, x);
-            (holds | h, params | p)
-        }),
-        TyKind::Anchored(x, _) | TyKind::Array(x, _) => holds_components(decls, t, *x),
-        TyKind::Fn(_, _, _, Callable::Scoped | Callable::ScopedView) => (H_SCOPED, 0),
-        TyKind::Fn(_, _, _, Callable::Own | Callable::OwnSend) => (H_OPAQUE, 0),
-        TyKind::View(x) => {
-            let (holds, params) = holds_components(decls, t, *x);
-            (holds | H_SCOPED, params)
-        }
-        TyKind::Region(_) => (H_SCOPED, 0),
-        TyKind::Adt(d, xs) => {
-            let summary = &decls[d.index()].summary;
-            xs.iter()
-                .enumerate()
-                .filter(|(i, _)| summary.holds_params & (1 << i) != 0)
-                .fold((summary.holds, 0), |(holds, params), (_, &x)| {
-                    let (h, p) = holds_components(decls, t, x);
-                    (holds | h, params | p)
-                })
-        }
-        _ => (0, 0),
-    }
-}
-
-/// An empty holds set (OWN-2) for `ty`, reading each rigid parameter's bounds. It walks
-/// the type directly, so a parameter index past a bit mask's width needs no mask.
-pub(crate) fn holds_nothing(
-    decls: &crate::Rows<TypeDecl>,
-    t: &impl TyRead,
-    ty: TyId,
-    params: &[u16],
-) -> bool {
-    match t.kind(ty) {
-        TyKind::Param(i) => param_holds(params.get(*i as usize).copied().unwrap_or(0)) == 0,
-        TyKind::Tuple(xs) => xs.iter().all(|&x| holds_nothing(decls, t, x, params)),
-        TyKind::Anchored(x, _) | TyKind::Array(x, _) => holds_nothing(decls, t, *x, params),
-        TyKind::Fn(_, _, _, Callable::Plain) => true,
-        TyKind::Fn(..) | TyKind::View(_) | TyKind::Region(_) => false,
-        TyKind::Adt(d, xs) => {
-            let summary = &decls[d.index()].summary;
-            summary.holds == 0
-                && xs.iter().enumerate().all(|(i, &x)| {
-                    (i < 64 && summary.holds_params & (1 << i) == 0)
-                        || holds_nothing(decls, t, x, params)
-                })
-        }
-        _ => true,
-    }
-}
-
-fn walk_holds(
-    decls: &crate::Rows<TypeDecl>,
-    t: &Types,
-    ty: TyId,
-    h: &mut u8,
-    params: &mut u64,
-    refs: &mut Vec<usize>,
-) {
-    match t.kind(ty) {
-        TyKind::Param(i) => *params |= 1 << i,
-        TyKind::Tuple(xs) => {
-            for &x in xs {
-                walk_holds(decls, t, x, h, params, refs);
-            }
-        }
-        TyKind::Anchored(x, _) | TyKind::Array(x, _) => walk_holds(decls, t, *x, h, params, refs),
-        TyKind::Fn(_, _, _, Callable::Scoped | Callable::ScopedView) => *h |= H_SCOPED,
-        TyKind::Fn(_, _, _, Callable::Own | Callable::OwnSend) => *h |= H_OPAQUE,
-        TyKind::View(x) => {
-            *h |= H_SCOPED;
-            walk_holds(decls, t, *x, h, params, refs);
-        }
-        TyKind::Adt(e, xs) => {
-            refs.push(e.index());
-            for &i in &decls[e.index()].summary.bound_params {
-                walk_holds(decls, t, xs[i as usize], h, params, refs);
-            }
-        }
-        _ => {}
     }
 }
 

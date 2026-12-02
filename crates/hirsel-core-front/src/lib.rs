@@ -179,7 +179,7 @@ pub struct Program<'a> {
     recipe_layouts: std::sync::Mutex<layout::RecipeLayouts>,
     /// Closed rows' closures as a fresh body builds them (body/row_closures.rs).
     row_closures: body::RowClosures,
-    flow_holds: std::sync::OnceLock<Vec<std::sync::OnceLock<(u8, u64)>>>,
+    flow_holds: std::sync::OnceLock<Vec<std::sync::OnceLock<(u8, ParamSet)>>>,
     closed_type_facts: std::sync::OnceLock<Vec<body::ClosedTypeFacts>>,
     foreign_headers: std::sync::OnceLock<foreign::CheckedHeaders>,
 }

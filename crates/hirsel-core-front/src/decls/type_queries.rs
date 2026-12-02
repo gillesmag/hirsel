@@ -65,7 +65,7 @@ fn kind_row_with(
                         k = Kind::Plain;
                     }
                     for (i, &a) in args.iter().enumerate() {
-                        if s.inline_params & (1 << i) != 0 {
+                        if s.inline_params.contains(i) {
                             k = join(k, child(a));
                         }
                     }
