@@ -170,11 +170,11 @@ pub fn read(mut e: Endpoint, c: ConnectionHandle, s: StreamId, mut out: Bytes) -
 pub fn received(e: Endpoint, c: ConnectionHandle, s: StreamId) -> u64
 pub fn reset(mut e: Endpoint, c: ConnectionHandle, s: StreamId, code: u64, reliable: u64) -> Result[(), QuicError]
 pub fn stop(mut e: Endpoint, c: ConnectionHandle, s: StreamId, code: u64) -> Result[(), QuicError]
-pub fn max_datagram_payload(e: Endpoint, c: ConnectionHandle) -> u64
+pub fn max_datagram_payload(e: Endpoint, c: ConnectionHandle) -> u64 noalloc
 pub fn send_datagram(mut e: Endpoint, c: ConnectionHandle, take data: FramedSlice, p: Priority, tag: DatagramTag) -> Result[(), QuicError]
 pub fn drop_datagrams(mut e: Endpoint, c: ConnectionHandle, tag: DatagramTag) -> u64 noalloc
 pub fn drop_owner_datagrams(mut e: Endpoint, c: ConnectionHandle, owner: u64) -> u64 noalloc
-pub fn payload_bytes_copied(e: Endpoint, c: ConnectionHandle) -> u64
+pub fn payload_bytes_copied(e: Endpoint, c: ConnectionHandle) -> u64 noalloc
 pub fn priority(mut e: Endpoint, c: ConnectionHandle, s: StreamId, p: Priority) -> Result[(),
     QuicError] noalloc
 pub fn close(mut e: Endpoint, id: ConnectionHandle, code: u64, take reason: Bytes)
@@ -186,8 +186,8 @@ pub fn set_client_pins(mut e: Endpoint, alpn: String, take pins: Option[List[han
 pub fn server_name(e: Endpoint, id: ConnectionHandle) -> Option[String]
 pub fn peer_pin(e: Endpoint, id: ConnectionHandle) -> Option[handshake.Pin]
 pub fn peer_params(e: Endpoint, id: ConnectionHandle) -> Option[PeerParams]
-pub fn receive_backing_bytes(window: u64, stream_window: u64, flow: FlowPolicy) -> Result[u64, QuicError]
-pub fn pto_ns(e: Endpoint, id: ConnectionHandle) -> u64
+pub fn receive_backing_bytes(window: u64, stream_window: u64, flow: FlowPolicy) -> Result[u64, QuicError] noalloc
+pub fn pto_ns(e: Endpoint, id: ConnectionHandle) -> u64 noalloc
 pub fn release_gate(mut e: Endpoint, c: ConnectionHandle, at: u64, grant: u64) -> Result[(), QuicError]
 pub fn release_grant(e: Endpoint, c: ConnectionHandle) -> Option[u64]
 ```
@@ -243,7 +243,7 @@ subtract one header byte, the peer CID length, four packet-number bytes and a 16
 pub fn payload_whole(take backing: Shared[Bytes]) -> PayloadSlice noalloc
 pub fn payload_slice(take backing: Shared[Bytes], at: u64, len: u64) -> Option[
     PayloadSlice] noalloc
-pub fn payload_share(s: PayloadSlice) -> PayloadSlice
+pub fn payload_share(s: PayloadSlice) -> PayloadSlice noalloc
 pub fn payload_trim_front(take s: PayloadSlice, n: u64) -> Option[PayloadSlice] noalloc
 pub fn payload_trim_range(take s: PayloadSlice, offset: u64, len: u64) -> Option[
     PayloadSlice] noalloc

@@ -1201,29 +1201,29 @@ fn recovered_header_cases() -> Vec<String> {
             // The reserved local, wherever it sits in a call (`as_bytes` stays).
             source = source.replace(" bytes", " enc");
         }
-        std::fs::write(&path, source).unwrap();
-        let mut packages = vec![
-            PackageManifest::directory(&core_dir(), package("core"), true).unwrap(),
-            crate::std_manifest(),
-        ];
+        std::fs::write(&path, &source).unwrap();
+        let mut packages =
+            vec![PackageManifest::directory(&core_dir(), package("core"), true).unwrap()];
         let (owner, module, entry) = if name == "store" {
-            let mut request = hirsel_core_driver::CheckRequest::program(
-                &repo().join("core/programs/store"),
-                &repo().join("core"),
-                &files.path().join("store"),
-            )
-            .unwrap();
-            let mut store = request.inputs.packages.pop().unwrap();
+            let id = package("store");
+            packages.extend(crate::load_libraries([id.clone()]));
+            let store = packages.iter_mut().find(|p| p.package == id).unwrap();
             store.sources.push(ModuleSource {
                 foreign: None,
-                captured: None,
+                captured: Some(hirsel_core_resolve::CapturedSource {
+                    bytes: source.into_bytes().into(),
+                    name: None,
+                    on_disk: true,
+                    package_path: None,
+                    test: true,
+                }),
                 file: path,
                 modules: vec!["ice_places_358_store".into()],
                 signatures: false,
             });
-            packages.push(store);
             ("store", "ice_places_358_store", None)
         } else {
+            packages.push(crate::std_manifest());
             packages.push(PackageManifest {
                 namespace: None,
                 package: package("app"),

@@ -410,13 +410,22 @@ fn contained_tests_record_and_replay() {
     let fixture = law.libraries.join("programs/wasm_laws");
     stage_wasm_laws(&law);
     let manifest = std::fs::read_to_string(fixture.join("hirsel.hcfg")).unwrap();
-    let manifest = manifest
-        .replace("sources: [", r#"sources: [("other.hirsel", "other"), "#)
-        .replace("foreign: Some([", r#"foreign: Some([("other", Native(symbols: "hwo_", archives: [])), "#)
-        .replace("charge: ChargeV1,", r#"charge: ChargeV1, tests: Some(Tests(
-            sources: [], root_limit: Some(268435456), runs: [],
-            grants: [Foreign("hirsel.ai/wasm_laws@1/laws/Box"), Foreign("hirsel.ai/wasm_laws@1/laws/Other"), Tasks, Stdout],
-        )),"#);
+    let (package, _) = manifest.split_once("    tests: Some(Tests(").unwrap();
+    let package = package
+        .replacen("sources: [", r#"sources: [("other.hirsel", "other"), "#, 1)
+        .replacen(
+            "foreign: Some([",
+            r#"foreign: Some([("other", Native(symbols: "hwo_", archives: [])), "#,
+            1,
+        );
+    let manifest = format!(
+        r#"{package}    tests: Some(Tests(
+        sources: [], root_limit: Some(268435456), runs: [],
+        grants: [Foreign("hirsel.ai/wasm_laws@1/laws/Box"), Foreign("hirsel.ai/wasm_laws@1/laws/Other"), Tasks, Stdout],
+    )),
+)
+"#
+    );
     law.write("wasm_laws/hirsel.hcfg", manifest);
     law.write(
         "wasm_laws/other.hirsel",

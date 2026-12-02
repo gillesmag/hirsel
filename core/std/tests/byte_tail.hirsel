@@ -2,7 +2,7 @@ fn packet(mut tail: bytebuf.Tail) -> Result[u64, u8] noalloc {
     assert(bytebuf.push(tail, 0xab))
     assert(bytebuf.put_le(tail, 0x1234u16))
     assert(bytebuf.put_be(tail, -2i32))
-    let tag: Inline[u8, 2] =[0, 0xff]
+    let tag: Inline[u8, 2] = [0, 0xff]
     let _ = bytebuf.append(tail, bytebuf.view_inline(tag, 0, 2))
     Ok(bytebuf.remaining(tail))
 }
@@ -19,14 +19,14 @@ fn never_called(mut tail: bytebuf.Tail) -> Result[u64, u8] noalloc {
 @test
 fn tail_commit() -> Result[(), ()] {
     let mut head: Bytes = list.with_capacity(4)
-    result.unwrap(std.http_writer.append_head(mut head, b"abc"))
-    match std.http_writer.append_head(mut head, b"de") {
+    result.unwrap(http_writer.append_head(mut head, b"abc"))
+    match http_writer.append_head(mut head, b"de") {
         Error(HeadTooLarge(5)) => {},
         _ => fail("wrong response head limit"),
     }
     assert(head == b"abc")
-    result.unwrap(std.http_request.append(mut head, b"d"))
-    match std.http_request.append(mut head, b"e") {
+    result.unwrap(http_request.append(mut head, b"d"))
+    match http_request.append(mut head, b"e") {
         Error(TooLarge) => {},
         _ => fail("wrong request head limit"),
     }
