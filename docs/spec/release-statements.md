@@ -256,27 +256,32 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
 
 ## Promote `v0.4.4-pre` and later releases
 
-1. Run the Release workflow for the exact tag. Wait for the host validation jobs and for
-   GitHub Releases to publish the complete asset inventory and its attestations. For a stable
-   tag, also wait for `validate / repro` to pass: `sign-release` refuses a stable tag whose
-   rebuild does not match the published archive. A prerelease does not wait for it.
-2. On the signing host, build `//:hirsel-distribution-bin-hirsel-release` and run
+1. For each new `MAJOR.MINOR.PATCH`, create `release/<MAJOR.MINOR.PATCH>` at the selected commit on
+   main and push the branch to origin. Land release fixes on that branch, then forward-port
+   them to main. From a clean checkout of the pushed branch head, run
+   `tools/ci-dispatch release.yml "$tag" --push-tag`. Use the same branch for prerelease
+   and stable cuts with that version. Each cut uses a new tag. If a cut needs fixes, land them
+   on the release branch and choose the next unused version.
+2. Wait for the host validation jobs and for GitHub Releases to publish the complete asset
+   inventory and its attestations. For a stable tag, also wait for `validate / repro` to
+   pass. `sign-release` requires the stable rebuild to match the published archive.
+3. On the signing host, build `//:hirsel-distribution-bin-hirsel-release` and run
    `tools/toolchain-dist/sign-release` as shown above. Keep the key on that host and pass
    its path as `--key`. Keep the signed output for the next step.
-3. On the signing host, make Python `botocore` available and provision the catalog's R2
+4. On the signing host, make Python `botocore` available and provision the catalog's R2
    object credentials through `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Set
    `CLOUDFLARE_ACCOUNT_ID` and `HIRSEL_RELEASE_TOOL` to the account and verifier path.
    Stage the signed output with `tools/toolchain-dist/catalog stage "$tag" "$tag.json"`.
    The stage writes the exact tag and digest objects before any pointer can reference them.
-4. Dispatch `release-validate.yml` with the tag and wait for both hosts. This installs the
+5. Dispatch `release-validate.yml` with the tag and wait for both hosts. This installs the
    release under the production root through the published `install.sh` and launcher. Do not
    promote a tag whose run failed.
-5. Run `tools/toolchain-dist/catalog promote "$tag" --key "$release_signing_key"`.
+6. Run `tools/toolchain-dist/catalog promote "$tag" --key "$release_signing_key"`.
    The producer checks the published hosts and both exact URLs, then signs the commit
    pointer and the affected series and channel pointers. It conditionally writes each
    object against the version read from the catalog origin. On a conflict, run `promote`
    again against the new state. Neither stage nor promote deploys the site.
-6. Before expiry, run `tools/toolchain-dist/catalog renew tagged --key "$release_signing_key"`.
+7. Before expiry, run `tools/toolchain-dist/catalog renew tagged --key "$release_signing_key"`.
    Renewal keeps the selected records and increases the affected sequences. The default
    lifetime is 30 days; `--lifetime` and `--after` take seconds.
 

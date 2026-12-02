@@ -2,11 +2,12 @@
 """The only sanctioned route to `gh workflow run` and to pushing a release tag.
 
     tools/ci-dispatch WORKFLOW REF [-f KEY=VALUE ...] [--no-sentinel REASON] [--dry-run]
-    tools/ci-dispatch release.yml vX.Y.Z --push-tag [--move-tag] [--no-sentinel REASON] [--dry-run]
+    tools/ci-dispatch release.yml vX.Y.Z --push-tag [--no-sentinel REASON] [--dry-run]
 
 Run it from a checkout whose HEAD is the commit the run will build (REF's commit
-on origin, or for --push-tag the commit the new tag names) with no tracked
-changes. It refuses unless, in this order:
+on origin, or for --push-tag the head of origin's release/X.Y.Z) with no tracked
+changes. An existing release tag must be reachable from origin's main or its
+release branch. It refuses unless, in this order:
 
 1. the pinned actionlint passes on that commit's workflows (tools/check_workflows.py);
 2. the main sentinel (~/.local/share/hirsel-main-sentinel/state.json) says the
@@ -39,7 +40,7 @@ SENTINEL = Path.home() / '.local/share/hirsel-main-sentinel/state.json'
 OVERRIDES = Path.home() / '.local/share/hirsel-ci-dispatch/overrides.jsonl'
 PROBED = {'release.yml', 'nightly.yml'}
 IN_FLIGHT = {'queued', 'in_progress', 'waiting', 'requested', 'pending'}
-RELEASE_TAG = re.compile(r'^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$')
+RELEASE_TAG = re.compile(r'v([0-9]+\.[0-9]+\.[0-9]+)(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?')
 
 
 def git(*args, check=True):
@@ -51,14 +52,32 @@ def refuse(message):
     return 1
 
 
-def remote_commit(ref):
-    """The commit origin's branch or tag REF names (a tag peeled), or None."""
+def remote_refs(ref):
+    """Return origin's branch and peeled tag commits for REF."""
     lines = git('ls-remote', 'origin', f'refs/heads/{ref}', f'refs/tags/{ref}', f'refs/tags/{ref}^{{}}').splitlines()
     refs = dict(reversed(line.split('\t')) for line in lines)
-    commits = {refs.get(f'refs/heads/{ref}'), refs.get(f'refs/tags/{ref}^{{}}') or refs.get(f'refs/tags/{ref}')} - {None}
-    if len(commits) > 1:
-        raise SystemExit(f'ci-dispatch: {ref} names both a branch and a tag on origin at different commits')
-    return commits.pop() if commits else None
+    return refs.get(f'refs/heads/{ref}'), refs.get(f'refs/tags/{ref}^{{}}') or refs.get(f'refs/tags/{ref}')
+
+
+def release_cut_refusal(branch, head):
+    tip, _ = remote_refs(branch)
+    if tip is None:
+        return f'origin has no {branch}; create the release branch before cutting a tag'
+    if head != tip:
+        return f'origin {branch} is {tip[:12]} but HEAD is {head[:12]}; check out the release branch head'
+    return None
+
+
+def on_release_history(commit, branch):
+    for ref in ('main', branch):
+        tip, _ = remote_refs(ref)
+        if tip is None:
+            continue
+        if not git('cat-file', '-t', tip, check=False):
+            git('fetch', '--quiet', '--no-tags', 'origin', tip)
+        if is_ancestor(commit, tip):
+            return True
+    return False
 
 
 def is_ancestor(older, newer):
@@ -121,9 +140,8 @@ def main(argv):
     parser.add_argument('ref', help='the branch or tag the run builds')
     parser.add_argument('-f', '--field', action='append', default=[], metavar='KEY=VALUE',
                         help='a workflow_dispatch input, passed to gh workflow run')
-    parser.add_argument('--push-tag', action='store_true', help='create release tag REF at HEAD and push it')
-    parser.add_argument('--move-tag', action='store_true',
-                        help='with --push-tag, re-cut an existing -pre tag at HEAD (force-moves it)')
+    parser.add_argument('--push-tag', action='store_true',
+                        help="create release tag REF at origin's release branch head and push it")
     parser.add_argument('--no-sentinel', metavar='REASON', help='dispatch without a green sentinel verdict, logged')
     parser.add_argument('--dry-run', action='store_true', help='run every gate, then stop before dispatching')
     args = parser.parse_args(argv)
@@ -132,27 +150,32 @@ def main(argv):
         return refuse(f'.github/workflows/{workflow} does not exist')
     if args.no_sentinel is not None and not args.no_sentinel.strip():
         return refuse('--no-sentinel needs a reason')
-    if args.move_tag and not args.push_tag:
-        return refuse('--move-tag goes with --push-tag')
     head = git('rev-parse', 'HEAD')
+    version = RELEASE_TAG.fullmatch(args.ref)
+    release_branch = f'release/{version[1]}' if version else None
     if args.push_tag:
-        if workflow != 'release.yml' or not RELEASE_TAG.match(args.ref):
+        if workflow != 'release.yml' or release_branch is None:
             return refuse('--push-tag takes release.yml and a vX.Y.Z tag')
         if args.field:
             return refuse('a tag push takes no workflow inputs')
-        existing = remote_commit(args.ref)
-        if existing is not None and not args.move_tag:
-            return refuse(f'{args.ref} already exists on origin (re-cut a -pre tag with --move-tag)')
-        if args.move_tag and '-pre' not in args.ref:
-            return refuse('--move-tag re-cuts only a -pre tag; a final release tag never moves')
+        _, tag = remote_refs(args.ref)
+        if tag is not None:
+            return refuse(f'tag {args.ref} already exists on origin')
+        if failure := release_cut_refusal(release_branch, head):
+            return refuse(failure)
         commit = head
     else:
-        commit = remote_commit(args.ref)
+        branch, tag = remote_refs(args.ref)
+        if branch and tag and branch != tag:
+            return refuse(f'{args.ref} names both a branch and a tag on origin at different commits')
+        commit = tag or branch
         if commit is None:
             return refuse(f'origin has no branch or tag {args.ref}')
         if commit != head:
             return refuse(f'origin {args.ref} is {commit[:12]} but HEAD is {head[:12]}; '
                           'check out the commit the run builds')
+        if tag and release_branch and not on_release_history(commit, release_branch):
+            return refuse(f'tag {args.ref} commit {commit[:12]} is outside main and {release_branch}')
     if git('status', '--porcelain', '--untracked-files=no'):
         return refuse('the checkout has tracked changes; the gates must see the commit the run builds')
 
@@ -179,9 +202,10 @@ def main(argv):
         print('ci-dispatch: every gate passed; --dry-run, nothing dispatched', flush=True)
         return 0
     if args.push_tag:
-        force = ['-f'] if args.move_tag else []
-        subprocess.run(['git', 'tag', *force, '-a', args.ref, '-m', args.ref, commit], cwd=ROOT, check=True)
-        subprocess.run(['git', 'push', *force, 'origin', f'refs/tags/{args.ref}'], cwd=ROOT, check=True)
+        if failure := release_cut_refusal(release_branch, commit):
+            return refuse(failure)
+        subprocess.run(['git', 'tag', '-a', args.ref, '-m', args.ref, commit], cwd=ROOT, check=True)
+        subprocess.run(['git', 'push', 'origin', f'refs/tags/{args.ref}'], cwd=ROOT, check=True)
     else:
         fields = [token for field in args.field for token in ('-f', field)]
         subprocess.run(['gh', 'workflow', 'run', workflow, '--ref', args.ref, *fields], cwd=ROOT, check=True)
