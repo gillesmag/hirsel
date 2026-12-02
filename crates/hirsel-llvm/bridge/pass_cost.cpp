@@ -165,11 +165,19 @@ struct PassCost::Trace {
     }
 };
 
-PassCost::PassCost(StringRef phase, const Module &module) {
-    if (auto *file = traceOutput().file) trace = std::make_unique<Trace>(file, phase, module);
+PassCost::PassCost(StringRef phase, const Module &module) : phase(phase) {
+    begin(module);
 }
 
 PassCost::~PassCost() = default;
+
+void PassCost::begin(const Module &module) {
+    if (auto *file = traceOutput().file) trace = std::make_unique<Trace>(file, phase, module);
+}
+
+void PassCost::finish() {
+    trace.reset();
+}
 
 void PassCost::registerCallbacks(PassInstrumentationCallbacks &callbacks) {
     if (!trace || !traceOutput().passes) return;

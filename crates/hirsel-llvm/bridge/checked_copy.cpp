@@ -1978,6 +1978,16 @@ struct ReleaseTail {
         "simplifycfg,loop-mssa(licm),instcombine<no-verify-fixpoint>,simplifycfg"));
   }
 
+  void begin(Module &M) { Cost.begin(M); }
+
+  void finish() {
+    Cost.finish();
+    MAM.clear();
+    CGAM.clear();
+    FAM.clear();
+    LAM.clear();
+  }
+
   bool splitCountedExits(Function &F) {
     auto PA = hirsel_llvm::CountedExitSplitPass().run(F, FAM);
     FAM.invalidate(F, PA);
@@ -2015,6 +2025,12 @@ struct ReleaseTail {
 
 extern "C" void *hirsel_llvm_tail_open(LLVMModuleRef Module, LLVMTargetMachineRef Machine) {
   return new ReleaseTail(*unwrap(Module), reinterpret_cast<TargetMachine *>(Machine));
+}
+extern "C" void hirsel_llvm_tail_begin(void *Tail, LLVMModuleRef Module) {
+  static_cast<ReleaseTail *>(Tail)->begin(*unwrap(Module));
+}
+extern "C" void hirsel_llvm_tail_finish(void *Tail) {
+  static_cast<ReleaseTail *>(Tail)->finish();
 }
 extern "C" void hirsel_llvm_tail_run(void *Tail, LLVMValueRef Function, LLVMBool Changed) {
   static_cast<ReleaseTail *>(Tail)->run(*unwrap<llvm::Function>(Function), Changed);

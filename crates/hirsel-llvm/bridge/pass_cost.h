@@ -14,10 +14,13 @@ namespace hirsel_llvm {
 class PassCost {
 public:
     PassCost(llvm::StringRef phase, const llvm::Module &module);
+    void begin(const llvm::Module &module);
+    void finish();
     ~PassCost();
     void registerCallbacks(llvm::PassInstrumentationCallbacks &callbacks);
 
 private:
+    llvm::StringRef phase;
     struct Trace;
     std::unique_ptr<Trace> trace;
 };

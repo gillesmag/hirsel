@@ -1219,6 +1219,8 @@ extern "C" int hirsel_llvm_generate_parts(LLVMTargetMachineRef machine, const ui
 }
 
 extern "C" void *hirsel_llvm_tail_open(LLVMModuleRef module, LLVMTargetMachineRef machine);
+extern "C" void hirsel_llvm_tail_begin(void *tail, LLVMModuleRef module);
+extern "C" void hirsel_llvm_tail_finish(void *tail);
 extern "C" LLVMBool hirsel_llvm_take_tail_change(LLVMValueRef function);
 extern "C" void hirsel_llvm_tail_run(void *tail, LLVMValueRef function, LLVMBool changed);
 extern "C" void hirsel_llvm_tail_close(void *tail);
@@ -1520,11 +1522,15 @@ struct Tail {
     bool live = false;
 };
 
+using TailPipeline = std::unique_ptr<void, decltype(&hirsel_llvm_tail_close)>;
+
 // Runs `t`'s tail on its part in a context of its own, as a part read back
 // runs it (tail_context_test.cpp): the part's definitions get back the
 // linkage the key records, the tail runs, and the part after it is written
 // with its use orders.
-void tail_part(TargetMachine &tm, Tail &t, size_t machine_text_size) {
+void tail_part(TargetMachine &tm, TailPipeline &tail, Tail &t, size_t machine_text_size) {
+    // Bitcode records named types and metadata kinds from this context.
+    // Isolate those registries even though each worker reuses its passes.
     LLVMContext context;
     context.setDiscardValueNames(true);
     struct Quiet : DiagnosticHandler {
@@ -1571,9 +1577,10 @@ void tail_part(TargetMachine &tm, Tail &t, size_t machine_text_size) {
     if (auto *bindings = p.getNamedMetadata(tail_debug_bindings)) append_range(debug, bindings->operands());
     auto before = declared_all(p);
     size_t variables = p.global_size();
-    void *tail = hirsel_llvm_tail_open(wrap(&p), reinterpret_cast<LLVMTargetMachineRef>(&tm));
-    hirsel_llvm_tail_run(tail, wrap(own), t.changed);
-    hirsel_llvm_tail_close(tail);
+    if (tail) hirsel_llvm_tail_begin(tail.get(), wrap(&p));
+    else tail.reset(hirsel_llvm_tail_open(wrap(&p), reinterpret_cast<LLVMTargetMachineRef>(&tm)));
+    hirsel_llvm_tail_run(tail.get(), wrap(own), t.changed);
+    hirsel_llvm_tail_finish(tail.get());
     // Only the definition's own body and attributes may change: in place,
     // a change to anything else would be the program's.
     if (p.global_size() != variables || heard.failed) {
@@ -1698,8 +1705,9 @@ extern "C" void hirsel_llvm_release_tails(LLVMModuleRef module, LLVMTargetMachin
         auto order = largest_first(missed.size(), [&](size_t k) { return tails[missed[k]].input.size(); });
         for (size_t &k : order) k = missed[k];
         on_threads(tm, order, jobs, [&] {
-            return [&](TargetMachine *worker, size_t k) {
-                if (worker) tail_part(*worker, tails[k], machine_key.size());
+            return [&, pipeline = TailPipeline(nullptr, hirsel_llvm_tail_close)](
+                       TargetMachine *worker, size_t k) mutable {
+                if (worker) tail_part(*worker, pipeline, tails[k], machine_key.size());
                 else tails[k].live = true;
             };
         });
