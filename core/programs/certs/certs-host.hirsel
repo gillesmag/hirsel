@@ -44,11 +44,6 @@ fn relay(take r: Relay) waits {
     }
 }
 
-type Ends {
-    ca: Receiver[certs.Exchange],
-    dns: Receiver[certs.DnsExchange]
-}
-
 fn kek_of(rights: List[runner.SecretRight]) -> List[certs.Kek] {
     let mut keks: List[certs.Kek] = list.new()
     for right in rights {
@@ -124,44 +119,39 @@ fn dns_of(a: Args, rights: List[runner.SecretRight], carrier: Sender[certs.DnsEx
 
 pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
     process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let (to_ca, from_ca): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
-        EXCHANGES)
-    let (to_dns, from_dns): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) =
-        channel.new(EXCHANGES)
-    let mut ends: Option[Ends] = Some(Ends(ca: take from_ca, dns: take from_dns))
     runner.main(a, process, errors, tasks, c, code.describe(certs.place), code.describe(
-        certs.schema), scoped fn() -> Result[runner.PlaceConfig[certs.Grants, certs.Tables,
-        certs.Seed], runner.MainError] waits {
+        certs.schema), scoped fn() -> Result[runner.PlaceSetup[certs.Grants, certs.Tables],
+        runner.MainError] {
+        let mut setup = certs.place_setup(runner.disk_backing(directory), store.default_settings(),
+            c, random, tasks, n, trace_sink)
+        setup.selection = runner.launch_selection(a) ?=> Usage
+        Ok(take setup)
+    }, scoped fn(take configured: runner.PlaceSetup[certs.Grants, certs.Tables],
+        take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+        let (to_ca, from_ca): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
+            EXCHANGES)
+        let (to_dns, from_dns): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) =
+            channel.new(EXCHANGES)
         let rights = runner.secret_rights()
         let dns = dns_of(a, rights, to_dns, c) ?=> Usage
         let seed = certs.Seed(carrier: channel.sender(to_ca), dns: take dns, keks: kek_of(rights),
             random: random, clock: c, config: certs.defaults())
-        let mut config = match certs.place_config(runner.disk_backing(directory),
-            store.default_settings(), take seed, c, random, tasks, n, trace_sink) {
+        let served = match certs.serve_config(take configured, take seed) {
             Ok(take made) => take made,
             Error(KekMissing()) => {
                 let _ = stderr.write(errors, "certs: KekMissing\n")
                 return Error(Usage(Exit(status: 78u8)))
             },
         }
-        config.selection = runner.launch_selection(a) ?=> Usage
-        Ok(take config)
-    }, scoped fn(take configured: runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed],
-        take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-        let Some(take held) = replace(mut ends, None) else {
-            return Error(Usage(Exit(status: 70u8)))
-        }
         let (halt, halting): (Sender[()], Receiver[()]) = channel.new(2u64)
         let (lost, losing): (Sender[()], Receiver[()]) = channel.new(1u64)
-        let Ends(ca: take ca, dns: take dns) = take held
         let line = certs.Line(net: n, clock: c, trust: System, wait_ms: WAIT_MS)
         let mut carrying = task.spawn(tasks, bytes CARRIER_BYTES, Carry(line: take line,
-            tasks: tasks, ca: take ca, dns: take dns, halt: channel.sender(halt),
-            ended: take lost),
-            carry)
+            tasks: tasks, ca: take from_ca, dns: take from_dns, halt: channel.sender(halt),
+            ended: take lost), carry)
         let mut relaying = task.spawn(tasks, bytes 4096u64, Relay(from: take stop, to: take halt),
             relay)
-        let ended = runner.operate_report(take configured, take halting, result.unwrap(
+        let ended = runner.operate_report(take served, take halting, result.unwrap(
             runner.status_root()), None, errors)
         task.cancel(mut relaying)
         let _ = task.join(take relaying)
