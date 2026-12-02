@@ -37,11 +37,6 @@ pub(crate) fn names(product: &crate::CheckProduct, interface: &str) -> bool {
     headers.any(|(f, (i, _))| i.to_string() == interface && product.is_contained(f))
 }
 
-/// Darwin images do not yet carry contained code (W2).
-pub(crate) fn not_built() -> AdmissionError {
-    AdmissionError::Refused("FFI-10: containment = \"wasm\" is not built yet".into())
-}
-
 /// FFI-15: the engine that precompiles for `target`, one per target.
 fn engine(target: Target) -> Result<&'static Engine, AdmissionError> {
     static ENGINES: OnceLock<Mutex<BTreeMap<&'static str, &'static Engine>>> = OnceLock::new();
@@ -150,8 +145,7 @@ fn supported_target(target: &str) -> Result<Target, AdmissionError> {
     let target = Target::from_triple(target)
         .ok_or_else(|| AdmissionError::Refused(format!("{target} is not a Hirsel target")))?;
     match target {
-        Target::X86_64Linux | Target::Aarch64Linux => {}
-        Target::Aarch64Darwin => return Err(not_built()),
+        Target::X86_64Linux | Target::Aarch64Linux | Target::Aarch64Darwin => {}
         Target::Aarch64Ios | Target::Aarch64IosSim => {
             return Err(AdmissionError::Refused(format!(
                 "FFI-10: no contained foreign code for {}",

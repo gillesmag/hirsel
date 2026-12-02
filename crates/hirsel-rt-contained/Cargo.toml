@@ -9,7 +9,7 @@ rust-version.workspace = true
 [features]
 prof = ["hirsel-rt-kernel/prof"]
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["load"] }
 hirsel-core-ids = { path = "../hirsel-core-ids" }

@@ -15,8 +15,12 @@ BUCK = Path(".buck2/bin/buck2")
 HARNESS = "root//:hirsel-core-driver-unittest-harness"
 KIT = "root//tools/buck2/native-toolchain:kit"
 RUNTIME = "root//:core-cranelift-runtime-fixtures[aarch64-apple-darwin]"
+COMPILER = "root//:hirsel-cli-bin-hirsel"
+MAC_RUNTIME = "root//:hirsel-core-rt-archives[aarch64-apple-darwin]"
+CONTAINED = "contained_simd_and_trap"
 ARCHIVE = "libcore_cranelift_fixture.a"
 LAW_COUNTS = {
+    CONTAINED: 1,
     "a_patched_macho_link_is_the_lld_link_of_the_edited_objects": 5,
     "an_edited_weak_copy_is_not_patched_over_the_copy_lld_kept": 1,
     "an_edited_weak_copy_under_a_strong_definition_falls_back": 4,
@@ -48,15 +52,50 @@ def images(root):
     return result
 
 
+def export_contained(root, compiler, runtime, kit):
+    """Build the pinned SIMD fixture from its recipe and inspect the linked AOT code."""
+    target = "aarch64-apple-darwin"
+    libraries = Path("core").resolve()
+    llvm = Path("tools/buck2/toolchains/llvm-files").resolve()
+    image = root / CONTAINED / "simd.0.macho"
+    image.parent.mkdir()
+    with tempfile.TemporaryDirectory(prefix="hirsel-contained-") as directory:
+        work = Path(directory)
+        pkg = work / "wasm_laws"
+        members = ["wasm_laws", "checkbox_rules", "wasm_numbers"]
+        for name in members:
+            shutil.copytree(libraries / "programs" / name, work / name)
+        (work / "hirsel.hcfg").write_text(f"pkg_v1.Workspace(members: {json.dumps(members)})\n")
+        prefix = work / "prefix"
+        subprocess.run([compiler, "core-product", "--install", prefix, "--runtime", runtime,
+                        "--target", target, "--link-kit", kit], check=True)
+        args = ["--store", work / "store", "--package-store", work / "packages",
+                "--code-store", work / "code"]
+        recipe = subprocess.check_output(
+            [prefix / "hirsel", "build", pkg, "--emit", "recipe", "--target", target,
+             "--libraries", libraries, "--grant", "Foreign=hirsel.ai/wasm_laws@1/laws/Box",
+             *args], cwd=work, text=True).strip()
+        shutil.rmtree(pkg)
+        subprocess.run([prefix / "hirsel", "build", "--recipe", recipe, "-o", image,
+                        *args], cwd=work, check=True)
+    symbols = subprocess.check_output([llvm / "bin/llvm-objdump", "--macho", "--syms", image],
+                                      text=True)
+    rows = [line.split() for line in symbols.splitlines()
+            if line.endswith(" _hirsel.contained.artifact.0")]
+    if len(rows) != 1 or "__TEXT,__text" not in rows[0] or int(rows[0][0], 16) % 65536:
+        raise ValueError(f"{image}: expected one 64 KiB-aligned __TEXT,__text artifact: {rows}")
+
+
 def export(root):
     root.mkdir(parents=True)
     built = json.loads(subprocess.check_output(
-        [BUCK, "build", "-j4", "--show-json-output", HARNESS, KIT, RUNTIME], text=True,
+        [BUCK, "build", "-j4", "--show-json-output", HARNESS, KIT, RUNTIME, COMPILER, MAC_RUNTIME], text=True,
     ))
     prefix = Path("tools/buck2/toolchains/llvm-files").resolve()
     env = dict(os.environ, LLVM_SYS_231_PREFIX=str(prefix),
                HIRSEL_LINK_KIT=str(Path(built[KIT]).resolve()), HIRSEL_EXPORT_DARWIN_IMAGES=str(root))
     subprocess.run([built[HARNESS], "resident_link::tests::"], check=True, env=env)
+    export_contained(root, *(Path(built[key]).resolve() for key in (COMPILER, MAC_RUNTIME, KIT)))
     paths = [*images(root), root / ARCHIVE]
     shutil.copyfile(built[RUNTIME], root / ARCHIVE)
     manifest = {path.relative_to(root).as_posix(): sha256(path) for path in paths}
@@ -86,6 +125,10 @@ def run(root):
             image.chmod(0o755)
             try:
                 subprocess.run(["/usr/bin/codesign", "--verify", "--strict", image], check=True)
+                if law == CONTAINED:
+                    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--options",
+                                    "runtime", image], check=True)
+                    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", image], check=True)
                 actual = subprocess.run([image], cwd=work, timeout=300).returncode
                 if actual != int(status):
                     raise ValueError(f"expected exit {status}, saw {actual}")

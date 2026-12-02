@@ -44,3 +44,5 @@ pub fn fill_trap(f: Foreign[laws.Box], mut b: Bytes) -> u64
 pub fn set_area(f: Foreign[laws.Box], mode: u32) -> i32
 
 pub fn recurse(f: Foreign[laws.Box], d: u32) -> u32
+
+pub fn simd_mask(f: Foreign[laws.Box], data: Bytes, threshold: u32) -> u32

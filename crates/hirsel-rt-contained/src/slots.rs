@@ -320,10 +320,17 @@ unsafe impl StackCreator for Creator {
         let slot = match slots.stacks.take(len) {
             Some(slot) => {
                 if zeroed {
+                    // Darwin's MADV_DONTNEED only advises the pager; it does not zero the range.
+                    #[cfg(target_os = "macos")]
+                    unsafe {
+                        std::ptr::write_bytes(slot.0.add(page), 0, size)
+                    };
                     // SAFETY: the idle stack is owned and unused.
+                    #[cfg(target_os = "linux")]
                     let status = unsafe {
                         libc::madvise(slot.0.add(page).cast(), size, libc::MADV_DONTNEED)
                     };
+                    #[cfg(target_os = "linux")]
                     if status != 0 {
                         return Err(std::io::Error::last_os_error().into());
                     }
@@ -343,7 +350,7 @@ unsafe impl StackCreator for Creator {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

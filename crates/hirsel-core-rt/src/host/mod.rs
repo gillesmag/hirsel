@@ -4,7 +4,7 @@
 //! mirrors the host module whose items its tests use.
 
 // Generated code reaches the contained engine only through its C symbols.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 extern crate hirsel_rt_contained as _;
 
 #[cfg(test)]

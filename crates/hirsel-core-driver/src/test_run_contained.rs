@@ -145,7 +145,6 @@ fn wasm_import(module: &str, name: &str) -> Vec<u8> {
     ])
 }
 
-// Contained native images ship on Linux (foreign.md, W1); Darwin is W2.
 /// The `wasm_laws` package as the repository holds it, in the workspace its
 /// manifest's member dependencies need.
 fn stage_wasm_laws(law: &PackageLaw) {
@@ -168,10 +167,60 @@ fn stage_wasm_laws(law: &PackageLaw) {
     }
 }
 
-fn can_build_contained_image() -> bool {
-    match crate::host::HOST_TARGET.os() {
-        hirsel_core_layout::Os::Linux => true,
-        hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => false,
+#[test]
+fn contained_apple_recipe_admits_macos_and_refuses_ios() {
+    use crate::code_store::{CodeStore, ObjectKind};
+    use crate::foreign_archive::contained;
+    use hirsel_core_ir::{decode::Debit, release_recipe::Recipe};
+    use hirsel_core_layout::Target;
+    use hirsel_core_resolve::ForeignArchiveCapture;
+
+    let law = PackageLaw::new();
+    stage_wasm_laws(&law);
+    let mac = Target::Aarch64Darwin.triple();
+    let root = PackageLaw::pass(law.run(&[
+        "build",
+        "wasm_laws",
+        "--emit",
+        "recipe",
+        "--target",
+        mac,
+        "--grant",
+        "Foreign=hirsel.ai/wasm_laws@1/laws/Box",
+    ]));
+    let root = crate::native::recipe_build::parse_root(root.trim()).unwrap();
+    let store = CodeStore::new(law.path("code-store"));
+    let bytes = std::fs::read(store.path(ObjectKind::Recipe, root)).unwrap();
+    let recipe = Recipe::decode(&bytes, &Debit::unlimited()).unwrap();
+    assert_eq!(recipe.launch.target, mac);
+    let [leaf] = recipe.foreign_modules.as_slice() else {
+        panic!("expected wasm_laws")
+    };
+    let module = leaf.wasm().unwrap();
+    let capture = ForeignArchiveCapture {
+        path: "box.wasm".into(),
+        pin: module.hash.0,
+        bytes: std::fs::read(store.path(ObjectKind::ForeignArchive, module.hash))
+            .unwrap()
+            .into(),
+        system: Vec::new(),
+    };
+    contained::validate_module(leaf, &capture, mac).unwrap();
+    for target in [Target::Aarch64Ios, Target::Aarch64IosSim] {
+        let target = target.triple();
+        let refusal = format!("FFI-10: no contained foreign code for {target}");
+        assert_eq!(
+            contained::validate_module(leaf, &capture, target)
+                .unwrap_err()
+                .to_string(),
+            refusal
+        );
+        assert_eq!(
+            contained::compile_module(leaf, &capture, target, None)
+                .unwrap_err()
+                .to_string(),
+            refusal
+        );
     }
 }
 
@@ -180,9 +229,6 @@ fn contained_modules_are_admitted_before_anything_compiles() {
     use sha2::{Digest, Sha256};
     use std::fs;
 
-    if !can_build_contained_image() {
-        return;
-    }
     const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     const MODULE: &str = "FFI-11: module box.wasm of hirsel.ai/wasm_laws@1/native";

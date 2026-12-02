@@ -13,6 +13,26 @@ slot_target:
 	.functype	slot_target () -> ()
 	end_function
 
+# One result bit per input byte above the threshold.
+	.globl	hwl_simd_mask
+	.type	hwl_simd_mask,@function
+hwl_simd_mask:
+	.functype	hwl_simd_mask (i32, i32, i32) -> (i32)
+	call	bump
+	local.get	1
+	i32.const	16
+	i32.ne
+	if
+	unreachable
+	end_if
+	local.get	0
+	v128.load	0:p2align=0
+	local.get	2
+	i8x16.splat
+	i8x16.gt_u
+	i8x16.bitmask
+	end_function
+
 	.globl	hwl_spin
 	.type	hwl_spin,@function
 hwl_spin:

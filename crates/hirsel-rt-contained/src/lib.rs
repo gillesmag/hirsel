@@ -1,7 +1,7 @@
-//! FFI-12 to FFI-14 on Linux: the contained engine, its null imports and
+//! FFI-12 to FFI-14: the contained engine, its null imports and
 //! the calling task's instances. Generated code reaches it only through the
 //! three `hirsel_core_contained_*` symbols at the end of this file.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[cfg(test)]
 hirsel_guard::install!();

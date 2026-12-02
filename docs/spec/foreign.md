@@ -874,7 +874,8 @@ results are a function of its inputs, so a program that reaches only contained c
 SEM-8, recording and replay. A test that calls contained code takes `Foreign[I]`, so PROG-4
 never reuses its pass (FFI-14).
 
-The native compiler and runtime support contained modules on Linux x86-64 and AArch64.
+The native compiler and runtime support contained modules on x86-64 Linux, AArch64 Linux and
+Apple Silicon macOS. iOS devices and simulators refuse contained modules.
 
 ### FFI-10: Contained modules and their build
 
@@ -1222,7 +1223,8 @@ The toolchain compiles contained modules for their selected target. The
 artifact carries the target CPU baseline, canonical NaN behavior and the
 admitted features and fuel pricing of FFI-11 and FFI-13. The embedded runtime
 loads the image's own compiled artifact. It refuses an incompatible artifact,
-and creates or writes no executable pages to load it. On Linux, a contained
+and creates or writes no executable pages to load it. On macOS, the artifact resides in the
+signed Mach-O image's read-execute `__TEXT` segment. Loading it requires no JIT entitlement. A contained
 Wasm trap stays within its instance and a fault outside Wasm follows the
 runtime's ordinary action.
 
@@ -1271,8 +1273,7 @@ and [Wasm fixture](../../core/programs/wasm_laws/) own these cases.
 
 ## Deferred designs (not built)
 
-Darwin qualification for contained Wasm includes target artifact identity, executable
-mapping and Mach exception handling. Native callbacks and out-of-process foreign
+Native callbacks and out-of-process foreign
 workers are reserved in [R5](reserved.md). A system library that may be absent on a
 supported host, with the archive told at run time whether it loaded, is not built: every
 declared system library is linked and required (FFI-3). Loans of records wait on the

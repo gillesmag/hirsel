@@ -1,4 +1,20 @@
 pub fn main(f: Foreign[laws.Box]) -> Result[(), Exit] {
-    let _ = native.count(f)
-    Ok(())
+    let lanes: Bytes = b"azazazazazazazaz"
+    if native.simd_mask(f, lanes, 100) != 0xaaaau32 {
+        return Error(Exit(status: 2u8))
+    }
+    let outcome = isolate(fn() -> i32 {
+        native.trap(f, 2)
+    })
+    let Ok(Error(causes)) = take outcome else {
+        return Error(Exit(status: 3u8))
+    };
+    for cause in causes {
+        if let Fail(message) = cause.kind {
+            if message == "contained trap: memory out of bounds" && native.count(f) == 1 {
+                return Ok(())
+            }
+        }
+    }
+    Error(Exit(status: 4u8))
 }

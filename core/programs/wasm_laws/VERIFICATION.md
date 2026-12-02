@@ -38,6 +38,9 @@ exports:
   (`box_traps.s`);
 - `fill(f, mut b: Bytes) -> u64`, which writes `0xAB` to each byte, and `sum(f, b: Bytes) ->
   u64`;
+- `simd_mask` compares 16 input bytes to a threshold with WebAssembly SIMD and returns the lane
+  bitmask. The macOS image law expects `0xaaaa` for alternating `a` and `z` at threshold 100,
+  traps on an out-of-bounds load and reads 1 from the new instance's counter;
 - `typed_words` checks the byte spacing and element counts of a 3-byte prefix, a sliced
   `List[u32]`, an exclusive `List[u32]` and an empty `List[u64]`. It adds the three source
   words to the destination, clears a word in the guest source copy, and returns their sum;
