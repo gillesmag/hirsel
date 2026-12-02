@@ -787,8 +787,8 @@ fn h3_flush_req_bytes(mut conn: H3Conn, mut ep: quic.Endpoint, mut s: H3Stream, 
                     }
                     let take_n = list.len(chunk)
                     let maximum = match s.policy {
-                        Some(p) => p.body_max,
-                        None => 0xffffffffffffffffu64,
+                        Some(EdgeRequestPolicy(body_max: Some(n), ..)) => n,
+                        _ => 0xffffffffffffffffu64,
                     }
                     if take_n > maximum - s.received {
                         s.body_avail = false

@@ -594,7 +594,7 @@ fn h2_edge_law_ca_and_edge(r: Random, clock: Clock) -> (Edge, Bytes) waits {
     let row = std.https.Row(name: string.from("wire.test"), chain: take chain_pem,
         key_wrap: take wrapped, kek_gen: 1u32, not_after_ns: 4102444800000000000u64)
     result.unwrap(std.https.install(cert_set, take row, r, host.wall_ms(clock) * 1000000u64))
-    let mut routes: List[EdgeRoute] = list.new()
+    let mut routes: List[EdgeFeedRow] = list.new()
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("wire.test"))
     let mut fallback = edge_default_policy()
@@ -624,9 +624,9 @@ fn h2_edge_law_ca_and_edge(r: Random, clock: Clock) -> (Edge, Bytes) waits {
     list.push(mut policies, take stream_policy)
     list.push(mut policies, take call_policy)
     list.push(mut policies, take limited)
-    list.push(mut routes, EdgeRoute(names: take names, forward: EdgeHttp(clone(b"app"),
+    list.push(mut routes, EdgeFeedRow(names: take names, forward: EdgeFeedHttp("app",
         take policies)))
-    publish_edge_routes(e, take routes)
+    assert(publish_edge_routes(e, routes))
     (take e, take roots_pem)
 }
 
@@ -638,15 +638,7 @@ type H2EdgeDispatchJob: send {
 fn h2_edge_dispatch_loop(take job: H2EdgeDispatchJob) waits {
     let H2EdgeDispatchJob(arrivals: take arrivals, control: take control) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
-        let EdgeArrival(protocol, reader: take reader, writer: take writer, peer, accepted,
-            stop: take stop, h2_stop: take h2_stop, alt_svc: take alt_svc, lease: take lease,
-            prior: take prior, ..) = take arrival
-        let _ = match protocol {
-            EdgeHttp1 => hand_front_client(control, take reader, take writer, peer, accepted,
-                take stop, take alt_svc, take lease, take prior),
-            EdgeHttp2 => hand_front_h2_client(control, take reader, take writer, peer, accepted,
-                take h2_stop, take alt_svc, take lease),
-        }
+        let _ = hand_front_edge_client(control, take arrival)
     }
 }
 

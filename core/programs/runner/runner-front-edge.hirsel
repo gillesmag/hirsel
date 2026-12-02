@@ -44,8 +44,150 @@ pub fn encode_edge_routes(rows: List[EdgeFeedRow]) -> Option[Bytes] {
     Some(take out)
 }
 
-/// Decode one edge routes table from the launcher control stream into `EdgeRoute`s.
-/// Returns None for an oversized, malformed, or unaddressable table.
+/// Refusal while checking one Front route.
+pub type EdgeRouteError: send =
+    EdgeNoNames
+    | EdgeInvalidName(String)
+    | EdgeNameTaken(String)
+    | EdgeInvalidListener(String)
+    | EdgeInvalidPolicy
+
+type EdgeHostClaim = HttpPaths(Map[Option[String], ()]) | StreamName
+
+/// Accumulates route identities for the catalog groups or feed rows a caller admits.
+pub opaque type EdgeRouteClaims {
+    names: Map[String, EdgeHostClaim],
+}
+
+pub fn edge_route_claims() -> EdgeRouteClaims {
+    EdgeRouteClaims(names: map.new())
+}
+
+/// Claim a row's canonical host and path keys. In a shared HTTP hostname, only equal
+/// prefixes collide; nested prefixes use longest-match routing. Stream and TURN are exclusive.
+pub fn claim_edge_route(mut claims: EdgeRouteClaims, row: EdgeFeedRow) -> Result[(),
+    EdgeRouteError] {
+    if list.len(row.names) == 0u64 {
+        return Error(EdgeNoNames)
+    }
+    let claim: EdgeHostClaim = match row.forward {
+        EdgeFeedHttp(_, policies) => {
+            if list.len(policies) == 0u64 {
+                return Error(EdgeInvalidPolicy)
+            }
+            let mut keys: Map[Option[String], ()] = map.new()
+            for policy in policies {
+                if let Some(prefix) = policy.prefix {
+                    let raw = string.as_bytes(prefix)
+                    if !canonical_edge_path(raw) || list.len(raw) > 1u64 && raw[list.len(raw) -
+                        1u64] == b'/' {
+                        return Error(EdgeInvalidPolicy)
+                    }
+                }
+                if map.contains(keys, policy.prefix) {
+                    return Error(EdgeInvalidPolicy)
+                }
+                map.insert(mut keys, clone(policy.prefix), ())
+            }
+            HttpPaths(take keys)
+        },
+        EdgeFeedStream(..) => StreamName,
+        EdgeFeedTurn(..) => StreamName,
+    }
+    let mut names: Map[String, ()] = map.new()
+    for name in row.names {
+        if !edge_name_valid(name) {
+            return Error(EdgeInvalidName(string.from(name)))
+        }
+        let mut lower = string.from(name)
+        string.make_ascii_lower(mut lower)
+        if map.contains(names, lower) {
+            return Error(EdgeNameTaken(take lower))
+        }
+        if let Some(previous) = map.get(claims.names, lower) {
+            let (HttpPaths(old), HttpPaths(new)) = (view previous, view claim) else {
+                return Error(EdgeNameTaken(take lower))
+            }
+            for (prefix, _) in new {
+                if map.contains(old, prefix) {
+                    return Error(EdgeNameTaken(take lower))
+                }
+            }
+        }
+        map.insert(mut names, take lower, ())
+    }
+    for (name, _) in names {
+        let combined = match map.remove(mut claims.names, name) {
+            Some(HttpPaths(take earlier)) => {
+                let mut paths = take earlier
+                if let HttpPaths(new) = view claim {
+                    for (prefix, _) in new {
+                        map.insert(mut paths, clone(prefix), ())
+                    }
+                }
+                HttpPaths(take paths)
+            },
+            _ => clone(claim),
+        }
+        map.insert(mut claims.names, string.from(name), take combined)
+    }
+    Ok(())
+}
+
+fn compile_edge_forward(forward: EdgeFeedForward) -> Result[EdgeForward, EdgeRouteError] {
+    match forward {
+        EdgeFeedHttp(key, policies) => {
+            let key_bytes = string.as_bytes(key)
+            if !place_key(key_bytes) {
+                return Error(EdgeInvalidName(string.from(key)))
+            }
+            let mut compiled: List[CompiledEdgePolicy] = list.with_capacity(list.len(policies))
+            for policy in policies {
+                let Some(take p) = compile_edge_policy(policy) else {
+                    return Error(EdgeInvalidPolicy)
+                }
+                list.push(mut compiled, take p)
+            }
+            Ok(EdgeHttp(clone(key_bytes), take compiled))
+        },
+        EdgeFeedStream(listen, idle_ns) => {
+            let Some(addr) = edge_listener_addr(listen) else {
+                return Error(EdgeInvalidListener(string.from(listen)))
+            }
+            Ok(EdgeStream(addr, idle_ns))
+        },
+        EdgeFeedTurn(listen, lifetime_s) => {
+            let Some(addr) = edge_listener_addr(listen) else {
+                return Error(EdgeInvalidListener(string.from(listen)))
+            }
+            let lifetime: u64 = int.widen(lifetime_s)
+            Ok(EdgeStream(addr, lifetime * 1000000000u64))
+        },
+    }
+}
+
+/// Check the forwarding configuration of a row whose identity is checked by claim_edge_route.
+pub fn check_edge_forward(forward: EdgeFeedForward) -> Result[(), EdgeRouteError] {
+    let _ = compile_edge_forward(forward)?
+    Ok(())
+}
+
+fn compile_edge_routes(rows: List[EdgeFeedRow]) -> Option[List[EdgeRoute]] {
+    let mut claims = edge_route_claims()
+    let mut routes: List[EdgeRoute] = list.with_capacity(list.len(rows))
+    for row in rows {
+        if let Error(_) = claim_edge_route(mut claims, row) {
+            return None
+        }
+        let Ok(take forward) = compile_edge_forward(row.forward) else {
+            return None
+        }
+        list.push(mut routes, EdgeRoute(names: clone(row.names), forward: take forward))
+    }
+    Some(take routes)
+}
+
+/// Decode and validate one edge routes table from the launcher control stream.
 pub fn decode_edge_routes(raw: Bytes) -> Option[List[EdgeRoute]] {
     if list.len(raw) > EDGE_ROUTES_MAX {
         return None
@@ -54,82 +196,14 @@ pub fn decode_edge_routes(raw: Bytes) -> Option[List[EdgeRoute]] {
     let Ok(rows) = std.codec.decode(codec, raw) else {
         return None
     }
-    let mut by_name: Map[String, List[u64]] = map.new()
-    let mut routes: List[EdgeRoute] = list.with_capacity(list.len(rows))
-    for row in rows {
-        let forward: EdgeForward = match row.forward {
-            EdgeFeedHttp(key, policies) => {
-                let key_bytes = string.as_bytes(key)
-                if !place_key(key_bytes) || !edge_policies_valid(policies) {
-                    return None
-                }
-                EdgeHttp(clone(key_bytes), clone(policies))
-            },
-            EdgeFeedStream(listen, idle_ns) => {
-                if !edge_listener_valid(listen) {
-                    return None
-                }
-                let Ok(addr) = std.net.parse_addr(listen) else {
-                    return None
-                }
-                EdgeStream(addr, idle_ns)
-            },
-            EdgeFeedTurn(listen, lifetime_s) => {
-                if !edge_listener_valid(listen) {
-                    return None
-                }
-                let Ok(addr) = std.net.parse_addr(listen) else {
-                    return None
-                }
-                let lifetime: u64 = int.widen(lifetime_s)
-                EdgeStream(addr, lifetime * 1000000000u64)
-            },
-        }
-        if list.len(row.names) == 0u64 {
-            return None
-        }
-        let row_number = list.len(routes)
-        let mut prefixes: Map[Option[String], ()] = map.new()
-        if let EdgeHttp(_, policies) = forward {
-            for policy in policies {
-                map.insert(mut prefixes, clone(policy.prefix), ())
-            }
-        }
-        for name in row.names {
-            if !edge_name_valid(name) {
-                return None
-            }
-            let mut lower = string.from(name)
-            string.make_ascii_lower(mut lower)
-            let mut owners: List[u64] = match map.remove(mut by_name, lower) {
-                Some(take previous) => take previous,
-                None => list.new(),
-            }
-            for previous in owners {
-                if previous == row_number || map.len(prefixes) == 0u64 {
-                    return None
-                }
-                let EdgeHttp(_, earlier) = view routes[previous].forward else {
-                    return None
-                }
-                for policy in earlier {
-                    if map.contains(prefixes, policy.prefix) {
-                        return None
-                    }
-                }
-            }
-            list.push(mut owners, row_number)
-            map.insert(mut by_name, take lower, take owners)
-        }
-        list.push(mut routes, EdgeRoute(names: clone(row.names), forward: take forward))
-    }
-    Some(take routes)
+    compile_edge_routes(rows)
 }
 
 /// How the edge forwards a name: into the Front of the group whose Place key is the
-/// bytes, or as a plaintext stream to a loopback stream listener, idle for at most the
-/// nanoseconds before the relay closes.
-pub type EdgeForward: shareable + send = EdgeHttp(Bytes, List[EdgePolicy]) | EdgeStream(Addr, u64)
+/// bytes, or as a plaintext stream to a listener, idle for at most the given nanoseconds.
+pub type EdgeForward: shareable + send =
+    EdgeHttp(Bytes, List[CompiledEdgePolicy])
+    | EdgeStream(Addr, u64)
 
 /// The names one group serves at the edge and how they are forwarded. A name is exact or
 /// a wildcard for one leftmost label; an exact name wins over a wildcard.
@@ -201,8 +275,8 @@ fn edge_routes_snapshot(e: Edge) -> Arc[EdgeRoutes] {
     latest.read(e.routes)
 }
 
-/// Which HTTP version the edge negotiated for an Http route.
-pub type EdgeProtocol: key + send = EdgeHttp1 | EdgeHttp2
+// Which HTTP version TLS negotiated for an HTTP route.
+type EdgeProtocol: key + send = EdgeHttp1 | EdgeHttp2
 
 /// Drain signal shared with live edge connections once Stop(D) begins Phase 1.
 /// HTTP/1.1 handlers send `Connection: close` on the next reply and clamp I/O to D.
@@ -218,7 +292,7 @@ fn install_edge_candidate(e: Edge, mut serial: u64, proposed: u64, table: Bytes)
     let Some(take routes) = decode_edge_routes(table) else {
         return false
     }
-    publish_edge_routes(e, take routes)
+    install_edge_routes(e, take routes)
     serial = proposed
     true
 }
@@ -277,21 +351,20 @@ pub opaque resource type EdgeLease: send {
     }
 }
 
-/// An Http connection the edge accepted and decrypted, for the group serving `key`. `prior`
-/// is what the edge already read from `reader`: empty on 443, the routed request head on a
-/// plain port 80.
+/// Transport state needed by the receiving Front.
+pub type EdgeArrivalTransport: send =
+    EdgePlainHttp1(Option[EdgeStop], Bytes)
+    | EdgeTlsHttp1(Option[EdgeStop], EdgeAltSvc)
+    | EdgeTlsHttp2(Option[Receiver[u64]], EdgeAltSvc)
+
+/// A connection the edge accepted and routed to a Front.
 pub type EdgeArrival: send {
-    key: Bytes,
-    protocol: EdgeProtocol,
+    transport: EdgeArrivalTransport,
     reader: ReadHalf,
     writer: WriteHalf,
     peer: Addr,
     accepted: u64,
-    stop: Option[EdgeStop],
-    h2_stop: Option[Receiver[u64]],
-    alt_svc: Option[EdgeAltSvc],
-    lease: Option[EdgeLease],
-    prior: Bytes,
+    lease: EdgeLease,
 }
 
 /// An edge serving `certs` (a `std.https.edge` set) with no routes yet and HTTP/3 inactive.
@@ -308,8 +381,16 @@ pub fn edge_certificates(e: Edge) -> std.https.Server {
     std.https.share(e.certs)
 }
 
-/// Replace the edge's routes. Connections already routed keep their route.
-pub fn publish_edge_routes(e: Edge, take routes: List[EdgeRoute]) {
+/// Validate and publish new routes. A refusal leaves the current routes in place.
+pub fn publish_edge_routes(e: Edge, rows: List[EdgeFeedRow]) -> bool {
+    let Some(take routes) = compile_edge_routes(rows) else {
+        return false
+    }
+    install_edge_routes(e, take routes)
+    true
+}
+
+fn install_edge_routes(e: Edge, take routes: List[EdgeRoute]) {
     let prev = latest.read(e.routes).version
     latest.publish(e.routes, arc.new(EdgeRoutes(version: prev + 1u64, items: arc.new(take routes))))
 }
@@ -755,20 +836,23 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
                     let _ = take writer
                 } else if let Ok(take lease) = EdgeLease(id, binding: take binding,
                     closed: channel.sender(lease_closed), wake: HttpsWake(channel.sender(to))) {
-                    let h2_stop: Option[Receiver[u64]] = match (protocol, view stop_signal) {
-                        (EdgeHttp2, Some(_)) => {
-                            let (h2_tx, h2_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-                            map.insert(mut h2_stops, id, take h2_tx)
-                            Some(take h2_rx)
+                    let alt_svc = edge_alt_svc_handle(e)
+                    let transport: EdgeArrivalTransport = match protocol {
+                        EdgeHttp1 => EdgeTlsHttp1(share_opt_edge_stop(stop_signal), take alt_svc),
+                        EdgeHttp2 => {
+                            let h2_stop: Option[Receiver[u64]] = if let Some(_) = stop_signal {
+                                let (h2_tx, h2_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+                                map.insert(mut h2_stops, id, take h2_tx)
+                                Some(take h2_rx)
+                            } else {
+                                None
+                            }
+                            EdgeTlsHttp2(take h2_stop, take alt_svc)
                         },
-                        _ => None,
                     }
                     handed_count += 1u64
-                    let arrival = EdgeArrival(key: clone(lease.binding.owner), protocol,
-                        reader: take reader, writer: take writer, peer, accepted,
-                        stop: share_opt_edge_stop(stop_signal), h2_stop: take h2_stop,
-                        alt_svc: Some(edge_alt_svc_handle(e)), lease: Some(take lease),
-                        prior: list.new())
+                    let arrival = EdgeArrival(transport: take transport, reader: take reader,
+                        writer: take writer, peer, accepted, lease: take lease)
                     let _ = channel.try_send(handoff, take arrival)
                     drain_closed_leases(closed_rx, mut handed_count, mut h2_stops)
                 }
@@ -1247,10 +1331,9 @@ fn serve_edge_port80(take listener: Listener, take mode: HttpEdgeMode, limits: E
                     } else if let Ok(take lease) = EdgeLease(id, binding: take binding,
                         closed: channel.sender(lease_closed), wake: PlainWake(channel.sender(to))) {
                         handed_count += 1u64
-                        let arrival = EdgeArrival(key: clone(lease.binding.owner),
-                            protocol: EdgeHttp1, reader: take input, writer: take output, peer,
-                            accepted, stop: share_opt_edge_stop(stop_signal), h2_stop: None,
-                            alt_svc: None, lease: Some(take lease), prior: take prior)
+                        let transport = EdgePlainHttp1(share_opt_edge_stop(stop_signal), take prior)
+                        let arrival = EdgeArrival(transport: take transport, reader: take input,
+                            writer: take output, peer, accepted, lease: take lease)
                         let _ = channel.try_send(handoff, take arrival)
                         drain_closed_leases(closed_rx, mut handed_count, mut no_h2)
                     }

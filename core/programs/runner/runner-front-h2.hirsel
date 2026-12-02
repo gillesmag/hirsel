@@ -912,8 +912,8 @@ fn h2_on_engine_event(mut m: H2FrontMachine, ev: h2.engine.Event, chunk: Bytes) 
                 return
             }
             let maximum = match s.policy {
-                Some(p) => p.body_max,
-                None => 0xffffffffffffffffu64,
+                Some(EdgeRequestPolicy(body_max: Some(n), ..)) => n,
+                _ => 0xffffffffffffffffu64,
             }
             if hi - lo > maximum - s.received {
                 h2.engine.consumed(mut m.c, stream, hi - lo, mut m.out)

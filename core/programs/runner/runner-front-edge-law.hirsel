@@ -42,12 +42,12 @@ fn edge_law_setup(r: Random) -> (Edge, Bytes) waits {
     let certs = std.https.edge(take keks)
     result.unwrap(std.https.install(certs, take row, v, 1000u64))
     let e = front_edge(take certs)
-    let mut routes: List[EdgeRoute] = list.new()
+    let mut routes: List[EdgeFeedRow] = list.new()
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
-    list.push(mut routes, EdgeRoute(names: take names, forward: EdgeHttp(clone(b"web"),
+    list.push(mut routes, EdgeFeedRow(names: take names, forward: EdgeFeedHttp("web",
         edge_default_routes())))
-    publish_edge_routes(e, take routes)
+    assert(publish_edge_routes(e, routes))
     (take e, take roots)
 }
 
@@ -183,9 +183,10 @@ fn edge_law_plain_case(n: Net, addr: Addr, arrivals: Receiver[EdgeArrival], requ
             let Ok(take arrival) = channel.receive(arrivals) else {
                 return false
             }
-            let EdgeArrival(key: take got, protocol, prior: take prior, lease: take _lease, ..) =
-                take arrival
-            got == key && protocol == EdgeHttp1 && prior == request
+            let EdgePlainHttp1(_, prior) = view arrival.transport else {
+                return false
+            }
+            arrival.lease.binding.owner == key && prior == request
         },
         None => {
             let reply = edge_law_read_all(mut reader, 4096u64, Never)
@@ -219,11 +220,20 @@ fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
         candidate_rows))) {
         return Error(4u64)
     }
-    list.push(mut candidate_rows, EdgeFeedRow(names: take names, forward: EdgeFeedHttp("ambiguous",
-        edge_default_routes())))
-    if install_edge_candidate(e, mut serial, 3u64, option.unwrap(encode_edge_routes(
-        candidate_rows))) || serial != 2u64 {
-        return Error(5u64)
+    let mut invalid_peer = edge_default_policy()
+    invalid_peer.trusted_peer = Some(EdgePeer(cidrs: ["127.0.0.0/8", "127.0.0.1/33"],
+        header: "x-real-ip"))
+    let rejected: List[EdgeFeedRow] =[EdgeFeedRow(names: ["WEB.test"], forward: EdgeFeedHttp(
+        "ambiguous", edge_default_routes())), EdgeFeedRow(names: ["WEB.test"],
+        forward: EdgeFeedStream("127.0.0.1:8081", 60000000000u64)), EdgeFeedRow(names: [
+        "other.test"], forward: EdgeFeedHttp("invalid",[take invalid_peer]))]
+    for extra in rejected {
+        let mut invalid_rows: List[EdgeFeedRow] = clone(candidate_rows)
+        list.push(mut invalid_rows, clone(extra))
+        if install_edge_candidate(e, mut serial, 3u64, option.unwrap(encode_edge_routes(
+            invalid_rows))) || serial != 2u64 {
+            return Error(5u64)
+        }
     }
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(8u64)
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(80u16), 16u16))
@@ -360,8 +370,11 @@ fn edge_h2_serves_10000_idle_connections(r: Random, tasks: Tasks) -> Result[(), 
 
 fn edge_law_answer_one(take arrival: EdgeArrival, take release: Option[Receiver[()]],
     clock: Clock) waits {
-    let EdgeArrival(reader: take r, writer: take w, stop: take stop, lease: take _lease, ..) =
-        take arrival
+    let EdgeArrival(reader: take r, writer: take w, transport: take transport, lease: take _lease,
+        ..) = take arrival
+    let EdgeTlsHttp1(take stop, _) = take transport else {
+        fail("expected a TLS HTTP/1 arrival")
+    }
     let mut reader = take r
     let mut writer = take w
     let mut buf: Bytes = list.with_capacity(1024u64)
@@ -637,9 +650,8 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     let Ok(take h2_arrival) = channel.receive(arrivals) else {
         return Error(22u64)
     }
-    let EdgeArrival(protocol: h2_protocol, h2_stop: take h2_stop0, lease: take h2_lease, ..) =
-        take h2_arrival
-    if h2_protocol != EdgeHttp2 {
+    let EdgeArrival(transport: take transport, lease: take h2_lease, ..) = take h2_arrival
+    let EdgeTlsHttp2(take h2_stop0, _) = take transport else {
         return Error(23u64)
     }
     let Some(take h2_stop) = take h2_stop0 else {

@@ -1133,7 +1133,7 @@ fn release_front_legs(take away: List[(LegId, Sender[FrontEvent])]) waits {
 }
 
 // RFC 6066 HostName uses DNS labels in ASCII without a trailing dot.
-pub fn edge_name_valid(name: String) -> bool {
+fn edge_name_valid(name: String) -> bool {
     let label = match string.strip_prefix(name, "*.") {
         Some(suffix) => string.from(suffix),
         None => string.from(name),
@@ -1167,12 +1167,21 @@ pub fn edge_name_valid(name: String) -> bool {
 }
 
 pub fn edge_listener_valid(listen: String) -> bool {
+    !none(edge_listener_addr(listen))
+}
+
+fn edge_listener_addr(listen: String) -> Option[Addr] {
     let Ok(addr) = std.net.parse_addr(listen) else {
-        return false
+        return None
     }
     // An unspecified address names no one listener the ingress could dial.
-    addr.port != 0u16 && match addr.ip {
+    let specific = match addr.ip {
         V4(0u8, 0u8, 0u8, 0u8) => false,
         _ => addr.ip != std.net.UNSPECIFIED_V6,
+    }
+    if addr.port == 0u16 || !specific {
+        None
+    } else {
+        Some(addr)
     }
 }

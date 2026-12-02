@@ -152,8 +152,7 @@ type Arrivals: send {
 fn answer_arrivals(take job: Arrivals) waits {
     let Arrivals(arrivals: take arrivals) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
-        let runner.EdgeArrival(key: _, protocol: _, reader: take r, writer: take w, peer,
-            accepted: _, stop: _, h2_stop: _, alt_svc: _, lease: take _lease, prior: _) =
+        let runner.EdgeArrival(reader: take r, writer: take w, peer, lease: take _lease, ..) =
             take arrival
         let mut reader = take r
         let mut writer = take w
@@ -257,16 +256,18 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
         }
         serial += 1u64
     }
-    let mut routes: List[runner.EdgeRoute] = list.new()
+    let mut routes: List[runner.EdgeFeedRow] = list.new()
     let mut web: List[String] = list.new()
     list.push(mut web, string.from("web.test"))
-    list.push(mut routes, runner.EdgeRoute(names: take web, forward: EdgeHttp(clone(b"web"),
+    list.push(mut routes, runner.EdgeFeedRow(names: take web, forward: EdgeFeedHttp("web",
         runner.edge_default_routes())))
     let mut stream: List[String] = list.new()
     list.push(mut stream, string.from("stream.test"))
-    list.push(mut routes, runner.EdgeRoute(names: take stream, forward: EdgeStream(
-        std.net.localhost(stream_port), 60000000000u64)))
-    runner.publish_edge_routes(e, take routes)
+    list.push(mut routes, runner.EdgeFeedRow(names: take stream, forward: EdgeFeedStream(
+        "127.0.0.1:\(stream_port)", 60000000000u64)))
+    if !runner.publish_edge_routes(e, routes) {
+        return Error(())
+    }
     let Ok((take directory, _directory_task)) = runner.front_directory(tasks, None) else {
         return Error(())
     }

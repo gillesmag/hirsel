@@ -40,35 +40,25 @@ pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
     Ok(take routes)
 }
 
-fn check_front(group: String, listen: String, front: operator.Front) -> Result[(), FrontError] {
-    if !runner.edge_listener_valid(listen) {
-        return Error(InvalidListener(string.from(listen)))
+fn front_route_error(take e: runner.EdgeRouteError) -> FrontError {
+    match take e {
+        EdgeNoNames => NoNames,
+        EdgeInvalidName(take name) => InvalidName(take name),
+        EdgeNameTaken(take name) => NameTaken(take name),
+        EdgeInvalidListener(take listen) => InvalidListener(take listen),
+        EdgeInvalidPolicy => InvalidPolicy,
     }
-    if let Http(_) = front.forward {
-        if !runner.place_key(string.as_bytes(group)) {
-            return Error(InvalidName(string.from(group)))
+}
+
+fn check_front(mut claims: runner.EdgeRouteClaims, listen: String, row: runner.EdgeFeedRow) ->
+    Result[(), FrontError] {
+    if let EdgeFeedHttp(..) = row.forward {
+        if !runner.edge_listener_valid(listen) {
+            return Error(InvalidListener(string.from(listen)))
         }
     }
-    if list.len(front.names) == 0u64 {
-        return Error(NoNames)
-    }
-    let mut seen: Map[String, ()] = map.new()
-    for name in front.names {
-        let mut lower = string.from(name)
-        string.make_ascii_lower(mut lower)
-        if let Some(_) = map.get(seen, lower) {
-            return Error(NameTaken(take lower))
-        }
-        map.insert(mut seen, take lower, ())
-        if !runner.edge_name_valid(name) {
-            return Error(InvalidName(string.from(name)))
-        }
-    }
-    if let Http(policies) = front.forward {
-        if !runner.edge_policies_valid(policies) {
-            return Error(InvalidPolicy)
-        }
-    }
+    runner.claim_edge_route(mut claims, row) ?=> |e| front_route_error(take e)
+    runner.check_edge_forward(row.forward) ?=> |e| front_route_error(take e)
     Ok(())
 }
 
@@ -82,51 +72,31 @@ fn edge_feed_row(group: String, listen: String, front: operator.Front, idle_ms: 
     runner.EdgeFeedRow(names: clone(front.names), forward: take forward)
 }
 
-fn front_paths_disjoint(left: operator.Forward, right: operator.Forward) -> bool {
-    if let (Http(a), Http(b)) = (view left, view right) {
-        for x in a {
-            for y in b {
-                if x.prefix == y.prefix {
-                    return false
-                }
-            }
-        }
-        return true
-    }
-    false
-}
-
 // Check in the same transaction that claims the group's name and inserts its row.
 fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: String, front: Option[
     operator.Front]) -> Result[(), Refused] {
     let Some(f) = view front else {
         return Ok(())
     }
-    check_front(group, listen, f) ?=> |e| FrontConfig(take e)
     let idle_ms = match st(store.fetch(tx, t.config, 0u64))? {
         Some(cfg) => cfg.idle_ms,
         None => 60000u64,
     }
+    let proposed = edge_feed_row(group, listen, f, idle_ms)
+    let mut claims = runner.edge_route_claims()
+    check_front(mut claims, listen, proposed) ?=> |e| FrontConfig(take e)
     let mut edge_rows: List[runner.EdgeFeedRow] = list.new()
     let mut rows = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
     while let Some((other_name, g)) = st(store.next_in(tx, mut rows))? {
         if let Some(other) = g.front {
-            for name in other.names {
-                for proposed in f.names {
-                    if std.http1.equal_ascii(string.as_bytes(proposed), string.as_bytes(name)) &&
-                        !front_paths_disjoint(f.forward, other.forward) {
-                        let mut lower = string.from(name)
-                        string.make_ascii_lower(mut lower)
-                        return Error(FrontConfig(NameTaken(take lower)))
-                    }
-                }
-            }
+            let row = edge_feed_row(other_name, g.listen, other, idle_ms)
+            runner.claim_edge_route(mut claims, row) ?=> |e| FrontConfig(front_route_error(take e))
             if is_none(g.retiring) && is_none(g.class) && other_name != group {
-                list.push(mut edge_rows, edge_feed_row(other_name, g.listen, other, idle_ms))
+                list.push(mut edge_rows, take row)
             }
         }
     }
-    list.push(mut edge_rows, edge_feed_row(group, listen, f, idle_ms))
+    list.push(mut edge_rows, take proposed)
     let Some(_) = runner.encode_edge_routes(edge_rows) else {
         return Error(FrontConfig(TableFull))
     }

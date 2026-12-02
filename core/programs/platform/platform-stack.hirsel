@@ -176,7 +176,7 @@ fn stack_validate_graph(roots: List[StackMember]) -> Result[(), StackError] {
 }
 
 type StackRoutes {
-    names: Map[String, ()],
+    claims: runner.EdgeRouteClaims,
     listeners: List[(String, Addr)],
     edge: List[runner.EdgeFeedRow]
 }
@@ -197,22 +197,16 @@ fn stack_route(mut routes: StackRoutes, name: String, listen: String, front: Opt
         list.push(mut routes.listeners, (string.from(name), addr))
     }
     if let Some(f) = front {
-        check_front(name, listen, f) ?=> |e| StackStore(FrontConfig(take e))
-        for host in f.names {
-            let mut lower = string.from(host)
-            string.make_ascii_lower(mut lower)
-            if let Some(_) = map.get(routes.names, lower) {
-                return Error(StackConflict("duplicate stack hostname \(host)"))
-            }
-            map.insert(mut routes.names, take lower, ())
-        }
-        list.push(mut routes.edge, edge_feed_row(name, listen, f, idle_ms))
+        let row = edge_feed_row(name, listen, f, idle_ms)
+        check_front(mut routes.claims, listen, row) ?=> |e| StackStore(FrontConfig(take e))
+        list.push(mut routes.edge, take row)
     }
     Ok(())
 }
 
 fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(), StackError] waits {
-    let mut routes = StackRoutes(names: map.new(), listeners: list.new(), edge: list.new())
+    let mut routes = StackRoutes(claims: runner.edge_route_claims(), listeners: list.new(),
+        edge: list.new())
     let mut stores: Map[String, ()] = map.new()
     let rd = st(store.reader(h.db, 0u64)) ?=> |e| StackStore(take e)
     let snap = store.snapshot(h.db)

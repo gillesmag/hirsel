@@ -267,7 +267,7 @@ fn h3_law_exchange(mut c: H3LawClient, clock: Clock, fields: List[h3.qpack.Field
 
 // Build an Edge with a seeded CA and install one certificate per name in `names`, returning
 // `(edge, roots_pem, leaf_sha256_by_name)`.
-fn h3_law_multi_sni_setup(r: Random, names: List[String], take routes: List[EdgeRoute]) -> (Edge,
+fn h3_law_multi_sni_setup(r: Random, names: List[String], routes: List[EdgeFeedRow]) -> (Edge,
     Bytes, Map[String, Inline[u8, 32]]) waits {
     let mut raw: Bytes = list.with_capacity(32u64)
     host.random(r, mut raw)
@@ -307,7 +307,7 @@ fn h3_law_multi_sni_setup(r: Random, names: List[String], take routes: List[Edge
         serial += 1u64
     }
     let e = front_edge(take certs)
-    publish_edge_routes(e, take routes)
+    assert(publish_edge_routes(e, routes))
     (take e, take roots, take pins)
 }
 
@@ -449,20 +449,24 @@ fn front_h3_edge_routes_sni_and_rejects_connect(r: Random, tasks: Tasks) -> Resu
     list.push(mut cert_names, string.from("web.test"))
     list.push(mut cert_names, string.from("api.test"))
     list.push(mut cert_names, string.from("stream.test"))
-    let mut routes: List[EdgeRoute] = list.new()
+    let mut routes: List[EdgeFeedRow] = list.new()
     let mut n1: List[String] = list.new()
     list.push(mut n1, string.from("web.test"))
-    list.push(mut routes, EdgeRoute(names: take n1, forward: EdgeHttp(clone(b"web"),
-        edge_default_routes())))
+    let mut web_policy = edge_default_policy()
+    web_policy.trusted_peer = Some(EdgePeer(cidrs: ["127.0.0.0/8"], header: "x-real-ip"))
+    list.push(mut routes, EdgeFeedRow(names: take n1, forward: EdgeFeedHttp("web",[
+        take web_policy])))
     let mut n2: List[String] = list.new()
     list.push(mut n2, string.from("api.test"))
-    list.push(mut routes, EdgeRoute(names: take n2, forward: EdgeHttp(clone(b"api"),
-        edge_default_routes())))
+    let mut api_policy = edge_default_policy()
+    api_policy.trusted_peer = Some(EdgePeer(cidrs: ["192.0.2.0/24"], header: "x-real-ip"))
+    list.push(mut routes, EdgeFeedRow(names: take n2, forward: EdgeFeedHttp("api",[
+        take api_policy])))
     let mut n3: List[String] = list.new()
     list.push(mut n3, string.from("stream.test"))
-    list.push(mut routes, EdgeRoute(names: take n3, forward: EdgeStream(std.net.localhost(9999u16),
+    list.push(mut routes, EdgeFeedRow(names: take n3, forward: EdgeFeedStream("127.0.0.1:9999",
         60000000000u64)))
-    let (take e, _roots, pins) = h3_law_multi_sni_setup(r, cert_names, take routes)
+    let (take e, _roots, pins) = h3_law_multi_sni_setup(r, cert_names, routes)
     let (take udp_sock, server_addr) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16),
         h3_law_udp_opts()))
     let mut limits = edge_h3_limits()
@@ -500,6 +504,12 @@ fn front_h3_edge_routes_sni_and_rejects_connect(r: Random, tasks: Tasks) -> Resu
         b"/missing", list.new()), b"", deadline)?
     if st4 != 404u16 {
         return Error("web.test GET /missing did not return 404")
+    }
+    let claim: List[(Bytes, Bytes)] =[(clone(b"x-real-ip"), clone(b"invalid"))]
+    let (trusted_status, _, _) = h3_law_exchange(mut web_c, clock, h3_law_req_fields(b"GET",
+        b"web.test", b"/hello", claim), b"", deadline)?
+    if trusted_status != 400u16 {
+        return Error("trusted H3 peer's malformed address claim did not return 400")
     }
     // Plain CONNECT must answer 501.
     let mut connect_f: List[h3.qpack.Field] = list.with_capacity(2u64)
@@ -542,9 +552,9 @@ fn front_h3_edge_routes_sni_and_rejects_connect(r: Random, tasks: Tasks) -> Resu
     }
     let mut api_c = take api_c0
     let (st_api, _, body_api) = h3_law_exchange(mut api_c, clock, h3_law_req_fields(b"GET",
-        b"api.test", b"/hello", list.new()), b"", deadline)?
+        b"api.test", b"/hello", claim), b"", deadline)?
     if st_api != 200u16 || body_api != b"api-hello" {
-        return Error("api.test GET /hello returned wrong status or body")
+        return Error("untrusted H3 peer changed GET /hello with a forged address claim")
     }
     // 3. Unknown SNI and Stream-only SNI must be declined with TLS unrecognized_name (0x170).
     match h3_law_connect(n, clock, provide.random(301405u64), server_addr, string.from(
@@ -798,10 +808,10 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] wait
     host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 5000000u64))
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
-    let mut routes: List[EdgeRoute] = list.new()
-    list.push(mut routes, EdgeRoute(names: clone(names), forward: EdgeHttp(clone(b"web"),
+    let mut routes: List[EdgeFeedRow] = list.new()
+    list.push(mut routes, EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web",
         edge_default_routes())))
-    let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, take routes)
+    let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
     let (take udp_sock, server_addr) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16),
         h3_law_udp_opts()))
     let mut limits = edge_h3_limits()
@@ -970,10 +980,10 @@ fn front_h3_priority_update_and_early_preservation(r: Random, tasks: Tasks) -> R
     host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 5000000u64))
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
-    let mut routes: List[EdgeRoute] = list.new()
-    list.push(mut routes, EdgeRoute(names: clone(names), forward: EdgeHttp(clone(b"web"),
+    let mut routes: List[EdgeFeedRow] = list.new()
+    list.push(mut routes, EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web",
         edge_default_routes())))
-    let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, take routes)
+    let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
     let (take udp_sock, server_addr) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16),
         h3_law_udp_opts()))
     let mut limits = edge_h3_limits()
@@ -1162,10 +1172,10 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 5000000u64))
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
-    let mut routes: List[EdgeRoute] = list.new()
-    list.push(mut routes, EdgeRoute(names: clone(names), forward: EdgeHttp(clone(b"web"),
+    let mut routes: List[EdgeFeedRow] = list.new()
+    list.push(mut routes, EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web",
         edge_default_routes())))
-    let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, take routes)
+    let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
     let (take udp_sock, server_addr) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16),
         h3_law_udp_opts()))
     let mut limits = edge_h3_limits()

@@ -82,12 +82,14 @@ fn edge_for_localhost(r: Random, clock: Clock) -> Option[runner.Edge] waits {
         clock) * 1000000u64) {
         return None
     }
-    let mut routes: List[runner.EdgeRoute] = list.new()
+    let mut routes: List[runner.EdgeFeedRow] = list.new()
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("localhost"))
-    list.push(mut routes, runner.EdgeRoute(names: take names, forward: EdgeHttp(clone(b"h2spec"),
+    list.push(mut routes, runner.EdgeFeedRow(names: take names, forward: EdgeFeedHttp("h2spec",
         runner.edge_default_routes())))
-    runner.publish_edge_routes(e, take routes)
+    if !runner.publish_edge_routes(e, routes) {
+        return None
+    }
     Some(take e)
 }
 
@@ -100,15 +102,7 @@ type Dispatch: send {
 fn dispatch(take job: Dispatch) waits {
     let Dispatch(arrivals: take arrivals, control: take control) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
-        let runner.EdgeArrival(protocol, reader: take r, writer: take w, peer, accepted,
-            stop: take stop, h2_stop: take h2_stop, alt_svc: take alt_svc, lease: take lease,
-            prior: take prior, ..) = take arrival
-        let _ = match protocol {
-            EdgeHttp1 => runner.hand_front_client(control, take r, take w, peer, accepted,
-                take stop, take alt_svc, take lease, take prior),
-            EdgeHttp2 => runner.hand_front_h2_client(control, take r, take w, peer, accepted,
-                take h2_stop, take alt_svc, take lease),
-        }
+        let _ = runner.hand_front_edge_client(control, take arrival)
     }
 }
 
