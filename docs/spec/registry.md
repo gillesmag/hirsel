@@ -284,10 +284,10 @@ Distinct declarations in one DNS answer refuse regardless of record order.
 cap of 64 KiB (16 KiB for key lists). The registry seals the read credential for the
 configured API host, sends it only there, and omits it from archived evidence. A 429, or
 a 403 with explicit rate-limit headers, puts that host into backoff. The registry refuses
-during backoff without retrying the lookup and returns 503 with `["rate-limited"]`. After a
-lookup finishes without a proof for a
-scope, the registry answers subsequent lookups for that scope from a negative cache for
-10 minutes.
+during backoff without retrying the lookup and returns 503 with `["rate-limited"]`. The
+writer bounds this backoff cache and evicts the entry with the earliest expiry when
+inserting into a full cache. After a lookup finishes without a proof, the negative cache
+answers subsequent requests with the same scope and enrollment value digest for 10 minutes.
 
 **Evidence.** The scope-bind entry's `enrollment_digest` is the SHA-256 of the canonical
 evidence array `[channel,list,account,enrollment,fetches]`, stored at `e/<digest>`:
@@ -328,7 +328,7 @@ reserved in code or configuration: a scope under `hirsel.ai` needs a proof from 
 DNS or HTTPS, and `github.com/hirsel-lang` needs that organization's description line. The
 admission configuration's `namespaces` list restricts which scopes a registry accepts; a
 private registry uses it, and the public registry sets `["*"]`. Its deny rows refuse
-publishes and enrollments from named scopes or subjects with `denied`. The bucket object
+non-legal writes from named scopes or subjects with `denied`. The bucket object
 `policy/deny.json` is a canonical JSON array `["<version>", [<rows>]]`. The version is a
 positive decimal u64 string and increases on every replacement. Rows are
 `["scope",scope,reason]` or `["subject",subject,reason]`. Publish a higher version with
@@ -338,17 +338,17 @@ look alike.
 Each writer reads the object at startup and refreshes it during service. A missing object
 means empty policy at startup. A writer atomically replaces the whole policy used by upload
 admission and the sequencer. Before it creates a
-publish or enrollment proposal, it refreshes and checks the policy again, including after a
+non-legal proposal, it refreshes and checks the policy again, including after a
 compile or a wait in the queue. An unreadable, missing or invalid update leaves the last
 accepted version in force. A writer refuses older versions and different bytes at the same
-version. Denials leave existing releases verifiable and preserve public reads and status
-operations.
+version. Denials leave existing releases verifiable and preserve public reads and legal
+takedowns.
 
 For an operator acknowledgement, run `tools/registry-deny-ack POLICY_FILE WRITER_ORIGIN...`
 with the exact bytes written to the bucket and the direct loopback origin of every serving
 writer, using individual tunnels if needed. Keep the writer roster and policy fixed during
 the check. Each `GET /v1/deny-version/<version>` is uncached. A writer returns its version
-and policy SHA-256 only after activation, settlement of any outstanding release proposal
+and policy SHA-256 only after activation, settlement of outstanding proposals in both logs
 and publication of its per-scope snapshots. The command acknowledges the update after every
 listed writer confirms the exact bytes.
 
@@ -362,8 +362,8 @@ the last check passes**:
 3. Origin, `namespaces`, and the active deny policy.
 4. Verify the signed intent from metadata. For workload tokens, use the configured issuer's
    current cached keys.
-5. Check the grant and committed quotas. Charge a separate attempt before a genesis lookup
-   or publish check, including attempts whose lookup or check later fails.
+5. Check the grant and committed quotas. Charge a separate attempt for each admitted
+   non-legal write, including attempts whose lookup or check later fails.
 6. Verify any required genesis proof. Unproved external claims use a bounded lookup lane.
 7. Reserve a scope position and body bytes, then read the frames and run §2 admission.
 8. Recheck the relevant scope, label, grants, quotas and deny policy against the current
@@ -372,14 +372,16 @@ the last check passes**:
 Steps 1 to 3 make no outbound requests. The registry refuses invalid signatures without
 retaining compressed frames or assigning a scope position. It can discard the remaining body
 within the HTTP byte and time limits so clients that send the entire request can read the
-refusal.
+refusal. The HTTP server sends the refusal and only drains within its bounded keep-alive
+budget.
 
 The self-certifying and external channels each have a check worker. The self-certifying
 channel can run one check at a time and the external channel has its own check opportunity.
 Each channel processes ready scopes in arrival order, with at most one position per authorized
 scope until the request finishes. External enrollment lookups, frame expansion, and PACK-3
-checks run outside the single writer. Status reads and withdrawals have capacity separate
-from the publication queues.
+checks run outside the single writer. Rebinds and non-legal status changes reserve a
+scope position and body bytes from the same pool, then go directly to the writer. Status
+reads and legal takedowns have capacity separate from those reservations.
 
 The registry bounds pending requests per proof channel. The total funded body bytes are
 `host.registry.pending_bytes`, which defaults to twice the configured maximum request body
@@ -393,6 +395,8 @@ plus the proposed record.
 | Budget | Default |
 |---|---|
 | Release entries per scope per 24 h | 50 |
+| Rebinds per scope and per signing subject per 24 h | 50 each |
+| Non-legal status entries per scope and per signing subject per 24 h | 50 each |
 | Declared compressed frame bytes per scope per 24 h | 512 MiB |
 | Declared compressed frame bytes per scope in total | 4 GiB |
 | Frame size, without a raised per-scope quota | 64 MiB |
@@ -408,6 +412,10 @@ scope overrides `[scope,releases,bytes_day,bytes_total,frame]`. Each limit there
 string or null to inherit the scope's default. The two hourly bind allocations cannot borrow
 from each other. The 24-hour signer limit spans both channels. Changing a quota changes
 admission policy without altering log entries or clients.
+The `releases` setting and scope override also set the per-scope limits for rebinds and
+non-legal status entries. The writer accounts for these two action types separately.
+Their per-subject limits use the global `releases` setting. An unchanged grant set is
+invalid as a rebind and consumes no attempt or committed quota.
 
 Replay coalesces charges with the same principal and second. Admission expires buckets
 strictly older than the rolling window and checks the remaining totals. A release at the
@@ -418,12 +426,14 @@ the writer returns temporary unavailability until it can evaluate an exact windo
 The writer keeps rolling attempt budgets in memory for self-certified work, unproved external
 claims, and established external scopes. Each budget allows 4,096 attempts in an hour, with
 `host.registry.attempts_per_subject` attempts per verified signer in that window (120 by
-default). Replaying the committed logs reconstructs bind and release quotas. A writer restart
+default). Replaying the committed logs reconstructs bind, release, rebind, and status quotas.
+A writer restart
 begins a new attempt window.
 
 A quota refusal writes nothing and returns 429 with `["quota",budget,limit]`. Budget names
 are `releases`, `bytes-day`, `bytes-total`, `frame`, `scopes-subject`, `scopes-self-certified`,
-`scopes-external`, `attempts-subject`, and `attempts-channel`. Queued work whose parent
+`scopes-external`, `attempts-subject`, `attempts-channel`, `control-scope`, and
+`control-subject`. Queued work whose parent
 or deny snapshot changed must be submitted again. Private objects from an earlier admitted
 attempt may already exist if that attempt lost a commit race.
 
@@ -926,7 +936,8 @@ A heartbeat races on the current checkpoint's ETag by the same rules, so cannot 
 | CDN refuses the purge or its reply is lost | Cleanup remains incomplete. Reconciliation repeats the purge until the CDN confirms removal. A fresh edge fetch then returns HTTP 410. |
 | No CDN configured | Frame responses omit `Cloudflare-CDN-Cache-Control`. Cleanup completes at the origin. |
 
-A takedown first commits its terminal status. From that commit the origin serves the logged
+The origin serves content frames only for roots in committed release metadata. A takedown
+first commits its terminal status. From that commit the origin serves the logged
 removal reason (HTTP 410) for the frame. Cleanup then withdraws the stored frame and, when
 [`host.registry.purge`](../operator-settings.md#host-registry-purge) is set, purges the frame's
 public URL `<origin>/c/<root>.zst` at the CDN. No other public URL serves the removed bytes:
@@ -969,11 +980,12 @@ checkpoint, the newest `scope-bind` or `scope-rebind` entry for the scope. `scop
 starts generation 1; after a rebind the current generation is its `old_generation` plus one.
 A scope with no bind in the log is unclaimed. The publish carries enrollment at generation
 zero. For a registry-derived tested dependency, encode a floor only after checking
-a stable child release's inclusion and matching its C. Prerelease and unlogged Git/URL/archive
-dependencies use exact pins. The publisher builds those C bytes *before* computing P, compressing and
-obtaining root-bound authorization. Deliver the head and the exact-pin unlogged closure
-frames needed at the receiving registry; logged children are fetched or verified through
-their own trusted routes. A single publish cannot upload under another scope's release label.
+a stable child release's inclusion and matching its C. Prerelease dependencies use exact pins.
+The publisher builds the C bytes before computing P, compressing and obtaining root-bound
+authorization. Deliver the head and any required exact-pin closure frames. Every uploaded
+child root must already have a committed release at the receiving registry. The registry
+fetches or verifies logged children through their trusted routes. A single publish cannot
+upload under another scope's release label.
 
 Every command that changes a grant set builds the complete next grant set from the current
 one, at the generation it derived from the verified release log, and signs a `scope-rebind`

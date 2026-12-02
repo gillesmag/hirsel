@@ -300,16 +300,25 @@ fn submit_refusal(
                         | "bytes-total"
                         | "frame"
                         | "scopes-subject"
-                        | "scopes-global"
+                        | "scopes-self-certified"
+                        | "scopes-external"
+                        | "attempts-subject"
+                        | "attempts-channel"
+                        | "control-scope"
+                        | "control-subject"
                 )
                 && decimal(&limit).is_some()
             {
-                return Refusal::refused(
-                    "quota",
-                    format!("{origin}: registry {budget} quota exceeded"),
-                )
-                .field("budget", budget.into())
-                .field("limit", limit.into());
+                let message = format!("{origin}: registry {budget} quota exceeded");
+                let refusal = if matches!(budget.as_str(), "attempts-subject" | "attempts-channel")
+                {
+                    Refusal::retry("quota", message, retry_after)
+                } else {
+                    Refusal::refused("quota", message)
+                };
+                return refusal
+                    .field("budget", budget.into())
+                    .field("limit", limit.into());
             }
             return Refusal::retry(
                 "rate-limited",
@@ -431,5 +440,61 @@ impl Receipt {
             )
             .map_err(trust)?;
         Ok(release)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::submit_refusal;
+
+    #[test]
+    fn submit_refusal_decodes_closed_quota_budgets() {
+        let origin = "https://pkg.example";
+        let budgets = [
+            ("releases", false),
+            ("bytes-day", false),
+            ("bytes-total", false),
+            ("frame", false),
+            ("scopes-subject", false),
+            ("scopes-self-certified", false),
+            ("scopes-external", false),
+            ("attempts-subject", true),
+            ("attempts-channel", true),
+            ("control-scope", false),
+            ("control-subject", false),
+        ];
+        for (budget, retryable) in budgets {
+            let reply = format!(r#"["quota","{budget}","7"]"#);
+            let refusal = submit_refusal(&origin, 429, reply.as_bytes(), 12, "secret");
+            assert_eq!(refusal.code(), "quota", "budget {budget}");
+            let debug = format!("{refusal:?}");
+            let expected_exit = if retryable {
+                "exit: Transient"
+            } else {
+                "exit: Refused"
+            };
+            assert!(debug.contains(expected_exit), "{budget}: {debug}");
+            assert_eq!(
+                debug.contains(r#""retry_after": Number(12)"#),
+                retryable,
+                "{budget}: {debug}"
+            );
+            assert!(
+                debug.contains(&format!(r#""budget": String("{budget}")"#)),
+                "budget field missing for {budget}: {debug}"
+            );
+            assert!(
+                debug.contains(r#""limit": String("7")"#),
+                "limit field missing for {budget}: {debug}"
+            );
+        }
+        let legacy = submit_refusal(
+            &origin,
+            429,
+            br#"["quota","scopes-global","7"]"#,
+            5,
+            "secret",
+        );
+        assert_eq!(legacy.code(), "rate-limited");
     }
 }
