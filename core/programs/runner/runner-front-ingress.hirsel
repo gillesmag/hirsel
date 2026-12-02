@@ -233,7 +233,7 @@ type ClientWriteOrder: send =
     WriteFrame(u64, Bytes)
     | RefuseHead(u16, Sender[()])
     | CloseFrame(Bytes, bool)
-    | WriteUnit(u64, Option[u64], Bytes)
+    | WriteUnit(u64, FrontRelease, Bytes, u64)
     | AnswerClose(Bytes, Sender[()])
     | ServeLeg(LegWriter)
     | StartHttp1(Option[bool])
@@ -270,6 +270,8 @@ type FrontEvent: send =
     | ReadPart(u64, Bytes)
     | ToPlace(FrontIn)
     | ClientFinished(u64)
+    | ProbeFlush(u64, Sender[Option[bool]])
+    | BindingClosed(u64, FrontCause)
     | PlaceOutput(FrontOut)
     | PlaceDisconnected
     | WithdrawListener(Sender[Listener])
@@ -585,6 +587,88 @@ type FrontWriteJob: send {
     stop: Option[EdgeStop],
 }
 
+const FRONT_PROBE_MS: u64 = 100u64
+
+// The connection writer owns its reply slot. It can wait independently of the
+// multiplexing loop and never has more than one outstanding request.
+fn front_probe(events: Sender[FrontEvent], session: u64, clock: Clock, deadline: u64) -> Option[
+    bool] waits {
+    let (reply, answer): (Sender[Option[bool]], Receiver[Option[bool]]) = channel.new(1u64)
+    if let Error(_) = channel.try_send(events, ProbeFlush(session, take reply)) {
+        return None
+    }
+    match channel.receive_until(answer, At(clock, deadline)) {
+        Ok(verdict) => verdict,
+        Error(_) => None,
+    }
+}
+
+fn front_binding_close(mut output: std.wsock.Out, session: u64, clock: Clock, events: Sender[
+    FrontEvent], close_ms: u64, at_boundary: bool, code: u16) -> bool waits {
+    let cause: FrontCause = if code == 4402u16 {
+        BindingRevoked
+    } else {
+        BindingExpired
+    }
+    if let Ok(()) = channel.send(events, BindingClosed(session, cause)) {
+        if at_boundary {
+            let end = std.clock.deadline_after_ms(host.mono_ns(clock), close_ms)
+            let _ = write_front_bytes(mut output, front_close_frame(code), At(clock, end))
+        }
+    }
+    false
+}
+
+fn write_front_unit_bytes(mut output: std.wsock.Out, session: u64, release: FrontRelease,
+    data: Bytes, clock: Clock, deadline: u64, close_ms: u64, events: Sender[FrontEvent]) ->
+    bool waits {
+    let mut at = 0u64
+    while at < list.len(data) {
+        let boundary = release.starts_frame && at == 0u64
+        if std.stream.auth_lapsed(clock, release.auth_end) {
+            return front_binding_close(mut output, session, clock, events, close_ms, boundary,
+                4401u16)
+        }
+        let stop = std.stream.release_deadline(clock, release.auth_end, deadline)
+        let mut until = stop
+        if release.guarded {
+            until = order.min(stop, std.clock.deadline_after_ms(host.mono_ns(clock),
+                FRONT_PROBE_MS))
+            match front_probe(events, session, clock, until) {
+                Some(true) => {},
+                verdict => {
+                    let code = if verdict == Some(false) {
+                        4402u16
+                    } else {
+                        4401u16
+                    }
+                    return front_binding_close(mut output, session, clock, events, close_ms,
+                        boundary, code)
+                },
+            }
+            if std.stream.auth_lapsed(clock, release.auth_end) {
+                return front_binding_close(mut output, session, clock, events, close_ms, boundary,
+                    4401u16)
+            }
+        }
+        if release.guarded && host.mono_ns(clock) >= until {
+            if until >= stop {
+                return false
+            }
+            continue
+        }
+        match std.wsock.put(mut output, list.slice(data, at, list.len(data)), At(clock, until)) {
+            Ok(n) if n > 0u64 => {
+                at += n
+            },
+            Error(TimedOut) if until < stop || std.stream.auth_lapsed(clock, release.auth_end) =>
+                (),
+            _ => return false,
+        }
+    }
+    true
+}
+
 fn write_front_client(take job: FrontWriteJob) waits {
     let FrontWriteJob(sink: take sink, clock, write_ms, orders: take orders, events: take events,
         stop: take edge_stop) = take job
@@ -617,23 +701,10 @@ fn write_front_client(take job: FrontWriteJob) waits {
                     return
                 }
             },
-            // No byte of a unit is written once its binding has expired. A unit that
-            // stays partly written at its deadline or its expiry ends the connection,
-            // so no later frame follows the partial one.
-            WriteUnit(session, auth_end, take data) => {
-                let stop = std.stream.release_deadline(clock, auth_end, deadline)
-                let mut at = 0u64
-                while at < list.len(data) {
-                    if std.stream.auth_lapsed(clock, auth_end) {
-                        return
-                    }
-                    match std.wsock.put(mut output, list.slice(data, at, list.len(data)), At(clock,
-                        stop)) {
-                        Ok(n) if n > 0u64 => {
-                            at += n
-                        },
-                        _ => return,
-                    }
+            WriteUnit(session, release, take data, close_ms) => {
+                if !write_front_unit_bytes(mut output, session, release, data, clock, deadline,
+                    close_ms, events) {
+                    return
                 }
                 if let Error(_) = channel.send(events, ToPlace(Sent(session))) {
                     return
@@ -766,6 +837,7 @@ type FrontRow {
     state: RowState,
     told: bool,
     cause: Option[FrontCause],
+    probe: Option[Sender[Option[bool]]],
     // Until the Place states a grant, a Call waits in the backlog unjudged (kind 0).
     stated: bool,
     // A Call before the session's Hello is refused when it arrives.
@@ -1216,24 +1288,25 @@ fn front_write_frames(mut group: FrontGroup, spans: List[(u64, u64)], data: Byte
 
 // A unit for a session the Front already ended is discarded; that session's
 // Closed is its report.
-fn front_write_unit(mut group: FrontGroup, session: u64, auth_end: Option[u64], take data: Bytes,
+fn front_write_unit(mut group: FrontGroup, session: u64, release: FrontRelease, take data: Bytes,
     out: Sender[FrontIn]) -> bool waits {
     if session == 0u64 || session > group.last_session || list.len(data) == 0u64 {
         return false
     }
-    match front_row_state(group, session) {
-        Some(Live) => {},
-        Some(Echoing) => {},
-        _ => return true,
-    }
-    let Some(id) = front_connection_of(group, session) else {
-        return true
+    let (id, close_ms) = {
+        let Some(row) = map.get(group.rows, session) else {
+            return true
+        }
+        if row.state == Dismissed {
+            return true
+        }
+        (row.connection, row.close_ms)
     }
     let queued = {
         let Some(client) = map.get(group.connections, id) else {
             return false
         }
-        send_write_order(client.writes, WriteUnit(session, auth_end, take data))
+        send_write_order(client.writes, WriteUnit(session, release, take data, close_ms))
     }
     if let Error(_) = take queued {
         return finish_front_client(mut group, id, out)
@@ -1244,6 +1317,14 @@ fn front_write_unit(mut group: FrontGroup, session: u64, auth_end: Option[u64], 
 fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontIn]) -> bool waits {
     match take msg {
         Routes(_) => false,
+        GuardReply(session, verdict) => {
+            let _ = map.update(mut group.rows, session, scoped fn(mut row: FrontRow) {
+                if let Some(take reply) = replace(mut row.probe, None) {
+                    let _ = channel.try_send(reply, verdict)
+                }
+            })
+            true
+        },
         ParkAccept(_) => false,
         ResumeAccept(_) => false,
         Advanced(at) => {
@@ -1252,7 +1333,7 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
         },
         Credit(session, grant) => front_grant(mut group, session, grant, out),
         Frames(take spans, take data) => front_write_frames(mut group, spans, data, out),
-        Unit(session, auth_end, take data) => front_write_unit(mut group, session, auth_end,
+        Unit(session, release, take data) => front_write_unit(mut group, session, release,
             take data, out),
         Upgraded(session) => {
             if !front_read_order(mut group, session, UpgradeClient, out) {
@@ -1564,6 +1645,27 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             },
             ReadPart(s, take data) => forward_front_part(mut group, s, take data, out),
             ToPlace(take message) => front_send(mut group, out, take message),
+            ProbeFlush(session, take reply) => {
+                let mut waiting = Some(take reply)
+                let tracked = map.update(mut group.rows, session, scoped fn(mut row: FrontRow) ->
+                    bool {
+                    if row.state == Dismissed || !none(row.probe) {
+                        return false
+                    }
+                    row.probe = replace(mut waiting, None)
+                    true
+                })
+                if tracked == Some(true) {
+                    if let Error(_) = channel.try_send(out, GuardProbe(session)) {
+                        let _ = map.update(mut group.rows, session, scoped fn(mut row: FrontRow) {
+                            row.probe = None
+                        })
+                    }
+                }
+                true
+            },
+            BindingClosed(session, take cause) => front_binding_ended(mut group, session,
+                take cause, out),
             ClientFinished(id) => finish_front_client(mut group, id, out),
             PlaceOutput(ParkAccept(generation)) => {
                 if generation != limits.generation || parked {

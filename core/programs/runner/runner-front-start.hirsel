@@ -260,14 +260,16 @@ fn place_front_funding(owners: u64, app_sockets: u64, max_frame: u64) -> Result[
     let row = std.wsock.RECEIVE_LOAN_BYTES
     let frame = order.max(row + 28u64, int.saturating_add(max_frame, 128u64))
     let reader = 131072u64
-    let writer = 65536u64
+    // One guard reply per connection writer, independent of Call credit.
+    let probe = option.unwrap(charge.channel(bytes[Option[bool]], 1u64))
+    let writer = 65536u64 + probe
     let service = 131072u64 + frame + connections * (row + 1052u64)
     // The link's reader and writer each hold a frame in hand and one in transit.
     // The Unit also holds its link inbox and, for local opens, the dial connection.
     let group = 262144u64 + 6u64 * frame + charged_task(reader + 2u64 * frame) + charged_task(
         reader) + charged_task(writer + 2u64 * frame) + connections * (charged_task(reader) +
-        charged_task(writer) + row + 2076u64) + front_link_bytes(frame) + 64u64 + connections *
-        bytes[std.wsock.Dial]
+        charged_task(writer) + row + 2076u64 + bytes[Option[Sender[Option[bool]]]]) +
+        front_link_bytes(frame) + 64u64 + connections * bytes[std.wsock.Dial]
     Ok(FrontFunding(frame_limit: frame, row_bytes: row, group_bytes: group, reader_bytes: reader,
         writer_bytes: writer, service_bytes: service))
 }

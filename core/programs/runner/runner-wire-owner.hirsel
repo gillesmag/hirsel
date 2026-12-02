@@ -108,6 +108,8 @@ type WireRow[C: send] {
     // poll and the next probe's instant; transport only (CHANGES-v2.57).
     auth_end: Option[u64],
     auth_guard: Option[std.stream_watch.Guard],
+    auth_close: Option[CloseCause],
+    front_probe: Option[Task[()]],
     auth_watch: Option[std.stream_watch.Polled],
     auth_tick: u64,
     // The session's on_connect decision is with the head.
@@ -182,10 +184,11 @@ fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool, mut share
         idle: false, read_have: read_window, read_lent: 0u64, probing: false, heard_by,
         read_over: false, first_write: take first_write, done: None, encoder: encoder,
         lease: take lease, hello_at: hello_at, hello_seen: false, auth_end: None, auth_guard: None,
-        auth_watch: None, auth_tick: 0u64, deciding: false, post_retry: None, run: 0u64, held: None,
-        held_credit: false, deferred: list.new(), busy: false, unit: None, control: None,
-        hello_refusal: None, closing: false, renewing: None, close_armed: false, room_pass: None,
-        read_closed: false, write_closed: false, close_at: None, expired: false, front: take port)
+        auth_close: None, front_probe: None, auth_watch: None, auth_tick: 0u64, deciding: false,
+        post_retry: None, run: 0u64, held: None, held_credit: false, deferred: list.new(),
+        busy: false, unit: None, control: None, hello_refusal: None, closing: false, renewing: None,
+        close_armed: false, room_pass: None, read_closed: false, write_closed: false,
+        close_at: None, expired: false, front: take port)
     let attached = wire_owner_step(mut st, take attach)
     shared.steps = replace(mut st.steps, None)
     if let Error(code) = attached {
@@ -274,13 +277,10 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
         }
         wire_owner_post(mut row)
         if row.hooked && row.closing && !row.end_reported {
-            let why: CloseCause = if wire_admission_closed(row.work, row.clock) {
-                Draining
-            } else {
-                match auth_refusal(row.auth_guard, row.clock, row.auth_end) {
-                    Some((_, cause)) => cause,
-                    None => Protocol,
-                }
+            let why: CloseCause = match row.auth_close {
+                Some(cause) => cause,
+                None if wire_admission_closed(row.work, row.clock) => Draining,
+                None => Protocol,
             }
             deque.push_back(mut effects, SessionEnding(row.id, why))
             row.end_reported = true
@@ -554,6 +554,10 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
             },
             // The Front wrote the session's one unit.
             Sent => {
+                if std.stream_watch.guarded(row.auth_guard) {
+                    row.auth_watch = Some(std.stream_watch.polled())
+                    row.auth_tick = host.mono_ns(row.clock)
+                }
                 match replace(mut row.unit, None) {
                     Some(EventOctet(take first, take report)) => {
                         if let Error(take problem) = finish_event_prefix(mut row, shared,
@@ -663,7 +667,11 @@ fn wire_row_end[C: send](take row: WireRow[C]) -> u64 waits {
     } else {
         0u64
     }
-    let WireRow(service: take held, pub_to: take pub_to, work: take work, c: c, ..) = take row
+    let WireRow(service: take held, pub_to: take pub_to, work: take work, c: c,
+        front_probe: take probe, ..) = take row
+    if let Some(take checking) = take probe {
+        let _ = task.cancel_join(take checking)
+    }
     wire_room_done(take work)
     if let Some(take service) = take held {
         wire_owner_finish(take service, pub_to, c.service_bytes)
@@ -1233,7 +1241,7 @@ fn wire_owner_due[C: send](mut st: WireRow[C]) -> Option[(u64, WireDue)] {
     if let Some(end) = st.credit_end {
         first = wire_sooner(first, end, DueCredit(end))
     }
-    if !none(st.auth_watch) {
+    if !st.busy && !none(st.auth_watch) {
         first = wire_sooner(first, st.auth_tick, DueProbe)
     }
     if !none(st.auth_end) {
@@ -1325,6 +1333,13 @@ fn wire_owner_fault[C: send](mut st: WireRow[C]) {
 
 // Queues a close with this code and starts closing.
 fn wire_owner_refuse[C: send](mut st: WireRow[C], code: u16) {
+    if none(st.auth_close) {
+        if code == 4402u16 {
+            st.auth_close = Some(Revoked)
+        } else if code == 4401u16 {
+            st.auth_close = Some(AuthExpired)
+        }
+    }
     let mut close_frame: Bytes = list.new()
     result.unwrap(std.wsock.encode(mut st.encoder, mut close_frame, true, 8u8, wire_close_payload(
         code)))
@@ -1944,34 +1959,6 @@ fn wire_owner_write[C: send](mut st: WireRow[C], take u: WireUnit) waits {
             st.unit = Some(Whole(take report))
             wire_hand_unit(mut st, take frame, true)
         },
-    }
-}
-
-// No private byte leaves for a binding that lapsed or a guard that was revoked. The
-// Front holds the unit to the binding's expiry and reports it written. A refusal found
-// here drops the unit unhanded and ends the session as the owner's other checks do:
-// the same Close (4402 or 4401) and the same cause. A unit that continues a frame
-// already begun (`starts_frame` false) cannot be followed by a Close, so the session
-// ends there with that cause alone.
-fn wire_hand_unit[C: send](mut st: WireRow[C], take data: Bytes, starts_frame: bool) waits {
-    if let Some((code, _)) = auth_refusal(st.auth_guard, st.clock, st.auth_end) {
-        if !starts_frame {
-            st.done = Some(box.new(wire_event(Ended(code))));
-            return
-        }
-        st.unit = None
-        st.credit_write = None
-        st.busy = false
-        let refused: WireInput = if code == 4402u16 {
-            AuthRevoked
-        } else {
-            AuthExpired
-        }
-        st.done = Some(box.new(wire_event(take refused)));
-        return
-    }
-    if !queue_front_output(st.front.output, Unit(st.front.session, st.auth_end, take data)) {
-        st.done = Some(box.new(wire_event(Ended(1001u16))))
     }
 }
 

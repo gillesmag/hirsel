@@ -80,7 +80,13 @@ type FrontPeer: codec + send = Peer4(u32, u16) | Peer6(u64, u64, u16) | Local
 // Why the Front ended a session: the transport was lost, the peer sent a Close
 // frame with this code (1005 for none), the Front refused the peer with this code,
 // or a message stayed incomplete past its deadline.
-type FrontCause: codec + send = Lost | PeerClose(u16) | Violation(u16) | Slow
+type FrontCause: codec + send =
+    Lost
+    | PeerClose(u16)
+    | Violation(u16)
+    | Slow
+    | BindingExpired
+    | BindingRevoked
 
 // Chunk carries connection bytes of an exchange or a raw upgrade. Messages carries
 // whole binary messages of framed sessions, one per span, and Control a Ping (9)
@@ -88,7 +94,8 @@ type FrontCause: codec + send = Lost | PeerClose(u16) | Violation(u16) | Slow
 // the whole of a framed session's one Unit. Gone follows a `Closed(session, PeerClose)`
 // whose connection ended before the Place's Close for that session: its Unit is not
 // written and no Sent comes. Hint is the holder's `Advanced` for a reader registered
-// under its key (RUNNER-SPEC §16.5).
+// under its key (RUNNER-SPEC §16.5). GuardProbe and GuardReply carry one
+// outstanding release check per writer outside the session's Call credit.
 type FrontIn: codec + send =
     Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64, Option[std.telemetry.Context])
     | Chunk(List[(u64, u64)], Bytes)
@@ -100,14 +107,21 @@ type FrontIn: codec + send =
     | Sent(u64)
     | Hint(store.Position)
     | Gone(u64)
+    | GuardProbe(u64)
+
+type FrontRelease: codec + send {
+    auth_end: Option[u64],
+    guarded: bool,
+    starts_frame: bool,
+}
 
 // Credit counts bytes for an exchange or a raw upgrade and messages for a framed
 // session. Bound is a framed session's cumulative call grant (calls, bytes). Framed
 // (session, frame maximum, close wait in ms) switches a session to the Front's
 // WebSocket decoder. Close with a nonzero code sends that Close frame first. Unit
-// is the one outbound unit a framed session has at the Front, with the Unix ms at
-// which its binding expires; the session hands over its next only after that
-// unit's Sent. Advanced is a holder's hint after a durable release (RUNNER-SPEC §16.5): the
+// is the one outbound unit a framed session has at the Front, with its binding's
+// exclusive expiry, guard flag and frame boundary. The session hands over its
+// next unit only after Sent. Advanced is a holder's hint after a durable release (RUNNER-SPEC §16.5): the
 // Front passes it to the reader registered under the holder's key, as a datagram is passed,
 // and drops it when that reader's queue is full.
 type FrontOut: codec + send =
@@ -121,9 +135,10 @@ type FrontOut: codec + send =
     | Framed(u64, u64, u64)
     | ParkAccept(u64)
     | ResumeAccept(u64)
-    | Unit(u64, Option[u64], Bytes)
+    | Unit(u64, FrontRelease, Bytes)
     | Advanced(store.Position)
     | ReleaseExchange(u64)
+    | GuardReply(u64, Option[bool])
 
 fn front_address(p: FrontPeer) -> Option[Addr] {
     match p {
@@ -351,6 +366,14 @@ fn receive_front(take job: FrontReceiver) waits {
                     let _ = channel.try_send(tail, Observe)
                 }
             },
+            GuardProbe(id) => {
+                let Some(to) = front_admissions(incoming) else {
+                    break
+                }
+                if let Error(_) = channel.send(to, Traffic(GuardProbe(id))) {
+                    break
+                }
+            },
             Sent(id) => {
                 let Some(to) = front_admissions(incoming) else {
                     break
@@ -371,16 +394,21 @@ fn receive_front(take job: FrontReceiver) waits {
                 if !deliver_front_frame(mut service_input, raw_frame) {
                     break
                 }
-                match view incoming {
-                    Place(to) => if let Error(_) = channel.send(to, Traffic(Closed(id,
-                        take cause))) {
+                let binding = match cause {
+                    BindingRevoked => true,
+                    BindingExpired => true,
+                    _ => false,
+                }
+                let target = match view incoming {
+                    Place(to) => Some(to),
+                    ReaderPlace(to, _) => Some(to),
+                    Shared(_, _, to) if binding => Some(to),
+                    _ => None,
+                }
+                if let Some(to) = target {
+                    if let Error(_) = channel.send(to, Traffic(Closed(id, take cause))) {
                         break
-                    },
-                    ReaderPlace(to, _) => if let Error(_) = channel.send(to, Traffic(Closed(id,
-                        take cause))) {
-                        break
-                    },
-                    _ => (),
+                    }
                 }
             },
             _ => if !deliver_front_frame(mut service_input, raw_frame) {
@@ -565,6 +593,7 @@ fn front_incoming(mut sessions: FrontSessions, take frame: FrontIn, output: Send
     match take frame {
         Open(..) => false,
         AcceptParked(..) => false,
+        GuardProbe(_) => false,
         Hint(_) => false,
         Sent(_) => false,
         Gone(_) => false,

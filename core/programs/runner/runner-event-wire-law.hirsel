@@ -234,8 +234,9 @@ fn event_law_front(take job: EventLawFront) waits {
         write_front_client)
     while let Ok(take raw) = channel.receive(output) {
         match decode_front_output(raw) {
-            Some(Unit(session, auth_end, take data)) => {
-                if let Error(_) = channel.send(orders, WriteUnit(session, auth_end, take data)) {
+            Some(Unit(session, release, take data)) => {
+                if let Error(_) = channel.send(orders, WriteUnit(session, release, take data,
+                    1000u64)) {
                     break
                 }
                 let Ok(ToPlace(Sent(_))) = channel.receive(reports) else {
@@ -246,7 +247,9 @@ fn event_law_front(take job: EventLawFront) waits {
                 }
             },
             Some(Close(_, code)) => {
-                let _ = channel.send(orders, CloseFrame(front_close_frame(code), true))
+                if code != 0u16 {
+                    let _ = channel.send(orders, CloseFrame(front_close_frame(code), true))
+                }
                 break
             },
             _ => {},
@@ -318,7 +321,8 @@ fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
     if space == 0u64 {
         while result.unwrap(host.recv_bounded(mut peer, mut received, EVENT_PIPE, Never)) != 0u64 {}
         if received != b"\x82" {
-            return Error("expected only the public octet before EOF")
+            return Error(
+                "expected only the public octet before EOF, received \(list.len(received)) bytes")
         }
     } else {
         let mut expected = event_law_packet()

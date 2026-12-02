@@ -1076,3 +1076,78 @@ fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
         None => false,
     }
 }
+
+// No private byte leaves for a binding that lapsed or a guard that was revoked. The
+// Front holds the unit to the binding's expiry and reports it written. A refusal found
+// here drops the unit unhanded and ends the session as the owner's other checks do:
+// the same Close (4402 or 4401) and the same cause. A unit that continues a frame
+// already begun (`starts_frame` false) cannot be followed by a Close, so the session
+// ends there with that cause alone.
+fn wire_hand_unit[C: send](mut st: WireRow[C], take data: Bytes, starts_frame: bool) waits {
+    if let Some((code, _)) = auth_refusal(st.auth_guard, st.clock, st.auth_end) {
+        if !starts_frame {
+            st.done = Some(box.new(wire_event(Ended(code))));
+            return
+        }
+        st.unit = None
+        st.credit_write = None
+        st.busy = false
+        let refused: WireInput = if code == 4402u16 {
+            AuthRevoked
+        } else {
+            AuthExpired
+        }
+        st.done = Some(box.new(wire_event(take refused)));
+        return
+    }
+    let guarded = std.stream_watch.guarded(st.auth_guard)
+    // The Front rechecks while it holds this unit. The Place still checks input
+    // and handoff, and starts a fresh idle probe once the unit is sent.
+    if guarded {
+        st.auth_watch = None
+    }
+    let release = FrontRelease(auth_end: st.auth_end, guarded, starts_frame)
+    if !queue_front_output(st.front.output, Unit(st.front.session, release, take data)) {
+        st.done = Some(box.new(wire_event(Ended(1001u16))))
+    }
+}
+
+type WireFrontProbe: send {
+    port: FrontPort,
+    clock: Clock,
+    auth_end: Option[u64],
+    auth_close: Option[CloseCause],
+    guard: Option[std.stream_watch.Guard],
+}
+
+fn answer_wire_front_probe(take check: WireFrontProbe) waits {
+    let verdict: Option[bool] = match check.auth_close {
+        Some(Revoked) => Some(false),
+        Some(_) => None,
+        None => match std.stream_watch.verdict(check.guard, check.clock) {
+            Revoked => Some(false),
+            Unanswered => None,
+            Live => if std.stream.auth_lapsed(check.clock, check.auth_end) {
+                None
+            } else {
+                Some(true)
+            },
+        },
+    }
+    let _ = queue_front_output(check.port.output, GuardReply(check.port.session, verdict))
+}
+
+// This uses the row's bind-child room after Hello. The listener can keep serving
+// other rows while the authority reader answers or the probe times out.
+fn wire_front_probe[C: send](mut row: WireRow[C]) {
+    let Some(take guard) = std.stream_watch.copy_guard(row.auth_guard) else {
+        return
+    }
+    let job = WireFrontProbe(port: FrontPort(session: row.front.session, output: channel.sender(
+        row.front.output)), clock: row.clock, auth_end: row.auth_end, auth_close: row.auth_close,
+        guard: Some(take guard))
+    if let Ok(take checking) = task.try_spawn(row.tasks, bytes std.stream_watch.PROBE_BYTES,
+        take job, answer_wire_front_probe) {
+        row.front_probe = Some(take checking)
+    }
+}

@@ -971,6 +971,30 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     })
                     deque.push_back(mut ready, id)
                 },
+                GuardProbe(session) => {
+                    let Some(id) = map.get(seats, session) else {
+                        continue
+                    }
+                    let handle = match map.get(owners, id) {
+                        Some(SessionTask(row: Some(h), ..)) => h,
+                        _ => continue,
+                    }
+                    let previous = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C, S]) ->
+                        Option[Task[()]] {
+                        if let Some((mut row, _)) = cell.row {
+                            return replace(mut row.front_probe, None)
+                        }
+                        None
+                    })
+                    if let Ok(Some(take checking)) = take previous {
+                        let _ = task.cancel_join(take checking)
+                    }
+                    let _ = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C, S]) {
+                        if let Some((mut row, _)) = cell.row {
+                            wire_front_probe(mut row)
+                        }
+                    })
+                },
                 Sent(session) => if let Some(id) = map.get(seats, session) {
                     deque.push_back(mut effects, RowNudge(id, Written))
                 },

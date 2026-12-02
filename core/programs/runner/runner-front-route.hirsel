@@ -607,25 +607,11 @@ fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding:
                 }
                 let _ = channel.send(port, ToPlace(Written(session, count)))
             },
-            // A unit is whole frames, and none of it is written once its binding expired.
-            Ok(WriteUnit(session, auth_end, take data)) => {
-                let stop = std.stream.release_deadline(clock, auth_end, deadline)
-                let mut at = 0u64
-                while at < list.len(data) {
-                    let sent = if std.stream.auth_lapsed(clock, auth_end) {
-                        0u64
-                    } else {
-                        match std.wsock.put(mut output, list.slice(data, at, list.len(data)), At(
-                            clock, stop)) {
-                            Ok(n) => n,
-                            Error(_) => 0u64,
-                        }
-                    }
-                    if sent == 0u64 {
-                        let _ = channel.send(port, RelayGone(id))
-                        return false
-                    }
-                    at += sent
+            Ok(WriteUnit(session, release, take data, close_ms)) => {
+                if !write_front_unit_bytes(mut output, session, release, data, clock, deadline,
+                    close_ms, port) {
+                    let _ = channel.send(port, RelayGone(id))
+                    return false
                 }
                 wrote = true
                 let _ = channel.send(port, ToPlace(Sent(session)))

@@ -920,6 +920,8 @@ fn wire_front_cause(cause: FrontCause) -> CloseCause noalloc {
         PeerClose(_) => Clean,
         Violation(_) => Protocol,
         Slow => TimedOut,
+        BindingExpired => AuthExpired,
+        BindingRevoked => Revoked,
     }
 }
 

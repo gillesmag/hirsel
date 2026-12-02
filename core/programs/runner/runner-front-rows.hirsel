@@ -34,6 +34,19 @@ fn front_dismiss(mut group: FrontGroup, session: u64, mut row: FrontRow, take ca
     Some(queued)
 }
 
+// The connection writer has stopped serving application data.
+fn front_binding_ended(mut group: FrontGroup, session: u64, take cause: FrontCause, out: Sender[
+    FrontIn]) -> bool waits {
+    let Some(take held) = map.remove(mut group.rows, session) else {
+        return true
+    }
+    let mut row = take held
+    row.probe = None
+    let told = front_dismiss(mut group, session, mut row, take cause, None, false, out)
+    map.insert(mut group.rows, session, take row)
+    !none(told)
+}
+
 // The peer's Close: the Place learns it at once and undelivered input is dropped. The
 // row writes what the Place still owes, and the Place's Close carries the echo; the
 // close deadline bounds the wait.
@@ -383,7 +396,8 @@ fn front_framed(mut group: FrontGroup, session: u64, maximum: u64, close_ms: u64
     map.insert(mut group.rows, session, FrontRow(connection: id, decoder: std.websocket.decoder(
         Server, maximum), maximum, close_ms, granted: NO_CREDIT, spent: NO_CREDIT, credit: 0u64,
         backlog: deque.new(), uncovered: 0u64, scratch: false, shared: false, assembling: false,
-        serial: 0u64, state: Live, told: false, cause: None, stated: false, hello: false))
+        serial: 0u64, state: Live, told: false, cause: None, probe: None, stated: false,
+        hello: false))
     front_read_order(mut group, session, FrameClient, out)
 }
 
