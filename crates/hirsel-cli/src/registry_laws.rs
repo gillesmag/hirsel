@@ -170,6 +170,7 @@ fn release_row(root: Root) -> Vec<u8> {
         "1",
         "aa".repeat(32),
         "bb".repeat(32),
+        "128",
         auth()
     ]))
     .unwrap()

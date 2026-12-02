@@ -285,6 +285,7 @@ impl Checkpoint {
             generation,
             compiler,
             facts,
+            compressed_bytes,
             auth,
         ] = row.as_array().map(Vec::as_slice).ok_or(Error::Entry)?
         else {
@@ -309,6 +310,10 @@ impl Checkpoint {
             || !(source.is_null() || source.as_str().is_some_and(git_object_name))
             || generation.as_str().and_then(decimal).is_none_or(|n| n == 0)
             || json_digest(compiler).is_none()
+            || compressed_bytes
+                .as_str()
+                .and_then(decimal)
+                .is_none_or(|n| n == 0)
             || !valid_auth(auth)
         {
             return Err(Error::Entry);

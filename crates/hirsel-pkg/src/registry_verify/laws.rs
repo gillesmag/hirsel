@@ -221,6 +221,7 @@ fn release_entry(identity: &str, root: Root, facts: Hash) -> Vec<u8> {
         "1",
         "ab".repeat(32),
         hirsel_core_ids::hex::encode(&facts),
+        "128",
         auth()
     ]))
     .unwrap()

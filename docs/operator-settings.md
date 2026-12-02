@@ -598,6 +598,42 @@ Registry binds this `u64` at registry startup. Positive bytes. Compressed bytes 
 
 Registry binds this `u64` at registry startup. Positive bytes. Aggregate compressed bytes for a submission. Defaults to 94371840.
 
+<a id="host-registry-quota-releases"></a>
+
+## `host.registry.quota.releases`
+
+Registry binds this `u64` at registry startup. Release rows per scope in 24 hours. Defaults to 50.
+
+<a id="host-registry-quota-bytes-day"></a>
+
+## `host.registry.quota.bytes_day`
+
+Registry binds this `u64` at registry startup. Compressed upload bytes per scope in 24 hours. Defaults to 536870912.
+
+<a id="host-registry-quota-bytes-total"></a>
+
+## `host.registry.quota.bytes_total`
+
+Registry binds this `u64` at registry startup. Lifetime compressed upload bytes per scope. Defaults to 4294967296.
+
+<a id="host-registry-quota-frame"></a>
+
+## `host.registry.quota.frame`
+
+Registry binds this `u64` at registry startup. Compressed bytes per frame. Defaults to 67108864.
+
+<a id="host-registry-quota-scopes-subject"></a>
+
+## `host.registry.quota.scopes_subject`
+
+Registry binds this `u64` at registry startup. Scope-bind rows per signing subject in 24 hours. Defaults to 3.
+
+<a id="host-registry-quota-scopes-global"></a>
+
+## `host.registry.quota.scopes_global`
+
+Registry binds this `u64` at registry startup. Scope-bind rows across all subjects in one hour. Defaults to 200.
+
 <a id="host-registry-check-cpu-seconds"></a>
 
 ## `host.registry.check.cpu_seconds`

@@ -685,6 +685,7 @@ impl State {
                     generation.to_string(),
                     "aa".repeat(32),
                     "bb".repeat(32),
+                    frame.len().to_string(),
                     if subject[0] == "oidc" {
                         json!([
                             subject,

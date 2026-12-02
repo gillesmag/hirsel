@@ -46,6 +46,7 @@ impl Catalog<'_> {
             "1",
             "aa".repeat(32),
             "bb".repeat(32),
+            "128",
             auth()
         ]);
         let index = self.rows.len();

@@ -361,9 +361,17 @@ entries whose `time` lies within the window ending at admission time, plus the s
 | `scope-bind` entries whose `auth` subject is the genesis signer, per 24 h | 3 |
 | `scope-bind` entries per hour, all scopes | 200 |
 
-A self-certifying scope gets half of each per-scope default. Operator configuration may set
-any budget and override it per scope. Quotas are not logged history: changing one changes no
-entry and no client. **A quota refusal writes nothing**, not even a reservation. It returns
+The release row records `compressed_bytes`, the positive decimal string of the sum of the
+submitted Zstd frame lengths. The quota counts every submitted frame, including a frame
+already present in the bucket. A self-certifying scope gets half of each per-scope default.
+Operators set limits in `host.registry.quota`. The registry configuration's last field contains
+scope overrides `[scope,releases,bytes_day,bytes_total,frame]`. Each limit there is a decimal
+string or null to inherit the scope's default. Subject and global genesis limits apply across
+scopes. Changing a quota changes admission policy without altering log entries or clients.
+
+Quota admission uses the committed parent and the scope bind that the batch would log. A change
+to either requires readmission. A quota refusal writes nothing. Private objects from a previously
+admitted attempt may already exist if that attempt lost a race. A refusal returns
 429 with `["quota",budget,limit]`, where `budget` is `releases`, `bytes-day`, `bytes-total`,
 `frame`, `scopes-subject` or `scopes-global`. The compile queue gives each scope a fair share
 of PACK-3 seats; a full queue returns 503 with `Retry-After`.
@@ -571,7 +579,7 @@ right), and the empty tree is SHA-256(empty). Use RFC 6962 tree shape and proof 
 |---|---|
 | Initial scope | `["scope-bind",scope,grants,enrollment_digest,time,auth]` |
 | Scope change | `["scope-rebind",scope,old_generation,grants,time,auth]` |
-| Release | `["release",identity,version,min_hirsel,root,description,source_commit,time,generation,compiler_id,facts_digest,auth]` |
+| Release | `["release",identity,version,min_hirsel,root,description,source_commit,time,generation,compiler_id,facts_digest,compressed_bytes,auth]` |
 | Retirement | `["retire",root,previous_event,reason,message,time,auth]` |
 | Reinstatement | `["reinstate",root,previous_event,message,time,auth]` |
 | Advisory | `["advise",root,previous_event,osv_id,osv_digest,time,auth]` |
