@@ -15,12 +15,10 @@ PROJECTIONS = hcfg.PROJECTIONS
 
 def inputs(root):
     paths = git_paths(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.hcfg')
-    request = {hcfg.projection_key('--auto', data): data.hex()
-               for data in snapshot(root, None, set(paths)).values()}
-    for data in package_manifests(root, staged=True).values():
-        if hcfg.projection_key('--auto', data) not in request:
-            request[hcfg.projection_key('pkg_v1.Package', data)] = data.hex()
-    return request
+    files = snapshot(root, None, set(paths))
+    staged = package_manifests(root, staged=True)
+    return {hcfg.projection_key('--auto', data): data.hex()
+            for data in (*files.values(), *staged.values())}
 
 
 def main():

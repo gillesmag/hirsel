@@ -1348,18 +1348,6 @@ The standalone cascade link binds this `u32` at open. Defaults to 150 millisecon
 
 The standalone cascade link binds this `u32` at open. Defaults to 3,000 milliseconds. Refuses zero. A link restores one encoding after this long without a congestion drop or another change.
 
-<a id="entry-search-k1"></a>
-
-## `entry.search.k1`
-
-Search binds `f64` at the entry. Default: 1.2. Finite, nonnegative term-frequency saturation.
-
-<a id="entry-search-b"></a>
-
-## `entry.search.b`
-
-Search binds `f64` at the entry. Default: 0.75. Document-length normalization in the closed interval from zero to one.
-
 <a id="host-dtls-cookie-bucket-ns"></a>
 
 ## `host.dtls.cookie_bucket_ns`

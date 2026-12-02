@@ -41,6 +41,7 @@ def python_gates(out, call, Raw, reads, root):
                             visibility=["//bench/perf-canary:"], srcs={
         "hirsel": "//:hirsel-cli-bin-hirsel",
         "runtime.a": "//:hirsel-core-rt-archives-host[x86_64]",
+        "store-1.hpkg": "//:toolchain-package-store",
         "link-kit": "//tools/buck2/native-toolchain:kit",
         "llvm": "toolchains//:llvm",
     }))
@@ -78,17 +79,6 @@ def python_gates(out, call, Raw, reads, root):
       "tools/buck2/toolchains/llvm-files": "toolchains//:llvm",
       "tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
       "config-exporter": ":hirsel-config-export-bin-hirsel-config-export"}''')))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-vector-sources", copy=False,
-                            visibility=["//bench/perf-canary:"], srcs={
-        name.removesuffix(".in"): "core/programs/vector/bench/" + name
-        for name in ("hirsel.hcfg.in", "main.hirsel", "reference.hirsel", "score.hirsel")
-    }))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-doc-libraries", copy=False,
-                            visibility=["//bench/perf-canary:"],
-                            srcs=Raw('''{p.removeprefix("core/programs/"): p for p in glob([
-    "core/programs/doc/**/*.hirsel", "core/programs/store/**/*.hirsel",
-    "core/programs/doc/hirsel.hcfg", "core/programs/store/hirsel.hcfg",
-])}''')))
     out.append("\n" + call("filegroup", name="fast-perf-canary-omap-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
                             srcs=Raw('''{p: p for p in glob(["core/core/*.hirsel", "core/std/**/*.hirsel"],
@@ -268,10 +258,7 @@ def python_gates(out, call, Raw, reads, root):
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
     out.append("\n" + call("hirsel_script_test", name="test-doc-constants-self-test",
                            script="tools/doc_constants.py", args=["--self-test"],
-                           data=Raw('glob(["core/programs/store/*.hirsel", "core/programs/store/*.md", '
-                                    '"core/programs/search/*.hirsel", "core/programs/search/*.md", '
-                                    '"core/programs/vector/*.hirsel", "core/programs/vector/*.md", '
-                                    '"core/programs/doc/*.hirsel", "core/programs/doc/*.md"])'),
+                           data=Raw('glob(["core/programs/store/*.hirsel", "core/programs/store/*.md"])'),
                            needs_llvm=False))
     out.append("\n" + call("hirsel_script_test", name="test-release-catalog",
                             script="//tools/toolchain-dist:test_catalog.py",

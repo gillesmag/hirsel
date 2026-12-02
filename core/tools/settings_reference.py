@@ -32,7 +32,7 @@ DECLARATIONS = (
     "core/programs/registry/policy-schema.hirsel", "core/programs/rtp/profile.hirsel",
     "core/programs/runner/runner-place-http.hirsel", "core/programs/runner/runner-room-relay.hirsel",
     "core/programs/runner/runner-trigger-context.hirsel", "core/programs/runner/schedule.hirsel",
-    "core/programs/search/search.hirsel", "core/programs/sframe/settings.hirsel", "core/programs/srtp/replay.hirsel",
+    "core/programs/sframe/settings.hirsel", "core/programs/srtp/replay.hirsel",
     "core/programs/store/store-api-limits.hirsel", "core/programs/store/store-limits.hirsel",
     "core/programs/store/store-settings.hirsel", "core/programs/store/store-stream-slot.hirsel",
     "core/programs/store/store-types.hirsel",
@@ -241,18 +241,6 @@ def record_reference(path, record_name, prefix, owner, boundary="at open", quali
     return "".join(sections).encode()
 
 
-def search_reference():
-    source = declaration("core/programs/search/search.hirsel")
-    record = source.split("pub opaque type Bm25 {", 1)[1].split("}", 1)[0]
-    defaults = source.split("pub fn defaults() -> Bm25 {", 1)[1].split("}", 1)[0]
-    values = dict(re.findall(r"(\w+): ([0-9.]+)", defaults))
-    rows = []
-    for description, name in re.findall(r"/// ([^\n]+)\n\s*(\w+): f64", record):
-        rows.append(f'\n<a id="entry-search-{name}"></a>\n\n## `entry.search.{name}`\n\n'
-                    f'Search binds `f64` at the entry. Default: {values[name]}. {description}\n')
-    return "".join(rows).encode()
-
-
 def setter_reference(path, name, kind, owner, boundary):
     """A setting the owner passes to a `pub fn name(..)` setter documented with `///` lines."""
     source = declaration(path)
@@ -426,7 +414,7 @@ def transport_references():
 
 def operator_reference(compiler, runtime):
     return (generate(compiler, runtime) + store_reference() + store_tool_reference() + stack_reserve_reference()
-            + local_reference() + place_references() + search_reference() + dtls_reference() + replay_reference()
+            + local_reference() + place_references() + dtls_reference() + replay_reference()
             + client_host_reference() + network_reference() + transport_references())
 
 

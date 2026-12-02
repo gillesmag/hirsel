@@ -11,13 +11,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 STD = '("std", Toolchain(package: "std", major: 1, authority: []))'
-DOC = '("doc", Toolchain(package: "doc", major: 1, authority: []))'
 # Package, source fixture, selected entry, toolchain dependencies, ceiling in KiB.
 FIXTURES = (
     ('scalar', None, 'identity', (), 32),
     ('rules', 'core/programs/checkbox_rules/rules.hirsel', 'validate_bit', (), 96),
     ('numbers', 'core/programs/wasm_numbers/numbers.hirsel', 'parse_decimal', (STD,), 128),
-    ('docs', 'crates/hirsel-core-driver/examples/wasm_compute/docs.hirsel', 'apply_patch', (DOC, STD), 726),
 )
 
 
@@ -476,11 +474,22 @@ class SizeRefusal(ValueError):
     """A built compute fixture exceeded its release budget."""
 
 
+def doc_binding():
+    """The Published binding shared by the perf canary and the Wasm checks."""
+    manifest = (ROOT / 'bench/perf-canary/doc/hirsel.hcfg').read_text()
+    binding = re.search(r'        \("doc", Published\([\s\S]*?^        \)\),$', manifest, re.M)
+    if binding is None:
+        raise ValueError('Doc canary manifest lacks its package pin')
+    return binding[0]
+
+
 def check_sizes(compiler, work):
     with tempfile.TemporaryDirectory(prefix='compute-size-', dir=work) as temporary:
         scratch = Path(temporary)
         env = {'PATH': '', 'HOME': str(scratch), 'TMPDIR': str(scratch), 'HIRSEL_JOBS': '1'}
-        for name, source, entry, deps, kib in FIXTURES:
+        documents = ('docs', 'crates/hirsel-core-driver/examples/wasm_compute/docs.hirsel',
+                     'apply_patch', (doc_binding().strip().removesuffix(','), STD), 726)
+        for name, source, entry, deps, kib in (*FIXTURES, documents):
             package = scratch / name
             package.mkdir()
             (package / 'hirsel.hcfg').write_text(

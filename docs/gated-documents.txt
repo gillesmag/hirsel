@@ -24,7 +24,6 @@ core/programs/dns_cloudflare/README.md fences
 core/programs/dns_route53/README.md fences
 core/programs/rtp_jitter/README.md fences
 core/programs/runner/RUNNER-SPEC.md fences
-core/programs/search/README.md fences
 core/programs/store/MODULES.md fences
 core/programs/store/STORE-SPEC.md fences
 crates/hirsel-cli/src/package_add/VERIFICATION.md fences

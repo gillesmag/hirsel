@@ -1,15 +1,12 @@
 # Raw f32 score benchmark
 
 Build the standalone benchmark with a Hirsel driver that supports float SIMD.
-Run these commands from the repository root. The staging directory keeps the
-benchmark outside the bundled package workspace.
+Run these commands from the repository root.
 
 ```sh
 bench_dir=$(mktemp -d)
 trap 'rm -rf "$bench_dir"' EXIT
-cp core/programs/vector/bench/{main,reference,score}.hirsel "$bench_dir/"
-cp core/programs/vector/bench/hirsel.hcfg.in "$bench_dir/hirsel.hcfg"
-hirsel build "$bench_dir" --release --grant Clock --grant Stdout \
+hirsel build bench/perf-canary/vector --release --grant Clock --grant Stdout \
   --set build.root_limit=268435456 -o "$bench_dir/vector-bench"
 "$bench_dir/vector-bench" dot 768 1024 64 1 verify
 "$bench_dir/vector-bench" dot 768 1024 64 1 scalar

@@ -183,7 +183,8 @@ It calls the framed ABI twice with distinct keys. The result checks insertion
 order after replacement and lookup by byte and composite keys after deletion.
 
 For Doc qualification, `stage-doc-matrix.py` stages the law package with its
-installed `doc@1` binding and the `docs` source. Include `docs.apply_patch`
+pinned `hirsel.ai/doc@1` binding and the `docs` source. The toolchain supplies
+`store@1` and vendors the pinned Doc package. Include `docs.apply_patch`
 and the document machine's `docs.restore`, `docs.apply` and `docs.snapshot`
 with the other matrix roots, and `--state hirsel.ai/wasm_laws@1/docs/Document`,
 when generating the SDK. Pass the native golden

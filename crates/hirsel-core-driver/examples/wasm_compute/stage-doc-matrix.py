@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the existing Wasm laws with the installed Doc toolchain package."""
+"""Stage the existing Wasm laws with the pinned Doc package."""
 from pathlib import Path
 import struct
 import sys
@@ -8,6 +8,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT / "tools/tests"))
 from library_root import library_root
+
+sys.path.insert(0, str(ROOT / "tools/toolchain-dist"))
+from compute_smoke import doc_binding
 
 
 def native_frames(golden):
@@ -33,8 +36,8 @@ def stage(work, golden):
     end_sources = '"matrix_law")],'
     assert source.count(end_sources) == 1
     source = source.replace(end_sources, '"matrix_law"), ("docs.hirsel", "docs")],')
-    source = source.replace('    dependencies: [\n', '    dependencies: [\n'
-                            '        ("doc", Toolchain(package: "doc", major: 1, authority: [])),\n', 1)
+    source = source.replace('    dependencies: [\n',
+                            '    dependencies: [\n' + doc_binding() + '\n', 1)
     docs = (HERE / "docs.hirsel").read_text()
     if golden is not None:
         docs += "\n" + (HERE / "doc_law.hirsel").read_text() + native_frames(golden)

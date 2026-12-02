@@ -11,7 +11,7 @@ everything it binds is read offline and never fetched.
 
 With --add, `hirsel add SOURCE ADD-ARGS` first binds SOURCE in a copy of core/programs/PACKAGE,
 checking that package's closure as for any package; the tool writes the bound manifest back and
-`hirsel lock` records the pin in the workspace lock. Then the tool resolves every pin of the
+`hirsel lock` records the pin in its workspace lock. Then the tool resolves every pin of the
 in-tree manifests in one scratch cohort, fetching through CACHE what
 HIRSEL does not vendor already, and replaces core/vendor with `hirsel vendor`'s store of that
 cohort. HIRSEL must be a compiler that runs without the new pins: an installed release, or one
@@ -31,6 +31,8 @@ import hcfg
 
 PROGRAMS = ROOT / "core/programs"
 VENDOR = ROOT / "core/vendor"
+REGISTRY = PROGRAMS / "registry"
+DOC_CANARY = ROOT / "bench/perf-canary/doc"
 
 
 class PinError(Exception):
@@ -61,8 +63,13 @@ def toolchain_manifests(compiler):
 def pins(compiler):
     """Each pinned identity `(package, major)` with its root, refusing two roots for one."""
     found = {}
-    for manifest in toolchain_manifests(compiler):
-        package = hcfg.read(manifest, "pkg_v1.Package", compiler)
+    registry_manifest = REGISTRY / "hirsel.hcfg"
+    registry = hcfg.read(registry_manifest, "pkg_v1.Workspace", compiler)
+    manifests = toolchain_manifests(compiler) + [DOC_CANARY / "hirsel.hcfg"]
+    manifests += [REGISTRY / member / "hirsel.hcfg" for member in registry["members"]]
+    packages = [(manifest, hcfg.read(manifest, "pkg_v1.Package", compiler)) for manifest in manifests]
+    packages.append((registry_manifest, hcfg.option(registry["root_package"])))
+    for manifest, package in packages:
         for alias, binding in package["dependencies"]:
             if binding["case"] != "Published":
                 continue
@@ -112,12 +119,13 @@ def main(argv):
             shutil.copytree(PROGRAMS / package, alone)
             run([compiler, "add", *source, *store], cwd=alone)
             shutil.copyfile(alone / "hirsel.hcfg", PROGRAMS / package / "hirsel.hcfg")
-            run([compiler, "lock", PROGRAMS, *store])
+            run([compiler, "lock", PROGRAMS / package, *store])
         pinned = pins(compiler)
         if not pinned:
             shutil.rmtree(VENDOR, ignore_errors=True)
             return
-        run([compiler, "fetch", PROGRAMS, "--locked", *store])
+        for workspace in (PROGRAMS, REGISTRY, DOC_CANARY):
+            run([compiler, "fetch", workspace, "--locked", *store])
         work = scratch / "cohort"
         cohort(work, pinned)
         run([compiler, "lock", ".", *store], cwd=work)

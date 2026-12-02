@@ -57,12 +57,14 @@ def source_violations(source, modules):
 
 
 def package_manifests(root, staged=False):
+    package_roots = (PROGRAMS, PROGRAMS / 'registry')
     if staged:
         paths = git_paths(root, 'ls-files', '-z', '--', str(PROGRAMS))
-        manifest_paths = {path for path in paths if Path(path).parent.parent == PROGRAMS
+        manifest_paths = {path for path in paths if Path(path).parent.parent in package_roots
                           and Path(path).name == 'hirsel.hcfg'}
     else:
-        manifest_paths = {str(path.relative_to(root)) for path in (root / PROGRAMS).glob('*/hirsel.hcfg')}
+        manifest_paths = {str(path.relative_to(root)) for base in package_roots
+                          for path in (root / base).glob('*/hirsel.hcfg')}
     revision = ':0' if staged else None
     manifests = snapshot(root, revision, manifest_paths)
     if missing := manifest_paths - manifests.keys():
@@ -77,8 +79,12 @@ def violations(root, staged=False):
     qualified = {}
     source_paths = set()
     for path, data in sorted(package_manifests(root, staged).items()):
-        manifest = hcfg.projected(path, 'pkg_v1.Package', projections=projections,
-                                  input_bytes=data)['value']
+        document = hcfg.projected(path, '--auto', projections=projections, input_bytes=data)
+        manifest = document['value']
+        if document['root'] == 'pkg_v1.Workspace':
+            manifest = hcfg.option(manifest['root_package'])
+            if manifest is None:
+                continue
         package = manifest['name']
         sources = dict(manifest['sources'])
         test_sources = dict((hcfg.option(manifest['tests']) or {}).get('sources', []))

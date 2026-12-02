@@ -66,6 +66,7 @@ genrule(
         "$work/hirsel" core-product --install "$OUT"
         "$work/hirsel" std-product --install "$OUT" --target x86_64-unknown-linux-gnu \
             --runtime "$SRCDIR/tools/runtime.a" --link-kit "$SRCDIR/tools/link-kit"
+        cp "$SRCDIR/tools/store-1.hpkg" "$OUT/core-packages/store-1.hpkg"
     """.format(NATIVE_TOOLS_REQUEST[0]),
     out = "native-tools",
     exec_compatible_with = [budget_constraint(pool_budget_name(*NATIVE_TOOLS_REQUEST))],
@@ -75,16 +76,14 @@ genrule(
 genrule(
     name = "doc-image",
     srcs = {
-        "programs": "//:fast-perf-canary-doc-libraries",
         "bench/main.hirsel": "doc/main.hirsel",
         "bench/hirsel.hcfg": "doc/hirsel.hcfg",
-        "hirsel.hcfg": "doc/workspace.hcfg",
+        "bench/hirsel.lock": "doc/hirsel.lock",
     },
     cmd = WORK_SH + """
-        cp -RL "$SRCDIR/programs/." "$work"
-        cp -RL "$SRCDIR/bench" "$SRCDIR/hirsel.hcfg" "$work"
+        cp -RL "$SRCDIR/bench" "$work"
         export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
-        "$(location :native-tools)/hirsel" build "$work/bench" --release \
+        "$(location :native-tools)/hirsel" build "$work/bench" --release --frozen \
             --grant Clock --grant Stdout --dir . --set build.root_limit=268435456 \
             --store "$work/store-cache" -o "$OUT"
     """,
@@ -212,12 +211,26 @@ genrule(
     remote = True,
 )
 
+filegroup(
+    name = "vector-sources",
+    copy = False,
+    srcs = {
+        file: "vector/" + file
+        for file in ["hirsel.hcfg", "main.hirsel", "reference.hirsel", "score.hirsel", "score_law.hirsel"]
+    },
+)
+
 genrule(
     name = "vector-image",
-    srcs = {"source": "//:fast-perf-canary-vector-sources"},
+    srcs = {"source": ":vector-sources"},
     cmd = WORK_SH + """
         cp -RL "$SRCDIR/source" "$work/source"
         export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        # Cranelift embeds the slab host's absolute path in the test executable's shebang.
+        test_cache=`mktemp -d /tmp/hirsel-vector.XXXXXX`
+        trap 'rm -rf "$work" "$test_cache"' EXIT
+        XDG_CACHE_HOME="$test_cache" "$(location :native-tools)/hirsel" test "$work/source" \
+            --backend cranelift,llvm --store "$work/store"
         "$(location :native-tools)/hirsel" build "$work/source" --release \
             --grant Clock --grant Stdout --set build.root_limit=268435456 \
             --store "$work/store" -o "$OUT"

@@ -1,0 +1,25 @@
+# hirsel.lock: written by hirsel; do not edit.
+version = 2
+
+[[package]]
+id = "hirsel.ai/doc@1"
+version = "1.0.0"
+root = "sha256:5114c51098574499fd057cba524ea48bda5c8cd51a6640067d32e77e150b35e1"
+source = "git:https://github.com/hirsel-lang/doc#6ec44f1a55398094c5fadcfb3f3ee0793e1d95a6"
+edges = ["std@1", "store@1"]
+
+[[package]]
+id = "local/docbench@1"
+version = "1.0.0"
+source = "member:."
+edges = ["hirsel.ai/doc@1", "std@1"]
+
+[[package]]
+id = "std@1"
+source = "toolchain"
+edges = []
+
+[[package]]
+id = "store@1"
+source = "toolchain"
+edges = ["std@1"]

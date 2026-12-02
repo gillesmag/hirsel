@@ -28,20 +28,15 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PROGRAMS = ('core/programs/store', 'core/programs/search', 'core/programs/vector',
-            'core/programs/doc')
+PROGRAMS = ('core/programs/store',)
 SPEC = 'core/programs/store/STORE-SPEC.md'
 FORMAT = 'core/programs/store/STORE-FORMAT.md'
-SEARCH = 'core/programs/search/README.md'
-VECTOR = 'core/programs/vector/README.md'
-DOC = 'core/programs/doc/README.md'
 KINDS = 'core/programs/store/store-manifest-support.hirsel'
 STREAM = 'core/programs/store/store-stream-frames.hirsel'
 LIMITS = 'core/programs/store/store-limits.hirsel'
 LAYOUT = 'core/programs/store/page_layout.hirsel'
 MANIFEST = 'core/programs/store/store-manifest.hirsel'
 PLANNER = 'core/programs/store/store-planner.hirsel'
-IVF = 'core/programs/vector/ivf.hirsel'
 
 
 def kind(arm, *more):
@@ -127,22 +122,7 @@ ROWS = (
            'least {} bytes or the whole object, and at most {} bytes',
      [('core/programs/store/store-tiered-ranges.hirsel', name)
       for name in ('TIERED_GET_MIN', 'TIERED_GET_MAX', 'TIERED_GET_MIN', 'TIERED_GET_MAX')]),
-    (VECTOR, '`dims` above {} once padded to a power of two', [(IVF, 'MAX_PADDED')]),
-    (VECTOR, "sign bits, packed {} vectors to a block", [(IVF, 'BATCH')]),
-    (VECTOR, "each block's sign plane, {} vectors at a time.", [(IVF, 'BATCH')]),
-    (VECTOR, 'Centroids are trained once, by {} rounds of k-means', [(IVF, 'TRAIN_ROUNDS')]),
-    (VECTOR, '`{} · clusters` rows sampled', [(IVF, 'TRAIN_ROWS')]),
-    (VECTOR, "RaBitQ's error bound (ε0 = {})", [(IVF, 'EPSILON0')]),
-    (VECTOR, 'whose bound cannot beat the {} · k best', [(IVF, 'RERANK')]),
-    (VECTOR, 'Reranks the {} · k best estimates exactly', [(IVF, 'RERANK')]),
-    (VECTOR, 'and fetches up to {} · k source rows', [(IVF, 'RERANK')]),
-    (SEARCH, 'Defaults are `k1 = {}` and `b = {}`.',
-     [('core/programs/search/search.hirsel', 'defaults.k1'),
-      ('core/programs/search/search.hirsel', 'defaults.b')]),
-    (DOC, 'The maximum depth is {} containers.', [('core/programs/doc/wire.hirsel', 'MAX_DEPTH')]),
-    (DOC, 'The default caps are {} postings, {} encoded bytes per term and {} total per row.',
-     [('core/programs/doc/terms.hirsel', f'term_limits.{field}')
-      for field in ('terms', 'term_bytes', 'total_bytes')]),
+
 )
 
 NUMBER = r'(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s[KMG]iB\b)?'
@@ -389,8 +369,7 @@ def self_test():
             return 1
         for path, old, new, row in (
                 ('core/programs/store/store-tiered-ranges.hirsel', 'TIERED_GET_MIN: u64 = 131072',
-                 'TIERED_GET_MIN: u64 = 65536', SPEC),
-                (IVF, 'RERANK: u64 = 10', 'RERANK: u64 = 12', VECTOR)):
+                 'TIERED_GET_MIN: u64 = 65536', SPEC),):
             file = copy / path
             text = file.read_text(encoding='utf-8')
             line = text[:text.index(old)].count('\n') + 1

@@ -143,7 +143,7 @@ TEST_DATA = {
         "crates/hirsel-cli/src/package_add/VERIFICATION.md", "core/programs/acme/README.md", "core/programs/auth/README.md",
         "core/programs/dns_cloudflare/README.md", "core/programs/dns_route53/README.md",
         "core/programs/rtp_jitter/README.md",
-        "core/programs/runner/RUNNER-SPEC.md", "core/programs/search/README.md",
+        "core/programs/runner/RUNNER-SPEC.md",
         "core/programs/store/MODULES.md", "core/programs/store/STORE-SPEC.md",
     ],
     "hirsel-core-program-tests-test-cranelift_source": ["core/front/**", "core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],

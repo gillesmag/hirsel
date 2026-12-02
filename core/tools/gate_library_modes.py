@@ -373,7 +373,7 @@ def main():
 
         def test_a_copied_bundle_supplies_the_toolchain_packages_to_a_program_outside_the_repo(self):
             # The shipped toolchain supplies webrtc_sfu@1, turn@1, sframe@1, media_record@1,
-            # platform@1, search@1 and mcp@1, with every package they bind, from
+            # platform@1 and mcp@1, with every package they bind, from
             # core-packages/: a program bound to them by toolchain major builds natively from a
             # copied prefix with no checkout, no environment variable and no tool on PATH.
             bundle = Path(os.environ['HIRSEL_TOOLCHAIN_BUNDLE']).resolve()
@@ -408,7 +408,6 @@ def main():
         ("webrtc_sfu", Toolchain(package: "webrtc_sfu", major: 1, authority: [])),
         ("turn", Toolchain(package: "turn", major: 1, authority: [])),
         ("platform", Toolchain(package: "platform", major: 1, authority: [])),
-        ("search", Toolchain(package: "search", major: 1, authority: [])),
         ("mcp", Toolchain(package: "mcp", major: 1, authority: [])),
         ("sframe", Toolchain(package: "sframe", major: 1, authority: [])),
         ("media_record", Toolchain(package: "media_record", major: 1, authority: [])),
@@ -422,16 +421,6 @@ def main():
                     '    }\n'
                     '    if !platform.launcher.grants_empty(platform.launcher.no_grants()) || list.len(mcp.client.versions()) == 0 {\n'
                     '        return Error(Exit(status: 4))\n'
-                    '    }\n'
-                    '    let mut texts: List[String] = list.new()\n'
-                    '    list.push(mut texts, string.from("red fox"))\n'
-                    '    list.push(mut texts, string.from("blue whale"))\n'
-                    '    let mut keys = 0u64\n'
-                    '    for hit in search.rank(texts, string.from("whale"), search.defaults()) {\n'
-                    '        keys = keys + hit.key + 1u64\n'
-                    '    }\n'
-                    '    if keys != 2u64 {\n'
-                    '        return Error(Exit(status: 5))\n'
                     '    }\n'
                     # RFC 9605 section 4.3: a KID of 256 takes two bytes after the config byte, and
                     # a CTR of 5 fits in the config byte.

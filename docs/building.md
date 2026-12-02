@@ -48,9 +48,9 @@ and `runner@1`, and the WebRTC stack, `webrtc_sfu@1` with `turn@1`, `dtls@1`, `s
 `moq@1` ([Media over QUIC](spec/moq.md)); the media packages `sframe@1`
 (end-to-end media encryption, [SFrame](spec/sframe.md)), `media_container@1` (Ogg, WebM and
 MP4 framing) and `media_record@1` (the [room recorder](spec/webrtc.md#rtc-9-recording)); and
-`platform@1`, `search@1` and `mcp@1`.
+`platform@1` and `mcp@1`.
 
-Your program binds a bundled library by major version in `hirsel.hcfg`, for example `("webrtc_sfu", Toolchain(package: "webrtc_sfu", major: 1, authority: []))` in `dependencies`. The installed prefix supplies every transitive dependency it binds, so projects outside this repository build against `store@1`, `runner@1`, the WebRTC stack, QUIC, platform, search, and MCP without extra setup. Add [`hirsel.ai/cli`](https://github.com/hirsel-lang/cli) as a package dependency.
+Your program binds a bundled library by major version in `hirsel.hcfg`, for example `("webrtc_sfu", Toolchain(package: "webrtc_sfu", major: 1, authority: []))` in `dependencies`. The installed prefix supplies every transitive dependency it binds, so projects outside this repository build against `store@1`, `runner@1`, the WebRTC stack, QUIC, platform, and MCP without extra setup. Add [`hirsel.ai/cli`](https://github.com/hirsel-lang/cli) as a package dependency.
 
 See section 2 of [Packages](spec/packages.md). `buck2 build //:hirsel-toolchain` packs
 each one from its directory under `core/programs/`, binding its dependencies by major.

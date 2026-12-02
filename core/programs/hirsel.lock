@@ -44,12 +44,6 @@ source = "member:dns_route53"
 edges = ["std@1"]
 
 [[package]]
-id = "doc@1"
-version = "1.0.0"
-source = "member:doc"
-edges = ["std@1", "store@1"]
-
-[[package]]
 id = "dtls@1"
 version = "1.0.0"
 source = "member:dtls"
@@ -105,18 +99,6 @@ source = "git:https://github.com/hirsel-lang/h2#07414a3aa4233640c3cd84220f0489bc
 edges = ["std@1"]
 
 [[package]]
-id = "hirsel.ai/registry@1"
-version = "1.0.0"
-source = "member:registry"
-edges = ["hirsel.ai/registry_auth@1", "hirsel.ai/tlog@1", "mcp@1", "search@1", "std@1", "store@1"]
-
-[[package]]
-id = "hirsel.ai/registry_auth@1"
-version = "1.0.0"
-source = "member:registry_auth"
-edges = ["hirsel.ai/ssh@1", "std@1"]
-
-[[package]]
 id = "hirsel.ai/replay_receive_laws@1"
 version = "1.0.0"
 source = "member:replay_receive_laws"
@@ -135,13 +117,6 @@ source = "member:shadow_log"
 edges = ["std@1", "store@1"]
 
 [[package]]
-id = "hirsel.ai/ssh@1"
-version = "1.0.1"
-root = "sha256:a88a6d53e9963a5257e45a71d2ab74396b82203d0bb2a1730869e7abd4851f64"
-source = "git:https://github.com/hirsel-lang/ssh#406e118b81fae75783e9f80228009e69e450afcc"
-edges = ["std@1"]
-
-[[package]]
 id = "hirsel.ai/store_archive_tool@1"
 version = "1.0.0"
 source = "member:store-archive-tool"
@@ -152,12 +127,6 @@ id = "hirsel.ai/store_crash@1"
 version = "1.0.0"
 source = "member:store-crash"
 edges = ["hirsel.ai/runner_fixtures@1", "jwtbind@1", "platform@1", "runner@1", "std@1", "store@1"]
-
-[[package]]
-id = "hirsel.ai/tlog@1"
-version = "1.0.0"
-source = "member:tlog"
-edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/wasm_laws@1"
@@ -274,12 +243,6 @@ source = "member:runner"
 edges = ["hirsel.ai/h2@4", "std@1", "store@1"]
 
 [[package]]
-id = "search@1"
-version = "1.0.0"
-source = "member:search"
-edges = ["std@1", "store@1", "vector@1"]
-
-[[package]]
 id = "sframe@1"
 version = "1.0.0"
 source = "member:sframe"
@@ -325,12 +288,6 @@ id = "turn@1"
 version = "1.0.0"
 source = "member:turn"
 edges = ["std@1", "stun_ice@1"]
-
-[[package]]
-id = "vector@1"
-version = "1.0.0"
-source = "member:vector"
-edges = ["std@1", "store@1"]
 
 [[package]]
 id = "webrtc_sfu@1"
