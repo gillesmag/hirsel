@@ -63,3 +63,9 @@ fn captured_callbacks_use_current_descriptors() {
     ));
     assert!(failures.is_empty(), "{failures:?}");
 }
+
+#[test]
+fn written_anchor_activation_refusals() {
+    let path = root().join("cases/body/callable-written-anchor-activation-refused.hirsel");
+    assert_eq!(run_case(&path), Vec::<String>::new());
+}

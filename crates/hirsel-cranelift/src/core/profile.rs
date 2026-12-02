@@ -8,7 +8,7 @@ pub trait Observer {
     type Span;
     fn enter(&self, stage: &'static str) -> Self::Span;
     /// Compile `context`, the body of `object`'s `function`, for `isa`. A dev
-    /// body whose single-pass frame passes FAIL-17's ceiling is compiled a
+    /// body with a large spill area or a frame past FAIL-17's ceiling is compiled a
     /// second time, with the backtracking allocator; the last compilation is
     /// the one defined.
     fn compile(

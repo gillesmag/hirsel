@@ -138,7 +138,7 @@ pub(super) struct Tables<'a> {
     observe_charge: bool,
     debug: bool,
     c_abi: CAbi,
-    /// The backtracking ISA a dev body past FAIL-17's ceiling recompiles with.
+    /// The backtracking ISA used to compact a large single-pass frame.
     fallback: Option<&'a dyn cranelift_codegen::isa::TargetIsa>,
     unwind: std::cell::RefCell<crate::unwind::Unwind>,
     site_symbols: std::cell::RefCell<std::collections::HashMap<ItemId, cranelift_module::DataId>>,
@@ -174,7 +174,7 @@ pub fn allocator_counts() -> [u64; 2] {
 
 /// Compile `context` as `object`'s `function` and define it. Dev objects
 /// compile with the single-pass allocator, which gives each spilled value
-/// its own stack home; a body whose frame then passes FAIL-17's ceiling is
+/// its own stack home. A body with a large spill area or an oversized frame is
 /// compiled again with `fallback`, the backtracking allocator, which reuses
 /// homes across disjoint ranges. The choice is a function of the body alone,
 /// so an object is the same bytes in every build.
@@ -196,23 +196,37 @@ fn define(
             .buffer
             .frame_layout()
             .expect("Cranelift emits frame layout");
-        u64::from(layout.frame_to_fp_offset) + 16
+        let slots_end = context
+            .func
+            .sized_stack_slots
+            .iter()
+            .map(|(slot, data)| layout.stackslots[slot].offset + data.size)
+            .max()
+            .unwrap_or(0);
+        (
+            u64::from(layout.frame_to_fp_offset) + 16,
+            layout.frame_to_fp_offset - slots_end,
+        )
     };
     let ceiling = hirsel_core_layout::stack::FRAME_CEILING;
     observer
         .compile(object, function, object.isa(), context)
         .map_err(error)?;
-    let mut size = frame(context);
+    let (mut size, above_slots) = frame(context);
     if let Some(fallback) = fallback {
         SINGLE_PASS.fetch_add(1, Relaxed);
-        if size > ceiling {
+        // Single-pass gives each value live across a block boundary a spill
+        // home, even when earlier homes are dead. Compact a frame when the
+        // spills and saved registers alone exceed the small-leaf budget. A recursive caller can
+        // exhaust its task stack well below the limit for one frame.
+        if size > ceiling || u64::from(above_slots) > c::STACK_LEAF_SLOT_BYTES {
             FALLBACKS.fetch_add(1, Relaxed);
             // At opt_level none the passes before lowering are idempotent,
             // so this is the backtracking compilation of the same body.
             observer
                 .compile(object, function, fallback, context)
                 .map_err(error)?;
-            size = frame(context);
+            size = frame(context).0;
         }
     }
     if size > ceiling {

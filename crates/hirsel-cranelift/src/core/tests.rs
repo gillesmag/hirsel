@@ -178,6 +178,17 @@ fn sequential_step_checks_reuse_the_native_frame() {
     assert!(frame <= 256, "sequential Steps reserved {frame} bytes");
 }
 
+#[test]
+fn dev_spill_slots_are_reused_below_the_frame_ceiling() {
+    let frames = step_chain_frames("f64", 64, 10, false);
+    let [single_pass, compact] = &frames[..] else {
+        panic!("expected both allocation passes: {frames:?}");
+    };
+    assert!(*single_pass > c::STACK_LEAF_SLOT_BYTES);
+    assert!(*single_pass < hirsel_core_layout::stack::FRAME_CEILING);
+    assert!(*compact <= 2048, "live accumulators fit in {compact} bytes");
+}
+
 /// Bug: a dev body whose single-pass frame passes FAIL-17's ceiling is
 /// refused, or defined past the ceiling, instead of being recompiled with
 /// the backtracking allocator.

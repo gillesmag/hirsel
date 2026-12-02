@@ -1,0 +1,21 @@
+// expect: refuse OWN-21 at 6:9
+// expect: cause OWN-21 at 6:9 from 4:13
+fn swap_in(n: List[u64], m: List[u64]) -> u64 {
+    let mut p: (scoped fn(u64) -> u64) in n = scoped fn(x: u64) -> u64 { list.len(n) + x }
+    let change = scoped fn() {
+        p = scoped fn(x: u64) -> u64 { list.len(m) + x }
+    }
+    change()
+    p(1)
+}
+
+// expect: refuse OWN-10 at 19:5
+// expect: cause OWN-10 at 19:5 from 15:16
+fn inner(take m: List[u64]) -> u64 {
+    let mut p: (scoped fn(u64) -> u64) in m = fn(x: u64) -> u64 { x }
+    let change = scoped fn() {
+        p = scoped fn(x: u64) -> u64 { let _ = list.push(mut m, x); x }
+    }
+    change()
+    p(1)
+}
