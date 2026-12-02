@@ -34,10 +34,14 @@ jobs:
       mac_reason: ${{ steps.plan.outputs.mac_reason }}
       mac_driver_inputs_reason: ${{ steps.plan.outputs.mac_driver_inputs_reason }}
       mac_driver_build_reason: ${{ steps.plan.outputs.mac_driver_build_reason }}
+      packed_places_reason: ${{ steps.plan.outputs.packed_places_reason }}
       mac_driver_reason: ${{ steps.plan.outputs.mac_driver_reason }}
       mac_compute_reason: ${{ steps.plan.outputs.mac_compute_reason }}
       nightly_cross_reason: ${{ steps.plan.outputs.nightly_reason }}
       nightly_native_reason: ${{ steps.plan.outputs.nightly_reason }}
+      ios_inputs_reason: ${{ steps.plan.outputs.ios_inputs_reason }}
+      ios_simulator_reason: ${{ steps.plan.outputs.ios_simulator_reason }}
+      ios_comparison_reason: ${{ steps.plan.outputs.ios_comparison_reason }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: ${{ github.event.schedule == '30 3 * * *' }}
@@ -48,6 +52,7 @@ jobs:
         env:
           CONTROL: ${{ inputs.control || 'none' }}
           EVENT: ${{ github.event_name }}
+          PACKED_PLACES: ${{ inputs.packed_places || false }}
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           {
@@ -59,16 +64,28 @@ jobs:
                 echo 'mac_driver_build_reason=The platform negative control needs no driver binaries.'
                 echo 'mac_compute_reason=The platform negative control needs no compute toolchain.'
                 echo 'mac_driver_reason=The platform negative control exercises the Mac laws job.'
+                echo 'ios_inputs_reason=The platform negative control needs no Apple embed packages.'
+                echo 'ios_simulator_reason=The platform negative control needs no iOS simulator run.'
+                echo 'ios_comparison_reason=The platform negative control needs no iOS comparison run.'
                 ;;
               unexplained-skip)
                 echo 'mac_reason=The aggregator negative control skips the Linux image build.'
                 echo 'mac_driver_inputs_reason=The aggregator negative control needs no driver fixtures.'
                 echo 'mac_driver_build_reason=The aggregator negative control needs no driver binaries.'
                 echo 'mac_compute_reason=The aggregator negative control needs no compute toolchain.'
+                echo 'ios_inputs_reason=The aggregator negative control needs no Apple embed packages.'
+                echo 'ios_simulator_reason=The aggregator negative control needs no iOS simulator run.'
+                echo 'ios_comparison_reason=The aggregator negative control needs no iOS comparison run.'
                 ;;
             esac
+            if [[ "$EVENT" != workflow_dispatch || "$PACKED_PLACES" != true || "$CONTROL" != none ]]; then
+              echo 'packed_places_reason=Dormant packed Places measurement runs only when requested on manual dispatch.'
+            fi
             if [[ "$EVENT" != workflow_dispatch ]]; then
               echo 'mac_compute_reason=The freestanding Wasm toolchain is qualified on manual runs.'
+            fi
+            if [[ "$CONTROL" == none && "$EVENT" != schedule && "$EVENT" != workflow_dispatch ]]; then
+              echo 'ios_comparison_reason=iOS counter host comparison runs only on scheduled or manual runs.'
             fi
             if [[ "$SCHEDULE" == '30 3 * * *' ]]; then
               echo 'cross_reason=Mac laws run separately from the nightly corpus comparison.'
@@ -263,8 +280,8 @@ jobs:
 
   packed_places:
     name: Measure dormant packed Places on Apple Silicon
-    needs: mac_driver_inputs
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.packed_places }}
+    needs: [plan, mac_driver_inputs]
+    if: ${{ needs.plan.outputs.packed_places_reason == '' }}
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -503,7 +520,8 @@ jobs:
 
   ios_inputs:
     name: Build Apple embed packages on Linux
-    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.control || 'none') == 'none' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.ios_inputs_reason == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -528,8 +546,8 @@ jobs:
 
   ios_simulator:
     name: Qualify Swift embed on iOS simulator and macOS
-    needs: ios_inputs
-    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.control || 'none') == 'none' }}
+    needs: [plan, ios_inputs]
+    if: ${{ needs.plan.outputs.ios_simulator_reason == '' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -573,8 +591,8 @@ jobs:
 
   ios_comparison:
     name: Measure both iOS counter hosts
-    needs: ios_inputs
-    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.control || 'none') == 'none' }}
+    needs: [plan, ios_inputs]
+    if: ${{ needs.plan.outputs.ios_comparison_reason == '' }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -603,7 +621,7 @@ jobs:
 
   aggregate:
     name: Strict Mac CI result
-    needs: [plan, cross, mac, mac_driver_inputs, mac_driver_build, mac_driver, mac_compute, nightly_cross, nightly_native]
+    needs: [plan, cross, mac, mac_driver_inputs, mac_driver_build, packed_places, mac_driver, mac_compute, nightly_cross, nightly_native, ios_inputs, ios_simulator, ios_comparison]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2

@@ -3,18 +3,10 @@
 
 import json
 import os
+from pathlib import Path
+import re
 
-JOBS = {
-    "plan": "planner",
-    "cross": "Linux image build",
-    "mac": "Mac checks",
-    "mac_driver_inputs": "Mac driver fixtures",
-    "mac_driver_build": "Native Mac driver build",
-    "mac_driver": "Native Mac driver unittests",
-    "mac_compute": "Mac freestanding Wasm toolchain",
-    "nightly_cross": "nightly Linux corpus",
-    "nightly_native": "nightly cross/native comparison",
-}
+WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/mac-ci.yml"
 MAC_STEPS = {
     "platform": "Host platform assertion",
     "download": "Linux artifact download",
@@ -25,6 +17,57 @@ MAC_STEPS = {
     "laws": "Native backend laws",
     "hygiene": "Mac hygiene",
 }
+
+
+def parse_workflow(path=WORKFLOW):
+    """Derive every non-aggregate job (id -> display name) and aggregate.needs from mac-ci.yml."""
+    jobs = {}
+    aggregate_needs = None
+    in_jobs = False
+    current_job = None
+    reading_needs_list = False
+    for raw in Path(path).read_text(encoding="utf-8").splitlines():
+        line = raw.rstrip()
+        if not line or line.lstrip().startswith("#"):
+            continue
+        if not raw.startswith(" "):
+            in_jobs = (line == "jobs:")
+            current_job = None
+            reading_needs_list = False
+            continue
+        if not in_jobs:
+            continue
+        if raw.startswith("  ") and not raw.startswith("   ") and line.endswith(":"):
+            current_job = line.strip()[:-1]
+            reading_needs_list = False
+            jobs[current_job] = current_job
+            continue
+        if current_job is None:
+            continue
+        if reading_needs_list:
+            if raw.startswith("      - "):
+                aggregate_needs.append(raw[8:].strip().strip("'\""))
+                continue
+            reading_needs_list = False
+        if raw.startswith("    name:"):
+            label = raw.split(":", 1)[1].strip().strip("'\"")
+            label = re.sub(r"\s*\(\$\{\{.*?\}\}\)\s*$", "", label)
+            jobs[current_job] = label
+        elif current_job == "aggregate" and raw.startswith("    needs:"):
+            rest = raw.split(":", 1)[1].strip()
+            if not rest:
+                aggregate_needs = []
+                reading_needs_list = True
+            elif rest.startswith("[") and rest.endswith("]"):
+                aggregate_needs = [item.strip().strip("'\"") for item in rest[1:-1].split(",") if item.strip()]
+            else:
+                aggregate_needs = [rest.strip("'\"")]
+    if "aggregate" not in jobs:
+        raise ValueError(f"{path}: missing aggregate job")
+    if not aggregate_needs:
+        raise ValueError(f"{path}: aggregate job has no needs")
+    del jobs["aggregate"]
+    return jobs, aggregate_needs
 
 
 def failed_mac_steps(outputs):
@@ -41,11 +84,21 @@ def failed_mac_steps(outputs):
     return failures
 
 
-def aggregate(jobs):
+def aggregate(jobs, *, workflow=WORKFLOW):
+    workflow_jobs, aggregate_needs = parse_workflow(workflow)
     reasons = jobs.get("plan", {}).get("outputs", {})
     failures = {}
     rows = []
-    for job, label in JOBS.items():
+    omitted = [job for job in workflow_jobs if job not in aggregate_needs]
+    unknown = [job for job in aggregate_needs if job not in workflow_jobs]
+    if omitted or unknown:
+        parts = []
+        if omitted:
+            parts.append(f"omits {', '.join(omitted)}")
+        if unknown:
+            parts.append(f"names unknown {', '.join(unknown)}")
+        failures["mac-workflow-needs"] = f"aggregate.needs {'; '.join(parts)}."
+    for job, label in workflow_jobs.items():
         state = jobs.get(job, {})
         result = state.get("result", "missing")
         reason = reasons.get(f"{job}_reason", "").strip()
