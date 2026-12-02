@@ -368,6 +368,7 @@ export_file(name = "defs.bzl", mode = "reference", visibility = ["PUBLIC"])
 # Production request functions exercised by the launcher tool test.
 [export_file(name = source, src = source, mode = "reference", visibility = ["PUBLIC"]) for source in [
     "platforms.bzl",
+    "pool_execution.bzl",
     "test_requirements.bzl",
     "test_sizes.bzl",
     "exec_sizes.bzl",

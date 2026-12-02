@@ -771,7 +771,7 @@ def first_party(meta: dict, fixture_deps) -> str:
                                        "HIRSEL_TEST_NATIVE_ENVIRONMENT": "//tools/buck2/native-toolchain:environment.tsv",
                                        "HIRSEL_TEST_PRIVATE_NATIVE_INPUTS": "//tools/buck2:private_native_inputs.py",
                                        **{f"HIRSEL_TEST_{name.upper()}": f"//tools/buck2:{name}.bzl"
-                                          for name in ("platforms", "test_requirements", "test_sizes", "exec_sizes")}}))
+                                          for name in ("platforms", "test_sizes", "exec_sizes", "pool_execution")}}))
     out.append("\n" + call("hirsel_script_test", name="gate-native-toolchain-pin", script="tools/native-toolchain/check",
                             data=Raw(f"glob({starlark(['tools/native-toolchain/llvm-23.lock', 'tools/native-toolchain/llvm_lock.py', 'tools/native-toolchain/check', 'tools/native-toolchain/fixtures/**', 'Cargo.lock'], 4)})")))
     return "".join(out)
@@ -966,11 +966,11 @@ def main() -> int:
     parser.add_argument("--strict-production-features", action="store_true",
                         help="fail on every production test feature, including the explicitly recorded baseline leaks")
     args = parser.parse_args()
+    prepare.configure_test_executor(ROOT)
     if prepare.is_remote(ROOT / ".buckconfig.local"):
         from remote_prepare import sync
         return sync(args, sys.argv[1:])
     apple_records.sync(ROOT, args.check)
-    prepare.configure_test_executor(ROOT)
     if not REINDEER.is_file():
         raise SystemExit("Reindeer is missing. Run `python3 tools/buck2/prepare.py`.")
     parts = generated.stale(ROOT) if args.if_stale or args.check else list(generated.PARTS)

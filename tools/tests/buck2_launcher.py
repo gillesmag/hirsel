@@ -89,7 +89,7 @@ class CpuRequests(unittest.TestCase):
     def platforms(self, mode, priority=None):
         source_dir = ROOT / 'tools/buck2'
         paths = {name: Path(os.environ.get('HIRSEL_TEST_' + name.upper(), source_dir / (name + '.bzl')))
-                 for name in ('platforms', 'test_requirements', 'test_sizes', 'exec_sizes')}
+                 for name in ('platforms', 'test_sizes', 'exec_sizes', 'pool_execution')}
         config = {'tests': mode, 'remote_properties': 'executor_runtime=fixture-runtime'}
         if priority is not None:
             config['priority'] = str(priority)
@@ -102,7 +102,7 @@ class CpuRequests(unittest.TestCase):
                          attrs=SimpleNamespace(**{name: lambda *args, **kwargs: None
                                                   for name in ('dict', 'string', 'dep', 'list')}))
         def load(label, *names):
-            imported = {}
+            imported = {name: namespace[name] for name in ('read_root_config', 'fail')}
             exec(paths[label.removeprefix(':').removesuffix('.bzl')].read_text(), imported)
             namespace.update({name: imported[name] for name in names})
         namespace['load'] = load
