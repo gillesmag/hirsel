@@ -90,21 +90,13 @@ jobs:
           persist-credentials: false
       - name: Free runner disk and pull manylinux image
         run: |
-          docker pull "$IMAGE" &
-          pull_pid=$!
-          sudo rm -rf /usr/share/dotnet &
-          rm1=$!
-          sudo rm -rf /usr/local/lib/android &
-          rm2=$!
-          sudo rm -rf /opt/ghc &
-          rm3=$!
-          sudo rm -rf /opt/hostedtoolcache/CodeQL &
-          rm4=$!
-          wait "$pull_pid" "$rm1" "$rm2" "$rm3" "$rm4"
+          tools/toolchain-dist/free-runner-disk "$IMAGE"
           # The instrumented fat-LTO link of the ARM64 compiler exceeds 14 GiB.
-          # The ARM64 runner has 16 GiB, so that link pages to a swap file.
+          # The ARM64 runner has 16 GiB, so that link pages to a swap file. The
+          # container may swap 22 GiB (36g - 14g); with the image's 3 GiB /swapfile,
+          # 20 GiB more covers it. The file shares the root disk with the build.
           if [[ "$LINUX_TARGET" == aarch64-unknown-linux-gnu ]]; then
-            sudo fallocate -l 24G /hirsel-release-swap
+            sudo fallocate -l 20G /hirsel-release-swap
             sudo chmod 600 /hirsel-release-swap
             sudo mkswap /hirsel-release-swap
             sudo swapon /hirsel-release-swap

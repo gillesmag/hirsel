@@ -54,7 +54,7 @@ PROFILE = Path(__file__).with_name('profile.profdata')
 BOLT_COMPILER = Path(__file__).with_name('hirsel.bolt')
 COMPILER_TARGET = '//:hirsel-cli-bin-hirsel'
 RUNTIME_TARGET = '//:hirsel-core-rt-archives'
-WASM_LD_TARGET = '//tools/buck2/native-toolchain:wasm-lld'
+COMPUTE_KIT_TARGET = '//:wasm32-compute-kit'
 PRODUCT = load()
 HOST_TARGET = host_target(PRODUCT['hosts'])
 LINUX_LLVM = PRODUCT['hosts'][HOST_TARGET]['llvm_library']
@@ -203,21 +203,21 @@ def check_link(mode, options, work):
 
 
 def build(mode, output, options, work, *, fdata=None):
-    # The compute kit installs the pinned wasm-ld (llvm-23.lock), never a source build.
-    targets = ('//:hirsel-toolchain-dist', WASM_LD_TARGET)
+    # //:hirsel-toolchain-dist already builds //:wasm32-compute-kit through
+    # //:hirsel-toolchain-base; install that verified kit directly instead of
+    # downloading and unpacking LLVM source a second time.
+    targets = ('//:hirsel-toolchain-dist', COMPUTE_KIT_TARGET)
     if fdata is not None:
         try:
             bolt('compiler', mode, options, work, BOLT_COMPILER, '--fdata', fdata)
             shutil.copyfile(BOLT_COMPILER, work / 'bolt/hirsel.bolt')
-            bundle, wasm_ld = build_targets(mode, options, *targets, bolt='use')
+            bundle, compute_kit = build_targets(mode, options, *targets, bolt='use')
         finally:
             BOLT_COMPILER.unlink(missing_ok=True)
     else:
-        bundle, wasm_ld = build_targets(mode, options, *targets)
+        bundle, compute_kit = build_targets(mode, options, *targets)
     shutil.copytree(bundle, output, dirs_exist_ok=True)
-    subprocess.run([ROOT / 'tools/native-toolchain/build-compute-kit', HOST_TARGET,
-                    ROOT / 'tools/buck2/toolchains/llvm-files', output, work / 'compute-kit',
-                    '--wasm-ld', wasm_ld], check=True, cwd=ROOT)
+    shutil.copytree(compute_kit, output / 'compute')
 
 
 def sha256(path):
