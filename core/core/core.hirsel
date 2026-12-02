@@ -248,7 +248,7 @@ pub type UdpOptions = UdpOptions(slots: u32, slot_bytes: u32, recv_bytes: u32, s
 
 pub type UdpPacket = UdpPacket(peer: Addr, at: u64, len: u64, truncated: bool, ecn: u8)
 
-pub type UdpTx = UdpTx(to: Addr, at: u64, len: u64, ecn: u8)
+pub type UdpTx = UdpTx(to: Addr, at: u64, len: u64, ecn: u8, dscp: u8)
 
 pub type UdpStaged = UdpStaged(peer: Addr, len: u64, appended: u64, ecn: u8)
 

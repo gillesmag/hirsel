@@ -1036,7 +1036,7 @@ pub fn committed(mut u: Unit, k: u64) {
 fn advance(mut u: Unit, k: u64, sent: bool) {
     if sent && u.tapping {
         for i in 0u64 .. k {
-            let UdpTx(to, at, len, ecn: _) = u.out.pkts[i]
+            let UdpTx(to, at, len, ecn: _, ..) = u.out.pkts[i]
             list.push(mut u.tap, Sent(to: to, tag: u.out.tags[i], data: copy_out(u.out.data, at,
                 len)))
         }
@@ -1045,11 +1045,11 @@ fn advance(mut u: Unit, k: u64, sent: bool) {
     let mut w = 0u64
     let mut kept = 0u64
     for i in k .. n {
-        let UdpTx(to, at, len, ecn) = u.out.pkts[i]
+        let UdpTx(to, at, len, ecn, ..) = u.out.pkts[i]
         if at != w {
             list.copy_within(mut u.out.data, at, w, len)
         }
-        u.out.pkts[kept] = UdpTx(to: to, at: w, len: len, ecn: ecn)
+        u.out.pkts[kept] = UdpTx(to: to, at: w, len: len, ecn: ecn, dscp: 0)
         u.out.tags[kept] = u.out.tags[i]
         w += len
         kept += 1

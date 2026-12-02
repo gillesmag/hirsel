@@ -135,7 +135,7 @@ fn read_datagrams(take job: DatagramWork) -> UdpSocket waits {
 
 fn transmit(mut socket: UdpSocket, to: Addr, data: Bytes) waits {
     let mut tx: List[UdpTx] = list.with_capacity(1)
-    list.push(mut tx, UdpTx(to, at: 0, len: list.len(data), ecn: 0))
+    list.push(mut tx, UdpTx(to, at: 0, len: list.len(data), ecn: 0, dscp: 0))
     let _ = host.udp_send(mut socket, data, tx, Never)
 }
 

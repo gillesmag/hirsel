@@ -299,7 +299,7 @@ fn copy_of(b: Bytes) -> Bytes {
 
 fn to_client(mut c: dtls.Endpoint, rc: Random, now: u64, out: peer.Outbox) {
     for tx in out.pkts {
-        let UdpTx(to: _, at, len, ecn: _) = tx
+        let UdpTx(to: _, at, len, ecn: _, ..) = tx
         let mut data: Bytes = list.new()
         let _ = dtls.receive(mut c, now, rc, list.slice(out.data, at, at + len), mut data)
     }
@@ -403,7 +403,7 @@ fn handshake(seed: u64, offer_bytes: Bytes, who: peer.Participant, client: Addr,
             let _ = peer.poll(mut p, 0, mut out)
         }
         for tx in out.pkts {
-            let UdpTx(to: _, at: _, len, ecn: _) = tx
+            let UdpTx(to: _, at: _, len, ecn: _, ..) = tx
             if len > int.widen(limits.dtls_transport.mtu) {
                 fail("server DTLS datagram exceeded the configured MTU")
             }
@@ -687,8 +687,8 @@ fn same_out(a: peer.Outbox, b: peer.Outbox) -> bool {
         return false
     }
     for i in 0u64 .. list.len(a.pkts) {
-        let UdpTx(to: ta, at: aa, len: la, ecn: _) = a.pkts[i]
-        let UdpTx(to: tb, at: ab, len: lb, ecn: _) = b.pkts[i]
+        let UdpTx(to: ta, at: aa, len: la, ecn: _, ..) = a.pkts[i]
+        let UdpTx(to: tb, at: ab, len: lb, ecn: _, ..) = b.pkts[i]
         if ta != tb || aa != ab || la != lb {
             return false
         }

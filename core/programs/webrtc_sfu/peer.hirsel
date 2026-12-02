@@ -748,7 +748,7 @@ fn queue(mut out: Outbox, to: Addr, packet: Bytes, tag: Tag) -> Result[(), PeerE
     list.try_reserve(mut out.pkts, 1) ?=> |c| Capacity(c)
     list.try_reserve(mut out.tags, 1) ?=> |c| Capacity(c)
     list.append(mut out.data, packet)
-    list.push(mut out.pkts, UdpTx(to: to, at: at, len: list.len(packet), ecn: 0))
+    list.push(mut out.pkts, UdpTx(to: to, at: at, len: list.len(packet), ecn: 0, dscp: 0))
     list.push(mut out.tags, tag)
     Ok(())
 }

@@ -45,7 +45,7 @@ impl Delivery {
                 .extend_from_slice(&addr.port.to_le_bytes());
             self.send_packets.extend_from_slice(&tx.at.to_le_bytes());
             self.send_packets.extend_from_slice(&tx.len.to_le_bytes());
-            self.send_packets.push(tx.ecn);
+            self.send_packets.push(tx.class());
         }
     }
 }

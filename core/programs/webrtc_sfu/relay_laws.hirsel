@@ -230,7 +230,7 @@ fn sfu_out(mut rl: turn.Relay, mut l: Leg, now: turn.Now, rnd: Random, relayed: 
     out: peer.Outbox) -> List[(Addr, Bytes)] {
     let mut got: List[(Addr, Bytes)] = list.new()
     for tx in out.pkts {
-        let UdpTx(to, at, len, ecn: _) = tx
+        let UdpTx(to, at, len, ecn: _, ..) = tx
         if to != relayed {
             fail("the SFU answered other than the relayed address")
         }

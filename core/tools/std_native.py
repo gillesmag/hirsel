@@ -127,7 +127,8 @@ def network_case(case):
 LIVE_UDP_CASES = ('net:udp_gro_first_truncates', 'net:udp_group_recycles_a_full_member_capture',
                   'net:udp_pool_charge_outlives_its_helper', 'net:udp_group_retirement_is_an_input',
                   'net:udp_buffer_over_allowance_is_refused',
-                  'net:udp_try_recv_drains_without_waiting')
+                  'net:udp_try_recv_drains_without_waiting',
+                  'net:udp_dscp_over_63_is_denied_with_nothing_sent')
 
 
 # Cases that serve TLS on the host's loopback Net (the simulated Net has no TLS

@@ -44,7 +44,7 @@ fn answer_body(id: u16, flags: u16, label: u8, address: u32) -> Bytes {
 fn send_one(mut socket: UdpSocket, to: Addr, body: Bytes, until: Until) -> Result[(),
     NetError] waits {
     let mut packets: List[UdpTx] = list.with_capacity(1)
-    list.push(mut packets, UdpTx(to: to, at: 0, len: list.len(body), ecn: 0))
+    list.push(mut packets, UdpTx(to: to, at: 0, len: list.len(body), ecn: 0, dscp: 0))
     let _ = host.udp_send(mut socket, body, packets, until)?
     Ok(())
 }

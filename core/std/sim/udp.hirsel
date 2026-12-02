@@ -436,7 +436,7 @@ fn transmit(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
         let begin: u64 = list.word_le(packets, at + 19)
         let len: u64 = list.word_le(packets, at + 27)
         let payload = list.slice(data, begin, begin + len)
-        let ecn = packets[at + 35]
+        let ecn = packets[at + 35] & 3u8
         schedule(mut state, arrive, Packet(Datagram(peer, to, ecn, data: clone(payload))))
         if chance(mut plan, duplicate) {
             schedule(mut state, arrive, Packet(Datagram(peer, to, ecn, data: clone(payload))))

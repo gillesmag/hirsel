@@ -92,6 +92,14 @@ pub struct TxPacket {
     pub at: u64,
     pub len: u64,
     pub ecn: u8,
+    pub dscp: u8,
+}
+
+impl TxPacket {
+    /// The IP traffic class byte (`IP_TOS` / `IPV6_TCLASS`): DSCP in the high six bits, ECN low.
+    pub fn class(self) -> u8 {
+        self.dscp << 2 | self.ecn
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +122,7 @@ pub fn send_byte_steps(
     let mut sum = 0u128;
     let limit = max_payload(v6);
     for packet in packets {
-        if packet.to.is_ipv6() != v6 || packet.ecn > 3 {
+        if packet.to.is_ipv6() != v6 || packet.ecn > 3 || packet.dscp > 63 {
             return Err(SendRefusal::Denied);
         }
         if let Some(refusal) = rules.send_denial(packet.to) {

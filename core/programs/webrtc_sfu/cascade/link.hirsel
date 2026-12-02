@@ -609,7 +609,7 @@ pub fn stage_links(mut hub: LinkHub, now: u64, mut out: List[LinkEvent]) -> Opti
     let wake = quic.poll(mut hub.ep, mut hub.send.wire, mut hub.send.outputs, now)
     for o in hub.send.outputs {
         if let Transmit(to: to, at: at, len: len, ecn: ecn, send_at: _) = o {
-            list.push(mut hub.send.tx, UdpTx(to: to, at: at, len: len, ecn: ecn))
+            list.push(mut hub.send.tx, UdpTx(to: to, at: at, len: len, ecn: ecn, dscp: 0))
         }
     }
     list.clear(mut hub.send.outputs)

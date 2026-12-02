@@ -27,7 +27,7 @@ fn say(out: Stdout, tag: String, b: Bytes) waits {
 
 fn transmit(mut socket: UdpSocket, to: Addr, data: Bytes) waits {
     let mut tx: List[UdpTx] = list.with_capacity(1)
-    list.push(mut tx, UdpTx(to, at: 0, len: list.len(data), ecn: 0))
+    list.push(mut tx, UdpTx(to, at: 0, len: list.len(data), ecn: 0, dscp: 0))
     if result.unwrap(host.udp_send(mut socket, data, tx, Never)) != 1 {
         fail("datagram not sent")
     }

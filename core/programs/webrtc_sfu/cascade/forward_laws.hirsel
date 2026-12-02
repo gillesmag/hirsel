@@ -24,8 +24,8 @@ const K_ROOM: peer.RoomId = RoomId(1)
 fn make_canon_rtp(codec: sdp.Codec, seq: u16, ts: u32, ssrc: u32, payload_len: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(12 + payload_len)
     let w = rtp.ext.writer()
-    let _ = result.unwrap(rtp.header.write(mut out, rtp.header.Fields(marker: true, pt: cascade.canon_pt(
-        codec), seq: seq, ts: ts, ssrc: ssrc), view w))
+    let _ = result.unwrap(rtp.header.write(mut out, rtp.header.Fields(marker: true,
+        pt: cascade.canon_pt(codec), seq: seq, ts: ts, ssrc: ssrc), view w))
     list.fill(mut out, payload_len, 0x90u8)
     take out
 }
@@ -766,7 +766,7 @@ fn shaper_task(take cfg: ShaperCfg) -> u64 waits {
                 let UdpPacket(at: at, len: len, ..) = pkts[i]
                 if len <= tokens {
                     tokens -= len
-                    list.push(mut tx, UdpTx(to: eaddr, at: at, len: len, ecn: 0))
+                    list.push(mut tx, UdpTx(to: eaddr, at: at, len: len, ecn: 0, dscp: 0))
                 } else {
                     shaped_drops += 1
                 }
@@ -783,7 +783,7 @@ fn shaper_task(take cfg: ShaperCfg) -> u64 waits {
             list.clear(mut tx)
             for i in 0u64 .. n {
                 let UdpPacket(at: at, len: len, ..) = pkts[i]
-                list.push(mut tx, UdpTx(to: haddr, at: at, len: len, ecn: 0))
+                list.push(mut tx, UdpTx(to: haddr, at: at, len: len, ecn: 0, dscp: 0))
             }
             if list.len(tx) > 0 {
                 let _ = host.udp_send(mut s_home, buf, tx, Never)

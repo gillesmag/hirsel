@@ -273,7 +273,7 @@ fn ring(mut socket: UdpSocket, clock: Clock, timeout: u64, doors: List[units.Doo
     let mut tx: List[UdpTx] = list.new()
     for i in 0u64 .. list.len(doors) {
         if (rung >> i) & 1 != 0 {
-            list.push(mut tx, UdpTx(to: doors[i].addr, at: 0, len: 0, ecn: 0))
+            list.push(mut tx, UdpTx(to: doors[i].addr, at: 0, len: 0, ecn: 0, dscp: 0))
         }
     }
     let deadline = int.saturating_add(host.mono_ns(clock), timeout)
@@ -400,7 +400,7 @@ pub fn stage(mut b: Bridge, now: u64) -> Option[u64] {
     let q = quic.poll(mut b.io.driver.q, mut b.send.wire, mut b.send.outputs, now)
     for o in b.send.outputs {
         if let Transmit(to: to, at: at, len: len, ecn: ecn, send_at: _) = o {
-            list.push(mut b.send.tx, UdpTx(to: to, at: at, len: len, ecn: ecn))
+            list.push(mut b.send.tx, UdpTx(to: to, at: at, len: len, ecn: ecn, dscp: 0))
         }
     }
     list.clear(mut b.send.outputs)

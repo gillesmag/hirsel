@@ -600,7 +600,7 @@ fn open_udp(n: Net, server: Addr, capacity: u64) -> Result[UdpSocket, NetError] 
 fn send_udp(mut socket: UdpSocket, server: Addr, body: Bytes, until: Until) -> Result[(),
     NetError] waits {
     let mut packets: List[UdpTx] = list.with_capacity(1)
-    list.push(mut packets, UdpTx(to: server, at: 0, len: list.len(body), ecn: 0))
+    list.push(mut packets, UdpTx(to: server, at: 0, len: list.len(body), ecn: 0, dscp: 0))
     let count = host.udp_send(mut socket, body, packets, until)?
     if count == 1 {
         Ok(())

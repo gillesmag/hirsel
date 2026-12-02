@@ -852,7 +852,7 @@ pub opaque resource type UdpSocket
 pub type Steer = Hash | Quic
 pub type UdpOptions = UdpOptions(slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32)
 pub type UdpPacket = UdpPacket(peer: Addr, at: u64, len: u64, truncated: bool, ecn: u8)
-pub type UdpTx = UdpTx(to: Addr, at: u64, len: u64, ecn: u8)
+pub type UdpTx = UdpTx(to: Addr, at: u64, len: u64, ecn: u8, dscp: u8)
 
 pub fn udp_open(n: Net, v6: bool, opts: UdpOptions) -> Result[UdpSocket, NetError] waits
 pub fn udp_bind(n: Net, a: Addr, opts: UdpOptions) -> Result[(UdpSocket, Addr), NetError] waits
@@ -996,9 +996,11 @@ W0.1. The ECN field is the one control datum a QUIC sender needs to validate ECN
 (RFC 9000 §13.4.2); the others have no consumer yet.
 
 **Sending.** `udp_send` sends `pkts` in order: packet `i` is the bytes
-`data[at, at + len)` to `to` with ECN bits `ecn` (`IP_TOS`/`IPV6_TCLASS`). Each `at + len`
-must be at most `data`'s length and each `ecn` at most 3, or the call returns `Denied`
-before issue with nothing sent. The whole list is validated before anything is issued:
+`data[at, at + len)` to `to` with the traffic class byte `dscp << 2 | ecn` (`IP_TOS`/
+`IPV6_TCLASS`): Differentiated Services code point `dscp` (RFC 2474) in the high six bits
+and ECN bits `ecn` in the low two. Each `at + len` must be at most `data`'s length, each
+`ecn` at most 3 and each `dscp` at most 63, or the call returns `Denied` before issue with
+nothing sent. The whole list is validated before anything is issued:
 every bound, every size, every family and every `to` against NET-15. One failing packet
 refuses the whole call with nothing sent. The call returns `k`, the number of packets
 committed: packets `0..k` were each handed to the kernel exactly once as one datagram, and
@@ -1017,8 +1019,8 @@ committed so far, or `TimedOut` if none.
 
 **GSO trains.** A program sends a GSO train by listing equal-length packets to one peer one
 after another. The host groups each run of consecutive nonempty packets with the same `to`
-and `ecn` into one `UDP_SEGMENT` send. Every packet of a run has one length except the last,
-which may be shorter and nonempty. A run holds up to 64 packets and at most 65,507 bytes in
+and traffic class into one `UDP_SEGMENT` send. Every packet of a run has one length except
+the last, which may be shorter and nonempty. A run holds up to 64 packets and at most 65,507 bytes in
 all. An empty packet is never part of a train: it ends the run before it and is issued alone.
 A train the kernel accepts is one kernel message and commits all its packets together, so it
 adds all of them to `k` at once. A train the kernel refuses commits nothing, and when the
@@ -1424,7 +1426,8 @@ These variants join `NetOp` and `NetReply`. `UdpSend` is answered with the exist
 `Count(k)`, `UdpLocal` with `Address`, and any call with `Failed`. For `UdpSend`,
 `provide.payload` field 1 is the caller's data and field 2 is the packet list in order.
 Each packet is 36 bytes: family (0 for IPv4, 1 for IPv6), address high and low words,
-port, offset, length and ECN. The family and ECN are one byte each, the port is two bytes,
+port, offset, length and traffic class (`dscp << 2 | ecn`, as Sending writes it). The family
+and traffic class are one byte each, the port is two bytes,
 and the other words are eight bytes each. Multibyte fields are little-endian.
 A `UdpBind` with `members` 1 is `udp_bind`. A served receive stages two things apart:
 

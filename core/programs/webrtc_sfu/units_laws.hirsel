@@ -70,7 +70,7 @@ fn write(mut u: units.Unit, now: u64, limit: u64, after: bool, mut log: List[Wir
     {
         let q = units.queued(u)
         for i in 0u64 .. n {
-            let UdpTx(to, at, len, ecn: _) = q.pkts[i]
+            let UdpTx(to, at, len, ecn: _, ..) = q.pkts[i]
             let w = Wire(to: to, data: copy_of(list.slice(q.data, at, at + len)), after: after)
             if i < k {
                 list.push(mut log, take w)

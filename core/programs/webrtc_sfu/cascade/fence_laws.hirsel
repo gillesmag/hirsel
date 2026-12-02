@@ -194,7 +194,7 @@ fn k1_edge_b_task(take cfg: K1EdgeBPlan) -> K1EdgeBRes waits {
                     let pkt = make_canon_rtp(Vp8, 999, 999000, 0x777, 64)
                     list.append(mut outbox.data, pkt)
                     list.push(mut outbox.pkts, UdpTx(to: K1_EDGE_A_ADDR, at: 0, len: list.len(pkt),
-                        ecn: 0))
+                        ecn: 0, dscp: 0))
                     list.push(mut outbox.tags, peer.Tag(src: Some(owner7), dst: Gen(id: 20,
                         epoch: 1), room: K_ROOM))
                     prebuilt_loaded = true

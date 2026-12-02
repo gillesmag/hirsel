@@ -17,12 +17,14 @@ fn udp_receive_captures_gro_and_short_slots() {
             at: 0,
             len: 1200,
             ecn: 1,
+            dscp: 0,
         },
         TxPacket {
             to,
             at: 1200,
             len: 1200,
             ecn: 1,
+            dscp: 0,
         },
     ];
     assert_eq!(sender.send_window(&data, &train).unwrap(), Window::Sent(2));
@@ -81,6 +83,7 @@ fn udp_receive_captures_gro_and_short_slots() {
         at: 0,
         len: 1500,
         ecn: 2,
+        dscp: 0,
     };
     assert_eq!(
         sender.send_window(&[0x61; 1500], &[packet]).unwrap(),
@@ -137,6 +140,7 @@ fn first_receive_into_a_fresh_pool_takes_no_page_faults() {
         at: 0,
         len: 1200,
         ecn: 0,
+        dscp: 0,
     };
     for _ in 0..64 {
         assert_eq!(
@@ -295,4 +299,74 @@ fn udp_socket_buffers_apply_and_refuse_kernel_clamp() {
             assert_eq!(err.raw_os_error(), Some(libc::ENOBUFS));
         }
     }
+}
+
+/// Bug caught: DSCP dropped, unshifted or overlapping the ECN bits in IP_TOS, or a GSO
+/// train merging packets whose DSCP differs so the later one leaves with the first's
+/// class. The oracle is RFC 2474: the kernel reports `dscp << 2 | ecn` as sent.
+#[cfg(target_os = "linux")]
+#[test]
+fn udp_send_writes_dscp_above_ecn_per_packet() {
+    use crate::udp::{Options, Socket, TxPacket, Window};
+    use std::os::fd::AsRawFd;
+
+    let receiver = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let on: libc::c_int = 1;
+    // SAFETY: live descriptor and a readable local int.
+    let rc = unsafe {
+        libc::setsockopt(
+            receiver.as_raw_fd(),
+            libc::IPPROTO_IP,
+            libc::IP_RECVTOS,
+            (&raw const on).cast(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    assert_eq!(rc, 0);
+    let to = receiver.local_addr().unwrap();
+    let sender = Socket::open(false, Options::new(1, 1_536, 0, 0).unwrap()).unwrap();
+    let packet = |at, dscp| TxPacket {
+        to,
+        at,
+        len: 100,
+        ecn: 1,
+        dscp,
+    };
+    let train = [
+        packet(0, 46),
+        packet(100, 46),
+        packet(200, 0),
+        packet(300, 63),
+    ];
+    assert_eq!(
+        sender.send_window(&[0x5a; 400], &train).unwrap(),
+        Window::Sent(4)
+    );
+    let mut classes = Vec::new();
+    for _ in &train {
+        let mut payload = [0u8; 128];
+        let mut control = [0u64; 8];
+        let mut vector = libc::iovec {
+            iov_base: payload.as_mut_ptr().cast(),
+            iov_len: payload.len(),
+        };
+        // SAFETY: a zeroed msghdr is a valid empty header.
+        let mut header: libc::msghdr = unsafe { std::mem::zeroed() };
+        header.msg_iov = &mut vector;
+        header.msg_iovlen = 1;
+        header.msg_control = control.as_mut_ptr().cast();
+        header.msg_controllen = size_of_val(&control) as _;
+        // SAFETY: the header points at live local buffers.
+        let n = unsafe { libc::recvmsg(receiver.as_raw_fd(), &mut header, 0) };
+        assert_eq!(n, 100);
+        // SAFETY: the kernel filled `msg_controllen` bytes of `control`.
+        let cmsg = unsafe { &*libc::CMSG_FIRSTHDR(&header) };
+        assert_eq!(
+            (cmsg.cmsg_level, cmsg.cmsg_type),
+            (libc::IPPROTO_IP, libc::IP_TOS)
+        );
+        // SAFETY: an IP_TOS control carries one byte of data.
+        classes.push(unsafe { *libc::CMSG_DATA(cmsg) });
+    }
+    assert_eq!(classes, [46 << 2 | 1, 46 << 2 | 1, 1, 63 << 2 | 1]);
 }

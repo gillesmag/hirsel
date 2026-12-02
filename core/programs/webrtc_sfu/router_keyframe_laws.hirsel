@@ -77,7 +77,7 @@ type Asked {
 fn asked(mut c: Client, out: peer.Outbox, ssrc: u32) -> Asked {
     let mut a = Asked(plis: 0, firs: list.new(), datagrams: 0)
     for tx in out.pkts {
-        let UdpTx(to, at, len, ecn: _) = tx
+        let UdpTx(to, at, len, ecn: _, ..) = tx
         if to != c.at {
             continue
         }

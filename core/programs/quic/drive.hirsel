@@ -37,7 +37,7 @@ pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, mut events: Lis
     let mut wait = now
     for o in tx {
         if let Transmit(to: to, at: at, len: len, ecn: ecn, send_at: send_at) = o {
-            list.push(mut udp, UdpTx(to, at: at, len: len, ecn: ecn))
+            list.push(mut udp, UdpTx(to, at: at, len: len, ecn: ecn, dscp: 0))
             if wait == now && send_at > now {
                 wait = send_at
             }

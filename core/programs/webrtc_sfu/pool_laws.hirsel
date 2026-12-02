@@ -99,7 +99,7 @@ fn pool_reopened_room_takes_no_stale_message() -> Result[(), router.RouterError]
         let queued = units.queued(w.u0)
         let mut n = 0u64
         for x in queued.pkts {
-            let UdpTx(to, at: _, len: _, ecn: _) = x
+            let UdpTx(to, at: _, len: _, ecn: _, ..) = x
             if to == q.at {
                 n += 1
             }
@@ -424,7 +424,7 @@ type M12Rig {
 
 fn m12_send_udp(mut sock: UdpSocket, clock: Clock, to: Addr, data: Bytes) waits {
     let mut tx: List[UdpTx] = list.with_capacity(1)
-    list.push(mut tx, UdpTx(to: to, at: 0, len: list.len(data), ecn: 0))
+    list.push(mut tx, UdpTx(to: to, at: 0, len: list.len(data), ecn: 0, dscp: 0))
     let now = host.mono_ns(clock)
     let _ = host.udp_send(mut sock, data, tx, At(clock, now + 50 * MS))
 }

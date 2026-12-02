@@ -189,7 +189,7 @@ fn fleet_expired_udp_polls_keep_draining(network: Net, clock: Clock) -> Result[(
     let mut data: Bytes = list.with_capacity(1024)
     list.fill(mut data, 1024, 0u8)
     let mut tx: List[UdpTx] = list.with_capacity(1)
-    list.push(mut tx, UdpTx(to: addr, at: 0, len: 1024, ecn: 0))
+    list.push(mut tx, UdpTx(to: addr, at: 0, len: 1024, ecn: 0, dscp: 0))
     let mut received: Bytes = list.with_capacity(1024)
     let mut packets: List[UdpPacket] = list.with_capacity(1)
     for i in 0u64 .. 1024 {

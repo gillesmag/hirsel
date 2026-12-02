@@ -290,7 +290,7 @@ fn join_unit(mut h: Hall, k: u16, seed: u64, offer: Bytes, g: peer.Gen, at: Addr
 /// Browser `i` sends `data` to its unit.
 fn send_from(mut h: Hall, i: u64, data: Bytes) waits {
     let mut tx: List[UdpTx] = list.new()
-    list.push(mut tx, UdpTx(to: h.peers[i].home, at: 0, len: list.len(data), ecn: 0))
+    list.push(mut tx, UdpTx(to: h.peers[i].home, at: 0, len: list.len(data), ecn: 0, dscp: 0))
     let now = host.mono_ns(h.clock)
     let sent = host.udp_send(mut h.peers[i].sock, data, tx, At(h.clock, now + 50 * MS))
     if let Ok(1) = sent {} else {

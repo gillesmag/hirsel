@@ -271,7 +271,7 @@ fn ring_doors(mut socket: UdpSocket, clock: Clock, timeout: u64, doors: List[uni
     let mut tx: List[UdpTx] = list.new()
     for i in 0u64 .. list.len(doors) {
         if (rung >> i) & 1 != 0 {
-            list.push(mut tx, UdpTx(to: doors[i].addr, at: 0, len: 0, ecn: 0))
+            list.push(mut tx, UdpTx(to: doors[i].addr, at: 0, len: 0, ecn: 0, dscp: 0))
         }
     }
     let deadline = int.saturating_add(host.mono_ns(clock), timeout)

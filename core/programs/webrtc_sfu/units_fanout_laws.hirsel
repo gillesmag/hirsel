@@ -588,7 +588,7 @@ fn media_queue_holds_the_unit_burst(network: Net, clock: Clock) -> Result[(),
     let mut data: Bytes = list.with_capacity(1500)
     list.fill(mut data, 1500, 7)
     let mut requests: List[UdpTx] = list.with_capacity(1)
-    list.push(mut requests, UdpTx(to: destination, at: 0, len: 1500, ecn: 0))
+    list.push(mut requests, UdpTx(to: destination, at: 0, len: 1500, ecn: 0, dscp: 0))
     let until = host.mono_ns(clock) + 50000000u64
     let Ok(1) = host.udp_send(mut from, data, requests, At(clock, until)) else {
         fail("the loopback send failed")

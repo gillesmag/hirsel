@@ -92,7 +92,7 @@ type Got {
 fn received(mut c: Client, out: peer.Outbox) -> List[Got] {
     let mut got: List[Got] = list.new()
     for tx in out.pkts {
-        let UdpTx(to, at, len, ecn: _) = tx
+        let UdpTx(to, at, len, ecn: _, ..) = tx
         if to != c.at {
             continue
         }

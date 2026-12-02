@@ -153,7 +153,7 @@ fn n3_packet(mut src: N3Peer, clock: Clock, to: Addr, fields: rtp.header.Fields,
     list.append(mut packet, payload)
     let _ = result.unwrap(srtp.protect_rtp(mut src.srtp, mut packet))
     let mut tx: List[UdpTx] = list.with_capacity(1)
-    list.push(mut tx, UdpTx(to: to, at: 0, len: list.len(packet), ecn: 0))
+    list.push(mut tx, UdpTx(to: to, at: 0, len: list.len(packet), ecn: 0, dscp: 0))
     if let Ok(1) = host.udp_send(mut src.sock, packet, tx, At(clock, host.mono_ns(clock) +
         MS)) {} else {
         fail("N3 publisher could not send a packet")

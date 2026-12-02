@@ -107,7 +107,7 @@ fn publish_from(mut r: router.Router, mut p: Client, mut seqs: List[u16], e: u64
 // through the policer; each RTP packet that passes is logged for TWCC and heard.
 fn arrive(mut w: Probed, now: u64) {
     for tx in w.out.pkts {
-        let UdpTx(to, at, len, ecn: _) = tx
+        let UdpTx(to, at, len, ecn: _, ..) = tx
         if to != w.s.at {
             continue
         }

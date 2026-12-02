@@ -472,7 +472,7 @@ fn e2_source(kind: E2Kind, p: Bytes, from: u64, to: u64, sources: List[Bytes], p
 fn e2_record(mut t: E2Trace, kind: E2Kind, out: peer.Outbox, up: Addr, mut legs: List[Client],
     sources: List[Bytes], plain: List[Bytes]) {
     for tx in out.pkts {
-        let UdpTx(to, at, len, ecn: _) = tx
+        let UdpTx(to, at, len, ecn: _, ..) = tx
         let raw = copy_of(list.slice(out.data, at, at + len))
         let mut e: Bytes = list.new()
         let mut who: Option[u64] = None

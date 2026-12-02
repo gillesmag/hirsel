@@ -59,7 +59,7 @@ fn amp_end(take plan: AmpEnd) -> AmpTrace waits {
             let mut lens: List[u64] = list.with_capacity(16)
             for o in outputs {
                 if let Transmit(to: to, at: at, len: len, ecn: ecn, ..) = o {
-                    list.push(mut tx, UdpTx(to, at: at, len: len, ecn: ecn))
+                    list.push(mut tx, UdpTx(to, at: at, len: len, ecn: ecn, dscp: 0))
                     list.push(mut lens, len)
                 }
             }

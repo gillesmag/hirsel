@@ -61,8 +61,8 @@ fn sender_report(mut r: router.Router, now: u64, mut p: Client, ssrc: u32, ntp: 
     mut out: peer.Outbox) {
     let mut b: Bytes = list.with_capacity(1500)
     let empty: List[rtp.rtcp.Block] = list.new()
-    let _ = result.unwrap(rtp.rtcp.write_sr(mut b, rtp.rtcp.SenderInfo(ssrc: ssrc, ntp: ntp, rtp: at,
-        packets: 1, octets: 1), view empty))
+    let _ = result.unwrap(rtp.rtcp.write_sr(mut b, rtp.rtcp.SenderInfo(ssrc: ssrc, ntp: ntp,
+        rtp: at, packets: 1, octets: 1), view empty))
     let _ = result.unwrap(rtp.rtcp.write_cname(mut b, ssrc, b"browser"))
     feed(mut r, now, p.who, p.at, sealed_rtcp(mut p.cs, take b), mut out)
 }
@@ -72,7 +72,7 @@ fn sender_report(mut r: router.Router, now: u64, mut p: Client, ssrc: u32, ntp: 
 fn byes(mut c: Client, out: peer.Outbox) -> List[u32] {
     let mut named: List[u32] = list.new()
     for tx in out.pkts {
-        let UdpTx(to, at, len, ecn: _) = tx
+        let UdpTx(to, at, len, ecn: _, ..) = tx
         if to != c.at {
             continue
         }

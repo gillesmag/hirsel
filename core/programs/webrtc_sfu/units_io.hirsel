@@ -32,7 +32,7 @@ fn doorbells(mut u: Unit, clock: Clock, mut sock: UdpSocket) waits {
     let mut tx: List[UdpTx] = list.new()
     for i in 0u64 .. list.len(u.doors) {
         if (u.rung >> i) & 1 == 1 && i != int.widen(u.index) {
-            list.push(mut tx, UdpTx(to: u.doors[i].addr, at: 0, len: 0, ecn: 0))
+            list.push(mut tx, UdpTx(to: u.doors[i].addr, at: 0, len: 0, ecn: 0, dscp: 0))
         }
     }
     let empty: Bytes = list.new()

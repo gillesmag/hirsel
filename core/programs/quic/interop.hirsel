@@ -265,7 +265,7 @@ fn flush(mut e: quic.Endpoint, mut socket: UdpSocket, clock: Clock) -> Option[u6
         let mut tx: List[UdpTx] = list.with_capacity(16)
         for o in outputs {
             if let Transmit(to: to, at: at, len: len, ecn: ecn, ..) = o {
-                list.push(mut tx, UdpTx(to, at: at, len: len, ecn: ecn))
+                list.push(mut tx, UdpTx(to, at: at, len: len, ecn: ecn, dscp: 0))
             }
         }
         if list.len(tx) == 0 {

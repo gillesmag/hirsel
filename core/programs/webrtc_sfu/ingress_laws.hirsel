@@ -25,7 +25,7 @@ fn media_numbered(mut cs: srtp.Session, ssrc: u32, seq: u16, mid: Bytes, pt: u8,
 // the FCI starts with both after the two SSRCs).
 fn feedback_span(mut cs: srtp.Session, out: peer.Outbox) -> Option[(u16, u16)] {
     for tx in out.pkts {
-        let UdpTx(to: _, at, len, ecn: _) = tx
+        let UdpTx(to: _, at, len, ecn: _, ..) = tx
         let mut b = copy_of(list.slice(out.data, at, at + len))
         if b[1] < 192 || b[1] > 223 {
             continue
@@ -189,7 +189,7 @@ fn unauthenticated_changes_nothing() -> Result[(), peer.PeerError] {
         fail("nothing sent after the move")
     }
     for tx in a.out.pkts {
-        let UdpTx(to: sent_to, at: _, len: _, ecn: _) = tx
+        let UdpTx(to: sent_to, at: _, len: _, ecn: _, ..) = tx
         if sent_to != stranger() {
             fail("egress after the move went to the old source")
         }
@@ -450,7 +450,7 @@ fn deliver_peer_b(mut b: Rig, track: u16, step: u64, now: u64) -> (u64, Bytes, u
     if emitted_pkts != 1 {
         fail("peer B emitted unexpected packet count")
     }
-    let UdpTx(to: sent_to, at: at, len: len, ecn: _) = b.out.pkts[0]
+    let UdpTx(to: sent_to, at: at, len: len, ecn: _, ..) = b.out.pkts[0]
     if sent_to != peer_b_addr() {
         fail("peer B emitted to the wrong address")
     }

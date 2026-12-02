@@ -332,6 +332,7 @@ struct TxCarrier {
     len: u64,
     to: CoreAddr,
     ecn: u8,
+    dscp: u8,
 }
 
 impl From<TxCarrier> for TxPacket {
@@ -341,6 +342,7 @@ impl From<TxCarrier> for TxPacket {
             at: packet.at,
             len: packet.len,
             ecn: packet.ecn,
+            dscp: packet.dscp,
         }
     }
 }

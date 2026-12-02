@@ -605,7 +605,7 @@ A charge follows the piece or datagram through staging and requeue. It settles o
 pub fn drive(mut e: Endpoint, clock: Clock, mut sock: UdpSocket, mut events: List[Event], until: u64) -> Result[(), NetError] waits
 ```
 
-`drive` runs due timers, polls, then hands the batch of `UdpTx(to, at, len, ecn)`
+`drive` runs due timers, polls, then hands the batch of `UdpTx(to, at, len, ecn, dscp: 0)`
 records to one NET-16 `udp_send` after waiting for the first future `send_at`. It
 reports the committed prefix under QUIC-1 before taking the next deadline. It then
 receives one batch until that deadline or `until`, whichever comes first. Queued output

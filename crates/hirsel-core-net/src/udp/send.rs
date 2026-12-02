@@ -143,10 +143,10 @@ impl Socket {
             }
             let control = &mut controls[messages_used];
             let mut control_len = if self.v6 {
-                let class = i32::from(first.ecn).to_ne_bytes();
+                let class = i32::from(first.class()).to_ne_bytes();
                 control.put(0, libc::IPPROTO_IPV6, libc::IPV6_TCLASS, &class)
             } else {
-                let tos = host::Tos::from(first.ecn).to_ne_bytes();
+                let tos = host::Tos::from(first.class()).to_ne_bytes();
                 control.put(0, libc::IPPROTO_IP, libc::IP_TOS, &tos)
             };
             if train > 1
@@ -195,7 +195,7 @@ fn train_len(packets: &[TxPacket], vectors: usize) -> usize {
     let mut count = 1;
     for next in packets[1..].iter().take(vectors.min(MAX_GSO_SEGMENTS) - 1) {
         if next.to != first.to
-            || next.ecn != first.ecn
+            || next.class() != first.class()
             || next.len == 0
             || next.len > first.len
             || bytes + next.len > MAX_TRAIN_BYTES
@@ -234,6 +234,7 @@ mod tests {
             at,
             len: 1,
             ecn: at as u8,
+            dscp: 0,
         });
         assert_eq!(
             sender.send_window_with::<1, 3>(b"abc", &packets).unwrap(),

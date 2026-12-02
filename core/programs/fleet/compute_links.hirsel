@@ -645,7 +645,7 @@ fn flush(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, now: u64) -> Res
     let mut wait = now
     for o in tx {
         if let Transmit(to: to, at: at, len: len, ecn: ecn, send_at: send_at) = o {
-            list.push(mut udp, UdpTx(to, at: at, len: len, ecn: ecn))
+            list.push(mut udp, UdpTx(to, at: at, len: len, ecn: ecn, dscp: 0))
             if wait == now && send_at > now {
                 wait = send_at
             }
