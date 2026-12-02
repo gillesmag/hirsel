@@ -62,6 +62,27 @@ def ask(sock, request):
     return read(sock)
 
 
+def tape_capture(name, duration_ms, incarnation=None):
+    selection = u32(0) if incarnation is None else u32(1) + u64(incarnation)
+    return u32(25) + field(name) + selection + u64(duration_ms)
+
+
+def tape_refusals(state, offered, pin):
+    cases = (
+        (tape_capture(b"", 60_000), 7),  # Invalid group selection
+        (tape_capture(b"box", 0), 7),  # Invalid duration
+        (tape_capture(b"certs@1", 60_000, 42), 3),  # Stale incarnation
+        (tape_capture(b"box", 60_000)[:-1], 0),  # Truncated duration
+        (tape_capture(b"certs@1", 60_000), 15),  # Present group, capture unsupported
+    )
+    for request, error_class in cases:
+        with local(state) as uid, offered() as key:
+            local_answer = ask(uid, pin(request))
+            assert local_answer.startswith(u32(4) + u32(error_class)), local_answer.hex()
+            assert ask(key, pin(request)) == local_answer
+            assert uid.recv(1) == b"" and key.recv(1) == b""
+
+
 def refused_source(state, offered, pin, key, case, submission):
     name = case.encode()
     d = hashlib.sha256(name).digest()[:16]
@@ -118,7 +139,7 @@ def session(host, state, operator, control, ingress):
     assert operator.fileno() == 3
     args = ["ctl", "launcher.sock", "4", "1000", "operator.sock",
             "600000", "1000", "4194304", "1048576", "4096", "16777216", "1", "300", "60",
-            "60000", "1000", "64", "64", "64", "4096", "4096", "0", "10",
+            "60000", "1000", "64", "64", "64", "4096", "4096", "1", "10",
             "1048576", "60000", "-", "1", "1048576", "00" * 32, str(os.geteuid()), "-"]
     env = dict(os.environ, HIRSEL_OPERATOR_LISTEN=f"{os.getpid()}:3:{os.geteuid()}")
     with subprocess.Popen([host, *args], cwd=state, env=env, pass_fds=(3,)) as child:
@@ -178,6 +199,7 @@ def law(host, state, operator, control, ingress):
             assert local_receipt.startswith(u32(0) + field(local_id) + u32(0) + u32(os.geteuid()))
         with offered() as remote:
             assert ask(remote, local_request) == local_receipt
+        tape_refusals(state, offered, pin)
         refused_source(state, offered, pin, key, "wrong", b"damaged")
         refused_source(state, offered, pin, key, "missing", None)
         refused_source(state, offered, pin, key, "unhashed", None)
@@ -187,6 +209,8 @@ def law(host, state, operator, control, ingress):
             assert ask(live, pin(u32(4) + field(request_id))).startswith(denied)
         with offered() as revoked:
             assert ask(revoked, request).startswith(denied)
+        with offered() as revoked:
+            assert ask(revoked, pin(tape_capture(b"box", 60_000))).startswith(denied)
         with local(state) as owner:
             assert ask(owner, pin(u32(4) + field(request_id))) == receipt
         second_key = bytes.fromhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")

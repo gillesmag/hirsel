@@ -4,7 +4,7 @@ Quiesce new writes through the serving owner before changing production routing.
 
 If the release panicked, preserve its raw panic log, executable and detached debug data with the recovery evidence. Run [`hirsel prof symbolize PANIC-LOG IMAGE`](../building.md#symbolize-a-runtime-panic) offline against that exact executable.
 
-`hirsel tape capture GROUP --for 60s --context CONTEXT --json` returns `capture unsupported` on the current Runner. Recordings must be selected when a serving process starts. Preserve any tape from an explicitly recorded generation alongside its assembly pin.
+`hirsel tape capture GROUP --for 60s --context CONTEXT --json` checks the group on the pinned catalog. For an existing group, the current Runner returns `capture unsupported`. Recordings must be selected when a serving process starts. Preserve any tape from an explicitly recorded generation alongside its assembly pin.
 
 | Case | Evidence and action |
 | --- | --- |

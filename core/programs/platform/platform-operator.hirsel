@@ -312,6 +312,8 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             mut out),
         TapeCaptureAsk(_, _, 0u64) => refuse(mut h, conn, InvalidClass,
             "tape capture requires a positive duration"),
+        TapeCaptureAsk(name, _, _) if name == "" => refuse(mut h, conn, InvalidClass,
+            "tape capture requires a group name"),
         TapeCaptureAsk(name, incarnation, _) => {
             match selected_group(h, name, incarnation) {
                 Ok(_) => refuse(mut h, conn, CaptureUnsupportedClass,
