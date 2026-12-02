@@ -310,6 +310,8 @@ impl CompilerFlags {
                 | Opt::ProfTasks
                 | Opt::Transitive
                 | Opt::Unused
+                | Opt::TestRemote(_)
+                | Opt::TestFixture(_)
                 | Opt::Workspace => unreachable!("CLI early command option"),
             }
         }

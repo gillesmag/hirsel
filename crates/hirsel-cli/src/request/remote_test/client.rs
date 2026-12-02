@@ -1,0 +1,529 @@
+use super::{
+    ARTIFACT_BYTES, ARTIFACT_TOTAL, Error, Opt, PAGE_BYTES, Page, RESULTS_BYTES, ROUTE, ROWS,
+    Request, TOKEN, forwarded, snapshot,
+};
+use hirsel_core_ids::{CompilerIdentity, ContentHash, DefPath};
+use hirsel_test_runner::test_run::{TestCache, session::summarize};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(2);
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(1800);
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug)]
+enum Failure {
+    Unavailable(String),
+    Interrupted,
+    Invalid(Error),
+}
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self::Invalid(error)
+    }
+}
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::Invalid(error.into())
+    }
+}
+
+pub(in crate::request) fn client(
+    compiler: CompilerIdentity,
+    request: Request<Opt>,
+) -> Result<i32, Error> {
+    let endpoint = request
+        .options
+        .iter()
+        .find_map(|option| match option {
+            Opt::TestRemote(endpoint) => Some(endpoint.as_str()),
+            _ => None,
+        })
+        .ok_or("test --fixture requires --remote")?;
+    let token = std::env::var(TOKEN)
+        .ok()
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 4096
+                && value.bytes().all(|byte| byte.is_ascii_graphic())
+        })
+        .ok_or("set HIRSEL_TEST_REMOTE_TOKEN to the runner bearer token")?;
+    let runner = Runner::new(endpoint, token)?;
+    let dir = request.positional.as_deref().unwrap_or(".");
+    let scope = std::fs::canonicalize(dir)?;
+    let repro = crate::request::test_command::repro(&request);
+    let mut options = Vec::new();
+    let mut fixtures = BTreeMap::new();
+    let mut cli_fixtures = Vec::new();
+    let mut test_cache = None;
+    let mut store = None;
+    let mut json = false;
+    let mut failed = false;
+    for (option, words) in &request.typed {
+        match option {
+            Opt::TestRemote(_) => {}
+            Opt::Json => json = true,
+            Opt::TestCache(path) => test_cache = Some(PathBuf::from(path)),
+            Opt::Store(path) => store = Some(PathBuf::from(path)),
+            Opt::TestFailed => failed = true,
+            Opt::TestFixture(value) => {
+                let (name, path) = value.split_once('=').ok_or("--fixture requires NAME=DIR")?;
+                snapshot::binding(name)?;
+                if fixtures.insert(name.to_owned(), Path::new(path)).is_some() {
+                    return Err("duplicate remote test fixture binding".into());
+                }
+            }
+            Opt::Grant(value) if value.starts_with("ReadOnlyDir=") => {
+                cli_fixtures.push((options.len(), Path::new(&value["ReadOnlyDir=".len()..])));
+                options.extend(words.iter().cloned());
+            }
+            option if forwarded(option) => options.extend(words.iter().cloned()),
+            _ => return Err(format!("{} is unavailable with test --remote", words[0]).into()),
+        }
+    }
+    for (number, (index, path)) in cli_fixtures.into_iter().enumerate() {
+        let name = format!("cli-{number}");
+        if fixtures.insert(name.clone(), path).is_some() {
+            return Err("remote test fixture name collides with a CLI directory grant".into());
+        }
+        options[index + 1] = format!("ReadOnlyDir={name}");
+    }
+    if !request.arguments.is_empty() {
+        return Err("test --remote does not take guest arguments".into());
+    }
+    // Validate selection and runner-independent settings before reading any inputs.
+    let mut validated = request.options.clone();
+    validated.retain(|option| {
+        !matches!(
+            option,
+            Opt::TestRemote(_) | Opt::TestFixture(_) | Opt::Locked
+        )
+    });
+    super::super::flags::CompilerFlags::read(validated, "test")?;
+    let cache_path = match test_cache.or(store) {
+        Some(path) => path,
+        None => hirsel_pkg::user_config::compiler_store()?,
+    };
+    let failed = failed.then(|| {
+        TestCache::read_only(&cache_path)
+            .map(|cache| cache.failures(&scope))
+            .unwrap_or_default()
+    });
+    let _signals = Signals::install()?;
+    let captured = snapshot::Files::capture(&scope, &fixtures)?;
+    if captured != snapshot::Files::capture(&scope, &fixtures)? {
+        return Err("remote test workspace changed during snapshot capture".into());
+    }
+    let (files, member) = captured;
+    let checker = compiler.checker().0.to_string();
+    let snapshot = files.encode(
+        checker.clone(),
+        member,
+        options,
+        failed,
+        fixtures.into_keys().collect(),
+    )?;
+    if INTERRUPTED.load(Ordering::Relaxed) {
+        return Ok(130);
+    }
+    report(
+        runner.run(&snapshot, &checker, &cache_path),
+        json,
+        &scope,
+        &cache_path,
+        &repro,
+    )
+}
+
+fn report(
+    result: Result<(Vec<super::Row>, super::Terminal, BTreeMap<String, PathBuf>), Failure>,
+    json: bool,
+    scope: &Path,
+    cache_path: &Path,
+    repro: &hirsel_test_runner::test_run::Repro,
+) -> Result<i32, Error> {
+    let (rows, terminal, tapes) = match result {
+        Ok(result) => result,
+        Err(Failure::Unavailable(reason)) => {
+            eprintln!("hirsel: remote test runner unavailable: {reason}");
+            return Ok(75);
+        }
+        Err(Failure::Interrupted) => return Ok(130),
+        Err(Failure::Invalid(error)) => return Err(error),
+    };
+    let rows = rows
+        .into_iter()
+        .map(|row| {
+            let mut result = row.result;
+            if result["passed"] == false
+                && result["not_run"] != true
+                && let Some(test) = result["definition"].as_str().and_then(DefPath::from_full)
+            {
+                result["repro"] = repro.line(&test, result["seed"].as_u64(), None).into();
+            }
+            if let Some(tape) = row.tape {
+                result["tape"] = tapes[&tape.digest].display().to_string().into();
+            }
+            result
+        })
+        .collect::<Vec<_>>();
+    if let Some(cache) = TestCache::open(cache_path)
+        && let Err(error) = cache.record_result_rows(scope, &rows)
+    {
+        eprintln!("hirsel: could not record the failed tests for --failed: {error}");
+    }
+    let summary = summarize(&rows);
+    if json {
+        hirsel_core_driver::meter::law_report::finish(&serde_json::json!({
+            "passed": terminal.status == 0,
+            "tests": rows,
+            "summary": summary,
+            "target": terminal.target,
+            "compiler": terminal.compiler,
+            "snapshot": terminal.snapshot,
+            "diagnostic": terminal.diagnostic,
+        }))?;
+    } else {
+        for row in &rows {
+            let category = match (row["not_run"].as_bool(), row["passed"].as_bool()) {
+                (Some(true), _) => "not run",
+                (_, Some(true)) => "pass",
+                _ => "fail",
+            };
+            let name = row["definition"].as_str().unwrap_or_default();
+            if let Some(seed) = row["seed"].as_u64() {
+                println!("{category} remote {name} (seed {seed})");
+            } else {
+                println!("{category} remote {name}");
+            }
+            if let Some(path) = row["tape"].as_str() {
+                println!("  tape: {path}");
+            }
+            if let Some(reason) = row["tape_unrecorded"].as_str() {
+                println!("  no tape: {reason}");
+            }
+            if let Some(reason) = row["tape_unavailable"].as_str() {
+                println!("  tape unavailable: {reason}");
+            }
+        }
+        if let Some(diagnostic) = &terminal.diagnostic {
+            eprintln!("hirsel: {diagnostic}");
+        }
+        crate::test_output::write_terminal(&summary, &mut io::stdout().lock(), &rows)?;
+    }
+    Ok(terminal.status)
+}
+
+struct Runner {
+    base: String,
+    authorization: String,
+    agent: ureq::Agent,
+}
+
+impl Runner {
+    fn new(base: &str, token: String) -> Result<Self, Error> {
+        let uri: ureq::http::Uri = base.parse()?;
+        if uri.scheme_str() != Some("https")
+            || uri.host().is_none()
+            || uri.query().is_some()
+            || !matches!(uri.path(), "" | "/")
+            || base.contains(['@', '#'])
+        {
+            return Err("--remote requires an HTTPS origin without a path or credentials".into());
+        }
+        Ok(Self {
+            base: format!("{}{ROUTE}", base.trim_end_matches('/')),
+            authorization: format!("Bearer {token}"),
+            agent: agent(REQUEST_TIMEOUT),
+        })
+    }
+
+    fn run(
+        &self,
+        snapshot: &snapshot::Encoded,
+        checker: &str,
+        cache: &Path,
+    ) -> Result<(Vec<super::Row>, super::Terminal, BTreeMap<String, PathBuf>), Failure> {
+        let mut nonce = [0; 16];
+        use ring::rand::{SecureRandom, SystemRandom};
+        SystemRandom::new()
+            .fill(&mut nonce)
+            .map_err(|_| Failure::Invalid("could not generate a remote test attempt ID".into()))?;
+        let id = nonce
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let attempt = Attempt {
+            runner: self,
+            url: format!("{}/{id}", self.base),
+        };
+        let response = self
+            .agent
+            .put(&attempt.url)
+            .header("Authorization", &self.authorization)
+            .header("Content-Type", "application/vnd.hirsel.test-workspace.v1")
+            .send(snapshot.body.as_slice())
+            .map_err(network)?;
+        match response.status().as_u16() {
+            201 | 202 => {}
+            status => return Err(http(status)),
+        }
+        let deadline = Instant::now() + ATTEMPT_TIMEOUT;
+        let mut rows = Vec::new();
+        let mut bytes = RESULTS_BYTES;
+        let terminal = loop {
+            check(deadline)?;
+            let url = format!("{}/results?after={}", attempt.url, rows.len());
+            let mut response = self
+                .agent
+                .get(&url)
+                .header("Authorization", &self.authorization)
+                .call()
+                .map_err(network)?;
+            let status = response.status().as_u16();
+            if status == 204 {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            if status != 200 {
+                return Err(http(status));
+            }
+            let encoded = response
+                .body_mut()
+                .with_config()
+                .limit(PAGE_BYTES as u64)
+                .read_to_vec()
+                .map_err(network)?;
+            bytes = bytes.checked_sub(encoded.len()).ok_or_else(|| {
+                Failure::Invalid("remote test result exceeds its byte limit".into())
+            })?;
+            let page: Page =
+                serde_json::from_slice(&encoded).map_err(|error| Failure::Invalid(error.into()))?;
+            for row in page.rows {
+                if rows.len() == ROWS
+                    || row.sequence != rows.len()
+                    || row.result["definition"].as_str().is_none()
+                    || row.result["passed"].as_bool().is_none()
+                    || row.result.get("tape").is_some_and(|tape| !tape.is_null())
+                    || (row.tape.is_some() && row.result["passed"] != false)
+                {
+                    return Err(Failure::Invalid("invalid remote test result row".into()));
+                }
+                rows.push(row);
+            }
+            if let Some(terminal) = page.terminal {
+                break terminal;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        if terminal.snapshot != snapshot.id {
+            return Err(Failure::Invalid(
+                "remote test terminal names a different snapshot".into(),
+            ));
+        }
+        if terminal.status == 75 && rows.is_empty() && terminal.rows == 0 {
+            return Err(Failure::Unavailable(
+                terminal
+                    .diagnostic
+                    .unwrap_or_else(|| "target placement was refused".into()),
+            ));
+        }
+        if terminal.checker != checker {
+            return Err(Failure::Invalid(
+                "remote test terminal names a different checker".into(),
+            ));
+        }
+        let mut tapes = BTreeMap::new();
+        let mut remaining = ARTIFACT_TOTAL;
+        let summary = summarize(
+            &rows
+                .iter()
+                .map(|row| row.result.clone())
+                .collect::<Vec<_>>(),
+        );
+        let valid_status = match terminal.status {
+            0 => {
+                summary.passed + summary.cached != 0
+                    && summary.failed + summary.timed_out + summary.not_run == 0
+                    && terminal.diagnostic.is_none()
+            }
+            1 => summary.failed + summary.timed_out != 0 || terminal.diagnostic.is_some(),
+            2 => terminal.diagnostic.is_some(),
+            _ => false,
+        };
+        if !valid_status || terminal.rows != rows.len() {
+            return Err(Failure::Invalid(
+                "remote test terminal result does not account for its rows".into(),
+            ));
+        }
+        for row in &mut rows {
+            let Some(tape) = &row.tape else { continue };
+            if tape.digest.len() != 64
+                || !tape.digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                || tape.bytes == 0
+                || tape.bytes > ARTIFACT_BYTES
+            {
+                return Err(Failure::Invalid(
+                    "invalid remote test tape descriptor".into(),
+                ));
+            }
+            if let Some((length, _)) = tapes.get(&tape.digest) {
+                if *length != tape.bytes {
+                    return Err(Failure::Invalid(
+                        "inconsistent remote test tape length".into(),
+                    ));
+                }
+                continue;
+            }
+            remaining = remaining.checked_sub(tape.bytes).ok_or_else(|| {
+                Failure::Invalid("remote test tapes exceed the download limit".into())
+            })?;
+            let path = match check(deadline).and_then(|()| self.fetch_tape(&attempt, tape, cache)) {
+                Ok(path) => path,
+                Err(Failure::Interrupted) => return Err(Failure::Interrupted),
+                Err(error) => {
+                    let reason = match error {
+                        Failure::Unavailable(reason) => reason,
+                        Failure::Invalid(error) => error.to_string(),
+                        Failure::Interrupted => unreachable!("interruption was handled above"),
+                    };
+                    row.result["tape_unavailable"] = reason.into();
+                    row.tape = None;
+                    continue;
+                }
+            };
+            tapes.insert(tape.digest.clone(), (tape.bytes, path));
+        }
+        Ok((
+            rows,
+            terminal,
+            tapes
+                .into_iter()
+                .map(|(digest, (_, path))| (digest, path))
+                .collect(),
+        ))
+    }
+
+    fn fetch_tape(
+        &self,
+        attempt: &Attempt<'_>,
+        tape: &super::Artifact,
+        cache: &Path,
+    ) -> Result<PathBuf, Failure> {
+        let mut response = self
+            .agent
+            .get(format!("{}/artifacts/{}", attempt.url, tape.digest))
+            .header("Authorization", &self.authorization)
+            .call()
+            .map_err(network)?;
+        if response.status().as_u16() != 200 {
+            return Err(http(response.status().as_u16()));
+        }
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(tape.bytes as u64)
+            .read_to_vec()
+            .map_err(network)?;
+        if bytes.len() != tape.bytes || ContentHash::of_bytes(&bytes).to_string() != tape.digest {
+            return Err(Failure::Invalid(
+                "remote test tape failed length or digest verification".into(),
+            ));
+        }
+        super::validate_tape(&bytes)?;
+        // Create the cache with its ordinary private-directory policy before
+        // creating child directories. Otherwise the failure ledger cannot open it.
+        TestCache::open(cache)
+            .ok_or_else(|| Failure::Invalid("remote tapes need a private test cache".into()))?;
+        let dir = cache.join("remote-tapes");
+        std::fs::create_dir(&dir).or_else(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })?;
+        let path = dir.join(format!("{}.tape", tape.digest));
+        hirsel_pkg::fs::atomic_write(&path, &bytes)?;
+        Ok(path)
+    }
+}
+
+fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(hirsel_http::native_tls())
+        .https_only(true)
+        .max_redirects(0)
+        .proxy(None)
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .build()
+        .into()
+}
+
+struct Attempt<'a> {
+    runner: &'a Runner,
+    url: String,
+}
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        // The authenticated runner reaps the attempt even when the response is lost.
+        let _ = agent(CANCEL_TIMEOUT)
+            .delete(&self.url)
+            .header("Authorization", &self.runner.authorization)
+            .call();
+    }
+}
+
+fn http(status: u16) -> Failure {
+    match status {
+        429 | 502..=504 => Failure::Unavailable(format!("HTTP {status}")),
+        _ => Failure::Invalid(format!("remote test runner replied HTTP {status}").into()),
+    }
+}
+
+fn network(error: ureq::Error) -> Failure {
+    if INTERRUPTED.load(Ordering::Relaxed) {
+        return Failure::Interrupted;
+    }
+    Failure::Unavailable(error.to_string())
+}
+
+fn check(deadline: Instant) -> Result<(), Failure> {
+    if INTERRUPTED.load(Ordering::Relaxed) {
+        return Err(Failure::Interrupted);
+    }
+    if Instant::now() >= deadline {
+        return Err(Failure::Unavailable("attempt deadline expired".into()));
+    }
+    Ok(())
+}
+
+extern "C" fn interrupt(_: libc::c_int) {
+    INTERRUPTED.store(true, Ordering::Relaxed);
+}
+
+struct Signals(libc::sighandler_t);
+impl Signals {
+    fn install() -> io::Result<Self> {
+        INTERRUPTED.store(false, Ordering::Relaxed);
+        // SAFETY: the handler only stores to a lock-free atomic.
+        let previous =
+            unsafe { libc::signal(libc::SIGINT, interrupt as *const () as libc::sighandler_t) };
+        if previous == libc::SIG_ERR {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(Self(previous))
+        }
+    }
+}
+impl Drop for Signals {
+    fn drop(&mut self) {
+        // SAFETY: restore the handler returned by signal at installation.
+        unsafe { libc::signal(libc::SIGINT, self.0) };
+    }
+}

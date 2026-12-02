@@ -52,6 +52,12 @@ TEST_FILES_ENV = {
         "HIRSEL_CORE_RT_OBSERVED_ARCHIVE": "//:core-driver-observed-runtime-pic",
         "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
     },
+    "hirsel-cli-test-remote_test": {
+        "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
+        "HIRSEL_LINK_KIT": "//tools/buck2/native-toolchain:kit",
+        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+        "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
+    },
     "hirsel-cli-unittest": {
         "HIRSEL_DEV_TEST_CACHE": "//:dev-fixture-cache",
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
@@ -162,6 +168,7 @@ TEST_DATA = {
     "hirsel-core-driver-unittest": [ "core/vendor/**", "core/programs/store-crash/*.hirsel", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/*.hirsel", "core/programs/jwtbind/hirsel.hcfg", "core/programs/platform/*.hirsel", "core/programs/platform/hirsel.hcfg", "crates/hirsel-config-schema/schemas/*.hirsel", "crates/hirsel-config-schema/rules/*", "core/programs/registry/policy-schema.hirsel",
         "core/tools/store_tests.py", "core/tools/case_progress.py", "core/tools/std_native.py",
         "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/core/**", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**", "core/programs/checkbox_rules/**", "core/programs/wasm_numbers/**", "core/front/**", "core/std/**", "core/programs/m1/**", "core/programs/m2b/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/runner/tests/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/langarena/**/*.hirsel", "core/HOOK-ALLOWLIST", "crates/hirsel-core-rt/include/**"],
+    "hirsel-cli-test-remote_test": ["core/core/**", "core/std/**"],
     "hirsel-cli-unittest": [ "core/vendor/**", "core/programs/platform/*.hirsel", "core/programs/platform/hirsel.hcfg",
         "core/tools/store_tests.py", "core/tools/case_progress.py", "core/tools/std_native.py",
         "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/core/**", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**", "core/front/**", "core/std/**", "core/programs/m1/**", "core/programs/m2b/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/runner/tests/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/langarena/**/*.hirsel", "core/HOOK-ALLOWLIST", "crates/hirsel-core-rt/include/**"],

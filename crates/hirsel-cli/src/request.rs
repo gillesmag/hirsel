@@ -14,6 +14,7 @@ use hirsel_pkg::package_manifest::name;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+mod builtin_rules;
 mod check_against;
 mod debug_bundle;
 mod dispatch;
@@ -27,6 +28,7 @@ mod output;
 use output::{Output, ReachableOutput, output_kind};
 mod packages;
 mod release;
+mod remote_test;
 mod test_command;
 mod test_revision;
 use flags::CompilerFlags;
@@ -176,9 +178,21 @@ fn run_compiler_request(
             && matches!(command, "check" | "build" | "run" | "test" | "debug bundle"))
         .then(|| PathBuf::from("."))
     });
+    let mut remote_workspace = None;
+    let mut remote_test = None;
     let (package_mode, package_store, mut workspace_app) = match package_input {
         PackageInput::Discover(mode, store) => (mode, Some(store), None),
         PackageInput::Captured(app) => (Default::default(), None, Some(app)),
+        PackageInput::RemoteTest {
+            mode,
+            store,
+            workspace,
+            test,
+        } => {
+            remote_workspace = workspace.map(|workspace| *workspace);
+            remote_test = Some(test);
+            (mode, Some(Ok(store)), None)
+        }
     };
     let pack_check = workspace_app.is_some();
     let mut package_stages = PackageStages::new(metrics.is_some());
@@ -212,7 +226,11 @@ fn run_compiler_request(
     {
         if let Some(directory) = &app_directory {
             if let Some(workspace) = package_stages.measure("workspace", || {
-                packages::discover(directory, vector, dev.as_deref_mut())
+                if remote_test.is_some() {
+                    Ok(remote_workspace.take())
+                } else {
+                    packages::discover(directory, vector, dev.as_deref_mut())
+                }
             })? {
                 let selected = packages::selected(&workspace, dependency)?;
                 let library_root =
@@ -587,7 +605,11 @@ fn run_compiler_request(
     }
     let test_runs = if test_command {
         request.entry = None;
-        Some(test_command::runs(manifest_runs, &grants, root_limit)?)
+        let mut runs = test_command::runs(manifest_runs, &grants, root_limit)?;
+        if let Some(remote) = &remote_test {
+            runs.try_grants(|grants| remote.bind_grants(grants))?;
+        }
+        Some(runs)
     } else {
         None
     };
@@ -928,9 +950,14 @@ fn run_compiler_request(
             metrics,
             temporary_output,
             capture,
+            remote: remote_test.as_ref(),
         };
         let outcome = request.prepare().inspect(|_| drop(request_setup));
-        return conclude(outcome?);
+        return if remote_test.is_some() {
+            outcome
+        } else {
+            conclude(outcome?)
+        };
     }
     let mut stopped = None;
     let mut module_unsupported = None;
@@ -1054,54 +1081,17 @@ fn run_compiler_request(
     } else {
         None
     };
-    let output = Output {
+    let output = output::Output::checked(
+        &product,
+        reach.as_ref(),
         accepted,
-        root: if json {
-            product.root.to_string()
-        } else {
-            String::new()
-        },
-        files: product.files.len(),
-        checked_definitions: product.checked_definitions(),
-        rechecked: product.rechecked.len(),
-        source_bytes: product.bytes,
-        diagnostics: if let Some(r) = &reach {
-            product.diagnostics_for(r.diagnostics.iter().copied())?
-        } else {
-            product.machine_diagnostics()?
-        },
-        incomplete: if let Some(r) = &reach {
-            product.incomplete_for(r.incomplete.iter().copied())?
-        } else {
-            product.machine_incomplete()?
-        },
-        resources: if let Some(r) = &reach {
-            product.resources_for(&r.resources)?
-        } else {
-            product.machine_resources()?
-        },
-        image: image.map(|i| i.identity.to_string()),
+        json,
+        image.map(|image| image.identity.to_string()),
         native,
         module_unsupported,
-        fix: fix.as_deref().map(|run| &run.report),
-        stopped: stopped.or_else(|| {
-            reach
-                .as_ref()
-                .and_then(|r| r.instances.as_ref().err())
-                .filter(|e| e.resource_instance().is_none())
-                .map(|e| match e {
-                    // A PROG-6 refusal is its own line (`target.unsupported`).
-                    hirsel_core_driver::InstanceStop::Unsupported(_) => e.to_string(),
-                    _ => format!("instances: {e}"),
-                })
-        }),
-        reachable: reach.as_ref().map(|r| ReachableOutput {
-            bodies: r.bodies,
-            declarations: r.declarations,
-            census: r.census(),
-            first_stops: &r.first_stops,
-        }),
-    };
+        fix.as_deref().map(|run| &run.report),
+        stopped,
+    )?;
     output.measure_build(command, undelivered.as_ref(), &mut meter);
     output.publish_record(
         key,

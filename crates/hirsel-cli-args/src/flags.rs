@@ -173,6 +173,8 @@ flags! {
     LinkOnly ["--link-only"] => "Link each selected test without running it. Check Mach-O structure for Darwin.";
     TestTimeout ["--test-timeout"] "SECONDS" => "Bound each test's execution, excluding build time.";
     Rerun ["--rerun"] => "Execute every selected test, reusing no recorded pass.";
+    TestRemote ["--remote"] "HTTPS_URL" => "Run tests on an authenticated target runner. Unavailable capacity exits 75.";
+    TestFixture ["--fixture"] "NAME=DIR" => "Bind a manifest ReadOnlyDir named NAME to a captured directory for remote tests.";
     TestFailed ["--failed"] => "Run each test instance, with its seed, whose last run in this package failed. Conflicts with selection and seed options.";
     FailFast ["--fail-fast"] => "Start no further test after the first failure and report the tests left unrun.";
     FailEach ["--fail-each"] "admission|io" => "Run each test with one byte admission or guest I/O operation refused at a time.";

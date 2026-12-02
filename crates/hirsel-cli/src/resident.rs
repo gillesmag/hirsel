@@ -235,6 +235,7 @@ fn route(args: &[String]) -> Option<Route> {
             // Ordinary compiler stores publish by content. A durable code
             // store also refreshes publication times. A custom linker can
             // have its own effects. Never repeat either after a lost reply.
+            Opt::TestRemote(_) | Opt::TestFixture(_) => return None,
             Opt::CodeStore(_) | Opt::Cc(_) => retryable = false,
             Opt::Grant(value)
                 if invocation.command.name == "run" && value.starts_with("Foreign=") =>

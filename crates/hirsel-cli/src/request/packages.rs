@@ -50,6 +50,12 @@ pub(super) fn prepare_closure(
 pub(super) enum PackageInput {
     Discover(Mode, Result<PackageStore, &'static str>),
     Captured(PackageDir),
+    RemoteTest {
+        mode: Mode,
+        store: PackageStore,
+        workspace: Option<Box<Workspace>>,
+        test: super::remote_test::TargetRequest,
+    },
 }
 
 /// `hirsel build NAME@MAJOR` builds the installation's own toolchain package, from `.`.

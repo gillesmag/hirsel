@@ -30,39 +30,6 @@ fn compiler_worker(compiler: hirsel_core_ids::CompilerIdentity, args: &[String])
     }
 }
 
-/// `hirsel builtin-rules [REPO]`: rewrite the rule artifact of every hooked
-/// built-in root of the repository checkout at REPO (the current directory
-/// by default). A maintainer command, so it is not in the command table.
-fn builtin_rules(compiler: hirsel_core_ids::CompilerIdentity, args: &[String]) -> i32 {
-    let repo = match args {
-        [] => std::path::PathBuf::from("."),
-        [repo] => std::path::PathBuf::from(repo),
-        _ => {
-            eprintln!("usage: hirsel builtin-rules [REPO]");
-            return 2;
-        }
-    };
-    let artifacts = match hirsel_core_driver::validation::builtin::artifacts(compiler, &repo) {
-        Ok(artifacts) => artifacts,
-        Err(error) => {
-            eprintln!("error: {error}");
-            return 1;
-        }
-    };
-    for (path, bytes) in artifacts {
-        let written = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&path, bytes));
-        if let Err(error) = written {
-            eprintln!("error: {}: {error}", path.display());
-            return 1;
-        }
-        println!("{}", path.display());
-    }
-    0
-}
-
 pub(super) fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     mut args: Vec<String>,
@@ -537,6 +504,9 @@ pub(super) fn run(
             conclude(Outcome::Exit(0))
         }
         Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run(compiler)?)),
+        Invocation::Compiler(request) if remote_test::requested(&request) => {
+            conclude(Outcome::Exit(remote_test::client(compiler, request)?))
+        }
         Invocation::Compiler(request) if request.options.contains(&Opt::Workspace) => {
             workspace::run(compiler, request)
         }
@@ -549,8 +519,17 @@ pub(super) fn run(
 /// request's store (`crate::resident`). Process setup (allocator guard,
 /// signal dispositions, inherited descriptors) is the caller's.
 pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) -> ! {
+    if let [worker, spool] = args.as_slice()
+        && worker == remote_test::WORKER
+    {
+        let status = match remote_test::worker(compiler, Path::new(spool)) {
+            Ok(()) => 0,
+            Err(error) => report_request_error(error.as_ref()),
+        };
+        std::process::exit(status);
+    }
     if args.first().is_some_and(|arg| arg == "builtin-rules") {
-        std::process::exit(builtin_rules(compiler, &args[1..]));
+        std::process::exit(super::builtin_rules::run(compiler, &args[1..]));
     }
     if args
         .first()

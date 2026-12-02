@@ -527,6 +527,8 @@ pub enum CompilerOption {
     ReplayUnit(String),
     Rerun,
     TestFailed,
+    TestRemote(String),
+    TestFixture(String),
     FailFast,
     FailEach(String),
     ListTests,

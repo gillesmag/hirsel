@@ -89,6 +89,7 @@ pub(super) fn end(tape: Option<Result<Pending, Tape>>, outcome: &TestOutcome) ->
 pub(super) struct Pending {
     partial: PathBuf,
     kept: PathBuf,
+    prune: bool,
 }
 
 fn directory(cache: &TestCache) -> PathBuf {
@@ -123,7 +124,11 @@ impl Pending {
             .unwrap_or_default()
             .as_nanos();
         let partial = kept.with_extension(format!("{}.{started}.partial", std::process::id()));
-        Ok(Self { partial, kept })
+        Ok(Self {
+            partial,
+            kept,
+            prune: !cache.attempt,
+        })
     }
 
     /// Point the run's recording build at this tape.
@@ -158,7 +163,9 @@ impl Pending {
         if let Err(error) = fs::rename(&self.partial, &self.kept) {
             return unrecorded(&format!("keeping the tape: {error}"));
         }
-        prune(self.kept.parent().expect("a tape has a directory"));
+        if self.prune {
+            prune(self.kept.parent().expect("a tape has a directory"));
+        }
         Some(Tape::Kept(self.kept))
     }
 }

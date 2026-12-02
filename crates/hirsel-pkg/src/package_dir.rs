@@ -195,6 +195,17 @@ impl TestRuns {
         (run.limit, &run.grants)
     }
 
+    /// Apply a placement policy to the default and every named run.
+    pub fn try_grants<E>(
+        &mut self,
+        mut bind: impl FnMut(&mut Grants) -> Result<(), E>,
+    ) -> Result<(), E> {
+        bind(&mut self.package.grants)?;
+        self.named
+            .values_mut()
+            .try_for_each(|run| bind(&mut run.grants))
+    }
+
     pub fn place_seed(&self, test: &DefPath) -> Option<&PlaceSeed> {
         self.named.get(test)?.place_seed.as_ref()
     }
@@ -254,7 +265,7 @@ pub struct ProgramGrants {
 }
 
 impl TestRuns {
-    fn from_config(config: &cfg::Tests, path: &Path) -> io::Result<Self> {
+    pub fn from_config(config: &cfg::Tests, path: &Path) -> io::Result<Self> {
         let refuse = |message: String| io::Error::other(format!("{}: {message}", path.display()));
         let package = Run {
             place_seed: None,

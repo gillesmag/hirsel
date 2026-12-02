@@ -4,7 +4,7 @@ use hirsel_core_driver::installation::{Flavour, Observation};
 use hirsel_core_ids::launch::TestSweep;
 use hirsel_core_layout::OutputKind;
 
-use hirsel_core_driver::{BuildProduct, CheckRequest, LibraryInput};
+use hirsel_core_driver::BuildProduct;
 use serde::Serialize;
 
 pub(super) mod fix;
@@ -37,6 +37,69 @@ pub(super) struct ReachableOutput<'a> {
     pub(super) declarations: usize,
     pub(super) census: std::collections::BTreeMap<&'a str, usize>,
     pub(super) first_stops: &'a [hirsel_core_driver::GapStop],
+}
+
+impl<'a> Output<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn checked(
+        product: &'a hirsel_core_driver::CheckProduct,
+        reach: Option<&'a hirsel_core_driver::Reachable<'a>>,
+        accepted: bool,
+        json: bool,
+        image: Option<String>,
+        native: Option<BuildProduct>,
+        module_unsupported: Option<String>,
+        fix: Option<&'a hirsel_core_driver::diagnostics::apply::Report>,
+        stopped: Option<String>,
+    ) -> std::io::Result<Self> {
+        Ok(Self {
+            accepted,
+            root: if json {
+                product.root.to_string()
+            } else {
+                String::new()
+            },
+            files: product.files.len(),
+            checked_definitions: product.checked_definitions(),
+            rechecked: product.rechecked.len(),
+            source_bytes: product.bytes,
+            diagnostics: if let Some(r) = reach {
+                product.diagnostics_for(r.diagnostics.iter().copied())?
+            } else {
+                product.machine_diagnostics()?
+            },
+            incomplete: if let Some(r) = reach {
+                product.incomplete_for(r.incomplete.iter().copied())?
+            } else {
+                product.machine_incomplete()?
+            },
+            resources: if let Some(r) = reach {
+                product.resources_for(&r.resources)?
+            } else {
+                product.machine_resources()?
+            },
+            image,
+            native,
+            module_unsupported,
+            fix,
+            stopped: stopped.or_else(|| {
+                reach
+                    .and_then(|r| r.instances.as_ref().err())
+                    .filter(|e| e.resource_instance().is_none())
+                    .map(|e| match e {
+                        // A PROG-6 refusal is its own line (`target.unsupported`).
+                        hirsel_core_driver::InstanceStop::Unsupported(_) => e.to_string(),
+                        _ => format!("instances: {e}"),
+                    })
+            }),
+            reachable: reach.map(|r| ReachableOutput {
+                bodies: r.bodies,
+                declarations: r.declarations,
+                census: r.census(),
+                first_stops: &r.first_stops,
+            }),
+        })
+    }
 }
 
 impl Output<'_> {

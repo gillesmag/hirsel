@@ -35,7 +35,7 @@ impl Inputs {
             },
             store: match input {
                 PackageInput::Discover(_, store) => Some(store.clone()),
-                PackageInput::Captured(_) => None,
+                PackageInput::Captured(_) | PackageInput::RemoteTest { .. } => None,
             },
         }
     }

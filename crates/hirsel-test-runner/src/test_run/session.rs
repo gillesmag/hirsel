@@ -7,6 +7,12 @@
 //! at [`TestSession::finish`]. A one-shot request drives its
 //! own session; a resident compiler's client drives the server's.
 pub use super::failure::Summary;
+mod finish;
+
+/// Summarize the complete ordered results returned by a target session.
+pub fn summarize(rows: &[serde_json::Value]) -> Summary {
+    Summary::from_rows(rows)
+}
 use super::failure::{self, Repro};
 use super::launch::{LaunchSpec, Plan, Ran, Steps};
 use super::replay::{self, Recording};
@@ -699,84 +705,6 @@ impl TestSession {
                 self.units.json,
                 base,
             )
-    }
-
-    /// Drive every unit here, then finish.
-    pub fn conclude(self) -> Result<i32, Box<dyn std::error::Error>> {
-        let execution = hirsel_core_driver::meter::law_report::span("scheduler");
-        super::launch::drive(&self.plan, &self.units, LaunchSpec::run)?;
-        drop(execution);
-        self.finish()
-    }
-
-    /// Fold coverage, print the report, and give
-    /// the request's exit status.
-    pub fn finish(self) -> Result<i32, Box<dyn std::error::Error>> {
-        let Self {
-            units,
-            mut meter,
-            metrics,
-            ..
-        } = self;
-        let timing = hirsel_core_driver::meter::law_report::span("reporting");
-        let Report {
-            mut rows,
-            coverage,
-            reach,
-            outputs_error,
-            ..
-        } = units
-            .report
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let coverage = coverage.and_then(|(session, flags)| {
-            let scope = units.options.coverage.as_ref().unwrap();
-            session.finish(&units.product, scope, &mut rows, &flags)
-        });
-        let reach = reach
-            .filter(|_| !units.narrowed)
-            .map(super::tripwires::Suite::finish);
-        if let Some((store, scope)) = &units.failures {
-            let tests = || {
-                rows.iter()
-                    .filter(|row| row["refusal"] != true && row["not_run"] != true)
-            };
-            let ran = tests()
-                .map(|row| row["definition"].as_str().unwrap().to_owned())
-                .collect();
-            let failed = tests()
-                .filter(|row| row["passed"] == false)
-                .map(|row| {
-                    (
-                        row["definition"].as_str().unwrap().to_owned(),
-                        row["seed"].as_u64(),
-                    )
-                })
-                .collect();
-            if let Err(error) = store.record_failures(scope, &ran, failed) {
-                eprintln!("hirsel: could not record the failed tests for --failed: {error}");
-            }
-        }
-        let summary = Summary::from_rows(&rows);
-        let failed = summary.failed != 0 || summary.timed_out != 0;
-        let passed = !units.no_tests && !failed;
-        drop(timing);
-        units.reporter.finish(
-            units.json,
-            passed,
-            &summary,
-            &rows,
-            coverage.as_ref(),
-            reach.as_ref(),
-        )?;
-        meter.finish("test execution/output");
-        if let Some(error) = outputs_error {
-            return Err(format!("could not write --test-outputs: {error}").into());
-        }
-        if let Some(path) = &metrics {
-            meter.write_metrics(path.clone())?;
-        }
-        Ok(if units.no_tests { 2 } else { i32::from(failed) })
     }
 }
 

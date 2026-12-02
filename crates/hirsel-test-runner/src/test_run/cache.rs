@@ -94,6 +94,7 @@ struct Record {
 pub struct TestCache {
     root: PathBuf,
     store: Store,
+    pub(super) attempt: bool,
 }
 
 impl TestCache {
@@ -112,6 +113,12 @@ impl TestCache {
         private_directory(&cache.root).then_some(cache)
     }
 
+    /// Keep all tapes until the owner of the private cache transfers them.
+    pub fn for_attempt(mut self) -> Self {
+        self.attempt = true;
+        self
+    }
+
     /// Explanation may consult an existing store without creating one.
     pub fn read_only(root: &Path) -> Option<Self> {
         let cache = Self::at(root)?;
@@ -123,6 +130,7 @@ impl TestCache {
         Some(Self {
             store: Store::flat_reader(&root),
             root,
+            attempt: false,
         })
     }
 
@@ -170,6 +178,29 @@ impl TestCache {
             .and_then(|bytes| hirsel_core_driver::decode::<Failures>(&bytes))
             .filter(|record| record.schema == SCHEMA && record.scope == key)
             .map_or_else(Vec::new, |record| record.failed)
+    }
+
+    /// Update a package's failed selection from a complete test report.
+    pub fn record_result_rows(&self, scope: &Path, rows: &[serde_json::Value]) -> io::Result<()> {
+        let ran = rows
+            .iter()
+            .filter(|row| row["refusal"] != true && row["not_run"] != true)
+            .filter_map(|row| {
+                Some((
+                    row["definition"].as_str()?,
+                    row["seed"].as_u64(),
+                    row["passed"].as_bool()?,
+                ))
+            });
+        let mut names = std::collections::BTreeSet::new();
+        let mut failed = Vec::new();
+        for (name, seed, passed) in ran {
+            names.insert(name.to_owned());
+            if !passed {
+                failed.push((name.to_owned(), seed));
+            }
+        }
+        self.record_failures(scope, &names, failed)
     }
 
     /// Replace the record of every test that `ran` under `scope` with the

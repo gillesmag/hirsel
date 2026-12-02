@@ -13,6 +13,7 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 #[path = "sweep.rs"]
@@ -134,6 +135,18 @@ impl LaunchSpec {
     }
 
     fn run_once(&self, sweep: Option<(TestSweep, &Path, usize)>) -> io::Result<Ran> {
+        self.run_once_with(sweep, None)
+    }
+
+    pub(super) fn run_bounded(self, budget: &OutputBudget) -> io::Result<Ran> {
+        self.run_once_with(None, Some(budget))
+    }
+
+    fn run_once_with(
+        &self,
+        sweep: Option<(TestSweep, &Path, usize)>,
+        budget: Option<&OutputBudget>,
+    ) -> io::Result<Ran> {
         let setup = hirsel_core_driver::meter::law_report::span("worker_preparation");
         let mut command = Command::new(&self.program);
         command.args(&self.args);
@@ -192,7 +205,7 @@ impl LaunchSpec {
         if let Some(process) = &process {
             process.worker(&mut command);
         }
-        let (output, timed_out, wall_time) = execute(&mut command, self.timeout)?;
+        let (output, timed_out, wall_time) = execute(&mut command, self.timeout, budget)?;
         drop(process);
         let _timing = hirsel_core_driver::meter::law_report::span("worker_cleanup");
         let laws = if self.foreign {
@@ -356,16 +369,62 @@ fn private_directory(command: &mut Command) -> io::Result<tempfile::TempDir> {
 fn execute(
     command: &mut Command,
     timeout: Option<Duration>,
+    budget: Option<&OutputBudget>,
 ) -> io::Result<(Output, bool, Duration)> {
     let start = Instant::now();
-    let (output, timed_out) = capture(command, timeout)?;
+    let (output, timed_out) = capture_with(command, timeout, budget)?;
     Ok((output, timed_out, start.elapsed()))
 }
 
 pub fn capture(command: &mut Command, timeout: Option<Duration>) -> io::Result<(Output, bool)> {
-    let Some(timeout) = timeout else {
+    capture_with(command, timeout, None)
+}
+
+pub(super) struct OutputBudget {
+    per_stream: usize,
+    remaining: AtomicUsize,
+}
+
+impl OutputBudget {
+    pub(super) fn new(per_stream: usize, total: usize) -> Self {
+        Self {
+            per_stream,
+            remaining: AtomicUsize::new(total),
+        }
+    }
+
+    fn read(&self, stream: &mut dyn Read, bytes: &mut Vec<u8>) -> io::Result<()> {
+        let mut chunk = [0; 8192];
+        loop {
+            let n = stream.read(&mut chunk)?;
+            if n == 0 {
+                return Ok(());
+            }
+            if bytes.len() + n > self.per_stream
+                || self
+                    .remaining
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                        left.checked_sub(n)
+                    })
+                    .is_err()
+            {
+                return Err(io::Error::other(
+                    "remote test output exceeded its byte allowance",
+                ));
+            }
+            bytes.extend_from_slice(&chunk[..n]);
+        }
+    }
+}
+
+fn capture_with(
+    command: &mut Command,
+    timeout: Option<Duration>,
+    budget: Option<&OutputBudget>,
+) -> io::Result<(Output, bool)> {
+    if timeout.is_none() && budget.is_none() {
         return command.output().map(|output| (output, false));
-    };
+    }
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -373,10 +432,18 @@ pub fn capture(command: &mut Command, timeout: Option<Duration>) -> io::Result<(
     let started = Instant::now();
     let mut stdout = child.stdout.take().unwrap();
     let mut stderr = child.stderr.take().unwrap();
+    let output_error = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let read = |stream: &mut dyn Read| {
             let mut bytes = Vec::new();
-            stream.read_to_end(&mut bytes)?;
+            if let Some(budget) = budget {
+                if let Err(error) = budget.read(stream, &mut bytes) {
+                    output_error.store(true, Ordering::Relaxed);
+                    return Err(error);
+                }
+            } else {
+                stream.read_to_end(&mut bytes)?;
+            }
             Ok::<_, io::Error>(bytes)
         };
         let out = scope.spawn(move || read(&mut stdout));
@@ -385,10 +452,11 @@ pub fn capture(command: &mut Command, timeout: Option<Duration>) -> io::Result<(
             if let Some(status) = child.try_wait()? {
                 break (status, false);
             }
-            if started.elapsed() >= timeout {
+            let expired = timeout.is_some_and(|timeout| started.elapsed() >= timeout);
+            if expired || output_error.load(Ordering::Relaxed) {
                 // Only the process this test runner spawned is terminated.
                 child.kill()?;
-                break (child.wait()?, true);
+                break (child.wait()?, expired);
             }
             std::thread::sleep(Duration::from_millis(5));
         };
@@ -520,6 +588,7 @@ exit 101
         let (output, timed_out, wall_time) = execute(
             Command::new("sh").args(["-c", "printf before; exec sleep 60"]),
             Some(deadline),
+            None,
         )
         .unwrap();
         assert!(timed_out);
@@ -529,6 +598,7 @@ exit 101
         let (output, timed_out, _) = execute(
             Command::new("sh").args(["-c", "printf after"]),
             Some(Duration::from_secs(5)),
+            None,
         )
         .unwrap();
         assert!(!timed_out);

@@ -47,6 +47,7 @@ pub(super) struct Request<'a> {
     pub metrics: Option<PathBuf>,
     pub temporary_output: Option<hirsel_core_driver::store::Scratch>,
     pub capture: Option<&'a mut Option<test_run::Snapshot>>,
+    pub remote: Option<&'a super::remote_test::TargetRequest>,
 }
 
 impl Request<'_> {
@@ -99,20 +100,32 @@ impl Request<'_> {
             metrics,
             temporary_output,
             capture,
+            remote,
         } = self;
         let compiler = options.compiler;
         // Failures are recorded per package directory.
         let scope =
             std::fs::canonicalize(&repro.dir).or_else(|_| std::path::absolute(&repro.dir))?;
-        let (tests, instances) = if test_failed {
+        let remote_failed = remote.and_then(|remote| remote.failed.as_deref());
+        let narrowed =
+            test_failed || remote_failed.is_some() || filter.is_some() || !exact.is_empty();
+        let rounds = test_seeds.unwrap_or(1);
+        let (tests, instances) = if test_failed || remote_failed.is_some() {
             let tests = test_run::select_tests(&product, &runs, owner.as_ref(), None, &[])?;
-            let instances: Vec<_> = TestCache::read_only(&test_cache)
-                .map(|cache| cache.failures(&scope))
-                .unwrap_or_default()
-                .into_iter()
+            let previous;
+            let failures = if let Some(failures) = remote_failed {
+                failures
+            } else {
+                previous = TestCache::read_only(&test_cache)
+                    .map(|cache| cache.failures(&scope))
+                    .unwrap_or_default();
+                &previous
+            };
+            let instances: Vec<_> = failures
+                .iter()
                 .filter_map(|(failed, seed)| {
-                    let test = tests.iter().find(|test| test.to_string() == failed)?;
-                    Some((test.clone(), seed))
+                    let test = tests.iter().find(|test| test.to_string() == *failed)?;
+                    Some((test.clone(), *seed))
                 })
                 .collect();
             let mut selected: Vec<DefPath> = Vec::new();
@@ -125,6 +138,9 @@ impl Request<'_> {
         } else {
             let tests =
                 test_run::select_tests(&product, &runs, owner.as_ref(), filter.as_deref(), &exact)?;
+            if remote.is_some() {
+                super::remote_test::admit_plan(tests.len(), rounds)?;
+            }
             let instances = test_run::instances(
                 &tests,
                 test_sim,
@@ -134,6 +150,9 @@ impl Request<'_> {
             );
             (tests, instances)
         };
+        if remote.is_some() && narrowed && instances.is_empty() {
+            return Err("the target selected no test instances".into());
+        }
         if test_list {
             list(&instances, json)?;
             return Ok(Outcome::Exit(0));
@@ -166,13 +185,13 @@ impl Request<'_> {
                 repro,
                 fail_fast,
                 outputs,
-                failures: (!test_explain && test_sweep.is_none())
+                failures: (remote.is_none() && !test_explain && test_sweep.is_none())
                     .then(|| TestCache::open(&test_cache))
                     .flatten()
                     .map(|cache| (cache, scope)),
                 refusals,
                 owner,
-                narrowed: test_failed || filter.is_some() || !exact.is_empty(),
+                narrowed,
                 explain: test_explain,
                 // The server reads the pass cache; the process that runs a test writes it.
                 cache: if test_explain {
@@ -182,7 +201,13 @@ impl Request<'_> {
                     && !test_replay
                     && matches!(runner, hirsel_test_runner::test_run::Runner::Native)
                 {
-                    hirsel_test_runner::test_run::TestCache::open(&test_cache)
+                    hirsel_test_runner::test_run::TestCache::open(&test_cache).map(|cache| {
+                        if remote.is_some() {
+                            cache.for_attempt()
+                        } else {
+                            cache
+                        }
+                    })
                 } else {
                     None
                 },

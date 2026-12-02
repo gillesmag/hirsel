@@ -1,6 +1,5 @@
 use crate::package_content::{
-    ARCHIVE_LIMIT, ArchiveRow, Content, ForeignCode, ForeignModule, Id, Root, Source,
-    archive_digest,
+    ARCHIVE_LIMIT, ArchiveRow, Content, ForeignCode, Id, Root, Source, archive_digest,
 };
 use crate::package_dir::MANIFEST;
 use crate::package_files::{Captured, FileId, WalkError, open_directory, walk};
@@ -19,8 +18,10 @@ pub enum Edge {
 }
 
 mod cache;
+mod capture;
 pub use cache::WorkspaceCache;
 use cache::{Layout, MemberPlan, Trace};
+use capture::{CaptureBudget, capture_member};
 
 pub struct Member {
     pub directory: PathBuf,
@@ -117,14 +118,6 @@ pub fn identity(directory: &File) -> io::Result<FileId> {
     directory.metadata().map(|metadata| FileId::of(&metadata))
 }
 
-fn file_error(path: &Path, field: &str, file: &str, error: &WalkError) -> String {
-    format!(
-        "{}: {field} {file:?} {}",
-        path.display(),
-        error.explain("package", "a regular file")
-    )
-}
-
 type Manifests = BTreeMap<FileId, Option<Captured>>;
 
 fn refuse_local(id: &Id, manifest: &Path) -> Result<(), String> {
@@ -143,12 +136,13 @@ fn capture_manifest(
     manifests: &mut Manifests,
     directory: &File,
     path: &Path,
+    budget: &mut CaptureBudget,
 ) -> Result<Option<Captured>, Box<dyn std::error::Error>> {
     let id = identity(directory)?;
     Ok(match manifests.entry(id) {
         std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
         std::collections::btree_map::Entry::Vacant(entry) => {
-            let value = read_manifest(directory, path)?;
+            let value = read_manifest_bounded(directory, path, budget)?;
             trace.manifest(id, path, value.as_ref());
             entry.insert(value).clone()
         }
@@ -156,6 +150,14 @@ fn capture_manifest(
 }
 
 pub fn read_manifest(dir: &File, path: &Path) -> Result<Option<Captured>, String> {
+    read_manifest_bounded(dir, path, &mut CaptureBudget::default())
+}
+
+fn read_manifest_bounded(
+    dir: &File,
+    path: &Path,
+    budget: &mut CaptureBudget,
+) -> Result<Option<Captured>, String> {
     let manifest = path.join(MANIFEST);
     let file = match walk(dir, Path::new(MANIFEST)) {
         Ok(file) => file,
@@ -168,13 +170,15 @@ pub fn read_manifest(dir: &File, path: &Path) -> Result<Option<Captured>, String
             ));
         }
     };
-    file.read(ARCHIVE_LIMIT).map(Some).map_err(|error| {
+    let captured = file.read(budget.limit()).map_err(|error| {
         format!(
             "{}: {}",
             manifest.display(),
             error.explain("package", "a regular file")
         )
-    })
+    })?;
+    budget.debit(captured.bytes.len())?;
+    Ok(Some(captured))
 }
 
 fn ancestor_spelling(path: &Path) -> PathBuf {
@@ -195,6 +199,8 @@ fn discover(
     trace: &mut Trace,
     dir: &Path,
     manifests: &mut Manifests,
+    boundary: Option<FileId>,
+    budget: &mut CaptureBudget,
 ) -> Result<Option<(Discovered, Discovered)>, Box<dyn std::error::Error>> {
     let mut directory = open_directory(dir)?;
     trace.start(&directory)?;
@@ -202,7 +208,7 @@ fn discover(
     let mut member: Option<Discovered> = None;
     let first;
     loop {
-        if let Some(captured) = capture_manifest(trace, manifests, &directory, &path)? {
+        if let Some(captured) = capture_manifest(trace, manifests, &directory, &path, budget)? {
             let (workspace, manifest) = Manifest::classify(&captured.bytes, &path.join(MANIFEST));
             if !workspace && member.is_some() {
                 manifest?;
@@ -220,7 +226,8 @@ fn discover(
             }
         }
         let above = trace.parent(&directory)?;
-        if identity(&above)? == identity(&directory)? {
+        let id = identity(&directory)?;
+        if Some(id) == boundary || identity(&above)? == id {
             let Some(member) = member else {
                 return Ok(None);
             };
@@ -361,8 +368,14 @@ impl Workspace {
     }
 
     pub fn scope(dir: &Path) -> Result<File, Box<dyn std::error::Error>> {
-        let (root, _) = discover(&mut Trace::default(), dir, &mut BTreeMap::new())?
-            .ok_or("no package manifest here; pass --workspace to declare it for the workspace")?;
+        let (root, _) = discover(
+            &mut Trace::default(),
+            dir,
+            &mut BTreeMap::new(),
+            None,
+            &mut CaptureBudget::default(),
+        )?
+        .ok_or("no package manifest here; pass --workspace to declare it for the workspace")?;
         Ok(root.dir)
     }
 
@@ -383,11 +396,51 @@ impl Workspace {
         dir: &Path,
         needs_package: bool,
         packing: bool,
-        mut manifests: Manifests,
+        manifests: Manifests,
         cache: Option<&mut WorkspaceCache>,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        Self::discover_with_budget(
+            dir,
+            needs_package,
+            packing,
+            manifests,
+            cache,
+            None,
+            &mut CaptureBudget::default(),
+        )
+    }
+
+    /// Capture test inputs under a total budget, optionally stopping ancestor discovery
+    /// at the private directory that holds a remote workspace.
+    pub fn discover_remote_test(
+        dir: &Path,
+        boundary: Option<&File>,
+        max_files: usize,
+        max_bytes: usize,
+    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        Self::discover_with_budget(
+            dir,
+            true,
+            false,
+            BTreeMap::new(),
+            None,
+            boundary.map(identity).transpose()?,
+            &mut CaptureBudget::bounded(max_files, max_bytes),
+        )
+    }
+
+    fn discover_with_budget(
+        dir: &Path,
+        needs_package: bool,
+        packing: bool,
+        mut manifests: Manifests,
+        cache: Option<&mut WorkspaceCache>,
+        boundary: Option<FileId>,
+        budget: &mut CaptureBudget,
+    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let mut trace = Trace::new(cache.is_some());
-        let Some((root, selected)) = discover(&mut trace, dir, &mut manifests)? else {
+        let Some((root, selected)) = discover(&mut trace, dir, &mut manifests, boundary, budget)?
+        else {
             return Ok(None);
         };
         let root_id = identity(&root.dir)?;
@@ -483,10 +536,11 @@ impl Workspace {
                     {
                         manifest?
                     } else {
-                        let captured = capture_manifest(&mut trace, &mut manifests, &dir, &path)?
-                            .ok_or_else(|| {
-                            format!("{}: does not exist", manifest_path.display())
-                        })?;
+                        let captured =
+                            capture_manifest(&mut trace, &mut manifests, &dir, &path, budget)?
+                                .ok_or_else(|| {
+                                    format!("{}: does not exist", manifest_path.display())
+                                })?;
                         Manifest::parse(&captured.bytes, &manifest_path)?
                     };
                     if manifest.toolchain.is_some() {
@@ -526,7 +580,7 @@ impl Workspace {
                         };
                         let at = root.path.join(relative);
                         if let Some(captured) =
-                            capture_manifest(&mut trace, &mut manifests, &ancestor, &at)?
+                            capture_manifest(&mut trace, &mut manifests, &ancestor, &at, budget)?
                         {
                             if Manifest::parse(&captured.bytes, &at.join(MANIFEST))?
                                 .workspace
@@ -707,7 +761,7 @@ impl Workspace {
         for (id, (dir, directory, manifest_path, package)) in drafts {
             let directory_id = identity(&dir)?;
             let (content, tests, refusal_cases) =
-                capture_member(&dir, &manifest_path, &package, &mut inputs)?;
+                capture_member(&dir, &manifest_path, &package, &mut inputs, budget)?;
             if packed_members.contains(&id) {
                 content.inventory()?;
             }
@@ -786,90 +840,6 @@ impl Workspace {
                 .clone()
         })
     }
-}
-
-fn capture_member(
-    dir: &File,
-    manifest_path: &Path,
-    package: &Package,
-    inputs: &mut BTreeSet<FileId>,
-) -> Result<(Content, BTreeMap<String, Source>, Vec<RefusalCase>), String> {
-    let id = &package.id;
-    let mut read = |file: &str, field: &str| {
-        let result = walk(dir, Path::new(file))
-            .and_then(|file| file.read(ARCHIVE_LIMIT))
-            .map_err(|error| file_error(manifest_path, field, file, &error))?;
-        inputs.insert(result.identity);
-        Ok::<_, String>(result.bytes)
-    };
-    let mut sources = |listed: &BTreeMap<String, Vec<String>>, field| {
-        listed
-            .iter()
-            .map(|(file, module)| {
-                Ok((
-                    file.clone(),
-                    Source {
-                        module: module.clone(),
-                        bytes: bytes::Bytes::from_owner(read(file, field)?),
-                    },
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>, String>>()
-    };
-    let files = sources(&package.sources, "sources:")?;
-    let tests = sources(&package.test_sources, "tests.sources:")?;
-    let refusal_cases = package
-        .refusal_cases
-        .iter()
-        .map(|path| {
-            Ok(RefusalCase {
-                path: path.clone(),
-                bytes: bytes::Bytes::from_owner(read(path, "tests.refusals:")?),
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let mut foreign = BTreeMap::new();
-    for (module, spec) in &package.foreign {
-        let field = format!("foreign.{}", module.join("."));
-        let mut row = |row: &crate::package_manifest::Archive, what: &str| {
-            Ok::<_, String>(ArchiveRow {
-                path: row.file.clone(),
-                pin: row.pin,
-                system: row.system.clone(),
-                bytes: read(&row.file, &format!("{field}: {what}"))?,
-            })
-        };
-        let code = match &spec.code {
-            crate::package_manifest::Code::Native { thread, archives } => ForeignCode::Native {
-                thread: *thread,
-                archives: archives
-                    .iter()
-                    .map(|(target, archive)| Ok((target.clone(), row(archive, "archive")?)))
-                    .collect::<Result<_, String>>()?,
-            },
-            crate::package_manifest::Code::Wasm(module) => {
-                ForeignCode::Wasm(row(module, "module")?)
-            }
-        };
-        foreign.insert(
-            module.clone(),
-            ForeignModule {
-                symbols: spec.symbols.clone(),
-                code,
-            },
-        );
-    }
-    let content = Content {
-        id: id.clone(),
-        version: package.version.clone(),
-        min_hirsel: package
-            .min_hirsel
-            .unwrap_or(hirsel_core_ids::hirsel_version::Core::LOCAL),
-        bindings: BTreeMap::new(),
-        files,
-        foreign,
-    };
-    Ok((content, tests, refusal_cases))
 }
 
 impl Member {

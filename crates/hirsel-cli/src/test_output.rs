@@ -136,7 +136,7 @@ impl Reporter for Output {
         Ok(())
     }
 }
-fn write_terminal(
+pub(crate) fn write_terminal(
     summary: &Summary,
     out: &mut impl Write,
     rows: &[serde_json::Value],
