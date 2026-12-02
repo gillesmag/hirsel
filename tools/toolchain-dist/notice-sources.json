@@ -272,6 +272,20 @@
     }
   ],
   "archive_omissions": {
+    "libcrux": {
+      "source": "https://raw.githubusercontent.com/cryspen/libcrux",
+      "path": "LICENSE",
+      "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+      "license": "Apache-2.0",
+      "packages": {
+        "libcrux-intrinsics": "crates/utils/intrinsics",
+        "libcrux-ml-dsa": "libcrux-ml-dsa",
+        "libcrux-platform": "crates/sys/platform",
+        "libcrux-secrets": "crates/utils/secrets",
+        "libcrux-sha3": "crates/algorithms/sha3",
+        "libcrux-traits": "traits"
+      }
+    },
     "iced": {
       "source": "https://raw.githubusercontent.com/icedland/iced",
       "path": "LICENSE.txt",
