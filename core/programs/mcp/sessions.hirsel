@@ -9,7 +9,6 @@ type Request: send =
     | Access(String, Option[String], Bytes, Action, Sender[Result[(), u16]])
 
 type Session: send {
-    id: String,
     version: String,
     principal: Bytes,
     expires: u64,
@@ -41,31 +40,22 @@ pub fn handle(registry: Registry) -> Registry {
     Registry(requests: channel.sender(registry.requests))
 }
 
-fn find(rows: List[Session], id: String) -> Option[u64] {
-    for i in 0u64 .. list.len(rows) {
-        if rows[i].id == id {
-            return Some(i)
-        }
-    }
-    None
-}
+// Sessions keyed by id, so a request finds its session in one lookup.
+type Rows = Map[String, Session]
 
-fn remove(mut rows: List[Session], index: u64) {
-    list.swap(mut rows, index, list.len(rows) - 1)
-    let _ = list.pop(mut rows)
-}
-
-fn create(table: Table, mut rows: List[Session], version: String, principal: Bytes, now: u64) ->
-    Option[String] {
-    if list.len(rows) == table.limit {
-        let mut i = list.len(rows)
-        while i > 0 {
-            i -= 1
-            if rows[i].expires <= now {
-                remove(mut rows, i)
+fn create(table: Table, mut rows: Rows, version: String, principal: Bytes, now: u64) -> Option[
+    String] {
+    if map.len(rows) == table.limit {
+        let mut expired: List[String] = list.new()
+        for (id, row) in rows {
+            if row.expires <= now {
+                list.push(mut expired, string.from(id))
             }
         }
-        if list.len(rows) == table.limit {
+        for id in expired {
+            let _ = map.remove(mut rows, id)
+        }
+        if map.len(rows) == table.limit {
             return None
         }
     }
@@ -73,53 +63,74 @@ fn create(table: Table, mut rows: List[Session], version: String, principal: Byt
     host.random(table.random, mut raw)
     let mut id = string.new()
     std.base64.encode_url(mut id, raw, false)
-    if let Some(_) = find(rows, id) {
+    if map.contains(rows, id) {
         return None
     }
     let expires = std.clock.deadline_after_ms(now, table.lifetime_ms)
-    list.push(mut rows, Session(id: string.from(id), version: string.from(version),
-        principal: clone(principal), expires, ready: false))
+    map.insert(mut rows, string.from(id), Session(version: string.from(version), principal: clone(
+        principal), expires, ready: false))
     Some(take id)
 }
 
-// A session answers only the principal that opened it; to anyone else it does not exist.
-fn check(mut rows: List[Session], id: String, version: Option[String], principal: Bytes,
-    action: Action, now: u64) -> Result[(), u16] {
-    let Some(i) = find(rows, id) else {
-        return Error(404)
+// What a request finds under a session id. A session answers only the
+// principal that opened it; to anyone else it does not exist.
+type Seen = Missing | Expired | Mismatch | Live(bool)
+
+fn look(rows: Rows, id: String, version: Option[String], principal: Bytes, now: u64) -> Seen {
+    let Some(row) = map.get(rows, id) else {
+        return Missing
     }
-    if rows[i].principal != principal {
-        return Error(404)
+    if row.principal != principal {
+        return Missing
     }
-    if rows[i].expires <= now {
-        remove(mut rows, i)
-        return Error(404)
+    if row.expires <= now {
+        return Expired
     }
     if let Some(presented) = version {
-        if presented != rows[i].version {
-            return Error(400)
+        if presented != row.version {
+            return Mismatch
         }
+    }
+    Live(row.ready)
+}
+
+fn check(mut rows: Rows, id: String, version: Option[String], principal: Bytes, action: Action,
+    now: u64) -> Result[(), u16] {
+    let ready = match look(rows, id, version, principal, now) {
+        Missing => return Error(404),
+        Expired => {
+            let _ = map.remove(mut rows, id)
+            return Error(404)
+        },
+        Mismatch => return Error(400),
+        Live(ready) => ready,
     }
     match action {
         Inspect => Ok(()),
-        Use => if rows[i].ready {
+        Use => if ready {
             Ok(())
         } else {
             Error(400)
         },
         MarkReady => {
-            rows[i].ready = true
+            let Some(take session) = map.remove(mut rows, id) else {
+                return Error(404)
+            }
+            let mut marked = take session
+            marked.ready = true
+            map.insert(mut rows, string.from(id), take marked)
             Ok(())
         },
         Delete => {
-            remove(mut rows, i)
+            let _ = map.remove(mut rows, id)
             Ok(())
         },
     }
 }
 
 fn run(take table: Table) waits {
-    let mut rows: List[Session] = list.with_capacity(table.limit)
+    let mut rows: Rows = map.new()
+    map.reserve(mut rows, table.limit)
     while let Ok(take request) = channel.receive(table.requests) {
         let now = host.mono_ns(table.clock)
         match take request {

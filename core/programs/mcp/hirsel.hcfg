@@ -27,6 +27,7 @@ pkg_v1.Package(
             ("tests/legacy.hirsel", "laws"),
             ("tests/composition.hirsel", "laws"),
             ("tests/bearer.hirsel", "laws"),
+            ("tests/sessions.hirsel", "sessions"),
             ("example.hirsel", "example"),
         ],
         root_limit: Some(33554432),
