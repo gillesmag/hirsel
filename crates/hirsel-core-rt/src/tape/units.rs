@@ -409,6 +409,13 @@ pub(crate) fn retained(conn: usize, (header, retained): (u64, u64)) {
     });
 }
 
+/// A freed connection's entry ends with it, as a `Shared` node's ends at its
+/// release, so a recording that churns connections holds only the live ones.
+#[unsafe(export_name = "hirsel_rt_recording_conn_freed")]
+pub(crate) fn conn_freed(conn: usize) {
+    conns(|c| c.remove(&conn));
+}
+
 /// The capability and `Secret` words of an item, by row kind, in the order
 /// its value holds them: what `item_grants::resolve` reads before any cell
 /// is locked.

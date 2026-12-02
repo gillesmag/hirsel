@@ -29,12 +29,13 @@ use std::{
     any::Any,
     collections::HashMap,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     task::Poll,
 };
 
+mod exit_text;
 mod slots;
 
 /// The calling task's live instances, one per contained module.
@@ -476,7 +477,7 @@ unsafe fn instantiate(
 /// reaching this map (contained-trap-lead-3092 REPORT.md).
 fn trap_text(error: &Error) -> &'static [u8] {
     if let Some(Exit(code)) = error.downcast_ref::<Exit>() {
-        return exit_text(*code);
+        return exit_text::exit_text(*code);
     }
     match error.downcast_ref::<Trap>() {
         Some(Trap::UnreachableCodeReached) => b"contained trap: unreachable",
@@ -492,19 +493,6 @@ fn trap_text(error: &Error) -> &'static [u8] {
         // Closed under Wasmtime 48.0.10 + ADMITTED_FEATURES + HostMemory stops above.
         _ => std::process::abort(),
     }
-}
-
-/// One permanent text per exit code, so a cause can lend it.
-fn exit_text(code: u32) -> &'static [u8] {
-    static TEXTS: OnceLock<Mutex<HashMap<u32, &'static [u8]>>> = OnceLock::new();
-    let mut texts = TEXTS.get_or_init(Default::default).lock().unwrap();
-    texts.entry(code).or_insert_with(|| {
-        Box::leak(
-            format!("contained trap: exit {code}")
-                .into_bytes()
-                .into_boxed_slice(),
-        )
-    })
 }
 
 /// # Safety

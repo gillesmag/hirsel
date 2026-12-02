@@ -184,5 +184,9 @@ impl Drop for ConnCore {
         while pending.pop_back(self).is_some() {}
         // SAFETY: the last strong owner must return any unclaimed guest admission.
         drop(unsafe { self.take_guest_charge() });
+        // A LastRelease notice and a helper's survivors pin this record, so
+        // the recording names its connection until here and never after.
+        #[cfg(feature = "record")]
+        crate::recording::units::conn_freed(std::ptr::from_ref(self).addr());
     }
 }

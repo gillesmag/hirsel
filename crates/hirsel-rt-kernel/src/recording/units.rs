@@ -47,6 +47,10 @@ unsafe extern "Rust" {
     #[link_name = "hirsel_rt_recording_retained"]
     pub safe fn retained(conn: usize, charge: (u64, u64));
 
+    /// A connection's record is freed: nothing can name its address again.
+    #[link_name = "hirsel_rt_recording_conn_freed"]
+    pub safe fn conn_freed(conn: usize);
+
     /// A send, or why it is not recorded: `CONN_SEND` or `CONN_TRY_SEND` as an
     /// `OP` with its outcome, or a waiting `CONN_SEND`'s `ISSUE` (`waiting` its id).
     #[link_name = "hirsel_rt_recording_send"]
