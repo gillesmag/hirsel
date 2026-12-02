@@ -68,6 +68,7 @@ impl CheckProduct {
             headers: Arc::default(),
             constant_values: Arc::default(),
             validation: Vec::new(),
+            shared: Arc::default(),
         }
     }
     pub fn accepted(&self) -> bool {

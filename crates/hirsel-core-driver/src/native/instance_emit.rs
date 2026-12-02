@@ -67,6 +67,7 @@ impl CheckProduct {
             closures: fields.closures.clone(),
         };
         let (bare, debug) = records.offer(store, object_key, &object, record)?;
+        self.shared.recorded(instance);
         Ok((object, bare, debug, glue.definitions, module.items.clone()))
     }
 }

@@ -276,6 +276,13 @@ impl CheckProduct {
                 .as_ref()
                 .map(|p| crate::comptime::own_with_values(p.record, &values))
                 .or_else(|| placement.map(crate::PackExportDecl::adapter_hash));
+            let memo_key = (own != Some(ContentHash::default()))
+                .then(|| (key.clone(), own, target, instances.compact_recipe));
+            // A walk over instance records shares its compact recipes with the
+            // request's other walks until the instance's record is written.
+            let share = memo_key
+                .as_ref()
+                .filter(|_| instances.compact_recipe && records.is_some());
             let make = || -> Result<Materialised, InstanceStop> {
                 let arguments = resolver.arguments(key).map_err(|hash| {
                     input(format!(
@@ -284,9 +291,7 @@ impl CheckProduct {
                     ))
                 })?;
                 // A resident compiler retains both code and its representation.
-                let memo_key = (own != Some(ContentHash::default()))
-                    .then(|| (key.clone(), own, target, instances.compact_recipe));
-                crate::working_sets::MATERIALISED.get_or(memo_key, || {
+                crate::working_sets::MATERIALISED.get_or(memo_key.clone(), || {
                     materialise(
                         key,
                         product.as_deref(),
@@ -305,9 +310,7 @@ impl CheckProduct {
                 if let Some(decl) = placement {
                     view_results::has_imports(&decl.module)
                 } else if let Some(p) = &product {
-                    view_results::has_imports(
-                        p.transient_ir().map_err(|e| input(e.to_string()))?.as_ref(),
-                    )
+                    p.imports_views
                 } else {
                     false
                 }
@@ -317,14 +320,18 @@ impl CheckProduct {
             let mut prepared = None;
             let mut views = Views::default();
             if has_imports {
-                let made = make()?;
-                let ir = made
-                    .module
-                    .as_ref()
-                    .expect("materialized module")
-                    .ir(&made.code, &made.values);
-                views = self.view_imports(ir, target, limit)?;
-                prepared = Some(made);
+                // Known view imports need no materialisation before the record.
+                views = self.shared.views(share, || {
+                    let made = make()?;
+                    let module = made.module.as_ref().expect("materialized module");
+                    let views = self.view_imports(
+                        &module.transient(&made.code, &made.values),
+                        target,
+                        limit,
+                    );
+                    prepared = Some(made);
+                    views
+                })?;
             }
             let own = if views.reads.is_empty() {
                 own
@@ -352,10 +359,10 @@ impl CheckProduct {
                         selected_target,
                         unsupported,
                         values,
-                    } = match prepared {
-                        Some(made) => made,
-                        None => make()?,
-                    };
+                    } = self.shared.instance(share, || match prepared {
+                        Some(made) => Ok(made),
+                        None => make(),
+                    })?;
                     let pass = if views.reads.is_empty() {
                         pass
                     } else {

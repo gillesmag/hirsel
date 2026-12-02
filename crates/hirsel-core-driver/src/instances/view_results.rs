@@ -12,11 +12,11 @@ fn imports(module: &Module) -> impl Iterator<Item = FuncId> + '_ {
     })
 }
 
-pub(super) fn has_imports(module: &Module) -> bool {
+pub(crate) fn has_imports(module: &Module) -> bool {
     imports(module).next().is_some()
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Views {
     pub imports: ViewImports,
     pub reads: BTreeSet<DefPath>,

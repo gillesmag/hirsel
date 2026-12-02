@@ -10,11 +10,13 @@ use std::collections::BTreeSet;
 
 mod body_stops;
 mod materialise;
+mod shared;
 mod step;
 mod teardown;
 pub(crate) mod view_results;
 pub(crate) use materialise::{Bindings, Materialised, bind_values};
 use materialise::{MaterializedModule, materialise};
+pub(crate) use shared::Shared;
 use step::Walk;
 use view_results::Views;
 
@@ -293,17 +295,9 @@ impl InstanceBody {
     /// The module, decoded afresh from a compact recipe and not kept, so a
     /// caller visiting many instances holds one decoding at a time.
     pub(crate) fn transient_ir(&self) -> io::Result<std::borrow::Cow<'_, Module>> {
-        use std::borrow::Cow;
         match self.module.as_deref() {
-            Some(MaterializedModule::Recipe { sites, decoded }) => Ok(decoded.get().map_or_else(
-                || {
-                    let mut module = sites.restore(&self.code);
-                    bind_values(&mut module, self.values.as_deref().unwrap_or_default());
-                    Cow::Owned(module)
-                },
-                Cow::Borrowed,
-            )),
-            _ => self.ir().map(Cow::Borrowed),
+            Some(module) => Ok(module.transient(&self.code, &self.values)),
+            None => self.ir().map(std::borrow::Cow::Borrowed),
         }
     }
     pub(crate) fn anchored_items(&self) -> io::Result<Vec<DefPath>> {

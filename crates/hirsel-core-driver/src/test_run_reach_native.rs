@@ -241,3 +241,44 @@ fn package_reach_lists_unreached_sites_and_skips_test_source() {
         );
     }
 }
+
+/// A test request reads each reached body record at most once, however many
+/// tests reach it (6372: `hirsel test core/programs/store` read every reached
+/// record again for each of its 699 tests). Every test here reaches the whole
+/// chain, so the oracle is the package's own bodies: the chain and the tests.
+#[test]
+fn package_test_request_reads_each_reached_body_record_once() {
+    const CHAIN: usize = 300;
+    const TESTS: usize = 6;
+    let law = PackageLaw::new();
+    law.app(
+        "app",
+        "dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [], runs: [])),",
+    );
+    let mut source = String::new();
+    for i in 0..CHAIN {
+        let next = if i + 1 < CHAIN {
+            format!("f{}(x + {}u64)", i + 1, i % 7 + 1)
+        } else {
+            "x".to_owned()
+        };
+        source += &format!(
+            "fn f{i}(x: u64) -> u64 {{\n    if x > {}u64 {{ return x }}\n    {next}\n}}\n",
+            1_000_000_000_000u64 + i as u64
+        );
+    }
+    for t in 0..TESTS {
+        source += &format!(
+            "@test\nfn t{t}() -> Result[(), ()] {{ if f0({t}u64) != 0u64 {{ Ok(()) }} else {{ Error(()) }} }}\n"
+        );
+    }
+    law.write("app/main.hirsel", &source);
+    let stdout = PackageLaw::pass(law.run(&["test", "app", "--json", "--metrics", "metrics.json"]));
+    let metrics: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(law.path("metrics.json")).unwrap()).unwrap();
+    let reads = metrics["counters"]["body_records_read"].as_u64().unwrap();
+    assert!(
+        reads <= (CHAIN + TESTS + 64) as u64,
+        "{reads} body record reads for {CHAIN} chain bodies and {TESTS} tests\n{stdout}"
+    );
+}

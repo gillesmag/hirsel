@@ -39,6 +39,26 @@ impl MaterializedModule {
             }),
         }
     }
+    /// The module, decoded afresh from a compact recipe and not kept, so a
+    /// recipe shared by the request's tests never holds its decoding.
+    pub(super) fn transient<'a>(
+        &'a self,
+        code: &[u8],
+        values: &Bindings,
+    ) -> std::borrow::Cow<'a, Module> {
+        use std::borrow::Cow;
+        match self {
+            Self::Decoded(module) => Cow::Borrowed(module),
+            Self::Recipe { sites, decoded } => decoded.get().map_or_else(
+                || {
+                    let mut module = sites.restore(code);
+                    bind_values(&mut module, values.as_deref().unwrap_or_default());
+                    Cow::Owned(module)
+                },
+                Cow::Borrowed,
+            ),
+        }
+    }
 }
 
 /// An instance as the walk materialises it, before its walk-specific
@@ -60,6 +80,20 @@ pub(crate) struct Materialised {
     /// The reason of a `target.unsupported` call the retained code makes (PROG-6).
     pub(super) unsupported: Option<String>,
     pub(super) values: Bindings,
+}
+impl Materialised {
+    /// This instance with a decoding cache of its own: the copy a request
+    /// shares between its walks keeps its compact recipe and never a decoding.
+    pub(super) fn unshared(&self) -> Self {
+        let mut made = self.clone();
+        if let Some(MaterializedModule::Recipe { sites, .. }) = self.module.as_deref() {
+            made.module = Some(Arc::new(MaterializedModule::Recipe {
+                sites: Arc::clone(sites),
+                decoded: std::sync::OnceLock::new(),
+            }));
+        }
+        made
+    }
 }
 pub(super) fn materialise(
     key: &Identity,

@@ -99,6 +99,8 @@ pub struct Counters {
     /// Link editors started (`LinkEditor::command`): ld.lld for an executable
     /// or an image unit. A pure development program links none (Gavel CS-3).
     pub linker_launches: u64,
+    /// Body records read whole from a store and checked (`Store::get_body`).
+    pub body_records_read: u64,
 }
 
 /// One kind of work [`Counters`] counts.
@@ -120,8 +122,9 @@ pub(crate) enum Count {
     DeclaredInstalls,
     ConstantRuns,
     LinkerLaunches,
+    BodyRecordsRead,
 }
-const COUNTS: usize = Count::LinkerLaunches as usize + 1;
+const COUNTS: usize = Count::BodyRecordsRead as usize + 1;
 static COUNTED: [std::sync::atomic::AtomicU64; COUNTS] =
     [const { std::sync::atomic::AtomicU64::new(0) }; COUNTS];
 
@@ -156,6 +159,7 @@ impl Counters {
             declared_installs: n(Count::DeclaredInstalls),
             constant_runs: n(Count::ConstantRuns),
             linker_launches: n(Count::LinkerLaunches),
+            body_records_read: n(Count::BodyRecordsRead),
         }
     }
 }

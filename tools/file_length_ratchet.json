@@ -95,9 +95,9 @@
     "reason": "hardcoded-a30-root-limit-3088"
   },
   "crates/hirsel-core-driver/src/lib.rs": {
-    "lines": 1077,
-    "raise_revision": 9,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 1003,
+    "raise_revision": 10,
+    "reason": "test-reach-read-once-6372"
   },
   "crates/hirsel-core-driver/src/native.rs": {
     "lines": 1605,

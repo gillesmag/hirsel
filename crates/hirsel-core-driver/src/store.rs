@@ -116,8 +116,8 @@ const BODY_HEADER: usize = 28;
 /// module no record carries.
 const IR: &str = "hirsel.core-ir.v1";
 // Every frame carries its origin; object records name content-addressed blobs;
-// a body head carries the body's authority links.
-pub(crate) const VERSION: u32 = 48;
+// a body head carries the body's authority links and whether it imports views.
+pub(crate) const VERSION: u32 = 49;
 /// `MAGIC`, `VERSION` and the frame's origin.
 pub(crate) const HEADER: usize = 44;
 /// The origin of a mapping this machine made. A record signed by another
@@ -692,6 +692,7 @@ impl Store {
     /// A body record read back under its address. Nothing escapes until both
     /// its checksums check; a short, long, foreign or damaged file is `None`.
     pub(crate) fn get_body(&self, key: ContentHash) -> io::Result<Option<Body>> {
+        crate::meter::count(crate::meter::Count::BodyRecordsRead, 1);
         crate::meter::law_report::store_read(|| {
             let image = crate::meter::ImageRead::start(self.image);
             let Some(bytes) = self.read_whole(&self.path(key), true, image.as_ref(), None)? else {

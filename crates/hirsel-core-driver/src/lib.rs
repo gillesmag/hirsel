@@ -173,6 +173,7 @@ pub struct CheckProduct {
     constant_values: Arc<comptime::Values>,
     /// HCFG-VALIDATE-1: each own validation hook's artifact identity and source map.
     pub validation: Vec<validation::Artifact>,
+    shared: Arc<instances::Shared>,
 }
 /// An item in one source file: the file's occurrence and the item's ordinal
 /// in it. A site's anchor key; two files of one module never share one.

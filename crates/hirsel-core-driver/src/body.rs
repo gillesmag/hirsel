@@ -25,6 +25,10 @@ pub struct DefinitionProduct {
     /// head, so authority never reads a body's IR. Empty for a body with no
     /// function or one that is refused or incomplete.
     pub(crate) authority: Arc<Dependencies>,
+    /// Whether the module imports a scoped result convention (an accessor
+    /// signature with no body), kept in its record's head so an instance
+    /// walk decides whether it must resolve views without reading the IR.
+    pub(crate) imports_views: bool,
 }
 /// The store a record-backed product's IR is read from, and for an image
 /// body the reader its published descriptors decode through.
@@ -65,6 +69,7 @@ struct DiskCheckRef<'a> {
     function: Option<u32>,
     constructor_types: &'a std::collections::BTreeSet<DefPath>,
     authority: &'a Dependencies,
+    imports_views: bool,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     computed: &'a BTreeSet<DefPath>,
     #[serde(skip)]
@@ -133,6 +138,7 @@ impl<'a> DiskCheckRef<'a> {
             function: d.check.function.map(|f| f.0),
             constructor_types: &d.check.constructor_types,
             authority: &d.authority,
+            imports_views: d.imports_views,
             computed: &d.check.computed,
             columns,
         })
@@ -152,6 +158,7 @@ pub(crate) struct DiskCheck {
     pub(super) function: Option<u32>,
     constructor_types: std::collections::BTreeSet<DefPath>,
     authority: Dependencies,
+    imports_views: bool,
 }
 
 pub(crate) fn visit_head_sites(
@@ -240,6 +247,7 @@ impl DefinitionProduct {
         };
         Self {
             authority: Arc::new(authority),
+            imports_views: crate::instances::view_results::has_imports(&ir),
             definition,
             check,
             ir: ir.into(),
@@ -306,6 +314,7 @@ impl DefinitionProduct {
         Some(Self {
             record,
             authority: Arc::new(disk.authority),
+            imports_views: disk.imports_views,
             definition: disk.definition,
             anchors: (0u32..)
                 .zip(disk.anchors)
