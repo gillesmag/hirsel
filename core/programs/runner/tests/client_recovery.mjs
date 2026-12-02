@@ -86,8 +86,8 @@ function observedSocket(frame, sends, receives) {
 }
 
 function outcomes(frame) {
-  if (frame.tag === 'Batch') return frame.values[2];
-  if (frame.tag === 'Reset') return frame.values[1];
+  if (frame.tag === 'Batch') return frame.values[4];
+  if (frame.tag === 'Reset') return frame.values[3];
   return [];
 }
 

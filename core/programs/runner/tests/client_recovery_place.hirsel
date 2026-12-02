@@ -225,7 +225,7 @@ pub fn recovery_replay() -> ReplayEntry[(), RecoveryTables] {
 }
 
 pub fn recovery_main(root: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks, argv: Args,
-    input: Stdin, out: Stdout) -> Result[(), Exit] waits {
+    input: Stdin, out: Stdout, trace_sink: Telemetry) -> Result[(), Exit] waits {
     launch_server(argv, clock, code.describe(recovery_place), code.describe(recovery_schema),
         scoped fn() -> Result[(), Exit] waits {
         let Some(mode) = args.get(argv, 0u64) else {
@@ -251,7 +251,7 @@ pub fn recovery_main(root: Dir, net: Net, clock: Clock, random: Random, tasks: T
             publisher: post(mail), clock, random, tasks, out, input), recovery_servers)
         result.unwrap(place_head_selected(take db, Reopen, code.describe(recovery_place),
             RECOVERY_PLACE_BYTES, code.describe(recovery_schema), take inbox, take mail, tasks,
-            4194304u64))
+            4194304u64, head_telemetry(trace_sink, random, 1000000)))
         result.unwrap(task.join(take work))
         Ok(())
     })
