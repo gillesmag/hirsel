@@ -6,7 +6,7 @@ pub type ZstdError: key = Truncated | BadMagic | ReservedBit | Corrupt | BlockOv
 
 pub type Error = Data(ZstdError)
 
-const BLOCK_LIMIT: u64 = 131072
+pkg const BLOCK_LIMIT: u64 = 131072
 
 type Fse: send {
     log: u64,
@@ -33,12 +33,12 @@ pub opaque type Dictionary {
     tables: Tables
 }
 
-type Weights {
+pkg type Weights {
     values: Inline[u64, 256],
     len: u64
 }
 
-fn empty_weights() -> Weights {
+pkg fn empty_weights() -> Weights {
     Weights(values: [0; 256], len: 0)
 }
 
@@ -75,7 +75,7 @@ type Reverse {
 }
 
 // Every caller passes a positive value.
-fn log2(value: u64) -> u64 {
+pkg fn log2(value: u64) -> u64 {
     int.widen(option.unwrap(int.ilog2(value)))
 }
 
@@ -511,9 +511,9 @@ fn read_literals(data: Bytes, mut c: Cursor, mut tables: Tables, block_limit: u6
     Ok(())
 }
 
-fn predefined(which: u64) -> Result[Fse, ZstdError] {
+pkg fn predef_weights(which: u64) -> Weights {
     // RFC 8878 default distributions, in Zig's count-plus-one representation.
-    let values: Weights = if which == 0 {
+    if which == 0 {
         Weights(values: [5, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3,
             4, 3, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -547,7 +547,10 @@ fn predefined(which: u64) -> Result[Fse, ZstdError] {
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             len: 53)
     }
-    build_fse(values, if which == 1 {
+}
+
+fn predefined(which: u64) -> Result[Fse, ZstdError] {
+    build_fse(predef_weights(which), if which == 1 {
         5u64
     } else {
         6u64
@@ -585,19 +588,19 @@ fn sequence_table(data: Bytes, mut c: Cursor, mode: u64, which: u64, mut decodin
     Ok(())
 }
 
-const LL_BASE: Inline[u64, 36] =[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20,
-    22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
+pkg const LL_BASE: Inline[u64, 36] =[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18,
+    20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
 
-const LL_BITS: Inline[u64, 36] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2,
-    3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+pkg const LL_BITS: Inline[u64, 36] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2,
+    2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 
-const ML_BASE: Inline[u64, 53] =[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-    21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67, 83,
-    99, 131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539]
+pkg const ML_BASE: Inline[u64, 53] =[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+    20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67,
+    83, 99, 131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539]
 
-const ML_BITS: Inline[u64, 53] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-    16]
+pkg const ML_BITS: Inline[u64, 53] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16]
 
 // Zig Decode.nextSequence: zero literals shift repeat codes by one; code 3
 // then means repeat[0]-1. The repeats survive all blocks, including raw/RLE.
@@ -689,7 +692,7 @@ pub fn dictionary(data: Bytes) -> Result[Dictionary, Error] {
 // xxhash.go:72-109 and xxhash_other.go:64-75 (MIT): XXH64, a fast non-cryptographic hash
 // for checksums, deduplication and hash tables. It is not collision resistant
 // against an adversary. Multiplications wrap at 64 bits.
-type Xxh64: send {
+pkg type Xxh64: send {
     lanes: Inline[u64, 4],
     total: u64,
     mem: Inline[u8, 32],
@@ -706,7 +709,7 @@ const PRIME4: u64 = 9650029242287828579
 
 const PRIME5: u64 = 2870177450012600261
 
-fn xxh_start() -> Xxh64 {
+pkg fn xxh_start() -> Xxh64 {
     Xxh64(lanes: [int.wrapping_add(PRIME1, PRIME2), PRIME2, 0, int.wrapping_sub(0u64, PRIME1)],
         total: 0, mem: [0; 32], used: 0)
 }
@@ -764,7 +767,7 @@ fn write_bytes_blocks(mut state: Xxh64, data: Bytes, start: u64, end: u64) -> u6
 }
 
 // cespare/xxhash xxhash.go:72-109 (Digest.Write): fill, stripes, tail.
-fn xxh_add(mut state: Xxh64, data: Bytes) -> () {
+pkg fn xxh_add(mut state: Xxh64, data: Bytes) -> () {
     let end = list.len(data)
     let mut at: u64 = 0
     state.total = int.wrapping_add(state.total, end - at)
@@ -793,7 +796,7 @@ fn xxh_add(mut state: Xxh64, data: Bytes) -> () {
     }
 }
 
-fn xxh_finish(state: Xxh64) -> u32 {
+pkg fn xxh_finish(state: Xxh64) -> u32 {
     let mut h: u64 = 0
     if state.total >= 32 {
         let v1 = state.lanes[0]
@@ -866,7 +869,7 @@ pub opaque type Decoder: send {
     scratch: Scratch
 }
 
-fn smaller(a: u64, b: u64) -> u64 {
+pkg fn smaller(a: u64, b: u64) -> u64 {
     if a < b {
         a
     } else {
@@ -1333,8 +1336,8 @@ fn frame_prefix(data: Bytes, at: u64) -> bool {
     standard || skippable
 }
 
-fn decode_frames(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64, dict: Option[
-    View[Dictionary]]) -> Result[(), Error] {
+fn decode_frames(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64, dict: Option[View[
+    Dictionary]]) -> Result[(), Error] {
     if list.len(data) == 0 {
         return Error(Data(Truncated()))
     }
@@ -1379,7 +1382,7 @@ pub fn decode_with(d: Dictionary, mut out: Bytes, data: Bytes, max_output: u64, 
     decode_frames(mut out, data, max_output, max_window, Some(view d))
 }
 
-fn block_header(mut out: Bytes, n: u64, kind: u64, last: bool) {
+pkg fn block_header(mut out: Bytes, n: u64, kind: u64, last: bool) {
     let header = (n << 3) | (kind << 1) | (if last {
         1u64
     } else {
@@ -1391,11 +1394,11 @@ fn block_header(mut out: Bytes, n: u64, kind: u64, last: bool) {
     put_byte(mut out, hi)
 }
 
-fn put_byte(mut out: Bytes, x: u8) {
+pkg fn put_byte(mut out: Bytes, x: u8) {
     list.push(mut out, x)
 }
 
-fn same_byte(data: Bytes, at: u64, n: u64) -> bool {
+pkg fn same_byte(data: Bytes, at: u64, n: u64) -> bool {
     let first = data[at]
     for i in (at + 1) .. (at + n) {
         if data[i] != first {
@@ -1405,64 +1408,33 @@ fn same_byte(data: Bytes, at: u64, n: u64) -> bool {
     true
 }
 
-/// Encode an RFC 8878 frame with content size and an XXH64 checksum.
-/// Levels 1 through 19 use the same raw and run-length block writer. Appends the frame
-/// to out.
+/// Streaming RFC 8878 Zstandard encoder state.
+pub opaque type Encoder: send {
+    inner: zstd_encode.State
+}
+
+/// Start a deterministic RFC 8878 Zstandard stream encoder at level 1 through 19.
+/// Allocates the level's sliding window, hash/chain tables, and per-block scratch up front:
+/// about 1.1 MiB at level 1, 1.8 MiB at level 3, 3.8 MiB at level 9, and 8.3 MiB at level 19.
+/// Step calls allocate nothing.
+pub fn encoder(level: u8) -> Encoder {
+    Encoder(inner: zstd_encode.new_encoder(level, None()))
+}
+
+/// Consume bytes into the encoder and append as much pending output as fits
+/// in out. Alloc: none. Call finish_step after submitting all input.
+pub fn encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> flate.Step {
+    zstd_encode.encode_step(mut e.inner, mut out, input, lo, hi)
+}
+
+/// Flush the final block and XXH64 checksum trailer. Call until stop is Done.
+/// Alloc: none.
+pub fn finish_step(mut e: Encoder, mut out: Bytes) -> flate.Step {
+    zstd_encode.finish_step(mut e.inner, mut out)
+}
+
+/// Encode an RFC 8878 frame with content size and an XXH64 checksum at level 1 through 19,
+/// appending the frame to out. Built directly on the streaming encoder.
 pub fn encode(mut out: Bytes, data: Bytes, level: u8) {
-    // The API's level domain is 1..19. All supported levels have the
-    // same block limit because this writer has no match search.
-    let levels: Inline[u64, 19] =[131072; 19]
-    let level_index: u64 = int.widen(level)
-    let block_size = levels[level_index - 1]
-    let n = list.len(data)
-    list.put_word_le(mut out, 0xfd2fb528u32)
-    let flag: u8 = if n <= 255 {
-        0
-    } else if n <= 65791 {
-        64
-    } else if n <= 0xffffffff {
-        128
-    } else {
-        192
-    }
-    let single: u8 = if n <= block_size {
-        32
-    } else {
-        0
-    }
-    put_byte(mut out, flag | single | 4)
-    if single == 0 {
-        // Window descriptor with a 128 KiB base and zero mantissa.
-        put_byte(mut out, 56)
-    }
-    if flag == 0 {
-        put_byte(mut out, int.narrow(n))
-    } else if flag == 64 {
-        let size: u16 = int.narrow(n - 256)
-        list.put_word_le(mut out, size)
-    } else if flag == 128 {
-        let size: u32 = int.narrow(n)
-        list.put_word_le(mut out, size)
-    } else {
-        list.put_word_le(mut out, n)
-    }
-    let mut at: u64 = 0
-    while true {
-        let len = smaller(block_size, n - at)
-        let last = at + len == n
-        if len > 1 && same_byte(data, at, len) {
-            block_header(mut out, len, 1, last)
-            put_byte(mut out, data[at])
-        } else {
-            block_header(mut out, len, 0, last)
-            list.append(mut out, list.slice(data, at, at + len))
-        }
-        if last {
-            break
-        }
-        at += len
-    }
-    let mut hash = xxh_start()
-    xxh_add(mut hash, data)
-    list.put_word_le(mut out, xxh_finish(hash))
+    zstd_encode.encode(mut out, data, level)
 }

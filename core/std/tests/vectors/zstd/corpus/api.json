@@ -1,0 +1,3817 @@
+{
+  "api_version": "2026-12-01",
+  "request_id": "req_9f4b2c71a83e4d05",
+  "endpoint": "/v1/packages/std",
+  "pagination": {
+    "page": 1,
+    "per_page": 114,
+    "total_items": 114,
+    "has_next": false,
+    "next_cursor": null
+  },
+  "items": [
+    {
+      "id": "pkg_arc_v1_000",
+      "module": "std.arc",
+      "title": "Arc",
+      "summary": "This module extends core's `arc` operations with `update`, a copy-on-write",
+      "version": "1.0.0",
+      "stability": "preview",
+      "sha256": "c19f6f6d589132700acb394a86a095ce31f7b1c7ab67ae8d73e68d53d7bf0e7a",
+      "size_bytes": 784,
+      "line_count": 16,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/arc",
+        "contract": "https://docs.hirsel.example/std/api/arc.md",
+        "source": "https://code.hirsel.example/core/std/arc.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 1200,
+        "dependents": 3,
+        "p99_compile_ms": 4.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "arc",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-01T00:00:00Z"
+    },
+    {
+      "id": "pkg_arena_v1_001",
+      "module": "std.arena",
+      "title": "Arena",
+      "summary": "Explicit region construction has no ambient region or hidden sizing pass.",
+      "version": "1.1.3",
+      "stability": "stable",
+      "sha256": "8fbde2a02ccb267544f88333f1b00cc40f1437fe592007c0e708849508c05f0c",
+      "size_bytes": 388,
+      "line_count": 8,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/arena",
+        "contract": "https://docs.hirsel.example/std/api/arena.md",
+        "source": "https://code.hirsel.example/core/std/arena.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 9119,
+        "dependents": 40,
+        "p99_compile_ms": 8.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "arena",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-02T05:17:00Z"
+    },
+    {
+      "id": "pkg_argon2_v1_002",
+      "module": "std.argon2",
+      "title": "Argon2id password hashing",
+      "summary": "`argon2.hash(mut out, password, salt, cost)` appends a PHC string with a 32-byte tag.",
+      "version": "1.2.6",
+      "stability": "stable",
+      "sha256": "407b5b6ca94d104e83476dc4f5fe437053d3f33a60a44dfdf553faedd9dbbfa7",
+      "size_bytes": 906,
+      "line_count": 17,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/argon2",
+        "contract": "https://docs.hirsel.example/std/api/argon2.md",
+        "source": "https://code.hirsel.example/core/std/argon2.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 17038,
+        "dependents": 77,
+        "p99_compile_ms": 12.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "argon2",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-03T10:34:00Z"
+    },
+    {
+      "id": "pkg_assets_v1_003",
+      "module": "std.assets",
+      "title": "Static HTTP assets",
+      "summary": "Call `assets.from_dir(web, take mount)` at startup with a `Dir` rooted at the",
+      "version": "1.3.9",
+      "stability": "stable",
+      "sha256": "45fcbd0be9720e445c8027c1292d2d1adcb98cda0094c3439b1e427871f2b295",
+      "size_bytes": 3021,
+      "line_count": 48,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/assets",
+        "contract": "https://docs.hirsel.example/std/api/assets.md",
+        "source": "https://code.hirsel.example/core/std/assets.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 24957,
+        "dependents": 114,
+        "p99_compile_ms": 15.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "assets",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-04T15:51:00Z"
+    },
+    {
+      "id": "pkg_base64_v1_004",
+      "module": "std.base64",
+      "title": "Base64",
+      "summary": "Every operation appends to a caller-owned buffer under the",
+      "version": "1.4.12",
+      "stability": "stable",
+      "sha256": "6c9b85a473005df09a9742576b1791333c15fca424d9fce3c117c966e4ded868",
+      "size_bytes": 1459,
+      "line_count": 26,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/base64",
+        "contract": "https://docs.hirsel.example/std/api/base64.md",
+        "source": "https://code.hirsel.example/core/std/base64.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 32876,
+        "dependents": 151,
+        "p99_compile_ms": 19.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "base64",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-05T20:08:00Z"
+    },
+    {
+      "id": "pkg_bitset_v1_005",
+      "module": "std.bitset",
+      "title": "BitSet",
+      "summary": "A BitSet is an opaque owner of ceil(len / 64) u64 words. Bit positions below len",
+      "version": "1.5.15",
+      "stability": "preview",
+      "sha256": "647bebf31f4d5bb79d4fb6149fd2df167c16a1ec60d53b1194a17af4bb723282",
+      "size_bytes": 529,
+      "line_count": 10,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/bitset",
+        "contract": "https://docs.hirsel.example/std/api/bitset.md",
+        "source": "https://code.hirsel.example/core/std/bitset.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 40795,
+        "dependents": 188,
+        "p99_compile_ms": 23.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "bitset",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-06T01:25:00Z"
+    },
+    {
+      "id": "pkg_char_v1_006",
+      "module": "std.char",
+      "title": "Char",
+      "summary": "This module extends core's `char` operations. A char is a four-byte plain,",
+      "version": "1.6.18",
+      "stability": "stable",
+      "sha256": "c8cfa06ecefbc3e336dbe5f381a97a44730d06e9d6901d8d9479a26f0988666e",
+      "size_bytes": 427,
+      "line_count": 9,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/char",
+        "contract": "https://docs.hirsel.example/std/api/char.md",
+        "source": "https://code.hirsel.example/core/std/char.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 48714,
+        "dependents": 35,
+        "p99_compile_ms": 27.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "char",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-07T06:42:00Z"
+    },
+    {
+      "id": "pkg_check_v1_007",
+      "module": "std.check",
+      "title": "Byte checksums",
+      "summary": "`check.xxh3(b, lo, hi)` returns XXH3-64 with seed zero and the default secret over",
+      "version": "1.0.2",
+      "stability": "stable",
+      "sha256": "c0cd2d31361caaa1c3d363746f1195e2d77dfd9414019f0fc8bc1debf25b9451",
+      "size_bytes": 1079,
+      "line_count": 17,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/check",
+        "contract": "https://docs.hirsel.example/std/api/check.md",
+        "source": "https://code.hirsel.example/core/std/check.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 8633,
+        "dependents": 72,
+        "p99_compile_ms": 6.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "check",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-08T11:59:00Z"
+    },
+    {
+      "id": "pkg_clock_v1_008",
+      "module": "std.clock",
+      "title": "Clock",
+      "summary": "`sleep_ns` reads the supplied Clock once, adds the relative duration with",
+      "version": "1.1.5",
+      "stability": "stable",
+      "sha256": "f5b6ea6353d8c47afeb0398451399e57a0e9eba73cf89ffd7f0293fffc2f6a61",
+      "size_bytes": 1524,
+      "line_count": 29,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/clock",
+        "contract": "https://docs.hirsel.example/std/api/clock.md",
+        "source": "https://code.hirsel.example/core/std/clock.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 16552,
+        "dependents": 109,
+        "p99_compile_ms": 9.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "clock",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-09T16:16:00Z"
+    },
+    {
+      "id": "pkg_codec_v1_009",
+      "module": "std.codec",
+      "title": "Codecs",
+      "summary": "`std.codec.Codec[T]` is Hirsel's binary codec: a plain record of an encoder, a decoder, a schema",
+      "version": "1.2.8",
+      "stability": "stable",
+      "sha256": "4fb9ac2b42c5ed133ac77ca00ec36e6d4f5f54891a00fd223e0414a7368fcf8d",
+      "size_bytes": 10416,
+      "line_count": 149,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/codec",
+        "contract": "https://docs.hirsel.example/std/api/codec.md",
+        "source": "https://code.hirsel.example/core/std/codec.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 24471,
+        "dependents": 146,
+        "p99_compile_ms": 13.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "codec",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-10T21:33:00Z"
+    },
+    {
+      "id": "pkg_codec_mismatch_v1_010",
+      "module": "std.codec_mismatch",
+      "title": "Codec mismatches",
+      "summary": "`codec.resolve(c, writer)` and `codec.schema_mismatches(writer, reader)` report each",
+      "version": "1.3.11",
+      "stability": "preview",
+      "sha256": "a309c32030d743868a3457a78e5ea09dc905774b14d6325c103b5d3e53d59200",
+      "size_bytes": 1530,
+      "line_count": 25,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/codec_mismatch",
+        "contract": "https://docs.hirsel.example/std/api/codec_mismatch.md",
+        "source": "https://code.hirsel.example/core/std/codec_mismatch.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 32390,
+        "dependents": 183,
+        "p99_compile_ms": 17.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "codec_mismatch",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-11T02:50:00Z"
+    },
+    {
+      "id": "pkg_codec_sink_v1_011",
+      "module": "std.codec_sink",
+      "title": "Codec sinks",
+      "summary": "A value encoder receives a borrowed `codec.Sink`. The fixed-width writers append",
+      "version": "1.4.14",
+      "stability": "stable",
+      "sha256": "bc9b2a2fad547dd6f6fbb2665d4a1ff4209c1cf30009207eb00a28aedc613066",
+      "size_bytes": 658,
+      "line_count": 13,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/codec_sink",
+        "contract": "https://docs.hirsel.example/std/api/codec_sink.md",
+        "source": "https://code.hirsel.example/core/std/codec_sink.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 40309,
+        "dependents": 30,
+        "p99_compile_ms": 21.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "codec_sink",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-12T07:07:00Z"
+    },
+    {
+      "id": "pkg_codec_source_v1_012",
+      "module": "std.codec_source",
+      "title": "Codec schemas as source",
+      "summary": "`source(schemas)` prints Hirsel declarations for every definition",
+      "version": "1.5.17",
+      "stability": "stable",
+      "sha256": "bfc144673129f1ef24375d86d10751f7bb91b63b93456ffe603653892d4a73a7",
+      "size_bytes": 1737,
+      "line_count": 25,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/codec_source",
+        "contract": "https://docs.hirsel.example/std/api/codec_source.md",
+        "source": "https://code.hirsel.example/core/std/codec_source.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 48228,
+        "dependents": 67,
+        "p99_compile_ms": 25.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "codec_source",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-13T12:24:00Z"
+    },
+    {
+      "id": "pkg_codec_storage_v1_013",
+      "module": "std.codec_storage",
+      "title": "Codec storage descriptors",
+      "summary": "The codec module uses this module to assemble and hash the descriptor graph specified by SEM-10. Use `codec.fingerprint` and `codec.key_fingerprint` to obtain a codec's storage fingerprint.",
+      "version": "1.6.1",
+      "stability": "stable",
+      "sha256": "1df2a5eb71e2ee1c465c17611030bd8a5a2911f2e2858c6155b30d398a1a9507",
+      "size_bytes": 531,
+      "line_count": 8,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/codec_storage",
+        "contract": "https://docs.hirsel.example/std/api/codec_storage.md",
+        "source": "https://code.hirsel.example/core/std/codec_storage.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 8147,
+        "dependents": 104,
+        "p99_compile_ms": 29.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "codec_storage",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-14T17:41:00Z"
+    },
+    {
+      "id": "pkg_codec_walk_v1_014",
+      "module": "std.codec_walk",
+      "title": "Codec value walker",
+      "summary": "`codec_walk.walk(s, expr, at, b, mut pos, visit)` reads one value",
+      "version": "1.0.4",
+      "stability": "stable",
+      "sha256": "a24dec4f150183cbba141eabd3efb0ce69664e780f8e32093c8cece70aa14995",
+      "size_bytes": 1196,
+      "line_count": 17,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/codec_walk",
+        "contract": "https://docs.hirsel.example/std/api/codec_walk.md",
+        "source": "https://code.hirsel.example/core/std/codec_walk.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 16066,
+        "dependents": 141,
+        "p99_compile_ms": 7.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "codec_walk",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-15T22:58:00Z"
+    },
+    {
+      "id": "pkg_config_v1_015",
+      "module": "std.config",
+      "title": "Config",
+      "summary": "Use `std.config` to read startup configuration from the command line and an",
+      "version": "1.1.7",
+      "stability": "preview",
+      "sha256": "9ef09e97bb8ba021606c12fc7b68e29070bf72bb7284fc09674f8007fb7608d4",
+      "size_bytes": 12781,
+      "line_count": 228,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/config",
+        "contract": "https://docs.hirsel.example/std/api/config.md",
+        "source": "https://code.hirsel.example/core/std/config.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 23985,
+        "dependents": 178,
+        "p99_compile_ms": 11.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "config",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-16T03:15:00Z"
+    },
+    {
+      "id": "pkg_crc32_v1_016",
+      "module": "std.crc32",
+      "title": "CRC-32",
+      "summary": "pub fn crc32.update(crc: u32, bytes: Bytes, lo: u64, hi: u64) -> u32",
+      "version": "1.2.10",
+      "stability": "stable",
+      "sha256": "75ce2e65ad32c65179dea9496d433c88067ece78593e4056eecc9bf616084fe6",
+      "size_bytes": 958,
+      "line_count": 19,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/crc32",
+        "contract": "https://docs.hirsel.example/std/api/crc32.md",
+        "source": "https://code.hirsel.example/core/std/crc32.hirsel"
+      },
+      "exports": [
+        "pub fn crc32.update(crc: u32, bytes: Bytes, lo: u64, hi: u64) -> u32",
+        "pub fn crc32.hash(bytes: Bytes) -> u32"
+      ],
+      "export_count": 2,
+      "metrics": {
+        "downloads_30d": 31904,
+        "dependents": 25,
+        "p99_compile_ms": 15.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "crc32",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-17T08:32:00Z"
+    },
+    {
+      "id": "pkg_crc32c_v1_017",
+      "module": "std.crc32c",
+      "title": "CRC-32C",
+      "summary": "pub fn crc32c.update(crc: u32, input: Bytes) -> u32",
+      "version": "1.3.13",
+      "stability": "stable",
+      "sha256": "21c6e0ab74298d2b18f74124973e34aa68f939fd05574a34623d70bfa6f1ab79",
+      "size_bytes": 1445,
+      "line_count": 27,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/crc32c",
+        "contract": "https://docs.hirsel.example/std/api/crc32c.md",
+        "source": "https://code.hirsel.example/core/std/crc32c.hirsel"
+      },
+      "exports": [
+        "pub fn crc32c.update(crc: u32, input: Bytes) -> u32",
+        "pub fn crc32c.combine(a: u32, b: u32, len_b: u64) -> u32"
+      ],
+      "export_count": 2,
+      "metrics": {
+        "downloads_30d": 39823,
+        "dependents": 62,
+        "p99_compile_ms": 19.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "crc32c",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-18T13:49:00Z"
+    },
+    {
+      "id": "pkg_crc64avro_v1_018",
+      "module": "std.crc64avro",
+      "title": "CRC-64-AVRO",
+      "summary": "`fingerprint(bytes)` computes the Apache Avro schema fingerprint, with no",
+      "version": "1.4.16",
+      "stability": "stable",
+      "sha256": "eb68d7de57fa8066e4a9b77a5c11daf2e244694a77ae82ad671199e98669777d",
+      "size_bytes": 225,
+      "line_count": 7,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/crc64avro",
+        "contract": "https://docs.hirsel.example/std/api/crc64avro.md",
+        "source": "https://code.hirsel.example/core/std/crc64avro.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 47742,
+        "dependents": 99,
+        "p99_compile_ms": 23.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "crc64avro",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-19T18:06:00Z"
+    },
+    {
+      "id": "pkg_crc64nvme_v1_019",
+      "module": "std.crc64nvme",
+      "title": "CRC-64/NVME",
+      "summary": "pub fn crc64nvme.update(crc: u64, input: Bytes) -> u64",
+      "version": "1.5.0",
+      "stability": "stable",
+      "sha256": "78b4f41c9dd6a2a454d3ae5cf539ea6b1d828af658fb1e40a26c9d1d58384836",
+      "size_bytes": 1321,
+      "line_count": 26,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/crc64nvme",
+        "contract": "https://docs.hirsel.example/std/api/crc64nvme.md",
+        "source": "https://code.hirsel.example/core/std/crc64nvme.hirsel"
+      },
+      "exports": [
+        "pub fn crc64nvme.update(crc: u64, input: Bytes) -> u64",
+        "pub fn crc64nvme.combine(a: u64, b: u64, len_b: u64) -> u64"
+      ],
+      "export_count": 2,
+      "metrics": {
+        "downloads_30d": 7661,
+        "dependents": 136,
+        "p99_compile_ms": 27.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "crc64nvme",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-20T23:23:00Z"
+    },
+    {
+      "id": "pkg_cred_v1_020",
+      "module": "std.cred",
+      "title": "Cred",
+      "summary": "`std.cred` gives one credentials record whatever the key's source.",
+      "version": "1.6.3",
+      "stability": "preview",
+      "sha256": "24f2cf17142d12104118a7aec1084d4be7c6583ae10f65a0e9c3e5aa2e0ad738",
+      "size_bytes": 1226,
+      "line_count": 23,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/cred",
+        "contract": "https://docs.hirsel.example/std/api/cred.md",
+        "source": "https://code.hirsel.example/core/std/cred.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 15580,
+        "dependents": 173,
+        "p99_compile_ms": 5.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "cred",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-21T04:40:00Z"
+    },
+    {
+      "id": "pkg_data_v1_021",
+      "module": "std.data",
+      "title": "data",
+      "summary": "`data.witness(\"orders_v1\")` binds a literal module alias to the concrete record in its expected type, such as `data.Witness[Site]`. The compiler follows the record's declarations and supplies its descriptor and construction layout.",
+      "version": "1.0.6",
+      "stability": "stable",
+      "sha256": "e4ff07742cec3da669d70199a6de34c0d0a91fc43acd4e2dd7a5898381776d6c",
+      "size_bytes": 4179,
+      "line_count": 19,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/data",
+        "contract": "https://docs.hirsel.example/std/api/data.md",
+        "source": "https://code.hirsel.example/core/std/data.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 23499,
+        "dependents": 20,
+        "p99_compile_ms": 9.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "data",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-22T09:57:00Z"
+    },
+    {
+      "id": "pkg_desk_frame_v1_022",
+      "module": "std.desk_frame",
+      "title": "Store desk frames",
+      "summary": "The read frames every Store desk source answers and every desk client sends",
+      "version": "1.1.9",
+      "stability": "stable",
+      "sha256": "12c714a3687b4cf4c8bbba276ded037456f9aec2308f18b511caf6479c0d4703",
+      "size_bytes": 1331,
+      "line_count": 20,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/desk_frame",
+        "contract": "https://docs.hirsel.example/std/api/desk_frame.md",
+        "source": "https://code.hirsel.example/core/std/desk_frame.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 31418,
+        "dependents": 57,
+        "p99_compile_ms": 13.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "desk_frame",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-23T14:14:00Z"
+    },
+    {
+      "id": "pkg_dir_v1_023",
+      "module": "std.dir",
+      "title": "Dir",
+      "summary": "Paths resolve below the supplied Dir capability and cannot leave its tree.",
+      "version": "1.2.12",
+      "stability": "stable",
+      "sha256": "d89d38e5e0f7b9a9a825bde3b7db7fad9b442d5ae12dd0d63196e4dfe3564080",
+      "size_bytes": 15023,
+      "line_count": 256,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/dir",
+        "contract": "https://docs.hirsel.example/std/api/dir.md",
+        "source": "https://code.hirsel.example/core/std/dir.hirsel"
+      },
+      "exports": [
+        "pub fn host.open_dir(d: Dir, p: String) -> Result[Dir, IoError] waits",
+        "pub fn dir.narrow(d: Dir, p: String) -> Result[Dir, IoError] waits",
+        "pub type Kind = File | Directory | Symlink | Other",
+        "pub fn host.entries(d: Dir, at: Option[String]) -> Result[HostEntries, IoError] waits",
+        "pub fn host.next_entries(mut h: HostEntries, mut buf: Bytes) -> Result[u64, IoError] waits",
+        "pub type Entry: send { name: String, kind: Kind }",
+        "pub fn dir.entries(d: Dir, at: Option[String]) -> Result[HostEntries, IoError] waits",
+        "pub fn dir.next_entries(mut h: HostEntries, mut buf: Bytes) -> Result[u64, IoError] waits",
+        "pub fn dir.list(d: Dir, mut out: List[Entry], at: Option[String]) -> Result[(), file.Error] waits",
+        "pub type Stat { kind: Kind, size: u64, modified_ns: i64 }",
+        "pub fn host.stat(d: Dir, p: String) -> Result[Stat, IoError] waits",
+        "pub fn host.stat_file(mut f: HostFile) -> Result[Stat, IoError] waits"
+      ],
+      "export_count": 21,
+      "metrics": {
+        "downloads_30d": 39337,
+        "dependents": 94,
+        "p99_compile_ms": 17.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "dir",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-24T19:31:00Z"
+    },
+    {
+      "id": "pkg_dns_v1_024",
+      "module": "std.dns",
+      "title": "DNS",
+      "summary": "`std.dns` encodes a DNS query and decodes its answer",
+      "version": "1.3.15",
+      "stability": "stable",
+      "sha256": "a0049df203aadae9062f69c89e427424a02749adef6e082568d195e4674c3f52",
+      "size_bytes": 20303,
+      "line_count": 281,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/dns",
+        "contract": "https://docs.hirsel.example/std/api/dns.md",
+        "source": "https://code.hirsel.example/core/std/dns.hirsel"
+      },
+      "exports": [
+        "pub type RrType: key + send = A | Aaaa | Cname | Txt | Mx | Srv",
+        "pub type Name: key + send { wire: Bytes }",
+        "pub type Rdata: send = A(u32) | Aaaa(u64, u64) | Cname(Name) | Txt(List[Bytes])",
+        "pub type Record: send { owner: Name, ttl: u32, data: Rdata }",
+        "pub type Rcode: key + send = NoError | FormErr | ServFail | NxDomain | NotImp | Refused | Other(u16)",
+        "pub type Answer: send { id: u16, rcode: Rcode, authenticated: bool, truncated: bool, name: Name, kind: RrType, records: List[Record], payload: Option[u16] }",
+        "pub type Error: send = NameText | Short | TooLarge | Counts | Label | NameLength",
+        "pub const MAX_MESSAGE: u64 = 65535",
+        "pub const MAX_POINTERS: u64 = 127",
+        "pub fn name(text: String) -> Result[Name, Error]",
+        "pub fn name_text(n: Name, mut out: String) -> u64",
+        "pub fn encode_query(n: Name, kind: RrType, id: u16, edns: Option[u16], mut out: Bytes) -> u64"
+      ],
+      "export_count": 25,
+      "metrics": {
+        "downloads_30d": 47256,
+        "dependents": 131,
+        "p99_compile_ms": 21.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "dns",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-25T00:48:00Z"
+    },
+    {
+      "id": "pkg_doh_v1_025",
+      "module": "std.doh",
+      "title": "DNS over HTTPS",
+      "summary": "`std.doh` asks a DNS question over HTTPS",
+      "version": "1.4.18",
+      "stability": "preview",
+      "sha256": "4068d94ab20eba9c417f407222b11075d1f70d4ded6b50eebaf911558b9fc33b",
+      "size_bytes": 4633,
+      "line_count": 82,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/doh",
+        "contract": "https://docs.hirsel.example/std/api/doh.md",
+        "source": "https://code.hirsel.example/core/std/doh.hirsel"
+      },
+      "exports": [
+        "pub type DohError: send = Resolver | Fetch(http_client.FetchError) | Status(u16)",
+        "pub const MAX_RESPONSE: u64 = 65535",
+        "pub fn request_url(resolver: String, n: dns.Name, kind: dns.RrType, mut out: String) -> Result[u64, DohError]",
+        "pub fn check(status: u16, content_type: Option[Bytes], body: Bytes, n: dns.Name, kind: dns.RrType) -> Result[dns.Answer, DohError]",
+        "pub fn query(c: http_client.Client, resolver: String, name: dns.Name, kind: dns.RrType, deadline_ns: u64) -> Result[dns.Answer, DohError] waits"
+      ],
+      "export_count": 5,
+      "metrics": {
+        "downloads_30d": 7175,
+        "dependents": 168,
+        "p99_compile_ms": 25.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "doh",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-26T05:05:00Z"
+    },
+    {
+      "id": "pkg_env_v1_026",
+      "module": "std.env",
+      "title": "Env",
+      "summary": "Core module `env` reads the environment variables a run was granted:",
+      "version": "1.5.2",
+      "stability": "stable",
+      "sha256": "a5ed7d5403a1a2e8db528c482a29008ad75fb4f9ce464b537528037efe82c22e",
+      "size_bytes": 3449,
+      "line_count": 60,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/env",
+        "contract": "https://docs.hirsel.example/std/api/env.md",
+        "source": "https://code.hirsel.example/core/std/env.hirsel"
+      },
+      "exports": [
+        "pub type EnvError = Denied | NotUtf8",
+        "pub fn get(e: Env, variable: String) -> Result[Option[View[String]], EnvError] in e",
+        "pub fn len(e: Env) -> u64",
+        "pub fn name(e: Env, i: u64) -> Option[View[String]] in e",
+        "pub fn narrow(e: Env, names: String) -> Result[Env, RuleError]"
+      ],
+      "export_count": 5,
+      "metrics": {
+        "downloads_30d": 15094,
+        "dependents": 15,
+        "p99_compile_ms": 29.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "env",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-27T10:22:00Z"
+    },
+    {
+      "id": "pkg_exec_v1_027",
+      "module": "std.exec",
+      "title": "Exec",
+      "summary": "`run_until(mut p, clock, deadline_ns, grace_ns)` waits for a natural exit until",
+      "version": "1.6.5",
+      "stability": "stable",
+      "sha256": "d3e27c9f64d9d9a6f8d79f307e1569576da696479629d7605d97653d2e2c54c6",
+      "size_bytes": 1696,
+      "line_count": 30,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/exec",
+        "contract": "https://docs.hirsel.example/std/api/exec.md",
+        "source": "https://code.hirsel.example/core/std/exec.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 23013,
+        "dependents": 52,
+        "p99_compile_ms": 7.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "exec",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-28T15:39:00Z"
+    },
+    {
+      "id": "pkg_file_v1_028",
+      "module": "std.file",
+      "title": "File",
+      "summary": "Files use core's `HostFile` resource directly. An open file owns its position;",
+      "version": "1.0.8",
+      "stability": "stable",
+      "sha256": "91cf74988236fd8f697d5151f971ac0f68b22baaaee99944d4315b7980c1102f",
+      "size_bytes": 12426,
+      "line_count": 202,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/file",
+        "contract": "https://docs.hirsel.example/std/api/file.md",
+        "source": "https://code.hirsel.example/core/std/file.hirsel"
+      },
+      "exports": [
+        "pub type BoundedReadError = ReadError(Error) | TooLarge(u64)",
+        "pub fn file.read_bounded(d: Dir, mut out: Bytes, p: String, max_bytes: u64) -> Result[(), BoundedReadError] waits",
+        "pub fn file.read_string_bounded(d: Dir, mut out: String, p: String, max_bytes: u64) -> Result[(), BoundedReadError] waits",
+        "pub fn host.read_at(mut f: HostFile, at: u64, mut buf: Bytes) -> Result[u64, IoError] waits",
+        "pub fn host.write_at(mut f: HostFile, at: u64, b: Bytes) -> Result[(), WriteError] waits",
+        "pub fn file.read_at(mut f: HostFile, at: u64, mut buf: Bytes) -> Result[u64, IoError] waits",
+        "pub fn file.write_at(mut f: HostFile, at: u64, data: Bytes) -> Result[(), WriteError] waits",
+        "pub fn host.mkstemp(d: Dir, mut name: String) -> Result[HostFile, IoError] waits",
+        "pub fn file.create_temp(d: Dir, mut name: String) -> Result[HostFile, IoError] waits",
+        "pub type ReplaceError = NotReplaced(IoError) | Unsynced(IoError)",
+        "pub fn file.replace(d: Dir, name: String, data: Bytes) -> Result[(), ReplaceError] waits"
+      ],
+      "export_count": 11,
+      "metrics": {
+        "downloads_30d": 30932,
+        "dependents": 89,
+        "p99_compile_ms": 11.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "file",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-01T20:56:00Z"
+    },
+    {
+      "id": "pkg_flate_v1_029",
+      "module": "std.flate",
+      "title": "Flate, zlib and gzip",
+      "summary": "`std.flate` is DEFLATE (RFC 1951) in three framings, `pub type Format = Raw | Zlib | Gzip`,",
+      "version": "1.1.11",
+      "stability": "stable",
+      "sha256": "b5e885659a491e8cc835956ec690cf81c0e4056ddd0b7ffd469fb3e7c36fb122",
+      "size_bytes": 5302,
+      "line_count": 90,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/flate",
+        "contract": "https://docs.hirsel.example/std/api/flate.md",
+        "source": "https://code.hirsel.example/core/std/flate.hirsel"
+      },
+      "exports": [
+        "pub type FlateError = Truncated | Corrupt(u64) | Header | Checksum | TooLarge | TrailingData(u64)",
+        "pub type Error = Data(FlateError)",
+        "pub fn flate.decode(mut out: Bytes, format: Format, data: Bytes, max_output: u64) -> Result[(), Error]",
+        "pub fn flate.encode(mut out: Bytes, format: Format, data: Bytes, level: u8)",
+        "pub type Stop = NeedInput | NeedOutput | Done",
+        "pub type Step { consumed: u64, produced: u64, stop: Stop }",
+        "pub fn flate.decoder(format: Format) -> Decoder",
+        "pub fn flate.decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[Step, FlateError]",
+        "pub fn flate.encoder(format: Format, level: u8) -> Encoder",
+        "pub fn flate.reset(mut e: Encoder, format: Format, level: u8)",
+        "pub fn flate.encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Step",
+        "pub fn flate.finish_step(mut e: Encoder, mut out: Bytes) -> Step"
+      ],
+      "export_count": 12,
+      "metrics": {
+        "downloads_30d": 38851,
+        "dependents": 126,
+        "p99_compile_ms": 15.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "flate",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-02T01:13:00Z"
+    },
+    {
+      "id": "pkg_float_v1_030",
+      "module": "std.float",
+      "title": "Float",
+      "summary": "This module extends core's float conversions with decimal parsing, formatting",
+      "version": "1.2.14",
+      "stability": "preview",
+      "sha256": "618c8322da11aaa4504f0abb4f8f607b9c69b00b28573cceb4f25d8dcdd87f56",
+      "size_bytes": 16267,
+      "line_count": 281,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/float",
+        "contract": "https://docs.hirsel.example/std/api/float.md",
+        "source": "https://code.hirsel.example/core/std/float.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 46770,
+        "dependents": 163,
+        "p99_compile_ms": 19.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "float",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-03T06:30:00Z"
+    },
+    {
+      "id": "pkg_format_v1_031",
+      "module": "std.format",
+      "title": "Formatting",
+      "summary": "`format.field(mut out, text, width, fill, align, units)` appends text without",
+      "version": "1.3.17",
+      "stability": "stable",
+      "sha256": "a9d5e824284be7cb1c68dbcf0375b3332bbddb26e4a427cd8885570b8c662294",
+      "size_bytes": 1063,
+      "line_count": 20,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/format",
+        "contract": "https://docs.hirsel.example/std/api/format.md",
+        "source": "https://code.hirsel.example/core/std/format.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 6689,
+        "dependents": 10,
+        "p99_compile_ms": 23.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "format",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-04T11:47:00Z"
+    },
+    {
+      "id": "pkg_guest_v1_032",
+      "module": "std.guest",
+      "title": "Guest",
+      "summary": "`guest.evaluate(k, guest, abi, input, step_limit, byte_limit)` runs one call of",
+      "version": "1.4.1",
+      "stability": "stable",
+      "sha256": "47ea2c49d5791564d263f61c193f11e065b1e98ff9c46aa0f3b8666e861d8a60",
+      "size_bytes": 1121,
+      "line_count": 19,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/guest",
+        "contract": "https://docs.hirsel.example/std/api/guest.md",
+        "source": "https://code.hirsel.example/core/std/guest.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 14608,
+        "dependents": 47,
+        "p99_compile_ms": 27.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "guest",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-05T16:04:00Z"
+    },
+    {
+      "id": "pkg_hex_v1_033",
+      "module": "std.hex",
+      "title": "Hex",
+      "summary": "`hex.encode(mut out, b)` appends two lower-case RFC 4648 base16 digits for each",
+      "version": "1.5.4",
+      "stability": "stable",
+      "sha256": "910a8acbd678a273cf96d065b401e463f9c98fde7c78649167400f5308e28294",
+      "size_bytes": 1286,
+      "line_count": 23,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/hex",
+        "contract": "https://docs.hirsel.example/std/api/hex.md",
+        "source": "https://code.hirsel.example/core/std/hex.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 22527,
+        "dependents": 84,
+        "p99_compile_ms": 5.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "hex",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-06T21:21:00Z"
+    },
+    {
+      "id": "pkg_hmac_v1_034",
+      "module": "std.hmac",
+      "title": "HMAC",
+      "summary": "pub opaque type Hmac  // inner and outer SHA-256 states",
+      "version": "1.6.7",
+      "stability": "stable",
+      "sha256": "6d5abdc26ad8b26c35e938b09c38242ef5fd439a1b0f17aee5f7f34aa033ce1f",
+      "size_bytes": 6205,
+      "line_count": 115,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/hmac",
+        "contract": "https://docs.hirsel.example/std/api/hmac.md",
+        "source": "https://code.hirsel.example/core/std/hmac.hirsel"
+      },
+      "exports": [
+        "pub opaque type Hmac  // inner and outer SHA-256 states",
+        "pub fn hmac.start(key: Bytes) -> Hmac",
+        "pub fn hmac.add(mut h: Hmac, input: Bytes, lo: u64, hi: u64)",
+        "pub fn hmac.add_byte(mut h: Hmac, x: u8)",
+        "pub fn hmac.finish(h: Hmac) -> Inline[u8, 32]",
+        "pub fn hmac.sha256(key: Bytes, data: Bytes) -> Inline[u8, 32]",
+        "pub fn hmac.equal(a: Bytes, b: Bytes) -> bool",
+        "pub opaque type HmacSha1",
+        "pub fn hmac.start_sha1(key: Bytes) -> HmacSha1",
+        "pub fn hmac.add_sha1(mut h: HmacSha1, input: Bytes, lo: u64, hi: u64)",
+        "pub fn hmac.add_sha1_byte(mut h: HmacSha1, x: u8)",
+        "pub fn hmac.finish_sha1(h: HmacSha1) -> Inline[u8, 20]"
+      ],
+      "export_count": 26,
+      "metrics": {
+        "downloads_30d": 30446,
+        "dependents": 121,
+        "p99_compile_ms": 9.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "hmac",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-07T02:38:00Z"
+    },
+    {
+      "id": "pkg_http_v1_035",
+      "module": "std.http",
+      "title": "HTTP",
+      "summary": "`defaults()` sets ceilings of 512 sockets, HTTP connections, first-phase",
+      "version": "1.0.10",
+      "stability": "preview",
+      "sha256": "dcd13b5a73b3e1ce0c1294699e692a5b4925b5e4b23f869aa94ef629626f9c9a",
+      "size_bytes": 14948,
+      "line_count": 248,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http",
+        "contract": "https://docs.hirsel.example/std/api/http.md",
+        "source": "https://code.hirsel.example/core/std/http.hirsel"
+      },
+      "exports": [
+        "pub fn http.peer_ip(r: Request) -> Ip",
+        "pub fn http.relay_fields(r: Request, mut out: List[(Bytes, Bytes)])"
+      ],
+      "export_count": 2,
+      "metrics": {
+        "downloads_30d": 38365,
+        "dependents": 158,
+        "p99_compile_ms": 13.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-08T07:55:00Z"
+    },
+    {
+      "id": "pkg_http1_v1_036",
+      "module": "std.http1",
+      "title": "HTTP/1 heads",
+      "summary": "`head` creates fixed storage for 64 header fields. `cursor` creates the fixed",
+      "version": "1.1.13",
+      "stability": "stable",
+      "sha256": "fc2e28cc2900cf25d70fd7681012053920fe006a1b234932b5c22c872b9651dd",
+      "size_bytes": 2903,
+      "line_count": 48,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http1",
+        "contract": "https://docs.hirsel.example/std/api/http1.md",
+        "source": "https://code.hirsel.example/core/std/http1.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 46284,
+        "dependents": 5,
+        "p99_compile_ms": 17.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http1",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-09T12:12:00Z"
+    },
+    {
+      "id": "pkg_http_client_v1_037",
+      "module": "std.http_client",
+      "title": "HTTP/1.1 client",
+      "summary": "`Request(method, target, headers, body)` describes one origin request. The",
+      "version": "1.2.16",
+      "stability": "stable",
+      "sha256": "53d6d7901af42386995a8413e300448fb6ae0e4098fa61c190afb5b9f42f31d0",
+      "size_bytes": 25532,
+      "line_count": 386,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_client",
+        "contract": "https://docs.hirsel.example/std/api/http_client.md",
+        "source": "https://code.hirsel.example/core/std/http_client.hirsel"
+      },
+      "exports": [
+        "pub type Redirects: key + send = Follow(u8) | Return",
+        "pub type Limits: send {",
+        "pub fn limits(body_max: u64) -> Limits",
+        "pub opaque type Pool",
+        "pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: Limits) -> Result[Pool, PoolError]",
+        "pub opaque type Client: send",
+        "pub fn handle(p: Pool) -> Client",
+        "pub opaque type Endpoint: send",
+        "pub fn endpoint(cl: Client, base_url: String) -> Result[Endpoint, FetchError]",
+        "pub type Fetch: send { method: String, url: String, headers: List[Header], body: List[Segment] }",
+        "pub type Call: send { method: String, target: String, headers: List[Header], body: List[Segment] }",
+        "pub type ContentCoding: key + send = Gzip | Deflate | Zstd"
+      ],
+      "export_count": 29,
+      "metrics": {
+        "downloads_30d": 6203,
+        "dependents": 42,
+        "p99_compile_ms": 21.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_client",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-10T17:29:00Z"
+    },
+    {
+      "id": "pkg_http_coding_v1_038",
+      "module": "std.http_coding",
+      "title": "HTTP content codings",
+      "summary": "This module implements the gzip, deflate and zstd body decoding that `fetch` applies,",
+      "version": "1.3.0",
+      "stability": "stable",
+      "sha256": "fccf32ead1797b1667cf98ebb8a6f7cabaeb64a6219d44afe8a973708edee44e",
+      "size_bytes": 502,
+      "line_count": 8,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_coding",
+        "contract": "https://docs.hirsel.example/std/api/http_coding.md",
+        "source": "https://code.hirsel.example/core/std/http_coding.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 14122,
+        "dependents": 79,
+        "p99_compile_ms": 24.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_coding",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-11T22:46:00Z"
+    },
+    {
+      "id": "pkg_http_connection_fields_v1_039",
+      "module": "std.http_connection_fields",
+      "title": "HTTP connection fields",
+      "summary": "`valid_authority` checks a Host field for an HTTP authority with an optional",
+      "version": "1.4.3",
+      "stability": "stable",
+      "sha256": "f3f785673aaf6e963b8dc541db71af39f7cb68bd23b2d1b38b64aca630fe128d",
+      "size_bytes": 368,
+      "line_count": 8,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_connection_fields",
+        "contract": "https://docs.hirsel.example/std/api/http_connection_fields.md",
+        "source": "https://code.hirsel.example/core/std/http_connection_fields.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 22041,
+        "dependents": 116,
+        "p99_compile_ms": 28.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_connection_fields",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-12T03:03:00Z"
+    },
+    {
+      "id": "pkg_http_cookie_v1_040",
+      "module": "std.http_cookie",
+      "title": "HTTP cookie",
+      "summary": "`std.http_cookie` parses and serializes bounded RFC 6265 Cookie and Set-Cookie",
+      "version": "1.5.6",
+      "stability": "preview",
+      "sha256": "9fb4aa8289fb9105a611d8432833f6c33cccc63b2ba6f509a0f2453d3fc00721",
+      "size_bytes": 2349,
+      "line_count": 48,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_cookie",
+        "contract": "https://docs.hirsel.example/std/api/http_cookie.md",
+        "source": "https://code.hirsel.example/core/std/http_cookie.hirsel"
+      },
+      "exports": [
+        "pub type Error = Invalid(u64) | TooMany",
+        "pub type Pair: key { name: http1.Span, value: http1.Span }",
+        "pub type SameSite: key = Lax | Strict | SameSiteNone",
+        "pub type SetCookie { ... }",
+        "pub opaque type CookieWriter { ... }"
+      ],
+      "export_count": 5,
+      "metrics": {
+        "downloads_30d": 29960,
+        "dependents": 153,
+        "p99_compile_ms": 7.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_cookie",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-13T08:20:00Z"
+    },
+    {
+      "id": "pkg_http_date_v1_041",
+      "module": "std.http_date",
+      "title": "HTTP date",
+      "summary": "`std.http_date` implements RFC 9110 date/time fields. `parse` accepts exactly the",
+      "version": "1.6.9",
+      "stability": "stable",
+      "sha256": "783a22e69cb30f6035ebac2fdfb2d8be837b7fa2e573f993ddc5b70d4994120f",
+      "size_bytes": 2071,
+      "line_count": 42,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_date",
+        "contract": "https://docs.hirsel.example/std/api/http_date.md",
+        "source": "https://code.hirsel.example/core/std/http_date.hirsel"
+      },
+      "exports": [
+        "pub type Error = Invalid(u64) | Range",
+        "pub const DATE_BYTES: u64 = 29"
+      ],
+      "export_count": 2,
+      "metrics": {
+        "downloads_30d": 37879,
+        "dependents": 190,
+        "p99_compile_ms": 11.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_date",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-14T13:37:00Z"
+    },
+    {
+      "id": "pkg_http_diagnostics_v1_042",
+      "module": "std.http_diagnostics",
+      "title": "HTTP diagnostics",
+      "summary": "The HTTP supervisor starts one diagnostic worker with its granted `Stderr`.",
+      "version": "1.0.12",
+      "stability": "stable",
+      "sha256": "726518880ad974a66d62a8d10011b1ba8bd2244d2ddb08c33332a429d5b10b47",
+      "size_bytes": 413,
+      "line_count": 6,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_diagnostics",
+        "contract": "https://docs.hirsel.example/std/api/http_diagnostics.md",
+        "source": "https://code.hirsel.example/core/std/http_diagnostics.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 45798,
+        "dependents": 37,
+        "p99_compile_ms": 15.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_diagnostics",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-15T18:54:00Z"
+    },
+    {
+      "id": "pkg_http_fetch_v1_043",
+      "module": "std.http_fetch",
+      "title": "HTTP fetch implementation",
+      "summary": "This module implements the connection pool and its coordinator task, endpoints, redirect",
+      "version": "1.1.15",
+      "stability": "stable",
+      "sha256": "74ffc1cea7cbcf072e7fc0fe46810c043244a768fd95f1109e0628d4f1e97c1f",
+      "size_bytes": 252,
+      "line_count": 5,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_fetch",
+        "contract": "https://docs.hirsel.example/std/api/http_fetch.md",
+        "source": "https://code.hirsel.example/core/std/http_fetch.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 5717,
+        "dependents": 74,
+        "p99_compile_ms": 18.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_fetch",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-16T23:11:00Z"
+    },
+    {
+      "id": "pkg_http_front_v1_044",
+      "module": "std.http_front",
+      "title": "HTTP Front exchanges",
+      "summary": "The host keeps the group listener. The Place publishes its router's method and path patterns through `Front.routes` and receives accepted exchanges on `Front.exchanges`. Each exchange carries the peer address, acceptance time, request target, matched route key and a duplex stream for one HTTP request and response.",
+      "version": "1.2.18",
+      "stability": "stable",
+      "sha256": "a6215ccc1ea781f4d048ee89a98da273a20e318cb2bb7d6bd4e61f01b9fb6748",
+      "size_bytes": 717,
+      "line_count": 7,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_front",
+        "contract": "https://docs.hirsel.example/std/api/http_front.md",
+        "source": "https://code.hirsel.example/core/std/http_front.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 13636,
+        "dependents": 111,
+        "p99_compile_ms": 22.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_front",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-17T04:28:00Z"
+    },
+    {
+      "id": "pkg_http_multipart_v1_045",
+      "module": "std.http_multipart",
+      "title": "HTTP multipart form data",
+      "summary": "The multipart decoder checks the aggregate body, part headers, and each",
+      "version": "1.3.2",
+      "stability": "preview",
+      "sha256": "377ebf8584dd2d84cc6fe2a7160fee835b27e82b26838ee397cea1e53de20add",
+      "size_bytes": 964,
+      "line_count": 19,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_multipart",
+        "contract": "https://docs.hirsel.example/std/api/http_multipart.md",
+        "source": "https://code.hirsel.example/core/std/http_multipart.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 21555,
+        "dependents": 148,
+        "p99_compile_ms": 26.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_multipart",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-18T09:45:00Z"
+    },
+    {
+      "id": "pkg_http_object_v1_046",
+      "module": "std.http_object",
+      "title": "Serving an object over HTTP",
+      "summary": "`serve(request, opener, take access, limits)` answers one GET for one stored",
+      "version": "1.4.5",
+      "stability": "stable",
+      "sha256": "5dcb2149929435174ee5f5afc441268968945cbe30e098aac8296ea8c87bea5e",
+      "size_bytes": 4448,
+      "line_count": 84,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_object",
+        "contract": "https://docs.hirsel.example/std/api/http_object.md",
+        "source": "https://code.hirsel.example/core/std/http_object.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 29474,
+        "dependents": 185,
+        "p99_compile_ms": 5.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_object",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-19T14:02:00Z"
+    },
+    {
+      "id": "pkg_http_origin_v1_047",
+      "module": "std.http_origin",
+      "title": "HTTP upgrade origin policy",
+      "summary": "Build `OriginPolicy` with `origin_policy(take origins, require_origin)`. An",
+      "version": "1.5.8",
+      "stability": "stable",
+      "sha256": "a68a3d65205047718654b813d70dbb0c021f0b3afddb9f0e5187c6841278d887",
+      "size_bytes": 508,
+      "line_count": 10,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_origin",
+        "contract": "https://docs.hirsel.example/std/api/http_origin.md",
+        "source": "https://code.hirsel.example/core/std/http_origin.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 37393,
+        "dependents": 32,
+        "p99_compile_ms": 9.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_origin",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-20T19:19:00Z"
+    },
+    {
+      "id": "pkg_http_request_v1_048",
+      "module": "std.http_request",
+      "title": "HTTP request encoding",
+      "summary": "This module implements the request-head encoder behind them: it writes a head into",
+      "version": "1.6.11",
+      "stability": "stable",
+      "sha256": "87ec17bdc61146304b6beea806a5921795baa2645d7294b889c0d34fbd5c629f",
+      "size_bytes": 255,
+      "line_count": 5,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_request",
+        "contract": "https://docs.hirsel.example/std/api/http_request.md",
+        "source": "https://code.hirsel.example/core/std/http_request.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 45312,
+        "dependents": 69,
+        "p99_compile_ms": 12.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_request",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-21T00:36:00Z"
+    },
+    {
+      "id": "pkg_http_writer_v1_049",
+      "module": "std.http_writer",
+      "title": "HTTP writer",
+      "summary": "Writes an HTTP head and body under one absolute deadline. Fixed-length",
+      "version": "1.0.14",
+      "stability": "stable",
+      "sha256": "28f7f404169bbb68bc39afa507193d59e0092a885dbe4ed750c775b0238cd13c",
+      "size_bytes": 348,
+      "line_count": 8,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/http_writer",
+        "contract": "https://docs.hirsel.example/std/api/http_writer.md",
+        "source": "https://code.hirsel.example/core/std/http_writer.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 5231,
+        "dependents": 106,
+        "p99_compile_ms": 16.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "http_writer",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-22T05:53:00Z"
+    },
+    {
+      "id": "pkg_https_v1_050",
+      "module": "std.https",
+      "title": "HTTPS identities",
+      "summary": "An `Identity` is one certificate a TLS server presents: the DNS names it",
+      "version": "1.1.17",
+      "stability": "preview",
+      "sha256": "555bc064c30b5631b5bff354c51d0411d58b669788feeed2678cc3527f6cb2fd",
+      "size_bytes": 1974,
+      "line_count": 33,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/https",
+        "contract": "https://docs.hirsel.example/std/api/https.md",
+        "source": "https://code.hirsel.example/core/std/https.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 13150,
+        "dependents": 143,
+        "p99_compile_ms": 20.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "https",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-23T10:10:00Z"
+    },
+    {
+      "id": "pkg_ingress_policy_v1_051",
+      "module": "std.ingress_policy",
+      "title": "Ingress policy",
+      "summary": "`source` selects the normalized IP key used by admission. `net.Prefix` configures trusted",
+      "version": "1.2.1",
+      "stability": "stable",
+      "sha256": "7d6656c0e61c1e849e567c6aa27259698e453116edeba900aa69d32c2a55a0e9",
+      "size_bytes": 947,
+      "line_count": 18,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/ingress_policy",
+        "contract": "https://docs.hirsel.example/std/api/ingress_policy.md",
+        "source": "https://code.hirsel.example/core/std/ingress_policy.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 21069,
+        "dependents": 180,
+        "p99_compile_ms": 24.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "ingress_policy",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-24T15:27:00Z"
+    },
+    {
+      "id": "pkg_int_v1_052",
+      "module": "std.int",
+      "title": "Int",
+      "summary": "This module extends core's integer operations. Radix parsers operate at u64",
+      "version": "1.3.4",
+      "stability": "stable",
+      "sha256": "f26dc8d7ce81473b532fd4af2bb8c38d408969e0215c1aead85a3d1d1df68bff",
+      "size_bytes": 1931,
+      "line_count": 37,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/int",
+        "contract": "https://docs.hirsel.example/std/api/int.md",
+        "source": "https://code.hirsel.example/core/std/int.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 28988,
+        "dependents": 27,
+        "p99_compile_ms": 28.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "int",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-25T20:44:00Z"
+    },
+    {
+      "id": "pkg_io_v1_053",
+      "module": "std.io",
+      "title": "Io",
+      "summary": "Buffered I/O uses explicit host capabilities. `Lines` owns its input source and",
+      "version": "1.4.7",
+      "stability": "stable",
+      "sha256": "01ecc7e73338418598a413e514b056d5bf961171c4a300cfaad92ef77c4d8a68",
+      "size_bytes": 2062,
+      "line_count": 31,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/io",
+        "contract": "https://docs.hirsel.example/std/api/io.md",
+        "source": "https://code.hirsel.example/core/std/io.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 36907,
+        "dependents": 64,
+        "p99_compile_ms": 6.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "io",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-26T01:01:00Z"
+    },
+    {
+      "id": "pkg_json_v1_054",
+      "module": "std.json",
+      "title": "Json",
+      "summary": "`std.json` is the matched json workload's library: the compact document",
+      "version": "1.5.10",
+      "stability": "stable",
+      "sha256": "ad557ee08dabb9e97a96fefde7c26b7dfcc0cc6d6512f60b7d1f5fbd5dcb05ef",
+      "size_bytes": 11506,
+      "line_count": 197,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/json",
+        "contract": "https://docs.hirsel.example/std/api/json.md",
+        "source": "https://code.hirsel.example/core/std/json.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 44826,
+        "dependents": 101,
+        "p99_compile_ms": 10.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "json",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-27T06:18:00Z"
+    },
+    {
+      "id": "pkg_json_scan_v1_055",
+      "module": "std.json_scan",
+      "title": "json_scan",
+      "summary": "Byte scanning for JSON strings. `string_blocks` advances over complete 32-byte",
+      "version": "1.6.13",
+      "stability": "preview",
+      "sha256": "06e4b4221627190c5ef6078a2583129d705a66963d595fc64bc9b37615c0e5b9",
+      "size_bytes": 327,
+      "line_count": 6,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/json_scan",
+        "contract": "https://docs.hirsel.example/std/api/json_scan.md",
+        "source": "https://code.hirsel.example/core/std/json_scan.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 4745,
+        "dependents": 138,
+        "p99_compile_ms": 14.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "json_scan",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-28T11:35:00Z"
+    },
+    {
+      "id": "pkg_json_schema_v1_056",
+      "module": "std.json_schema",
+      "title": "JSON Schema",
+      "summary": "Schema draft 2020-12 document. Annotations select schema objects by RFC 6901",
+      "version": "1.0.16",
+      "stability": "stable",
+      "sha256": "6299359921ca62164ed6dbe38ad698eaf295a6b052d3704e461d15d31052f1a2",
+      "size_bytes": 262,
+      "line_count": 6,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/json_schema",
+        "contract": "https://docs.hirsel.example/std/api/json_schema.md",
+        "source": "https://code.hirsel.example/core/std/json_schema.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 12664,
+        "dependents": 175,
+        "p99_compile_ms": 18.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "json_schema",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-01T16:52:00Z"
+    },
+    {
+      "id": "pkg_jwt_v1_057",
+      "module": "std.jwt",
+      "title": "JWS, JWK and JWT",
+      "summary": "`std.jwt` verifies and signs JWS compact tokens",
+      "version": "1.1.0",
+      "stability": "stable",
+      "sha256": "998c8f85f79c17e18e871f92fa851c9952e7bf8eeb3cc57b9d63d686e6646ffc",
+      "size_bytes": 9697,
+      "line_count": 147,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/jwt",
+        "contract": "https://docs.hirsel.example/std/api/jwt.md",
+        "source": "https://code.hirsel.example/core/std/jwt.hirsel"
+      },
+      "exports": [
+        "pub type Alg: key = Hs256 | EdDsa | Es256 | Rs256 | Hs384 | Hs512",
+        "pub type Allow: shareable + send { first: Alg, rest: List[Alg] }",
+        "pub opaque type PublicKey: shareable + send",
+        "pub opaque type PublicKeys: shareable + send",
+        "pub opaque type HmacKey: send",
+        "pub opaque type HmacKeys: send",
+        "pub type Error = Malformed(Fault) | UnsupportedAlg | UnsupportedCrit | WrongKey",
+        "pub fn verify_jws_public(token: String, accept: Allow, k: PublicKey) -> Result[Jws, Error]",
+        "pub fn verify_jwt_public(token: String, r: Rules, keys: PublicKeys) -> Result[Jwt, Error]",
+        "pub fn verify_jws_hmac(token: String, accept: Allow, k: HmacKey) -> Result[Jws, Error]",
+        "pub fn verify_jwt_hmac(token: String, r: Rules, keys: HmacKeys) -> Result[Jwt, Error]",
+        "pub fn sign_jws(s: Signer, mut out: String, header: String, payload: Bytes) -> Result[(), Error]"
+      ],
+      "export_count": 19,
+      "metrics": {
+        "downloads_30d": 20583,
+        "dependents": 22,
+        "p99_compile_ms": 22.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "jwt",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-02T21:09:00Z"
+    },
+    {
+      "id": "pkg_key_prefix_v1_058",
+      "module": "std.key_prefix",
+      "title": "Ordered key prefixes",
+      "summary": "`matches(full, leading)` reports whether `leading` encodes complete leading",
+      "version": "1.2.3",
+      "stability": "stable",
+      "sha256": "6bc303c1a8460b120ad65939922fccd4e60f833f9ef2f894a5c6777d452d6e21",
+      "size_bytes": 532,
+      "line_count": 11,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/key_prefix",
+        "contract": "https://docs.hirsel.example/std/api/key_prefix.md",
+        "source": "https://code.hirsel.example/core/std/key_prefix.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 28502,
+        "dependents": 59,
+        "p99_compile_ms": 26.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "key_prefix",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-03T02:26:00Z"
+    },
+    {
+      "id": "pkg_key_sink_v1_059",
+      "module": "std.key_sink",
+      "title": "Ordered key writers",
+      "summary": "A hand-written ordered key encoder receives a borrowed `codec.KeySink`.",
+      "version": "1.3.6",
+      "stability": "stable",
+      "sha256": "67887e4e59dc3f675c864727608f93a9bde5eb83c8ad89969c01e0e0b9a78e92",
+      "size_bytes": 719,
+      "line_count": 14,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/key_sink",
+        "contract": "https://docs.hirsel.example/std/api/key_sink.md",
+        "source": "https://code.hirsel.example/core/std/key_sink.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 36421,
+        "dependents": 96,
+        "p99_compile_ms": 4.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "key_sink",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-04T07:43:00Z"
+    },
+    {
+      "id": "pkg_list_v1_060",
+      "module": "std.list",
+      "title": "List",
+      "summary": "This module extends core's List operations; Bytes is List[u8], so the helpers",
+      "version": "1.4.9",
+      "stability": "preview",
+      "sha256": "79cf8b4f1f0ee1ce626e4412c481082aabcf2ea807a2a51ba2333e28f3441fb8",
+      "size_bytes": 3092,
+      "line_count": 53,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/list",
+        "contract": "https://docs.hirsel.example/std/api/list.md",
+        "source": "https://code.hirsel.example/core/std/list.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 44340,
+        "dependents": 133,
+        "p99_compile_ms": 8.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "list",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-05T12:00:00Z"
+    },
+    {
+      "id": "pkg_map_v1_061",
+      "module": "std.map",
+      "title": "Map",
+      "summary": "This module extends core's Map operations with membership and plain-value",
+      "version": "1.5.12",
+      "stability": "stable",
+      "sha256": "e6a493f5c44301931908558f3111b9e5feae3dd710470c42698c6c7e3b130fec",
+      "size_bytes": 581,
+      "line_count": 10,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/map",
+        "contract": "https://docs.hirsel.example/std/api/map.md",
+        "source": "https://code.hirsel.example/core/std/map.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 4259,
+        "dependents": 170,
+        "p99_compile_ms": 12.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "map",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-06T17:17:00Z"
+    },
+    {
+      "id": "pkg_media_type_v1_062",
+      "module": "std.media_type",
+      "title": "Media types",
+      "summary": "`media_type.parse(bytes)` reads a media type and its ordered parameters.",
+      "version": "1.6.15",
+      "stability": "stable",
+      "sha256": "824d8a359048153f2ef18a2eb0b37f8abf39aca08645576bd4792433e8076b81",
+      "size_bytes": 1034,
+      "line_count": 20,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/media_type",
+        "contract": "https://docs.hirsel.example/std/api/media_type.md",
+        "source": "https://code.hirsel.example/core/std/media_type.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 12178,
+        "dependents": 17,
+        "p99_compile_ms": 16.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "media_type",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-07T22:34:00Z"
+    },
+    {
+      "id": "pkg_model_v1_063",
+      "module": "std.model",
+      "title": "Model",
+      "summary": "`std.model` checks a pure reducer. It explores every state that a finite transition",
+      "version": "1.0.18",
+      "stability": "stable",
+      "sha256": "9217634d0f2e4974715cdd69f6f1a3c5af0759883af38b14309dd61e57080beb",
+      "size_bytes": 23534,
+      "line_count": 442,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/model",
+        "contract": "https://docs.hirsel.example/std/api/model.md",
+        "source": "https://code.hirsel.example/core/std/model.hirsel"
+      },
+      "exports": [
+        "pub type Model[S: key, A] {",
+        "pub type Always[S: key, A] { label: String, holds: own fn(S, A, S) -> bool }",
+        "pub type Sometimes[S: key] { label: String, holds: own fn(S) -> bool }",
+        "pub type SometimesStep[S: key, A] { label: String, holds: own fn(S, A, S) -> bool }",
+        "pub type Bounds { depth: u64, states: u64, step_steps: u64, step_bytes: u64 }",
+        "pub type Limit = Depth | States",
+        "pub type Stats { states: u64, edges: u64, depth: u64, witnessed: List[(String, u64)] }",
+        "pub type Outcome = Closed(Stats) | ToDepth(Stats, Limit) | Failed(Failure)",
+        "pub opaque type Failure",
+        "pub type Kind = Violated(String) | Stuck | Unwitnessed(String) | Handler",
+        "pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome",
+        "pub fn check[S: key, A](m: Model[S, A], b: Bounds) -> Result[(), ()]"
+      ],
+      "export_count": 31,
+      "metrics": {
+        "downloads_30d": 20097,
+        "dependents": 54,
+        "p99_compile_ms": 20.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "model",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-08T03:51:00Z"
+    },
+    {
+      "id": "pkg_net_v1_064",
+      "module": "std.net",
+      "title": "Graceful TCP completion",
+      "summary": "`finish(take write_half, take read_half, clock, deadline_ns)` composes the",
+      "version": "1.1.2",
+      "stability": "stable",
+      "sha256": "ef49dbf593dfdf3a6eee4fbef70917029fa9d257ca76db4c039a7fe44b9fb94f",
+      "size_bytes": 5246,
+      "line_count": 94,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/net",
+        "contract": "https://docs.hirsel.example/std/api/net.md",
+        "source": "https://code.hirsel.example/core/std/net.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 28016,
+        "dependents": 91,
+        "p99_compile_ms": 24.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "net",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-09T08:08:00Z"
+    },
+    {
+      "id": "pkg_object_v1_065",
+      "module": "std.object",
+      "title": "S3 object storage",
+      "summary": "A `Bucket` names an endpoint, AWS region, bucket name, key prefix and",
+      "version": "1.2.5",
+      "stability": "preview",
+      "sha256": "67d26a9dd2bcfed8e9b7453f6f70f3538871c383e6dff93997923059afa72e6a",
+      "size_bytes": 14568,
+      "line_count": 194,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/object",
+        "contract": "https://docs.hirsel.example/std/api/object.md",
+        "source": "https://code.hirsel.example/core/std/object.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 35935,
+        "dependents": 128,
+        "p99_compile_ms": 28.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "object",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-10T13:25:00Z"
+    },
+    {
+      "id": "pkg_object_ranges_v1_066",
+      "module": "std.object_ranges",
+      "title": "Object ranges",
+      "summary": "`range_span` resolves an HTTP byte-range request against the object size and returns half-open bounds. `content_range` parses a response of the form `bytes first-last/size` and rejects reversed or out-of-bounds ranges. `decimal` parses an unsigned 64-bit decimal field.",
+      "version": "1.3.8",
+      "stability": "stable",
+      "sha256": "d0c8a2f95ce9880c7d2d2fb24f550652b16559cb354c71b4bbc68dc81efd4af0",
+      "size_bytes": 526,
+      "line_count": 5,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/object_ranges",
+        "contract": "https://docs.hirsel.example/std/api/object_ranges.md",
+        "source": "https://code.hirsel.example/core/std/object_ranges.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 43854,
+        "dependents": 165,
+        "p99_compile_ms": 6.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "object_ranges",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-11T18:42:00Z"
+    },
+    {
+      "id": "pkg_object_request_v1_067",
+      "module": "std.object_request",
+      "title": "S3 request and response helpers",
+      "summary": "The object client uses this module to map operations to HTTP methods, encode",
+      "version": "1.4.11",
+      "stability": "stable",
+      "sha256": "8b92021db1aa662f272779f74ddcddf00202b0dd91bec4548c8713cc8e028921",
+      "size_bytes": 268,
+      "line_count": 5,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/object_request",
+        "contract": "https://docs.hirsel.example/std/api/object_request.md",
+        "source": "https://code.hirsel.example/core/std/object_request.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 3773,
+        "dependents": 12,
+        "p99_compile_ms": 10.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "object_request",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-12T23:59:00Z"
+    },
+    {
+      "id": "pkg_object_xml_v1_068",
+      "module": "std.object_xml",
+      "title": "S3 XML response fields",
+      "summary": "The object client uses these helpers to locate and decode the XML fields",
+      "version": "1.5.14",
+      "stability": "stable",
+      "sha256": "d894b59db2ff72e4bc0ceb3af4558ba8410297cdc8045c0384cc9d1d65a7b22b",
+      "size_bytes": 305,
+      "line_count": 6,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/object_xml",
+        "contract": "https://docs.hirsel.example/std/api/object_xml.md",
+        "source": "https://code.hirsel.example/core/std/object_xml.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 11692,
+        "dependents": 49,
+        "p99_compile_ms": 14.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "object_xml",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-13T04:16:00Z"
+    },
+    {
+      "id": "pkg_omap_v1_069",
+      "module": "std.omap",
+      "title": "Ordered persistent map",
+      "summary": "`std.omap.OMap[K: ordered + shareable + send, V: shareable + send]` is a",
+      "version": "1.6.17",
+      "stability": "stable",
+      "sha256": "98bbc65cd3e17a834cab49506b584cf61d08d8fb14c37ef12615be85bff53703",
+      "size_bytes": 6498,
+      "line_count": 100,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/omap",
+        "contract": "https://docs.hirsel.example/std/api/omap.md",
+        "source": "https://code.hirsel.example/core/std/omap.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 19611,
+        "dependents": 86,
+        "p99_compile_ms": 18.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "omap",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-14T09:33:00Z"
+    },
+    {
+      "id": "pkg_order_v1_070",
+      "module": "std.order",
+      "title": "Order",
+      "summary": "Comparisons use the `ordered` bound and core's Less, Equal and Greater values.",
+      "version": "1.0.1",
+      "stability": "preview",
+      "sha256": "5d1e665c11cb0780aed11532383d1b2e5794cf1e3f9b5cc9fbec6a2bf49937d4",
+      "size_bytes": 577,
+      "line_count": 12,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/order",
+        "contract": "https://docs.hirsel.example/std/api/order.md",
+        "source": "https://code.hirsel.example/core/std/order.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 27530,
+        "dependents": 123,
+        "p99_compile_ms": 22.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "order",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-15T14:50:00Z"
+    },
+    {
+      "id": "pkg_path_v1_071",
+      "module": "std.path",
+      "title": "Path",
+      "summary": "`std.path` is a set of pure functions over the path text that a `Dir` accepts. It grants no",
+      "version": "1.1.4",
+      "stability": "stable",
+      "sha256": "407d720cfcc0bcf9fb3171bb8e65217acb1ed2a9f48b6ccd6669d151256bd7f5",
+      "size_bytes": 9228,
+      "line_count": 152,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/path",
+        "contract": "https://docs.hirsel.example/std/api/path.md",
+        "source": "https://code.hirsel.example/core/std/path.hirsel"
+      },
+      "exports": [
+        "pub type Error = Invalid(u64)",
+        "pub type PatternError = Syntax(u64)",
+        "pub fn path.matches(pattern: String, p: String) -> Result[bool, PatternError]"
+      ],
+      "export_count": 3,
+      "metrics": {
+        "downloads_30d": 35449,
+        "dependents": 160,
+        "p99_compile_ms": 26.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "path",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-16T19:07:00Z"
+    },
+    {
+      "id": "pkg_path_pattern_v1_072",
+      "module": "std.path_pattern",
+      "title": "Path pattern compilation",
+      "summary": "`compile` validates a pattern and records the positions used by the matcher.",
+      "version": "1.2.7",
+      "stability": "stable",
+      "sha256": "db72214cbe2143d011582668b243d5217490bcdbc36be8b70ea994381e9e2563",
+      "size_bytes": 384,
+      "line_count": 8,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/path_pattern",
+        "contract": "https://docs.hirsel.example/std/api/path_pattern.md",
+        "source": "https://code.hirsel.example/core/std/path_pattern.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 43368,
+        "dependents": 7,
+        "p99_compile_ms": 4.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "path_pattern",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-17T00:24:00Z"
+    },
+    {
+      "id": "pkg_pem_v1_073",
+      "module": "std.pem",
+      "title": "Public PEM blocks",
+      "summary": "`pem.reader(take bundle)` owns the bytes. Repeated calls to",
+      "version": "1.3.10",
+      "stability": "stable",
+      "sha256": "ac6063337489a2ebcb788b1a0fd6a1226c3e29d643cbdc288946825528c48d2b",
+      "size_bytes": 1015,
+      "line_count": 19,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/pem",
+        "contract": "https://docs.hirsel.example/std/api/pem.md",
+        "source": "https://code.hirsel.example/core/std/pem.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 3287,
+        "dependents": 44,
+        "p99_compile_ms": 8.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "pem",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-18T05:41:00Z"
+    },
+    {
+      "id": "pkg_pool_v1_074",
+      "module": "std.pool",
+      "title": "Pool",
+      "summary": "A Pool is an opaque owner of generational slots with a plain Id containing",
+      "version": "1.4.13",
+      "stability": "stable",
+      "sha256": "e0c35f519a6f78196895907421b0aac7e8122ac79c9bfe148fe25fb71b4b7c8c",
+      "size_bytes": 535,
+      "line_count": 10,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/pool",
+        "contract": "https://docs.hirsel.example/std/api/pool.md",
+        "source": "https://code.hirsel.example/core/std/pool.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 11206,
+        "dependents": 81,
+        "p99_compile_ms": 12.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "pool",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-19T10:58:00Z"
+    },
+    {
+      "id": "pkg_process_v1_075",
+      "module": "std.process",
+      "title": "Process",
+      "summary": "A native CLI or served Place on Linux or macOS takes an `Exec` parameter in",
+      "version": "1.5.16",
+      "stability": "preview",
+      "sha256": "3f6d9cda4ebdfbd5859092cf54b64ac9d810aeb64b4bc3adb24a3f82fda744c7",
+      "size_bytes": 3432,
+      "line_count": 62,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/process",
+        "contract": "https://docs.hirsel.example/std/api/process.md",
+        "source": "https://code.hirsel.example/core/std/process.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 19125,
+        "dependents": 118,
+        "p99_compile_ms": 16.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "process",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-20T15:15:00Z"
+    },
+    {
+      "id": "pkg_prop_v1_076",
+      "module": "std.prop",
+      "title": "Prop",
+      "summary": "`std.prop` checks a law against generated values. `search` samples cases and",
+      "version": "1.6.0",
+      "stability": "stable",
+      "sha256": "e5bf4d69a776dc53ff31e0fb4b89bac9ab6f56b01e19f1a336995a703a9e213d",
+      "size_bytes": 22794,
+      "line_count": 488,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/prop",
+        "contract": "https://docs.hirsel.example/std/api/prop.md",
+        "source": "https://code.hirsel.example/core/std/prop.hirsel"
+      },
+      "exports": [
+        "pub opaque type Source",
+        "pub type Gen[T] { draw: own fn(mut Source) -> T, show: own fn(T, mut String) }",
+        "pub fn make[T](take draw_fn: own fn(mut Source) -> T, take show_fn: own fn(T, mut String)) -> Gen[T]",
+        "pub fn draw[T](mut s: Source, g: Gen[T]) -> T",
+        "pub fn bool_() -> Gen[bool]",
+        "pub fn u64_in(lo: u64, hi: u64) -> Gen[u64]",
+        "pub fn i64_in(lo: i64, hi: i64) -> Gen[i64]",
+        "pub fn u8_any() -> Gen[u8]",
+        "pub fn char_in(lo: char, hi: char) -> Gen[char]",
+        "pub fn ascii() -> Gen[char]",
+        "pub fn bytes_of(min: u64, max: u64) -> Gen[Bytes]",
+        "pub fn string_of(take chars: Gen[char], min: u64, max: u64) -> Gen[String]"
+      ],
+      "export_count": 40,
+      "metrics": {
+        "downloads_30d": 27044,
+        "dependents": 155,
+        "p99_compile_ms": 20.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "prop",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-21T20:32:00Z"
+    },
+    {
+      "id": "pkg_proxy_v1_077",
+      "module": "std.proxy",
+      "title": "PROXY protocol v2 headers",
+      "summary": "Use `std.proxy.config(trusted, header_max, header_ms)` to configure a listener",
+      "version": "1.0.3",
+      "stability": "stable",
+      "sha256": "2ad29a22726da82be6384e791859f25ec9e01138ea0107739bede338f397ee95",
+      "size_bytes": 1596,
+      "line_count": 28,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/proxy",
+        "contract": "https://docs.hirsel.example/std/api/proxy.md",
+        "source": "https://code.hirsel.example/core/std/proxy.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 34963,
+        "dependents": 192,
+        "p99_compile_ms": 24.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "proxy",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-22T01:49:00Z"
+    },
+    {
+      "id": "pkg_rand_v1_078",
+      "module": "std.rand",
+      "title": "Rand",
+      "summary": "`std.rand` implements the deterministic stream from Go's `math/rand/v2` PCG-DXSM.",
+      "version": "1.1.6",
+      "stability": "stable",
+      "sha256": "d7d7eb1573b466380846e2a1b0eb70a6b3142f72fd2f369603f3b0b2eecb96db",
+      "size_bytes": 2622,
+      "line_count": 46,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/rand",
+        "contract": "https://docs.hirsel.example/std/api/rand.md",
+        "source": "https://code.hirsel.example/core/std/rand.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 42882,
+        "dependents": 39,
+        "p99_compile_ms": 27.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "rand",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-23T06:06:00Z"
+    },
+    {
+      "id": "pkg_refuse_v1_079",
+      "module": "std.refuse",
+      "title": "Refusal sweeps",
+      "summary": "pub type Budget { call: u64, limit: u64 }",
+      "version": "1.2.9",
+      "stability": "stable",
+      "sha256": "c4395d7763d7fe3957cb0328148b4d4f9b8b0091b37833dca2554e27ee4ce127",
+      "size_bytes": 1927,
+      "line_count": 36,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/refuse",
+        "contract": "https://docs.hirsel.example/std/api/refuse.md",
+        "source": "https://code.hirsel.example/core/std/refuse.hirsel"
+      },
+      "exports": [
+        "pub type Budget { call: u64, limit: u64 }",
+        "pub type Refusal[E] { end: E, calls: u64, next: Option[u64] }",
+        "pub type Swept { runs: u64, failed: u64 }",
+        "pub fn sweep[C, E: key](subject: C, run: fn(C, u64, Option[Budget]) -> Refusal[E], take show_fn: own fn(E, mut String)) -> Result[Swept, String]",
+        "pub fn past(budget: u64, c: Capacity) -> u64",
+        "pub fn bounded(b: Option[Budget], call: u64) -> Option[u64]"
+      ],
+      "export_count": 6,
+      "metrics": {
+        "downloads_30d": 2801,
+        "dependents": 76,
+        "p99_compile_ms": 6.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "refuse",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-24T11:23:00Z"
+    },
+    {
+      "id": "pkg_result_v1_080",
+      "module": "std.result",
+      "title": "Result",
+      "summary": "This module extends core's Result operations. `map_err` converts only the error",
+      "version": "1.3.12",
+      "stability": "preview",
+      "sha256": "338d2b89c807a48ec24363f2be676043963e0af78b2566825496acdf3b5c5a14",
+      "size_bytes": 319,
+      "line_count": 7,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/result",
+        "contract": "https://docs.hirsel.example/std/api/result.md",
+        "source": "https://code.hirsel.example/core/std/result.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 10720,
+        "dependents": 113,
+        "p99_compile_ms": 10.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "result",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-25T16:40:00Z"
+    },
+    {
+      "id": "pkg_rotate_v1_081",
+      "module": "std.rotate",
+      "title": "Rotate",
+      "summary": "`admit` is the one admission step of the rotation lifecycle",
+      "version": "1.4.15",
+      "stability": "stable",
+      "sha256": "953f852ae38310a8e07a27fa54ce4d90d0212e03951f562cbe7f3f5cb7d16500",
+      "size_bytes": 1783,
+      "line_count": 31,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/rotate",
+        "contract": "https://docs.hirsel.example/std/api/rotate.md",
+        "source": "https://code.hirsel.example/core/std/rotate.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 18639,
+        "dependents": 150,
+        "p99_compile_ms": 14.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "rotate",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-26T21:57:00Z"
+    },
+    {
+      "id": "pkg_router_v1_082",
+      "module": "std.router",
+      "title": "Router",
+      "summary": "`builder` starts a route table. `add(mut builder, method, pattern, take route)`",
+      "version": "1.5.18",
+      "stability": "stable",
+      "sha256": "31a16892d85df1fb0157ace75a9876adc010d5203d350d8329c5dbe393550ff5",
+      "size_bytes": 2097,
+      "line_count": 35,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/router",
+        "contract": "https://docs.hirsel.example/std/api/router.md",
+        "source": "https://code.hirsel.example/core/std/router.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 26558,
+        "dependents": 187,
+        "p99_compile_ms": 18.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "router",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-27T02:14:00Z"
+    },
+    {
+      "id": "pkg_runner_v1_083",
+      "module": "std.runner",
+      "title": "Runner",
+      "summary": "Package `runner`, module `runner`, implements the entries of a place as a library:",
+      "version": "1.6.2",
+      "stability": "stable",
+      "sha256": "9e496ecbcbc9dc5e8b4650ac219e78bf38caa831832ade06ae506a49774ef083",
+      "size_bytes": 46527,
+      "line_count": 665,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/runner",
+        "contract": "https://docs.hirsel.example/std/api/runner.md",
+        "source": "https://code.hirsel.example/core/std/runner.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 34477,
+        "dependents": 34,
+        "p99_compile_ms": 21.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "runner",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-28T07:31:00Z"
+    },
+    {
+      "id": "pkg_set_v1_084",
+      "module": "std.set",
+      "title": "Set",
+      "summary": "Set[K] owns a Map[K, ()] and preserves insertion order. Storage charges are",
+      "version": "1.0.5",
+      "stability": "stable",
+      "sha256": "feb11fd8f55bd5b92c6e7880efd9c151b2fb3853c98dfb06f8796ec09fcc9ff0",
+      "size_bytes": 383,
+      "line_count": 8,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/set",
+        "contract": "https://docs.hirsel.example/std/api/set.md",
+        "source": "https://code.hirsel.example/core/std/set.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 42396,
+        "dependents": 71,
+        "p99_compile_ms": 25.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "set",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-01T12:48:00Z"
+    },
+    {
+      "id": "pkg_sha1_v1_085",
+      "module": "std.sha1",
+      "title": "SHA-1",
+      "summary": "`hash` returns RFC 3174's twenty network-order digest bytes as an",
+      "version": "1.1.8",
+      "stability": "preview",
+      "sha256": "b8cf13bcc187466ce4712946f391552109262c6d5585d653972dd6175b9c21d1",
+      "size_bytes": 962,
+      "line_count": 19,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/sha1",
+        "contract": "https://docs.hirsel.example/std/api/sha1.md",
+        "source": "https://code.hirsel.example/core/std/sha1.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 2315,
+        "dependents": 108,
+        "p99_compile_ms": 4.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "sha1",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-02T17:05:00Z"
+    },
+    {
+      "id": "pkg_sha256_v1_086",
+      "module": "std.sha256",
+      "title": "SHA-256",
+      "summary": "`std.sha256.hash(bytes)` computes FIPS 180-4 SHA-256 and returns",
+      "version": "1.2.11",
+      "stability": "stable",
+      "sha256": "dfc733f7d4b23fa300e8c093644ace110fef07588007b87cca3885b887bddcfe",
+      "size_bytes": 1912,
+      "line_count": 30,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/sha256",
+        "contract": "https://docs.hirsel.example/std/api/sha256.md",
+        "source": "https://code.hirsel.example/core/std/sha256.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 10234,
+        "dependents": 145,
+        "p99_compile_ms": 8.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "sha256",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-03T22:22:00Z"
+    },
+    {
+      "id": "pkg_sha384_v1_087",
+      "module": "std.sha384",
+      "title": "SHA-384",
+      "summary": "`std.sha384.hash(bytes)` returns the 48-byte, big-endian FIPS 180-4 digest.",
+      "version": "1.3.14",
+      "stability": "stable",
+      "sha256": "2c8384e1939d4d1d1456377fa673fb5798cc2fd9eb4f1374fb9dc6f3a8ea6557",
+      "size_bytes": 586,
+      "line_count": 12,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/sha384",
+        "contract": "https://docs.hirsel.example/std/api/sha384.md",
+        "source": "https://code.hirsel.example/core/std/sha384.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 18153,
+        "dependents": 182,
+        "p99_compile_ms": 12.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "sha384",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-04T03:39:00Z"
+    },
+    {
+      "id": "pkg_sha512_v1_088",
+      "module": "std.sha512",
+      "title": "SHA-512",
+      "summary": "`sha512.hash(bytes)` returns the 64-byte, big-endian FIPS 180-4 digest.",
+      "version": "1.4.17",
+      "stability": "stable",
+      "sha256": "1111aa15ea318d3e76d25c8da9dc75fea3251e1c59083bbe54c5874e43ec6c34",
+      "size_bytes": 1170,
+      "line_count": 20,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/sha512",
+        "contract": "https://docs.hirsel.example/std/api/sha512.md",
+        "source": "https://code.hirsel.example/core/std/sha512.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 26072,
+        "dependents": 29,
+        "p99_compile_ms": 15.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "sha512",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-05T08:56:00Z"
+    },
+    {
+      "id": "pkg_sigv4_v1_089",
+      "module": "std.sigv4",
+      "title": "SigV4",
+      "summary": "`std.sigv4` signs Signature Version 4 requests, either with an",
+      "version": "1.5.1",
+      "stability": "stable",
+      "sha256": "e15d89f4e03abf9616837ff03de24a94fe0599832798d15068887070a3f7388c",
+      "size_bytes": 4580,
+      "line_count": 90,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/sigv4",
+        "contract": "https://docs.hirsel.example/std/api/sigv4.md",
+        "source": "https://code.hirsel.example/core/std/sigv4.hirsel"
+      },
+      "exports": [
+        "pub type UrlMethod: send = Get | Put",
+        "pub type Presign: send { method: UrlMethod, origin: String, uri: String, query: String,",
+        "pub fn presign(keys: SigningKeys, mut out: Bytes, mut scratch: Bytes, now_ms: u64,"
+      ],
+      "export_count": 3,
+      "metrics": {
+        "downloads_30d": 33991,
+        "dependents": 66,
+        "p99_compile_ms": 19.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "sigv4",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-06T13:13:00Z"
+    },
+    {
+      "id": "pkg_sse_v1_090",
+      "module": "std.sse",
+      "title": "Server-sent events",
+      "summary": "`buffer(bytes)` allocates a fixed-capacity event buffer. `event(mut out,",
+      "version": "1.6.4",
+      "stability": "preview",
+      "sha256": "7dc7c4198ce40360ae5b96cd9acbd5083d179dcd427159ef25eb537dddc2e20f",
+      "size_bytes": 2578,
+      "line_count": 48,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/sse",
+        "contract": "https://docs.hirsel.example/std/api/sse.md",
+        "source": "https://code.hirsel.example/core/std/sse.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 41910,
+        "dependents": 103,
+        "p99_compile_ms": 23.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "sse",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-07T18:30:00Z"
+    },
+    {
+      "id": "pkg_ssh_key_v1_091",
+      "module": "std.ssh_key",
+      "title": "OpenSSH public keys",
+      "summary": "`std.ssh_key` reads OpenSSH public keys: the wire blob of",
+      "version": "1.0.7",
+      "stability": "stable",
+      "sha256": "730773eda51a3419850cbca6c52ed5c1b055b927f046ba20f97cde2fac256885",
+      "size_bytes": 6753,
+      "line_count": 96,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/ssh_key",
+        "contract": "https://docs.hirsel.example/std/api/ssh_key.md",
+        "source": "https://code.hirsel.example/core/std/ssh_key.hirsel"
+      },
+      "exports": [
+        "pub type Key: key + send = Ed25519(Bytes) | SkEd25519(key: Bytes, application: String) | Unsupported(kind: String)",
+        "pub type KeyError: key + send = Malformed | TooLarge | Options | TypeMismatch | Unsupported(kind: String)",
+        "pub const MAX_BLOB: u64 = 16384",
+        "pub const MAX_LINE: u64 = 32768",
+        "pub fn parse_blob(blob: Bytes) -> Result[Key, KeyError]",
+        "pub fn parse_line(line: String) -> Result[Key, KeyError]",
+        "pub fn parse_lines(text: String) -> List[Result[Key, KeyError]]",
+        "pub fn encode(k: Key, mut out: Bytes) -> Result[u64, KeyError]",
+        "pub fn fingerprint(k: Key, mut out: String) -> Result[u64, KeyError]"
+      ],
+      "export_count": 9,
+      "metrics": {
+        "downloads_30d": 1829,
+        "dependents": 140,
+        "p99_compile_ms": 27.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "ssh_key",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-08T23:47:00Z"
+    },
+    {
+      "id": "pkg_sshsig_v1_092",
+      "module": "std.sshsig",
+      "title": "SSH signatures",
+      "summary": "`std.sshsig` signs and verifies the detached SSH signatures of",
+      "version": "1.1.10",
+      "stability": "stable",
+      "sha256": "2df88e3f89c5ec6cdde5efdd495af447876e0a90d779a9ab1d962bfe8e54328e",
+      "size_bytes": 8477,
+      "line_count": 114,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/sshsig",
+        "contract": "https://docs.hirsel.example/std/api/sshsig.md",
+        "source": "https://code.hirsel.example/core/std/sshsig.hirsel"
+      },
+      "exports": [
+        "pub type SshsigHash: key + send = Sha256 | Sha512",
+        "pub type Sshsig: send { key: ssh_key.Key, namespace: String, hash: SshsigHash, sig_kind: String, sig: Bytes, sk: Option[SkFields] }",
+        "pub type SkFields: key + send { flags: u8, counter: u32 }",
+        "pub type Verified: send { key: ssh_key.Key, sk: Option[SkFields] }",
+        "pub type SshsigError: send = Malformed | TooLarge | Version | Hash | Namespace",
+        "pub const MAX_SIG: u64 = 16384",
+        "pub const USER_PRESENT: u8 = 1",
+        "pub fn signed_data(namespace: String, hash: SshsigHash, msg: Bytes) -> Bytes",
+        "pub fn parse(armored_or_binary: Bytes) -> Result[Sshsig, SshsigError]",
+        "pub fn verify(sig: Sshsig, namespace: String, msg: Bytes) -> Result[Verified, SshsigError]",
+        "pub fn sign(key: Secret, namespace: String, msg: Bytes, mut out: Bytes) -> Result[u64, SshsigError]"
+      ],
+      "export_count": 11,
+      "metrics": {
+        "downloads_30d": 9748,
+        "dependents": 177,
+        "p99_compile_ms": 6.0,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "sshsig",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-09T04:04:00Z"
+    },
+    {
+      "id": "pkg_stdin_v1_093",
+      "module": "std.stdin",
+      "title": "Stdin",
+      "summary": "Core module `stdin` holds two",
+      "version": "1.2.13",
+      "stability": "stable",
+      "sha256": "de8176f79135510377ddfdc19cbbb60f26e35fa6cd8ed3b5f9a3137f23d96a97",
+      "size_bytes": 21815,
+      "line_count": 258,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/stdin",
+        "contract": "https://docs.hirsel.example/std/api/stdin.md",
+        "source": "https://code.hirsel.example/core/std/stdin.hirsel"
+      },
+      "exports": [
+        "pub type StdinError = Aborted | TimedOut | Other(u32)",
+        "pub fn read(i: Stdin, mut buf: Bytes, until: Until) -> Result[u64, StdinError] waits",
+        "pub fn is_terminal(i: Stdin) -> bool",
+        "pub type SecretReadError = NotTerminal | Busy | Empty | TooLong | Eof | Aborted | TimedOut | Policy(SecretError) | Other(u32)",
+        "pub fn read_secret(i: Stdin, uses: String, until: Until) -> Result[Secret, SecretReadError] waits",
+        "pub type SecretReadError = NotTerminal | Busy | Empty | TooLong | Eof | Aborted | TimedOut | Policy(SecretError) | Other(u32)",
+        "pub fn read_secret(i: Stdin, uses: String, until: Until) -> Result[Secret, SecretReadError] waits"
+      ],
+      "export_count": 7,
+      "metrics": {
+        "downloads_30d": 17667,
+        "dependents": 24,
+        "p99_compile_ms": 9.9,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "stdin",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-10T09:21:00Z"
+    },
+    {
+      "id": "pkg_store_v1_094",
+      "module": "std.store",
+      "title": "Store",
+      "summary": "Package `store` (module `store`, called directly as `store.x`) implements Hirsel's",
+      "version": "1.3.16",
+      "stability": "stable",
+      "sha256": "19b6dc89e82fdfee1f685551d40edd5216efc52afc947369522a2968ca82d0fc",
+      "size_bytes": 34550,
+      "line_count": 491,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/store",
+        "contract": "https://docs.hirsel.example/std/api/store.md",
+        "source": "https://code.hirsel.example/core/std/store.hirsel"
+      },
+      "exports": [
+        "pub type Binding: codec { store: StoreId, branch: u32, table: u32 }",
+        "pub type Generation: codec { id: u32, from: u64, to: u64, rows: u64 }",
+        "pub type Image: codec { position: u64, slot: u8 }",
+        "pub type Pass: codec { generation: u32, delta: bool, target: u64, rows: u64, resume: Option[Bytes] }",
+        "pub type Merge: codec { inputs: List[u32], into: u32, masks: bool, resume: Option[Bytes] }",
+        "pub type Projection: codec { binding: Option[Binding], image: Option[Image], generations: List[Generation],",
+        "pub type Live { generations: List[Generation], position: u64 }",
+        "pub type Cadence { tail: u64, ratio: u64 }",
+        "pub fn cadence() -> Cadence                   // tail 1, ratio 1",
+        "pub type Source = Local | Follower(Follower)",
+        "pub opaque type ProjectionDecl: shareable + inert + send",
+        "pub type Delta[K, V] { generation: u32, at: u64, key: K, value: Option[V] }"
+      ],
+      "export_count": 24,
+      "metrics": {
+        "downloads_30d": 25586,
+        "dependents": 61,
+        "p99_compile_ms": 13.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "store",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-11T14:38:00Z"
+    },
+    {
+      "id": "pkg_stream_v1_095",
+      "module": "std.stream",
+      "title": "HTTP streams",
+      "summary": "`lease(milliseconds)` constructs the positive lifetime used by `http.Config.lease`.",
+      "version": "1.4.0",
+      "stability": "preview",
+      "sha256": "ed269c9662267ffcf35a8943f0ce72cf96556ce5265a076f0813662a74d141dc",
+      "size_bytes": 4683,
+      "line_count": 73,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/stream",
+        "contract": "https://docs.hirsel.example/std/api/stream.md",
+        "source": "https://code.hirsel.example/core/std/stream.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 33505,
+        "dependents": 98,
+        "p99_compile_ms": 17.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "stream",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-12T19:55:00Z"
+    },
+    {
+      "id": "pkg_stream_watch_v1_096",
+      "module": "std.stream_watch",
+      "title": "Stream monitors",
+      "summary": "`spawn_monitor` watches the read half for disconnect or excess pipelined input.",
+      "version": "1.5.3",
+      "stability": "stable",
+      "sha256": "aaec22a88cf145cb65ee86f294f6cf3ffee9f5fc052207bdb9c3f9996e37448b",
+      "size_bytes": 606,
+      "line_count": 11,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/stream_watch",
+        "contract": "https://docs.hirsel.example/std/api/stream_watch.md",
+        "source": "https://code.hirsel.example/core/std/stream_watch.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 41424,
+        "dependents": 135,
+        "p99_compile_ms": 21.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "stream_watch",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-13T00:12:00Z"
+    },
+    {
+      "id": "pkg_string_v1_097",
+      "module": "std.string",
+      "title": "String",
+      "summary": "This module extends core's UTF-8 String operations. A String owns a Bytes",
+      "version": "1.6.6",
+      "stability": "stable",
+      "sha256": "5cdb5fb5791d25adecfd9d9a03b38ed83d67bf892387f34c5042b1bb8998c679",
+      "size_bytes": 3196,
+      "line_count": 56,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/string",
+        "contract": "https://docs.hirsel.example/std/api/string.md",
+        "source": "https://code.hirsel.example/core/std/string.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 1343,
+        "dependents": 172,
+        "p99_compile_ms": 25.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "string",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-14T05:29:00Z"
+    },
+    {
+      "id": "pkg_tally_v1_098",
+      "module": "std.tally",
+      "title": "Tally",
+      "summary": "`std.tally.Tally[T: send]` counts and folds across tasks with no shared state; it is",
+      "version": "1.0.9",
+      "stability": "stable",
+      "sha256": "5a2f416432b843017a72b33e553f006d3174b492d4e8865d2bc7c90c8dcf1c23",
+      "size_bytes": 2837,
+      "line_count": 41,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/tally",
+        "contract": "https://docs.hirsel.example/std/api/tally.md",
+        "source": "https://code.hirsel.example/core/std/tally.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 9262,
+        "dependents": 19,
+        "p99_compile_ms": 29.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "tally",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-15T10:46:00Z"
+    },
+    {
+      "id": "pkg_target_v1_099",
+      "module": "std.target",
+      "title": "Target",
+      "summary": "Core module `target` names the target a build is for, so a program can branch on it at",
+      "version": "1.1.12",
+      "stability": "stable",
+      "sha256": "83c9667b294fba9ac0655c5900c35de08541dbe65508f6b3de48e3e4fceebbc4",
+      "size_bytes": 3680,
+      "line_count": 66,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/target",
+        "contract": "https://docs.hirsel.example/std/api/target.md",
+        "source": "https://code.hirsel.example/core/std/target.hirsel"
+      },
+      "exports": [
+        "pub type Os: key = Linux | Macos | Ios | Freestanding",
+        "pub type Arch: key = X86_64 | Aarch64 | Wasm32",
+        "pub const os: Os        // supplied by the toolchain",
+        "pub const arch: Arch    // supplied by the toolchain",
+        "pub fn unsupported(why: String) -> Never"
+      ],
+      "export_count": 5,
+      "metrics": {
+        "downloads_30d": 17181,
+        "dependents": 56,
+        "p99_compile_ms": 7.8,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "target",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-16T15:03:00Z"
+    },
+    {
+      "id": "pkg_task_v1_100",
+      "module": "std.task",
+      "title": "Task",
+      "summary": "`task.cancel_join` requests cancellation and consumes the handle to join the",
+      "version": "1.2.15",
+      "stability": "preview",
+      "sha256": "bf326c8de029e6bc3f33897a13c95ce2d5b14cf8804f22fabacfef139fd976bf",
+      "size_bytes": 862,
+      "line_count": 15,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/task",
+        "contract": "https://docs.hirsel.example/std/api/task.md",
+        "source": "https://code.hirsel.example/core/std/task.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 25100,
+        "dependents": 93,
+        "p99_compile_ms": 11.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "task",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-17T20:20:00Z"
+    },
+    {
+      "id": "pkg_telemetry_v1_101",
+      "module": "std.telemetry",
+      "title": "Telemetry",
+      "summary": "`telemetry` is the app surface over the telemetry sink",
+      "version": "1.3.18",
+      "stability": "stable",
+      "sha256": "a7620532d2207712298ce2fe3a3174cec252d8e5ac08884dfb6933689043b357",
+      "size_bytes": 8267,
+      "line_count": 147,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/telemetry",
+        "contract": "https://docs.hirsel.example/std/api/telemetry.md",
+        "source": "https://code.hirsel.example/core/std/telemetry.hirsel"
+      },
+      "exports": [
+        "pub type Level: key = Debug | Info | Warn | Error",
+        "pub type SpanKind: key = Internal | Server | Client | Producer | Consumer",
+        "pub type Status: key = Unset | Succeeded | Failed",
+        "pub opaque type Context: key        // trace id 16, span id 8, flags 1: 25 plain bytes",
+        "pub type ContextError: key = ZeroTrace | ZeroSpan",
+        "pub opaque type Scope               // the Telemetry capability and an Option[Context]",
+        "pub opaque type Disclosed           // run-time text, made only by `disclose`",
+        "pub type Field = Bool(bool) | Int(i64) | Uint(u64) | Float(f64) | Label(Name) | Text(Disclosed)",
+        "pub type Block { name: Name, first: telemetry.Cell, cells: u32 }",
+        "pub opaque type Names               // registered texts and counter blocks",
+        "pub fn context(trace_hi: u64, trace_lo: u64, span: u64, bits: u8) -> Result[Context, ContextError] noalloc",
+        "pub fn from_w3c(b: Inline[u8, 25]) -> Result[Context, ContextError] noalloc"
+      ],
+      "export_count": 30,
+      "metrics": {
+        "downloads_30d": 33019,
+        "dependents": 130,
+        "p99_compile_ms": 15.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "telemetry",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-18T01:37:00Z"
+    },
+    {
+      "id": "pkg_time_v1_102",
+      "module": "std.time",
+      "title": "Time",
+      "summary": "`std.time` is calendar arithmetic and timestamp text: instants on the UTC time line, civil",
+      "version": "1.4.2",
+      "stability": "stable",
+      "sha256": "5e95aae346507e95d477d3a26868b2412bd61065ea88430b32735249980f80a6",
+      "size_bytes": 6566,
+      "line_count": 99,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/time",
+        "contract": "https://docs.hirsel.example/std/api/time.md",
+        "source": "https://code.hirsel.example/core/std/time.hirsel"
+      },
+      "exports": [
+        "pub opaque type Timestamp: key { secs: i64, nanos: u32 }",
+        "pub opaque type Date: key { year: u16, month: u8, day: u8 }",
+        "pub opaque type Civil: key { date: Date, hour: u8, minute: u8, second: u8, nanos: u32 }",
+        "pub type Weekday: key = Monday | Tuesday | Wednesday | Thursday | Friday | Saturday | Sunday",
+        "pub type Error = Invalid(u64) | Range",
+        "pub opaque type Ticker { start: u64, period: u64, catch_up: u64, k: u64 }",
+        "pub type Tick { deadline: u64, dropped: u64 }"
+      ],
+      "export_count": 7,
+      "metrics": {
+        "downloads_30d": 40938,
+        "dependents": 167,
+        "p99_compile_ms": 19.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "time",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-19T06:54:00Z"
+    },
+    {
+      "id": "pkg_tls_v1_103",
+      "module": "std.tls",
+      "title": "TLS client, server and secrets",
+      "summary": "Connect a numeric address with `host.connect`, then pass the owned socket, its",
+      "version": "1.5.5",
+      "stability": "stable",
+      "sha256": "a57b7cfff15ef74a8900c86d4f3669fecdeb7c375b113f8cedfb1889d13a1617",
+      "size_bytes": 4412,
+      "line_count": 68,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/tls",
+        "contract": "https://docs.hirsel.example/std/api/tls.md",
+        "source": "https://code.hirsel.example/core/std/tls.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 48857,
+        "dependents": 14,
+        "p99_compile_ms": 23.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "tls",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-20T11:11:00Z"
+    },
+    {
+      "id": "pkg_trace_v1_104",
+      "module": "std.trace",
+      "title": "Trace",
+      "summary": "`std.trace` writes leveled, structured log lines to `Stderr`. Writing a line is a program",
+      "version": "1.6.8",
+      "stability": "stable",
+      "sha256": "651a3be10b50c4233e43b5bd70d6a46a4604c7cb24561a18ac4d1d7343e35c38",
+      "size_bytes": 6433,
+      "line_count": 96,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/trace",
+        "contract": "https://docs.hirsel.example/std/api/trace.md",
+        "source": "https://code.hirsel.example/core/std/trace.hirsel"
+      },
+      "exports": [
+        "pub type Value = Str(String) | Bool(bool) | Int(i64) | Double(f64) | Blob(Bytes)",
+        "pub type Attribute { key: String, value: Value }",
+        "pub opaque type Logger              // Clock anchor, minimum level, reusable line buffer",
+        "pub fn logger(c: Clock, min: telemetry.Level) -> Logger",
+        "pub fn enabled(l: Logger, level: telemetry.Level) -> bool",
+        "pub fn encode_line(mut out: Bytes, unix_ns: u64, level: telemetry.Level, ctx: Option[telemetry.Context], msg: String, take fields: List[Attribute])",
+        "pub fn log(mut l: Logger, c: Clock, err: Stderr, level: telemetry.Level, ctx: Option[telemetry.Context], msg: String, take fields: List[Attribute]) -> Result[(), WriteError] waits"
+      ],
+      "export_count": 7,
+      "metrics": {
+        "downloads_30d": 8776,
+        "dependents": 51,
+        "p99_compile_ms": 27.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "trace",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-21T16:28:00Z"
+    },
+    {
+      "id": "pkg_upgrade_v1_105",
+      "module": "std.upgrade",
+      "title": "HTTP upgrade",
+      "summary": "`spec(request, protocol, bytes, take target)` checks the client's",
+      "version": "1.0.11",
+      "stability": "preview",
+      "sha256": "8ad0977fa5ab0215c782df8e8e1fe4c28c52df2eba0e5484e514d2fcd435f107",
+      "size_bytes": 2633,
+      "line_count": 43,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/upgrade",
+        "contract": "https://docs.hirsel.example/std/api/upgrade.md",
+        "source": "https://code.hirsel.example/core/std/upgrade.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 16695,
+        "dependents": 88,
+        "p99_compile_ms": 5.7,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "upgrade",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-22T21:45:00Z"
+    },
+    {
+      "id": "pkg_uri_v1_106",
+      "module": "std.uri",
+      "title": "Uri",
+      "summary": "`std.uri` parses, writes and resolves RFC 3986 URI references, and percent-encodes and",
+      "version": "1.1.14",
+      "stability": "stable",
+      "sha256": "cc9d4d71c6f571e5446fec5016453ef8326b9fa151aa5039ed1d9a3450cb4e05",
+      "size_bytes": 7212,
+      "line_count": 121,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/uri",
+        "contract": "https://docs.hirsel.example/std/api/uri.md",
+        "source": "https://code.hirsel.example/core/std/uri.hirsel"
+      },
+      "exports": [
+        "pub type Host: key = Name(http1.Span) | Ip6(http1.Span)",
+        "pub type Uri: key {",
+        "pub type Set: key = Segment | Path | Query | QueryPart | UserInfo",
+        "pub type Error = Invalid(u64) | NotUtf8(u64) | Relative"
+      ],
+      "export_count": 4,
+      "metrics": {
+        "downloads_30d": 24614,
+        "dependents": 125,
+        "p99_compile_ms": 9.6,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "uri",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-23T02:02:00Z"
+    },
+    {
+      "id": "pkg_utf8_v1_107",
+      "module": "std.utf8",
+      "title": "UTF-8",
+      "summary": "`std.utf8.validate(bytes)` checks a byte span without allocating. An error's",
+      "version": "1.2.17",
+      "stability": "stable",
+      "sha256": "4a391b51039599ebf20ee0ee358265f94593dde2402a5a6dac4fbda5f073a797",
+      "size_bytes": 732,
+      "line_count": 13,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/utf8",
+        "contract": "https://docs.hirsel.example/std/api/utf8.md",
+        "source": "https://code.hirsel.example/core/std/utf8.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 32533,
+        "dependents": 162,
+        "p99_compile_ms": 13.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "utf8",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-24T07:19:00Z"
+    },
+    {
+      "id": "pkg_websocket_v1_108",
+      "module": "std.websocket",
+      "title": "WebSocket",
+      "summary": "The module is RFC 6455 ([RFC 6455](https://www.rfc-editor.org/rfc/rfc6455)).",
+      "version": "1.3.1",
+      "stability": "stable",
+      "sha256": "9d0469e018c8b2798f2a37f1b2a39fa2c0587dcc519845485c49fba2a91d6d9e",
+      "size_bytes": 12174,
+      "line_count": 188,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/websocket",
+        "contract": "https://docs.hirsel.example/std/api/websocket.md",
+        "source": "https://code.hirsel.example/core/std/websocket.hirsel"
+      },
+      "exports": [
+        "pub type Endpoint { secure: bool, host: String, port: u16, authority: String, target: String }",
+        "pub type Header { name: String, value: Bytes }",
+        "pub type Error: send = InvalidUrl | InvalidRequest | HeadTooLarge | BadResponse | HttpStatus(u16)",
+        "pub opaque type Offer",
+        "pub type Progress = Pending | Accepted(u64, Option[String]) | Refused(Error)",
+        "pub fn endpoint(url: String) -> Result[Endpoint, Error]",
+        "pub fn offer(host: String, target: String, take protocols: List[String], headers: List[Header], nonce: Bytes) -> Result[Offer, Error]",
+        "pub fn request(o: Offer) -> View[Bytes] in o",
+        "pub fn response(mut o: Offer, input: Bytes) -> Progress",
+        "pub type Config { max_payload: u64, protocols: List[String], headers: List[Header] }",
+        "pub type Received: send = Text(Bytes) | Binary(Bytes) | Pong(Bytes) | PeerClose(Bytes)",
+        "pub type Kind: key = TextFrame | BinaryFrame | PingFrame | PongFrame | CloseFrame"
+      ],
+      "export_count": 18,
+      "metrics": {
+        "downloads_30d": 40452,
+        "dependents": 9,
+        "p99_compile_ms": 17.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "websocket",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-25T12:36:00Z"
+    },
+    {
+      "id": "pkg_wsock_v1_109",
+      "module": "std.wsock",
+      "title": "WebSocket socket driver",
+      "summary": "Source admission (`Prefix`, `source`, `trusted`) is [ingress_policy](ingress_policy.md).",
+      "version": "1.4.4",
+      "stability": "stable",
+      "sha256": "6642db283477a756e14a800b42d904f8d007db26bbbf4223255813b23971b8ea",
+      "size_bytes": 9658,
+      "line_count": 137,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/wsock",
+        "contract": "https://docs.hirsel.example/std/api/wsock.md",
+        "source": "https://code.hirsel.example/core/std/wsock.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 48371,
+        "dependents": 46,
+        "p99_compile_ms": 21.3,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "wsock",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-26T17:53:00Z"
+    },
+    {
+      "id": "pkg_wsock_site_v1_110",
+      "module": "std.wsock_site",
+      "title": "WebSocket listener HTTP output",
+      "summary": "`wsock.server_with_site` uses this module for static file responses.",
+      "version": "1.5.7",
+      "stability": "preview",
+      "sha256": "7128413372c263062bdfd7479315038170f504365df3ea656f98435d79dadb7c",
+      "size_bytes": 737,
+      "line_count": 13,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/wsock_site",
+        "contract": "https://docs.hirsel.example/std/api/wsock_site.md",
+        "source": "https://code.hirsel.example/core/std/wsock_site.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 8290,
+        "dependents": 83,
+        "p99_compile_ms": 25.2,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "wsock_site",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-27T22:10:00Z"
+    },
+    {
+      "id": "pkg_x509_build_v1_111",
+      "module": "std.x509_build",
+      "title": "X.509 certificate building",
+      "summary": "`std.x509_build.self_signed_p256(mut out, key, random, point, serial, common_name,",
+      "version": "1.6.10",
+      "stability": "stable",
+      "sha256": "d190e0c6e1975af21751b169ad5113a076530e29df6ac20da1de2fcafaf41aea",
+      "size_bytes": 3370,
+      "line_count": 54,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/x509_build",
+        "contract": "https://docs.hirsel.example/std/api/x509_build.md",
+        "source": "https://code.hirsel.example/core/std/x509_build.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 16209,
+        "dependents": 120,
+        "p99_compile_ms": 29.1,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "x509_build",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-28T03:27:00Z"
+    },
+    {
+      "id": "pkg_x509_key_v1_112",
+      "module": "std.x509_key",
+      "title": "X.509 public key extraction",
+      "summary": "`std.x509_key.read(der)` reads the `subjectPublicKeyInfo` of one DER certificate.",
+      "version": "1.0.13",
+      "stability": "stable",
+      "sha256": "a38bb1da7ae57652df4b281d67135a2044daf98b24506f8fd3abb6e187f83acf",
+      "size_bytes": 1142,
+      "line_count": 21,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/x509_key",
+        "contract": "https://docs.hirsel.example/std/api/x509_key.md",
+        "source": "https://code.hirsel.example/core/std/x509_key.hirsel"
+      },
+      "exports": [],
+      "export_count": 0,
+      "metrics": {
+        "downloads_30d": 24128,
+        "dependents": 157,
+        "p99_compile_ms": 7.5,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "x509_key",
+        "std",
+        "tier-2"
+      ],
+      "updated_at": "2026-11-01T08:44:00Z"
+    },
+    {
+      "id": "pkg_zstd_v1_113",
+      "module": "std.zstd",
+      "title": "Zstandard",
+      "summary": "`std.zstd` reads and writes RFC 8878 Zstandard frames.",
+      "version": "1.1.16",
+      "stability": "stable",
+      "sha256": "ea7de086a439219cec94e2b41bbf0ae0bf46bf76d0d1e3144c15d67b91fd5e25",
+      "size_bytes": 3059,
+      "line_count": 48,
+      "links": {
+        "self": "https://registry.hirsel.example/v1/packages/std/zstd",
+        "contract": "https://docs.hirsel.example/std/api/zstd.md",
+        "source": "https://code.hirsel.example/core/std/zstd.hirsel"
+      },
+      "exports": [
+        "pub type ZstdError = Truncated | BadMagic | ReservedBit | Corrupt | BlockOversize | Checksum | ContentSize | WindowTooLarge(u64) | TooLarge | TrailingData(u64)",
+        "pub type Error = Data(ZstdError)",
+        "pub fn zstd.dictionary(data: Bytes) -> Result[Dictionary, Error]",
+        "pub fn zstd.decode(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) -> Result[(), Error]",
+        "pub fn zstd.decode_with(d: Dictionary, mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) -> Result[(), Error]",
+        "pub fn zstd.decoder(max_window: u64) -> Decoder",
+        "pub fn zstd.decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[flate.Step, ZstdError]",
+        "pub fn zstd.encode(mut out: Bytes, data: Bytes, level: u8)"
+      ],
+      "export_count": 8,
+      "metrics": {
+        "downloads_30d": 32047,
+        "dependents": 4,
+        "p99_compile_ms": 11.4,
+        "verified": true,
+        "deprecated": false
+      },
+      "tags": [
+        "zstd",
+        "std",
+        "core-ext"
+      ],
+      "updated_at": "2026-11-02T13:01:00Z"
+    }
+  ]
+}

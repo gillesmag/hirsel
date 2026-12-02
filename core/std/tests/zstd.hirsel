@@ -227,6 +227,150 @@ fn encode_roundtrip() -> bool {
     let mut multiple: Bytes = list.new()
     zstd.encode(mut multiple, rle, 19)
     let mut decoded: Bytes = list.new()
-    result.unwrap(zstd.decode(mut decoded, multiple, 131073, 131072))
+    result.unwrap(zstd.decode(mut decoded, multiple, 131073, 8388608))
     decoded == rle
+}
+
+fn stream_encode_uneven(data: Bytes, level: u8) -> Bytes {
+    let mut e = zstd.encoder(level)
+    let mut out: Bytes = list.new()
+    let mut piece: Bytes = list.with_capacity(4096)
+    let steps: Inline[u64, 3] =[1, 7, 65536]
+    let n = list.len(data)
+    let mut at: u64 = 0
+    let mut si: u64 = 0
+    while at < n {
+        let w = steps[si % 3]
+        si += 1
+        let hi = if n - at < w {
+            n
+        } else {
+            at + w
+        }
+        let mut pos = at
+        while pos < hi {
+            list.clear(mut piece)
+            // Step calls must allocate zero bytes.
+            let st = result.unwrap(bound bytes 0 {
+                zstd.encode_step(mut e, mut piece, data, pos, hi)
+            })
+            pos += st.consumed
+            list.append(mut out, piece)
+        }
+        at = hi
+    }
+    while true {
+        list.clear(mut piece)
+        let st = result.unwrap(bound bytes 0 {
+            zstd.finish_step(mut e, mut piece)
+        })
+        list.append(mut out, piece)
+        if let Done() = st.stop {
+            return take out
+        }
+    }
+    take out
+}
+
+// Round-trip law: catches malformed sequences, FSE/Huffman tables, repeat offsets, or
+// streaming block boundaries that our decoder accepts and zstd -d refuses (or the reverse).
+// Checks every corpus file at levels 1, 3, 9 and 19, uneven streaming (1 B, 7 B, 64 KiB)
+// under `bound bytes 0`, and checked-in fixtures verified with zstd 1.5.7 -d on bazelbox-03.
+// expect: run encode_corpus_roundtrip() = true
+fn encode_corpus_roundtrip() -> bool {
+    let files = corpus()
+    let levels: Inline[u8, 4] =[1, 3, 9, 19]
+    for i in 0u64 .. 3 {
+        let data = files[i]
+        let n = list.len(data)
+        for li in 0u64 .. 4 {
+            let mut packed: Bytes = list.new()
+            zstd.encode(mut packed, data, levels[li])
+            let mut decoded: Bytes = list.new()
+            result.unwrap(zstd.decode(mut decoded, packed, n, 8388608))
+            if decoded != data {
+                return false
+            }
+        }
+        let streamed = stream_encode_uneven(data, 3)
+        let mut dec_stream: Bytes = list.new()
+        result.unwrap(zstd.decode(mut dec_stream, streamed, n, 8388608))
+        if dec_stream != data {
+            return false
+        }
+    }
+    let fixtures = encoded_fixtures()
+    for row in fixtures {
+        let (corpus_idx, _, wire) = row
+        let expected = files[corpus_idx]
+        let mut decoded: Bytes = list.new()
+        result.unwrap(zstd.decode(mut decoded, wire, list.len(expected), 8388608))
+        if decoded != expected {
+            return false
+        }
+    }
+    true
+}
+
+// Compression ratio law: catches silent degradation to raw blocks and level regressions.
+// Reference zstd 1.5.7 CLI (`zstd -3 -c <file> | wc -c` on bazelbox-03):
+//   api.json (130760 B): 25557 B
+//   prose.md (43226 B): 15731 B
+//   source.hirsel (135947 B): 32360 B
+// expect: run encode_ratio() = true
+fn encode_ratio() -> bool {
+    let files = corpus()
+    let ref_sizes: Inline[u64, 3] =[25557, 15731, 32360]
+    let levels: Inline[u8, 4] =[1, 3, 9, 19]
+    let mut totals: Inline[u64, 4] =[0; 4]
+    for i in 0u64 .. 3 {
+        let data = files[i]
+        let mut prev_sz: u64 = 0xffffffffffffffff
+        for li in 0u64 .. 4 {
+            let mut packed: Bytes = list.new()
+            zstd.encode(mut packed, data, levels[li])
+            let sz = list.len(packed)
+            totals[li] += sz
+            if sz > prev_sz {
+                return false
+            }
+            prev_sz = sz
+            if levels[li] == 3 {
+                if sz * 100 > ref_sizes[i] * 115 {
+                    return false
+                }
+                if i == 0 && sz * 3 > list.len(data) {
+                    return false
+                }
+            }
+        }
+    }
+    totals[0] >= totals[1] && totals[1] >= totals[2] && totals[2] >= totals[3]
+}
+
+// Bound law: catches uncompressed-block fallback regressions or frame overhead bloat.
+// RFC 8878 §3.1.1 worst case for 1 MiB (8 blocks of 128 KiB):
+//   14 B max frame header + 8 * 3 B block headers + 1048576 B payload + 4 B checksum = 1048618 B.
+// expect: run encode_bound() = true
+fn encode_bound() -> bool {
+    let size: u64 = 1048576
+    let mut data: Bytes = list.with_capacity(size)
+    let mut state: u64 = 0x243f6a8885a308d3
+    for _ in 0u64 .. (size / 8) {
+        state = int.wrapping_add(state, 0x9e3779b97f4a7c15)
+        let mut z = state
+        z = int.wrapping_mul(z ^ (z >> 30), 0xbf58476d1ce4e5b9)
+        z = int.wrapping_mul(z ^ (z >> 27), 0x94d049bb133111eb)
+        z = z ^ (z >> 31)
+        let _ = list.put_word_le(mut data, z)
+    }
+    let mut packed: Bytes = list.new()
+    zstd.encode(mut packed, data, 3)
+    let max_frame: u64 = 14 + 8 * 3 + size + 4
+    if list.len(packed) > max_frame {
+        return false
+    }
+    let mut decoded: Bytes = list.new()
+    result.unwrap(zstd.decode(mut decoded, packed, size, 8388608))
+    decoded == data
 }

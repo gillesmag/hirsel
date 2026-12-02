@@ -17,6 +17,9 @@ pub fn zstd.decode(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64
 pub fn zstd.decode_with(d: Dictionary, mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) -> Result[(), Error]
 pub fn zstd.decoder(max_window: u64) -> Decoder
 pub fn zstd.decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[flate.Step, ZstdError]
+pub fn zstd.encoder(level: u8) -> Encoder
+pub fn zstd.encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> flate.Step
+pub fn zstd.finish_step(mut e: Encoder, mut out: Bytes) -> flate.Step
 pub fn zstd.encode(mut out: Bytes, data: Bytes, level: u8)
 ```
 
@@ -32,17 +35,21 @@ reused across frames. Its frames must name its ID. `decode_step` is `flate.decod
 push protocol, with the same [`Step` and stop reasons](flate.md#streaming), and it reports
 `Done` after each frame.
 
-**Encoding.** `encode` appends one frame at `level` 1 to 19, with the content size and an
-XXH64 checksum, and no dictionary. Its contract is that `decode` appends `data` and that
-`zstd -d` accepts the frame. The compression ratio and the exact bytes are not part of the
-contract, so the first implementation may emit raw and RLE blocks and add compressed blocks
-later without changing callers. Levels follow libzstd's ordering: a higher level is never
-faster.
+**Encoding.** `encoder`, `encode_step` and `finish_step` mirror `std.flate`'s streaming
+push protocol (reusing `flate.Step` and `flate.Stop`), compressing blocks with LZ77 bounded
+hash chains, repeat offsets, Huffman-coded literals (with treeless reuse across blocks), and
+FSE-coded sequences (predefined, RLE, compressed, or repeat mode per block). `encode` is the
+one-shot form built on the same streaming encoder, writing one frame at `level` 1 to 19 with
+the content size and an XXH64 checksum, and no dictionary. Its contract is that `decode`
+appends `data` and that `zstd -d` accepts the frame. Levels 1 through 19 select increasing
+window log, hash log, chain depth, search length and target length.
 
 - **Authority.** None.
 - **Charging.** A decoder admits its window (at most `max_window`) and its tables, and an
-  encoder admits its level's match state. Both are under the current limit. Whole-buffer
-  outputs grow by GROWTH and are refunded on failure. The step operations admit nothing.
+  encoder admits its level's sliding window, hash/chain tables and per-block scratch up front
+  (about 1.1 MiB at level 1, 1.8 MiB at level 3, 3.8 MiB at level 9, and 8.3 MiB at level 19).
+  Both are under the current limit. Whole-buffer outputs grow by GROWTH and are refunded on
+  failure. The step operations admit nothing.
 - **Failures.** A refused allocation raises `Capacity`. A decoder that reports a
   data error returns that error on every later call.
 - **Replay.** These operations pass no replay point and are recomputed on replay.

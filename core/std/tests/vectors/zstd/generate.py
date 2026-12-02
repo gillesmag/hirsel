@@ -8,6 +8,15 @@ import subprocess
 import tempfile
 
 CORPUS = Path(__file__).with_name("reference.json")
+CORPUS_DIR = Path(__file__).with_name("corpus")
+CORPUS_FILES = ("api.json", "prose.md", "source.txt")
+# Reference-decoded frames produced by std.zstd.encode and verified with zstd 1.5.7 -d on bazelbox-03.
+ENCODED_FIXTURES = (
+    (0, 1, "fixture-l1.zst"),
+    (1, 3, "fixture-l3.zst"),
+    (2, 9, "fixture-l9.zst"),
+    (1, 19, "fixture-l19.zst"),
+)
 
 
 def zstd(*args, data):
@@ -65,6 +74,24 @@ def literal(hex_bytes):
     ) + '"'
 
 
+def bytes_literal(raw):
+    parts = ['b"']
+    for b in raw:
+        if 32 <= b <= 126 and b not in (34, 92):
+            parts.append(chr(b))
+        else:
+            parts.append(f"\\x{b:02x}")
+    parts.append('"')
+    return "".join(parts)
+
+
+def emit_chunked_bytes(raw, name):
+    print(f"    let mut {name}: Bytes = list.with_capacity({len(raw)})")
+    for at in range(0, len(raw), 4096):
+        print(f"    list.append(mut {name}, {bytes_literal(raw[at:at + 4096])})")
+    print(f"    list.push(mut items, take {name})")
+
+
 def emit():
     corpus = json.loads(CORPUS.read_text())
     for name in ["inputs", "dictionaries"]:
@@ -77,6 +104,21 @@ def emit():
     print("    let mut items: List[(u64, u64, Bytes)] = list.new()")
     for original, dictionary, packed in corpus["frames"]:
         print(f"    list.push(mut items, ({original}u64, {dictionary}u64, {literal(packed)}))")
+    print("    take items\n}")
+    print("fn corpus() -> List[Bytes] {")
+    print("    let mut items: List[Bytes] = list.new()")
+    for idx, filename in enumerate(CORPUS_FILES):
+        emit_chunked_bytes((CORPUS_DIR / filename).read_bytes(), f"file_{idx}")
+    print("    take items\n}")
+    print("fn encoded_fixtures() -> List[(u64, u8, Bytes)] {")
+    print("    let mut items: List[(u64, u8, Bytes)] = list.new()")
+    for idx, (corpus_idx, level, filename) in enumerate(ENCODED_FIXTURES):
+        raw = (CORPUS_DIR / filename).read_bytes()
+        name = f"fix_{idx}"
+        print(f"    let mut {name}: Bytes = list.with_capacity({len(raw)})")
+        for at in range(0, len(raw), 4096):
+            print(f"    list.append(mut {name}, {bytes_literal(raw[at:at + 4096])})")
+        print(f"    list.push(mut items, ({corpus_idx}u64, {level}u8, take {name}))")
     print("    take items\n}")
 
 
