@@ -59,7 +59,8 @@ fn blob(req: std.http.Request, scratch: Region, mut out: std.http.Responder, s: 
 serves an authorized, opened representation. Supply its length, strong ETag,
 optional filename and pull endpoint in `Source`. Keep the same representation
 available for the lifetime of the endpoint. A pull requests a byte offset and
-a maximum length. Reply with a nonempty prefix or a failure. Treat closure of
+a maximum length. Reply with a nonempty prefix, as a `stream.Slice` of a
+shared backing that the writer sends without copying, or a failure. Treat closure of
 the endpoint as the end of the transfer.
 
 A matching strong `If-Match` permits the request. A false one returns 412.

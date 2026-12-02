@@ -10,76 +10,104 @@ pub opaque type ReadJob[K: send]: send {
     pulls: Receiver[std.stream.Read],
 }
 
-fn read_span[K: send](job: ReadJob[K], offset: u64, length: u64) -> Result[Bytes, ()] waits {
+// The worker keeps the last chunk it read, so pulls narrower than a chunk read
+// it from Store once. Store's read is the one copy: every reply lends a slice
+// of that chunk, and the stream writer sends from it.
+fn read_span[K: send](job: ReadJob[K], mut held: Option[(u64, Shared[Bytes])], mut copied: u64,
+    offset: u64, length: u64) -> Result[std.stream.Slice, ()] waits {
     let Some(span) = store.blob_span(job.info, offset, length) else {
         return Error(())
     }
-    let Some(take chunk) = (store.blob_read(job.reader, job.snapshot, job.collection, job.info,
-        span.first) ?=> |_| ()) else {
+    let chunk = match held {
+        Some((index, kept)) if index == span.first => shared.share(kept),
+        _ => {
+            let Some(take read) = (store.blob_read(job.reader, job.snapshot, job.collection,
+                job.info, span.first) ?=> |_| ()) else {
+                return Error(())
+            }
+            copied += list.len(read)
+            let fresh = shared.new(take read)
+            held = Some((span.first, shared.share(fresh)))
+            take fresh
+        },
+    }
+    if span.skip >= list.len(chunk) {
         return Error(())
     }
-    let end = span.skip + order.min(span.len, list.len(chunk) - span.skip)
-    if span.skip == 0 && end == list.len(chunk) {
-        return Ok(take chunk)
+    let len = order.min(span.len, list.len(chunk) - span.skip)
+    let Some(take lent) = std.stream.slice(take chunk, span.skip, len) else {
+        return Error(())
     }
-    Ok(std.http.copy_bytes(list.slice(chunk, span.skip, end)))
+    Ok(take lent)
 }
 
-fn read_blob[K: send](job: ReadJob[K]) waits {
+fn read_blob[K: send](job: ReadJob[K]) -> u64 waits {
+    let mut held: Option[(u64, Shared[Bytes])] = None
+    let mut copied = 0u64
     while let Ok(std.stream.Read(offset, length, reply: take reply)) = channel.receive(job.pulls) {
-        let item = read_span(job, offset, length)
+        let item = read_span(job, mut held, mut copied, offset, length)
         if let Error(_) = channel.send(reply, take item) {
             break
         }
     }
+    copied
 }
 
 type Worker[K: send]: send {
-    idle: Sender[Sender[ReadJob[K]]],
-    to: Sender[ReadJob[K]],
+    index: u64,
+    idle: Sender[u64],
     from: Receiver[ReadJob[K]],
 }
 
-fn read_worker[K: send](take worker: Worker[K]) waits {
+fn read_worker[K: send](take worker: Worker[K]) -> u64 waits {
+    let mut copied = 0u64
     loop {
-        if let Error(_) = channel.send(worker.idle, channel.sender(worker.to)) {
-            return
+        if let Error(_) = channel.send(worker.idle, worker.index) {
+            return copied
         }
         let Ok(take job) = channel.receive(worker.from) else {
-            return
+            return copied
         }
-        read_blob(job)
+        copied += read_blob(job)
     }
 }
 
 /// Runs a bounded pool of Store readers. Start it in the listener's owner
 /// scope and give routes a sender for its bounded job queue. Each worker
 /// holds a snapshot through the transfer and releases it when pulls close.
-/// The byte budget must cover one Store read and one sliced chunk.
+/// The byte budget must cover three Store chunks: the one a worker keeps and
+/// the two that queued body items can still hold. Returns the bytes its
+/// workers read from Store, once the job queue closes and every transfer ends.
 pub fn serve_reads[K: send](take jobs: Receiver[ReadJob[K]], tasks: Tasks, workers: u64,
-    bytes_per_worker: u64) waits {
+    bytes_per_worker: u64) -> u64 waits {
     if workers == 0 {
-        return
+        return 0
     }
-    let (idle, available): (Sender[Sender[ReadJob[K]]], Receiver[Sender[ReadJob[K]]]) = channel.new(
-        workers)
-    let mut active: List[Task[()]] = list.with_capacity(workers)
-    for _ in 0u64 .. workers {
+    let (idle, available): (Sender[u64], Receiver[u64]) = channel.new(workers)
+    let mut active: List[Task[u64]] = list.with_capacity(workers)
+    let mut queues: List[Sender[ReadJob[K]]] = list.with_capacity(workers)
+    for index in 0u64 .. workers {
         let (to, from): (Sender[ReadJob[K]], Receiver[ReadJob[K]]) = channel.new(1)
-        let worker = Worker(idle: channel.sender(idle), to: take to, from: take from)
+        list.push(mut queues, take to)
+        let worker = Worker(index, idle: channel.sender(idle), from: take from)
         list.push(mut active, task.spawn(tasks, bytes bytes_per_worker, take worker, read_worker))
     }
     while let Ok(take job) = channel.receive(jobs) {
-        let Ok(take worker) = channel.receive(available) else {
+        let Ok(index) = channel.receive(available) else {
             break
         }
-        if let Error(_) = channel.send(worker, take job) {
+        if let Error(_) = channel.send(queues[index], take job) {
             break
         }
     }
+    list.clear(mut queues)
+    let mut copied = 0u64
     while let Some(take worker) = list.pop(mut active) {
-        let _ = std.task.cancel_join(take worker)
+        if let Ok(n) = task.join(take worker) {
+            copied += n
+        }
     }
+    copied
 }
 
 fn tag(info: store.BlobInfo) -> Bytes {

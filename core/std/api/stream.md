@@ -64,7 +64,14 @@ upstream failure before its head, answer `http_client.gateway_status(error)`
 
 `spec_fixed(request, status, length, bounds, take pull, take driver)`
 gives a stream an explicit `Content-Length`. The driver receives the pull
-endpoint as a resource argument and can call `produce_owned`. The writer
+endpoint as a resource argument and can call `produce_pieces`. A `Read` on
+that endpoint asks for a nonempty prefix of up to `length` bytes at `offset`
+and is answered with a `Slice`: `slice(take backing, at, len)` names a range
+of a `Shared[Bytes]` backing, and `slice_bytes` reads it in place. A
+`produce_pieces` item is a `Piece`, either `Made(bytes)` or `Lent(slice)`.
+The writer sends a lent slice straight from its backing, so no stage between
+the source and the socket copies it; its length, not its backing, counts
+against `event_max`, and the backing stays charged where it was made. The writer
 sends raw bytes, refuses any item that would overrun the length, and
 suppresses heartbeat comments. After each completed write, including the head,
 the owner allows up to `Config.write_ms` for the next item. Each write has its

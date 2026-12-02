@@ -137,11 +137,47 @@ pub fn spec_owned(req: http.Request, response_status: u16, room: Bounds, directo
     held_spec(req, response_status, room, list.new(), Owned(take driver, directory))
 }
 
-/// Reads a nonempty prefix of up to length bytes at offset.
+/// `len` bytes at `at` of a shared backing. The writer sends them from the
+/// backing, so no holder copies them.
+pub opaque type Slice: send + cross {
+    backing: Shared[Bytes],
+    at: u64,
+    len: u64
+}
+
+/// Bytes [at, at + len) of backing, or None when the range does not lie within it.
+pub fn slice(take backing: Shared[Bytes], at: u64, len: u64) -> Option[Slice] {
+    let size = list.len(backing)
+    if at > size || len > size - at {
+        return None
+    }
+    Some(Slice(backing: take backing, at, len))
+}
+
+pub fn slice_len(s: Slice) -> u64 {
+    s.len
+}
+
+/// The slice's bytes, readable while `s` is held.
+pub fn slice_bytes(s: Slice) -> View[Bytes] in s {
+    list.slice(s.backing, s.at, s.at + s.len)
+}
+
+/// One body item: bytes the producer made, or a shared slice it lends.
+pub type Piece: send = Made(Bytes) | Lent(Slice)
+
+fn piece_len(p: Piece) -> u64 {
+    match p {
+        Made(b) => list.len(b),
+        Lent(s) => s.len,
+    }
+}
+
+/// Reads a nonempty prefix of up to length bytes at offset, lent as a slice.
 pub type Read: send {
     offset: u64,
     length: u64,
-    reply: Sender[Result[Bytes, ()]],
+    reply: Sender[Result[Slice, ()]],
 }
 
 fn run_fixed(take job: (Seed, own[send] fn(take Seed, take Sender[Read]) waits, Sender[
@@ -303,7 +339,7 @@ pub fn prepare(mut out: Bytes, take s: Spec, c: Clock, version: u8, suppress: bo
 }
 
 pub type Delivery: send =
-    Item(Bytes)
+    Item(Piece)
     | Staged(Bytes, u64)
     | Committed(u64)
     | Sent(SentUnit)
@@ -330,7 +366,7 @@ pub type SentUnit: key = HeadSent | ItemSent | ControlSent | EndSent
 
 type Unit: send =
     Head
-    | Data(Bytes, u64)
+    | Data(Piece, u64)
     | Heartbeat
     | Terminal(u64)
     | Refusal
@@ -355,8 +391,8 @@ pub opaque type Seed: send {
 
 fn discard(take buffer: Bytes) {}
 
-fn next_event[P: send, E](take previous: P, room: Bounds, next: fn(mut P) -> Result[Option[Bytes],
-    E] waits) -> Result[(P, Result[Result[Option[Bytes], E], Capacity]), OutOfTime] waits {
+fn next_event[P: send, E](take previous: P, room: Bounds, next: fn(mut P) -> Result[Option[Piece],
+    E] waits) -> Result[(P, Result[Result[Option[Piece], E], Capacity]), OutOfTime] waits {
     bound steps room.producer_steps {
         let mut state = take previous
         let event = bound bytes room.event_max {
@@ -372,7 +408,8 @@ pub fn produce[P: codec + send, E](take seed: Seed, next: fn(mut P) -> Result[Op
     let decoded = codec.decode_at((codec.of() : codec.Codec[P]), block, at)
     discard(take block)
     match take decoded {
-        Ok(take initial) => produce_items(take initial, take inbox, take credits, room, next),
+        Ok(take initial) => produce_items(Making(state: take initial, next), take inbox,
+            take credits, room, making_next),
         Error(_) => {
             let _ = channel.send(inbox, SourceFailed)
         },
@@ -382,20 +419,43 @@ pub fn produce[P: codec + send, E](take seed: Seed, next: fn(mut P) -> Result[Op
 /// Produces from already-owned state. The same credit and per-item bounds apply.
 pub fn produce_owned[P: send, E](take seed: Seed, take state: P, next: fn(mut P) -> Result[Option[
     Bytes], E] waits) waits {
+    produce_pieces(take seed, Making(state: take state, next), making_next)
+}
+
+/// Produces items that may lend shared slices. A lent slice counts its length
+/// against `event_max`; its backing stays charged where it was made.
+pub fn produce_pieces[P: send, E](take seed: Seed, take state: P, next: fn(mut P) -> Result[Option[
+    Piece], E] waits) waits {
     let Seed(block: take block, at: _, inbox: take inbox, credits: take credits, room) = take seed
     discard(take block)
     produce_items(take state, take inbox, take credits, room, next)
 }
 
+type Making[P: send, E]: send {
+    state: P,
+    next: fn(mut P) -> Result[Option[Bytes], E] waits
+}
+
+fn making_next[P: send, E](mut m: Making[P, E]) -> Result[Option[Piece], E] waits {
+    match (m.next)(mut m.state)? {
+        Some(take made) => Ok(Some(Made(take made))),
+        None => Ok(None),
+    }
+}
+
 fn produce_items[P: send, E](take initial: P, take inbox: Sender[Delivery], take credits: Receiver[
-    ()], room: Bounds, next: fn(mut P) -> Result[Option[Bytes], E] waits) waits {
+    ()], room: Bounds, next: fn(mut P) -> Result[Option[Piece], E] waits) waits {
     let mut state = take initial
     let mut failed = false
     while let Ok(()) = channel.receive(credits) {
         match next_event(take state, room, next) {
             Ok((take current, Ok(Ok(Some(take event))))) => {
                 state = take current
-                if list.len(event) == 0 || list.capacity(event) > room.event_max {
+                let held = match event {
+                    Made(b) => list.capacity(b),
+                    Lent(s) => s.len,
+                }
+                if piece_len(event) == 0 || held > room.event_max {
                     failed = true
                     break
                 }
@@ -674,9 +734,9 @@ fn writer[E: send](take job: Writer[E]) -> (WriteHalf, bool) waits {
         let wrote: Result[SentUnit, NetError] = match take unit {
             Head => write_head(mut socket, scratch, c, pre_head, ms, inbox, notify, signal, guard,
                 expires_at_ms),
-            Data(take data, cap) => {
+            Data(take piece, cap) => {
                 if let Some(available) = remaining {
-                    let Some(left) = int.checked_sub(available, list.len(data)) else {
+                    let Some(left) = int.checked_sub(available, piece_len(piece)) else {
                         let _ = channel.send(inbox, notify(WriteFailed))
                         break
                     }
@@ -684,8 +744,13 @@ fn writer[E: send](take job: Writer[E]) -> (WriteHalf, bool) waits {
                 }
                 let deadline = release_deadline(c, expires_at_ms, order.min(cap,
                     clock.deadline_after_ms(host.mono_ns(c), ms)))
-                match http_writer.stream_data(mut socket, mut scratch, data, chunked, c, deadline,
-                    signal, guard) {
+                let written = match piece {
+                    Made(data) => http_writer.stream_data(mut socket, mut scratch, data, chunked, c,
+                        deadline, signal, guard),
+                    Lent(lent) => http_writer.stream_data(mut socket, mut scratch, slice_bytes(
+                        lent), chunked, c, deadline, signal, guard),
+                }
+                match written {
                     Ok(()) => Ok(ItemSent),
                     Error(e) => Error(e),
                 }
@@ -1187,7 +1252,7 @@ fn drive_stream[P: send](take job: Transport, take initial: Option[P], run: fn(t
     let (give, take_credit): (Sender[()], Receiver[()]) = channel.new(2)
     let _ = channel.try_send(give, ())
     let _ = channel.try_send(give, ())
-    let mut queue: List[Bytes] = list.with_capacity(2)
+    let mut queue: List[Piece] = list.with_capacity(2)
     let check_bytes = stream_watch.probe_bytes(guard)
     let writing = Writer(half: take output, block: take block, size: head_len, state_at,
         out_cap: capacity, chunked, length, suppressed: suppress, clock: c, pre_head, write_ms: ms,

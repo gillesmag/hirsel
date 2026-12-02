@@ -423,26 +423,28 @@ fn range_length(size: u64, spans: List[(u64, u64)], boundary: Bytes) -> Option[u
     Some(length)
 }
 
-fn source_next(mut body: SourceBody) -> Result[Option[Bytes], ()] waits {
+fn source_next(mut body: SourceBody) -> Result[Option[stream.Piece], ()] waits {
     let multipart = list.len(body.plan.spans) > 1
     if body.index == list.len(body.plan.spans) {
         if multipart && body.prefix {
             body.prefix = false
-            return Ok(Some(part_end(body.plan.boundary)))
+            return Ok(Some(Made(part_end(body.plan.boundary))))
         }
         return Ok(None)
     }
     let span = body.plan.spans[body.index]
     if multipart && body.prefix {
         body.prefix = false
-        return Ok(Some(part_header(body.plan.boundary, body.plan.size, span, body.index == 0)))
+        return Ok(Some(Made(part_header(body.plan.boundary, body.plan.size, span, body.index ==
+            0))))
     }
     let want = order.min(body.plan.item_max, span.1 - body.offset)
-    let (reply, incoming): (Sender[Result[Bytes, ()]], Receiver[Result[Bytes, ()]]) = channel.new(1)
+    let (reply, incoming): (Sender[Result[stream.Slice, ()]], Receiver[Result[stream.Slice, ()]]) =
+        channel.new(1)
     channel.send(body.pull, stream.Read(offset: body.offset, length: want,
         reply: take reply)) ?=> |_| ()
     let data = (channel.receive(incoming) ?=> |_| ())?
-    let n = list.len(data)
+    let n = stream.slice_len(data)
     if n == 0 || n > want {
         return Error(())
     }
@@ -454,7 +456,7 @@ fn source_next(mut body: SourceBody) -> Result[Option[Bytes], ()] waits {
             body.offset = body.plan.spans[body.index].0
         }
     }
-    Ok(Some(take data))
+    Ok(Some(Lent(take data)))
 }
 
 fn metadata(tag: Bytes, filename: Option[Bytes]) -> List[(Bytes, Bytes)] {
@@ -544,7 +546,7 @@ pub fn serve_source(req: http.Request, take source: Source, room: stream.Bounds,
         item_max: room.event_max)
     let driver = fn(take seed: stream.Seed, take reader: Sender[stream.Read]) waits {
         let body = SourceBody(plan: clone(plan), pull: take reader, index: 0, offset, prefix: true)
-        stream.produce_owned(take seed, take body, source_next)
+        stream.produce_pieces(take seed, take body, source_next)
     }
     let mut spec = stream.spec_fixed(req, status, length, room, take pull, take driver)?
     for (name, value) in fields {

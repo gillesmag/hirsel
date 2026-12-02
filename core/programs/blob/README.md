@@ -27,10 +27,13 @@ Authorize the key before serving it. Supply `Bound` with the request's
 revocation checks. Pass a reader and snapshot from the same Store. Give
 the route a stream allowance and a send endpoint for a bounded read queue.
 The listener's owner scope runs `serve_reads` with that queue, its
-worker count and the per-worker byte allowance. The worker allowance
-covers one Store read and one sliced chunk. Choose stream event space for
-one output item and the pull request. Credit bounds the number of queued
-output items.
+worker count and the per-worker byte allowance. A worker reads each chunk
+from Store once, keeps it in a `Shared[Bytes]` while pulls stay inside it,
+and answers each pull with a slice of it that the stream writer sends
+without a copy. The worker allowance covers three chunks: the one it keeps
+and the two that queued body items can still hold. Choose stream event space
+for one output item and the pull request. Credit bounds the number of queued
+output items. `serve_reads` returns the bytes its workers read from Store.
 
 The response retains its snapshot while pulling chunks. HEAD and
 conditional refusals release the reader without sending a read job. GET

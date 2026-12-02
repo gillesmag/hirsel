@@ -308,11 +308,10 @@ fn slice_of(first: u64, end: u64) -> Bytes {
 
 fn read_source(take job: (Receiver[stream.Read], Clock)) waits {
     let (take pulls, c) = take job
-    let data = object_bytes()
+    let data = shared.new(object_bytes())
     while let Ok(stream.Read(offset, length, reply: take reply)) = channel.receive(pulls) {
         host.sleep_until(c, after_ms(host.mono_ns(c), 25))
-        let end = offset + order.min(length, 64u64)
-        let item = http.copy_bytes(list.slice(data, offset, end))
+        let item = option.unwrap(stream.slice(shared.share(data), offset, order.min(length, 64u64)))
         if let Error(_) = channel.send(reply, Ok(take item)) {
             return
         }

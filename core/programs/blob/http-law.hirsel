@@ -203,7 +203,8 @@ fn download_route(req: std.http.Request, _scratch: Region, mut _body: std.http.R
         channel.receive(from)) else {
         return reply(403)
     }
-    let bounds = std.stream.Bounds(event_max: 4096, producer_bytes: 32768, producer_steps: 1000000)
+    // Items narrower than a chunk, so each Store chunk serves several pulls.
+    let bounds = std.stream.Bounds(event_max: 256, producer_bytes: 32768, producer_steps: 1000000)
     http.serve(req, take reader, take snap, state.blobs, key, Some(b"../sample.bin"), bounds,
         state.random, Bound(take access), state.reads)
 }
@@ -248,7 +249,7 @@ fn serve_http(take job: ListenerJob) waits {
         result.unwrap(std.router.build(take routes)), 4096, make, Some(take stop)))
 }
 
-fn serve_reads(take work: (Receiver[http.ReadJob[String]], Tasks)) waits {
+fn serve_reads(take work: (Receiver[http.ReadJob[String]], Tasks)) -> u64 waits {
     let (take incoming, tasks) = take work
     http.serve_reads(take incoming, tasks, 2, 32768)
 }
@@ -257,7 +258,7 @@ type TestServer {
     address: Addr,
     cookie: String,
     server: Task[()],
-    reader: Task[()],
+    reader: Task[u64],
     writer: Task[()],
     stop: Sender[u64],
     aborted: Receiver[bool],
@@ -286,13 +287,15 @@ fn start_server(clock: Clock, random: Random, tasks: Tasks, net: Net) -> TestSer
         writer: take writer, stop: take stop, aborted: take aborted, appended: take appended)
 }
 
-fn finish_server(take test: TestServer) waits {
+/// Returns the bytes the read pool copied out of Store.
+fn finish_server(take test: TestServer) -> u64 waits {
     let TestServer(server: take server, reader: take reader, writer: take writer, stop: take stop,
         ..) = take test
     result.unwrap(channel.send(stop, 0))
     result.unwrap(task.join(take server))
-    result.unwrap(task.join(take reader))
+    let copied = result.unwrap(task.join(take reader))
     result.unwrap(task.join(take writer))
+    copied
 }
 
 fn deadline(c: Clock) -> u64 {
@@ -464,7 +467,30 @@ fn blob_http_round_trip(c: Clock, random: Random, tasks: Tasks, net: Net) -> Res
     }
     expect_span(mut head, 0, 0)
     std.http_client.close(take head)
-    finish_server(take test)
+    let _ = finish_server(take test)
+    Ok(())
+}
+
+/// bug: a download copies body bytes beyond Store's read of each chunk, by
+/// re-reading a chunk per pull or copying a span out of it for the writer.
+/// Oracles: the uploaded bytes, and the blob length as the only bytes copied.
+@test
+fn blob_download_copies_each_store_chunk_once(c: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
+    let test = start_server(c, random, tasks, net)
+    let mut upload = dial(net, c, test.address, "POST", "/whole", test.cookie, None, Chunked)
+    send_blob(mut upload, BODY_MAX)
+    result.unwrap(std.http_client.finish_request(mut upload, 0))
+    expect_status(take upload, 201)
+    let mut whole = request(net, c, test, "GET", "/whole", None)
+    if status(whole) != 200 {
+        fail("download status")
+    }
+    expect_span(mut whole, 0, BODY_MAX)
+    std.http_client.close(take whole)
+    if finish_server(take test) != BODY_MAX {
+        fail("a download copied bytes beyond one Store read per chunk")
+    }
     Ok(())
 }
 
@@ -512,7 +538,7 @@ fn blob_http_aborts_and_checks_authority(c: Clock, random: Random, tasks: Tasks,
     expect_status(request(net, c, test, "GET", "/refused", None), 404)
     expect_status(request(net, c, test, "GET", "/over", None), 404)
     expect_status(request(net, c, test, "GET", "/incomplete", None), 404)
-    finish_server(take test)
+    let _ = finish_server(take test)
     Ok(())
 }
 
@@ -562,7 +588,7 @@ fn blob_http_expiry_cuts_off_open_body(random: Random, tasks: Tasks) -> Result[(
     }
     std.http_client.close(take download)
     expect_status(request(net, c, test, "GET", "/expiring", None), 403)
-    finish_server(take test)
+    let _ = finish_server(take test)
     let _ = std.task.cancel_join(take net_task)
     Ok(())
 }
