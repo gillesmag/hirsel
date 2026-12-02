@@ -260,6 +260,142 @@ fn held_send_spells_canonically_in_pack_witnesses() {
 }
 
 #[test]
+fn held_resource_is_refused_like_sibling_resources() {
+    // S01-F1: Held and Held[send] are Kind::Resource roles and must carry H_RESOURCE
+    // just like sibling resource roles (Code, Socket), so clone, Cell, inert, codec via,
+    // and own closure capture refuse them with the same diagnostics.
+    let check_refusals = |source: &str| -> Vec<(String, String, Option<String>)> {
+        let (index, modules) = crate::tests::program_inputs(source);
+        let p = Program::declare(&index, &modules);
+        let mut refusals = p.refusals.clone();
+        let mut gaps = p.gaps.clone();
+        for (i, _) in p
+            .fns
+            .iter()
+            .enumerate()
+            .filter(|(_, fd)| fd.path.package_is("app", "1"))
+        {
+            let mut e = Emitter::new();
+            let c = p.check_lower(i, &mut e);
+            refusals.extend(c.refusals);
+            gaps.extend(c.gaps);
+        }
+        assert!(gaps.is_empty(), "{source}: unexpected gaps {gaps:?}");
+        refusals
+            .into_iter()
+            .map(|r| (r.rule, r.message, r.required))
+            .collect()
+    };
+
+    // Class-wide invariant: every declared core role carries its kind's hold bit.
+    let (index, modules) = crate::tests::program_inputs("");
+    let base = Program::declare(&index, &modules);
+    for decl in base.decls.iter() {
+        let Some(role) = decl.role else {
+            continue;
+        };
+        let expected_bit = match role.kind() {
+            crate::Kind::Resource => crate::H_RESOURCE,
+            crate::Kind::Scoped => crate::H_SCOPED,
+            crate::Kind::Region => crate::H_REGION,
+            _ => 0,
+        };
+        assert!(
+            decl.summary.holds & expected_bit == expected_bit,
+            "role {role:?} ({}) has kind {:?} but holds={:#x} is missing {expected_bit:#x}",
+            decl.path,
+            role.kind(),
+            decl.summary.holds,
+        );
+    }
+
+    let templates = [
+        ("clone", "fn bad(x: T) -> T { clone(x) }", "MEM-17", true),
+        ("cell", "fn bad(c: Cell[T]) {}", "MEM-29", true),
+        (
+            "inert",
+            "fn needs_inert[A: inert](a: A) -> u64 { 1 }\nfn bad(x: T) -> u64 { needs_inert(x) }",
+            "LANG-12",
+            false,
+        ),
+        (
+            "codec_via",
+            concat!(
+                "type Bad: codec via u64(to: to_wire, from: from_wire) { n: u64, stored: T }\n",
+                "fn to_wire(x: Bad) -> View[u64] in x { view x.n }\n",
+                "fn from_wire(take n: u64) -> Result[Bad, ()] { Error(()) }\n",
+            ),
+            "OWN-4",
+            true,
+        ),
+        (
+            "own_capture",
+            "fn bad(take x: T) -> own fn() -> u64 { fn() -> u64 { let _ = x; 1 } }",
+            "LANG-14",
+            true,
+        ),
+    ];
+
+    for (label, template, expected_rule, exact_message) in templates {
+        let instantiate = |ty: &str| {
+            template
+                .replace(": T", &format!(": {ty}"))
+                .replace("[T]", &format!("[{ty}]"))
+                .replace("-> T", &format!("-> {ty}"))
+        };
+        let oracle = check_refusals(&instantiate("Code[fn()]"));
+        let oracle_match = oracle
+            .iter()
+            .find(|(rule, _, _)| rule == expected_rule)
+            .unwrap_or_else(|| {
+                panic!("{label}: oracle Code[fn()] did not emit {expected_rule}: {oracle:?}")
+            });
+
+        for (name, header, ty) in [
+            ("Held", "", "Held"),
+            ("Held[send]", "", "Held[send]"),
+            ("WrapHeld", "type WrapHeld { h: Held }\n", "WrapHeld"),
+            (
+                "WrapHeldSend",
+                "type WrapHeldSend { h: Held[send] }\n",
+                "WrapHeldSend",
+            ),
+        ] {
+            let source = format!("{header}{}", instantiate(ty));
+            let got = check_refusals(&source);
+            let got_match = got
+                .iter()
+                .find(|(rule, _, _)| rule == expected_rule)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{label} on {name}: expected {expected_rule} like oracle {oracle_match:?}, got {got:?}"
+                    )
+                });
+            assert_eq!(
+                got_match.0, oracle_match.0,
+                "{label} on {name}: rule mismatch"
+            );
+            assert_eq!(
+                got_match.2, oracle_match.2,
+                "{label} on {name}: required-fact mismatch"
+            );
+            if exact_message {
+                assert_eq!(
+                    got_match.1, oracle_match.1,
+                    "{label} on {name}: diagnostic message mismatch with sibling resource oracle"
+                );
+            } else {
+                assert!(
+                    got_match.1.ends_with(" is not inert"),
+                    "{label} on {name}: unexpected message {}",
+                    got_match.1
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn packing_operations_check_source_arguments_and_authority() {
     let headers = concat!(
         "type Left { n: u64 }\n",

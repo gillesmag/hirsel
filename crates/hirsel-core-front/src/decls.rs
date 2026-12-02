@@ -1824,34 +1824,7 @@ impl Program<'_> {
             let mut params = 0u64;
             let mut admits_below = false;
             let mut h = match decl.role {
-                Some(Role::Capability) => H_CAPABILITY,
-                Some(Role::Secret | Role::Media) => H_CAPABILITY | H_RESOURCE,
-                Some(
-                    Role::Task
-                    | Role::Sender
-                    | Role::Receiver
-                    | Role::Socket
-                    | Role::HostFile
-                    | Role::Latest
-                    | Role::Client
-                    | Role::Inbox
-                    | Role::Flow
-                    | Role::Code
-                    | Role::CodeSlot,
-                ) => H_RESOURCE,
-                Some(Role::View | Role::Region | Role::Dest | Role::Writer) => H_SCOPED,
-                Some(
-                    Role::Text
-                    | Role::FixedSpan
-                    | Role::SeqSpan
-                    | Role::IndexedSpan
-                    | Role::SeqIndex,
-                ) => H_REGION,
-                // A builder and `Causes` are owners with no copy contract (OWN-2); a
-                // builder also holds its region's stable blob.
-                Some(Role::SpanBuilder | Role::Builder) => H_REGION | H_OPAQUE,
-                Some(Role::Causes | Role::Cell) => H_OPAQUE,
-                Some(_) => 0,
+                Some(role) => role.holds(),
                 None => match decl.repr {
                     Repr::Resource => H_RESOURCE,
                     Repr::Scoped => H_SCOPED,

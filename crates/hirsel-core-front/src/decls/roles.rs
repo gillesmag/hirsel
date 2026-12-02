@@ -179,6 +179,63 @@ impl Role {
             | Role::Media => Kind::Resource,
         }
     }
+
+    /// OWN-2 holds bits carried directly by a built-in role. Every `Resource`, `Scoped`,
+    /// and `Region` role inherits its kind's hold bit automatically so no role can omit it.
+    pub(super) fn holds(self) -> u8 {
+        let base = match self.kind() {
+            Kind::Resource => H_RESOURCE,
+            Kind::Scoped => H_SCOPED,
+            Kind::Region => H_REGION,
+            Kind::Own | Kind::Counted | Kind::Plain | Kind::Generic => 0,
+        };
+        let extra = match self {
+            Role::Capability | Role::Secret | Role::Media => H_CAPABILITY,
+            // A builder and `Causes` are owners with no copy contract (OWN-2); a
+            // builder also holds its region's stable blob.
+            Role::SpanBuilder | Role::Builder => H_REGION | H_OPAQUE,
+            Role::Causes | Role::Cell => H_OPAQUE,
+            Role::Box
+            | Role::Rc
+            | Role::Arc
+            | Role::Shared
+            | Role::List
+            | Role::Columns
+            | Role::String
+            | Role::FrozenBytes
+            | Role::Map
+            | Role::View
+            | Role::Region
+            | Role::Dest
+            | Role::Writer
+            | Role::Text
+            | Role::FixedSpan
+            | Role::SeqSpan
+            | Role::IndexedSpan
+            | Role::SeqIndex
+            | Role::Args
+            | Role::Unique
+            | Role::Site
+            | Role::Child
+            | Role::Link
+            | Role::StaticFn
+            | Role::FlowEndpoint
+            | Role::ForeignHandle
+            | Role::Task
+            | Role::Sender
+            | Role::Receiver
+            | Role::Socket
+            | Role::HostFile
+            | Role::Latest
+            | Role::Client
+            | Role::Inbox
+            | Role::Flow
+            | Role::Code
+            | Role::Held
+            | Role::CodeSlot => 0,
+        };
+        base | extra
+    }
 }
 
 impl Role {
