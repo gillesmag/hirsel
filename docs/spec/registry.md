@@ -545,6 +545,23 @@ bind the query to its target and the verified release and status heads. Release 
 accepts either `depends_on` for an exact tested root or `depends_on_identity` across
 versions. Its `authority` filter requires a reached kind.
 
+**Directory scope pages.** `/s/<scope>` shows a scope's genesis proof (`channel`, the matched
+key `list` and the forge `account`), its current grant set with each grant's role, kind,
+fingerprint, packages and actions, and its newest 100 releases. It marks a scope whose owners
+are all `ml-dsa-65` keys, and warns when the proof matched only a login key list.
+`/s/<scope>/feed.atom` is an Atom feed (RFC 4287) of the same releases in log order. `/enroll`
+teaches the enrollment sessions and `/policy` states the abuse, takedown and appeal process.
+The `scope`, `flags` and `guide` discovery tools return the data each page renders.
+
+**Anomaly flags.** A release page's authority card shows its scope's proof channel and these
+flags. They are display only and never refuse a release:
+
+- `new-kind`: the release reaches a kind that the highest lower version of its identity did not.
+- `young-scope`: the release reaches `Exec`, `Foreign` or `Cred` and was published less than 30
+  days after its scope's genesis.
+- `confusable`: the scope's skeleton (remove `-` and `_`, map `1` to `l`, `0` to `o`, then `rn`
+  to `m`) equals that of another scope with more than ten times its dependents.
+
 Discovery verifies and ingests the current signed release head before it folds the
 Directory's search projections. A release that advances the head during ingestion
 joins that pass. A release that arrives during the fold can enter the next pass.
