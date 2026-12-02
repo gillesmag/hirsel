@@ -50,6 +50,19 @@ class FakeBoat:
 
 
 class BoatDispatchTest(unittest.TestCase):
+    def test_clean_image_uses_stock_snapshot_without_inheriting_environment(self):
+        with tempfile.TemporaryDirectory() as work, redirect_stdout(io.StringIO()):
+            root = Path(work)
+            job = dispatcher["Job"]("day-one", dispatcher["Input"](root, False), "true", 0, ())
+            backend = FakeBoat()
+            self.assertEqual(dispatch([[job]], 2700, None, backend, dry_run=True,
+                                      snapshot="stock-noble-test"), 0)
+            started, = backend.started
+            self.assertIn("--no-env", started)
+            self.assertEqual(started[started.index("--from") + 1], "stock-noble-test")
+            self.assertEqual(started[started.index("--ttl") + 1], "2700")
+            self.assertEqual(backend.deleted, ["fake-1"])
+
     def test_kiln_lease_rejects_overlapping_host_work(self):
         from perf_core_lease import KILN_EXECUTOR, check_slice
 

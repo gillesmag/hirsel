@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Offline stand-in for the public CLI. It makes no external network requests."""
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+import re
+import sys
+
+
+ORIGIN = "https://pkg.hirsel.ai"
+SCOPE = "k.hirsel.ai/qdwx4ksetxih7eaz6tn6zqpiea"
+ROOT = "sha256:" + "d" * 64
+PREFIX = Path.home() / ".hirsel"
+STATE = PREFIX / "published"
+ENROLLED = PREFIX / "enrolled"
+
+
+def emit(**fields):
+    print(json.dumps(fields))
+
+
+def receipt(verb, **fields):
+    emit(ok=True, verb=verb, origin=ORIGIN, **fields)
+
+
+def dev():
+    source = Path("main.hirsel")
+    original = source.read_bytes()
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"Hirsel Place fixture")
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Page) as server:
+        print(f"hirsel dev listen service=public address=127.0.0.1:{server.server_port}", flush=True)
+        server.timeout = 0.1
+        while original == source.read_bytes():
+            server.handle_request()
+        print("hirsel dev: serving generation 2", flush=True, file=sys.stderr)
+        server.serve_forever()
+
+
+def main():
+    if sys.stdin.read() != "":
+        raise SystemExit("fixture got input")
+    verb, *args = sys.argv[1:]
+    if verb == "version":
+        emit(result=dict(version=(PREFIX / "version").read_text().strip(), install_method="standalone",
+                         install_prefix=str(PREFIX), receipt=str(PREFIX / "receipt.json"),
+                         toolchain_sha256=ROOT))
+    elif verb == "upgrade":
+        emit(result={"available": False})
+    elif verb == "new":
+        root = Path(args[0])
+        root.mkdir()
+        (root / "main.hirsel").write_text("starter")
+        (root / "hirsel.hcfg").write_text('pkg_v1.Package(\n    name: "local/app",\n)\n')
+        if "--lib" in args:
+            (root / "lib.hirsel").write_text("pub fn answer() -> u64 { 42 }\n")
+    elif verb == "test":
+        emit(passed=True, tests=[dict(definition="starter", passed=True, source="executed")])
+    elif verb == "check":
+        if "prnt(" in Path("main.hirsel").read_text():
+            print("LANG-7: unresolved prnt", file=sys.stderr)
+            return 1
+    elif verb == "run":
+        print("Hello, Hirsel!")
+    elif verb == "add":
+        if args[0].startswith(SCOPE):
+            if not STATE.exists() or STATE.read_text() + "@1.0.0" != args[0]:
+                return 1
+        emit(result={"evidence": {"root": ROOT}})
+    elif verb == "audit":
+        emit(result={"added_authority": []})
+    elif verb == "publsh":
+        print("Unknown command publsh. Did you mean publish?", file=sys.stderr)
+        return 2
+    elif verb == "sdk":
+        output = Path(args[-1])
+        output.mkdir(parents=True)
+        (output / "index.ts").write_text("export {};\n")
+    elif verb == "dev":
+        if args == ["token"]:
+            print("ephemeral-dev-token")
+        else:
+            dev()
+    elif verb == "registry":
+        command, *args = args
+        if args == ["--help"]:
+            print(f"Usage: hirsel registry {command}")
+        elif command == "enroll":
+            ENROLLED.touch()
+            receipt("enroll", scope={"name": SCOPE})
+        elif command == "whoami":
+            receipt("whoami")
+        elif command == "retire":
+            if not STATE.exists() or STATE.read_text() + "@1.0.0" != args[0]:
+                return 1
+            STATE.unlink()
+            receipt("retire")
+        else:
+            return 2
+    elif verb == "publish":
+        name = re.search(r'name: "([^"]+)"', Path("hirsel.hcfg").read_text())[1]
+        if not ENROLLED.exists() or not name.startswith(SCOPE + "/"):
+            return 3
+        if "--dry-run" in args:
+            if STATE.exists():
+                return 1
+            receipt("publish", dry_run=True, scope={"name": SCOPE},
+                    entries=[dict(entry="release", identity=f"{name}@1", version="1.0.0")])
+        elif STATE.exists() and "another_answer" in Path("lib.hirsel").read_text():
+            emit(ok=False, code="label-conflict", message="different content at this label")
+            return 3
+        else:
+            STATE.write_text(name)
+            receipt("publish", name=name, version="1.0.0", root=ROOT, release="31")
+    else:
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

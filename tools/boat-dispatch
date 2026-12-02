@@ -446,9 +446,9 @@ def prepare_log_root(path=None):
     return root
 
 
-def create_vm(invoke, lane, ttl, vm, log, machine_type="default"):
+def create_vm(invoke, lane, ttl, vm, log, machine_type="default", snapshot=SNAPSHOT):
     command = ("--json", "new", "--type", machine_type, "--no-env",
-               "--from", SNAPSHOT, "--name", lane, "--ttl", str(ttl))
+               "--from", snapshot, "--name", lane, "--ttl", str(ttl))
     result = invoke(*command, capture_output=True)
     malformed = False
     for line in result.stdout.splitlines():
@@ -534,17 +534,19 @@ def execute(invoke, vm, jobs, archives, log, *, perf=False):
 
 
 def dispatch(groups, ttl, state, invoke, dry_run=False, job_class="law", log_root=None, bundle_cache=None,
-             perf_machine_type="default"):
+             perf_machine_type="default", snapshot=SNAPSHOT):
     if perf_machine_type not in PERF_MACHINE_TYPES or (job_class != "perf" and perf_machine_type != "default"):
         raise ValueError("non-default machine sizes are only available to the perf class")
     lock = (state / "laws.lock").open("a") if state and job_class == "law" else nullcontext()
     with lock as pending:
         if pending is not None:
             fcntl.flock(pending, fcntl.LOCK_SH)
-        return run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle_cache, perf_machine_type)
+        return run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle_cache,
+                           perf_machine_type, snapshot)
 
 
-def run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle_cache, perf_machine_type):
+def run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle_cache,
+                perf_machine_type, snapshot):
     archives = {}
     if not dry_run:
         cache = state / "bundles" if bundle_cache is None else bundle_cache
@@ -584,7 +586,7 @@ def run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle
                     critical = True
                     try:
                         with perf_phase(log if start is not None else None, "create"):
-                            create_vm(invoke, group[0].lane, ttl, vm, log, perf_machine_type)
+                            create_vm(invoke, group[0].lane, ttl, vm, log, perf_machine_type, snapshot)
                     except Exception:
                         if not vm and start is None:
                             budget.ambiguous()
@@ -672,6 +674,8 @@ def main():
     parser.add_argument("--defer-if-full", action="store_true", help="report law admission refusal as exit 75")
     parser.add_argument("--batch-seconds", type=positive, default=900, help="estimated runtime per VM")
     parser.add_argument("--ttl", type=positive, default=os.environ.get("HIRSEL_BOAT_TTL", "3600"))
+    parser.add_argument("--clean-image", metavar="SNAPSHOT",
+                        help="run one job on a stock distro snapshot, with no inherited Boat environment")
     parser.add_argument("--log-dir", type=Path,
                         help="root for per-VM log directories (default: a fresh directory under TMPDIR)")
     parser.add_argument("--bundle-cache", type=Path,
@@ -682,6 +686,9 @@ def main():
         parser.error("--manifest supplies its own lanes, inputs, commands and fetch paths")
     if args.manifest and args.batch_seconds >= args.ttl:
         parser.error("--ttl must leave room beyond --batch-seconds for setup and upload")
+    if args.clean_image and (args.manifest or args.worktree or args.job_class != "law"
+                             or args.clean_image == SNAPSHOT):
+        parser.error("--clean-image requires a stock distro snapshot and a single artifact directory job")
     try:
         return run(args, parser)
     except DayStartsExhausted as error:
@@ -712,11 +719,13 @@ def run(args, parser):
     log_root = prepare_log_root(args.log_dir)
     if args.dry_run:
         return dispatch(groups, args.ttl, None, DryRunBoat(), dry_run=True, job_class=args.job_class,
-                        log_root=log_root, perf_machine_type=args.perf_machine_type)
+                        log_root=log_root, perf_machine_type=args.perf_machine_type,
+                        snapshot=args.clean_image or SNAPSHOT)
     state = Path.home() / ".local/state/hirsel-boat"
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     return dispatch(groups, args.ttl, state, boat, job_class=args.job_class, log_root=log_root,
-                    bundle_cache=args.bundle_cache, perf_machine_type=args.perf_machine_type)
+                    bundle_cache=args.bundle_cache, perf_machine_type=args.perf_machine_type,
+                    snapshot=args.clean_image or SNAPSHOT)
 
 
 if __name__ == "__main__":

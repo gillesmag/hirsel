@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+for arg do
+    case "$arg" in
+        https://pkg.hirsel.ai/p/*) printf 'Package %s\n' "${arg#https://pkg.hirsel.ai/p/}"; exit 0 ;;
+        https://pkg.hirsel.ai/s/*) printf 'Scope %s\n' "${arg#https://pkg.hirsel.ai/s/}"; exit 0 ;;
+    esac
+done
+exit 1

@@ -154,6 +154,13 @@ def python_gates(out, call, Raw, reads, root):
     out.append("\n" + call("hirsel_script_test", name="test-ci-dispatch", script="tools/tests/ci_dispatch.py",
                            host=True, needs_llvm=False,
                            data=["tools/ci-dispatch", "//tools/toolchain-dist:release_version.py"]))
+    out.append("\n" + call("hirsel_script_test", name="test-bb9-accept", script="tools/bb9/test_accept.py",
+                           needs_llvm=False, data=["tools/bb9/accept.py", "tools/bb9/observe.py"]))
+    out.append("\n" + call("hirsel_script_test", name="test-external-dx-drill",
+                           script="tools/external-dx/test_drill.py", host=True, needs_llvm=False,
+                           data=["tools/external-dx/drill.sh", "tools/external-dx/drill.py",
+                                 "tools/external-dx/fixtures/install.sh", "tools/external-dx/fixtures/curl",
+                                 "tools/external-dx/fixtures/hirsel"]))
     freshness_fixture = "tools/tests/board_freshness_fixture.py"
     perf_page = perf_feed + [
         freshness_fixture, "tools/tests/perf_board_fixture.py", "tools/perf_board/page.py",
