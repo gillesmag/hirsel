@@ -207,6 +207,10 @@ pub(crate) struct Plan<'a> {
     reach: Option<(Vec<String>, Vec<String>)>,
     replay: Option<&'a crate::native::ReplayPlan>,
     foreign: Vec<foreign::Function<'a>>,
+    /// Thread declarations (`0 = Any`, `1 = Own`, `2 = Initial`) of reached native
+    /// foreign leaves, in ascending leaf order (FFI-2, FFI-7). Absent when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    foreign_pins: Vec<u8>,
     /// The contained modules the foreign functions call into (FFI-15).
     /// Absent from a plan with none, which keeps every native link key.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -460,6 +464,7 @@ impl<'a> Plan<'a> {
             reach: None,
             replay: options.replay.as_ref(),
             foreign: vec![],
+            foreign_pins: vec![],
             contained: vec![],
             exec,
             charge_report: options
@@ -486,7 +491,8 @@ impl<'a> Plan<'a> {
         leaves: impl IntoIterator<Item = &'a hirsel_core_ir::release_recipe::ForeignLeaf>,
         archives: Option<&'a crate::foreign_archive::LinkArchives>,
     ) -> Self {
-        (self.foreign, self.contained) = foreign::Function::collect(leaves, archives);
+        (self.foreign, self.foreign_pins, self.contained) =
+            foreign::Function::collect(leaves, archives);
         self
     }
 

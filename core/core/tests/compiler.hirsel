@@ -1,19 +1,19 @@
-// Canonical C v4 head and exact child, framed per packages §1.
+// Canonical C v5 head and exact child, framed per packages §1.
 fn fixture() -> compiler.CheckLibrary {
     let leaf = compiler.LibraryEntry(
-        root: "45f236a408728d0ebb3947c5516adcc19e447bbd4df0ec34ae28286eabca4d33",
-        content: b"\x04\x00\x04\x04\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bleaf.hirsel\x01\x04leaf\x1apub fn one() -> u64 { 1 }\x0a\x00")
+        root: "f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d",
+        content: b"\x05\x00\x04\x04\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bleaf.hirsel\x01\x04leaf\x1apub fn one() -> u64 { 1 }\x0a\x00")
     let mut deps: List[compiler.LibraryEntry] = list.new()
     list.push(mut deps, take leaf)
-    compiler.CheckLibrary(root: "19aded93a34d3c31aac17131e6569814fd7898ebb282907e63ccaf6bbaa5d0cb",
-        content: b"\x04\x00\x04\x04\x1agithub.com/example/checked\x01\x00\x00\x00\x09charge-v1\x01\x03dep\x17github.com/example/leaf\x01\x01E\xf26\xa4\x08r\x8d\x0e\xbb9G\xc5Qj\xdc\xc1\x9eD{\xbdM\xf0\xec4\xae((n\xab\xcaM3\x01\x0echecked.hirsel\x01\x07checked\xeb\x01/// Carries designations and resolves a hostname.\x0apub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits {\x0a    let mut ips: List[Ip] = list.new()\x0a    let _ = host.resolve(n, \"example.test\", mut ips, Never)\x0a    dep.one()\x0a}\x0a\x00",
+    compiler.CheckLibrary(root: "b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b",
+        content: b"\x05\x00\x04\x04\x1agithub.com/example/checked\x01\x00\x00\x00\x09charge-v1\x01\x03dep\x17github.com/example/leaf\x01\x01\xf8\xf7\x0b\xe1\xf6\xbbk\xa6\x1f\x96\xdbqT\x80\xcd\xf0\x1f\x81\xa4h'L\xe5\xa1`qs\xab5\x8b\xde\x1d\x01\x0echecked.hirsel\x01\x07checked\xeb\x01/// Carries designations and resolves a hostname.\x0apub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits {\x0a    let mut ips: List[Ip] = list.new()\x0a    let _ = host.resolve(n, \"example.test\", mut ips, Never)\x0a    dep.one()\x0a}\x0a\x00",
         closure: take deps, history: list.new())
 }
 
 // expect: run source_member(compiler) = true
 fn source_member(c: Compiler) -> bool waits {
     let archive =
-        b"\x04\x00\x04\x04\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x02\x10src/empty.hirsel\x01\x05empty\x00\x0esrc/one.hirsel\x01\x04leaf\x0d// \xe7\x8c\xab\x0a// \xce\xb1\x0a\x00"
+        b"\x05\x00\x04\x04\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x02\x10src/empty.hirsel\x01\x05empty\x00\x0esrc/one.hirsel\x01\x04leaf\x0d// \xe7\x8c\xab\x0a// \xce\xb1\x0a\x00"
     let Ok(text) = compiler.read_source(c, archive, "src/one.hirsel", 13) else {
         fail("canonical source refused")
     }
@@ -54,13 +54,13 @@ fn admission(c: Compiler) -> bool waits {
         Error(_) => fail("valid fixture refused")
     }
     if checked.facts_bytes !=
-        b"{\"authority\":{\"carried\":{\"checked/inspect\":{\"returns\":[],\"takes\":[\"Net\",\"Compiler\",\"function\"]}},\"reached\":{\"checked/inspect\":{\"contained\":[],\"kinds\":[\"Net\"],\"operations\":[\"host.resolve\"],\"provided\":[],\"unresolved\":null}},\"verdict\":[\"Net\"]},\"bindings\":[[\"dep\",\"github.com/example/leaf@1\",\"exact\",\"45f236a408728d0ebb3947c5516adcc19e447bbd4df0ec34ae28286eabca4d33\"]],\"header\":{\"charge\":\"charge-v1\",\"identity\":\"github.com/example/checked@1\",\"version\":\"1.0.0\"},\"interface\":{\"modules\":[{\"extends_core\":false,\"items\":[{\"definition\":\"github.com/example/checked@1/checked/inspect\",\"doc\":\"Carries designations and resolves a hostname.\",\"kind\":\"function\",\"name\":\"inspect\",\"signature\":\"pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits\"}],\"path\":[\"checked\"]}],\"package\":{\"name\":\"github.com/example/checked\",\"version\":\"1\"},\"version\":1},\"root\":\"19aded93a34d3c31aac17131e6569814fd7898ebb282907e63ccaf6bbaa5d0cb\"}" ||
+        b"{\"authority\":{\"carried\":{\"checked/inspect\":{\"returns\":[],\"takes\":[\"Net\",\"Compiler\",\"function\"]}},\"reached\":{\"checked/inspect\":{\"contained\":[],\"kinds\":[\"Net\"],\"operations\":[\"host.resolve\"],\"provided\":[],\"unresolved\":null}},\"verdict\":[\"Net\"]},\"bindings\":[[\"dep\",\"github.com/example/leaf@1\",\"exact\",\"f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d\"]],\"header\":{\"charge\":\"charge-v1\",\"identity\":\"github.com/example/checked@1\",\"version\":\"1.0.0\"},\"interface\":{\"modules\":[{\"extends_core\":false,\"items\":[{\"definition\":\"github.com/example/checked@1/checked/inspect\",\"doc\":\"Carries designations and resolves a hostname.\",\"kind\":\"function\",\"name\":\"inspect\",\"signature\":\"pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits\"}],\"path\":[\"checked\"]}],\"package\":{\"name\":\"github.com/example/checked\",\"version\":\"1\"},\"version\":1},\"root\":\"b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b\"}" ||
         checked.facts_digest !=
-        "c20a88cf224d171e8b6c39262fe9133663b66165694799931b0d11dd028c5843" || string.byte_len(
+        "66a53f99159a203b84c01a257b484051d93c6f31b4eaa991ecfd500942d3054b" || string.byte_len(
         checked.compiler_id) != 64 {
         fail("canonical facts or compiler identity")
     }
-    if checked.root != "19aded93a34d3c31aac17131e6569814fd7898ebb282907e63ccaf6bbaa5d0cb" ||
+    if checked.root != "b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b" ||
         checked.header.identity != "github.com/example/checked@1" || checked.header.version !=
         "1.0.0" || checked.header.charge != "charge-v1" {
         fail("header")
@@ -73,7 +73,7 @@ fn admission(c: Compiler) -> bool waits {
         fail("binding tag")
     }
     if alias != "dep" || id != "github.com/example/leaf@1" || tested !=
-        "45f236a408728d0ebb3947c5516adcc19e447bbd4df0ec34ae28286eabca4d33" {
+        "f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d" {
         fail("binding values")
     }
     let api: compiler.InterfaceV1 = clone(checked.interface)

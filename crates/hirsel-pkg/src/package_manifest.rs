@@ -116,13 +116,18 @@ pub enum Dependency {
 pub struct Archive {
     pub file: String,
     pub pin: [u8; 32],
+    /// Declared system libraries in ascending order bytewise (FFI-2).
+    pub system: Vec<String>,
 }
 
 /// A foreign module's pinned code: archives per target, or one contained
 /// WebAssembly module for every target (FFI-10).
 #[derive(Clone)]
 pub enum Code {
-    Native(BTreeMap<String, Archive>),
+    Native {
+        thread: hirsel_core_ids::ForeignThread,
+        archives: BTreeMap<String, Archive>,
+    },
     Wasm(Archive),
 }
 
@@ -634,9 +639,17 @@ impl Manifest {
                     Code::Wasm(Archive {
                         file: file.clone(),
                         pin,
+                        system: Vec::new(),
                     })
                 }
-                cfg::ForeignModule::Native { archives, .. } => {
+                cfg::ForeignModule::Native {
+                    thread, archives, ..
+                } => {
+                    let thread = match thread {
+                        None | Some(cfg::Thread::Any) => hirsel_core_ids::ForeignThread::Any,
+                        Some(cfg::Thread::Own) => hirsel_core_ids::ForeignThread::Own,
+                        Some(cfg::Thread::Initial) => hirsel_core_ids::ForeignThread::Initial,
+                    };
                     let mut rows = BTreeMap::new();
                     for row in archives {
                         if !target_name(&row.target) {
@@ -655,15 +668,31 @@ impl Manifest {
                         let pin = parse_digest(&row.sha256).ok_or_else(|| {
                             format!("{field}.archives: sha256 must be 64 lower-case hex digits")
                         })?;
+                        let mut system = BTreeSet::new();
+                        for library in row.system.iter().flatten() {
+                            if library.is_empty() {
+                                return Err(format!("{field}: empty system library name"));
+                            }
+                            if !system.insert(library.clone()) {
+                                return Err(format!(
+                                    "{field}: system library {library:?} is declared twice for {}",
+                                    row.target
+                                ));
+                            }
+                        }
                         let archive = Archive {
                             file: row.file.clone(),
                             pin,
+                            system: system.into_iter().collect(),
                         };
                         if rows.insert(row.target.clone(), archive).is_some() {
                             return Err(format!("{field}.archives: two rows for {}", row.target));
                         }
                     }
-                    Code::Native(rows)
+                    Code::Native {
+                        thread,
+                        archives: rows,
+                    }
                 }
             };
             foreign.insert(

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub enum AbiParameter {
     Scalar(Scalar),
-    Bytes { mutable: bool },
+    List { element: Scalar, mutable: bool },
     Handle { kind: DefPath, release: bool },
     Dir,
 }
@@ -189,7 +189,10 @@ impl Program<'_> {
                         .map(|(p, shape)| {
                             let abi = match *shape {
                                 AbiType::Scalar(scalar) => AbiParameter::Scalar(scalar),
-                                AbiType::Bytes { mutable } => AbiParameter::Bytes { mutable },
+                                AbiType::Bytes { mutable } => AbiParameter::List {
+                                    element: Scalar::U8,
+                                    mutable,
+                                },
                                 AbiType::Dir => AbiParameter::Dir,
                                 AbiType::Handle { kind, release } => AbiParameter::Handle {
                                     kind: kind_name(kind),

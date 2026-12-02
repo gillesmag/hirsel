@@ -111,7 +111,10 @@ static const char abi[sizeof(ABI) - 1] = ABI;
     let leaf = ForeignLeaf {
         module: DefPath::from_full("ffi_laws@1/native").unwrap(),
         symbols: "hfl_".into(),
-        code: hirsel_core_ir::release_recipe::ForeignCode::Native(vec![]),
+        code: hirsel_core_ir::release_recipe::ForeignCode::Native {
+            thread: hirsel_core_ids::ForeignThread::Any,
+            targets: vec![],
+        },
         functions: [
             ("measure", measure),
             ("make", "(core@1/core/Foreign[ffi_laws@1/laws/Laws])->core@1/core/Option[core@1/foreign/Ptr[ffi_laws@1/laws/Obj]]"),

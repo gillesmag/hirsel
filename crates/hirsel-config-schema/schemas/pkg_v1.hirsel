@@ -156,13 +156,16 @@ pub type TestRun: codec {
 pub type GrantChange: codec = ReplaceAll(List[Grant]) | ReplaceDirs(List[Directory]) | ReplaceNonDir(List[
     NonDirGrant])
 
-pub type ForeignModule: codec = Native(symbols: String, archives: List[ArchiveFile]) | Contained(
-    symbols: String, file: String, sha256: String)
+pub type Thread: codec = Any | Own | Initial
+
+pub type ForeignModule: codec = Native(symbols: String, thread: Option[Thread], archives: List[
+    ArchiveFile]) | Contained(symbols: String, file: String, sha256: String)
 
 pub type ArchiveFile: codec {
     target: String,
     file: String,
     sha256: String,
+    system: Option[List[String]],
 }
 
 pub type Directory: codec = Dir(String) | ScopedDir(kind: DirectoryKind, app: String) | ReadOnlyDir(String)

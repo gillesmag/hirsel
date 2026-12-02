@@ -713,7 +713,7 @@ impl Fixture {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("hirsel.hcfg"),
-            "pkg_v1.Package(name: \"local/verify\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"lib.hirsel\", \"lib\")], dependencies: [(\"ssh\", Published(package: \"hirsel.ai/ssh\", major: 1, root: \"sha256:1c150efb8aeeb0767c7b3f02d028b1860da29575ae48e9cf5ae12c346e46d21f\", locator: Store, authority: [])), (\"std\", Toolchain(package: \"std\", major: 1, authority: []))])\n",
+            "pkg_v1.Package(name: \"local/verify\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"lib.hirsel\", \"lib\")], dependencies: [(\"ssh\", Published(package: \"hirsel.ai/ssh\", major: 1, root: \"sha256:a88a6d53e9963a5257e45a71d2ab74396b82203d0bb2a1730869e7abd4851f64\", locator: Store, authority: [])), (\"std\", Toolchain(package: \"std\", major: 1, authority: []))])\n",
         )
         .unwrap();
         let mut source = VERIFIERS.to_owned();

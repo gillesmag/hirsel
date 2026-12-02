@@ -123,6 +123,9 @@ pub enum ProgramExportRole {
 pub struct ForeignArchiveCapture {
     pub path: String,
     pub pin: [u8; 32],
+    /// Declared system libraries for this archive row, in ascending order bytewise (FFI-2, FFI-3).
+    /// Always empty for a contained module.
+    pub system: Vec<String>,
     pub bytes: std::sync::Arc<[u8]>,
 }
 
@@ -130,7 +133,10 @@ pub struct ForeignArchiveCapture {
 /// pinned WebAssembly module that every target runs contained (FFI-10).
 #[derive(Clone, Debug)]
 pub enum ForeignCode {
-    Native(std::collections::BTreeMap<String, ForeignArchiveCapture>),
+    Native {
+        thread: hirsel_core_ids::ForeignThread,
+        archives: std::collections::BTreeMap<String, ForeignArchiveCapture>,
+    },
     Wasm(ForeignArchiveCapture),
 }
 
@@ -153,22 +159,29 @@ pub struct ForeignModuleCapture {
 impl ForeignModuleCapture {
     pub fn containment(&self) -> Containment {
         match self.code {
-            ForeignCode::Native(_) => Containment::Native,
+            ForeignCode::Native { .. } => Containment::Native,
             ForeignCode::Wasm(_) => Containment::Wasm,
+        }
+    }
+
+    pub fn thread(&self) -> hirsel_core_ids::ForeignThread {
+        match self.code {
+            ForeignCode::Native { thread, .. } => thread,
+            ForeignCode::Wasm(_) => hirsel_core_ids::ForeignThread::Any,
         }
     }
 
     /// The archive rows of a native module; a contained module has none.
     pub fn archives(&self) -> Option<&std::collections::BTreeMap<String, ForeignArchiveCapture>> {
         match &self.code {
-            ForeignCode::Native(archives) => Some(archives),
+            ForeignCode::Native { archives, .. } => Some(archives),
             ForeignCode::Wasm(_) => None,
         }
     }
 
     pub fn wasm(&self) -> Option<&ForeignArchiveCapture> {
         match &self.code {
-            ForeignCode::Native(_) => None,
+            ForeignCode::Native { .. } => None,
             ForeignCode::Wasm(module) => Some(module),
         }
     }

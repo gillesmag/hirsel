@@ -102,7 +102,10 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
     let mut leaf = ForeignLeaf {
         module: module.clone(),
         symbols: "hfl_".into(),
-        code: hirsel_core_ir::release_recipe::ForeignCode::Native(vec![]),
+        code: hirsel_core_ir::release_recipe::ForeignCode::Native {
+            thread: hirsel_core_ids::ForeignThread::Any,
+            targets: vec![],
+        },
         functions: vec![ForeignFunction {
             identity: Identity::plain(DefPath::from_full("ffi_laws@1/native/touch").unwrap()),
             header: "(core@1/core/Foreign[ffi_laws@1/laws/Laws])->i32".into(),
@@ -156,7 +159,10 @@ static const char abi[sizeof("hfl_other stack () -> i32\n") - 1] = "hfl_other st
     let other_leaf = ForeignLeaf {
         module: second_module.clone(),
         symbols: "hfl".into(),
-        code: hirsel_core_ir::release_recipe::ForeignCode::Native(vec![]),
+        code: hirsel_core_ir::release_recipe::ForeignCode::Native {
+            thread: hirsel_core_ids::ForeignThread::Any,
+            targets: vec![],
+        },
         functions: vec![ForeignFunction {
             identity: Identity::plain(DefPath::from_full("other@1/native/_other").unwrap()),
             header: "(core@1/core/Foreign[other@1/wrapper/Other])->i32".into(),
@@ -378,6 +384,42 @@ __attribute__((ifunc("hfl_resolve"))) int hfl_indirect(void);
         format!(
             "{}: the ABI of hfl_touch is hfl_touch stack () -> i32, but its header declares hfl_touch stack () -> u64, declared at ffi_laws@1/native/touch",
             prefix(valid_object.hash)
+        )
+    );
+    // An archive built for another pin (ABI text `waits` against header `initial`) is refused.
+    std::fs::remove_file(fixture.path().join("laws.a")).unwrap();
+    let (waits_archive, waits_object) = build_source(
+        r#"
+int hfl_touch(void) { return 0; }
+__attribute__((used, section(".hirsel_abi")))
+static const char abi[25] = "hfl_touch waits () -> i32";
+"#
+        .replace(
+            "abi[25] = \"hfl_touch waits () -> i32\"",
+            "abi[26] = \"hfl_touch waits () -> i32\\n\"",
+        )
+        .as_str(),
+    );
+    let initial_leaf = ForeignLeaf {
+        module: DefPath::from_full("ffi_laws@1/native").unwrap(),
+        symbols: "hfl_".into(),
+        code: hirsel_core_ir::release_recipe::ForeignCode::Native {
+            thread: hirsel_core_ids::ForeignThread::Initial,
+            targets: vec![],
+        },
+        functions: vec![ForeignFunction {
+            identity: Identity::plain(DefPath::from_full("ffi_laws@1/native/touch").unwrap()),
+            header: "(core@1/core/Foreign[ffi_laws@1/laws/Laws])waits->i32".into(),
+        }],
+    };
+    let pin_mismatch = waits_archive
+        .check_headers(waits_object, &initial_leaf, target, None)
+        .unwrap_err();
+    assert_eq!(
+        pin_mismatch.to_string(),
+        format!(
+            "{}: the ABI of hfl_touch is hfl_touch waits () -> i32, but its header declares hfl_touch initial () -> i32, declared at ffi_laws@1/native/touch",
+            prefix(waits_object.hash)
         )
     );
 }

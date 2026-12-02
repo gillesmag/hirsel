@@ -211,22 +211,22 @@ fn package_foreign_roots_and_decoder_domain() {
         format!("fixture.test/demo@1 1.0.0 {PACKAGE_D}\n")
     );
     let content = law.encoded(PACKAGE_D);
-    assert_eq!(content.len(), 440);
-    // Section 12's item 6 frames, located by their literal wire bytes.
+    assert_eq!(content.len(), 448);
+    // Section 12's item 7 frames, located by their literal wire bytes.
     let position = |pattern: &[u8]| {
         content
             .windows(pattern.len())
             .position(|bytes| bytes == pattern)
             .unwrap()
     };
-    let aa = position(b"\x01\x02aa\x03ha_\x00\x02");
-    let b = position(b"\x01\x01b\x03hb_\x00\x01");
+    let aa = position(b"\x01\x02aa\x03ha_\x00\x00\x02");
+    let b = position(b"\x01\x01b\x03hb_\x00\x00\x01");
     let arm = position(b"\x19aarch64-unknown-linux-gnu\x0fnative/aa-arm.a");
     let x86 = position(b"\x18x86_64-unknown-linux-gnu\x0fnative/aa-x86.a");
     let swapped = [&content[..aa], &content[b..], &content[aa..b]].concat();
     assert_eq!(
         hirsel_pkg::package_content::Root::of(&swapped).to_string(),
-        "sha256:5a0bd15b36d2043d6a22a78af0b55fd0cd1196369059195fdaac76be9c3f215c"
+        "sha256:3a54a62c298a5688360df4df2c1ec9312fc3eb09cefeae615a3ff28b690686bf"
     );
     let rows_swapped = [
         &content[..arm],

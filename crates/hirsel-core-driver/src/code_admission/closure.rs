@@ -102,10 +102,10 @@ impl<'a> ForeignIndex<'a> {
                 Some(module) => (Ok(module.hash.0), module),
                 None => {
                     let encoded = budget.scratch();
-                    let len = leaf.targets().iter().map(|row| row.target.len() + 43).sum();
+                    let len = leaf.archive_set_encoded_len();
                     charge_rows::<u8>(&encoded, len)?;
                     let mut rows = Vec::with_capacity(len);
-                    leaf.encode_archive_rows(&mut rows);
+                    leaf.encode_archive_set(&mut rows);
                     let archives = ContentHash(Sha256::digest(&rows).into());
                     drop((rows, encoded));
                     let selected = leaf

@@ -158,7 +158,10 @@ fn foreign_link(
     let leaf = ForeignLeaf {
         module: DefPath::from_full("sqlite@1/native").unwrap(),
         symbols: "hsq_".into(),
-        code: ForeignCode::Native(Vec::new()),
+        code: ForeignCode::Native {
+            thread: hirsel_core_ids::ForeignThread::Any,
+            targets: Vec::new(),
+        },
         functions: Vec::new(),
     };
     archives

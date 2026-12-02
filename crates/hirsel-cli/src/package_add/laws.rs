@@ -530,7 +530,7 @@ fn archive_memory_limits() {
     /// `C` v4 (packages.md section 1) up to the one file's bytes: minimum 0.4.4, version 1.0.0, each child
     /// bound exactly (tag 1) under its short name, one file `source.hirsel` of module `source`.
     fn prefix(name: &str, bindings: &[(String, [u8; 32], Vec<u8>)], len: usize) -> Vec<u8> {
-        let mut bytes = vec![4, 0, 4, 4];
+        let mut bytes = vec![5, 0, 4, 4];
         wire_text(&format!("fixture.test/{name}"), &mut bytes);
         bytes.extend_from_slice(&[1, 0, 0]);
         wire_text("", &mut bytes);

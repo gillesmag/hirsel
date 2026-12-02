@@ -1,0 +1,263 @@
+use super::*;
+use crate::decode::{DecodeBudget, DecodeLimit, DecodeLimits};
+use hirsel_core_ids::DefPath;
+
+#[test]
+fn release_recipe_canonical_frame() {
+    let recipe = Recipe {
+        exports: vec![Export::serve(
+            Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
+            ContentHash([1; 32]),
+            ContentHash([11; 32]),
+            Serve::Program,
+        )],
+        groups: vec![ObjectRef {
+            hash: ContentHash([2; 32]),
+            len: 300,
+        }],
+        bodies: vec![
+            BodyRef {
+                body: ObjectRef {
+                    hash: ContentHash([3; 32]),
+                    len: 5,
+                },
+                annex: ObjectRef {
+                    hash: ContentHash([4; 32]),
+                    len: 6,
+                },
+            },
+            BodyRef {
+                body: ObjectRef {
+                    hash: ContentHash([5; 32]),
+                    len: 7,
+                },
+                annex: ObjectRef {
+                    hash: ContentHash([6; 32]),
+                    len: 8,
+                },
+            },
+        ],
+        values: vec![ObjectRef {
+            hash: ContentHash([9; 32]),
+            len: 13,
+        }],
+        foreign_modules: vec![ForeignLeaf {
+            module: DefPath::from_full("lib@1/native").unwrap(),
+            symbols: "hfl_".into(),
+            code: ForeignCode::Native {
+                thread: ForeignThread::Own,
+                targets: vec![ForeignTarget {
+                    target: "target".into(),
+                    archive: ObjectRef {
+                        hash: ContentHash([7; 32]),
+                        len: 11,
+                    },
+                    system: vec!["vulkan".into()],
+                }],
+            },
+            functions: vec![ForeignFunction {
+                identity: Identity::plain(DefPath::from_full("lib@1/native/open").unwrap()),
+                header: "fn()".into(),
+            }],
+        }],
+        foreign_archives: vec![
+            ObjectRef {
+                hash: ContentHash([7; 32]),
+                len: 11,
+            },
+            ObjectRef {
+                hash: ContentHash([8; 32]),
+                len: 12,
+            },
+        ],
+        prepared: vec![ContentHash([12; 32])],
+        toolchain: vec![
+            PackageId {
+                name: "runner".into(),
+                version: "1".into(),
+            },
+            PackageId {
+                name: "store".into(),
+                version: "1".into(),
+            },
+        ],
+        launch: Launch {
+            backend: Backend::Cranelift,
+            target: "target".into(),
+            root_limit: 9,
+            n_place: 10,
+            exit_status: true,
+            grants: vec![
+                GrantBinding {
+                    ordinal: 2,
+                    kind: GrantKind::Dir,
+                    values: vec!["a".into(), "b".into()],
+                    archive: None,
+                    policy: None,
+                },
+                GrantBinding {
+                    ordinal: 3,
+                    kind: GrantKind::Foreign,
+                    values: vec!["lib@1/wrapper/Audit".into()],
+                    archive: Some(ObjectRef {
+                        hash: ContentHash([8; 32]),
+                        len: 12,
+                    }),
+                    policy: None,
+                },
+            ],
+        },
+    };
+    // Independent frame, including two-byte ULEB for the group's length.
+    let mut bytes = b"HIRRECIP\0\x09\0".to_vec();
+    let normal_form = bytes.len();
+    bytes.extend_from_slice(&crate::normal::VERSION.to_le_bytes());
+    bytes.extend_from_slice(b"\x01\x04main\0");
+    let tag = bytes.len();
+    bytes.extend_from_slice(b"\0\x0fapp@1/main/main\0\0");
+    bytes.extend_from_slice(&[1; 32]);
+    bytes.extend_from_slice(&[11; 32]);
+    bytes.push(1);
+    bytes.extend_from_slice(&[2; 32]);
+    let length = bytes.len();
+    bytes.extend_from_slice(&[0xac, 0x02, 2]);
+    for (hash, size) in [(3, 5), (4, 6), (5, 7), (6, 8)] {
+        bytes.extend_from_slice(&[hash; 32]);
+        bytes.push(size);
+    }
+    bytes.push(1);
+    bytes.extend_from_slice(&[9; 32]);
+    bytes.push(13);
+    bytes.extend_from_slice(b"\x01\x0clib@1/native\x04hfl_\0\x01\x01\x06target");
+    bytes.extend_from_slice(&[7; 32]);
+    bytes.extend_from_slice(b"\x0b\x01\x06vulkan\x01\x11lib@1/native/open\0\0\x04fn()");
+    bytes.push(2);
+    for (hash, size) in [(7, 11), (8, 12)] {
+        bytes.extend_from_slice(&[hash; 32]);
+        bytes.push(size);
+    }
+    bytes.extend_from_slice(b"\x02\x06runner\x011\x05store\x011");
+    bytes.push(1);
+    bytes.extend_from_slice(&[12; 32]);
+    bytes.extend_from_slice(b"\0\x06target");
+    bytes.extend_from_slice(&9u64.to_le_bytes());
+    bytes.extend_from_slice(&10u64.to_le_bytes());
+    bytes.extend_from_slice(b"\x01\x02\x02\0\x02\x01a\x01b\x03\x0c\x01\x13lib@1/wrapper/Audit");
+    bytes.extend_from_slice(&[8; 32]);
+    bytes.push(12);
+    let decode = |bytes: &[u8]| Recipe::decode(bytes, &Debit::unlimited());
+    assert_eq!(recipe.encode(), bytes);
+    assert_eq!(decode(&bytes), Ok(recipe.clone()));
+    let mut obsolete_body = bytes.clone();
+    obsolete_body[normal_form..normal_form + 2].copy_from_slice(&5u16.to_le_bytes());
+    assert_eq!(
+        decode(&obsolete_body),
+        Err(DecodeError::Unsupported(
+            "recipe normal-form version. Republish from source"
+        ))
+    );
+
+    // Change only the Serve role data. Independently encode each private
+    // member to catch field reordering as well as a dropped address.
+    let mut placed = recipe.clone();
+    let member = |name, value| MemberBinding {
+        identity: Identity::plain(DefPath::from_full(name).unwrap()),
+        address: ContentHash([value; 32]),
+    };
+    placed.exports[0].role = Role::Serve(Serve::Place(Box::new(Placement {
+        registration: member("app@1/main/register", 21),
+        schema: member("app@1/main/schema", 22),
+        factory: member("app@1/main/factory", 23),
+        activation: member("app@1/main/register$pack_place_bind", 24),
+    })));
+    let mut placement = vec![1];
+    for (path, address) in [
+        ("app@1/main/register", 21),
+        ("app@1/main/schema", 22),
+        ("app@1/main/factory", 23),
+        ("app@1/main/register%24pack_place_bind", 24),
+    ] {
+        placement.push(path.len() as u8);
+        placement.extend_from_slice(path.as_bytes());
+        placement.extend_from_slice(&[0, 0]);
+        placement.extend_from_slice(&[address; 32]);
+    }
+    let mut placed_bytes = bytes.clone();
+    placed_bytes.splice(tag..=tag, placement);
+    assert_eq!(placed.encode(), placed_bytes);
+    assert_eq!(decode(&placed_bytes), Ok(placed));
+    placed_bytes[tag] = 2;
+    assert_eq!(
+        decode(&placed_bytes),
+        Err(DecodeError::Unsupported("Serve variant"))
+    );
+
+    // FFI-16: a contained leaf holds its module row in place of the thread byte and table.
+    let mut contained = recipe.clone();
+    contained.foreign_modules[0].code = ForeignCode::Wasm(ObjectRef {
+        hash: ContentHash([7; 32]),
+        len: 11,
+    });
+    let table = b"hfl_\0\x01\x01\x06target";
+    let at = bytes.windows(table.len()).position(|w| w == table).unwrap() + 4;
+    let mut wasm = bytes.clone();
+    // Replace native containment (0), thread byte (1), row count (1), target text (\x06target)
+    // and the system-library list (\x01\x06vulkan) after the 33-byte archive ref.
+    let system_at = at + 10 + 33;
+    wasm.splice(system_at..system_at + 8, []);
+    wasm.splice(at..at + 10, [1]);
+    assert_eq!(contained.encode(), wasm);
+    assert_eq!(decode(&wasm), Ok(contained));
+    wasm[at] = 2;
+    assert_eq!(decode(&wasm), Err(invalid("invalid foreign containment")));
+
+    for obsolete in [4, 5, 6, 7, 8] {
+        let mut retired = bytes.clone();
+        retired[9] = obsolete;
+        assert_eq!(
+            decode(&retired),
+            Err(DecodeError::Unsupported("code frame version"))
+        );
+    }
+    let mut extra_archive = recipe.clone();
+    extra_archive.foreign_archives.swap(0, 1);
+    assert_eq!(
+        decode(&extra_archive.encode()),
+        Err(invalid("unordered foreign archives"))
+    );
+
+    let mut redundant = bytes.clone();
+    redundant.splice(length..length + 2, [0xac, 0x82, 0x00]);
+    assert_eq!(decode(&redundant), Err(invalid("invalid unsigned LEB128")));
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert_eq!(
+        decode(&trailing),
+        Err(invalid("trailing normal form bytes"))
+    );
+
+    let mut unordered = recipe.clone();
+    unordered.toolchain.swap(0, 1);
+    assert_eq!(
+        decode(&unordered.encode()),
+        Err(invalid("unordered toolchain packages"))
+    );
+
+    let mut duplicate = recipe;
+    duplicate.bodies[1].body.hash = duplicate.bodies[0].body.hash;
+    assert_eq!(
+        decode(&duplicate.encode()),
+        Err(invalid("unordered body references"))
+    );
+    let budget = DecodeBudget::new(DecodeLimits {
+        bytes: 0,
+        members: usize::MAX,
+        slots: usize::MAX,
+        depth: usize::MAX,
+        deadline: None,
+    });
+    assert_eq!(
+        Recipe::decode(&bytes, &budget.debit()),
+        Err(DecodeError::Limit(DecodeLimit::Bytes))
+    );
+}

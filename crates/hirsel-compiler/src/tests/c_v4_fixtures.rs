@@ -23,7 +23,7 @@ fn c_frame(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-/// Independent canonical C v4 encoder (`docs/spec/packages.md` §1), whose minimum
+/// Independent canonical C v5 encoder (`docs/spec/packages.md` §1), whose minimum
 /// Hirsel is the minimum base, 0.4.4.
 pub(super) fn encode_c_v4(
     name: &str,
@@ -33,7 +33,7 @@ pub(super) fn encode_c_v4(
     files: &[(&str, &[&str], &[u8])],
 ) -> (ContentHash, Vec<u8>) {
     let mut out = Vec::new();
-    c_leb(&mut out, 4); // C v4
+    c_leb(&mut out, 5); // C v5
     for n in [0, 4, 4] {
         c_leb(&mut out, n); // min_hirsel
     }

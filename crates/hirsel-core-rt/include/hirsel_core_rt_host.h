@@ -283,6 +283,9 @@ typedef struct {
     const HirselCorePlaceOperations *place_ops;
     /* Configured build.workers count, or 0 when omitted to derive max(1, C - P). */
     uint64_t workers;
+    /* Reached native foreign interfaces' thread declarations (0 Any, 1 Own, 2 Initial). */
+    const uint8_t *foreign_pins;
+    size_t foreign_pins_len;
 } HirselCoreOsConfig;
 typedef struct HirselCoreOsProcess HirselCoreOsProcess;
 typedef struct { HirselCoreOsProcess *process; HirselCoreIoError error; } HirselCoreOpenProcess;

@@ -45,13 +45,13 @@ fn audited_closures_match_traced_launch() {
     let runtime_key = tools.runtime;
     for review in crate::foreign_archive::late_load::reviewed_pins(target.triple()) {
         let (archive, module, symbols, source) = match review {
-            "8cf28137f7cca16f2d5dd8f1dec8b08b0690cce125e8b5891cb64029c20eef04" => (
+            "b2810ac9f889b0eb12a2c1402f34d59bac3f2ac16059cb4ac5d2d800959e890a" => (
                 "ffi_laws/libffi_laws.a",
                 "ffi_laws@1/native",
                 "hfl_",
                 include_str!("foreign_wait.c"),
             ),
-            "80f9e1f8c16c39dcca9fc65fae993adf0c8999d0b14e26f6a3e299d3800ea383" => (
+            "58dd46a5c705d254b17afc00b53c9c7423051f4f29d424027bef9a2e7c031962" => (
                 "sqlite/libhirsel_sqlite.a",
                 "sqlite@1/native",
                 "hsq_",
@@ -74,7 +74,10 @@ fn audited_closures_match_traced_launch() {
         let leaf = ForeignLeaf {
             module: DefPath::from_full(module).unwrap(),
             symbols: symbols.into(),
-            code: ForeignCode::Native(Vec::new()),
+            code: ForeignCode::Native {
+                thread: hirsel_core_ids::ForeignThread::Any,
+                targets: Vec::new(),
+            },
             functions: vec![],
         };
         archives

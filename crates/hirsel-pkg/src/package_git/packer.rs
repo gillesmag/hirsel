@@ -548,15 +548,22 @@ impl Graph<'_> {
                     Ok::<_, String>(ArchiveRow {
                         path: row.file.clone(),
                         pin: row.pin,
+                        system: row.system.clone(),
                         bytes: read(&row.file, &format!("{field}: {what}"))?,
                     })
                 };
                 let code = match &spec.code {
-                    crate::package_manifest::Code::Native(rows) => ForeignCode::Native(
-                        rows.iter()
-                            .map(|(target, archive)| Ok((target.clone(), row(archive, "archive")?)))
-                            .collect::<Result<_, String>>()?,
-                    ),
+                    crate::package_manifest::Code::Native { thread, archives } => {
+                        ForeignCode::Native {
+                            thread: *thread,
+                            archives: archives
+                                .iter()
+                                .map(|(target, archive)| {
+                                    Ok((target.clone(), row(archive, "archive")?))
+                                })
+                                .collect::<Result<_, String>>()?,
+                        }
+                    }
                     crate::package_manifest::Code::Wasm(module) => {
                         ForeignCode::Wasm(row(module, "module")?)
                     }

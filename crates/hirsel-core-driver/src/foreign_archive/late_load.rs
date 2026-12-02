@@ -29,7 +29,7 @@ const REVIEWS: &[Review] = &[
     // cancellation paths use the kit's linked unwinder. The trace exercises
     // both uncontended and blocked waits, including forced unwind of a waiter.
     Review {
-        archive: "8cf28137f7cca16f2d5dd8f1dec8b08b0690cce125e8b5891cb64029c20eef04",
+        archive: "b2810ac9f889b0eb12a2c1402f34d59bac3f2ac16059cb4ac5d2d800959e890a",
         target: "x86_64-unknown-linux-gnu",
         direct_loads: &[],
         transitive_loads: &[],
@@ -42,7 +42,7 @@ const REVIEWS: &[Review] = &[
     // formats are fixed narrow strings and a serial. It exports no callback
     // registration or sqlite3_auto_extension interface.
     Review {
-        archive: "80f9e1f8c16c39dcca9fc65fae993adf0c8999d0b14e26f6a3e299d3800ea383",
+        archive: "58dd46a5c705d254b17afc00b53c9c7423051f4f29d424027bef9a2e7c031962",
         target: "x86_64-unknown-linux-gnu",
         direct_loads: &[],
         transitive_loads: &[],

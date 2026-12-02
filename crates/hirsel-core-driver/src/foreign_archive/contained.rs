@@ -22,7 +22,7 @@ pub(crate) fn addresses<'a>(
 ) -> impl Fn(&ForeignFunction) -> ContentHash + 'a {
     let code = capture.wasm().map(|module| module.pin).ok_or_else(|| {
         let mut rows = Vec::new();
-        leaf.encode_archive_rows(&mut rows);
+        leaf.encode_archive_set(&mut rows);
         ObjectKind::ForeignArchive.hash(&rows)
     });
     move |function| match code {
@@ -189,7 +189,7 @@ fn admit_checked<'a>(
             let (params, results) = abi.wasm_type();
             let loans = abi
                 .arguments()
-                .any(|argument| matches!(argument, crate::foreign_header::Argument::Bytes { .. }));
+                .any(|argument| matches!(argument, crate::foreign_header::Argument::List { .. }));
             Ok((
                 symbol.clone(),
                 params,

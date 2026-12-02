@@ -96,6 +96,8 @@ fn run(sources: *const SourceTable, entry: Entry, explicit_owner: bool) -> (u8, 
         places_ops: std::ptr::null(),
         place_ops: std::ptr::null(),
         workers: 0,
+        foreign_pins: std::ptr::null(),
+        foreign_pins_len: 0,
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: hirsel_rt_kernel::process::View {

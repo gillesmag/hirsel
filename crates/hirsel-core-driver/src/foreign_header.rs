@@ -1,19 +1,17 @@
 //! FFI-3's C declaration and ABI text, derived from the checked headers.
 use hirsel_core_contained::compile::ValType;
 use hirsel_core_front::{AbiParameter, AbiResult, ModuleInput, Program};
-use hirsel_core_ids::DefPath;
+use hirsel_core_ids::{DefPath, ForeignThread};
 use hirsel_core_ir::{Loan, Module, Param, PlaceTy, Signature};
 use hirsel_core_layout::{Body, Carried, FieldTy, Repr, Scalar, Ty};
 use hirsel_core_resolve::{CorpusManifest, ModulePath, SourceId};
 use std::fmt::Write;
 use std::io;
 
-const BYTES: &str = "core@1/core/List[u8]";
-
 #[derive(Clone, Copy)]
 pub(crate) enum Argument<'a> {
     Scalar(Scalar),
-    Bytes { mutable: bool },
+    List { element: Scalar, mutable: bool },
     Handle { kind: &'a str, release: bool },
     Dir,
 }
@@ -88,13 +86,39 @@ impl<'a> Abi<'a> {
             .map(|arg| argument_kind(arg).unwrap())
     }
 
-    pub(crate) fn line(&self, symbol: &str) -> String {
+    pub(crate) fn line(&self, symbol: &str, thread: ForeignThread) -> String {
+        let mode = match thread {
+            ForeignThread::Any => {
+                if self.waits {
+                    "waits"
+                } else {
+                    "stack"
+                }
+            }
+            ForeignThread::Own => "own",
+            ForeignThread::Initial => "initial",
+        };
+        self.format_line(symbol, mode)
+    }
+
+    /// FFI-11's line for a contained module: the native line with MODE `contained`.
+    pub(crate) fn contained_line(&self, symbol: &str) -> String {
+        self.format_line(symbol, "contained")
+    }
+
+    fn format_line(&self, symbol: &str, mode: &str) -> String {
         let args: Vec<_> = self
             .arguments()
             .map(|arg| match arg {
                 Argument::Scalar(s) => s.name().to_owned(),
-                Argument::Bytes { mutable: false } => "bytes".into(),
-                Argument::Bytes { mutable: true } => "mut bytes".into(),
+                Argument::List {
+                    element,
+                    mutable: false,
+                } => format!("list {}", element.name()),
+                Argument::List {
+                    element,
+                    mutable: true,
+                } => format!("mut list {}", element.name()),
                 Argument::Dir => "dir".into(),
                 Argument::Handle { kind, release } => {
                     let mode = if release { "take" } else { "handle" };
@@ -107,19 +131,7 @@ impl<'a> Abi<'a> {
             Return::Scalar(s) => s.name().to_owned(),
             Return::New(kind) => format!("new {kind}"),
         };
-        let mode = if self.waits { "waits" } else { "stack" };
         format!("{symbol} {mode} ({}) -> {result}", args.join(", "))
-    }
-
-    /// FFI-11's line for a contained module: the native line with MODE `contained`.
-    pub(crate) fn contained_line(&self, symbol: &str) -> String {
-        let line = self.line(symbol);
-        let mode = if self.waits { "waits" } else { "stack" };
-        line.replacen(
-            &format!("{symbol} {mode} "),
-            &format!("{symbol} contained "),
-            1,
-        )
     }
 
     /// FFI-12's Wasm core type of a contained function.
@@ -134,7 +146,7 @@ impl<'a> Abi<'a> {
         for argument in self.arguments() {
             match argument {
                 Argument::Scalar(s) => params.push(scalar(s)),
-                Argument::Bytes { .. } | Argument::Dir => {
+                Argument::List { .. } | Argument::Dir => {
                     params.extend([ValType::I32, ValType::I32]);
                 }
                 Argument::Handle { .. } => params.push(ValType::I32),
@@ -159,16 +171,20 @@ impl<'a> Abi<'a> {
         if !params.iter().zip(self.arguments()).all(|(&param, arg)| match arg {
             Argument::Scalar(s) => param == Param::Value(Ty::Scalar(s)),
             Argument::Handle { .. } | Argument::Dir => param == Param::Value(Ty::Scalar(Scalar::U64)),
-            Argument::Bytes { mutable } => {
+            Argument::List { element, mutable } => {
                 let Param::Address { place: PlaceTy::Declared(ty), loan } = param else {
                     return false;
                 };
                 let shape = &module.types[ty.index()];
                 let items = |ty: &FieldTy| {
-                    matches!(ty, FieldTy::Seq(element) if **element == FieldTy::Scalar(Scalar::U8))
+                    matches!(ty, FieldTy::Seq(item) if **item == FieldTy::Scalar(element))
                 };
                 loan == (if mutable { Loan::Mut } else { Loan::View })
-                    && shape.name == BYTES
+                    && shape
+                        .name
+                        .strip_prefix("core@1/core/List[")
+                        .and_then(|rest| rest.strip_suffix(']'))
+                        == Some(element.name())
                     && shape.carried == Carried::Address
                     && shape.repr == Repr::Own
                     && matches!(&shape.body, Body::Record(fields) if matches!(fields.as_slice(), [field] if items(&field.ty)))
@@ -201,21 +217,39 @@ impl<'a> Abi<'a> {
 }
 
 fn argument_kind(text: &str) -> Option<Argument<'_>> {
-    match text {
-        BYTES => Some(Argument::Bytes { mutable: false }),
-        "core@1/core/Dir" => Some(Argument::Dir),
-        "mut core@1/core/List[u8]" => Some(Argument::Bytes { mutable: true }),
-        scalar if ffi_scalar(scalar).is_some() => Some(Argument::Scalar(ffi_scalar(scalar)?)),
-        handle => {
-            let (value, release) = handle
-                .strip_prefix("take ")
-                .map_or((handle, false), |value| (value, true));
-            Some(Argument::Handle {
-                kind: handle_kind(value)?,
-                release,
-            })
-        }
+    if text == "core@1/core/Dir" {
+        return Some(Argument::Dir);
     }
+    if let Some(element) = text
+        .strip_prefix("core@1/core/List[")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .and_then(ffi_scalar)
+    {
+        return Some(Argument::List {
+            element,
+            mutable: false,
+        });
+    }
+    if let Some(element) = text
+        .strip_prefix("mut core@1/core/List[")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .and_then(ffi_scalar)
+    {
+        return Some(Argument::List {
+            element,
+            mutable: true,
+        });
+    }
+    if let Some(scalar) = ffi_scalar(text) {
+        return Some(Argument::Scalar(scalar));
+    }
+    let (value, release) = text
+        .strip_prefix("take ")
+        .map_or((text, false), |value| (value, true));
+    Some(Argument::Handle {
+        kind: handle_kind(value)?,
+        release,
+    })
 }
 
 fn ffi_scalar(text: &str) -> Option<Scalar> {
@@ -251,10 +285,11 @@ pub enum Print {
     Abi,
 }
 
-/// A foreign module's symbol prefix, and whether it is contained (FFI-10).
+/// A foreign module's symbol prefix, thread declaration, and whether it is contained (FFI-2, FFI-10).
 pub struct Manifested {
     pub prefix: String,
     pub contained: bool,
+    pub thread: ForeignThread,
 }
 
 pub fn symbol_prefix<'a>(
@@ -269,6 +304,7 @@ pub fn symbol_prefix<'a>(
         .map(|foreign| Manifested {
             prefix: foreign.symbols.clone(),
             contained: foreign.wasm().is_some(),
+            thread: foreign.thread(),
         })
         .ok_or_else(|| io::Error::other(format!("{module} is not a foreign module")))
 }
@@ -286,7 +322,11 @@ pub fn header(
     print: Print,
     paths: &crate::diagnostics::DiagnosticPaths,
 ) -> io::Result<String> {
-    let Manifested { prefix, contained } = manifested;
+    let Manifested {
+        prefix,
+        contained,
+        thread,
+    } = manifested;
     let corpus = inputs.load()?;
     let parsed = corpus.parse();
     let inputs: Vec<_> = corpus
@@ -385,13 +425,14 @@ pub fn header(
                     c_params.push(c_scalar(*scalar).into());
                     abi_params.push(scalar.name().into());
                 }
-                AbiParameter::Bytes { mutable } => {
+                AbiParameter::List { element, mutable } => {
+                    let c = c_scalar(*element);
                     if *mutable {
-                        c_params.push(format!("uint8_t *{name}_ptr"));
-                        abi_params.push("mut bytes".into());
+                        c_params.push(format!("{c} *{name}_ptr"));
+                        abi_params.push(format!("mut list {}", element.name()));
                     } else {
-                        c_params.push(format!("const uint8_t *{name}_ptr"));
-                        abi_params.push("bytes".into());
+                        c_params.push(format!("const {c} *{name}_ptr"));
+                        abi_params.push(format!("list {}", element.name()));
                     }
                     // FFI-12: a contained loan's length is a linear-memory size.
                     let len = if *contained { "uint32_t" } else { "uint64_t" };
@@ -417,10 +458,20 @@ pub fn header(
             AbiResult::Scalar(scalar) => (c_scalar(scalar), scalar.name().into()),
             AbiResult::New(kind) => ("void *", format!("new {}", kind.definition_identity())),
         };
-        let mode = match (contained, signature.waits) {
-            (true, _) => "contained",
-            (false, true) => "waits",
-            (false, false) => "stack",
+        let mode = if *contained {
+            "contained"
+        } else {
+            match thread {
+                ForeignThread::Any => {
+                    if signature.waits {
+                        "waits"
+                    } else {
+                        "stack"
+                    }
+                }
+                ForeignThread::Own => "own",
+                ForeignThread::Initial => "initial",
+            }
         };
         writeln!(prototypes, "{c_result} {symbol}({});", c_params.join(", ")).unwrap();
         writeln!(

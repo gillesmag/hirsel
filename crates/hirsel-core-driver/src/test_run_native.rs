@@ -327,7 +327,7 @@ void hfl_done(void) {}
         section.data().unwrap(),
         b"hfl_create stack () -> new local%2Fffi_laws@1/laws/Obj\n\
 hfl_done stack () -> ()\n\
-hfl_edit waits (handle local%2Fffi_laws@1/laws/Obj, bytes, mut bytes, f32) -> f64\n\
+hfl_edit waits (handle local%2Fffi_laws@1/laws/Obj, list u8, mut list u8, f32) -> f64\n\
 hfl_release waits (take local%2Fffi_laws@1/laws/Obj) -> i32\n"
     );
 }

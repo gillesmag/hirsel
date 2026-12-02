@@ -68,7 +68,7 @@ impl CheckProduct {
             // A contained grant binds its module's pin (FFI-16).
             let row = match &capture.code {
                 ForeignCode::Wasm(module) => module,
-                ForeignCode::Native(archives) => select(&module, archives, target)?,
+                ForeignCode::Native { archives, .. } => select(&module, archives, target)?,
             };
             let object = archive_ref(row);
             selected.insert(object.hash, row);
@@ -176,7 +176,7 @@ impl CheckProduct {
                     selected.insert(ContentHash(module.pin), module);
                     continue;
                 }
-                ForeignCode::Native(archives) => select(&leaf.module, archives, target)?,
+                ForeignCode::Native { archives, .. } => select(&leaf.module, archives, target)?,
             };
             let object = archive_ref(row);
             sealed.admit(
@@ -263,7 +263,7 @@ impl CheckProduct {
                 functions.insert(Identity::plain(first.clone()));
             } else {
                 let (module, capture) = self.foreign_capture(first)?;
-                if let ForeignCode::Native(archives) = &capture.code {
+                if let ForeignCode::Native { archives, .. } = &capture.code {
                     select(&module, archives, &options.target)?;
                 }
             }
@@ -278,7 +278,7 @@ impl CheckProduct {
                     contained::validate_module(leaf, module, &options.target)?;
                     modules.push(ContentHash(module.pin));
                 }
-                ForeignCode::Native(archives) => {
+                ForeignCode::Native { archives, .. } => {
                     let row = select(&leaf.module, archives, &options.target)?;
                     sealed.admit(
                         archive_ref(row),

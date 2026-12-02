@@ -810,15 +810,18 @@ fn capture_member(
             Ok::<_, String>(ArchiveRow {
                 path: row.file.clone(),
                 pin: row.pin,
+                system: row.system.clone(),
                 bytes: read(&row.file, &format!("{field}: {what}"))?,
             })
         };
         let code = match &spec.code {
-            crate::package_manifest::Code::Native(rows) => ForeignCode::Native(
-                rows.iter()
+            crate::package_manifest::Code::Native { thread, archives } => ForeignCode::Native {
+                thread: *thread,
+                archives: archives
+                    .iter()
                     .map(|(target, archive)| Ok((target.clone(), row(archive, "archive")?)))
                     .collect::<Result<_, String>>()?,
-            ),
+            },
             crate::package_manifest::Code::Wasm(module) => {
                 ForeignCode::Wasm(row(module, "module")?)
             }
@@ -848,7 +851,7 @@ impl Member {
     pub fn check_pins(&self) -> Result<(), String> {
         for (module, foreign) in &self.content.foreign {
             let rows: Vec<(String, &ArchiveRow)> = match &foreign.code {
-                ForeignCode::Native(archives) => archives
+                ForeignCode::Native { archives, .. } => archives
                     .iter()
                     .map(|(target, row)| (format!("archive {:?} for {target}", row.path), row))
                     .collect(),

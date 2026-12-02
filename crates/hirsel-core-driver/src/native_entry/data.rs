@@ -11,6 +11,7 @@ const SOURCE_FILES: &str = "__hirsel_source_files";
 
 pub(super) struct Tables {
     pub loaders: Option<DataId>,
+    pub foreign_pins: Option<DataId>,
     pub parameters: DataId,
     pub names: DataId,
     pub directories: DataId,
@@ -276,8 +277,14 @@ pub(super) fn write(
             .map_err(error)?;
         object.define_data(id, &label).map_err(error)?;
     }
+    let foreign_pins = if plan.foreign_pins.is_empty() {
+        None
+    } else {
+        Some(bytes(object, None, plan.foreign_pins.clone(), 1)?)
+    };
     Ok(Tables {
         loaders,
+        foreign_pins,
         parameters,
         names,
         directories,

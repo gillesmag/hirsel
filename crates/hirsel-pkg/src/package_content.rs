@@ -201,9 +201,10 @@ pub fn parse_digest(text: &str) -> Option<[u8; 32]> {
     hirsel_core_ids::hex::decode(text)?.try_into().ok()
 }
 
-/// Canonical library content's encoding version (packages section 1). Version 4
-/// carries the package's minimum Hirsel as item 2, where every later version keeps it.
-pub const CONTENT_VERSION: u64 = 4;
+/// Canonical library content's encoding version (packages section 1). Version 5
+/// carries each native foreign module's thread declaration and each archive row's
+/// declared system libraries.
+pub const CONTENT_VERSION: u64 = 5;
 
 /// The first Hirsel that reads [`CONTENT_VERSION`]: `pack` refuses a member whose
 /// minimum is below it (MIN-6), so an older Hirsel meeting this encoding always
@@ -316,12 +317,17 @@ impl Content {
                 }
                 part(foreign.symbols.as_bytes())?;
                 match &foreign.code {
-                    ForeignCode::Native(archives) => {
+                    ForeignCode::Native { thread, archives } => {
                         part(&[0])?;
+                        part(&[*thread as u8])?;
                         part(&(archives.len() as u64).to_le_bytes())?;
                         for (target, row) in archives {
                             part(target.as_bytes())?;
                             part(&row.pin)?;
+                            part(&(row.system.len() as u64).to_le_bytes())?;
+                            for library in &row.system {
+                                part(library.as_bytes())?;
+                            }
                             part(&(row.bytes.len() as u64).to_le_bytes())?;
                             part(&archive_digest(&row.bytes))?;
                         }
@@ -486,6 +492,8 @@ impl Content {
             }
             let code = match input.number(1)? {
                 0 => {
+                    let thread = hirsel_core_ids::ForeignThread::from_byte(input.number(2)? as u8)
+                        .expect("validated 0..=2");
                     let rows = input.count()?;
                     count = add_files(count, rows)?;
                     let mut archives = BTreeMap::new();
@@ -503,8 +511,20 @@ impl Content {
                         let path = input.text()?.to_owned();
                         admit_path(&mut paths, &path, ".a")?;
                         let pin = input.digest()?;
+                        let system_count = input.count()?;
+                        let mut system = Vec::with_capacity(system_count.min(64));
+                        for _ in 0..system_count {
+                            let library = input.text()?.to_owned();
+                            ordered(system.last(), &library, "system libraries", &library)?;
+                            system.push(library);
+                        }
                         let bytes = input.frame()?.into();
-                        let row = ArchiveRow { path, pin, bytes };
+                        let row = ArchiveRow {
+                            path,
+                            pin,
+                            system,
+                            bytes,
+                        };
                         if archive_digest(&row.bytes) != pin {
                             return Err(format!(
                                 "archive {:?} of {name} for {target} does not match its pin",
@@ -513,7 +533,7 @@ impl Content {
                         }
                         archives.insert(target, row);
                     }
-                    ForeignCode::Native(archives)
+                    ForeignCode::Native { thread, archives }
                 }
                 _ => {
                     count = add_files(count, 1)?;
@@ -521,7 +541,12 @@ impl Content {
                     admit_path(&mut paths, &path, ".wasm")?;
                     let pin = input.digest()?;
                     let bytes = input.frame()?.into();
-                    let row = ArchiveRow { path, pin, bytes };
+                    let row = ArchiveRow {
+                        path,
+                        pin,
+                        system: Vec::new(),
+                        bytes,
+                    };
                     if archive_digest(&row.bytes) != pin {
                         return Err(format!(
                             "module {:?} of {name} does not match its pin",
@@ -593,13 +618,18 @@ impl ContentInventory<'_> {
             out.module(module);
             out.text(&foreign.symbols);
             match &foreign.code {
-                ForeignCode::Native(archives) => {
+                ForeignCode::Native { thread, archives } => {
                     out.number(0);
+                    out.raw(&[*thread as u8]);
                     out.number(archives.len());
                     for (target, row) in archives {
                         out.text(target);
                         out.text(&row.path);
                         out.raw(&row.pin);
+                        out.number(row.system.len());
+                        for library in &row.system {
+                            out.text(library);
+                        }
                         out.frame(&row.bytes);
                     }
                 }

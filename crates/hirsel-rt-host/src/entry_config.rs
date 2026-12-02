@@ -111,6 +111,10 @@ pub struct OsConfig {
     pub place_ops: *const super::launch_options::PlaceOperations,
     /// Configured `build.workers` count, or 0 when omitted to derive `max(1, C - P)`.
     pub workers: u64,
+    /// Reached native foreign interfaces' thread declarations (`0 = Any`, `1 = Own`, `2 = Initial`),
+    /// in ascending foreign-leaf order (FFI-2, FFI-7). Empty when no native interface is reached.
+    pub foreign_pins: *const u8,
+    pub foreign_pins_len: usize,
 }
 impl OsConfig {
     pub(crate) fn with_default_operations(&self) -> Self {

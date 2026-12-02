@@ -255,8 +255,15 @@ pub(super) fn emit(
         Some(table) => f.address(table),
         None => f.constant(0),
     };
+    let foreign_pins = match data.foreign_pins {
+        Some(table) => f.address(table),
+        None => f.constant(0),
+    };
+    let foreign_pins_len = f.constant(plan.foreign_pins.len() as u64);
     for (offset, value) in [
         (abi::OS_CONFIG_LOADERS, loaders),
+        (abi::OS_CONFIG_FOREIGN_PINS, foreign_pins),
+        (abi::OS_CONFIG_FOREIGN_PINS_LEN, foreign_pins_len),
         (abi::OS_CONFIG_ROOT_LIMIT, limit),
         (abi::OS_CONFIG_ARGS, args),
         (abi::OS_CONFIG_ARGS_LEN, n),

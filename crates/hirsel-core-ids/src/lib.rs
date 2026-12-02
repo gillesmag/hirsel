@@ -35,6 +35,49 @@ use sha2::{Digest, Sha256};
 /// Version byte of PROG-9 code identities.
 pub const CODE_IDENTITY_VERSION: u8 = 2;
 
+/// Thread pin declaration of a native foreign module (FFI-2, FFI-7).
+/// Encoded as one byte in canonical package content `C`, the foreign leaf,
+/// FFI-9's archive-set digest, and `OsConfig::foreign_pins`.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[repr(u8)]
+pub enum ForeignThread {
+    #[default]
+    Any = 0,
+    Own = 1,
+    Initial = 2,
+}
+
+impl ForeignThread {
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Any),
+            1 => Some(Self::Own),
+            2 => Some(Self::Initial),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Own => "own",
+            Self::Initial => "initial",
+        }
+    }
+}
+
 /// Stable SHA-256 digest of domain-separated, length-framed inputs (PROG-5).
 #[derive(
     serde::Serialize,

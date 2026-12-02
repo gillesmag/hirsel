@@ -282,7 +282,10 @@ mod tests {
             vec!["native".to_owned()],
             ForeignModule {
                 symbols: "codec_".to_owned(),
-                code: ForeignCode::Native(BTreeMap::new()),
+                code: ForeignCode::Native {
+                    thread: hirsel_core_ids::ForeignThread::Any,
+                    archives: BTreeMap::new(),
+                },
             },
         );
         let archive = Content {

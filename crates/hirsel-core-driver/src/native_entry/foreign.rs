@@ -36,9 +36,10 @@ impl<'a> Function<'a> {
     pub(super) fn collect(
         leaves: impl IntoIterator<Item = &'a ForeignLeaf>,
         archives: Option<&'a LinkArchives>,
-    ) -> (Vec<Self>, Vec<Contained<'a>>) {
+    ) -> (Vec<Self>, Vec<u8>, Vec<Contained<'a>>) {
         let mut modules = Vec::new();
         let mut functions = Vec::new();
+        let mut pins = Vec::new();
         for leaf in leaves {
             let contained = leaf.wasm().map(|module| {
                 modules.push(Contained {
@@ -48,6 +49,9 @@ impl<'a> Function<'a> {
                 });
                 modules.len() - 1
             });
+            if contained.is_none() {
+                pins.push(leaf.thread() as u8);
+            }
             functions.extend(leaf.functions.iter().map(|function| Self {
                 hirsel_symbol: function.identity.symbol(),
                 c_symbol: format!("{}{}", leaf.symbols, function.identity.definition.0.name),
@@ -55,7 +59,7 @@ impl<'a> Function<'a> {
                 contained,
             }));
         }
-        (functions, modules)
+        (functions, pins, modules)
     }
 }
 
@@ -223,8 +227,8 @@ fn argument_type(argument: Argument<'_>) -> u8 {
         Argument::Scalar(Scalar::I64 | Scalar::U64) => abi::CONTAINED_ARG_I64,
         Argument::Scalar(Scalar::F32) => abi::CONTAINED_ARG_F32,
         Argument::Scalar(Scalar::F64) => abi::CONTAINED_ARG_F64,
-        Argument::Bytes { mutable: false } => abi::CONTAINED_ARG_VIEW,
-        Argument::Bytes { mutable: true } => abi::CONTAINED_ARG_MUT,
+        Argument::List { mutable: false, .. } => abi::CONTAINED_ARG_VIEW,
+        Argument::List { mutable: true, .. } => abi::CONTAINED_ARG_MUT,
         Argument::Handle { .. } => abi::CONTAINED_ARG_HANDLE,
         Argument::Dir => unreachable!("refused before"),
     }
@@ -410,7 +414,7 @@ fn thunk(
                 c_signature.params.push(c_param(c_abi, Ty::Scalar(s)));
                 params.push(f.load(scalar_type(s), words, offset));
             }
-            Argument::Bytes { .. } => {
+            Argument::List { .. } => {
                 c_signature
                     .params
                     .extend([AbiParam::new(I64), AbiParam::new(I64)]);
@@ -467,7 +471,7 @@ fn slot(
         .chain(parsed.arguments().map(|arg| match arg {
             Argument::Scalar(s) => Param::Value(Ty::Scalar(s)),
             Argument::Handle { .. } | Argument::Dir => Param::Value(Ty::Scalar(Scalar::U64)),
-            Argument::Bytes { mutable } => Param::Address {
+            Argument::List { mutable, .. } => Param::Address {
                 place: PlaceTy::Value(Ty::Ptr),
                 loan: if mutable { Loan::Mut } else { Loan::View },
             },
@@ -507,7 +511,7 @@ fn slot(
     {
         let offset = (index * 16) as i32;
         match arg {
-            Argument::Bytes { .. } => {
+            Argument::List { .. } => {
                 let ptr = f.load(I64, value, 0);
                 let len = f.load(I64, value, 8);
                 let empty = f

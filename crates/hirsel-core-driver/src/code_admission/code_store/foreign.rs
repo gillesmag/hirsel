@@ -112,18 +112,24 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     let leaf = ForeignLeaf {
         module: DefPath::from_full("app@1/native").unwrap(),
         symbols: "hfl_".into(),
-        code: ForeignCode::Native(vec![ForeignTarget {
-            target: TARGET.into(),
-            archive,
-        }]),
+        code: ForeignCode::Native {
+            thread: hirsel_core_ids::ForeignThread::Any,
+            targets: vec![ForeignTarget {
+                target: TARGET.into(),
+                archive,
+                system: vec!["vulkan".into()],
+            }],
+        },
         functions: vec![ForeignFunction {
             identity: Identity::plain(definition),
             header: header.into(),
         }],
     };
-    let mut table = b"\x18x86_64-unknown-linux-gnu".to_vec();
+    // FFI-9 hand-encoded archive-set digest input: thread byte (0 = Any), target text,
+    // 32-byte pin, byte length (3), system library count (1) and name ("vulkan").
+    let mut table = b"\x00\x18x86_64-unknown-linux-gnu".to_vec();
     table.extend_from_slice(&archive.hash.0);
-    table.push(3);
+    table.extend_from_slice(b"\x03\x01\x06vulkan");
     let mut address_frame =
         b"\x0eapp@1/native/f\0\0\x27(core@1/core/Foreign[app@1/main/I])->()\x05hfl_f".to_vec();
     address_frame.extend_from_slice(&Sha256::digest(table));
@@ -207,7 +213,20 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
         ))
     ));
 
-    let ForeignCode::Native(targets) = &mut fixture.recipe.foreign_modules[0].code else {
+    // Changing only a row's system list changes the FFI-9 address.
+    let mut no_system = Fixture {
+        recipe: fixture.recipe.clone(),
+        objects: fixture.objects.clone(),
+    };
+    let ForeignCode::Native { targets, .. } = &mut no_system.recipe.foreign_modules[0].code else {
+        unreachable!()
+    };
+    targets[0].system.clear();
+    assert!(
+        matches!(admit(&no_system, b"abc"), Err(AdmissionError::Missing(hash)) if hash == address)
+    );
+
+    let ForeignCode::Native { targets, .. } = &mut fixture.recipe.foreign_modules[0].code else {
         unreachable!()
     };
     targets.insert(
@@ -218,6 +237,7 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
                 hash: ContentHash(Sha256::digest(b"").into()),
                 len: 0,
             },
+            system: Vec::new(),
         },
     );
     assert!(
@@ -283,17 +303,21 @@ fn foreign_archive_contents_count_against_decoded_bytes() {
     let leaf = ForeignLeaf {
         module: DefPath::from_full("app@1/native").unwrap(),
         symbols: "hfl_".into(),
-        code: ForeignCode::Native(vec![ForeignTarget {
-            target: TARGET.into(),
-            archive,
-        }]),
+        code: ForeignCode::Native {
+            thread: hirsel_core_ids::ForeignThread::Any,
+            targets: vec![ForeignTarget {
+                target: TARGET.into(),
+                archive,
+                system: Vec::new(),
+            }],
+        },
         functions: vec![ForeignFunction {
             identity: Identity::plain(DefPath::from_full("app@1/native/f").unwrap()),
             header: "(core@1/core/Foreign[app@1/main/I])->()".into(),
         }],
     };
     let mut rows = Vec::new();
-    leaf.encode_archive_rows(&mut rows);
+    leaf.encode_archive_set(&mut rows);
     let address = foreign_address(
         &leaf.functions[0],
         &leaf.symbols,

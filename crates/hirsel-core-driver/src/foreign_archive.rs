@@ -45,19 +45,21 @@ pub fn native_bindings(
     })
 }
 
-/// A module's code as the release recipe records it: its archives by target,
-/// or its one contained module (FFI-10).
+/// A module's code as the release recipe records it: its thread declaration and
+/// archives by target, or its one contained module (FFI-2, FFI-10).
 pub(crate) fn recipe_code(capture: &ForeignModuleCapture) -> ForeignCode {
     match &capture.code {
-        hirsel_core_resolve::ForeignCode::Native(archives) => ForeignCode::Native(
-            archives
+        hirsel_core_resolve::ForeignCode::Native { thread, archives } => ForeignCode::Native {
+            thread: *thread,
+            targets: archives
                 .iter()
                 .map(|(target, row)| ForeignTarget {
                     target: target.clone(),
                     archive: archive_ref(row),
+                    system: row.system.clone(),
                 })
                 .collect(),
-        ),
+        },
         hirsel_core_resolve::ForeignCode::Wasm(row) => ForeignCode::Wasm(archive_ref(row)),
     }
 }
@@ -663,7 +665,7 @@ impl SealedArchive {
             let symbol = format!("{}{}", leaf.symbols, function.identity.definition.0.name);
             let expected = crate::foreign_header::Abi::parse(&function.header)
                 .ok_or(AdmissionError::Binding("invalid foreign function header"))?
-                .line(&symbol);
+                .line(&symbol, leaf.thread());
             let mut lines = abi
                 .split_inclusive('\n')
                 .filter_map(|line| line.strip_suffix('\n'))

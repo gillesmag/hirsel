@@ -6,7 +6,7 @@ use crate::normal::{
     encode_identity, uleb,
     wire::{Read, Wire, invalid},
 };
-use hirsel_core_ids::{ContentHash, DefPath, PackageId};
+use hirsel_core_ids::{ContentHash, DefPath, ForeignThread, PackageId};
 
 const MAGIC: &[u8] = b"HIRRECIP\0\x09\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
@@ -28,6 +28,8 @@ pub struct BodyRef {
 pub struct ForeignTarget {
     pub target: String,
     pub archive: ObjectRef,
+    /// Declared system libraries for this archive row, in strictly ascending order bytewise.
+    pub system: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -45,10 +47,13 @@ pub struct ForeignLeaf {
     pub functions: Vec<ForeignFunction>,
 }
 
-/// FFI-16: a native module's archive table, or a contained module's one row.
+/// FFI-16: a native module's thread declaration and archive table, or a contained module's one row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ForeignCode {
-    Native(Vec<ForeignTarget>),
+    Native {
+        thread: ForeignThread,
+        targets: Vec<ForeignTarget>,
+    },
     Wasm(ObjectRef),
 }
 
@@ -330,18 +335,51 @@ fn ordered<T: Ord + Copy>(
 }
 
 impl ForeignLeaf {
-    /// FFI-9 hashes these rows without their count or the selected target.
+    /// FFI-9 hashes the thread byte followed by these rows without the row count.
+    pub fn encode_archive_set(&self, bytes: &mut Vec<u8>) {
+        bytes.push(self.thread() as u8);
+        self.encode_archive_rows(bytes);
+    }
+
+    /// Upper bound on bytes written by [`Self::encode_archive_set`], for admission budgets.
+    pub fn archive_set_encoded_len(&self) -> usize {
+        1 + self
+            .targets()
+            .iter()
+            .map(|row| {
+                10 + row.target.len()
+                    + 32
+                    + 10
+                    + 10
+                    + row.system.iter().map(|lib| 10 + lib.len()).sum::<usize>()
+            })
+            .sum::<usize>()
+    }
+
+    /// Encode the archive rows without the row count.
     pub fn encode_archive_rows(&self, bytes: &mut Vec<u8>) {
         for row in self.targets() {
             text(bytes, &row.target);
             row.archive.encode(bytes);
+            uleb(bytes, row.system.len() as u64);
+            for lib in &row.system {
+                text(bytes, lib);
+            }
+        }
+    }
+
+    /// A native module's thread declaration (`Any` for a contained module).
+    pub fn thread(&self) -> ForeignThread {
+        match self.code {
+            ForeignCode::Native { thread, .. } => thread,
+            ForeignCode::Wasm(_) => ForeignThread::Any,
         }
     }
 
     /// A native module's archive rows; a contained module has none.
     pub fn targets(&self) -> &[ForeignTarget] {
         match &self.code {
-            ForeignCode::Native(targets) => targets,
+            ForeignCode::Native { targets, .. } => targets,
             ForeignCode::Wasm(_) => &[],
         }
     }
@@ -349,7 +387,7 @@ impl ForeignLeaf {
     /// A contained module's pinned bytes.
     pub fn wasm(&self) -> Option<ObjectRef> {
         match self.code {
-            ForeignCode::Native(_) => None,
+            ForeignCode::Native { .. } => None,
             ForeignCode::Wasm(module) => Some(module),
         }
     }
@@ -358,8 +396,9 @@ impl ForeignLeaf {
         text(bytes, &self.module.definition_identity());
         text(bytes, &self.symbols);
         match &self.code {
-            ForeignCode::Native(targets) => {
+            ForeignCode::Native { thread, targets } => {
                 bytes.push(0);
+                bytes.push(*thread as u8);
                 uleb(bytes, targets.len() as u64);
                 self.encode_archive_rows(bytes);
             }
@@ -391,7 +430,14 @@ impl ForeignLeaf {
         }
 
         let code = match input.take(1)?[0] {
-            0 => ForeignCode::Native(Self::decode_targets(input)?),
+            0 => {
+                let thread = ForeignThread::from_byte(input.take(1)?[0])
+                    .ok_or_else(|| invalid("invalid foreign thread"))?;
+                ForeignCode::Native {
+                    thread,
+                    targets: Self::decode_targets(input)?,
+                }
+            }
             1 => ForeignCode::Wasm(ObjectRef::decode(input)?),
             _ => return Err(invalid("invalid foreign containment")),
         };
@@ -446,7 +492,27 @@ impl ForeignLeaf {
                 "unordered foreign targets",
             )?;
             let archive = ObjectRef::decode(input)?;
-            Ok(ForeignTarget { target, archive })
+            let mut prev_system = None;
+            let system_count = input.count()?;
+            let system = input.read_vec(system_count, |input| {
+                let start = input.remaining();
+                let library: String = Wire::read(input)?;
+                if library.is_empty() {
+                    return Err(invalid("empty foreign system library"));
+                }
+                let text_end = start.len() - input.remaining().len();
+                ordered(
+                    &mut prev_system,
+                    &start[text_end - library.len()..text_end],
+                    "unordered foreign system libraries",
+                )?;
+                Ok(library)
+            })?;
+            Ok(ForeignTarget {
+                target,
+                archive,
+                system,
+            })
         })
     }
 }
@@ -728,260 +794,4 @@ impl Recipe {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::decode::{DecodeBudget, DecodeLimit, DecodeLimits};
-    use hirsel_core_ids::DefPath;
-
-    #[test]
-    fn release_recipe_canonical_frame() {
-        let recipe = Recipe {
-            exports: vec![Export::serve(
-                Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
-                ContentHash([1; 32]),
-                ContentHash([11; 32]),
-                Serve::Program,
-            )],
-            groups: vec![ObjectRef {
-                hash: ContentHash([2; 32]),
-                len: 300,
-            }],
-            bodies: vec![
-                BodyRef {
-                    body: ObjectRef {
-                        hash: ContentHash([3; 32]),
-                        len: 5,
-                    },
-                    annex: ObjectRef {
-                        hash: ContentHash([4; 32]),
-                        len: 6,
-                    },
-                },
-                BodyRef {
-                    body: ObjectRef {
-                        hash: ContentHash([5; 32]),
-                        len: 7,
-                    },
-                    annex: ObjectRef {
-                        hash: ContentHash([6; 32]),
-                        len: 8,
-                    },
-                },
-            ],
-            values: vec![ObjectRef {
-                hash: ContentHash([9; 32]),
-                len: 13,
-            }],
-            foreign_modules: vec![ForeignLeaf {
-                module: DefPath::from_full("lib@1/native").unwrap(),
-                symbols: "hfl_".into(),
-                code: ForeignCode::Native(vec![ForeignTarget {
-                    target: "target".into(),
-                    archive: ObjectRef {
-                        hash: ContentHash([7; 32]),
-                        len: 11,
-                    },
-                }]),
-                functions: vec![ForeignFunction {
-                    identity: Identity::plain(DefPath::from_full("lib@1/native/open").unwrap()),
-                    header: "fn()".into(),
-                }],
-            }],
-            foreign_archives: vec![
-                ObjectRef {
-                    hash: ContentHash([7; 32]),
-                    len: 11,
-                },
-                ObjectRef {
-                    hash: ContentHash([8; 32]),
-                    len: 12,
-                },
-            ],
-            prepared: vec![ContentHash([12; 32])],
-            toolchain: vec![
-                PackageId {
-                    name: "runner".into(),
-                    version: "1".into(),
-                },
-                PackageId {
-                    name: "store".into(),
-                    version: "1".into(),
-                },
-            ],
-            launch: Launch {
-                backend: Backend::Cranelift,
-                target: "target".into(),
-                root_limit: 9,
-                n_place: 10,
-                exit_status: true,
-                grants: vec![
-                    GrantBinding {
-                        ordinal: 2,
-                        kind: GrantKind::Dir,
-                        values: vec!["a".into(), "b".into()],
-                        archive: None,
-                        policy: None,
-                    },
-                    GrantBinding {
-                        ordinal: 3,
-                        kind: GrantKind::Foreign,
-                        values: vec!["lib@1/wrapper/Audit".into()],
-                        archive: Some(ObjectRef {
-                            hash: ContentHash([8; 32]),
-                            len: 12,
-                        }),
-                        policy: None,
-                    },
-                ],
-            },
-        };
-        // Independent frame, including two-byte ULEB for the group's length.
-        let mut bytes = b"HIRRECIP\0\x09\0".to_vec();
-        let normal_form = bytes.len();
-        bytes.extend_from_slice(&crate::normal::VERSION.to_le_bytes());
-        bytes.extend_from_slice(b"\x01\x04main\0");
-        let tag = bytes.len();
-        bytes.extend_from_slice(b"\0\x0fapp@1/main/main\0\0");
-        bytes.extend_from_slice(&[1; 32]);
-        bytes.extend_from_slice(&[11; 32]);
-        bytes.push(1);
-        bytes.extend_from_slice(&[2; 32]);
-        let length = bytes.len();
-        bytes.extend_from_slice(&[0xac, 0x02, 2]);
-        for (hash, size) in [(3, 5), (4, 6), (5, 7), (6, 8)] {
-            bytes.extend_from_slice(&[hash; 32]);
-            bytes.push(size);
-        }
-        bytes.push(1);
-        bytes.extend_from_slice(&[9; 32]);
-        bytes.push(13);
-        bytes.extend_from_slice(b"\x01\x0clib@1/native\x04hfl_\0\x01\x06target");
-        bytes.extend_from_slice(&[7; 32]);
-        bytes.extend_from_slice(b"\x0b\x01\x11lib@1/native/open\0\0\x04fn()");
-        bytes.push(2);
-        for (hash, size) in [(7, 11), (8, 12)] {
-            bytes.extend_from_slice(&[hash; 32]);
-            bytes.push(size);
-        }
-        bytes.extend_from_slice(b"\x02\x06runner\x011\x05store\x011");
-        bytes.push(1);
-        bytes.extend_from_slice(&[12; 32]);
-        bytes.extend_from_slice(b"\0\x06target");
-        bytes.extend_from_slice(&9u64.to_le_bytes());
-        bytes.extend_from_slice(&10u64.to_le_bytes());
-        bytes.extend_from_slice(b"\x01\x02\x02\0\x02\x01a\x01b\x03\x0c\x01\x13lib@1/wrapper/Audit");
-        bytes.extend_from_slice(&[8; 32]);
-        bytes.push(12);
-        let decode = |bytes: &[u8]| Recipe::decode(bytes, &Debit::unlimited());
-        assert_eq!(recipe.encode(), bytes);
-        assert_eq!(decode(&bytes), Ok(recipe.clone()));
-        let mut obsolete_body = bytes.clone();
-        obsolete_body[normal_form..normal_form + 2].copy_from_slice(&5u16.to_le_bytes());
-        assert_eq!(
-            decode(&obsolete_body),
-            Err(DecodeError::Unsupported(
-                "recipe normal-form version. Republish from source"
-            ))
-        );
-
-        // Change only the Serve role data. Independently encode each private
-        // member to catch field reordering as well as a dropped address.
-        let mut placed = recipe.clone();
-        let member = |name, value| MemberBinding {
-            identity: Identity::plain(DefPath::from_full(name).unwrap()),
-            address: ContentHash([value; 32]),
-        };
-        placed.exports[0].role = Role::Serve(Serve::Place(Box::new(Placement {
-            registration: member("app@1/main/register", 21),
-            schema: member("app@1/main/schema", 22),
-            factory: member("app@1/main/factory", 23),
-            activation: member("app@1/main/register$pack_place_bind", 24),
-        })));
-        let mut placement = vec![1];
-        for (path, address) in [
-            ("app@1/main/register", 21),
-            ("app@1/main/schema", 22),
-            ("app@1/main/factory", 23),
-            ("app@1/main/register%24pack_place_bind", 24),
-        ] {
-            placement.push(path.len() as u8);
-            placement.extend_from_slice(path.as_bytes());
-            placement.extend_from_slice(&[0, 0]);
-            placement.extend_from_slice(&[address; 32]);
-        }
-        let mut placed_bytes = bytes.clone();
-        placed_bytes.splice(tag..=tag, placement);
-        assert_eq!(placed.encode(), placed_bytes);
-        assert_eq!(decode(&placed_bytes), Ok(placed));
-        placed_bytes[tag] = 2;
-        assert_eq!(
-            decode(&placed_bytes),
-            Err(DecodeError::Unsupported("Serve variant"))
-        );
-
-        // FFI-16: a contained leaf holds its module row in place of the table.
-        let mut contained = recipe.clone();
-        contained.foreign_modules[0].code = ForeignCode::Wasm(ObjectRef {
-            hash: ContentHash([7; 32]),
-            len: 11,
-        });
-        let table = b"hfl_\0\x01\x06target";
-        let at = bytes.windows(table.len()).position(|w| w == table).unwrap() + 4;
-        let mut wasm = bytes.clone();
-        wasm.splice(at..at + 9, [1]);
-        assert_eq!(contained.encode(), wasm);
-        assert_eq!(decode(&wasm), Ok(contained));
-        wasm[at] = 2;
-        assert_eq!(decode(&wasm), Err(invalid("invalid foreign containment")));
-
-        for obsolete in [4, 5, 6, 7, 8] {
-            let mut retired = bytes.clone();
-            retired[9] = obsolete;
-            assert_eq!(
-                decode(&retired),
-                Err(DecodeError::Unsupported("code frame version"))
-            );
-        }
-        let mut extra_archive = recipe.clone();
-        extra_archive.foreign_archives.swap(0, 1);
-        assert_eq!(
-            decode(&extra_archive.encode()),
-            Err(invalid("unordered foreign archives"))
-        );
-
-        let mut redundant = bytes.clone();
-        redundant.splice(length..length + 2, [0xac, 0x82, 0x00]);
-        assert_eq!(decode(&redundant), Err(invalid("invalid unsigned LEB128")));
-        let mut trailing = bytes.clone();
-        trailing.push(0);
-        assert_eq!(
-            decode(&trailing),
-            Err(invalid("trailing normal form bytes"))
-        );
-
-        let mut unordered = recipe.clone();
-        unordered.toolchain.swap(0, 1);
-        assert_eq!(
-            decode(&unordered.encode()),
-            Err(invalid("unordered toolchain packages"))
-        );
-
-        let mut duplicate = recipe;
-        duplicate.bodies[1].body.hash = duplicate.bodies[0].body.hash;
-        assert_eq!(
-            decode(&duplicate.encode()),
-            Err(invalid("unordered body references"))
-        );
-        let budget = DecodeBudget::new(DecodeLimits {
-            bytes: 0,
-            members: usize::MAX,
-            slots: usize::MAX,
-            depth: usize::MAX,
-            deadline: None,
-        });
-        assert_eq!(
-            Recipe::decode(&bytes, &budget.debit()),
-            Err(DecodeError::Limit(DecodeLimit::Bytes))
-        );
-    }
-}
+mod tests;

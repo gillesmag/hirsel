@@ -177,7 +177,7 @@ fn l34_locked_builds_use_the_commit() {
     empty(&law, "s");
     PackageLaw::refuse(
         server.run(&law, &["check", "app", "--frozen"], "s"),
-        "fixture.test/wrap@1 sha256:0964d488f67621104362224e048ed22ec94fe5de0831cf86df2606037a591494 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap)",
+        "fixture.test/wrap@1 sha256:80a83ca8ae0190eecddd2e8c986ee5bf35049e9f947a41480d485b3bafc1e5c5 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap)",
     );
     assert_eq!(server.log(), Vec::<String>::new());
 

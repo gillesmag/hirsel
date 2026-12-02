@@ -125,6 +125,8 @@ pub(in crate::tape) fn check_launch_replay() {
             places_ops: std::ptr::null(),
             place_ops: std::ptr::null(),
             workers: 0,
+            foreign_pins: std::ptr::null(),
+            foreign_pins_len: 0,
             target: View {
                 data: target.as_ptr(),
                 len: target.len(),

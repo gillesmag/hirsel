@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objects": {
-    "33c445152cfe46cb5016a40375e5698cd3b08208816b4e73dc08220dfd373170": "28b52ffda020940400f801000400040415666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c2009000000",
-    "69279c5ce46294235cf79eab9007489a7e32437db4b62c4a7f8c6f1f55ee75ca": "28b52ffda020940400f801000400040415666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c20",
-    "abc434a31e71946befe98fb630609fb6f92e63ee5738ee08ffb56e7fdf13ac50": "28b52ffda020940400",
-    "eeb2669fd9eff46a83f77dda6b1f0766646ad6d4195ebb2aef83f0b61064637a": "28b52ffda020940400440200c4030400040415666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c0104e0a712200200bdff6e1204764201020010204d0000080001001c141d0001"
+    "32477c7d332aeef05355f195d757f8c460621c9719269c54fdfa993f5805559c": "28b52ffda020940400f801000500040415666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c20",
+    "468722a28062e7c2ccc8361164b335977f2f61b786c8e6d17aedb26353b74bdc": "28b52ffda020940400f801000500040415666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c2009000000",
+    "5a871a464deffa3562c62dd4b05a63988413d2f03f63f4c847eb49831a598375": "28b52ffda0209404004c020004040500040415666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a71220010040ef7f0ea20200102055000010200001001b141d0801",
+    "abc434a31e71946befe98fb630609fb6f92e63ee5738ee08ffb56e7fdf13ac50": "28b52ffda020940400"
   },
   "cases": [
     {
@@ -13,7 +13,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "33c445152cfe46cb5016a40375e5698cd3b08208816b4e73dc08220dfd373170",
+      "digest": "468722a28062e7c2ccc8361164b335977f2f61b786c8e6d17aedb26353b74bdc",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -25,12 +25,12 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v4",
+        "name": "package-content-v5",
         "version": 1
       },
       "expected": {
         "status": "decoded",
-        "root": "sha256:8881fd883bb7d9e39eca2e31a40099867f410d0e0ab574f913431ec5a3ffaa9d",
+        "root": "sha256:fefba0f6971485d53fce4bf105c15de8acade18fb3334a0f684115dbad796b6f",
         "bytes": 300064,
         "package": "fixture.test/reviewed@1"
       },
@@ -49,7 +49,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "eeb2669fd9eff46a83f77dda6b1f0766646ad6d4195ebb2aef83f0b61064637a",
+      "digest": "5a871a464deffa3562c62dd4b05a63988413d2f03f63f4c847eb49831a598375",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -61,12 +61,12 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v4",
+        "name": "package-content-v5",
         "version": 1
       },
       "expected": {
         "status": "decoded",
-        "root": "sha256:8881fd883bb7d9e39eca2e31a40099867f410d0e0ab574f913431ec5a3ffaa9d",
+        "root": "sha256:fefba0f6971485d53fce4bf105c15de8acade18fb3334a0f684115dbad796b6f",
         "bytes": 300064,
         "package": "fixture.test/reviewed@1"
       },
@@ -85,7 +85,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "69279c5ce46294235cf79eab9007489a7e32437db4b62c4a7f8c6f1f55ee75ca",
+      "digest": "32477c7d332aeef05355f195d757f8c460621c9719269c54fdfa993f5805559c",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -97,7 +97,7 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v4",
+        "name": "package-content-v5",
         "version": 1
       },
       "expected": {
@@ -132,7 +132,7 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v4",
+        "name": "package-content-v5",
         "version": 1
       },
       "expected": {

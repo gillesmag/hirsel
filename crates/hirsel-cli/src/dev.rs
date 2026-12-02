@@ -110,7 +110,7 @@ fn sources(server: &Path) -> Result<Sources, Error> {
         paths.extend(member.tests.keys().map(|path| directory.join(path)));
         for foreign in member.content.foreign.values() {
             match &foreign.code {
-                hirsel_core_resolve::ForeignCode::Native(archives) => paths.extend(
+                hirsel_core_resolve::ForeignCode::Native { archives, .. } => paths.extend(
                     archives
                         .values()
                         .map(|archive| directory.join(&archive.path)),

@@ -34,7 +34,10 @@ fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
     let leaf = ForeignLeaf {
         module: DefPath::from_full("sqlite@1/native").unwrap(),
         symbols: "hsq_".into(),
-        code: hirsel_core_ir::release_recipe::ForeignCode::Native(vec![]),
+        code: hirsel_core_ir::release_recipe::ForeignCode::Native {
+            thread: hirsel_core_ids::ForeignThread::Any,
+            targets: vec![],
+        },
         functions: vec![],
     };
     let mut staged = LinkArchives::default();
