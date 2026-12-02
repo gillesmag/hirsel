@@ -37,3 +37,5 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
         _ => Error(Exit(status: 2)),
     }
 }
+// expect: returned
+// stop log: dropped task spawned at app@1/@module/main/step-shared.hirsel:25:21 failed: OutOfTime at app@1/@module/main/step-shared.hirsel:15:17

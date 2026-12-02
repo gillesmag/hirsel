@@ -171,6 +171,9 @@ def check_event_order(args, work):
             ran = evaluator.evaluate(inputs, 'app@1/main/main', program_entry=True, events=True)
             report = json.loads(ran.stdout)
             oracle = re.search(r'// expect: (Deadlock|returned)(?: stdout=(\S*))?', text)
+            # The native launcher sends runtime diagnostics to fd 2 alongside guest stderr.
+            stop_log = b''.join(line.removeprefix('// stop log: ').encode() + b'\n'
+                                for line in text.splitlines() if line.startswith('// stop log: '))
             stopped = oracle is not None and oracle.group(1) == 'Deadlock'
             outcome = {'kind': 'stopped', 'name': 'Deadlock'} if stopped else {'kind': 'returned', 'values': [1]}
             if report.get('outcome') != outcome:
@@ -272,7 +275,7 @@ def check_event_order(args, work):
                     failures.append(f'{fixture.stem}/{backend}: run did not end')
                     continue
                 code = 102 if stopped else 0
-                stderr = b'run stop: Deadlock\n' if stopped else b''
+                stderr = b'run stop: Deadlock\n' if stopped else stop_log
                 if native.returncode != code or native.stderr != stderr:
                     failures.append(f'{fixture.stem}/{backend}: native exit {native.returncode} {native.stderr!r}')
                     continue
@@ -282,7 +285,7 @@ def check_event_order(args, work):
                 stdout = bytes(report['stdout'])
                 if oracle and stdout != (oracle.group(2) or '').encode():
                     failures.append(f'{fixture.stem}: stdout {stdout!r}, expected {oracle.group(2)!r}')
-                elif stdout != native.stdout or bytes(report['stderr']) != native.stderr:
+                elif stdout != native.stdout or bytes(report['stderr']) + stop_log != native.stderr:
                     failures.append(f'{fixture.stem}/{backend}: output evaluator {stdout!r}, native {native.stdout!r}')
                 elif got != expected:
                     at = next((i for i, (a, b) in enumerate(zip(got, expected)) if a != b), min(len(got), len(expected)))
