@@ -38,6 +38,16 @@ fn emit_caller(
     index: usize,
     definitions: &mut Definitions,
 ) -> Vec<u8> {
+    emit_cranelift_or_llvm(module, llvm, index, NATIVE_TARGET, definitions)
+}
+
+fn emit_cranelift_or_llvm(
+    module: &c::Module,
+    llvm: bool,
+    index: usize,
+    target: &str,
+    definitions: &mut Definitions,
+) -> Vec<u8> {
     let symbols = module.link_symbols();
     if llvm {
         hirsel_llvm_lazy::core::emit_instance(
@@ -57,7 +67,7 @@ fn emit_caller(
             &symbols,
             &hirsel_core_layout::compute(&module.types).unwrap(),
             &Options {
-                target: NATIVE_TARGET,
+                target,
                 optimize: false,
                 debug_lines: false,
             },
@@ -242,5 +252,48 @@ fn shared_cleanup_runs_the_native_memory_corpus() {
                 run_sample_with_refusals(&image, source, false);
             }
         }
+    }
+}
+
+// A caller renames its cleanup placeholders after emission. On Mach-O every
+// global carries the format's `_` prefix, so a rename that drops it leaves an
+// import no keyed cleanup object defines (the Apple static library refused
+// `hirsel.core.clean.*` as an unlisted import).
+#[test]
+fn cleanup_imports_name_their_keyed_definitions_on_mach_o() {
+    let source = include_str!("../../../hirsel-core-ir/samples/cleanup.core");
+    let module = text::parse(source).unwrap();
+    let mut definitions = Definitions::default();
+    let caller =
+        emit_cranelift_or_llvm(&module, false, 0, "aarch64-apple-darwin", &mut definitions);
+    let defined: BTreeSet<String> = definitions
+        .objects
+        .values()
+        .flat_map(|bytes| {
+            let file = object::File::parse(&**bytes).unwrap();
+            file.symbols()
+                .filter(|symbol| symbol.is_definition())
+                .filter_map(|symbol| symbol.name().ok().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let file = object::File::parse(&*caller).unwrap();
+    let imports: Vec<String> = file
+        .symbols()
+        .filter(|symbol| symbol.is_undefined())
+        .filter_map(|symbol| symbol.name().ok().map(str::to_owned))
+        .filter(|name| {
+            definitions
+                .requested
+                .iter()
+                .any(|key| name.ends_with(&key.to_string()))
+        })
+        .collect();
+    assert!(!imports.is_empty(), "the caller imports no shared cleanup");
+    for name in &imports {
+        assert!(
+            defined.contains(name),
+            "no keyed cleanup object defines {name}"
+        );
     }
 }

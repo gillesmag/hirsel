@@ -25,12 +25,12 @@ PACKAGE = '''pkg_v1.Package(
               ("ingress_fixture.hirsel", "ingress_fixture")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks, Telemetry])),
         ("runner", Path(
             package: "runner",
             major: 1,
             path: "../runner",
-            authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
+            authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred, Telemetry],
         )),
     ],
 )
@@ -71,8 +71,9 @@ def export(compiler, package, output):
             [compiler, "sdk", "swift", app, "--libraries", libraries,
              "--store", workspace / "compiler-store", '--set', 'build.root_limit=1073741824',
              "-o", output / package],
-            # A scratch package cache: build actions have no HOME.
-            env={**os.environ, "XDG_CACHE_HOME": str(workspace / "cache")},
+            # Scratch package cache and store-key state: build actions have no HOME.
+            env={**os.environ, "XDG_CACHE_HOME": str(workspace / "cache"),
+                 "XDG_STATE_HOME": str(workspace / "state")},
             check=True,
         )
     kernel, = output.glob("hirsel-client-*")

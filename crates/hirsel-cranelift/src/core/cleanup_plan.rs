@@ -250,14 +250,19 @@ impl Graph {
 /// definition.
 pub(super) struct Names(Vec<(Slot, String)>);
 impl Names {
+    /// Rename in place. `Object::add_symbol` mangles a name only when the
+    /// symbol is added, so the format's global prefix (Mach-O's `_`) is
+    /// applied here, as it is for the keyed cleanup object that defines it.
     pub fn apply(self, product: &mut cranelift_object::ObjectProduct) {
+        let prefix = product.object.mangling().global_prefix();
         for ((namespace, index), name) in self.0 {
             let symbol = if namespace == 0 {
                 product.function_symbol(FuncId::from_u32(index))
             } else {
                 product.data_symbol(DataId::from_u32(index))
             };
-            product.object.symbol_mut(symbol).name = name.into_bytes();
+            product.object.symbol_mut(symbol).name =
+                prefix.into_iter().chain(name.into_bytes()).collect();
         }
     }
 }
