@@ -36,7 +36,7 @@ phase=checkout
 run_tmp=
 finish() {
   local status=$?
-  python3 "$checkout/core/tools/vopr_nightly_receipt.py" "$run" "$manifest" "$commit" "$phase" "$status" \
+  python3 "$checkout/core/tools/vopr_nightly_receipt.py" "$run" "$manifest" "$commit" "$phase" "$status" "$scratch" \
     || status=$?
   rm -rf -- "${scratch:-}" "${run_tmp:-}"
   exit "$status"
@@ -174,10 +174,6 @@ for name in "${!groups[@]}"; do
   # shellcheck disable=SC2086 # one word per batch profile
   "${paths[0]}" coverage merge ${groups[$name]} -o "$run/coverage/$name" >/dev/null \
     || echo "coverage ${name%.json}: merge failed" >&2
-done
-for tape in "$scratch"/*.tapes/*.tape; do
-  mkdir -p "$run/tapes"
-  cp -p -- "$tape" "$run/tapes/"
 done
 # A 75 means the sweep stopped before a batch or Boat deferred one. Batches that
 # swept seeds still make a complete night; without one the night says it never ran.

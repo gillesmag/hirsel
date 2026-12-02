@@ -240,7 +240,7 @@ def append_once(path, receipt):
     return receipt["status"]
 
 
-def finish(run, manifest, commit, phase, status):
+def finish(run, manifest, commit, phase, status, scratch=None):
     evidence = summarize(run, manifest, commit)
     focused = (run / "focused").exists()
     negative_passed = {row["oracle"] for row in evidence["negative_controls"] if row["rejected"] is True}
@@ -251,7 +251,7 @@ def finish(run, manifest, commit, phase, status):
                       if probe.get("severity") is not None)
         try:
             group_status = publish(run, require_canary=True, probe_reds=probe_reds,
-                                   not_run=phase == "sweep-not-run")
+                                   not_run=phase == "sweep-not-run", scratch=scratch, manifest=manifest)
             if phase == "finished" and group_status in (0, 3):
                 marker = "focused-complete" if focused else "complete"
                 (run / marker).touch()
@@ -285,5 +285,6 @@ def finish(run, manifest, commit, phase, status):
 
 
 if __name__ == "__main__":
-    run, manifest, commit, phase, status = sys.argv[1:]
-    sys.exit(finish(Path(run), Path(manifest), commit, phase, int(status)))
+    run, manifest, commit, phase, status, *scratch = sys.argv[1:]
+    tape_source = Path(scratch[0]) if scratch and scratch[0] else None
+    sys.exit(finish(Path(run), Path(manifest), commit, phase, int(status), tape_source))

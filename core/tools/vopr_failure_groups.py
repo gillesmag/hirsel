@@ -2,11 +2,15 @@
 
 from collections import Counter
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import sys
+import tempfile
 
 from sim_campaign import CANARY
 
@@ -67,7 +71,38 @@ def expected_canary(row):
             and not any(key in row for key in ("recorded_run", "tape_divergence", "timed_out")))
 
 
-def publish(run, *, require_canary=False, probe_reds=(), not_run=False):
+def copy_artifact(source, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+        staged = Path(staging) / destination.name
+        shutil.copy2(source, staged)
+        staged.replace(destination)
+
+
+def retain_tape(run, receipt, name, scratch):
+    if not isinstance(name, str) or Path(name).name != name or not name.endswith(".tape"):
+        raise ValueError(f"{receipt.name}: invalid tape name {name!r}")
+    batch = receipt.name.removesuffix(".jsonl.gz")
+    relative = Path("tapes") / batch / name
+    source = scratch / f"{batch}.tapes" / name
+    if source.stat().st_size == 0:
+        raise ValueError(f"{source}: empty tape")
+    (run / "tapes").mkdir(mode=0o700, exist_ok=True)
+    copy_artifact(source, run / relative)
+    return relative.as_posix()
+
+
+def replay_hint(run, tape, recording):
+    with recording.open("rb") as executable:
+        digest = hashlib.file_digest(executable, "sha256").hexdigest()
+    image = run / "tapes" / "images" / digest
+    if not image.is_file():
+        copy_artifact(recording, image)
+    return shlex.join(["env", "-i", str(image.resolve()), "--hirsel-replay-recording",
+                       "same", str((run / tape).resolve())]) + " </dev/null"
+
+
+def publish(run, *, require_canary=False, probe_reds=(), not_run=False, scratch=None, manifest=None):
     """Write all failure groups. Exit 2 for an unverified sweep, 75 when Boat deferred
     every batch or the sweep dispatched none (`not_run`), 3 for preparation reds."""
     previous = set()
@@ -84,6 +119,7 @@ def publish(run, *, require_canary=False, probe_reds=(), not_run=False):
     canary_ok = not require_canary or bool(batches) or not_run
     deferrals = 0
     empty_batches = []
+    artifact_error = False
     for receipt in receipts:
         canary = []
         rows = list(result_rows(receipt))
@@ -99,11 +135,22 @@ def publish(run, *, require_canary=False, probe_reds=(), not_run=False):
             if row.get("status", 0) or (row.get("kind") and row["kind"] != "prepare_skip"):
                 key = group(row)
                 counts[key] += 1
-                samples.setdefault(key, {"receipt": receipt.name, "build": row.get("build"),
-                                         "digest": row.get("digest"), "seed": row.get("seed")})
-                for field in ("reason", "sem8_tape", "sem8_tape_error"):
+                sample = {"receipt": receipt.name, "build": row.get("build"),
+                          "digest": row.get("digest"), "seed": row.get("seed")}
+                for field in ("reason", "sem8_tape_error"):
                     if field in row:
-                        samples[key].setdefault(field, row[field])
+                        sample[field] = row[field]
+                if "sem8_tape" in row:
+                    try:
+                        if scratch is None:
+                            raise ValueError("the tape source is required")
+                        sample["sem8_tape"] = retain_tape(run, receipt, row["sem8_tape"], scratch)
+                    except (OSError, ValueError) as error:
+                        artifact_error = True
+                        sample["sem8_tape_error"] = str(error)
+                        print(f"{receipt}: could not retain tape: {error}", file=sys.stderr)
+                if key not in samples or ("sem8_tape" in sample and "sem8_tape" not in samples[key]):
+                    samples[key] = sample
         # A deferred batch ran seed 0 only; its canary seeds were never dispatched.
         if require_canary and receipt.suffix == ".gz" and not batch_deferred:
             if not has_seed_results(rows):
@@ -144,13 +191,31 @@ def publish(run, *, require_canary=False, probe_reds=(), not_run=False):
                 key = row["oracle"], "negative_control_red", None
                 counts[key] = 1
                 samples[key] = {"receipt": negatives.name, "seed": None, "exit_status": row["exit_status"]}
+    recordings = None
     output = run / "failure-groups.tmp"
     with output.open("w") as report:
-        for key in counts:
+        for key, sample in samples.items():
+            if tape := sample.get("sem8_tape"):
+                try:
+                    if recordings is None:
+                        recordings = ({law["law"]: law.get("recording") for law in json.loads(manifest.read_text())}
+                                      if manifest is not None else {})
+                    recording = recordings.get(key[0])
+                    if recording is None:
+                        raise ValueError("missing recording image")
+                    sample["tape_replay_hint"] = replay_hint(run, tape, manifest.parent / recording)
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    artifact_error = True
+                    sample["tape_replay_hint_error"] = str(error)
+                    print(f"{key[0]} seed {sample['seed']}: could not generate a replay hint: {error}",
+                          file=sys.stderr)
             print(json.dumps({"group": key, "new": key not in previous, "count": counts[key],
-                              **samples[key]}), file=report)
+                              **sample}), file=report)
     output.replace(run / "failure-groups.jsonl")
-    if not canary_ok:
+    for (law, _, _), sample in samples.items():
+        if hint := sample.get("tape_replay_hint"):
+            print(f"{law} seed {sample['seed']}: replay with {hint}", file=sys.stderr)
+    if not canary_ok or artifact_error:
         return 2
     if empty_batches:
         print(f"{run}: {len(empty_batches)} batch(es) returned no seeded results", file=sys.stderr)

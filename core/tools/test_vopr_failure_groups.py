@@ -1,9 +1,12 @@
 """Run with python3 core/tools/test_vopr_failure_groups.py."""
+from contextlib import redirect_stderr
+import gzip
 import importlib.machinery
 import importlib.util
-import gzip
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -264,54 +267,84 @@ class Coverage(unittest.TestCase):
         law_script = f"""#!{python}
 import os, sys
 if len(sys.argv) >= 4 and sys.argv[1] == "--hirsel-replay-recording":
+    if not {{recording}}:
+        sys.exit("the normal build cannot replay")
+    if "HIRSEL_RECORD" in os.environ or sys.stdin.read():
+        sys.exit("replay inherited live inputs")
     data = open(sys.argv[3], "rb").read()
-    sys.exit(0 if data.startswith(b"TAPE:") else 1)
+    if sys.argv[2] != "same" or data not in (b"TAPE:1", b"TAPE:2", b"TAPE:3"):
+        sys.exit("wrong tape or replay mode")
+    print("sealed " + data.decode())
+    sys.exit(0)
 seed = int(os.environ["HIRSEL_TEST_SIM_SEED"])
 record = os.environ.get("HIRSEL_RECORD")
 if record:
     with open(record, "wb") as out:
         out.write(f"TAPE:{{seed}}".encode())
-if seed == 2:
+if seed == 3 or (seed == 2 and not record):
     sys.stderr.write(f'Fail("sim.history violation seed={{seed}} class=output-gate expected=7 observed=5") at std@1/sim/history.hirsel:153:5\\n')
     sys.exit(101)
 """
         with tempfile.TemporaryDirectory() as held:
-            root = Path(held)
-            for name in ("law-bin", "law-rec"):
+            root = Path(held) / "scratch"
+            root.mkdir()
+            run = Path(held) / "night's results"
+            run.mkdir()
+            law = "runner@1/runner/test_sim_release_uses_strongest"
+            for name, recording in (("law-bin", False), ("law-rec", True)):
                 script = root / name
-                script.write_text(law_script)
+                script.write_text(law_script.replace("{recording}", repr(recording)))
                 script.chmod(0o755)
             dispatcher = root / "dispatcher"
             dispatcher.write_text(DISPATCHER.format(python=python))
             dispatcher.chmod(0o755)
-            (root / "manifest.json").write_text(json.dumps([
-                {"law": "runner@1/runner/test_sim_release_uses_strongest",
-                 "executable": "law-bin", "recording": "law-rec", "seeds": 2},
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps([
+                {"law": law, "build": "test-revision", "executable": "law-bin",
+                 "recording": "law-rec", "seeds": 3},
             ]))
-            ran = subprocess.run([str(SIM_CAMPAIGN_PATH), "batch", "night", str(root / "manifest.json"),
+            ran = subprocess.run([str(SIM_CAMPAIGN_PATH), "batch", "night", str(manifest),
                                   "--ledger", str(root / "seeds.sqlite"), "--results", str(root / "night.jsonl"),
                                   "--dispatcher", str(dispatcher)],
                                  cwd=root, capture_output=True, text=True)
             self.assertEqual(ran.returncode, 1, ran.stderr)
             rows = [json.loads(line) for line in (root / "night.jsonl").read_text().splitlines()]
             self.assertEqual([(row["seed"], row["status"], row["failure_class"]) for row in rows],
-                             [(1, 0, None), (2, 101, "history:output-gate")])
-            self.assertNotIn("sem8_tape", rows[0])
-            tape_name = rows[1]["sem8_tape"]
+                             [(1, 0, None), (2, 101, "history:output-gate"), (3, 101, "history:output-gate")])
+            self.assertEqual(rows[0]["tape_replay"]["stdout"], "sealed TAPE:1\n")
+            self.assertIn("sem8_tape_error", rows[1])
+            tape_name = rows[2]["sem8_tape"]
             tapes = root / "night.tapes"
             self.assertEqual(sorted(p.name for p in tapes.iterdir()), [tape_name])
-            self.assertEqual((tapes / tape_name).read_bytes(), b"TAPE:2")
-            with gzip.open(root / "night.jsonl.gz", "wt") as stream:
+            self.assertEqual((tapes / tape_name).read_bytes(), b"TAPE:3")
+            batch = run / "night.jsonl.gz"
+            with gzip.open(batch, "wt") as stream:
+                print(json.dumps(rows[0]), file=stream)
+            healthy = io.StringIO()
+            with redirect_stderr(healthy):
+                self.assertEqual(publish(run, scratch=root, manifest=manifest), 0)
+            self.assertEqual(healthy.getvalue(), "")
+            self.assertFalse((run / "tapes").exists())
+
+            with gzip.open(batch, "wt") as stream:
                 for row in rows:
                     print(json.dumps(row), file=stream)
-            self.assertEqual(publish(root), 0)
-            groups = [json.loads(line) for line in (root / "failure-groups.jsonl").read_text().splitlines()]
-            self.assertEqual(len(groups), 1)
-            self.assertEqual(groups[0]["group"], [
-                "runner@1/runner/test_sim_release_uses_strongest", "seed_red", "history:output-gate"
-            ])
-            self.assertEqual(groups[0]["seed"], 2)
-            self.assertEqual(groups[0]["sem8_tape"], tape_name)
+            failures = io.StringIO()
+            with redirect_stderr(failures):
+                self.assertEqual(publish(run, scratch=root, manifest=manifest), 0)
+            shutil.rmtree(root)
+            incident = json.loads((run / "failure-groups.jsonl").read_text())
+            self.assertEqual(incident["group"], [law, "seed_red", "history:output-gate"])
+            self.assertEqual((incident["build"], incident["seed"], incident["count"]), ("test-revision", 3, 2))
+            self.assertNotIn("sem8_tape_error", incident)
+            self.assertEqual((run / incident["sem8_tape"]).read_bytes(), b"TAPE:3")
+            command = incident["tape_replay_hint"]
+            self.assertIn(f"{law} seed 3: replay with {command}", failures.getvalue().splitlines())
+            replayed = subprocess.run(command, shell=True, cwd=held, input="live input",
+                                      env={**os.environ, "HIRSEL_RECORD": "unexpected.tape"},
+                                      capture_output=True, text=True)
+            self.assertEqual(replayed.returncode, 0, replayed.stderr)
+            self.assertEqual(replayed.stdout, "sealed TAPE:3\n")
 
 
 class Preparation(unittest.TestCase):
