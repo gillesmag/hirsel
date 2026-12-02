@@ -16,38 +16,54 @@ pub const HEADER: usize = 8 + 4 * 11;
 /// The bytes of one import word: site, import, addend.
 const WORD: usize = 4 + 4 + 8;
 
-/// The longest `#!` line Linux reads (`BINPRM_BUF_SIZE`), its newline included.
-pub const LINE: usize = 256;
+const LAUNCHER: &[u8] = b"#!/bin/sh\n# hirsel slab ";
+const OFFSET_LEN: usize = 8;
+pub const SCRIPT_HEADER: usize = LAUNCHER.len() + OFFSET_LEN + 1;
 
-/// The `#!` line that makes a delivered image a script of the slab host at `host`:
-/// executing the file runs `host <file> <arguments>`. None when the line would be
-/// longer than [`LINE`], which the kernel refuses to run.
-pub fn script_line(host: &[u8]) -> Option<Vec<u8>> {
-    let mut line = b"#!".to_vec();
-    line.extend_from_slice(host);
-    line.push(b'\n');
-    (line.len() <= LINE && !host.contains(&b'\n') && !host.contains(&b' ')).then_some(line)
+/// A shell launcher for an absolute host path. The path is one literal word
+/// even when it contains spaces, quotes or newlines. Only the fixed interpreter
+/// path goes on the kernel's shebang line.
+pub fn script_prefix(host: &[u8]) -> Vec<u8> {
+    let mut command = b"exec '".to_vec();
+    for &byte in host {
+        if byte == b'\'' {
+            command.extend_from_slice(b"'\\''");
+        } else {
+            command.push(byte);
+        }
+    }
+    command.extend_from_slice(b"' \"$0\" \"$@\"\n");
+    let offset = SCRIPT_HEADER + command.len();
+    let mut prefix = LAUNCHER.to_vec();
+    prefix.extend_from_slice(format!("{offset:08x}\n").as_bytes());
+    prefix.extend_from_slice(&command);
+    prefix
 }
 
-/// Where the image of a delivered script whose first bytes are `prefix` starts:
-/// after its `#!` line, when the image there is a slab image.
-pub fn image_start(prefix: &[u8]) -> Option<usize> {
-    let line = prefix.strip_prefix(b"#!")?;
-    let end = 2 + line.iter().take(LINE - 2).position(|&b| b == b'\n')? + 1;
-    (prefix.get(end..end + 8)? == MAGIC).then_some(end)
+/// Read the payload offset without scanning the shell command or its path.
+pub fn script_offset(prefix: &[u8]) -> Option<usize> {
+    let field = prefix.strip_prefix(LAUNCHER)?.get(..OFFSET_LEN + 1)?;
+    let digits = std::str::from_utf8(field.strip_suffix(b"\n")?).ok()?;
+    let offset = usize::from_str_radix(digits, 16).ok()?;
+    (offset >= SCRIPT_HEADER).then_some(offset)
 }
 
-/// Where the launch section lies in a delivered script whose first
-/// `LINE + HEADER` bytes (or all, when it is shorter) are `prefix`; None when it
-/// is not a slab script.
-pub fn launch_range(prefix: &[u8]) -> Option<std::ops::Range<u64>> {
-    let start = image_start(prefix)?;
-    let header = prefix.get(start..start + HEADER)?;
+/// Where the slab image inside the delivered script starts.
+pub fn image_start(script: &[u8]) -> Option<usize> {
+    let start = script_offset(script)?;
+    script.get(start..)?.starts_with(&MAGIC).then_some(start)
+}
+
+/// Where the launch section lies, given the image header and file offset.
+pub fn launch_range(header: &[u8; HEADER], start: u64) -> Option<std::ops::Range<u64>> {
+    if !header.starts_with(&MAGIC) {
+        return None;
+    }
     let word = |i: usize| {
         let at = 8 + 4 * i;
         u64::from(u32::from_le_bytes(header[at..at + 4].try_into().unwrap()))
     };
-    let at = (start + HEADER) as u64 + (4..10).map(word).sum::<u64>();
+    let at = start + HEADER as u64 + (4..10).map(word).sum::<u64>();
     Some(at..at + word(10))
 }
 

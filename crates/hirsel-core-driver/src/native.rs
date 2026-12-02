@@ -1161,7 +1161,7 @@ fn link_objects(
     let bind = |key| crate::store::remote::bind(options, key);
     let link_key = match (&assembly, &slab) {
         (Some(assembly), _) => assembly.key(options)?,
-        (None, Some(line)) => bind(key("hirsel.core-slab.v1", &(build, entry_plan, line))?),
+        (None, Some(prefix)) => bind(key("hirsel.core-slab.v1", &(build, entry_plan, prefix))?),
         (None, None) => bind(key("hirsel.core-executable.v11", &(build, entry_plan))?),
     };
     let slot_key = options.slot_key(link_key)?;
@@ -1215,14 +1215,14 @@ fn link_objects(
     };
     let (binary, linked) = if let Some(binary) = cached {
         (binary, false)
-    } else if let Some(line) = &slab {
+    } else if let Some(prefix) = &slab {
         let _phase = crate::meter::trace::span("executable link");
         let _timing = crate::meter::law_report::span("link");
         let compiled = objects.iter().filter(|o| o.compiled).count();
         let ids = (sources_digest, address, build);
         let (sources, revisions) = (sources()?, revisions()?);
         let script = match slab::link(
-            line,
+            prefix,
             entry_plan,
             objects,
             options,

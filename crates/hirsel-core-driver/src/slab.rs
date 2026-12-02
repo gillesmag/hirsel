@@ -3,8 +3,8 @@
 //! A pure development program on its own Linux host without an assembly record
 //! needs no link editor. `module_link` places its objects and entry object into one slab
 //! image of two bands, binding every name the objects do not define to the slab
-//! host by name. The delivered file is a script whose `#!` line names the host:
-//! executing it runs `HOST SCRIPT ARGS...`, and the host maps the image, binds its
+//! host by name. The delivered script uses a fixed shell interpreter and execs
+//! `HOST SCRIPT ARGS...`. The host maps the image, binds its
 //! imports and runs its `main` (`hirsel_pack::slab_host`). Under CS-1 a slab
 //! program owes an executable's observable behaviour, not its bytes.
 //!
@@ -101,7 +101,7 @@ pub(super) fn runs(
         && plan.runs_in_slab()
 }
 
-/// The `#!` line of every script this build delivers: the path of its slab host,
+/// The launcher prefix of every script this build delivers, naming its slab host,
 /// linked first when the store holds none under its key. None when the runtime
 /// archive defines no host start, so this build links an executable.
 pub(super) fn host(
@@ -120,13 +120,7 @@ pub(super) fn host(
         ),
     )?;
     let path = store.root().join("slab").join(key.to_string());
-    let line =
-        hirsel_mod::slab::script_line(path.as_os_str().as_encoded_bytes()).ok_or_else(|| {
-            NativeStop::Link(format!(
-                "the slab host path {} does not fit a #! line",
-                path.display()
-            ))
-        })?;
+    let prefix = hirsel_mod::slab::script_prefix(path.as_os_str().as_encoded_bytes());
     // One link per host and process; another process's link of the same host
     // writes the same bytes by the same rename. The set holds the keys whose
     // runtime defines no host start, read once per process.
@@ -134,7 +128,7 @@ pub(super) fn host(
         std::sync::Mutex::new(std::collections::BTreeSet::new());
     let mut startless = LINKING.lock().unwrap_or_else(|e| e.into_inner());
     if path.is_file() {
-        return Ok(Some(line));
+        return Ok(Some(prefix));
     }
     if startless.contains(&key) {
         return Ok(None);
@@ -169,7 +163,7 @@ pub(super) fn host(
     let bytes = std::fs::read(&output)?;
     std::fs::create_dir_all(path.parent().expect("a host has a directory"))?;
     crate::executable::write(&path, &bytes, 0o755)?;
-    Ok(Some(line))
+    Ok(Some(prefix))
 }
 
 /// Every global the runtime archive `archive` defines under the runtime's
@@ -190,10 +184,10 @@ pub(super) fn runtime_names(archive: &[u8]) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// The script of the program `entry` starts: the host's `line`, then the slab
+/// The script of the program `entry` starts: the host's launcher prefix, then the slab
 /// image of `entry` and `members`.
 fn script(
-    line: &[u8],
+    prefix: &[u8],
     target: &str,
     entry: &[u8],
     members: &link_input::Members,
@@ -224,17 +218,17 @@ fn script(
     }
     let image = hirsel_native_link::module_link::link_slab(target, &objects, launch)
         .map_err(|e| NativeStop::Link(format!("slab link: {e}")))?;
-    let mut script = line.to_vec();
+    let mut script = prefix.to_vec();
     script.extend_from_slice(&image.encode());
     Ok(script)
 }
 
 /// The script of the development program `entry_plan` starts, from `objects`, run
-/// by the slab host `line`. `Err` names the objects whose stored bytes failed their
+/// by the slab host named in `prefix`. `Err` names the objects whose stored bytes failed their
 /// check.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link(
-    line: &[u8],
+    prefix: &[u8],
     entry_plan: &crate::native_entry::Plan<'_>,
     objects: &[ObjectProduct],
     options: &NativeOptions,
@@ -274,5 +268,5 @@ pub(super) fn link(
             )
             .map_err(|error| NativeStop::Link(format!("entry object: {error}")))?
     };
-    script(line, &options.target, &entry, &members).map(Ok)
+    script(prefix, &options.target, &entry, &members).map(Ok)
 }

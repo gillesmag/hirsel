@@ -1,6 +1,6 @@
 //! The slab host's process entry (Gavel CS-3). A development program is a slab image,
-//! not an executable: a script whose `#!` line names this host, so executing it runs
-//! `HOST SCRIPT ARGS...`. The host maps the image after that line, binds its imports
+//! delivered as a script that execs `HOST SCRIPT ARGS...`. The host maps the image
+//! at the offset recorded by the launcher prefix and binds its imports
 //! to this host's own definitions and runs the image's `main` as an executable would
 //! run it, with `ARGS` and the script's path as its name. The host's generated
 //! `main` passes the table of names it defines, sorted by name.

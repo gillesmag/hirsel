@@ -226,10 +226,7 @@ genrule(
     cmd = WORK_SH + """
         cp -RL "$SRCDIR/source" "$work/source"
         export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
-        # Cranelift embeds the slab host's absolute path in the test executable's shebang.
-        test_cache=`mktemp -d /tmp/hirsel-vector.XXXXXX`
-        trap 'rm -rf "$work" "$test_cache"' EXIT
-        XDG_CACHE_HOME="$test_cache" "$(location :native-tools)/hirsel" test "$work/source" \
+        "$(location :native-tools)/hirsel" test "$work/source" \
             --backend cranelift,llvm --store "$work/store"
         "$(location :native-tools)/hirsel" build "$work/source" --release \
             --grant Clock --grant Stdout --set build.root_limit=268435456 \

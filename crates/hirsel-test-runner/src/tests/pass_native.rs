@@ -162,6 +162,57 @@ fn prog4_independent_runs_limits_and_outcomes_cranelift() {
 }
 #[test]
 #[ignore = "explicit native integration target"]
+fn slab_program_runs_from_a_deep_store() {
+    use hirsel_core_layout::ObjectFormat;
+    use std::{fs, process::Command};
+
+    match hirsel_core_driver::host::HOST_TARGET.object_format() {
+        ObjectFormat::Elf => {}
+        ObjectFormat::MachO => return,
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    let segment = "store directory's $data\n".repeat(4);
+    options.cas = dir.path().join(&segment).join(&segment).join(&segment);
+    assert!(options.cas.as_os_str().len() > 256);
+    options.output = dir.path().join("slab program");
+    let source = r#"
+pub fn main(arguments: Args) -> Result[(), Exit] {
+    let Some(first) = args.get(arguments, 0) else { return Error(Exit(status: 8)) }
+    let Some(second) = args.get(arguments, 1) else { return Error(Exit(status: 8)) }
+    if args.len(arguments) == 2 && first == "arg with spaces" && second == "second" {
+        Error(Exit(status: 7))
+    } else {
+        Error(Exit(status: 8))
+    }
+}
+"#;
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut request = prog4_request(source, dir.path());
+    request.entry = Some(entry.clone());
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let built = product.build(&entry, &options).unwrap();
+    let script = fs::read(&built.executable).unwrap();
+    assert!(script.iter().position(|&b| b == b'\n').unwrap() < 127);
+    assert!(hirsel_mod::slab::image_start(&script).is_some());
+    assert!(hirsel_launch::is_executable(
+        &fs::File::open(&built.executable).unwrap()
+    ));
+    let run = Command::new(&built.executable)
+        .current_dir(dir.path())
+        .args(["arg with spaces", "second"])
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(7), "{:?}", run.stderr);
+    assert!(run.stdout.is_empty());
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
 fn prog4_independent_runs_limits_and_outcomes_llvm() {
     if reexec_with_closed_loader(concat!(
         module_path!(),

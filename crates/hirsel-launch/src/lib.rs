@@ -105,13 +105,25 @@ fn launch_data<T>(
     executable: &std::fs::File,
     read: impl FnOnce(&[u8]) -> Option<T>,
 ) -> io::Result<Option<T>> {
-    // A development slab script (Gavel CS-3) carries the section in its
-    // image's own layout; the slab host its `#!` line names runs it.
-    let mut prefix = [0; hirsel_mod::slab::LINE + hirsel_mod::slab::HEADER];
-    let got = std::os::unix::fs::FileExt::read_at(executable, &mut prefix, 0)?;
-    if let Some(range) = hirsel_mod::slab::launch_range(&prefix[..got]) {
+    use hirsel_mod::slab;
+    use std::os::unix::fs::FileExt as _;
+
+    // A development slab script carries the launch section in its image.
+    let mut prefix = [0; slab::SCRIPT_HEADER];
+    let got = executable.read_at(&mut prefix, 0)?;
+    if let Some(offset) = slab::script_offset(&prefix[..got]) {
+        let mut header = [0; slab::HEADER];
+        executable.read_exact_at(&mut header, offset as u64)?;
+        let Some(range) = slab::launch_range(&header, offset as u64) else {
+            return Ok(None);
+        };
+        if range.end > executable.metadata()?.len() {
+            return Err(io::Error::other(
+                "slab launch section extends past the image",
+            ));
+        }
         let mut data = vec![0; (range.end - range.start) as usize];
-        std::os::unix::fs::FileExt::read_exact_at(executable, &mut data, range.start)?;
+        executable.read_exact_at(&mut data, range.start)?;
         return Ok(read(&data));
     }
     let cache = ReadCache::new(executable);
