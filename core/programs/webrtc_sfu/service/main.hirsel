@@ -115,7 +115,7 @@ fn zeros(n: u64) -> Bytes {
 
 // ---- The room place ----
 type Operated: send {
-    config: runner.PlaceConfig[Knock, (), Door],
+    config: runner.PlaceConfig[Knock, (), Door, ()],
     stop: Receiver[()],
     status: Latest[runner.Status]
 }
@@ -127,7 +127,7 @@ fn run_place(take o: Operated) -> Result[runner.Ended, runner.StartError] waits 
 
 fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen: Addr, owners: u64,
     take origin: std.http_origin.OriginPolicy, rooms: u64, take seats: Sender[runner.RoomHandle],
-    trace_sink: Telemetry) -> runner.PlaceConfig[Knock, (), Door] {
+    trace_sink: Telemetry) -> runner.PlaceConfig[Knock, (), Door, ()] {
     let mut session = runner.wire_defaults(262144u64, take origin)
     session.n_pool = 33554432u64
     session.local_members = rooms

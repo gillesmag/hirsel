@@ -529,7 +529,7 @@ fn holds_challenge(d: Dns) -> bool {
 
 // ---- the Place under the harness ----
 type Demo: send {
-    config: runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed],
+    config: runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed, ()],
     stop: Receiver[()],
     status: Latest[runner.Status],
     watch: Sender[Receiver[runner.Phase]]
@@ -550,7 +550,7 @@ type Running {
 fn settings_over(take backing: runner.Backing, sizes: store.Settings, c: Clock, r: Random,
     tasks: Tasks, n: Net, carrier: Sender[certs.Exchange], dns: Sender[certs.DnsExchange],
     config: certs.Config, stream: u64, trace_sink: Telemetry) -> runner.PlaceConfig[certs.Grants,
-    certs.Tables, certs.Seed] {
+    certs.Tables, certs.Seed, ()] {
     let kek = match secret.seal(string.into_bytes("0123456789abcdef0123456789abcdef"), "wrap") {
         Ok(take sealed) => take sealed,
         Error(_) => fail("certs law: no KEK"),
@@ -578,14 +578,14 @@ fn settings_over(take backing: runner.Backing, sizes: store.Settings, c: Clock, 
 
 fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, carrier: Sender[
     certs.Exchange], dns: Sender[certs.DnsExchange], config: certs.Config, trace_sink: Telemetry) ->
-    runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed] {
+    runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed, ()] {
     let options = runner.triggers.law_options()
     settings_over(runner.disk_backing(dir), options.settings, c, r, tasks, n, carrier, dns, config,
         7u64, trace_sink)
 }
 
 fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, certs.Tables,
-    certs.Seed]) -> Running waits {
+    certs.Seed, ()]) -> Running waits {
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
@@ -647,8 +647,8 @@ fn commit[R, E](mut db: store.Db, take attempted: Result[store.Outcome[R, E], st
 }
 
 // The Place creates its own Store: the Runner refuses one that a plain open created.
-fn found(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed]) ->
-    () waits {
+fn found(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed,
+    ()]) -> () waits {
     stop_place(start_place(tasks, take settings))
 }
 

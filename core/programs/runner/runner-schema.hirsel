@@ -405,9 +405,10 @@ pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
 
 // Installation shares the serving head's open and activation, then closes the store
 // before it sends proof. No publisher, triggers, or listener start for this launch.
-fn operate_install[G: send, H: shareable + inert + send, S: send](take head: Result[Registry[G, H],
-    RegisterError], take p: PlaceConfig[G, H, S], take options: store.Opening, selection: Selection,
-    n_place: u64) -> Result[u64, StartError] waits {
+fn operate_install[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take head: Result[Registry[G, H], RegisterError], take p: PlaceConfig[G, H, S, A],
+    take options: store.Opening, selection: Selection, n_place: u64) -> Result[u64,
+    StartError] waits {
     let PlaceConfig(backing: take backing, tasks: tasks, clock: clock, random: random,
         schema: schema, ..) = take p
     let persistent = persistent_backing(backing)

@@ -12,7 +12,7 @@ fn stream_law_next(mut remaining: u64) -> Result[Option[Bytes], ()] {
 }
 
 fn stream_law_handler(req: std.http.Request, _scratch: Region, mut body: std.http.Responder,
-    _state: HttpConnection[(), SseLawTables]) -> Result[std.http.Outcome,
+    _state: HttpConnection[(), SseLawTables, ()]) -> Result[std.http.Outcome,
     std.http.HandlerError] waits {
     let mut block: Bytes = list.with_capacity(256u64)
     let mut length = 0u64

@@ -546,11 +546,12 @@ fn check_http_config(cfg: std.http.Config, has_subscriptions: bool, q: u64) -> R
 const HTTP_STREAM_CONTEXT: u64 = 256
 
 /// Serves the generated routes and promotes subscriptions into the configured stream slots.
-pub fn http_serve[G: send, H: shareable + inert + send](take front: std.http_front.Front,
-    clock: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
-    take routes: std.router.Router[HttpConnection[G, H]], plans: Arc[HttpRoutes],
-    reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H],
-    q: u64, take stop: Option[Receiver[u64]]) -> Result[(), HttpServeError] waits {
+pub fn http_serve[G: send, H: shareable + inert + send, A: shareable + send](
+    take front: std.http_front.Front, clock: Clock, tasks: Tasks, err: Stderr,
+    take cfg: std.http.Config, take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[
+    HttpRoutes], reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() ->
+    HttpConnection[G, H, A], q: u64, take stop: Option[Receiver[u64]]) -> Result[(),
+    HttpServeError] waits {
     serve_http_planned(take front, clock, tasks, err, take cfg, take routes, plans, reads,
         state_bytes, make_state, q, take stop, http_outcome_plan())
 }
@@ -561,12 +562,12 @@ fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
     arc.new(result.unwrap(std.json.prepare_schema(take shape, Strict)))
 }
 
-fn serve_http_planned[G: send, H: shareable + inert + send](take front: std.http_front.Front,
-    clock: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
-    take routes: std.router.Router[HttpConnection[G, H]], plans: Arc[HttpRoutes],
-    reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H],
-    q: u64, take stop: Option[Receiver[u64]], outcome: Arc[std.json.JsonPlan]) -> Result[(),
-    HttpServeError] waits {
+fn serve_http_planned[G: send, H: shareable + inert + send, A: shareable + send](
+    take front: std.http_front.Front, clock: Clock, tasks: Tasks, err: Stderr,
+    take cfg: std.http.Config, take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[
+    HttpRoutes], reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() ->
+    HttpConnection[G, H, A], q: u64, take stop: Option[Receiver[u64]], outcome: Arc[
+    std.json.JsonPlan]) -> Result[(), HttpServeError] waits {
     let mut has_subscriptions = false
     for operation in plans.operations {
         if operation.binding.mode == Subscribe {
@@ -596,8 +597,8 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take front: std.http
             read_bytes: reads.read_bytes, err: reads.err, outcome: arc.share(outcome),
             inbox_size: inbox_size, routes: arc.share(plans), held: reads.held))
     }
-    let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
-        HttpConnectionRetirement] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
+    let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
+        HttpConnectionRetirement] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
         HttpConnectionRetirement] {
         let mut state = make_state()
         http_enable_reads(mut state, http_read_endpoint(reads))
@@ -606,11 +607,11 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take front: std.http
     let retire: scoped[view] fn() = fn() {
         let _ = try_input(reads.publisher, Drained)
     }
-    let lifecycle: std.http.ConnectionLifecycle[HttpConnection[G, H], HttpConnectionRetirement] =
+    let lifecycle: std.http.ConnectionLifecycle[HttpConnection[G, H, A], HttpConnectionRetirement] =
         std.http.ConnectionLifecycle(state_bytes, stream_bytes: HTTP_STREAM_CONTEXT,
         request_done: http_request_finished, needs_retirement: http_needs_retirement,
         retire: http_retire_connection)
-    let promotion: std.http.PromotionConfig[HttpConnection[G, H], HttpStreamSite,
+    let promotion: std.http.PromotionConfig[HttpConnection[G, H, A], HttpStreamSite,
         HttpConnectionRetirement, ()] = std.http.PromotionConfig(lifecycle,
         make_state: make_connection, make_stream: make, drive: http_stream_drive, retired: Some(
         retire), make_session: None)

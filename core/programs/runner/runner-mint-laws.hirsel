@@ -188,7 +188,7 @@ fn called_list() -> triggers.Entries {
 
 fn mn_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, take backing: runner.Backing,
     take grants: Option[runner.Grants[Mn, Hd, MnSeed]], wired: bool, triggered: bool,
-    trace_sink: Telemetry) -> runner.PlaceConfig[Mn, Hd, MnSeed] {
+    trace_sink: Telemetry) -> runner.PlaceConfig[Mn, Hd, MnSeed, ()] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
@@ -646,7 +646,7 @@ fn mn_row(dir: Dir, clock: Clock, random: Random, tasks: Tasks, id: triggers.Id)
 
 fn mn_disk(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
     take grants: runner.Grants[Mn, Hd, MnSeed], trace_sink: Telemetry) -> runner.PlaceConfig[Mn, Hd,
-    MnSeed] {
+    MnSeed, ()] {
     let mut config = mn_settings(clock, random, tasks, net, runner.disk_backing(dir), Some(
         take grants), false, true, trace_sink)
     config.sizes = {

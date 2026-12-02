@@ -79,7 +79,7 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
     }
 }
 
-type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
+type ManagedHead[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
     backing: Backing,
     options: store.Opening,
     follower_plan: Option[store.FollowerPlan],
@@ -108,7 +108,7 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
     hosted: bool,
     generations: Option[Generations[G, H]],
     publishing: Option[PublisherGenerations[G, H]],
-    http: Option[HeadHttp[G, H]],
+    http: Option[HeadHttp[G, H, A]],
 }
 
 fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress: LifeEvent) ->
@@ -122,8 +122,8 @@ fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress
     }
 }
 
-fn head_ended[G: send, H: shareable + inert + send, S: send](take job: ManagedHead[G, H, S]) ->
-    () waits {
+fn head_ended[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take job: ManagedHead[G, H, S, A]) -> () waits {
     let to = channel.sender(job.to)
     let mut owned = take job
     let generations = replace(mut owned.generations, None)
@@ -147,9 +147,9 @@ fn head_ended[G: send, H: shareable + inert + send, S: send](take job: ManagedHe
 }
 
 // Serves the Place, then writes its `place.end` record.
-fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
+fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: shareable + send](
     take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceConfig[G,
-    H, S], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[
+    H, S, A], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[
     Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
     take fields: ServingFields, take options: store.Opening, store_bytes: u64,
     take follower_plan: Option[store.FollowerPlan], claims: u64, rooms: RoomPlan,
@@ -294,8 +294,8 @@ fn managed_head_error(take problem: OpenError) -> StartError {
     }
 }
 
-fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: ManagedHead[G, H,
-    S]) -> Result[Option[ServingHead[G, H]], StartError] waits {
+fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take job: ManagedHead[G, H, S, A]) -> Result[Option[ServingHead[G, H]], StartError] waits {
     let ManagedHead(backing: take backing, options: take options, follower_plan: take follower_plan,
         selection: selection, tasks: tasks, clock: clock, random: random, telemetry: telemetry,
         head_registry: take head_registry, publisher_registry: take publisher_registry,

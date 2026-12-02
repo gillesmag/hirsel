@@ -225,10 +225,12 @@ fn webhook_law_serve(take job: WebhookLawServer) waits {
     let grants = grant_task(tasks, (), take cfg)
     let place = code.describe(webhook_law_place)
     let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
-    let (take routes, take plan) = result.unwrap(http_router(reg, None, std.router.builder()))
+    let raw: std.router.Builder[HttpConnection[WebhookLawGrant, HttpLawHandles, ()]] =
+        std.router.builder()
+    let (take routes, take plan) = result.unwrap(http_router(reg, None, take raw))
     let bind_plan = wire(code.describe(webhook_law_wire), 8192, DEFAULT_STEPS)
-    let make: scoped[view] fn() -> HttpConnection[WebhookLawGrant, HttpLawHandles] = fn() ->
-        HttpConnection[WebhookLawGrant, HttpLawHandles] {
+    let make: scoped[view] fn() -> HttpConnection[WebhookLawGrant, HttpLawHandles, ()] = fn() ->
+        HttpConnection[WebhookLawGrant, HttpLawHandles, ()] {
         webhook_law_connection(grants, bind_plan, plan, relay, random, clock, tasks)
     }
     result.unwrap(http_serve_connections(take http_front, clock, tasks, http_law_log(),
@@ -238,11 +240,11 @@ fn webhook_law_serve(take job: WebhookLawServer) waits {
 
 fn webhook_law_connection(grants: PlaceGrants[WebhookLawGrant], binding: Wire[WebhookLawGrant],
     plan: Arc[HttpRoutes], relay: Relay, random: Random, time: Clock, tasks: Tasks) ->
-    HttpConnection[WebhookLawGrant, HttpLawHandles] {
+    HttpConnection[WebhookLawGrant, HttpLawHandles, ()] {
     let reg = result.unwrap(placed(code.describe(webhook_law_place), HTTP_LAW_PLACE_BYTES))
     let wired = grant_binds_of(grants, binding)
-    let mut connection = http_connection(take reg, arc.share(plan), take wired, relay_endpoint(
-        relay), random, time, tasks, 65536)
+    let mut connection = http_connection(take reg, arc.share(plan), arc.new(()), take wired,
+        relay_endpoint(relay), random, time, tasks, 65536)
     if let Some(take claims) = grant_claims_of(grants) {
         http_grant_claims(mut connection, take claims)
     }

@@ -101,8 +101,8 @@ fn predecessor_bytes(launch: LaunchEnv) -> Option[Bytes] {
     }
 }
 
-fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send](made: Shape[G],
-    cfg: PlaceConfig[G, H, S]) -> Option[OpenError] {
+fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    made: Shape[G], cfg: PlaceConfig[G, H, S, A]) -> Option[OpenError] {
     if let Some(take problem) = check_keyed_grants(made, cfg.grants) {
         return Some(take problem)
     }
@@ -138,8 +138,8 @@ fn installed_activation[G: send, H: shareable + inert + send]() -> ServingActiva
     installed_bindings(transfer)
 }
 
-pub fn serve_installed[G: send, H: shareable + inert + send, S: send](a: Args,
-    take cfg: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status],
+pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: shareable + send](a: Args,
+    take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
     errors: Stderr) -> Result[Ended, StartError] waits {
     let Some(take startup) = serving_startup(a)? else {
         return Error(Missing("serving startup"))
@@ -158,8 +158,8 @@ pub opaque type Activation[G: send, H: shareable + inert + send]: send {
 }
 
 /// Register `p`'s place once, in this task, for one start of it.
-pub fn activate[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
-    Activation[G, H] {
+pub fn activate[G: send, H: shareable + inert + send, S: send, A: shareable + send](p: PlaceConfig[
+    G, H, S, A]) -> Activation[G, H] {
     activate_place(p.place, launch_n_place(p))
 }
 
@@ -288,9 +288,9 @@ fn installed_fenced_attempt[H: shareable + inert + send](handle: u64, ordinal: u
     fail("NoEntry")
 }
 
-fn serve_registration[G: send, H: shareable + inert + send, S: send](
+fn serve_registration[G: send, H: shareable + inert + send, S: send, A: shareable + send](
     take activation: ServingActivation[G, H], take startup: ServingStartup, take cfg: PlaceConfig[G,
-    H, S], take stop: Receiver[()], status: Latest[Status], errors: Stderr) -> Result[Ended,
+    H, S, A], take stop: Receiver[()], status: Latest[Status], errors: Stderr) -> Result[Ended,
     StartError] waits {
     let made = serving_shape(activation)
     let settings = operator.defaults()

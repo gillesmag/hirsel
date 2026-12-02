@@ -108,8 +108,8 @@ fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, 
 }
 
 fn idle_settings(dir: Dir, virtual_time: Clock, random: Random, tasks: Tasks, network: Net,
-    take starts: Sender[u64], trace_sink: Telemetry) -> runner.PlaceConfig[IdleGrant, Hd,
-    IdleSeed] {
+    take starts: Sender[u64], trace_sink: Telemetry) -> runner.PlaceConfig[IdleGrant, Hd, IdleSeed,
+    ()] {
     let listen = std.net.localhost(0u16)
     let stop = runner.Stop(lag_ms: 1000u64, grace_ms: 1000u64)
     let (entries, _) = idle_entries()

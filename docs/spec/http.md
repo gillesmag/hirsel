@@ -935,7 +935,9 @@ headers the application supplies.
 
 ### B-1: The sealed handler context
 
-The runner's generated handler takes opaque connection state `HttpConnection[G,H]`. The
+The runner's generated handler takes opaque connection state `HttpConnection[G, H, A]`.
+`A` is typed read-only app state (`shareable + send`; `()` when unused). A raw route
+reaches it through `runner.http_app(conn) -> View[A] in conn`. The
 matched route tag selects the registered binding and its entry for admission (B-2).
 An application-defined managed handler receives a request-scoped `runner.Ctx`.
 `ctx.caller` returns the admitted Caller. The route declares which entries `ctx.call`

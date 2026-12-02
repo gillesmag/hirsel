@@ -134,13 +134,13 @@ fn recovery_http(take job: RecoveryHttp) waits {
     let RecoveryHttp(listener: take listener, relay: take endpoint, clock, random, tasks) = take job
     let binds = ingress_fixture.bind_task(tasks)
     let registered = result.unwrap(placed(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
-    let builder: std.router.Builder[HttpConnection[(), RecoveryTables]] = std.router.builder()
+    let builder: std.router.Builder[HttpConnection[(), RecoveryTables, ()]] = std.router.builder()
     let (take routes, take plans) = result.unwrap(http_router(registered, None, take builder))
-    let make: scoped[view] fn() -> HttpConnection[(), RecoveryTables] = fn() -> HttpConnection[(),
-        RecoveryTables] {
+    let make: scoped[view] fn() -> HttpConnection[(), RecoveryTables, ()] = fn() -> HttpConnection[
+        (), RecoveryTables, ()] {
         let reg = result.unwrap(placed(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
-        http_connection(take reg, arc.share(plans), recovery_wire(binds), relay_endpoint(endpoint),
-            random, clock, tasks, 65536u64)
+        http_connection(take reg, arc.share(plans), arc.new(()), recovery_wire(binds),
+            relay_endpoint(endpoint), random, clock, tasks, 65536u64)
     }
     let mut config = std.http.defaults()
     config.sockets_max = 2u64

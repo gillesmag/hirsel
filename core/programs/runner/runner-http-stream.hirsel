@@ -1,9 +1,9 @@
 /// Builds a route with a stream reservation and an optional decoded body limit.
 /// Mount it in PlaceHttp.raw.
-pub fn http_stream_route[G: send, H: shareable + inert + send](handler: fn(std.http.Request, Region,
-    mut std.http.Responder, HttpConnection[G, H]) -> Result[std.http.Outcome,
-    std.http.HandlerError] waits, body_max: Option[u64], stream_bytes: u64) -> std.router.Route[
-    HttpConnection[G, H]] {
+pub fn http_stream_route[G: send, H: shareable + inert + send, A: shareable + send](handler: fn(
+    std.http.Request, Region, mut std.http.Responder, HttpConnection[G, H, A]) -> Result[
+    std.http.Outcome, std.http.HandlerError] waits, body_max: Option[u64], stream_bytes: u64) ->
+    std.router.Route[HttpConnection[G, H, A]] {
     std.router.Route(handler: handler, body_max: body_max, upgrade_bytes: None, stream_bytes: Some(
         stream_bytes), steps: None)
 }

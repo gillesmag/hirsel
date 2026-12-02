@@ -115,7 +115,7 @@ fn chosen_caller(g: Probe, credential: Bytes) -> Result[runner.BindAnswer[runner
 }
 
 fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
-    call: bool, trace_sink: Telemetry) -> runner.PlaceConfig[Probe, Hd, ProbeSeed] {
+    call: bool, trace_sink: Telemetry) -> runner.PlaceConfig[Probe, Hd, ProbeSeed, ()] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
@@ -541,7 +541,7 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
     let base = managed_settings(dir, time, random, tasks, net, std.net.localhost(0u16), stop,
         trace_sink)
-    let config: runner.PlaceConfig[BindLatch, Hd, BindLatch] = runner.PlaceConfig(startup: None,
+    let config: runner.PlaceConfig[BindLatch, Hd, BindLatch, ()] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(dir), sizes: clone(base.sizes), selection: Current(0u64),
         place: code.describe(denying_place), n_place: N_PLACE, schema: code.describe(schema),
         session: clone(base.session), max_sessions: 3u64, proxies: list.new(),
@@ -879,7 +879,7 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
 }
 
 fn forced_config(dir: Dir, c: Clock, r: Random, t: Tasks, n: Net, trace_sink: Telemetry) ->
-    runner.PlaceConfig[(), Hd, ()] {
+    runner.PlaceConfig[(), Hd, (), ()] {
     let mut config = managed_settings(dir, c, r, t, n, std.net.localhost(0u16), runner.Stop(
         lag_ms: 25u64, grace_ms: 25u64), trace_sink)
     config.place = code.describe(close_place)
@@ -1128,7 +1128,7 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
     sizes.pack_bytes = Some(512u64)
     sizes.group_bytes = Some(1048576u64)
     sizes.group_commits = Some(2u32)
-    let cfg: runner.PlaceConfig[WatchClose, Hd, Option[Sender[()]]] = runner.PlaceConfig(
+    let cfg: runner.PlaceConfig[WatchClose, Hd, Option[Sender[()]], ()] = runner.PlaceConfig(
         startup: None, backing: runner.disk_backing(dir), sizes: take sizes, selection: Current(
         0u64), place: code.describe(watch_close_place), n_place: N_PLACE, schema: code.describe(
         schema), session: session, max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(

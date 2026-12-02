@@ -171,7 +171,7 @@ fn transfer_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Ca
 }
 
 fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
-    take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceSetup[(), Handles] {
+    take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceSetup[(), Handles, ()] {
     runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
         sizes: store.default_settings(), selection: take selection, place: code.describe(place),
         n_place: N_PLACE, schema: code.describe(schema), session: runner.wire_defaults(65536u64,
@@ -183,7 +183,8 @@ fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
 }
 
 // The binding and its mint, which only serving reads.
-fn serving(take setup: runner.PlaceSetup[(), Handles]) -> runner.PlaceConfig[(), Handles, ()] {
+fn serving(take setup: runner.PlaceSetup[(), Handles, ()]) -> runner.PlaceConfig[(), Handles, (),
+    ()] {
     let bind = runner.Mint(seed: (), mint: transfer_bind_mint, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
     runner.place_config(take setup, Some(runner.wire(code.describe(transfer_caller), 4096u64,
@@ -194,12 +195,13 @@ pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: A
     process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
         (), Exit] waits {
-        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Handles], runner.MainError] {
+        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Handles, ()],
+            runner.MainError] {
             Ok(config(n, directory, c, random, tasks, runner.launch_selection(a) ?=> Usage,
                 trace_sink))
         }
-        let serve = scoped fn(take configured: runner.PlaceSetup[(), Handles], take stop: Receiver[
-            ()]) -> Result[runner.Ended, runner.MainError] waits {
+        let serve = scoped fn(take configured: runner.PlaceSetup[(), Handles, ()],
+            take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
             let mut p = take configured
             if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
                 let runner.PrepareArgs(attempt: take attempt, digest: take digest,

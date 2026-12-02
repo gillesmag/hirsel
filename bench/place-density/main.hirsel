@@ -16,7 +16,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, n: Net, process:
         code.describe(serve))? else {
         return Ok(())
     }
-    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(), ()],
+    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(), (), ()],
         runner.MainError] {
         configuration(d, c, r, tasks, a, n, trace_sink)
     })
@@ -27,7 +27,7 @@ fn serve(d: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, n: Net, process: Pr
     runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
         let configured = configuration(d, c, r, tasks, a, n, trace_sink)?
-        let served: runner.PlaceConfig[(), (), ()] = runner.place_config(take configured, None,
+        let served: runner.PlaceConfig[(), (), (), ()] = runner.place_config(take configured, None,
             None)
         Ok(runner.serve_installed(a, take served, take stop, result.unwrap(runner.status_root()),
             errors) ?=> Start)
@@ -35,7 +35,7 @@ fn serve(d: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, n: Net, process: Pr
 }
 
 fn configuration(d: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, n: Net,
-    trace_sink: Telemetry) -> Result[runner.PlaceSetup[(), ()], runner.MainError] {
+    trace_sink: Telemetry) -> Result[runner.PlaceSetup[(), (), ()], runner.MainError] {
     Ok(runner.PlaceSetup(startup: None, backing: runner.disk_backing(d),
         sizes: store.default_settings(), selection: (runner.launch_selection(a) ?=> Usage),
         place: code.describe(place), n_place: N_PLACE, schema: code.describe(schema),

@@ -115,6 +115,13 @@ listed granted trigger entry with no `attempt` mint refuses the open
 entry (`CallNotGranted`) and a keyed binding with no `claim` mint (`KeyedNoGrant`).
 Transact and query entries never see `G`. Mints are never recorded or replayed.
 
+**`PlaceConfig.http`.** `None` serves only the Wire. `Some(PlaceHttp[G, H, A])` mounts app HTTP
+routes on the Place's own listener beside its Wire. `PlaceHttp.raw` is a
+`std.router.Builder[HttpConnection[G, H, A]]`, and `PlaceHttp.app: A` (`A: shareable + send`,
+`()` when unused) is one read-only value built once in `main`/`configure`, wrapped in `Arc[A]`
+at start, and shared across every HTTP connection. A raw route handler reads it with
+`runner.http_app(conn) -> View[A] in conn`.
+
 **Sizing `n_place`.** The serving task builds the place's one Registry under
 `n_place` and every wire session plans against it, so `n_place` counts once in the
 serving budget, not per session. A standalone place has one `n_place`, `PlaceConfig.n_place`: it

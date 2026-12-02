@@ -189,7 +189,8 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
     let mint_bytes = result.unwrap(place_grant_bytes(grants))
     let granting = Some(grant_start(option.unwrap(take grants)))
     let settings = operator.defaults()
-    let job = ManagedHead(backing: disk_backing(dir), options: clone(options), follower_plan: None,
+    let job: ManagedHead[TriggerContext, TriggerLawTables, (), ()] = ManagedHead(
+        backing: disk_backing(dir), options: clone(options), follower_plan: None,
         selection: selection, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
         head_registry: result.unwrap(placed(code.describe(trigger_scan_law_empty), n_place)),
         publisher_registry: result.unwrap(placed(code.describe(trigger_scan_law_empty), n_place)),

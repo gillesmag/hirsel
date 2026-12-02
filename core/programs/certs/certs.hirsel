@@ -1610,7 +1610,7 @@ pub type Unfit: codec + send = KekMissing()
 /// (`runner.bucket_backing`), where every commit is a conditional head write under the
 /// opening's claim.
 pub fn place_setup(take backing: runner.Backing, sizes: store.Settings, c: Clock, r: Random,
-    tasks: Tasks, n: Net, trace_sink: Telemetry) -> runner.PlaceSetup[Grants, Tables] {
+    tasks: Tasks, n: Net, trace_sink: Telemetry) -> runner.PlaceSetup[Grants, Tables, ()] {
     let made: Result[runner.triggers.Entry[Renew], std.codec.EncodeError] = runner.triggers.granted(
         code.describe(renew))
     let target = result.unwrap(take made)
@@ -1634,8 +1634,8 @@ pub fn place_setup(take backing: runner.Backing, sizes: store.Settings, c: Clock
 /// The serving configuration of `setup` with the `seed` every run is granted. A seed with
 /// no generation of the edge KEK is refused `KekMissing` here, so before the Store is
 /// opened or claimed.
-pub fn serve_config(take setup: runner.PlaceSetup[Grants, Tables], take seed: Seed) -> Result[
-    runner.PlaceConfig[Grants, Tables, Seed], Unfit] {
+pub fn serve_config(take setup: runner.PlaceSetup[Grants, Tables, ()], take seed: Seed) -> Result[
+    runner.PlaceConfig[Grants, Tables, Seed, ()], Unfit] {
     if list.len(seed.keks) == 0u64 {
         return Error(KekMissing())
     }
@@ -1648,6 +1648,6 @@ pub fn serve_config(take setup: runner.PlaceSetup[Grants, Tables], take seed: Se
 /// The Place's configuration over `backing`: `place_setup` plus `serve_config` for `seed`.
 pub fn place_config(take backing: runner.Backing, sizes: store.Settings, take seed: Seed, c: Clock,
     r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[runner.PlaceConfig[Grants,
-    Tables, Seed], Unfit] {
+    Tables, Seed, ()], Unfit] {
     serve_config(place_setup(take backing, sizes, c, r, tasks, n, trace_sink), take seed)
 }

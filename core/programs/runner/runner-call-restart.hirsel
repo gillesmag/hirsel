@@ -135,7 +135,7 @@ fn unit_call(seed: (), unused_handles: Hd, _call: ()) -> Result[(), Capacity] {
 // `call` gives the place ingress's binding with its unit bind mint and a call mint for
 // ping; without it the place has neither.
 fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired: bool, call: bool,
-    trace_sink: Telemetry) -> runner.PlaceConfig[(), Hd, ()] {
+    trace_sink: Telemetry) -> runner.PlaceConfig[(), Hd, (), ()] {
     let (wire, grants): (Option[runner.Wire[()]], Option[runner.Grants[(), Hd, ()]]) = if call {
         (Some(ingress_fixture.binding()), Some(runner.Grants(attempt: None, call: Some(
             runner.CallMint(mint: runner.Mint(seed: (), mint: unit_call, mint_bytes: 65536u64,
@@ -621,7 +621,7 @@ fn managed_release(status: runner.Status) -> Bytes {
     clone(status.release)
 }
 
-fn serve_until_ready(tasks: Tasks, take settings: runner.PlaceConfig[(), Hd, ()]) -> u64 waits {
+fn serve_until_ready(tasks: Tasks, take settings: runner.PlaceConfig[(), Hd, (), ()]) -> u64 waits {
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     loop {
         match channel.receive(phases) {

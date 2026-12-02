@@ -185,7 +185,7 @@ fn checkbox_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Ca
 
 // What an install and serving share. The serving arguments come in `serving`.
 fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks,
-    take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceSetup[(), Handles] {
+    take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceSetup[(), Handles, ()] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
     runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
@@ -197,8 +197,8 @@ fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tas
         grace_ms: STOP_GRACE_MS), triggers: None, idle: None, http: None, members: None)
 }
 
-fn serving(take setup: runner.PlaceSetup[(), Handles], a: Args) -> Result[runner.PlaceConfig[(),
-    Handles, ()], Exit] {
+fn serving(take setup: runner.PlaceSetup[(), Handles, ()], a: Args) -> Result[runner.PlaceConfig[(),
+    Handles, (), ()], Exit] {
     let mut p = take setup
     let Settings(listen: listen, proxies: take proxies, origin: take origin) = settings(a)?
     p.listen = Network(listen)
@@ -214,12 +214,13 @@ pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: T
     process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
         (), Exit] waits {
-        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Handles], runner.MainError] {
+        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Handles, ()],
+            runner.MainError] {
             Ok(config(n, directory, web, c, random, tasks, runner.launch_selection(a) ?=> Usage,
                 trace_sink))
         }
-        let serve = scoped fn(take configured: runner.PlaceSetup[(), Handles], take stop: Receiver[
-            ()]) -> Result[runner.Ended, runner.MainError] waits {
+        let serve = scoped fn(take configured: runner.PlaceSetup[(), Handles, ()],
+            take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
             let mut p = take configured
             if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
                 let runner.PrepareArgs(attempt: take attempt, digest: take digest,

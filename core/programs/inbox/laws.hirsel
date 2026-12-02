@@ -215,12 +215,12 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemet
         body_ms: 1000u64, handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
         drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
         lease: std.stream.DEFAULT_LEASE)
-    let app: runner.PlaceHttp[Grant, Handles] = runner.PlaceHttp(raw: std.router.builder(),
-        managed: list.new(), http: take http, err: budget_log, relay: runner.RelayConfig(
+    let app: runner.PlaceHttp[Grant, Handles, ()] = runner.PlaceHttp(raw: std.router.builder(),
+        app: (), managed: list.new(), http: take http, err: budget_log, relay: runner.RelayConfig(
         http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096), server_bytes: Some(16777216),
         state_bytes: Some(2097152), request_bytes: Some(65536), subscription_read_bytes: None,
         frame_bytes: Some(65536), stream_queue: Some(4))
-    let cfg: runner.PlaceConfig[Grant, Handles, Link] = runner.PlaceConfig(startup: None,
+    let cfg: runner.PlaceConfig[Grant, Handles, Link, ()] = runner.PlaceConfig(startup: None,
         backing: runner.memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
         place: code.describe(register), n_place: 1048576, schema: code.describe(schema),
         session: runner.wire_defaults(262144u64, std.http_origin.native_origin()),

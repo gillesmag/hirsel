@@ -23,7 +23,7 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
         code.describe(serve))? else {
         return Ok(())
     }
-    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(), ()],
+    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(), (), ()],
         runner.MainError] waits {
         configuration(d, n, c, random, tasks, a, trace_sink)
     })
@@ -41,7 +41,7 @@ fn serve(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, proces
 }
 
 fn configuration(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
-    trace_sink: Telemetry) -> Result[runner.PlaceSetup[(), ()], runner.MainError] {
+    trace_sink: Telemetry) -> Result[runner.PlaceSetup[(), (), ()], runner.MainError] {
     Ok(runner.PlaceSetup(startup: None, backing: runner.disk_backing(d),
         sizes: store.default_settings(), selection: runner.launch_selection(a) ?=> Usage,
         place: code.describe(place), n_place: 1048576u64, schema: code.describe(schema),

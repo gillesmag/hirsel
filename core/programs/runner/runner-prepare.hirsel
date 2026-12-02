@@ -1,8 +1,8 @@
 // The prepare child of a hot deploy (docs/spec/launch.md "Preparing the pending
 // trigger report"; RUNNER-SPEC §14.6 "The activation fate").
-pub fn prepare_place[G: send, H: shareable + inert + send](take setup: PlaceSetup[G, H],
-    take attempt: Bytes, take image: Bytes, take fates: places.Fates, errors: Stderr) -> Result[
-    Ended, StartError] waits {
+pub fn prepare_place[G: send, H: shareable + inert + send, A: shareable + send](
+    take setup: PlaceSetup[G, H, A], take attempt: Bytes, take image: Bytes,
+    take fates: places.Fates, errors: Stderr) -> Result[Ended, StartError] waits {
     let p = store_config(take setup)
     let (take options, _, _, _, _) = reserve_place_store(shape_of(placed(p.place, launch_n_place(
         p))), operator.defaults(), p, launch_n_place(p), launch_n_place(p), true, scoped fn(
@@ -15,9 +15,10 @@ pub fn prepare_place[G: send, H: shareable + inert + send](take setup: PlaceSetu
 
 // The fates arrive as the launch's value-codec bytes; ones that do not decode,
 // or whose entries are unsorted or repeated, refuse the launch.
-fn operate_prepare[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64, attempt: LaunchBytes, image: LaunchBytes,
-    held: LaunchBytes) -> Result[Ended, StartError] waits {
+fn operate_prepare[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64,
+    attempt: LaunchBytes, image: LaunchBytes, held: LaunchBytes) -> Result[Ended,
+    StartError] waits {
     let Some(take fates) = fate.decode(launch_bytes(held)) else {
         return Error(Missing("prepare fates"))
     }
@@ -25,9 +26,9 @@ fn operate_prepare[G: send, H: shareable + inert + send, S: send](take p: PlaceC
         take fates)
 }
 
-fn prepare_placed[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64, take attempt: Bytes, take image: Bytes,
-    take fates: places.Fates) -> Result[Ended, StartError] waits {
+fn prepare_placed[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64, take attempt: Bytes,
+    take image: Bytes, take fates: places.Fates) -> Result[Ended, StartError] waits {
     let PlaceConfig(backing: take backing, place: place, schema: schema, clock: clock, tasks: tasks,
         triggers: take config, ..) = take p
     let Disk(scratch, ..) = backing else {

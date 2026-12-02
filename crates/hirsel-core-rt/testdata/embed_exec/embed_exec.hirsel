@@ -125,23 +125,23 @@ pub fn main(
     let reg = code.describe(place_registration)
     let schema = code.describe(place_schema)
     runner.launch_server(a, c, reg, schema, scoped fn() -> Result[(), Exit] waits {
-        let configure = scoped fn() -> Result[runner.PlaceSetup[PlaceGrant, PlaceTables],
+        let configure = scoped fn() -> Result[runner.PlaceSetup[PlaceGrant, PlaceTables, ()],
             runner.MainError] {
             let mut sess = runner.wire_defaults(131072u64, std.http_origin.native_origin())
             sess.n_relay = 262144u64
             // Each granted call runs in its session owner, within n_granted.
             sess.n_granted = 131072u64
-            let cfg: runner.PlaceSetup[PlaceGrant, PlaceTables] = runner.PlaceSetup(startup: None,
-                backing: runner.disk_backing(store_dir), sizes: store.default_settings(),
-                selection: runner.launch_selection(a) ?=> Usage, place: reg, n_place: 16777216u64,
-                schema: schema, session: sess, max_sessions: 4u64, proxies: list.new(),
-                publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0, 0, 1),
-                port: 0u16)), net: n, tasks: tasks, clock: c, random: random, telemetry: trace_sink,
-                stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None, idle: None,
-                http: None, members: None)
+            let cfg: runner.PlaceSetup[PlaceGrant, PlaceTables, ()] = runner.PlaceSetup(
+                startup: None, backing: runner.disk_backing(store_dir),
+                sizes: store.default_settings(), selection: runner.launch_selection(a) ?=> Usage,
+                place: reg, n_place: 16777216u64, schema: schema, session: sess, max_sessions: 4u64,
+                proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(
+                127, 0, 0, 1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random,
+                telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+                triggers: None, idle: None, http: None, members: None)
             Ok(take cfg)
         }
-        let serve = scoped fn(take cfg: runner.PlaceSetup[PlaceGrant, PlaceTables],
+        let serve = scoped fn(take cfg: runner.PlaceSetup[PlaceGrant, PlaceTables, ()],
             take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
             let call_mint = runner.CallMint(
                 mint: runner.Mint(seed: PlaceSeed(exec: e), mint: mint_call, mint_bytes: 65536u64,

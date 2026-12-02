@@ -488,9 +488,10 @@ fn embed_on_result(launch: LaunchEnv, take result: Result[Ended, StartError]) ->
 }
 
 /// `operate` with the operator settings `operator.read` resolved for this Place.
-pub fn operate_settled[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
-    take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]],
-    settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
+pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take p: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]], settings: operator.BoundPlace) -> Result[Ended,
+    StartError] waits {
     let mut made = activate(p)
     let held = launch_n_place(p)
     let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
@@ -502,11 +503,11 @@ pub fn operate_settled[G: send, H: shareable + inert + send, S: send](take p: Pl
 // Starts one Place on the activation its caller made in place. `held` is what this task
 // holds of that activation: n_place when it registered here, nothing when its host did.
 // The caller releases the activation after this returns, when every task has ended.
-fn operate_with_report[G: send, H: shareable + inert + send, S: send](mut made: Activation[G, H],
-    take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[Status],
-    take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
-    report: Option[Stderr], held: u64, settings: operator.BoundPlace) -> Result[Ended,
-    StartError] waits {
+fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    mut made: Activation[G, H], take p: PlaceConfig[G, H, S, A], take stop: StopInput,
+    status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[
+    StatusObserver], report: Option[Stderr], held: u64, settings: operator.BoundPlace) -> Result[
+    Ended, StartError] waits {
     let launch = launch_env()
     let mut cfg = take p
     if launch.embedded {
@@ -521,11 +522,11 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send](mut made: 
     embed_on_result(launch, take funded)
 }
 
-fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv,
-    mut made: Activation[G, H], take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[
-    Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
-    report: Option[Stderr], kept: u64, settings: operator.BoundPlace) -> Result[Ended,
-    StartError] waits {
+fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    launch: LaunchEnv, mut made: Activation[G, H], take p: PlaceConfig[G, H, S, A],
+    take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]],
+    take observer: Option[StatusObserver], report: Option[Stderr], kept: u64,
+    settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
     if stores_only(launch, p.selection) {
         let shape = activation_shape(made)
         return store_launch(launch, shape, head_owner(activation_owners(mut made)), take p, report,
@@ -583,9 +584,10 @@ fn stores_only(launch: LaunchEnv, selection: Selection) -> bool {
 
 // `head` is the registration's head owner; only an install reads it. It opens no listener
 // and takes no Front, so a factory that reaches it stays inside the serving mask (PACK-7).
-fn store_launch[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv, shape: Shape[G],
-    take head: Result[Registry[G, H], RegisterError], take p: PlaceConfig[G, H, S], report: Option[
-    Stderr], kept: u64, settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
+fn store_launch[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    launch: LaunchEnv, shape: Shape[G], take head: Result[Registry[G, H], RegisterError],
+    take p: PlaceConfig[G, H, S, A], report: Option[Stderr], kept: u64,
+    settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
     let n_place = if launch.n_place_explicit {
         launch.n_place
     } else {

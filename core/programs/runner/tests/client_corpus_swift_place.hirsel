@@ -71,7 +71,7 @@ fn swift_bind(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller], B
 }
 
 type SwiftManaged: send {
-    settings: PlaceConfig[(), SwiftTables, ()],
+    settings: PlaceConfig[(), SwiftTables, (), ()],
     stop: Receiver[()],
     status: Latest[Status],
     watch: Sender[Receiver[Phase]]
@@ -90,7 +90,7 @@ pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, task
         let mut session = wire_defaults(65536u64, std.http_origin.native_origin())
         session.n_pool = 4194304u64
         session.socket.max_frame = 65536u64
-        let mut settings: PlaceConfig[(), SwiftTables, ()] = PlaceConfig(startup: None,
+        let mut settings: PlaceConfig[(), SwiftTables, (), ()] = PlaceConfig(startup: None,
             backing: temp_backing(root), sizes: store.default_settings(), selection: Current(0u64),
             place: code.describe(swift_place), n_place: SWIFT_CORPUS_BYTES, schema: code.describe(
             swift_schema), session, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(

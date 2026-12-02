@@ -252,7 +252,8 @@ fn test_local_bucket_streamed(parent: Dir, clock: Clock, random: Random, tasks: 
 
 // A keeping place whose stop grace is too short for an open connection to drain, so an
 // unload with a client connected ends it `Forced`: its store is dropped, never closed.
-fn cut_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()], Capacity] {
+fn cut_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()],
+    Capacity] {
     let mut config = keeping_place(take supplied)?
     config.stop = runner.Stop(lag_ms: 0u64, grace_ms: 50u64)
     Ok(take config)

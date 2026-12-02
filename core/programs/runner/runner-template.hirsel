@@ -595,7 +595,8 @@ fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[
 
 // The n_place a launch runs `p` under: the launch's explicit one (launch words 16 and 0, as
 // launch_env reads them), else p's. It reads only those words, not the whole launch_env.
-fn launch_n_place[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) -> u64 {
+fn launch_n_place[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    p: PlaceConfig[G, H, S, A]) -> u64 {
     if launch_word(16u64, 0u64) != 0u64 {
         launch_word(0u64, 0u64)
     } else {

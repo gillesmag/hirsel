@@ -55,7 +55,7 @@ fn law_front_bytes(places: u64, sessions: u64) -> u64 {
 
 fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Result[(),
     runner.RegisterError]], schema_fn: StaticFn[fn(mut store.Declare) -> Result[Hd, store.Error]],
-    stop: runner.Stop) -> runner.PlaceConfig[(), Hd, ()] {
+    stop: runner.Stop) -> runner.PlaceConfig[(), Hd, (), ()] {
     runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Install(runner.fate.none()), place: place_fn,
         n_place: N_PLACE, schema: schema_fn, session: local_wire(), max_sessions: 1u64,
@@ -67,13 +67,15 @@ fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Re
 }
 
 // A place that stops at once.
-fn quick_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()], Capacity] {
+fn quick_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()],
+    Capacity] {
     Ok(local_config(supplied, code.describe(place), code.describe(schema), runner.Stop(lag_ms: 0u64,
         grace_ms: 2000u64)))
 }
 
 // A place whose drain keeps admission open for 400 ms, so an open can arrive during it.
-fn lagged_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()], Capacity] {
+fn lagged_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()],
+    Capacity] {
     Ok(local_config(supplied, code.describe(place), code.describe(schema), runner.Stop(
         lag_ms: 400u64, grace_ms: 2000u64)))
 }
@@ -92,8 +94,8 @@ const A: u64 = 0u64
 // first activation.
 // A host with an in-process launcher and one session `A` on disk, whose children idle out
 // after `idle_ms`.
-fn start_local(parent: Dir, make: fn(take local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
-    Capacity], idle_ms: u64, clock: Clock, random: Random, tasks: Tasks, net: Net,
+fn start_local(parent: Dir, make: fn(take local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (),
+    ()], Capacity], idle_ms: u64, clock: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> LocalRun waits {
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
@@ -101,7 +103,7 @@ fn start_local(parent: Dir, make: fn(take local.Supplied) -> Result[runner.Place
 }
 
 fn start_local_in(dir: Dir, take dir_name: String, make: fn(take local.Supplied) -> Result[
-    runner.PlaceConfig[(), Hd, ()], Capacity], idle_ms: u64, clock: Clock, random: Random,
+    runner.PlaceConfig[(), Hd, (), ()], Capacity], idle_ms: u64, clock: Clock, random: Random,
     tasks: Tasks, net: Net, trace_sink: Telemetry) -> LocalRun waits {
     // One child's charge (RUNNER-SPEC §13.4 row 7: runner.operate_bytes is what operate
     // spends): operate_bytes of the factory's own config, the Directory writer, the keep
@@ -115,14 +117,14 @@ fn start_local_in(dir: Dir, take dir_name: String, make: fn(take local.Supplied)
 }
 
 fn start_local_sized(dir: Dir, take dir_name: String, make: fn(take local.Supplied) -> Result[
-    runner.PlaceConfig[(), Hd, ()], Capacity], idle_ms: u64, place_bytes: u64, clock: Clock,
+    runner.PlaceConfig[(), Hd, (), ()], Capacity], idle_ms: u64, place_bytes: u64, clock: Clock,
     random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) -> LocalRun waits {
     start_local_with(dir, take dir_name, make, idle_ms, place_bytes, disk_options(), clock, random,
         tasks, net, trace_sink)
 }
 
 fn start_local_with(dir: Dir, take dir_name: String, make: fn(take local.Supplied) -> Result[
-    runner.PlaceConfig[(), Hd, ()], Capacity], idle_ms: u64, place_bytes: u64,
+    runner.PlaceConfig[(), Hd, (), ()], Capacity], idle_ms: u64, place_bytes: u64,
     take options: store.Opening, clock: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> LocalRun waits {
     let (watch, changes): (Sender[local.Change], Receiver[local.Change]) = channel.new(16u64)
@@ -536,7 +538,7 @@ fn kept_place(mut r: Calls) -> Result[(), runner.RegisterError] {
     runner.granted(mut r, code.describe(ping), 65536u64, runner.DEFAULT_STEPS)
 }
 
-fn keeping_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
+fn keeping_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()],
     Capacity] {
     let mut config = local_config(supplied, code.describe(kept_place), code.describe(ping_schema),
         runner.Stop(lag_ms: 0u64, grace_ms: 2000u64))
@@ -810,7 +812,7 @@ fn budget_schema(mut declaration: store.Declare) -> Result[(), store.Error] {
 
 // The place's 2 MiB wire pool funds one call of the default call window.
 fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> runner.PlaceConfig[(), (), ()] {
+    trace_sink: Telemetry) -> runner.PlaceConfig[(), (), (), ()] {
     let mut session = local_wire()
     session.n_pool = 2097152u64
     runner.PlaceConfig(startup: None, backing: take backing, sizes: store.default_settings(),
@@ -842,7 +844,7 @@ fn stop_ready_place(take request: ServeReady) -> bool waits {
     false
 }
 
-fn serve_fits(take config: runner.PlaceConfig[(), (), ()], tasks: Tasks) -> Result[(),
+fn serve_fits(take config: runner.PlaceConfig[(), (), (), ()], tasks: Tasks) -> Result[(),
     String] waits {
     let (stopping, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (watch, phases): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
@@ -864,7 +866,7 @@ fn serve_fits(take config: runner.PlaceConfig[(), (), ()], tasks: Tasks) -> Resu
 // platform.serve registers its place in its own task, so it keeps the Template too, and
 // starts the Front from that task. A limit below operate's own bytes, the Front grant and
 // the keep has no share: that is a hosting refusal.
-fn serve_share(take config: runner.PlaceConfig[(), (), ()]) -> Result[u64, runner.StartError] {
+fn serve_share(take config: runner.PlaceConfig[(), (), (), ()]) -> Result[u64, runner.StartError] {
     let operating = int.saturating_add(runner.operate_bytes(config)?, runner.front_bytes(config)?)
     let held = int.saturating_add(int.saturating_add(operating, runner.PLACE_KEEP), config.n_place)
     let limit = runtime.root_limit()
@@ -874,7 +876,7 @@ fn serve_share(take config: runner.PlaceConfig[(), (), ()]) -> Result[u64, runne
     Ok(limit - held)
 }
 
-fn serve_shortfall(take config: runner.PlaceConfig[(), (), ()]) -> Result[runner.Ended,
+fn serve_shortfall(take config: runner.PlaceConfig[(), (), (), ()]) -> Result[runner.Ended,
     runner.StartError] waits {
     let (stopping, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.try_send(stopping, ()))
@@ -1070,7 +1072,8 @@ fn local_units_run_together(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: N
 
 const SHARD_SHARE: u64 = 67108864u64
 
-fn sized_shard_place(take s: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()], Capacity] {
+fn sized_shard_place(take s: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()],
+    Capacity] {
     let wide = s.name == local.name_of(0u64)
     let mut settings = quick_place(take s)?
     if wide {

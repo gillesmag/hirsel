@@ -86,9 +86,9 @@ fn add_http_query(mut queries: List[HttpQueryPlan], key: Bytes, entry: Exported)
     Ok(index)
 }
 
-fn add_http_handler[G: send, H: shareable + inert + send](mut builder: std.router.Builder[
-    HttpConnection[G, H]], mut plan: HttpRoutes, registered: Registry[G, H],
-    take route: HttpHandlerRoute) -> Result[(), BindError] {
+fn add_http_handler[G: send, H: shareable + inert + send, A: shareable + send](
+    mut builder: std.router.Builder[HttpConnection[G, H, A]], mut plan: HttpRoutes,
+    registered: Registry[G, H], take route: HttpHandlerRoute) -> Result[(), BindError] {
     let invalid = scoped fn(take check: BindCheck) -> BindError {
         BindError(op: string.from(route.path), check: take check)
     }
@@ -113,7 +113,7 @@ fn add_http_handler[G: send, H: shareable + inert + send](mut builder: std.route
             take check)
     }
     let tag = list.len(plan.operations) + list.len(plan.handlers) + 1u64
-    let mut entry: std.router.Route[HttpConnection[G, H]] = std.router.raw(http_managed_handler)
+    let mut entry: std.router.Route[HttpConnection[G, H, A]] = std.router.raw(http_managed_handler)
     entry.body_max = route.body_max
     entry.steps = route.steps
     entry.stream_bytes = route.stream_bytes
@@ -143,9 +143,9 @@ fn add_handler_query[G: send, H: shareable + inert + send](mut queries: List[Htt
     Ok(())
 }
 
-fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Request,
-    scratch: Region, mut resp: std.http.Responder, state: HttpConnection[G, H]) -> Result[
-    std.http.Outcome, std.http.HandlerError] waits {
+fn http_managed_handler[G: send, H: shareable + inert + send, A: shareable + send](
+    req: std.http.Request, scratch: Region, mut resp: std.http.Responder, state: HttpConnection[G,
+    H, A]) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let handler_index = std.http.route_tag(req) - list.len(state.routes.operations) - 1u64
     let route = view state.routes.handlers[handler_index]
     let deadline = std.http.handler_deadline(req)
@@ -243,8 +243,9 @@ fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Requ
     (route.handler)(req, scratch, mut resp, access)
 }
 
-fn http_context_query[G: send, H: shareable + inert + send](state: HttpConnection[G, H],
-    context: Admitted, key: Bytes, arg: Bytes, deadline: u64) -> Result[(), Refusal] waits {
+fn http_context_query[G: send, H: shareable + inert + send, A: shareable + send](
+    state: HttpConnection[G, H, A], context: Admitted, key: Bytes, arg: Bytes, deadline: u64) ->
+    Result[(), Refusal] waits {
     if host.mono_ns(state.clock) >= deadline {
         return Error(Deadline)
     }

@@ -32,7 +32,7 @@ fn local_law_caller() -> Caller {
 
 fn local_law_place(c: Clock, random: Random, tasks: Tasks, net: Net, take to: Sender[RoomHandle],
     trace_sink: Telemetry, place: StaticFn[fn(mut Registry[(), ()]) -> Result[(),
-    RegisterError]]) -> PlaceConfig[(), (), ()] {
+    RegisterError]]) -> PlaceConfig[(), (), (), ()] {
     let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_pool = 33554432u64
     config.n_relay = 4194304u64

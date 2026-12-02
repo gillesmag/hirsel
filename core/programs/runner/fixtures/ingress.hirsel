@@ -45,8 +45,8 @@ pub fn bind_grants[H: shareable + inert + send]() -> runner.Grants[(), H, ()] {
 }
 
 // The serving config of `setup` with `binding` and `bind_grants`.
-pub fn serving[H: shareable + inert + send](take setup: runner.PlaceSetup[(), H]) ->
-    runner.PlaceConfig[(), H, ()] {
+pub fn serving[H: shareable + inert + send, A: shareable + send](take setup: runner.PlaceSetup[(),
+    H, A]) -> runner.PlaceConfig[(), H, (), A] {
     runner.place_config(take setup, Some(binding()), Some(bind_grants()))
 }
 

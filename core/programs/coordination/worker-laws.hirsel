@@ -31,7 +31,7 @@ fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, outs
         subject: b"supervisor"))
     let grants: runner.Grants[Seed, Producer, AttemptLink] = runner.Grants(attempt: Some(take auth),
         call: None, claim: None, bind: None)
-    let cfg: runner.PlaceConfig[Seed, Producer, AttemptLink] = runner.PlaceConfig(startup: None,
+    let cfg: runner.PlaceConfig[Seed, Producer, AttemptLink, ()] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(dir), sizes: settings().settings, selection: Reopen,
         place: code.describe(producer_register), n_place: 4194304, schema: code.describe(
         producer_schema), session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),

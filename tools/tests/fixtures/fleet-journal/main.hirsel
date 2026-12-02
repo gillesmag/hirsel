@@ -23,7 +23,7 @@ pub fn main(n: Net, cache: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, proc
         return Ok(())
     }
     runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(),
-        store.Cell[u64]], runner.MainError] {
+        store.Cell[u64], ()], runner.MainError] {
         configuration(n, cache, c, r, tasks, a, telemetry)
     })
 }
@@ -33,15 +33,15 @@ fn serve(n: Net, cache: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process
     runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
         let config = configuration(n, cache, c, r, tasks, a, telemetry)?
-        let served: runner.PlaceConfig[(), store.Cell[u64], ()] = runner.place_config(take config,
-            None, None)
+        let served: runner.PlaceConfig[(), store.Cell[u64], (), ()] = runner.place_config(
+            take config, None, None)
         Ok(runner.serve_installed(a, take served, take stop, result.unwrap(runner.status_root()),
             errors) ?=> Start)
     })
 }
 
 fn configuration(n: Net, cache: Dir, c: Clock, r: Random, tasks: Tasks, a: Args,
-    telemetry: Telemetry) -> Result[runner.PlaceSetup[(), store.Cell[u64]], runner.MainError] {
+    telemetry: Telemetry) -> Result[runner.PlaceSetup[(), store.Cell[u64], ()], runner.MainError] {
     let selection = runner.launch_selection(a) ?=> Usage
     let backing = runner.seat(runner.SeatTuning(lanes: std.object.LaneConfig(requested_lanes: 1,
         lane_bytes: 1048576), level: "primary-copy", op_ms: 3750, cache: Some((cache, 8388608u64,

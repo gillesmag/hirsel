@@ -406,8 +406,9 @@ fn room_relay_fixed_bytes(owners: u64, policy: RoomPolicy) -> u64 {
 /// Relay grant for `rooms` rosters with the same registered seat and argument bounds, sized
 /// for the owners the relay keeps a desk for: the sessions `config` admits (`max_sessions`)
 /// and its in-process members (`session.local_members`), under its Room policy.
-pub fn room_relay_bytes[G: send, H: shareable + inert + send, S: send](config: PlaceConfig[G, H, S],
-    rooms: u64, peers: u32, spokes: u32, args: u64) -> Option[u64] {
+pub fn room_relay_bytes[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    config: PlaceConfig[G, H, S, A], rooms: u64, peers: u32, spokes: u32, args: u64) -> Option[
+    u64] {
     let local = config.session.local_members
     if config.max_sessions > WIRE_OWNER_LIMIT || local > WIRE_OWNER_LIMIT || args > ROOM_ARGS_MAX {
         return None

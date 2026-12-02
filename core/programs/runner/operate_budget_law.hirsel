@@ -7,7 +7,7 @@ fn empty_schema(mut d: store.Declare) -> Result[(), store.Error] {
 }
 
 fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
+    trace_sink: Telemetry) -> PlaceConfig[(), (), (), ()] {
     let mut session_sizes = wire_defaults(65536u64, std.http_origin.native_origin())
     session_sizes.n_pool = 4194304u64
     PlaceConfig(startup: None, backing: take disk, sizes: store.default_settings(),
@@ -19,7 +19,8 @@ fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net,
         http: None, members: None)
 }
 
-fn refused_budget(take input: (PlaceConfig[(), (), ()], u64)) -> Result[Ended, StartError] waits {
+fn refused_budget(take input: (PlaceConfig[(), (), (), ()], u64)) -> Result[Ended,
+    StartError] waits {
     let (take p, root) = take input
     let nested = result.unwrap(bound bytes 0u64 {
         runtime.root_limit()
@@ -54,7 +55,7 @@ fn stop_at_ready(take ready: StopAtReady) -> bool waits {
     false
 }
 
-fn open_sized_place(take config: PlaceConfig[(), (), ()], work_bytes: u64) -> Result[(),
+fn open_sized_place(take config: PlaceConfig[(), (), (), ()], work_bytes: u64) -> Result[(),
     String] waits {
     let tasks = config.tasks
     let (stopping, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -75,7 +76,7 @@ fn open_sized_place(take config: PlaceConfig[(), (), ()], work_bytes: u64) -> Re
 }
 
 fn bucket_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    PlaceConfig[(), (), ()] {
+    PlaceConfig[(), (), (), ()] {
     let key = result.unwrap(secret.seal(clone(string.as_bytes("budget fixture")), "mac"))
     capture_budget_config(c, r, tasks, n, "http://127.0.0.1:1", key, trace_sink)
 }
@@ -89,7 +90,7 @@ fn budget_adopt_auth() -> store.ClaimAuth {
 }
 
 fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,
-    trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
+    trace_sink: Telemetry) -> PlaceConfig[(), (), (), ()] {
     let bucket = BucketBacking(net: n, place: std.object.Bucket(endpoint: string.from(endpoint),
         aws_region: "us-east-1", bucket: "bucket", prefix: "", style: Path),
         credentials: std.cred.from_secret("access", secret.share(key), ""),
@@ -108,8 +109,9 @@ fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: St
 }
 
 // The Store a launch of `p` would size when its own task registers the place.
-fn place_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) -> Result[(
-    store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
+fn place_store[G: send, H: shareable + inert + send, S: send, A: shareable + send](p: PlaceConfig[G,
+    H, S, A]) -> Result[(store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)),
+    StartError] waits {
     let n_place = launch_n_place(p)
     reserve_place_store(shape_of(placed(p.place, n_place)), operator.defaults(), p, n_place,
         n_place, false, scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
@@ -117,7 +119,7 @@ fn place_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, 
     })
 }
 
-fn bucket_budget_at_limit(take config: PlaceConfig[(), (), ()]) -> Result[(u64, u64),
+fn bucket_budget_at_limit(take config: PlaceConfig[(), (), (), ()]) -> Result[(u64, u64),
     StartError] waits {
     let (_, share, total, _, _) = place_store(config)?
     Ok((share, total))
@@ -160,7 +162,7 @@ fn budget_front_bytes() -> u64 {
 /// its Front's rows, scratch and link out of memory the grant never held.
 /// oracle: RUNNER-SPEC §12 "WebSocket serving memory": admission funds the Front's
 /// transport rows, scratch and link.
-fn keyed_budget_runner_bytes(config: PlaceConfig[(), (), ()]) -> u64 {
+fn keyed_budget_runner_bytes(config: PlaceConfig[(), (), (), ()]) -> u64 {
     let head_own = 3u64 * budget_task(65536u64) + budget_task(4096u64) + option.unwrap(
         charge.channel(bytes[HeadInput], 65u64)) + 2u64 * budget_task(4096u64) + 262144u64 +
         option.unwrap(charge.block(bytes[()], 0u64))
@@ -172,7 +174,7 @@ fn keyed_budget_runner_bytes(config: PlaceConfig[(), (), ()]) -> u64 {
     head + serving + budget_front_bytes() + 262144u64 + (65536u64 + 262144u64) + recovery
 }
 
-fn bucket_budget_store(config: PlaceConfig[(), (), ()]) -> u64 {
+fn bucket_budget_store(config: PlaceConfig[(), (), (), ()]) -> u64 {
     let Bucket(backing, _) = view config.backing else {
         fail("L60: expected Bucket backing")
     }
@@ -210,7 +212,8 @@ fn budget_bucket_server(take input: (Listener, std.sim.s3.Loopback, Clock)) wait
     let _ = std.sim.s3.serve_loopback(mut serving, take bucket, clock)
 }
 
-fn seed_budget_bucket(take config: PlaceConfig[(), (), ()]) -> Result[store.StoreId, String] waits {
+fn seed_budget_bucket(take config: PlaceConfig[(), (), (), ()]) -> Result[store.StoreId,
+    String] waits {
     let (take options, _, _, _, _) = place_store(config) ?=> |problem| start_text(problem)
     let PlaceConfig(backing: take backing, clock: clock, random: random, tasks: tasks, ..) =
         take config
@@ -238,7 +241,8 @@ fn seed_budget_bucket(take config: PlaceConfig[(), (), ()]) -> Result[store.Stor
     Ok(id)
 }
 
-fn refused_bucket_place(take config: PlaceConfig[(), (), ()]) -> Result[Ended, StartError] waits {
+fn refused_bucket_place(take config: PlaceConfig[(), (), (), ()]) -> Result[Ended,
+    StartError] waits {
     let (closing, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
     let ended = operate(take config, take stop, result.unwrap(status_root()), None)
     let _ = take closing
@@ -313,7 +317,7 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net, Telemetr
     open_sized_place(take disk, 0u64)
 }
 
-fn default_disk_share_with_room(config: PlaceConfig[(), (), ()], available: u64) -> u64 waits {
+fn default_disk_share_with_room(config: PlaceConfig[(), (), (), ()], available: u64) -> u64 waits {
     let made = shape_of(placed(config.place, launch_n_place(config)))
     result.unwrap(bound bytes available {
         let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(made,
@@ -370,7 +374,7 @@ fn operate_derived_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
     }
 }
 
-fn reopen_cached_bucket(take config: PlaceConfig[(), (), ()], id: store.StoreId) -> Result[(),
+fn reopen_cached_bucket(take config: PlaceConfig[(), (), (), ()], id: store.StoreId) -> Result[(),
     String] waits {
     let (take options, _, _, _, _) = place_store(config) ?=> |problem| start_text(problem)
     let PlaceConfig(backing: take backing, clock: clock, random: random, tasks: tasks, ..) =
@@ -389,7 +393,7 @@ fn reopen_cached_bucket(take config: PlaceConfig[(), (), ()], id: store.StoreId)
 }
 
 fn restart_cache_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,
-    d: Dir, trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
+    d: Dir, trace_sink: Telemetry) -> PlaceConfig[(), (), (), ()] {
     let mut config = capture_budget_config(c, r, tasks, n, endpoint, key, trace_sink)
     let Bucket(take backing, _) = replace(mut config.backing, memory_backing()) else {
         fail("Bucket restart fixture has no backing")
@@ -569,7 +573,7 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
     }
 }
 
-fn serve_default_disk(take config: PlaceConfig[(), (), ()]) -> Result[(), String] waits {
+fn serve_default_disk(take config: PlaceConfig[(), (), (), ()]) -> Result[(), String] waits {
     open_sized_place(take config, 0)
 }
 
@@ -597,7 +601,7 @@ fn exhaust_registration(mut reg: Registry[(), ()]) -> Result[(), RegisterError] 
     Ok(())
 }
 
-fn insufficient_operate(take cfg: PlaceConfig[(), (), ()]) -> StartError waits {
+fn insufficient_operate(take cfg: PlaceConfig[(), (), (), ()]) -> StartError waits {
     let (keep, stop): (Sender[()], Receiver[()]) = channel.new(1)
     let ended = operate(take cfg, take stop, result.unwrap(status_root()), None)
     let _ = channel.try_send(keep, ())

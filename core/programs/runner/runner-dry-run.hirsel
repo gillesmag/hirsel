@@ -24,8 +24,9 @@ fn operates(op: StoreOp) -> bool {
     }
 }
 
-fn run_store_op[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64, op: StoreOp) -> Result[Ended, StartError] waits {
+fn run_store_op[G: send, H: shareable + inert + send, S: send, A: shareable + send](p: PlaceConfig[
+    G, H, S, A], take options: store.Opening, n_place: u64, op: StoreOp) -> Result[Ended,
+    StartError] waits {
     match op {
         Serving => Error(Missing("a store operation")),
         DryRun => operate_dry_run(p, take options, n_place),
@@ -72,8 +73,9 @@ fn push_operator_refusal(mut line: String, refusal: OperatorRefusal) {
     }
 }
 
-fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_dry_run[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64) -> Result[Ended,
+    StartError] waits {
     let dir = match p.backing {
         Disk(d, ..) => d,
         Temp(d, _) => d,
@@ -216,8 +218,9 @@ fn dry_run_size(mut text: String, name: String, count: u64) {
 // revision it would change, each scrub fault, each report-walk finding under
 // its own extractors and each index the walk could not check, then a summary.
 // Any change, fault or finding ends it Unverified, a nonzero exit.
-fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_store_verify[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64) -> Result[Ended,
+    StartError] waits {
     let mut db = open_operator_store(p, take options, n_place)?
     let found = store.verify_release(mut db, p.schema) ?=> |problem| Open(Store(problem))
     let mut text = string.new()
@@ -269,8 +272,9 @@ fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceC
 // `hirsel store repair DIR --release EXE`: the release opens DIR in place
 // (Open; a changed revision refuses), walks every index it binds in Repair
 // mode and builds every Backfilling index to the end.
-fn operate_store_repair[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_store_repair[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64) -> Result[Ended,
+    StartError] waits {
     let mut db = open_operator_store(p, take options, n_place)?
     let _ = store.bind_declaration(mut db, Open, code.callable(p.schema)) ?=> |problem| Open(Store(
         problem))
@@ -301,8 +305,9 @@ fn operate_store_repair[G: send, H: shareable + inert + send, S: send](p: PlaceC
     Ok(Unstarted)
 }
 
-fn open_operator_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64) -> Result[store.Db, StartError] waits {
+fn open_operator_store[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64) -> Result[store.Db,
+    StartError] waits {
     let dir = match p.backing {
         Disk(d, ..) => d,
         Temp(d, _) => d,
@@ -319,8 +324,9 @@ const SNAPSHOT_BYTES: u64 = 67108864u64
 
 // A store for a release's catalog or a snapshot's: Memory, in the share the
 // launch reserved for the Place's store, so the release writes no file.
-fn snapshot_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    options: store.Opening, n_place: u64) -> Result[store.Db, StartError] {
+fn snapshot_store[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    p: PlaceConfig[G, H, S, A], options: store.Opening, n_place: u64) -> Result[store.Db,
+    StartError] {
     let _ = placed(p.place, n_place) ?=> |problem| Open(Place(problem))
     Ok(store.memory(p.clock, p.random, store.writer_opening(Memory, options.share,
         store.default_settings())) ?=> |problem| Open(Store(problem)))
@@ -339,8 +345,9 @@ fn emit_snapshot(taken: store.CatalogSnapshot) -> Result[Ended, StartError] {
 // `hirsel store snapshot DIR --release EXE` (STORE-SPEC §1.2 "The catalog
 // snapshot"): the release opens a cloned image of DIR and prints its catalog
 // snapshot.
-fn operate_store_snapshot[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_store_snapshot[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64) -> Result[Ended,
+    StartError] waits {
     let db = open_operator_store(p, take options, n_place)?
     let taken = match store_describe_version(db) {
         Ok(layout) => store.catalog_snapshot(db, layout),
@@ -352,8 +359,9 @@ fn operate_store_snapshot[G: send, H: shareable + inert + send, S: send](p: Plac
 
 // `hirsel store snapshot --release EXE`: the release declares its schema on
 // an empty Memory store and prints that store's snapshot, every row count 0.
-fn operate_release_snapshot[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_release_snapshot[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64) -> Result[Ended,
+    StartError] waits {
     let mut db = snapshot_store(p, options, n_place)?
     let _ = store.bind_declaration(mut db, Migrate, code.callable(p.schema)) ?=> |problem| Open(
         Migrate(problem))
@@ -365,8 +373,9 @@ fn operate_release_snapshot[G: send, H: shareable + inert + send, S: send](p: Pl
 // `hirsel store rehearse --snapshot FILE --release EXE`: the release reads
 // the snapshot the CLI put in its directory as `catalog.snapshot`, loads it
 // into an empty Memory store and prints the dry run's report of its plan.
-fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64) -> Result[Ended,
+    StartError] waits {
     let dir = match p.backing {
         Disk(d, ..) => d,
         Temp(d, _) => d,

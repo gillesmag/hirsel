@@ -117,7 +117,7 @@ fn hold_install(mut d: store.Declare) -> Result[Hd, store.Error] {
 // H4 uses the same registry and durable counter as the W2 crash scenarios.
 pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process,
     errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd], runner.MainError] {
+    let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
         let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
         wire.socket.max_frame = 131072u64
@@ -128,7 +128,7 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
             Some(arg) if arg == "hold-install" => code.describe(hold_install),
             _ => code.describe(schema),
         }
-        let config: runner.PlaceSetup[(), Hd] = runner.PlaceSetup(startup: None,
+        let config: runner.PlaceSetup[(), Hd, ()] = runner.PlaceSetup(startup: None,
             backing: runner.disk_backing(d), sizes: {
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
@@ -139,7 +139,7 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
             triggers: None, idle: None, http: None, members: None)
         Ok(take config)
     }
-    let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd], take stopping: Receiver[()]) ->
+    let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd, ()], take stopping: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {
         let ended = runner.operate_report(runner_fixtures.ingress.serving(take setup),
             take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
@@ -158,13 +158,13 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
 // T1's executable uses a smaller configured allowance than its hosted recipe.
 pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
     process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd], runner.MainError] {
+    let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
         let n_place = 524288u64
         let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
         let mut disk = options()
         disk.settings.lock_wait_ms = Some(10000u64)
-        let config: runner.PlaceSetup[(), Hd] = runner.PlaceSetup(startup: None,
+        let config: runner.PlaceSetup[(), Hd, ()] = runner.PlaceSetup(startup: None,
             backing: runner.disk_backing(d), sizes: {
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
@@ -175,7 +175,7 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
             triggers: None, idle: None, http: None, members: None)
         Ok(take config)
     }
-    let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd], take stopping: Receiver[()]) ->
+    let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd, ()], take stopping: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {
         let ended = runner.operate_report(runner_fixtures.ingress.serving(take setup),
             take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
@@ -662,7 +662,7 @@ fn count(d: Dir, c: Clock, r: Random, tasks: Tasks) -> (u64, u64) waits {
 }
 
 type DeadlinePlace: send {
-    config: runner.PlaceConfig[(), Hd, ()],
+    config: runner.PlaceConfig[(), Hd, (), ()],
     stop: Receiver[()],
     status: Latest[runner.Status],
     watch: Sender[Receiver[runner.Phase]],
@@ -797,7 +797,7 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     } else {
         code.describe(place)
     }
-    let settings: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(startup: None,
+    let settings: runner.PlaceConfig[(), Hd, (), ()] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(d), sizes: clone(existing.settings), selection: take chosen,
         place: placing, n_place: N_PLACE, schema: code.describe(schema), session: wire,
         max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(
@@ -901,7 +901,7 @@ fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, p
 
 // Runner's price for a separately hosted Place (RUNNER-SPEC §12.1), which holds the
 // activation's n_place, and 1 MiB for the fixture.
-fn deadline_disk_bytes(config: runner.PlaceConfig[(), Hd, ()]) -> u64 waits {
+fn deadline_disk_bytes(config: runner.PlaceConfig[(), Hd, (), ()]) -> u64 waits {
     result.unwrap(runner.operate_task_bytes(config)) + 1048576u64
 }
 
@@ -914,7 +914,7 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     wire.n_pool = 4194304u64
     wire.socket.max_frame = 65536u64
     let client_config: std.wsock.Config = clone(wire.socket)
-    let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(startup: None,
+    let config: runner.PlaceConfig[(), Hd, (), ()] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(d), sizes: {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576u64)

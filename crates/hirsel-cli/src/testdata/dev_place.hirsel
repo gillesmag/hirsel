@@ -262,7 +262,7 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
         return Ok(())
     }
     store_place(process, errors, tasks, scoped fn() -> Result[PlaceSetup[DevFixtureGrant,
-        DevFixtureTables], MainError] {
+        DevFixtureTables, ()], MainError] {
         dev_fixture_config(d, n, c, random, tasks, a, trace_sink)
     })
 }
@@ -278,8 +278,8 @@ fn dev_fixture_serve(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: 
     })
 }
 
-fn dev_fixture_serving(take setup: PlaceSetup[DevFixtureGrant, DevFixtureTables]) -> PlaceConfig[
-    DevFixtureGrant, DevFixtureTables, ()] {
+fn dev_fixture_serving(take setup: PlaceSetup[DevFixtureGrant, DevFixtureTables, ()]) ->
+    PlaceConfig[DevFixtureGrant, DevFixtureTables, (), ()] {
     let grants: Grants[DevFixtureGrant, DevFixtureTables, ()] = Grants(attempt: Some(Mint(seed: (),
         mint: dev_fixture_grant, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)), call: None,
         claim: None, bind: Some(Mint(seed: (), mint: dev_fixture_bind, mint_bytes: 4096u64,
@@ -289,7 +289,7 @@ fn dev_fixture_serving(take setup: PlaceSetup[DevFixtureGrant, DevFixtureTables]
 }
 
 fn dev_fixture_config(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
-    trace_sink: Telemetry) -> Result[PlaceSetup[DevFixtureGrant, DevFixtureTables], MainError] {
+    trace_sink: Telemetry) -> Result[PlaceSetup[DevFixtureGrant, DevFixtureTables, ()], MainError] {
     let reg = code.describe(dev_fixture_registration)
     let schema = code.describe(dev_fixture_schema)
     Ok(PlaceSetup(startup: None, backing: runner.disk_backing(d), sizes: store.default_settings(),

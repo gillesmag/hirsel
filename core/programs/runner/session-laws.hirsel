@@ -646,7 +646,7 @@ fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: T
     }
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(2097152u64)
-    let cfg: PlaceConfig[(), Qh, ()] = PlaceConfig(startup: None, backing: memory_backing(),
+    let cfg: PlaceConfig[(), Qh, (), ()] = PlaceConfig(startup: None, backing: memory_backing(),
         sizes: take sizes, selection: Current(0u64), place, n_place: 1048576u64,
         schema: code.describe(subs_data), session: take session, max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(

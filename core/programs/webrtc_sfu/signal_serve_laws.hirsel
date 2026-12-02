@@ -40,7 +40,7 @@ fn sfu_schema(mut d: store.Declare) -> Result[(), store.Error] {
 }
 
 fn sfu_place(c: Clock, random: Random, tasks: Tasks, net: Net, take seats: Sender[
-    runner.RoomHandle], trace_sink: Telemetry) -> runner.PlaceConfig[(), (), ()] {
+    runner.RoomHandle], trace_sink: Telemetry) -> runner.PlaceConfig[(), (), (), ()] {
     let mut config = runner.wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_pool = 33554432u64
     config.n_relay = 4194304u64

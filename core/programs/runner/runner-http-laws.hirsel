@@ -357,15 +357,16 @@ fn http_law_serve(take job: HttpLawServer) waits {
             }
             let binds = grant_task(tasks, (), take grants)
             let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
-            let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] =
+            let builder: std.router.Builder[HttpConnection[(), HttpLawHandles, ()]] =
                 std.router.builder()
             let (take router, take prepared_routes) = result.unwrap(http_router(reg, None,
                 take builder))
-            let connection: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() ->
-                HttpConnection[(), HttpLawHandles] {
+            let connection: scoped[view] fn() -> HttpConnection[(), HttpLawHandles, ()] = fn() ->
+                HttpConnection[(), HttpLawHandles, ()] {
                 let registry_copy = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
                 let mut conn = http_connection(take registry_copy, arc.share(prepared_routes),
-                    http_law_bind(binds), relay_endpoint(endpoint), random, clock, tasks, 65536u64)
+                    arc.new(()), http_law_bind(binds), relay_endpoint(endpoint), random, clock,
+                    tasks, 65536u64)
                 if let Some(take claims) = grant_claims_of(binds) {
                     http_grant_claims(mut conn, take claims)
                 }

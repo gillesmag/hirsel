@@ -57,7 +57,7 @@ fn progress_registry(mut r: runner.Registry[Progress, Hd]) -> Result[(), runner.
 }
 
 fn progress_settings(take s: local.Supplied, p: Progress) -> Result[runner.PlaceConfig[Progress, Hd,
-    Progress], Capacity] {
+    Progress, ()], Capacity] {
     let bind = runner.Mint(seed: copy_progress(p), mint: progress_mint, mint_bytes: 65536u64,
         mint_steps: runner.DEFAULT_STEPS)
     let calls = runner.Mint(seed: copy_progress(p), mint: progress_mint, mint_bytes: 65536u64,

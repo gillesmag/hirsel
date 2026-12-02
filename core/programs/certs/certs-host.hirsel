@@ -131,7 +131,7 @@ pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: A
         return Ok(())
     }
     runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[certs.Grants,
-        certs.Tables], runner.MainError] waits {
+        certs.Tables, ()], runner.MainError] waits {
         setup(n, directory, c, random, tasks, a, errors, trace_sink)
     })
 }
@@ -177,7 +177,7 @@ fn serve(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args
 // What an install and serving share. A host without a generation of the edge KEK runs
 // neither: it exits 78 before the Store is opened.
 fn setup(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, errors: Stderr,
-    trace_sink: Telemetry) -> Result[runner.PlaceSetup[certs.Grants, certs.Tables],
+    trace_sink: Telemetry) -> Result[runner.PlaceSetup[certs.Grants, certs.Tables, ()],
     runner.MainError] waits {
     if list.len(kek_of(runner.secret_rights())) == 0u64 {
         let _ = stderr.write(errors, "certs: KekMissing\n")
@@ -190,9 +190,9 @@ fn setup(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args
 }
 
 // The serving mints, over the carrier's exchanges and the launch's DNS credentials.
-fn serving_config(take made: runner.PlaceSetup[certs.Grants, certs.Tables], c: Clock,
+fn serving_config(take made: runner.PlaceSetup[certs.Grants, certs.Tables, ()], c: Clock,
     random: Random, a: Args, to_ca: Sender[certs.Exchange], to_dns: Sender[certs.DnsExchange]) ->
-    Result[runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed], runner.MainError] {
+    Result[runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed, ()], runner.MainError] {
     let rights = runner.secret_rights()
     let dns = dns_of(a, rights, to_dns, c) ?=> Usage
     let seed = certs.Seed(carrier: channel.sender(to_ca), dns: take dns, keks: kek_of(rights),

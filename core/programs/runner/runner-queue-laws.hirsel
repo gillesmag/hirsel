@@ -272,14 +272,14 @@ fn q_release_only() -> triggers.Entries {
 }
 
 fn q_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, peer: Option[Addr],
-    report: Sender[u64], trace_sink: Telemetry) -> runner.PlaceConfig[QLink, Hd, QLink] {
+    report: Sender[u64], trace_sink: Telemetry) -> runner.PlaceConfig[QLink, Hd, QLink, ()] {
     q_settings_with(clock, random, tasks, net, peer, report, true, trace_sink)
 }
 
 // With `attempts` false the Place has no attempt mint and lists only the release entry.
 fn q_settings_with(clock: Clock, random: Random, tasks: Tasks, net: Net, peer: Option[Addr],
     report: Sender[u64], attempts: bool, trace_sink: Telemetry) -> runner.PlaceConfig[QLink, Hd,
-    QLink] {
+    QLink, ()] {
     let seed = QLink(tasks: tasks, net: net, clock: clock, random: random, peer: peer,
         report: channel.sender(report))
     let unit: fn(QLink, Hd, ()) -> Result[QLink, Capacity] = q_unit

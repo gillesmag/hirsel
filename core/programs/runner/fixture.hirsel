@@ -38,8 +38,8 @@ type PlaceEvent: send =
     | Finished(Result[runner.Ended, runner.StartError])
     | Expired
 
-type PlaceJob[G: send, H: shareable + inert + send, S: send]: send {
-    config: runner.PlaceConfig[G, H, S],
+type PlaceJob[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
+    config: runner.PlaceConfig[G, H, S, A],
     stop: Receiver[()],
     status: Latest[runner.Status],
     to: Sender[PlaceEvent],
@@ -47,8 +47,8 @@ type PlaceJob[G: send, H: shareable + inert + send, S: send]: send {
     settings: Option[runner.operator.BoundPlace],
 }
 
-type Operated[G: send, H: shareable + inert + send, S: send]: send {
-    config: runner.PlaceConfig[G, H, S],
+type Operated[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
+    config: runner.PlaceConfig[G, H, S, A],
     stop: Receiver[()],
     status: Latest[runner.Status],
     watch: Sender[Receiver[runner.Phase]],
@@ -225,8 +225,8 @@ fn loopback_any(a: Addr) -> bool {
     }
 }
 
-fn run_place[G: send, H: shareable + inert + send, S: send](take job: PlaceJob[G, H, S]) ->
-    () waits {
+fn run_place[G: send, H: shareable + inert + send, S: send, A: shareable + send](take job: PlaceJob[
+    G, H, S, A]) -> () waits {
     let PlaceJob(config: take config, stop: take halt, status: take root, to: take to, need: need,
         settings: take settings) = take job
     let tasks = config.tasks
@@ -234,7 +234,7 @@ fn run_place[G: send, H: shareable + inert + send, S: send](take job: PlaceJob[G
         channel.new(1u64)
     let request = Operated(config: take config, stop: take halt, status: take root,
         watch: take handoff, settings: take settings)
-    let run: fn(take Operated[G, H, S]) -> Result[runner.Ended, runner.StartError] waits =
+    let run: fn(take Operated[G, H, S, A]) -> Result[runner.Ended, runner.StartError] waits =
         run_operate
     let running = task.spawn(tasks, bytes need, take request, run)
     if let Ok(take phases) = channel.receive(phases_from) {
@@ -251,8 +251,8 @@ fn run_place[G: send, H: shareable + inert + send, S: send](take job: PlaceJob[G
     let _ = channel.send(to, Finished(take ended))
 }
 
-fn run_operate[G: send, H: shareable + inert + send, S: send](take request: Operated[G, H, S]) ->
-    Result[runner.Ended, runner.StartError] waits {
+fn run_operate[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take request: Operated[G, H, S, A]) -> Result[runner.Ended, runner.StartError] waits {
     let Operated(config: take config, stop: take halt, status: take root, watch: take phases,
         settings: take settings) = take request
     match take settings {
@@ -262,8 +262,8 @@ fn run_operate[G: send, H: shareable + inert + send, S: send](take request: Oper
     }
 }
 
-pub fn start[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceConfig[G, H, S],
-    within_ms: u64) -> Result[Fixture, FixtureError] waits {
+pub fn start[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take p: runner.PlaceConfig[G, H, S, A], within_ms: u64) -> Result[Fixture, FixtureError] waits {
     match p.listen {
         Network(at) => if !loopback_any(at) {
             return Error(Start(Missing("listen")))
@@ -274,9 +274,9 @@ pub fn start[G: send, H: shareable + inert + send, S: send](take p: runner.Place
 }
 
 // `start` with the operator settings resolved for this Place.
-pub fn start_settled[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceConfig[G, H,
-    S], settings: runner.operator.BoundPlace, within_ms: u64) -> Result[Fixture,
-    FixtureError] waits {
+pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take p: runner.PlaceConfig[G, H, S, A], settings: runner.operator.BoundPlace, within_ms: u64) ->
+    Result[Fixture, FixtureError] waits {
     match p.listen {
         Network(at) => if !loopback_any(at) {
             return Error(Start(Missing("listen")))
@@ -288,8 +288,8 @@ pub fn start_settled[G: send, H: shareable + inert + send, S: send](take p: runn
 
 // `start` for a place reached in process (RUNNER-SPEC §14.11): the fixture makes the
 // place's dial connection, replaces `listen` with it, and its clients dial.
-pub fn start_dialed[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceConfig[G, H,
-    S], within_ms: u64) -> Result[Fixture, FixtureError] waits {
+pub fn start_dialed[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take p: runner.PlaceConfig[G, H, S, A], within_ms: u64) -> Result[Fixture, FixtureError] waits {
     let (take listen, take dialing) = match runner.local_listen() {
         Ok(take pair) => take pair,
         Error(cap) => return Error(Full(cap)),
@@ -299,9 +299,10 @@ pub fn start_dialed[G: send, H: shareable + inert + send, S: send](take p: runne
     started(take placed, Some(take dialing), None, within_ms)
 }
 
-fn started[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceConfig[G, H, S],
-    take dialing: Option[Inbox[std.wsock.Dialer]], take settings: Option[
-    runner.operator.BoundPlace], within_ms: u64) -> Result[Fixture, FixtureError] waits {
+fn started[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take p: runner.PlaceConfig[G, H, S, A], take dialing: Option[Inbox[std.wsock.Dialer]],
+    take settings: Option[runner.operator.BoundPlace], within_ms: u64) -> Result[Fixture,
+    FixtureError] waits {
     if runner.persistent_backing(p.backing) {
         return Error(Start(Missing("backing")))
     }
@@ -327,7 +328,7 @@ fn started[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceCo
     let (me, events): (Sender[PlaceEvent], Receiver[PlaceEvent]) = channel.new(16u64)
     let job = PlaceJob(config: take p, stop: take stop_from, status: latest.handle(root),
         to: channel.sender(me), need: need, settings: take settings)
-    let run: fn(take PlaceJob[G, H, S]) -> () waits = run_place
+    let run: fn(take PlaceJob[G, H, S, A]) -> () waits = run_place
     let place = match task.try_spawn(tasks, bytes int.saturating_add(need, OWN_BYTES), take job,
         run) {
         Ok(take spawned) => take spawned,

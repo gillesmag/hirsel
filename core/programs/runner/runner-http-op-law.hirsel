@@ -123,7 +123,7 @@ fn http_op_serve(take job: HttpOpListener) waits {
     let given: Grants[(), (), ()] = Grants(attempt: None, call: None, claim: Some(
         ingress_fixture.bind_mint()), bind: Some(ingress_fixture.bind_mint()))
     let binds = grant_task(tasks, (), take given)
-    let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] = std.router.builder()
+    let builder: std.router.Builder[HttpConnection[(), HttpLawHandles, ()]] = std.router.builder()
     let (take generated_routes, take plans) = match take retired {
         Some(take rules) => result.unwrap(http_router_with_retirements(reg, previous, rules,
             take builder)),
@@ -131,7 +131,7 @@ fn http_op_serve(take job: HttpOpListener) waits {
     }
     // Stage 4 is the L15 retire law's listener (fault routes, no binding); 0-2 are L-op's deploys.
     let routes = if stage == HTTP_OP_FAULT_STAGE {
-        let mut fault_routes: std.router.Builder[HttpConnection[(), HttpLawHandles]] =
+        let mut fault_routes: std.router.Builder[HttpConnection[(), HttpLawHandles, ()]] =
             std.router.builder()
         result.unwrap(std.router.add_tagged(mut fault_routes, "POST", "/old", 1u64, std.router.raw(
             http_generated_handler)))
@@ -143,8 +143,8 @@ fn http_op_serve(take job: HttpOpListener) waits {
     }
     let reads = http_read_access(pub_to, list.new(), 65536u64, 65536u64, http_law_log(),
         http_law_store())
-    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() -> HttpConnection[(),
-        HttpLawHandles] {
+    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles, ()] = fn() -> HttpConnection[
+        (), HttpLawHandles, ()] {
         let registry_copy = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
         let supplied: Option[BindGrant[()]] = match stage {
             1u8 => grant_binds_of(binds, wire(code.describe(http_op_bind_changed), 8192u64,
@@ -153,8 +153,8 @@ fn http_op_serve(take job: HttpOpListener) waits {
             _ => grant_binds_of(binds, wire(code.describe(http_op_bind_original), 8192u64,
                 DEFAULT_STEPS)),
         }
-        let mut client_state = http_connection(take registry_copy, arc.share(plans), take supplied,
-            relay_endpoint(endpoint), random, clock, tasks, 65536u64)
+        let mut client_state = http_connection(take registry_copy, arc.share(plans), arc.new(()),
+            take supplied, relay_endpoint(endpoint), random, clock, tasks, 65536u64)
         if let Some(take claims) = grant_claims_of(binds) {
             http_grant_claims(mut client_state, take claims)
         }

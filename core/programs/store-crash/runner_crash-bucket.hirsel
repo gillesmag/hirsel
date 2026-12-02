@@ -46,7 +46,7 @@ fn operator_adopt(r: Random) -> store.ClaimAuth {
 }
 
 fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[runner.PlaceSetup[(), Hd], Exit] {
+    trace_sink: Telemetry) -> Result[runner.PlaceSetup[(), Hd, ()], Exit] {
     let spot = std.object.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1",
         bucket: "bucket-t1", prefix: "", style: Path)
     let credentials = std.cred.from_secret(string.from(BUCKET_ACCESS), secret.share(key), "")
@@ -315,10 +315,10 @@ pub fn bucket_main(c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, proces
     if has_flag(argv, "--hold") {
         return bucket_hold(argv, key, c, r, tasks, n, input, out, trace_sink)
     }
-    let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd], runner.MainError] {
+    let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
         Ok(bucket_config(argv, key, c, r, tasks, n, trace_sink) ?=> Usage)
     }
-    let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd], take stopping: Receiver[()]) ->
+    let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd, ()], take stopping: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {
         let ended = runner.operate_report(runner_fixtures.ingress.serving(take setup),
             take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
@@ -343,10 +343,10 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
     if scenario == "runner-stop-early" {
         result.unwrap(stdout.write(out, "EARLY"))
         host.stopped(process)
-        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd], runner.MainError] {
+        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
             let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
             wire.n_pool = 4194304u64
-            let config: runner.PlaceSetup[(), Hd] = runner.PlaceSetup(startup: None,
+            let config: runner.PlaceSetup[(), Hd, ()] = runner.PlaceSetup(startup: None,
                 backing: runner.disk_backing(d), sizes: {
                 let mut supplied_store = store.default_settings()
                 supplied_store.resident_limit = Some(1048576u64)
@@ -363,8 +363,8 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
                 triggers: None, idle: None, http: None, members: None)
             Ok(take config)
         }
-        let start = scoped fn(take setup: runner.PlaceSetup[(), Hd], take stopping: Receiver[()]) ->
-            Result[runner.Ended, runner.MainError] waits {
+        let start = scoped fn(take setup: runner.PlaceSetup[(), Hd, ()], take stopping: Receiver[
+            ()]) -> Result[runner.Ended, runner.MainError] waits {
             let ended = runner.operate_report(runner_fixtures.ingress.serving(take setup),
                 take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
             Ok(ended)

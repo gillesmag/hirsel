@@ -25,7 +25,7 @@ fn directory_test_source(random: Random) -> runner.credential.Credential {
     })
 }
 
-type DirectoryPlace = runner.PlaceConfig[(), lease_directory.DirectoryHandles[u64], ()]
+type DirectoryPlace = runner.PlaceConfig[(), lease_directory.DirectoryHandles[u64], (), ()]
 
 type DirectoryServer: send {
     config: DirectoryPlace,

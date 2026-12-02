@@ -21,7 +21,7 @@ fn small_keys() -> List[Bytes] {
     wanted
 }
 
-fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
+fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()],
     Capacity] {
     let mut config = local_config(supplied, code.describe(small_place), code.describe(schema),
         runner.Stop(lag_ms: 0u64, grace_ms: 2000u64))
@@ -34,7 +34,7 @@ fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfi
 }
 
 // Reserve 64 KiB per Registry and for publisher staging, and 1 MiB for the wire pool.
-fn funded_small_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
+fn funded_small_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()],
     Capacity] {
     let mut config = small_dialed_place(take supplied)?
     config.n_place = 65536u64
@@ -52,9 +52,9 @@ fn small_options() -> store.Opening {
     store.writer_opening(Directory, 2147483648u64, o)
 }
 
-fn small_run(parent: Dir, make: fn(take local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
-    Capacity], take options: store.Opening, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> LocalRun waits {
+fn small_run(parent: Dir, make: fn(take local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (),
+    ()], Capacity], take options: store.Opening, clock: Clock, random: Random, tasks: Tasks,
+    net: Net, trace_sink: Telemetry) -> LocalRun waits {
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     start_local_with(dir, take dir_name, make, 60000u64, SMALL_PLACE_BUDGET, take options, clock,

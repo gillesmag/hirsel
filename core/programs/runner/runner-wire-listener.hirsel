@@ -422,7 +422,7 @@ fn serve_closing(lifecycle: Option[ServeDrain], clock: Clock) -> bool {
     }
 }
 
-type ServePlace[G: send, H: shareable + inert + send]: send {
+type ServePlace[G: send, H: shareable + inert + send, A: shareable + send]: send {
     listener: PlaceFront,
     config: WireConfig,
     window: operator.Window,
@@ -453,18 +453,19 @@ type ServePlace[G: send, H: shareable + inert + send]: send {
     report: Option[Stderr],
     // Where the serve task leaves its session pool for a generation switch.
     pool: Option[Sender[SessionPool[WireSession[G]]]],
-    http: Option[ServeHttp[G, H]],
+    http: Option[ServeHttp[G, H, A]],
     members: Option[LocalMembers[G, H]],
 }
 
-fn run_serve_place[G: send, H: shareable + inert + send](take seed: ServePlace[G, H]) -> () waits {
+fn run_serve_place[G: send, H: shareable + inert + send, A: shareable + send](take seed: ServePlace[
+    G, H, A]) -> () waits {
     let events = channel.sender(seed.events)
     let serving = supervise_serve(take seed)
     let _ = channel.send(events, ServeEnded(take serving))
 }
 
-fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G, H]) -> Result[u64,
-    StartError] waits {
+fn supervise_serve[G: send, H: shareable + inert + send, A: shareable + send](take seed: ServePlace[
+    G, H, A]) -> Result[u64, StartError] waits {
     let ServePlace(listener: take listener, config: config, window, tasks: tasks, clock: clock,
         random: random, telemetry: telemetry, wire: take session_wire, grants: take session_grants,
         max_sessions: limit, proxies: take proxies, target: take target, publisher: take pub_to,

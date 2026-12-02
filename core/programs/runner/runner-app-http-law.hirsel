@@ -1,5 +1,6 @@
 fn app_http_law_asset(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
-    _state: HttpConnection[(), SseLawTables]) -> Result[std.http.Outcome, std.http.HandlerError] {
+    _state: HttpConnection[(), SseLawTables, ()]) -> Result[std.http.Outcome,
+    std.http.HandlerError] {
     Ok(Reply(std.http.response(200u16, b"runner asset", false)?))
 }
 
@@ -31,10 +32,10 @@ fn http_law_front(take listener: Listener, tasks: Tasks, clock: Clock, cfg: std.
 }
 
 // The app routes of the law Place: one raw asset beside the generated routes.
-fn app_http_law_app(cfg: std.http.Config) -> PlaceHttp[(), SseLawTables] {
-    let mut raw: std.router.Builder[HttpConnection[(), SseLawTables]] = std.router.builder()
+fn app_http_law_app(cfg: std.http.Config) -> PlaceHttp[(), SseLawTables, ()] {
+    let mut raw: std.router.Builder[HttpConnection[(), SseLawTables, ()]] = std.router.builder()
     result.unwrap(std.router.add(mut raw, "GET", "/", std.router.raw(app_http_law_asset)))
-    PlaceHttp(raw: take raw, managed: list.new(), http: clone(cfg), err: http_law_log(),
+    PlaceHttp(raw: take raw, app: (), managed: list.new(), http: clone(cfg), err: http_law_log(),
         relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
         server_bytes: Some(16777216u64), state_bytes: Some(2097152u64), request_bytes: Some(
         65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64), stream_queue: Some(
@@ -43,7 +44,7 @@ fn app_http_law_app(cfg: std.http.Config) -> PlaceHttp[(), SseLawTables] {
 
 // A Place that serves `app` on its own listener, next to its Wire.
 fn app_http_law_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: PlaceHttp[(),
-    SseLawTables], trace_sink: Telemetry) -> PlaceConfig[(), SseLawTables, ()] {
+    SseLawTables, ()], trace_sink: Telemetry) -> PlaceConfig[(), SseLawTables, (), ()] {
     let mint = Mint(seed: (), mint: app_http_law_mint, mint_bytes: 8192u64,
         mint_steps: DEFAULT_STEPS)
     PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
@@ -436,7 +437,7 @@ fn app_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n: Ne
 // A local shard's place task, as `hirsel dev` runs it: the host made the activation.
 type ShardedLawRun: send {
     made: Activation[(), SseLawTables],
-    config: PlaceConfig[(), SseLawTables, ()],
+    config: PlaceConfig[(), SseLawTables, (), ()],
     stop: Inbox[()],
     observer: StatusObserver,
 }

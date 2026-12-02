@@ -279,14 +279,15 @@ fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net, trace_sink: Tele
         call: None, claim: None, bind: Some(take bind))
     let mut limits = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     limits.n_pool = 4194304u64
-    let config = runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
-        sizes: store.default_settings(), selection: Current(0u64), place: code.describe(
-        scoped_bind_entries), n_place: 1048576u64, schema: code.describe(scoped_bind_schema),
-        session: limits, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
-        listen: Network(std.net.localhost(0u16)), net: net, tasks: tasks, clock: time, random: r,
-        telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-        runner.wire(code.describe(scoped_bind_app), bind_bytes, bind_steps)), grants: Some(
-        take grants), triggers: None, idle: None, http: None, members: None)
+    let config: runner.PlaceConfig[ScopedBindGrant, (), ScopedBindSeed, ()] = runner.PlaceConfig(
+        startup: None, backing: runner.memory_backing(), sizes: store.default_settings(),
+        selection: Current(0u64), place: code.describe(scoped_bind_entries), n_place: 1048576u64,
+        schema: code.describe(scoped_bind_schema), session: limits, max_sessions: 4u64,
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
+        0u16)), net: net, tasks: tasks, clock: time, random: r, telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(code.describe(
+        scoped_bind_app), bind_bytes, bind_steps)), grants: Some(take grants), triggers: None,
+        idle: None, http: None, members: None)
     let place = result.unwrap(runner.fixture.start(take config, 5000u64))
     let client_budget = runner.client.worker_cost(SocketWorkers)
     for (token, failure) in[(take expired, "expired token"), (take wrong_action, "wrong scope"), (

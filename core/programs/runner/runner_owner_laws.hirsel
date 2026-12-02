@@ -323,7 +323,7 @@ fn room_law_large_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError
 }
 
 fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_room: bool,
-    trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
+    trace_sink: Telemetry) -> PlaceConfig[(), (), (), ()] {
     let entries = if large_room {
         code.describe(room_law_large_entries)
     } else {

@@ -155,7 +155,7 @@ fn handoff_serve(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Arg
     runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
         let selected = runner.launch_selection(args) ?=> Usage
-        let config: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(startup: None,
+        let config: runner.PlaceConfig[(), Handles, (), ()] = runner.PlaceConfig(startup: None,
             backing: runner.memory_backing(), sizes: store.default_settings(),
             selection: take selected, place: code.describe(dispatch_place), n_place: 1048576u64,
             schema: code.describe(schema), session: runner.wire_defaults(65536u64,
@@ -183,7 +183,7 @@ fn mismatched_serve(net: Net, clock: Clock, random: Random, tasks: Tasks, args: 
     runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
         let selected = runner.launch_selection(args) ?=> Usage
-        let config: runner.PlaceConfig[(), (), ()] = runner.PlaceConfig(startup: None,
+        let config: runner.PlaceConfig[(), (), (), ()] = runner.PlaceConfig(startup: None,
             backing: runner.memory_backing(), sizes: store.default_settings(),
             selection: take selected, place: code.describe(unit_place), n_place: 1048576u64,
             schema: code.describe(unit_schema), session: runner.wire_defaults(65536u64,

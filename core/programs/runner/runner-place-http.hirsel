@@ -1,7 +1,10 @@
 /// App HTTP routes a Place serves on its own listener, next to its Wire. They join
 /// the Place's one Front route table after the Wire routes.
-pub type PlaceHttp[G: send, H: shareable + inert + send]: send {
-    raw: std.router.Builder[HttpConnection[G, H]],
+pub type PlaceHttp[G: send, H: shareable + inert + send, A: shareable + send]: send {
+    raw: std.router.Builder[HttpConnection[G, H, A]],
+    /// The app's own read-only state, built once in `main` or `configure`. Raw routes read it
+    /// through `http_app(conn)`; every connection shares the one value. `()` when unused.
+    app: A,
     managed: List[HttpHandlerRoute],
     http: std.http.Config,
     err: Stderr,
@@ -29,8 +32,9 @@ fn wire_route_count(c: WireConfig) -> u64 {
     }
 }
 
-fn place_http_funding[G: send, H: shareable + inert + send](settings: operator.BoundPlace,
-    publishing: Option[u64], app: PlaceHttp[G, H]) -> Result[HttpFunding, StartError] {
+fn place_http_funding[G: send, H: shareable + inert + send, A: shareable + send](
+    settings: operator.BoundPlace, publishing: Option[u64], app: PlaceHttp[G, H, A]) -> Result[
+    HttpFunding, StartError] {
     let supplied = HttpAllowances(publisher_bytes: publishing, server_bytes: app.server_bytes,
         state_bytes: app.state_bytes, request_bytes: app.request_bytes,
         subscription_read_bytes: app.subscription_read_bytes, frame_bytes: app.frame_bytes,
@@ -39,8 +43,8 @@ fn place_http_funding[G: send, H: shareable + inert + send](settings: operator.B
     http_funding(selected, supplied)
 }
 
-fn place_publisher_allowance[G: send, H: shareable + inert + send, S: send](
-    settings: operator.BoundPlace, p: PlaceConfig[G, H, S]) -> Result[u64, StartError] {
+fn place_publisher_allowance[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    settings: operator.BoundPlace, p: PlaceConfig[G, H, S, A]) -> Result[u64, StartError] {
     match p.http {
         Some(app) => Ok(place_http_funding(settings, p.publisher_bytes, app)?.publisher_bytes),
         None => wire_publisher_allowance(settings, p.publisher_bytes),
@@ -48,8 +52,8 @@ fn place_publisher_allowance[G: send, H: shareable + inert + send, S: send](
 }
 
 // What the app router's server task takes from the serving task.
-fn place_http_server_bytes[G: send, H: shareable + inert + send](app: Option[PlaceHttp[G, H]]) ->
-    Result[u64, Capacity] {
+fn place_http_server_bytes[G: send, H: shareable + inert + send, A: shareable + send](app: Option[
+    PlaceHttp[G, H, A]]) -> Result[u64, Capacity] {
     let server = match app {
         Some(part) => match part.server_bytes {
             Some(n) => n,
@@ -65,18 +69,18 @@ fn place_http_server_bytes[G: send, H: shareable + inert + send](app: Option[Pla
 
 // The head's share: it holds the Store that names the previous activation and
 // the retired keyed operations, so it builds the router.
-type HeadHttp[G: send, H: shareable + inert + send]: send {
-    raw: std.router.Builder[HttpConnection[G, H]],
+type HeadHttp[G: send, H: shareable + inert + send, A: shareable + send]: send {
+    raw: std.router.Builder[HttpConnection[G, H, A]],
     managed: List[HttpHandlerRoute],
     http: std.http.Config,
     relay: RelayConfig,
     funds: HttpFunding,
     site: bool,
-    prepared: Sender[Box[HttpPrepared[G, H]]],
+    prepared: Sender[Box[HttpPrepared[G, H, A]]],
 }
 
-type HttpPrepared[G: send, H: shareable + inert + send]: send {
-    routes: std.router.Router[HttpConnection[G, H]],
+type HttpPrepared[G: send, H: shareable + inert + send, A: shareable + send]: send {
+    routes: std.router.Router[HttpConnection[G, H, A]],
     plans: Arc[HttpRoutes],
     labels: Map[u32, String],
     held: store.StoreId,
@@ -89,9 +93,10 @@ type HttpPrepared[G: send, H: shareable + inert + send]: send {
 }
 
 // The serving task's share. `front` is set once the Place's Front is attached.
-type ServeHttp[G: send, H: shareable + inert + send]: send {
-    prepared: Receiver[Box[HttpPrepared[G, H]]],
+type ServeHttp[G: send, H: shareable + inert + send, A: shareable + send]: send {
+    prepared: Receiver[Box[HttpPrepared[G, H, A]]],
     front: Option[std.http_front.Front],
+    app: Arc[A],
     http: std.http.Config,
     err: Stderr,
     relay: RelayConfig,
@@ -102,12 +107,14 @@ type ServeHttp[G: send, H: shareable + inert + send]: send {
     stopping: Sender[u64],
 }
 
-fn split_place_http[G: send, H: shareable + inert + send](take app: PlaceHttp[G, H],
-    take funds: HttpFunding, take binding: Option[BindGrant[G]], settings: operator.BoundPlace,
-    site: bool) -> (HeadHttp[G, H], ServeHttp[G, H], Sender[u64]) {
-    let PlaceHttp(raw: take raw, managed: take managed, http: take http, err, relay, ..) = take app
-    let (prepared, awaited): (Sender[Box[HttpPrepared[G, H]]], Receiver[Box[HttpPrepared[G, H]]]) =
-        channel.new(1u64)
+fn split_place_http[G: send, H: shareable + inert + send, A: shareable + send](take app: PlaceHttp[
+    G, H, A], take funds: HttpFunding, take binding: Option[BindGrant[G]],
+    settings: operator.BoundPlace, site: bool) -> (HeadHttp[G, H, A], ServeHttp[G, H, A], Sender[
+    u64]) {
+    let PlaceHttp(raw: take raw, app: take state, managed: take managed, http: take http, err,
+        relay, ..) = take app
+    let (prepared, awaited): (Sender[Box[HttpPrepared[G, H, A]]], Receiver[Box[HttpPrepared[G, H,
+        A]]]) = channel.new(1u64)
     let (stopping, stop): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let head_funds = HttpFunding(publisher_bytes: funds.publisher_bytes,
         server_bytes: funds.server_bytes, state_bytes: funds.state_bytes,
@@ -115,9 +122,10 @@ fn split_place_http[G: send, H: shareable + inert + send](take app: PlaceHttp[G,
         frame_bytes: funds.frame_bytes, stream_queue: funds.stream_queue, direct: funds.direct)
     let head = HeadHttp(raw: take raw, managed: take managed, http: clone(http), relay,
         funds: take head_funds, site, prepared: take prepared)
-    let serving = ServeHttp(prepared: take awaited, front: None, http: take http, err, relay,
-        funds: take funds, binding: take binding, principal_max: operator.http_policy(
-        settings).relay_principal_max, stop: take stop, stopping: channel.sender(stopping))
+    let serving = ServeHttp(prepared: take awaited, front: None, app: arc.new(take state),
+        http: take http, err, relay, funds: take funds, binding: take binding,
+        principal_max: operator.http_policy(settings).relay_principal_max, stop: take stop,
+        stopping: channel.sender(stopping))
     (take head, take serving, take stopping)
 }
 
@@ -146,9 +154,9 @@ fn reserved_app_route(table: List[(String, String)], site: bool) -> Option[BindE
 }
 
 // Runs in the head once the registration is prepared and the grants are running.
-fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut reg: Registry[G, H],
-    take app: HeadHttp[G, H], settings: operator.BoundPlace, take claims: Option[Sender[MintRequest[
-    (), G]]]) -> Result[(), StartError] waits {
+fn prepare_place_http[G: send, H: shareable + inert + send, A: shareable + send](db: store.Db,
+    mut reg: Registry[G, H], take app: HeadHttp[G, H, A], settings: operator.BoundPlace,
+    take claims: Option[Sender[MintRequest[(), G]]]) -> Result[(), StartError] waits {
     let HeadHttp(raw: take raw, managed: take managed, http: take http, relay, funds, site,
         prepared: take prepared) = take app
     let mut has_subscriptions = false
@@ -229,8 +237,8 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
         }
     }
     let Some(transport) = std.http.supervisor_bytes(http, bytes[std.router.Router[HttpConnection[G,
-        H]]], bytes[Option[HttpConnectionRetirement]], 1u64, funds.state_bytes,
-        bytes[HttpConnection[G, H]], HTTP_STREAM_CONTEXT, 0, upgrade_bound, largest) else {
+        H, A]]], bytes[Option[HttpConnectionRetirement]], 1u64, funds.state_bytes,
+        bytes[HttpConnection[G, H, A]], HTTP_STREAM_CONTEXT, 0, upgrade_bound, largest) else {
         return Error(Missing("HTTP configuration"))
     }
     let session_slots = order.min(WIRE_OWNER_LIMIT, int.saturating_add(http.conns_max,
@@ -294,11 +302,13 @@ type PlaceHttpTasks {
 
 // Runs in the serving task before it publishes the route table. The app router
 // publishes its routes as it starts, and the Wire listener appends them to its own.
-fn start_place_http[G: send, H: shareable + inert + send](take app: ServeHttp[G, H], seed: Registry[
-    G, H], handle: u64, session_hooks: bool, head: Sender[HeadInput], pub_to: PublisherPost,
-    clock: Clock, tasks: Tasks, random: Random) -> Result[PlaceHttpTasks, StartError] waits {
-    let ServeHttp(prepared: take prepared, front: take attached, http: take http, err, relay, funds,
-        binding: take binding, principal_max, stop: take stop, stopping: take stopping) = take app
+fn start_place_http[G: send, H: shareable + inert + send, A: shareable + send](take app: ServeHttp[
+    G, H, A], seed: Registry[G, H], handle: u64, session_hooks: bool, head: Sender[HeadInput],
+    pub_to: PublisherPost, clock: Clock, tasks: Tasks, random: Random) -> Result[PlaceHttpTasks,
+    StartError] waits {
+    let ServeHttp(prepared: take prepared, front: take attached, app: take state, http: take http,
+        err, relay, funds, binding: take binding, principal_max, stop: take stop,
+        stopping: take stopping) = take app
     let Some(take front) = take attached else {
         return Error(Missing("Front stream"))
     }
@@ -317,13 +327,13 @@ fn start_place_http[G: send, H: shareable + inert + send](take app: ServeHttp[G,
     let reads = http_read_labels(pub_to, take labels, funds.frame_bytes, read_bytes, err, held)
     let mut sessions = session_owner(handle, seed)
     sessions.t = take template
-    let job = HttpPlaceFront(front: take front, http: take http, err, routes: take routes,
-        plans: take plans, reads: take reads, handle, sessions: take sessions, session_hooks,
-        relay: take endpoint, outcome: http_outcome_plan(), head: channel.sender(head),
-        binding: take binding, claims: take claims, clock, tasks, random,
+    let job = HttpPlaceFront(front: take front, app: take state, http: take http, err,
+        routes: take routes, plans: take plans, reads: take reads, handle, sessions: take sessions,
+        session_hooks, relay: take endpoint, outcome: http_outcome_plan(), head: channel.sender(
+        head), binding: take binding, claims: take claims, clock, tasks, random,
         state_bytes: funds.state_bytes, request_bytes: funds.request_bytes,
         stream_queue: funds.stream_queue, stop: take stop)
-    let run: fn(take HttpPlaceFront[G, H]) -> Result[(), HttpServeError] waits =
+    let run: fn(take HttpPlaceFront[G, H, A]) -> Result[(), HttpServeError] waits =
         serve_http_place_front
     let server = match task.try_spawn(tasks, bytes funds.server_bytes - relay_sizing.2, take job,
         run) {
@@ -460,11 +470,12 @@ fn publisher_frame_slots(reads: u64, streams: u64, queue: u64) -> Option[u64] {
     })
 }
 
-type HttpPlaceFront[G: send, H: shareable + inert + send]: send {
+type HttpPlaceFront[G: send, H: shareable + inert + send, A: shareable + send]: send {
     front: std.http_front.Front,
+    app: Arc[A],
     http: std.http.Config,
     err: Stderr,
-    routes: std.router.Router[HttpConnection[G, H]],
+    routes: std.router.Router[HttpConnection[G, H, A]],
     plans: Arc[HttpRoutes],
     reads: HttpReadAccess,
     handle: u64,
@@ -484,13 +495,13 @@ type HttpPlaceFront[G: send, H: shareable + inert + send]: send {
     stop: Receiver[u64],
 }
 
-fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPlaceFront[G, H]) ->
-    Result[(), HttpServeError] waits {
-    let HttpPlaceFront(front: take front, http: take http, err, routes: take routes,
-        plans: take plans, reads: take reads, handle, sessions: take seed, session_hooks,
-        relay: take endpoint, outcome: take outcome, head: take head, binding: take supplied,
-        claims: take claims, clock, tasks, random, state_bytes, request_bytes, stream_queue,
-        stop: take stop) = take job
+fn serve_http_place_front[G: send, H: shareable + inert + send, A: shareable + send](
+    take job: HttpPlaceFront[G, H, A]) -> Result[(), HttpServeError] waits {
+    let HttpPlaceFront(front: take front, app: take state, http: take http, err,
+        routes: take routes, plans: take plans, reads: take reads, handle, sessions: take seed,
+        session_hooks, relay: take endpoint, outcome: take outcome, head: take head,
+        binding: take supplied, claims: take claims, clock, tasks, random, state_bytes,
+        request_bytes, stream_queue, stop: take stop) = take job
     let slot_limit = order.min(WIRE_OWNER_LIMIT, int.saturating_add(http.conns_max,
         http.streams_max))
     let sessions = if session_hooks {
@@ -500,13 +511,13 @@ fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPl
     } else {
         None
     }
-    let make: scoped[view] fn() -> HttpConnection[G, H] = fn() -> HttpConnection[G, H] {
+    let make: scoped[view] fn() -> HttpConnection[G, H, A] = fn() -> HttpConnection[G, H, A] {
         let registered = session_owner(handle, seed)
         let compiled = arc.share(plans)
         let binding: Option[BindGrant[G]] = copy_bind_grant(supplied)
         let relay_copy = relay_endpoint(endpoint)
-        let mut client = http_connection(take registered, take compiled, take binding,
-            take relay_copy, random, clock, tasks, request_bytes)
+        let mut client = http_connection(take registered, take compiled, arc.share(state),
+            take binding, take relay_copy, random, clock, tasks, request_bytes)
         if let Some((to, _, _)) = view sessions {
             client.sessions = Some(box.new(HttpSessions(to: channel.sender(to), phase: latest.new(
                 arc.new(Vacant)))))

@@ -1158,14 +1158,15 @@ fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
         front.clock, front.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64,
         arg_max: HTTP_LAW_ARG_MAX)))
     let binds = ingress_fixture.bind_task(front.tasks)
-    let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] = std.router.builder()
+    let builder: std.router.Builder[HttpConnection[(), HttpLawHandles, ()]] = std.router.builder()
     let (take routes, plans) = result.unwrap(http_router(reg, None, take builder))
     let (to, take owner) = start_http_sessions(front.tasks, front.head, front.limits, 3u64)
-    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() -> HttpConnection[(),
-        HttpLawHandles] {
+    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles, ()] = fn() -> HttpConnection[
+        (), HttpLawHandles, ()] {
         let registered = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
-        let mut state = http_connection(take registered, arc.share(plans), http_law_bind(binds),
-            relay_endpoint(endpoint), front.random, front.clock, front.tasks, 65536u64)
+        let mut state = http_connection(take registered, arc.share(plans), arc.new(()),
+            http_law_bind(binds), relay_endpoint(endpoint), front.random, front.clock, front.tasks,
+            65536u64)
         state.sessions = Some(box.new(HttpSessions(to: channel.sender(to), phase: latest.new(
             arc.new(Vacant)))))
         take state

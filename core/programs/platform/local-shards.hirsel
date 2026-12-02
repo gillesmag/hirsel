@@ -67,13 +67,14 @@ type ShardLaunch[T: cross]: cross {
     ready: Client[Client[ShardCommand]],
 }
 
-type Make[T: cross, G: send, H: shareable + inert + send, S: send]: cross =
-    Plain(fn(take Supplied) -> Result[runner.PlaceConfig[G, H, S], Capacity])
-    | Seeded(fn(take Supplied, T) -> Result[runner.PlaceConfig[G, H, S], Capacity])
+type Make[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send]: cross =
+    Plain(fn(take Supplied) -> Result[runner.PlaceConfig[G, H, S, A], Capacity])
+    | Seeded(fn(take Supplied, T) -> Result[runner.PlaceConfig[G, H, S, A], Capacity])
 
-type ShardSeed[T: cross, G: send, H: shareable + inert + send, S: send]: cross {
+type ShardSeed[T: cross, G: send, H: shareable + inert + send, S: send,
+    A: shareable + send]: cross {
     launch: ShardLaunch[T],
-    make: Make[T, G, H, S],
+    make: Make[T, G, H, S, A],
 }
 
 type Shard {
@@ -89,18 +90,18 @@ type PlaceNotice: send {
     job: u64,
 }
 
-type PlaceTask[G: send, H: shareable + inert + send, S: send]: send {
+type PlaceTask[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
     made: runner.Activation[G, H],
-    config: runner.PlaceConfig[G, H, S],
+    config: runner.PlaceConfig[G, H, S, A],
     dialing: Inbox[std.wsock.Dialer],
     stop: Inbox[()],
     notice: PlaceNotice,
     need: u64,
 }
 
-type Operated[G: send, H: shareable + inert + send, S: send]: send {
+type Operated[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
     made: runner.Activation[G, H],
-    config: runner.PlaceConfig[G, H, S],
+    config: runner.PlaceConfig[G, H, S, A],
     stop: Inbox[()],
     observer: runner.StatusObserver,
 }
@@ -111,25 +112,25 @@ type ForwardPlaces: send {
 }
 
 // The unseeded maker has nothing to copy across the unit boundary.
-pub fn factory[G: send, H: shareable + inert + send, S: send](make: fn(take Supplied) -> Result[
-    runner.PlaceConfig[G, H, S], Capacity]) -> Factory[()] {
+pub fn factory[G: send, H: shareable + inert + send, S: send, A: shareable + send](make: fn(
+    take Supplied) -> Result[runner.PlaceConfig[G, H, S, A], Capacity]) -> Factory[()] {
     shard_factory(Plain(make), fn(_empty: ()) -> () {
         ()
     })
 }
 
-pub fn seeded_factory[T: cross, G: send, H: shareable + inert + send, S: send](make: fn(
-    take Supplied, T) -> Result[runner.PlaceConfig[G, H, S], Capacity], copy_seed: fn(T) -> T) ->
-    Factory[T] {
+pub fn seeded_factory[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    make: fn(take Supplied, T) -> Result[runner.PlaceConfig[G, H, S, A], Capacity], copy_seed: fn(
+    T) -> T) -> Factory[T] {
     shard_factory(Seeded(make), copy_seed)
 }
 
-fn shard_factory[T: cross, G: send, H: shareable + inert + send, S: send](make: Make[T, G, H, S],
-    copy_seed: fn(T) -> T) -> Factory[T] {
+fn shard_factory[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    make: Make[T, G, H, S, A], copy_seed: fn(T) -> T) -> Factory[T] {
     let launch = fn(take entry: ShardLaunch[T], tasks: Tasks, allowance: u64) -> Result[Task[()],
         Refused] {
-        let seed: ShardSeed[T, G, H, S] = ShardSeed(launch: take entry, make: clone(make))
-        let run: fn(take ShardSeed[T, G, H, S]) -> () waits = run_shard
+        let seed: ShardSeed[T, G, H, S, A] = ShardSeed(launch: take entry, make: clone(make))
+        let run: fn(take ShardSeed[T, G, H, S, A]) -> () waits = run_shard
         Ok(task.spawn_unit(tasks, bytes allowance, take seed, run) ?=> |_| Full)
     }
     Factory(launch: take launch, copy_seed: copy_seed)
@@ -193,8 +194,8 @@ fn most_room(shards: List[Shard]) -> u64 {
     best
 }
 
-fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed: ShardSeed[T, G, H,
-    S]) -> () waits {
+fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take seed: ShardSeed[T, G, H, S, A]) -> () waits {
     let ShardSeed(launch: take entry, make: take make) = take seed
     let ShardLaunch(seed: take services, max_places: max_places, shard, tasks: tasks, clock: clock,
         random: random, net: net, telemetry: telemetry, events: take events, ready: take ready) =
@@ -269,9 +270,10 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
 // activation to the place task. The registration's bytes stay with the shard, so the
 // start's charge counts them and the place task's grant does not. The place task's grant
 // also carries the Front's, which the shard's front room funds, not the start's charge.
-fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch,
-    take made: runner.PlaceConfig[G, H, S], take notice: PlaceNotice, tasks: Tasks, net: Net,
-    shard: ShardPolicy, front_left: u64) -> Result[(Client[()], u64, u64, Task[()]), Refused] {
+fn start_made[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take launch: Launch, take made: runner.PlaceConfig[G, H, S, A], take notice: PlaceNotice,
+    tasks: Tasks, net: Net, shard: ShardPolicy, front_left: u64) -> Result[(Client[()], u64, u64,
+    Task[()]), Refused] {
     let Launch(backing: take launch_backing, claim: take envelope, sizing: sizing, version: version,
         idle: idle, sessions: sessions, available: available, ..) = take launch
     let claim = launch_claim(envelope)?
@@ -329,8 +331,8 @@ fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch
     }
 }
 
-fn run_place[G: send, H: shareable + inert + send, S: send](take job: PlaceTask[G, H, S]) ->
-    () waits {
+fn run_place[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take job: PlaceTask[G, H, S, A]) -> () waits {
     let PlaceTask(made: take made, config: take config, dialing: take dialing, stop: take halt,
         notice: take notice, need: need) = take job
     let PlaceNotice(events: take events, finished: take finished, admitted: take admitted,
@@ -350,8 +352,8 @@ fn run_place[G: send, H: shareable + inert + send, S: send](take job: PlaceTask[
     let _ = conn.send(finished, Finished(id, take ended))
 }
 
-fn run_operate[G: send, H: shareable + inert + send, S: send](take request: Operated[G, H, S]) ->
-    Shared[runner.EndImage] waits {
+fn run_operate[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take request: Operated[G, H, S, A]) -> Shared[runner.EndImage] waits {
     let Operated(made: take made, config: take config, stop: take halt, observer: take observer) =
         take request
     let ended = match runner.status_root() {

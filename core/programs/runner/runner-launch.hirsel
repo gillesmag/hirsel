@@ -3,9 +3,9 @@
 // a store operation or dry run, a selected install). A host serves such a Place through
 // its Front, which enters the factory and never this, so any other launch is refused. It
 // opens no listener.
-pub fn store_place[G: send, H: shareable + inert + send](process: Process, errors: Stderr,
-    tasks: Tasks, configure: scoped fn() -> Result[PlaceSetup[G, H], MainError] waits) -> Result[(),
-    Exit] waits {
+pub fn store_place[G: send, H: shareable + inert + send, A: shareable + send](process: Process,
+    errors: Stderr, tasks: Tasks, configure: scoped fn() -> Result[PlaceSetup[G, H, A],
+    MainError] waits) -> Result[(), Exit] waits {
     let launch = launch_env()
     serve_main(process, errors, tasks, scoped fn(take _stop: Receiver[()]) -> Result[Ended,
         MainError] waits {
@@ -25,4 +25,16 @@ pub fn store_place[G: send, H: shareable + inert + send](process: Process, error
         }
         Ok((take funded) ?=> Start)
     })
+}
+
+pub fn operate_report[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take p: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]], errors: Stderr) -> Result[Ended,
+    StartError] waits {
+    let mut made = activate(p)
+    let held = launch_n_place(p)
+    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
+        None, Some(errors), held, operator.defaults())
+    release_activation(take made)
+    take ended
 }
