@@ -656,7 +656,7 @@ fn damaged_objects_build_a_fresh_stores_executable(backend: Backend) {
     for how in [Damage::Text, Damage::Middle, Damage::Truncate] {
         let dir = tempfile::tempdir().unwrap();
         let core = core_sources();
-        let options = native_options(backend, dir.path());
+        let options = standalone_options(backend, dir.path());
         executable_bytes(
             &record_check(DAMAGE_APP, &core, dir.path(), "store"),
             &options,
@@ -677,7 +677,7 @@ fn damaged_objects_build_a_fresh_stores_executable(backend: Backend) {
             &record_check(DAMAGE_EDIT, &core, dir.path(), "fresh"),
             &NativeOptions {
                 cas: dir.path().join("fresh-cas"),
-                ..native_options(backend, dir.path())
+                ..standalone_options(backend, dir.path())
             },
         );
         assert_eq!(rebuilt.1, Some(7), "{how:?}");
