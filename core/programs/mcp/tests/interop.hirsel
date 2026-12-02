@@ -77,8 +77,9 @@ fn serve(n: Net, c: Clock, tasks: Tasks, random: Random, dir: Dir, out: Stdout) 
         "fixture://notes/readme"), name: string.from("Readme"), mimeType: string.from(
         "text/plain")), read: note))
     let state = server.Server(identity: rpc.Identity(name: string.from("hirsel-mcp"),
-        version: string.from("1")), origins: take origins, tools: Dynamic(dir, string.from(
-        "catalog.changed"), 100u64, loader), resources: take resources, event_max: 65536,
+        version: string.from("1")), origins: take origins, tools: Dynamic(server.Watched(
+        directory: dir, path: string.from("catalog.changed"), poll_ms: 100, catalog_bytes: MEMORY,
+        arguments_bytes: MEMORY, load: loader)), resources: take resources, event_max: 65536,
         producer_bytes: MEMORY, producer_steps: 10000000, challenge: string.from("Bearer"))
     let (take registry, _owner) = result.unwrap(sessions.start(tasks, c, random, 256, 3600000))
     let mut routes: std.router.Builder[server.Endpoint[(), ()]] = std.router.builder()

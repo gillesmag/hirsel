@@ -27,6 +27,7 @@ pkg_v1.Package(
             ("tests/legacy.hirsel", "laws"),
             ("tests/composition.hirsel", "laws"),
             ("tests/bearer.hirsel", "laws"),
+            ("tests/catalog.hirsel", "laws"),
             ("tests/sessions.hirsel", "sessions"),
             ("example.hirsel", "example"),
         ],
@@ -40,6 +41,8 @@ pkg_v1.Package(
         runs: [
             ("mcp@1/laws/tool_context_reads_fixture", TestRun(grant_change: Some(ReplaceDirs([Dir(
                 ".")])))),
+            ("mcp@1/laws/dynamic_catalog_reloads_only_on_change", TestRun(grant_change: Some(
+                ReplaceDirs([Dir(".")])))),
         ],
     )),
 )

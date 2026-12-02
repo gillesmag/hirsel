@@ -93,11 +93,12 @@ which can include a player identity and the handles that player may use.
 Every progress step of the invocation receives the same caller. Keep mutable
 per-call state in `call.scratch`.
 
-Start the bounded session registry with `sessions.start` and keep its owner
-alive while serving. Register the three methods with `server.mount` on the
+Start the bounded session registry with `sessions.start` and the server's tool
+catalog with `server.catalog`, and keep both owners alive while serving. Register the three methods with `server.mount` on the
 application's router. Its handler delegates to `server.handle` with the
 connection's MCP endpoint. In the application's connection factory,
-`server.connection` creates that endpoint and its private invocation channel.
+`server.connection` creates that endpoint, sharing the registry and catalog,
+and its private invocation channel.
 Keep its receiver with this connection's supervisor state. On stream
 admission, `server.promote` takes the verified invocation from that receiver.
 Pass it and the admitted stream work to `server.drive`. Other routes may
@@ -107,7 +108,12 @@ and verifier to `server.serve`, which installs these hooks.
 
 Streamed handlers may yield progress steps before a final text result or tool
 error. Resource handlers return text. A fixed catalog takes a function returning
-its tools. A dynamic catalog reloads through a function and directory grant.
+its tools. A dynamic catalog (`server.Watched`) loads its tools from a file
+below a directory grant. Each server keeps one copy in the catalog task:
+`tools/call`, `tools/list` and every `subscriptions/listen` stream read it.
+Every read stats the file and reloads it only when its size or modification
+time changed, so a rewrite is seen by the next call. A rewrite of the same size
+within the file system's time granularity is missed until the next change.
 A `subscriptions/listen` client can opt into changes to that catalog.
 
 Use `client.call` for discovery, listing and resource reads. Read tool

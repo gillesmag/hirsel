@@ -77,10 +77,11 @@ fn serve_game(take job: (LiveServer, Sender[(Player, u32)])) waits {
         stop: take stop) = take live
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
-    let state = arc.new(server.Server(identity: rpc.Identity(name: "ExampleServer",
-        version: "1.0.0"), origins: list.new(), tools: Fixed(game_tools), resources: list.new(),
-        event_max: 4096, producer_bytes: 65536, producer_steps: 1000000, challenge: string.from(
-        "Bearer")))
+    let game = server.Server(identity: rpc.Identity(name: "ExampleServer", version: "1.0.0"),
+        origins: list.new(), tools: Fixed(game_tools), resources: list.new(), event_max: 4096,
+        producer_bytes: 65536, producer_steps: 1000000, challenge: string.from("Bearer"))
+    let (take tools, _catalog) = result.unwrap(server.catalog(tasks, game))
+    let state = arc.new(take game)
     let mut routes: std.router.Builder[GameConnection] = std.router.builder()
     result.unwrap(server.mount(mut routes, "/mcp", 8192, 262144, mcp_route))
     result.unwrap(std.router.add(mut routes, "GET", "/game", std.router.raw(game_route)))
@@ -91,7 +92,7 @@ fn serve_game(take job: (LiveServer, Sender[(Player, u32)])) waits {
         server.Invocation[Visibility]]] = fn() -> std.http.ConnectionPlan[GameConnection, Receiver[
         server.Invocation[Visibility]]] {
         let std.http.ConnectionPlan(state: take endpoint, retire: take retire) = server.connection(
-            state, registry, channel.sender(calls), verify_player)
+            state, registry, tools, channel.sender(calls), verify_player)
         std.http.ConnectionPlan(state: GameConnection(mcp: take endpoint, title: "arena"),
             retire: take retire)
     }
