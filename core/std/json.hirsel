@@ -1403,7 +1403,8 @@ fn ascii(x: u8) -> char noalloc {
 // structural expressions add nodes as the reachable definitions are expanded.
 pub opaque type Format[T]: shareable + send {
     binary: codec.Codec[T],
-    plan: Arc[JsonPlan]
+    plan: Arc[JsonPlan],
+    slots: Arc[Result[List[u64], DecodeBudgetError]]
 }
 
 pub type JsonPlan: shareable + send {
@@ -1489,7 +1490,8 @@ fn prepare[T: codec](profile: Profile) -> Result[Format[T], TypedError] {
     let binary: codec.Codec[T] = codec.of()
     let description = codec.describe(binary) ?=> CodecFormat
     let plan = prepare_schema(take description, profile)?
-    Ok(Format(binary, plan: arc.new(take plan)))
+    let slots = json.budget.prepare(plan)
+    Ok(Format(binary, plan: arc.new(take plan), slots: arc.new(take slots)))
 }
 
 fn uses_codec_key_check(plan: JsonPlan) -> bool noalloc {
@@ -1516,7 +1518,7 @@ pub fn prepare_schema(take description: codec.Schema, profile: Profile) -> Resul
     json_schema.prepare(take description, profile)
 }
 
-type PointerToken = InputMember(u64) | Index(u64) | Declared(u64)
+pkg type PointerToken = InputMember(u64) | Index(u64) | Declared(u64)
 
 type ReadMode: key = DecodeInput | DiagnoseInput | EncodeWire
 
@@ -1538,7 +1540,7 @@ type TypedLocations {
     marks: List[SourceMark]
 }
 
-type SourceMark {
+pkg type SourceMark {
     pos: u64,
     source: u64,
     path_start: u64,
@@ -2001,7 +2003,7 @@ fn read_outcome(plan: JsonPlan, ok: u64, err: u64, s: String, depth: u64, mut d:
     single_member_end(s, name, mut d)
 }
 
-type RecordPart {
+pkg type RecordPart {
     start: u64,
     end: u64,
     marks: u64,
@@ -2387,6 +2389,17 @@ pub fn typed_length[T](format: Format[T], binary: Bytes) -> Result[u64, TypedWri
     wire_length(format.plan, format.plan.root, binary)
 }
 
+pub type DecodeBudgetError = UnsupportedFormat | Write(TypedWriteError) | Overflow
+
+/// Quotes the grant for reading canonical output of the value encoded in binary.
+pub fn typed_decode_budget[T](format: Format[T], binary: Bytes) -> Result[u64,
+    DecodeBudgetError] noalloc {
+    match format.slots {
+        Ok(slots) => json.budget.quote(format.plan, slots, binary),
+        Error(e) => Error(e),
+    }
+}
+
 /// Streams a codec value to send, one byte at a time, and returns its length.
 /// Run typed_length first to check depth and obtain the length before writing.
 pub fn write_typed[T](format: Format[T], binary: Bytes, send: scoped fn(u8)) -> Result[u64,
@@ -2467,7 +2480,7 @@ pkg fn binary_read[T: noalloc_drop](take r: Result[T, codec.DecodeError]) -> Res
     }
 }
 
-fn output_count(mut length: u64, add: u64) -> Result[(), TypedWriteError] noalloc {
+pkg fn output_count(mut length: u64, add: u64) -> Result[(), TypedWriteError] noalloc {
     let Some(n) = int.checked_add(length, add) else {
         return Error(LengthOverflow)
     }
@@ -2788,7 +2801,7 @@ fn piece_size(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece) ->
         Scalar(op) => {
             if text_atom(op) {
                 let (lo, hi) = wire_text(binary, mut pos, true)?
-                quoted_size(list.slice(binary, lo, hi), 0)
+                json.glyphs.quoted_size(list.slice(binary, lo, hi), 0)
             } else {
                 Ok(json.glyphs.scalar(plan.profile, op, binary, mut pos)?.len)
             }
@@ -2796,7 +2809,7 @@ fn piece_size(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece) ->
         TextBytes(lo, hi) => Ok(((hi - lo + 2) / 3) * 4 + 2),
         InteropKey(comma) => {
             let (lo, hi) = wire_text(binary, mut pos, true)?
-            quoted_size(list.slice(binary, lo, hi), if comma {
+            json.glyphs.quoted_size(list.slice(binary, lo, hi), if comma {
                 2
             } else {
                 1
@@ -2806,7 +2819,7 @@ fn piece_size(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece) ->
             let Record(fields) = plan.shapes[id] else {
                 fail("record frame has a record shape")
             }
-            quoted_size(string.as_bytes(fields[field].name), if comma {
+            json.glyphs.quoted_size(string.as_bytes(fields[field].name), if comma {
                 2
             } else {
                 1
@@ -2823,26 +2836,8 @@ fn piece_size(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece) ->
             } else {
                 3
             }
-            quoted_size(string.as_bytes(variants[tag].name), punctuation)
+            json.glyphs.quoted_size(string.as_bytes(variants[tag].name), punctuation)
         },
-    }
-}
-
-fn quoted_size(b: Bytes, punctuation: u64) -> Result[u64, TypedWriteError] noalloc {
-    let mut length = 2 + punctuation
-    for byte in b {
-        output_count(mut length, quoted_byte_size(byte))?
-    }
-    Ok(length)
-}
-
-pkg fn quoted_byte_size(b: u8) -> u64 noalloc {
-    if b < 32 {
-        6
-    } else if b == b'"' || b == b'\\' {
-        2
-    } else {
-        1
     }
 }
 
@@ -2911,7 +2906,7 @@ fn write_quoted(w: TypedWriter, mut length: u64, b: Bytes) -> Result[(), TypedWr
 }
 
 fn write_string_byte(w: TypedWriter, mut length: u64, b: u8) -> Result[(), TypedWriteError] {
-    let width = quoted_byte_size(b)
+    let width = json.glyphs.quoted_byte_size(b)
     if width == 6 {
         let (hi, lo) = hex.encode_byte(b, true)
         output_literal(w, mut length, "\\u00")?

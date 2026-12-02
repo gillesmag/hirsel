@@ -1112,6 +1112,11 @@ no Body field require an empty body (400 otherwise). Assemble the record within 
 Validation in B-2 uses the entry's real decoder. Assembly or validation refusal gives 400
 with `Bad.kind`.
 
+A writer with a prepared structural format can quote a byte grant for reading
+its canonical JSON with that format. The grant covers typed-reader scratch and
+the decoded value. Readers must still enforce their own bound on untrusted
+input. [Canonical decode grants](../../core/std/api/json.md#canonical-decode-grants)
+
 ### B-5: Reply encoding and its bound
 
 Decode replies as `Result[R,E]` for transact, R for compute and the B-11 envelope for query

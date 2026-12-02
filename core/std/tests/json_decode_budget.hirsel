@@ -1,0 +1,222 @@
+fn quoted[T](format: json.Format[T], value: T) -> bool {
+    let mut text = string.new()
+    let mut wire: Bytes = list.new()
+    let _ = result.unwrap(json.encode_wire(mut wire, format, value))
+    let mut scratch: Bytes = list.new()
+    result.unwrap(json.push_typed(mut text, format, value, mut scratch))
+    let Ok(Ok(grant)) = (bound bytes 0 {
+        json.typed_decode_budget(format, wire)
+    }) else {
+        return false
+    }
+    let Ok(Ok(decoded)) = (bound bytes grant {
+        json.from_string_in_scope(format, text)
+    }) else {
+        return false
+    }
+    let mut again: Bytes = list.new()
+    let _ = result.unwrap(json.encode_wire(mut again, format, decoded))
+    if again != wire {
+        return false
+    }
+    if let Error(_) = json.from_string(format, text, grant) {
+        return false
+    }
+    grant <= 2048 + 48 * (list.len(wire) + string.byte_len(text))
+}
+
+type QuoteChoice: codec = Absent | Single(String) | Several(bool, Bytes)
+
+type QuoteRow: codec {
+    name: String,
+    items: List[Option[QuoteChoice]],
+    fallback: Option[u32]
+}
+
+// expect: run quoted_growth_boundaries() = true
+fn quoted_growth_boundaries() -> bool {
+    let lists: json.Format[List[List[u16]]] = result.unwrap(json.typed())
+    let pairs: json.Format[List[Map[String, Bytes]]] = result.unwrap(json.typed())
+    let objects: json.Format[List[Map[String, Bytes]]] = result.unwrap(json.interop())
+    let sizes: Inline[u64, 18] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65]
+    for n in sizes {
+        let mut words: List[u16] = list.new()
+        let mut entries: Map[String, Bytes] = map.new()
+        for i in 0u64 .. n {
+            list.push(mut words, int.truncate(i))
+            let mut k = string.from("é\n😀\\\"/")
+            string.push_u64(mut k, i)
+            let mut payload: Bytes = list.new()
+            list.fill(mut payload, i, 0xab)
+            map.insert(mut entries, take k, take payload)
+        }
+        let mut nested: List[List[u16]] = list.new()
+        list.push(mut nested, take words)
+        let mut maps: List[Map[String, Bytes]] = list.new()
+        list.push(mut maps, take entries)
+        if !quoted(lists, nested) || !quoted(pairs, maps) || !quoted(objects, maps) {
+            return false
+        }
+    }
+    true
+}
+
+// expect: run quoted_record_and_atoms() = true
+fn quoted_record_and_atoms() -> bool {
+    let mut data: Bytes = list.new()
+    list.fill(mut data, 4097, 0xff)
+    let mut choices: List[Option[QuoteChoice]] = list.new()
+    list.push(mut choices, None)
+    list.push(mut choices, Some(Absent))
+    list.push(mut choices, Some(Single(string.from("\u{0}\u{1f}\tλ😀"))))
+    list.push(mut choices, Some(Several(false, take data)))
+    let v = QuoteRow(name: string.from("quoted\n\""), items: take choices, fallback: None)
+    let strict: json.Format[QuoteRow] = result.unwrap(json.typed())
+    let interop: json.Format[QuoteRow] = result.unwrap(json.interop())
+    let atoms: json.Format[((), bool, char, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64)] =
+        result.unwrap(json.typed())
+    let limited = isolate(fn() -> Result[bool, Capacity] {
+        bound bytes 0 {
+            let _ = json.from_string_in_scope(interop, "{\"name\":\"n\",\"items\":[]}")
+            false
+        }
+    })
+    let small = match limited {
+        Ok(Error(causes)) => {
+            let mut refused = false
+            for cause in causes {
+                if let Capacity(c) = cause.kind {
+                    refused = c.available == 0 && c.requested > 0
+                }
+                break
+            }
+            refused
+        },
+        _ => false,
+    }
+    small && quoted(strict, v) && quoted(interop, v) && quoted(atoms, ((), true, '\n', 255, 65535,
+        4294967295, 18446744073709551615, -128, -32768, -2147483648, -9223372036854775808, -0.5f32,
+        1.25f64))
+}
+
+type QuoteTree: codec = Leaf | Branch(List[QuoteTree])
+
+type QuoteVia: codec via String(to: label, from: make_label) {
+    value: String
+}
+
+fn label(x: QuoteVia) -> View[String] in x noalloc {
+    view x.value
+}
+
+fn make_label(take value: String) -> Result[QuoteVia, ()] {
+    Ok(QuoteVia(value: take value))
+}
+
+// expect: run quoted_refusals() = true
+fn quoted_refusals() -> bool {
+    let recursive: json.Format[QuoteTree] = result.unwrap(json.typed())
+    let via: json.Format[List[QuoteVia]] = result.unwrap(json.interop())
+    let plain: json.Format[u32] = result.unwrap(json.typed())
+    let structural = match json.typed_decode_budget(recursive, b"\x00\x00\x00\x00") {
+        Error(UnsupportedFormat) => true,
+        _ => false,
+    }
+    let custom = match json.typed_decode_budget(via, b"\x00\x00\x00\x00") {
+        Error(UnsupportedFormat) => true,
+        _ => false,
+    }
+    let truncated = match json.typed_decode_budget(plain, b"\x00") {
+        Error(Write(Binary(Truncated(0)))) => true,
+        _ => false,
+    }
+    let overflow = match json.budget.growing_seq(bytes[u64], 18446744073709551615u64) {
+        Error(Overflow) => true,
+        _ => false,
+    }
+    structural && custom && truncated && overflow
+}
+
+type WideChoice: codec = Small(u8) | Wide(Inline[u64, 64])
+
+type DeepQuote: codec {
+    layers: List[(u32, Result[List[Map[u32, WideChoice]], bool])]
+}
+
+// expect: run quoted_deep_map_marks_and_wide_slots() = true
+fn quoted_deep_map_marks_and_wide_slots() -> bool {
+    let format: json.Format[DeepQuote] = result.unwrap(json.typed())
+    let mut entries: Map[u32, WideChoice] = map.new()
+    for i in 0u32 .. 65 {
+        map.insert(mut entries, i, Small(1))
+    }
+    let mut maps: List[Map[u32, WideChoice]] = list.new()
+    list.push(mut maps, take entries)
+    let mut layers: List[(u32, Result[List[Map[u32, WideChoice]], bool])] = list.new()
+    list.push(mut layers, (1u32, Ok(take maps)))
+    let v = DeepQuote(layers: take layers)
+    let mut binary: Bytes = list.new()
+    let _ = result.unwrap(json.encode_wire(mut binary, format, v))
+    let grant = result.unwrap(json.typed_decode_budget(format, binary))
+    let mut text = string.new()
+    let mut scratch: Bytes = list.new()
+    result.unwrap(json.push_typed(mut text, format, v, mut scratch))
+    let Ok(Ok(decoded)) = (bound bytes grant {
+        json.from_string_in_scope(format, text)
+    }) else {
+        return false
+    }
+    let (_, value) = decoded.layers[0]
+    let Ok(ms) = value else {
+        return false
+    }
+    map.len(ms[0]) == 65 && grant < 300000
+}
+
+// A record, its list, the strict map and its key/value pair open four JSON
+// containers. The wrapped sum and its two tuples also open four.
+type Four[T: codec]: codec {
+    maps: List[Map[u16, T]]
+}
+
+fn four[T: codec](take child: T) -> Four[T] {
+    let mut m: Map[u16, T] = map.new()
+    map.insert(mut m, 7u16, take child)
+    let mut maps: List[Map[u16, T]] = list.new()
+    list.push(mut maps, take m)
+    Four(maps: take maps)
+}
+
+type QuoteEnvelope[T: codec]: codec = Envelope(u8, (u8, (u8, T))) | Empty
+
+fn envelope[T: codec](take child: T) -> QuoteEnvelope[T] {
+    Envelope(1u8, (2u8, (3u8, take child)))
+}
+
+fn quoted_at_limit[T: codec](value: T) -> bool {
+    let format: json.Format[T] = result.unwrap(json.typed())
+    let mut wire: Bytes = list.new()
+    let _ = result.unwrap(json.encode_wire(mut wire, format, value))
+    let mut text = string.new()
+    let mut scratch: Bytes = list.new()
+    result.unwrap(json.push_typed(mut text, format, value, mut scratch))
+    let b = result.unwrap(json.typed_decode_budget(format, wire))
+    let Ok(Ok(decoded)) = (bound bytes b {
+        json.from_string_in_scope(format, text)
+    }) else {
+        return false
+    }
+    list.clear(mut scratch)
+    let _ = result.unwrap(json.encode_wire(mut scratch, format, decoded))
+    scratch == wire && b <= 131072
+}
+
+// expect: run quoted_at_64_containers() = true
+fn quoted_at_64_containers() -> bool {
+    let a = four(four(four(four(string.from("\nλ")))))
+    let b = four(four(four(four(take a))))
+    // Eight envelopes and eight map records put the innermost key at depth 64.
+    let c = envelope(envelope(envelope(envelope(take b))))
+    let d = envelope(envelope(envelope(envelope(take c))))
+    quoted_at_limit(d)
+}

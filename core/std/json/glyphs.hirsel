@@ -184,7 +184,7 @@ fn write_char(w: GlyphWriter, c: char) -> Result[(), json.TypedWriteError] noall
     let cp = char.to_u32(c)
     if cp < 0x80 {
         let b: u8 = int.narrow(cp)
-        let width = json.quoted_byte_size(b)
+        let width = quoted_byte_size(b)
         if width == 6 {
             let (hi, lo) = hex.encode_byte(b, true)
             glyphs(w, "\\u00")?
@@ -211,4 +211,22 @@ fn write_char(w: GlyphWriter, c: char) -> Result[(), json.TypedWriteError] noall
         glyph(w, int.narrow(0x80 | (cp & 63)))?
     }
     glyph(w, b'"')
+}
+
+pkg fn quoted_byte_size(b: u8) -> u64 noalloc {
+    if b < 32 {
+        6
+    } else if b == b'"' || b == b'\\' {
+        2
+    } else {
+        1
+    }
+}
+
+pkg fn quoted_size(b: Bytes, punctuation: u64) -> Result[u64, json.TypedWriteError] noalloc {
+    let mut length = 2 + punctuation
+    for byte in b {
+        json.output_count(mut length, quoted_byte_size(byte))?
+    }
+    Ok(length)
 }

@@ -100,6 +100,57 @@ preserves insertion order on write and wire order on read, and rejects
 duplicate names. Floats must be finite. Measurement returns
 `TypedWriteError.NonFinite` before emitting any output.
 
+## Canonical decode grants
+
+`json.typed_decode_budget[T](format: Format[T], binary: Bytes) -> Result[u64, DecodeBudgetError] noalloc`
+prices one reader invocation. Pass the codec bytes of one value of T, for
+example the bytes `encode_wire` appends to an empty buffer. Use the same
+prepared format to write the canonical JSON and to read it. If the function
+returns `Ok(b)`, a fresh grant of b bytes suffices for
+`from_string_in_scope(format, text)` or `from_string(format, text, b)`.
+The reader borrows the input string and format, which must already exist.
+
+The quote uses the writer's checks for complete codec framing, depth and
+representable JSON. A writer refusal returns `Write(TypedWriteError)`.
+The caller supplies bytes produced by T's codec. In particular, a buffer
+with repeated map keys can pass the writer's framing check and lies outside
+this contract. Every reader must enforce its own byte limit on untrusted input.
+
+Both profiles support structural scalars, Bytes, lists, maps, tuples, records,
+sums, options and results. Format preparation saves the logical size of each
+reachable shape. An active cycle, a codec `via` shape, or a layout walk that
+needs more than 128 active shapes yields `UnsupportedFormat` when quoted.
+Recursive decoders can allocate continuation lists, and a user-defined
+`from` can allocate or reject a value. Interop also refuses to quote a
+record with a declared default on an optional field. The canonical writer
+can omit that field and the reader can install the default. These formats
+remain available to the bounded reader. If a layout, count or sum needed for
+the grant exceeds u64, the quote returns `Overflow`.
+
+The quote sums the following charge-v1 bounds. Summing scratch and result
+storage allows their lifetimes to overlap.
+
+- The codec scratch buffer holds at most the length of `binary`. Canonical
+  records arrive in declaration order. If interop omits a None, reconstructing
+  its tag can also use a reorder buffer of that length.
+- Each pair-map key adds one source mark and one copy of its current pointer
+  path, including the pair and key indices. The reader also grows one path
+  stack, one record-part array and one bit per simultaneously active field.
+  An interop string map can take the diagnostic path, which keeps a seen-key
+  table and an owned copy of each key. The speculative codec-key pass fits
+  within the same quote. A retry begins after that pass releases its scratch.
+- String unescaping and base64 decoding may allocate temporary buffers.
+  The codec then copies each decoded String or Bytes into exact capacity,
+  reserves list element storage and builds the result maps. A sum occupies
+  its tag plus its **largest** payload in a collection slot, even when the
+  selected variant is small. Nested buffers each count separately.
+
+For a growing buffer with maximum length n greater than zero, the replaced
+capacity is at most n − 1 and the new capacity is at most max(4, 2n).
+The quote includes both blocks at admission. It uses `charge.seq` and
+`charge.map` for element sizes, map entry overhead and rounding. An empty
+buffer costs zero. [Logical charges and growth](../../../docs/spec/budgets.md#mem-24-logical-charges)
+
 ## JSON Schema
 
 `json.schema(mut out, format, annotations)` appends a JSON Schema draft
