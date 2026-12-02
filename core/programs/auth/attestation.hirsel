@@ -112,7 +112,9 @@ fn cose(raw: Bytes, mut at: u64) -> Result[PublicKey, Error] {
         return Error(Rejected)
     }
     if kty == Some(1u8) && alg == Some(0x27u8) && crv == Some(6u8) && y == None {
-        let _ = std.jwt.ed25519_key(clone(xb)) ?=> |_| Rejected
+        if ed25519.weak_point(xb) {
+            return Error(Rejected)
+        }
         return Ok(EdKey(take xb))
     }
     if kty == Some(2u8) && alg == Some(0x26u8) && crv == Some(1u8) {

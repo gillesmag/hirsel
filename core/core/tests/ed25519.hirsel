@@ -51,7 +51,10 @@ fn sv3_scalar_range() -> bool {
         b"\x7c\x38\xe0\x26\xf2\x9e\x14\xaa\xbd\x05\x9a\x0f\x2d\xb8\xb0\xcd\x78\x30\x40\x60\x9a\x8b\xe6\x84\xdb\x12\xf8\x2a\x27\x77\x4a\xb0\x67\x65\x4b\xce\x38\x32\xc2\xd7\x6f\x8f\x6f\x5d\xaf\xc0\x8d\x93\x39\xd4\xee\xf6\x76\x57\x33\x36\xa5\xc5\x1e\xb6\xf9\x46\xb3\x1d")
 }
 
-// SV4. tcId 152 satisfies the cofactorless equation with the identity key.
+// SV4. tcId 152 satisfies the cofactorless equation with the identity key, a small-order
+// point. Wycheproof marks it acceptable; Hirsel refuses every small-order key
+// (docs/spec/core-crypto.md). The audit S11-F1 exploit, hand-built: the identity as key and
+// as R with S = 0 satisfies [S]B - [k]A = R for every message, so two messages are refused.
 // expect: run sv4_identity_key() = true
 fn sv4_identity_key() -> bool {
     let key =
@@ -59,7 +62,10 @@ fn sv4_identity_key() -> bool {
     let msg = b"\x6d\x65\x73\x73\x61\x67\x65"
     let sig =
         b"\x58\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-    ed25519.verify(key, msg, sig)
+    let mut forged: Bytes = clone(key)
+    list.fill(mut forged, 32, 0u8)
+    !ed25519.verify(key, msg, sig) && !ed25519.verify(key, b"Zcash", forged) && !ed25519.verify(key,
+        b"any message", forged)
 }
 
 // SV5. Short and long keys, and a short signature, derived from TEST 1.
@@ -99,16 +105,19 @@ fn sv10_ed25519_charge() -> bool {
     }
 }
 
-// Edge vectors pinning Hirsel's cofactorless Ed25519 acceptance set (docs/spec/core.md).
+// Edge vectors pinning Hirsel's Ed25519 acceptance set (docs/spec/core-crypto.md): the
+// cofactorless equation with every small-order or non-canonical A and R refused, as
+// libsodium's crypto_sign_verify_detached does.
 // Sources:
 // - "Taming the many EdDSAs" (Chalkias, Garillot, Nikolaenko, SSR 2020),
 //   novifinancial/ed25519-speccheck at 65519336fda78a3d016e947df6d82848aca0c9da (cases.json 0..11).
 // - ZIP-215 test suite, hdevalence/ed25519consensus at 15731de461e4d21d6a79d5b7aaf473454f9d2009
 //   (zip215_test.go, matching ZcashFoundation/ed25519-zebra at 76ab254104e1c9239b973bbdf1ab955b1d760a85).
 // - Wycheproof ed25519_test.json at 65ca494727a52944c204441c860b039e6786b99b (tcIds 18, 151).
-// SV18. Scalar range and non-canonical S: S = 0 control (ZIP-215 case 0) verifies,
-// while S = L (ZIP-215 case 0 with S replaced by L, where [L]B = [0]B, plus Wycheproof tcId 18),
-// S > L with top bits zero (ed25519-speccheck case 6) and S >> L with high bits set (case 7) fail.
+// SV18. Scalar range and non-canonical S: S = L (ZIP-215 case 0 with S replaced by L, where
+// [L]B = [0]B, plus Wycheproof tcId 18), S > L with top bits zero (ed25519-speccheck case 6)
+// and S >> L with high bits set (case 7) fail. ZIP-215 case 0 itself (S = 0) is valid under
+// ZIP-215 and fails here: its key and R are the identity, a small-order point Hirsel refuses.
 // expect: run sv18_scalar_boundary() = true
 fn sv18_scalar_boundary() -> bool {
     let z0_k =
@@ -135,16 +144,21 @@ fn sv18_scalar_boundary() -> bool {
         b"\x85\xe2\x41\xa0\x7d\x14\x8b\x41\xe4\x7d\x62\xc6\x3f\x83\x0d\xc7\xa6\x85\x1a\x0b\x1f\x33\xae\x4b\xb2\xf5\x07\xfb\x6c\xff\xec\x40"
     let c7_s =
         b"\x8c\xe5\xb9\x6c\x8f\x26\xd0\xab\x6c\x47\x95\x8c\x9e\x68\xb9\x37\x10\x4c\xd3\x6e\x13\xc3\x35\x66\xac\xd2\xfe\x8d\x38\xaa\x19\x42\x7e\x71\xf9\x8a\x47\x34\x74\xf2\xf1\x3f\x06\xf9\x7c\x20\xd5\x8c\xc3\xf5\x4b\x8b\xd0\xd2\x72\xf4\x2b\x69\x5d\xd7\xe8\x9a\x8c\x22"
-    ed25519.verify(z0_k, z0_m, z0_s0) && !ed25519.verify(z0_k, z0_m, z0_sL) && !ed25519.verify(
+    !ed25519.verify(z0_k, z0_m, z0_s0) && !ed25519.verify(z0_k, z0_m, z0_sL) && !ed25519.verify(
         w18_k, w18_m, w18_s) && !ed25519.verify(c6_k, c6_m, c6_s) && !ed25519.verify(c7_k, c7_m,
         c7_s)
 }
 
-// SV18. Small-order public keys and mixed-order R/A under the cofactorless equation:
-// ed25519-speccheck cases 0 (small A, small R, S = 0), 1 (small A, mixed R), 2 (mixed A, small R)
-// and 3 (mixed A, mixed R) satisfy [S]B - [k]A = R and verify; cases 4 (mixed A, mixed R),
+// SV18. Small-order public keys and mixed-order R/A: ed25519-speccheck cases 0 (small A,
+// small R, S = 0), 1 (small A, mixed R) and 2 (mixed A, small R) satisfy [S]B - [k]A = R and
+// verify under ring and ZIP-215; Hirsel refuses them because A or R is a small-order point.
+// Case 3 (mixed A, mixed R) satisfies the equation and verifies. Cases 4 (mixed A, mixed R),
 // 5 (mixed A, prime-order R) and ZIP-215 case 14 (order-8 A, identity R, S = 0) satisfy only
-// the cofactored equation 8[S]B = 8R + 8[k]A and are rejected.
+// the cofactored equation 8[S]B = 8R + 8[k]A and are rejected. The last case is hand-built:
+// A = [a]B + T, with a the SHA-256 of "hirsel lane 4250 mixed-order key" read little-endian
+// mod L and T the order-8 point c717..037a; R = 00..00 has order 4, S = k * a mod L, and the
+// message "order-4 R 0" makes R + [k]T the identity. Python integers checked
+// [S]B - [k]A = R, so only the small-order R refuses it.
 // expect: run sv18_small_and_mixed_order() = true
 fn sv18_small_and_mixed_order() -> bool {
     let c0_k =
@@ -187,9 +201,14 @@ fn sv18_small_and_mixed_order() -> bool {
         b"\xc7\x17\x6a\x70\x3d\x4d\xd8\x4f\xba\x3c\x0b\x76\x0d\x10\x67\x0f\x2a\x20\x53\xfa\x2c\x39\xcc\xc6\x4e\xc7\xfd\x77\x92\xac\x03\x7a"
     let z14_s =
         b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-    ed25519.verify(c0_k, c0_m, c0_s) && ed25519.verify(c1_k, c1_m, c1_s) && ed25519.verify(c2_k,
+    let o4_k =
+        b"\x56\x38\xc8\xa9\x24\x11\x7a\xec\x7c\x69\x72\x18\xcd\x42\x31\xb8\x65\x51\xe2\x0a\xba\x79\x16\xf7\xf9\x9c\x36\x09\x4a\xdc\x5b\x4d"
+    let o4_s =
+        b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xdc\x5d\xe4\x57\x71\xed\x99\x95\x25\x01\x70\xb8\x07\x84\x39\x89\xc3\x34\xdb\xb7\x1f\xc4\xa9\x21\x88\xa9\xf0\x15\x2f\x8b\x07\x0a"
+    !ed25519.verify(c0_k, c0_m, c0_s) && !ed25519.verify(c1_k, c1_m, c1_s) && !ed25519.verify(c2_k,
         c2_m, c2_s) && ed25519.verify(c3_k, c3_m, c3_s) && !ed25519.verify(c4_k, c4_m, c4_s) &&
-        !ed25519.verify(c5_k, c5_m, c5_s) && !ed25519.verify(z14_k, b"Zcash", z14_s)
+        !ed25519.verify(c5_k, c5_m, c5_s) && !ed25519.verify(z14_k, b"Zcash", z14_s) &&
+        !ed25519.verify(o4_k, b"order-4 R 0", o4_s)
 }
 
 // SV18. Non-canonical encodings of R are always rejected because [S]B - [k]A is compared
@@ -228,12 +247,12 @@ fn sv18_non_canonical_r() -> bool {
         w151_m, w151_s)
 }
 
-// SV18. Non-canonical encodings of A follow docs/spec/core.md (matching ring): y is reduced
-// mod p, the top bit is ignored when x = 0, and k hashes key's raw bytes.
-// ed25519-speccheck case 10 (A = (-0, -1), k hashed with canonicalized A) is rejected;
-// case 11 (A = (-0, -1), k hashed with raw A), ZIP-215 case 112 (A = (-0, 1), bad sign bit),
-// ZIP-215 case 168 (A = (0, p + 1), y >= p) and ZIP-215 case 182 (A = (-0, p + 1), y >= p
-// and bad sign bit) all satisfy [S]B - [k]A = R and verify.
+// SV18. Non-canonical and small-order encodings of A: ed25519-speccheck cases 10 and 11
+// (A = (-0, -1), k hashed with canonicalized and with raw A), ZIP-215 case 112 (A = (-0, 1),
+// bad sign bit), ZIP-215 case 168 (A = (0, p + 1), y >= p) and ZIP-215 case 182
+// (A = (-0, p + 1), y >= p and bad sign bit). Cases 11, 112, 168 and 182 satisfy
+// [S]B - [k]A = R and verify under ring and ZIP-215; Hirsel refuses all five, because each A
+// has order 1 or 2, and 168 and 182 also have y >= p.
 // expect: run sv18_non_canonical_a() = true
 fn sv18_non_canonical_a() -> bool {
     let c10_k =
@@ -260,7 +279,7 @@ fn sv18_non_canonical_a() -> bool {
         b"\xee\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"
     let z182_s =
         b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-    !ed25519.verify(c10_k, c10_m, c10_s) && ed25519.verify(c11_k, c11_m, c11_s) && ed25519.verify(
-        z112_k, b"Zcash", z112_s) && ed25519.verify(z168_k, b"Zcash", z168_s) && ed25519.verify(
+    !ed25519.verify(c10_k, c10_m, c10_s) && !ed25519.verify(c11_k, c11_m, c11_s) && !ed25519.verify(
+        z112_k, b"Zcash", z112_s) && !ed25519.verify(z168_k, b"Zcash", z168_s) && !ed25519.verify(
         z182_k, b"Zcash", z182_s)
 }

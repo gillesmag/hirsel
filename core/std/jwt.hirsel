@@ -200,35 +200,14 @@ pub fn hmac_key(take key: Secret) -> HmacKey {
     HmacKey(key: take key, alg: None, kid: None)
 }
 
-fn ed_y_is(point: Bytes, y: Bytes) -> bool {
-    (point[31] & 127u8) == y[31] && list.slice(point, 0, 31) == list.slice(y, 0, 31)
-}
-
-// The eight points killed by the cofactor have five distinct y coordinates.
-// RFC 8032 section 5.1.5 stores the parity of x in bit 255.
-fn invalid_ed_y(x: Bytes) -> bool {
-    // p - 1 is small-order, and y >= p is noncanonical.
-    if x[0] >= 236u8 && (x[31] & 127u8) == 127u8 && list.slice(x, 1, 31) ==
-        b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" {
-        return true
-    }
-    ed_y_is(x,
-        b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") ||
-        ed_y_is(x,
-        b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") ||
-        ed_y_is(x,
-        b"\x26\xe8\x95\x8f\xc2\xb2\x27\xb0\x45\xc3\xf4\x89\xf2\xef\x98\xf0\xd5\xdf\xac\x05\xd3\xc6\x33\x39\xb1\x38\x02\x88\x6d\x53\xfc\x05") ||
-        ed_y_is(x,
-        b"\xc7\x17\x6a\x70\x3d\x4d\xd8\x4f\xba\x3c\x0b\x76\x0d\x10\x67\x0f\x2a\x20\x53\xfa\x2c\x39\xcc\xc6\x4e\xc7\xfd\x77\x92\xac\x03\x7a")
-}
-
-/// An Ed25519 public key: 32 bytes (RFC 8032 section 5.1.5), excluding small-order points.
+/// An Ed25519 public key: 32 bytes (RFC 8032 section 5.1.5), excluding the small-order and
+/// noncanonical points `ed25519.weak_point` names.
 pub fn ed25519_key(take x: Bytes) -> Result[PublicKey, Error] {
     Ok(PublicKey(material: ed25519_material(take x)?, alg: None, kid: None))
 }
 
 fn ed25519_material(take x: Bytes) -> Result[PublicMaterial, Error] {
-    if list.len(x) != 32 || invalid_ed_y(x) {
+    if ed25519.weak_point(x) {
         return Error(BadKey)
     }
     Ok(EdPoint(take x))

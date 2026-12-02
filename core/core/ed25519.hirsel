@@ -1,3 +1,30 @@
 // Module `ed25519`: pure Ed25519 signature verification.
-/// Verify sig over msg against a 32-byte Ed25519 public key.
+/// Verify sig over msg against a 32-byte Ed25519 public key. A key or R that `weak_point`
+/// names is refused.
 pub fn verify(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc
+
+/// Whether `point` is no key and no R that `verify` accepts: not 32 bytes, y >= p, or one
+/// of the eight small-order points. RFC 8032 section 5.1.5 stores the parity of x in bit
+/// 255, and the eight points have the five y coordinates 0, 1, p - 1 and the two below.
+pub fn weak_point(point: Bytes) -> bool {
+    if list.len(point) != 32 {
+        return true
+    }
+    // y >= p - 1: p - 1 has order 2, and y >= p is noncanonical.
+    if point[0] >= 236u8 && (point[31] & 127u8) == 127u8 && list.slice(point, 1, 31) ==
+        b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" {
+        return true
+    }
+    y_is(point,
+        b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") ||
+        y_is(point,
+        b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00") ||
+        y_is(point,
+        b"\x26\xe8\x95\x8f\xc2\xb2\x27\xb0\x45\xc3\xf4\x89\xf2\xef\x98\xf0\xd5\xdf\xac\x05\xd3\xc6\x33\x39\xb1\x38\x02\x88\x6d\x53\xfc\x05") ||
+        y_is(point,
+        b"\xc7\x17\x6a\x70\x3d\x4d\xd8\x4f\xba\x3c\x0b\x76\x0d\x10\x67\x0f\x2a\x20\x53\xfa\x2c\x39\xcc\xc6\x4e\xc7\xfd\x77\x92\xac\x03\x7a")
+}
+
+fn y_is(point: Bytes, y: Bytes) -> bool {
+    (point[31] & 127u8) == y[31] && list.slice(point, 0, 31) == list.slice(y, 0, 31)
+}

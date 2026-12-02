@@ -49,16 +49,22 @@ agreed value never leaves the schedule.
   without context or prehash. `key` is the 32-byte encoding of the point `A`, and `sig` is
   64 bytes `R || S`. It returns `false` unless all of these hold:
   - `S`, read as a little-endian integer, is below the group order `L`. It is not reduced.
-  - `key` decodes to a point. `y` is the low 255 bits taken mod `p`, so an encoding of
-    `y ≥ p` is accepted. `x` is the root that the top bit selects, and `false` results when
-    there is none. When `x = 0` the top bit is ignored.
+  - Neither `key` nor `R` is a weak point. A weak point has `y ≥ p`, where `y` is the low
+    255 bits. A weak point is also any encoding whose `y` is that of one of the eight
+    small-order points: `0`, `1`, `p − 1` and two order-8 values. `ed25519.weak_point(point)`
+    returns `true` for these encodings and for every input that is not 32 bytes.
+  - `key` decodes to a point. `x` is the root that the top bit selects, and `false` results
+    when there is none.
   - The encoding of `[S]B − [k]A` equals the 32 bytes of `R`, where
     `k = SHA-512(R || key || msg) mod L` hashes `R` and `key` exactly as given.
 
-  This is the cofactorless equation. `R` is never decoded, so a non-canonical or
-  off-curve `R` never matches. `A`'s order is not checked, so small-order and mixed-order
-  keys are accepted whenever the equation holds. That is ring's `ED25519`, and RFC 8032
-  permits it.
+  This is the cofactorless equation with weak points refused. It is the rule libsodium's
+  `crypto_sign_verify_detached` applies. A small-order key would otherwise verify a
+  signature anyone can write: the identity as `A` and `R` with `S = 0` satisfies the
+  equation for every message. A mixed-order key, a prime-order point plus a small-order one,
+  is accepted whenever the equation holds. Ed25519 here authenticates and is no consensus
+  rule, so ZIP-215's cofactored acceptance set does not apply. ring's `ED25519` accepts weak
+  points, and Hirsel refuses them before calling it.
 - **P-256.** `p256.verify` and `p256.verify_der` are ECDSA over NIST P-256 with SHA-256
   ([FIPS 186-5 §6.4.2](https://csrc.nist.gov/pubs/fips/186-5/final)). The kernel hashes
   `msg`, and `e` is its SHA-256 digest mod `n`.
@@ -161,7 +167,7 @@ with key `0x04 || Qx || Qy` and signature `R || S`.
 | **SV1** Ed25519 accepts | the wrong hash input order, a prehash or context variant, or a wrong base point | RFC 8032 §7.1 TEST 1 (empty message), TEST 2 (`72`) and TEST 3 (`af82`), with their public keys and signatures: each gives `true`. |
 | **SV2** message bound | `msg` not hashed, or hashed only in part | TEST 3's key and signature over `af83`, TEST 3's message with the low bit of its last byte flipped, give `false`. The pinned file has no message-change case. By hand: changing `msg` changes `k`, so `[S]B − [k]A` no longer encodes `R`. |
 | **SV3** S below L | `S` reduced mod `L` instead of checked | `ed25519_test.json` tcId 63 (`S + L`) gives `false`. tcId 3, the same signature with the original `S`, gives `true`. |
-| **SV4** small-order key | a key-order check that ring and this rule do not make | `ed25519_test.json` tcId 152 gives `true`. The key is the identity, `R` is the encoding of `B` and `S = 1`, so `[1]B − [k]·identity = B`, whose encoding is `R`. Wycheproof marks this `acceptable`, so the expected value comes from the equation. |
+| **SV4** small-order key | a small-order key accepted, which verifies a signature anyone can write | `ed25519_test.json` tcId 152 gives `false`. The key is the identity, `R` is the encoding of `B` and `S = 1`, so `[1]B − [k]·identity = B` satisfies the equation; Wycheproof marks it `acceptable`, and the weak-point rule refuses it. The audit S11-F1 exploit, built by hand, gives `false` over the messages `Zcash` and `any message`: the identity as key and as `R` with `S = 0`. |
 | **SV5** Ed25519 lengths | a wrong length that fails the call, reads past the carrier, or is accepted | Each of these gives `false` and the call does not fail: TEST 1's key cut to 31 bytes, TEST 1's key with `00` appended, TEST 1's signature cut to 63 bytes, and `ed25519_test.json` tcIds 30 (empty signature) and 33 (signature too long). |
 | **SV6** P-256 SigVer | a wrong curve, a truncated digest, or a message passed where the digest belongs | `p256.verify` gives `true` for NIST record 4 (`Result = P`) and `false` for record 1 (`F (3 - S changed)`). |
 | **SV7** high S | low-S normalisation that rejects a valid signature | `p256.verify` gives `true` for `ecdsa_secp256r1_sha256_p1363_test.json` tcId 64, which is valid with `s > n/2`. `p256.verify_der` gives `true` for `ecdsa_secp256r1_sha256_test.json` tcId 7, the high-S twin of tcId 5. |
@@ -175,7 +181,7 @@ with key `0x04 || Qx || Qy` and signature `R || S`.
 | **SV15** PS256 with a fixed salt | salt-length auto-detection, a wrong MGF hash, or a wrong `emBits` mask | Over all of `rsa_pss_2048_sha256_mgf1_32_test.json` with `rsa.verify_pss_sha256`, each `valid` case gives `true` (tcIds 73 and 74 among them: salts of all zero and all one bits) and each `invalid` case gives `false`. Each `valid` case of `rsa_pss_2048_sha256_mgf1_0_test.json` gives `false`, since its salt is empty and the rule fixes 32 bytes. |
 | **SV16** RSA key bounds | a small or even key accepted, or a bad key that fails the call | Each gives `false` and none fails the call: the nine SHA-256 cases of `rsa_pkcs1_1024_sig_gen_test.json` (marked `acceptable` with `SmallModulus`), SV13's tcId 1 with `e` replaced by `01 00 00` (even) and by `01` (below 3), with `e` given as nine bytes `01 00 00 00 00 00 00 00 01` (≥ 2^33), with its signature cut to 255 bytes, and with the modulus replaced by either an even 256-byte integer or the 8201-bit odd integer encoded as `01`, 1023 zero bytes, then `01`. |
 | **SV17** reference charge | a per-byte charge, a missing weight, or RSA's modular exponentiation lowered as a loop | In a core test body, on the reference evaluator, `bound bytes 0 { bound steps 2048 { rsa.verify_pkcs1_sha256(n, e, m, s) } }` gives `Ok(Ok(true))` for SV13's tcId 1 and `bound steps 2047` gives `Error(OutOfTime(steps: 2047))`; the same two scopes over `rsa.verify_pss_sha256` give the same for `rsa_pss_2048_sha256_mgf1_32_test.json` tcId 1. Both messages are empty. `p384.verify` for its P1363 tcId 1, whose message is 6 bytes, gives `Ok(Ok(true))` under 8193 and refuses under 8192. The arguments are locals bound outside the scopes. By hand from MEM-30's table: the weight (RSA 2048, P-384 8192), one step for a nonempty message under the quantum, and nothing admitted. |
-| **SV18** Ed25519 edge vectors | a verifier change that switches between cofactorless, cofactored (ZIP-215) or strict-point-decoding acceptance sets, or checks `S <= L` instead of `S < L` | All 12 vectors of "Taming the many EdDSAs" (`novifinancial/ed25519-speccheck`, `cases.json` 0–11), selected ZIP-215 vectors (`hdevalence/ed25519consensus`, `zip215_test.go` cases 0, 8, 12, 14, 112, 168, 182), ZIP-215 case 0 with `S = L` (`[L]B = [0]B`), and Wycheproof `ed25519_test.json` tcIds 18 and 151. Expected verdicts follow the cofactorless rule above (matching ring 0.17.14): `true` for speccheck cases 0–3 and 11 and ZIP-215 cases 0, 112, 168, 182; `false` for `S = L`, `S > L`, `S >> L` (cases 6–7, tcId 18), cofactored-only cases (cases 4–5, ZIP-215 case 14), non-canonical `R` (cases 8–9, ZIP-215 cases 8, 12, tcId 151) and canonicalized-key hash case 10. |
+| **SV18** Ed25519 edge vectors | a verifier change that switches between the weak-point-refusing, plain cofactorless or cofactored (ZIP-215) acceptance sets, or checks `S <= L` instead of `S < L` | All 12 vectors of "Taming the many EdDSAs" (`novifinancial/ed25519-speccheck`, `cases.json` 0–11), selected ZIP-215 vectors (`hdevalence/ed25519consensus`, `zip215_test.go` cases 0, 8, 12, 14, 112, 168, 182), ZIP-215 case 0 with `S = L` (`[L]B = [0]B`), and Wycheproof `ed25519_test.json` tcIds 18 and 151. One hand-built case has a mixed-order key `[a]B + T`, with `T` of order 8, and the order-4 point `00…00` as `R`; Python integers checked that it satisfies the equation. Expected verdicts follow the rule above: `true` only for speccheck case 3 (mixed `A` and `R`). Each other case gives `false`. Speccheck cases 0–2, 10 and 11, ZIP-215 cases 0, 14, 112, 168 and 182, and the hand-built case have a weak `A` or `R`. Cases 4–5 satisfy only the cofactored equation. `S = L`, `S > L` and `S >> L` (cases 6–7, tcId 18) fail the scalar check. Non-canonical `R` (cases 8–9, ZIP-215 cases 8 and 12, tcId 151) is weak. |
 
 The laws are cases in the core contract harness, in `core/core/tests/ed25519.hirsel`,
 `core/core/tests/p256.hirsel`, `core/core/tests/p384.hirsel` and `core/core/tests/rsa.hirsel`.

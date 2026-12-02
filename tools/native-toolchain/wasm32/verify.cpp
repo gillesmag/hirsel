@@ -509,12 +509,38 @@ static Point scalar_mul(const Mont<4> &mp, const Fe &d2_m, const Point &base, co
     return acc;
 }
 
+// The y coordinates below p - 1 of the eight small-order points, little-endian.
+static constexpr uint8_t SMALL_ORDER_Y[4][32] = {
+    {0},
+    {1},
+    {0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0,
+     0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53, 0xfc, 0x05},
+    {0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f,
+     0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac, 0x03, 0x7a},
+};
+
+// A weak point (docs/spec/core-crypto.md): y >= p - 1 (p - 1 has order 2, y >= p is
+// noncanonical) or the y of a small-order point. Bit 255 holds the parity of x.
+static bool weak_point(const uint8_t *point) {
+    uint8_t top = point[31] & 0x7f;
+    bool high = point[0] >= 0xec && top == 0x7f;
+    for (int i = 1; i < 31; ++i) high = high && point[i] == 0xff;
+    if (high) return true;
+    for (const auto &y : SMALL_ORDER_Y) {
+        bool same = top == y[31];
+        for (int i = 0; i < 31; ++i) same = same && point[i] == y[i];
+        if (same) return true;
+    }
+    return false;
+}
+
 static uint64_t verify(
     const uint8_t *key, uint64_t key_len,
     const uint8_t *msg, uint64_t msg_len,
     const uint8_t *sig, uint64_t sig_len
 ) {
     if (key_len != 32 || sig_len != 64) return 0;
+    if (weak_point(key) || weak_point(sig)) return 0;
     Fe s;
     load_le_limb(s, sig + 32);
     if (limb_cmp(s, L) >= 0) return 0;
