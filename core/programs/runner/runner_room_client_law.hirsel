@@ -256,8 +256,8 @@ fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> Result[(), u64] waits {
     let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
-    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
-        tasks, net, c, random, running)) ?=> |_| 2u64
+    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(
+        client_dial(tasks, net, c, random, running)) ?=> |_| 2u64
     let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
     // Revisions by hand: the roster is made at 1, the client's admission is 2, the raw
     // peer's is 3 and its removal 4.
@@ -284,8 +284,8 @@ fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net,
     }
     result.unwrap(wire_client.room_send(other, 0u32, Some(1u32), room_law_bytes(3u64, 0x43u8)))
     wire_client.send_frame(other, Unsubscribe(0u32))
-    if !client_until(mut joined_room, mut into, one_peer(1u32), 4u64) || !saw(into, Message(2u32,
-        true, b"CCC")) || !saw(into, Left(2u32)) {
+    if !client_until(mut joined_room, mut into, one_peer(1u32), 4u64) || !saw(into,
+        Message(2u32, true, b"CCC")) || !saw(into, Left(2u32)) {
         return Error(9u64)
     }
     // RFC 6298 by hand for samples 100 and 200: 100, 50, then (3*50 + 100)/4 = 62 and
@@ -421,9 +421,10 @@ fn note_peer(take p: NotePeer) waits {
 fn start_note_peer(tasks: Tasks, net: Net, c: Clock, random: Random, running: fixture.Fixture,
     message: Bytes) -> (Sender[()], Task[()]) {
     let (release, hold): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let seed = NotePeer(tasks, net, clock: c, random, address: option.unwrap(fixture.status(
-        running).addr), keys: result.unwrap(fixture.entry_keys(code.describe(
-        room_law_large_entries))), message: clone(message), delay_ms: 300u64, hold: take hold)
+    let seed = NotePeer(tasks, net, clock: c, random,
+        address: option.unwrap(fixture.status(running).addr),
+        keys: result.unwrap(fixture.entry_keys(code.describe(room_law_large_entries))),
+        message: clone(message), delay_ms: 300u64, hold: take hold)
     let run: fn(take NotePeer) -> () waits = note_peer
     (take release, task.spawn(tasks, bytes 16777216u64, take seed, run))
 }
@@ -449,8 +450,8 @@ fn noted_message(mut joined_room: room_client.Membership[List[Bytes], Bytes], no
                 }
             }
         }
-        match channel.receive_until(notes, At(c, std.clock.deadline_after_ms(host.mono_ns(c),
-            20000u64))) {
+        match channel.receive_until(notes,
+            At(c, std.clock.deadline_after_ms(host.mono_ns(c), 20000u64))) {
             Ok(n) if n == 7u64 => (),
             _ => return false,
         }
@@ -484,8 +485,8 @@ fn room_client_note_wakes_parked_waiter(c: Clock, random: Random, tasks: Tasks, 
     trace_sink: Telemetry) -> Result[(), u64] waits {
     let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
-    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
-        tasks, net, c, random, running)) ?=> |_| 2u64
+    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(
+        client_dial(tasks, net, c, random, running)) ?=> |_| 2u64
     let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
     if !client_until(mut joined_room, mut into, one_peer(1u32), 2u64) {
         return Error(3u64)
@@ -514,8 +515,8 @@ fn room_client_note_survives_rejoin(c: Clock, random: Random, tasks: Tasks, net:
     trace_sink: Telemetry) -> Result[(), u64] waits {
     let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
-    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
-        tasks, net, c, random, running)) ?=> |_| 2u64
+    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(
+        client_dial(tasks, net, c, random, running)) ?=> |_| 2u64
     let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
     if !client_until(mut joined_room, mut into, one_peer(1u32), 2u64) {
         return Error(3u64)
@@ -550,8 +551,8 @@ fn room_sender_burst_loses_nothing(c: Clock, random: Random, tasks: Tasks, net: 
     trace_sink: Telemetry) -> Result[(), u64] waits {
     let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
-    let mut sender: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(tasks,
-        net, c, random, running)) ?=> |_| 2u64
+    let mut sender: room_client.Membership[List[Bytes], Bytes] = room_client.join(
+        client_dial(tasks, net, c, random, running)) ?=> |_| 2u64
     let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
     if !client_until(mut sender, mut into, one_peer(1u32), 2u64) {
         return Error(3u64)
@@ -648,13 +649,14 @@ fn room_law_join(mut relay: RoomRelay, rounds: Latest[RoundAt], mut owner: RoomO
     let check = fn(raw: Bytes) -> RoomCodecCheck {
         ValidRoomValue
     }
-    let req = RoomRequest(key: RoomKey(entry: 0u32, arg: take arg), codec: RoomCodecs(state: check,
-        message: check), bounds: RoomBounds(peers, spokes: 0u32, state: STATE_MAX, message))
+    let req = RoomRequest(key: RoomKey(entry: 0u32, arg: take arg),
+        codec: RoomCodecs(state: check, message: check),
+        bounds: RoomBounds(peers, spokes: 0u32, state: STATE_MAX, message))
     let caller = store.Caller(issuer: 2u8, subject: b"member")
     result.unwrap(room_owner_join(mut owner, sub, instance, take req, take caller))
     let mut grants: RoomGrantSet = clone(latest.read(owner.grants))
-    grants.latest[free] = Some(RoomGrant(sub, instance, grant, member_epoch: 0u32,
-        publish_epoch: 0u32))
+    grants.latest[free] = Some(
+        RoomGrant(sub, instance, grant, member_epoch: 0u32, publish_epoch: 0u32))
     grants.seq += 1u64
     latest.publish(owner.grants, arc.new(take grants))
     while let Ok(take received_event) = channel.try_receive(relay_in) {
@@ -692,8 +694,8 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
     room_law_join(mut relay, rounds, mut sender, inbox, (b"B", MESSAGE_MAX), room_seat)
     let mut receiver = result.unwrap(room_owner(RoomLink(policy, relay: channel.sender(to),
         round_read: latest.handle(rounds), max_message: 32768u64, live_limit: 65536u64,
-        hooks: room_hooks, t: trace_sink), RoomSession(low: 2u64, high: 0u64), wire_port(
-        channel.sender(owner))))
+        hooks: room_hooks, t: Some(trace_sink)), RoomSession(low: 2u64, high: 0u64),
+        wire_port(channel.sender(owner))))
     room_law_join(mut relay, rounds, mut receiver, inbox, (b"B", MESSAGE_MAX), room_seat)
     credit_law_settle(mut relay, rounds, mut sender)
     credit_law_settle(mut relay, rounds, mut receiver)
@@ -802,8 +804,8 @@ fn room_round_visits_one_room(trace_sink: Telemetry) -> Result[(), u64] {
     for i in 0u64 .. 2u64 * pairs {
         let mut member = result.unwrap(room_owner(RoomLink(policy, relay: channel.sender(to),
             round_read: latest.handle(rounds), max_message: 32768u64, live_limit: 65536u64,
-            hooks: room_hooks, t: trace_sink), RoomSession(low: i + 1u64, high: 0u64), wire_port(
-            channel.sender(owner))))
+            hooks: room_hooks, t: Some(trace_sink)), RoomSession(low: i + 1u64, high: 0u64),
+            wire_port(channel.sender(owner))))
         let mut named: Bytes = list.new()
         list.push(mut named, int.truncate(i / 2u64))
         room_law_join(mut relay, rounds, mut member, inbox, (take named, MESSAGE_MAX), room_seat)
@@ -849,8 +851,8 @@ fn room_work_reads_only_its_room(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 4194304u64, sessions)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     // One small message block and buffer per owner keeps 302 owners inside the law's memory.
-    let policy = result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(1u64),
-        room_ring_bytes: None)))
+    let policy = result.unwrap(
+        room_policy(RoomRelaySettings(room_msg_blocks: Some(1u64), room_ring_bytes: None)))
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(sessions *
         policy.relay_tokens)
     let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(sessions)
@@ -858,8 +860,8 @@ fn room_work_reads_only_its_room(trace_sink: Telemetry) -> Result[(), u64] {
     for i in 0u64 .. sessions {
         let mut member = result.unwrap(room_owner(RoomLink(policy, relay: channel.sender(to),
             round_read: latest.handle(rounds), max_message: 64u64, live_limit: 4096u64,
-            hooks: room_hooks, t: trace_sink), RoomSession(low: i + 1u64, high: 0u64), wire_port(
-            channel.sender(owner))))
+            hooks: room_hooks, t: Some(trace_sink)), RoomSession(low: i + 1u64, high: 0u64),
+            wire_port(channel.sender(owner))))
         let mut named: Bytes = list.new()
         let grant: Grant = if i == 1u64 {
             Watch
@@ -1016,7 +1018,7 @@ fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: T
     let running = result.unwrap(fixture.start(take settings, 5000u64))
     let address = option.unwrap(fixture.status(running).addr)
     let keys = result.unwrap(fixture.entry_keys(code.describe(room_law_large_entries)))
-    for size in[0u64, 64u64, 65u64, 71u64, 255u64] {
+    for size in [0u64, 64u64, 65u64, 71u64, 255u64] {
         let attempt = client.client_at(tasks, client.worker_cost(SocketWithProvider), n, c, r, keys,
             socket, address, b"localhost", subject_law_source(size), None, 5000u64)
         match take attempt {
@@ -1068,7 +1070,7 @@ fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: T
 
 @test
 fn room_wait_reasons(trace_sink: Telemetry) -> Result[(), u64] {
-    let reasons: Inline[RoomFullReason, 4] =[RoomSeats, RosterBytes, PeerIds, AdmissionIds]
+    let reasons: Inline[RoomFullReason, 4] = [RoomSeats, RosterBytes, PeerIds, AdmissionIds]
     for reason in reasons {
         let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
         let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
@@ -1088,9 +1090,9 @@ fn room_wait_reasons(trace_sink: Telemetry) -> Result[(), u64] {
                 relay.next_admission = 18446744073709551615u64
             },
             _ => {
-                seated = Some(room_law_seed_desk(mut relay, rounds, RoomSession(low: 1u64,
-                    high: 0u64), to, inbox, wire_port(channel.sender(owner)), (peers, 65536u64,
-                    Join), trace_sink))
+                seated = Some(room_law_seed_desk(mut relay, rounds,
+                    RoomSession(low: 1u64, high: 0u64), to, inbox, wire_port(channel.sender(owner)),
+                    (peers, 65536u64, Join), trace_sink))
                 if reason == PeerIds {
                     relay.rooms[0].next_peer = 4294967295u64
                 }

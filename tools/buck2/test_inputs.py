@@ -59,6 +59,7 @@ TEST_FILES_ENV = {
         "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
     },
     "hirsel-cli-unittest": {
+        "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_DEV_TEST_CACHE": "//:dev-fixture-cache",
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",

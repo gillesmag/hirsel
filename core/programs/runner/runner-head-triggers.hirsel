@@ -195,8 +195,8 @@ fn trigger_commit[R](take ran: Result[store.Outcome[R, triggers.Error], store.Er
     store.Done[R], store.Error] {
     match take ran {
         Ok(Committed(take committed)) => Ok(take committed),
-        Ok(Aborted(store.Undone(value: take problem, ..))) => Error(trigger_store_error(
-            take problem)),
+        Ok(Aborted(store.Undone(value: take problem, ..))) => Error(
+            trigger_store_error(take problem)),
         Ok(Refused(cap)) => Error(Full(cap)),
         Error(take problem) => Error(take problem),
         _ => Error(Missing("trigger commit")),
@@ -364,8 +364,8 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
     }
     match take ran {
         Ok(Committed(committed)) => return match take emitted {
-            Some((take before, take tail)) => Ok(TriggerPublished(committed.ticket, take before,
-                take tail)),
+            Some((take before, take tail)) => Ok(
+                TriggerPublished(committed.ticket, take before, take tail)),
             None => Ok(TriggerApplied(committed.ticket, committed.value)),
         },
         Ok(Aborted(store.Undone(value: Retry, ..))) => Ok(TriggerRetry),
@@ -489,8 +489,8 @@ fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables
         if hd.cut {
             return Error(Missing("trigger publisher"))
         }
-        let next = triggers.next_pending(store.reader(hd.db, store.READER_PIN_MIN)?, store.snapshot(
-            hd.db), tables, scoped fn(id: triggers.Id) -> bool {
+        let next = triggers.next_pending(store.reader(hd.db, store.READER_PIN_MIN)?,
+            store.snapshot(hd.db), tables, scoped fn(id: triggers.Id) -> bool {
             map.contains(tried, id)
         })?
         let Some(take p) = take next else {
@@ -645,7 +645,7 @@ fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
 }
 
 fn launch_trigger[G: send, H: shareable + inert + send](r: Registry[G, H], mut drive: Box[
-    TriggerDrive[G]], p: triggers.Pending, a: triggers.Attempt, key: Bytes, t: Telemetry,
+    TriggerDrive[G]], p: triggers.Pending, a: triggers.Attempt, key: Bytes, t: Option[Telemetry],
     at: std.telemetry.Context) -> Result[(), Refusal] {
     let Some(Granted(launch)) = registered_adapter(r, key) else {
         return Error(NoEntry)
@@ -906,8 +906,8 @@ fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], driv
             } else {
                 let seen = store.snapshot(hd.db)
                 match store.reader(hd.db, store.VALUE_LIMIT + 1048576u64) {
-                    Ok(take read_handle) => match checked_boundary(triggers.boundary(read_handle,
-                        seen, drive.tables, a)) {
+                    Ok(take read_handle) => match checked_boundary(
+                        triggers.boundary(read_handle, seen, drive.tables, a)) {
                         Ok(()) => Ok((take read_handle, seen)),
                         Error(take problem) => Error(take problem),
                     },
@@ -991,12 +991,12 @@ pub fn journal_attempt_gate[H: shareable + inert + send](take db: store.Db,
     TriggerCallError], store.Error]) waits {
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(2u64, RowsOnly)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take registered, h: arc.new(
-        take handles), out: take to, busy: map.new(), waiting: list.new(), group: list.new(),
-        last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: HeadTelemetry(t: trace_sink,
-        ids: trace_ids(1, 1, 1000000)))
+        publish_images: true, anonymous: anonymous_streams(), r: take registered,
+        h: arc.new(take handles), out: take to, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
+        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
+        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000)))
     let response = trigger_effect(mut head, t, store.Caller(issuer: 0u8, subject: list.new()), a,
         key, arg)
     let at = store.version(store.snapshot(head.db))

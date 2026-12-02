@@ -53,11 +53,12 @@ fn place_http_funding[G: send, H: shareable + inert + send, A: send](settings: o
     http_funding(selected, supplied)
 }
 
-fn place_publisher_allowance[G: send, H: shareable + inert + send, S: send, A: send](
-    settings: operator.BoundPlace, p: PlaceConfig[G, H, S, A]) -> Result[u64, StartError] {
-    match p.http {
-        Some(app) => Ok(place_http_funding(settings, p.publisher_bytes, app)?.publisher_bytes),
-        None => wire_publisher_allowance(settings, p.publisher_bytes),
+fn place_publisher_allowance[G: send, H: shareable + inert + send, A: send](
+    settings: operator.BoundPlace, publisher_bytes: Option[u64], http: Option[PlaceHttp[G, H,
+    A]]) -> Result[u64, StartError] {
+    match http {
+        Some(app) => Ok(place_http_funding(settings, publisher_bytes, app)?.publisher_bytes),
+        None => wire_publisher_allowance(settings, publisher_bytes),
     }
 }
 

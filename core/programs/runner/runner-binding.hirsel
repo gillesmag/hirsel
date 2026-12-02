@@ -493,7 +493,7 @@ pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: send](t
     G, H, S, A], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[
     Receiver[Phase]]], settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
     let mut made = activate(p)
-    let held = launch_n_place(p)
+    let held = launch_n_place(p.n_place)
     let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
         None, None, held, settings)
     release_activation(take made)
@@ -513,8 +513,8 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](m
     if launch.embedded {
         cfg.listen = embed_dials()?
     }
-    let result = operate_with_report_body(launch, mut made, take cfg, take stop, status,
-        take watching, take observer, report, held, settings)
+    let result = operate_with_report_body(launch, mut made, local_place_run(take cfg), take stop,
+        status, take watching, take observer, report, held, settings)
     let funded: Result[Ended, StartError] = match take result {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
         take other => take other,
@@ -523,7 +523,7 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](m
 }
 
 fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: send](
-    launch: LaunchEnv, mut made: Activation[G, H], take p: PlaceConfig[G, H, S, A],
+    launch: LaunchEnv, mut made: Activation[G, H], take p: PlaceRun[G, H, S, A],
     take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]],
     take observer: Option[StatusObserver], report: Option[Stderr], kept: u64,
     settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
@@ -552,7 +552,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
     }
     let ServingActivation(registries: take registries, ..) = activation_owners(
         mut made) ?=> |problem| Open(Place(take problem))
-    serve_managed_place(take registries, settings, take p, take stop, status, take watching,
+    serve_managed_place(take registries, settings, take p, Some(take stop), status, take watching,
         take observer, report, n_place, take supplied, take options, store_bytes,
         take follower_plan, claims, rooms, scoped fn(frame_limit: u64) {
         embed_on_ready(launch, frame_limit)
@@ -585,8 +585,8 @@ fn stores_only(launch: LaunchEnv, selection: Selection) -> bool {
 // `head` is the registration's head owner; only an install reads it. It opens no listener
 // and takes no Front, so a factory that reaches it stays inside the serving mask (PACK-7).
 fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](launch: LaunchEnv,
-    shape: Shape[G], take head: Result[Registry[G, H], RegisterError], take p: PlaceConfig[G, H, S,
-    A], report: Option[Stderr], kept: u64, settings: operator.BoundPlace) -> Result[Ended,
+    shape: Shape[G], take head: Result[Registry[G, H], RegisterError], take p: PlaceRun[G, H, S, A],
+    report: Option[Stderr], kept: u64, settings: operator.BoundPlace) -> Result[Ended,
     StartError] waits {
     let n_place = if launch.n_place_explicit {
         launch.n_place

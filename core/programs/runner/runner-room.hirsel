@@ -46,8 +46,8 @@ type RoomHooks {
     close: fn(mut RoomPlan, WireConfig),
     shortage: fn(RoomPlan, WireConfig, u64) -> Option[Bound],
     schema: fn(Bytes, List[SlotSchema], RoomEntry) -> Result[Bytes, RegisterError],
-    start: fn(RoomPlan, WireConfig, u64, PublisherPost, Tasks, Random, Telemetry) -> Result[Option[(
-        RoomLink, Task[()])], StartError] waits,
+    start: fn(RoomPlan, WireConfig, u64, PublisherPost, Tasks, Random, Option[Telemetry]) -> Result[
+        Option[(RoomLink, Task[()])], StartError] waits,
     open: fn(take RoomLink, RoomSession, WirePort) -> Result[RoomOwner, Capacity],
     join: fn(mut RoomOwner, u32, u64, take RoomRequest, take Caller) -> Result[(), Refusal],
     sync: fn(mut RoomOwner, Option[u32], List[(u32, u64)]),
@@ -333,7 +333,8 @@ fn room_membership_charge(bounds: RoomBounds, arg_limit: u64) -> u64 {
 }
 
 fn start_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: PublisherPost, tasks: Tasks,
-    random: Random, t: Telemetry) -> Result[Option[(RoomLink, Task[()])], StartError] waits {
+    random: Random, t: Option[Telemetry]) -> Result[Option[(RoomLink, Task[()])],
+    StartError] waits {
     let hooks = match plan.hooks {
         Some(make) => make(),
         None => return Ok(None)
@@ -366,7 +367,8 @@ fn room_shortage(plan: RoomPlan, c: WireConfig, limit: u64) -> Option[Bound] {
 }
 
 fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: PublisherPost, tasks: Tasks,
-    random: Random, t: Telemetry) -> Result[Option[(RoomLink, Task[()])], StartError] waits {
+    random: Random, t: Option[Telemetry]) -> Result[Option[(RoomLink, Task[()])],
+    StartError] waits {
     if plan.roster == 0u64 {
         return Ok(None)
     }

@@ -3,7 +3,7 @@ pub opaque type TriggerContext: send {
     attempt: triggers.Attempt,
     to: Sender[HeadInput],
     // The head's sink and the attempt's `trigger.fire` context.
-    t: Telemetry,
+    t: Option[Telemetry],
     at: std.telemetry.Context
 }
 
@@ -17,8 +17,9 @@ pub fn trigger_attempt(ctx: TriggerContext) -> triggers.Attempt {
 
 /// The scope of a granted trigger attempt: the head's sink and the attempt's `trigger.fire`
 /// context. The body's `std.telemetry.event` and `count` calls go through it.
-pub fn trigger_scope(ctx: TriggerContext) -> std.telemetry.Scope {
-    std.telemetry.scope(ctx.t, Some(ctx.at))
+pub fn trigger_scope(ctx: TriggerContext) -> Option[std.telemetry.Scope] {
+    let sink = ctx.t?
+    Some(std.telemetry.scope(sink, Some(ctx.at)))
 }
 
 pub fn use_trigger_tables[G: send, H: shareable + inert + send](mut r: Registry[G, H],
@@ -87,8 +88,8 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
     let explicit = !none(config)
     let configured = match take config {
         Some(take cfg) => take cfg,
-        None => TriggerConfig(entries: triggers.empty_entries(), author: store.Caller(issuer: 0,
-            subject: list.new())),
+        None => TriggerConfig(entries: triggers.empty_entries(),
+            author: store.Caller(issuer: 0, subject: list.new())),
     }
     let Some(take opened) = take tables else {
         if triggers.is_empty(configured.entries) {
@@ -103,6 +104,6 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
             return Ok(None)
         }
     }
-    Ok(Some(make_trigger_drive(take opened, clock, tasks, take to, serving_stamp(reg, n_place,
-        clone(revision))?, take configured, take grants)?))
+    Ok(Some(make_trigger_drive(take opened, clock, tasks, take to,
+        serving_stamp(reg, n_place, clone(revision))?, take configured, take grants)?))
 }

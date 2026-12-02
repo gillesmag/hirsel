@@ -39,8 +39,8 @@ fn generation_law_call(to: Sender[HeadInput], birth: u64, stream: u64, take key:
 }
 
 fn generation_law_outcome(take reply_from: Receiver[WireEvent]) -> Outcome waits {
-    let KeyedDone(outcome: take outcome, ..) = option.unwrap(head_outcome(result.unwrap(
-        channel.receive(reply_from))))
+    let KeyedDone(outcome: take outcome, ..) = option.unwrap(
+        head_outcome(result.unwrap(channel.receive(reply_from))))
     take outcome
 }
 
@@ -51,8 +51,9 @@ fn generation_law_send(to: Sender[HeadInput], birth: u64, stream: u64, take key:
     let mut argument: Bytes = list.new()
     std.codec.put_u64(mut argument, value)
     let author = store.Caller(issuer: 1u8, subject: list.new())
-    result.unwrap(channel.send(to, RunRequests(head_request(take author, store.StreamId(t: birth,
-        n: stream), 0u64, take key, take argument, wire_port(take reply_to)))))
+    result.unwrap(channel.send(to, RunRequests(head_request(take author,
+        store.StreamId(t: birth, n: stream), 0u64, take key, take argument,
+        wire_port(take reply_to)))))
     take reply_from
 }
 
@@ -74,29 +75,29 @@ fn generation_law_stage(c: Clock, to: Sender[Box[StagedGeneration[TriggerContext
     let n_place = 1048576u64
     let image = ReleaseImage(revision: trigger_scan_law_bytes(32u64, revision),
         digest: trigger_scan_law_bytes(32u64, 24u8), target: string.new())
-    let (_, _, take record) = result.unwrap(stage_resident(place, c, code.describe(
-        trigger_law_schema), n_place, ReleaseImage(revision: clone(image.revision), digest: clone(
-        image.digest), target: string.new())))
+    let (_, _, take record) = result.unwrap(stage_resident(place, c,
+        code.describe(trigger_law_schema), n_place, ReleaseImage(revision: clone(image.revision),
+        digest: clone(image.digest), target: string.new())))
     let head = result.unwrap(placed(place, n_place))
     let template = arc.share(head.t)
     let rooms = fold_rooms(head)
     let candidate = ServingActivation(place: place, n_place: n_place, handle: 0u64,
         template: take template, rooms: rooms, registries: ServingRegistries(head: take head,
-        publisher: result.unwrap(placed(place, n_place)), sessions: result.unwrap(placed(place,
-        n_place)), handle: 0u64))
+        publisher: result.unwrap(placed(place, n_place)),
+        sessions: result.unwrap(placed(place, n_place)), handle: 0u64))
     let (publish_to, published): (Sender[()], Receiver[()]) = channel.new(1u64)
     let reply = stage_candidate(take candidate, take image, store_id, activation, take predecessor,
-        5000u64, take published, StagePorts(staged: channel.sender(to), head: channel.sender(
-        head_to), pool: take pool, schema: code.describe(trigger_law_schema), clock: c,
-        n_place: n_place))
+        5000u64, take published, StagePorts(staged: channel.sender(to),
+        head: channel.sender(head_to), pool: take pool, schema: code.describe(trigger_law_schema),
+        clock: c, n_place: n_place))
     (take reply, clone(record.binding), take publish_to)
 }
 
 fn generation_law_want(identity: View[Bytes]) -> Want {
     let reply: std.codec.Codec[Result[u64, u32]] = std.codec.of()
-    Want(identity: clone(identity), args_fp: result.unwrap(std.codec.schema_fingerprint(
-        std.codec.of_u64())), result_fp: result.unwrap(std.codec.schema_fingerprint(reply)),
-        recovery: Some(Recovered))
+    Want(identity: clone(identity),
+        args_fp: result.unwrap(std.codec.schema_fingerprint(std.codec.of_u64())),
+        result_fp: result.unwrap(std.codec.schema_fingerprint(reply)), recovery: Some(Recovered))
 }
 
 // A session says Hello for the old and the new entry. Returns the session and
@@ -108,14 +109,14 @@ fn generation_law_hello(shared: WireShared[WireSession[TriggerContext]], random:
     let mut service = wire_service_seed(random, take unbound, head, clock, tasks, config,
         string.new())
     let mut wanted: List[Want] = list.new()
-    list.push(mut wanted, generation_law_want(code.identity(code.describe(
-        generation_law_old_write))))
-    list.push(mut wanted, generation_law_want(code.identity(code.describe(
-        generation_law_new_write))))
+    list.push(mut wanted,
+        generation_law_want(code.identity(code.describe(generation_law_old_write))))
+    list.push(mut wanted,
+        generation_law_want(code.identity(code.describe(generation_law_new_write))))
     service.context.seat.handshake = Binding(take wanted)
     let AllocatedState(service: take greeted, status: take status, ..) = option.unwrap(
-        shared_allocate(shared, box.new(take service), AcceptHello(store.Caller(issuer: 1u8,
-        subject: list.new()))))
+        shared_allocate(shared, box.new(take service),
+        AcceptHello(store.Caller(issuer: 1u8, subject: list.new()))))
     if let Error(_) = status {
         fail("the session pool refused a Hello")
     }
@@ -138,8 +139,8 @@ fn generation_law_hello(shared: WireShared[WireSession[TriggerContext]], random:
 fn generation_law_request(shared: WireShared[WireSession[TriggerContext]], take service: Box[
     Service[WireSession[TriggerContext]]]) -> (Box[Service[WireSession[TriggerContext]]], Option[
     u16]) {
-    let AllocatedState(service: take back, status: take status, ..) = option.unwrap(shared_allocate(
-        shared, take service, PlanCall))
+    let AllocatedState(service: take back, status: take status, ..) = option.unwrap(
+        shared_allocate(shared, take service, PlanCall))
     let refused = match status {
         Error(code) => Some(code),
         Ok(_) => None,
@@ -187,9 +188,9 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     let socket_config = wire_defaults(0u64, std.http_origin.native_origin())
     let window = operator.call_window(operator.defaults())
     let (serve_to, serve_inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(8u64)
-    let mut shared = result.unwrap(wire_shared(tasks, socket_config, c, wire_connection_pool_bytes(
-        socket_config, window), 4u64, window, serve_to, wire_allocator(result.unwrap(placed(
-        code.describe(generation_law_old), n_place)), n_place)))
+    let mut shared = result.unwrap(wire_shared(tasks, socket_config, c,
+        wire_connection_pool_bytes(socket_config, window), 4u64, window, serve_to,
+        wire_allocator(result.unwrap(placed(code.describe(generation_law_old), n_place)), n_place)))
     let (regenerate_to, regenerated): (Sender[SessionAllocator[WireSession[TriggerContext]]],
         Receiver[SessionAllocator[WireSession[TriggerContext]]]) = channel.new(1u64)
     let pool = SessionPool(to: take regenerate_to, wake: channel.sender(serve_to))
@@ -198,16 +199,18 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     let drain = latest.new(arc.new(initial_window))
     let settings = operator.defaults()
     let job: ManagedHead[TriggerContext, TriggerLawTables, (), ()] = ManagedHead(
-        backing: disk_backing(dir), options: clone(options), follower_plan: None,
-        selection: Current(installed), tasks: tasks, clock: c, random: r, telemetry: trace_sink,
+        backing: disk_backing(dir), check_seat: Some(check_serving_seat), options: clone(options),
+        follower_plan: None, selection: Current(installed), tasks: tasks, clock: c, random: r,
+        telemetry: Some(trace_sink),
         head_registry: result.unwrap(placed(code.describe(generation_law_old), n_place)),
         publisher_registry: result.unwrap(placed(code.describe(generation_law_old), n_place)),
         settings: take settings, schema: code.describe(trigger_law_schema), n_place: n_place,
         n_publisher: 1048576u64, inbox: take inbox, finish_from: take finish_from, to: take to,
         drain: take drain, head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()),
         triggering: None, granting: None, idle: None, fields: standalone_fields(launch_env()),
-        hosted: true, generations: Some(Generations(staged: take staged_from,
-        publisher: take reads_to, serving: 0u64)), publishing: Some(take reads_from), http: None)
+        hosted: true, generations: Some(
+        Generations(staged: take staged_from, publisher: take reads_to, serving: 0u64)),
+        publishing: Some(take reads_from), http: None)
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
     let allowance = writer + job.n_place + job.n_publisher
     let server = task.spawn(tasks, bytes allowance, take job, head_ended)
@@ -221,11 +224,11 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     }
     let table_codec: std.codec.Codec[List[store.DeclaredCollection]] = std.codec.of()
     let mut declared: Bytes = list.new()
-    result.unwrap(std.codec.encode(table_codec, mut declared, result.unwrap(
-        store.describe_declarations(c, code.describe(trigger_law_schema)))))
+    result.unwrap(std.codec.encode(table_codec, mut declared,
+        result.unwrap(store.describe_declarations(c, code.describe(trigger_law_schema)))))
     let mut reported: Bytes = list.new()
-    result.unwrap(std.codec.encode(table_codec, mut reported, result.unwrap(decode_description(
-        reported_open)).tables))
+    result.unwrap(std.codec.encode(table_codec, mut reported,
+        result.unwrap(decode_description(reported_open)).tables))
     if reported != declared {
         fail("the opened Describe lost the declared tables")
     }
@@ -242,13 +245,13 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         Some(1u64) {
         fail("the current generation did not answer its own entry")
     }
-    if !none(generation_law_returned(generation_law_call(head_to, birth, 2u64, clone(new_key),
-        12u64))) {
+    if !none(
+        generation_law_returned(generation_law_call(head_to, birth, 2u64, clone(new_key), 12u64))) {
         fail("a generation that is not staged answered")
     }
     let (stale, new_binding, _) = generation_law_stage(c, stage_to, head_to, store_id, installed,
-        trigger_scan_law_bytes(32u64, 9u8), 23u8, Some(copy_session_pool(pool)), code.describe(
-        generation_law_new))
+        trigger_scan_law_bytes(32u64, 9u8), 23u8, Some(copy_session_pool(pool)),
+        code.describe(generation_law_new))
     let (take first, first_old, first_new) = generation_law_hello(shared, r, c, tasks,
         socket_config, calls_to)
     if !first_old || first_new {
@@ -265,8 +268,8 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     } else {
         fail("the head did not refuse a candidate staged on another predecessor")
     }
-    if !none(generation_law_returned(generation_law_call(head_to, birth, 3u64, clone(new_key),
-        13u64))) {
+    if !none(
+        generation_law_returned(generation_law_call(head_to, birth, 3u64, clone(new_key), 13u64))) {
         fail("a refused candidate answered")
     }
     if generation_law_returned(generation_law_call(head_to, birth, 4u64, clone(old_key), 14u64)) !=
@@ -274,8 +277,8 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         fail("a refused candidate stopped the current generation")
     }
     let (switched, _, publish_to) = generation_law_stage(c, stage_to, head_to, store_id, installed,
-        clone(old_record.binding), 23u8, Some(copy_session_pool(pool)), code.describe(
-        generation_law_new))
+        clone(old_record.binding), 23u8, Some(copy_session_pool(pool)),
+        code.describe(generation_law_new))
     let PlaceStaged(activated, reported_stage) = switched else {
         fail("the head refused the staged generation")
     }
@@ -302,8 +305,8 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         let tables = result.unwrap(open_place_schema(mut found, code.describe(trigger_law_schema)))
         let durable = result.unwrap(activation_version(found))
         let kept_record = option.unwrap(result.unwrap(release_record(found, durable)))
-        let last = result.unwrap(store.get(result.unwrap(store.reader(found, 0u64)), store.snapshot(
-            found), tables.effects, 7u64))
+        let last = result.unwrap(store.get(result.unwrap(store.reader(found, 0u64)),
+            store.snapshot(found), tables.effects, 7u64))
         result.unwrap(store.close(take found))
         if durable != activated || kept_record.binding != new_binding || last != Some(14u64) {
             fail("the reopened Store disagrees with the acknowledged activation")
@@ -321,8 +324,8 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         Some(2u64) {
         fail("the head did not dispatch to the activated generation")
     }
-    if !none(generation_law_returned(generation_law_call(head_to, birth, 6u64, clone(old_key),
-        16u64))) {
+    if !none(
+        generation_law_returned(generation_law_call(head_to, birth, 6u64, clone(old_key), 16u64))) {
         fail("the replaced generation still answers")
     }
     // The head wakes the session task once the allocator is in its slot.
@@ -405,8 +408,9 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
     let granting = Some(grant_start(option.unwrap(take grants)))
     let settings = operator.defaults()
     let job: ManagedHead[TriggerContext, TriggerLawTables, (), ()] = ManagedHead(
-        backing: disk_backing(dir), options: clone(options), follower_plan: None,
-        selection: Current(installed), tasks: tasks, clock: c, random: r, telemetry: trace_sink,
+        backing: disk_backing(dir), check_seat: Some(check_serving_seat), options: clone(options),
+        follower_plan: None, selection: Current(installed), tasks: tasks, clock: c, random: r,
+        telemetry: Some(trace_sink),
         head_registry: result.unwrap(placed(code.describe(fate_law_r1), n_place)),
         publisher_registry: result.unwrap(placed(code.describe(fate_law_r1), n_place)),
         settings: take settings, schema: code.describe(trigger_law_schema), n_place: n_place,
@@ -507,8 +511,8 @@ fn generation_law_take(from: Receiver[WireEvent], mut seen: Client, mut resets: 
 // starts a subscription.
 @test
 fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     let empty = store.snapshot(db)
@@ -521,16 +525,17 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
         base)).rows {
         list.push(mut keys, clone(ch.tree_key))
     }
-    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let (next_to, next_from): (Sender[Box[PublisherGeneration[(), Qh]]], PublisherGenerations[(),
         Qh]) = channel.new(1u64)
     let p = Publish(registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
-        staging: 1048576u64, h: arc.new(Qh(t: clone(t))), read_handle: result.unwrap(store.reader(
-        db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
-        ready: take ready_to, generations: Some(take next_from), waker: None)
+        staging: 1048576u64, h: arc.new(Qh(t: clone(t))),
+        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
+        from: take from, rounds: take rounds, ready: take ready_to,
+        generations: Some(take next_from), waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take p, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("the publisher did not start")
@@ -552,8 +557,8 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
     result.unwrap(channel.send(next_to, box.new(PublisherGeneration(registry: take next,
         retire: GenerationRetire(handle: 0u64, sessions: None)))))
     result.unwrap(send_input(to, Regenerate))
-    result.unwrap(send_input(to, Subscribed(l, 2u32, law_caller(l), query_key(code.describe(
-        generation_law_second_row)), no_arg())))
+    result.unwrap(send_input(to, Subscribed(l, 2u32, law_caller(l),
+        query_key(code.describe(generation_law_second_row)), no_arg())))
     result.unwrap(send_input(to, Subscribed(l, 3u32, law_caller(l), take old_key, no_arg())))
     let (b_to, b_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let _ = join_as(to, wire_port(take b_to), None)
@@ -610,17 +615,18 @@ type RegenLawServe: send {
 fn regen_law_serve(take job: RegenLawServe) -> () waits {
     let RegenLawServe(intake: take intake, tasks, clock: time, head: take head, post: take pub_to,
         config: take config, calls: take calls, pool: take announce) = take job
-    let (take place, take _front_owner) = result.unwrap(start_wire_front(take intake, 1u64, config,
-        tasks, time))
+    let (take place, take _front_owner) = result.unwrap(
+        start_wire_front(take intake, 1u64, config, tasks, time))
     let random = provide.random(1u64)
     let make: scoped[view] fn() -> Service[WireSession[Clock]] = fn() -> Service[WireSession[
         Clock]] {
         let unbound: Option[BindGrant[Clock]] = None
-        wire_service_with_head(random, take unbound, copy_call_grants(calls), LifecycleHead(
-            channel.sender(head)), time, tasks, config, string.new(), arc.new(list.new()))
+        wire_service_with_head(random, take unbound, copy_call_grants(calls),
+            LifecycleHead(channel.sender(head)), time, tasks, config, string.new(),
+            arc.new(list.new()))
     }
-    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(
-        1u64))
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
+        serve_inbox_capacity(1u64))
     let transport = ServeTransport(listener: take place, config: clone(config),
         window: operator.Window(calls: 1u64, byte_count: REGEN_LAW_ITEM,
         reclaim_ns: RECLAIM_LAW_DELAY), tasks, clock: time, limit: 1u64, room_owner_bytes: 0u64,
@@ -648,12 +654,12 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     config.n_pool = 4194304u64
     config.n_granted = 1048576u64
     let mut entries = triggers.empty_entries()
-    result.unwrap(triggers.allow(mut entries, result.unwrap(triggers.granted(code.describe(
-        regen_law_job)))))
+    result.unwrap(
+        triggers.allow(mut entries, result.unwrap(triggers.granted(code.describe(regen_law_job)))))
     let mint = Mint(seed: time, mint: regen_law_mint, mint_bytes: 65536u64,
         mint_steps: DEFAULT_STEPS)
-    let given: Grants[Clock, (), Clock] = Grants(attempt: None, call: Some(CallMint(mint: take mint,
-        entries: take entries)), claim: None, bind: None)
+    let given: Grants[Clock, (), Clock] = Grants(attempt: None,
+        call: Some(CallMint(mint: take mint, entries: take entries)), claim: None, bind: None)
     let grants = grant_task(tasks, (), take given)
     let placed_rows = result.unwrap(placed(code.describe(regen_law_place), 1048576u64))
     let mut keys: List[Bytes] = list.new()
@@ -661,13 +667,14 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     let (link, take port) = provide.net(bytes 65536u64)
     let network = task.spawn(tasks, bytes 1048576u64, (take port, time, tasks, link),
         reclaim_law_net)
-    let (take listener, address) = result.unwrap(host.listen(link, Addr(ip: RECLAIM_LAW_SERVER,
-        port: 0u16), 2u16))
+    let (take listener, address) = result.unwrap(
+        host.listen(link, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 2u16))
     let (pool_to, pool_from): (Sender[SessionPool[WireSession[Clock]]], Receiver[SessionPool[
         WireSession[Clock]]]) = channel.new(1u64)
-    let serving = task.spawn(tasks, bytes 12582912u64, RegenLawServe(intake: ProvidedBound(
-        take listener), tasks, clock: time, head: take head, post: take pub_to, config: clone(
-        config), calls: grant_calls_of(grants), pool: take pool_to), regen_law_serve)
+    let serving = task.spawn(tasks, bytes 12582912u64, RegenLawServe(
+        intake: ProvidedBound(take listener), tasks, clock: time, head: take head,
+        post: take pub_to, config: clone(config), calls: grant_calls_of(grants),
+        pool: take pool_to), regen_law_serve)
     let law = ReclaimLaw(link, address, clock: time, config: clone(config))
     let mut peer = reclaim_law_connect(law, V4(127, 0, 0, 2), 1u64, keys, REGEN_LAW_ITEM)
     let Ok(take pool) = channel.receive(pool_from) else {
@@ -682,8 +689,8 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     let _ = clock.idle(mut timer)
     let next = wire_allocator_at(result.unwrap(placed(code.describe(regen_law_place), 1048576u64)),
         1048576u64, 1u64)
-    retire_generation(GenerationRetire(handle: handle, sessions: Some(SessionGeneration(
-        pool: take pool, allocate: take next, generation: 1u64))))
+    retire_generation(GenerationRetire(handle: handle,
+        sessions: Some(SessionGeneration(pool: take pool, allocate: take next, generation: 1u64))))
     let _ = clock.idle(mut timer)
     if adopted_law_reply(handle, 0u64) != 14u64 {
         fail("the pool released the replaced generation while its granted job ran")
@@ -731,15 +738,15 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
 fn switch_closes_old_sessions_after_their_jobs(tasks: Tasks, trace_sink: Telemetry) -> Result[(),
     String] waits {
     let (time, take control) = provide.clock(0u64, 1369353600000u64)
-    let db = result.unwrap(store.memory(time, provide.random(21u64), store.writer_opening(Memory,
-        33554432u64, store.default_settings())))
+    let db = result.unwrap(store.memory(time, provide.random(21u64),
+        store.writer_opening(Memory, 33554432u64, store.default_settings())))
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let drive = task.spawn(tasks, bytes 16777216u64, RegenLawDrive(tasks, clock: time,
         hand: take control, head: take head, publisher: post(mail)), regen_law_drive)
-    result.unwrap(place_head(take db, code.describe(regen_law_place), 1048576u64, code.describe(
-        reclaim_law_table), take inbox, take mail, tasks, 1048576u64, HeadTelemetry(t: trace_sink,
-        ids: trace_ids(1, 1, 1000000))))
+    result.unwrap(place_head(take db, code.describe(regen_law_place), 1048576u64,
+        code.describe(reclaim_law_table), take inbox, take mail, tasks, 1048576u64,
+        HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000))))
     match task.join(take drive) {
         Ok(()) => Ok(()),
         Error(Failed(causes)) => Error(http_law_cause(causes)),
@@ -829,8 +836,9 @@ fn runner_host_writer_streams_large_describe(d: Dir, c: Clock, r: Random, tasks:
     let mut host_in = take host_in_raw
     let (head_to, _head_in): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (life_to, _life_in): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(4u64)
-    let Some(take control) = result.unwrap(start_host_control(Some(LifecycleStartup(
-        stream: take place_sock, scratch: dir)), tasks, c, n_place, head_to, life_to)) else {
+    let Some(take control) = result.unwrap(start_host_control(
+        Some(LifecycleStartup(stream: take place_sock, scratch: dir)), tasks, c, n_place, head_to,
+        life_to, false)) else {
         return Error("start_host_control returned None")
     }
     let big = large_describe_bytes(24576u64, 7u8)
@@ -845,8 +853,8 @@ fn runner_host_writer_streams_large_describe(d: Dir, c: Clock, r: Random, tasks:
     list.push(mut replies, PlaceDesk(17u64, 42u64, clone(big), DeskNote(collection: "rows",
         plan: PagePlan, rows: 100u64, read_bytes: 24576u64, refused: false)))
     list.push(mut replies, PlaceSnapshot(clone(big)))
-    list.push(mut replies, PlaceImported(large_describe_bytes(32u64, 5u8), ImportedMigration(
-        digest: large_describe_bytes(32u64, 6u8), changes: take changes)))
+    list.push(mut replies, PlaceImported(large_describe_bytes(32u64, 5u8),
+        ImportedMigration(digest: large_describe_bytes(32u64, 6u8), changes: take changes)))
     list.push(mut replies, PlaceCurrent(5u64, clone(big)))
     list.push(mut replies, PlaceRefused(large_describe_string(20480u64)))
     list.push(mut replies, PlaceWriteAck(77u64))
@@ -871,16 +879,16 @@ fn runner_host_writer_streams_large_describe(d: Dir, c: Clock, r: Random, tasks:
     }
     // End-to-end activation through `operate` with a >16 KiB release Describe on a real
     // lifecycle stream: proves both `operate` and `host_writer` handle it without overdraft.
-    let (take ctrl_listener_raw, ctrl_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16),
-        4u16))
+    let (take ctrl_listener_raw, ctrl_addr) = result.unwrap(
+        host.listen(n, std.net.localhost(0u16), 4u16))
     let mut ctrl_listener = take ctrl_listener_raw
     let ctrl_place = result.unwrap(host.connect(n, ctrl_addr, Never))
     let (take ctrl_host, _) = result.unwrap(host.accept(mut ctrl_listener, Never))
     let (take op_in_raw, take op_out_raw) = net.split(take ctrl_host)
     let mut op_in = take op_in_raw
     let mut op_out = take op_out_raw
-    let (take front_listener_raw, front_addr) = result.unwrap(host.listen(n, std.net.localhost(
-        0u16), 4u16))
+    let (take front_listener_raw, front_addr) = result.unwrap(
+        host.listen(n, std.net.localhost(0u16), 4u16))
     let mut front_listener = take front_listener_raw
     let front_end = result.unwrap(host.connect(n, front_addr, Never))
     let (take front_host, _) = result.unwrap(host.accept(mut front_listener, Never))
@@ -888,20 +896,20 @@ fn runner_host_writer_streams_large_describe(d: Dir, c: Clock, r: Random, tasks:
     let mut fields = standalone_fields(launch_env())
     fields.n_place = n_place
     fields.n_place_explicit = true
-    let startup = ServingStartup(front: take front_end, lifecycle: LifecycleStartup(
-        stream: take ctrl_place, scratch: dir), fields: take fields)
+    let startup = ServingStartup(front: take front_end,
+        lifecycle: LifecycleStartup(stream: take ctrl_place, scratch: dir), fields: take fields)
     let mut wire_cfg = wire_defaults(65536u64, std.http_origin.native_origin())
     wire_cfg.n_pool = 4194304u64
     let mut sizes = store.default_settings()
     sizes.limits = Some(store.small_place_limits())
-    let cfg: PlaceConfig[(), store.Table[u64, u64], (), ()] = PlaceConfig(startup: Some(
-        take startup), backing: disk_backing(op_dir), sizes: take sizes, selection: Current(0u64),
-        place: code.describe(large_describe_place), n_place: n_place, schema: code.describe(
-        large_describe_schema), session: take wire_cfg, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(lag_ms: 0u64,
-        grace_ms: 2000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
-        members: None)
+    let cfg: PlaceConfig[(), store.Table[u64, u64], (), ()] = PlaceConfig(
+        startup: Some(take startup), backing: disk_backing(op_dir), sizes: take sizes,
+        selection: Current(0u64), place: code.describe(large_describe_place), n_place: n_place,
+        schema: code.describe(large_describe_schema), session: take wire_cfg, max_sessions: 1u64,
+        proxies: list.new(), publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
+        telemetry: trace_sink, stop: Stop(lag_ms: 0u64, grace_ms: 2000u64), wire: None,
+        grants: None, triggers: None, idle: None, http: None, members: None)
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (watch_to, watch_from): (Sender[Receiver[Phase]], Receiver[Receiver[Phase]]) = channel.new(
         1u64)

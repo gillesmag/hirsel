@@ -427,6 +427,11 @@ impl ChildSupervisor {
                         )?;
                     }
                 }
+                Notice::Drain(child) => {
+                    if !self.send_command(&child, &HostCommand::Drain) {
+                        self.signal_packed(&child, libc::SIGKILL);
+                    }
+                }
                 Notice::Refused(child, why) => {
                     pack.launches.remove(&child);
                     if let Some(prepared) = pack.starting.remove(&child) {

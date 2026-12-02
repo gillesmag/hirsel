@@ -96,13 +96,14 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
 
 type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
     backing: Backing,
+    check_seat: Option[fn(Backing) -> Result[(), StartError]],
     options: store.Opening,
     follower_plan: Option[store.FollowerPlan],
     selection: Selection,
     tasks: Tasks,
     clock: Clock,
     random: Random,
-    telemetry: Telemetry,
+    telemetry: Option[Telemetry],
     head_registry: Registry[G, H],
     publisher_registry: Registry[G, H],
     settings: operator.BoundPlace,
@@ -163,9 +164,9 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](take job: 
 
 // Serves the Place, then writes its `place.end` record.
 fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
-    take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceConfig[G,
-    H, S, A], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[
-    Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
+    take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceRun[G, H,
+    S, A], take stop: Option[StopInput], status: Latest[Status], take watching: Option[Sender[
+    Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
     take fields: ServingFields, take options: store.Opening, store_bytes: u64,
     take follower_plan: Option[store.FollowerPlan], claims: u64, rooms: RoomPlan,
     on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
@@ -342,23 +343,30 @@ fn managed_head_error(take problem: OpenError) -> StartError {
     }
 }
 
+fn check_serving_seat(backing: Backing) -> Result[(), StartError] {
+    match backing {
+        Seat(..) if seat_text_len(0u64) == 0u64 => Error(NoSeat),
+        Seat(..) => Ok(()),
+        _ if seat_text_len(0u64) != 0u64 => Error(Seated),
+        _ => Ok(()),
+    }
+}
+
 fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](take job: ManagedHead[
     G, H, S, A]) -> Result[Option[ServingHead[G, H]], StartError] waits {
-    let ManagedHead(backing: take backing, options: take options, follower_plan: take follower_plan,
-        selection: requested, tasks: tasks, clock: clock, random: random, telemetry: telemetry,
-        head_registry: take head_registry, publisher_registry: take publisher_registry,
-        settings: take settings, schema: schema, n_place: n_place, n_publisher: n_publisher,
-        inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
-        head_to: take head_to, cut: take cut, triggering: take triggering, granting: take granting,
-        idle: idle, fields: take fields, hosted: hosted, publishing: take reads,
-        http: take app_http, ..) = take job
-    match backing {
-        Seat(..) if seat_text_len(0u64) == 0u64 => return Error(NoSeat),
-        Seat(..) => (),
-        _ if seat_text_len(0u64) != 0u64 => return Error(Seated),
-        _ => (),
+    let ManagedHead(backing: take backing, check_seat: check_seat, options: take options,
+        follower_plan: take follower_plan, selection: requested, tasks: tasks, clock: clock,
+        random: random, telemetry: telemetry, head_registry: take head_registry,
+        publisher_registry: take publisher_registry, settings: take settings, schema: schema,
+        n_place: n_place, n_publisher: n_publisher, inbox: take inbox,
+        finish_from: take finish_from, to: take to, drain: take drain, head_to: take head_to,
+        cut: take cut, triggering: take triggering, granting: take granting, idle: idle,
+        fields: take fields, hosted: hosted, publishing: take reads, http: take app_http, ..) =
+        take job
+    if let Some(check) = check_seat {
+        check(backing)?
     }
-    let mut tel = head_telemetry(telemetry, random, operator.sample_ppm(settings))
+    let mut tel = place_telemetry(telemetry, random, operator.sample_ppm(settings))
     let wake = open_wake(mut tel, fields.wake)
     let mut migrated = false
     let expected_store = fields.store_id

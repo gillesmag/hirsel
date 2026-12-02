@@ -65,15 +65,15 @@ fn trigger_scan_fates[G: send, H: shareable + inert + send](mut setup: PrepareCo
         fail("L40 (d): an unmatched path did not leave the report unsettled")
     }
     // (v2.66) A Cancel for an entry with only unheld rows is matched and changes no row.
-    setup.fates = trigger_scan_fate(Some(Release), Some((trigger_scan_path(
-        "trigger_scan_law_unchanged"), Cancel)))
+    setup.fates = trigger_scan_fate(Some(Release),
+        Some((trigger_scan_path("trigger_scan_law_unchanged"), Cancel)))
     result.unwrap(prepare_export(setup, mut source))
     let unheld = trigger_scan_report(d)
     if list.len(unheld.unmatched) != 0u64 || trigger_scan_prepared(d) != Some(2u64) {
         fail("L40 (d): a fate for unheld rows rewrote one or was unmatched")
     }
-    setup.fates = trigger_scan_fate(Some(Release), Some((trigger_scan_path(
-        "trigger_scan_law_removed_run"), Cancel)))
+    setup.fates = trigger_scan_fate(Some(Release),
+        Some((trigger_scan_path("trigger_scan_law_removed_run"), Cancel)))
     result.unwrap(prepare_export(setup, mut source))
     let settled = trigger_scan_report(d)
     if !trigger_scan_held(settled, "trigger_law_granted_body", Cut, Some(Release)) ||
@@ -104,15 +104,15 @@ fn trigger_scan_law_empty(mut reg: Registry[TriggerContext, TriggerLawTables]) -
 fn trigger_scan_law_install(mut db: store.Db, n_place: u64, place: StaticFn[fn(mut Registry[
     TriggerContext, TriggerLawTables]) -> Result[(), RegisterError]]) -> u64 waits {
     let reg = result.unwrap(placed(place, n_place))
-    let (take description, take record) = result.unwrap(prepare_activation(reg, n_place,
-        list.new()))
+    let (take description, take record) = result.unwrap(
+        prepare_activation(reg, n_place, list.new()))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(trigger_law_schema(mut declaration))
     let mut pending_install = result.unwrap(store.finish_migration(db, take declaration))
     let version = store.version(store.snapshot(db)) + 1u64
     let release_codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
-    result.unwrap(store.stage_activation(mut pending_install, version, result.unwrap(
-        current_description(db)), description, release_codec, record))
+    result.unwrap(store.stage_activation(mut pending_install, version,
+        result.unwrap(current_description(db)), description, release_codec, record))
     result.unwrap(store.install_activation(mut db, take pending_install))
     version
 }
@@ -139,10 +139,11 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
     let copying = result.unwrap(store.begin_export_copy(mut db, d, clone(attempt), 1u64))
     let exported_store = result.unwrap(store.export_copy(take copying))
     let mut source = result.unwrap(store.open_export(exported_store.dir, c, attempt, options))
-    let setup = PrepareConfig(scratch: exported_store.dir, options: clone(options), attempt: clone(
-        attempt), image_digest: clone(digest), clock: c, tasks: tasks, n_place: n_place,
-        place: code.describe(trigger_scan_law_empty), schema: code.describe(trigger_law_schema),
-        triggers: triggers.empty_entries(), fates: fate.none())
+    let setup = PrepareConfig(scratch: exported_store.dir, options: clone(options),
+        attempt: clone(attempt), image_digest: clone(digest), clock: c, tasks: tasks,
+        n_place: n_place, place: code.describe(trigger_scan_law_empty),
+        schema: code.describe(trigger_law_schema), triggers: triggers.empty_entries(),
+        fates: fate.none())
     result.unwrap(prepare_export(setup, mut source))
     let report = trigger_scan_report(exported_store.dir)
     let rows = view report.rows
@@ -157,23 +158,23 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
     let shown: List[Exported] = clone(shown_reg.t.exported)
     let shown_bindings: List[HttpDescribe] = clone(shown_reg.t.bindings)
     let shown_release = result.unwrap(http_release_digest(shown, shown_bindings))
-    let shown_tables = result.unwrap(store.describe_declarations(c, code.describe(
-        trigger_law_schema)))
+    let shown_tables = result.unwrap(
+        store.describe_declarations(c, code.describe(trigger_law_schema)))
     if list.len(shown_tables) == 0u64 {
         fail("L40: the law schema declares no table")
     }
-    let preview = Describe(digest: launch_bytes(launch.digest), target: owned_launch_target(
-        launch.target), n_place: n_place, revision: launch_bytes(launch.revision),
-        exported: take shown, tables: take shown_tables, bindings: take shown_bindings,
-        hooks: list.new())
+    let preview = Describe(digest: launch_bytes(launch.digest),
+        target: owned_launch_target(launch.target), n_place: n_place,
+        revision: launch_bytes(launch.revision), exported: take shown, tables: take shown_tables,
+        bindings: take shown_bindings, hooks: list.new())
     let prepared = result.unwrap(store.validate_prepared(exported_store.dir))
     if !store.prepared_matches(prepared, result.unwrap(encode_describe(preview)), shown_release,
         launch_bytes(launch.digest)) {
         fail("L40: PREPARED's Describe is not the preview's")
     }
     store.release_export(mut db, attempt)
-    let selection = Current(trigger_scan_law_install(mut db, n_place, code.describe(
-        trigger_scan_law_empty)))
+    let selection = Current(
+        trigger_scan_law_install(mut db, n_place, code.describe(trigger_scan_law_empty)))
     result.unwrap(store.close(take db))
     let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(12u64)
     let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
@@ -190,15 +191,17 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
     let granting = Some(grant_start(option.unwrap(take grants)))
     let settings = operator.defaults()
     let job: ManagedHead[TriggerContext, TriggerLawTables, (), ()] = ManagedHead(
-        backing: disk_backing(dir), options: clone(options), follower_plan: None,
-        selection: selection, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
+        backing: disk_backing(dir), check_seat: Some(check_serving_seat), options: clone(options),
+        follower_plan: None, selection: selection, tasks: tasks, clock: c, random: r,
+        telemetry: Some(trace_sink),
         head_registry: result.unwrap(placed(code.describe(trigger_scan_law_empty), n_place)),
         publisher_registry: result.unwrap(placed(code.describe(trigger_scan_law_empty), n_place)),
         settings: take settings, schema: code.describe(trigger_law_schema), n_place: n_place,
         n_publisher: 1048576u64, inbox: take inbox, finish_from: take finish_from, to: take to,
         drain: take drain, head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()),
-        triggering: take triggering, granting: take granting, idle: None, fields: standalone_fields(
-        launch_env()), hosted: false, generations: None, publishing: None, http: None)
+        triggering: take triggering, granting: take granting, idle: None,
+        fields: standalone_fields(launch_env()), hosted: false, generations: None, publishing: None,
+        http: None)
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
     let allowance = writer + job.n_place + job.n_publisher + mint_bytes
     let server = task.spawn(tasks, bytes allowance, take job, head_ended)

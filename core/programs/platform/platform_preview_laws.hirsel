@@ -955,7 +955,9 @@ fn open_publish_single_flight(c: Clock, rnd: Random) -> Result[(), ()] waits {
     open_place_ask(mut r, hub, 3u64, open_publish_request("first"))
     expect(admits(r) == before + 1u64 && is_none(open_place_answer(r, hub, 3u64)),
         "concurrent calls for one tree must join its admission")
-    finish_open_publish(mut r, 80u8, 20u64)
+    let mut store_grant = launcher.no_grants()
+    list.push(mut store_grant.added, "Dir=.")
+    finish_open_publish_with(mut r, 80u8, 20u64, take store_grant, list.new())
     let first = open_place_answer(r, hub, 1u64)
     expect(are_publish_bytes(first, 80u8) && open_place_answer(r, hub, 3u64) == first,
         "both callers must receive the admitted template and describe")

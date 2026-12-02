@@ -241,9 +241,9 @@ fn start_drain(stop: Stop, started: u64, clock: Clock, tasks: Tasks, events: Sen
 }
 
 fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send](
-    take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceConfig[G,
-    H, S, A], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[
-    Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
+    take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceRun[G, H,
+    S, A], take stop: Option[StopInput], status: Latest[Status], take watching: Option[Sender[
+    Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
     take fields: ServingFields, take options: store.Opening, store_bytes: u64,
     take follower_plan: Option[store.FollowerPlan], claims: u64, rooms: RoomPlan,
     on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
@@ -266,10 +266,10 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         None => wire_publisher_allowance(settings, p.publisher_bytes)?,
     }
     let app_bytes = place_http_server_bytes(p.http) ?=> hosting_shortage
-    let PlaceConfig(startup: take startup, backing: take backing, selection: selection,
-        schema: schema, session: take supplied_config, max_sessions: limit, proxies: take proxies,
-        listen: take listen, net: net, tasks: tasks, clock: clock, random: random,
-        telemetry: telemetry, stop: stop_config, wire: take supplied_wire,
+    let PlaceRun(startup: take startup, backing: take backing, check_seat: check_seat,
+        selection: selection, schema: schema, session: take supplied_config, max_sessions: limit,
+        proxies: take proxies, listen: take listen, net: net, tasks: tasks, clock: clock,
+        random: random, telemetry: telemetry, stop: stop_config, wire: take supplied_wire,
         grants: take place_grants, triggers: take trigger_config, idle: configured_idle,
         http: take app_http, members: take granted_members, ..) = take p
     let mut local_handles = take granted_members
@@ -303,10 +303,11 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         H]) = channel.new(1u64)
     let (pool_to, pool_from): (Sender[SessionPool[WireSession[G]]], Receiver[SessionPool[
         WireSession[G]]]) = channel.new(1u64)
-    let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to)?
+    let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to, none(
+        stop))?
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let wire_total = place_wire_serving_bytes(wire_config, limit, rooms, supplied_wire,
-        listen) ?=> hosting_shortage
+        has_listener(listen)) ?=> hosting_shortage
     let serving_total = add_place_bytes(wire_total, app_bytes) ?=> hosting_shortage
     let serve_slots = session_inbox_capacity(limit, rooms.session_hooks)
     // The supervisor allocates this channel before the serving task starts.
@@ -317,12 +318,15 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let initial: Option[DrainWindow] = None
     let root = arc.new(initial)
     let drain = latest.new(take root)
-    let stopping: Option[Task[()]] = if let Some(take waiting) = pending_stop(stop) {
-        let _ = channel.try_send(to, take waiting)
-        None
-    } else {
-        let incoming = IncomingStop(from: take stop, to: channel.sender(to))
-        Some(task.spawn(tasks, bytes 4096u64, take incoming, watch_stop))
+    let stopping: Option[Task[()]] = match take stop {
+        Some(take input) => if let Some(take pending) = pending_stop(input) {
+            let _ = channel.try_send(to, take pending)
+            None
+        } else {
+            let incoming = IncomingStop(from: take input, to: channel.sender(to))
+            Some(task.spawn(tasks, bytes 4096u64, take incoming, watch_stop))
+        },
+        None => None,
     }
     let head = hosted_head_bytes(n_publisher, place_grants, rooms, supplied_wire)?
     let granting = place_grant_start(take place_grants, supplied_wire)
@@ -353,7 +357,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let allowance = add_place_bytes(funded_head, store_bytes) ?=> hosting_shortage
     let activity = cut_activity()?
     let cut = latest.handle(activity.root)
-    let head_job = ManagedHead(backing: take backing, options: take options,
+    let head_job = ManagedHead(backing: take backing, check_seat, options: take options,
         follower_plan: take follower_plan, selection: selection, tasks: tasks, clock: clock,
         random: random, telemetry: telemetry, head_registry: take head_registry,
         publisher_registry: take publisher_registry, settings: clone(settings), schema: schema,
@@ -378,7 +382,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let mut hint_front: Option[Sender[Bytes]] = None
     let mut _front_owner: Option[LocalHttpFront] = None
     let mut _attached_sessions: Option[FrontTasks] = None
-    let mut listening: Option[Listen] = Some(take listen)
+    let mut listening = take listen
     let mut unused_listener_inputs = Some((take proxies, take session_binds, take session_grants,
         take inbox_serve, take session_registry, channel.sender(pool_to)))
     let mut staging: Option[Task[()]] = None
@@ -616,10 +620,15 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
                     continue
                 }
                 let (source, binds): (FrontSource, bool) = match replace(mut listening, None) {
-                    Some(Network(at)) => (BindAddress(net, at, take address_to), true),
+                    Some(Network(at)) => {
+                        let Some(network) = net else {
+                            return Error(Listen(Denied))
+                        }
+                        (BindAddress(network, at, take address_to), true)
+                    },
                     Some(Local(take dialing)) => (LocalOpens(limit + 1u64 + app_sockets,
                         local_socket(wire_config.socket), take dialing), false),
-                    None => {
+                    _ => {
                         let _ = channel.try_send(head_to, HeadClose)
                         continue
                     },
@@ -1427,148 +1436,6 @@ type LifeEvent: send =
 pub type CutoverWork: send {
     request: store.Cutover,
     result_to: Sender[Result[(u64, bool), store.DeployError]]
-}
-
-pub type ExportCommand: send {
-    scratch: Dir,
-    attempt: Bytes,
-    retry: bool,
-    answer: Sender[Result[store.ExportCopy, store.DeployError]],
-}
-
-pub type ReserveImport: send {
-    checked: store.ValidatedImport,
-    image: Bytes,
-    fates: Settlement,
-    answer: Sender[Result[store.ImportWork, store.DeployError]]
-}
-
-pub type KeepImport: send {
-    built: store.Imported,
-    answer: Sender[Result[Inline[u8, 32], store.DeployError]]
-}
-
-type HostControl {
-    answer: Sender[HostReply],
-    sent: Receiver[()],
-    reading: Task[()],
-    writing: Task[bool],
-    ack: Sender[u64],
-    acknowledging: Task[()],
-}
-
-type HostReader: send {
-    input: ReadHalf,
-    to_head: Sender[HeadInput],
-    life: Sender[LifeEvent],
-    answer: Sender[HostReply],
-    scratch: Dir,
-    clock: Clock,
-    maximum: u64,
-}
-
-type HostWriter: send {
-    output: WriteHalf,
-    responses: Receiver[HostReply],
-    sent: Sender[()]
-}
-
-fn host_reader(take reader: HostReader) -> () waits {
-    let HostReader(input: take socket, to_head: take head, life: take life, answer: take answer,
-        scratch: scratch, clock: clock, maximum: maximum) = take reader
-    let mut input = take socket
-    let mut exported: Option[store.Exported] = None
-    // Held from a stage's durable answer until the host reports its publication.
-    let mut publishing: Option[Sender[()]] = None
-    let mut accepted = false
-    while let Some(take request) = read_control(mut input, maximum) {
-        if let HostStoreAccepted = request {
-            if !accepted {
-                let (done, ready): (Sender[()], Receiver[()]) = channel.new(1u64)
-                if let Error(_) = channel.send(life, StoreAccepted(take done)) {
-                    return
-                }
-                if let Error(_) = channel.receive(ready) {
-                    return
-                }
-                accepted = true
-            }
-            continue
-        }
-        if !accepted {
-            let _ = channel.send(answer, PlaceRefused("Store acceptance required"))
-            continue
-        }
-        let host_result: HostReply = match take request {
-            HostExport(attempt, retry) => match host_export(head, scratch, attempt, retry) {
-                Ok(take found) => {
-                    let version = found.stamp.head
-                    let name: String = clone(found.name)
-                    exported = Some(take found)
-                    PlaceExported(version, take name)
-                },
-                Error(why) => PlaceRefused(host_refusal(why)),
-            },
-            HostImport(description, release, digest, fates) => match exported {
-                Some(info) => match host_import(head, info, description, release, digest, fates) {
-                    Ok((take hash, take migration)) => PlaceImported(take hash, take migration),
-                    Error(why) => PlaceRefused(host_refusal(why)),
-                },
-                None => PlaceRefused("ExportMismatch"),
-            },
-            HostCutover(attempt, digest, max_pause_ms, retry) => {
-                let deadline = if retry {
-                    0u64
-                } else {
-                    std.clock.deadline_after_ms(host.mono_ns(clock), max_pause_ms)
-                }
-                let _ = replace(mut exported, None)
-                host_cutover(head, attempt, digest, deadline)
-            },
-            HostStoreAccepted => continue,
-            HostBackup(attempt) => host_backup(head, scratch, attempt),
-            HostSnapshot => host_snapshot(head),
-            HostDesk(ask, asker, pin, frame) => host_desk(head, ask, asker, pin, frame),
-            HostDeskTimeline(budget) => {
-                desk_set_timeline(head, budget)
-                continue
-            },
-            HostDeskAt(ask, asker, pin, target, frame) => host_desk_at(head, ask, asker, pin,
-                target, frame),
-            HostStage(revision, digest, target, store_hi, store_lo, activation, predecessor,
-                pause_ms) => match host_stage_command(life, revision, digest, target, store_hi,
-                store_lo, activation, predecessor, pause_ms, mut publishing) {
-                Some(take staged) => take staged,
-                None => return,
-            },
-            HostPublished => {
-                if let Some(take publish_to) = replace(mut publishing, None) {
-                    let _ = channel.send(publish_to, ())
-                }
-                continue
-            },
-            HostAbort(attempt, retry_of) => {
-                let releasing = match exported {
-                    Some(held) => abort_matches(held.stamp.attempt, attempt, retry_of),
-                    None => false,
-                }
-                if releasing {
-                    let _ = replace(mut exported, None)
-                }
-                let aborted = host_head(head, scoped fn(take done: Sender[()]) -> Result[HeadInput,
-                    Capacity] {
-                    Ok(AbortCutover(clone(attempt), clone(retry_of), take done))
-                })
-                if let None = aborted {
-                    return
-                }
-                PlaceAborted
-            },
-        }
-        if let Error(_) = channel.send(answer, take host_result) {
-            return
-        }
-    }
 }
 
 type WritePause {

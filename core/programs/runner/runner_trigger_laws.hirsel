@@ -124,8 +124,9 @@ fn trigger_law_config(take entries: triggers.Entries) -> TriggerConfig {
 // The law's attempt mint, served by a grant task the law starts beside the
 // drive and keeps: dropping a PlaceGrants cancels its worker.
 fn trigger_law_mints() -> Grants[TriggerContext, TriggerLawTables, ()] {
-    Grants(attempt: Some(Mint(seed: (), mint: trigger_law_grants, mint_bytes: 65536u64,
-        mint_steps: DEFAULT_STEPS)), call: None, claim: None, bind: None)
+    Grants(attempt: Some(
+        Mint(seed: (), mint: trigger_law_grants, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)),
+        call: None, claim: None, bind: None)
 }
 
 fn trigger_law_grant_task(tasks: Tasks, h: TriggerLawTables) -> PlaceGrants[TriggerContext] {
@@ -165,8 +166,8 @@ fn trigger_law_head(take db: store.Db, c: Clock, tasks: Tasks, take to: Sender[H
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: Some(take drive), parked: list.new(), recovery: None, session: None,
-        desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()), tel: HeadTelemetry(
-        t: trace_sink, ids: trace_ids(1, 1, 1000000)))
+        desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000)))
     (take head, take from, take running)
 }
 
@@ -216,8 +217,8 @@ pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks,
     let mut initial = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let handles = result.unwrap(store.bind_declaration(mut initial, Migrate, trigger_law_schema))
     let tables = view handles.triggers
-    let target: triggers.Entry[u64] = result.unwrap(triggers.transact(code.describe(
-        trigger_law_body)))
+    let target: triggers.Entry[u64] = result.unwrap(
+        triggers.transact(code.describe(trigger_law_body)))
     let mut allowed = triggers.empty_entries()
     result.unwrap(triggers.allow(mut allowed, target))
     let latest = store.next_call_info(initial).at + 10u64
@@ -227,10 +228,10 @@ pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks,
         let later = triggers.write(mut tx, call_env.0, call_env.2, call_env.1, 4u64, At(
             call_env.3))?
         let early = triggers.write(mut tx, call_env.0, call_env.2, call_env.1, 1u64, AfterCommit)?
-        let aborted = triggers.write(mut tx, call_env.0, call_env.2, call_env.1, 2u64, At(
-            call_env.3))?
-        let faulted = triggers.write(mut tx, call_env.0, call_env.2, call_env.1, 3u64, At(
-            call_env.3))?
+        let aborted = triggers.write(mut tx, call_env.0, call_env.2, call_env.1, 2u64,
+            At(call_env.3))?
+        let faulted = triggers.write(mut tx, call_env.0, call_env.2, call_env.1, 3u64,
+            At(call_env.3))?
         Ok((early, later, aborted, faulted))
     })
     let committed = result.unwrap(trigger_commit(take written))
@@ -288,8 +289,8 @@ pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks,
     if store.version(final_snapshot) != initial_version + 3u64 {
         return false
     }
-    let at = result.unwrap(store.get(result.unwrap(store.reader(head.db, 0u64)), final_snapshot,
-        head.h.effects, 1u64))
+    let at = result.unwrap(
+        store.get(result.unwrap(store.reader(head.db, 0u64)), final_snapshot, head.h.effects, 1u64))
     if let Some(seen) = at {
         if seen < latest {
             return false
@@ -331,8 +332,8 @@ fn journal_test_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks,
 }
 
 fn trigger_law_effect(db: store.Db, h: TriggerLawTables) -> Option[u64] waits {
-    result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), h.effects,
-        0u64))
+    result.unwrap(
+        store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), h.effects, 0u64))
 }
 
 // `run_due_triggers` runs exactly the rows a transaction wrote, once each. A transaction that
@@ -346,8 +347,8 @@ pub fn journal_law_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks, trace
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
     let reg = result.unwrap(placed(code.describe(trigger_law_places), 1048576u64))
     let revision = string.as_bytes("trigger-law-r1")
-    let target: triggers.Entry[u64] = result.unwrap(triggers.transact(code.describe(
-        trigger_law_body)))
+    let target: triggers.Entry[u64] = result.unwrap(
+        triggers.transact(code.describe(trigger_law_body)))
     let mut allowed = triggers.empty_entries()
     result.unwrap(triggers.allow(mut allowed, target))
     let quiet = store.run(mut db, None, store.copy_env(h), fn(mut tx, handles) -> Result[(),
@@ -356,18 +357,21 @@ pub fn journal_law_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks, trace
         Ok(())
     })
     result.unwrap(store.durable(mut db, result.unwrap(trigger_commit(take quiet)).ticket))
-    let (db1, reg1, ran1) = run_due_triggers(take db, take reg, h, trigger_law_config(clone(
-        allowed)), revision, c, tasks, None, head_telemetry(trace_sink, r, 1000000))
+    let (db1, reg1, ran1) = run_due_triggers(take db, take reg, h,
+        trigger_law_config(clone(allowed)), revision, c, tasks, None,
+        head_telemetry(trace_sink, r, 1000000))
     let none_ran = result.unwrap(take ran1) == 0u64 && none(trigger_law_effect(db1, h))
     let mut db2 = take db1
-    let armed = store.run(mut db2, None, (store.copy_env(h), store.copy_env(target), store.copy_env(
-        allowed)), fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
-        triggers.write(mut tx, call_env.0 .triggers, call_env.2, call_env.1, 1u64, AfterCommit)
+    let armed = store.run(mut db2, None,
+        (store.copy_env(h), store.copy_env(target), store.copy_env(allowed)), fn(mut tx,
+        call_env) -> Result[triggers.Id, triggers.Error] {
+        triggers.write(mut tx, call_env.0.triggers, call_env.2, call_env.1, 1u64, AfterCommit)
     })
     let committed = result.unwrap(trigger_commit(take armed))
     result.unwrap(store.durable(mut db2, committed.ticket))
-    let (db3, reg3, ran3) = run_due_triggers(take db2, take reg1, h, trigger_law_config(clone(
-        allowed)), revision, c, tasks, None, head_telemetry(trace_sink, r, 1000000))
+    let (db3, reg3, ran3) = run_due_triggers(take db2, take reg1, h,
+        trigger_law_config(clone(allowed)), revision, c, tasks, None,
+        head_telemetry(trace_sink, r, 1000000))
     let once = result.unwrap(take ran3) == 1u64 && trigger_law_effect(db3, h) == Some(1u64)
     let (db4, _, ran4) = run_due_triggers(take db3, take reg3, h, trigger_law_config(take allowed),
         revision, c, tasks, None, head_telemetry(trace_sink, r, 1000000))
@@ -395,19 +399,19 @@ pub fn journal_law_run_due_granted(d: Dir, c: Clock, r: Random, tasks: Tasks,
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
     let reg = result.unwrap(placed(code.describe(trigger_law_places), 1048576u64))
-    let plain: triggers.Entry[u64] = result.unwrap(triggers.transact(code.describe(
-        trigger_law_body)))
-    let body: triggers.Entry[u64] = result.unwrap(triggers.granted(code.describe(
-        trigger_law_granted_body)))
+    let plain: triggers.Entry[u64] = result.unwrap(
+        triggers.transact(code.describe(trigger_law_body)))
+    let body: triggers.Entry[u64] = result.unwrap(
+        triggers.granted(code.describe(trigger_law_granted_body)))
     let mut allowed = triggers.empty_entries()
     result.unwrap(triggers.allow(mut allowed, plain))
     result.unwrap(triggers.allow(mut allowed, body))
-    let armed = store.run(mut db, None, (store.copy_env(h), store.copy_env(plain), store.copy_env(
-        body), store.copy_env(allowed)), fn(mut tx, call_env) -> Result[(triggers.Id, triggers.Id),
-        triggers.Error] {
-        let first = triggers.write(mut tx, call_env.0 .triggers, call_env.3, call_env.1, 1u64,
+    let armed = store.run(mut db, None,
+        (store.copy_env(h), store.copy_env(plain), store.copy_env(body), store.copy_env(allowed)),
+        fn(mut tx, call_env) -> Result[(triggers.Id, triggers.Id), triggers.Error] {
+        let first = triggers.write(mut tx, call_env.0.triggers, call_env.3, call_env.1, 1u64,
             AfterCommit)?
-        let second = triggers.write(mut tx, call_env.0 .triggers, call_env.3, call_env.2, 7u64,
+        let second = triggers.write(mut tx, call_env.0.triggers, call_env.3, call_env.2, 7u64,
             AfterCommit)?
         Ok((first, second))
     })
@@ -416,17 +420,18 @@ pub fn journal_law_run_due_granted(d: Dir, c: Clock, r: Random, tasks: Tasks,
     let (plain_id, granted_id) = committed.value
     let running = trigger_law_grant_task(tasks, h)
     let (ran_db, _, ran) = run_due_triggers(take db, take reg, h, trigger_law_config(take allowed),
-        string.as_bytes("trigger-law-r1"), c, tasks, trigger_law_attempts(running), head_telemetry(
-        trace_sink, r, 1000000))
+        string.as_bytes("trigger-law-r1"), c, tasks, trigger_law_attempts(running),
+        head_telemetry(trace_sink, r, 1000000))
     let both = match ran {
         Ok(n) => n == 2u64,
         Error(_) => false,
     }
     let reader = result.unwrap(store.reader(ran_db, 0u64))
-    let plain_done = trigger_law_invoked(result.unwrap(triggers.outcome(reader, store.snapshot(
-        ran_db), h.triggers, plain_id)), Ok(1u64))
-    let granted_done = match result.unwrap(triggers.outcome(reader, store.snapshot(ran_db),
-        h.triggers, granted_id)) {
+    let plain_done = trigger_law_invoked(
+        result.unwrap(triggers.outcome(reader, store.snapshot(ran_db), h.triggers, plain_id)),
+        Ok(1u64))
+    let granted_done = match result.unwrap(
+        triggers.outcome(reader, store.snapshot(ran_db), h.triggers, granted_id)) {
         Some(Returned(raw)) => {
             let mut offset = 0u64
             result.unwrap(std.codec.take_u64(raw, mut offset)) == 1u64
@@ -484,8 +489,9 @@ fn trigger_via_places(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Re
     use_trigger_tables(mut reg, fn(h: TriggerLawTables) -> triggers.Tables {
         clone(h.triggers)
     })
-    transact_via_recovered(mut reg, code.describe(trigger_via_app), TriggerVia(body: code.describe(
-        trigger_via_app), base: 500u64), trigger_via_run, 131072u64, DEFAULT_STEPS)
+    transact_via_recovered(mut reg, code.describe(trigger_via_app),
+        TriggerVia(body: code.describe(trigger_via_app), base: 500u64), trigger_via_run, 131072u64,
+        DEFAULT_STEPS)
 }
 
 // The armed row runs the via entry once, with the descriptor's base (500) and the configured
@@ -496,21 +502,22 @@ pub fn journal_law_trigger_via(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
     let reg = result.unwrap(placed(code.describe(trigger_via_places), 1048576u64))
-    let target: triggers.Entry[u64] = result.unwrap(triggers.transact_via(code.describe(
-        trigger_via_app), trigger_via_run))
+    let target: triggers.Entry[u64] = result.unwrap(
+        triggers.transact_via(code.describe(trigger_via_app), trigger_via_run))
     let mut allowed = triggers.empty_entries()
     result.unwrap(triggers.allow(mut allowed, target))
-    let armed = store.run(mut db, None, (store.copy_env(h), store.copy_env(target), store.copy_env(
-        allowed)), fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
-        triggers.write(mut tx, call_env.0 .triggers, call_env.2, call_env.1, 1u64, AfterCommit)
+    let armed = store.run(mut db, None,
+        (store.copy_env(h), store.copy_env(target), store.copy_env(allowed)), fn(mut tx,
+        call_env) -> Result[triggers.Id, triggers.Error] {
+        triggers.write(mut tx, call_env.0.triggers, call_env.2, call_env.1, 1u64, AfterCommit)
     })
     result.unwrap(store.durable(mut db, result.unwrap(trigger_commit(take armed)).ticket))
     let mut subject: Bytes = list.new()
     list.push(mut subject, 7u8)
-    let config = TriggerConfig(entries: take allowed, author: store.Caller(issuer: 2u8,
-        subject: take subject))
-    let (ran_db, _, count) = run_due_triggers(take db, take reg, h, take config, string.as_bytes(
-        "trigger-law-r1"), c, tasks, None, head_telemetry(trace_sink, r, 1000000))
+    let config = TriggerConfig(entries: take allowed,
+        author: store.Caller(issuer: 2u8, subject: take subject))
+    let (ran_db, _, count) = run_due_triggers(take db, take reg, h, take config,
+        string.as_bytes("trigger-law-r1"), c, tasks, None, head_telemetry(trace_sink, r, 1000000))
     let ran = result.unwrap(take count) == 1u64
     let reader = result.unwrap(store.reader(ran_db, 0u64))
     let value = result.unwrap(store.get(reader, store.snapshot(ran_db), h.effects, 0u64))
@@ -575,8 +582,8 @@ pub fn journal_law_trigger_granted(d: Dir, c: Clock, r: Random, tasks: Tasks,
     let mut initial = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let handles = result.unwrap(store.bind_declaration(mut initial, Migrate, trigger_law_schema))
     let t = view handles.triggers
-    let target: triggers.Entry[u64] = result.unwrap(triggers.granted(code.describe(
-        trigger_law_granted_body)))
+    let target: triggers.Entry[u64] = result.unwrap(
+        triggers.granted(code.describe(trigger_law_granted_body)))
     let mut allowed = triggers.empty_entries()
     result.unwrap(triggers.allow(mut allowed, target))
     let armed = store.run(mut initial, None, (store.copy_env(t), store.copy_env(target),
@@ -688,14 +695,14 @@ pub fn journal_law_trigger_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks,
     let mut initial = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let handles = result.unwrap(store.bind_declaration(mut initial, Migrate, trigger_law_schema))
     let t = view handles.triggers
-    let target: triggers.Entry[u64] = result.unwrap(triggers.granted(code.describe(
-        trigger_law_granted_body)))
+    let target: triggers.Entry[u64] = result.unwrap(
+        triggers.granted(code.describe(trigger_law_granted_body)))
     let mut allowed = triggers.empty_entries()
     result.unwrap(triggers.allow(mut allowed, target))
     let armed = store.run(mut initial, None, (store.copy_env(t), store.copy_env(handles),
         store.copy_env(target), store.copy_env(allowed)), fn(mut tx, call_env) -> Result[
         triggers.Id, triggers.Error] {
-        result.unwrap(store.put(mut tx, call_env.1 .effects, 9u64, 4242u64))
+        result.unwrap(store.put(mut tx, call_env.1.effects, 9u64, 4242u64))
         triggers.write(mut tx, call_env.0, call_env.3, call_env.2, 7u64, AfterCommit)
     })
     let committed = result.unwrap(trigger_commit(take armed))
@@ -922,19 +929,19 @@ fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.
         }
         Ok((kept, lost, gone, cancel, park_cancel, staying))
     })
-    let (kept, lost, gone, cancel, park_cancel, staying) = result.unwrap(trigger_commit(
-        take written)).value
+    let (kept, lost, gone, cancel, park_cancel, staying) = result.unwrap(
+        trigger_commit(take written)).value
     let base = store.snapshot(db)
-    let first = option.unwrap(result.unwrap(triggers.next_pending(result.unwrap(store.reader(db,
-        0u64)), base, tables, fn(id: triggers.Id) -> bool {
+    let first = option.unwrap(result.unwrap(triggers.next_pending(
+        result.unwrap(store.reader(db, 0u64)), base, tables, fn(id: triggers.Id) -> bool {
         false
     })))
-    let second = option.unwrap(result.unwrap(triggers.next_pending(result.unwrap(store.reader(db,
-        0u64)), base, tables, scoped fn(id: triggers.Id) -> bool {
+    let second = option.unwrap(result.unwrap(triggers.next_pending(
+        result.unwrap(store.reader(db, 0u64)), base, tables, scoped fn(id: triggers.Id) -> bool {
         id == kept
     })))
-    let cancelling_row = option.unwrap(result.unwrap(triggers.next_pending(result.unwrap(
-        store.reader(db, 0u64)), base, tables, scoped fn(id: triggers.Id) -> bool {
+    let cancelling_row = option.unwrap(result.unwrap(triggers.next_pending(
+        result.unwrap(store.reader(db, 0u64)), base, tables, scoped fn(id: triggers.Id) -> bool {
         id != park_cancel
     })))
     let parked_row = result.unwrap(triggers.next_pending(result.unwrap(store.reader(db, 0u64)),
@@ -1060,8 +1067,8 @@ fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.
         if let Some(Gone) = trigger_law_outcome(head, lost) {} else {
             fail("L40: same-image retry of removed entry did not end Gone")
         }
-        if let Some(Request(1u64, 0u64, _, _)) = result.unwrap(triggers.hold_mark(result.unwrap(
-            store.reader(head.db, 0u64)), snapshot, tables, parked_id)) {} else {
+        if let Some(Request(1u64, 0u64, _, _)) = result.unwrap(triggers.hold_mark(
+            result.unwrap(store.reader(head.db, 0u64)), snapshot, tables, parked_id)) {} else {
             fail("L40: same-image Request hold changed")
         }
         for i in 0u64 .. 2u64 {
@@ -1081,7 +1088,7 @@ fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.
             fail("L40: retry did not return")
         }
     } else {
-        for id in[kept, lost] {
+        for id in [kept, lost] {
             match result.unwrap(triggers.hold_mark(result.unwrap(store.reader(head.db, 0u64)),
                 snapshot, tables, id)) {
                 Some(Revision(before, after)) => if before != old_binding || after != new_binding {
@@ -1106,8 +1113,8 @@ pub fn journal_law_trigger_cancel(d: Dir, c: Clock, r: Random, tasks: Tasks,
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let handles = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
     let tables = view handles.triggers
-    let target: triggers.Entry[u64] = result.unwrap(triggers.granted(code.describe(
-        trigger_law_granted_body)))
+    let target: triggers.Entry[u64] = result.unwrap(
+        triggers.granted(code.describe(trigger_law_granted_body)))
     let mut allowed = triggers.empty_entries()
     result.unwrap(triggers.allow(mut allowed, target))
     let queued = store.run(mut db, None, (store.copy_env(tables), store.copy_env(target),

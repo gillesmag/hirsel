@@ -56,8 +56,8 @@ type Tape {
 
 fn corpus_net(take job: (Served[NetOp], Clock, Tasks, Net)) -> () waits {
     let (take port, clock, tasks, link) = take job
-    let network = std.sim.net.new(std.sim.net.Config(queue_bytes: 4096u64, fragment_bytes: 4096u64,
-        latency_ns: 0u64))
+    let network = std.sim.net.new(
+        std.sim.net.Config(queue_bytes: 4096u64, fragment_bytes: 4096u64, latency_ns: 0u64))
     let mut plan = std.sim.world.plan(CORPUS_SEED)
     let _ = std.sim.net.serve(tasks, link, network, mut plan, clock, take port)
 }
@@ -78,8 +78,8 @@ fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits, trace_sink: T
     let r = provide.random(CORPUS_SEED)
     let (n, take port) = provide.net(bytes 65536u64)
     let mut network = task.spawn(tasks, bytes 1048576u64, (take port, c, tasks, n), corpus_net)
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 2147483648u64, store.default_settings())))
     let handles = result.unwrap(corpus_install(mut db))
     let branch = store.main_branch(db)
     let followed = result.unwrap(store.follow(mut db, branch))
@@ -93,8 +93,8 @@ fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits, trace_sink: T
     let seed = Corpus(d: take d, head: take followed, rows: take reader, data: clone(handles.t))
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, f)
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(schema),
-        take inbox, take mail, tasks, 1048576u64, runner.HeadTelemetry(t: trace_sink,
-        ids: runner.trace_ids(1, 1, 1000000)))
+        take inbox, take mail, tasks, 1048576u64,
+        runner.HeadTelemetry(t: Some(trace_sink), ids: runner.trace_ids(1, 1, 1000000)))
     let drove = task.join(take driving)
     task.cancel(mut network)
     let _ = task.join(take network)
@@ -150,7 +150,7 @@ fn corpus_add_field(mut s: std.sha256.Sha256, b: Bytes) {
 // "data"'s row key on the wire: table id 1 as u32 big-endian, then the u64 key big-endian.
 fn corpus_wire_key(k: u64) -> Bytes {
     let mut out: Bytes = list.new()
-    for x in[0u8, 0u8, 0u8, 1u8] {
+    for x in [0u8, 0u8, 0u8, 1u8] {
         list.push(mut out, x)
     }
     for i in 0u64 .. 8u64 {
@@ -192,8 +192,8 @@ fn corpus_snapshot_at(t: Tape, version: u64) -> u64 {
 fn corpus_store_cut(t: Tape, c: Corpus, i: u64, low: u64) -> (u64, String) waits {
     let mut hash = std.sha256.start()
     let mut count = 0u64
-    let mut rows = result.unwrap(store.scan(c.rows, t.snaps[i], c.data, Included(low), Included(
-        1000u64)))
+    let mut rows = result.unwrap(
+        store.scan(c.rows, t.snaps[i], c.data, Included(low), Included(1000u64)))
     loop {
         match result.unwrap(store.next(c.rows, mut rows)) {
             Some((k, v)) => {
@@ -623,8 +623,8 @@ fn case_equal_versions(mut t: Tape, c: Corpus) -> () waits {
     for round in 0u64 .. 2u64 {
         let held = a.version
         for i in 0u64 .. 3u64 {
-            corpus_call(mut t, c, a, 1000u64 + round * 3u64 + i, 0u64, k_write(), list.new(), Is(
-                Refused(Malformed(runner.Bad(kind: 0u32, at: 0u64)))))
+            corpus_call(mut t, c, a, 1000u64 + round * 3u64 + i, 0u64, k_write(), list.new(),
+                Is(Refused(Malformed(runner.Bad(kind: 0u32, at: 0u64)))))
         }
         let first = corpus_down(mut t, c, mut a)
         let base = a.version
@@ -713,11 +713,11 @@ fn case_positions(mut t: Tape, c: Corpus) -> () waits {
     let stored = corpus_down(mut t, c, mut again)
     want(corpus_batch_shape(stored, b.version, 0u64, 0u64, 1u64) && b.version > committed,
         "positions: a stored reply is delivered at a later frame version than its commit")
-    corpus_call(mut t, c, again, 20u64, 0u64, k_write(), u64_arg(502u64), Is(Refused(
-        RequestMismatch)))
+    corpus_call(mut t, c, again, 20u64, 0u64, k_write(), u64_arg(502u64),
+        Is(Refused(RequestMismatch)))
     let _ = corpus_down(mut t, c, mut again)
-    corpus_call(mut t, c, again, 20u64, 1u64, k_write(), list.new(), Is(Refused(Malformed(
-        runner.Bad(kind: 0u32, at: 0u64)))))
+    corpus_call(mut t, c, again, 20u64, 1u64, k_write(), list.new(),
+        Is(Refused(Malformed(runner.Bad(kind: 0u32, at: 0u64)))))
     let _ = corpus_down(mut t, c, mut again)
     corpus_call(mut t, c, again, 20u64, 1u64, k_write(), u64_arg(503u64), Wrote(503u64))
     let _ = corpus_down(mut t, c, mut again)
@@ -762,8 +762,8 @@ fn corpus_adjacent_head(take job: (Sender[runner.HeadInput], Receiver[runner.Hea
                 }
                 if count == 3u64 {
                     result.unwrap(channel.receive(first_read))
-                    result.unwrap(channel.send(head, RunRequests(option.unwrap(replace(mut pair,
-                        None)))))
+                    result.unwrap(
+                        channel.send(head, RunRequests(option.unwrap(replace(mut pair, None)))))
                 }
             },
             take other => result.unwrap(channel.send(head, take other)),
@@ -786,8 +786,8 @@ fn case_adjacent_replies(mut t: Tape, c: Corpus) -> () waits {
     let base = store.version(latest.read(c.head))
     let before = corpus_snapshot_at(t, base)
     for i in 0u64 .. 3u64 {
-        corpus_call(mut t, c, a, 70u64 + i, 0u64, k_write(), u64_arg(700u64 + i), Is(
-            corpus_returned_ok(base + 1u64 + i)))
+        corpus_call(mut t, c, a, 70u64 + i, 0u64, k_write(), u64_arg(700u64 + i),
+            Is(corpus_returned_ok(base + 1u64 + i)))
     }
     want(corpus_batch_shape(corpus_down(mut t, c, mut a), base + 1u64, 0u64, 0u64, 1u64),
         "adjacent: the first reply arrives alone at its commit's version")
@@ -818,8 +818,8 @@ fn case_oversize(mut t: Tape, c: Corpus) -> () waits {
     corpus_subscribe_as(mut t, mut a, 1u32, k_everything(), Some(0u64))
     let _ = corpus_down(mut t, c, mut a)
     let held = a.version
-    corpus_call(mut t, c, a, 30u64, 0u64, k_flood(), u64_arg(900u64), Is(corpus_returned_ok(
-        900u64)))
+    corpus_call(mut t, c, a, 30u64, 0u64, k_flood(), u64_arg(900u64),
+        Is(corpus_returned_ok(900u64)))
     want(corpus_batch_shape(corpus_down(mut t, c, mut a), a.version, 0u64, 0u64, 1u64) &&
         a.version > held, "oversize: the reply arrives alone at the commit's frame")
     match corpus_down(mut t, c, mut a) {

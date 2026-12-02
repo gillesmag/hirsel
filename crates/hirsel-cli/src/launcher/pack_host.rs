@@ -10,6 +10,8 @@
 //! replacement whose launch plan names other grants than its head's Execution
 //! was opened with is refused at Stage; the launcher replaces that Place cold.
 #[cfg(test)]
+mod open_place_law;
+#[cfg(test)]
 pub(super) mod retirement_law;
 
 use super::session::{Child, Launch, Mode, Reader, Status, Wire, Writer, malformed};
@@ -107,6 +109,7 @@ pub(super) enum Notice {
     Published(Child),
     /// A Stage or Publish order the host did not carry out.
     Unstaged(Child, Unstaged),
+    Drain(Child),
 }
 
 fn path(r: &mut Reader<'_>) -> io::Result<PathBuf> {
@@ -227,6 +230,10 @@ impl Wire for Notice {
                 w.u32(5);
                 child.put(w);
             }
+            Self::Drain(child) => {
+                w.u32(7);
+                child.put(w);
+            }
             Self::Unstaged(child, why) => {
                 w.u32(6);
                 child.put(w);
@@ -269,6 +276,7 @@ impl Wire for Notice {
                 };
                 Self::Unstaged(child, why)
             }
+            7 => Self::Drain(Child::get(r)?),
             _ => return Err(malformed("pack host notice")),
         })
     }
@@ -582,14 +590,13 @@ impl Host<'_> {
     }
 
     fn stop(&self, child: &Child, kill: bool) {
-        let board = self.board.lock().unwrap();
+        let mut board = self.board.lock().unwrap();
         let Some(Phase::Serving { stop, drain }) = board.places.get(child) else {
             return;
         };
         match drain {
-            // The Process grant ends the Place's own drain; without one the
-            // Place has no way to learn of a stop.
             Some(drain) if !kill => stop.request_drain(drain),
+            None if !kill => board.tell(Notice::Drain(child.clone())),
             _ => {
                 stop.request_host_stop();
             }

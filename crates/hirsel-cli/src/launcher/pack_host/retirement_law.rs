@@ -108,18 +108,23 @@ fn run(command: &mut Command, work: &Path) {
     );
 }
 
-fn order(host: &mut Host<'_>, runtime: &mut ContainedWorker, order: Order, rights: &[RawFd]) {
+pub(super) fn order(
+    host: &mut Host<'_>,
+    runtime: &mut ContainedWorker,
+    order: Order,
+    rights: &[RawFd],
+) {
     let (mut launcher, orders) = UnixStream::pair().unwrap();
     write_message(&mut launcher, &order.encode(), rights).unwrap();
     launcher.shutdown(Shutdown::Write).unwrap();
     host.orders(runtime, orders).unwrap();
 }
 
-fn notice(stream: &mut UnixStream) -> Notice {
+pub(super) fn notice(stream: &mut UnixStream) -> Notice {
     Notice::decode(&read_message(stream).unwrap().0).unwrap()
 }
 
-fn reply(stream: &mut UnixStream) -> HostReply {
+pub(super) fn reply(stream: &mut UnixStream) -> HostReply {
     loop {
         let reply = HostReply::decode(&read_message(stream).unwrap().0).unwrap();
         if !matches!(reply, HostReply::WriteAck(_) | HostReply::WakeReport(_)) {

@@ -1414,6 +1414,16 @@ So an idle stop never cuts a run or a lease that started before it was decided, 
 
 **Where `idle` comes from.** The platform host sets an idle time for every serving launch of a platform place. The launcher starts the place as a **wake launch**: it puts `--hirsel-wake --hirsel-idle=<ms>`<!-- doc-ref: external -->, with a nonzero idle time, in the runtime prefix, before `--hirsel-activation`<!-- doc-ref: external --> and the program's arguments, and Runner passes that time to the serving head in place of `PlaceConfig.idle`. An idle time of 0 is refused as `Some(0)` is. Every other launch, and the fixture, use `PlaceConfig.idle` as given, which is `None` unless the program sets it.
 
+**Hosted Places.** A factory passes a `runner.HostedConfig` to `runner.serve_hosted`
+and serves over the Front stream the launcher supplied. Its executable uses
+`runner.store_hosted` for install, preview and prepare. These entries can run with
+the Place's own Directory, Clock, Random and Tasks. An absent telemetry sink
+suppresses Runner records, and startup refusals still go over the lifecycle stream.
+Standalone TCP listening requires a Net grant. Outbound calls still require their
+own explicit authority. A packed Place without Process receives the launcher's
+drain command over its private lifecycle stream. The usual exit status and wake
+report rules apply.
+
 **Unload.** `platform.unload(name)` asks a group's live serving child to stop. It is refused `Unknown` for no group, `Retiring` for a group being retired, `Busy` while a cutover holds a candidate, and `Missing("live")` when no child runs. Otherwise the host sends `Stop` to the serving child of the current incarnation and generation, which drains as an idle stop does (§12.1 "Draining"). The end is applied by the clean-report rule below: a clean `Stopped(next_due)` writes `Clean(next_due)`, any other end leaves `Dirty` and probes. An arrival during the drain relaunches at gen + 1 (§14.3, L46). So an unload changes when the place runs, never whether a due trigger runs.
 
 **The clean report (extends §12.1).** A head that ends on a failed `durable` or on a store health other than `Ok` sends none (§2.1). `Ended` becomes `Stopped(Option[u64]) | Unstarted | Forced(u64)`. On the drain's finish (§12.1 step 6), after the last commit is durable and before `store.close`, H reads `triggers.next_pending` on its last snapshot with no active run. It sends that row's due time, or `None`, to `operate` in its last message, and `operate` returns `Ok(Stopped(next_due))`. A parked trigger is skipped unless its cancel is requested, as at dispatch: only a release or a cancel, each a transaction through an entry and so a wake, can make it runnable. A run that a drain cut is pending again, so its due time is in the past and the place is woken at once. A head that runs no trigger drive (§12.1: no row and no entry) returns `Stopped(None)`.

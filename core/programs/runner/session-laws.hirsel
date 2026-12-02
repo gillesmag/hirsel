@@ -44,8 +44,8 @@ pub fn law_subscription_room_refunded() -> bool {
     let mut quota = result.unwrap(subscription_room(400u64, 2u64, 400u64, 262144u64))
     let (to, from): (Sender[SubscriptionInput], Receiver[SubscriptionInput]) = channel.new(1u64)
     let arg: Bytes = list.with_capacity(128u64)
-    let first = result.unwrap(subscription_hold(mut quota, store.Caller(issuer: 1u8,
-        subject: list.new()), list.new(), take arg))
+    let first = result.unwrap(subscription_hold(mut quota,
+        store.Caller(issuer: 1u8, subject: list.new()), list.new(), take arg))
     result.unwrap(channel.try_send(to, take first))
     let same_size: Bytes = list.with_capacity(128u64)
     let refused = match subscription_hold(mut quota, store.Caller(issuer: 1u8, subject: list.new()),
@@ -55,8 +55,8 @@ pub fn law_subscription_room_refunded() -> bool {
     }
     let _ = result.unwrap(channel.try_receive(from))
     let after_drop: Bytes = list.with_capacity(128u64)
-    let readmitted = match subscription_hold(mut quota, store.Caller(issuer: 1u8,
-        subject: list.new()), list.new(), take after_drop) {
+    let readmitted = match subscription_hold(mut quota,
+        store.Caller(issuer: 1u8, subject: list.new()), list.new(), take after_drop) {
         Ok(_) => true,
         _ => false
     }
@@ -314,8 +314,8 @@ fn credit_queue_work_grows_linearly() -> Result[(), String] {
     let limit = CreditAmount(calls: 2u64 * peers, byte_count: 200u64 * peers)
     let mut book = place_credit(limit, 1u64, 4294967296u64, WIRE_SESSION_CEILING)
     for i in 0u64 .. peers {
-        let _ = credit_join(mut book, credit_law_caller(i), want, one_reply_bound(
-            DEFAULT_REPLY_MAX))
+        let _ = credit_join(mut book, credit_law_caller(i), want,
+            one_reply_bound(DEFAULT_REPLY_MAX))
     }
     let grants = credit_raises(mut book)
     if list.len(grants) != peers || !credit_window_balanced(book) {
@@ -334,8 +334,8 @@ fn credit_queue_work_grows_linearly() -> Result[(), String] {
         return Error("leaving did not return the unused grants")
     }
     for i in peers .. 2u64 * peers {
-        let _ = credit_join(mut book, credit_law_caller(i), want, one_reply_bound(
-            DEFAULT_REPLY_MAX))
+        let _ = credit_join(mut book, credit_law_caller(i), want,
+            one_reply_bound(DEFAULT_REPLY_MAX))
     }
     let mut epoch = 2u64 * peers
     while epoch > peers {
@@ -355,7 +355,7 @@ fn credit_queue_work_grows_linearly() -> Result[(), String] {
 
 @test
 fn call_window_removed_keys() -> Result[(), String] {
-    for input in[
+    for input in [
         b"operator.Settings(place_template: Some(Place(call_window_calls: Some(4))))",
         b"operator.Settings(place_template: Some(Place(call_window_calls: Some(4), call_window: Some(CallWindow(calls: Some(4))))))",
         b"operator.Settings(place_template: Some(Place(call_window_bytes: Some(400))))",
@@ -375,8 +375,8 @@ fn call_window_removed_keys() -> Result[(), String] {
 fn idle_floor_fifo() -> bool {
     let byte_limit = 786432u64
     let item = CreditAmount(calls: 1u64, byte_count: byte_limit / 3u64)
-    let want = WindowWant(calls: 1u32, byte_count: item.byte_count, head_bytes: int.narrow(
-        item.byte_count))
+    let want = WindowWant(calls: 1u32, byte_count: item.byte_count,
+        head_bytes: int.narrow(item.byte_count))
     let mut book = place_credit(CreditAmount(calls: 4u64, byte_count: byte_limit), 1u64,
         WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
     for caller in 1u8 .. 5u8 {
@@ -432,8 +432,8 @@ fn parked_share_blocks_head() -> bool {
         list.push(mut key, caller)
         let epoch = credit_join(mut book, take key, want, one_reply_bound(DEFAULT_REPLY_MAX))
         let (to, _): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-        map.insert(mut owners, epoch, CreditOwner(state: new_credit_update(), wake: wire_port(
-            take to)))
+        map.insert(mut owners, epoch,
+            CreditOwner(state: new_credit_update(), wake: wire_port(take to)))
         let _ = credit_publish_raises(mut book, owners, true)
     }
     let head = WindowWant(calls: 1u32, byte_count: int.widen(item_bytes), head_bytes: item_bytes)
@@ -459,8 +459,8 @@ fn parked_share_blocks_head() -> bool {
 
 fn raise_bytes_first() -> bool {
     let target = CreditAmount(calls: 2u64, byte_count: 4000u64)
-    let mut window = call_window(1u64, WindowWant(calls: 2u32, byte_count: 4000u64,
-        head_bytes: 1000u32))
+    let mut window = call_window(1u64,
+        WindowWant(calls: 2u32, byte_count: 4000u64, head_bytes: 1000u32))
     window.share = target
     // The head costs 10,420 B. The remaining 3,000 item bytes cost 6,000 B,
     // leaving 420 B of backing, short of a second call.
@@ -473,8 +473,8 @@ fn raise_bytes_first() -> bool {
 fn large_head_release() -> bool {
     let byte_limit = 786432u64
     let small = CreditAmount(calls: 1u64, byte_count: byte_limit / 4u64)
-    let small_want = WindowWant(calls: 1u32, byte_count: small.byte_count, head_bytes: int.narrow(
-        small.byte_count))
+    let small_want = WindowWant(calls: 1u32, byte_count: small.byte_count,
+        head_bytes: int.narrow(small.byte_count))
     let empty_want = WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32)
     // This ledger fixture allows one frame to carry an item as large as the place window.
     let head = byte_limit
@@ -491,8 +491,9 @@ fn large_head_release() -> bool {
             return false
         }
     }
-    let oldest = credit_join(mut book, b"large", WindowWant(calls: 1u32, byte_count: head,
-        head_bytes: int.narrow(head)), one_reply_bound(DEFAULT_REPLY_MAX))
+    let oldest = credit_join(mut book, b"large",
+        WindowWant(calls: 1u32, byte_count: head, head_bytes: int.narrow(head)),
+        one_reply_bound(DEFAULT_REPLY_MAX))
     for epoch in 1u64 .. 5u64 {
         if credit_window_update(mut book, epoch, small, small_want) == InvalidWindow {
             return false
@@ -526,8 +527,8 @@ fn credit_head_demands() -> bool {
     let _ = credit_raises(mut book)
     let replacement = WindowWant(calls: 1u32, byte_count: 80u64, head_bytes: 80u32)
     if credit_window_update(mut book, epoch, NO_CREDIT, replacement) == InvalidWindow ||
-        credit_available(book, epoch) != amount || !credit_arrived(mut book, epoch, CreditAmount(
-        calls: 1u64, byte_count: 80u64)) {
+        credit_available(book, epoch) != amount || !credit_arrived(mut book, epoch,
+        CreditAmount(calls: 1u64, byte_count: 80u64)) {
         return false
     }
     let size_mismatch = WindowWant(calls: 1u32, byte_count: 100u64, head_bytes: 101u32)
@@ -558,14 +559,14 @@ fn fragmented_credit_at_floor() -> bool {
     std.codec.put_u32(mut payload, 0u32)
     let mut encoder = std.websocket.encoder(Client, max)
     let mut input: Bytes = list.new()
-    let mask: Inline[u8, 4] =[6u8, 9u8, 4u8, 7u8]
-    result.unwrap(std.websocket.encode(mut encoder, mut input, false, 2u8, list.slice(payload, 0u64,
-        3u64), mask))
-    result.unwrap(std.websocket.encode(mut encoder, mut input, false, 0u8, list.slice(payload, 3u64,
-        7u64), mask))
+    let mask: Inline[u8, 4] = [6u8, 9u8, 4u8, 7u8]
+    result.unwrap(std.websocket.encode(mut encoder, mut input, false, 2u8,
+        list.slice(payload, 0u64, 3u64), mask))
+    result.unwrap(std.websocket.encode(mut encoder, mut input, false, 0u8,
+        list.slice(payload, 3u64, 7u64), mask))
     result.unwrap(std.websocket.encode(mut encoder, mut input, true, 9u8, b"x", mask))
-    result.unwrap(std.websocket.encode(mut encoder, mut input, true, 0u8, list.slice(payload, 7u64,
-        max), mask))
+    result.unwrap(std.websocket.encode(mut encoder, mut input, true, 0u8,
+        list.slice(payload, 7u64, max), mask))
     let mut decoder = std.websocket.decoder(Server, max)
     let mut at = 0u64
     let available = CreditAmount(calls: 1u64, byte_count: item_bytes)
@@ -650,19 +651,19 @@ fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: T
     let cfg: PlaceConfig[(), Qh, (), ()] = PlaceConfig(startup: None, backing: memory_backing(),
         sizes: take sizes, selection: Current(0u64), place, n_place: 1048576u64,
         schema: code.describe(subs_data), session: take session, max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
-        0u16)), net, tasks, clock, random, telemetry: sink, stop: Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
-        members: None)
+        proxies: list.new(), publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)), net, tasks, clock, random, telemetry: sink,
+        stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None,
+        idle: None, http: None, members: None)
     let wired = result.unwrap(fixture.start(take cfg, 5000u64))
-    let view_entry = fixture.query_entry(code.describe(idle_wire_hooks), result.unwrap(
-        law_query_slots()))
+    let view_entry = fixture.query_entry(code.describe(idle_wire_hooks),
+        result.unwrap(law_query_slots()))
     let call_entry = fixture.compute_entry(code.describe(idle_wire_length))
     // The Bytes codec contributes its four-byte length before the call argument.
     let length = frame - CALL_FRAME_HEADER_BYTES - CALL_ITEM_HEADER_BYTES - 4u64
     for wire_seat in 1u64 .. 3u64 {
-        let mut peer = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), None,
-            5000u64))
+        let mut peer = result.unwrap(
+            fixture.client(wired, client.worker_cost(SocketWorkers), None, 5000u64))
         let sub = result.unwrap(fixture.subscribe(mut peer, view_entry, 0u32, 5000u64))
         let seen = result.unwrap(fixture.seen_at(mut peer, sub, 0u64, 5000u64))
         if hooks {
@@ -704,8 +705,8 @@ fn idle_wire_bounce() {
     let wire_seat = row_port(1u64, to)
     result.unwrap(port_try(wire_seat, wire_event(CreditWake)))
     let mut owed: List[DeliveryRow] = list.with_capacity(1u64)
-    list.push(mut owed, DeliveryRow(stream: b"idle-wire", p: 7u64, outcome: Immediate(Returned(
-        b"owed outcome")), credit: None))
+    list.push(mut owed, DeliveryRow(stream: b"idle-wire", p: 7u64,
+        outcome: Immediate(Returned(b"owed outcome")), credit: None))
     let Bounced(Notice(e: Updated(Update(version: 11u64, outcomes: take returned, ..)))) = offer(
         wire_seat, update(11u64, None, take owed)) else {
         fail("the publisher did not recover its offer from a full serve inbox")
@@ -738,19 +739,21 @@ fn test_wire_session(tasks: Tasks, clock: Clock, random: Random, net: Net, sink:
     string.push_u64(mut report, (full - initial) / (WIRE_OWNER_LIMIT - opening))
     string.push(mut report,
         "\nParked Wire row, active progress, parked service state, active service, publisher slot, credit peer and update bytes ")
-    for size in[bytes[ParkedWireRow[()]], bytes[WireProgress], bytes[Option[ParkedWireService[()]]],
-        bytes[Service[WireSession[()]]], bytes[Joiner], bytes[CreditPeer], bytes[CreditUpdate]] {
+    for size in [bytes[ParkedWireRow[()]], bytes[WireProgress], bytes[Option[ParkedWireService[
+        ()]]], bytes[Service[WireSession[()]]], bytes[Joiner], bytes[CreditPeer],
+        bytes[CreditUpdate]] {
         string.push_u64(mut report, size)
         string.push(mut report, " ")
     }
     string.push(mut report, "\n")
-    let fence_backing = option.unwrap(charge.latest()) + 3u64 * option.unwrap(charge.counted(
-        bytes[Fence])) + option.unwrap(charge.counted(bytes[RoundAt])) + bytes[Arc[RoundAt]]
+    let fence_backing = option.unwrap(charge.latest()) + 3u64 * option.unwrap(
+        charge.counted(bytes[Fence])) + option.unwrap(charge.counted(bytes[RoundAt])) + bytes[Arc[
+        RoundAt]]
     let taken = option.unwrap(charge.latest()) + option.unwrap(charge.counted(bytes[Taken]))
     let ledger = wire_round(bytes[CreditPeer]) + option.unwrap(charge.latest()) + option.unwrap(
         charge.counted(bytes[CreditUpdate]))
     string.push(mut report, "Fence and round backing, taken register, ledger row and root bytes ")
-    for size in[fence_backing, taken, ledger] {
+    for size in [fence_backing, taken, ledger] {
         string.push_u64(mut report, size)
         string.push(mut report, " ")
     }
@@ -795,8 +798,8 @@ fn reclaim_law_table(mut declarations: store.Declare) -> Result[store.Table[u64,
 
 fn reclaim_law_net(take job: (Served[NetOp], Clock, Tasks, Net)) -> () waits {
     let (take port, clock, tasks, link) = take job
-    let network = std.sim.net.new(std.sim.net.Config(queue_bytes: 4096u64, fragment_bytes: 4096u64,
-        latency_ns: 0u64))
+    let network = std.sim.net.new(
+        std.sim.net.Config(queue_bytes: 4096u64, fragment_bytes: 4096u64, latency_ns: 0u64))
     let mut plan = std.sim.world.plan(3704u64)
     let _ = std.sim.net.serve(tasks, link, network, mut plan, clock, take port)
 }
@@ -833,14 +836,14 @@ type ReclaimLawServe: send {
 fn reclaim_law_serve(take job: ReclaimLawServe) -> () waits {
     let ReclaimLawServe(intake: take intake, tasks, clock: time, head: take head, post: take pub_to,
         config: take config) = take job
-    let (take place, take _front_owner) = result.unwrap(start_wire_front(take intake, 2u64, config,
-        tasks, time))
+    let (take place, take _front_owner) = result.unwrap(
+        start_wire_front(take intake, 2u64, config, tasks, time))
     let random = provide.random(1u64)
     let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
         wire_service_seed(random, no_wire(), head, time, tasks, config, string.new())
     }
-    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(
-        2u64))
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
+        serve_inbox_capacity(2u64))
     let transport = ServeTransport(listener: take place, config: clone(config),
         window: operator.Window(calls: 1u64, byte_count: RECLAIM_LAW_ITEM,
         reclaim_ns: RECLAIM_LAW_DELAY), tasks, clock: time, limit: 2u64, room_owner_bytes: 0u64,
@@ -859,8 +862,8 @@ fn reclaim_law_send(mut peer: ReclaimLawPeer, clock: Clock, take frame: Frame) -
 
 fn reclaim_law_receive(mut peer: ReclaimLawPeer, clock: Clock) -> Frame waits {
     if let Some(mut input) = peer.reader {
-        return result.unwrap(wire_client.receive(mut input, mut peer.writer, mut peer.outgoing,
-            clock, Never))
+        return result.unwrap(
+            wire_client.receive(mut input, mut peer.writer, mut peer.outgoing, clock, Never))
     }
     fail("credit recovery has no reader")
 }
@@ -887,8 +890,8 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
         fail("credit recovery expected Welcome")
     }
     for _ in keys {
-        let Placed(Ready(0u32)) = result.unwrap(wire_client.receive(mut input, mut output,
-            mut outgoing, law.clock, Never)) else {
+        let Placed(Ready(0u32)) = result.unwrap(
+            wire_client.receive(mut input, mut output, mut outgoing, law.clock, Never)) else {
             fail("credit recovery expected the recovered entry")
         }
     }
@@ -926,8 +929,8 @@ fn reclaim_law_calls(mut b: ReclaimLawPeer, clock: Clock, initial: CallCredit) -
         } else {
             0u64
         }
-        reclaim_law_send(mut b, clock, single_call(stream, p, 0u32, 10000u32, clone(
-            b"\x07\x00\x00\x00")))
+        reclaim_law_send(mut b, clock,
+            single_call(stream, p, 0u32, 10000u32, clone(b"\x07\x00\x00\x00")))
         let mut saw_reply = false
         let next = send + 2u64
         while !saw_reply || grant.calls < next {
@@ -1026,11 +1029,11 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     let (link, take port) = provide.net(bytes 65536u64)
     let network = task.spawn(tasks, bytes 1048576u64, (take port, time, tasks, link),
         reclaim_law_net)
-    let (take listener, address) = result.unwrap(host.listen(link, Addr(ip: RECLAIM_LAW_SERVER,
-        port: 0u16), 2u16))
-    let serving = task.spawn(tasks, bytes 12582912u64, ReclaimLawServe(intake: ProvidedBound(
-        take listener), tasks, clock: time, head: take head, post: take pub_to, config: clone(
-        config)), reclaim_law_serve)
+    let (take listener, address) = result.unwrap(
+        host.listen(link, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 2u16))
+    let serving = task.spawn(tasks, bytes 12582912u64, ReclaimLawServe(
+        intake: ProvidedBound(take listener), tasks, clock: time, head: take head,
+        post: take pub_to, config: clone(config)), reclaim_law_serve)
     let law = ReclaimLaw(link, address, clock: time, config: clone(config))
     let mut a = reclaim_law_connect(law, V4(127, 0, 0, 2), 1u64, list.new(), RECLAIM_LAW_ITEM)
     if a.epoch != 1u64 || !reclaim_law_grant(a.grant, 1u64) {
@@ -1121,17 +1124,17 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
 @test
 fn test_credit_recovery_two_caller(tasks: Tasks, trace_sink: Telemetry) -> Result[(),
     String] waits {
-    for end in[Forfeits, Expires, Leaves] {
+    for end in [Forfeits, Expires, Leaves] {
         let (clock, take control) = provide.clock(0u64, 1369353600000u64)
-        let db = result.unwrap(store.memory(clock, provide.random(21u64), store.writer_opening(
-            Memory, 33554432u64, store.default_settings())))
+        let db = result.unwrap(store.memory(clock, provide.random(21u64),
+            store.writer_opening(Memory, 33554432u64, store.default_settings())))
         let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
         let mail = result.unwrap(mailbox(16u64, RowsOnly))
         let drive = task.spawn(tasks, bytes 16777216u64, ReclaimLawDrive(tasks, clock,
             hand: take control, head: take head, publisher: post(mail), end), reclaim_law_drive)
         result.unwrap(place_head(take db, code.describe(reclaim_law_place), 1048576u64,
             code.describe(reclaim_law_table), take inbox, take mail, tasks, 1048576u64,
-            HeadTelemetry(t: trace_sink, ids: trace_ids(1, 1, 1000000))))
+            HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000))))
         match task.join(take drive) {
             Ok(()) => (),
             Error(Failed(causes)) => return Error(http_law_cause(causes)),
@@ -1159,8 +1162,8 @@ fn reader_law_plan() -> store.FollowerPlan {
     settings.pack_bytes = Some(65536u64)
     settings.checkpoint_bytes = Some(65536u64)
     settings.group_bytes = Some(65536u64)
-    match store.follower_plan(Bucket(lane), store.writer_opening(Bucket(lane), 268435456u64,
-        take settings)) {
+    match store.follower_plan(Bucket(lane),
+        store.writer_opening(Bucket(lane), 268435456u64, take settings)) {
         Ok(take plan) => take plan,
         Error(_) => fail("B-L1: the follower plan was not funded"),
     }
@@ -1190,12 +1193,12 @@ fn reader_law_follow(take job: ReaderLawJob) -> bool waits {
     let authority = store.object_authority(take client, "bucket", 30000u64)
     let plan = reader_law_plan()
     let service = result.unwrap(store.follower_service(tasks, reader_law_room()))
-    let reserved = result.unwrap(store.follower_slot(result.unwrap(store.follower_owner(service)),
-        plan))
+    let reserved = result.unwrap(
+        store.follower_slot(result.unwrap(store.follower_owner(service)), plan))
     let mut family = store.followers()
     let f = result.unwrap(store.follower(mut family, take reserved, take authority, time, None))
-    let ended = run_reader(take f, code.describe(reader_law_place), 1048576u64, code.describe(
-        subs_data), take inbox, take mail, time, tasks, 4194304u64, config)
+    let ended = run_reader(take f, code.describe(reader_law_place), 1048576u64,
+        code.describe(subs_data), take inbox, take mail, time, tasks, 4194304u64, config)
     result.unwrap(store.close_follower_service(take service))
     match ended {
         Ok(()) => true,
@@ -1342,9 +1345,9 @@ fn reader_law_holder(s: s3.bucket.Bucket, rnd: Random, tasks: Tasks, create: boo
     } else {
         result.unwrap(store.bind_declaration(mut db, Open, subs_data))
     }
-    let (take outlet, take publishing) = match start_publisher(db, true, result.unwrap(placed(
-        code.describe(reader_law_place), 1048576u64)), arc.new(clone(h)), result.unwrap(mailbox(
-        8u64, RowsOnly)), tasks, 4194304u64, None, None) {
+    let (take outlet, take publishing) = match start_publisher(db, true,
+        result.unwrap(placed(code.describe(reader_law_place), 1048576u64)), arc.new(clone(h)),
+        result.unwrap(mailbox(8u64, RowsOnly)), tasks, 4194304u64, None, None) {
         Ok(take started) => take started,
         Error(_) => fail("B-L1: the holder's publisher did not start"),
     }
@@ -1508,8 +1511,8 @@ fn reader_law_draw(mut state: u64, n: u64) -> u64 {
 @test
 fn test_reader_prefix(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
     let mut spec = s3.bucket.spec(70u64)
-    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(127,
-        0, 0, 2), port: 8080u16)))
+    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
     let s = s3.bucket.start(tasks, real, take spec)
     let mut model = ReaderLawModel(values: list.new(), head: 0u64)
     let mut hd = reader_law_holder(s, rnd, tasks, true, mut model)
@@ -1520,7 +1523,7 @@ fn test_reader_prefix(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] 
     let mut state = 3994u64
     // The opening steps put a holder checkpoint between two commits a session of the reader
     // receives; the drawn steps follow.
-    let opening: Inline[u64, 6] =[9u64, 0u64, 10u64, 5u64, 0u64, 10u64]
+    let opening: Inline[u64, 6] = [9u64, 0u64, 10u64, 5u64, 0u64, 10u64]
     for turn in 0u64 .. 54u64 {
         let op = if turn < 6u64 {
             opening[turn]
@@ -1602,8 +1605,8 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
     // long after the head it applies was read.
     let link_ns = 250000000u64
     let mut spec = s3.bucket.spec(70u64)
-    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(127,
-        0, 0, 2), port: 8080u16)))
+    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
     spec.latency_ns = link_ns
     let s = s3.bucket.start(tasks, real, take spec)
     let mut model = ReaderLawModel(values: list.new(), head: 0u64)
@@ -1624,9 +1627,9 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
     // flight, behind the reader's head request, the holder commits once more.
     let (to, from): (Sender[ReadAnswer], Receiver[ReadAnswer]) = channel.new(1u64)
     let began = host.mono_ns(s.time)
-    result.unwrap(channel.send(rd.to, Ask(ReadAsk(reads: Follower(loose), freshness: Some(
-        BoundedStale(1u64)), bookmark: None, deadline_ns: clock.deadline_after_ms(began, 120000u64),
-        to: take to))))
+    result.unwrap(channel.send(rd.to, Ask(ReadAsk(reads: Follower(loose),
+        freshness: Some(BoundedStale(1u64)), bookmark: None,
+        deadline_ns: clock.deadline_after_ms(began, 120000u64), to: take to))))
     host.sleep_until(s.time, began + link_ns / 2u64)
     let late = reader_law_commit(mut hd, 1u64, Some(99u64))
     let late_ns = host.mono_ns(s.time)
@@ -1675,16 +1678,16 @@ fn hint_law_registry(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 
 fn hint_law_call(head: Sender[HeadInput], time: Clock, p: u64, reply: Sender[WireEvent]) waits {
     let codec: std.codec.Codec[Result[u64, u64]] = std.codec.of()
-    let key = result.unwrap(transact_key(code.describe(sim_release_tx), Recovered,
-        std.codec.of_u64(), codec))
+    let key = result.unwrap(
+        transact_key(code.describe(sim_release_tx), Recovered, std.codec.of_u64(), codec))
     let request = head_request(law_caller(1u64), store.StreamId(t: host.wall_ms(time), n: p + 1u64),
         0u64, take key, word(int.narrow(p + 1u64)), wire_port(channel.sender(reply)))
     result.unwrap(channel.send(head, RunRequests(take request)))
 }
 
 fn hint_law_ack(from: Receiver[WireEvent], time: Clock, due: u64) -> u64 waits {
-    let Ok(WireEvent(e: FromRunner(Notice(e: Updated(released))))) = channel.receive_until(from, At(
-        time, due)) else {
+    let Ok(WireEvent(e: FromRunner(Notice(e: Updated(released))))) = channel.receive_until(from,
+        At(time, due)) else {
         fail("B3: the holder never released the call to its owner")
     }
     if list.len(released.outcomes) != 1u64 {
@@ -1710,29 +1713,29 @@ fn hint_law_position(reader: ReaderLawReader, c: Clock) -> store.Position waits 
 fn test_reader_hint(real: Clock, rnd: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
     ()] waits {
     let mut spec = s3.bucket.spec(30117u64)
-    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(127,
-        0, 0, 2), port: 8080u16)))
+    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
     let s = s3.bucket.start(tasks, real, take spec)
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let (ready, opened): (Sender[()], Receiver[()]) = channel.new(1u64)
     let serving = task.spawn(tasks, bytes 134217728u64, (s.endpoint, s.time, rnd, take inbox, tasks,
         trace_sink, take ready), fn(take job) -> bool waits {
         let (endpoint, time, random, take from, workers, trace, take initialized) = take job
-        let holder_client = result.unwrap(fate_bucket_client(endpoint, time, workers, random,
-            "spare.test"))
+        let holder_client = result.unwrap(
+            fate_bucket_client(endpoint, time, workers, random, "spare.test"))
         let authority = store.object_authority(take holder_client, "bucket", 30000u64)
         let mut options = fate_bucket_options(true)
         options.settings.resident_limit = Some(1048576u64)
         options.settings.checkpoint_bytes = Some(65536u64)
         options.settings.pack_bytes = Some(65536u64)
         options.settings.group_bytes = Some(65536u64)
-        let mut writer = result.unwrap(store.open_authority(workers, take authority, time, random,
-            options))
+        let mut writer = result.unwrap(
+            store.open_authority(workers, take authority, time, random, options))
         let _ = result.unwrap(install_subs_data(mut writer))
         result.unwrap(channel.send(initialized, ()))
-        match place_head(take writer, code.describe(hint_law_registry), 1048576u64, code.describe(
-            subs_data), take from, result.unwrap(mailbox(8u64, RowsOnly)), workers, 4194304u64,
-            HeadTelemetry(t: trace, ids: trace_ids(1u64, 1u64, 1000000u64))) {
+        match place_head(take writer, code.describe(hint_law_registry), 1048576u64,
+            code.describe(subs_data), take from, result.unwrap(mailbox(8u64, RowsOnly)), workers,
+            4194304u64, HeadTelemetry(t: Some(trace), ids: trace_ids(1u64, 1u64, 1000000u64))) {
             Ok(()) => true,
             Error(_) => false,
         }
@@ -1743,16 +1746,16 @@ fn test_reader_hint(real: Clock, rnd: Random, tasks: Tasks, trace_sink: Telemetr
         reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64)
     let (take holder_link, take holder_group) = route_law_link(s.time, tasks, directory,
         b"hint-law", 1u64, HolderRoute)
-    let (take holder, take holder_tasks) = result.unwrap(start_front_sessions(take holder_link,
-        tasks, 1u64, 8u64, cfg))
+    let (take holder, take holder_tasks) = result.unwrap(
+        start_front_sessions(take holder_link, tasks, 1u64, 8u64, cfg))
     hint_law_ready(holder, s.time)
     result.unwrap(channel.send(head, HintFront(channel.sender(holder.fence.responses))))
     let _ = option.unwrap(stream_time(head, None))
     let read = reader_law_start(s, rnd, tasks, 60000u64)
     let (take reader_link, take reader_group) = route_law_link(s.time, tasks, directory,
         b"hint-law", 2u64, ReaderRoute)
-    let (take reader, take reader_tasks) = result.unwrap(start_reader_front(take reader_link, tasks,
-        1u64, 8u64, cfg, channel.sender(read.to)))
+    let (take reader, take reader_tasks) = result.unwrap(
+        start_reader_front(take reader_link, tasks, 1u64, 8u64, cfg, channel.sender(read.to)))
     hint_law_ready(reader, s.time)
     let before = hint_law_position(read, s.time)
     let (reply, replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)

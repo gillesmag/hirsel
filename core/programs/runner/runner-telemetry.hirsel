@@ -6,7 +6,7 @@ fn parse_traceparent(value: Bytes) -> Option[std.telemetry.Context] noalloc {
         b'-' || value[52] != b'-' {
         return None
     }
-    let mut raw: Inline[u8, 25] =[0; 25]
+    let mut raw: Inline[u8, 25] = [0; 25]
     let mut offset = 3u64
     for i in 0u64 .. 25u64 {
         if i == 16 || i == 24 {
@@ -96,13 +96,17 @@ pub fn fork_ids(mut g: Ids) -> Ids noalloc {
 
 /// The head's sink and id generator for one serving start.
 pub type HeadTelemetry: send {
-    t: Telemetry,
+    t: Option[Telemetry],
     ids: Ids
 }
 
 /// The head's telemetry: one 16-byte seed drawn from random, the serving start's only telemetry
 /// provider operation, and the threshold for ppm.
 pub fn head_telemetry(t: Telemetry, random: Random, ppm: u64) -> HeadTelemetry {
+    place_telemetry(Some(t), random, ppm)
+}
+
+fn place_telemetry(t: Option[Telemetry], random: Random, ppm: u64) -> HeadTelemetry {
     let mut seed: Bytes = list.with_capacity(16)
     host.random(random, mut seed)
     HeadTelemetry(t, ids: trace_ids(list.word_le(seed, 0), list.word_le(seed, 8), ppm))
@@ -191,12 +195,13 @@ resource type CallSpan: send {
     id: u64,
     name: u32
 } drop(s) {
-    telemetry.close(s.t, telemetry.SpanId(id: s.id), std.telemetry.failed(telemetry.Name(
-        id: s.name)), Dropped(result: ABANDONED))
+    telemetry.close(s.t, telemetry.SpanId(id: s.id),
+        std.telemetry.failed(telemetry.Name(id: s.name)), Dropped(result: ABANDONED))
 }
 
 // Opens a span named name with context at. A refused span block leaves it unrecorded.
-fn open_span(t: Telemetry, at: std.telemetry.Context, name: u32) -> Option[CallSpan] {
+fn open_span(sink: Option[Telemetry], at: std.telemetry.Context, name: u32) -> Option[CallSpan] {
+    let t = sink?
     let id = std.telemetry.span_id(at)
     match CallSpan(t, id: id.id, name) {
         Ok(span) => {
@@ -262,9 +267,11 @@ fn stop_tag(stop: store.Stop) -> (CallTag, u32) noalloc {
 
 // Counts a settled call and closes its span with its record. number is the Raised reason
 // or the Refusal's variant ordinal. A call with no span is still counted.
-fn end_call(t: Telemetry, take span: Option[CallSpan], facts: CallFacts, tag: CallTag, number: u32,
-    version: u64) {
-    telemetry.add(t, telemetry.Cell(index: int.narrow(telemetry.dim(tag))), 1)
+fn end_call(t: Option[Telemetry], take span: Option[CallSpan], facts: CallFacts, tag: CallTag,
+    number: u32, version: u64) {
+    if let Some(sink) = t {
+        telemetry.add(sink, telemetry.Cell(index: int.narrow(telemetry.dim(tag))), 1)
+    }
     let Some(take s) = take span else {
         return
     }
@@ -366,8 +373,10 @@ type RoomDrop {
     lost: u32
 }
 
-fn note_room_drop(t: Telemetry, sub: u32, state: bool, lost: u32) {
-    telemetry.emit(t, telemetry.Name(id: ROOM_DROP), RoomDrop(sub, state, lost))
+fn note_room_drop(t: Option[Telemetry], sub: u32, state: bool, lost: u32) {
+    if let Some(sink) = t {
+        telemetry.emit(sink, telemetry.Name(id: ROOM_DROP), RoomDrop(sub, state, lost))
+    }
 }
 
 // A serving start's `place.wake` span: open from the head's start until the Place serves.
@@ -423,10 +432,10 @@ type IdleStop {
 
 // Writes `place.idle_stop` when a drain that starts is an idle stop of a Place with an idle
 // window, and returns whether it is one.
-fn note_idle_stop(t: Telemetry, idle: Option[u64], idle_stop: bool) -> bool {
-    if let Some(idle_ms) = idle {
+fn note_idle_stop(t: Option[Telemetry], idle: Option[u64], idle_stop: bool) -> bool {
+    if let (Some(sink), Some(idle_ms)) = (t, idle) {
         if idle_stop {
-            telemetry.emit(t, telemetry.Name(id: PLACE_IDLE_STOP), IdleStop(idle_ms))
+            telemetry.emit(sink, telemetry.Name(id: PLACE_IDLE_STOP), IdleStop(idle_ms))
         }
     }
     idle_stop
@@ -458,7 +467,10 @@ fn start_error_number(e: StartError) -> u8 noalloc {
 
 // The `place.end` point record of a serving that returned ended. A Forced end and a start
 // error carry the failed bit.
-fn note_place_end(t: Telemetry, ended: Result[Ended, StartError]) {
+fn note_place_end(t: Option[Telemetry], ended: Result[Ended, StartError]) {
+    let Some(sink) = t else {
+        return
+    }
     let (result, number): (u8, u8) = match ended {
         Ok(Stopped(_)) => (0, 0),
         Ok(Unstarted) => (1, 0),
@@ -472,5 +484,5 @@ fn note_place_end(t: Telemetry, ended: Result[Ended, StartError]) {
     } else {
         name
     }
-    telemetry.emit(t, named, PlaceEnd(result, number))
+    telemetry.emit(sink, named, PlaceEnd(result, number))
 }

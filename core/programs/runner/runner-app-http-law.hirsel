@@ -471,7 +471,7 @@ fn app_http_starts_on_a_host_made_activation(c: Clock, r: Random, tasks: Tasks, 
     let mut config = app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()),
         trace_sink)
     config.listen = take listen
-    let need = result.unwrap(operate_task_bytes(config)) - launch_n_place(config)
+    let need = result.unwrap(operate_task_bytes(config)) - launch_n_place(config.n_place)
     let made = activate(config)
     let (events, inbox): (core.Client[PlaceEvent], Inbox[PlaceEvent]) = result.unwrap(
         conn.new(8u64, bytes 65536u64))

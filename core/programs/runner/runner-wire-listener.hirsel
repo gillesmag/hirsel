@@ -432,7 +432,7 @@ type ServePlace[G: send, H: shareable + inert + send, A: send]: send {
     clock: Clock,
     random: Random,
     // The Place's sink, for its Room owners' `room.drop` records.
-    telemetry: Telemetry,
+    telemetry: Option[Telemetry],
     wire: Option[BindGrant[G]],
     grants: Option[CallGrant[G]],
     max_sessions: u64,

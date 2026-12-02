@@ -112,6 +112,8 @@ pub(crate) enum HostCommand {
     DeskTimeline(u64),
     /// One Store desk read frame targeting a specific timeline boundary when `pin == 0`.
     DeskAt(u64, DeskAsker, u64, DeskTarget, Vec<u8>),
+    /// Stop a packed Place over its lifecycle stream when it lacks Process.
+    Drain,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -102,7 +102,7 @@ fn predecessor_bytes(launch: LaunchEnv) -> Option[Bytes] {
 }
 
 fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send, A: send](made: Shape[G],
-    cfg: PlaceConfig[G, H, S, A]) -> Option[OpenError] {
+    cfg: PlaceRun[G, H, S, A]) -> Option[OpenError] {
     if let Some(take problem) = check_keyed_grants(made, cfg.grants) {
         return Some(take problem)
     }
@@ -145,7 +145,25 @@ pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: send](a
         return Error(Missing("serving startup"))
     }
     let activation: ServingActivation[G, H] = installed_activation()
-    serve_registration(take activation, take startup, take cfg, take stop, status, errors)
+    serve_registration(take activation, take startup, local_place_run(take cfg),
+        Some(InUnit(take stop)), status, Some(errors))
+}
+
+/// Serve an installed Place over its launcher's Front and lifecycle streams.
+pub fn serve_hosted[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
+    take cfg: HostedConfig[G, H, S, A]) -> Result[(), Exit] waits {
+    hosted_exit(hosted_run(a, take cfg), None)
+}
+
+fn hosted_run[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
+    take cfg: HostedConfig[G, H, S, A]) -> Result[Ended, MainError] waits {
+    let Some(take startup) = serving_startup(a) ?=> Start else {
+        return Error(Start(Missing("serving startup")))
+    }
+    let activation: ServingActivation[G, H] = installed_activation()
+    let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
+    Ok(serve_registration(take activation, take startup, hosted_place_run(take cfg), None, status,
+        None) ?=> Start)
 }
 
 // A Place this Program starts itself (PACK-17 "adopted tables"): its one registration, made
@@ -160,7 +178,7 @@ pub opaque type Activation[G: send, H: shareable + inert + send]: send {
 /// Register `p`'s place once, in this task, for one start of it.
 pub fn activate[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G, H, S,
     A]) -> Activation[G, H] {
-    activate_place(p.place, launch_n_place(p))
+    activate_place(p.place, launch_n_place(p.n_place))
 }
 
 fn activate_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
@@ -289,9 +307,9 @@ fn installed_fenced_attempt[H: shareable + inert + send](handle: u64, ordinal: u
 }
 
 fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
-    take activation: ServingActivation[G, H], take startup: ServingStartup, take cfg: PlaceConfig[G,
-    H, S, A], take stop: Receiver[()], status: Latest[Status], errors: Stderr) -> Result[Ended,
-    StartError] waits {
+    take activation: ServingActivation[G, H], take startup: ServingStartup, take cfg: PlaceRun[G, H,
+    S, A], take stop: Option[StopInput], status: Latest[Status], report: Option[Stderr]) -> Result[
+    Ended, StartError] waits {
     let made = serving_shape(activation)
     let settings = operator.defaults()
     let ServingActivation(place: place, n_place: registered_under, registries: take registries,
@@ -313,11 +331,11 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
     let (take options, _, store_bytes, take follower_plan, (claims, rooms)) = reserve_place_store(
         made, settings, config, n_place, 0u64, true, scoped fn(short: store.Shortage,
         cap: Capacity) -> () waits {
-        report_store_shortage(Some(errors), short, cap)
+        report_store_shortage(report, short, cap)
     })?
-    let result = serve_managed_place(take registries, settings, take config, InUnit(take stop),
-        status, None, None, Some(errors), n_place, take supplied, take options, store_bytes,
-        take follower_plan, claims, rooms, scoped fn(_frame_limit: u64) {})
+    let result = serve_managed_place(take registries, settings, take config, take stop, status,
+        None, None, report, n_place, take supplied, take options, store_bytes, take follower_plan,
+        claims, rooms, scoped fn(_frame_limit: u64) {})
     match take result {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
         take answer => take answer,
@@ -509,7 +527,7 @@ pub fn operate[G: send, H: shareable + inert + send, S: send, A: send](take p: P
     A], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[
     Phase]]]) -> Result[Ended, StartError] waits {
     let mut made = activate(p)
-    let held = launch_n_place(p)
+    let held = launch_n_place(p.n_place)
     let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
         None, None, held, operator.defaults())
     release_activation(take made)

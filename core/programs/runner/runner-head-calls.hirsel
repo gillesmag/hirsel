@@ -92,7 +92,10 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
             span = open_span(hd.tel.t, at, WIRE_CALL)
             let reply_max = hd.r.t.rows[option.unwrap(ordinal)].reply_max
             let plan = store.Plan(n_e: n, s_e: s, reply_max: reply_max - DONE_POSITION_BYTES,
-                trace: Some(std.telemetry.scope(hd.tel.t, Some(at))))
+                trace: match hd.tel.t {
+                Some(sink) => Some(std.telemetry.scope(sink, Some(at))),
+                None => None,
+            })
             let handles = arc.share(hd.h)
             let sent_by = reply_session(hd.r, q.origin)
             Ran(store.serve_draft_scoped(mut hd.db, take complete, plan, scoped fn(
@@ -139,8 +142,8 @@ fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         },
         Ok(Parked(take parked_call)) => {
             note_park(span, CALL_PARK, facts)
-            list.push(mut hd.parked, ParkedCall(req: take q, served: take parked_call,
-                span: take span, facts))
+            list.push(mut hd.parked,
+                ParkedCall(req: take q, served: take parked_call, span: take span, facts))
         },
         Error(Before(Full(_), _)) => {
             refuse_admitted(mut hd, take q, Overloaded)?
@@ -350,8 +353,8 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         hd.last = Some(written)
     }
     let answer = match take origin {
-        Wire(take credit) => CallAnswer(owner, LocalDelivery(id, Immediate(take outcome),
-            take credit)),
+        Wire(take credit) => CallAnswer(owner,
+            LocalDelivery(id, Immediate(take outcome), take credit)),
         Hooked(take item) => {
             let (take credit, _) = box.unbox(take item)
             CallAnswer(owner, LocalDelivery(id, Immediate(take outcome), take credit))
@@ -511,8 +514,8 @@ fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take m
                 }
                 note_port(mut hd.ports, owner, to, req.live)
                 if hold && !closed {
-                    list.push(mut hd.waiting, Waiting(req: take req, parked: false,
-                        held_by_pause: true))
+                    list.push(mut hd.waiting,
+                        Waiting(req: take req, parked: false, held_by_pause: true))
                 } else {
                     route_admission(mut hd, take req, closed)?
                 }

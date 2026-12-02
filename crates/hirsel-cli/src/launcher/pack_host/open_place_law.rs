@@ -1,0 +1,313 @@
+use super::super::session::{HostCommand, HostReply, Role, tests::serve_fixture};
+use super::retirement_law::{notice, order, reply};
+use super::*;
+use crate::launcher::admit::check_open_place_grants;
+use crate::launcher::session::Failure;
+use hirsel_core_driver::native::recipe_build::{packed_module, parse_root};
+use hirsel_core_driver::native::recipe_grants::grant_units;
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::fd::AsRawFd;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+#[test]
+fn packed_open_place_serves_with_store_authority_only() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let compiler = repo.join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
+    let work = tempfile::tempdir().unwrap();
+    let artifacts = match std::env::var_os("HIRSEL_PACKED_TEST_ARTIFACTS") {
+        Some(path) => tempfile::tempdir_in(path),
+        None => tempfile::tempdir(),
+    }
+    .unwrap();
+    let dir = artifacts.path();
+    let code = dir.join("code");
+    let module = dir.join("place.mod");
+    let compiler_store = work.path().join("compiler-store");
+    let libraries = dir.join("libraries");
+    let workspace = libraries.join("programs");
+    let sources = workspace.join("place");
+    fs::create_dir_all(&sources).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    for lib in ["core", "std"] {
+        std::os::unix::fs::symlink(repo.join("core").join(lib), libraries.join(lib)).unwrap();
+    }
+    for package in ["runner", "store"] {
+        let path = workspace.join(package);
+        fs::create_dir(&path).unwrap();
+        let package_sources = repo.join("core/programs").join(package);
+        let manifest = fs::read_to_string(package_sources.join("hirsel.hcfg")).unwrap();
+        let (production, _) = manifest.split_once("    tests: Some(Tests(").unwrap();
+        fs::write(path.join("hirsel.hcfg"), format!("{production})\n")).unwrap();
+        for entry in fs::read_dir(&package_sources).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().extension().is_some_and(|ext| ext == "hirsel") {
+                fs::copy(entry.path(), path.join(entry.file_name())).unwrap();
+            }
+        }
+        let observe = package_sources.join("observe");
+        if observe.is_dir() {
+            let target = path.join("observe");
+            fs::create_dir(&target).unwrap();
+            for entry in fs::read_dir(observe).unwrap() {
+                let entry = entry.unwrap();
+                if entry.path().extension().is_some_and(|ext| ext == "hirsel") {
+                    fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
+                }
+            }
+        }
+    }
+    fs::write(
+        workspace.join("hirsel.hcfg"),
+        "pkg_v1.Workspace(members: [\"place\", \"runner\", \"store\"])\n",
+    )
+    .unwrap();
+    fs::write(
+        sources.join("hirsel.hcfg"),
+        include_str!("../../testdata/hosted_open_place/hirsel.hcfg"),
+    )
+    .unwrap();
+    fs::write(
+        sources.join("main.hirsel"),
+        include_str!("../../testdata/hosted_open_place/main.hirsel"),
+    )
+    .unwrap();
+    let build = Command::new(&compiler)
+        .arg("build")
+        .arg(&sources)
+        .arg("--libraries")
+        .arg(&libraries)
+        .args([
+            "--source-core",
+            "--backend",
+            "cranelift",
+            "--emit",
+            "recipe",
+            "--set",
+            "place.n_place=16777216",
+        ])
+        .arg("--code-store")
+        .arg(&code)
+        .arg("--store")
+        .arg(&compiler_store)
+        .env("XDG_CACHE_HOME", work.path().join("cache"))
+        .env("XDG_DATA_HOME", work.path().join("data"))
+        .env("HIRSEL_MEMORY_LIMIT", "2G")
+        .env("HIRSEL_JOBS", "1")
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}: {}",
+        build.status,
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let root = parse_root(std::str::from_utf8(&build.stdout).unwrap().trim()).unwrap();
+    fs::remove_dir_all(compiler_store).unwrap();
+    let compiler = hirsel_compiler_id::IDENTITY;
+    let n_place = {
+        let (release, plan) = admit_packed(compiler, &code, root).unwrap();
+        let grants = grant_units(release.recipe());
+        assert_eq!(
+            grants,
+            BTreeSet::from(["Clock", "Dir=.", "Random", "Tasks"].map(String::from))
+        );
+        let bindings: Vec<_> = grants.into_iter().collect();
+        let requested = ["Clock", "Random", "Tasks"].map(String::from);
+        check_open_place_grants(&requested, &bindings, &plan.directories).unwrap();
+        assert!(matches!(
+            check_open_place_grants(&requested[..2], &bindings, &plan.directories),
+            Err(Failure::Denied(why)) if why == "the template binds Tasks"
+        ));
+        assert!(matches!(
+            check_open_place_grants(&requested, &bindings, &["./other".into()]),
+            Err(Failure::Denied(_))
+        ));
+        release.recipe().launch.n_place
+    };
+    let options = NativeOptions::development(
+        compiler,
+        hirsel_core_driver::host::HOST_TARGET.triple().to_owned(),
+        PathBuf::new(),
+        Link::Driver(PathBuf::new()),
+        module.clone(),
+        dir.join("assembly-store"),
+    );
+    let module = packed_module(
+        &CodeStore::new(&code),
+        root,
+        &local_admission_limits(),
+        &options,
+    )
+    .unwrap()
+    .expect("an open-class Place must assemble a packed module")
+    .executable;
+
+    let store = work.path().join("store");
+    let scratch = work.path().join("scratch");
+    fs::create_dir(&store).unwrap();
+    fs::create_dir(&scratch).unwrap();
+    let (control, mut life) = UnixStream::pair().unwrap();
+    let (front, mut ingress) = UnixStream::pair().unwrap();
+    let (notices, mut launcher) = UnixStream::pair().unwrap();
+    for stream in [&life, &ingress, &launcher] {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+    }
+    let child = Child {
+        group: super::super::laws::group(),
+        role: Role::Serving(1),
+    };
+    let digest = hirsel_mod::digest(&fs::read(&module).unwrap()).0;
+    let mut serve = serve_fixture(0, None);
+    serve.packed_only = true;
+    serve.idle = 60_000;
+    let start = Start {
+        launch: Launch {
+            group: child.group.clone(),
+            assembly: digest.to_vec(),
+            workdir: store.to_str().unwrap().into(),
+            args: Vec::new(),
+            mode: Mode::Serving(1, serve),
+            recording: None,
+        },
+        code,
+        root,
+        module,
+        digest,
+        n_place,
+        scratch,
+        places: false,
+        resolver: None,
+    };
+    HostPool::scope(2, POOL_BYTES, move |pool| {
+        let installer = hirsel_pack::start_serving(hirsel_pack::config(
+            0,
+            hirsel_mod::Mask::PROVIDER,
+            BAND_BYTES,
+            INSTALLED_BYTES,
+            hirsel_compiler::DEFAULT_RETIRED_BYTES,
+        ))
+        .unwrap();
+        let mut host = Host {
+            compiler,
+            pool,
+            installer,
+            board: Arc::new(Mutex::new(Board {
+                notices,
+                places: BTreeMap::new(),
+            })),
+            places: BTreeMap::new(),
+            admitted: None,
+        };
+        ContainedWorker::scope(move |runtime| {
+            order(
+                &mut host,
+                runtime,
+                Order::Start(Box::new(start)),
+                &[control.as_raw_fd(), front.as_raw_fd()],
+            );
+            drop((control, front));
+            assert_eq!(notice(&mut launcher), Notice::Started(child.clone()));
+            let HostReply::Opened(opened) = reply(&mut life) else {
+                panic!("the packed Place did not open its Store");
+            };
+            assert!(opened.version > 0);
+            write_message(&mut life, &HostCommand::StoreAccepted.encode(), &[]).unwrap();
+            check_status(&mut ingress, &opened.release);
+
+            order(&mut host, runtime, Order::Stop(child.clone()), &[]);
+            assert_eq!(notice(&mut launcher), Notice::Drain(child.clone()));
+            write_message(&mut life, &HostCommand::Drain.encode(), &[]).unwrap();
+            assert_eq!(notice(&mut launcher), Notice::Ended(child, Status::Code(0)));
+        })
+        .unwrap();
+    })
+    .unwrap();
+}
+
+/// Send the exchange a launcher Front would send after parsing the HTTP head.
+fn check_status(front: &mut UnixStream, release: &[u8]) {
+    const SESSION: u64 = 1;
+    let (routes, _) = read_message(front).unwrap();
+    let mut routes = Reader::new(&routes);
+    assert_eq!(routes.u32().unwrap(), 0);
+    let mut status_route = None;
+    for key in 0..routes.u32().unwrap() {
+        let (method, path) = (routes.string().unwrap(), routes.string().unwrap());
+        if method == "GET" && path == "/hirsel/status" {
+            status_route = Some(u64::from(key));
+        }
+    }
+    let mut open = Writer::default();
+    open.u32(0);
+    open.u64(SESSION);
+    open.u32(0); // Peer4
+    open.u32(0x7f000001);
+    open.0.extend_from_slice(&12345u16.to_le_bytes());
+    open.bytes(b"GET");
+    open.bytes(b"/hirsel/status");
+    open.option(
+        &Some(status_route.expect("published status route")),
+        |w, key| w.u64(*key),
+    );
+    open.u64(hirsel_host_tools::monotonic_ns().unwrap());
+    open.u32(0); // No trace context.
+    open.u32(0); // No Caller.
+    write_message(front, &open.0, &[]).unwrap();
+
+    let request = b"GET /hirsel/status HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n";
+    let mut sent = 0;
+    let mut response = Vec::new();
+    loop {
+        let (payload, _) = read_message(front).unwrap();
+        let mut frame = Reader::new(&payload);
+        match frame.u32().unwrap() {
+            1 => {
+                assert_eq!(frame.u64().unwrap(), SESSION);
+                let credit = usize::try_from(frame.u64().unwrap()).unwrap();
+                let end = (sent + credit).min(request.len());
+                if end > sent {
+                    let mut chunk = Writer::default();
+                    chunk.u32(1); // Chunk.
+                    chunk.u32(1); // One span.
+                    chunk.u64(SESSION);
+                    chunk.u64((end - sent) as u64);
+                    chunk.bytes(&request[sent..end]);
+                    write_message(front, &chunk.0, &[]).unwrap();
+                    sent = end;
+                }
+            }
+            3 => {
+                let mut bytes = 0usize;
+                for _ in 0..frame.u32().unwrap() {
+                    assert_eq!(frame.u64().unwrap(), SESSION);
+                    bytes += usize::try_from(frame.u64().unwrap()).unwrap();
+                }
+                let data = frame.bytes().unwrap();
+                assert_eq!(data.len(), bytes);
+                response.extend(data);
+                let mut written = Writer::default();
+                written.u32(5); // Written.
+                written.u64(SESSION);
+                written.u64(bytes as u64);
+                write_message(front, &written.0, &[]).unwrap();
+            }
+            4 | 5 | 12 => {
+                assert_eq!(frame.u64().unwrap(), SESSION);
+                break; // Close, Reusable, or ReleaseExchange.
+            }
+            other => panic!("unexpected Front reply {other}"),
+        }
+    }
+    assert_eq!(sent, request.len());
+    let response = String::from_utf8(response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    let (_, body) = response.split_once("\r\n\r\n").unwrap();
+    let status: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(status["phase"], "ready");
+    assert_eq!(status["release"], hirsel_core_ids::hex::encode(release));
+}

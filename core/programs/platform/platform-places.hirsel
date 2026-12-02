@@ -368,8 +368,8 @@ fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, take fram
                 }
                 take reply
             } else if let AskKeyed(key, KeyUpgrade(fates)) = f.ask {
-                let Some(take reply) = upgrade_asked(mut h, class, row, c, n, field_bytes(f.raw,
-                    key), field_bytes(f.raw, fates), f, mut out) else {
+                let Some(take reply) = upgrade_asked(mut h, class, row, c, n,
+                    field_bytes(f.raw, key), field_bytes(f.raw, fates), f, mut out) else {
                     return
                 }
                 take reply
@@ -536,8 +536,8 @@ fn publish_tree(raw: Bytes, policy: Policy, allowed: List[String]) -> Result[lau
         if content_bytes > policy.source_bytes {
             return Error(publish_full(5u8, policy.source_bytes))
         }
-        list.push(mut files, places.TreeFile(path: string.from(path), content: clone(field_bytes(
-            raw, content))))
+        list.push(mut files,
+            places.TreeFile(path: string.from(path), content: clone(field_bytes(raw, content))))
     }
     if at != list.len(raw) {
         return Error(publish_text(9u8, invalid))
@@ -624,7 +624,7 @@ fn template_touch(mut row: ClassRow, at: u64) {
 
 fn template_allowed(template: HeldTemplate, grants: List[String], roots: List[Bytes]) -> bool {
     list.all(template.grants, fn(g: String) -> bool {
-        list.any(grants, fn(allowed: String) -> bool {
+        g == "Dir=." || list.any(grants, fn(allowed: String) -> bool {
             g == allowed
         })
     }) && list.all(template.roots, fn(root: Bytes) -> bool {
@@ -666,7 +666,7 @@ fn charge_deploy(mut h: Host, tenant: String) -> Result[(), Refused] waits {
                 return Error(Full(DeployRate))
             }
             u.deploy_calls += 1u64
-            st(store.put(mut tx, env.0 .usage, env.1, u))
+            st(store.put(mut tx, env.0.usage, env.1, u))
         })
     }
     decided(mut h, take made)
@@ -684,9 +684,10 @@ fn cached_publication(mut h: Host, class: ClassId, row: ClassRow, tree: Bytes) -
         template_touch(mut saved, i)
         let made = {
             let t = view h.t
-            store.run(mut h.db, None, (store.copy_env(t), store.copy_env(class), store.copy_env(
-                saved)), fn(mut tx, env) -> Result[(), Refused] {
-                st(store.put(mut tx, env.0 .classes, env.1, clone(env.2)))
+            store.run(mut h.db, None,
+                (store.copy_env(t), store.copy_env(class), store.copy_env(saved)), fn(mut tx,
+                env) -> Result[(), Refused] {
+                st(store.put(mut tx, env.0.classes, env.1, clone(env.2)))
             })
         }
         decided(mut h, take made)?
@@ -752,10 +753,10 @@ fn publish_ask(mut h: Host, class: ClassId, hub: GroupRow, child: launcher.Child
         tree: hash, stage: Checking, calls: take calls, deadline: deadline))
     let limits = launcher.PublishLimits(cpu_seconds: h.policy.place_publish_cpu_seconds,
         memory_bytes: h.policy.place_publish_memory_bytes, wall_ms: h.policy.place_publish_wall_ms)
-    list.push(mut out, Admit(clone(child.group), attempt, HubSource(take encoded,
-        h.policy.place_image_bytes), launcher.Approvals(recording: false, foreign: list.new(),
-        exec: list.new(), workdir: string.from(hub.workdir), old: None, packages: clone(
-        line.package_roots), publish: Some(limits)), deadline))
+    list.push(mut out, Admit(clone(child.group), attempt,
+        HubSource(take encoded, h.policy.place_image_bytes), launcher.Approvals(recording: false,
+        foreign: list.new(), exec: list.new(), workdir: string.from(hub.workdir), old: None,
+        packages: clone(line.package_roots), publish: Some(limits)), deadline))
     None
 }
 

@@ -2640,7 +2640,7 @@ The preview shows it as one grant line of the Hub:
   `places.Seed`, as every class child does. The list is closed, so a capability added to
   the language is outside it until this rule names it.
 - **The grants are a ceiling.** A template's recipe may bind fewer grants than the line
-  states and never one the line does not state.
+  states, plus one `Dir(".")` for the child's own Store directory.
 - **Packed serving.** A template of an open class serves only in the packed executor.
   No published code serves as an OS process. Build, law gate and describe run as bounded
   admission children without serving grants. The law gate uses its test grant allow list.

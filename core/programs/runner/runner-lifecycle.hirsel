@@ -20,8 +20,9 @@ pub fn call_session(tx: store.Tx) -> Option[SessionId] {
 
 fn bind_session(mut tx: store.Tx, sent_by: Option[SessionId]) {
     if let Some(id) = sent_by {
-        store.bind_sent_by(mut tx, store.CallId(store: store.StoreId(hi: id.store_hi,
-            lo: id.store_lo), branch: id.branch, version: id.version))
+        store.bind_sent_by(mut tx, store.CallId(
+            store: store.StoreId(hi: id.store_hi, lo: id.store_lo), branch: id.branch,
+            version: id.version))
     }
 }
 
@@ -29,7 +30,7 @@ fn bind_session(mut tx: store.Tx, sent_by: Option[SessionId]) {
 fn reply_session[G: send, H: shareable + inert + send](r: Registry[G, H], from: Origin) -> Option[
     SessionId] {
     match from {
-        Hooked(item) => hooked_session(r, Some(item.1 .id)),
+        Hooked(item) => hooked_session(r, Some(item.1.id)),
         Relayed(recipient) => hooked_session(r, recipient.session),
         Wire(_) => None,
     }
@@ -203,8 +204,8 @@ fn session_contracts[G: send, H: shareable + inert + send](reg: Registry[G, H]) 
             list.push(mut records, hook_contract(Connect, connect.run, connect.n, connect.s))
         }
         if let Some(disconnect) = hooks.disconnect {
-            list.push(mut records, hook_contract(Disconnect, disconnect.run, disconnect.n,
-                disconnect.s))
+            list.push(mut records,
+                hook_contract(Disconnect, disconnect.run, disconnect.n, disconnect.s))
         }
     }
     take records
@@ -371,9 +372,9 @@ fn admission_owner(take owner: AdmissionOwner) waits {
             owner.slot_limit {
             pending += 1u64
             live += 1u64
-            Some(SessionCapacity(opening: Some(result.unwrap(SessionCredit(returned: channel.sender(
-                binding_to)))), live: result.unwrap(SessionCredit(returned: channel.sender(
-                live_to)))))
+            Some(SessionCapacity(
+                opening: Some(result.unwrap(SessionCredit(returned: channel.sender(binding_to)))),
+                live: result.unwrap(SessionCredit(returned: channel.sender(live_to)))))
         } else {
             None
         }
@@ -382,16 +383,17 @@ fn admission_owner(take owner: AdmissionOwner) waits {
 }
 
 fn admission_task_bytes(slot_limit: u64) -> u64 {
-    4096u64 + option.unwrap(charge.channel(bytes[()], slot_limit)) + option.unwrap(charge.channel(
-        bytes[()], order.min(SESSION_BURST, slot_limit)))
+    4096u64 + option.unwrap(charge.channel(bytes[()], slot_limit)) + option.unwrap(
+        charge.channel(bytes[()], order.min(SESSION_BURST, slot_limit)))
 }
 
 fn start_admission_owner(tasks: Tasks, time: Clock, slot_limit: u64) -> (Sender[AdmissionAsk], Task[
     ()]) {
-    let (to, requests): (Sender[AdmissionAsk], Receiver[AdmissionAsk]) = channel.new(order.min(
-        SESSION_BURST, slot_limit))
-    let driver = task.spawn(tasks, bytes admission_task_bytes(slot_limit), AdmissionOwner(
-        requests: take requests, clock: time, slot_limit: slot_limit), admission_owner)
+    let (to, requests): (Sender[AdmissionAsk], Receiver[AdmissionAsk]) = channel.new(
+        order.min(SESSION_BURST, slot_limit))
+    let driver = task.spawn(tasks, bytes admission_task_bytes(slot_limit),
+        AdmissionOwner(requests: take requests, clock: time, slot_limit: slot_limit),
+        admission_owner)
     (take to, take driver)
 }
 
@@ -491,8 +493,8 @@ fn finish_session_owner(mut state: SessionOwners, owner: u64, reason: CloseCause
             if let Error(Closed) = channel.try_receive(work) {
                 send_session_close(state, id, reason, owner, supervisor)
             } else {
-                let request = SessionClose(id, cause: reason, owner, supervisor: channel.sender(
-                    supervisor))
+                let request = SessionClose(id, cause: reason, owner,
+                    supervisor: channel.sender(supervisor))
                 let job = (take work, channel.sender(state.head), take request)
                 let task_handle = task.spawn(state.tasks, bytes 512u64, take job,
                     finish_session_work)
@@ -859,24 +861,35 @@ fn finish_hosted(take task_handle: Task[()], take ended: Result[Ended, MainError
     let mut waiting = take task_handle
     task.cancel(mut waiting)
     let _ = task.join(take waiting)
+    hosted_exit(take ended, Some(errors))
+}
+
+fn hosted_exit(take ended: Result[Ended, MainError], errors: Option[Stderr]) -> Result[(),
+    Exit] waits {
     let full = Exit(status: 1u8)
     match take ended {
         Ok(Stopped(_)) => Ok(()),
         Ok(Unstarted) => Ok(()),
         Ok(Forced(count)) => {
-            let mut line = string.from("place: forced at the drain deadline, ")
-            string.push(mut line, "\(count) sends abandoned\n")
-            let _ = stderr.write(errors, line)
+            if let Some(err) = errors {
+                let mut line = string.from("place: forced at the drain deadline, ")
+                string.push(mut line, "\(count) sends abandoned\n")
+                let _ = stderr.write(err, line)
+            }
             Error(full)
         },
         Ok(Deposed(pair, _)) => {
-            let _ = stderr.write(errors, deposed_line(pair))
+            if let Some(err) = errors {
+                let _ = stderr.write(err, deposed_line(pair))
+            }
             Error(full)
         },
         Error(Start(problem)) => {
-            let mut line = start_text(problem)
-            string.push(mut line, "\n")
-            let _ = stderr.write(errors, line)
+            if let Some(err) = errors {
+                let mut line = start_text(problem)
+                string.push(mut line, "\n")
+                let _ = stderr.write(err, line)
+            }
             Error(full)
         },
         Error(Usage(exit)) => Error(exit),

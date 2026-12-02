@@ -37,6 +37,24 @@ pub(super) struct Hub<'a> {
 
 pub(in crate::launcher) type Image = (u64, u64, Vec<u8>);
 
+pub(in crate::launcher) fn check_grants(
+    requested: &[String],
+    bindings: &[String],
+    directories: &[String],
+) -> Result<(), Failure> {
+    if !directories.is_empty() && directories != ["."] {
+        return Err(Failure::Denied(
+            "the template may bind only its own Store directory, Dir=.".into(),
+        ));
+    }
+    for bind in bindings {
+        if bind != "Dir=." && !requested.contains(bind) {
+            return Err(Failure::Denied(format!("the template binds {bind}")));
+        }
+    }
+    Ok(())
+}
+
 impl Hub<'_> {
     pub(super) fn check(
         &self,
@@ -55,11 +73,6 @@ impl Hub<'_> {
         {
             return Err(Failure::Denied("the template requests Exec".into()));
         }
-        for bind in bindings {
-            if !self.requested.contains(bind) {
-                return Err(Failure::Denied(format!("the template binds {bind}")));
-            }
-        }
         let options = NativeOptions::development(
             self.compiler,
             recipe.launch.target.clone(),
@@ -71,6 +84,7 @@ impl Hub<'_> {
         let (plan, executor) = release
             .serving_plan(&options)
             .map_err(|why| Failure::Denied(crate::toolchain::diagnostic(&why)))?;
+        check_grants(&self.requested, bindings, &plan.directories)?;
         if let Some(param) = plan
             .parameters
             .iter()

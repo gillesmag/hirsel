@@ -128,6 +128,7 @@ impl Wire for HostCommand {
                 }
                 w.bytes(frame);
             }
+            Self::Drain => w.u32(12),
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -176,6 +177,7 @@ impl Wire for HostCommand {
                 },
                 r.bytes()?,
             ),
+            12 => Self::Drain,
             _ => return Err(malformed("host command tag")),
         })
     }

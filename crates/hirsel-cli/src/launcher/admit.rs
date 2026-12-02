@@ -471,6 +471,9 @@ mod open_publish;
 pub(crate) mod protocol;
 pub(super) use open_publish::source;
 
+#[cfg(test)]
+pub(super) use open_publish::check_grants as check_open_place_grants;
+
 #[path = "envelope.rs"]
 mod envelope;
 pub(crate) use envelope::{launcher_envelope, read_envelope, write_envelope};

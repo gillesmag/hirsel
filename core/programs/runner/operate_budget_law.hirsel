@@ -108,12 +108,21 @@ fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: St
     take config
 }
 
+fn reserve_local_store[G: send, H: shareable + inert + send, S: send, A: send](made: Shape[G],
+    settings: operator.BoundPlace, p: PlaceConfig[G, H, S, A], n_place: u64, held: u64,
+    opening: bool, report: scoped fn(store.Shortage, Capacity) -> () waits) -> Result[(
+    store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
+    reserve_store(made, settings, p.backing, p.clock, p.sizes, p.session, p.grants, p.wire, p.http,
+        p.max_sessions, p.publisher_bytes, listen_sockets(p.listen), !none(p.startup), n_place,
+        held, opening, report)
+}
+
 // The Store a launch of `p` would size when its own task registers the place.
 fn place_store[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G, H, S,
     A]) -> Result[(store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)),
     StartError] waits {
-    let n_place = launch_n_place(p)
-    reserve_place_store(shape_of(placed(p.place, n_place)), operator.defaults(), p, n_place,
+    let n_place = launch_n_place(p.n_place)
+    reserve_local_store(shape_of(placed(p.place, n_place)), operator.defaults(), p, n_place,
         n_place, false, scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
         report_store_shortage(None, short, cap)
     })
@@ -322,11 +331,12 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net, Telemetr
 }
 
 fn default_disk_share_with_room(config: PlaceConfig[(), (), (), ()], available: u64) -> u64 waits {
-    let made = shape_of(placed(config.place, launch_n_place(config)))
+    let made = shape_of(placed(config.place, launch_n_place(config.n_place)))
     result.unwrap(bound bytes available {
-        let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(made,
-            operator.defaults(), config, launch_n_place(config), launch_n_place(config), true,
-            scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
+        let (take opening, _, _, _, _) = result.unwrap(reserve_local_store(made,
+            operator.defaults(), config, launch_n_place(config.n_place),
+            launch_n_place(config.n_place), true, scoped fn(short: store.Shortage, cap: Capacity) ->
+            () waits {
             report_store_shortage(None, short, cap)
         }))
         opening.share
@@ -563,10 +573,10 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
             fail(take text)
         },
     }
-    let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(
-        shape_of(placed(cfg.place, launch_n_place(cfg))), operator.defaults(), cfg,
-        launch_n_place(cfg), launch_n_place(cfg), true, scoped fn(short: store.Shortage,
-        cap: Capacity) -> () waits {
+    let (take opening, _, _, _, _) = result.unwrap(reserve_local_store(
+        shape_of(placed(cfg.place, launch_n_place(cfg.n_place))), operator.defaults(), cfg,
+        launch_n_place(cfg.n_place), launch_n_place(cfg.n_place), true, scoped fn(
+        short: store.Shortage, cap: Capacity) -> () waits {
         report_store_shortage(None, short, cap)
     }))
     let opened = result.unwrap(store.open(tasks, directory, c, r, opening))

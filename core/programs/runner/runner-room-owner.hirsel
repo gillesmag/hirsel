@@ -11,7 +11,7 @@ type RoomLink: send {
     live_limit: u64,
     hooks: fn() -> RoomHooks,
     // The Place's sink, for `room.drop`.
-    t: Telemetry,
+    t: Option[Telemetry],
 }
 
 resource type RoomLease: send {
@@ -87,12 +87,12 @@ fn room_owner(take link: RoomLink, id: RoomSession, owner: WirePort) -> Result[R
         list.push(mut messages, box.new(RoomMsgBlock(instance: 0u64, admission: 0u64,
             member_epoch: 0u32, publish_epoch: 0u32, to: 0u32, len: 0u32, data: take data)))
     }
-    let desk = RoomDesk(session: id, grants: latest.handle(grants), out: take out, owner: copy_port(
-        owner), wake: Some(RoomBell(marker: 0u8)), posted: false, ring: Some(room_ring(
-        link.policy.ring_bytes)), free: take free, seats: take seats, cursor: 0u64, serial: 0u64,
-        due: false)
-    let lease = RoomLease(relay: channel.sender(link.relay), id, gone: Some(RoomGoneToken(
-        marker: 0u8))) ?=> |(cap, _)| cap
+    let desk = RoomDesk(session: id, grants: latest.handle(grants), out: take out,
+        owner: copy_port(owner), wake: Some(RoomBell(marker: 0u8)), posted: false,
+        ring: Some(room_ring(link.policy.ring_bytes)), free: take free, seats: take seats,
+        cursor: 0u64, serial: 0u64, due: false)
+    let lease = RoomLease(relay: channel.sender(link.relay), id,
+        gone: Some(RoomGoneToken(marker: 0u8))) ?=> |(cap, _)| cap
     let fills: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
     let _ = channel.try_send(link.relay, Desk(box.new(take desk)))
     Ok(RoomOwner(link: take link, lease: take lease, grants: take grants, inbox: take inbox, id,
@@ -490,9 +490,9 @@ fn room_owner_frame(mut owner: RoomOwner) -> Option[Box[RoomLiveBuffer]] {
 }
 
 fn copy_room_link(link: RoomLink) -> RoomLink {
-    RoomLink(policy: link.policy, relay: channel.sender(link.relay), round_read: latest.handle(
-        link.round_read), max_message: link.max_message, live_limit: link.live_limit,
-        hooks: link.hooks, t: link.t)
+    RoomLink(policy: link.policy, relay: channel.sender(link.relay),
+        round_read: latest.handle(link.round_read), max_message: link.max_message,
+        live_limit: link.live_limit, hooks: link.hooks, t: link.t)
 }
 
 fn wire_room_open(hooks: RoomHooks, take link: RoomLink, id: RoomSession, owner: WirePort) ->
@@ -512,16 +512,16 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
             return Ok(())
         }
         let owner = wire_me(s)
-        let id = RoomSession(low: list.word_le(s.seat.anonymous.subject, 0u64), high: list.word_le(
-            s.seat.anonymous.subject, 8u64))
+        let id = RoomSession(low: list.word_le(s.seat.anonymous.subject, 0u64),
+            high: list.word_le(s.seat.anonymous.subject, 8u64))
         let hooks = (link.hooks)()
         match wire_room_open(hooks, take link, id, owner) {
             Ok(take room_owner_state) => {
                 work.state.retained.rooms = Some(take room_owner_state)
             },
             Error(cap) => {
-                wire_end(mut s, mut work.state.writes.output, sub, Refused(Budget(capacity_room(
-                    cap))));
+                wire_end(mut s, mut work.state.writes.output, sub,
+                    Refused(Budget(capacity_room(cap))));
                 return Ok(())
             },
         }

@@ -35,8 +35,8 @@ fn depose(mut serving: Option[Task[()]], hosting: Option[HostControl], actual: s
         let _ = task.cancel_join(take handle)
     }
     if let Some(host) = hosting {
-        let _ = channel.send(host.answer, PlaceDeposed(actual.epoch, clone(actual.holder), clone(
-            origin)))
+        let _ = channel.send(host.answer,
+            PlaceDeposed(actual.epoch, clone(actual.holder), clone(origin)))
         if let Ok(()) = channel.receive(host.sent) {}
     }
 }
@@ -226,6 +226,158 @@ fn host_refusal(why: store.DeployError) -> String {
     }
 }
 
+pub type ExportCommand: send {
+    scratch: Dir,
+    attempt: Bytes,
+    retry: bool,
+    answer: Sender[Result[store.ExportCopy, store.DeployError]],
+}
+
+pub type ReserveImport: send {
+    checked: store.ValidatedImport,
+    image: Bytes,
+    fates: Settlement,
+    answer: Sender[Result[store.ImportWork, store.DeployError]]
+}
+
+pub type KeepImport: send {
+    built: store.Imported,
+    answer: Sender[Result[Inline[u8, 32], store.DeployError]]
+}
+
+type HostControl {
+    answer: Sender[HostReply],
+    sent: Receiver[()],
+    reading: Task[()],
+    writing: Task[bool],
+    ack: Sender[u64],
+    acknowledging: Task[()],
+}
+
+type HostReader: send {
+    input: ReadHalf,
+    to_head: Sender[HeadInput],
+    life: Sender[LifeEvent],
+    answer: Sender[HostReply],
+    scratch: Dir,
+    clock: Clock,
+    maximum: u64,
+    lifecycle_stop: bool,
+}
+
+type HostWriter: send {
+    output: WriteHalf,
+    responses: Receiver[HostReply],
+    sent: Sender[()]
+}
+
+fn host_reader(take reader: HostReader) -> () waits {
+    let HostReader(input: take socket, to_head: take head, life: take life, answer: take answer,
+        scratch: scratch, clock: clock, maximum: maximum, lifecycle_stop: lifecycle_stop) =
+        take reader
+    let mut input = take socket
+    let mut exported: Option[store.Exported] = None
+    // Held from a stage's durable answer until the host reports its publication.
+    let mut publishing: Option[Sender[()]] = None
+    let mut accepted = false
+    while let Some(take request) = read_control(mut input, maximum) {
+        if let HostDrain = request {
+            let _ = channel.send(life, StopRequested(true))
+            continue
+        }
+        if let HostStoreAccepted = request {
+            if !accepted {
+                let (done, ready): (Sender[()], Receiver[()]) = channel.new(1u64)
+                if let Error(_) = channel.send(life, StoreAccepted(take done)) {
+                    return
+                }
+                if let Error(_) = channel.receive(ready) {
+                    return
+                }
+                accepted = true
+            }
+            continue
+        }
+        if !accepted {
+            let _ = channel.send(answer, PlaceRefused("Store acceptance required"))
+            continue
+        }
+        let host_result: HostReply = match take request {
+            HostExport(attempt, retry) => match host_export(head, scratch, attempt, retry) {
+                Ok(take found) => {
+                    let version = found.stamp.head
+                    let name: String = clone(found.name)
+                    exported = Some(take found)
+                    PlaceExported(version, take name)
+                },
+                Error(why) => PlaceRefused(host_refusal(why)),
+            },
+            HostImport(description, release, digest, fates) => match exported {
+                Some(info) => match host_import(head, info, description, release, digest, fates) {
+                    Ok((take hash, take migration)) => PlaceImported(take hash, take migration),
+                    Error(why) => PlaceRefused(host_refusal(why)),
+                },
+                None => PlaceRefused("ExportMismatch"),
+            },
+            HostCutover(attempt, digest, max_pause_ms, retry) => {
+                let deadline = if retry {
+                    0u64
+                } else {
+                    std.clock.deadline_after_ms(host.mono_ns(clock), max_pause_ms)
+                }
+                let _ = replace(mut exported, None)
+                host_cutover(head, attempt, digest, deadline)
+            },
+            HostStoreAccepted => continue,
+            HostDrain => continue,
+            HostBackup(attempt) => host_backup(head, scratch, attempt),
+            HostSnapshot => host_snapshot(head),
+            HostDesk(ask, asker, pin, frame) => host_desk(head, ask, asker, pin, frame),
+            HostDeskTimeline(budget) => {
+                desk_set_timeline(head, budget)
+                continue
+            },
+            HostDeskAt(ask, asker, pin, target, frame) => host_desk_at(head, ask, asker, pin,
+                target, frame),
+            HostStage(revision, digest, target, store_hi, store_lo, activation, predecessor,
+                pause_ms) => match host_stage_command(life, revision, digest, target, store_hi,
+                store_lo, activation, predecessor, pause_ms, mut publishing) {
+                Some(take staged) => take staged,
+                None => return,
+            },
+            HostPublished => {
+                if let Some(take publish_to) = replace(mut publishing, None) {
+                    let _ = channel.send(publish_to, ())
+                }
+                continue
+            },
+            HostAbort(attempt, retry_of) => {
+                let releasing = match exported {
+                    Some(held) => abort_matches(held.stamp.attempt, attempt, retry_of),
+                    None => false,
+                }
+                if releasing {
+                    let _ = replace(mut exported, None)
+                }
+                let aborted = host_head(head, scoped fn(take done: Sender[()]) -> Result[HeadInput,
+                    Capacity] {
+                    Ok(AbortCutover(clone(attempt), clone(retry_of), take done))
+                })
+                if let None = aborted {
+                    return
+                }
+                PlaceAborted
+            },
+        }
+        if let Error(_) = channel.send(answer, take host_result) {
+            return
+        }
+    }
+    if lifecycle_stop {
+        let _ = channel.send(life, StopRequested(false))
+    }
+}
+
 fn finish_wake(take host: HostControl, due: Option[u64]) -> Result[(), StartError] waits {
     let HostControl(answer: take answer, writing: take writer, ..) = take host
     if let Error(_) = channel.send(answer, WakeReport(due)) {
@@ -258,19 +410,20 @@ fn host_writer(take writer: HostWriter) -> bool waits {
 }
 
 fn start_host_control(take startup: Option[LifecycleStartup], tasks: Tasks, clock: Clock,
-    n_place: u64, to_head: Sender[HeadInput], life: Sender[LifeEvent]) -> Result[Option[
-    HostControl], StartError] {
+    n_place: u64, to_head: Sender[HeadInput], life: Sender[LifeEvent], lifecycle_stop: bool) ->
+    Result[Option[HostControl], StartError] {
     let Some(LifecycleStartup(stream: take control, scratch)) = take startup else {
         return Ok(None)
     }
     let (take input, take output) = net.split(take control)
     let (answer, responses): (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
     let (notice, sent): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let writer = task.spawn(tasks, bytes HOST_WRITER_BYTES, HostWriter(output: take output,
-        responses: take responses, sent: take notice), host_writer)
+    let writer = task.spawn(tasks, bytes HOST_WRITER_BYTES,
+        HostWriter(output: take output, responses: take responses, sent: take notice), host_writer)
     let reader = task.spawn(tasks, bytes n_place, HostReader(input: take input,
         to_head: channel.sender(to_head), life: channel.sender(life), answer: channel.sender(
-        answer), scratch: scratch, clock: clock, maximum: n_place), host_reader)
+        answer), scratch: scratch, clock: clock, maximum: n_place, lifecycle_stop: lifecycle_stop),
+        host_reader)
     let (ack, take first_write): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let request = (take first_write, channel.sender(answer))
     let acknowledging = task.spawn(tasks, bytes HOST_ACK_BYTES, take request, forward_first_write)
@@ -328,7 +481,7 @@ fn host_cut_request(attempt: Bytes, digest: Bytes, deadline: u64) -> Option[stor
     if list.len(attempt) != 16u64 || list.len(digest) != 32u64 {
         return None
     }
-    let mut hash: Inline[u8, 32] =[0u8; 32]
+    let mut hash: Inline[u8, 32] = [0u8; 32]
     for i in 0u64 .. 32u64 {
         hash[i] = digest[i]
     }
@@ -358,6 +511,7 @@ pub type HostCommand: codec + send =
     | HostDesk(u64, DeskAsker, u64, Bytes)
     | HostDeskTimeline(u64)
     | HostDeskAt(u64, DeskAsker, u64, store.DeskTarget, Bytes)
+    | HostDrain
 
 fn host_stage_command(life: Sender[LifeEvent], revision: Bytes, digest: Bytes, target: String,
     store_hi: u64, store_lo: u64, activation: u64, predecessor: Bytes, pause_ms: u64,

@@ -55,3 +55,91 @@ fn store_config[G: send, H: shareable + inert + send, A: send](take setup: Place
     PlaceConfig[G, H, (), A] {
     place_config(take setup, None, None)
 }
+
+/// A Place whose Front and lifecycle streams come from its launcher.
+pub type HostedConfig[G: send, H: shareable + inert + send, S: send, A: send]: send {
+    directory: Dir,
+    sizes: store.Settings,
+    selection: Selection,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    session: WireConfig,
+    /// Maximum admitted session rows, including pending handshakes and disconnect cleanup. Pending obligations retain their admission slots.
+    max_sessions: u64,
+    proxies: List[std.net.Prefix],
+    publisher_bytes: Option[u64],
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    stop: Stop,
+    wire: Option[Wire[G]],
+    grants: Option[Grants[G, H, S]],
+    triggers: Option[TriggerConfig],
+    idle: Option[u64],
+    /// App HTTP routes on the launcher's Front. None serves only the Wire.
+    http: Option[PlaceHttp[G, H, A]],
+    /// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members").
+    members: Option[LocalMembers[G, H]],
+}
+
+type PlaceRun[G: send, H: shareable + inert + send, S: send, A: send]: send {
+    startup: Option[ServingStartup],
+    backing: Backing,
+    check_seat: Option[fn(Backing) -> Result[(), StartError]],
+    sizes: store.Settings,
+    selection: Selection,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    session: WireConfig,
+    /// Maximum admitted session rows, including pending handshakes and disconnect cleanup. Pending obligations retain their admission slots.
+    max_sessions: u64,
+    proxies: List[std.net.Prefix],
+    publisher_bytes: Option[u64],
+    /// Selects the generation's Front ingress. The Front takes the TCP listener or admits local opens. Both reach the Place over one multiplexed connection.
+    listen: Option[Listen],
+    net: Option[Net],
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    /// The Place's telemetry sink; the Runner reaches the same points with or without a reader.
+    telemetry: Option[Telemetry],
+    stop: Stop,
+    wire: Option[Wire[G]],
+    grants: Option[Grants[G, H, S]],
+    triggers: Option[TriggerConfig],
+    idle: Option[u64],
+    /// App HTTP routes on the Place's own listener. None serves only the Wire.
+    http: Option[PlaceHttp[G, H, A]],
+    /// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members").
+    members: Option[LocalMembers[G, H]],
+}
+
+fn local_place_run[G: send, H: shareable + inert + send, S: send, A: send](take config: PlaceConfig[
+    G, H, S, A]) -> PlaceRun[G, H, S, A] {
+    let PlaceConfig(startup: take startup, backing: take backing, sizes: take sizes,
+        selection: take selection, place, n_place, schema, session: take session, max_sessions,
+        proxies: take proxies, publisher_bytes, listen: take listen, net, tasks, clock, random,
+        telemetry, stop, wire: take served_wire, grants: take grants, triggers: take triggers, idle,
+        http: take http, members: take members) = take config
+    PlaceRun(startup: take startup, backing: take backing, check_seat: Some(check_serving_seat),
+        sizes: take sizes, selection: take selection, place, n_place, schema, session: take session,
+        max_sessions, proxies: take proxies, publisher_bytes, listen: Some(take listen),
+        net: Some(net), tasks, clock, random, telemetry: Some(telemetry), stop,
+        wire: take served_wire, grants: take grants, triggers: take triggers, idle, http: take http,
+        members: take members)
+}
+
+fn hosted_place_run[G: send, H: shareable + inert + send, S: send, A: send](
+    take config: HostedConfig[G, H, S, A]) -> PlaceRun[G, H, S, A] {
+    let HostedConfig(directory: directory, sizes: take sizes, selection: take selection, place,
+        n_place, schema, session: take session, max_sessions, proxies: take proxies,
+        publisher_bytes, tasks, clock, random, stop, wire: take served_wire, grants: take grants,
+        triggers: take triggers, idle, http: take http, members: take members) = take config
+    PlaceRun(startup: None, backing: disk_backing(directory), check_seat: None, sizes: take sizes,
+        selection: take selection, place, n_place, schema, session: take session, max_sessions,
+        proxies: take proxies, publisher_bytes, listen: None, net: None, tasks, clock, random,
+        telemetry: None, stop, wire: take served_wire, grants: take grants, triggers: take triggers,
+        idle, http: take http, members: take members)
+}
