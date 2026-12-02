@@ -33,7 +33,7 @@ type FlatRows: shareable + send {
 
 const SLOT_GROUP: u64 = 256
 
-fn capacity_for(rows: u64) -> Option[u64] {
+fn capacity_for(rows: u64) -> Option[u64] noalloc {
     if rows == 0 {
         return Some(0)
     }
@@ -45,7 +45,7 @@ fn capacity_for(rows: u64) -> Option[u64] {
 
 // In a partially split table, the upper bucket shares its lower bucket
 // until that upper slot exists. A full power-of-two table uses the mask alone.
-fn bucket_number(hash: u64, mask: u64, capacity: u64) -> u64 {
+fn bucket_number(hash: u64, mask: u64, capacity: u64) -> u64 noalloc {
     let slot = hash & mask
     if slot < capacity {
         slot
@@ -54,19 +54,19 @@ fn bucket_number(hash: u64, mask: u64, capacity: u64) -> u64 {
     }
 }
 
-fn narrow_capacity(capacity: u64) -> bool {
+fn narrow_capacity(capacity: u64) -> bool noalloc {
     capacity <= 0xffffffff
 }
 
-fn narrow_index(index: u64) -> u32 {
+fn narrow_index(index: u64) -> u32 noalloc {
     int.truncate(index)
 }
 
-fn widen_index(index: u32) -> u64 {
+fn widen_index(index: u32) -> u64 noalloc {
     int.widen(index)
 }
 
-fn wide_index(index: u64) -> u64 {
+fn wide_index(index: u64) -> u64 noalloc {
     index
 }
 
@@ -99,14 +99,14 @@ fn flat_bytes(capacity: u64) -> Option[u64] {
     int.checked_add(header, int.checked_mul(charge.seq(bytes[u32], capacity)?, 3)?)
 }
 
-fn fold(hash: u64, word: u64) -> u64 {
+fn fold(hash: u64, word: u64) -> u64 noalloc {
     let mixed = int.wrapping_mul(hash ^ word, 0x9e3779b97f4a7c15)
     mixed ^ (mixed >> 32)
 }
 
 // One multiply for each eight key bytes. The prefix and suffix are read as one
 // string, so a key has the same hash however a leaf divides it.
-fn key_hash(collection: u32, prefix: Bytes, suffix: Bytes) -> u64 {
+fn key_hash(collection: u32, prefix: Bytes, suffix: Bytes) -> u64 noalloc {
     let id: u64 = int.widen(collection)
     let head = list.len(prefix)
     let tail = list.len(suffix)
@@ -186,7 +186,7 @@ fn next_leaf(mut stack: List[WalkFrame], depth: u64) -> Option[Arc[page_layout.P
     None
 }
 
-fn collection_id(image: page_layout.Image, slot: u64) -> u32 {
+fn collection_id(image: page_layout.Image, slot: u64) -> u32 noalloc {
     let (prefix, suffix) = page_inline.leaf_key_parts(image, slot)
     let mut id = 0u32
     for byte in prefix {
@@ -234,11 +234,11 @@ fn flat_new(capacity: u64) -> FlatRows {
     FlatRows(buckets: take buckets, links: take links, hashes: take hashes, row_count: 0)
 }
 
-fn flat_bucket(flat: FlatRows, hash: u32) -> u64 {
+fn flat_bucket(flat: FlatRows, hash: u32) -> u64 noalloc {
     widen_index(hash) & (list.len(flat.buckets) - 1)
 }
 
-fn flat_insert(mut flat: FlatRows, hash: u32) {
+fn flat_insert(mut flat: FlatRows, hash: u32) noalloc {
     let bucket = flat_bucket(flat, hash)
     let at = flat.row_count
     flat.links[at] = flat.buckets[bucket]
@@ -247,7 +247,7 @@ fn flat_insert(mut flat: FlatRows, hash: u32) {
     flat.row_count = at + 1
 }
 
-fn flat_holds(flat: FlatRows, hash: u32) -> bool {
+fn flat_holds(flat: FlatRows, hash: u32) -> bool noalloc {
     let mut row = widen_index(flat.buckets[flat_bucket(flat, hash)])
     // Unbounded: follows a row chain to its end.
     while row != 0 forever {
@@ -390,7 +390,7 @@ fn walk_position(root: Arc[page_layout.Page], key: Bytes, route: u64, depth: u64
     }
 }
 
-fn holds(bank: Bank, hash: u64) -> bool {
+fn holds(bank: Bank, hash: u64) -> bool noalloc {
     match bank {
         EmptyBank => false,
         FlatBank(flat) => flat_holds(flat, narrow_index(hash)),
@@ -415,11 +415,11 @@ pub fn lookup(bank: Bank, root: Arc[page_layout.Page], collection: u32, key: Byt
     lookup_hashed(bank, root, key, key_hash(collection, key, b""))
 }
 
-pub fn empty() -> Bank {
+pub fn empty() -> Bank noalloc {
     EmptyBank
 }
 
-fn row_count(bank: Bank) -> u64 {
+fn row_count(bank: Bank) -> u64 noalloc {
     match bank {
         EmptyBank => 0,
         FlatBank(flat) => flat.row_count,

@@ -13,15 +13,16 @@ pub opaque type Blocks[T: shareable + send]: shareable + send {
 
 type Node[T: shareable + send]: shareable + send = Block(Arc[T]) | Children(List[Arc[Node[T]]], u16)
 
-pub fn empty[T: shareable + send]() -> Blocks[T] {
+pub fn empty[T: shareable + send]() -> Blocks[T] noalloc {
     Blocks(root: None, height: 0, size: 0, copied: [0u64, 0u64])
 }
 
-pub fn count[T: shareable + send](blocks: Blocks[T]) -> u64 {
+pub fn count[T: shareable + send](blocks: Blocks[T]) -> u64 noalloc {
     blocks.size
 }
 
-fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) -> View[T] in node {
+fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) -> View[
+    T] in node noalloc {
     match node {
         Block(block) => view block,
         Children(kids, _) => {
@@ -36,7 +37,7 @@ fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) ->
     }
 }
 
-pub fn get[T: shareable + send](blocks: Blocks[T], index: u64) -> View[T] in blocks {
+pub fn get[T: shareable + send](blocks: Blocks[T], index: u64) -> View[T] in blocks noalloc {
     let Some(root) = view blocks.root else {
         fail("empty directory blocks")
     }
@@ -97,11 +98,11 @@ fn append_node[T: shareable + send](mut node: Arc[Node[T]], shift: u64, index: u
     }))
 }
 
-fn root_shift(height: u64) -> u64 {
+fn root_shift(height: u64) -> u64 noalloc {
     int.saturating_sub(height, 1u64) * RADIX_BITS
 }
 
-pub fn height_for(size: u64) -> u64 {
+pub fn height_for(size: u64) -> u64 noalloc {
     let mut nodes = size
     let mut height = 0u64
     while nodes > 1 limit nodes {
@@ -272,7 +273,7 @@ pub fn introduced[T: shareable + send](blocks: Blocks[T], previous: Blocks[T], e
     int.saturating_sub(current_bytes, previous_bytes) + copied
 }
 
-pub fn node_width[T: shareable + send](_blocks: Blocks[T]) -> u64 {
+pub fn node_width[T: shareable + send](_blocks: Blocks[T]) -> u64 noalloc {
     bytes[Node[T]]
 }
 

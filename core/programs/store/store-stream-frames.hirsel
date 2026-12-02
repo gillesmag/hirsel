@@ -35,7 +35,7 @@ pub const STREAM_FOOTER_WIRE_BYTES: u64 = 16 + STREAM_FOOTER_BYTES
 pub const STREAM_INDEX_PROBE: u64 = 4096
 
 // The stream frames' limits (§11.1), read by `disk_kind_limit`.
-pub fn stream_kind_limit(kind: u16) -> Option[u64] {
+pub fn stream_kind_limit(kind: u16) -> Option[u64] noalloc {
     match kind {
         0x0100 => Some(ATTACH_LIMIT),
         0x0101 => Some(STREAM_INDEX_LIMIT),

@@ -9,7 +9,7 @@ pub fn common_prefix(a: Bytes, b: Bytes) -> u64 {
 }
 
 // Byte i of a slot's key: the incoming key, or the leaf prefix followed by the suffix.
-fn slot_key_byte(image: Image, incoming: Bytes, s: PackedSlot, i: u64) -> u8 {
+fn slot_key_byte(image: Image, incoming: Bytes, s: PackedSlot, i: u64) -> u8 noalloc {
     if s.at == 0 {
         return incoming[i]
     }

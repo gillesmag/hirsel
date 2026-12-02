@@ -140,7 +140,7 @@ pub type StreamFieldRep: shareable + cross =
     | MaxWaitMs
     | PinTtlS
 
-pub fn same(a_hi: u64, a_lo: u64, b_hi: u64, b_lo: u64) -> bool {
+pub fn same(a_hi: u64, a_lo: u64, b_hi: u64, b_lo: u64) -> bool noalloc {
     a_hi == b_hi && a_lo == b_lo
 }
 

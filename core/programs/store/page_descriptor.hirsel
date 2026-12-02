@@ -15,7 +15,8 @@ pub type CollectionDescriptor: send {
 }
 
 /// Decode the fixed fields at the start of a collection-map value.
-pub fn fields(raw: Bytes, at: u64, width: u64) -> Result[CollectionDescriptor, page_layout.Error] {
+pub fn fields(raw: Bytes, at: u64, width: u64) -> Result[CollectionDescriptor,
+    page_layout.Error] noalloc {
     if width < 56 || at > list.len(raw) || width > list.len(raw) - at {
         return Error(MalformedPage)
     }
@@ -37,12 +38,13 @@ pub fn fields(raw: Bytes, at: u64, width: u64) -> Result[CollectionDescriptor, p
 }
 
 /// Read the fixed fields of a collection-map value.
-pub fn collection_descriptor(value: Bytes) -> Result[CollectionDescriptor, page_layout.Error] {
+pub fn collection_descriptor(value: Bytes) -> Result[CollectionDescriptor,
+    page_layout.Error] noalloc {
     fields(value, 0, list.len(value))
 }
 
 /// Encode the residency field of an existing collection-map value.
-pub fn set_collection_residency(mut value: Bytes, residency: Residency) {
+pub fn set_collection_residency(mut value: Bytes, residency: Residency) noalloc {
     value[53] = match residency {
         ResidentMemory => 0,
         ResidentTiered => 1,
@@ -50,7 +52,7 @@ pub fn set_collection_residency(mut value: Bytes, residency: Residency) {
 }
 
 /// Validate a complete collection-map descriptor, including its root and counts.
-pub fn validate(raw: Bytes, at: u64, width: u64) -> Result[(), page_layout.Error] {
+pub fn validate(raw: Bytes, at: u64, width: u64) -> Result[(), page_layout.Error] noalloc {
     let CollectionDescriptor(kind, residency, rows, row_bytes: charge) = fields(raw, at, width)?
     let ptr = page_layout.decode_ptr(list.slice(raw, at, at + 36))?
     if raw[at + 55] != 0 {

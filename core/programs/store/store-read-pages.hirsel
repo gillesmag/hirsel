@@ -1,4 +1,4 @@
-pub fn page_limits(rows: u64, byte_limit: u64) -> Result[(), types.Failure] {
+pub fn page_limits(rows: u64, byte_limit: u64) -> Result[(), types.Failure] noalloc {
     if rows == 0 {
         return Error(Missing("rows"))
     }

@@ -20,7 +20,7 @@ fn set_next[I: plain + shareable + send](mut bank: BlockBank[I], previous: u64, 
 
 // The row before `row` in its bucket, or zero when `row` is first.
 fn row_before[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, row: u64, decode: fn(
-    I) -> u64) -> u64 {
+    I) -> u64 noalloc) -> u64 noalloc {
     let mut previous = 0u64
     let mut at = first_row(bank, bucket, decode)
     // Unbounded: follows a row chain to its end.
@@ -33,7 +33,7 @@ fn row_before[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, row:
 
 // Rows stay dense: the last row moves into the place of the removed one.
 fn block_remove[I: plain + shareable + send](mut bank: BlockBank[I], hash: u64, encode: fn(u64) ->
-    I, decode: fn(I) -> u64) {
+    I, decode: fn(I) -> u64 noalloc) {
     let mark = decode(encode(hash))
     let bucket = block_bucket(bank, hash)
     let mut previous = 0u64
@@ -67,7 +67,7 @@ fn block_remove[I: plain + shareable + send](mut bank: BlockBank[I], hash: u64, 
 // Split the 256 lower partners into their old and new buckets by the hash each
 // row keeps. Both sides keep their traversal order.
 fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u64, encode: fn(
-    u64) -> I, decode: fn(I) -> u64) {
+    u64) -> I, decode: fn(I) -> u64 noalloc) {
     let zero = encode(0)
     while directory_blocks.count(bank.rows) < capacity / SLOT_GROUP limit capacity / SLOT_GROUP {
         let start = directory_blocks.count(bank.rows) * SLOT_GROUP
@@ -100,7 +100,7 @@ fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u6
 // The reverse of a split: each bucket of the last group joins its lower
 // partner. The caller has left no row in the last group.
 fn shrink_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u64, encode: fn(
-    u64) -> I, decode: fn(I) -> u64) {
+    u64) -> I, decode: fn(I) -> u64 noalloc) {
     while directory_blocks.count(bank.rows) > capacity / SLOT_GROUP limit directory_blocks.count(
         bank.rows) {
         let start = (directory_blocks.count(bank.rows) - 1) * SLOT_GROUP
@@ -137,7 +137,7 @@ fn finish_blocks[I: plain + shareable + send](base: BlockBank[I], take draft: Bl
 // The table grows before it takes rows and shrinks after it loses them, so a
 // patch never both adds a group and drops one.
 fn patch_blocks[I: plain + shareable + send](base: BlockBank[I], removed: List[u64], added: List[
-    u64], capacity: u64, encode: fn(u64) -> I, decode: fn(I) -> u64) -> Arc[BlockBank[I]] {
+    u64], capacity: u64, encode: fn(u64) -> I, decode: fn(I) -> u64 noalloc) -> Arc[BlockBank[I]] {
     let mut bank = copy_block_bank(base)
     grow_blocks(mut bank, capacity, encode, decode)
     for hash in removed {
@@ -150,7 +150,7 @@ fn patch_blocks[I: plain + shareable + send](base: BlockBank[I], removed: List[u
     finish_blocks(base, take bank)
 }
 
-fn flat_set_next(mut flat: FlatRows, previous: u64, bucket: u64, value: u32) {
+fn flat_set_next(mut flat: FlatRows, previous: u64, bucket: u64, value: u32) noalloc {
     if previous == 0 {
         flat.buckets[bucket] = value
     } else {
@@ -158,7 +158,7 @@ fn flat_set_next(mut flat: FlatRows, previous: u64, bucket: u64, value: u32) {
     }
 }
 
-fn flat_remove(mut flat: FlatRows, hash: u32) {
+fn flat_remove(mut flat: FlatRows, hash: u32) noalloc {
     let bucket = flat_bucket(flat, hash)
     let mut previous = 0u64
     let mut row = widen_index(flat.buckets[bucket])
@@ -230,7 +230,7 @@ fn remaining_rows(bank: Bank, removed: List[u64]) -> Draft {
 }
 
 fn pour_blocks[I: plain + shareable + send](mut into: Draft, from: BlockBank[I], decode: fn(I) ->
-    u64) {
+    u64 noalloc) {
     for row in 1u64 ..= from.row_count {
         draft_insert(mut into, row_hash(from, row, decode))
     }

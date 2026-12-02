@@ -295,7 +295,7 @@ pub fn pin_root_bytes(name: String, roots: pages.Roots) -> u64 {
     pages.pin_record_bytes(name) + keyed_root_record_bytes(roots.keyed)
 }
 
-pub fn disk_kind_limit(kind: u16) -> Option[u64] {
+pub fn disk_kind_limit(kind: u16) -> Option[u64] noalloc {
     match kind {
         0x0001 => Some(56),
         0x0011 => Some(16777280),
@@ -325,21 +325,25 @@ pub fn disk_kind_limit(kind: u16) -> Option[u64] {
 
 pub fn disk_read_frame_head(file: String, raw: Bytes, at: u64) -> Result[format.DiskFrameHead,
     types.Failure] {
+    Ok(decode_frame_head(raw) ?=> |why| format.disk_fault(file, at, why))
+}
+
+fn decode_frame_head(raw: Bytes) -> Result[format.DiskFrameHead, types.WhyRep] noalloc {
     let kind: u16 = list.word_le(raw, 0)
     let flags: u16 = list.word_le(raw, 2)
     let size = format.read_le(raw, 4, 4)
     if kind == 0 {
-        return Error(format.disk_fault(file, at, Kind(0)))
+        return Error(Kind(0))
     }
     if flags & 65534 != 0 {
-        return Error(format.disk_fault(file, at, Flags))
+        return Error(Flags)
     }
     match disk_kind_limit(kind) {
         Some(limit) => if size > limit {
-            return Error(format.disk_fault(file, at, Malformed))
+            return Error(Malformed)
         },
         None => if flags & 1 == 0 && size > 65536 {
-            return Error(format.disk_fault(file, at, Malformed))
+            return Error(Malformed)
         }
     }
     Ok(format.DiskFrameHead(kind: kind, flags: flags, size: size, checksum: list.word_le(raw, 8)))
@@ -792,7 +796,7 @@ pub fn manifest_state(m: PageManifest, all: List[pages.Roots]) -> Result[pages.S
 }
 
 pub fn check_expected_store(expected: Option[types.StoreKey], found: types.StoreKey) -> Result[(),
-    types.Failure] {
+    types.Failure] noalloc {
     if let Some(wanted) = expected {
         if !types.same(wanted.hi, wanted.lo, found.hi, found.lo) {
             return Error(Foreign)
@@ -960,7 +964,7 @@ pub fn history_frame(path: String, ctx: format.DiskContext, raw: Bytes, at: u64,
 }
 
 // The objects@1 head's own frame kinds (ORIGIN), then archive and host stream.
-fn history_kind_limit(kind: u16) -> Option[u64] {
+fn history_kind_limit(kind: u16) -> Option[u64] noalloc {
     if kind == 0x00E0 {
         return Some(ORIGIN_PAYLOAD_BYTES)
     }

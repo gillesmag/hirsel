@@ -20,7 +20,7 @@ pub const ARCHIVE_SOURCE_OBJECTS: u8 = 1
 
 pub const ARCHIVE_HEAD_INTERVAL_MAX: u64 = 16
 
-pub fn archive_kind_limit(kind: u16) -> Option[u64] {
+pub fn archive_kind_limit(kind: u16) -> Option[u64] noalloc {
     match kind {
         0x0110 => Some(ARCHIVE_HEAD_LIMIT - 88),
         0x0111 => Some(ARCHIVE_INDEX_PAYLOAD_LIMIT),

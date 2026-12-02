@@ -15,7 +15,7 @@ type BlockBank[I: plain + shareable + send]: shareable + send {
     introduced: u64
 }
 
-fn row_group[I: plain + shareable + send](zero: I) -> RowGroup[I] {
+fn row_group[I: plain + shareable + send](zero: I) -> RowGroup[I] noalloc {
     RowGroup(buckets: [zero; 256], links: [zero; 256], hashes: [zero; 256])
 }
 
@@ -27,7 +27,7 @@ fn block_price[I: plain + shareable + send](bank: BlockBank[I], capacity: u64) -
     int.checked_add(charge.counted(bytes[BlockBank[I]])?, rows)
 }
 
-fn new_block_bank[I: plain + shareable + send](_zero: I) -> BlockBank[I] {
+fn new_block_bank[I: plain + shareable + send](_zero: I) -> BlockBank[I] noalloc {
     BlockBank(rows: directory_blocks.empty(), row_count: 0, mask: 0, introduced: 0)
 }
 
@@ -48,23 +48,23 @@ fn seal_blocks[I: plain + shareable + send](take draft: BlockBank[I]) -> Arc[Blo
     arc.new(take bank)
 }
 
-fn block_bucket[I: plain + shareable + send](bank: BlockBank[I], hash: u64) -> u64 {
+fn block_bucket[I: plain + shareable + send](bank: BlockBank[I], hash: u64) -> u64 noalloc {
     bucket_number(hash, bank.mask, directory_blocks.count(bank.rows) * SLOT_GROUP)
 }
 
-fn first_row[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, decode: fn(I) -> u64) ->
-    u64 {
+fn first_row[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, decode: fn(I) ->
+    u64 noalloc) -> u64 noalloc {
     decode(directory_blocks.get(bank.rows, bucket / SLOT_GROUP).buckets[bucket % SLOT_GROUP])
 }
 
-fn block_next[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) -> u64) ->
-    u64 {
+fn block_next[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) ->
+    u64 noalloc) -> u64 noalloc {
     let at = row - 1
     decode(directory_blocks.get(bank.rows, at / SLOT_GROUP).links[at % SLOT_GROUP])
 }
 
-fn row_hash[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) -> u64) ->
-    u64 {
+fn row_hash[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) ->
+    u64 noalloc) -> u64 noalloc {
     let at = row - 1
     decode(directory_blocks.get(bank.rows, at / SLOT_GROUP).hashes[at % SLOT_GROUP])
 }
@@ -88,8 +88,8 @@ fn block_insert[I: plain + shareable + send](mut bank: BlockBank[I], hash: u64, 
     bank.row_count = at + 1
 }
 
-fn block_holds[I: plain + shareable + send](bank: BlockBank[I], hash: u64, encode: fn(u64) -> I,
-    decode: fn(I) -> u64) -> bool {
+fn block_holds[I: plain + shareable + send](bank: BlockBank[I], hash: u64, encode: fn(u64) ->
+    I noalloc, decode: fn(I) -> u64 noalloc) -> bool noalloc {
     let mark = decode(encode(hash))
     let mut row = first_row(bank, block_bucket(bank, hash), decode)
     // Unbounded: follows a row chain to its end.
@@ -128,11 +128,11 @@ pub fn release(take bank: Bank) -> u64 {
 // A patched bank shares the radix nodes of the block bank it replaces.
 pub opaque type Replacement = Rebuilt(Bank) | Patched(Bank)
 
-pub fn rebuilt(take bank: Bank) -> Replacement {
+pub fn rebuilt(take bank: Bank) -> Replacement noalloc {
     Rebuilt(take bank)
 }
 
-pub fn candidate(replacement: Replacement) -> View[Bank] in replacement {
+pub fn candidate(replacement: Replacement) -> View[Bank] in replacement noalloc {
     match replacement {
         Rebuilt(bank) => view bank,
         Patched(bank) => view bank,

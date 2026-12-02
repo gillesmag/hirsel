@@ -21,7 +21,7 @@ pub type CursorRow: send {
 }
 
 /// Whether this leaf holds the full encoded key at the given slot.
-pub fn leaf_key_matches(image: Image, slot: u64, key: Bytes) -> bool {
+pub fn leaf_key_matches(image: Image, slot: u64, key: Bytes) -> bool noalloc {
     page_inline.matches_key(image.raw, slot, key)
 }
 
@@ -212,7 +212,7 @@ pub fn cursor_value(cursor: Cursor, slot: u64) -> Option[View[Bytes]] in cursor 
 }
 
 // Whether the cursor's next row lies past the leaf it reads now.
-pub fn cursor_leaf_spent(cursor: Cursor) -> bool {
+pub fn cursor_leaf_spent(cursor: Cursor) -> bool noalloc {
     let depth = list.len(cursor.path)
     if depth == 0 || level(cursor.path[depth - 1].page.image) != 0 {
         return true

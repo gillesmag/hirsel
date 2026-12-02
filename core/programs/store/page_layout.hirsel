@@ -87,41 +87,41 @@ pub type Row: shareable + send {
     charge: u64
 }
 
-fn u16_at(raw: Bytes, at: u64) -> u64 {
+fn u16_at(raw: Bytes, at: u64) -> u64 noalloc {
     let n: u16 = list.word_le(raw, at)
     int.widen(n)
 }
 
-fn u32_at(raw: Bytes, at: u64) -> u64 {
+fn u32_at(raw: Bytes, at: u64) -> u64 noalloc {
     let n: u32 = list.word_le(raw, at)
     int.widen(n)
 }
 
-fn put16(mut raw: Bytes, at: u64, n: u64) {
+fn put16(mut raw: Bytes, at: u64, n: u64) noalloc {
     let word: u16 = int.truncate(n)
     list.set_word_le(mut raw, at, word)
 }
 
-fn put32(mut raw: Bytes, at: u64, n: u64) {
+fn put32(mut raw: Bytes, at: u64, n: u64) noalloc {
     let word: u32 = int.truncate(n)
     list.set_word_le(mut raw, at, word)
 }
 
-fn fits(at: u64, size: u64, end: u64) -> bool {
+fn fits(at: u64, size: u64, end: u64) -> bool noalloc {
     at <= end && size <= end - at
 }
 
-pub fn unlocated(id: u64) -> PagePtr {
+pub fn unlocated(id: u64) -> PagePtr noalloc {
     PagePtr(pack: 0, offset: 0, len: 0, checksum: 0, stamp: id)
 }
 
-fn ptr_at(raw: Bytes, at: u64) -> PagePtr {
+fn ptr_at(raw: Bytes, at: u64) -> PagePtr noalloc {
     PagePtr(pack: list.word_le(raw, at), offset: list.word_le(raw, at + 8), len: list.word_le(raw,
         at + 16), checksum: list.word_le(raw, at + 20), stamp: list.word_le(raw, at + 28))
 }
 
 /// Overwrite the 36 bytes at `at` with the pointer encoding. Alloc: none.
-pub fn put_ptr(mut raw: Bytes, at: u64, ptr: PagePtr) {
+pub fn put_ptr(mut raw: Bytes, at: u64, ptr: PagePtr) noalloc {
     list.set_word_le(mut raw, at, ptr.pack)
     list.set_word_le(mut raw, at + 8, ptr.offset)
     list.set_word_le(mut raw, at + 16, ptr.len)
@@ -137,7 +137,7 @@ pub fn encode_ptr(mut out: Bytes, ptr: PagePtr) {
     put_ptr(mut out, at, ptr)
 }
 
-pub fn decode_ptr(raw: Bytes) -> Result[PagePtr, Error] {
+pub fn decode_ptr(raw: Bytes) -> Result[PagePtr, Error] noalloc {
     if list.len(raw) != PTR_BYTES {
         return Error(MalformedPage)
     }
@@ -148,13 +148,13 @@ pub fn decode_ptr(raw: Bytes) -> Result[PagePtr, Error] {
     Ok(ptr)
 }
 
-fn ref_at(raw: Bytes, at: u64) -> BlobRef {
+fn ref_at(raw: Bytes, at: u64) -> BlobRef noalloc {
     BlobRef(stamp: list.word_le(raw, at), len: list.word_le(raw, at + 8), checksum: list.word_le(
         raw, at + 16), pack: list.word_le(raw, at + 24), offset: list.word_le(raw, at + 32),
         body: list.word_le(raw, at + 40))
 }
 
-fn put_ref(mut raw: Bytes, at: u64, blob: BlobRef) {
+fn put_ref(mut raw: Bytes, at: u64, blob: BlobRef) noalloc {
     list.set_word_le(mut raw, at, blob.stamp)
     list.set_word_le(mut raw, at + 8, blob.len)
     list.set_word_le(mut raw, at + 16, blob.checksum)
@@ -163,7 +163,7 @@ fn put_ref(mut raw: Bytes, at: u64, blob: BlobRef) {
     list.set_word_le(mut raw, at + 40, blob.body)
 }
 
-fn valid_ref(blob: BlobRef) -> bool {
+fn valid_ref(blob: BlobRef) -> bool noalloc {
     blob.stamp != 0 && blob.len > 0 && blob.len <= VALUE_MAX
 }
 
@@ -175,7 +175,7 @@ pub fn encode_ref(mut out: Bytes, blob: BlobRef) {
     put_ref(mut out, at, blob)
 }
 
-pub fn decode_ref(raw: Bytes) -> Result[BlobRef, Error] {
+pub fn decode_ref(raw: Bytes) -> Result[BlobRef, Error] noalloc {
     if list.len(raw) != REF_BYTES {
         return Error(MalformedPage)
     }
@@ -213,19 +213,19 @@ pub fn decode_blob(take raw: Bytes) -> Result[Blob, Error] {
     Ok(Blob(stamp: id, value: take raw))
 }
 
-pub fn stamp(image: Image) -> u64 {
+pub fn stamp(image: Image) -> u64 noalloc {
     list.word_le(image.raw, 8)
 }
 
-pub fn level(image: Image) -> u8 {
+pub fn level(image: Image) -> u8 noalloc {
     image.raw[0u64]
 }
 
-pub fn count(image: Image) -> u64 {
+pub fn count(image: Image) -> u64 noalloc {
     u16_at(image.raw, 2)
 }
 
-pub fn key_domain(image: Image) -> Domain {
+pub fn key_domain(image: Image) -> Domain noalloc {
     image.domain
 }
 
@@ -257,15 +257,15 @@ pub fn tiered_root_at(image: Image, slot: u64) -> Option[PagePtr] {
     }
 }
 
-pub fn image_of(page: Arc[Page]) -> View[Image] in page {
+pub fn image_of(page: Arc[Page]) -> View[Image] in page noalloc {
     view page.image
 }
 
-pub fn payload(image: Image) -> View[Bytes] in image {
+pub fn payload(image: Image) -> View[Bytes] in image noalloc {
     view image.raw
 }
 
-pub fn child_slot(page: Arc[Page], slot: u64) -> Option[View[Slot]] in page {
+pub fn child_slot(page: Arc[Page], slot: u64) -> Option[View[Slot]] in page noalloc {
     list.get(page.kids, slot)
 }
 
@@ -302,32 +302,32 @@ fn walk_recent_leaves(root: Arc[Page], first: u64, start_rank: u64, visit: scope
     }
 }
 
-pub fn blob_slot(page: Arc[Page], at: u16) -> Option[View[BlobSlot]] in page {
+pub fn blob_slot(page: Arc[Page], at: u16) -> Option[View[BlobSlot]] in page noalloc {
     list.get(page.blobs, int.widen(at))
 }
 
-fn hot_child(slot: Slot) -> View[Arc[Page]] in slot {
+fn hot_child(slot: Slot) -> View[Arc[Page]] in slot noalloc {
     match slot {
         HotPage(kid) => view kid,
         ColdPage(_) => fail("page: cold child requires a resolver"),
     }
 }
 
-fn hot_body(slot: BlobSlot) -> View[Arc[Bytes]] in slot {
+fn hot_body(slot: BlobSlot) -> View[Arc[Bytes]] in slot noalloc {
     match slot {
         HotBlob(contents) => view contents,
         ColdBlob(_) => fail("page: cold blob requires a resolver"),
     }
 }
 
-fn hot_bytes(slot: BlobSlot) -> View[Bytes] in slot {
+fn hot_bytes(slot: BlobSlot) -> View[Bytes] in slot noalloc {
     match slot {
         HotBlob(contents) => view contents,
         ColdBlob(_) => fail("page: cold blob requires a resolver"),
     }
 }
 
-fn child_loose(slot: Slot) -> bool {
+fn child_loose(slot: Slot) -> bool noalloc {
     match slot {
         HotPage(kid) => kid.loose || kid.loose_below,
         ColdPage(_) => false,
@@ -400,7 +400,7 @@ pub fn restore_cold_slots(take root: Arc[Page], first_stamp: u64, key: Bytes, wh
     HotPage(take staged)
 }
 
-pub fn value_at(page: Arc[Page], slot: u64) -> Option[View[Bytes]] in page {
+pub fn value_at(page: Arc[Page], slot: u64) -> Option[View[Bytes]] in page noalloc {
     match page_inline.read_row(page, slot)? {
         ResidentValue(data) => Some(data),
         ExternalValue(_) => fail("page: cold blob requires a resolver"),
@@ -496,7 +496,7 @@ pub fn rank(root: Arc[Page], key: Bytes, inclusive: bool) -> u64 {
 }
 
 /// Borrow the resident leaf containing the zero-based row rank.
-pub fn leaf_at_rank(root: Arc[Page], ordinal: u64) -> Option[View[Arc[Page]]] in root {
+pub fn leaf_at_rank(root: Arc[Page], ordinal: u64) -> Option[View[Arc[Page]]] in root noalloc {
     if ordinal >= root.rows {
         return None
     }
@@ -532,15 +532,15 @@ pub fn leaf_at_rank(root: Arc[Page], ordinal: u64) -> Option[View[Arc[Page]]] in
     None
 }
 
-pub fn row_charge(key: u64, value: u64) -> u64 {
+pub fn row_charge(key: u64, value: u64) -> u64 noalloc {
     62 + ((key + 7) / 8) * 8 + ((value + 7) / 8) * 8
 }
 
-pub fn totals(page: Arc[Page]) -> (u64, u64) {
+pub fn totals(page: Arc[Page]) -> (u64, u64) noalloc {
     (page.rows, page.charge)
 }
 
-fn stored_totals(image: Image, slot: u64) -> (u64, u64) {
+fn stored_totals(image: Image, slot: u64) -> (u64, u64) noalloc {
     let at = entry_at(image, slot)
     let suffix = u16_at(image.raw, at)
     let cell = at + 2 + suffix
@@ -561,7 +561,7 @@ fn stored_totals(image: Image, slot: u64) -> (u64, u64) {
     (1, row_charge(prefix + suffix, width))
 }
 
-fn image_totals(image: Image) -> (u64, u64) {
+fn image_totals(image: Image) -> (u64, u64) noalloc {
     let mut rows = 0u64
     let mut charge = 0u64
     for slot in 0u64 .. count(image) {
@@ -572,7 +572,7 @@ fn image_totals(image: Image) -> (u64, u64) {
     (rows, charge)
 }
 
-fn changed_totals(mut page: Page, old_rows: u64, old_charge: u64, rows: u64, charge: u64) {
+fn changed_totals(mut page: Page, old_rows: u64, old_charge: u64, rows: u64, charge: u64) noalloc {
     if (page.rows == 0xffffffffffffffffu64 && old_rows != 0) || (page.charge ==
         0xffffffffffffffffu64 && old_charge != 0) {
         let (calculated_rows, calculated_charge) = image_totals(page.image)
@@ -587,21 +587,21 @@ fn changed_totals(mut page: Page, old_rows: u64, old_charge: u64, rows: u64, cha
 // A built or loaded image is canonical; `loose_below` marks kids that an edit
 // may have left loose.
 fn new_page(take image: Image, take kids: List[Slot], take blobs: List[BlobSlot],
-    loose_below: bool) -> Page {
+    loose_below: bool) -> Page noalloc {
     let (rows, charge) = image_totals(image)
     Page(image: take image, kids: take kids, blobs: take blobs, rows: rows, charge: charge,
         loose: false, loose_below: loose_below)
 }
 
-fn slots(image: Image) -> u64 {
+fn slots(image: Image) -> u64 noalloc {
     list.len(image.raw) - 2 * count(image)
 }
 
-fn entry_at(image: Image, i: u64) -> u64 {
+fn entry_at(image: Image, i: u64) -> u64 noalloc {
     u16_at(image.raw, slots(image) + 2 * i)
 }
 
-fn key_limit(domain: Domain) -> u64 {
+fn key_limit(domain: Domain) -> u64 noalloc {
     match domain {
         Collection => 4092,
         CollectionMap => 4,
@@ -609,13 +609,13 @@ fn key_limit(domain: Domain) -> u64 {
     }
 }
 
-pub fn legal(lvl: u8, n: u64, size: u64) -> bool {
+pub fn legal(lvl: u8, n: u64, size: u64) -> bool noalloc {
     size <= TARGET || (lvl == 0 && n == 1) || (lvl != 0 && n <= 3)
 }
 
 /// Validate the payload's local structure. Edge location, frame identity and child
 /// level checks belong to the loader that resolves the edges.
-pub fn decode(take raw: Bytes, domain: Domain) -> Result[Image, Error] {
+pub fn decode(take raw: Bytes, domain: Domain) -> Result[Image, Error] noalloc {
     let len = list.len(raw)
     if len < HEADER || len > PAGE_MAX {
         return Error(MalformedPage)
@@ -705,7 +705,7 @@ pub fn separator(mut out: Bytes, left: Bytes, right: Bytes) -> Result[(), Error]
 }
 
 // Pack up to eight bytes ending at end into a big-endian, zero-padded word.
-fn head_word(b: Bytes, end: u64, width: u64) -> u64 {
+fn head_word(b: Bytes, end: u64, width: u64) -> u64 noalloc {
     if width == 0 {
         return 0
     }
@@ -822,7 +822,7 @@ pub fn descend(image: Image, key: Bytes) -> Option[u64] {
     }
 }
 
-fn leaf_cells_equal(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> bool {
+fn leaf_cells_equal(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> bool noalloc {
     let raw_a = view left.image.raw
     let raw_b = view right.image.raw
     if raw_a[a] == 0 && raw_b[b] == 0 {
@@ -938,7 +938,7 @@ pub fn entry(image: Image, slot: u64) -> Option[Entry] {
     Some(Entry(key: slot_key(image, slot), cell: cell_at(image, at + 2 + u16_at(image.raw, at))))
 }
 
-pub fn owning_edge(image: Image, slot: u64) -> Option[Edge] {
+pub fn owning_edge(image: Image, slot: u64) -> Option[Edge] noalloc {
     if slot >= count(image) {
         return None
     }
@@ -956,7 +956,7 @@ pub fn owning_edge(image: Image, slot: u64) -> Option[Edge] {
     None
 }
 
-fn full_size(row: Entry) -> u64 {
+fn full_size(row: Entry) -> u64 noalloc {
     4 + list.len(row.key) + match row.cell {
         InlineValue(value) => 3 + list.len(value),
         BlobValue(_) => 1 + REF_BYTES,
@@ -964,7 +964,7 @@ fn full_size(row: Entry) -> u64 {
     }
 }
 
-fn valid_entry(domain: Domain, lvl: u8, i: u64, row: Entry) -> Result[(), Error] {
+fn valid_entry(domain: Domain, lvl: u8, i: u64, row: Entry) -> Result[(), Error] noalloc {
     let n = list.len(row.key)
     if n > key_limit(domain) || (lvl != 0 && ((i == 0 && n != 0) || (i != 0 && n == 0))) {
         return Error(MalformedPage)
@@ -992,7 +992,7 @@ fn valid_entry(domain: Domain, lvl: u8, i: u64, row: Entry) -> Result[(), Error]
     Ok(())
 }
 
-fn check_order(rows: List[Entry], lvl: u8, domain: Domain) -> Result[(), Error] {
+fn check_order(rows: List[Entry], lvl: u8, domain: Domain) -> Result[(), Error] noalloc {
     for i in 0u64 .. list.len(rows) {
         valid_entry(domain, lvl, i, rows[i])?
         if i > 0 && list.compare_bytes(rows[i - 1].key, rows[i].key) != Less {
@@ -1002,7 +1002,7 @@ fn check_order(rows: List[Entry], lvl: u8, domain: Domain) -> Result[(), Error] 
     Ok(())
 }
 
-fn cell_size(raw: Bytes, lvl: u8, at: u64) -> u64 {
+fn cell_size(raw: Bytes, lvl: u8, at: u64) -> u64 noalloc {
     if lvl != 0 {
         BRANCH_BYTES
     } else if raw[at] == 1 {
@@ -1012,7 +1012,7 @@ fn cell_size(raw: Bytes, lvl: u8, at: u64) -> u64 {
     }
 }
 
-fn write_entry(mut raw: Bytes, at: u64, p: u64, row: Entry, body_index: Option[u16]) -> u64 {
+fn write_entry(mut raw: Bytes, at: u64, p: u64, row: Entry, number: Option[u16]) -> u64 noalloc {
     let value = write_key(mut raw, at, p, row.key)
     match row.cell {
         Child(branch) => {
@@ -1024,7 +1024,7 @@ fn write_entry(mut raw: Bytes, at: u64, p: u64, row: Entry, body_index: Option[u
         InlineValue(data) => write_inline(mut raw, value, data),
         BlobValue(original) => {
             let mut blob = original
-            if let Some(index) = body_index {
+            if let Some(index) = number {
                 blob.body = index
             }
             write_blob(mut raw, value, blob)
@@ -1032,27 +1032,27 @@ fn write_entry(mut raw: Bytes, at: u64, p: u64, row: Entry, body_index: Option[u
     }
 }
 
-fn write_key(mut raw: Bytes, at: u64, p: u64, key: Bytes) -> u64 {
+fn write_key(mut raw: Bytes, at: u64, p: u64, key: Bytes) -> u64 noalloc {
     let suffix = list.len(key) - p
     put16(mut raw, at, suffix)
     list.copy_from_slice(mut raw, at + 2, list.slice(key, p, p + suffix))
     at + 2 + suffix
 }
 
-fn write_inline(mut raw: Bytes, at: u64, data: Bytes) -> u64 {
+fn write_inline(mut raw: Bytes, at: u64, data: Bytes) -> u64 noalloc {
     raw[at] = 0
     put16(mut raw, at + 1, list.len(data))
     list.copy_from_slice(mut raw, at + 3, data)
     at + 3 + list.len(data)
 }
 
-fn write_blob(mut raw: Bytes, at: u64, blob: BlobRef) -> u64 {
+fn write_blob(mut raw: Bytes, at: u64, blob: BlobRef) -> u64 noalloc {
     raw[at] = 1
     put_ref(mut raw, at + 1, blob)
     at + 1 + REF_BYTES
 }
 
-fn header(mut raw: Bytes, start: u64, lvl: u8, id: u64, n: u64, p: u64, heap: u64) {
+fn header(mut raw: Bytes, start: u64, lvl: u8, id: u64, n: u64, p: u64, heap: u64) noalloc {
     raw[start] = lvl
     put16(mut raw, start + 2, n)
     put16(mut raw, start + 4, p)
@@ -1060,7 +1060,7 @@ fn header(mut raw: Bytes, start: u64, lvl: u8, id: u64, n: u64, p: u64, heap: u6
     put32(mut raw, start + 16, heap)
 }
 
-fn first_key_slot(lvl: u8) -> u64 {
+fn first_key_slot(lvl: u8) -> u64 noalloc {
     if lvl == 0 {
         0
     } else {
@@ -1523,7 +1523,7 @@ pub fn seal_located(mut raw: Bytes, page: Arc[Page], size: u64, locate: scoped[v
     Ok(())
 }
 
-fn blob_field(image: Image, slot: u64) -> Option[u64] {
+fn blob_field(image: Image, slot: u64) -> Option[u64] noalloc {
     if level(image) != 0 {
         return None
     }
@@ -1592,7 +1592,7 @@ fn close_slot[T](mut xs: List[T], slot: u64) {
     list.truncate(mut xs, last)
 }
 
-fn entry_size(image: Image, slot: u64) -> u64 {
+fn entry_size(image: Image, slot: u64) -> u64 noalloc {
     let start = entry_at(image, slot)
     let value = start + 2 + u16_at(image.raw, start)
     value - start + cell_size(image.raw, level(image), value)
@@ -1657,7 +1657,7 @@ fn write_slot(mut image: Image, row: Entry, slot: u64, hit: bool, p: u64, old_si
     put32(mut image.raw, 16, end)
 }
 
-fn absent[T](value: Option[T]) -> bool {
+fn absent[T](value: Option[T]) -> bool noalloc {
     match value {
         None => true,
         Some(_) => false
@@ -1900,7 +1900,7 @@ type Built: shareable + send {
     charge: u64
 }
 
-fn draw(mut next: u64) -> u64 {
+fn draw(mut next: u64) -> u64 noalloc {
     let id = next
     next += 1
     id
@@ -1921,7 +1921,7 @@ fn visit_bulk_row(rows: List[Row], at: u64, visit: scoped fn(BulkRow) -> Result[
     visit(BulkRow(key: view row.key, value: view row.value, shared: None, charge: row.charge))
 }
 
-fn bulk_row_width(row: BulkRow, inline: u64) -> u64 {
+fn bulk_row_width(row: BulkRow, inline: u64) -> u64 noalloc {
     let width = list.len(row.value)
     4 + list.len(row.key) + (if width <= inline {
         3 + width
@@ -2106,7 +2106,7 @@ fn bulk_level(nodes: List[Built], domain: Domain, mut next: u64) -> Result[List[
     Ok(take out)
 }
 
-fn reserve_stamps(mut next: u64, rows: u64, blobs: u64) -> Result[u64, Error] {
+fn reserve_stamps(mut next: u64, rows: u64, blobs: u64) -> Result[u64, Error] noalloc {
     let Some(twice) = int.checked_mul(rows, 2) else {
         return Error(StampLimit)
     }
@@ -2181,7 +2181,7 @@ type PagePiece {
     separator: Bytes
 }
 
-fn take_stamp(mut next: u64) -> Result[u64, Error] {
+fn take_stamp(mut next: u64) -> Result[u64, Error] noalloc {
     let Some(end) = int.checked_add(next, 1) else {
         return Error(StampLimit)
     }
@@ -2493,7 +2493,7 @@ fn branch_slot(take key: Bytes, descendant: Arc[Page]) -> PageSlot {
         rows: rows, charge: charge))), kid: Some(HotPage(arc.share(descendant))), blob: None)
 }
 
-fn refresh_child(mut page: Page, slot: u64) {
+fn refresh_child(mut page: Page, slot: u64) noalloc {
     let child_id = stamp(hot_child(page.kids[slot]).image)
     let (rows, charge) = totals(hot_child(page.kids[slot]))
     let start = entry_at(page.image, slot)
@@ -2614,7 +2614,7 @@ fn split_insert(page: Page, incoming: PageSlot, slot: u64, hit: bool, rightmost:
 
 // The boolean tracks a decrease in this page's sealed size. Child totals alone
 // do not change a branch's size, so only a rebuilt branch can pass it upward.
-fn resident_edit_frame(_place: PagePtr) -> Result[Arc[Page], Error] {
+fn resident_edit_frame(_place: PagePtr) -> Result[Arc[Page], Error] noalloc {
     fail("page: cold child requires a resolver")
 }
 
@@ -2772,7 +2772,7 @@ fn rebalance_child(mut page: Page, slot: u64, mut next: u64, load: scoped fn(Pag
     Ok(Some(build_pieces(parent, domain, level(page.image), false, mut next)?))
 }
 
-fn edge_slot(image: Image, reverse: bool) -> u64 {
+fn edge_slot(image: Image, reverse: bool) -> u64 noalloc {
     if reverse {
         count(image) - 1
     } else {
@@ -3003,7 +3003,7 @@ fn batch_value_slot(key_bytes: Bytes, raw: Bytes, shared: Option[View[Arc[Bytes]
         take contents))))
 }
 
-fn batch_prior(slot: PageSlot) -> u32 {
+fn batch_prior(slot: PageSlot) -> u32 noalloc {
     match slot.row.cell {
         InlineValue(raw) => int.truncate(1 + list.len(raw)),
         BlobValue(overflow) => int.truncate(1 + overflow.len),
@@ -3177,7 +3177,7 @@ fn batch_children(mut rows: List[PageSlot], domain: Domain, child_level: u8, fir
 }
 
 /// Stored value length plus one at a leaf row. Reads the edge for a Cold BLOB.
-pub fn slot_prior(image: Image, slot: u64) -> u32 {
+pub fn slot_prior(image: Image, slot: u64) -> u32 noalloc {
     page_inline.prior_at(image.raw, entry_at(image, slot))
 }
 
@@ -3692,7 +3692,7 @@ fn collection_private(mut page: Page, key: Bytes, private_from: u64, mut next: u
     Ok(())
 }
 
-fn refresh_collection(mut page: Page, slot: u64) {
+fn refresh_collection(mut page: Page, slot: u64) noalloc {
     let (rows, charge) = totals(hot_child(page.kids[slot]))
     let child_id = if rows == 0 {
         0u64
@@ -3812,7 +3812,7 @@ pub opaque type InlinePlan {
     shadow: Option[Arc[Page]]
 }
 
-pub fn inline_plan(slot: u64) -> InlinePlan {
+pub fn inline_plan(slot: u64) -> InlinePlan noalloc {
     InlinePlan(slot: slot, stamp: 0, children_first: false, children: list.new(), rows: list.new(),
         capacity: 0, buffer: None, shadow: None)
 }
@@ -3883,7 +3883,7 @@ pub fn plan_inline_row(mut plan: InlinePlan, root: Arc[Page], collection: Bytes,
     true
 }
 
-pub fn stamp_inline_plan(mut plan: InlinePlan, mut next: u64) -> Result[(), Error] {
+pub fn stamp_inline_plan(mut plan: InlinePlan, mut next: u64) -> Result[(), Error] noalloc {
     if list.len(plan.rows) == 0 && list.len(plan.children) == 0 {
         return Ok(())
     }
@@ -3908,7 +3908,7 @@ pub fn stamp_inline_plan(mut plan: InlinePlan, mut next: u64) -> Result[(), Erro
 }
 
 /// Whether the plan preserves every existing row's key and slot.
-pub fn inline_preserves_slots(plan: InlinePlan) -> bool {
+pub fn inline_preserves_slots(plan: InlinePlan) -> bool noalloc {
     for write in plan.rows {
         if !write.1 .hit {
             return false
@@ -3922,7 +3922,7 @@ pub fn inline_preserves_slots(plan: InlinePlan) -> bool {
     true
 }
 
-pub fn inline_shadow_pages(plan: InlinePlan) -> u64 {
+pub fn inline_shadow_pages(plan: InlinePlan) -> u64 noalloc {
     let mut copied = if let Some(_) = plan.shadow {
         1u64
     } else {

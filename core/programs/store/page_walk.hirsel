@@ -71,7 +71,7 @@ pub fn collection(walk: Walk) -> Arc[page_layout.Page] {
     kid(top, top.slot)
 }
 
-pub fn empty() -> Walk {
+pub fn empty() -> Walk noalloc {
     Walk(path: list.new())
 }
 
