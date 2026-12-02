@@ -628,7 +628,8 @@ impl UnitCtx {
 
     #[cold]
     pub(super) fn take_notice(&mut self, notice: ArrivalRef) -> LedgerTake {
-        let (info, body) = notice.into_notice();
+        #[allow(unused_mut)]
+        let (mut info, body) = notice.into_notice();
         let (t, ident) = match body {
             Body::Credits(cs) => {
                 for c in cs {
@@ -639,7 +640,12 @@ impl UnitCtx {
             Body::SharedRelease(node) => (Took::SharedRelease, node),
             Body::LastRelease(retained, conn) => {
                 conn.retire(retained);
-                (Took::LastRelease, Arc::as_ptr(&conn).addr())
+                let id = Arc::as_ptr(&conn).addr();
+                #[cfg(feature = "record")]
+                {
+                    info.connection = Some(conn);
+                }
+                (Took::LastRelease, id)
             }
             Body::HelperEnd(e) => {
                 // SAFETY: the end arrival owns the ended helper's context.
@@ -664,7 +670,12 @@ impl UnitCtx {
             Body::Item(..) => unreachable!(),
             Body::Close(c) => {
                 c.side().closed = true;
-                (Took::Close, Arc::as_ptr(&c).addr())
+                let id = Arc::as_ptr(&c).addr();
+                #[cfg(feature = "record")]
+                {
+                    info.connection = Some(c);
+                }
+                (Took::Close, id)
             }
             Body::SealAnswer(c) => {
                 // SAFETY: as in `intake_one`.

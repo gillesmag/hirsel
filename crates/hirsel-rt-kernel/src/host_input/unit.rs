@@ -18,7 +18,7 @@ impl UnitArrival {
     }
 
     /// Apply the takes through a last-release notice under the owner's commit.
-    pub(crate) unsafe fn released(unit: &mut LangUnit, (took, id, _): LedgerTake, wake: bool) {
+    pub(crate) unsafe fn released(unit: &mut LangUnit, (took, id, _info): LedgerTake, wake: bool) {
         // SAFETY: the owner pins every handle reached by this release.
         unsafe {
             let arrival = Self::admit(unit, took, id);
@@ -59,7 +59,7 @@ pub(crate) unsafe fn pump_unit(
     loop {
         #[cfg(feature = "record")]
         let took_replay = unsafe { units_lang::replay::take_one(u, directory) };
-        while let Some((took, id, _a)) = u.ctx.take() {
+        while let Some((took, id, _info)) = u.ctx.take() {
             unsafe {
                 let arrival = UnitArrival::admit(u, took, id);
                 units_lang::on_take(u, arrival, wake_inboxes, directory);

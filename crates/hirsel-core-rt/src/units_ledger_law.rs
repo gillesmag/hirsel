@@ -463,7 +463,7 @@ impl Run {
 impl Run {
     /// Act on one take as the language runtime would; its identity.
     fn took(&mut self, uid: u64, t: Took, arr: TakeInfo) -> String {
-        let ident = arr.as_ref().map_or("<unnamed>".into(), |n| n.ident.clone());
+        let ident = arr.names().map_or("<unnamed>".into(), |n| n.ident.clone());
         match t {
             Took::HelperEnd => {
                 let label = ident.strip_prefix("helper_end:").unwrap();

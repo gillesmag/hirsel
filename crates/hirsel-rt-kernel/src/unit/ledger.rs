@@ -756,13 +756,17 @@ impl ArrivalRef {
 
     /// The caller owns this initialized arrival and takes its name once.
     unsafe fn take_info(_node: *mut Arrival) -> TakeInfo {
-        #[cfg(feature = "unit-check")]
-        // SAFETY: the caller still owns the live body the name describes.
-        unsafe {
-            ptr::addr_of!((*_node).names).read().map(|mut names| {
-                names.content = (*_node).body.content();
-                names
-            })
+        TakeInfo {
+            #[cfg(feature = "unit-check")]
+            // SAFETY: the caller still owns the live body the name describes.
+            names: unsafe {
+                ptr::addr_of!((*_node).names).read().map(|mut names| {
+                    names.content = (*_node).body.content();
+                    names
+                })
+            },
+            #[cfg(feature = "record")]
+            connection: None,
         }
     }
 }
@@ -808,12 +812,22 @@ impl Arrival {
     }
 }
 
-// The production take needs only its kind and the affected identity; the
-// laws also consume the arrival's name and content.
+/// Information carried with a take for recording or the ledger laws.
+pub struct TakeInfo {
+    #[cfg(feature = "unit-check")]
+    names: Option<Box<Names>>,
+    /// Keep a notice's connection named until the recorder observes the take.
+    #[cfg(feature = "record")]
+    connection: Option<Arc<ConnCore>>,
+}
+
 #[cfg(feature = "unit-check")]
-pub type TakeInfo = Option<Box<Names>>;
-#[cfg(not(feature = "unit-check"))]
-pub type TakeInfo = ();
+impl TakeInfo {
+    /// The arrival's name and content for the ledger checker.
+    pub fn names(&self) -> Option<&Names> {
+        self.names.as_deref()
+    }
+}
 
 #[cfg(feature = "unit-check")]
 pub(crate) fn name_it(

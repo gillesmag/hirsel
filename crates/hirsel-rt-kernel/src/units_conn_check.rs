@@ -146,7 +146,7 @@ impl Cx {
         t
     }
     fn took(&self, a: &TakeInfo) {
-        let n = a.as_ref().expect("arrivals are named in the checker");
+        let n = a.names().expect("arrivals are named in the checker");
         self.ev(format!("I take {} [{}]", n.ident, n.content));
         self.obs("took", "");
     }
