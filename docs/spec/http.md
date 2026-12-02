@@ -514,7 +514,10 @@ conditioned by `If-Range` only if the field matches the selected strong ETag.
 
 A fingerprinted name has the form `name-<first 8 hex of identity digest>.ext`. Its cache
 policy is `public`, the fingerprinted asset lifetime as `max-age`, and `immutable`. Other
-names receive `no-cache`.
+names receive `no-cache`. For each HTML entry, the build-time asset preparation tool resolves
+the transitive static ES module graph, rewrites static module references and the entry's import
+map to fingerprinted aliases whose digests cover the rewritten bytes, and injects
+dependency-ordered `modulepreload` links into the HTML head.
 
 ### HTTP-15: Ownership inventory
 

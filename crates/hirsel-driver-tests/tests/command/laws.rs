@@ -429,6 +429,275 @@ fn http_dir_asset_ranges() {
     run_std_contract("http_assets:http_dir_asset_ranges", "30");
 }
 
+// Bug: http_assets.py predicts a different alias than std.assets.from_dir serves,
+// or writes alias-named copies that collide in from_dir, causing preloaded modules to 404.
+#[test]
+fn http_assets_module_graph_agrees_with_from_dir() {
+    use std::collections::BTreeSet;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+    use std::process::{Command, Stdio};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let law = PackageLaw::new();
+
+    let http_get = |port: u16,
+                    path: &str,
+                    accept_encoding: Option<&str>|
+     -> (u16, Vec<(String, String)>, Vec<u8>) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n");
+        if let Some(enc) = accept_encoding {
+            req.push_str(&format!("Accept-Encoding: {enc}\r\n"));
+        }
+        req.push_str("\r\n");
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        let split = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("HTTP response head");
+        let head = std::str::from_utf8(&raw[..split]).unwrap();
+        let body = raw[split + 4..].to_vec();
+        let mut lines = head.split("\r\n");
+        let status_line = lines.next().unwrap();
+        let status: u16 = status_line
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let headers = lines
+            .filter_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                Some((k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+            })
+            .collect();
+        (status, headers, body)
+    };
+    let header = |headers: &[(String, String)], name: &str| -> Option<String> {
+        headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+    };
+
+    for (case_name, mount_arg, mount_segments) in [
+        ("root", "/", &[][..]),
+        ("mounted", "/vm/assets/r1", &["vm", "assets", "r1"][..]),
+    ] {
+        let prefix = if mount_arg == "/" { "" } else { mount_arg };
+        let src = law.path(&format!("src_{case_name}"));
+        let out = law.path(&format!("out_{case_name}"));
+        std::fs::create_dir_all(src.join("lib")).unwrap();
+        std::fs::write(
+            src.join("index.html"),
+            format!(
+                "<!doctype html>\n<html>\n<head>\n  <meta charset=\"utf-8\">\n  \
+                 <script type=\"importmap\">{{\"imports\": {{\"pkg\": \"{prefix}/lib/pkg.js\"}}}}</script>\n\
+                 </head>\n<body>\n  <script type=\"module\" src=\"{prefix}/entry.js\"></script>\n</body>\n</html>\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("entry.js"),
+            "import { left } from './left.js';\n\
+             import { right } from './right.js';\n\
+             export const lazy = () => import('./lazy.js');\n\
+             export const dyn = (n) => import('./plugins/' + n + '.js');\n\
+             export const run = () => left() + right();\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("left.js"),
+            "import { leaf } from './leaf.js';\nimport { pkg } from 'pkg';\nexport const left = () => leaf + pkg;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("right.js"),
+            "export { leaf } from './leaf.js';\nimport { a } from './cycle_a.js';\nexport const right = () => a();\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("leaf.js"), "export const leaf = 'leaf-v1';\n").unwrap();
+        std::fs::write(src.join("lib/pkg.js"), "export const pkg = 'pkg-v1';\n").unwrap();
+        std::fs::write(
+            src.join("cycle_a.js"),
+            "import { b } from './cycle_b.js';\nexport const a = () => b;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("cycle_b.js"),
+            "import { a } from './cycle_a.js';\nexport const b = () => a;\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("lazy.js"), "export const lazy = 'lazy-v1';\n").unwrap();
+        std::fs::write(src.join("icon.png"), b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00").unwrap();
+
+        let status = Command::new("python3")
+            .current_dir(&root)
+            .arg("core/tools/http_assets.py")
+            .arg(&src)
+            .arg(&out)
+            .arg("--mount")
+            .arg(mount_arg)
+            .arg("--gzip")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{case_name}: http_assets.py failed");
+
+        let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+        let mut emitted_urls = BTreeSet::new();
+
+        // Extract every <link rel="modulepreload" href="..."> URL.
+        let mut cursor = html.as_str();
+        while let Some(pos) = cursor.find("<link rel=\"modulepreload\" href=\"") {
+            let rest = &cursor[pos + "<link rel=\"modulepreload\" href=\"".len()..];
+            let end = rest.find('"').unwrap();
+            emitted_urls.insert(rest[..end].to_owned());
+            cursor = &rest[end..];
+        }
+        assert_eq!(
+            emitted_urls.len(),
+            8,
+            "{case_name}: expected 8 modulepreload links"
+        );
+
+        // Extract every import map target URL and verify agreement with preloads.
+        let imap_start =
+            html.find("<script type=\"importmap\">").unwrap() + "<script type=\"importmap\">".len();
+        let imap_end = html[imap_start..].find("</script>").unwrap() + imap_start;
+        let imap: serde_json::Value =
+            serde_json::from_str(html[imap_start..imap_end].trim()).unwrap();
+        for (_, value) in imap["imports"].as_object().unwrap() {
+            emitted_urls.insert(value.as_str().unwrap().to_owned());
+        }
+        assert_eq!(
+            emitted_urls.len(),
+            8,
+            "{case_name}: import map targets must match preloads"
+        );
+
+        let app_dir = format!("app_{case_name}");
+        law.app(
+            &app_dir,
+            "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], \
+             build: Some(Build(root_limit: Some(67108864))), \
+             program: Some(Program(module: Some(\"main\"), function: Some(\"main\"))),",
+        );
+        let mut mount_pushes = String::new();
+        for seg in mount_segments {
+            mount_pushes.push_str(&format!(
+                "    list.push(mut mount, string.from(\"{seg}\"))\n"
+            ));
+        }
+        law.write(
+            &format!("{app_dir}/main.hirsel"),
+            format!(
+                "fn serve_asset(req: std.http.Request, scratch: Region, mut out: std.http.Responder,\n\
+                 \x20   files: std.assets.Manifest) -> Result[std.http.Outcome, std.http.HandlerError] waits {{\n\
+                 \x20   Ok(Reply(std.assets.respond(req, files)?))\n\
+                 }}\n\n\
+                 pub fn main(web: Dir, n: Net, c: Clock, tasks: Tasks, err: Stderr, out: Stdout) -> Result[(), Exit] waits {{\n\
+                 \x20   let mut mount: List[String] = list.new()\n\
+                 {mount_pushes}\
+                 \x20   let files = result.unwrap(std.assets.from_dir(web, take mount))\n\
+                 \x20   let mut b: std.router.Builder[std.assets.Manifest] = std.router.builder()\n\
+                 \x20   result.unwrap(std.router.add(mut b, \"GET\", \"/{{path...}}\", std.router.raw(serve_asset)))\n\
+                 \x20   let routes = result.unwrap(std.router.build(take b))\n\
+                 \x20   let (listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 16))\n\
+                 \x20   let mut ready = string.new()\n\
+                 \x20   string.push_u64(mut ready, int.widen(addr.port))\n\
+                 \x20   string.push(mut ready, \"\\n\")\n\
+                 \x20   result.unwrap(stdout.write(out, ready))\n\
+                 \x20   let mut listeners: List[Listener] = list.with_capacity(1)\n\
+                 \x20   list.push(mut listeners, take listener)\n\
+                 \x20   let cfg = std.http.defaults()\n\
+                 \x20   let _ = std.http.serve(Listeners(take listeners), c, tasks, err, take cfg, take routes, take files)\n\
+                 \x20   Ok(())\n\
+                 }}\n"
+            ),
+        );
+        let exe = law.path(&format!("server_{case_name}"));
+        PackageLaw::pass(law.run(&[
+            "build",
+            &app_dir,
+            "--output",
+            exe.to_str().unwrap(),
+            "--dir",
+            out.to_str().unwrap(),
+            "--grant",
+            "Tasks",
+            "--grant",
+            "Clock",
+            "--grant",
+            "Stderr",
+            "--grant",
+            "Stdout",
+            "--grant",
+            "Net=Listen 127.0.0.1/32 0-65535",
+        ]));
+
+        let mut child = Command::new(&exe)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let port: u16 = line.trim().parse().expect("server port line");
+
+        // HTML keeps original name, served no-cache, with gzip sidecar available.
+        let html_url = format!("{prefix}/index.html");
+        let (st, hdrs, body) = http_get(port, &html_url, None);
+        assert_eq!(st, 200, "{case_name}: {html_url}");
+        assert_eq!(header(&hdrs, "cache-control").as_deref(), Some("no-cache"));
+        assert_eq!(body, html.as_bytes());
+        let (st, hdrs, gz_body) = http_get(port, &html_url, Some("gzip"));
+        assert_eq!(st, 200, "{case_name}: gzip {html_url}");
+        assert_eq!(header(&hdrs, "content-encoding").as_deref(), Some("gzip"));
+        assert_eq!(gz_body, std::fs::read(out.join("index.html.gz")).unwrap());
+
+        // Every URL in the emitted import map and modulepreload links is served 200 immutable.
+        for url in &emitted_urls {
+            let (st, hdrs, body) = http_get(port, url, None);
+            assert_eq!(st, 200, "{case_name}: alias {url} must not 404");
+            assert_eq!(
+                header(&hdrs, "cache-control").as_deref(),
+                Some("public, max-age=31536000, immutable"),
+                "{case_name}: alias {url} must be immutable"
+            );
+            assert_eq!(
+                header(&hdrs, "content-type").as_deref(),
+                Some("text/javascript")
+            );
+            assert!(!body.is_empty(), "{case_name}: alias {url} empty body");
+            let (st_gz, hdrs_gz, _) = http_get(port, url, Some("gzip"));
+            assert_eq!(st_gz, 200, "{case_name}: gzip alias {url}");
+            assert_eq!(
+                header(&hdrs_gz, "content-encoding").as_deref(),
+                Some("gzip")
+            );
+        }
+
+        // Non-compressible asset has no gzip sidecar; unknown alias gives 404.
+        let (st, hdrs, _) = http_get(port, &format!("{prefix}/icon.png"), Some("gzip"));
+        assert_eq!(st, 200);
+        assert_eq!(header(&hdrs, "content-encoding"), None);
+        let (st, _, _) = http_get(port, &format!("{prefix}/leaf-00000000.js"), None);
+        assert_eq!(st, 404);
+        if !mount_segments.is_empty() {
+            let (st, _, _) = http_get(port, "/index.html", None);
+            assert_eq!(st, 404);
+        }
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 #[test]
 fn http_file_changed_mid_send() {
     run_std_contract("http_writer:http_file_changed_mid_send", "30");

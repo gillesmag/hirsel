@@ -235,6 +235,8 @@ def python_gates(out, call, Raw, reads, root):
         ("test-io-measure", "core/tools/test_io_measure.py", ["core/tools/io_measure.py", "core/tools/langarena.py",
                                                              "core/tools/measurement_artifacts.py"] + std_inputs),
         ("test-core-measurement-artifacts", "core/tools/test_measurement_artifacts.py", ["core/tools/measurement_artifacts.py"] + std_inputs),
+        ("test-http-assets", "core/tools/test_http_assets.py",
+         ["core/tools/http_assets.py", "core/tools/http_assets_js.py"]),
         ("test-std-native", "core/tools/test_std_native.py",
          ["core/std/tests/io.hirsel", "core/tools/std_native_owners.json"] + std_inputs),
         ("test-boat-dispatch", "tools/test_boat_dispatch.py", ["tools/boat-dispatch", "tools/sim-campaign",

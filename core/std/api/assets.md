@@ -1,24 +1,37 @@
 # Static HTTP assets
 
-Call `assets.from_dir(web, take mount)` at startup with a `Dir` rooted at the
-public files and a `List[String]` of decoded URL path segments. For `/vm/assets/r1/`,
-pass the three segments `vm`, `assets` and `r1`. A file named `x` directly in `web`
-then serves at `/vm/assets/r1/x`. Pass `list.new()` to mount at `/`.
-Store the returned `assets.Manifest` in the router state. A GET handler can then
-return `Ok(Reply(assets.respond(req, files)?))` using only that manifest.
+Prepare the public asset directory at build time with `core/tools/http_assets.py`:
+
+```sh
+python3 core/tools/http_assets.py web/ dist/ --gzip
+```
+
+The tool resolves each HTML entry's transitive static ES module graph, rewrites
+static module references and the entry's import map to fingerprinted aliases,
+injects dependency-ordered `<link rel="modulepreload">` tags into the head, and
+writes the prepared files to `dist/` at their original paths without alias-named
+copies. Pass `--mount /vm/assets/r1` when serving below a non-root prefix, and
+`--gzip` to write deterministic `.gz` sidecars for compressible media types
+(text, HTML, CSS, JavaScript, JSON, source maps, SVG and WebAssembly).
+
+Call `assets.from_dir(dist, take mount)` at startup with a `Dir` rooted at the
+prepared directory and a `List[String]` of decoded URL path segments. For
+`/vm/assets/r1/`, pass the three segments `vm`, `assets` and `r1`. A file named
+`x` directly in `dist` then serves at `/vm/assets/r1/x`. Pass `list.new()` to
+mount at `/`. Store the returned `assets.Manifest` in the router state. A GET
+handler can then return `Ok(Reply(assets.respond(req, files)?))` using only that
+manifest.
 
 `respond` matches whole decoded segments and looks up the suffix relative to
-`web`. A request outside the mount gets the same empty 404 as an unknown asset.
+`dist`. A request outside the mount gets the same empty 404 as an unknown asset.
 HTTP rejects raw and percent-encoded dot segments before the handler runs.
 
 The builder walks subdirectories and assigns a media type by file extension,
 ignoring ASCII case. Unknown extensions use `application/octet-stream`.
 A read failure, symbolic link, or collision between an original and fingerprinted
-URL fails the build. For text, JavaScript, JSON, SVG and WebAssembly, place a gzip file beside its
-original at build time (for example, `gzip -nk style.css` produces `style.css.gz`).
-That sibling serves as the gzip representation of the original URL. Compressing
-once at build time keeps compression off the request path and permits byte ranges
-over the encoded representation.
+URL fails the build. A `.gz` sibling beside a compressible file serves as its
+gzip representation. Compressing once at build time keeps compression off the
+request path and permits byte ranges over the encoded representation.
 
 The builder hashes each file in 8 KiB chunks and stores only paths, lengths,
 modification times and validators. For each request, `respond` compares the
