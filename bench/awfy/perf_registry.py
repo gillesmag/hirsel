@@ -18,16 +18,18 @@ LOW_MEMORY_ALLOCATOR = {"MIMALLOC_DISALLOW_ARENA_ALLOC": "1", "MIMALLOC_PURGE_DE
 
 
 def registry_closure(source):
-    """The registry package and the sibling path packages it depends on."""
-    names, pending = set(), [source / REGISTRY]
+    """Copy roots for the Registry and its path dependencies, preserving nested members."""
+    programs = (source / "core/programs").resolve()
+    packages, pending = set(), [source / REGISTRY]
     while pending:
         package = pending.pop().resolve()
-        if package.name in names:
+        if package in packages:
             continue
-        names.add(package.name)
+        packages.add(package)
         manifest = (package / "hirsel.hcfg").read_text()
         pending += [package / part.split('"')[0] for part in manifest.split('path: "')[1:]]
-    return sorted(names)
+    return sorted(package.relative_to(programs).as_posix() for package in packages
+                  if packages.isdisjoint(package.parents))
 
 
 def edited_registry(out):

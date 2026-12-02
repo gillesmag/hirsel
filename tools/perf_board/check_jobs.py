@@ -88,6 +88,7 @@ class Result:
     expected: int | None = 1
     reason: str | None = None
     complete: bool = False
+    laws: list | None = None
 
 
 def verdict(code):
@@ -178,7 +179,8 @@ class Worker:
                   finished_at=None if result.outcome == "running" else now,
                   outcome=result.outcome, checked=result.checked, expected=result.expected,
                   first_error=printable(result.reason) if result.reason else None,
-                  evidence=f"{self.evidence}/{path}", complete=result.complete)
+                  evidence=f"{self.evidence}/{path}", complete=result.complete,
+                  **({"laws": result.laws} if result.laws is not None else {}))
         if result.outcome != "running":
             self.completed.add(subject)
 
@@ -241,29 +243,61 @@ def law_receipt(logs, code):
     checked = expected = 0
     first_red = None
     timed_out = code == 124
-    reports = 0
-    for path in sorted(logs.rglob("tests.jsonl")) + sorted(logs.rglob("repeat.jsonl")):
+    reports = []
+    incomplete = None
+    executed = 0
+    for path in sorted(logs.rglob("tests.jsonl")):
         try:
             report, _ = read_test_report(path)
             tests = report["tests"]
         except (OSError, ValueError, KeyError):
+            incomplete = incomplete or "missing package receipt"
             continue
-        reports += 1
+        if not tests:
+            continue
         expected += len(tests)
         for test in tests:
             expired = test.get("timed_out", False)
             timed_out |= expired
             checked += not expired
+            executed += test.get("source") == "executed" and not expired
             if test.get("passed") is False:
                 first_red = first_red or test["definition"]
+        if timed_out:
+            continue
+        repeat = path.with_name("repeat.jsonl")
+        if repeat.is_file():
+            try:
+                repeated, _ = read_test_report(repeat)
+                executed += sum(test.get("source") == "executed" and not test.get("timed_out")
+                                for test in repeated["tests"])
+            except (OSError, ValueError, KeyError):
+                incomplete = incomplete or "missing repeated body receipt"
+        reach = report.get("reach")
+        if not reach or reach.get("unobserved") or report["summary"].get("not_run"):
+            incomplete = incomplete or (reach or {}).get("unobserved") or "incomplete package reach"
+            continue
+        witnesses = []
+        laws = 0
+        for test in tests:
+            for law in test["laws"]:
+                laws += law["callee"] != "sometimes"
+                witnesses.extend([test["definition"], law["site"], label, hits]
+                                 for label, hits in sorted(law["witnessed"].items()))
+        reports.append(dict(package=reach["package"], tests=len(tests), law_count=laws,
+                            witnesses=witnesses, tripwires=reach["tripwires"],
+                            definitions={row["definition"]: len(row["unreached"])
+                                         for row in reach["definitions"]},
+                            reached_outside=reach["reached_outside"]))
     if timed_out:
         return Result("timed-out", checked, None, first_red or "package wall budget expired (exit 124)")
+    if code and not checked:
+        return Result("startup-failed", reason=f"law driver exit {code}")
+    if incomplete or not executed or not reports or code == 2:
+        return Result("partial", checked, expected, incomplete or first_red or "zero executed law bodies")
     if code or first_red:
-        return Result("failed" if reports else "startup-failed", checked, expected if reports else None,
-                      first_red or f"law driver exit {code}", bool(reports and code != 2 and checked == expected))
-    if not reports:
-        return Result("partial", reason="no package receipt")
-    return Result("ok", checked, expected, complete=True)
+        return Result("failed", checked, expected, first_red or f"law driver exit {code}", True, reports)
+    return Result("ok", checked, expected, complete=True, laws=reports)
 
 
 def law_package(w, subject, output, seconds):

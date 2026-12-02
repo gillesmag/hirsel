@@ -132,8 +132,12 @@ class BoardHistoryTest(unittest.TestCase):
                              "write": {"count": 0, "elapsed_ns": 0},
                              "slowest": [{"outcome": "hit", "start_ns": 20, "elapsed_ns": 5}],
                          }}
-                report = {"tests": [
-                    {"definition": "archive@1/archive/read", "passed": True, "timed_out": False},
+                report = {"summary": {"not_run": 0}, "reach": {
+                    "package": "archive@1", "tripwires": {"reached": 0, "total": 0},
+                    "definitions": [], "reached_outside": [],
+                }, "tests": [
+                    {"definition": "archive@1/archive/read", "passed": True, "timed_out": False,
+                     "source": "executed", "laws": []},
                     *([{"definition": "archive@1/archive/replay", "passed": False,
                         "timed_out": True}] if code else []),
                 ]}
@@ -193,6 +197,12 @@ class BoardHistoryTest(unittest.TestCase):
             ticket = store.claim(catalog, "verification", "laws", "batch", commit,
                                  attempt_id=booking["attempt_id"])
             attempt = ticket["attempt_id"]
+            history = [{"package": "store@1", "tests": 12, "law_count": 8,
+                        "witnesses": [["store@1/laws/trace", "7", "recovered", 3],
+                                      ["store@1/laws/trace", "7", "slow path", 0]],
+                        "tripwires": {"reached": 7, "total": 9},
+                        "definitions": {"store@1/store/recover": 2},
+                        "reached_outside": ["runner@1/runner/apply#assert1"]}]
             for subject, outcome in zip(subjects, ("ok", "timed-out"), strict=True):
                 observed = wire.now()
                 raw = wire.canonical(dict(
@@ -201,14 +211,19 @@ class BoardHistoryTest(unittest.TestCase):
                     subject=subject, observed_at=observed, started_at=observed, finished_at=observed,
                     checked=12 if outcome == "ok" else 4, expected=12, outcome=outcome,
                     first_error=None if outcome == "ok" else "fleet@1/laws/trace",
-                    evidence=f"checks/{subject}.json", complete=outcome == "ok"))
+                    evidence=f"checks/{subject}.json", complete=outcome == "ok",
+                    **({"laws": history} if outcome == "ok" else {})))
                 before = store.board_snapshot(catalog)["generation"]
                 store.submit("verification", raw)
                 store.submit("verification", raw)
                 with store.snapshot() as db:
                     board = store.board_snapshot(catalog, db=db)
                     status = {row["subject"]: row for row in store.check_status(db)}
+                    observed_history = list(db.execute("""SELECT check_status.subject, reports
+                        FROM law_history JOIN check_status USING(event_id)"""))
                 self.assertEqual(board["generation"], before + 1)
+                self.assertEqual([(row["subject"], wire.decode(row["reports"])) for row in observed_history],
+                                 [(subjects[0], history)])
                 self.assertEqual(board["scopes"], [])
                 self.assertEqual(status[subject]["outcome"], outcome)
                 if outcome == "ok":

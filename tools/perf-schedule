@@ -73,20 +73,21 @@ def registrations(path, catalog):
     return result
 
 
-def green_heads(sentinel):
+def sentinel_state(sentinel):
     """The newest main head the sentinel built green and the newest it judged green on its
     canary inputs too; each None before its first."""
     if not sentinel.is_file():
-        return None, None
-    state = json.loads(sentinel.read_text())
-    return state["last_green_sha"], state["canary_green_sha"]
+        return {}
+    return json.loads(sentinel.read_text())
 
 
-def first_parent(repository):
-    ref = "refs/hirsel-perf/main"
-    control(["git", "-C", repository, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-             "origin", f"+refs/heads/main:{ref}"], check=True)
-    shas = control(["git", "-C", repository, "rev-list", "--first-parent", ref], check=True).stdout.splitlines()
+def first_parent(repository, head):
+    if head is None:
+        return {}
+    # The sentinel checked this commit in a worktree of the same Git repository.
+    # Its state gives us both the eligible build and the history it was judged on.
+    shas = control(["git", "-C", repository, "rev-list", "--first-parent", head],
+                   check=True).stdout.splitlines()
     return {sha: distance for distance, sha in enumerate(shas)}
 
 
@@ -356,9 +357,11 @@ def main():
         except BlockingIOError:
             return
         with closing(Schedule(args.root)) as schedule:
+            sentinel = sentinel_state(args.sentinel)
             Controller(schedule, args.repository, receiver).tick(
-                *green_heads(args.sentinel), registrations(args.registrations, receiver.catalog),
-                first_parent(args.repository), canary=not args.no_canary_prebuild)
+                sentinel.get("last_green_sha"), sentinel.get("canary_green_sha"),
+                registrations(args.registrations, receiver.catalog),
+                first_parent(args.repository, sentinel.get("sha")), canary=not args.no_canary_prebuild)
 
 
 if __name__ == "__main__":

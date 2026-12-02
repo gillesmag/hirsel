@@ -377,12 +377,12 @@ class Scope:
                 writable = [scratch]
                 if self.shared_scratch is not None:
                     writable.append(self.shared_scratch)
-                setup.extend(['-p', 'ReadWritePaths=' + ' '.join(map(str, writable))])
+                setup.extend(['-p', 'ReadWritePaths=' + ' '.join(map(str, writable)),
+                              '--setenv=XDG_RUNTIME_DIR=' + str(scratch)])
             setup.extend(['--uid', str(os.getuid()), '--slice', MEASUREMENT_SLICE,
                           '-p', f'AllowedCPUs={self.cpu}', '-p', f'CPUAffinity={self.cpu}',
                           '-p', 'MemoryMax=2G', '-p', 'AmbientCapabilities=CAP_PERFMON'])
-            if self.group.removeprefix('qualify-') == 'runner':
-                setup.extend(['-p', 'Delegate=pids'])
+            setup.extend(['-p', 'Delegate=yes', '-p', 'DelegateSubgroup=guest'])
         return subprocess.Popen([*self.runtime, *setup, '--', *map(str, argv)], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=stderr)
 

@@ -15,6 +15,13 @@ CREATE TABLE IF NOT EXISTS page_render (
     id INTEGER PRIMARY KEY CHECK (id=1), acknowledged_generation INTEGER NOT NULL
 );
 INSERT OR IGNORE INTO page_render VALUES (1,0);
+CREATE TABLE IF NOT EXISTS page_publication (
+    generation INTEGER PRIMARY KEY, published_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS receipt_generation (
+    event_id TEXT PRIMARY KEY REFERENCES event ON DELETE CASCADE,
+    generation INTEGER NOT NULL
+);
 """
 
 

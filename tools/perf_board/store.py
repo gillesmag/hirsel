@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS check_status (
     complete INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS check_subject ON check_status(job, subject, selected_at, observed_at);
+CREATE TABLE IF NOT EXISTS law_history (
+    event_id TEXT PRIMARY KEY REFERENCES check_status, reports TEXT NOT NULL
+);
 """
 
 
@@ -150,9 +153,11 @@ class Store:
     def acknowledge_page(self, generation):
         """Acknowledge a page generation after its file has been replaced."""
         wire.count(generation, "page generation")
+        published = self._now()
         with self._write() as db:
             latest = db.execute("SELECT version FROM page_generation WHERE id=1").fetchone()[0]
             require(generation <= latest, "cannot acknowledge a page generation that has not been committed")
+            db.execute("INSERT OR IGNORE INTO page_publication VALUES (?, ?)", (generation, published))
             db.execute("UPDATE page_render SET acknowledged_generation=MAX(acknowledged_generation,?) WHERE id=1",
                        (generation,))
 
@@ -224,6 +229,8 @@ class Store:
         prior = db.execute("SELECT * FROM check_status WHERE event_id=?", (check["event_id"],)).fetchone()
         if prior is None:
             db.execute("INSERT INTO check_status VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
+            if "laws" in check:
+                db.execute("INSERT INTO law_history VALUES (?, ?)", (check["event_id"], wire.canonical(check["laws"])))
             Store.enqueue_page(db)
         else:
             require(tuple(prior) == values, "conflicting check replay")
@@ -572,6 +579,7 @@ class Store:
                 require(retired["digest"] == sha256(raw).hexdigest(), "conflicting bytes under existing event ID")
             else:
                 now = self._now()
+                before = db.execute("SELECT version FROM page_generation WHERE id=1").fetchone()[0]
                 booked = db.execute("SELECT document FROM catalog WHERE revision=?",
                                     (attempt["catalog_revision"],)).fetchone()
                 catalog = Catalog(wire.decode(booked["document"]))
@@ -596,6 +604,8 @@ class Store:
                     db, "receiver", attempt["suite"], False, now, dict(suite=attempt["suite"], attempt_id=attempt_id)
                 ):
                     projection.bump(db)
+                db.execute("""INSERT INTO receipt_generation
+                    SELECT ?, version FROM page_generation WHERE id=1 AND version > ?""", (event_id, before))
             receipt = self._receipt(db, attempt_id, event_id)
         path = staged or self.inbox / attempt_id / (event_id + ".json")
         _clear_spool(path)

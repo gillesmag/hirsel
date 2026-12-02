@@ -129,7 +129,7 @@ def event(raw):
     fields, optional = {
         "sample": (SAMPLE, {"reason", "finished_at", "identity"}),
         "finish": (FINISH, {"reason"}),
-        "check": (CHECK, set()),
+        "check": (CHECK, {"laws"}),
     }[kind]
     object_fields(value, COMMON | fields, optional)
     uuid(value["attempt_id"], "attempt ID")
@@ -167,6 +167,39 @@ def check(value):
     if value["first_error"] is not None or outcome not in ("pending", "running", "ok"):
         text(value["first_error"], "first error")
     text(value["evidence"], "check evidence")
+    if "laws" in value:
+        require(value.get("suite") == "laws" and value["complete"], "law history requires a complete laws check")
+        reports = value["laws"]
+        require(isinstance(reports, list) and reports, "missing law reports")
+        tests = 0
+        for report in reports:
+            object_fields(report, {"package", "tests", "law_count", "witnesses", "tripwires",
+                                   "definitions", "reached_outside"})
+            text(report["package"], "law package")
+            tests += count(report["tests"], "law tests")
+            count(report["law_count"], "law count")
+            tripwires = report["tripwires"]
+            object_fields(tripwires, {"reached", "total"})
+            missed = count(tripwires["total"], "tripwire total") - count(tripwires["reached"], "tripwires reached")
+            definitions = report["definitions"]
+            require(isinstance(definitions, dict), "invalid tripwire definitions")
+            require(missed == sum(count(n, "unreached tripwires") for n in definitions.values()),
+                    "tripwire counts disagree")
+            for definition in definitions:
+                text(definition, "tripwire definition")
+            outside = report["reached_outside"]
+            require(isinstance(outside, list), "invalid outside tripwires")
+            for site in outside:
+                text(site, "tripwire site")
+            witnesses = report["witnesses"]
+            require(isinstance(witnesses, list), "invalid law witnesses")
+            for witness in witnesses:
+                require(isinstance(witness, list) and len(witness) == 4, "invalid law witness")
+                definition, site, label, hits = witness
+                text(definition, "law test")
+                require(isinstance(site, str) and isinstance(label, str), "invalid witness identity")
+                count(hits, "witness hits")
+        require(tests > 0 and tests == checked, "law reports disagree with checked work")
 
 
 def _status(value, field, allowed):

@@ -107,7 +107,8 @@ class CanaryLaw(CanaryFixture):
                 self.assertIn(f'ReadWritePaths={writable}', argv)
                 self.assertIn('ProtectHome=read-only', argv)
                 self.assertIn('MemoryMax=2G', argv)
-                self.assertEqual('Delegate=pids' in argv, group == 'qualify-runner')
+                self.assertIn('Delegate=yes', argv)
+                self.assertIn('DelegateSubgroup=guest', argv)
 
     def test_kiln_dispatch_keeps_the_four_core_lease_and_returns_evidence(self):
         import hashlib

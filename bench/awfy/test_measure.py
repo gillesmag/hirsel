@@ -762,7 +762,8 @@ class PerfProducerLaw(unittest.TestCase):
                 self.assertEqual(package, libraries / "programs/registry", key)
                 self.assertTrue((libraries / "core").is_dir(), key)
                 self.assertTrue((libraries / "std").is_dir(), key)
-                self.assertTrue((libraries / "programs/runner").is_dir(), key)
+                self.assertTrue((package / "registry_auth/hirsel.hcfg").is_file(), key)
+                self.assertTrue((package / "tlog/hirsel.hcfg").is_file(), key)
                 if key.endswith("/cold"):
                     self.assertEqual(libraries, perf_registry.ROOT / "core", key)
                 else:

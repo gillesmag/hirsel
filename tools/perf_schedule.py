@@ -199,8 +199,10 @@ class Schedule:
                     # While the build of its SHA has not started it follows the build SHA, so
                     # every waiting suite shares one build.
                     waiting = asdict(job)
-                    self.db.execute("UPDATE dispatch_selection SET payload = ? WHERE number = ? AND payload != ?",
-                                    (json.dumps(waiting), previous["number"], json.dumps(waiting)))
+                    records = (job.pool, json.dumps(waiting))
+                    self.db.execute("""UPDATE dispatch_selection SET pool = ?, payload = ?
+                        WHERE number = ? AND (pool != ? OR payload != ?)""",
+                                    (*records, previous["number"], *records))
                     address = build_address(previous["sha"], waiting["platform"], waiting["configuration"])
                     if (previous["sha"] != sha
                             and {*waiting["targets"], *waiting["prepare"]} - self.artifacts(address).keys()
