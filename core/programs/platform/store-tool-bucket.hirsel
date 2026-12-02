@@ -13,6 +13,22 @@ pub fn bucket_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r:
     let mut dst = open_tool_bucket(net, tasks, c, r, take location, take creds, err)?
     let verb = operand(argv, 0)?
     let target = selector(argv)?
+    if verb == "inspect-restored-bucket" {
+        let receipt = restore_receipt_at(target, argv)?
+        let claim = match store.verify_restored_bucket(mut dst, receipt, ARCHIVE_OP_MS) {
+            Ok(take claim) => take claim,
+            Error(Exists(detail)) => return refused(err, detail),
+            Error(NotCurrent(_)) => return refused(err,
+                "Bucket release differs from the restore receipt"),
+            Error(take e) => return archive_failure(err, e),
+        }
+        let mut raw: Bytes = list.new()
+        let codec: std.codec.Codec[store.Claim] = std.codec.of()
+        std.codec.encode(codec, mut raw, claim) ?=> |_| Exit(status: 1u8)
+        let mut text = string.new()
+        std.hex.encode(mut text, raw)
+        return say(out, text)
+    }
     if verb == "observe-bucket" {
         let BranchBoundary(branch_id, token) = target else {
             return Error(usage())

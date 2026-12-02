@@ -1120,7 +1120,7 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             let Ok(cfg) = host_config(h) else {
                 continue
             }
-            let Ok(take seat) = group_seat(h, name) else {
+            let Ok(take seat) = serving_seat(h, name, g.incarnation) else {
                 continue
             }
             let cut = Cut(control: !is_none(d.cold_due), attempt: d.attempt,

@@ -371,6 +371,20 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
         return
     }
     if let RecoveredInput(child) = requested {
+        if let Some(location) = child.bucket {
+            if !string.starts_with(spec.store, "@/") || !is_none(spec.record) || list.len(
+                spec.classes) != 0u64 || child.activation == 0u64 || is_none(child.assembly) ||
+                location.prefix == "" {
+                refuse(mut h, conn, InvalidClass,
+                    "Bucket adoption requires a host profile, an activated child and a pinned assembly")
+                return
+            }
+            if !is_none(fleet_bucket(h)) {
+                refuse(mut h, conn, DeniedClass,
+                    "use a signed Fleet seat for Bucket adoption on this host")
+                return
+            }
+        }
         if child.directory != spec.store || (child.child.hi == child.parent.hi && child.child.lo ==
             child.parent.lo) || !restore_listener_available(h, spec.listen) {
             refuse(mut h, conn, ConflictClass,
@@ -427,7 +441,12 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
         refuse(mut h, conn, ProtocolClass, "expected a creation proposal")
         return
     }
-    if let RecoveredInput(_) = requested {
+    if let RecoveredInput(child) = requested {
+        if !is_none(child.bucket) && !is_none(fleet_bucket(h)) {
+            refuse(mut h, conn, DeniedClass,
+                "use a signed Fleet seat for Bucket adoption on this host")
+            return
+        }
         if !restore_listener_available(h, spec.listen) {
             refuse(mut h, conn, ConflictClass, "the adoption listener is in use")
             return

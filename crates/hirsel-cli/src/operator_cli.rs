@@ -20,7 +20,7 @@ pub(crate) mod adopt;
 pub(crate) mod archive;
 mod archive_decision;
 pub(crate) mod bounds;
-mod bucket;
+pub(crate) mod bucket;
 pub(crate) mod config;
 pub(crate) mod context;
 pub(crate) mod control_bucket;

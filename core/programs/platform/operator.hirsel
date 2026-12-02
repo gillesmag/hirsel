@@ -117,6 +117,7 @@ pub type Recovery: codec + send {
     release_binding: String,
     attempt: String,
     assembly: Option[Bytes],
+    bucket: Option[BucketCoordinates],
 }
 
 pub type Input: codec + send =

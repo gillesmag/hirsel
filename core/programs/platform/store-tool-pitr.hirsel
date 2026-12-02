@@ -54,7 +54,7 @@ fn attempt_arg(argv: Args, i: u64) -> Result[Inline[u8, 16], Exit] {
     if list.len(raw) != 16 {
         return Error(usage())
     }
-    let mut nonce: Inline[u8, 16] =[0; 16]
+    let mut nonce: Inline[u8, 16] = [0; 16]
     for j in 0u64 .. 16 {
         nonce[j] = raw[j]
     }
@@ -78,8 +78,8 @@ fn point_text(point: store.RestorePoint, child: Option[store.StoreId]) -> Result
     std.json.write(mut line, false, scoped fn(w: std.json.Writer, mut w_out: String) {
         std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
             mut fields: std.json.Items) {
-            std.json.field_string(obj, mut obj_out, mut fields, "parent", id_hex(
-                point.token.parent.hi, point.token.parent.lo))
+            std.json.field_string(obj, mut obj_out, mut fields, "parent",
+                id_hex(point.token.parent.hi, point.token.parent.lo))
             if let Some(id) = child {
                 std.json.field_string(obj, mut obj_out, mut fields, "child", id_hex(id.hi, id.lo))
             }
@@ -182,9 +182,8 @@ fn observe_restore(dir: Dir, out: Stdout, err: Stderr, argv: Args) -> Result[(),
 }
 
 // Called by the launcher on the Directory opened for the group's store.
-fn inspect_restored(dir: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
-    argv: Args) -> Result[(), Exit] waits {
-    let BranchBoundary(branch_id, token) = selector(argv)? else {
+fn restore_receipt_at(target: store.RestoreTarget, argv: Args) -> Result[store.Restored, Exit] {
+    let BranchBoundary(branch_id, token) = target else {
         return Error(usage())
     }
     let mut hash: Bytes = list.new()
@@ -194,7 +193,7 @@ fn inspect_restored(dir: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
     if list.len(hash) != 32 {
         return Error(usage())
     }
-    let mut binding: Inline[u8, 32] =[0; 32]
+    let mut binding: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32 {
         binding[i] = hash[i]
     }
@@ -202,10 +201,15 @@ fn inspect_restored(dir: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
         at: count_arg(argv, 6)?, main_version: count_arg(argv, 7)?, main_at: count_arg(argv, 8)?,
         activation: count_arg(argv, 9)?, binding)
     let child = archive_parent(operand(argv, 11)?)?
-    let receipt = store.Restored(child, point, attempt: attempt_arg(argv, 4)?)
+    Ok(store.Restored(child, point, attempt: attempt_arg(argv, 4)?))
+}
+
+fn inspect_restored(dir: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
+    argv: Args) -> Result[(), Exit] waits {
+    let receipt = restore_receipt_at(selector(argv)?, argv)?
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.create = Some(false)
-    options.expect = Some(child)
+    options.expect = Some(receipt.child)
     let db = match store.open(tasks, dir, c, r, options) {
         Ok(take fresh) => take fresh,
         Error(Held) => return held_writer(err),

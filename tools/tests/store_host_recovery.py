@@ -11,14 +11,35 @@ import tempfile
 import time
 from urllib.request import urlopen
 
+from store_archive_server import ArchiveServer, KEYS
+
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from operator_fixture import deploy_fixture, listening, pin_host, submit_fixture
 from tools.tests._support.harness import free_address as address, run_hirsel_json
 
 
+def seal_bucket_writer(hirsel, state, env):
+    recipient = subprocess.check_output([hirsel, "secret", "recovery-public"],
+                                        input=os.urandom(32), env=env).decode().strip()
+    subprocess.run([hirsel, "secret", "init", "--state", state, "--recovery-recipient", recipient],
+                   stdout=subprocess.DEVNULL, env=env, check=True)
+    credentials = json.dumps({
+        "AccessKeyId": "child", "SecretAccessKey": KEYS["child"].decode(),
+        "Token": "recovery-drill", "Expiration": "2099-01-01T00:00:00Z",
+    }).encode()
+    subprocess.run([hirsel, "secret", "set", "restored_bucket", "--state", state],
+                   input=credentials, stdout=subprocess.DEVNULL, env=env, check=True)
+
+
 @contextmanager
 def launcher(hirsel, state, env):
-    host = subprocess.Popen([hirsel, "dev", "launcher", "--control", state / "launcher.sock", "--state", state, "--operator-listen", state / "operator.sock", '--set', 'host.max_places=4'], env=env)
+    command = [hirsel, "dev", "launcher", "--control", state / "launcher.sock",
+               "--state", state, "--operator-listen", state / "operator.sock",
+               "--set", "host.max_places=4", "--set", "host.bucket.cred=sealed:restored_bucket"]
+    platform_host = hirsel.parent / "libexec/hirsel/platform_main"
+    if platform_host.is_file():
+        command.extend(["--platform-host", platform_host])
+    host = subprocess.Popen(command, env=env)
     try:
         start = time.monotonic()
         while not listening(state / "operator.sock"):
@@ -37,6 +58,12 @@ def drill(hirsel, work, recipe, code):
     state.mkdir(mode=0o700)
     pin = work / "context.hcfg"
     env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), TMPDIR=str(work))
+    env.update(HIRSEL_RESTORE_BUCKET_ACCESS_KEY_ID="child",
+               HIRSEL_RESTORE_BUCKET_SECRET_ACCESS_KEY=KEYS["child"].decode(),
+               HIRSEL_RESTORE_BUCKET_SESSION_TOKEN="")
+    seal_bucket_writer(hirsel, state, env)
+    fixture = work / "objects.json"
+    fixture.write_text("{}")
 
     def run(*args, code=0, stdin=None):
         return run_hirsel_json(hirsel, *args, env=env, stdin=stdin, code=code)
@@ -58,7 +85,8 @@ def drill(hirsel, work, recipe, code):
         store.parent.mkdir(exist_ok=True)
         return deploy_fixture(path, name, addr, store, store.parent)
 
-    def ready(addr):
+    def ready(name, addr):
+        last = None
         start = time.monotonic()
         while time.monotonic() - start < 60:
             try:
@@ -66,10 +94,14 @@ def drill(hirsel, work, recipe, code):
                     status = json.load(response)
                     if status["phase"] == "ready":
                         return state / "objects/images" / status["digest"]
-            except OSError:
-                pass
+                    last = status
+            except OSError as error:
+                last = str(error)
             time.sleep(.05)
-        raise AssertionError(f"{addr} failed to become ready")
+        status = run("status", "--context", pin, "--group", name, "--json")
+        logs = subprocess.run([hirsel, "logs", "--context", pin, "--group", name, "--json"],
+                              env=env, text=True, capture_output=True).stdout
+        raise AssertionError(f"{addr} failed to become ready: {last!r}, {status!r}, {logs!r}")
 
     def write(addr, image, key):
         result = json.loads(run("call", image, "--url", f"ws://{addr}/hirsel", '--set', 'place.n_place=1048576',
@@ -77,7 +109,7 @@ def drill(hirsel, work, recipe, code):
                                 json.dumps([key, ("%02x" % key) * 100])))
         assert result["tag"] == "Returned" and result["value"]["tag"] == "Ok", result
 
-    with launcher(hirsel, state, env):
+    with ArchiveServer(fixture) as objects, launcher(hirsel, state, env):
         pin_host(state, pin)
         original = work / "original/live"
         old_addr = address()
@@ -85,7 +117,7 @@ def drill(hirsel, work, recipe, code):
         original.mkdir()
         installed = submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
                                     "--context", str(pin), *registration, "--wait", "--json"], env=env)
-        image = ready(old_addr)
+        image = ready("original", old_addr)
         write(old_addr, image, 1)
         run("store", "backup", original, work / "held", code=75)
         backup = work / "online"
@@ -121,11 +153,65 @@ def drill(hirsel, work, recipe, code):
         assert inc != installed["target"]["incarnation"]
         status = run("status", "--group", "restored@" + inc, "--context", pin, "--json")
         assert status["result"]["store_id"] == proof["child"]
-        assert ready(new_addr) == image
+        assert ready("restored", new_addr) == image
         write(new_addr, image, 2)
         second = work / "second"
         run("store", "backup", "--state", state, "--group", "restored", second)
+
+        profile = work / "bucket.json"
+        profile.write_text(json.dumps({
+            "location": {"endpoint": f"http://127.0.0.1:{objects.server_port}",
+                         "region": "us-east-1", "bucket": "drill", "prefix": "children/adopt/"},
+            "level": "primary-copy", "source_place": None, "host_stream": None,
+        }))
+        profile.chmod(0o600)
+        bucket_plan = run("store", "restore", "--from", backup, "--target", "latest",
+                          "--to", "@" + str(profile), "--plan", "--json")
+        bucket_receipt = decide(bucket_plan)
+        bucket_child = bucket_receipt["result"]["child"]
+        assembly = installed["result"]["assembly"]
+
+        def bucket_adopt(name, addr, backing, receipt):
+            external.write_text(json.dumps(receipt))
+            workdir = work / name
+            (workdir / "live").mkdir(parents=True)
+            manifest, *bindings = deploy_fixture(work / ("manifest-" + name), name, addr,
+                                                 "@" + str(backing), workdir)
+            return run("host", "adopt", "@" + str(external), "--context", pin,
+                       "--as", Path(manifest) / "hirsel.hcfg", *bindings,
+                       "--assembly", assembly, "--plan", "--json")
+
+        before = objects.objects.copy()
+        held = bucket_adopt("parent-live", address(), profile, bucket_receipt)
+        admission = decide(held, host=True, code=75)
+        refused = decide(admission, host=True, code=1)
+        assert refused["result"]["phase"] == "failed"
+        assert "parent still has a Catalog owner" in json.dumps(refused)
+        assert objects.objects == before
+
         retire("original", installed["target"]["incarnation"])
+        forged = dict(bucket_receipt, result=dict(bucket_receipt["result"], release_binding="00" * 32))
+        denied = decide(bucket_adopt("bad-bucket", address(), profile, forged), host=True, code=1)
+        assert denied["result"]["phase"] == "failed" and objects.objects == before
+
+        bucket_addr = address()
+        held = bucket_adopt("bucket", bucket_addr, profile, bucket_receipt)
+        admission = decide(held, host=True, code=75)
+        accepted = decide(admission, host=True)
+        bucket_inc = accepted["target"]["incarnation"]
+        assert accepted["result"]["phase"] == "installed"
+        status = run("status", "--group", "bucket@" + bucket_inc, "--context", pin, "--json")
+        assert status["result"]["store_id"] == bucket_child
+        assert ready("bucket", bucket_addr) == image
+        write(bucket_addr, image, 9)
+
+        alternate = work / "alternate-bucket.json"
+        alternate.write_bytes(profile.read_bytes())
+        alternate.chmod(0o600)
+        denied = decide(bucket_adopt("claimed", address(), alternate, bucket_receipt), host=True, code=1)
+        assert denied["result"]["phase"] == "failed" and "already claimed" in json.dumps(denied), denied
+        retire("bucket", bucket_inc)
+
         retire("restored", inc)
         run("store", "verify", child, "--release", image)
         reopened = run("store", "inspect", child)

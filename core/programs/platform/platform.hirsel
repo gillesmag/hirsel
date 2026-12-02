@@ -627,7 +627,7 @@ fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.R
     let (g, gen, assembly, activation, witness) = decided(mut h, take made)?
     let c = host_config(h)?
     list.push(mut out, serving_launch(name, g, gen, activation, assembly, c.idle_ms, None, witness,
-        group_seat(h, name)?))
+        serving_seat(h, name, g.incarnation)?))
     let mut v = vol_read(h, name)
     v.run = Some(Run(gen: gen, phase: Requested,
         selected: launcher.Selection(activation: activation, assembly: clone(assembly))))
@@ -669,7 +669,7 @@ fn activate(mut h: Host, name: String, mut out: List[launcher.Request]) -> Resul
     let (g, gen) = decided(mut h, take made)?
     let c = host_config(h)?
     list.push(mut out, serving_launch(name, g, gen, g.activation, g.assembly, c.idle_ms, None, None,
-        group_seat(h, name)?))
+        serving_seat(h, name, g.incarnation)?))
     set_run(mut h, name, Some(Run(gen: gen, phase: Requested,
         selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)))))
     dequeue(mut h, name)
@@ -1052,7 +1052,7 @@ fn commit_cut(mut h: Host, name: String, take cut: Cut, now: Now, mut out: List[
             return
         }
         list.push(mut out, serving_launch(name, installed, candidate, installed.activation,
-            installed.assembly, cfg.idle_ms, Some(cut.old), Some(cut.activation), None))
+            installed.assembly, cfg.idle_ms, Some(cut.old), Some(cut.activation), (None, false)))
     }
     let routable = due_template_held(h, name) && is_none(installed.retiring)
     if routable {

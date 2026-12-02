@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     launcher::session::Wire,
-    operator::{Answer, Ask, CatalogStore, Input, Recovery},
+    operator::{Answer, Ask, BucketCoordinates, CatalogStore, Input, Recovery},
 };
 use hirsel_cli_args::{AdoptOption as O, Request};
 use hirsel_core_ids::hex;
@@ -28,7 +28,13 @@ fn id(raw: &str) -> Result<CatalogStore, Failure> {
     })
 }
 pub(super) fn evidence(p: &Recovery) -> Value {
-    json!({"destination":p.directory,"child":format!("{:016x}{:016x}",p.child.hi,p.child.lo),"parent":format!("{:016x}{:016x}",p.parent.hi,p.parent.lo),
+    let destination = match &p.bucket {
+        Some(b) => {
+            json!({"endpoint":b.endpoint, "region":b.aws_region, "bucket":b.name, "prefix":b.prefix})
+        }
+        None => json!(p.directory),
+    };
+    json!({"destination":destination,"child":format!("{:016x}{:016x}",p.child.hi,p.child.lo),"parent":format!("{:016x}{:016x}",p.parent.hi,p.parent.lo),
         "boundary":p.boundary,"branch":p.branch.to_string(),"version":p.cut.to_string(),"at_ms":p.at_ms.to_string(),
         "main_version":p.main_version.to_string(),"main_at_ms":p.main_at_ms.to_string(),"activation":p.activation.to_string(),
         "release_binding":p.release_binding,"attempt":p.attempt,"assembly":p.assembly.as_ref().map(|a|hex::encode(a))})
@@ -68,15 +74,38 @@ fn read(path: &Path, assembly: Option<Vec<u8>>) -> Result<Recovery, Failure> {
             "invalid fresh-child identity or attempt",
         ));
     }
-    let directory = field("destination")?;
-    if !Path::new(directory).is_absolute() {
-        return Err(Failure::input(
-            "receipt",
-            "expected an absolute Directory destination",
-        ));
-    }
+    let (directory, bucket) = if r["destination"].is_object() {
+        let location: super::archive::Coordinates =
+            serde_json::from_value(r["destination"].clone())
+                .map_err(|error| Failure::input("destination", error))?;
+        location.validate()?;
+        if location.prefix.is_empty() || assembly.is_none() || counter("activation")? == 0 {
+            return Err(Failure::input(
+                "receipt",
+                "Bucket adoption requires an activated child, a prefix and --assembly",
+            ));
+        }
+        (
+            String::new(),
+            Some(BucketCoordinates {
+                endpoint: location.endpoint,
+                aws_region: location.region,
+                name: location.bucket,
+                prefix: location.prefix,
+            }),
+        )
+    } else {
+        let directory = field("destination")?;
+        if !Path::new(directory).is_absolute() {
+            return Err(Failure::input(
+                "receipt",
+                "expected an absolute Directory destination",
+            ));
+        }
+        (directory.to_owned(), None)
+    };
     Ok(Recovery {
-        directory: directory.to_owned(),
+        directory,
         parent,
         child,
         boundary: field("boundary")?.to_owned(),
@@ -89,6 +118,7 @@ fn read(path: &Path, assembly: Option<Vec<u8>>) -> Result<Recovery, Failure> {
         release_binding: field("release_binding")?.to_owned(),
         attempt: attempt.to_owned(),
         assembly,
+        bucket,
     })
 }
 
@@ -134,7 +164,23 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         .as_deref()
         .and_then(|p| p.strip_prefix('@'))
         .ok_or_else(|| Failure::input("receipt", "expected @RESTORE.json"))?;
-    let proof = read(Path::new(path), assembly)?;
+    let mut proof = read(Path::new(path), assembly)?;
+    if proof.bucket.is_some() {
+        let binding = assignments
+            .iter_mut()
+            .find(|value| value.starts_with("deploy.store="))
+            .ok_or_else(|| {
+                Failure::input(
+                    "store",
+                    "expected --set deploy.store=@/absolute/bucket.json",
+                )
+            })?;
+        let profile = binding
+            .strip_prefix("deploy.store=@")
+            .filter(|value| Path::new(value).is_absolute())
+            .ok_or_else(|| Failure::input("store", "expected an absolute Bucket profile"))?;
+        *binding = format!("deploy.store={profile}");
+    }
     let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
     let bounds = target.bounds(authority, wait.as_ref().map(|w| w.observer))?;
@@ -145,13 +191,26 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         &assignments,
     )?;
     let mut reg = declaration.registration;
-    if assignments.iter().any(|s| s.starts_with("deploy.store=")) && reg.store != proof.directory {
-        return Err(Failure::input(
-            "store",
-            "binding differs from the restored Directory",
-        ));
+    if proof.bucket.is_some() {
+        if reg.record.is_some() || !reg.classes.is_empty() {
+            return Err(Failure::input(
+                "as",
+                "a standalone Bucket Group requires no recording or child classes",
+            ));
+        }
+        reg.store.insert(0, '@');
+        proof.directory.clone_from(&reg.store);
+    } else {
+        if assignments.iter().any(|s| s.starts_with("deploy.store="))
+            && reg.store != proof.directory
+        {
+            return Err(Failure::input(
+                "store",
+                "binding differs from the restored Directory",
+            ));
+        }
+        reg.store.clone_from(&proof.directory);
     }
-    reg.store = proof.directory.clone();
     let lines = declaration.approvals;
     let mut grants = hirsel_pkg::package_dir::Grants::default();
     for line in lines {

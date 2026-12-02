@@ -733,10 +733,21 @@ fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] w
         bucket: clone(bucket.bucket), prefix: clone(bucket.prefix))))
 }
 
+fn serving_seat(h: Host, name: String, incarnation: u64) -> Result[(Option[launcher.Seat], bool),
+    Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    if let Some(bucket) = st(
+        store.get(reader, store.snapshot(h.db), h.t.standalone_buckets, incarnation))? {
+        return Ok((Some(clone(bucket)), true))
+    }
+    Ok((group_seat(h, name)?, false))
+}
+
 fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly: Bytes, idle: u64,
-    candidate: Option[u64], witness: Option[u64], take seat: Option[launcher.Seat]) ->
+    candidate: Option[u64], witness: Option[u64], take backing: (Option[launcher.Seat], bool)) ->
     launcher.Request {
-    let store_id = if is_none(seat) {
+    let (take seat, standalone) = take backing
+    let store_id = if standalone || is_none(seat) {
         g.store_id
     } else {
         None
@@ -805,6 +816,10 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
             let found = st(store.fetch(tx, call_env.3.groups, call_env.0))? ?=> |_| Unknown
             if let Some(_) = found.retiring {
                 return Error(Retiring)
+            }
+            if let Some(_) = st(store.fetch(tx, call_env.3.standalone_buckets,
+                found.incarnation))? {
+                return Error(Denied("a standalone Bucket cannot become a Fleet seat"))
             }
             if call_env.5 && !call_env.6 {
                 return Error(NoCredentials)
@@ -903,7 +918,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
     }
     let c = host_config(h)?
     list.push(mut out, serving_launch(a.group, g, gen, g.activation, g.assembly, c.idle_ms, None,
-        None, group_seat(h, a.group)?))
+        None, (group_seat(h, a.group)?, false)))
     set_run(mut h, a.group, Some(Run(gen: gen, phase: Requested,
         selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)))))
     dequeue(mut h, a.group)

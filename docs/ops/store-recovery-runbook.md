@@ -67,6 +67,15 @@ An exit of 75 with `AwaitDecision` can mean the host now holds an admission plan
 
 Read `hirsel status --group "$NEW_NAME@$NEW_INCARNATION" --context "$CONTEXT" --json` and compare its StoreId to the receipt. Exercise a service write, take a second backup through the serving Place and reopen a copy to check the written data. Keep the old incarnation and its evidence until these checks pass.
 
+For a standalone Bucket child, pass `--set deploy.store=@/absolute/bucket.json`
+with the profile path on the host. The profile must match the published restore receipt. Supply
+`--assembly HEX` with the retained assembly's identity. The launcher uses its
+restore Bucket credentials to verify the child and the credential named by
+`host.bucket.cred=sealed:NAME` to open it for serving. The Catalog refuses a prefix whose claim has changed, a receipt whose
+release or origin differs, and a child whose parent's group still owns its Store.
+Retire a standalone Bucket with Keep. Fleet-managed Bucket adoption requires a
+signed Fleet seat.
+
 To plan a restore on a host, add `--context "$CONTEXT"` to the restore command.
 Use absolute paths on that host and pass the same context to observation and
 approval commands. Copy the receipt locally for review before approving a write.

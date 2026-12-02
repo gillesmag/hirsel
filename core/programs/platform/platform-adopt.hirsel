@@ -29,8 +29,14 @@ fn check_restored_peers(tx: store.Tx, tables: Tables, name: String, listener: St
     Ok(())
 }
 
+type AdoptedLaunch: send {
+    child: store.StoreId,
+    intent: RestoredLaunch,
+    bucket: Option[(launcher.Seat, store.Claim, store.StoreId)],
+}
+
 fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witness: Option[
-    Bytes]) -> Result[Option[(store.StoreId, RestoredLaunch)], Refused] {
+    Bytes]) -> Result[Option[AdoptedLaunch], Refused] {
     let RecoveredInput(recovered) = view input else {
         if let Some(_) = witness {
             return Error(Denied("unexpected recovery evidence"))
@@ -40,7 +46,19 @@ fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witn
     let Some(raw) = view witness else {
         return Error(Denied("missing recovery evidence"))
     }
-    let Ok(desc) = runner.decode_description(raw) else {
+    let (description, claim): (Bytes, Option[store.Claim]) = if let Some(_) = recovered.bucket {
+        let codec: std.codec.Codec[(Bytes, store.Claim)] = std.codec.of()
+        let Ok((take description, take claim)) = std.codec.decode(codec, raw) else {
+            return Error(Denied("invalid restored Bucket claim evidence"))
+        }
+        if claim.epoch != 1u64 || list.len(claim.holder) != 16u64 {
+            return Error(Denied("invalid restored Bucket genesis claim"))
+        }
+        (take description, Some(take claim))
+    } else {
+        (clone(raw), None)
+    }
+    let Ok(desc) = runner.decode_description(description) else {
         return Error(Denied("invalid restored Describe"))
     }
     let Some(token) = store.decode_restore_token(recovered.boundary) else {
@@ -63,17 +81,44 @@ fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witn
         binding[i] = hash[i]
     }
     let intent = restored_launch(key, recovered.activation, recovered.activation, binding, desc)?
-    Ok(Some((child, take intent)))
+    let bucket: Option[(launcher.Seat, store.Claim, store.StoreId)] = if let Some(
+        coords) = recovered.bucket {
+        if recovered.activation == 0u64 || coords.prefix == "" {
+            return Error(
+                Denied("standalone Bucket adoption requires an activated child and a prefix"))
+        }
+        let Some(take pair) = take claim else {
+            return Error(Denied("missing restored Bucket claim"))
+        }
+        Some((launcher.Seat(endpoint: string.from(coords.endpoint),
+            aws_region: string.from(coords.aws_region), bucket: string.from(coords.name),
+            prefix: string.from(coords.prefix)), take pair, token.parent))
+    } else {
+        None
+    }
+    Ok(Some(AdoptedLaunch(child: child, intent: take intent, bucket: take bucket)))
 }
 
 fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: u64,
-    assemble_ns: u64, restored: Option[(store.StoreId, RestoredLaunch)], now: Now, mut out: List[
+    assemble_ns: u64, restored: Option[AdoptedLaunch], now: Now, mut out: List[
     launcher.Request]) waits {
+    let attempt = match restored {
+        Some(adopted) if !is_none(adopted.bucket) => {
+            if !is_none(fleet_bucket(h)) {
+                list.push(mut out, Release(d.attempt))
+                fail_request(mut h, d.request, DeniedClass,
+                    "use a signed Fleet seat for Bucket adoption on this host")
+                return
+            }
+            fresh_claim_attempt(h)
+        },
+        _ => list.new(),
+    }
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(assemble_ns), store.copy_env(d), store.copy_env(
             fetch_ns), store.copy_env(key), store.copy_env(name), store.copy_env(t), store.copy_env(
-            restored)), fn(mut tx, call_env) -> Result[(), Refused] {
+            restored), store.copy_env(attempt)), fn(mut tx, call_env) -> Result[(), Refused] {
             let found = st(store.fetch(tx, call_env.5.groups, call_env.4))? ?=> |_| Unknown
             if found.incarnation != call_env.1.incarnation {
                 return Error(Unknown)
@@ -84,8 +129,20 @@ fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: 
             let mut g = found
             g.assembly = clone(call_env.3)
             g.activation = 0u64
-            if let Some((child, intent)) = call_env.6 {
+            if let Some(adopted) = call_env.6 {
+                let child = adopted.child
+                let intent = view adopted.intent
                 check_restored_peers(tx, call_env.5, call_env.4, g.listen, child)?
+                if let Some((seat, claim, parent)) = adopted.bucket {
+                    match check_bucket_predecessor(tx, call_env.5, parent) {
+                        Ok(()) => (),
+                        Error(Conflict(detail)) => return Error(Denied(string.from(detail))),
+                        Error(take error) => return Error(Store(take error)),
+                    }
+                    st(store.put(mut tx, call_env.5.standalone_buckets, g.incarnation, seat))?
+                    g.store_claim = Some((0u64, (claim.epoch, clone(claim.holder))))
+                    g.claim_attempt = clone(call_env.7)
+                }
                 g.activation = intent.activation
                 g.store_id = Some((child.hi, child.lo))
                 st(store.put(mut tx, call_env.5.restored_groups, g.incarnation, intent))?

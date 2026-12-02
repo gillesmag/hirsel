@@ -1300,6 +1300,11 @@ source, selector and destination. The source and destination are absolute paths 
 the selected host. A path prefixed with `@` names an archive descriptor or Bucket
 destination profile. Use the same context for `op get` and `op decide`.
 
+`hirsel host adopt @RESTORE.json --as MANIFEST.hcfg --assembly HEX --context NAME`
+proposes a standalone Bucket child with `--set deploy.store=@/absolute/bucket.json`. The profile must match the receipt and HEX
+must identify the retained assembly. Use `--plan` to review the proposal before
+approving it. See the [Store recovery runbook](../ops/store-recovery-runbook.md).
+
 For offline replay of served calls, see
 [Recording a serving Place](../recording.md#recording-a-serving-place).
 

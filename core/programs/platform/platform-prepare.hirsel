@@ -486,7 +486,7 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
     }
     let activation = head + 1u64
     let now_s = h.clock_s
-    let Ok(take seat) = group_seat(h, name) else {
+    let Ok(take seat) = serving_seat(h, name, p.incarnation) else {
         prep_fail(mut h, name, take p, "cannot read the group's Fleet assignment", true, mut out)
         return
     }

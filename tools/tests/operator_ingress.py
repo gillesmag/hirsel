@@ -68,9 +68,9 @@ def tape_capture(name, duration_ms, incarnation=None):
     return u32(25) + field(name) + selection + u64(duration_ms)
 
 
-def registration_for(name, store):
+def registration_for(name, store, listen=b"127.0.0.1:0"):
     return (field(name) + field(b"tenant") + field(b"/app") + b"\x01"
-            + field(b"127.0.0.1:0") + field(store) + u32(0) * 6 + field(b""))
+            + field(listen) + field(store) + u32(0) * 6 + field(b""))
 
 
 def tape_refusals(state, offered, pin):
@@ -114,6 +114,36 @@ def restore_handoff(state, offered, ctl, pin):
                 assert read(peer) == answer
     with offered() as remote:
         assert ask(remote, plan).startswith(u32(4) + u32(0))
+
+
+def bucket_adopt_handoff(state, offered, pin):
+    name = b"restored-bucket"
+    profile = b"@/bucket.json"
+    registration = registration_for(name, profile, b"127.0.0.1:18080")
+    location = b"".join(field(part) for part in (
+        b"https://objects.example", b"us-east-1", b"recovery", b"restored/",
+    ))
+    proof = (field(profile) + u64(1) + u64(2) + u64(3) + u64(4)
+             + field(b"01") + b"".join(u64(n) for n in (0, 4, 10, 4, 10, 1))
+             + field(b"ab" * 32) + field(b"11" * 16)
+             + u32(1) + field(b"A" * 32) + u32(1) + location)
+    with local(state) as uid:
+        subject = ask(uid, pin(u32(12) + field(name)))
+        assert subject[:4] == u32(10)
+    duplicate = pin(u32(7) + field(hashlib.sha256(b"dup-" + name).digest()[:16])
+                    + registration_for(name, profile) + u32(3) + proof
+                    + u32(0) * 2 + subject[4:] + b"\x01")
+    with local(state) as uid:
+        assert ask(uid, duplicate).startswith(u32(4) + u32(4))
+    request_id = hashlib.sha256(name).digest()[:16]
+    request = pin(u32(7) + field(request_id) + registration + u32(3) + proof
+                  + u32(0) * 2 + subject[4:] + b"\x01")
+    with offered() as key, local(state) as uid:
+        proposed = ask(key, request)
+        assert proposed.startswith(u32(0) + field(request_id) + u32(1) + field(KEY)), proposed.hex()
+        assert ask(uid, request) == proposed
+    with local(state) as uid:
+        assert ask(uid, pin(u32(6) + field(name))).startswith(u32(4) + u32(3))
 
 
 def refused_source(state, offered, pin, key, case, submission):
@@ -234,6 +264,7 @@ def law(host, state, operator, control, ingress):
             assert ask(remote, local_request) == local_receipt
         tape_refusals(state, offered, pin)
         restore_handoff(state, offered, ctl, pin)
+        bucket_adopt_handoff(state, offered, pin)
         refused_source(state, offered, pin, key, "wrong", b"damaged")
         refused_source(state, offered, pin, key, "missing", None)
         refused_source(state, offered, pin, key, "unhashed", None)

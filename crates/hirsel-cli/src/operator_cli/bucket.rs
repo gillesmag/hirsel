@@ -16,7 +16,7 @@ use std::{
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Destination {
+pub(crate) struct Destination {
     pub(super) location: Coordinates,
     level: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -26,7 +26,7 @@ pub(super) struct Destination {
 }
 
 impl Destination {
-    pub(super) fn read(path: &Path) -> Result<Self, Failure> {
+    pub(crate) fn read(path: &Path) -> Result<Self, Failure> {
         super::context::trusted_path(path, crate::operator::operator_uid())?;
         let file = OpenOptions::new()
             .read(true)
@@ -58,6 +58,25 @@ impl Destination {
             reserved.validate()?;
         }
         Ok(dest)
+    }
+
+    pub(crate) fn inspect_adoption(
+        &self,
+        expected: &crate::operator::BucketCoordinates,
+        args: &[String],
+    ) -> Result<Vec<u8>, Failure> {
+        let location = &self.location;
+        if location.endpoint != expected.endpoint
+            || location.region != expected.aws_region
+            || location.bucket != expected.name
+            || location.prefix != expected.prefix
+        {
+            return Err(Failure::input(
+                "destination",
+                "host Bucket profile differs from receipt",
+            ));
+        }
+        self.run(None, None, "inspect-restored-bucket", args)
     }
 
     pub(super) fn run(

@@ -1881,6 +1881,16 @@ keeps the operation receipt under the Catalog identity in its state directory.
 A restore operation outlives its exchange and can be observed through the same
 Catalog after reconnecting.
 
+A Bucket adoption uses Register with a published restore receipt and a host-owned
+destination profile. The launcher checks the profile coordinates against the
+receipt, verifies the restored Store graph and genesis claim, and describes the
+retained assembly. The Catalog checks the assembly against the restored release
+binding and requires the parent Store to have completed retirement if it was
+registered. The standalone seat and expected genesis claim commit with the new
+StoreId. The first serving open uses that claim as its conditional predecessor.
+Routing waits for the matching `PlaceOpened`. A Fleet-managed seat requires a
+signed assignment.
+
 | Host → operator | Payload and rule |
 |---|---|
 | 0 State(D, principal, G, input, phase) | A committed snapshot. `input` is Register's input type: a Begin's source appears as Source(manifest), without its gate. Phase tags 0 AwaitInput(A), 1 Admitting(A), 2 AwaitConfirm(A), 3 Assembling(A), 4 Preparing(A), 5 Pending(A, v), 6 Undecided(A, v, reason), 7 Installed(v, assembly, report), 8 Failed(class, detail, report), 9 AwaitDecision(decision), with `decision` the settler's `Decision` ("Holds and decisions"). Installed and Failed are terminal and end the exchange. AwaitDecision holds no attempt. A creation proposal reports incarnation 0 until approval reserves its incarnation. The input remains bound to D. |

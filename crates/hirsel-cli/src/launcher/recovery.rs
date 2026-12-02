@@ -1,18 +1,26 @@
 //! Recover the recipe and image from launcher-owned records. The caller supplies
 //! a restore receipt, which the Store helper checks against the stopped child.
-use super::{objects::Records, session::Wire};
-use crate::{operator::Recovery, operator_cli::store_process};
+use super::{
+    objects::Records,
+    session::{Wire, Writer},
+};
+use crate::{
+    operator::Recovery,
+    operator_cli::{bucket::Destination, store_process},
+};
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_ids::{ContentHash, hex};
 use std::{
     fs::{File, OpenOptions},
     io,
     os::unix::fs::OpenOptionsExt,
+    path::Path,
     time::Instant,
 };
 
 pub(super) struct Verified {
     pub record: AssemblyRecord,
+    bucket_claim: Option<Vec<u8>>,
 }
 
 fn invalid(detail: &str) -> io::Error {
@@ -32,6 +40,42 @@ fn image(bytes: &[u8]) -> io::Result<ContentHash> {
 }
 
 pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified> {
+    let args = [
+        "selected".into(),
+        plan.branch.to_string(),
+        plan.boundary.clone(),
+        plan.attempt.clone(),
+        plan.cut.to_string(),
+        plan.at_ms.to_string(),
+        plan.main_version.to_string(),
+        plan.main_at_ms.to_string(),
+        plan.activation.to_string(),
+        plan.release_binding.clone(),
+        format!("{:016x}{:016x}", plan.child.hi, plan.child.lo),
+    ];
+    if let Some(bucket) = &plan.bucket {
+        let profile = plan
+            .directory
+            .strip_prefix('@')
+            .ok_or_else(|| invalid("expected an absolute Bucket profile"))?;
+        let assembly = plan
+            .assembly
+            .as_ref()
+            .and_then(|pin| pin.as_slice().try_into().ok())
+            .ok_or_else(|| invalid("Bucket adoption requires an assembly identity"))?;
+        let dest = Destination::read(Path::new(profile)).map_err(io::Error::other)?;
+        let output = dest
+            .inspect_adoption(bucket, &args)
+            .map_err(io::Error::other)?;
+        let claim = std::str::from_utf8(&output)
+            .ok()
+            .and_then(|text| hex::decode(text.trim()))
+            .ok_or_else(|| invalid("invalid Bucket claim evidence"))?;
+        return Ok(Verified {
+            record: records.assembly(ContentHash(assembly))?,
+            bucket_claim: Some(claim),
+        });
+    }
     let source = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -40,20 +84,8 @@ pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified
     let scratch = File::open(tmp.path())?;
     let check = store_process::command("store_tool", &source, &scratch)
         .map_err(|e| io::Error::other(e.to_string()))?
-        .args([
-            "inspect-restored",
-            "selected",
-            &plan.branch.to_string(),
-            &plan.boundary,
-            &plan.attempt,
-            &plan.cut.to_string(),
-            &plan.at_ms.to_string(),
-            &plan.main_version.to_string(),
-            &plan.main_at_ms.to_string(),
-            &plan.activation.to_string(),
-            &plan.release_binding,
-            &format!("{:016x}{:016x}", plan.child.hi, plan.child.lo),
-        ])
+        .arg("inspect-restored")
+        .args(args)
         .output()?;
     if !check.status.success() {
         return Err(io::Error::other(
@@ -84,7 +116,10 @@ pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified
             "retained assembly differs from the restored release",
         ));
     }
-    Ok(Verified { record })
+    Ok(Verified {
+        record,
+        bucket_claim: None,
+    })
 }
 
 pub(super) fn confirm(
@@ -107,6 +142,12 @@ pub(super) fn confirm(
         return Err(invalid(
             "retained executable Describe differs from the restored release",
         ));
+    }
+    if let Some(claim) = &proof.bucket_claim {
+        let mut witness = Writer(Vec::new());
+        witness.bytes(&actual);
+        witness.0.extend_from_slice(claim);
+        return Ok(witness.0);
     }
     Ok(actual)
 }
