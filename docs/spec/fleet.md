@@ -353,50 +353,86 @@ A destination's claim is the head CAS followed by the workload's takeover transa
 of serving. If the transaction fails, or the destination's process ends at any point after
 the CAS, the head names the destination's pair and no host serves the Place. The permit
 settles `HeadWon`, so its claim is never sent again, and the head belongs to the destination,
-so no other host may continue it.
+so no other host may continue it. A Place's first holder whose process ends before any move
+leaves the same state: the genesis head names its pair and no host serves the Place.
 
-**The rule.** The host the head names continues the head its own claim installed, and serves
-one epoch later. Nothing is reverted and nothing is recorded: the head's `ORIGIN` is the
-record of whose claim it is.
+**The rule.** The host the head names continues the head its own open installed, and serves
+one epoch later. Nothing is reverted and nothing is recorded: the head is the record of whose
+it is.
 
+- **A head's claim name** is its `ORIGIN.attempt`. A genesis head has no `ORIGIN`, and its
+  claim name is the holder of its pair, which the genesis open drew. A `Continue` of a
+  genesis head therefore carries that holder as its attempt, and the head it installs has
+  an `ORIGIN` with the same name (class `Continue`, permit pair `(0, zero)`). The rule
+  below reads only the claim name, so it has no genesis case.
 - **A group Place** is restarted by its platform host. The child's end starts the group
   again, and "Own-claim recovery" above turns the refused repeat of the claim into a
   `Continue` over the head it installed.
-- **A Place a `live.Worker` opened from the controller's `MoveClaim`** has no host, so the
-  controller prompts it. While a bound Place has no open permit and its last-read head
-  carries an `ORIGIN`, the controller repeats to the incumbent node, at the incarnation the
-  roster holds for it, `MoveClaim(place, Continue { expect: the last-read pair, attempt: the
-  last-read ORIGIN.attempt }, incarnation)`. The datagram is derived from the committed row
-  on each pump and stored nowhere, so a restarted controller sends the same one.
-- **The worker's answer.** A worker that serves the Place does nothing, or answers
-  `MoveOpened` when it serves at a pair other than `expect`, so that the controller reads
-  the head. A worker that serves nothing reads the head once and continues only when
-  `ORIGIN.attempt` equals the claim's attempt. It then opens the Store under
-  `Continue(expect = the pair it read, attempt = that same attempt)`, runs the takeover
-  transaction and serves. `expect` in the datagram is only what the controller last read:
-  the head the worker reads decides.
+- **A Place a `live.Worker` opened** has no host, so the controller prompts it. While a
+  bound Place has no open permit, the controller repeats to the incumbent node, at the
+  incarnation the roster holds for it, `MoveClaim(place, Continue { expect: the last-read
+  pair, attempt: the last-read head's claim name }, incarnation)`. The datagram is derived
+  from the committed row on each pump and stored nowhere, so a restarted controller sends
+  the same one.
+- **The worker's answer.** A worker that serves the Place does nothing. A worker that
+  serves nothing reads the head once and continues only when the head's claim name equals
+  the claim's attempt. It then opens the Store under `Continue(expect = the pair it read,
+  attempt = that same attempt)`, runs the takeover transaction and serves. `expect` in the
+  datagram is only what the controller last read: the head the worker reads decides.
+- **No slot is charged.** The slots a worker offers bound the permits the controller
+  issues to its node (FLT-4 "Destination choice"), and the controller already charges the
+  node one slot for the Place the head names it holder of. A `Continue` admits nothing,
+  so the worker continues whatever it offers. A process that comes back offering fewer
+  slots than the Places whose heads name it serves them all and is issued no permit;
+  an operator sheds the excess by moving Places off it.
 - **The epoch.** The Place is served at the pair that `Continue` installs, one epoch past
-  the pair the worker read (`e + 2` after a move that won `e + 1`). Its `ORIGIN` has class
-  `Continue`, the permit's attempt, and the permit pair `(e + 1, the permit's attempt)`.
-  The controller reads the head on the incumbent's `MoveOpened` and routes at that epoch.
+  the pair the worker read (`e + 2` after a move that won `e + 1`, 2 after genesis). After
+  a move its `ORIGIN` has class `Continue`, the permit's attempt, and the permit pair
+  `(e + 1, the permit's attempt)`.
+- **The controller reads every bound Place's head itself**, at one period, whether or not
+  a permit is open, and routes at the epoch it reads. It needs no word from the holder: a
+  group's restart on its platform host sends the controller nothing, and a datagram can be
+  lost. `MoveOpened` is the word of an open permit's target and of no one else.
 - **A takeover that partly committed.** The takeover transaction is one Store transaction
   and runs again in full, whether or not the lost one committed. A second directory epoch
   bump restarts the quarantine and only delays grants. Because the `Continue` keeps the
   attempt, the head it installs names the same attempt, so a failure after that CAS is
-  continued by the next prompt in the same way.
+  continued by the next prompt in the same way. A worker records that it holds a Place only
+  after the transaction is durable, so a transaction that fails in a process that lives on
+  leaves the worker where a new process starts: holding nothing, and answering the next
+  prompt. That case has no law of its own, since only a fault hook in the loopback bucket
+  could reach it and it has no state the ended-process law lacks.
 
 **Why it is safe.** By I1 a head whose `ORIGIN` names attempt `x` was installed by a claim
 that carried `x`, and no claim has applied since. A permit's attempt is handed to one node,
 and only that node continues under it, so the worker replaces only a pair its own node
-installed (I3). A `Permit` that Fleet authorizes in the window shares the worker's `expect`
-and the head CAS admits one; if the `Permit` wins, the head names it and the worker does
-nothing. A claim whose attempt the head does not name changes nothing, and neither does one
-a peer other than the controller sent. A genesis head has no `ORIGIN`, so no claim names it
-and the controller sends none.
+installed (I3). A head named by a genesis holder is the genesis head or a `Continue` of it,
+since every `Permit` installs its own attempt: no move has taken the Place from the node the
+controller assigned it to, and the controller sends that name to no other node. A `Permit`
+that Fleet authorizes in the window shares the worker's `expect` and the head CAS admits one;
+if the `Permit` wins, the head names it and the worker does nothing. A claim whose attempt
+the head does not name changes nothing, and neither does one a peer other than the
+controller sent.
 
-Law `fleet_failed_takeover_is_continued` moves a Place by the controller's claim, ends the
-destination's process once it holds the moved head, and requires the destination to serve at
-epoch 3 with the acknowledged keys, on the controller's route.
+**The previous open's reads.** A `Continue` replaces only an open of the same node, and a
+worker that still serves is never prompted to make one, so the open it replaces belongs to
+a process that ended or to an earlier incarnation, which clients cannot reach: a request
+travels on the link pinned to the node's current incarnation. No reader therefore sees the
+replaced epoch, and the rule adds no read fence. A holder a `Permit` deposed is different
+and unchanged: its writes are refused at the head, and it answers reads at its own epoch,
+labelled with that epoch, until its next head read.
+
+Laws, as cases in `core/programs/fleet/move_laws.hirsel`:
+
+- `fleet_failed_takeover_is_continued` moves a Place by the controller's claim, ends the
+  destination's process once it holds the moved head, and requires the destination to serve
+  at epoch 3 with the acknowledged keys, on the controller's route.
+- `fleet_genesis_holder_is_continued` ends a first holder's process before any move and
+  requires it to serve at epoch 2 under an `ORIGIN` named by the genesis holder.
+- `fleet_restarted_place_is_routed_from_its_head` restarts a moved group on its platform
+  host with no word reaching the controller and requires the route to name epoch 3.
+- `fleet_continue_is_not_charged_a_slot` brings a host that holds two Places back offering
+  one slot and requires it to serve both.
 
 ### The three stale-open races
 
@@ -467,7 +503,9 @@ window:
   volatile and bound to the link-pinned `(node, incarnation)`. A node is a destination only
   while it is `Serving`, healthy, connected, and its current incarnation's report is
   younger than one healthy-observer window. The controller charges one slot of a node for
-  each Place it holds and each open permit that targets it, and issues no permit to a node with no free slot (`TargetFull`). A drain picks
+  each Place it holds and each open permit that targets it, and issues no permit to a node with no free slot (`TargetFull`). Slots bound
+  permits only: a host continuing a head that names it is charged nothing more (FLT-2
+  "Takeover recovery"). A drain picks
   the eligible node with the most free slots, the lowest node id among equals. A Place
   with no destination stays on the draining node and the drain stays incomplete.
 - **Drain status.** The controller answers one record per node, read from its committed

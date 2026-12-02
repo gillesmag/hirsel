@@ -338,19 +338,14 @@ fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, rando
     Ok(None)
 }
 
-// The controller's `Continue` claim says the head is this node's own, installed under
-// `auth.attempt`. A worker that serves nothing reads the head and, when its `ORIGIN`
-// names that attempt, continues the pair it read under the same attempt (FLT-2
-// "Takeover recovery"). `auth.expect` is only what the controller last read.
-fn continue_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random,
-    place: u64, auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[(), MoveError] waits {
-    if let Some(h) = map.get(w.held, place) {
-        if Some(h.pair) != auth.expect {
-            send(mut hub, w.controller, 0, MoveOpened(place, auth.attempt))
-        }
-        return Ok(())
-    }
-    if map.len(w.held) >= w.slots {
+// The controller's `Continue` claim says the head is this node's own, under the claim
+// name `auth.attempt`. A worker that does not hold the Place reads the head and, when
+// its claim name is that attempt, continues the pair it read under the same attempt
+// (FLT-2 "Takeover recovery"). `auth.expect` is only what the controller last read.
+// No slot is charged: slots bound permits, and the head already names this host.
+fn continue_place(mut w: Worker, clock: Clock, random: Random, place: u64,
+    auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[(), MoveError] waits {
+    if let Some(_) = map.get(w.held, place) {
         return Ok(())
     }
     let Ok(take reader) = place_client(place_at(w.fleet, place), w.tasks, clock, random) else {
@@ -360,17 +355,12 @@ fn continue_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, ra
     let Ok((_, seen)) = place_head(mut client, None, w.fleet.op_ms) else {
         return Ok(())
     }
-    let Some(origin) = seen.origin else {
-        return Ok(())
-    }
-    if origin.attempt != auth.attempt {
+    if head_attempt(seen) != auth.attempt {
         return Ok(())
     }
     let own = fleet_kernel.move_kernel.ClaimAuth(expect: Some(seen.pair), attempt: auth.attempt,
         class: Continue)
-    if let Serving = take_over(mut w, clock, random, place, own)? {
-        send(mut hub, w.controller, 0, MoveOpened(place, auth.attempt))
-    }
+    let _ = take_over(mut w, clock, random, place, own)?
     Ok(())
 }
 
@@ -437,7 +427,7 @@ pub fn worker_message(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock
             Permit => {
                 let _ = claim_place(mut w, mut hub, clock, random, place, auth)?
             },
-            Continue => continue_place(mut w, mut hub, clock, random, place, auth)?,
+            Continue => continue_place(mut w, clock, random, place, auth)?,
             Adopt => (),
         }
     }

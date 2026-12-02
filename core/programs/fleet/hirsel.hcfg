@@ -288,6 +288,45 @@ pkg_v1.Package(
                     Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                 ])),
             )),
+            ("hirsel.ai/fleet@1/laws/fleet_genesis_holder_is_continued", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Tasks,
+                    Net(Resolve("127.0.0.1")),
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/fleet_restarted_place_is_routed_from_its_head", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Tasks,
+                    Net(Resolve("127.0.0.1")),
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/fleet_continue_is_not_charged_a_slot", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Tasks,
+                    Net(Resolve("127.0.0.1")),
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
             ("hirsel.ai/fleet@1/laws/fleet_settlement_dead_target", TestRun(
                 root_limit: Some(268435456),
                 grant_change: Some(ReplaceNonDir([

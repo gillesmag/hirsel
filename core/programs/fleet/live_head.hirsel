@@ -116,6 +116,16 @@ fn kernel_head(seen: store.HeadView) -> Option[fleet_kernel.move_kernel.HeadView
         epoch: seen.claim.epoch, holder: holder), origin: origin))
 }
 
+/// The name a `Continue` of `head` carries as its attempt (FLT-2 "Takeover recovery"):
+/// its ORIGIN's attempt, or for a genesis head, which has none, the holder its genesis
+/// open drew.
+pub fn head_attempt(head: fleet_kernel.move_kernel.HeadView) -> fleet_kernel.move_kernel.Id16 {
+    match head.origin {
+        Some(o) => o.attempt,
+        None => head.pair.holder,
+    }
+}
+
 /// Reads a Place's head once, with no write and no writer open, as the kernel's
 /// `HeadRead` input. `expect` pins the Store the controller recorded at genesis.
 pub fn place_head(mut client: std.object.Client, expect: Option[store.StoreId], op_ms: u64) ->

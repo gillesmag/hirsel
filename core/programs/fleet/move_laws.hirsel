@@ -1245,6 +1245,114 @@ fn fleet_failed_takeover_is_continued(network: Net, clock: Clock, random: Random
     move_done(take cl)
 }
 
+/// bug: A Place's first holder ends before any move, so the head is the genesis one, which has no `ORIGIN`: the controller prompts only a head that has one, and the Place's keys answer from no host.
+/// oracle: FLT-2 "Takeover recovery". Node 1 creates place 1 and acknowledges four keys, and its worker is then replaced by a fresh process that holds nothing. Worker 1 then serves the Place at epoch 2, the bucket's head is that pair with an `ORIGIN` of class `Continue` whose attempt is the genesis pair's holder and whose permit pair is (0, zero), the controller routes the Place to (1, 2), the four (key, term) pairs read back along that route, and a new key is granted there at term 1.
+@test
+fn fleet_genesis_holder_is_continued(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let genesis = seed_place(mut cl, clock, random, 1, 1)
+    let mut epochs: List[u64] = list.new()
+    let mut acked: List[(u64, u64)] = list.new()
+    for key in 0u64 .. 4 {
+        list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
+    }
+    // The first holder's process ends.
+    cl.w1 = live.open_worker(0, PLACES, cl.tasks, fleet_bucket(network, cl.port, cl.key), 20000000)
+    let lost = host.mono_ns(clock)
+    while routed(cl, 1) != (1, 2) || live.holding(cl.w1, 1) == None {
+        move_step(mut cl, clock, random)
+        check_time(clock, lost, "the genesis head names node 1 and no host serves the Place")
+    }
+    let head = head_of(cl, network, clock, random, 1)
+    let Some(origin) = head.origin else {
+        fail("the continued head has no origin")
+    }
+    if head.pair.epoch != 2 || Some(head.pair) != live.holding(cl.w1, 1) || origin.class !=
+        Continue || origin.attempt != genesis.holder || origin.permit_epoch != 0 ||
+        origin.permit_attempt != fleet_kernel.move_kernel.id16_zero() {
+        fail("the first holder did not continue its genesis head")
+    }
+    check_acked(mut cl, clock, random, 1, acked)
+    if claim_key(mut cl, clock, random, 1, 9, 0, mut epochs) != 1 {
+        fail("the continued holder did not grant a new key")
+    }
+    move_done(take cl)
+}
+
+/// bug: The controller reads a settled Place's head only when its holder says it opened. A group's restart on its platform host installs the next epoch and sends the controller nothing, or the word is lost, so the controller routes clients at the epoch it last read, where the holder answers `NotHolder`.
+/// oracle: FLT-2 "Takeover recovery": the controller reads every bound Place's head itself. Place 1, group `a`, moves to node 2 as in `fleet_moved_place_restarts_under_continue`, and the group's restart there claims epoch 3 under the host's `Continue`. The worker's word that it opened leaves on node 1's link, which the controller ignores. The controller then routes the Place to (2, 3), and the four (key, term) pairs acknowledged before the move read back along that route.
+@test
+fn fleet_restarted_place_is_routed_from_its_head(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (acked, _) = hosted_move(mut cl, clock, random)
+    let Some(moved) = live.holding(cl.w2, 1) else {
+        fail("fixture: worker 2 does not hold the moved place")
+    }
+    let started: Option[platform.launcher.Child] = clone(cl.child2)
+    let first = option.unwrap(take started)
+    let now = platform.Now(wall_ms: 1000000u64, mono_ns: host.mono_ns(clock))
+    let mut h = option.unwrap(replace(mut cl.host2, None))
+    let _ = platform.event(mut h, Launched(clone(first), Started), now)
+    let _ = platform.event(mut h, Placed(clone(first), PlaceOpened(opened_at(moved))), now)
+    fresh_worker2(mut cl, network)
+    let (_, envelope) = one_start(platform.event(mut h, Ended(clone(first), exited(1i32)), now),
+        "fixture: the host did not start the group again after its child ended")
+    cl.host2 = Some(take h)
+    let _ = result.unwrap(live.worker_launch(mut cl.w2, mut cl.b.hub, clock, random, 1, envelope))
+    let Some(claimed) = live.holding(cl.w2, 1) else {
+        fail("fixture: the restart claimed nothing")
+    }
+    if claimed.epoch != 3 {
+        fail("fixture: the restart did not claim epoch 3")
+    }
+    let restarted = host.mono_ns(clock)
+    while routed(cl, 1) != (2, 3) {
+        move_step(mut cl, clock, random)
+        check_time(clock, restarted,
+            "the controller routes a restarted Place at the epoch it last read")
+    }
+    check_acked(mut cl, clock, random, 1, acked)
+    move_done(take cl)
+}
+
+/// bug: A host whose process restarts offering fewer place slots than the Places whose heads name it charges the ones it has continued against the offer and ignores the controller's `Continue` for the rest, which no other host may serve.
+/// oracle: FLT-2 "Takeover recovery" and FLT-4 "Destination choice": a slot is charged where a permit is issued, and a `Continue` admits nothing. Places 1 and 2 move from node 1 to node 2, which offers two slots, and worker 2 is then replaced by a fresh process that offers one. Worker 2 serves both Places at epoch 3, the controller routes both to (2, 3), and the key acknowledged on each Place before its move reads back along that route.
+@test
+fn fleet_continue_is_not_charged_a_slot(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let mut epochs: List[u64] = list.new()
+    let mut terms: List[u64] = list.new()
+    for place in 1u64 .. 3 {
+        let _ = seed_place(mut cl, clock, random, place, 1)
+        list.push(mut terms, claim_key(mut cl, clock, random, place, 0, 0, mut epochs))
+    }
+    for place in 1u64 .. 3 {
+        let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, place, 2))
+        let start = host.mono_ns(clock)
+        while routed(cl, place) != (2, 2) || !live.settled(cl.control, place) {
+            move_step(mut cl, clock, random)
+            check_time(clock, start, "fixture: the move did not settle")
+        }
+    }
+    // Node 2's process ends, and the next one offers a single slot.
+    cl.w2 = live.open_worker(0, 1, cl.tasks, fleet_bucket(network, cl.port, cl.key), 20000000)
+    let lost = host.mono_ns(clock)
+    while routed(cl, 1) != (2, 3) || routed(cl, 2) != (2, 3) || live.holding(cl.w2, 1) == None ||
+        live.holding(cl.w2, 2) == None {
+        move_step(mut cl, clock, random)
+        check_time(clock, lost, "a host at its slot limit left a Place its head names unserved")
+    }
+    for place in 1u64 .. 3 {
+        let mut acked: List[(u64, u64)] = list.new()
+        list.push(mut acked, (0u64, terms[place - 1]))
+        check_acked(mut cl, clock, random, place, acked)
+    }
+    move_done(take cl)
+}
+
 fn permit_auth(cl: MoveCluster, place: u64) -> fleet_kernel.move_kernel.ClaimAuth {
     let row: live.PlaceRow = match map.get(cl.control.rows, place) {
         Some(found) => clone(found),

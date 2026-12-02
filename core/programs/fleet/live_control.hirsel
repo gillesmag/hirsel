@@ -3,9 +3,10 @@
 // controller never writes it: it makes a permit durable, sends the claim to the
 // permitted host, and settles from `place_head` reads fed to the kernel as
 // `HeadRead`. A row is durable before any datagram derived from it is sent (K11),
-// and a timeout only repeats a send. It never cancels a permit. A settled Place's
-// holder is sent a `Continue` claim over the head last read, which a holder that
-// serves nothing takes up (FLT-2 "Takeover recovery").
+// and a timeout only repeats a send. It never cancels a permit. Every bound Place's
+// head is read at one period, so a settled Place is routed at the epoch its head
+// holds. A settled Place's holder is sent a `Continue` claim over the head last
+// read, which a holder that serves nothing takes up (FLT-2 "Takeover recovery").
 pub type PlaceRow: codec + key + send {
     kernel: fleet_kernel.move_kernel.State,
     // The Store the first head read found. None until that read: the kernel's
@@ -13,7 +14,7 @@ pub type PlaceRow: codec + key + send {
     head_store: Option[store.StoreId]
 }
 
-// While a Place is unbound or has an open permit, its head is read at this period.
+// Every assigned Place's head is read at this period.
 const HEAD_NS: u64 = 100000000
 
 // A settled Place's holder is sent the `Continue` claim over its head at this period.
@@ -640,7 +641,7 @@ fn join_seed(c: Control, d: Deliveries, own: fleet_kernel.roster.Member) -> plat
         c.bucket))
 }
 
-/// Read the head of every unbound or moving place, repeat the pending claim of
+/// Read the head of every assigned place, repeat the pending claim of
 /// every moving place, start a move for each place whose holder the roster marks
 /// `Draining`, and repeat to every other settled place's holder the `Continue` claim
 /// over the head last read.
@@ -648,11 +649,7 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: host_links.HostLi
     clock: Clock) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     for place in row_places(c) {
-        let mut unsettled = false
-        if let Some(known) = map.get(c.rows, place) {
-            unsettled = known.head_store == None || list.len(known.kernel.open_permits) != 0
-        }
-        if unsettled && now - at_or_zero(c.read_at, place) >= HEAD_NS {
+        if now - at_or_zero(c.read_at, place) >= HEAD_NS {
             map.insert(mut c.read_at, place, now)
             observe(mut c, mut db, place)?
         }
@@ -671,14 +668,13 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: host_links.HostLi
                         continue
                     }
                 }
-                if let Some(origin) = row.kernel.known_head.origin {
-                    if now - at_or_zero(c.sent_at, place) >= SERVE_NS && (m.status == Serving ||
-                        m.status == Draining) {
-                        map.insert(mut c.sent_at, place, now)
-                        let own = fleet_kernel.move_kernel.ClaimAuth(expect: Some(
-                            row.kernel.known_head.pair), attempt: origin.attempt, class: Continue)
-                        send(mut hub, m.node, 0, MoveClaim(place, own, m.incarnation))
-                    }
+                if now - at_or_zero(c.sent_at, place) >= SERVE_NS && (m.status == Serving ||
+                    m.status == Draining) {
+                    map.insert(mut c.sent_at, place, now)
+                    let own = fleet_kernel.move_kernel.ClaimAuth(expect: Some(
+                        row.kernel.known_head.pair), attempt: head_attempt(row.kernel.known_head),
+                        class: Continue)
+                    send(mut hub, m.node, 0, MoveClaim(place, own, m.incarnation))
                 }
             }
             continue
@@ -715,8 +711,8 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: host_links.HostLi
 }
 
 /// Apply one authenticated datagram. `from` and `incarnation` are link-pinned.
-/// `MoveOpened` is only a hint to read the head now: the head decides the move,
-/// and the epoch a settled Place is routed at.
+/// `MoveOpened` is an open permit's target hinting to read the head now: the head
+/// decides the move.
 pub fn control_message(mut c: Control, mut db: store.Db, mut hub: host_links.HostLinks, from: u64,
     incarnation: u64, data: Bytes) -> Result[(), MoveError] waits {
     let Some(take msg) = decode(data) else {
@@ -731,10 +727,6 @@ pub fn control_message(mut c: Control, mut db: store.Db, mut hub: host_links.Hos
                         permit.target_incarnation == incarnation {
                         permitted = true
                     }
-                }
-                // The holder of a settled Place opened it again at a later epoch.
-                if list.len(row.kernel.open_permits) == 0 && row.kernel.incumbent_node == from {
-                    permitted = true
                 }
             }
             if permitted {
