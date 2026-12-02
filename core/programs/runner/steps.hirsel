@@ -121,9 +121,7 @@ fn trigger_write(take changed: Result[(), triggers.Error]) -> Result[(), store.E
 fn capped(mut tx: store.Tx, t: Tables, a: triggers.Attempt, index: u64) -> Result[bool,
     store.Error] {
     let key = run_key(a)?
-    let Some(limit) = store.fetch(tx, t.caps, key)? else {
-        return Error(Missing("step cap"))
-    }
+    let limit = store.fetch(tx, t.caps, key)? ?=> |_| Missing("step cap")
     if index < limit {
         return Ok(false)
     }
@@ -274,8 +272,8 @@ pub fn run[G: send, A: codec, R: codec, E: codec](route: runner.TriggerContext, 
 fn finish_run[G: send, R: codec, E: codec](mut ctx: Ctx[G], take result: Result[R, StepError[E]]) ->
     Result[R, StepError[E]] waits {
     if ctx.in_doubt {
-        let parked: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control), Park(
-            ctx.index))
+        let parked: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control),
+            Park(ctx.index))
         let _ = (take parked)?
         return Error(InDoubt(next_id(ctx)))
     }
@@ -340,8 +338,8 @@ fn outside[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], take a: A, ta
     E]] waits) -> Result[R, StepError[E]] waits {
     let mut request = take before
     let copied: Begin = clone(request)
-    let attempted: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control), Enter(
-        take copied))
+    let attempted: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control),
+        Enter(take copied))
     let mut reply = (take attempted)?
     if let Doubt = reply {
         if let Some(ms) = horizon {
@@ -361,8 +359,8 @@ fn outside[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], take a: A, ta
         return Error(InDoubt(next_id(ctx)))
     }
     let finished = Finish(step: take request, raw: must(encode(confirmed)))
-    let result: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control), Finalize(
-        take finished))
+    let result: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control),
+        Finalize(take finished))
     reply_value(mut ctx, (take result)?)
 }
 

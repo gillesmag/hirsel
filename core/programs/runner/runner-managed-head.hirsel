@@ -923,12 +923,8 @@ fn control_ready(db: store.Db, selected: StoreControl, clock: Clock) -> Result[H
     if version != selected.activation {
         return Ok(PlaceCurrent(version, take read))
     }
-    let Some(record) = release_record(db, version)? else {
-        return Error(Missing("activation release"))
-    }
-    let Some(raw) = current_description(db)? else {
-        return Error(Missing("activation description"))
-    }
+    let record = release_record(db, version)? ?=> |_| Missing("activation release")
+    let raw = current_description(db)? ?=> |_| Missing("activation description")
     let description = decode_description(raw)?
     let Ok(binding) = identity_digest(description) else {
         return Ok(PlaceRefused("IdentityUnknown"))

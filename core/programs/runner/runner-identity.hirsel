@@ -146,9 +146,7 @@ fn release_record(db: store.Db, version: u64) -> Result[Option[ReleaseRecord], s
 // Call under the open store's lock. A failed capture leaves the refusal useful
 // as a start outcome, but supplies no evidence for a recovery decision.
 fn capture_release(db: store.Db, version: u64, witness: u64) -> Result[Bytes, store.Error] waits {
-    let Some(current) = release_record(db, version)? else {
-        return Error(Missing("activation release"))
-    }
+    let current = release_record(db, version)? ?=> |_| Missing("activation release")
     let (present, take prepared): (bool, Bytes) = if witness == 0u64 {
         (false, list.new())
     } else if witness == version {
@@ -221,9 +219,8 @@ fn read_follower_release(f: store.Follower, witness: u64) -> Result[(u64, PlaceR
     let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
     let mut declaration = store.declare_follower(f)
     let releases = store.declare_release_table(mut declaration, codec)?
-    let Some(release) = store.get(read_handle, captured, releases, current.activation)? else {
-        return Error(Missing("activation release"))
-    }
+    let release = store.get(read_handle, captured, releases, current.activation)? ?=> |_| Missing(
+        "activation release")
     if release.binding != current.binding {
         return Error(NotCurrent(current.activation))
     }

@@ -876,9 +876,7 @@ fn publish_record(mut tx: store.Tx, t: Tables, class: ClassId, tenant: String, t
     let added = take candidate
     let mut u = usage_of(tx, t, tenant)?
     if list.len(updated.published) >= int.widen(slots) {
-        let Some(at) = template_evictable(tx, t, class, updated)? else {
-            return Error(Full(Templates(slots)))
-        }
+        let at = template_evictable(tx, t, class, updated)? ?=> |_| Full(Templates(slots))
         u.template_bytes -= updated.published[at].image_bytes + updated.published[at].recipe_bytes
         updated.published[at] = take added
         template_touch(mut updated, at)
@@ -988,9 +986,7 @@ fn class_keep_templates(mut tx: store.Tx, t: Tables, class: ClassId, tenant: Str
         }
     }
     while list.len(row.published) > int.widen(line.templates) {
-        let Some(at) = template_evictable(tx, t, class, row)? else {
-            return Error(Full(Templates(line.templates)))
-        }
+        let at = template_evictable(tx, t, class, row)? ?=> |_| Full(Templates(line.templates))
         let Some(take tail) = list.pop(mut row.published) else {
             fail("empty template cache")
         }

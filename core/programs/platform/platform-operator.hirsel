@@ -441,9 +441,7 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
 
 fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[GroupRow,
     Refused] waits {
-    let Some(g) = group_row(h, name)? else {
-        return Error(Unknown)
-    }
+    let g = group_row(h, name)? ?=> |_| Unknown
     if registering(h, name) {
         return Error(Unknown)
     }

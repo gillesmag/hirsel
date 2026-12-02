@@ -121,9 +121,7 @@ fn check_narrowing_cutovers(tx: store.Tx, t: Tables, class: ClassId, dropped: Li
 
 fn upgrade_begin(mut tx: store.Tx, t: Tables, class: ClassId, key: Bytes, recipe: Bytes,
     fates: places.Fates) -> Result[UpgradeStart, UpgradeStop] {
-    let Some(row) = st(store.fetch(tx, t.classes, class)) ?=> |_| MoveStore else {
-        return Error(MoveDenied)
-    }
+    let row = (st(store.fetch(tx, t.classes, class)) ?=> |_| MoveStore) ?=> |_| MoveDenied
     let OpenTemplate(_) = view row.template else {
         return Error(MoveDenied)
     }
@@ -132,9 +130,7 @@ fn upgrade_begin(mut tx: store.Tx, t: Tables, class: ClassId, key: Bytes, recipe
         name))) ?=> |_| MoveStore else {
         return Error(MoveGone)
     }
-    let Some(g) = st(store.fetch(tx, t.groups, name)) ?=> |_| MoveStore else {
-        return Error(MoveGone)
-    }
+    let g = (st(store.fetch(tx, t.groups, name)) ?=> |_| MoveStore) ?=> |_| MoveGone
     let Some(owner) = view g.class else {
         return Error(MoveGone)
     }
@@ -344,9 +340,7 @@ fn start_upgrade(mut h: Host, name: String, d: Bytes, row: RequestRow, goal: Hel
             if !is_none(state.control) || !is_none(state.class_install) {
                 return Error(Busy(0u64))
             }
-            let Some(group) = group_row(h, name)? else {
-                return Error(Unknown)
-            }
+            let group = group_row(h, name)? ?=> |_| Unknown
             if is_none(group.store_id) {
                 if !open_child_runnable(h, group)? {
                     return Error(Denied("the child has no Store and its template was revoked"))
@@ -514,16 +508,12 @@ fn select_upgrade(mut tx: store.Tx, t: Tables, name: String, mut g: GroupRow, re
         clone(previous)
     }
     let key = child_at(class, name)
-    let Some(found) = st(store.fetch(tx, t.class_children, key))? else {
-        return Error(Missing("class child"))
-    }
+    let found = st(store.fetch(tx, t.class_children, key))? ?=> |_| Missing("class child")
     let mut child = found
     child.template = Some(clone(recipe))
     st(store.put(mut tx, t.class_children, key, take child))?
     if new {
-        let Some(line) = st(store.fetch(tx, t.classes, class))? else {
-            return Error(Unknown)
-        }
+        let line = st(store.fetch(tx, t.classes, class))? ?=> |_| Unknown
         let Some(i) = held_template(line, recipe) else {
             return Error(Missing("held target"))
         }

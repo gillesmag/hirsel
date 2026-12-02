@@ -108,9 +108,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
                 return Error(IdentityUnknown)
             }
             let version = activation_result(activation_version(db))?
-            let Some(take prior) = activation_result(release_record(db, version))? else {
-                return Error(IdentityUnknown)
-            }
+            let prior = activation_result(release_record(db, version))? ?=> |_| IdentityUnknown
             if prior.binding != expected {
                 return Error(PredecessorChanged(clone(prior.binding)))
             }
@@ -210,16 +208,12 @@ fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg:
     if actual != expected {
         return Error(StoreMismatch(expected, actual))
     }
-    let Some(take current) = activation_result(current_description(db))? else {
-        return Error(NotCurrent(Empty))
-    }
+    let current = activation_result(current_description(db))? ?=> |_| NotCurrent(Empty)
     let version = activation_result(activation_version(db))?
     if version != activation {
         return Error(not_current_activation(db, version, take current, witness))
     }
-    let Some(take prior) = activation_result(release_record(db, version))? else {
-        return Error(IdentityUnknown)
-    }
+    let prior = activation_result(release_record(db, version))? ?=> |_| IdentityUnknown
     if prior.binding != predecessor {
         return Error(PredecessorChanged(clone(prior.binding)))
     }
@@ -238,9 +232,7 @@ fn install_class[G: send, H: shareable + inert + send](mut db: store.Db, take re
     let Some(anchor) = view predecessor else {
         return Error(IdentityUnknown)
     }
-    let Some(prior) = activation_result(release_record(db, expected))? else {
-        return Error(IdentityUnknown)
-    }
+    let prior = activation_result(release_record(db, expected))? ?=> |_| IdentityUnknown
     if prior.binding != anchor {
         return Error(PredecessorChanged(clone(prior.binding)))
     }
@@ -256,9 +248,7 @@ fn install_class[G: send, H: shareable + inert + send](mut db: store.Db, take re
         let reader = store.reader(db, store.READER_PIN_MIN) ?=> Store
         let mut rows = store.scan(reader, store.snapshot(db), table, Excluded(expected),
             Unbounded) ?=> Store
-        let Some((version, installed)) = store.next(reader, mut rows) ?=> Store else {
-            return Error(IdentityUnknown)
-        }
+        let (version, installed) = (store.next(reader, mut rows) ?=> Store) ?=> |_| IdentityUnknown
         if version != latest || installed.binding != record.binding || installed.digest !=
             record.digest {
             return Error(PredecessorChanged(clone(installed.binding)))

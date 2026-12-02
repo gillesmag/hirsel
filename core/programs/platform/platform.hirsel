@@ -534,12 +534,8 @@ fn config_of(tx: store.Tx, t: Tables) -> Result[LiveLimits, Refused] {
 
 // §14.2: the capacity and tenant checks come before `Dirty`, in the transaction that writes it.
 fn mark_dirty(mut tx: store.Tx, t: Tables, name: String) -> Result[(GroupRow, u64), Refused] {
-    let Some(g) = st(store.fetch(tx, t.groups, name))? else {
-        return Error(Unknown)
-    }
-    let Some(w) = st(store.fetch(tx, t.wake, name))? else {
-        return Error(Unknown)
-    }
+    let g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
+    let w = st(store.fetch(tx, t.wake, name))? ?=> |_| Unknown
     let Clean(due) = w.wake else {
         return Error(Busy(w.gen))
     }
@@ -584,12 +580,8 @@ fn probe_pair(tx: store.Tx, t: Tables, name: String, g: GroupRow) -> Result[(Byt
 }
 
 fn remark(mut tx: store.Tx, t: Tables, name: String) -> Result[(GroupRow, u64), Refused] {
-    let Some(g) = st(store.fetch(tx, t.groups, name))? else {
-        return Error(Unknown)
-    }
-    let Some(w) = st(store.fetch(tx, t.wake, name))? else {
-        return Error(Unknown)
-    }
+    let g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
+    let w = st(store.fetch(tx, t.wake, name))? ?=> |_| Unknown
     let Dirty(_) = w.wake else {
         return Error(Missing("dirty"))
     }
@@ -721,9 +713,7 @@ type Cause = Arrival | Due(u64) | Operator
 // What a wake does by the group's state (§14.3, the table).
 fn wake_cause(mut h: Host, name: String, cause: Cause, now: Now, mut out: List[launcher.Request]) ->
     Result[(), Refused] waits {
-    let Some(g) = group_row(h, name)? else {
-        return Error(Unknown)
-    }
+    let g = group_row(h, name)? ?=> |_| Unknown
     if !open_child_runnable(h, g)? {
         return Error(Denied("the class no longer holds the child's template"))
     }
@@ -753,9 +743,7 @@ fn wake_cause(mut h: Host, name: String, cause: Cause, now: Now, mut out: List[l
         return Ok(())
     }
     if let Some(class) = g.class {
-        let Some(c) = class_record(h, class)? else {
-            return Error(Retiring)
-        }
+        let c = class_record(h, class)? ?=> |_| Retiring
         if !is_none(c.ending) {
             return Error(Retiring)
         }
@@ -1070,16 +1058,9 @@ fn commit_cut(mut h: Host, name: String, take cut: Cut, now: Now, mut out: List[
         store.run(mut h.db, None,
             (store.copy_env(name), store.copy_env(candidate), store.copy_env(t)), fn(mut tx,
             call_env) -> Result[(), Refused] {
-            let Some(found_w) = st(store.fetch(tx, call_env.2.wake, call_env.0))? else {
-                return Error(Unknown)
-            }
-            let mut w = found_w
-            let Some(grp) = st(store.fetch(tx, call_env.2.groups, call_env.0))? else {
-                return Error(Unknown)
-            }
-            let Some(d) = st(store.fetch(tx, call_env.2.deploys, call_env.0))? else {
-                return Error(Missing("deploy"))
-            }
+            let mut w = st(store.fetch(tx, call_env.2.wake, call_env.0))? ?=> |_| Unknown
+            let grp = st(store.fetch(tx, call_env.2.groups, call_env.0))? ?=> |_| Unknown
+            let d = st(store.fetch(tx, call_env.2.deploys, call_env.0))? ?=> |_| Missing("deploy")
             w.wake = Dirty(call_env.1)
             st(store.put(mut tx, call_env.2.wake, call_env.0, w))?
             st(store.put(mut tx, call_env.2.dirty, call_env.0, call_env.1))?
@@ -1142,10 +1123,8 @@ fn abort_cut(mut h: Host, name: String, g: GroupRow, take cut: Cut, why: String,
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(name), store.copy_env(why), store.copy_env(t)),
             fn(mut tx, call_env) -> Result[(), Refused] {
-            let Some(found_d) = st(store.fetch(tx, call_env.2.deploys, call_env.0))? else {
-                return Error(Missing("deploy"))
-            }
-            let mut d = found_d
+            let mut d = st(store.fetch(tx, call_env.2.deploys, call_env.0))? ?=> |_| Missing(
+                "deploy")
             d.outcome = Failed(string.from(call_env.1))
             put_deploy(mut tx, call_env.2, call_env.0, d, abort_class(call_env.1))
         })
@@ -1188,10 +1167,8 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
         let k = view cut
         store.run(mut h.db, None, (store.copy_env(name), store.copy_env(t), store.copy_env(k)), fn(
             mut tx, call_env) -> Result[Option[DeployRow], Refused] {
-            let Some(found_d) = st(store.fetch(tx, call_env.1.deploys, call_env.0))? else {
-                return Error(Missing("deploy"))
-            }
-            let mut d = found_d
+            let mut d = st(store.fetch(tx, call_env.1.deploys, call_env.0))? ?=> |_| Missing(
+                "deploy")
             let ours = match d.outcome {
                 Pending => d.attempt.hi == call_env.2.attempt.hi && d.attempt.lo ==
                     call_env.2.attempt.lo,
@@ -1267,10 +1244,8 @@ fn undecided(mut h: Host, name: String, take cut: Cut, mut out: List[launcher.Re
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) ->
             Result[(), Refused] {
-            let Some(found_d) = st(store.fetch(tx, call_env.1.deploys, call_env.0))? else {
-                return Error(Missing("deploy"))
-            }
-            let mut d = found_d
+            let mut d = st(store.fetch(tx, call_env.1.deploys, call_env.0))? ?=> |_| Missing(
+                "deploy")
             d.outcome = Undecided(ProbeNew)
             put_deploy(mut tx, call_env.1, call_env.0, d, StoreClass)
         })
@@ -1860,10 +1835,8 @@ fn reattach(mut h: Host, conn: u64, d: Bytes, r: RequestRow, now: Now, mut out: 
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(t)), fn(mut tx, call_env) ->
             Result[launcher.Attempt, Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.1.requests, call_env.0))? else {
-                return Error(Missing("request"))
-            }
-            let mut row = found
+            let mut row = st(store.fetch(tx, call_env.1.requests, call_env.0))? ?=> |_| Missing(
+                "request")
             let a = fresh_attempt(mut tx, call_env.1)?
             row.attempt = a
             st(store.put(mut tx, call_env.1.requests, call_env.0, row))?
@@ -2249,9 +2222,7 @@ fn pin_answer(p: Option[Pin], now: u64) -> operator.Resolved {
 // it reports is applied as any other end, so a cut run (no clean report) is retried at
 // once and a clean stop writes Clean. A group with no live child is answered `Missing`.
 pub fn unload(mut h: Host, name: String) -> Result[List[launcher.Request], Refused] waits {
-    let Some(g) = group_row(h, name)? else {
-        return Error(Unknown)
-    }
+    let g = group_row(h, name)? ?=> |_| Unknown
     if let Some(_) = g.retiring {
         return Error(Retiring)
     }

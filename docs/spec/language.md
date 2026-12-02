@@ -838,9 +838,11 @@ function's error type must be exactly `E`. `e?` on `Option[T]` in a function ret
 body; no bound or region scope stops it.
 
 A different error type is converted at the exit with a **mapping propagate**, `e ?=> m`,
-or with `match`. `e` is a `Result[T, E]` and the function returns `Result[_, F]`; `e ?=> m`
-consumes `e` and evaluates to the `Ok` payload, or, on `Error(x)`, evaluates `m` applied
-to `x` and exits the function with `Error` of that value. The **mapper** `m` is one of:
+or with `match`. The enclosing function returns `Result[_, F]`. For a `Result[T, E]`
+operand, `e ?=> m` consumes `e` and transfers the `Ok` payload. On `Error(x)` it applies
+`m` to `x` and exits with `Error` of the mapped value. For an `Option[T]` operand it
+transfers the `Some` payload. On `None` it applies the mapper to `()` and exits with
+`Error` of the mapped value. The mapper input `E` in this case is `()`. The **mapper** `m` is one of:
 
 - a path naming a variant of `F` whose one payload has type `E`, as `?=> Io`;
 - a path naming a callable, a function or a local, that applied as `m(take x)` has result
@@ -854,8 +856,7 @@ to `x` and exits the function with `Error` of that value. The **mapper** `m` is 
 must fit; nothing global converts errors, and there is no conversion trait. The mapper runs
 on the error edge before it leaves any scope, so an arm sees the locals `e` could see; the
 exit then stages `Error(m(x))` as its pending result and cleans the exited scopes
-([FAIL-9](failure.md#fail-9-pending-results)). `?=>` applies to a `Result` only, in a
-function whose result is a `Result`; on an `Option` it is refused.
+([FAIL-9](failure.md#fail-9-pending-results)).
 
 Which exit `?` or `?=>` takes is chosen from its operand's type, so nothing gives the operand an expected error type: an expected
 type `T` of `e?` reaches `e` only as its payload; whether `e` is a `Result` or an `Option`,

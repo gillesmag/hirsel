@@ -102,8 +102,8 @@ fn reserve_bucket_child(mut dst: s3.Client, origin: manifest.RestoreOrigin, exac
                 Error(take problem) => return Error(Remote(take problem)),
             }
             let rereading = s3.deadline_after_ms(dst, op_ms)
-            let _ = failure_result_from_rep(history.history_fetch(mut dst, RESTORE_RESERVATION,
-                mut raw, rereading))?
+            let _ = failure_result_from_rep(
+                history.history_fetch(mut dst, RESTORE_RESERVATION, mut raw, rereading))?
         },
         Error(take other) => return Error(failure_from_rep(take other)),
     }
@@ -135,11 +135,11 @@ fn read_restore_bucket_head(mut dst: s3.Client, op_ms: u64) -> Result[Option[his
 fn read_restore_bucket_checkpoint(mut dst: s3.Client, head: history.HistoryHead, op_ms: u64) ->
     Result[(history.HistoryMark, Bytes, manifest.PageManifest), Error] waits {
     let marking = s3.deadline_after_ms(dst, op_ms)
-    let (take mark, take entry) = failure_result_from_rep(history.history_checkpoint(mut dst, head,
-        marking))?
+    let (take mark, take entry) = failure_result_from_rep(
+        history.history_checkpoint(mut dst, head, marking))?
     let reading = s3.deadline_after_ms(dst, op_ms)
-    let take m = failure_result_from_rep(history.history_read_manifest(mut dst, head.store, mark,
-        head.checkpoint.seq, reading))?
+    let take m = failure_result_from_rep(
+        history.history_read_manifest(mut dst, head.store, mark, head.checkpoint.seq, reading))?
     Ok((take mark, take entry, take m))
 }
 
@@ -165,9 +165,7 @@ pub fn verify_restored_bucket(mut dst: s3.Client, receipt: Restored, op_ms: u64)
     if s3.bucket_config(dst).prefix == "" {
         return Error(Missing("destination prefix"))
     }
-    let Some(head) = read_restore_bucket_head(mut dst, op_ms)? else {
-        return Error(NotFound)
-    }
+    let head = read_restore_bucket_head(mut dst, op_ms)? ?=> |_| NotFound
     if head.pair.epoch != 1 || head.authority_kind != 1 || head.entry.seq != 1 ||
         !history.history_ref_matches(head.entry, head.checkpoint) {
         return Error(Exists("Bucket child is already claimed"))
@@ -190,8 +188,8 @@ pub fn verify_restored_bucket(mut dst: s3.Client, receipt: Restored, op_ms: u64)
         return Error(NotCurrent(point.main_version))
     }
     let finding = s3.deadline_after_ms(dst, op_ms)
-    let locator = failure_result_from_rep(history.history_locator(mut dst, head, mark, entry,
-        finding))?
+    let locator = failure_result_from_rep(
+        history.history_locator(mut dst, head, mark, entry, finding))?
     let name = failure_result_from_rep(history.history_read_key("m-", mark.manifest))?
     let _ = failure_result_from_rep(object_writer.validate_bucket_graph(mut dst, locator,
         EachRequest(op_ms), head.store, name, take m, true, None))?
@@ -224,8 +222,8 @@ fn emit_bucket_foundation(mut dst: s3.Client, d: Dir, child: StoreId,
         list.push(mut refs, item)
     }
     let locating = s3.deadline_after_ms(dst, op_ms)
-    let root = failure_result_from_rep(history.history_make_locator(mut dst, id, 1, 1, 1, take refs,
-        mut workspace, locating))?
+    let root = failure_result_from_rep(
+        history.history_make_locator(mut dst, id, 1, 1, 1, take refs, mut workspace, locating))?
     // The staging Directory may have cut after suffix replay. The first
     // Bucket MARK owns these roots at its own checkpoint coordinates.
     m.generation = 1
@@ -233,8 +231,8 @@ fn emit_bucket_foundation(mut dst: s3.Client, d: Dir, child: StoreId,
     m.prev_first = 1
     m.main_transition = false
     let manifesting = s3.deadline_after_ms(dst, op_ms)
-    let mref = failure_result_from_rep(history.history_create_manifest(mut dst, id, 1, 1, m,
-        mut workspace, manifesting))?
+    let mref = failure_result_from_rep(
+        history.history_create_manifest(mut dst, id, 1, 1, m, mut workspace, manifesting))?
     let ctx = format.DiskContext(store: id, role: 2, seq: 1)
     let pred = pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0)
     let act = history.HistoryActivation(number: release.activation, binding: release.binding)
@@ -249,21 +247,21 @@ fn emit_bucket_foundation(mut dst: s3.Client, d: Dir, child: StoreId,
     failure_result_from_rep(history.history_create(mut dst, ekey, mut workspace.packet,
         mut workspace.compare, creating))?
     let checking = s3.deadline_after_ms(dst, op_ms)
-    failure_result_from_rep(history.history_check_conditions(mut dst, ekey, mut workspace.packet,
-        checking))?
+    failure_result_from_rep(
+        history.history_check_conditions(mut dst, ekey, mut workspace.packet, checking))?
     let holder = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
-    let head = history.HistoryHead(authority_kind: 1, store: id, pair: history.HistoryPair(epoch: 1,
-        holder), activation: release.activation, entry: base, checkpoint: base, floor: 1,
-        binding: release.binding, origin: None)
+    let head = history.HistoryHead(authority_kind: 1, store: id,
+        pair: history.HistoryPair(epoch: 1, holder), activation: release.activation, entry: base,
+        checkpoint: base, floor: 1, binding: release.binding, origin: None)
     let marking = s3.deadline_after_ms(dst, op_ms)
-    let (take mark, take entry) = failure_result_from_rep(history.history_checkpoint(mut dst, head,
-        marking))?
+    let (take mark, take entry) = failure_result_from_rep(
+        history.history_checkpoint(mut dst, head, marking))?
     let reading = s3.deadline_after_ms(dst, op_ms)
-    let checked = failure_result_from_rep(history.history_read_manifest(mut dst, id, mark, 1,
-        reading))?
+    let checked = failure_result_from_rep(
+        history.history_read_manifest(mut dst, id, mark, 1, reading))?
     let finding = s3.deadline_after_ms(dst, op_ms)
-    let located = failure_result_from_rep(history.history_locator(mut dst, head, mark, entry,
-        finding))?
+    let located = failure_result_from_rep(
+        history.history_locator(mut dst, head, mark, entry, finding))?
     for chunk in history.locator_chunks(located) {
         expiry_hold(mut held, failure_result_from_rep(history.history_read_key("l-", chunk))?)?
     }
@@ -286,8 +284,8 @@ fn emit_bucket_foundation(mut dst: s3.Client, d: Dir, child: StoreId,
     }
     let config = history.object_history_config(s3.bucket_config(dst), string.from(level_name))
     let metadata = failure_result_from_rep(history.history_config_bytes(config))?
-    failure_result_from_rep(history.history_encode_register_head(mut workspace.body, head, metadata,
-        None))?
+    failure_result_from_rep(
+        history.history_encode_register_head(mut workspace.body, head, metadata, None))?
     if let Some(source) = preview {
         failure_result_from_rep(pager.preview_recheck(source))?
     }

@@ -529,9 +529,7 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(built), store.copy_env(
             d.request), store.copy_env(t)), fn(mut tx, env) -> Result[(launcher.Attempt,
             RequestRow), Refused] {
-            let Some(found) = st(store.fetch(tx, env.3.classes, env.0))? else {
-                return Error(Retiring)
-            }
+            let found = st(store.fetch(tx, env.3.classes, env.0))? ?=> |_| Retiring
             let mut c: ClassRow = clone(found)
             if !is_none(c.ending) {
                 return Error(Retiring)
@@ -545,9 +543,7 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
                 c.image = Some(clone(env.1))
                 st(store.put(mut tx, env.3.classes, env.0, c))?
             }
-            let Some(pending) = st(store.fetch(tx, env.3.requests, env.2))? else {
-                return Error(Missing("request"))
-            }
+            let pending = st(store.fetch(tx, env.3.requests, env.2))? ?=> |_| Missing("request")
             let mut row: RequestRow = clone(pending)
             if let Done(_) = row.status {
                 return Error(Missing("request"))

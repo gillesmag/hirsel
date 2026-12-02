@@ -8,20 +8,16 @@ pub fn restored_release(db: store.Db) -> Result[store.RestoreRelease, store.Erro
     if version == 0 {
         return Error(Missing("restored activation"))
     }
-    let Some(raw) = current_description(db)? else {
-        return Error(Missing("restored Describe"))
-    }
+    let raw = current_description(db)? ?=> |_| Missing("restored Describe")
     let desc = decode_description(raw)?
-    let Some(record) = release_record(db, version)? else {
-        return Error(Missing("restored release"))
-    }
+    let record = release_record(db, version)? ?=> |_| Missing("restored release")
     let binding = identity_digest(desc) ?=> |_| Changed("restored Describe")
     let release = described_release(desc) ?=> |_| Changed("restored release")
     if binding != record.binding || record.digest != desc.digest || record.n_place !=
         desc.n_place || record.release != release || version > store.version(store.snapshot(db)) {
         return Error(NotCurrent(version))
     }
-    let mut hash: Inline[u8, 32] =[0; 32]
+    let mut hash: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32 {
         hash[i] = binding[i]
     }

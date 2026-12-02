@@ -247,9 +247,7 @@ fn keep_blob(mut h: Host, d: Bytes, incarnation: u64, digest: Bytes, take blob: 
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(key), store.copy_env(blob),
             store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
-            let Some(r) = st(store.fetch(tx, call_env.3.requests, call_env.0))? else {
-                return Error(Missing("request"))
-            }
+            let r = st(store.fetch(tx, call_env.3.requests, call_env.0))? ?=> |_| Missing("request")
             if let Done(_) = r.status {
                 return Error(Missing("unfinished request"))
             }

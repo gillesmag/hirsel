@@ -125,9 +125,7 @@ pub fn next_log_range_tail[Event: inert + shareable + send](tx: TxState[Event],
         return Ok(None)
     }
     let key = pager.log_key(tail.id, tail.seq)?
-    let Some(raw) = transaction_row(tx, key)? else {
-        return Error(pages.malformed(0))
-    }
+    let raw = transaction_row(tx, key)? ?=> |_| pages.malformed(0)
     let body = arc.new(types.copied(raw)?)
     tail.seq += 1
     Ok(Some((take key, take body)))
@@ -205,8 +203,9 @@ fn seal_log_trims[Event: inert + shareable + send](mut tx: TxState[Event], mut d
             }
             removed
         }
-        pages.push_data_row(mut operations, format.DataOp(key: take key, value: None, trim: Some(
-            format.JournalTrim(floor: state.limits.first, dropped: dropped)), prior: None))
+        pages.push_data_row(mut operations, format.DataOp(key: take key, value: None,
+            trim: Some(format.JournalTrim(floor: state.limits.first, dropped: dropped)),
+            prior: None))
     }
     if pages.data_row_count(operations) == 0 {
         return Ok(replace(mut tx.ops.rows, pages.new_data_rows()))
@@ -321,10 +320,10 @@ pub fn shared_cold_window[Row, Trim](mut out: read.ChangeOutput[Row, Trim], befo
         return Ok(true)
     }
     let rows = manifest.disk_allocation(scoped fn() -> Result[List[Row], types.Failure] {
-        let mut old = std.omap.range(old_log.entries, Included(pager.log_key(id, start)?), Excluded(
-            pager.log_key(id, hi)?))
-        let mut new = std.omap.range(new_log.entries, Included(pager.log_key(id, start)?), Excluded(
-            pager.log_key(id, hi)?))
+        let mut old = std.omap.range(old_log.entries, Included(pager.log_key(id, start)?),
+            Excluded(pager.log_key(id, hi)?))
+        let mut new = std.omap.range(new_log.entries, Included(pager.log_key(id, start)?),
+            Excluded(pager.log_key(id, hi)?))
         let mut changed: List[Row] = list.new()
         for seq in start .. hi {
             let Some((take old_key, pages.ReplayRow(now: ReplayPut(old_value), ..))) =

@@ -251,9 +251,7 @@ fn place_turned[T](mut h: Host, take r: Result[T, PlaceRefused]) -> Result[T, Pl
 }
 
 fn live_class(tx: store.Tx, t: Tables, class: ClassId) -> Result[ClassRow, PlaceStop] {
-    let Some(c) = place_store(store.fetch(tx, t.classes, class))? else {
-        return Error(Declined(PlaceGone))
-    }
+    let c = place_store(store.fetch(tx, t.classes, class))? ?=> |_| Declined(PlaceGone)
     if let Some(_) = c.ending {
         return Error(Declined(PlaceGone))
     }
@@ -306,9 +304,7 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
     if list.len(secret) != 32u64 {
         return Error(Missing("class secret"))
     }
-    let Some(hub) = st(store.fetch(tx, t.groups, class.hub))? else {
-        return Error(Unknown)
-    }
+    let hub = st(store.fetch(tx, t.groups, class.hub))? ?=> |_| Unknown
     if let Some(_) = hub.class {
         return Error(Denied("a class child holds no Place class"))
     }
@@ -691,9 +687,8 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
             if c.count >= c.children {
                 return Error(Declined(PlaceFull(ClassBound(c.children))))
             }
-            let Some(hub) = place_store(store.fetch(tx, env.3.groups, env.0.hub))? else {
-                return Error(Declined(PlaceGone))
-            }
+            let hub = place_store(store.fetch(tx, env.3.groups, env.0.hub))? ?=> |_| Declined(
+                PlaceGone)
             let mut dir = string.from(c.prefix)
             string.push(mut dir, "/")
             string.push(mut dir, place)
@@ -786,9 +781,7 @@ pub fn place_list(h: Host, class: ClassId, after: Option[String], limit: u32) ->
     PlaceChild], PlaceRefused] waits {
     let reader = st(store.reader(h.db, 0u64)) ?=> PlaceUnavailable
     let snap = store.snapshot(h.db)
-    let Some(c) = st(store.get(reader, snap, h.t.classes, class)) ?=> PlaceUnavailable else {
-        return Error(PlaceGone)
-    }
+    let c = (st(store.get(reader, snap, h.t.classes, class)) ?=> PlaceUnavailable) ?=> |_| PlaceGone
     if let Some(_) = c.ending {
         return Error(PlaceGone)
     }

@@ -19,9 +19,9 @@ fn low() -> Result[u64, Low] { Error(Gone) }
 fn some() -> Option[u64] { None }
 fn viewer(e: Low) -> High { Invalid }
 
-fn option() -> Result[u64, High] {
-    let n = some() ?=> Plain
-    Ok(n)
+fn option() -> Option[u64] {
+    let n = some() ?=> |_| Invalid
+    Some(n)
 }
 
 fn outer() -> Option[u64] {
@@ -43,3 +43,10 @@ fn record() -> Result[u64, Record] {
     let n = low() ?=> Record
     Ok(n)
 }
+
+fn wrong_unit_mapper() -> Result[u64, High] {
+    let n = some() ?=> Plain
+    Ok(n)
+}
+// expect: refuse LANG-11 at 48:13
+// expect: compared LANG-11 at 48:13 | () | u64

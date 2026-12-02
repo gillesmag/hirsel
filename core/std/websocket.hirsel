@@ -37,8 +37,8 @@ fn is_field(b: Bytes, h: http1.Head, name: String, value: String) -> bool noallo
 fn connection(b: Bytes, h: http1.Head) -> bool noalloc {
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        if http1.equal_ascii(part(b, f.name), string.as_bytes("connection")) && http1.contains(part(
-            b, f.value), string.as_bytes("upgrade")) {
+        if http1.equal_ascii(part(b, f.name), string.as_bytes("connection")) && http1.contains(
+            part(b, f.value), string.as_bytes("upgrade")) {
             return true
         }
     }
@@ -107,15 +107,11 @@ fn server_key(b: Bytes, h: http1.Head) -> Result[http1.Span, u16] {
     if !connection(b, h) || !is_field(b, h, "upgrade", "websocket") {
         return Error(400)
     }
-    let Some(version) = field(b, h, "sec-websocket-version")? else {
-        return Error(400)
-    }
+    let version = field(b, h, "sec-websocket-version")? ?=> |_| 400
     if part(b, version) != b"13" {
         return Error(426)
     }
-    let Some(key) = field(b, h, "sec-websocket-key")? else {
-        return Error(400)
-    }
+    let key = field(b, h, "sec-websocket-key")? ?=> |_| 400
     let mut decoded: Bytes = list.new()
     if !base64.decode(mut decoded, part(b, key)) || list.len(decoded) != 16 {
         return Error(400)
@@ -247,8 +243,8 @@ pub fn decoder(role: Role, max_frame: u64) -> Decoder noalloc {
     check_max(max_frame)
     Decoder(role, max: max_frame, header: [0; 14], have: 0, need: 2, length_end: 2, ready: false,
         length: 0, received: 0, opcode: 0, fin: false, masked: false, fragmented: false,
-        message: list.new(), text: false, utf8: fresh_utf8(), control: Control(data: [0; 125],
-        len: 0), frames: 0, ended: false)
+        message: list.new(), text: false, utf8: fresh_utf8(),
+        control: Control(data: [0; 125], len: 0), frames: 0, ended: false)
 }
 
 /// Completed physical frames, including non-final data fragments. O(1), no
@@ -621,7 +617,7 @@ fn decode_next(mut d: Decoder, b: Bytes, mut cursor: u64, check_admission: bool,
             room(mut d, count, max)
             let input = list.slice(b, cursor, cursor + count)
             if d.masked {
-                let mut mask: Inline[u8, 4] =[0; 4]
+                let mut mask: Inline[u8, 4] = [0; 4]
                 for i in 0u64 .. 4u64 {
                     mask[i] = d.header[d.length_end + i]
                 }
@@ -630,8 +626,8 @@ fn decode_next(mut d: Decoder, b: Bytes, mut cursor: u64, check_admission: bool,
                 list.append(mut d.message, input)
             }
             if d.text {
-                let checked = validate_fragment(d.utf8, list.slice(d.message, start, list.len(
-                    d.message)))
+                let checked = validate_fragment(d.utf8,
+                    list.slice(d.message, start, list.len(d.message)))
                 let Some(validated) = checked else {
                     return reject(mut d, 1007)
                 }
@@ -942,14 +938,15 @@ fn append_head(mut out: Bytes, data: Bytes) -> Result[(), Error] {
 }
 
 fn reserved_header(name: Bytes) -> bool noalloc {
-    http1.equal_ascii(name, string.as_bytes("host")) || http1.equal_ascii(name, string.as_bytes(
-        "connection")) || http1.equal_ascii(name, string.as_bytes("upgrade")) || http1.equal_ascii(
-        name, string.as_bytes("content-length")) || http1.equal_ascii(name, string.as_bytes(
-        "transfer-encoding")) || http1.equal_ascii(name, string.as_bytes(
-        "sec-websocket-version")) || http1.equal_ascii(name, string.as_bytes(
-        "sec-websocket-key")) || http1.equal_ascii(name, string.as_bytes("sec-websocket-accept")) ||
-        http1.equal_ascii(name, string.as_bytes("sec-websocket-protocol")) || http1.equal_ascii(
-        name, string.as_bytes("sec-websocket-extensions"))
+    http1.equal_ascii(name, string.as_bytes("host")) || http1.equal_ascii(name,
+        string.as_bytes("connection")) || http1.equal_ascii(name, string.as_bytes("upgrade")) ||
+        http1.equal_ascii(name, string.as_bytes("content-length")) || http1.equal_ascii(name,
+        string.as_bytes("transfer-encoding")) || http1.equal_ascii(name,
+        string.as_bytes("sec-websocket-version")) || http1.equal_ascii(name,
+        string.as_bytes("sec-websocket-key")) || http1.equal_ascii(name,
+        string.as_bytes("sec-websocket-accept")) || http1.equal_ascii(name,
+        string.as_bytes("sec-websocket-protocol")) || http1.equal_ascii(name,
+        string.as_bytes("sec-websocket-extensions"))
 }
 
 fn append_protocols(mut out: Bytes, protocols: List[String]) -> Result[(), Error] {

@@ -22,9 +22,7 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
     }
     let shown = operator.Preview(grants: clone(grants), entries: list.new(),
         triggers: operator.no_triggers(), migration: None)
-    let Some(g) = group_row(h, name)? else {
-        return Error(Unknown)
-    }
+    let g = group_row(h, name)? ?=> |_| Unknown
     if let Some(_) = g.retiring {
         return Error(Retiring)
     }
@@ -43,9 +41,7 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
             store.copy_env(name), store.copy_env(request), store.copy_env(shown), store.copy_env(g),
             store.copy_env(serving), store.copy_env(t), h.policy.cutover_pause_ms, !is_none(
             control)), fn(mut tx, call_env) -> Result[(launcher.Attempt, bool, u64), Refused] {
-            let Some(w) = st(store.fetch(tx, call_env.10.wake, call_env.5))? else {
-                return Error(Unknown)
-            }
+            let w = st(store.fetch(tx, call_env.10.wake, call_env.5))? ?=> |_| Unknown
             let (old_gen, prior_due): (u64, Option[Option[u64]]) = match w.wake {
                 Dirty(gen) if !call_env.12 && call_env.9 == Some(gen) => (gen, None),
                 Clean(due) if call_env.12 && is_none(call_env.9) => {
@@ -500,27 +496,22 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
         store.run(mut h.db, None, (store.copy_env(digest), store.copy_env(name), store.copy_env(
             activation), store.copy_env(now_s), store.copy_env(t), store.copy_env(q)), fn(mut tx,
             call_env) -> Result[(GroupRow, u64, bool, u64), Refused] {
-            let Some(g) = st(store.fetch(tx, call_env.4.groups, call_env.1))? else {
-                return Error(Unknown)
-            }
+            let g = st(store.fetch(tx, call_env.4.groups, call_env.1))? ?=> |_| Unknown
             if let Some(_) = g.retiring {
                 return Error(Retiring)
             }
             if g.incarnation != call_env.5.incarnation {
                 return Error(Unknown)
             }
-            let Some(w) = st(store.fetch(tx, call_env.4.wake, call_env.1))? else {
-                return Error(Unknown)
-            }
+            let w = st(store.fetch(tx, call_env.4.wake, call_env.1))? ?=> |_| Unknown
             let Dirty(a) = w.wake else {
                 return Error(Busy(w.gen))
             }
             if a != call_env.5.old {
                 return Error(Busy(a))
             }
-            let Some(found_d) = st(store.fetch(tx, call_env.4.deploys, call_env.1))? else {
-                return Error(Missing("deploy"))
-            }
+            let found_d = st(store.fetch(tx, call_env.4.deploys, call_env.1))? ?=> |_| Missing(
+                "deploy")
             let mut d = found_d
             let ours = match d.outcome {
                 Preparing => d.attempt.hi == call_env.5.attempt.hi && d.attempt.lo ==
@@ -531,9 +522,8 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
                 return Error(Missing("deploy"))
             }
             if let Some(id) = view d.request {
-                let Some(request) = st(store.fetch(tx, call_env.4.requests, id))? else {
-                    return Error(Missing("deploy request"))
-                }
+                let request = st(store.fetch(tx, call_env.4.requests, id))? ?=> |_| Missing(
+                    "deploy request")
                 upgrade_check(tx, call_env.4, request, call_env.5.control)?
             }
             let c = w.gen + 1u64

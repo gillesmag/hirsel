@@ -174,9 +174,8 @@ fn restore_write_foundation(private_dir: Dir, to: Dir, child: StoreId, point: Re
         return Error(Foreign)
     }
     let _ = validate_export_manifest(to, observed, take installed, true, true)?
-    let Some(jhdr) = failure_result_from_rep(manifest.journal_header(to, new_id, 1, None))? else {
-        return Error(failure_from_rep(format.disk_fault(path, 0, Header)))
-    }
+    let jhdr = failure_result_from_rep(manifest.journal_header(to, new_id, 1,
+        None))? ?=> |_| failure_from_rep(format.disk_fault(path, 0, Header))
     if jhdr.prev_end != 0 {
         return Error(failure_from_rep(format.disk_fault(path, 0, Header)))
     }

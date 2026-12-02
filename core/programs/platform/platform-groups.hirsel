@@ -145,9 +145,7 @@ fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, en
 // the commit that marks it retiring (launch.md "`remove`", step 1).
 fn retire_rows(mut tx: store.Tx, t: Tables, name: String, disposition: Disposition) -> Result[(
     GroupRow, bool), Refused] {
-    let Some(found_g) = st(store.fetch(tx, t.groups, name))? else {
-        return Error(Unknown)
-    }
+    let found_g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
     let mut g = found_g
     if let Some(_) = g.retiring {
         return Error(Retiring)
@@ -156,9 +154,7 @@ fn retire_rows(mut tx: store.Tx, t: Tables, name: String, disposition: Dispositi
     if list.len(hub_classes(tx, t, name)?) != 0u64 {
         return Error(Denied("the group holds a Place class"))
     }
-    let Some(w) = st(store.fetch(tx, t.wake, name))? else {
-        return Error(Unknown)
-    }
+    let w = st(store.fetch(tx, t.wake, name))? ?=> |_| Unknown
     match w.wake {
         Clean(due) => {
             drop_rows(mut tx, t, name, g, due, false, disposition)?

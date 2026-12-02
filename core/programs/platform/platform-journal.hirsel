@@ -18,13 +18,9 @@ fn journal_bind(mut h: Host, child: launcher.Child, place: u64, observed: Option
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(child.group), place, store.copy_env(observed),
             generated, store.copy_env(t)), fn(mut tx, env) -> Result[store.StoreId, Refused] {
-            let Some(g) = st(store.fetch(tx, env.4 .groups, env.0 .name))? else {
-                return Error(Unknown)
-            }
-            let Some(a) = st(store.fetch(tx, env.4 .assignments, env.0 .name))? else {
-                return Error(Unknown)
-            }
-            if g.incarnation != env.0 .incarnation || a.place != env.1 || !is_none(g.retiring) {
+            let g = st(store.fetch(tx, env.4.groups, env.0.name))? ?=> |_| Unknown
+            let a = st(store.fetch(tx, env.4.assignments, env.0.name))? ?=> |_| Unknown
+            if g.incarnation != env.0.incarnation || a.place != env.1 || !is_none(g.retiring) {
                 return Error(Denied("journal assignment changed"))
             }
             let observation: Option[journal_wire.Observation] = clone(env.2)
@@ -61,7 +57,7 @@ fn journal_bind(mut h: Host, child: launcher.Child, place: u64, observed: Option
             if is_none(a.journal_store) {
                 let mut row = a
                 row.journal_store = Some(id)
-                st(store.put(mut tx, env.4 .assignments, env.0 .name, row))?
+                st(store.put(mut tx, env.4.assignments, env.0.name, row))?
             }
             Ok(id)
         })
@@ -136,23 +132,23 @@ fn journal_adopt_genesis(mut h: Host, group: launcher.Group, place: u64, id: sto
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(group), place, id, gen, store.copy_env(pair),
             store.copy_env(fresh), store.copy_env(t)), fn(mut tx, e) -> Result[bool, Refused] {
-            let Some(a) = st(store.fetch(tx, e.6 .assignments, e.0 .name))? else {
+            let Some(a) = st(store.fetch(tx, e.6.assignments, e.0.name))? else {
                 return Ok(false)
             }
-            let Some(found) = st(store.fetch(tx, e.6 .groups, e.0 .name))? else {
+            let Some(found) = st(store.fetch(tx, e.6.groups, e.0.name))? else {
                 return Ok(false)
             }
             if a.place != e.1 || a.journal_store != Some(e.2) || found.incarnation !=
-                e.0 .incarnation || !is_none(found.retiring) || !is_none(found.store_claim) ||
+                e.0.incarnation || !is_none(found.retiring) || !is_none(found.store_claim) ||
                 list.len(found.moved) != 0 || (found.store_id != None && found.store_id != Some((
-                e.2 .hi, e.2 .lo))) {
+                e.2.hi, e.2.lo))) {
                 return Ok(false)
             }
             let mut g = found
-            g.store_id = Some((e.2 .hi, e.2 .lo))
-            g.store_claim = Some((e.3, (e.4 .epoch, clone(e.4 .holder))))
+            g.store_id = Some((e.2.hi, e.2.lo))
+            g.store_claim = Some((e.3, (e.4.epoch, clone(e.4.holder))))
             g.claim_attempt = clone(e.5)
-            st(store.put(mut tx, e.6 .groups, e.0 .name, g))?
+            st(store.put(mut tx, e.6.groups, e.0.name, g))?
             Ok(true)
         })
     }
@@ -237,8 +233,8 @@ fn start_journal(mut h: Host, now: u64, mut out: List[launcher.Request]) {
     let Some(b) = view e.seed.bucket else {
         return
     }
-    list.push(mut out, StartJournal(h.node.incarnation, string.from(b.endpoint), string.from(
-        b.aws_region), string.from(b.name), string.from(b.prefix)))
+    list.push(mut out, StartJournal(h.node.incarnation, string.from(b.endpoint),
+        string.from(b.aws_region), string.from(b.name), string.from(b.prefix)))
     h.journal.helper.running = true
     h.journal.helper.retry_at = None
     h.journal.helper.started_ns = now
@@ -295,8 +291,8 @@ fn journal_request(mut h: Host, session: u64, take request: journal_wire.Ask, ta
                         Attach(transfer, take child, number, take prefix)
                     },
                     _ => {
-                        list.push(mut requests, JournalDecision(transfer, take child, Some(
-                            "journal assignment changed")))
+                        list.push(mut requests, JournalDecision(transfer, take child,
+                            Some("journal assignment changed")))
                         Idle
                     },
                 }

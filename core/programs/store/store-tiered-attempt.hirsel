@@ -243,8 +243,8 @@ fn tiered_gather_touch(mut a: TieredTouchSet, stamp: u64, payload: u64, take mis
         a.gather.full = true
         return false
     }
-    list.push(mut a.gather.paths, TieredPath(target: take target, key: clone(a.gather.seek),
-        values: clone(a.gather.values)))
+    list.push(mut a.gather.paths,
+        TieredPath(target: take target, key: clone(a.gather.seek), values: clone(a.gather.values)))
     if first {
         a.touched_bytes = total
         map.insert(mut a.stamps, stamp, ())
@@ -419,8 +419,9 @@ pub fn tiered_resolve_cold(attempt: core.Cell[TieredTouchSet], visible: Map[Tier
         Some(_) => None,
         None => Some(take owned),
     }
-    if !cell.with(attempt, TieredTouch(stamp: facts.stamp, payload: facts.len, miss: take miss,
-        cold: true), tiered_touch_entry) {
+    if !cell.with(attempt,
+        TieredTouch(stamp: facts.stamp, payload: facts.len, miss: take miss, cold: true),
+        tiered_touch_entry) {
         return Ok(None)
     }
     let frame = option.unwrap(found)
@@ -443,16 +444,14 @@ fn tiered_touch_hot_page(attempt: core.Cell[TieredTouchSet], page: Arc[page_layo
 fn tiered_pinned_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
     format.TieredFrame]], ptr: page_layout.PagePtr, expected_level: Option[u8]) -> Result[View[Arc[
     page_layout.Page]], types.Failure] in visible {
-    let Some(frame) = tiered_resolve_cold(attempt, visible, TieredPage(ptr))? else {
-        return Error(Missed)
-    }
+    let frame = tiered_resolve_cold(attempt, visible, TieredPage(ptr))? ?=> |_| Missed
     let TieredImage(page) = view frame.payload else {
         fail("store: verified PAGE has no image")
     }
     if let Some(wanted) = expected_level {
         if page_layout.level(page_layout.image_of(page)) != wanted {
-            return Error(format.disk_fault(manifest.paged_pack_path(ptr.pack)?, ptr.offset,
-                Malformed))
+            return Error(
+                format.disk_fault(manifest.paged_pack_path(ptr.pack)?, ptr.offset, Malformed))
         }
     }
     Ok(page)
@@ -488,9 +487,7 @@ fn tiered_touch_hot_blob(attempt: core.Cell[TieredTouchSet], reference: page_lay
 pub fn tiered_pinned_blob(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
     format.TieredFrame]], ptr: page_layout.BlobRef) -> Result[View[Arc[Bytes]],
     types.Failure] in visible {
-    let Some(frame) = tiered_resolve_cold(attempt, visible, TieredBlob(ptr))? else {
-        return Error(Missed)
-    }
+    let frame = tiered_resolve_cold(attempt, visible, TieredBlob(ptr))? ?=> |_| Missed
     let TieredValue(contents) = view frame.payload else {
         fail("store: verified BLOB has no value")
     }
@@ -634,8 +631,8 @@ pub fn stage_tiered_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
             tiered_edit_page(attempt, visible, ptr, mut failure)
         }
         match value {
-            ReplayDirect(place) => page_layout.insert_blob_ref(mut working, key, format.direct_ref(
-                place), None, private_from, mut following_stamp, load),
+            ReplayDirect(place) => page_layout.insert_blob_ref(mut working, key,
+                format.direct_ref(place), None, private_from, mut following_stamp, load),
             ReplayPut(raw) => page_layout.insert_shared_resolved(mut working, key, raw, inline,
                 private_from, rightmost, mut following_stamp, load),
             ReplayAbsent => {
@@ -727,8 +724,8 @@ fn tiered_point_bytes_at(attempt: core.Cell[TieredTouchSet], root: TieredBorrowe
         return Ok(None)
     }
     if let Some(BlobEdge(reference)) = page_layout.owning_edge(image, selected) {
-        let bytes_view: View[Arc[Bytes]] in root = match option.unwrap(page_layout.blob_slot(page,
-            reference.body)) {
+        let bytes_view: View[Arc[Bytes]] in root = match option.unwrap(
+            page_layout.blob_slot(page, reference.body)) {
             HotBlob(contents) => {
                 tiered_touch_hot_blob(attempt, reference, contents)?
                 view contents

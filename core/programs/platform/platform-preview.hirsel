@@ -284,9 +284,8 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
         store.run(mut h.db, None, (store.copy_env(d), deadline, store.copy_env(t), store.copy_env(
             approved), store.copy_env(gave), store.copy_env(saw), store.copy_env(decision)), fn(
             mut tx, call_env) -> Result[launcher.Attempt, Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.2.requests, call_env.0))? else {
-                return Error(Missing("request"))
-            }
+            let found = st(store.fetch(tx, call_env.2.requests, call_env.0))? ?=> |_| Missing(
+                "request")
             if let Some(x) = st(store.fetch(tx, call_env.2.active, found.group.name))? {
                 if x != call_env.0 {
                     return Error(Busy(0u64))
@@ -444,9 +443,7 @@ fn trigger_report(b: Bytes) -> Option[runner.TriggerReport] {
 
 // Only an approved Prepared decision supplies fates.
 fn deploy_held(h: Host, d: Bytes) -> Result[places.Fates, Refused] waits {
-    let Some(row) = request_row(h, d)? else {
-        return Error(Missing("deploy request"))
-    }
+    let row = request_row(h, d)? ?=> |_| Missing("deploy request")
     if let Some(f) = row.fates {
         return Ok(clone(f))
     }
@@ -456,9 +453,7 @@ fn deploy_held(h: Host, d: Bytes) -> Result[places.Fates, Refused] waits {
 // Read the contract from the original Begin, including after a grant decision or reconnect.
 fn deploy_required_entries(h: Host, d: Bytes) -> Result[List[launcher.RequiredEntry],
     Refused] waits {
-    let Some(row) = request_row(h, d)? else {
-        return Error(Missing("deploy request"))
-    }
+    let row = request_row(h, d)? ?=> |_| Missing("deploy request")
     if let SourceInput(b) = row.input {
         let Some(m) = launcher.recorded_manifest(b) else {
             return Error(Missing("deploy source manifest"))

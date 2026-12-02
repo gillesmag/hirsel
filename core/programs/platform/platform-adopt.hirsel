@@ -74,9 +74,7 @@ fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: 
         store.run(mut h.db, None, (store.copy_env(assemble_ns), store.copy_env(d), store.copy_env(
             fetch_ns), store.copy_env(key), store.copy_env(name), store.copy_env(t), store.copy_env(
             restored)), fn(mut tx, call_env) -> Result[(), Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.5.groups, call_env.4))? else {
-                return Error(Unknown)
-            }
+            let found = st(store.fetch(tx, call_env.5.groups, call_env.4))? ?=> |_| Unknown
             if found.incarnation != call_env.1.incarnation {
                 return Error(Unknown)
             }

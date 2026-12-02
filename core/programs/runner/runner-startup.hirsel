@@ -141,9 +141,7 @@ fn installed_activation[G: send, H: shareable + inert + send]() -> ServingActiva
 pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
     take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
     errors: Stderr) -> Result[Ended, StartError] waits {
-    let Some(take startup) = serving_startup(a)? else {
-        return Error(Missing("serving startup"))
-    }
+    let startup = serving_startup(a)? ?=> |_| Missing("serving startup")
     let activation: ServingActivation[G, H] = installed_activation()
     serve_registration(take activation, take startup, local_place_run(take cfg),
         Some(InUnit(take stop)), status, Some(errors))
@@ -157,9 +155,7 @@ pub fn serve_hosted[G: send, H: shareable + inert + send, S: send, A: send](a: A
 
 fn hosted_run[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
     take cfg: HostedConfig[G, H, S, A]) -> Result[Ended, MainError] waits {
-    let Some(take startup) = serving_startup(a) ?=> Start else {
-        return Error(Start(Missing("serving startup")))
-    }
+    let startup = (serving_startup(a) ?=> Start) ?=> |_| Start(Missing("serving startup"))
     let activation: ServingActivation[G, H] = installed_activation()
     let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
     Ok(serve_registration(take activation, take startup, hosted_place_run(take cfg), None, status,

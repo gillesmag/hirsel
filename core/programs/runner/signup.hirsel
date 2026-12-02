@@ -92,17 +92,15 @@ fn signup(mut tx: store.Tx, h: Tables, caller: store.Caller, take arg: Signup) -
 }
 
 pub fn activate(mut tx: store.Tx, h: Tables, id: u64) -> Result[(), WriteError] {
-    let Some(take found) = stored(store.fetch(tx, h.accounts, id))? else {
-        return Error(Missing)
-    }
+    let found = stored(store.fetch(tx, h.accounts, id))? ?=> |_| Missing
     let mut account = take found
     account.active = true
     stored(store.put(mut tx, h.accounts, id, account))
 }
 
 pub fn enroll(mut tx: store.Tx, h: Tables, id: u64) -> Result[triggers.Id, WriteError] {
-    signup(mut tx, h, store.Caller(issuer: 1u8, subject: list.new()), Signup(id: id,
-        email: "ada@example.test", card: "scripted-card"))
+    signup(mut tx, h, store.Caller(issuer: 1u8, subject: list.new()),
+        Signup(id: id, email: "ada@example.test", card: "scripted-card"))
 }
 
 pub fn active(db: store.Db, h: Tables, id: u64) -> Result[bool, store.Error] waits {
@@ -146,8 +144,8 @@ type Grants: send {
 
 fn make_grants(services: Services, unused_handles: Tables, ctx: runner.TriggerContext) -> Result[
     Grants, Capacity] {
-    Ok(Grants(context: runner.share_trigger_context(ctx), services: Services(mail: channel.sender(
-        services.mail), payment: channel.sender(services.payment))))
+    Ok(Grants(context: runner.share_trigger_context(ctx), services: Services(
+        mail: channel.sender(services.mail), payment: channel.sender(services.payment))))
 }
 
 fn mail_service(take inbox: Receiver[Mail]) -> () waits {
@@ -253,8 +251,8 @@ fn process(mut ctx: steps.Ctx[Port], take arg: Signup) -> Result[RunResult, step
     let send = code.describe(send_charge)
     let attempted = steps.keyed(mut ctx, take copied, send)
     let _ = match take attempted {
-        Error(InDoubt(step)) => steps.resolve_keyed(mut ctx, step, take card, send, code.describe(
-            find_charge))?,
+        Error(InDoubt(step)) => steps.resolve_keyed(mut ctx, step, take card, send,
+            code.describe(find_charge))?,
         other => (take other)?,
     }
     steps.transaction(mut ctx, id, code.describe(activate))?
@@ -330,8 +328,8 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
     let payment = channel.sender(services.payment)
     let target: triggers.Entry[Signup] = result.unwrap(triggers.granted(code.describe(run)))
     let entries = result.unwrap(trigger_entries(target))
-    let trigger_config = runner.TriggerConfig(entries: take entries, author: store.Caller(
-        issuer: 0u8, subject: list.new()))
+    let trigger_config = runner.TriggerConfig(entries: take entries,
+        author: store.Caller(issuer: 0u8, subject: list.new()))
     let trigger_config_grants: runner.Grants[Grants, Tables, Services] = runner.Grants(
         attempt: Some(runner.Mint(seed: take services, mint: make_grants, mint_bytes: 65536u64,
         mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: None)
@@ -343,11 +341,11 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
         clone(options.settings)
     }, selection: Current(0u64), place: code.describe(place), n_place: PLACE_BYTES,
         schema: code.describe(schema), session: clone(wire), max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(PLACE_BYTES), listen: Network(std.net.localhost(
-        0u16)), net: net, tasks: tasks, clock: clock, random: random, telemetry: trace_sink,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(
-        take trigger_config_grants), triggers: Some(take trigger_config), idle: None, http: None,
-        members: None)
+        proxies: list.new(), publisher_bytes: Some(PLACE_BYTES),
+        listen: Network(std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock,
+        random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: None, grants: Some(take trigger_config_grants), triggers: Some(take trigger_config),
+        idle: None, http: None, members: None)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
@@ -398,8 +396,8 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let snapshot = store.snapshot(db)
     let h = result.unwrap(store.bind_declaration(mut db, Open, schema))
-    let Some(Returned(take outcome)) = result.unwrap(triggers.outcome(result.unwrap(store.reader(db,
-        store.READER_PIN_MIN)), snapshot, h.triggers, run_id)) else {
+    let Some(Returned(take outcome)) = result.unwrap(triggers.outcome(
+        result.unwrap(store.reader(db, store.READER_PIN_MIN)), snapshot, h.triggers, run_id)) else {
         fail("sign-up: missing terminal outcome")
     }
     let result_codec: std.codec.Codec[RunResult] = std.codec.of()

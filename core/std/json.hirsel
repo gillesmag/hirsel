@@ -3578,9 +3578,7 @@ fn patch_lookup(j: PatchNode, path: List[String], depth: u64, op: u64) -> Result
     let token = path[depth]
     match j {
         PObj(xs) => {
-            let Some(i) = patch_member(xs, token, op)? else {
-                return Error(MissingTarget(op))
-            }
+            let i = patch_member(xs, token, op)? ?=> |_| MissingTarget(op)
             patch_lookup(xs[i].node, path, depth + 1, op)
         },
         PArr(xs) => {

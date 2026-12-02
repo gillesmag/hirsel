@@ -1677,17 +1677,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             return (ERROR, None);
         };
-        // LANG-18: `e ?=> m` maps a Result's error into the enclosing Result's.
-        let mapped = match (mapper, error, outer) {
-            (None, ..) => None,
-            (Some(_), None, _) => {
-                let a = self.shown(subject.ty);
-                let message = "`?=>` maps the error of a Result; an Option propagates with `?`";
-                self.refuse_compared("LANG-18", n, a, "Result", message);
-                return (ERROR, None);
-            }
-            (Some(_), Some(_), Some((od, _, Some(f)))) if od == d => Some(f),
-            (Some(_), Some(_), _) => {
+        let mapped = match (mapper, outer) {
+            (None, _) => None,
+            (Some(_), Some((_, _, Some(f)))) => Some(f),
+            (Some(_), _) => {
                 let b = self.shown(self.fd.result);
                 let message = "`?=>` needs an enclosing function returning a Result";
                 self.refuse_compared("LANG-18", n, b, "Result", message);
@@ -1757,7 +1750,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else {
             None
         };
-        if let (Some(m), Some(e), Some(f)) = (mapper, error, mapped) {
+        if let (Some(m), Some(f)) = (mapper, mapped) {
+            let e = error.unwrap_or(UNIT);
             // The mapper runs on the error edge before any scope is left.
             let was_dead = self.dead;
             let (t, v) = if self.kind(m) == NodeKind::Arm {
@@ -1767,7 +1761,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             };
             self.consume(v, n);
             if t != ERROR {
-                let value = self.wrap_case(self.fd.result, err_case, f, v, n);
+                // The destination is Result::Error even when the operand was Option::None.
+                let value = self.wrap_case(self.fd.result, 1, f, v, n);
                 // The returned error reads what the mapper's result reads, nothing else.
                 if !self.anchor_tracked(f) {
                     self.anchors.last = 0;

@@ -173,7 +173,7 @@ fn blob_row_parse(stored: Bytes) -> Result[BlobRow, Error] {
         3 => BlobDead,
         _ => return Error(Decode(Invalid(0))),
     }
-    let mut digest: Inline[u8, 32] =[0; 32]
+    let mut digest: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32u64 {
         digest[i] = raw[45 + i]
     }
@@ -326,9 +326,7 @@ pub fn blob_begin[K](mut tx: Tx, b: Blobs[K]) -> Result[BlobUpload, Error] {
 pub fn blob_append[K](mut tx: Tx, b: Blobs[K], u: BlobUpload, chunk: Bytes) -> Result[BlobInfo,
     Error] {
     blob_writable(tx, b)?
-    let Some(take found) = blob_row(tx, b, u.id)? else {
-        return Error(Missing("upload"))
-    }
+    let found = blob_row(tx, b, u.id)? ?=> |_| Missing("upload")
     let mut row = take found
     if row.state != BlobStaged {
         return Error(Missing("upload"))
@@ -342,8 +340,8 @@ pub fn blob_append[K](mut tx: Tx, b: Blobs[K], u: BlobUpload, chunk: Bytes) -> R
     let key = blob_chunk_key(b.binding.id, u.id, row.count, blob_tail(tx))?
     if let Some(_) = txn.tx_frame_bytes(tx.inner) {
         let tail = blob_tail(tx)
-        failure_result_from_rep(txn.stage_chunk(mut tx.inner, take key, b.binding.readers.current,
-            chunk, tail))?
+        failure_result_from_rep(
+            txn.stage_chunk(mut tx.inner, take key, b.binding.readers.current, chunk, tail))?
     } else {
         blob_put(mut tx, b, take key, chunk)?
     }
@@ -374,9 +372,7 @@ pub fn blob_staged[K](tx: Tx, b: Blobs[K], u: BlobUpload) -> Result[Option[BlobI
 /// held is detached in the same commit and its chunks are left to `blob_sweep`.
 pub fn blob_attach[K](mut tx: Tx, b: Blobs[K], k: K, u: BlobUpload) -> Result[BlobInfo, Error] {
     blob_writable(tx, b)?
-    let Some(take found) = blob_row(tx, b, u.id)? else {
-        return Error(Missing("upload"))
-    }
+    let found = blob_row(tx, b, u.id)? ?=> |_| Missing("upload")
     let mut row = take found
     if row.state != BlobStaged {
         return Error(Missing("upload"))
@@ -540,8 +536,8 @@ pub fn blob_ref_info(raw: Bytes) -> Result[BlobInfo, Error] {
         return Error(Decode(Invalid(0)))
     }
     let digest = failure_result_from_rep(types.copied(list.slice(raw, 28, 60)))?
-    Ok(BlobInfo(upload: list.word_le(raw, 0), size: list.word_le(raw, 8), chunk: list.word_le(raw,
-        16), chunks: list.word_le(raw, 20), digest: take digest))
+    Ok(BlobInfo(upload: list.word_le(raw, 0), size: list.word_le(raw, 8),
+        chunk: list.word_le(raw, 16), chunks: list.word_le(raw, 20), digest: take digest))
 }
 
 /// Whether `of` names a staged or attached upload this transaction reads

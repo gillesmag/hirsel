@@ -47,9 +47,7 @@ fn stack_get[K, V](h: Host, table: store.Table[K, V], key: K) -> Result[Option[V
 }
 
 fn stack_open(h: Host, digest: Bytes) -> Result[(StackRevision, bool), StackError] waits {
-    let Some(revision) = stack_get(h, h.t.stack_revisions, digest)? else {
-        return Error(StackUnknown)
-    }
+    let revision = stack_get(h, h.t.stack_revisions, digest)? ?=> |_| StackUnknown
     let is_current = stack_get(h, h.t.stack_heads, revision.name)? == Some(clone(digest))
     Ok((take revision, is_current))
 }
@@ -94,9 +92,7 @@ fn stack_intent(root: operator.StackRoot) -> Result[(Bytes, operator.Preconditio
 }
 
 fn stack_member(h: Host, id: Bytes) -> Result[StackMember, StackError] waits {
-    let Some(row) = stack_get(h, h.t.stack_members, id)? else {
-        return Error(StackStore(Missing("stack member")))
-    }
+    let row = stack_get(h, h.t.stack_members, id)? ?=> |_| StackStore(Missing("stack member"))
     Ok(take row)
 }
 
@@ -476,9 +472,7 @@ fn stack_allow(h: Host, id: Bytes, canonical: Option[Bytes], approval: bool) -> 
         },
         None => None,
     }
-    let Some(digest) = stack_get(h, h.t.stack_heads, member.stack)? else {
-        return Error(StackUnknown)
-    }
+    let digest = stack_get(h, h.t.stack_heads, member.stack)? ?=> |_| StackUnknown
     let revision = stack_current(h, digest)?
     if !stack_has(revision, id) {
         return Error(StackConflict("the child belongs to a superseded stack revision"))
@@ -584,9 +578,8 @@ fn stack_decide(mut h: Host, digest: Bytes, approvals: List[operator.StackApprov
             }
         }
         let mut member = stack_member(h, review.request)?
-        let Some(row) = stack_request(h, review.request)? else {
-            return Error(StackConflict("an approved request is not held"))
-        }
+        let row = stack_request(h, review.request)? ?=> |_| StackConflict(
+            "an approved request is not held")
         let Held(facts) = view row.status else {
             let already_saved = match member.approval {
                 Some(known) => plan_bytes(known) == plan_bytes(review),
@@ -633,9 +626,7 @@ fn stack_record_job(mut h: Host, digest: Bytes, id: Bytes, selection: operator.S
     if !member.job || list.len(result.receipt) != 32u64 {
         return Error(StackInvalid("job completion requires a declared job and a receipt digest"))
     }
-    let Some(row) = stack_request(h, id)? else {
-        return Error(StackConflict("the job has no operator operation"))
-    }
+    let row = stack_request(h, id)? ?=> |_| StackConflict("the job has no operator operation")
     if let Some(candidate) = member.candidate {
         if is_none(candidate.generation) || plan_bytes(candidate) != plan_bytes(selection) {
             return Error(StackConflict("job evidence names a different candidate"))
@@ -680,9 +671,7 @@ fn stack_deploy_receipt(mut tx: store.Tx, t: Tables, name: String, d: DeployRow)
             activation: prior.activation, assembly: clone(prior.assembly), generation: Some(d.old)))
     }
     if d.candidate != 0u64 {
-        let Some(g) = st(store.fetch(tx, t.groups, name))? else {
-            return Error(Unknown)
-        }
+        let g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
         member.candidate = Some(operator.StackSelection(incarnation: g.incarnation,
             activation: d.activation, assembly: clone(d.assembly), generation: Some(d.candidate)))
     }
@@ -715,9 +704,7 @@ fn stack_genesis_receipt(mut tx: store.Tx, t: Tables, g: GroupRow, generation: u
     let Some(id) = st(store.fetch(tx, t.stack_genesis, g.incarnation))? else {
         return Ok(())
     }
-    let Some(found) = st(store.fetch(tx, t.stack_members, id))? else {
-        return Error(Missing("stack genesis member"))
-    }
+    let found = st(store.fetch(tx, t.stack_members, id))? ?=> |_| Missing("stack genesis member")
     let mut member = found
     let Some(candidate) = replace(mut member.candidate, None) else {
         return Error(Missing("stack genesis candidate"))

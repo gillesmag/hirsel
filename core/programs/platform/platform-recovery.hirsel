@@ -91,9 +91,7 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
             store.copy_env(name), store.copy_env(ready), store.copy_env(t), store.copy_env(gen),
             store.copy_env(claim), store.copy_env(accepting_restore), store.copy_env(fresh)), fn(
             mut tx, call_env) -> Result[(), Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.4.groups, call_env.2))? else {
-                return Error(Unknown)
-            }
+            let found = st(store.fetch(tx, call_env.4.groups, call_env.2))? ?=> |_| Unknown
             if found.incarnation != call_env.1 {
                 return Error(Unknown)
             }
@@ -1142,9 +1140,8 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
                 let t = view h.t
                 store.run(mut h.db, None, (store.copy_env(name), store.copy_env(t)), fn(mut tx,
                     call_env) -> Result[(), Refused] {
-                    let Some(found_d) = st(store.fetch(tx, call_env.1.deploys, call_env.0))? else {
-                        return Error(Missing("deploy"))
-                    }
+                    let found_d = st(store.fetch(tx, call_env.1.deploys,
+                        call_env.0))? ?=> |_| Missing("deploy")
                     let mut row = found_d
                     row.outcome = Undecided(ProbeNew)
                     put_deploy(mut tx, call_env.1, call_env.0, row, StoreClass)

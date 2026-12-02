@@ -64,8 +64,8 @@ pub fn declare_tables(mut d: store.Declare, take pending: triggers.Tables, setti
 
 fn arm(mut tx: store.Tx, t: Tables, entries: triggers.Entries, target: triggers.Entry[Tick],
     name: String, anchor: u64) -> Result[triggers.Id, triggers.Error] {
-    triggers.write_alarm(mut tx, t.triggers, entries, target, Tick(name: clone(name),
-        anchor: anchor))
+    triggers.write_alarm(mut tx, t.triggers, entries, target,
+        Tick(name: clone(name), anchor: anchor))
 }
 
 fn cancel(mut tx: store.Tx, t: Tables, id: triggers.Id) -> Result[(), triggers.Error] {
@@ -163,9 +163,7 @@ pub fn settle(mut tx: store.Tx, env: (Tables, triggers.Entries, triggers.Pending
     if at < anchor {
         return Error(NotDue)
     }
-    let Some(take saved) = store.fetch(tx, t.rows, name) ?=> Store else {
-        return Error(StaleAttempt)
-    }
+    let saved = (store.fetch(tx, t.rows, name) ?=> Store) ?=> |_| StaleAttempt
     if saved.tick != triggers.pending_id(p) {
         return Error(StaleAttempt)
     }
@@ -177,8 +175,8 @@ pub fn settle(mut tx: store.Tx, env: (Tables, triggers.Entries, triggers.Pending
     let event = if overlap(tx, t, row.last_run) ?=> Store {
         Skipped(anchor)
     } else {
-        let run = triggers.write_for(mut tx, t.triggers, entries, target, Tick(name: clone(name),
-            anchor: anchor), AfterCommit, clone(row.work))?
+        let run = triggers.write_for(mut tx, t.triggers, entries, target,
+            Tick(name: clone(name), anchor: anchor), AfterCommit, clone(row.work))?
         row.last_run = Some(run)
         Ran(anchor, run)
     }

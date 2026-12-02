@@ -555,9 +555,7 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
         store.run(mut h.db, None, (store.copy_env(d), deadline, store.copy_env(t), store.copy_env(
             classes), store.copy_env(name)), fn(mut tx, env) -> Result[(launcher.Attempt, bool),
             Refused] {
-            let Some(found) = st(store.fetch(tx, env.2.requests, env.0))? else {
-                return Error(Missing("request"))
-            }
+            let found = st(store.fetch(tx, env.2.requests, env.0))? ?=> |_| Missing("request")
             if let Some(x) = st(store.fetch(tx, env.2.active, env.4))? {
                 if x != env.0 {
                     return Error(Busy(0u64))

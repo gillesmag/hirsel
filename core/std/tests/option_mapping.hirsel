@@ -1,0 +1,74 @@
+resource type Trace {
+    tx: Sender[u8],
+    id: u8
+} drop(t) {
+    let _ = channel.try_send(t.tx, t.id)
+}
+
+fn transfer(tx: Sender[u8], take source: Result[Option[Bytes], u8]) -> Result[Bytes, u8] {
+    let guard = result.unwrap(Trace(tx: channel.sender(tx), id: 2))
+    let body = source? ?=> |_| {
+        let _ = channel.try_send(tx, 1u8)
+        41u8
+    }
+    Ok(take body)
+}
+
+fn transfer_trace(take item: Option[Trace]) -> Result[Trace, u8] {
+    let owned = item ?=> |_| 42u8
+    Ok(take owned)
+}
+
+fn absent_unit(take _x: ()) -> u8 {
+    18
+}
+
+fn mapped_fn(x: Option[u8]) -> Result[u8, u8] {
+    Ok(x ?=> absent_unit)
+}
+
+type Missing = Absent(())
+
+fn mapped_variant(x: Option[u8]) -> Result[u8, Missing] {
+    Ok(x ?=> Absent)
+}
+
+@test
+fn option_edges() -> Result[(), ()] {
+    let (tx, rx): (Sender[u8], Receiver[u8]) = channel.new(8)
+    match transfer(tx, Ok(None)) {
+        Error(41) => {},
+        _ => fail("missing payload"),
+    }
+    assert(result.unwrap(channel.try_receive(rx)) == 1)
+    assert(result.unwrap(channel.try_receive(rx)) == 2)
+    match transfer(tx, Error(17)) {
+        Error(17) => {},
+        _ => fail("inner error"),
+    }
+    assert(result.unwrap(channel.try_receive(rx)) == 2)
+    let mut payload = result.unwrap(transfer(tx, Ok(Some(b"move"))))
+    list.push(mut payload, b'd')
+    assert(payload == b"moved")
+    assert(result.unwrap(channel.try_receive(rx)) == 2)
+    match channel.try_receive(rx) {
+        Error(Empty) => {},
+        _ => fail("unexpected mapper or duplicate drop"),
+    }
+    {
+        let item = result.unwrap(Trace(tx: channel.sender(tx), id: 3))
+        let moved = result.unwrap(transfer_trace(Some(take item)))
+        assert(moved.id == 3)
+        match channel.try_receive(rx) {
+            Error(Empty) => {},
+            _ => fail("Some dropped its payload during transfer"),
+        }
+    }
+    assert(result.unwrap(channel.try_receive(rx)) == 3)
+    assert(mapped_fn(None) == Error(18u8) && mapped_fn(Some(7u8)) == Ok(7u8))
+    match mapped_variant(None) {
+        Error(Absent(())) => {},
+        _ => fail("variant mapper did not receive unit"),
+    }
+    Ok(())
+}

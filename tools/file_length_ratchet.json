@@ -313,11 +313,6 @@
     "raise_revision": 1,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
-  "crates/hirsel-cranelift/src/core/drop.rs": {
-    "lines": 1010,
-    "raise_revision": 3,
-    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
-  },
   "crates/hirsel-cranelift/tests/core_native.rs": {
     "lines": 1487
   },
@@ -330,7 +325,7 @@
     "lines": 1897
   },
   "crates/hirsel-llvm/src/core/cleanup.rs": {
-    "lines": 1557,
+    "lines": 1359,
     "raise_revision": 6,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },

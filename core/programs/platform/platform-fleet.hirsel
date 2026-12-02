@@ -242,12 +242,8 @@ fn fleet_signed(h: Host, message: Bytes, sig: Bytes) -> bool {
 fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
     let snap = store.snapshot(h.db)
     let reader = result.unwrap(store.reader(h.db, 0u64))
-    let Some(c) = st(store.get(reader, snap, h.t.config, 0u64))? else {
-        return Error(Missing("config"))
-    }
-    let Some(meta) = st(store.get(reader, snap, h.t.meta, 0u64))? else {
-        return Error(Missing("meta"))
-    }
+    let c = st(store.get(reader, snap, h.t.config, 0u64))? ?=> |_| Missing("config")
+    let meta = st(store.get(reader, snap, h.t.meta, 0u64))? ?=> |_| Missing("meta")
     let mut slots = 0u64
     let mut reservations: List[operator.NodeReservation] = list.new()
     let from: store.Bound[String] = Unbounded
@@ -688,9 +684,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
                     return Error(Stale(floor))
                 }
             }
-            let Some(found) = st(store.fetch(tx, call_env.3.groups, call_env.0))? else {
-                return Error(Unknown)
-            }
+            let found = st(store.fetch(tx, call_env.3.groups, call_env.0))? ?=> |_| Unknown
             if let Some(_) = found.retiring {
                 return Error(Retiring)
             }
@@ -720,9 +714,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
             // a `Dirty` row cannot do now, so the move is `Busy` and commits nothing, and the
             // relay's retry after the row is `Clean` takes it whole. A plain assignment to a
             // running group only records its generation.
-            let Some(w) = st(store.fetch(tx, call_env.3.wake, call_env.0))? else {
-                return Error(Unknown)
-            }
+            let w = st(store.fetch(tx, call_env.3.wake, call_env.0))? ?=> |_| Unknown
             if call_env.5 && is_none(recorded) && (w.gen != 0u64 || !is_none(found.store_id)) {
                 return Error(Denied("a Fleet seat requires a group registered without a Store"))
             }
