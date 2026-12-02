@@ -1447,6 +1447,9 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
     let mut parked = false
     let mut withdrawn = false
     let mut released = false
+    // The listener ended on its own: a local Place's dials close when it stops. As
+    // after a withdrawal, nothing more is accepted and what is open still ends.
+    let mut unlistened = false
     let mut needs_ack = false
     let mut deadline = 0u64
     loop {
@@ -1458,10 +1461,11 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             }
             needs_ack = false
         }
-        if released && map.len(group.connections) == 0u64 {
+        if (released || unlistened) && map.len(group.connections) == 0u64 {
             break
         }
-        if !withdrawn && !parked && !pending && map.len(group.connections) < group.cfg.sockets_max {
+        if !withdrawn && !unlistened && !parked && !pending && map.len(group.connections) <
+            group.cfg.sockets_max {
             let Some(next) = int.checked_add(deadline, 1u64) else {
                 break
             }
@@ -1573,8 +1577,8 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
                 released = true
                 true
             },
-            PlaceOutput(Reusable(session)) if withdrawn && !front_leg_session(group, session) =>
-                on_place_output(mut group, Close(session, 0u16), out),
+            PlaceOutput(Reusable(session)) if (withdrawn || unlistened) && !front_leg_session(group,
+                session) => on_place_output(mut group, Close(session, 0u16), out),
             AcceptInterrupted => {
                 if (!parked && !withdrawn) || !pending {
                     break
@@ -1583,7 +1587,10 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
                 true
             },
             PlaceOutput(take message) => on_place_output(mut group, take message, out),
-            ListenerEnded => false,
+            ListenerEnded => {
+                unlistened = true
+                true
+            },
             PlaceDisconnected => false,
         }
         if !healthy {
