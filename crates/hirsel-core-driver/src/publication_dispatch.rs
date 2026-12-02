@@ -209,7 +209,7 @@ fn module_options(
         exec_grants: Vec::new(),
         env_patterns: None,
         logical_charge_report: None,
-        admission_sweep: false,
+        test_sweep: None,
         remote: None,
         observed: None,
     }

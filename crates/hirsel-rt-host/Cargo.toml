@@ -20,6 +20,7 @@ prof = ["hirsel-rt-kernel/prof"]
 testing = ["hirsel-rt-kernel/testing"]
 # Test hooks for the runtime's test build.
 unit-check = ["hirsel-rt-kernel/unit-check"]
+charge-observation = ["hirsel-rt-kernel/charge-observation"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(hirsel_runtime_size)"] }

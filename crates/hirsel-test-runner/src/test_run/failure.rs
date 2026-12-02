@@ -27,13 +27,13 @@ fn failure(kind: &str, site: Option<&str>, detail: Option<String>) -> Value {
 
 /// The failure of a run that ended without passing.
 pub(super) fn of_outcome(outcome: &TestOutcome) -> Value {
-    if let Some((ordinal, problem)) = outcome.admission_failure() {
+    if let Some((sweep, ordinal, problem)) = outcome.sweep_failure() {
         let mut row = problem.map_or_else(
             || of_run(outcome),
-            |problem| failure("admission", None, Some(problem.to_owned())),
+            |problem| failure(sweep.name(), None, Some(problem.to_owned())),
         );
         if let Some(ordinal) = ordinal {
-            row["admission"] = ordinal.into();
+            row[sweep.name()] = ordinal.into();
         }
         return row;
     }

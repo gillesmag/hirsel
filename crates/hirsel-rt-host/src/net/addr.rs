@@ -520,6 +520,10 @@ pub(super) unsafe fn address_op(
         };
         let provider = hirsel_core_capability_provider(context, n);
         let served = hirsel_rt_kernel::cell::owns(&*provider);
+        #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+        let _attempts = (served && op == LISTEN && port == 0)
+            .then(|| hirsel_rt_kernel::io_sweep::Attempts::enter((&raw const network).addr()))
+            .flatten();
         let mut issue = |port| {
             request.mode = u8::from(served && op == LISTEN && address.port == 0 && port != 0);
             network.address.port = port;

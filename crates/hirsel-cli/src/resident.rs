@@ -57,7 +57,7 @@ use hirsel_core_driver::working_sets as memo;
 pub(crate) mod wire;
 use wire::{read_message, write_message};
 
-const PROTOCOL: u32 = 4;
+const PROTOCOL: u32 = 5;
 /// The variables a compiler reads once, when it starts, so that a server
 /// keeps its own: the memory limit and the guard's oracle switch (read at the
 /// first allocation), and the LLVM engine's facts switch, partition bound and

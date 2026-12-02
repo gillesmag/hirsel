@@ -22,7 +22,7 @@ testing = ["dep:hirsel-rt-crash-model", "hirsel-rt-kernel/testing", "hirsel-rt-h
 # Frame Pipe controls for the Apple qualification gate archives only (embed/gate.rs).
 embed-gate = []
 memcheck = ["hirsel-rt-kernel/memcheck"]
-charge-observation = ["hirsel-rt-kernel/charge-observation"]
+charge-observation = ["hirsel-rt-kernel/charge-observation", "hirsel-rt-host/charge-observation"]
 allocation-count = ["hirsel-rt-kernel/allocation-count"]
 mimalloc = ["hirsel-rt-kernel/mimalloc"]
 sanitizer-asan = ["hirsel-stack/sanitizer-asan", "hirsel-rt-kernel/sanitizer-asan"]

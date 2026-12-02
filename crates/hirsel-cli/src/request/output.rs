@@ -1,6 +1,7 @@
 use super::flags::CompilerFlags;
 use super::{Meter, Outcome, PathBuf};
 use hirsel_core_driver::installation::{Flavour, Observation};
+use hirsel_core_ids::launch::TestSweep;
 use hirsel_core_layout::OutputKind;
 
 use hirsel_core_driver::{BuildProduct, CheckRequest, LibraryInput};
@@ -250,17 +251,22 @@ pub(super) fn answer_hit(
 pub(super) fn flavour(
     observe: bool,
     charge_observation: bool,
-    admission_sweep: bool,
+    test_sweep: Option<TestSweep>,
     needs_recording: bool,
     output_kind: OutputKind,
-) -> Result<Flavour, &'static str> {
-    if admission_sweep && (needs_recording || output_kind != OutputKind::Executable) {
-        return Err("test: --fail-each admission requires a non-recording executable");
+) -> Result<Flavour, String> {
+    if let Some(sweep) = test_sweep
+        && (needs_recording || output_kind != OutputKind::Executable)
+    {
+        return Err(format!(
+            "test: --fail-each {} requires a non-recording executable",
+            sweep.name()
+        ));
     }
     Ok(Flavour {
         observation: if observe {
             Observation::Prof
-        } else if charge_observation || admission_sweep {
+        } else if charge_observation || test_sweep.is_some() {
             Observation::Observed
         } else {
             Observation::None

@@ -806,6 +806,8 @@ unsafe fn create(
             tape_start: (0, if output.is_null() { 0 } else { (*output).len }),
         };
         let mut outcome = if served && operation != UDP_OPEN && endpoint.port == 0 {
+            #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+            let _attempts = hirsel_rt_kernel::io_sweep::Attempts::enter((&raw const call).addr());
             let mut outcome = signal(4);
             for candidate in call
                 .rules

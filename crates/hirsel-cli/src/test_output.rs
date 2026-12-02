@@ -65,10 +65,10 @@ impl Reporter for Output {
         } else {
             hirsel_launch::outcome_text(outcome.output.status)
         };
-        if let Some((ordinal, problem)) = outcome.admission_failure() {
+        if let Some((sweep, ordinal, problem)) = outcome.sweep_failure() {
             let point = ordinal.map_or_else(
-                || "admission baseline".to_owned(),
-                |n| format!("admission #{n}"),
+                || format!("{} baseline", sweep.name()),
+                |n| format!("{} #{n}", sweep.name()),
             );
             reason = format!("{point}: {}", problem.unwrap_or(&reason));
         }

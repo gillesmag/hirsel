@@ -438,6 +438,10 @@ pub unsafe extern "C" fn hirsel_core_host_shared_take(
         if room == 0 {
             return crate::os_net::error(libc::ENOBUFS);
         }
+        #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+        if hirsel_rt_kernel::io_sweep::synchronous(SHARED_TAKE, _site) {
+            return crate::os_net::error(libc::EIO);
+        }
         let out = std::slice::from_raw_parts_mut(buffer.data.add(buffer.len), room);
         #[cfg(feature = "record")]
         let group = hirsel_rt_kernel::tasks::current_group();
@@ -703,12 +707,20 @@ unsafe fn send(
     whole: bool,
     prefix: *const Buffer,
     tail: *const Buffer,
+    _site: u64,
 ) -> Outcome {
     // SAFETY: the task pins its run's files and both carriers for the call.
     unsafe {
         let set = set_of(shared);
         if !set.writers.contains_key(&name) {
             return crate::os_net::error(libc::ENOENT);
+        }
+        #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+        if hirsel_rt_kernel::io_sweep::synchronous(
+            if whole { SHARED_COMMIT } else { SHARED_SEND },
+            _site,
+        ) {
+            return crate::os_net::error(libc::EIO);
         }
         let (prefix, tail) = (crate::tls::bytes(&*prefix), crate::tls::bytes(&*tail));
         #[cfg(feature = "record")]
@@ -802,7 +814,7 @@ pub unsafe extern "C" fn hirsel_core_host_shared_send(
     _site: u64,
 ) -> Outcome {
     // SAFETY: as the caller promises.
-    unsafe { send(shared, name, false, prefix, tail) }
+    unsafe { send(shared, name, false, prefix, tail, _site) }
 }
 
 /// # Safety
@@ -817,7 +829,7 @@ pub unsafe extern "C" fn hirsel_core_host_shared_commit(
     _site: u64,
 ) -> Outcome {
     // SAFETY: as the caller promises.
-    unsafe { send(shared, name, true, prefix, tail) }
+    unsafe { send(shared, name, true, prefix, tail, _site) }
 }
 
 /// The next owed wake of a live set. A TLS half's writable edge first moves

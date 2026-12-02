@@ -11,16 +11,27 @@ use std::{
 
 pub const TEMP_ATTEMPTS: usize = 128;
 
-pub(super) fn create(fd: i32, request: &mut Request, sequence: &AtomicU64) -> io::Result<OwnedFd> {
-    let buffer = &mut request.buffer;
-    let prefix = if buffer.len == 0 {
+/// # Safety
+/// The request pins the prefix's initialized bytes.
+pub(super) unsafe fn prefix(buffer: &Buffer) -> &[u8] {
+    if buffer.len == 0 {
         &[]
     } else {
         // SAFETY: issue borrows the carrier's existing initialized bytes.
         unsafe { std::slice::from_raw_parts(buffer.data, buffer.len) }
-    };
+    }
+}
+
+pub(super) fn valid_prefix(prefix: &[u8]) -> bool {
     // A nonempty suffix also makes dot and dotdot prefixes ordinary names.
-    if prefix.contains(&b'/') || prefix.contains(&0) {
+    !prefix.contains(&b'/') && !prefix.contains(&0)
+}
+
+pub(super) fn create(fd: i32, request: &mut Request, sequence: &AtomicU64) -> io::Result<OwnedFd> {
+    let buffer = &mut request.buffer;
+    // SAFETY: issue pins the initialized prefix.
+    let prefix = unsafe { prefix(buffer) };
+    if !valid_prefix(prefix) {
         return Err(io::Error::from_raw_os_error(libc::EACCES));
     }
     let (opened, suffix) = if request.operation == MKSTEMP {

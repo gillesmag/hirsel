@@ -111,3 +111,21 @@ impl ProviderPort {
         unsafe { issue_parked(&self.0, request, token) }
     }
 }
+
+/// Whether `provider_operation` calls the OS provider's own callbacks directly. Test builds can force the pointer calls (`OS_DIRECT`) and count
+/// the direct operations (`OS_DIRECT_CALLS`);
+/// `provider_s0_tests::s0_os_callbacks_by_identity_match_the_pointer_calls`
+/// compares both forms with a forwarding wrapper.
+#[inline(always)]
+pub fn own_callbacks(identical: bool) -> bool {
+    #[cfg(feature = "unit-check")]
+    {
+        let direct = identical && crate::tasks::OS_DIRECT.get();
+        if direct {
+            crate::tasks::OS_DIRECT_CALLS.set(crate::tasks::OS_DIRECT_CALLS.get() + 1);
+        }
+        direct
+    }
+    #[cfg(not(feature = "unit-check"))]
+    identical
+}

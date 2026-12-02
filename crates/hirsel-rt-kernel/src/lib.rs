@@ -39,6 +39,8 @@ pub mod growth;
 pub mod heap;
 pub mod host;
 pub mod installed;
+#[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+pub mod io_sweep;
 pub mod isolate;
 pub mod latest;
 mod law_timing;

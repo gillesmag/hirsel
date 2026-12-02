@@ -181,3 +181,32 @@ pub(super) fn remove_tree(fd: i32, name: &CString) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+pub(crate) unsafe fn request_path_allowed(request: &hirsel_rt_kernel::provider::Request) -> bool {
+    use hirsel_core_ids::host_op::*;
+
+    if matches!(request.operation, MKDTEMP | MKSTEMP) {
+        // SAFETY: issue pins the initialized temporary-name prefix.
+        return super::temp::valid_prefix(unsafe { super::temp::prefix(&request.buffer) });
+    }
+    if !matches!(
+        request.operation,
+        OPEN | MKDIR | REMOVE | REMOVE_TREE | OPEN_DIR | STAT | RENAME | ENTRIES
+    ) {
+        return true;
+    }
+    let path = if request.path_len == 0 {
+        &[]
+    } else {
+        // SAFETY: the provider issue contract pins exactly this path.
+        unsafe { std::slice::from_raw_parts(request.path, request.path_len) }
+    };
+    match request.operation {
+        RENAME => path.iter().position(|&b| b == 0).is_some_and(|split| {
+            valid_path(&path[..split]).is_ok() && valid_path(&path[split + 1..]).is_ok()
+        }),
+        ENTRIES if path.is_empty() => true,
+        _ => valid_path(path).is_ok(),
+    }
+}

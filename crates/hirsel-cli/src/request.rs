@@ -322,11 +322,11 @@ fn run_compiler_request(
         .as_ref()
         .is_some_and(crate::prof_command::Run::observes);
     let charge_observation = logical_charge_report.is_some();
-    let admission_sweep = test_schedule.admission_sweep;
+    let test_sweep = test_schedule.test_sweep;
     let flavour = output::flavour(
         observe,
         charge_observation,
-        admission_sweep,
+        test_sweep,
         needs_recording,
         output_kind,
     )?;
@@ -395,7 +395,7 @@ fn run_compiler_request(
             &target,
             flavour,
             charge_observation,
-            admission_sweep,
+            test_sweep,
             explicit_runtime,
             true,
         )
@@ -692,7 +692,7 @@ fn run_compiler_request(
                 options.bind_exec()?;
             }
             options.logical_charge_report = logical_charge_report;
-            options.admission_sweep = admission_sweep;
+            options.test_sweep = test_sweep;
             options.recording = needs_recording;
             options.replay = replay_plan;
             Ok(options)

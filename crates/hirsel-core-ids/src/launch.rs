@@ -47,6 +47,32 @@ pub const PLACES_ENV: &str = "HIRSEL_PLACES";
 pub const TEST_SCHEDULE_ENV: &str = "HIRSEL_TEST_SCHEDULE_V1";
 pub const TEST_ADMISSION_REPORT_ENV: &str = "HIRSEL_TEST_ADMISSION_REPORT_V1";
 pub const TEST_ADMISSION_ORDINAL_ENV: &str = "HIRSEL_TEST_ADMISSION_ORDINAL_V1";
+pub const TEST_IO_REPORT_ENV: &str = "HIRSEL_TEST_IO_REPORT_V1";
+pub const TEST_IO_ORDINAL_ENV: &str = "HIRSEL_TEST_IO_ORDINAL_V1";
+
+/// The refusal a native test runner sweeps over fresh executions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum TestSweep {
+    Admission,
+    Io,
+}
+
+impl TestSweep {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Admission => "admission",
+            Self::Io => "io",
+        }
+    }
+
+    /// The private report and ordinal environment keys, in that order.
+    pub fn environment(self) -> [&'static str; 2] {
+        match self {
+            Self::Admission => [TEST_ADMISSION_REPORT_ENV, TEST_ADMISSION_ORDINAL_ENV],
+            Self::Io => [TEST_IO_REPORT_ENV, TEST_IO_ORDINAL_ENV],
+        }
+    }
+}
 /// A directory or Exec-workdir slot sealed as this byte string names no path:
 /// its launch passes the directory as an inherited descriptor instead, so the
 /// executable does not depend on where it was built. No path contains NUL.

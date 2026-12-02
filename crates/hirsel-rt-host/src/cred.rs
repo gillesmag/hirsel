@@ -99,6 +99,15 @@ const IO_NOT_FOUND: u64 = 1;
 const IO_DENIED: u64 = 2;
 const IO_OTHER: u64 = 5;
 
+#[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+pub(crate) fn sweep_error() -> IoError {
+    // TOKEN selects IoError. An unmatched inner tag lowers to Other(code).
+    IoError {
+        tag: TOKEN,
+        code: libc::EIO as u32,
+    }
+}
+
 /// The most bytes the provider receives in one reply.
 const REPLY_MAX: usize = 64 * 1024;
 

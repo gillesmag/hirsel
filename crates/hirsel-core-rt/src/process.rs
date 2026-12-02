@@ -468,6 +468,11 @@ unsafe fn run_pinned_root(
     unsafe { run_prepared_config(config, entry, run_plain) }
 }
 
+/// Archive marker for the native test runner's I/O sweep.
+#[cfg(feature = "charge-observation")]
+#[unsafe(no_mangle)]
+pub extern "C" fn hirsel_core_test_io_sweep() {}
+
 unsafe fn run_prepared_config(
     config: &Config,
     entry: Entry,
@@ -486,6 +491,12 @@ unsafe fn run_prepared_config(
         let fixed_keys = sweep.is_some();
         #[cfg(not(feature = "charge-observation"))]
         let fixed_keys = false;
+        #[cfg(any(feature = "charge-observation", test))]
+        let io_sweep = (!hirsel_rt_kernel::run_stop::is_contained())
+            .then(hirsel_rt_kernel::io_sweep::Run::start)
+            .flatten();
+        #[cfg(any(feature = "charge-observation", test))]
+        let fixed_keys = fixed_keys || io_sweep.is_some();
         #[cfg(feature = "testing")]
         let meter_output = std::env::var_os("HIRSEL_TEST_METER_OUT");
         #[cfg(feature = "testing")]
@@ -653,6 +664,9 @@ unsafe fn run_prepared_config(
                 context.current.clone(),
             )
         });
+        #[cfg(any(feature = "charge-observation", test))]
+        let io_sweep =
+            io_sweep.map(|sweep| (sweep, files.owned_handles(), context.current.clone()));
         files.close_all(&mut context);
         #[cfg(feature = "testing")]
         let meter =
@@ -674,6 +688,12 @@ unsafe fn run_prepared_config(
             && let Err(error) = sweep.finish(funding.available(), handles, escaped)
         {
             eprintln!("admission report: {error}");
+        }
+        #[cfg(any(feature = "charge-observation", test))]
+        if let Some((sweep, handles, funding)) = io_sweep
+            && let Err(error) = sweep.finish(funding.available(), handles)
+        {
+            eprintln!("I/O sweep report: {error}");
         }
         #[cfg(feature = "testing")]
         if let Some((path, (steps, refusal), funding)) = meter {

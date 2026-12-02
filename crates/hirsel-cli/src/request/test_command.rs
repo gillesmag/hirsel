@@ -2,7 +2,7 @@ use super::{Meter, NativeOptions, Outcome, PathBuf, test_revision};
 use hirsel_cli_args::{CompilerOption as Opt, Request as Invocation};
 use hirsel_core_driver::installation::{Flavour, Installed};
 use hirsel_core_driver::{Backend, CheckProduct};
-use hirsel_core_ids::{DefPath, PackageId};
+use hirsel_core_ids::{DefPath, PackageId, launch::TestSweep};
 use hirsel_pkg::package_dir::{Grants, TestRuns};
 use hirsel_pkg::package_workspace::RefusalCase;
 use hirsel_test_runner::test_run::{Engine, Repro, TestCache};
@@ -74,7 +74,7 @@ impl Request<'_> {
                 Schedule {
                     failed: test_failed,
                     fail_fast,
-                    admission_sweep,
+                    test_sweep,
                     list: test_list,
                     outputs,
                     debug: test_debug,
@@ -166,7 +166,7 @@ impl Request<'_> {
                 repro,
                 fail_fast,
                 outputs,
-                failures: (!test_explain && !admission_sweep)
+                failures: (!test_explain && test_sweep.is_none())
                     .then(|| TestCache::open(&test_cache))
                     .flatten()
                     .map(|cache| (cache, scope)),
@@ -177,7 +177,7 @@ impl Request<'_> {
                 // The server reads the pass cache; the process that runs a test writes it.
                 cache: if test_explain {
                     hirsel_test_runner::test_run::TestCache::read_only(&test_cache)
-                } else if !admission_sweep
+                } else if test_sweep.is_none()
                     && corpus.is_none()
                     && !test_replay
                     && matches!(runner, hirsel_test_runner::test_run::Runner::Native)
@@ -243,7 +243,7 @@ impl Request<'_> {
 /// goes, and how it reproduces a failure.
 #[derive(Default)]
 pub(super) struct Schedule {
-    pub admission_sweep: bool,
+    pub test_sweep: Option<TestSweep>,
     /// `--failed`: the instances that failed last in this package directory.
     pub failed: bool,
     pub fail_fast: bool,

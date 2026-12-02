@@ -6,7 +6,7 @@ use hirsel_rt_kernel::provider::*;
 pub mod directory_grant;
 mod listing;
 pub(crate) mod metadata;
-mod path;
+pub(crate) mod path;
 pub mod random;
 mod tables;
 pub mod temp;

@@ -1436,6 +1436,26 @@ do not read or write ordinary cached passes.
 
 The sweep uses non-recording Cranelift and LLVM development builds.
 
+### I/O sweeps
+
+`hirsel test --fail-each io` runs each selected test once to record the guest
+I/O operations it issues, in order, and then runs it in a fresh process for
+each recorded operation. Each pass uses the same seed and a fresh private
+working directory. The operation at the selected one-based ordinal returns
+its typed I/O failure with zero bytes committed. For file and stream I/O
+this is `Other(EIO)`. Cancellation and authority refusals take precedence.
+The ordinal counts the original guest operation once, including when it
+parks before issue. Resumption, internal retries, delivery, resource
+closure, other cleanup and launcher I/O are outside the sweep. Infallible capability reads and waits
+are outside the sweep.
+
+A test must pass with the injected error for each ordinal. A different
+operation or source site in the prefix through that ordinal fails the
+sweep. The report names the first failing ordinal and its repro command.
+Under `--json` the ordinal is `failure.io`. The runner bypasses the
+ordinary test pass cache and uses the diagnostic runtime with
+non-recording Cranelift and LLVM development builds.
+
 ### Test outputs
 
 - **`--test-outputs DIR`** writes the standard output and standard error of every

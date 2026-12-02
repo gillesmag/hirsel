@@ -2,6 +2,7 @@ use hirsel_core_driver::{
     Link, NativeStop,
     installation::{self, Flavour, Installed, MissingInstalledLinkInput, Observation},
 };
+use hirsel_core_ids::launch::TestSweep;
 use hirsel_core_layout::Target;
 use hirsel_distribution::{Identity, Install, STANDALONE_INSTALLER};
 use hirsel_pkg::installed::PackageRefusal;
@@ -295,7 +296,7 @@ pub(crate) fn installed_runtime(
         target,
         flavour,
         false,
-        false,
+        None,
         false,
         false,
     )
@@ -306,14 +307,14 @@ pub(crate) fn runtime(
     target: &str,
     flavour: Flavour,
     charge_observation: bool,
-    admission_sweep: bool,
+    test_sweep: Option<TestSweep>,
     explicit_runtime: bool,
     allow_override: bool,
 ) -> io::Result<PathBuf> {
-    let archive = if admission_sweep {
-        "admission sweep runtime archive"
-    } else {
-        match (
+    let archive = match test_sweep {
+        Some(TestSweep::Admission) => "admission sweep runtime archive",
+        Some(TestSweep::Io) => "I/O sweep runtime archive",
+        None => match (
             flavour.observation,
             charge_observation,
             flavour.record,
@@ -329,7 +330,7 @@ pub(crate) fn runtime(
             (_, false, true, _) => "recording runtime archive",
             (_, false, false, true) => "embed runtime archive",
             (_, false, false, false) => "core runtime archive",
-        }
+        },
     };
     let observe = flavour.observation == Observation::Prof;
     let runtime = runtime.ok_or_else(|| {
@@ -354,13 +355,19 @@ pub(crate) fn runtime(
         })?;
         let bytes = installation::read_runtime_archive(runtime)?;
         installation::check_runtime(runtime, &bytes, flavour.record)?;
-        if admission_sweep
-            && !installation::archive_defines_symbol(&bytes, b"hirsel_core_test_inline_admission")
-        {
-            return Err(io::Error::other(format!(
-                "--fail-each admission requires a runtime with admission probes: {}",
-                runtime.display()
-            )));
+        if let Some(sweep) = test_sweep {
+            let symbol: &[u8] = match sweep {
+                TestSweep::Admission => b"hirsel_core_test_inline_admission",
+                TestSweep::Io => b"hirsel_core_test_io_sweep",
+            };
+            if !installation::archive_defines_symbol(&bytes, symbol) {
+                return Err(io::Error::other(format!(
+                    "--fail-each {} requires a runtime with {} probes: {}",
+                    sweep.name(),
+                    sweep.name(),
+                    runtime.display()
+                )));
+            }
         }
         if observe && !installation::archive_defines_symbol(&bytes, b"hirsel_core_prof_runtime") {
             return Err(io::Error::other(format!(

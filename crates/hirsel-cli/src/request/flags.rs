@@ -2,7 +2,7 @@
 use hirsel_cli_args::CompilerOption as Opt;
 use hirsel_core_driver::Backend;
 use hirsel_core_driver::installation::Flavour;
-use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::{ContentHash, launch::TestSweep};
 use hirsel_core_layout::OutputKind;
 use hirsel_test_runner::test_run::Engine;
 use std::collections::BTreeMap;
@@ -167,15 +167,13 @@ impl CompilerFlags {
                 Opt::Rerun => flags.test_rerun = true,
                 Opt::TestFailed => flags.test_schedule.failed = true,
                 Opt::FailFast => flags.test_schedule.fail_fast = true,
-                Opt::FailEach(mode) if mode == "admission" => {
-                    flags.test_schedule.admission_sweep = true;
+                Opt::FailEach(mode) => {
+                    flags.test_schedule.test_sweep = Some(match mode.as_str() {
+                        "admission" => TestSweep::Admission,
+                        "io" => TestSweep::Io,
+                        _ => return Err("test: --fail-each expects admission or io".into()),
+                    });
                 }
-                Opt::FailEach(mode) if mode == "io" => {
-                    return Err(
-                        "test: --fail-each io requires runtime I/O refusal injection".into(),
-                    );
-                }
-                Opt::FailEach(_) => return Err("test: --fail-each expects admission".into()),
                 Opt::ListTests => flags.test_schedule.list = true,
                 Opt::TestOutputs(value) => flags.test_schedule.outputs = Some(PathBuf::from(value)),
                 Opt::LinkOnly => {}
@@ -380,7 +378,7 @@ impl CompilerFlags {
         if flags.test_explain && (flags.test_schedule.list || flags.test_schedule.fail_fast) {
             return Err("test: --explain cannot take --list or --fail-fast".into());
         }
-        if flags.test_schedule.admission_sweep {
+        if let Some(sweep) = flags.test_schedule.test_sweep {
             let conflict = [
                 (flags.test_replay, "--replay"),
                 (flags.test_schedule.debug, "--debug"),
@@ -402,7 +400,9 @@ impl CompilerFlags {
             .into_iter()
             .find_map(|(given, flag)| given.then_some(flag));
             if let Some(flag) = conflict {
-                return Err(format!("test: --fail-each admission cannot take {flag}").into());
+                return Err(
+                    format!("test: --fail-each {} cannot take {flag}", sweep.name()).into(),
+                );
             }
         }
         flags.refuse_for_engines()?;

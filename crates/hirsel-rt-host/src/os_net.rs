@@ -326,6 +326,14 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                     }
                 }
                 if first {
+                    #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+                    if let Some(step) = hirsel_rt_kernel::io_sweep::issue(
+                        request,
+                        std::ptr::from_ref(request).addr(),
+                        error(libc::EIO),
+                    ) {
+                        return Some(step.outcome);
+                    }
                     let key = match socket(n, false) {
                         Ok(k) => k,
                         Err(e) => return Some(error(e)),

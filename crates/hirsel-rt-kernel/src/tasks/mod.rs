@@ -1282,6 +1282,11 @@ unsafe fn operation<const OS_CALLBACKS: bool, const RETURNABLE: bool>(
                 context, task, provider, request, token, start, issued,
             );
         }
+        #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+        if step.outcome.error.code == libc::EIO as u32 && crate::io_sweep::take_undelivered(request)
+        {
+            return Some(step.outcome);
+        }
         if let Some(issued) = issued {
             *issued = Some(step.outcome);
         }
@@ -1292,23 +1297,8 @@ unsafe fn operation<const OS_CALLBACKS: bool, const RETURNABLE: bool>(
         ))
     }
 }
-/// Whether `provider_operation` calls the OS provider's own callbacks directly. Test builds can force the pointer calls (`OS_DIRECT`) and count
-/// the direct operations (`OS_DIRECT_CALLS`);
-/// `provider_s0_tests::s0_os_callbacks_by_identity_match_the_pointer_calls`
-/// compares both forms with a forwarding wrapper.
-#[inline(always)]
-pub fn own_callbacks(identical: bool) -> bool {
-    #[cfg(feature = "unit-check")]
-    {
-        let direct = identical && OS_DIRECT.get();
-        if direct {
-            OS_DIRECT_CALLS.set(OS_DIRECT_CALLS.get() + 1);
-        }
-        direct
-    }
-    #[cfg(not(feature = "unit-check"))]
-    identical
-}
+pub use crate::provider::port::own_callbacks;
+
 #[cold]
 #[inline(never)]
 unsafe fn slow_alone(
@@ -1365,6 +1355,10 @@ unsafe fn delivered(
             debug_assert_eq!(observed, 1);
             return crate::provider::Outcome::CANCELLED;
         };
+        #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+        if outcome.error.code == libc::EIO as u32 && crate::io_sweep::take_undelivered(request) {
+            return outcome;
+        }
         if let Some(issued) = issued {
             *issued = Some(outcome);
         }

@@ -104,6 +104,12 @@ unsafe fn issue_parked(provider: &Provider, request: *mut Request, token: u64) -
 #[inline]
 pub unsafe fn issue(provider: &Provider, request: *mut Request, token: u64) -> Step {
     unsafe {
+        #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+        if hirsel_rt_kernel::io_sweep::enabled()
+            && let Some(step) = sweep_issue(provider, &*request)
+        {
+            return step;
+        }
         if (*request).operation == SCRAM {
             #[cfg(feature = "record")]
             let live = !hirsel_rt_kernel::recording::owns(provider);
@@ -115,6 +121,52 @@ pub unsafe fn issue(provider: &Provider, request: *mut Request, token: u64) -> S
         }
         (provider.issue)(provider.state, request, token)
     }
+}
+
+#[cfg(any(feature = "charge-observation", feature = "unit-check"))]
+unsafe fn sweep_issue(provider: &Provider, request: &Request) -> Option<Step> {
+    let operation = request.operation;
+    let error = match operation {
+        OPEN | READ | WRITE | TRY_LOCK | TRY_LOCK_SHARED | UNLOCK | MKDIR | MKDTEMP | MKSTEMP
+        | REMOVE | REMOVE_TREE | STDOUT | STDERR | RENAME | SYNC | SYNC_DIR | READ_AT
+        | WRITE_AT | ZERO_AT | ZERO_EXTENSION | OPEN_DIR | ENTRIES | NEXT_ENTRIES | STAT
+        | STAT_FILE => {
+            // SAFETY: the provider issue contract pins the OS file request.
+            if crate::os::owns(provider)
+                && !unsafe { crate::os::path::request_path_allowed(request) }
+            {
+                return None;
+            }
+            IoError::from_errno(libc::EIO)
+        }
+        EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL => {
+            crate::exec_runtime::failure(4, libc::EIO as u32).error
+        }
+        STDIN_READ | STDIN_SECRET => crate::stdin::other(libc::EIO as u32).error,
+        PLACES_CALL => IoError::from_errno(libc::EIO),
+        CRED_FETCH => crate::cred::sweep_error(),
+        // The OS checks public-only destinations against its live addresses.
+        // That provider probes after this check, in its first connect attempt.
+        CONNECT if std::ptr::fn_addr_eq(provider.issue, crate::os::ISSUE) => return None,
+        op if net_operation(op) || unix_operation(op) || udp_operation(op) => {
+            crate::os_net::error(libc::EIO).error
+        }
+        // Clock/random and virtual bookkeeping have no typed I/O error.
+        _ => return None,
+    };
+    let attempt_key = if matches!(operation, LISTEN | UDP_BIND | UDP_BIND_GROUP) {
+        request.path.addr()
+    } else {
+        std::ptr::from_ref(request).addr()
+    };
+    hirsel_rt_kernel::io_sweep::issue(
+        request,
+        attempt_key,
+        Outcome {
+            error,
+            ..Outcome::default()
+        },
+    )
 }
 
 /// # Safety

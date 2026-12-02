@@ -41,6 +41,13 @@ impl Env {
                 ) {
                     return None;
                 }
+                #[cfg(feature = "charge-observation")]
+                if hirsel_core_ids::launch::TestSweep::Io
+                    .environment()
+                    .contains(&name.as_str())
+                {
+                    return None;
+                }
                 patterns.covers(&name).then(|| (name, value.into_vec()))
             })
             .collect();
