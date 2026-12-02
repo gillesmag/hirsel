@@ -138,12 +138,11 @@ TEST_DATA = {
         "core/programs/ffi_laws/VERIFICATION.md", "core/programs/rtp_jitter/README.md",
         "core/programs/runner/RUNNER-SPEC.md", "core/programs/search/README.md",
         "core/programs/store/MODULES.md", "core/programs/store/STORE-SPEC.md",
-        "core/programs/toml/README.md", "core/programs/yaml/README.md",
         *[f"core/programs/{package}/{pattern}"
           for package in ("acme", "auth", "dns_cloudflare", "dns_route53", "dtls", "effect", "lease_directory",
                           "media_bits", "moq", "platform", "quic", "replay", "rtp", "rtp_jitter", "runner", "search",
-                          "sframe", "sqlite", "srtp", "store", "stun_ice", "telemetry", "tenants", "toml", "turn", "webrtc_sfu",
-                          "webtransport", "yaml")
+                          "sframe", "sqlite", "srtp", "store", "stun_ice", "telemetry", "tenants", "turn", "webrtc_sfu",
+                          "webtransport")
           for pattern in ("*.hirsel", "hirsel.hcfg")],
         "core/programs/webrtc_sfu/cascade/*.hirsel",
     ],

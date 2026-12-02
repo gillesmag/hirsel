@@ -86,7 +86,9 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [Core library](core.md) | |
 | [Reserved](reserved.md) | |
 
-See [Separate repositories](../../README.md#separate-repositories) for libraries maintained outside this repository.
+See the [library list](../../README.md#whats-included) for separate repositories
+and [Hirsel formats](https://github.com/hirsel-lang/formats) for the TOML, YAML,
+XML and time zone package documentation.
 
 ## Reading this specification
 

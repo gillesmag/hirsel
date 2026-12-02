@@ -191,18 +191,6 @@ source = "member:tlog"
 edges = ["std@1"]
 
 [[package]]
-id = "hirsel.ai/toml@1"
-version = "1.0.0"
-source = "member:toml"
-edges = ["std@1"]
-
-[[package]]
-id = "hirsel.ai/tz@1"
-version = "1.0.0"
-source = "member:tz"
-edges = ["std@1"]
-
-[[package]]
 id = "hirsel.ai/wasm_laws@1"
 version = "1.0.0"
 source = "member:wasm_laws"
@@ -225,18 +213,6 @@ id = "hirsel.ai/wire@1"
 version = "1.0.0"
 source = "member:wire"
 edges = ["hirsel.ai/runner_fixtures@1", "platform@1", "runner@1", "std@1", "store@1"]
-
-[[package]]
-id = "hirsel.ai/xml@1"
-version = "1.0.0"
-source = "member:xml"
-edges = []
-
-[[package]]
-id = "hirsel.ai/yaml@1"
-version = "1.0.0"
-source = "member:yaml"
-edges = ["std@1"]
 
 [[package]]
 id = "inbox@1"
