@@ -4,7 +4,7 @@
 //! packs of at most `host.remote.blob_bytes` of entries (or one entry), and
 //! the catalog is extended by a conditional write, read again and retried
 //! when another writer moved it first. A 401 or 403 stops the writes.
-use super::depot::{self, Catalog, Condition, Depot, Got, Listing, Wrote};
+use super::depot::{self, Catalog, CatalogBase, Condition, Depot, Listing, Wrote};
 use super::{Kind, Remote, Signer, blob_names};
 use crate::store::hpack::{self, Put};
 use crate::store::packs::Entry;
@@ -190,6 +190,10 @@ impl Remote {
         let Ok(depot) = Depot::open(self, std::slice::from_ref(&signer.builder)) else {
             return;
         };
+        let catalog = depot.catalog(&signer.builder);
+        if matches!(catalog.base, CatalogBase::Unavailable) {
+            return;
+        }
         let mut packs = Vec::new();
         let mut current: Vec<Put<Entry>> = Vec::new();
         let mut filled = 0;
@@ -241,7 +245,7 @@ impl Remote {
         if !flush(&mut current, &mut filled) || packs.is_empty() {
             return;
         }
-        self.list(signer, depot.catalog(&signer.builder), &packs);
+        self.list(signer, catalog, &packs);
     }
 
     /// Extend the signer's `catalog` by `packs`: a write conditional on the
@@ -257,22 +261,22 @@ impl Remote {
             let Ok(bytes) = signer.catalog_pack(&rows) else {
                 return;
             };
-            let condition = match &catalog.etag {
-                Some(etag) => Condition::Matches(etag),
-                None => Condition::Absent,
+            let condition = match &catalog.base {
+                CatalogBase::Verified(etag) => Condition::Matches(etag),
+                CatalogBase::Missing => Condition::Absent,
+                CatalogBase::Unavailable => return,
             };
             match self.endpoint.put(&path, &bytes, condition) {
                 Wrote::Stored | Wrote::Refused => return,
                 Wrote::Conflict => {}
             }
-            catalog = match self.endpoint.get(&path, self.policy.work_bytes, None) {
-                Got::Body(bytes, etag) => match depot::read_catalog(bytes, &signer.builder) {
-                    Some(packs) => Catalog { etag, packs },
-                    None => return,
-                },
-                Got::Missing => Catalog::default(),
-                Got::Unchanged | Got::Failed => return,
+            let Ok(keep) = Store::cas(&self.cache) else {
+                return;
             };
+            let Ok(current) = depot::catalog(self, &keep, &signer.builder) else {
+                return;
+            };
+            catalog = current;
         }
     }
 
@@ -286,7 +290,7 @@ impl Remote {
                     return None;
                 }
                 let payload = store.get(key).ok()??;
-                let names = blob_names(kind, &payload)?;
+                let names = blob_names(self, kind, &payload)?;
                 let mut sizes = vec![(kind::RECORD, payload.len() as u64)];
                 let mut puts = Vec::new();
                 for name in names {

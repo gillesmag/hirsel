@@ -351,10 +351,7 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
         .max_by_key(|bytes| bytes.len())
         .map(|bytes| {
             use sha2::{Digest, Sha256};
-            Sha256::digest(bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
+            <[u8; 32]>::from(Sha256::digest(bytes))
         })
         .unwrap();
     let copy = |from: &std::path::Path, to: &std::path::Path| {
@@ -369,10 +366,23 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
         );
     };
     copy(&law.path("endpoint"), &law.path("damaged"));
-    let page = law.path("damaged/o").join(page);
-    let mut bytes = std::fs::read(&page).unwrap();
-    bytes[0] ^= 1;
-    std::fs::write(&page, bytes).unwrap();
+    let public =
+        hirsel_core_net::key_wrap::ed25519_public(&std::fs::read(law.path("p1.pk8")).unwrap())
+            .unwrap();
+    let mut damaged = false;
+    for file in std::fs::read_dir(law.path("damaged/p")).unwrap() {
+        let path = file.unwrap().path();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let Some(pack) = crate::store::hpack::Pack::signed(bytes.clone(), &public) else {
+            continue;
+        };
+        if let Some(at) = pack.find(crate::store::kind::BLOB, &page, |_| true) {
+            bytes[pack.row(at).offset as usize] ^= 1;
+            std::fs::write(path, bytes).unwrap();
+            damaged = true;
+        }
+    }
+    assert!(damaged, "builder's signed pack held the checked page");
     let none = BTreeSet::new();
     let mut failures = vec![];
     let mut expect = |case: &str, name: &str, received: &BTreeSet<String>| {
@@ -430,6 +440,25 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     // A request that is no build or test, given the same remote, as a
     // platform host is, reads no received image: it checks both itself.
     let platform = "case-every-builder-a-trusted-checker";
+    let reader =
+        crate::store::Store::cas(&law.path(&format!("{platform}/cache/hirsel/store"))).unwrap();
+    let origin = crate::store::remote::Builder::new(public).id;
+    let checker_rows = reader.clone().origin(origin);
+    let key = ContentHash(
+        hirsel_core_ids::hex::decode(&lower)
+            .unwrap()
+            .try_into()
+            .unwrap(),
+    );
+    assert!(
+        reader.get(key).unwrap().is_none() && !reader.has_blob(ContentHash(page)).unwrap(),
+        "a received package image escaped its checker's origin"
+    );
+    assert!(
+        checker_rows.get(key).unwrap().is_some()
+            && checker_rows.has_blob(ContentHash(page)).unwrap(),
+        "checked record and page must both be retained under their signer"
+    );
     request(platform, &["check", "app"]);
     let (own, _) = images(platform);
     if own != both {

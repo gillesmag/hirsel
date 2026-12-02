@@ -22,8 +22,12 @@ pub type Remote {
     trusted: List[String],
     trusted_checkers: List[String],
     signing_key: Option[String],
+    read_auth: Option[DepotAuth],
+    write_auth: Option[DepotAuth],
     settings: Option[RemoteSettings],
 }
+
+pub type DepotAuth = Bearer(Binding)
 
 pub type RemoteSettings {
     down_s: Option[u64],

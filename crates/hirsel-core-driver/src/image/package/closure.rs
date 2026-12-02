@@ -213,7 +213,7 @@ impl Images<'_> {
         let Some(remote) = self.remote else {
             return Ok(None);
         };
-        let store = Store::new(&self.stores.produced.join(RECEIVED))?;
+        let store = remote.image_store()?;
         let Some(offer) = remote.package_image(&store, key)? else {
             return Ok(None);
         };

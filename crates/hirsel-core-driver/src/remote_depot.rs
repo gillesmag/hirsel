@@ -23,6 +23,58 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
+pub(super) fn http_uri(url: &str) -> Result<ureq::http::Uri, String> {
+    let uri = url
+        .parse::<ureq::http::Uri>()
+        .map_err(|_| "invalid depot URL")?;
+    if !matches!(uri.scheme_str(), Some("http" | "https"))
+        || uri.host().is_none_or(str::is_empty)
+        || uri
+            .authority()
+            .is_some_and(|authority| authority.as_str().contains('@'))
+        || uri.query().is_some()
+    {
+        return Err("depot URL requires HTTP(S) or file:///absolute/path and cannot contain credentials or a query".into());
+    }
+    Ok(uri)
+}
+
+fn bearer(
+    auth: Option<&hirsel_config_schema::user_v1::DepotAuth>,
+) -> Result<Option<ureq::http::HeaderValue>, String> {
+    use hirsel_config_schema::user_v1::{Binding, DepotAuth};
+    let Some(DepotAuth::Bearer(source)) = auth else {
+        return Ok(None);
+    };
+    let token = match source {
+        Binding::Environment(name) => {
+            if name.is_empty() || name.contains(['=', '\0']) {
+                return Err("invalid depot token environment name".into());
+            }
+            std::env::var(name).map_err(|_| "depot token environment variable unavailable")?
+        }
+        Binding::File(path) => {
+            fs::read_to_string(path).map_err(|_| "depot token file unavailable")?
+        }
+    };
+    let token = token
+        .strip_suffix("\r\n")
+        .or_else(|| token.strip_suffix('\n'))
+        .unwrap_or(&token);
+    let value = token.trim_end_matches('=');
+    if value.is_empty()
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
+    {
+        return Err("invalid depot Bearer token".into());
+    }
+    let mut header = ureq::http::HeaderValue::from_str(&format!("Bearer {token}"))
+        .map_err(|_| "invalid depot Bearer token")?;
+    header.set_sensitive(true);
+    Ok(Some(header))
+}
+
 /// Two entries of one pack closer than this are fetched by one range.
 const GAP: u64 = 16 << 10;
 
@@ -87,6 +139,8 @@ enum At {
 pub(super) struct Endpoint {
     url: String,
     at: At,
+    read_auth: Option<ureq::http::HeaderValue>,
+    write_auth: Option<ureq::http::HeaderValue>,
     policy: Policy,
     slots: Arc<Slots>,
     /// False once the remote refused a write as unauthorized.
@@ -125,19 +179,35 @@ impl Endpoint {
         url: String,
         agent: Option<ureq::Agent>,
         policy: Policy,
+        config: &super::Config,
     ) -> Result<Self, String> {
-        let at = match directory(&url) {
-            Some(dir) => At::File(dir.to_owned()),
-            None if url.starts_with("http://") || url.starts_with("https://") => {
-                At::Http(agent.expect("an online request has an HTTP client"))
+        let authenticated = config.read_auth.is_some() || config.write_auth.is_some();
+        let at = if let Some(dir) = directory(&url) {
+            if authenticated {
+                return Err("Bearer authentication requires an HTTP endpoint".into());
             }
-            None => {
-                return Err(format!(
-                    "cache.remote url `{url}` requires HTTP(S) or file:///absolute/path"
-                ));
+            At::File(dir.to_owned())
+        } else {
+            let uri = http_uri(&url)?;
+            if authenticated && uri.scheme_str() != Some("https") {
+                let host = uri.host().expect("validated authority");
+                let local = host.eq_ignore_ascii_case("localhost")
+                    || host
+                        .trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback());
+                if !local {
+                    return Err("Bearer authentication requires HTTPS or loopback HTTP".into());
+                }
             }
+            At::Http(agent.expect("an online request has an HTTP client"))
         };
+        let read_auth = bearer(config.read_auth.as_ref())?;
+        let write_auth = bearer(config.write_auth.as_ref())?;
         Ok(Self {
+            read_auth,
+            write_auth,
             url,
             at,
             policy,
@@ -157,9 +227,22 @@ impl Endpoint {
         self.writes.load(Ordering::Relaxed)
     }
 
-    fn request<B>(&self, request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+    fn request<B>(
+        &self,
+        request: ureq::RequestBuilder<B>,
+        auth: Option<&ureq::http::HeaderValue>,
+    ) -> ureq::RequestBuilder<B> {
+        let request = match auth {
+            Some(value) => request.header(ureq::http::header::AUTHORIZATION, value.clone()),
+            None => request,
+        };
+        let request = request.config();
+        let request = if self.read_auth.is_some() || self.write_auth.is_some() {
+            request.max_redirects(0)
+        } else {
+            request
+        };
         request
-            .config()
             .http_status_as_error(false)
             .timeout_connect(Some(self.policy.connect))
             .timeout_per_read(Some(self.policy.read))
@@ -202,7 +285,10 @@ impl Endpoint {
             return Got::Failed;
         }
         let _slot = self.slots.take();
-        let mut request = self.request(agent.get(format!("{}/{path}", self.url)));
+        let mut request = self.request(
+            agent.get(format!("{}/{path}", self.url)),
+            self.read_auth.as_ref(),
+        );
         if let Some(etag) = etag {
             request = request.header("If-None-Match", etag);
         }
@@ -249,7 +335,10 @@ impl Endpoint {
         }
         let _slot = self.slots.take();
         let mut response = self
-            .request(agent.get(format!("{}/{path}", self.url)))
+            .request(
+                agent.get(format!("{}/{path}", self.url)),
+                self.read_auth.as_ref(),
+            )
             .header("Range", format!("bytes={start}-{}", end - 1))
             .call();
         if self.status(&response) != 206 {
@@ -280,7 +369,10 @@ impl Endpoint {
             return Wrote::Refused;
         }
         let _slot = self.slots.take();
-        let request = self.request(agent.put(format!("{}/{path}", self.url)));
+        let request = self.request(
+            agent.put(format!("{}/{path}", self.url)),
+            self.write_auth.as_ref(),
+        );
         let request = match condition {
             Condition::Absent => request.header("If-None-Match", "*"),
             Condition::Matches(etag) => request.header("If-Match", etag),
@@ -376,16 +468,30 @@ pub(super) fn read_catalog(bytes: Vec<u8>, builder: &Builder) -> Option<Vec<List
             let row = catalog.row(at);
             let entry = catalog.entry(at)?;
             let entry = entry.as_ref();
-            (row.kind == kind::DEPOT && catalog.origin(at) == hpack::LOCAL && entry.len() == 16)
-                .then(|| (row.name, word(entry, 0), word(entry, 8)))
+            if row.kind != kind::DEPOT || catalog.origin(at) != hpack::LOCAL || entry.len() != 16 {
+                return None;
+            }
+            let len = word(entry, 0);
+            let start = word(entry, 8);
+            hpack::valid_index_range(start, len).then_some((row.name, len, start))
         })
         .collect()
 }
 
-/// A builder's catalog as a session read it: its tag and its packs.
+/// The condition under which a session may extend a builder's listing.
+#[derive(Clone, Default)]
+pub(super) enum CatalogBase {
+    Missing,
+    Verified(String),
+    /// A failed verification, failed request, or response without an ETag
+    /// provides no authority to replace the catalog.
+    #[default]
+    Unavailable,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Catalog {
-    pub(super) etag: Option<String>,
+    pub(super) base: CatalogBase,
     pub(super) packs: Vec<Listing>,
 }
 
@@ -496,12 +602,13 @@ impl Depot {
         let Some(payload) = fetch(remote, &[row]).and_then(|mut bytes| bytes.pop()) else {
             return Ok(None);
         };
-        let Some(names) = blob_names(kind, &payload) else {
+        let Some(names) = blob_names(remote, kind, &payload) else {
             return Ok(None);
         };
         let mut wanted = Vec::new();
+        let blobs_store = kind.blobs(store, builder);
         for name in names {
-            if store.has_blob(name)? {
+            if blobs_store.has_blob(name)? {
                 continue;
             }
             match self.find(builder, kind::BLOB, name, |_| true) {
@@ -518,7 +625,7 @@ impl Depot {
         for (&(listed, at), bytes) in wanted.iter().zip(blobs) {
             let address = ContentHash(listed.pack.row(at).name);
             let check = checksum(&bytes);
-            store.write_blob(Bare { address, check }, &bytes)?;
+            blobs_store.write_blob(Bare { address, check }, &bytes)?;
         }
         store.clone().origin(builder.id).put_keyed(key, &payload)?;
         Ok(Some(payload))
@@ -628,38 +735,54 @@ fn fetch(remote: &Remote, wanted: &[Want<'_>]) -> Option<Vec<Vec<u8>>> {
 
 /// `builder`'s catalog: asked for against the copy kept in `keep`, a new
 /// one kept; the kept one when the remote fails; none when it has none.
-fn catalog(remote: &Remote, keep: &Store, builder: &Builder) -> io::Result<Catalog> {
-    let kept_store = keep.clone().origin(builder.id);
+pub(super) fn catalog(remote: &Remote, keep: &Store, builder: &Builder) -> io::Result<Catalog> {
+    let store = keep.clone().origin(builder.id);
     let name = kept_catalog(remote.scope);
-    let kept = kept_store.entry(kind::DEPOT, name)?.and_then(|entry| {
-        let len = usize::from(u16::from_le_bytes(entry.get(..2)?.try_into().unwrap()));
+    let kept = store.entry(kind::DEPOT, name)?.and_then(|entry| {
+        let len = usize::from(u16::from_le_bytes(entry.get(..2)?.try_into().ok()?));
         let etag = std::str::from_utf8(entry.get(2..2 + len)?).ok()?.to_owned();
-        Some((etag, entry.get(2 + len..)?.to_vec()))
+        let packs = read_catalog(entry.get(2 + len..)?.to_vec(), builder)?;
+        Some((etag, packs))
     });
-    let read = |etag: Option<String>, bytes| {
-        let packs = read_catalog(bytes, builder).unwrap_or_default();
-        Catalog { etag, packs }
-    };
     let path = catalog_path(builder, remote.scope);
-    let asked = kept.as_ref().map(|(etag, _)| etag.as_str());
-    Ok(
-        match remote.endpoint.get(&path, remote.policy.work_bytes, asked) {
-            Got::Body(bytes, etag) => {
+    let tag = kept.as_ref().map(|(etag, _)| etag.as_str());
+    let response = remote.endpoint.get(&path, remote.policy.work_bytes, tag);
+    match response {
+        Got::Body(bytes, etag) => {
+            if let Some(packs) = read_catalog(bytes.clone(), builder) {
                 if let Some(etag) = &etag
                     && let Ok(len) = u16::try_from(etag.len())
                 {
-                    let kept = [&len.to_le_bytes()[..], etag.as_bytes(), &bytes].concat();
-                    kept_store.put_entry(kind::DEPOT, name, kept.into())?;
+                    let entry = [&len.to_le_bytes()[..], etag.as_bytes(), &bytes].concat();
+                    store.put_entry(kind::DEPOT, name, entry.into())?;
                 }
-                read(etag, bytes)
+                return Ok(Catalog {
+                    base: etag.map_or(CatalogBase::Unavailable, CatalogBase::Verified),
+                    packs,
+                });
             }
-            Got::Unchanged | Got::Failed => match kept {
-                Some((etag, bytes)) => read(Some(etag), bytes),
-                None => Catalog::default(),
-            },
-            Got::Missing => Catalog::default(),
-        },
-    )
+        }
+        Got::Missing => {
+            return Ok(Catalog {
+                base: CatalogBase::Missing,
+                packs: Vec::new(),
+            });
+        }
+        Got::Unchanged => {
+            return Ok(kept
+                .map(|(etag, packs)| Catalog {
+                    base: CatalogBase::Verified(etag),
+                    packs,
+                })
+                .unwrap_or_default());
+        }
+        Got::Failed => {}
+    }
+    // Previously verified packs remain readable. A failed refresh never authorizes a PUT.
+    Ok(Catalog {
+        base: CatalogBase::Unavailable,
+        packs: kept.map(|(_, packs)| packs).unwrap_or_default(),
+    })
 }
 
 /// The index of `builder`'s pack `listing`, kept in `keep` or fetched by

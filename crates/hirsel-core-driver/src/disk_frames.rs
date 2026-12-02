@@ -158,12 +158,18 @@ struct Serve {
     latency: std::time::Duration,
     /// The status line a `PUT` gets; only `200 OK` stores the body.
     put: &'static str,
+    conditional_catalog_only: bool,
+    read_bearer: Option<&'static str>,
+    write_bearer: Option<&'static str>,
 }
 impl Default for Serve {
     fn default() -> Self {
         Self {
             latency: std::time::Duration::ZERO,
             put: "200 OK",
+            conditional_catalog_only: false,
+            read_bearer: None,
+            write_bearer: None,
         }
     }
 }
@@ -186,6 +192,7 @@ fn remote_fixture(files: Files, serve: Serve) -> (String, Requests) {
     }
     fn answer(stream: std::net::TcpStream, files: &Files, serve: Serve, counted: &Requests) {
         let mut reader = BufReader::new(stream);
+        let mut authorization = None;
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         let mut words = line.split_whitespace();
@@ -203,6 +210,7 @@ fn remote_fixture(files: Files, serve: Serve) -> (String, Requests) {
             };
             let value = value.trim().to_owned();
             match name.to_ascii_lowercase().as_str() {
+                "authorization" => authorization = Some(value),
                 "content-length" => length = value.parse().unwrap(),
                 "range" => {
                     let (start, end) = value
@@ -227,6 +235,12 @@ fn remote_fixture(files: Files, serve: Serve) -> (String, Requests) {
         let mut files = files.lock().unwrap();
         let mut etag = None;
         let (status, body) = match (method.as_str(), files.get(&path)) {
+            ("PUT", _) if authorization.as_deref() != serve.write_bearer => {
+                ("403 Forbidden", Vec::new())
+            }
+            ("GET", _) if authorization.as_deref() != serve.read_bearer => {
+                ("401 Unauthorized", Vec::new())
+            }
             ("PUT", _) if serve.put != "200 OK" => (serve.put, Vec::new()),
             ("PUT", current) => {
                 let holds = match (&none_match, &matches) {
@@ -249,6 +263,9 @@ fn remote_fixture(files: Files, serve: Serve) -> (String, Requests) {
                 Some(_) => ("416 Range Not Satisfiable", Vec::new()),
                 None if none_match.as_deref() == Some(tag(bytes).as_str()) => {
                     ("304 Not Modified", Vec::new())
+                }
+                None if serve.conditional_catalog_only && path.starts_with("c/") => {
+                    ("403 Forbidden", Vec::new())
                 }
                 None => {
                     etag = Some(tag(bytes));
@@ -694,6 +711,215 @@ fn remote_refused_writes_keep_reads_and_a_miss_asks_nothing() {
         asked + 1,
         "a warm session asked for more than its one catalog"
     );
+}
+
+/// Every GET, including ranged reads, uses only the read credential.
+#[test]
+fn remote_bearer_credentials_are_scoped_to_the_method() {
+    use crate::store::remote::{Kind, Remote};
+    const CASE: &str = "tests::disk_frames::remote_bearer_credentials_are_scoped_to_the_method";
+    if std::env::var_os("HIRSEL_DEPOT_AUTH_TEST_CHILD").is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CASE, "--nocapture"])
+            .env("HIRSEL_DEPOT_AUTH_TEST_CHILD", "1")
+            .env("HIRSEL_DEPOT_TEST_READ", "read.fixture")
+            .output()
+            .unwrap();
+        let output = format!(
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(
+            ["read.fixture", "write.fixture", "private.fixture"]
+                .iter()
+                .all(|secret| !output.contains(secret)),
+            "a credential appeared in diagnostics"
+        );
+        assert!(
+            result.status.success() && output.contains("1 passed"),
+            "{output}"
+        );
+        return;
+    }
+    let read = "Some(Bearer(Environment(\"HIRSEL_DEPOT_TEST_READ\")))";
+    let temp = tempfile::tempdir().unwrap();
+    let (_, signer, builder) = builder_key(temp.path(), "builder");
+    let public = hirsel_core_ids::hex::encode(&builder.public);
+    let token_file = temp.path().join("credential");
+    std::fs::write(&token_file, b"write.fixture\n").unwrap();
+    let config = |url: &str, read: &str, write: &str, cache: &str| {
+        let doc = format!(
+            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{public:?}], trusted_checkers: [], signing_key: Some({signer:?}), read_auth: {read}, write_auth: {write}, settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536))))))"
+        );
+        let config = hirsel_pkg::user_config::decode(doc.as_bytes())?
+            .cache
+            .unwrap();
+        Remote::new(
+            config,
+            &hirsel_pkg::package_store::Transport::online(),
+            Default::default(),
+            hirsel_compiler_id::IDENTITY,
+            &temp.path().join(cache),
+        )
+    };
+    let source = Store::cas(&temp.path().join("source")).unwrap();
+    let held = ContentHash::of_bytes(b"held");
+    let other = ContentHash::of_bytes(b"other");
+    for key in [held, other] {
+        crate::native_object::publish(&source, key, &native(&key.0)).unwrap();
+    }
+    let file = format!("Some(Bearer(File({token_file:?})))");
+    for (mode, read_config, wanted) in [
+        ("public", "None", None),
+        ("private", read, Some("Bearer read.fixture")),
+    ] {
+        let serve = Serve {
+            read_bearer: wanted,
+            write_bearer: Some("Bearer write.fixture"),
+            ..Default::default()
+        };
+        let (url, _) = remote_fixture(Files::default(), serve);
+        let remote = config(&url, read_config, &file, &format!("{mode}-writer"))
+            .unwrap()
+            .unwrap();
+        remote.offer(Kind::Object, &source, held);
+        remote.finish_uploads();
+        let receiver = Store::cas(&temp.path().join(mode)).unwrap();
+        assert_eq!(
+            remote.object(&receiver, held).unwrap().unwrap().1.bytes,
+            held.0
+        );
+        let denied = config(&url, read_config, "None", &format!("{mode}-denied"))
+            .unwrap()
+            .unwrap();
+        denied.offer(Kind::Object, &source, other);
+        denied.finish_uploads();
+        let cold = Store::cas(&temp.path().join(format!("{mode}-cold"))).unwrap();
+        assert_eq!(denied.object(&cold, held).unwrap().unwrap().1.bytes, held.0);
+        assert!(denied.object(&cold, other).unwrap().is_none());
+        if wanted.is_some() {
+            let refused = config(&url, "None", &file, "wrong-read").unwrap().unwrap();
+            assert!(
+                refused
+                    .object(&Store::cas(&temp.path().join("cold-401")).unwrap(), held)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+    std::fs::write(&token_file, b"private.fixture invalid").unwrap();
+    let invalid = config("https://cache.example", read, &file, "invalid")
+        .err()
+        .unwrap();
+    assert!(!invalid.contains("private.fixture"));
+    std::fs::remove_file(&token_file).unwrap();
+    assert!(config("https://cache.example", read, &file, "missing").is_err());
+    let error = config("http://cache.example", read, &file, "plain")
+        .err()
+        .unwrap();
+    assert!(!error.contains("read.fixture") && !error.contains("write.fixture"));
+}
+/// A server's 200 and ETag authenticate neither its listing nor a base for publication.
+#[test]
+fn remote_corrupt_catalog_preserves_verified_copy_and_refuses_publication() {
+    use crate::store::remote::Kind;
+    let dir = tempfile::tempdir().unwrap();
+    let (_, signing_key, builder) = builder_key(dir.path(), "builder");
+    let files = Files::default();
+    let (url, _) = remote_fixture(files.clone(), Serve::default());
+    let cache = dir.path().join("catalog-cache");
+    let new_session = || {
+        remote_session(
+            &url,
+            &[&builder],
+            Some(&signing_key),
+            "record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536)",
+            &cache,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let source = Store::cas(&dir.path().join("source")).unwrap();
+    let publish = |bytes: &[u8]| {
+        let key = ContentHash::of_bytes(bytes);
+        crate::native_object::publish(&source, key, &native(bytes)).unwrap();
+        key
+    };
+    let held = publish(b"\x7fELF held");
+    let new = publish(b"\x7fELF new");
+    let seed = new_session();
+    seed.offer(Kind::Object, &source, held);
+    seed.finish_uploads();
+    let source_name = files
+        .lock()
+        .unwrap()
+        .keys()
+        .find(|p| p.starts_with("c/"))
+        .unwrap()
+        .clone();
+    let reader = Store::cas(&dir.path().join("reader")).unwrap();
+    assert_eq!(
+        new_session()
+            .object(&reader, held)
+            .unwrap()
+            .unwrap()
+            .1
+            .bytes,
+        b"\x7fELF held"
+    );
+    let original = files.lock().unwrap()[&source_name].clone();
+    let pack = crate::store::hpack::Pack::signed(original.clone(), &builder.public).unwrap();
+    let mut failures = Vec::new();
+    for (arm, damage) in [
+        ("entry", pack.row(0).offset as usize),
+        ("signature", original.len() - 32),
+    ] {
+        let mut invalid = original.clone();
+        invalid[damage] ^= 1;
+        files
+            .lock()
+            .unwrap()
+            .insert(source_name.clone(), invalid.clone());
+        let altered = new_session();
+        altered.offer(Kind::Object, &source, new);
+        altered.finish_uploads();
+        // Revalidate the old ETag from a server that supplies no catalog body.
+        // A fresh object store can restore only with the verified catalog kept earlier.
+        let snapshots = Files::new(std::sync::Mutex::new(files.lock().unwrap().clone()));
+        snapshots
+            .lock()
+            .unwrap()
+            .insert(source_name.clone(), original.clone());
+        let (snapshot, _) = remote_fixture(
+            snapshots,
+            Serve {
+                conditional_catalog_only: true,
+                ..Default::default()
+            },
+        );
+        let reader = remote_session(
+            &snapshot,
+            &[&builder],
+            None,
+            "record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536)",
+            &cache,
+        )
+        .unwrap()
+        .unwrap();
+        let cold = Store::cas(&dir.path().join(arm)).unwrap();
+        let cached_intact = reader
+            .object(&cold, held)
+            .unwrap()
+            .is_some_and(|(_, o)| o.bytes == b"\x7fELF held");
+        let refused = files.lock().unwrap()[&source_name] == invalid;
+        if !cached_intact || !refused {
+            failures.push(format!(
+                "{arm}: kept verified copy={cached_intact}, refused replacement={refused}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
 }
 
 /// Three listed builders, of which only the last holds a record naming 48

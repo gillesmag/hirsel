@@ -408,6 +408,14 @@ pub(crate) struct Pack {
     checked: Box<[AtomicBool]>,
 }
 
+/// The listed index must leave room for both the header and the trailing seal.
+pub(crate) fn valid_index_range(start: u64, len: u64) -> bool {
+    start >= HEAD as u64
+        && len
+            .checked_sub(start)
+            .is_some_and(|size| size >= TAIL as u64)
+}
+
 impl Pack {
     /// The pack in `file`, or `None` when it is not a whole pack this
     /// store's `key` vouches for.
@@ -436,7 +444,7 @@ impl Pack {
     /// are read here and its payloads fetched by their offsets.
     pub(crate) fn signed_index(index: Vec<u8>, len: u64, public: &[u8; 32]) -> Option<Self> {
         let base = usize::try_from(len).ok()?.checked_sub(index.len())?;
-        if base < HEAD || index.len() < TAIL {
+        if !valid_index_range(base as u64, len) {
             return None;
         }
         Self::check(Arc::new(Held::Owned(index)), base, Vouch::Signed(public))

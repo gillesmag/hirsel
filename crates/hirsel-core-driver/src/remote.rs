@@ -157,15 +157,25 @@ pub(crate) enum Kind {
     Image,
 }
 
+impl Kind {
+    /// Received checker pages share the record's builder origin.
+    fn blobs(self, store: &Store, builder: &Builder) -> Store {
+        match self {
+            Self::Image => store.clone().origin(builder.id),
+            Self::Object | Self::Instance => store.clone(),
+        }
+    }
+}
+
 /// The names of the blobs the record `payload` of `kind` names, sorted;
 /// `None` when it is no such record.
-fn blob_names(kind: Kind, payload: &[u8]) -> Option<Vec<ContentHash>> {
+fn blob_names(remote: &Remote, kind: Kind, payload: &[u8]) -> Option<Vec<ContentHash>> {
     let mut names: Vec<ContentHash> = match kind {
         Kind::Object | Kind::Instance => native_object::blobs(payload, kind == Kind::Instance)?
             .into_iter()
             .map(|bare| bare.address)
             .collect(),
-        Kind::Image => image::pages(payload)?
+        Kind::Image => image::pages(remote, payload)?
             .into_iter()
             .map(|(_, address)| address)
             .collect(),
@@ -424,7 +434,7 @@ impl Remote {
         if trusted.is_empty() && checkers.is_empty() && signer.is_none() {
             return Ok(None);
         }
-        let endpoint = Endpoint::new(url, transport.agent().cloned(), policy)?;
+        let endpoint = Endpoint::new(url, transport.agent().cloned(), policy, &config)?;
         let session = |trusted, checkers, uploads| Self {
             endpoint: endpoint.clone(),
             trusted,
@@ -519,8 +529,8 @@ impl Remote {
         let mut found = None;
         for builder in listed {
             if let Some(payload) = store.clone().origin(builder.id).get(key)?
-                && let Some(names) = blob_names(kind, &payload)
-                && all_blobs(store, &names)?
+                && let Some(names) = blob_names(self, kind, &payload)
+                && all_blobs(&kind.blobs(store, builder), &names)?
             {
                 found = Some((*builder, payload));
                 break;
@@ -640,14 +650,7 @@ pub fn info(compiler: CompilerIdentity, config: Option<Config>) -> Result<Capabi
     if let Some(url) = depot.as_deref()
         && depot::directory(url).is_none()
     {
-        let parsed = url
-            .parse::<ureq::http::Uri>()
-            .map_err(|_| "invalid depot URL")?;
-        if parsed.authority().is_none_or(|a| a.as_str().contains('@')) || parsed.query().is_some() {
-            return Err(
-                "depot URL requires a host and cannot contain credentials or a query".into(),
-            );
-        }
+        depot::http_uri(url)?;
     }
     let location = (config.as_ref())
         .and_then(|c| depot::directory(c.url.trim_end_matches('/')))

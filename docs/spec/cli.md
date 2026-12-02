@@ -836,11 +836,21 @@ whose `If-None-Match: *` or `If-Match` does not hold. The trust rules:
   `trusted_checkers`, which is empty by default. A key in `trusted` alone
   grants nothing for images, and a key in `trusted_checkers` alone grants
   nothing for the other kinds. Every page is checked against its digest and
-  the root against the format before the image is opened. Removing a key from
+  the root against the format before the image is opened. The local store keeps
+  the received record and its page blobs under the signing checker's origin. Removing a key from
   `trusted_checkers` withdraws every image it signed or contributed to and
   every local result derived from one.
 - A builder signs only images its own checker produced. An image checked over
   a received image names that image's builder and contributors among its own.
+- For a private HTTP depot, set `read_auth` for catalog and range GETs and
+  `write_auth` for pack and catalog PUTs. Each takes
+  `Some(Bearer(Environment("VARIABLE")))` or `Some(Bearer(File("/path/to/token")))`.
+  An omitted field sends that method without credentials. Bearer credentials
+  require HTTPS or loopback HTTP. Authenticated requests do not follow redirects.
+- The client verifies the catalog's signature and every listing before replacing
+  its cached copy. A failed refresh preserves the verified copy for reads.
+  Only a verified catalog with an ETag, or an explicit 404, allows a conditional
+  catalog write.
 - Without `signing_key` the remote is read-only. With it, the request writes
   what it built itself when it ends, in the background: the entries its own
   catalog does not list yet, as new packs, then the catalog extended by a

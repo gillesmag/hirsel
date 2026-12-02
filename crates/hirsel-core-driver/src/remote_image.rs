@@ -19,20 +19,49 @@ struct ImageRecord {
     pages: Vec<(String, ContentHash)>,
 }
 
-/// The pages a package image record's `payload` names.
-pub(super) fn pages(payload: &[u8]) -> Option<Vec<(String, ContentHash)>> {
-    crate::decode::<ImageRecord>(payload).map(|record| record.pages)
+impl ImageRecord {
+    fn checked(remote: &Remote, payload: &[u8]) -> Option<Self> {
+        let record = crate::decode::<Self>(payload)?;
+        if !remote.trusts_checkers(&record.contributors)
+            || !record.pages.iter().all(|(page, _)| page_name(page))
+        {
+            return None;
+        }
+        let paths: std::collections::BTreeSet<&Path> = record
+            .pages
+            .iter()
+            .map(|(page, _)| Path::new(page))
+            .collect();
+        if paths.len() != record.pages.len()
+            || paths
+                .iter()
+                .any(|page| page.ancestors().skip(1).any(|dir| paths.contains(dir)))
+        {
+            return None;
+        }
+        Some(record)
+    }
+}
+
+/// Admit an image's signer and contributors before receiving its pages or caching its record.
+pub(super) fn pages(remote: &Remote, payload: &[u8]) -> Option<Vec<(String, ContentHash)>> {
+    Some(ImageRecord::checked(remote, payload)?.pages)
 }
 
 /// A package image record a trusted checker signed: its root and the
 /// builders it rests on, the signer and every contributor, sorted.
 pub(crate) struct ImageOffer {
+    signer: ContentHash,
     pub root: ContentHash,
     pub builders: Vec<ContentHash>,
     pages: Vec<(String, ContentHash)>,
 }
 
 impl Remote {
+    pub(crate) fn image_store(&self) -> io::Result<Store> {
+        Store::cas(&self.cache)
+    }
+
     /// The package image record under `key` of a key in `trusted_checkers`,
     /// every contributor of which is in it too, kept in `store` with its
     /// pages or received. A key in `trusted` alone grants nothing.
@@ -44,10 +73,7 @@ impl Remote {
         let Some((checker, payload)) = self.record(store, Kind::Image, key)? else {
             return Ok(None);
         };
-        let Some(record) = crate::decode::<ImageRecord>(&payload)
-            .filter(|record| record.pages.iter().all(|(page, _)| page_name(page)))
-            .filter(|record| self.trusts_checkers(&record.contributors))
-        else {
+        let Some(record) = ImageRecord::checked(self, &payload) else {
             return Ok(None);
         };
         let mut builders = record.contributors;
@@ -55,6 +81,7 @@ impl Remote {
         builders.sort();
         builders.dedup();
         Ok(Some(ImageOffer {
+            signer: checker.id,
             root: record.root,
             builders,
             pages: record.pages,
@@ -72,6 +99,7 @@ impl Remote {
         let parent = image.parent().expect("an image directory has a parent");
         fs::create_dir_all(parent)?;
         let staging = tempfile::tempdir_in(parent)?;
+        let store = store.clone().origin(offer.signer);
         for (page, address) in &offer.pages {
             let target = staging.path().join(page);
             if let Some(dir) = target.parent() {
@@ -85,7 +113,7 @@ impl Remote {
             }
             fs::write(&target, &*bytes)?;
         }
-        match fs::rename(staging.keep(), image) {
+        match fs::rename(staging.path(), image) {
             Ok(()) => Ok(true),
             // Another request received the same image first.
             Err(_) if image.is_dir() => Ok(true),
