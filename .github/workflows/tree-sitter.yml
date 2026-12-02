@@ -24,23 +24,39 @@ jobs:
       run:
         working-directory: editors/tree-sitter-hirsel
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - name: Install validation tools
+        env:
+          TREE_SITTER_CLI_VERSION: v0.25.10
+          TREE_SITTER_CLI_SHA256: 8283ddba69253c698f6e987ba0e2f9285e079c8db4d36ebe1394b5bb3a0ebdfd
+          TS_QUERY_LS_VERSION: v3.16.0
+          TS_QUERY_LS_SHA256: 35859176141c3ebaac231000fd96d50a14c6bc26963f0a1662aac33f656d443d
         run: |
           mkdir -p "$RUNNER_TEMP/tree-sitter/bin"
-          curl -fsSL https://github.com/tree-sitter/tree-sitter/releases/download/v0.25.10/tree-sitter-linux-x64.gz \
-            | gzip -d > "$RUNNER_TEMP/tree-sitter/bin/tree-sitter"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/tree-sitter/tree-sitter.gz" \
+            "https://github.com/tree-sitter/tree-sitter/releases/download/$TREE_SITTER_CLI_VERSION/tree-sitter-linux-x64.gz"
+          echo "$TREE_SITTER_CLI_SHA256  $RUNNER_TEMP/tree-sitter/tree-sitter.gz" | sha256sum --check
+          gzip -dc "$RUNNER_TEMP/tree-sitter/tree-sitter.gz" > "$RUNNER_TEMP/tree-sitter/bin/tree-sitter"
           chmod +x "$RUNNER_TEMP/tree-sitter/bin/tree-sitter"
-          curl -fsSL https://github.com/ribru17/ts_query_ls/releases/download/v3.16.0/ts_query_ls-x86_64-unknown-linux-gnu.tar.gz \
-            | tar -xz -C "$RUNNER_TEMP/tree-sitter/bin"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/tree-sitter/ts_query_ls.tar.gz" \
+            "https://github.com/ribru17/ts_query_ls/releases/download/$TS_QUERY_LS_VERSION/ts_query_ls-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$TS_QUERY_LS_SHA256  $RUNNER_TEMP/tree-sitter/ts_query_ls.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/tree-sitter/ts_query_ls.tar.gz" -C "$RUNNER_TEMP/tree-sitter/bin"
           echo "$RUNNER_TEMP/tree-sitter/bin" >> "$GITHUB_PATH"
-          python3 -m pip install 'tree-sitter==0.25.2'
+          cat <<'REQ' > "$RUNNER_TEMP/tree-sitter/requirements.txt"
+          tree-sitter==0.25.2 \
+            --hash=sha256:b43a9e4c89d4d0839de27cd4d6902d33396de700e9ff4c5ab7631f277a85ead9 \
+            --hash=sha256:fe43c158555da46723b28b52e058ad444195afd1db3ca7720c59a254544e9c20
+          REQ
+          python3 -m pip install --require-hashes --no-deps -r "$RUNNER_TEMP/tree-sitter/requirements.txt"
           rustup toolchain install 1.99.0 --profile minimal
       - name: Check the generated parser
         run: |

@@ -39,7 +39,7 @@ jobs:
       nightly_cross_reason: ${{ steps.plan.outputs.nightly_reason }}
       nightly_native_reason: ${{ steps.plan.outputs.nightly_reason }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: ${{ github.event.schedule == '30 3 * * *' }}
         with:
           persist-credentials: false
@@ -93,7 +93,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Prepare pinned build tools
@@ -105,7 +105,7 @@ jobs:
           HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Cross-build the Mach-O law images
         run: python3 tools/ci/mac_images.py export "$RUNNER_TEMP/mac-artifacts"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-mac-images
           path: ${{ runner.temp }}/mac-artifacts
@@ -130,13 +130,13 @@ jobs:
       laws_failures: ${{ steps.laws.outputs.failures }}
       hygiene: ${{ steps.hygiene.outcome }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Assert arm64 macOS 26
         id: platform
         run: tools/ci/mac_assert.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         id: download
         if: ${{ needs.cross.result == 'success' }}
         with:
@@ -194,7 +194,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Prepare pinned build tools
@@ -206,7 +206,7 @@ jobs:
           HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Export the Darwin link kit and driver runtime archives
         run: python3 tools/ci/mac_native.py export-driver-inputs "$RUNNER_TEMP/driver-inputs"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mac-driver-inputs
           path: ${{ runner.temp }}/driver-inputs
@@ -221,12 +221,12 @@ jobs:
     # The driver build alone took 58 min in run 46405104715, and the Swift client check 3 more.
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Assert arm64 macOS 26
         run: tools/ci/mac_assert.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: mac-driver-inputs
           path: ${{ runner.temp }}/driver-inputs
@@ -246,7 +246,7 @@ jobs:
           LLVM_SYS_231_PREFIX="$GITHUB_WORKSPACE/tools/buck2/toolchains/llvm-files" \
             python3 tools/ci/mac_native.py build-driver "$RUNNER_TEMP/driver-binaries" "$RUNNER_TEMP/driver-inputs"
           tar -cf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries" .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mac-driver-binaries
           path: ${{ runner.temp }}/mac-driver-binaries.tar
@@ -271,10 +271,10 @@ jobs:
       RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/tools/buck2/toolchains/llvm-files/lib
       LLVM_SYS_231_PREFIX: ${{ github.workspace }}/tools/buck2/toolchains/llvm-files
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: mac-driver-inputs
           path: ${{ runner.temp }}/driver-inputs
@@ -317,21 +317,21 @@ jobs:
     outputs:
       tests: ${{ steps.driver_tests.outcome }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Assert arm64 macOS 26
         id: driver_platform
         run: tools/ci/mac_assert.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: mac-driver-inputs
           path: ${{ runner.temp }}/driver-inputs
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: mac-driver-binaries
           path: ${{ runner.temp }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.21.1
       - name: Bootstrap a throwaway keychain
@@ -379,16 +379,16 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Assert arm64 macOS 26
         run: tools/ci/mac_assert.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: mac-driver-binaries
           path: ${{ runner.temp }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: mac-driver-inputs
           path: ${{ runner.temp }}/driver-inputs
@@ -426,7 +426,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       # A Linux bundle links against the build host's glibc, so it builds in the
@@ -453,13 +453,13 @@ jobs:
           mv "$RUNNER_TEMP/out/darwin-runtime-archives" "$RUNNER_TEMP/darwin-runtime-archives"
       - name: Build the Linux-to-Darwin corpus
         run: tools/ci/side.sh "$RUNNER_TEMP/prefix/hirsel" "$RUNNER_TEMP/linux-corpus"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-nightly-corpus
           path: ${{ runner.temp }}/linux-corpus
           if-no-files-found: error
           retention-days: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nightly-darwin-runtime-archives
           path: ${{ runner.temp }}/darwin-runtime-archives
@@ -473,16 +473,16 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Assert arm64 macOS 26
         run: tools/ci/mac_assert.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-nightly-corpus
           path: ${{ runner.temp }}/linux-corpus
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: nightly-darwin-runtime-archives
           path: ${{ runner.temp }}/darwin-runtime-archives
@@ -507,7 +507,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Prepare pinned build tools
@@ -519,7 +519,7 @@ jobs:
           HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Generate Swift packages and symbol reference objects
         run: .buck2/bin/buck2 build -j4 //:ios-gate-inputs --out "$RUNNER_TEMP/ios-artifacts"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ios-simulator-gate-inputs
           path: ${{ runner.temp }}/ios-artifacts
@@ -533,12 +533,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Assert arm64 macOS 26
         run: tools/ci/mac_assert.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         id: download
         with:
           name: ios-simulator-gate-inputs
@@ -551,10 +551,19 @@ jobs:
             tee "$RUNNER_TEMP/ios-results/apple-tools.log"
       - name: Run hosted XCTest on macOS under ASan and TSan and on iOS Simulator
         if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        env:
+          XCODEGEN_VERSION: 2.49.0
+          XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
         run: |
-          command -v xcodegen || brew install xcodegen
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+              "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+            echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+            unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+            export PATH="$RUNNER_TEMP/xcodegen/xcodegen/bin:$PATH"
+          fi
           python3 tools/ci/ios_gate/test.py "$RUNNER_TEMP/ios-artifacts" "$RUNNER_TEMP/ios-results"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
         with:
           name: ios-simulator-gate-test-results
@@ -569,18 +578,27 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Assert arm64 macOS 26
         run: tools/ci/mac_assert.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ios-simulator-gate-inputs
           path: ${{ runner.temp }}/ios-artifacts
       - name: Verify relaunch durability and measure the two arms
+        env:
+          XCODEGEN_VERSION: 2.49.0
+          XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
         run: |
-          command -v xcodegen || brew install xcodegen
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+              "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+            echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+            unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+            export PATH="$RUNNER_TEMP/xcodegen/xcodegen/bin:$PATH"
+          fi
           python3 tools/ci/ios_gate/compare.py "$RUNNER_TEMP/ios-artifacts"
 
   aggregate:
@@ -592,7 +610,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Test the Mac CI gate

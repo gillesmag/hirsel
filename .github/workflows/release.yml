@@ -29,7 +29,9 @@ jobs:
       darwin_target: ${{ steps.hosts.outputs.darwin_target }}
       darwin_runner: ${{ steps.hosts.outputs.darwin_runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Choose the version
         id: version
         shell: bash
@@ -83,7 +85,9 @@ jobs:
       LINUX_TARGET: ${{ matrix.target }}
       IMAGE: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Free runner disk and pull manylinux image
         run: |
           docker pull "$IMAGE" &
@@ -107,7 +111,7 @@ jobs:
             echo 'HOST_DOCKER_OPTIONS=--memory-swap 36g' >> "$GITHUB_ENV"
           fi
       - name: Cache Linux pinned toolchains and bootstrap inputs
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             .buck2/bin
@@ -123,7 +127,7 @@ jobs:
           restore-keys: |
             linux-release-tools-v1-${{ matrix.target }}-
       - name: Cache Linux Cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ${{ runner.temp }}/ci-cache/cargo/registry/index
@@ -202,18 +206,18 @@ jobs:
             '
       - name: Upload the Darwin runtime archives
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: darwin-runtime-archives
           path: ${{ runner.temp }}/darwin/runtime-archives
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-${{ matrix.target }}
           path: ${{ runner.temp }}/release
           compression-level: 0
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: qualify-${{ matrix.target }}
           path: ${{ runner.temp }}/qualify/fault-worker
@@ -226,16 +230,18 @@ jobs:
       RELEASE_TAG: ${{ needs.plan.outputs.version }}
       TARGET: ${{ needs.plan.outputs.darwin_target }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: darwin-runtime-archives
           path: ${{ runner.temp }}/darwin-runtime-archives
       - name: Cache macOS pinned toolchains and downloads
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.rustup/toolchains
@@ -246,7 +252,7 @@ jobs:
           restore-keys: |
             darwin-release-tools-v2-
       - name: Cache macOS Cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry/index
@@ -256,7 +262,7 @@ jobs:
           restore-keys: |
             darwin-release-cargo-v1-
       - name: Cache macOS Cargo build target
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/build-work/target
           key: darwin-release-target-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/buck2/profile.bzl', 'tools/native-toolchain/apple-targets.json', 'tools/toolchain-dist/darwin_host.py') }}-${{ github.sha }}
@@ -309,13 +315,13 @@ jobs:
           rm -f "$RUNNER_TEMP/build-work/target/dist/hirsel" \
             "$RUNNER_TEMP/build-work/target/dist/hirsel.d"
           du -sh "$RUNNER_TEMP/build-work/target" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-${{ needs.plan.outputs.darwin_target }}
           path: ${{ runner.temp }}/release
           compression-level: 0
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: qualify-${{ needs.plan.outputs.darwin_target }}
           path: ${{ runner.temp }}/qualify/fault-worker
@@ -325,13 +331,15 @@ jobs:
     needs: [plan, build-linux, build-darwin]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: release-*
           merge-multiple: true
           path: ${{ runner.temp }}/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: qualify-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/qualify
@@ -352,14 +360,14 @@ jobs:
           chmod +x "$RUNNER_TEMP/qualify/fault-worker"
           python3 "$tools/candidate" build "$RELEASE_TAG" "$GITHUB_SHA" "$PWD" \
             "$RUNNER_TEMP/qualify/fault-worker" "$RUNNER_TEMP/candidate"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-bootstrap
           path: |
             ${{ runner.temp }}/release/install.sh
             ${{ runner.temp }}/release/SHA256SUMS
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-candidate
           path: ${{ runner.temp }}/candidate
@@ -372,20 +380,22 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.smoke) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-${{ matrix.target }}
           path: ${{ runner.temp }}/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-bootstrap
           path: ${{ runner.temp }}/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-candidate
           path: ${{ runner.temp }}/candidate
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: qualify-${{ matrix.target }}
           path: ${{ runner.temp }}/qualify
@@ -430,7 +440,7 @@ jobs:
         run: |
           tools/toolchain-dist/check-installer --qualify "$RELEASE_TAG" "$RUNNER_TEMP/release" \
             "$RUNNER_TEMP/candidate"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: matrix.image == 'ubuntu:22.04' && matrix.target == 'x86_64-unknown-linux-gnu'
         with:
           name: linux-cross-witness
@@ -443,34 +453,36 @@ jobs:
     needs: [plan, build-darwin, assemble, smoke]
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Prepare the product config exporter
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
           HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
           echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-${{ needs.plan.outputs.darwin_target }}
           path: ${{ runner.temp }}/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-bootstrap
           path: ${{ runner.temp }}/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-candidate
           path: ${{ runner.temp }}/candidate
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: qualify-${{ needs.plan.outputs.darwin_target }}
           path: ${{ runner.temp }}/qualify
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-cross-witness
           path: ${{ runner.temp }}/witness
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: darwin-runtime-archives
           path: ${{ runner.temp }}/darwin-runtime-archives
@@ -508,10 +520,10 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: release-*
           merge-multiple: true
