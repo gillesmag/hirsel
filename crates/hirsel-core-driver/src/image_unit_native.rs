@@ -295,7 +295,7 @@ fn tool_environment_child() {
         .check_reachable_with_product(request, &dir.join("cache"), &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
-    let mut options = native_options(Backend::Cranelift, &project);
+    let mut options = standalone_options(Backend::Cranelift, &project);
     options.link = Link::Driver(PathBuf::from(std::env::var_os("TOOL_ENV_DRIVER").unwrap()));
     options.grant_mask = 1 << 4;
     UNIT.set(None);
@@ -513,8 +513,7 @@ fn run_and_build_share_the_release_unit() {
     let runtime = options.runtime.canonicalize().unwrap();
     let clang = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/clang");
     let libraries = core_sources().parent().unwrap().canonicalize().unwrap();
-    let cache = dir.path().join("bounds/cas/sides");
-    let cas = cache.join("hirsel/store");
+    let cache = dir.path().join("cache");
     let metrics = dir.path().join("metrics.json");
     let store = dir.path().join("store");
     let invoke = |command, expected_exit, stage| {
@@ -552,7 +551,7 @@ fn run_and_build_share_the_release_unit() {
                 .any(|s| s["name"] == stage),
             "{command}: expected {stage} in {report}"
         );
-        let store = Store::cas(&cas).unwrap();
+        let store = Store::cas(&store).unwrap();
         store
             .record_keys()
             .unwrap()

@@ -18,7 +18,8 @@ use hirsel_core_ids::ContentHash;
 use std::io;
 
 /// The prelink's flags, part of the key.
-const FLAGS: &[&str] = &["-r"];
+// Keep each input section independently collectible by the final executable link.
+const FLAGS: &[&str] = &["-r", "--unique"];
 
 /// The unit's key.
 pub(crate) fn key(
