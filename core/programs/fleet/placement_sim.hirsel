@@ -276,10 +276,12 @@ fn check_refused_exchanges(credit: compute.protocol.Credit[u64, u64], ambiguous:
     fail("refused invocation did not finish")
 }
 
-// A saturated 63-to-one path. The independently simulated FIFO receives each
+// A saturated 63-to-one path: every other member of a Fleet at the default bound of 64. The independently simulated FIFO receives each
 // burst at egress completion plus a fixed propagation delay. Control is sent
 // at its own periodic deadlines, even when the egress clock is busy.
 const CONTROL_EGRESS_BPS: u64 = 100000000
+
+const CONTROL_SENDERS: u64 = 63
 
 const CONTROL_INGRESS_BPS: u64 = 63000000
 
@@ -306,7 +308,8 @@ type ControlArrival {
 fn saturate_sender(mut arrivals: List[ControlArrival], sender: u64, bypass_egress: bool) -> Result[
     (), ControlFault] {
     let mut uplink = host_links.compute_uplink(CONTROL_EGRESS_BPS)
-    let mut link = host_links.compute_release(CONTROL_INGRESS_BPS, CONTROL_BURST_BYTES)
+    let mut link = host_links.compute_release(CONTROL_INGRESS_BPS, CONTROL_BURST_BYTES,
+        CONTROL_SENDERS)
     let mut egress_end = 0u64
     let mut heartbeat_a = sender * 10
     let mut heartbeat_b = 10000 + sender * 10
@@ -375,7 +378,7 @@ fn saturate_sender(mut arrivals: List[ControlArrival], sender: u64, bypass_egres
 
 pub fn check_control_liveness(bypass_egress: bool) -> Result[(), ControlFault] {
     let mut arrivals: List[ControlArrival] = list.new()
-    for sender in 0u64 .. fleet_kernel.advisory.MAX_ADVISORY_ENTRIES - 1 {
+    for sender in 0u64 .. CONTROL_SENDERS {
         saturate_sender(mut arrivals, sender, bypass_egress)?
     }
     list.sort(mut arrivals, fn(a, b) {

@@ -90,7 +90,7 @@ pub type Control {
     heads: Map[u64, std.object.Client],
     read_at: Map[u64, u64],
     source: Option[HeadSource],
-    witness: List[Option[Witness]],
+    witness: Map[u64, Witness],
     // The bucket coordinates the controller runs with, which every join seed carries
     // (fleet.md FLT-10). None on a Fleet with no bucket.
     bucket: Option[platform.operator.BucketCoordinates]
@@ -166,10 +166,8 @@ pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow
         }
         map.insert(mut rows, place, take saved)
     }
-    let mut witness: List[Option[Witness]] = list.new()
-    list.fill(mut witness, fleet_kernel.advisory.MAX_ADVISORY_ENTRIES, None)
     Ok(Control(policy, me, table: take table, rows: take rows, sent_at: map.new(), heads: map.new(),
-        read_at: map.new(), source: None, witness: take witness, bucket: None))
+        read_at: map.new(), source: None, witness: map.new(), bucket: None))
 }
 
 /// Give the controller the bucket client it reads `place`'s head with. A Place
@@ -389,9 +387,9 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: host_links.HostLinks,
 // The report of `node`'s current incarnation, if its worker sent one within the window.
 fn fresh_witness(c: Control, hub: host_links.HostLinks, node: u64) -> Option[Witness] {
     let m = host_links.member(hub, node)?
-    let seen = c.witness[fleet_kernel.advisory.roster_slot(node)]?
-    if seen.node != node || seen.incarnation != m.incarnation || host_links.boot_now(hub) >=
-        int.saturating_add(seen.heard_ns, WITNESS_NS) {
+    let seen = option.copied(map.get(c.witness, node))?
+    if seen.incarnation != m.incarnation || host_links.boot_now(hub) >= int.saturating_add(
+        seen.heard_ns, WITNESS_NS) {
         return None
     }
     Some(seen)
@@ -432,10 +430,7 @@ fn eligible(c: Control, hub: host_links.HostLinks, node: u64) -> bool {
 // A node with no free slot is never chosen.
 fn destination(c: Control, hub: host_links.HostLinks, leaving: u64) -> Option[u64] {
     let mut best: Option[(u64, u64)] = None
-    for i in 0u64 .. fleet_kernel.advisory.MAX_ADVISORY_ENTRIES {
-        let Some(m) = host_links.member_at(hub, i) else {
-            continue
-        }
+    for m in host_links.member_rows(hub) {
         if m.node == leaving || m.node == c.me || !eligible(c, hub, m.node) {
             continue
         }
@@ -492,8 +487,8 @@ pub fn settled(c: Control, place: u64) -> bool {
 
 fn transfer(c: Control, permit: fleet_kernel.move_kernel.PermitRow) -> Transfer {
     let mut witness: Option[Witness] = None
-    if let Some(seen) = c.witness[fleet_kernel.advisory.roster_slot(permit.target_node)] {
-        if seen.node == permit.target_node && seen.incarnation == permit.target_incarnation {
+    if let Some(seen) = option.copied(map.get(c.witness, permit.target_node)) {
+        if seen.incarnation == permit.target_incarnation {
             witness = Some(seen)
         }
     }
@@ -585,11 +580,9 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
     match ask {
         FleetStatus => {
             let mut all: List[DrainStatus] = list.new()
-            for at in 0u64 .. fleet_kernel.advisory.MAX_ADVISORY_ENTRIES {
-                if let Some(m) = host_links.member_at(hub, at) {
-                    if let Some(take status) = drain_status(c, hub, m.node) {
-                        list.push(mut all, take status)
-                    }
+            for m in host_links.member_rows(hub) {
+                if let Some(take status) = drain_status(c, hub, m.node) {
+                    list.push(mut all, take status)
                 }
             }
             FleetRecord(take all)
@@ -750,14 +743,13 @@ pub fn control_message(mut c: Control, mut db: store.Db, mut hub: host_links.Hos
         },
         MoveReport(slots, progress) => {
             let now = host_links.boot_now(hub)
-            let at = fleet_kernel.advisory.roster_slot(from)
-            let advanced_ns = match c.witness[at] {
-                Some(old) if old.node == from && old.incarnation == incarnation && progress <=
-                    old.progress => old.advanced_ns,
+            let advanced_ns = match option.copied(map.get(c.witness, from)) {
+                Some(old) if old.incarnation == incarnation && progress <= old.progress =>
+                    old.advanced_ns,
                 _ => now,
             }
-            c.witness[at] = Some(Witness(node: from, incarnation, slots, progress, heard_ns: now,
-                advanced_ns))
+            map.insert(mut c.witness, from, Witness(node: from, incarnation, slots, progress,
+                heard_ns: now, advanced_ns))
         },
         _ => (),
     }

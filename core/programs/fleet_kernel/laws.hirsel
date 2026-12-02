@@ -307,10 +307,10 @@ fn advisory_k10_lattice_laws() -> Result[(), ()] {
     full_b.seq = 2
     full_c.issuer_epoch = 4
     full_c.seq = 3
-    for i in 0u64 .. advisory.MAX_ADVISORY_ENTRIES {
+    for i in 0u64 .. 64u64 {
         let key_a = i
-        let key_b = i + advisory.MAX_ADVISORY_ENTRIES
-        let key_c = i + 2u64 * advisory.MAX_ADVISORY_ENTRIES
+        let key_b = i + 64u64
+        let key_c = i + 128u64
         advisory.set_heartbeat(mut full_a, key_a, 100u64 + i)
         advisory.set_heartbeat(mut full_b, key_b, 200u64 + i)
         advisory.set_heartbeat(mut full_c, key_c, 150u64 + i)
@@ -331,6 +331,34 @@ fn advisory_k10_lattice_laws() -> Result[(), ()] {
     }
     if !advisory.equal(advisory.merge(full_a, full_a), full_a) {
         fail("K10 merge of full roster is not idempotent")
+    }
+    Ok(())
+}
+
+/// bug: `advisory.route` and `advisory.heartbeat` read the `id % 64` slot without checking its key, so ranges 1 and 65 route to each other's owner and node 65 reads node 1's heartbeat.
+/// oracle: Hand-derived from the entries the law writes: each range reads back only its own entry, an unwritten range reads None, and an unheard node reads heartbeat 0.
+@test
+fn advisory_route_keeps_colliding_ranges_apart() -> Result[(), ()] {
+    let one = advisory.RouteEntry(range_id: 1, generation: 3, owner_node: 1)
+    let sixty_five = advisory.RouteEntry(range_id: 65, generation: 5, owner_node: 2)
+    let mut s = advisory.empty_advisory()
+    advisory.set_route(mut s, one)
+    advisory.set_route(mut s, sixty_five)
+    if advisory.route(s, 1) != Some(one) || advisory.route(s, 65) != Some(sixty_five) {
+        fail("ranges 1 and 65 must each route to their own entry")
+    }
+    if advisory.route(s, 129) != None {
+        fail("an unwritten range must have no route")
+    }
+    advisory.set_heartbeat(mut s, 1, 100)
+    if advisory.heartbeat(s, 1) != 100 || advisory.heartbeat(s, 65) != 0 {
+        fail("node 65 must not read node 1's heartbeat")
+    }
+    let mut older = advisory.empty_advisory()
+    advisory.set_route(mut older, advisory.RouteEntry(range_id: 65, generation: 2, owner_node: 9))
+    let merged = advisory.merge(s, older)
+    if advisory.route(merged, 1) != Some(one) || advisory.route(merged, 65) != Some(sixty_five) {
+        fail("merge must join each range only with its own entries")
     }
     Ok(())
 }

@@ -199,9 +199,9 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
         let cell = result.unwrap(host_links.declare(mut decl))
         let _ = result.unwrap(store.seal(mut db, take decl))
         for n in 0u64 .. 3 {
-            let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: n, pin: read_pin(dir,
-                n), listen: fleet_kernel.roster.listen_addr(address(n)), compute_egress_bps: None,
-                compute_ingress_bps: None)))
+            let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: n, pin: read_pin(
+                dir, n), listen: fleet_kernel.roster.listen_addr(address(n)),
+                compute_egress_bps: None, compute_ingress_bps: None)))
         }
         let mut root = test_host(clock, random, node, 5, take identity, take sock, result.unwrap(
             host_links.load(db, cell)))

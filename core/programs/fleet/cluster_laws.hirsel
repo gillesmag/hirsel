@@ -312,13 +312,13 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let cell = result.unwrap(host_links.declare(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
-    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 0, pin: result.unwrap(
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 0, pin: result.unwrap(
         host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0),
         compute_egress_bps: Some(1000000000), compute_ingress_bps: Some(1000000000))))
-    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 1, pin: result.unwrap(
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 1, pin: result.unwrap(
         host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(a1),
         compute_egress_bps: Some(1000000000), compute_ingress_bps: Some(1000000000))))
-    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 2, pin: result.unwrap(
         host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(a2),
         compute_egress_bps: Some(1000000000), compute_ingress_bps: Some(1000000000))))
     let initial_root = result.unwrap(host_links.load(db, cell))
@@ -583,7 +583,7 @@ type Rates = (Option[u64], Option[u64])
 
 fn invite_rated(mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster], node: u64,
     key: quic.handshake.Identity, at: Addr, rates: Rates) waits {
-    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node, pin: result.unwrap(
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node, pin: result.unwrap(
         host_links.identity_pin(key)), listen: fleet_kernel.roster.listen_addr(at),
         compute_egress_bps: rates.0, compute_ingress_bps: rates.1)))
 }

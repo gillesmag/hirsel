@@ -757,17 +757,22 @@ revocations. Fleet's `host_links` module persists those changes in the control P
 `fleet.roster` cell. An invitation assigns a NodeId, an IPv4 or IPv6
 listen address and a SHA-256 SPKI pin. The joining host starts with the controller's enrolled
 row and its own private key. It dials the controller and presents its catalog incarnation
-over mutually pinned QUIC with ALPN `hirsel-fleet-3`. The roster row includes the optional
+over mutually pinned QUIC with ALPN `hirsel-fleet-4`. The roster row includes the optional
 Compute ingress and egress rates from enrollment (COMP-10); earlier row formats are not
 accepted. The controller compares the NodeId
 in the request with the enrollment for the authenticated connection pin. It acknowledges
 the join after the Store durability barrier. Retrying the same incarnation returns the same
 row. A lower incarnation is stale and a revocation is terminal.
 
-The first profile has 64 fixed slots. An occupied slot or a previously assigned pin refuses a
-new enrollment. Tombstones retain their slots. Only the controller publishes rows. In each
-slot the highest committed revision wins, including when a tombstone arrives first. Peers
-poll individual slots, so recovery from a lost update uses bounded requests. Volatile health
+The roster is keyed by NodeId. At most
+[`host.fleet.transport.members`](../operator-settings.md#host-fleet-transport-members) rows
+may be live at once; a revocation tombstone does not count toward that bound, so a revoked
+host frees its place for a new NodeId. A known NodeId, live or revoked, or a previously
+assigned pin refuses a new enrollment; a revoked NodeId never enrolls again. Only the
+controller publishes rows. For each NodeId the highest committed revision wins, including
+when a tombstone arrives first. Peers poll one row per request, the row of the lowest NodeId
+above the last one they installed, wrapping to the lowest, so recovery from a lost update
+uses bounded requests. Volatile health
 observations carry the controller incarnation and observation time. A delayed observation
 cannot replace a newer one. Fleet supplies a single suspend-inclusive timestamp to
 `fleet_kernel@1/health` for each decision and observation. Health has no role in placement

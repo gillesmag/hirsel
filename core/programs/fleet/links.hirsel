@@ -1,4 +1,4 @@
-const ALPN: String = "hirsel-fleet-3"
+const ALPN: String = "hirsel-fleet-4"
 
 const COMPUTE_ALPN: String = "hirsel-compute-1"
 
@@ -27,12 +27,14 @@ pub type TransportSettings {
     retry_policy: Option[quic.RetryPolicy],
     /// Defaults to 1,280 bytes. A value outside QUIC's 1,200 through 65,527 bytes refuses with Mtu.
     max_mtu: Option[u16],
+    /// Defaults to 64 live roster members, this host included. Revoked members do not count. The connections limit must fund a Fleet and a Compute link to every other member, and each incoming Compute link may use 1/(members - 1) of the Compute ingress rate. On the controller, an invitation past it refuses with Full. Values below 2 refuse with Members.
+    members: Option[u32],
 }
 
 pub fn transport_defaults() -> TransportSettings {
     TransportSettings(max_idle_ms: None, max_datagram_frame: None, max_gaps: None,
         congestion_controller: None, connections: None, unvalidated: None, datagram_bytes: None,
-        retry_policy: None, max_mtu: None)
+        retry_policy: None, max_mtu: None, members: None)
 }
 
 pub type TransportError: key =
@@ -42,6 +44,7 @@ pub type TransportError: key =
     | Unvalidated
     | DatagramBudget
     | Mtu
+    | Members
 
 type LinkPolicy: cross {
     max_idle_ms: u32,
@@ -51,6 +54,7 @@ type LinkPolicy: cross {
     cid: quic.CidPolicy,
     retry: quic.Retry,
     max_mtu: u16,
+    members: u64,
 }
 
 pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings,
@@ -96,12 +100,21 @@ fn bind_transport(cfg: TransportSettings) -> Result[LinkPolicy, LinkError] {
     if receive_budget < frame {
         return Error(Settings(DatagramBudget))
     }
+    let members: u64 = int.widen(transport_setting(cfg.members, 64u32))
+    if members < 2 {
+        return Error(Settings(Members))
+    }
     let retry = quic.bind_retry(quic.RetrySettings(retry_life: None,
         retry_policy: cfg.retry_policy), unvalidated) ?=> |e| Transport(RetrySetting(e))
     let flow = quic.bind_flow(quic.FlowSettings(max_gaps: Some(transport_setting(cfg.max_gaps,
         8u16)), congestion_controller: cfg.congestion_controller))
     Ok(LinkPolicy(max_idle_ms, max_datagram_frame, flow, limits: quic.EndpointLimits(connections,
-        unvalidated, datagram_bytes), cid, retry, max_mtu))
+        unvalidated, datagram_bytes), cid, retry, max_mtu, members))
+}
+
+/// The live member bound `cfg` sets, for edits committed without open links.
+pub fn member_bound(cfg: TransportSettings) -> Result[u64, LinkError] {
+    Ok(bind_transport(cfg)?.members)
 }
 
 type Link {
@@ -120,8 +133,10 @@ pub opaque type HostLinks {
     identity: quic.handshake.Identity,
     local: fleet_kernel.health.LocalHost,
     members: fleet_kernel.roster.Roster,
-    links: List[Option[Link]],
-    retry: List[u64],
+    links: Map[u64, Link],
+    retry: Map[u64, u64],
+    // The node whose row this host last received from the controller; the next poll
+    // asks for the row after it.
     cursor: u64,
     sync_after: u64,
     compute: ComputeLinks
@@ -165,11 +180,9 @@ fn chain_pin(chain: List[Bytes]) -> Result[fleet_kernel.roster.Pin,
 
 fn pins(r: fleet_kernel.roster.Roster, self_id: u64) -> List[quic.handshake.Pin] {
     let mut accepted: List[quic.handshake.Pin] = list.new()
-    for row in r.slots {
-        if let Some(m) = row {
-            if m.status != Revoked && m.node != self_id {
-                list.push(mut accepted, Spki(fleet_kernel.roster.pin_digest(m.pin)))
-            }
+    for (_, m) in r.rows {
+        if m.status != Revoked && m.node != self_id {
+            list.push(mut accepted, Spki(fleet_kernel.roster.pin_digest(m.pin)))
         }
     }
     take accepted
@@ -190,7 +203,7 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
     settings: TransportSettings, compute: ComputeTransportSettings) -> Result[HostLinks,
     LinkError] {
     let policy = bind_transport(settings)?
-    let compute_policy = bind_compute_transport(compute) ?=> |e| ComputeSettings(e)
+    let compute_policy = bind_compute_transport(compute, policy.members) ?=> |e| ComputeSettings(e)
     let Some(seed) = fleet_kernel.roster.lookup(members, controller) else {
         return Error(Membership(Unknown))
     }
@@ -211,16 +224,11 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
     list.push(mut profiles, quic.ListenerProfile(identity: identity_copy(id),
         transport: compute_transport(compute_policy, Some(pins(members, local)))))
     let ep = quic.endpoint(random, take config, take profiles) ?=> |e| Transport(e)
-    let mut links: List[Option[Link]] = list.with_capacity(
-        fleet_kernel.advisory.MAX_ADVISORY_ENTRIES)
-    let mut retry: List[u64] = list.with_capacity(fleet_kernel.advisory.MAX_ADVISORY_ENTRIES)
-    list.fill(mut links, fleet_kernel.advisory.MAX_ADVISORY_ENTRIES, None)
-    list.fill(mut retry, fleet_kernel.advisory.MAX_ADVISORY_ENTRIES, 0u64)
     let local_host = fleet_kernel.health.LocalHost(node: local, incarnation, controller)
     let connections: u64 = int.widen(policy.limits.connections)
-    let funded = connections >= 2 * INCOMING_LINKS
+    let funded = connections >= 2 * (policy.members - 1)
     Ok(HostLinks(ep: take ep, policy, clock, health: fleet_kernel.health.empty(), identity: take id,
-        local: local_host, members: take members, links: take links, retry: take retry, cursor: 0,
+        local: local_host, members: take members, links: map.new(), retry: map.new(), cursor: 0,
         sync_after: 0, compute: compute_links(compute_policy, funded, policy.max_mtu)))
 }
 
@@ -228,11 +236,24 @@ pub fn member(h: HostLinks, node: u64) -> Option[fleet_kernel.roster.Member] {
     fleet_kernel.roster.lookup(h.members, node)
 }
 
-pub fn member_at(h: HostLinks, slot: u64) -> Option[fleet_kernel.roster.Member] {
-    if slot >= list.len(h.members.slots) {
-        return None
+/// Every roster row this host holds, revoked ones included, in node order.
+pub fn member_rows(h: HostLinks) -> List[fleet_kernel.roster.Member] {
+    let mut all: List[fleet_kernel.roster.Member] = list.with_capacity(map.len(h.members.rows))
+    for (_, m) in h.members.rows {
+        list.push(mut all, m)
     }
-    h.members.slots[slot]
+    list.sort(mut all, fn(a, b) {
+        order.compare(a.node, b.node)
+    })
+    all
+}
+
+fn fleet_link(h: HostLinks, node: u64) -> Option[Link] {
+    option.copied(map.get(h.links, node))
+}
+
+fn retry_at(h: HostLinks, node: u64) -> u64 {
+    map.get_or(h.retry, node, 0u64)
 }
 
 pub fn local_node(h: HostLinks) -> u64 {
@@ -250,20 +271,30 @@ pub fn boot_now(h: HostLinks) -> u64 {
 
 pub fn connected(h: HostLinks, node: u64) -> bool {
     if let Some(m) = member(h, node) {
-        if let Some(link) = h.links[fleet_kernel.advisory.roster_slot(node)] {
+        if let Some(link) = fleet_link(h, node) {
             return link.ready && std.clock.boot_ns(h.clock) < link.expires && m.status != Revoked
         }
     }
     false
 }
 
-fn forget(mut h: HostLinks, slot: u64) {
-    if let Some(link) = h.links[slot] {
+fn forget(mut h: HostLinks, node: u64) {
+    if let Some(link) = map.remove(mut h.links, node) {
         quic.close(mut h.ep, link.handle, 1, b"fleet membership changed")
-        h.links[slot] = None
     }
     // A Compute link is bound to the Fleet session that verified its peer.
-    close_compute(mut h, slot)
+    close_compute(mut h, node)
+}
+
+fn forget_all(mut h: HostLinks) {
+    let mut nodes: List[u64] = list.with_capacity(map.len(h.links))
+    for (node, _) in h.links {
+        list.push(mut nodes, node)
+    }
+    for node in nodes {
+        forget(mut h, node)
+    }
+    close_all_compute(mut h)
 }
 
 /// Install the controller's committed row and invalidate any previous session
@@ -276,34 +307,31 @@ pub fn install(mut h: HostLinks, m: fleet_kernel.roster.Member) -> Result[(),
     if before == after {
         return Ok(())
     }
-    let slot = fleet_kernel.advisory.roster_slot(m.node)
     if let Some(old) = before {
         if old.incarnation != m.incarnation {
             fleet_kernel.health.reset_observation(mut h.health, m.node)
         }
     }
+    if m.status == Revoked {
+        fleet_kernel.health.forget(mut h.health, m.node)
+        let _ = map.remove(mut h.retry, m.node)
+    }
     if m.status == Revoked || (m.node == h.local.node && m.incarnation > h.local.incarnation) {
         if m.node == h.local.node {
-            for i in 0u64 .. list.len(h.links) {
-                forget(mut h, i)
-            }
+            forget_all(mut h)
         } else {
-            forget(mut h, slot)
+            forget(mut h, m.node)
         }
     } else if let Some(old) = before {
         if old.incarnation > 0 && old.incarnation != m.incarnation {
-            forget(mut h, slot)
+            forget(mut h, m.node)
         }
     }
     // `host` listens with both ALPN profiles, so they exist.
     result.unwrap(quic.set_client_pins(mut h.ep, ALPN, Some(pins(h.members, h.local.node))))
     result.unwrap(quic.set_client_pins(mut h.ep, COMPUTE_ALPN, Some(pins(h.members, h.local.node))))
     // A withdrawn or changed row closes its Compute link before any request observes it.
-    for i in 0u64 .. list.len(h.links) {
-        if !compute_link_valid(h, i) {
-            close_compute(mut h, i)
-        }
-    }
+    close_invalid_compute(mut h)
     Ok(())
 }
 
@@ -325,26 +353,23 @@ fn maintain(mut h: HostLinks, now: u64) {
     if !self_allowed(h) {
         return
     }
-    for i in 0u64 .. list.len(h.links) {
-        let Some(m) = h.members.slots[i] else {
-            continue
-        }
-        if let Some(link) = h.links[i] {
+    for m in member_rows(h) {
+        if let Some(link) = fleet_link(h, m.node) {
             if std.clock.boot_ns(h.clock) < link.expires {
                 continue
             }
-            forget(mut h, i)
+            forget(mut h, m.node)
         }
         if m.node == h.local.node || m.status == Revoked || m.status == Invited || !dialer(h,
-            m.node) || now < h.retry[i] {
+            m.node) || now < retry_at(h, m.node) {
             continue
         }
-        h.retry[i] = int.saturating_add(now, RETRY_NS)
+        map.insert(mut h.retry, m.node, int.saturating_add(now, RETRY_NS))
         let mut expected: List[quic.handshake.Pin] = list.new()
         list.push(mut expected, Spki(fleet_kernel.roster.pin_digest(m.pin)))
         if let Ok(handle) = quic.connect(mut h.ep, now, fleet_kernel.roster.socket_addr(m.listen),
             "fleet", take expected, Some(identity_copy(h.identity)), transport(h.policy, None)) {
-            h.links[i] = Some(Link(handle, ready: false, verified: false,
+            map.insert(mut h.links, m.node, Link(handle, ready: false, verified: false,
                 expires: int.saturating_add(std.clock.boot_ns(h.clock),
                 fleet_kernel.health.SESSION_NS)))
         }
@@ -357,11 +382,9 @@ fn authenticated_peer(h: HostLinks, handle: quic.ConnectionHandle) -> Option[
         return None
     }
     let matched = fleet_kernel.roster.spki(bytes32)
-    for row in h.members.slots {
-        if let Some(m) = row {
-            if m.pin == matched && m.node != h.local.node && m.status != Revoked {
-                return Some(m)
-            }
+    for (_, m) in h.members.rows {
+        if m.pin == matched && m.node != h.local.node && m.status != Revoked {
+            return Some(m)
         }
     }
     None
@@ -374,25 +397,22 @@ fn accept_link(mut h: HostLinks, handle: quic.ConnectionHandle) -> bool {
     if quic.max_datagram_payload(h.ep, handle) < FLEET_PAYLOAD_MAX {
         return false
     }
-    let slot = fleet_kernel.advisory.roster_slot(m.node)
-    if let Some(link) = h.links[slot] {
+    if let Some(link) = fleet_link(h, m.node) {
         if link.handle != handle {
             return false
         }
     } else if dialer(h, m.node) {
         return false
     }
-    h.links[slot] = Some(Link(handle, ready: true, verified: false, expires: int.saturating_add(
-        std.clock.boot_ns(h.clock), fleet_kernel.health.SESSION_NS)))
+    map.insert(mut h.links, m.node, Link(handle, ready: true, verified: false,
+        expires: int.saturating_add(std.clock.boot_ns(h.clock), fleet_kernel.health.SESSION_NS)))
     true
 }
 
 /// Send CONNECTION_CLOSE and release Fleet's handles before the socket is dropped.
 pub fn shutdown(mut h: HostLinks, mut socket: UdpSocket, clock: Clock) -> Result[(),
     LinkError] waits {
-    for i in 0u64 .. list.len(h.links) {
-        forget(mut h, i)
-    }
+    forget_all(mut h)
     let mut events: List[quic.Event] = list.new()
     quic.drive(mut h.ep, clock, mut socket, mut events, host.mono_ns(clock)) ?=> |e| Network(e)
     Ok(())

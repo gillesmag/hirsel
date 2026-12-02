@@ -16,39 +16,51 @@ pub type LocalHost {
     controller: u64
 }
 
+type Seen {
+    fresh_until: u64,
+    last_heard: u64,
+    observation: Option[Observation]
+}
+
 pub opaque type Freshness {
-    fresh_until: List[u64],
-    last_heard: List[u64],
-    observations: List[Option[Observation]]
+    nodes: Map[u64, Seen]
 }
 
 pub fn empty() -> Freshness {
-    let mut last_heard: List[u64] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
-    list.fill(mut last_heard, advisory.MAX_ADVISORY_ENTRIES, 0u64)
-    let fresh_until: List[u64] = clone(last_heard)
-    let mut observations: List[Option[Observation]] = list.with_capacity(
-        advisory.MAX_ADVISORY_ENTRIES)
-    list.fill(mut observations, advisory.MAX_ADVISORY_ENTRIES, None)
-    Freshness(fresh_until: take fresh_until, last_heard: take last_heard,
-        observations: take observations)
+    Freshness(nodes: map.new())
+}
+
+fn seen(state: Freshness, node: u64) -> Seen {
+    map.get_or(state.nodes, node, Seen(fresh_until: 0, last_heard: 0, observation: None))
+}
+
+fn fresh_until(state: Freshness, node: u64) -> u64 {
+    seen(state, node).fresh_until
 }
 
 pub fn heard(mut state: Freshness, node: u64, now: u64) {
-    state.last_heard[advisory.roster_slot(node)] = now
+    let mut s = seen(state, node)
+    s.last_heard = now
+    map.insert(mut state.nodes, node, s)
 }
 
 pub fn reset_observation(mut state: Freshness, node: u64) {
-    let slot = advisory.roster_slot(node)
-    state.last_heard[slot] = 0
-    state.observations[slot] = None
+    let mut s = seen(state, node)
+    s.last_heard = 0
+    s.observation = None
+    map.insert(mut state.nodes, node, s)
+}
+
+/// Drop everything observed of a revoked node.
+pub fn forget(mut state: Freshness, node: u64) {
+    let _ = map.remove(mut state.nodes, node)
 }
 
 pub fn peer_fresh(state: Freshness, local: LocalHost, node: u64, now: u64) -> bool {
     if local.node == local.controller || node == local.controller {
         return true
     }
-    now < state.fresh_until[advisory.roster_slot(node)] && now <
-        state.fresh_until[advisory.roster_slot(local.node)]
+    now < fresh_until(state, node) && now < fresh_until(state, local.node)
 }
 
 pub fn may_rpc(members: roster.Roster, state: Freshness, local: LocalHost, node: u64, now: u64) ->
@@ -62,7 +74,7 @@ pub fn may_rpc(members: roster.Roster, state: Freshness, local: LocalHost, node:
     if me.incarnation != local.incarnation || me.status == Revoked || me.status == Invited {
         return false
     }
-    now < state.fresh_until[advisory.roster_slot(local.node)] && peer_fresh(state, local, node, now)
+    now < fresh_until(state, local.node) && peer_fresh(state, local, node, now)
 }
 
 pub fn health(members: roster.Roster, state: Freshness, local: LocalHost, node: u64, now: u64) ->
@@ -73,22 +85,21 @@ pub fn health(members: roster.Roster, state: Freshness, local: LocalHost, node: 
     if m.status == Invited || m.status == Revoked {
         return UnknownHealth
     }
-    let slot = advisory.roster_slot(node)
+    let s = seen(state, node)
     if local.node == local.controller {
         if node == local.node {
             return Healthy
         }
-        let seen = state.last_heard[slot]
-        if seen == 0 {
+        if s.last_heard == 0 {
             return UnknownHealth
         }
-        if now >= int.saturating_add(seen, 6000000000) {
+        if now >= int.saturating_add(s.last_heard, 6000000000) {
             return Suspect
         }
         return Healthy
     }
-    if now < state.fresh_until[slot] {
-        if let Some(sample) = state.observations[slot] {
+    if now < s.fresh_until {
+        if let Some(sample) = s.observation {
             return sample.state
         }
     }
@@ -99,15 +110,16 @@ pub fn observe(mut state: Freshness, node: u64, sample: Observation, authority: 
     if sample.controller_incarnation != authority {
         return
     }
-    let slot = advisory.roster_slot(node)
-    if let Some(old) = state.observations[slot] {
+    let mut s = seen(state, node)
+    if let Some(old) = s.observation {
         if old.controller_incarnation > authority || (old.controller_incarnation == authority &&
             old.stamp >= sample.stamp) {
             return
         }
     }
-    state.observations[slot] = Some(sample)
-    state.fresh_until[slot] = int.saturating_add(now, SESSION_NS)
+    s.observation = Some(sample)
+    s.fresh_until = int.saturating_add(now, SESSION_NS)
+    map.insert(mut state.nodes, node, s)
 }
 
 pub fn observation(members: roster.Roster, state: Freshness, local: LocalHost, node: u64,

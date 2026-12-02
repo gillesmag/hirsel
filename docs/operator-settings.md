@@ -1912,6 +1912,12 @@ Fleet binds this `quic.RetryPolicy` when opening host links. Defaults to Above h
 
 Fleet binds this `u16` when opening host links. Defaults to 1,280 bytes. A value outside QUIC's 1,200 through 65,527 bytes refuses with Mtu.
 
+<a id="host-fleet-transport-members"></a>
+
+## `host.fleet.transport.members`
+
+Fleet binds this `u32` when opening host links. Defaults to 64 live roster members, this host included. Revoked members do not count. The connections limit must fund a Fleet and a Compute link to every other member, and each incoming Compute link may use 1/(members - 1) of the Compute ingress rate. On the controller, an invitation past it refuses with Full. Values below 2 refuse with Members.
+
 <a id="fleet-bucket-endpoint"></a>
 
 ## `fleet.bucket.endpoint`

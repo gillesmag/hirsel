@@ -219,8 +219,11 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     let Ok(take known) = host_links.load(db, cell) else {
         return Error(refuse(err, "control", "cannot read the roster", 74u8))
     }
+    let Ok(members) = host_links.member_bound(host_links.transport_defaults()) else {
+        return Error(refuse(err, "control", "cannot bind the Fleet transport settings", 70u8))
+    }
     if fleet_kernel.roster.lookup(known, node) == None {
-        if let Error(_) = host_links.commit(mut db, cell, Invite(node: node, pin: pin,
+        if let Error(_) = host_links.commit(mut db, cell, members, Invite(node: node, pin: pin,
             listen: fleet_kernel.roster.listen_addr(listen), compute_egress_bps: None,
             compute_ingress_bps: None)) {
             return Error(refuse(err, "control", "the roster refuses this node number", 65u8))

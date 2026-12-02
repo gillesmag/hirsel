@@ -543,7 +543,7 @@ decoder.
   Fleet authority through the transport (COMP-1).
 - **Connection table.** A host holds at most one Compute link per roster peer. The
   endpoint's connection limit must fund one Fleet link and one Compute link for every
-  other roster slot. A host whose limit cannot do so refuses to open Compute links.
+  other live member that `host.fleet.transport.members` admits. A host whose limit cannot do so refuses to open Compute links.
 
 ### Streams and frames
 
@@ -571,9 +571,9 @@ close) are committed like control packets.
 
 Each enrolled host declares two rates in its enrollment record: `compute_egress_bps`
 and `compute_ingress_bps`. They are Compute's shares of the host's uplink and downlink.
-Write `E_s` for the sender's egress rate, `I_d` for the receiver's ingress rate, and
-`share_d = I_d / (roster_slots - 1)` for the part of `I_d` that one incoming link may
-use.
+Write `E_s` for the sender's egress rate, `I_d` for the receiver's ingress rate, `M` for
+the live member bound `host.fleet.transport.members`, and `share_d = I_d / (M - 1)` for
+the part of `I_d` that one incoming link may use.
 
 - **Burst cap.** The largest burst on the link from `s` to `d` is
 

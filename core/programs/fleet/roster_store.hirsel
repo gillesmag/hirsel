@@ -28,12 +28,12 @@ pub fn load(db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster]) -> Resul
     }
 }
 
-fn edit(mut r: fleet_kernel.roster.Roster, change: Change) -> Result[fleet_kernel.roster.Member,
-    fleet_kernel.roster.RosterError] {
+fn edit(mut r: fleet_kernel.roster.Roster, members: u64, change: Change) -> Result[
+    fleet_kernel.roster.Member, fleet_kernel.roster.RosterError] {
     match change {
         Invite(node: node, pin: pin, listen: at, compute_egress_bps: egress,
-            compute_ingress_bps: ingress) => fleet_kernel.roster.enroll(mut r, node, pin, at,
-            egress, ingress),
+            compute_ingress_bps: ingress) => fleet_kernel.roster.enroll(mut r, members, node, pin,
+            at, egress, ingress),
         Admit(req) => fleet_kernel.roster.join(mut r, req.node, req.incarnation, req.pin),
         SetDrain(node, value) => fleet_kernel.roster.drain(mut r, node, value),
         Revoke(node) => fleet_kernel.roster.revoke(mut r, node),
@@ -41,11 +41,12 @@ fn edit(mut r: fleet_kernel.roster.Roster, change: Change) -> Result[fleet_kerne
 }
 
 /// Publish the row only after Store has committed the admission or operator change.
-pub fn commit(mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster], change: Change) ->
-    Result[fleet_kernel.roster.Member, fleet_kernel.roster.RosterError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(cell), store.copy_env(change)), fn(mut tx,
-        input) -> Result[Result[fleet_kernel.roster.Member, fleet_kernel.roster.RosterError],
-        store.Error] {
+/// An invitation is refused with Full while `members` live rows are enrolled.
+pub fn commit(mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster], members: u64,
+    change: Change) -> Result[fleet_kernel.roster.Member, fleet_kernel.roster.RosterError] waits {
+    let ran = store.run(mut db, None, (store.copy_env(cell), store.copy_env(change), members), fn(
+        mut tx, input) -> Result[Result[fleet_kernel.roster.Member,
+        fleet_kernel.roster.RosterError], store.Error] {
         let old = store.cell_fetch(tx, input.0)?
         let mut r = match take old {
             Some(take present) => take present,
@@ -58,7 +59,7 @@ pub fn commit(mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster], ch
             Revoke(n) => n,
         }
         let before = fleet_kernel.roster.lookup(r, node)
-        let result = edit(mut r, input.1)
+        let result = edit(mut r, input.2, input.1)
         if let Ok(m) = result {
             if before != Some(m) {
                 store.cell_set(mut tx, input.0, r)?

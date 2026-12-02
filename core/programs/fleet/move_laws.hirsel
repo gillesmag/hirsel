@@ -149,13 +149,13 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
     let table = result.unwrap(live.control_declare(mut decl))
     let sent = result.unwrap(live.delivery_declare(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
-    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 0, pin: result.unwrap(
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 0, pin: result.unwrap(
         host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0),
         compute_egress_bps: None, compute_ingress_bps: None)))
-    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 1, pin: result.unwrap(
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 1, pin: result.unwrap(
         host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(a1),
         compute_egress_bps: None, compute_ingress_bps: None)))
-    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 2, pin: result.unwrap(
         host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(a2),
         compute_egress_bps: None, compute_ingress_bps: None)))
     let mut root = test_host(clock, random, 0, 5, take k0, take s0, result.unwrap(host_links.load(
@@ -192,8 +192,7 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
         port: at.port, key: take key, bucket: take bucket, replies: list.new(), nonce: 0,
         pump_moves: true, offline1: false, spare_key: take spare_key, initial: take initial)
     let reported = host.mono_ns(clock)
-    while cl.control.witness[fleet_kernel.advisory.roster_slot(1)] == None ||
-        cl.control.witness[fleet_kernel.advisory.roster_slot(2)] == None {
+    while !map.contains(cl.control.witness, 1) || !map.contains(cl.control.witness, 2) {
         move_step(mut cl, clock, random)
         check_time(clock, reported, "workers did not report their slots")
     }
@@ -630,8 +629,7 @@ fn fleet_move_under_started_controller(network: Net, clock: Clock, random: Rando
         barrier_window_ms: None), Some(live.FleetBucket(net: network, bucket: fleet_root(
         take endpoint), access: "AKIAFLEETMOVE", key: secret.share(cl.key))), tasks, clock, random))
     let reported = host.mono_ns(clock)
-    while cl.control.witness[fleet_kernel.advisory.roster_slot(1)] == None ||
-        cl.control.witness[fleet_kernel.advisory.roster_slot(2)] == None {
+    while !map.contains(cl.control.witness, 1) || !map.contains(cl.control.witness, 2) {
         move_step(mut cl, clock, random)
         check_time(clock, reported, "workers did not report their slots")
     }

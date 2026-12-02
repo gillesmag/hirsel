@@ -1,5 +1,6 @@
 // One durable Fleet controller serializes edits. A row revision orders committed
-// updates for its slot, including the terminal revocation. Pins and IDs are never reused.
+// updates for its node, including the terminal revocation. Pins and IDs are never reused:
+// a revoked row stays as a tombstone under its node but no longer counts as a member.
 pub type Status: codec + key + send = Invited | Serving | Draining | Revoked
 
 pub type Pin: codec + key + send {
@@ -63,7 +64,7 @@ pub type Member: codec + key + send {
 }
 
 pub type Roster: codec + send {
-    slots: List[Option[Member]]
+    rows: Map[u64, Member]
 }
 
 pub type RosterError: codec + send =
@@ -77,29 +78,32 @@ pub type RosterError: codec + send =
     | Storage
 
 pub fn empty() -> Roster {
-    let mut slots: List[Option[Member]] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
-    list.fill(mut slots, advisory.MAX_ADVISORY_ENTRIES, None)
-    Roster(slots: take slots)
+    Roster(rows: map.new())
 }
 
 pub fn lookup(r: Roster, node: u64) -> Option[Member] {
-    if let Some(m) = r.slots[advisory.roster_slot(node)] {
-        if m.node == node {
-            return Some(m)
+    option.copied(map.get(r.rows, node))
+}
+
+/// The rows that are not revoked. Tombstones never count against a member bound.
+pub fn live(r: Roster) -> u64 {
+    let mut n = 0u64
+    for (_, m) in r.rows {
+        if m.status != Revoked {
+            n += 1
         }
     }
-    None
+    n
 }
 
 // Called with controller-authenticated rows only. Equal revisions must name the
 // same commit. A conflicting enrollment cannot evict a live row or a tombstone.
 pub fn apply(mut r: Roster, m: Member) -> Result[(), RosterError] {
-    let slot = advisory.roster_slot(m.node)
     if m.revision == 0 || m.listen.port == 0 {
         return Error(Conflict)
     }
-    if let Some(old) = r.slots[slot] {
-        if old.node != m.node || old.pin != m.pin {
+    if let Some(old) = lookup(r, m.node) {
+        if old.pin != m.pin {
             return Error(Conflict)
         }
         if old.revision > m.revision || old == m {
@@ -109,22 +113,28 @@ pub fn apply(mut r: Roster, m: Member) -> Result[(), RosterError] {
             return Error(Conflict)
         }
     } else {
-        for row in r.slots {
-            if let Some(other) = row {
-                if other.pin == m.pin {
-                    return Error(Conflict)
-                }
+        for (_, other) in r.rows {
+            if other.pin == m.pin {
+                return Error(Conflict)
             }
         }
     }
-    r.slots[slot] = Some(m)
+    map.insert(mut r.rows, m.node, m)
     Ok(())
 }
 
-/// Operator enrollment binds the pinned key to its node before any network join.
-pub fn enroll(mut r: Roster, node: u64, pin: Pin, listen: Listen, compute_egress_bps: Option[u64],
-    compute_ingress_bps: Option[u64]) -> Result[Member, RosterError] {
-    if let Some(_) = r.slots[advisory.roster_slot(node)] {
+/// Operator enrollment binds the pinned key to a new node before any network join.
+/// A known node, revoked or not, is never enrolled again; `members` bounds the live rows.
+pub fn enroll(mut r: Roster, members: u64, node: u64, pin: Pin, listen: Listen,
+    compute_egress_bps: Option[u64], compute_ingress_bps: Option[u64]) -> Result[Member,
+    RosterError] {
+    if let Some(old) = lookup(r, node) {
+        if old.status == Revoked {
+            return Error(Removed)
+        }
+        return Error(Conflict)
+    }
+    if live(r) >= members {
         return Error(Full)
     }
     let m = Member(node, incarnation: 0, pin, listen, revision: 1, status: Invited,

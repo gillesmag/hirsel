@@ -5,9 +5,9 @@ fn roster_reordered_revocation() -> Result[(), ()] {
     let mut r = roster.empty()
     let a = roster.listen_addr(std.net.localhost(9101))
     let pin = roster.spki([1u8; 32])
-    let permitted = result.unwrap(roster.enroll(mut r, 1, pin, a, Some(1000000000), Some(
+    let permitted = result.unwrap(roster.enroll(mut r, 64, 1, pin, a, Some(1000000000), Some(
         2000000000)))
-    if let Ok(_) = roster.enroll(mut r, 2, pin, a, None, None) {
+    if let Ok(_) = roster.enroll(mut r, 64, 2, pin, a, None, None) {
         fail("one pin enrolled under two node identities")
     }
     let joined = result.unwrap(roster.join(mut r, 1, 5, pin))
@@ -43,7 +43,7 @@ fn check_health_boundaries(addr: roster.Listen) {
     let mut members = roster.empty()
     for node in 1u64 .. 4 {
         let pin = roster.Pin(a: node, b: 0, c: 0, d: 0)
-        let _ = result.unwrap(roster.enroll(mut members, node, pin, addr, None, None))
+        let _ = result.unwrap(roster.enroll(mut members, 64, node, pin, addr, None, None))
         let _ = result.unwrap(roster.join(mut members, node, 1, pin))
     }
     let controller = health.LocalHost(node: 1, incarnation: 1, controller: 1)
@@ -82,4 +82,38 @@ fn check_health_boundaries(addr: roster.Listen) {
     if health.health(members, state, follower, 3, expired_at - 1) != UnknownHealth {
         fail("revocation must hide a still-fresh observation")
     }
+}
+
+/// bug: A roster of 64 slots keyed by `node % 64` refuses node 65 while node 1 holds its slot, and a revoked tombstone holds its slot forever, so a Fleet enrolls at most 64 hosts in its lifetime.
+/// oracle: Hand-derived from a bound of 64 live members: enrolling and revoking 100 distinct hosts in turn never holds more than one live row, so each enrollment succeeds; 64 live rows refuse a 65th with Full until one is revoked; a revoked node stays revoked (FLT-3).
+@test
+fn roster_enrolls_past_64_distinct_hosts() -> Result[(), ()] {
+    let a = roster.listen_addr(std.net.localhost(9101))
+    let mut r = roster.empty()
+    for node in 1u64 .. 101 {
+        let pin = roster.Pin(a: node, b: 0, c: 0, d: 0)
+        let _ = result.unwrap(roster.enroll(mut r, 64, node, pin, a, None, None))
+        let _ = result.unwrap(roster.revoke(mut r, node))
+    }
+    if let Error(Removed) = roster.enroll(mut r, 64, 1, roster.Pin(a: 1000, b: 0, c: 0, d: 0), a,
+        None, None) {} else {
+        fail("a revoked node must not enroll again")
+    }
+    for node in 200u64 .. 264 {
+        let pin = roster.Pin(a: node, b: 0, c: 0, d: 0)
+        let _ = result.unwrap(roster.enroll(mut r, 64, node, pin, a, None, None))
+    }
+    let late = roster.Pin(a: 264, b: 0, c: 0, d: 0)
+    if let Error(Full) = roster.enroll(mut r, 64, 264, late, a, None, None) {} else {
+        fail("a 65th live member must be refused")
+    }
+    let _ = result.unwrap(roster.revoke(mut r, 200))
+    let joined = result.unwrap(roster.enroll(mut r, 64, 264, late, a, None, None))
+    let Some(first) = roster.lookup(r, 200) else {
+        fail("node 200 lost its row")
+    }
+    if roster.lookup(r, 264) != Some(joined) || first.node != 200 || first.status != Revoked {
+        fail("nodes 200 and 264 must keep their own rows")
+    }
+    Ok(())
 }

@@ -25,6 +25,8 @@ const FLEET_PAYLOAD_MAX: u64 = RPC_BODY_MAX + 4 * 8 + 2 * 4
 // ride on it; the peer that does not dial answers it once.
 type Body: codec + send =
     Join
+    // The controller answers with the row of the lowest node above this one, or of the
+    // lowest node when none is above it.
     | Fetch(u64)
     | Row(fleet_kernel.roster.Member, fleet_kernel.health.Observation)
     | Rpc(nonce: u64, data: Bytes)
@@ -55,7 +57,7 @@ fn transmit(mut h: HostLinks, dst: u64, take body: Body) -> Result[(), LinkError
     if !self_allowed(h) || !connected(h, dst) {
         return Error(NotConnected)
     }
-    let Some(link) = h.links[fleet_kernel.advisory.roster_slot(dst)] else {
+    let Some(link) = fleet_link(h, dst) else {
         return Error(NotConnected)
     }
     let co: std.codec.Codec[Envelope] = std.codec.of()
@@ -118,7 +120,7 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
     let Some(m) = authenticated_peer(h, handle) else {
         return
     }
-    let Some(link) = h.links[fleet_kernel.advisory.roster_slot(m.node)] else {
+    let Some(link) = fleet_link(h, m.node) else {
         return
     }
     if std.clock.boot_ns(h.clock) >= link.expires || !link.ready || link.handle != handle ||
@@ -131,12 +133,14 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
     }
     if msg.node != m.node || msg.incarnation == 0 {
         list.push(mut out, Refused(WrongIdentity))
-        forget(mut h, fleet_kernel.advisory.roster_slot(m.node))
+        forget(mut h, m.node)
         return
     }
     if msg.incarnation == m.incarnation {
-        if let Some(mut live) = h.links[fleet_kernel.advisory.roster_slot(m.node)] {
+        if let Some(found) = fleet_link(h, m.node) {
+            let mut live = found
             live.verified = true
+            map.insert(mut h.links, m.node, live)
         }
     }
     if let Join = msg.body {
@@ -144,7 +148,7 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
             if msg.incarnation < m.incarnation {
                 list.push(mut out, Refused(Stale))
                 quic.close(mut h.ep, handle, 3, b"stale incarnation")
-                h.links[fleet_kernel.advisory.roster_slot(m.node)] = None
+                let _ = map.remove(mut h.links, m.node)
             } else {
                 list.push(mut out, Admission(JoinRequest(node: m.node, incarnation: msg.incarnation,
                     pin: m.pin)))
@@ -157,6 +161,7 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
             m.node && row.pin == m.pin && row.incarnation == msg.incarnation && msg.incarnation >
             m.incarnation)) {
             if let Ok(()) = install(mut h, row) {
+                h.cursor = row.node
                 if member(h, row.node) == Some(row) {
                     observe(mut h, row.node, sample, msg.incarnation)
                 }
@@ -172,9 +177,9 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
     let Envelope(body: take body, ..) = take msg
     match take body {
         Row(_, _) => (),
-        Fetch(slot) => {
-            if h.local.node == h.local.controller && slot < list.len(h.members.slots) {
-                if let Some(row) = h.members.slots[slot] {
+        Fetch(after) => {
+            if h.local.node == h.local.controller {
+                if let Some(row) = row_after(h, after) {
                     send_row(mut h, m.node, row)
                 }
             }
@@ -217,6 +222,32 @@ pub fn admit(mut h: HostLinks, mut db: store.Db, cell: store.Cell[fleet_kernel.r
     Ok(row)
 }
 
+// The row of the lowest node above `after`, wrapping to the lowest node.
+fn row_after(h: HostLinks, after: u64) -> Option[fleet_kernel.roster.Member] {
+    let mut next: Option[fleet_kernel.roster.Member] = None
+    let mut lowest: Option[fleet_kernel.roster.Member] = None
+    for (_, m) in h.members.rows {
+        let below_next = match next {
+            Some(n) => m.node < n.node,
+            None => true,
+        }
+        if m.node > after && below_next {
+            next = Some(m)
+        }
+        let below_lowest = match lowest {
+            Some(n) => m.node < n.node,
+            None => true,
+        }
+        if below_lowest {
+            lowest = Some(m)
+        }
+    }
+    match next {
+        Some(m) => Some(m),
+        None => lowest,
+    }
+}
+
 fn sync_rows(mut h: HostLinks, now: u64) {
     if h.local.node == h.local.controller || now < h.sync_after || !connected(h,
         h.local.controller) {
@@ -227,9 +258,7 @@ fn sync_rows(mut h: HostLinks, now: u64) {
         if m.incarnation == h.local.incarnation && (m.status == Serving || m.status == Draining) {
             let cursor = h.cursor
             let controller = h.local.controller
-            if let Ok(()) = transmit(mut h, controller, Fetch(cursor)) {
-                h.cursor = (h.cursor + 1) % fleet_kernel.advisory.MAX_ADVISORY_ENTRIES
-            }
+            let _ = transmit(mut h, controller, Fetch(cursor))
             return
         }
     }
@@ -272,21 +301,23 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
                 }
             },
             Closed(c, why) => {
-                if let Some(_) = compute_slot(h, c) {
+                if let Some(_) = compute_node(h, c) {
                     continue
                 }
                 if let Refused(Pin) = why {
                     list.push(mut out, Refused(NotPinned))
                 }
-                for i in 0u64 .. list.len(h.links) {
-                    if let Some(link) = h.links[i] {
-                        if link.handle == c {
-                            h.links[i] = None
-                            h.retry[i] = int.saturating_add(at, RETRY_NS)
-                            close_compute(mut h, i)
-                            break
-                        }
+                let mut closed: Option[u64] = None
+                for (node, link) in h.links {
+                    if link.handle == c {
+                        closed = Some(node)
+                        break
                     }
+                }
+                if let Some(node) = closed {
+                    let _ = map.remove(mut h.links, node)
+                    map.insert(mut h.retry, node, int.saturating_add(at, RETRY_NS))
+                    close_compute(mut h, node)
                 }
             },
             Datagram(c, packet) => receive_frame(mut h, c, packet, mut out),
@@ -305,7 +336,7 @@ pub fn configure(mut h: HostLinks, mut db: store.Db, cell: store.Cell[fleet_kern
     if h.local.node != h.local.controller {
         return Error(NotPinned)
     }
-    let row = commit(mut db, cell, change)?
+    let row = commit(mut db, cell, h.policy.members, change)?
     install(mut h, row)?
     Ok(row)
 }
