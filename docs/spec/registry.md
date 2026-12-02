@@ -252,9 +252,10 @@ The scope's spelling selects its channels. There is no reserved list.
   signing list records `signing`; **a match found only in a login list records `login` in the
   evidence**, and the client reports the warning `login-key-proof`.
 
-**Forge profiles are data.** A forge profile row is operator configuration with the fields
-`host`, `kind`, `api_base`, an `oidc` that is null or `{issuer, max_token_s}`, and an optional
-`org_credential` filename under the registry configuration directory. `kind` is one of
+**Forge profiles are data.** A `RegistryDeploy.forges` record names the forge `host`, `kind`
+and `api_base`, with the pinned `issuer`, `jwks_url` and `algorithm` for OIDC. It can set
+`max_token_s` and name an `org_credential` file under the registry configuration directory.
+`kind` is one of
 `github`, `gitlab` or `forgejo` (which also covers Gitea), and fixes
 the URL shapes and JSON field names in one exhaustive match. The account record classifies
 TENANT as a user or an organization or group and supplies its numeric ID.
@@ -771,6 +772,21 @@ The origin omits that header when purge is unset. Verified use requires the comp
 described below. Requests carrying `Authorization` or session headers, `POST` responses,
 `Set-Cookie` responses, `410` takedowns, and errors are forced `Cache-Control: no-store` (and
 `Cloudflare-CDN-Cache-Control: no-store`).
+
+**Deployment configuration.** The writer and Directory tools read the named-field
+`RegistryDeploy` JSON object in `registry.json`. The `trust` record pins the origin and
+release, status and legal keys. Its `witness` is either the JSON string `"Preview"` or a
+`"Witnessed"` object whose payload has exactly two named endpoints, `first` and `second`.
+Each endpoint carries a verifier `key` and an HTTPS `url`. Witnesses must have distinct
+operators, public keys and URLs. The parser accepts JSON whitespace and refuses positional
+deployment arrays, unknown fields and extra witness entries. Ports including `writer_port`
+are unsigned 16-bit JSON numbers.
+
+`storage` names the registry and snapshot buckets and their shared generation prefix. The
+Directory gets its pins and the writer's port from the deployment file. The supervisor
+supplies the local projection size and selects public reads for the release Machine.
+The installed CLI embeds the public deployment's trust pins. The image build derives
+the static enrollment document's origin and scope from the same trust record.
 
 **Edge ingress.** The deployment ingress proxy (`deploy/pkg/nginx.conf`) serves registry traffic
 only over the private Cloudflare Tunnel Unix socket (`unix:/run/registry-tunnel/origin.sock`),

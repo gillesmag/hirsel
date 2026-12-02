@@ -6,6 +6,7 @@ use crate::registry_verify::notes::{Log, Trust, Witnesses};
 use crate::registry_verify::{Hash, decode_base64};
 use hirsel_config_schema::launch::{self as settings, Assignments, Number};
 use hirsel_config_schema::user_v1::{self, Prefix, Quorum};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,7 +19,7 @@ pub struct Route {
     legal: Hash,
     digest: Hash,
     /// The pinned witness operators' names; none for a preview route (quorum 0).
-    witnesses: Vec<String>,
+    witnesses: Option<[String; 2]>,
 }
 
 impl Route {
@@ -42,11 +43,11 @@ impl Route {
     }
 
     pub fn preview(&self) -> bool {
-        self.witnesses.is_empty()
+        self.witnesses.is_none()
     }
 
     pub fn witnesses(&self) -> &[String] {
-        &self.witnesses
+        self.witnesses.as_ref().map_or(&[], |pair| pair.as_slice())
     }
 }
 
@@ -56,59 +57,93 @@ struct Pin {
     release_key: String,
     status_key: String,
     legal_key: String,
-    witness_keys: Vec<String>,
-    quorum: u8,
+    quorum: Quorum,
 }
 
-/// The public origin's deployed discovery document, the one source of the
-/// built-in `Global` route's pins.
-const PUBLIC: &str = include_str!("../../../deploy/pkg/config/discovery.json");
+/// The public image and the built-in route read pins from the same deployment.
+const PUBLIC: &str = include_str!("../../../deploy/pkg/config/registry.json");
+
+#[derive(Deserialize)]
+struct RegistryDeploy {
+    trust: TrustSpec,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrustSpec {
+    origin: String,
+    release_key: String,
+    status_key: String,
+    legal_key: String,
+    witness: WitnessPolicy,
+}
+
+#[derive(Deserialize)]
+enum WitnessPolicy {
+    Preview,
+    Witnessed(WitnessPair),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WitnessPair {
+    first: WitnessEndpoint,
+    second: WitnessEndpoint,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WitnessEndpoint {
+    key: String,
+    url: String,
+}
 
 impl Pin {
-    /// The built-in `Global` route: the public origin with its shipped log
-    /// and legal keys, under the deployed quorum (`preview` is quorum 0).
-    fn public() -> Self {
-        #[derive(serde::Deserialize)]
-        struct Discovery {
-            origin: String,
-            release_key: String,
-            status_key: String,
-            legal_key: String,
-            mode: String,
-            witness_keys: Vec<String>,
-        }
-        let discovery: Discovery =
-            serde_json::from_str(PUBLIC).expect("the shipped discovery document decodes");
-        let quorum = match discovery.mode.as_str() {
-            "preview" => 0,
-            "witnessed" => 2,
-            mode => panic!("the shipped discovery document has unknown mode {mode:?}"),
+    fn public(raw: &str) -> Result<Self, String> {
+        let RegistryDeploy { trust } = serde_json::from_str(raw)
+            .map_err(|error| format!("invalid built-in registry deployment: {error}"))?;
+        let quorum = match trust.witness {
+            WitnessPolicy::Preview => Quorum::Preview,
+            WitnessPolicy::Witnessed(WitnessPair { first, second }) => {
+                let https = |url: &str| {
+                    url.starts_with("https://")
+                        && !url.contains(['@', '#', '?'])
+                        && url
+                            .parse::<ureq::http::Uri>()
+                            .ok()
+                            .is_some_and(|uri| uri.host().is_some_and(|host| !host.is_empty()))
+                };
+                if !https(&first.url) || !https(&second.url) || first.url == second.url {
+                    return Err("invalid or duplicate built-in witness URL".into());
+                }
+                Quorum::Witnessed {
+                    first: first.key,
+                    second: second.key,
+                }
+            }
         };
-        Self {
+        Ok(Self {
             prefix: String::new(),
-            url: discovery.origin,
-            release_key: discovery.release_key,
-            status_key: discovery.status_key,
-            legal_key: discovery.legal_key,
-            witness_keys: discovery.witness_keys,
+            url: trust.origin,
+            release_key: trust.release_key,
+            status_key: trust.status_key,
+            legal_key: trust.legal_key,
             quorum,
-        }
+        })
     }
 
-    fn trust(&mut self, origin: Origin, freshness: u64) -> Result<Route, String> {
-        self.witness_keys.sort_unstable();
+    fn trust(&self, origin: Origin, freshness: u64) -> Result<Route, String> {
         let operator = |key: &str| {
             key.split_once('+')
                 .map_or("", |(name, _)| name.split('/').next().unwrap_or(""))
                 .to_ascii_lowercase()
         };
-        let operators = match (self.quorum, self.witness_keys.as_slice()) {
-            (0, []) => None,
-            (2, [a, b]) => Some([(operator(a), a), (operator(b), b)]),
-            _ => {
-                return Err(
-                    "expected quorum 2 with two witnesses, or preview quorum 0 with none".into(),
-                );
+        let operators = match &self.quorum {
+            Quorum::Preview => None,
+            Quorum::Witnessed { first, second } => {
+                let mut keys = [first.as_str(), second.as_str()];
+                keys.sort_unstable();
+                Some(keys.map(|key| (operator(key), key)))
             }
         };
         let trust = |log, key| {
@@ -126,14 +161,15 @@ impl Pin {
             .ok_or("legal-key must be a base64 Ed25519 public key")?;
         let mut digest = Sha256::new();
         digest.update(b"hirsel.registry-trust.v1");
-        for field in [&self.release_key, &self.status_key, &self.legal_key]
+        let keys = operators.iter().flatten().map(|(_, key)| *key);
+        for field in [self.release_key.as_str(), &self.status_key, &self.legal_key]
             .into_iter()
-            .chain(&self.witness_keys)
+            .chain(keys)
         {
             digest.update((field.len() as u64).to_be_bytes());
             digest.update(field);
         }
-        digest.update([self.quorum]);
+        digest.update([if operators.is_some() { 2 } else { 0 }]);
         let digest = digest.finalize().into();
         Ok(Route {
             origin,
@@ -141,11 +177,7 @@ impl Pin {
             status: status.in_namespace(digest),
             legal,
             digest,
-            witnesses: operators
-                .iter()
-                .flatten()
-                .map(|(name, _)| name.clone())
-                .collect(),
+            witnesses: operators.map(|pair| pair.map(|(name, _)| name)),
         })
     }
 }
@@ -235,27 +267,22 @@ impl Routes {
                 }
                 other => return Err(format!("invalid registry prefix {other:?}")),
             };
-            let (quorum, witness_keys) = match row.quorum {
-                Quorum::Preview => (0, vec![]),
-                Quorum::Witnessed { first, second } => (2, vec![first, second]),
-            };
             pins.push(Pin {
                 prefix,
                 url: row.url,
                 release_key: row.release_key,
                 status_key: row.status_key,
                 legal_key: row.legal_key,
-                witness_keys,
-                quorum,
+                quorum: row.quorum,
             });
         }
         // A user `Global` row replaces the built-in one; longer prefixes win either way.
         if !pins.iter().any(|pin| pin.prefix.is_empty()) {
-            pins.push(Pin::public());
+            pins.push(Pin::public(PUBLIC)?);
         }
         let mut routes = BTreeMap::new();
         let mut origins = BTreeMap::<Origin, Arc<Route>>::new();
-        for mut pin in pins {
+        for pin in pins {
             if routes.contains_key(&pin.prefix) {
                 return Err(format!("duplicate registry prefix {:?}", pin.prefix));
             }
@@ -322,5 +349,68 @@ impl Routes {
             ));
         }
         Ok(selected)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn public_with(witness: Value) -> Result<Route, String> {
+        let mut deploy: Value = serde_json::from_str(PUBLIC).unwrap();
+        deploy["trust"]["witness"] = witness;
+        let text = serde_json::to_string_pretty(&deploy).unwrap() + "\n";
+        let pin = Pin::public(&text)?;
+        pin.trust(Origin::parse(&pin.url)?, 86_400)
+    }
+
+    fn witness(operator: &str, key: u8, url: &str) -> Value {
+        let name = format!("{operator}/witness");
+        let mut raw = [key; 33];
+        raw[0] = 4;
+        let id = Sha256::new()
+            .chain_update(&name)
+            .chain_update(b"\n")
+            .chain_update(raw)
+            .finalize();
+        let short = u32::from_be_bytes(id[..4].try_into().unwrap());
+        use base64::Engine;
+        let encoded = base64::prelude::BASE64_STANDARD.encode(raw);
+        json!({"key": format!("{name}+{short:08x}+{encoded}"), "url": url})
+    }
+
+    #[test]
+    fn deployed_witness_policy_is_closed_and_order_independent() {
+        let first = witness("first.example", 4, "https://first.example/witness");
+        let second = witness("second.example", 5, "https://second.example/witness");
+        let pair = |a: &Value, b: &Value| json!({"Witnessed": {"first": a, "second": b}});
+        let forward = public_with(pair(&first, &second)).unwrap();
+        let reverse = public_with(pair(&second, &first)).unwrap();
+        assert_eq!(forward.witnesses(), ["first.example", "second.example"]);
+        assert_eq!(forward.trust_digest(), reverse.trust_digest());
+        assert_ne!(
+            forward.trust_digest(),
+            public_with(json!("Preview")).unwrap().trust_digest()
+        );
+
+        for invalid in [
+            json!("Unknown"),
+            json!({"Preview": [first]}),
+            json!({"Witnessed": {"first": first}}),
+            json!({"Witnessed": {"first": first, "second": second, "third": first}}),
+            pair(&first, &first),
+            pair(
+                &first,
+                &witness("FIRST.example", 6, "https://third.example"),
+            ),
+            pair(
+                &first,
+                &witness("third.example", 4, "https://third.example"),
+            ),
+        ] {
+            assert!(public_with(invalid.clone()).is_err(), "{invalid}");
+        }
+        assert!(Pin::public(r#"["https://pkg.hirsel.ai","legal","release","status","preview",[],[],[],"8111",[],[],[]]"#).is_err());
     }
 }

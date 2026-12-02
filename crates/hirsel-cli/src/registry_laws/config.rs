@@ -30,28 +30,29 @@ pub(super) fn route_row(prefix: &str, authority: &str, preview: bool, legal: u8)
     )
 }
 
-/// The deployed discovery document: the oracle for the built-in route's pins.
-const DISCOVERY: &str = include_str!("../../../../deploy/pkg/config/discovery.json");
+/// The source of the deployed trust pins and the built-in route.
+const DEPLOY: &str = include_str!("../../../../deploy/pkg/config/registry.json");
 
-/// A user `Global` row carrying the deployed discovery document's pins.
-fn discovery_row() -> String {
-    let discovery: serde_json::Value = serde_json::from_str(DISCOVERY).unwrap();
-    assert_eq!(discovery["mode"], "preview");
+/// A user `Global` row carrying the deployed trust pins.
+fn deployed_row() -> String {
+    let deploy: serde_json::Value = serde_json::from_str(DEPLOY).unwrap();
+    let trust = &deploy["trust"];
+    assert_eq!(trust["witness"], "Preview");
     format!(
         "Route(prefix: Global, url: {:?}, release_key: {:?}, status_key: {:?}, legal_key: {:?}, quorum: Preview),",
-        discovery["origin"].as_str().unwrap(),
-        discovery["release_key"].as_str().unwrap(),
-        discovery["status_key"].as_str().unwrap(),
-        discovery["legal_key"].as_str().unwrap(),
+        trust["origin"].as_str().unwrap(),
+        trust["release_key"].as_str().unwrap(),
+        trust["status_key"].as_str().unwrap(),
+        trust["legal_key"].as_str().unwrap(),
     )
 }
 
 pub(super) fn route_checks() {
     // Bug: a fresh install has no route to the public registry, or ships pins
-    // that differ from the deployed discovery document.
+    // that differ from the deployment config.
     let builtin = parse_routes(&routes("")).unwrap();
     let builtin = builtin.for_name(TARGET).unwrap();
-    let deployed = parse_routes(&routes(&discovery_row())).unwrap();
+    let deployed = parse_routes(&routes(&deployed_row())).unwrap();
     let deployed = deployed.for_name(TARGET).unwrap();
     assert_eq!(builtin.origin().to_string(), "https://pkg.hirsel.ai");
     assert!(builtin.preview());
