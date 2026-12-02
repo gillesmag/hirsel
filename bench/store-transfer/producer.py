@@ -430,18 +430,28 @@ def produce(args):
     place = build_place(args, instrumented, linker=cost_linker(args, instrumented))
     client_js = build_client(args, place, instrumented)
     resolved = write_symbols(place, out / "symbols.json")
-    counts, _unused, oracle = run_cohort(args, out / "counts", place, instrumented / "store",
-                                         client_js, resolved["counts"], costs=instrumented / "costs.bin")
+    counts, _unused, counts_oracle = run_cohort(args, out / "counts", place, instrumented / "store",
+                                                client_js, resolved["counts"], costs=instrumented / "costs.bin")
     place = build_place(args, out)
     client_js = build_client(args, place, out)
     instructions = None
+    measure_oracle = None
+    measure_error = None
     try:
-        _counts, instructions, oracle = run_cohort(args, out / "measure", place, out / "store",
-                                                   client_js, None, measure_instructions=True)
+        _counts, instructions, measure_oracle = run_cohort(args, out / "measure", place, out / "store",
+                                                           client_js, None, measure_instructions=True)
     except (OSError, RuntimeError, ValueError) as problem:
-        (out / "perf-error.log").write_text(str(problem) + "\n")
+        measure_error = str(problem)
+        (out / "perf-error.log").write_text(measure_error + "\n")
     result = evidence(args, counts, instructions, resolved)
-    result["producer"].update(acks=oracle["acks"], balances_sha256=oracle["balances_sha256"])
+    if measure_error is not None:
+        result["status"] = "failed"
+        cause = f"measure cohort failed: {measure_error}"
+        result["reason"] = f"{result['reason']}; {cause}" if result.get("reason") else cause
+    if measure_oracle is not None:
+        result["producer"].update(acks=measure_oracle["acks"], balances_sha256=measure_oracle["balances_sha256"])
+    else:
+        result["producer"]["counts_oracle"] = counts_oracle
     text = json.dumps(result, indent=2) + "\n"
     (out / "transfer-body.json").write_text(text)
     print(text, end="")

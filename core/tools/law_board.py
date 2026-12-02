@@ -265,7 +265,8 @@ def transfer_count_row(stdout, error=None):
     if failures:
         return row | {"status": "failed", "reason": ", ".join(failures)}
     if evidence["status"] == "failed":
-        return row | {"reason": error or "fixed transfer producer reported failure"}
+        return row | {"status": "failed",
+                      "reason": evidence.get("reason") or error or "fixed transfer producer reported failure"}
     return row | ({"reason": error} if error else {"status": "ok"})
 
 
@@ -339,8 +340,17 @@ def main():
     status = 0
     with builds as compiler_scratch:
         if args.mode == "s4":
-            collect_s4(args.compiler, args.logs, compiler_scratch)
-            return 0
+            rows = collect_s4(args.compiler, args.logs, compiler_scratch)
+            args.logs.mkdir(parents=True, exist_ok=True)
+            (args.logs / "s4.json").write_text(json.dumps(rows, indent=2, sort_keys=True) + "\n")
+            if not rows:
+                print("s4: collected no subjects", file=sys.stderr)
+                return 1
+            bad = {subject: row for subject, row in rows.items() if row.get("status") != "ok"}
+            for subject, row in bad.items():
+                reason = row.get("reason") or row.get("status", "unknown")
+                print(f"s4 {subject}: {row.get('status', 'unknown')}: {reason}", file=sys.stderr)
+            return 1 if bad else 0
         if args.pinset is not None:
             return run_pins(args, compiler_scratch, pinset=args.pinset)
         selected = members(args.compiler)
