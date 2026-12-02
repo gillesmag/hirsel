@@ -157,12 +157,12 @@ fn ios_system_archives_carry_the_target_platform_and_floor() {
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Telemetry, Tasks])),
         ("runner", Path(
             package: "runner",
             major: 1,
             path: "../runner",
-            authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
+            authority: [Dir, Net, Clock, Random, Telemetry, Stderr, Process, Tasks, Args, Secret, Cred],
         )),
     ],
     foreign: Some([
