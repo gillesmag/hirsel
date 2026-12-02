@@ -82,8 +82,10 @@ fn capped_worker_emits_the_selected_typed_exports() {
             .find(|row| row.identity == id)
             .expect("selected entry");
         let descriptor = module.descriptor(row).unwrap().unwrap();
-        let source_identity = format!("\x01{}(take u64)->u64", name.replace("local/", "local%2F"));
-        assert_eq!(descriptor.identity, source_identity.as_bytes());
+        let (&version, identity) = descriptor.identity.split_first().unwrap();
+        assert_eq!(version, hirsel_core_ids::CODE_IDENTITY_VERSION);
+        let source_identity = format!("{}(take u64)->u64", name.replace("local/", "local%2F"));
+        assert_eq!(identity, source_identity.as_bytes());
         assert!(descriptor.revision.is_some());
     }
     let reversed = service
