@@ -7,8 +7,9 @@
 // The class of a request is the Hub's `Places` parameter at the request's position,
 // approved at its first request. A child is registered and never
 // started: there is no Front, so `Reach.base` is the child's Front route alone. A run that
-// holds a `places.Seed` would be a class child, which the harness never starts, so a seed
-// request answers `Denied`. Every class it approves is fixed, so `publish` answers
+// holds a `places.Seed` is itself the child of the Hub's class `seed` under the empty
+// application key with empty seed bytes, and its seed request answers that child's seed
+// (`platform.harness_seed`). Every class it approves is fixed, so `publish` answers
 // `Denied("the class is not open")`, and `upgrade` and every call through `places.on`
 // answer `Denied`, as a host answers them for a fixed class (launch.md "Open classes").
 //
@@ -114,6 +115,18 @@ fn image() -> Bytes {
     b
 }
 
+// Every class the harness approves: fixed, of the empty image, and unbounded.
+fn harness_line() -> platform.ClassLine {
+    platform.ClassLine(template: FixedTemplate(image()), grants: list.new(),
+        children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
+}
+
+// The class whose child a run with a `places.Seed` is. No `Places` parameter's position is
+// named `seed`, so it is no request's class.
+fn seed_class() -> platform.ClassId {
+    platform.ClassId(hub: HUB, param: "seed")
+}
+
 // The class of the Hub's `Places` parameter at `param`, approved at its first request.
 fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option[
     platform.ClassId] waits {
@@ -123,9 +136,7 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option
             return Some(class)
         }
     }
-    let line = platform.ClassLine(template: FixedTemplate(image()), grants: list.new(),
-        children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
-    if let Error(_) = platform.class_approve(mut h, class, line) {
+    if let Error(_) = platform.class_approve(mut h, class, harness_line()) {
         return None
     }
     list.push(mut approved, param)
@@ -137,6 +148,9 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option
 fn answer(mut h: platform.Host, mut approved: List[u64], frame: Bytes) -> Bytes waits {
     let Some(take f) = platform.place_frame(frame) else {
         return platform.place_unavailable()
+    }
+    if let AskSeed = f.ask {
+        return platform.harness_seed(mut h, seed_class())
     }
     let Some(class) = class_at(mut h, mut approved, f.param) else {
         return platform.place_unavailable()
@@ -161,6 +175,9 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, out: Stdout) -> Result[
         listen: string.new(), front: None, store: string.new(), memory: None, assembly: image(),
         activation: 1u64, args: list.new(), record: None)
     if let Error(_) = platform.add_group(mut h, hub) {
+        return Error(Exit(status: 74u8))
+    }
+    if let Error(_) = platform.class_approve(mut h, seed_class(), harness_line()) {
         return Error(Exit(status: 74u8))
     }
     let listener = match host.listen_unix(n, "places", "places.sock", 16u16) {

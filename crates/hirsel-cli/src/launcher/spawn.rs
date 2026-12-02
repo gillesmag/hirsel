@@ -254,6 +254,19 @@ pub(super) fn spawn_child(
     command.env_remove(hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV);
     image.services.designate(&mut command)?;
     move_envelope(&mut command, launch.mode.move_envelope());
+    // Every child that binds the program's grants (install, prepare and serving; launch.md
+    // "Child modes") gets its own `places` stream, relayed alike (RUNNER-SPEC §14.5). None
+    // of these modes has an inherited slot, so the stream takes the first. Describe and
+    // preview bind no grant.
+    if !matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..))
+        && let Some(params) = &image.services.places
+    {
+        let (ours, theirs) = UnixStream::pair()?;
+        let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD;
+        slots.push((above_launch_slots(theirs.as_raw_fd())?, slot));
+        command.env(hirsel_core_ids::launch::PLACES_ENV, slot.to_string());
+        places = Some((Conn::new(poll, ours)?, params.clone()));
+    }
     match &launch.mode {
         Mode::Serving(generation, serve) => {
             command.arg("--hirsel-wake");
@@ -292,14 +305,6 @@ pub(super) fn spawn_child(
             slots.push((above_launch_slots(control.as_raw_fd())?, 4));
             front = Some(front_session_pair(&mut slots)?);
             endpoint = Some(Conn::new(poll, ours)?);
-            // A serving child has no inherited slot, so its `places` stream takes the first.
-            if let Some(params) = &image.services.places {
-                let (ours, theirs) = UnixStream::pair()?;
-                let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD;
-                slots.push((above_launch_slots(theirs.as_raw_fd())?, slot));
-                command.env(hirsel_core_ids::launch::PLACES_ENV, slot.to_string());
-                places = Some((Conn::new(poll, ours)?, params.clone()));
-            }
             // The `certs@1` host takes the edge KEK generations and the DNS credentials
             // as secret rights, read from their sources at this start, and each
             // provider's public words as arguments (launch.md "Secret rights").

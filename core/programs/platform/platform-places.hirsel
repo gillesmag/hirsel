@@ -327,14 +327,30 @@ fn child_seed(h: Host, place: String, row: GroupRow) -> Bytes waits {
         return place_denied("`\(place)` is not a class child")
     }
     match place_seed(h, of, place) {
-        Ok(Some(child)) => {
-            let mut out = place_tag(PLACE_OK)
-            put_place_bytes(mut out, child.seed)
-            put_place_bytes(mut out, child.key)
-            put_place_bytes(mut out, string.as_bytes(place))
-            out
-        },
+        Ok(Some(child)) => seed_reply(child.seed, child.key, place),
         Ok(None) => place_denied("`\(place)` is not a class child"),
         Error(_) => place_unavailable(),
+    }
+}
+
+// A seed reply: `Ok`, the seed bytes, the application key and the PlaceKey.
+fn seed_reply(seed: Bytes, key: Bytes, place: String) -> Bytes {
+    let mut out = place_tag(PLACE_OK)
+    put_place_bytes(mut out, seed)
+    put_place_bytes(mut out, key)
+    put_place_bytes(mut out, string.as_bytes(place))
+    out
+}
+
+// The seed of a harness run (launch.md "The `places` service"): a run that declares a
+// `places.Seed` under `hirsel test` or `hirsel dev` is the child of `class` under the empty
+// application key with empty seed bytes, registered by its first seed request through the
+// catalog's own `ensure`.
+pub fn harness_seed(mut h: Host, class: ClassId) -> Bytes waits {
+    let empty: Bytes = list.new()
+    match place_ensure(mut h, class, clone(empty), clone(empty)) {
+        Ok((PlaceCreated(place), _)) => seed_reply(empty, empty, place),
+        Ok((PlaceExists(place), _)) => seed_reply(empty, empty, place),
+        Error(why) => place_refused(why),
     }
 }

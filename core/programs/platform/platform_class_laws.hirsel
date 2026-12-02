@@ -5,11 +5,14 @@
 //   "r-1" -> cqywgowna4nfawyuskx6wphjmrmjpzbpm
 //   "r-2" -> c3h2laii2mzkmcnl4w76dobt4xjb7tfbt
 //   "r-3" -> cyzuonxaxmh64jmhuvknskj7osdtrzdko
+//   ""    -> cov35cendqbcgbn4w7dxsuxbugbrzyjkx
 const PLACE_R1: String = "cqywgowna4nfawyuskx6wphjmrmjpzbpm"
 
 const PLACE_R2: String = "c3h2laii2mzkmcnl4w76dobt4xjb7tfbt"
 
 const PLACE_R3: String = "cyzuonxaxmh64jmhuvknskj7osdtrzdko"
+
+const PLACE_EMPTY: String = "cov35cendqbcgbn4w7dxsuxbugbrzyjkx"
 
 fn repos() -> ClassId {
     ClassId(hub: "hub", param: "repos")
@@ -537,6 +540,29 @@ fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
         Some(reply) => list.len(reply) > 0u64 && reply[0u64] == 4u8,
         None => false,
     }, "seed: the Hub, which is no class child, was not denied a seed")
+    unplug(mut r)
+    Ok(())
+}
+
+// A harness run's seed (launch.md "The `places` service": under `hirsel test` and `hirsel
+// dev` a run that declares a `places.Seed` is a class child of its harness, under the empty
+// application key with empty seed bytes, registered at its first seed request). The reply
+// is `Ok`, an empty seed, an empty key and the spec's PlaceKey of the empty key; a second
+// start reads the same seed, and the class lists that one child.
+@test
+fn harness_run_is_a_class_child(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = class_rig(c, rnd, 2u32)
+    let mut want: Bytes = list.new()
+    list.push(mut want, 0u8)
+    seed_part(mut want, "")
+    seed_part(mut want, "")
+    seed_part(mut want, PLACE_EMPTY)
+    expect(harness_seed(mut r.h, repos()) == want,
+        "harness seed: the run is not the empty key's child with an empty seed")
+    expect(harness_seed(mut r.h, repos()) == want,
+        "harness seed: a second start did not read the same seed")
+    expect(listed(r, None, 10u32) == "=\(PLACE_EMPTY)",
+        "harness seed: the class does not list exactly the run's child")
     unplug(mut r)
     Ok(())
 }

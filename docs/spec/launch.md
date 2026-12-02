@@ -2248,8 +2248,9 @@ L48 `deploy_admission_policy` keeps its hold and decision cases, which now use t
 drain of a live child, and the retirement of a class and of its Hub) and the program side
 of the `places` grant (`places.ensure`, `remove` and `list`, the seed readers and the
 narrowings, over the `places` stream), the harness provider of `hirsel dev` and
-`hirsel test`, the platform host's `places` service for a dedicated or packed Hub (RUNNER-SPEC
-§14.5 "The places relay"), the class line of a deploy, and its template's admission at
+`hirsel test` (with a harness run's seed), the platform host's `places` service for a
+dedicated or packed Hub and for each install and prepare child (RUNNER-SPEC §14.5 "The
+places relay"), the class line of a deploy, and its template's admission at
 approval with the executor note, the nesting refusal and the describe check, the seed a
 class child is granted at each start, the Front's Place route of a class child, and the
 open line of a deploy (its
@@ -3469,10 +3470,11 @@ open`, `the places descriptor is not a Unix stream socket`, or `HIRSEL_PLACES is
 this program has no grant that uses it`. No lookup, compiler call or `places` operation
 ever runs without its service.
 
-**The `places` service.** Only a platform host serves it. The serving launcher gives a
-serving Hub its own stream, at descriptor 8 of a dedicated child or with a packed
-child's start to its pack host, and relays each request to the host (RUNNER-SPEC §14.5
-"The places relay"). The stream is bound to one group and incarnation: the host answers each
+**The `places` service.** Only a platform host serves it. The serving launcher gives
+each install, prepare and serving child whose image has a `Places` or `places.Seed`
+parameter its own stream, at descriptor 8 of a dedicated child or with a packed child's
+start to its pack host, and relays each request to the host (RUNNER-SPEC §14.5 "The
+places relay"). A describe or preview child binds no grant and gets none. The stream is bound to one group and incarnation: the host answers each
 operation for the classes of that group only, whatever the request says. A class child's `Seed` is
 read from the same service at startup. `hirsel dev` and `hirsel test` supply a harness
 provider, the installation's `places_harness` helper, which keeps the classes and their
@@ -3482,8 +3484,10 @@ a harness for each run that has one, so a test never sees another test's Places.
 an image needs it, and gives each start of the program a new stream to it, so the
 session's Places outlive a restart. The class of a request is the program's `Places`
 parameter at its position, approved at its first request. The harness registers a Place
-and never starts it: `Reach.base` is the Place's Front route alone, and `places.Seed`
-is `Denied`, because no class child runs there. `hirsel run` and `hirsel launcher run` supply no
+and never starts it: `Reach.base` is the Place's Front route alone. A run that declares
+a `places.Seed` is itself a class child of its harness: the child of the harness's class
+`seed` under the empty application key, with empty seed bytes, registered by the catalog's
+`ensure` at its first seed request, so every start of it reads the same seed. `hirsel run` and `hirsel launcher run` supply no
 `places` service, so a program with a `Places` or `Seed` parameter does not start there.
 For this service the line ends `; run it under a platform host, hirsel dev or hirsel test`.
 

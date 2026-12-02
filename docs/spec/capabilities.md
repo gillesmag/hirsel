@@ -93,6 +93,8 @@ the group's deploy decision. A `places.Seed` parameter is granted only to a clas
 by its host, at every start. It carries the seed bytes of the first `ensure` for the
 child, the child's application key and its `PlaceKey`. No configuration a person writes
 grants a `Seed`, so a program that declares one and is not a class child does not start.
+Under `hirsel test` and `hirsel dev` such a program runs as a class child of the harness
+([the `places` service](launch.md#launcher-services)).
 Both grants need the launcher's `places` service
 ([launcher services](launch.md#launcher-services)).
 
