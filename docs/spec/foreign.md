@@ -100,8 +100,10 @@ or a recipe (FFI-4). Before any process runs with the grant, the launcher writes
 `foreign: D: target T, archive sha256 E, thread H, system L, recipe R`, with `E` the selected
 archive's pin, `H` the module's thread declaration (`any`, `own` or `initial`, FFI-2), `L`
 the selected row's system libraries in ascending order separated by single spaces, or `none`,
-and `R` the recipe's root (launch). The operator who passes the grant has seen what it
-trusts.
+and `R` the recipe's root (launch). For a grant whose archive the image does not link, because
+no entry call reaches the module (FFI-3), the line is
+`foreign: D: target T, archive sha256 E, not linked, recipe R`.
+The operator who passes the grant has seen what it trusts.
 
 FFI-10 to FFI-16 define the containment boundary for unaudited extensions.
 
@@ -265,13 +267,17 @@ refused by the import check, because no admitted input defines it.
 size, or an `N_PBUD` one), weak or not, must be defined by another member of the same
 archive, another admitted archive, the runtime, the program's generated objects, the
 target's base list, or the list of a system library that the archive's row declares, and
-nothing else. The import's kind, and its symbol version on a target that versions symbols,
-must be the list entry's. The first failing import, in ascending order of module definition
-identity, then member, then symbol table order, refuses the build:
+nothing else. An import that records a kind (an ELF `STT_FUNC` or `STT_OBJECT` symbol) must
+record the list entry's kind, and an import that records a symbol version must record the
+list entry's version. An import that records neither takes the list entry's, which the link
+binds through the library's stub, generated from the list. The first failing import, in
+ascending order of module definition identity, then member, then symbol table order, refuses
+the build:
 
 | the import `S` of member `N` | refused with |
 |---|---|
 | is in the list of a system library `L` of the target that the row does not declare | `FFI-3: archive F of P for T: member N imports S of system library L, which its row does not declare` |
+| records a kind `K` other than the list of `L`'s kind `K2`, or a version `K` other than the list's version `K2` | `FFI-3: archive F of P for T: member N imports S as K, which the list of L gives as K2` |
 | is in no admitted input and no list of the target | `FFI-3: archive F of P for T: member N imports S, which no admitted input defines` |
 
 After the imports, a row that declares a system library from which no member imports is

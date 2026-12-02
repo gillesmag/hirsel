@@ -489,9 +489,29 @@ pub fn foreign_grant_lines(
     crate::foreign_archive::native_bindings(recipe).filter_map(move |grant| {
         let archive = grant.archive?;
         let interface = grant.values.first()?;
+        let definition = DefPath::from_full(interface)?.definition_identity();
+        let target = &recipe.launch.target;
+        let linked = recipe.foreign_modules.iter().find_map(|leaf| {
+            let row = leaf
+                .targets()
+                .iter()
+                .find(|row| row.target == *target && row.archive == archive)?;
+            let abi = crate::foreign_header::Abi::parse(&leaf.functions.first()?.header)?;
+            (abi.interface == definition).then_some((leaf.thread(), &row.system))
+        });
+        let linked = match linked {
+            Some((thread, system)) => {
+                let system = if system.is_empty() {
+                    "none".into()
+                } else {
+                    system.join(" ")
+                };
+                format!("thread {}, system {system}", thread.as_str())
+            }
+            None => "not linked".into(),
+        };
         Some(format!(
-            "foreign: {interface}: target {}, archive sha256 {}, recipe {}",
-            recipe.launch.target,
+            "foreign: {interface}: target {target}, archive sha256 {}, {linked}, recipe {}",
             selection(archive.hash),
             selection(root),
         ))

@@ -330,7 +330,7 @@ fn system_library_list_enters_the_package_root() {
     std::fs::write(dir.path().join("libdemo.a"), b"abc").unwrap();
     let pin_hex = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     let pin = hirsel_core_ids::hex::decode(pin_hex).unwrap();
-    let build_root = |system_field: &str| {
+    let write_manifest = |target: &str, system_field: &str| {
         std::fs::write(
             dir.path().join(crate::package_dir::MANIFEST),
             format!(
@@ -345,7 +345,7 @@ fn system_library_list_enters_the_package_root() {
         symbols: "hd_",
         thread: Some(Own),
         archives: [ArchiveFile(
-            target: "x86_64-unknown-linux-gnu",
+            target: "{target}",
             file: "libdemo.a",
             sha256: "{pin_hex}",
             {system_field}
@@ -355,6 +355,9 @@ fn system_library_list_enters_the_package_root() {
             ),
         )
         .unwrap();
+    };
+    let build_root = |system_field: &str| {
+        write_manifest("x86_64-unknown-linux-gnu", system_field);
         let workspace = Workspace::discover(dir.path()).unwrap().unwrap();
         let id = workspace.member.clone().unwrap();
         let store = PackageStore::new(Some(dir.path().join("packages"))).unwrap();
@@ -396,6 +399,14 @@ fn system_library_list_enters_the_package_root() {
             .err()
             .unwrap(),
         "system libraries out of order at vulkan"
+    );
+    write_manifest("aarch64-apple-darwin", r#"system: Some(["Cocoa"]),"#);
+    assert_eq!(
+        Workspace::discover(dir.path()).err().unwrap().to_string(),
+        format!(
+            "{}: foreign.native: Cocoa is not a system library of aarch64-apple-darwin",
+            dir.path().join(crate::package_dir::MANIFEST).display(),
+        ),
     );
 }
 

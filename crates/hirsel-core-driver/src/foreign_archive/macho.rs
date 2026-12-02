@@ -2,7 +2,7 @@
 use super::{Member, Symbol, c_name};
 use hirsel_core_ir::decode::{Debit, DecodeResult};
 use hirsel_core_layout::AppleRecord;
-use hirsel_native_link::macho_input::{MachO, u32_at};
+use hirsel_native_link::macho_input::{MachO, MachSection, u32_at};
 use object::macho::{LC_SEGMENT_64, LC_SYMTAB, N_EXT, N_SECT, N_TYPE};
 
 // Mach-O, as LLVM's `BinaryFormat/MachO.h` names it.
@@ -101,6 +101,33 @@ const SECTION_TYPES: &[(&str, bool)] = &[
     ("S_INIT_FUNC_OFFSETS", false),
 ];
 
+fn section_feature(section: &MachSection<'_>) -> Option<String> {
+    let kind = section.kind();
+    let named_kind = SECTION_TYPES.get(kind as usize);
+    let segment = || String::from_utf8_lossy(section.segment);
+    let name = || String::from_utf8_lossy(section.name);
+    if named_kind.is_none_or(|(_, admitted)| !admitted) || section.segment == b"__LLVM" {
+        let kind = named_kind.map_or_else(|| format!("{kind:#x}"), |(name, _)| (*name).to_owned());
+        return Some(format!("section {},{} of type {kind}", segment(), name()));
+    }
+    matches!(
+        section.name,
+        b"__objc_classlist"
+            | b"__objc_nlclslist"
+            | b"__objc_catlist"
+            | b"__objc_catlist2"
+            | b"__objc_nlcatlist"
+            | b"__objc_protolist"
+    )
+    .then(|| {
+        format!(
+            "section {},{}, which defines Objective-C metadata",
+            segment(),
+            name()
+        )
+    })
+}
+
 /// A relocatable arm64 Mach-O member for this Apple platform and floor.
 pub(super) fn parse_member(
     bytes: &[u8],
@@ -142,7 +169,8 @@ pub(super) fn parse_member(
         bad_feature: None,
     };
     // Load commands in order, a segment's sections where it stands.
-    for (kind, _) in &commands {
+    let mut section_start = 0;
+    for (kind, command) in &commands {
         if member.bad_feature.is_some() {
             break;
         }
@@ -152,22 +180,13 @@ pub(super) fn parse_member(
             None => member.bad_feature = Some(format!("load command {kind:#x}")),
         }
         if *kind == LC_SEGMENT_64.0 && member.bad_feature.is_none() {
-            member.bad_feature = sections.iter().find_map(|section| {
-                let kind = section.kind();
-                let admitted = SECTION_TYPES
-                    .get(kind as usize)
-                    .is_some_and(|(_, admitted)| *admitted);
-                (!admitted || section.segment == b"__LLVM").then(|| {
-                    let kind = SECTION_TYPES
-                        .get(kind as usize)
-                        .map_or_else(|| format!("{kind:#x}"), |(name, _)| (*name).to_owned());
-                    format!(
-                        "section {},{} of type {kind}",
-                        String::from_utf8_lossy(section.segment),
-                        String::from_utf8_lossy(section.name),
-                    )
-                })
-            });
+            // MachO::sections read these counts in the same command order.
+            let count = u32_at(command, 64).expect("section count was parsed") as usize;
+            let section_end = section_start + count;
+            member.bad_feature = sections[section_start..section_end]
+                .iter()
+                .find_map(section_feature);
+            section_start = section_end;
         }
     }
     for section in &sections {
@@ -302,6 +321,33 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
                 header: "(core@1/core/Foreign[ffi_laws@1/laws/Laws])->i32".into(),
             }],
         };
+        // The class and metaclass match the module prefix, so it is the metadata
+        // check that keeps Objective-C's +load from entering archive code.
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../core/front/cases/ffi/admission/load.a");
+        let bytes = std::fs::read(source).unwrap();
+        let object = ObjectRef {
+            hash: ObjectKind::ForeignArchive.hash(&bytes),
+            len: bytes.len() as u64,
+        };
+        let mut class = leaf.clone();
+        class.symbols = "OBJC_".into();
+        let archive = SealedArchive::open(
+            bytes,
+            object,
+            &module,
+            target,
+            Some("load.a"),
+            &Debit::unlimited(),
+        )
+        .unwrap();
+        assert_eq!(
+            archive
+                .check_headers(object, &class, target, Some("load.a"))
+                .unwrap_err()
+                .to_string(),
+            "FFI-3: archive load.a of ffi_laws@1/native for aarch64-apple-darwin: member laws.o has section __DATA,__objc_classlist, which defines Objective-C metadata, which is not an admitted object feature",
+        );
         let prefix_for = |target: &str, object: ObjectRef| {
             format!(
                 "FFI-3: archive object {} of ffi_laws@1/native for {target}",

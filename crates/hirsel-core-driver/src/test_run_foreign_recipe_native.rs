@@ -5,14 +5,22 @@ fn foreign_recipe_build_uses_only_selected_sealed_archive() {
 
     for engine in ["cranelift", "llvm"] {
         let law = PackageLaw::new();
-        for file in ["laws.hirsel", "native.hirsel", "main.hirsel", "libffi_laws.a", "libffi_laws-aarch64-apple-darwin.a"] {
-            let contents = std::fs::read(law.libraries.join("programs/ffi_laws").join(file)).unwrap();
+        for file in [
+            "laws.hirsel",
+            "native.hirsel",
+            "main.hirsel",
+            "libffi_laws.a",
+            "libffi_laws-aarch64-apple-darwin.a",
+        ] {
+            let contents =
+                std::fs::read(law.libraries.join("programs/ffi_laws").join(file)).unwrap();
             law.write(&format!("ffi_laws/{file}"), contents);
         }
         let store = CodeStore::new(law.path("code-store"));
         let x86 = std::fs::read(law.path("ffi_laws/libffi_laws.a")).unwrap();
         let x86_pin = ObjectKind::ForeignArchive.hash(&x86).to_string();
-        let darwin = std::fs::read(law.path("ffi_laws/libffi_laws-aarch64-apple-darwin.a")).unwrap();
+        let darwin =
+            std::fs::read(law.path("ffi_laws/libffi_laws-aarch64-apple-darwin.a")).unwrap();
         let darwin_pin = ObjectKind::ForeignArchive.hash(&darwin);
         let publish = |arm: &[u8]| {
             let arm_pin = ObjectKind::ForeignArchive.hash(arm).to_string();
@@ -32,27 +40,55 @@ fn foreign_recipe_build_uses_only_selected_sealed_archive() {
     )),
 ]),"#));
             PackageLaw::pass(law.run(&[
-                "build", "--emit", "recipe", "ffi_laws", "--backend", engine, "--grant", "Foreign=hirsel.ai/ffi_laws@1/laws/Laws",
-            ])).trim().to_owned()
+                "build",
+                "--emit",
+                "recipe",
+                "ffi_laws",
+                "--backend",
+                engine,
+                "--grant",
+                "Foreign=hirsel.ai/ffi_laws@1/laws/Laws",
+            ]))
+            .trim()
+            .to_owned()
         };
         let first = publish(b"");
         let second = publish(b"abc");
         assert_ne!(first, second);
-        law.write("ffi_laws/main.hirsel", r#"
+        law.write(
+            "ffi_laws/main.hirsel",
+            "pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] { Ok(()) }\n",
+        );
+        let grant_only = publish(b"abc");
+        law.write(
+            "ffi_laws/main.hirsel",
+            r#"
 fn probe(value: Option[Foreign[laws.Laws]]) -> i32 {
     match value { Some(f) => native.touch(f), None => 0 }
 }
 pub fn main() -> Result[(), Exit] {
     if probe(None) == 0 { Ok(()) } else { Error(Exit(status: 4)) }
 }
-"#);
-        let without_grant = PackageLaw::pass(law.run(&["build", "--emit", "recipe", "ffi_laws", "--backend", engine]));
+"#,
+        );
+        let without_grant = PackageLaw::pass(law.run(&[
+            "build",
+            "--emit",
+            "recipe",
+            "ffi_laws",
+            "--backend",
+            engine,
+        ]));
         std::fs::remove_dir_all(law.path("ffi_laws")).unwrap();
         let build = |root: &str| law.run(&["build", "--recipe", root, "-o", "sealed-program"]);
         for root in [&first, &second] {
             PackageLaw::pass(build(root));
             let run = Command::new(law.path("sealed-program")).output().unwrap();
-            assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+            assert!(
+                run.status.success(),
+                "{}",
+                String::from_utf8_lossy(&run.stderr)
+            );
             assert_eq!(run.stderr, b"freed 3\nfreed 2\nfreed 1\n");
         }
         PackageLaw::pass(build(without_grant.trim()));
@@ -62,17 +98,52 @@ pub fn main() -> Result[(), Exit] {
         let root = crate::native::recipe_build::parse_root(&second).unwrap();
         let bytes = std::fs::read(store.path(ObjectKind::Recipe, root)).unwrap();
         let mut recipe = Recipe::decode(&bytes, &Debit::unlimited()).unwrap();
-        let [selected] = recipe.foreign_archives.as_slice() else { panic!("one selected target") };
+        let launch_lines = |recipe: &Recipe, root| {
+            crate::native::recipe_build::foreign_grant_lines(recipe, root).collect::<Vec<_>>()
+        };
+        let target = &recipe.launch.target;
+        use hirsel_core_layout::Target;
+        let archive = match Target::from_triple(target).unwrap() {
+            Target::X86_64Linux => x86_pin,
+            Target::Aarch64Darwin => darwin_pin.to_string(),
+            Target::Aarch64Linux | Target::Aarch64Ios | Target::Aarch64IosSim => {
+                panic!("no host archive for {target}")
+            }
+        };
+        let prefix = format!(
+            "foreign: hirsel.ai/ffi_laws@1/laws/Laws: target {target}, archive sha256 {archive}"
+        );
+        assert_eq!(
+            launch_lines(&recipe, root),
+            [format!("{prefix}, thread any, system none, recipe {root}")]
+        );
+        // A grant can hold an archive pin without admitting its code to the image.
+        let grant_only = crate::native::recipe_build::parse_root(&grant_only).unwrap();
+        let bytes = std::fs::read(store.path(ObjectKind::Recipe, grant_only)).unwrap();
+        let grant_only_recipe = Recipe::decode(&bytes, &Debit::unlimited()).unwrap();
+        assert_eq!(
+            launch_lines(&grant_only_recipe, grant_only),
+            [format!("{prefix}, not linked, recipe {grant_only}")]
+        );
+        let [selected] = recipe.foreign_archives.as_slice() else {
+            panic!("one selected target")
+        };
         let selected = *selected;
         recipe.foreign_archives.clear();
-        let missing = store.put(ObjectKind::Recipe, &recipe.encode()).unwrap().hash;
+        let missing = store
+            .put(ObjectKind::Recipe, &recipe.encode())
+            .unwrap()
+            .hash;
         let (status, _, error) = build(&missing.to_string());
         assert_eq!(status, Some(2), "{error}");
         assert!(error.contains("Missing"), "{error}");
         let extra = store.put(ObjectKind::ForeignArchive, b"abc").unwrap();
         recipe.foreign_archives = vec![selected, extra];
         recipe.foreign_archives.sort_by_key(|archive| archive.hash);
-        let extra = store.put(ObjectKind::Recipe, &recipe.encode()).unwrap().hash;
+        let extra = store
+            .put(ObjectKind::Recipe, &recipe.encode())
+            .unwrap()
+            .hash;
         let (status, _, error) = build(&extra.to_string());
         assert_eq!(status, Some(2), "{error}");
         assert!(error.contains("Extra"), "{error}");
