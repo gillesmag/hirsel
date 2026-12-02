@@ -745,6 +745,14 @@ fn registry_admin_completes_without_stdin_or_a_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let cases: &[(&[&str], i32, bool, Option<&str>)] = &[
         (&["scope", "--help"], 0, true, None),
+        (&["whoami", "--help"], 0, true, None),
+        (&["watch", "--help"], 0, true, None),
+        (&["watch"], 2, false, Some("usage")),
+        (&["enroll", "--help"], 0, true, None),
+        (&["grant", "--help"], 0, true, None),
+        (&["revoke", "--help"], 0, true, None),
+        (&["ci", "init", "--help"], 0, true, None),
+        (&["recover", "--help"], 0, true, None),
         (&["retire", "--help"], 0, true, None),
         (&["retire", "bad"], 2, false, Some("usage")),
         (&["reinstate", "--help"], 0, true, None),

@@ -299,6 +299,79 @@ impl Signers {
             .collect()
     }
 
+    pub(super) fn owner_for(&mut self, scope: &str, grants: &[Grant]) -> Result<Grant, Failure> {
+        self.load_scoped(scope)?;
+        let candidates = self.ordered(scope);
+        let held = candidates
+            .iter()
+            .map(|candidate| candidate.grants(grants, Action::Rebind, &[]))
+            .collect::<Vec<_>>();
+        least_privileged(&held, Action::Rebind)
+            .map(|(_, grant)| grant.clone())
+            .ok_or_else(|| {
+                Refusal::refused(
+                    "role",
+                    "no available signer holds an owner grant on this scope",
+                )
+                .into()
+            })
+    }
+
+    pub(super) fn recovery(key: keys::Key, source: String) -> Self {
+        Self {
+            explicit: true,
+            environment: vec![Candidate::key(source, key)],
+            store: None,
+            scoped: BTreeMap::new(),
+            local: Vec::new(),
+        }
+    }
+
+    pub(super) fn discovered(
+        &mut self,
+        http: Option<&ureq::Agent>,
+    ) -> Result<Vec<(Value, String)>, Failure> {
+        use hirsel_pkg::package_manifest::name::registry_scope;
+        if let Some(directory) = &self.store {
+            let scopes = match std::fs::read_dir(directory) {
+                Ok(entries) => entries
+                    .filter_map(Result::ok)
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .map(|name| name.replace('_', "/"))
+                    .filter(|name| registry_scope(name))
+                    .collect::<Vec<_>>(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+                Err(error) => return Err(error.into()),
+            };
+            for scope in scopes {
+                self.load_scoped(&scope)?;
+            }
+        }
+        let mut found = Vec::new();
+        for candidate in self
+            .environment
+            .iter_mut()
+            .chain(self.scoped.values_mut().filter_map(Option::as_mut))
+            .chain(&mut self.local)
+        {
+            let subject = match &mut candidate.signer {
+                Signer::Key(key) => key.subject(),
+                Signer::Agent(key) => key.subject.clone(),
+                Signer::GitLab { workload, .. } => workload.subject(),
+                Signer::GitHub { endpoint, workload } => {
+                    if workload.is_none() {
+                        let Some(http) = http else { continue };
+                        let token = endpoint.token(http, "hirsel-registry-whoami")?;
+                        *workload = Some(ci::github(&ci::claims(&token)?)?);
+                    }
+                    workload.as_ref().expect("GitHub workload").subject()
+                }
+            };
+            found.push((subject, candidate.source.clone()));
+        }
+        Ok(found)
+    }
+
     /// The key-store file for `scope`, read once: mode 0600 and a PEM key.
     fn load_scoped(&mut self, scope: &str) -> Result<(), Failure> {
         if self.explicit || self.scoped.contains_key(scope) {
@@ -533,4 +606,17 @@ pub(super) fn sign_legal(
             signed
         })
         .map_err(Refusal::internal)
+}
+
+pub(super) fn agent_subject(fingerprint: &str) -> Result<Value, Failure> {
+    let socket = agent_socket().ok_or("--agent needs SSH_AUTH_SOCK")?;
+    agent::identities(&socket)?
+        .into_iter()
+        .find(|key| {
+            ssh::fingerprint(&key.subject)
+                .split_once(' ')
+                .is_some_and(|(_, print)| print == fingerprint)
+        })
+        .map(|key| key.subject)
+        .ok_or_else(|| Refusal::usage("ssh-agent has no key with that fingerprint").into())
 }

@@ -1540,19 +1540,19 @@ Scopes, grants, proofs and the wire are specified in [the registry protocol](reg
 
 | Command | Does | Signer's role |
 |---|---|---|
-| `hirsel publish [DIR] [--workspace]`<!-- doc-ref: planned --> | Checks, packs, routes, signs and uploads the member, enrolling an unclaimed domain or forge scope with the default grant set in the same batch, then verifies inclusion and prints the receipt | Owner or publisher |
+| `hirsel publish [DIR] [--workspace]` | Checks, packs, routes, signs and uploads the member, enrolling an unclaimed domain or forge scope with the default grant set in the same batch, then verifies inclusion and prints the receipt | Owner or publisher |
 | `hirsel registry keygen PATH [--json]` | Creates an ML-DSA-65 seed-only PKCS#8 PEM file at PATH with mode 0600, creating missing parent directories and refusing an existing file. Prints the path, algorithm, fingerprint and public subject. The JSON object also includes the base64 public key in `public_key`. | None |
-| `hirsel registry enroll (SCOPE \| --self-certified)`<!-- doc-ref: planned --> | Enrolls a scope without a release (below) | Member of the new grant set |
-| `hirsel registry whoami`<!-- doc-ref: planned --> | Lists the signers the client can use and, for each, the scopes where it holds a grant and its role, each checked against the scope's newest bind or rebind entry | None |
+| `hirsel registry enroll (SCOPE \| --self-certified)` | Enrolls a scope without a release (below) | Member of the new grant set |
+| `hirsel registry whoami` | Lists the signers the client can use and, for each, the scopes where it holds a grant and its role, each checked against the scope's newest bind or rebind entry | None |
 | `hirsel registry scope SCOPE` | Prints the scope's proof channel and evidence, its grants, its generation history, its packages and the route's preview or witness state | None |
-| `hirsel registry grant SCOPE (KEY \| --agent-key FINGERPRINT \| --ci WORKFLOW) --role ROLE`<!-- doc-ref: planned --> | Adds one grant, or replaces the grant its subject holds, by a rebind | Owner |
-| `hirsel registry revoke SCOPE (FINGERPRINT \| WORKFLOW)`<!-- doc-ref: planned --> | Removes one grant by a rebind | Owner |
-| `hirsel registry ci init`<!-- doc-ref: planned --> | Writes the forge's CI file and grants its workflow a publisher role | Owner |
+| `hirsel registry grant SCOPE (KEY \| --agent FINGERPRINT \| --ci WORKFLOW) --role ROLE [--labels a,b] [--advise]` | Adds one grant, or replaces the grant its subject holds, by a rebind | Owner |
+| `hirsel registry revoke SCOPE (FINGERPRINT \| WORKFLOW)` | Removes one grant by a rebind | Owner |
+| `hirsel registry ci init` | Writes the forge's CI file and grants its workflow a publisher role | Owner |
 | `hirsel registry retire NAME@VERSION --reason REASON` | Logs a retirement; REASON is `security`, `deprecated`, `invalid`, `renamed` or `other` | Owner |
 | `hirsel registry reinstate NAME@VERSION` | Logs a reinstatement | Owner |
 | `hirsel registry advise NAME@VERSION (--osv FILE \| --withdraw OSV-ID)` | Logs an advisory with its OSV sidecar, or its withdrawal | Owner, or publisher with `advise` |
-| `hirsel registry recover SCOPE --code-file PATH`<!-- doc-ref: planned --> | Signs with the recovery owner to grant a new owner key (below) | Owner (recovery) |
-| `hirsel registry watch SCOPE...`<!-- doc-ref: planned --> | Replays both logs and reports every release, rebind and status event since its last run (below) | Owner, for `--retire-unexpected`<!-- doc-ref: planned --> |
+| `hirsel registry recover SCOPE --code-file PATH` | Signs with the recovery owner to grant a new owner key (below) | Owner (recovery) |
+| `hirsel registry watch SCOPE... [--expect FINGERPRINT]... [--retire-unexpected]` | Replays both logs and reports every release, rebind and status event since its last run (below) | Owner, for `--retire-unexpected` |
 | `hirsel registry takedown NAME@VERSION --reason TEXT` | Logs a legal removal, signed with the registry's legal key | Legal key |
 
 `retire`, `reinstate` and `takedown` take an optional `-m TEXT` message. Each status command
@@ -1562,22 +1562,22 @@ the scope's current generation from the verified release log; it never takes one
 
 `grant` gives the subject named by KEY, a file holding one OpenSSH public key line
 (`ssh-ed25519` or `sk-ssh-ed25519@openssh.com`) or one canonical subject wire array; by
-`--agent-key`<!-- doc-ref: planned -->, the ssh-agent key with that fingerprint; or by
-`--ci`<!-- doc-ref: planned -->, the `oidc` subject for WORKFLOW in the repository of the
+`--agent`, the ssh-agent key with that fingerprint; or by
+`--ci`, the `oidc` subject for WORKFLOW in the repository of the
 current directory's `origin` remote, whose numeric ID the client reads from the forge's
-public API. `--environment NAME`<!-- doc-ref: planned --> sets that subject's environment,
+public API. `--environment NAME` sets that subject's environment,
 which is otherwise null. ROLE is `owner` or `publisher`. A publisher grant takes
-`--packages a,b`<!-- doc-ref: planned -->, a list of package NAMEs that is otherwise null,
-and `--advise`<!-- doc-ref: planned -->, which adds `advise` to its actions. `revoke` names
+`--labels a,b`, a list of package labels that is otherwise null,
+and `--advise`, which adds `advise` to its actions. `revoke` names
 the grant by fingerprint or by workflow path; a workflow path that matches more than one
 grant is a usage error.
 
-`hirsel registry ci init [--forge KIND] [--environment NAME] [--packages a,b]`<!-- doc-ref: planned -->
-detects the forge from the `origin` remote unless `--forge`<!-- doc-ref: planned --> names
+`hirsel registry ci init [--forge KIND] [--environment NAME] [--labels a,b]`
+detects the forge from the `origin` remote when `--forge` is omitted or `auto`. Select another profile with
 `github`, `gitlab`, `forgejo` or `sourcehut`. It reads the repository's numeric ID from the
-forge's public API, writes a job that runs `hirsel publish --json`<!-- doc-ref: planned -->
+forge's public API where the forge exposes one, writes a job that runs `hirsel publish --json`
 on tag pushes in environment NAME (default `release`), and grants that workflow a publisher
-role. The GitHub job is `.github/workflows/hirsel-publish.yml` with `id-token: write`. The
+role. The GitHub job is `.github/workflows/hirsel-publish.yml` with `id-token: write`. The Forgejo job is `.forgejo/workflows/hirsel-publish.yml`. The SourceHut job is `.build.yml`. The
 GitLab job declares `id_tokens` with `HIRSEL_ID_TOKEN` and audience equal to the origin, and
 `timeout: 15m`; it is written as `.gitlab-ci.yml` when that file is absent, and otherwise
 the command refuses with `usage` and carries the job text in the refusal. For a forge without
@@ -1586,8 +1586,8 @@ private key to a mode 0600 file, and reports the path for the CI secret read thr
 `HIRSEL_SIGNING_KEY`.
 
 `watch` keeps its last verified heads per scope under `$XDG_STATE_HOME/hirsel/watch`. An
-event is unexpected when its signer is neither named by `--expect FINGERPRINT`<!-- doc-ref: planned -->
-nor, without that flag, one of the signers the client can use. With `--retire-unexpected`<!-- doc-ref: planned --> and
+event is unexpected when its signer is neither named by `--expect FINGERPRINT`
+nor, without that flag, one of the signers the client can use. With `--retire-unexpected` and
 an owner signer, it retires each unexpected release and reports the retirements. It runs once
 and exits, so cron, CI or a resident agent can run it.
 
@@ -1616,8 +1616,8 @@ offers it for a second.
 
 ### Enrollment
 
-`hirsel registry enroll SCOPE [--ci WORKFLOW] [--publisher KEY]... [--owner KEY]... [--no-recovery] [--wait DURATION]`<!-- doc-ref: planned -->
-enrolls SCOPE without a release. `hirsel registry enroll --self-certified`<!-- doc-ref: planned -->
+`hirsel registry enroll SCOPE [--ci WORKFLOW] [--publisher KEY]... [--owner KEY]... [--no-recovery] [--wait DURATION]`
+enrolls SCOPE without a release. `hirsel registry enroll --self-certified`
 takes no SCOPE: it computes the `k.hirsel.ai/FP` spelling from the grant set and reports it.
 A publish on an unclaimed domain or forge scope enrolls it the same way. A self-certifying
 scope is enrolled only by `enroll --self-certified`.
@@ -1628,11 +1628,11 @@ The **default grant set** is:
 - an owner: a new ML-DSA-65 recovery key (below);
 - a publisher for every package with `["publish"]`: the Ed25519-family key that proved a forge
   key-list scope, or otherwise the discovered Ed25519-family signer, when there is one;
-- a publisher for WORKFLOW, when `--ci`<!-- doc-ref: planned --> is given.
+- a publisher for WORKFLOW, when `--ci` is given.
 
-`--owner KEY`<!-- doc-ref: planned --> makes a key an owner; an Ed25519 owner adds the warning
-`classical-owner`. `--publisher KEY`<!-- doc-ref: planned --> adds a publisher.
-`--no-recovery`<!-- doc-ref: planned --> leaves out the recovery owner. A rerun for a scope
+`--owner KEY` makes a key an owner; an Ed25519 owner adds the warning
+`classical-owner`. `--publisher KEY` adds a publisher.
+`--no-recovery` leaves out the recovery owner. A rerun for a scope
 that is still unclaimed reuses the scope's key-store owner key and recovery file, so the grant
 set and its proof line do not change. The genesis intent is signed by the key-list key for
 that channel, and otherwise by the new owner key.
@@ -1651,9 +1651,9 @@ characters), `-`, and the first 4 base32 characters of H("hirsel.recovery-check.
 where H is the length-framed SHA-256 of [Packages §1](packages.md#1-canonical-library-content).
 The receipt names the file's path and the key's fingerprint only. While that file exists,
 every receipt from a command on that scope, and `whoami`, carry the warning
-`recovery-on-disk`. `hirsel registry recover SCOPE --code-file PATH [--revoke FINGERPRINT]...`<!-- doc-ref: planned -->
+`recovery-on-disk`. `hirsel registry recover SCOPE --code-file PATH [--revoke FINGERPRINT]...`
 checks the code's check group, rebuilds the recovery signer, makes a new ML-DSA-65 owner key
-in the key store, and signs a rebind that grants it and removes each `--revoke`<!-- doc-ref: planned --> grant. It
+in the key store, and signs a rebind that grants it and removes each `--revoke` grant. It
 refuses with `usage` when the key store already holds a key for the scope.
 
 ### Agent contract
@@ -1671,9 +1671,9 @@ Every registry command follows these rules:
 - **`--dry-run`** on every command that writes to a registry prints the full plan (grant set,
   intent digest, proof channel, packages and the entries it would log), signs nothing and
   sends nothing.
-- `--yes`<!-- doc-ref: planned --> is required for exactly two hazards, and for nothing
+- `--yes` is required for exactly two hazards, and for nothing
   else: a rebind that removes or demotes the signing owner's own grant, and a grant set that
-  would hold exactly one owner (including `--no-recovery`<!-- doc-ref: planned --> at
+  would hold exactly one owner (including `--no-recovery` at
   genesis). Without it the command exits 4 with `needs-yes` and changes nothing. Authority
   consent for a dependency is `--allow` ([Adding a dependency](#adding-a-dependency)).
 

@@ -155,3 +155,15 @@ fn openssh(blob: &[u8], what: &str) -> Result<Key, Failure> {
         .map(Key::OpenSsh)
         .map_err(|_| malformed().into())
 }
+
+pub(in crate::registry_publish) fn new_ed25519() -> Result<(Key, String), Failure> {
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+        .map_err(|_| "the host has no randomness for a CI key")?;
+    let key = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref())
+        .map_err(|_| "could not load the generated CI key")?;
+    let pem = format!(
+        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+        BASE64.encode(pkcs8.as_ref())
+    );
+    Ok((Key::Ed25519(key), pem))
+}

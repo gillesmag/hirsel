@@ -227,3 +227,259 @@ fn status_uses_the_verified_predecessor_and_checks_the_committed_event() {
     assert_eq!(receipt["event"], "4");
     assert_eq!(receipt["signer"]["role"], "legal");
 }
+
+#[test]
+fn grant_and_revoke_verify_each_generation_and_confirm_one_owner() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.configure(&peer);
+    let secondary = key_subject(
+        Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+            .unwrap()
+            .public_key()
+            .as_ref(),
+    );
+    let path = fixture.dir.path().join("publisher.json");
+    fs::write(&path, secondary.to_string()).unwrap();
+    let key = fixture.dir.path().join("signing.pem");
+    let env = [("HIRSEL_OWNER_KEY", key.to_str().unwrap().to_owned())];
+    let grant = [
+        "registry",
+        "grant",
+        "fixture.test",
+        path.to_str().unwrap(),
+        "--role",
+        "publisher",
+        "--labels",
+        "base",
+        "--advise",
+        "--json",
+    ];
+    let (exit, out, err) = fixture.run_env(".", &grant, &env);
+    assert_eq!(exit, Some(4), "{out}{err}");
+    let refusal: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(refusal["code"], "needs-yes");
+    let prior = peer.state.lock().unwrap().scope().unwrap();
+    assert_eq!(prior, (1, vec![json!(["owner", fixture.subject()])]));
+
+    let (exit, out, err) = fixture.run_env(".", &[&grant[..], &["--yes"]].concat(), &env);
+    assert_eq!(exit, Some(0), "{out}{err}");
+    let receipt: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(receipt["generation"], "2");
+    let mut desired = vec![
+        json!(["owner", fixture.subject()]),
+        json!(["publisher", secondary, ["base"], ["advise", "publish"]]),
+    ];
+    desired.sort_by_cached_key(|row| row[1].to_string());
+    assert_eq!(peer.state.lock().unwrap().scope().unwrap(), (2, desired));
+
+    let mut wire = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20".to_vec();
+    wire.extend(BASE64.decode(secondary[1].as_str().unwrap()).unwrap());
+    let fingerprint = format!(
+        "SHA256:{}",
+        BASE64.encode(Sha256::digest(wire)).trim_end_matches('=')
+    );
+    let revoke = [
+        "registry",
+        "revoke",
+        "fixture.test",
+        &fingerprint,
+        "--yes",
+        "--json",
+    ];
+    let (exit, out, err) = fixture.run_env(".", &revoke, &env);
+    assert_eq!(exit, Some(0), "{out}{err}");
+    let receipt: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(receipt["generation"], "3");
+    assert_eq!(
+        peer.state.lock().unwrap().scope().unwrap(),
+        (3, vec![json!(["owner", fixture.subject()])])
+    );
+}
+
+#[test]
+fn enroll_reuses_its_pending_challenge_and_commits_a_bind_without_a_release() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.route_to(&peer);
+    let env = [("HIRSEL_TEST_GENESIS_PEER", peer.authority.clone())];
+    let args = ["registry", "enroll", "fixture.test", "--json"];
+    for (flags, code) in [
+        (&["--no-recovery"][..], "needs-yes"),
+        (&[][..], "pending-proof"),
+    ] {
+        let (exit, out, err) = fixture.run_env(".", &[&args[..], flags].concat(), &env);
+        assert_eq!(
+            exit,
+            Some(if flags.is_empty() { 7 } else { 4 }),
+            "{out}{err}"
+        );
+        let report: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(report["code"], code);
+        assert!(peer.state.lock().unwrap().rows.is_empty());
+        if code == "pending-proof" {
+            let line = report["proof"]["line"].as_str().unwrap();
+            let store = report["store"].as_str().unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(store).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            let other = report["grants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|grant| grant["recovery"].as_str())
+                .unwrap();
+            assert_eq!(
+                fs::metadata(other).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            peer.state.lock().unwrap().enroll_document = line.to_owned();
+        }
+    }
+    let (exit, out, err) = fixture.run_env(".", &args, &env);
+    assert_eq!(exit, Some(0), "{out}{err}");
+    let report: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["scope"]["name"], "fixture.test");
+    assert_eq!(report["scope"]["generation"], "1");
+    assert_eq!(report["scope"]["proof"]["channel"], "https");
+    assert_eq!(report["warnings"], json!(["recovery-on-disk"]));
+    let state = peer.state.lock().unwrap();
+    let [bind] = state.rows.as_slice() else {
+        panic!("no release may follow the bind");
+    };
+    let bind: Value = serde_json::from_slice(bind).unwrap();
+    assert_eq!(bind[0], "scope-bind");
+    assert_eq!(bind[1], "fixture.test");
+    assert!(state.committed.is_empty());
+}
+
+#[test]
+fn whoami_ignores_a_forged_directory_role_and_an_unbound_scope() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.configure(&peer);
+    let config = fixture.dir.path().join("config/hirsel/config.hcfg");
+    fs::write(config, route("*", &peer.authority, true, 42)).unwrap();
+    let subject = fixture.subject();
+    let owner = key_subject(
+        Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+            .unwrap()
+            .public_key()
+            .as_ref(),
+    );
+    let mut grants = vec![
+        json!(["owner", owner]),
+        json!(["publisher", subject, ["base"], ["publish"]]),
+    ];
+    grants.sort_by_cached_key(|grant| grant[1].to_string());
+    let mut blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20".to_vec();
+    blob.extend(BASE64.decode(subject[1].as_str().unwrap()).unwrap());
+    let fingerprint = format!(
+        "SHA256:{}",
+        BASE64.encode(Sha256::digest(blob)).trim_end_matches('=')
+    );
+    {
+        let mut state = peer.state.lock().unwrap();
+        let prior: Value = serde_json::from_slice(&state.rows[0]).unwrap();
+        state.rows.push(
+            serde_json::to_vec(&json!([
+                "scope-rebind",
+                "fixture.test",
+                "1",
+                grants,
+                "101",
+                prior[5]
+            ]))
+            .unwrap(),
+        );
+        state.discovery_subject = Some(json!({"fingerprint": fingerprint, "scopes": [
+            {"scope":"fixture.test", "role":"owner", "bind_leaf_index":0},
+            {"scope":"invented.test", "role":"owner", "bind_leaf_index":0},
+        ]}));
+    }
+    let signer = fixture.dir.path().join("signing.pem");
+    let output = fixture.run_env(
+        ".",
+        &["registry", "whoami", "--json"],
+        &[("HIRSEL_SIGNING_KEY", signer.to_str().unwrap().to_owned())],
+    );
+    assert_eq!(output.0, Some(0), "{output:?}");
+    let response: Value = serde_json::from_str(&output.1).unwrap();
+    assert_eq!(
+        response["signers"][0]["scopes"],
+        json!([{
+            "name":"fixture.test", "origin":format!("https://{}", peer.authority), "generation":"2",
+            "grant":{"role":"publisher", "kind":"ed25519", "fingerprint":fingerprint, "packages":["base"], "actions":["publish"]},
+        }])
+    );
+}
+
+#[test]
+fn watch_retires_an_unexpected_release_once_and_replays_its_status() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.configure(&peer);
+    let root = "aa".repeat(32);
+    {
+        let mut state = peer.state.lock().unwrap();
+        let auth: Value = serde_json::from_slice::<Value>(&state.rows[0]).unwrap()[5].clone();
+        state.rows.push(
+            serde_json::to_vec(&json!([
+                "release",
+                "fixture.test/base@1",
+                "1.2.3",
+                "0.4.4",
+                root,
+                "fixture",
+                null,
+                "100",
+                "1",
+                "bb".repeat(32),
+                "cc".repeat(32),
+                "256",
+                auth,
+            ]))
+            .unwrap(),
+        );
+    }
+    let key = fixture.dir.path().join("signing.pem");
+    let state = fixture.dir.path().join("state");
+    let env = [
+        ("HIRSEL_OWNER_KEY", key.to_str().unwrap().to_owned()),
+        ("XDG_STATE_HOME", state.to_str().unwrap().to_owned()),
+    ];
+    let other = format!("SHA256:{}", BASE64.encode([33; 32]).trim_end_matches('='));
+    let watch = [
+        "registry",
+        "watch",
+        "fixture.test",
+        "--expect",
+        &other,
+        "--retire-unexpected",
+        "--json",
+    ];
+    let (exit, out, err) = fixture.run_env(".", &[&watch[..], &["--dry-run"]].concat(), &env);
+    assert_eq!(exit, Some(0), "{out}{err}");
+    let plan: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        plan["scopes"][0]["retirements"][0]["plan"]["intent"][5],
+        root
+    );
+    assert!(!state.exists());
+    assert!(peer.state.lock().unwrap().status_rows.is_empty());
+
+    let (exit, out, err) = fixture.run_env(".", &watch, &env);
+    assert_eq!(exit, Some(0), "{out}{err}");
+    let first: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(first["scopes"][0]["events"][0]["fields"]["root"], root);
+    assert_eq!(first["scopes"][0]["retirements"][0]["event"], "0");
+    let (exit, out, err) = fixture.run_env(".", &watch, &env);
+    assert_eq!(exit, Some(0), "{out}{err}");
+    let next: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(next["scopes"][0]["retirements"], json!([]));
+    let event = &next["scopes"][0]["events"][0];
+    assert_eq!(event["action"], "retire");
+    assert_eq!(event["fields"]["root"], root);
+}

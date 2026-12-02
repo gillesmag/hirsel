@@ -266,6 +266,31 @@ impl<'a> Client<'a> {
             .map_err(Into::into)
     }
 
+    pub fn check_history(&self, head: &Checkpoint, kind: Log, saved_note: &[u8]) -> Result<u64> {
+        let log = self.log(kind);
+        if !log.trust().owns(head) {
+            return Err(Error::Trust.into());
+        }
+        let saved = log.trust().authenticate(saved_note)?;
+        log.record_conflict(log.prove(|objects| head.extends(&saved, |path| objects.read(path))))?;
+        Ok(saved.size())
+    }
+
+    pub fn log_entries(
+        &self,
+        head: &Checkpoint,
+        kind: Log,
+        after: u64,
+        wanted: impl Fn(&serde_json::Value) -> bool,
+    ) -> Result<Vec<(u64, serde_json::Value)>> {
+        let log = self.log(kind);
+        if !log.trust().owns(head) {
+            return Err(Error::Trust.into());
+        }
+        log.prove(|objects| head.log_entries(after, &wanted, |path| objects.read(path)))
+            .map_err(Into::into)
+    }
+
     pub fn release_entry(&self, head: &Checkpoint, index: u64) -> Result<serde_json::Value> {
         self.release_log(head)?
             .prove(|objects| head.release_entry(index, |path| objects.read(path)))

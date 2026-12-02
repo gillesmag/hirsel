@@ -223,6 +223,34 @@ impl Checkpoint {
         Ok(None)
     }
 
+    pub(crate) fn log_entries(
+        &self,
+        after: u64,
+        wanted: impl Fn(&Value) -> bool,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+    ) -> Result<Vec<(u64, Value)>, Error> {
+        if after > self.size() {
+            return Err(Error::Entry);
+        }
+        let mut rows = Vec::new();
+        for bundle in after / tiles::WIDTH..self.size().div_ceil(tiles::WIDTH) {
+            let bytes = tiles::included_bundle(self.size(), self.root(), bundle, &mut read)?;
+            let start = bundle * tiles::WIDTH;
+            let entries = tiles::bundle_entries(&bytes, self.size(), bundle)?;
+            for (offset, raw) in entries
+                .into_iter()
+                .enumerate()
+                .skip(after.saturating_sub(start) as usize)
+            {
+                let row = entry_json(raw)?;
+                if wanted(&row) {
+                    rows.push((start + offset as u64, row));
+                }
+            }
+        }
+        Ok(rows)
+    }
+
     pub(crate) fn scope_history(
         &self,
         scope: &str,

@@ -10,6 +10,7 @@ type Committed = BTreeMap<String, (u64, Root)>;
 #[derive(Default)]
 struct State {
     connections: usize,
+    discovery_subject: Option<Value>,
     posts: Vec<String>,
     /// Each authorized submission's subject, intent bytes and proof.
     signed: Vec<(Value, Vec<u8>, String)>,
@@ -41,6 +42,10 @@ impl State {
             let row: Value = serde_json::from_slice(row).unwrap();
             match row[0].as_str().unwrap() {
                 "scope-bind" => state = Some((1, row[2].as_array().unwrap().clone())),
+                "scope-rebind" => {
+                    let generation = row[2].as_str().unwrap().parse::<u64>().unwrap();
+                    state = Some((generation + 1, row[3].as_array().unwrap().clone()));
+                }
                 "release" => {}
                 tag => panic!("unexpected release-log entry {tag}"),
             }
@@ -85,6 +90,51 @@ impl State {
             assert_eq!(frame_roots, json!([]));
             assert_eq!(children, json!([]));
             return self.post_status(authority, intent, subject, proof, body);
+        }
+        if intent[2] == "scope-rebind" {
+            assert!(body.is_empty());
+            assert_eq!(frame_roots, json!([]));
+            assert_eq!(children, json!([]));
+            let (generation, grants) = self.scope().unwrap();
+            assert_eq!(intent[0], "hirsel-intent-v1");
+            assert_eq!(intent[1], format!("https://{authority}"));
+            assert_eq!(intent[3], "fixture.test");
+            assert_eq!(intent[4], generation.to_string());
+            assert!(intent[5].is_null());
+            assert!(grants.contains(&json!(["owner", subject])));
+            let key = BASE64.decode(subject[1].as_str().unwrap()).unwrap();
+            let signature = BASE64.decode(proof.as_str().unwrap()).unwrap();
+            UnparsedPublicKey::new(&ED25519, &key)
+                .verify(&signed, &signature)
+                .unwrap();
+            let digest = crate::registry_laws::hex(&Sha256::digest(&signed));
+            let index = self.rows.len();
+            self.rows.push(
+                serde_json::to_vec(&json!([
+                    "scope-rebind",
+                    "fixture.test",
+                    intent[4],
+                    intent[6],
+                    "100",
+                    [subject, digest, null, proof],
+                ]))
+                .unwrap(),
+            );
+            return (
+                200,
+                serde_json::to_vec(&json!([
+                    format!("{authority}/log"),
+                    index.to_string(),
+                    (index + 1).to_string(),
+                    null,
+                ]))
+                .unwrap(),
+            );
+        }
+        if intent[2] == "enroll" {
+            assert_eq!(frame_roots, json!([]));
+            assert_eq!(children, json!([]));
+            return self.post_enrollment(authority, intent, subject, proof, body);
         }
         assert_eq!(intent[6][0], "publish-v3");
         let member = intent[6][1]
@@ -551,6 +601,16 @@ fn serve(
         let mut body = vec![0; size];
         stream.read_exact(&mut body)?;
         state.post(authority, &body)
+    } else if request == "POST /v1/discovery/subject_scopes HTTP/1.1\r\n" {
+        assert_eq!(content_type, "application/json");
+        let mut body = vec![0; size];
+        stream.read_exact(&mut body)?;
+        let wanted = state.discovery_subject.as_ref().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"fingerprint": wanted["fingerprint"]})
+        );
+        (200, serde_json::to_vec(wanted).unwrap())
     } else {
         let path = request
             .strip_prefix("GET ")

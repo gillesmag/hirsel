@@ -188,20 +188,15 @@ fn grant_receipt(grant: &Grant) -> Value {
 }
 
 fn recovery_file(scope: &str) -> Option<PathBuf> {
-    let absolute = |name| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    let data = absolute("XDG_DATA_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))?;
-    Some(
-        data.join("hirsel/recovery")
-            .join(format!("{}.txt", scope.replace('/', "_"))),
-    )
+    super::enrollment::Paths::for_scope(scope).map(|paths| paths.recovery)
 }
 
+mod ci;
+mod enroll;
+mod rebind;
 mod status;
+mod watch;
+mod whoami;
 
 type Receipt = (Value, Vec<String>);
 
@@ -209,40 +204,115 @@ type Receipt = (Value, Vec<String>);
 struct AdminOptions {
     key: Option<String>,
     agent_key: Option<String>,
+    owners: Vec<String>,
+    publishers: Vec<String>,
+    no_recovery: bool,
     dry_run: bool,
+    yes: bool,
+    wait: Option<String>,
+    self_certified: bool,
+    agent: Option<String>,
+    workflow: Option<String>,
+    role: Option<String>,
+    labels: Option<String>,
+    advise: bool,
+    forge: Option<String>,
+    environment: Option<String>,
     reason: Option<String>,
     message: Option<String>,
     osv: Option<String>,
     withdraw: Option<String>,
+    code_file: Option<String>,
+    revoke: Vec<String>,
+    expect: Vec<String>,
+    retire_unexpected: bool,
+}
+
+impl From<Vec<RegistryAdminOption>> for AdminOptions {
+    fn from(options: Vec<RegistryAdminOption>) -> Self {
+        use RegistryAdminOption::*;
+        let mut opts = Self::default();
+        for option in options {
+            match option {
+                Json => (),
+                SignerKey(path) => opts.key = Some(path),
+                SignerAgentKey(fingerprint) => opts.agent_key = Some(fingerprint),
+                RegistryOwner(path) => opts.owners.push(path),
+                RegistryPublisher(path) => opts.publishers.push(path),
+                PublishNoRecovery => opts.no_recovery = true,
+                RegistryDryRun => opts.dry_run = true,
+                RegistryYes => opts.yes = true,
+                RegistryWait(duration) => opts.wait = Some(duration),
+                RegistrySelfCertified => opts.self_certified = true,
+                RegistryAgent(fingerprint) => opts.agent = Some(fingerprint),
+                RegistryCi(workflow) => opts.workflow = Some(workflow),
+                RegistryRole(role) => opts.role = Some(role),
+                RegistryLabels(labels) => opts.labels = Some(labels),
+                RegistryAdvise => opts.advise = true,
+                RegistryForge(forge) => opts.forge = Some(forge),
+                RegistryEnvironment(environment) => opts.environment = Some(environment),
+                RegistryReason(reason) => opts.reason = Some(reason),
+                RegistryMessage(message) => opts.message = Some(message),
+                RegistryOsv(file) => opts.osv = Some(file),
+                RegistryWithdraw(id) => opts.withdraw = Some(id),
+                RegistryCodeFile(path) => opts.code_file = Some(path),
+                RegistryRevoke(fingerprint) => opts.revoke.push(fingerprint),
+                RegistryExpect(fingerprint) => opts.expect.push(fingerprint),
+                RegistryRetireUnexpected => opts.retire_unexpected = true,
+            }
+        }
+        opts
+    }
 }
 
 pub(crate) fn run(request: Request<RegistryAdminOption>) -> Result<Receipt> {
     if request.command.name == "registry scope" {
         return scope(request);
     }
-    let mut opts = AdminOptions::default();
-    for option in request.options {
-        use RegistryAdminOption::*;
-        match option {
-            Json => (),
-            SignerKey(path) => opts.key = Some(path),
-            SignerAgentKey(fingerprint) => opts.agent_key = Some(fingerprint),
-            RegistryDryRun => opts.dry_run = true,
-            RegistryReason(reason) => opts.reason = Some(reason),
-            RegistryMessage(message) => opts.message = Some(message),
-            RegistryOsv(file) => opts.osv = Some(file),
-            RegistryWithdraw(id) => opts.withdraw = Some(id),
-        }
-    }
+    let opts = AdminOptions::from(request.options);
     if opts.key.is_some() && opts.agent_key.is_some() {
         return Err(Refusal::usage("choose one of --key and --agent-key"));
     }
-    let verb = request
+    let operand = request.positional.as_deref();
+    match request
         .command
         .name
         .strip_prefix("registry ")
-        .expect("registry command");
-    status::run(verb, request.positional.as_deref(), opts)
+        .expect("registry administration")
+    {
+        "enroll" => enroll::enroll(operand, opts),
+        "recover" => enroll::recover(operand, opts),
+        "ci init" => ci::run(opts),
+        "whoami" => whoami::run(opts),
+        "watch" => {
+            let scopes = request
+                .positional
+                .into_iter()
+                .chain(request.arguments)
+                .collect::<Vec<_>>();
+            watch::run(&scopes, opts)
+        }
+        verb @ ("grant" | "revoke") => rebind::run(
+            verb,
+            scope_operand(operand)?,
+            request.arguments.first().map(String::as_str),
+            opts,
+        ),
+        verb @ ("retire" | "reinstate" | "advise" | "takedown") => status::run(verb, operand, opts),
+        _ => unreachable!("registry admin schema"),
+    }
+}
+
+fn scope_operand(operand: Option<&str>) -> Result<&str> {
+    operand
+        .filter(|scope| registry_scope(scope))
+        .ok_or_else(|| Refusal::usage("give a scope of the form HOST or HOST/TENANT"))
+}
+
+fn absolute(variable: &str) -> Option<PathBuf> {
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 fn read_regular(path: &str, limit: usize) -> Result<Vec<u8>> {

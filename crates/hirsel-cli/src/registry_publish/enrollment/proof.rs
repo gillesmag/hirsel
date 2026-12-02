@@ -143,11 +143,17 @@ impl Channel {
                 url,
                 field,
                 text,
-            } => Ok((
-                json!({"channel":channel,
-                    "line":line,"url":url,"field":field}),
-                text.lines().any(|found| found == line),
-            )),
+            } => {
+                let mut proof = json!({"channel":channel, "line":line,"url":url,"field":field});
+                if *channel == "forge-org"
+                    && let Some(path) = url.strip_prefix("https://api.github.com/")
+                {
+                    proof["command"] = json!(format!(
+                        r#"gh api -X PATCH {path} -f description="$(gh api {path} -q .description; printf '\n%s' '{line}')""#
+                    ));
+                }
+                Ok((proof, text.lines().any(|found| found == line)))
+            }
             Self::Domain { host, dns: [a, b] } => {
                 let url = format!("https://{host}/.well-known/hirsel-enroll");
                 let mut proof = json!({

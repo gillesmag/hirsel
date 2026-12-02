@@ -247,6 +247,10 @@ impl PackageStore {
         })
     }
 
+    pub fn registry_origins(&self) -> Result<BTreeSet<Origin>, String> {
+        Ok(self.routes()?.origins())
+    }
+
     pub fn registry_scope(&self, scope: &str) -> Result<crate::registry_fetch::Client<'_>, String> {
         self.registry_client(|routes| routes.for_scope(scope))
     }

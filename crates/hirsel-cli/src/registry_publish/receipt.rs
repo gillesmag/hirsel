@@ -43,10 +43,10 @@ pub(super) fn grants(
             }
             if let Some(enrollment) = enrollment {
                 if grant.subject == enrollment.owner_subject {
-                    row["store"] = json!(enrollment.paths.owner);
+                    row["store"] = json!(enrollment.paths.owner.display().to_string());
                 }
                 if enrollment.recovery_subject.as_ref() == Some(&grant.subject) {
-                    row["recovery"] = json!(enrollment.paths.recovery);
+                    row["recovery"] = json!(enrollment.paths.recovery.display().to_string());
                 }
             }
             row
@@ -287,6 +287,19 @@ fn genesis_proof(
     if bind[0] != "scope-bind" || bind[1] != intent.scope || bind[2] != *grants {
         return Err(invalid());
     }
+    read_genesis_evidence(client, &bind, intent.scope, grants)
+}
+
+pub(super) fn read_genesis_evidence(
+    client: &Client<'_>,
+    bind: &Value,
+    scope: &str,
+    grants: &Value,
+) -> Result<Value> {
+    let invalid = || trust("the verified genesis evidence does not match the authorized intent");
+    if bind[0] != "scope-bind" || bind[1] != scope || bind[2] != *grants {
+        return Err(invalid());
+    }
     let digest = bind[3]
         .as_str()
         .and_then(parse_digest)
@@ -299,7 +312,14 @@ fn genesis_proof(
         Value,
         Vec<serde::de::IgnoredAny>,
     ) = serde_json::from_slice(&bytes).map_err(trust)?;
-    if claim != json!(["hirsel-enroll-v1", intent.origin, intent.scope, grants]) {
+    if claim
+        != json!([
+            "hirsel-enroll-v1",
+            client.route().origin().to_string(),
+            scope,
+            grants
+        ])
+    {
         return Err(invalid());
     }
     let account = if matches!(channel.as_str(), "forge-org" | "forge-bio" | "forge-keys") {
@@ -320,7 +340,7 @@ fn genesis_proof(
         }
         json!([kind, base, id.to_string()])
     } else {
-        if !account.is_null() || !matches!(channel.as_str(), "dns" | "https") {
+        if !account.is_null() || !matches!(channel.as_str(), "dns" | "https" | "self-certified") {
             return Err(invalid());
         }
         Value::Null

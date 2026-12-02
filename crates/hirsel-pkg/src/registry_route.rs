@@ -281,6 +281,14 @@ impl Routes {
         })
     }
 
+    /// Origins the user has pinned, including the built-in route when it applies.
+    pub(crate) fn origins(&self) -> std::collections::BTreeSet<Origin> {
+        self.entries
+            .values()
+            .map(|route| route.origin().clone())
+            .collect()
+    }
+
     pub fn for_name(&self, name: &str) -> Result<&Route, String> {
         if !scoped(name) {
             return Err(format!("{name:?} is not a canonical scoped package name"));
