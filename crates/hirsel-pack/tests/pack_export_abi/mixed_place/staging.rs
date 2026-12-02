@@ -248,7 +248,8 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
         let mut r = Words(&opened);
         assert_eq!(r.u32(), 0, "the Place opens its Store: {}", said());
         let (mut activation, store) = (r.u64(), (r.u64(), r.u64()));
-        let (_release, _ready_ns, read) = (r.bytes(), r.u64(), r.bytes());
+        let (_release, _ready_ns, _ingress_sockets, read) =
+            (r.bytes(), r.u64(), r.u64(), r.bytes());
         // The open reports the Describe of the release it serves.
         assert_eq!(
             described(&r.bytes()).1,

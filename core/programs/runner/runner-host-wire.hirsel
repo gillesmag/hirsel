@@ -226,9 +226,17 @@ pub type PlaceReady: codec + send {
     store_lo: u64,
     release: Bytes,
     ready_ns: u64,
+    ingress_sockets: u64,
     read: Bytes,
     // The opened release's encoded Describe, as describe mode reports it.
     describe: Bytes
+}
+
+fn host_place_opened(current: Status, ready_ns: u64, ingress_sockets: u64,
+    opening_describe: Bytes) -> HostReply {
+    PlaceOpened(PlaceReady(version: current.activation, store_hi: current.store_id.0,
+        store_lo: current.store_id.1, release: clone(current.release), ready_ns, ingress_sockets,
+        read: clone(current.read), describe: clone(opening_describe)))
 }
 
 pub type HostReply: codec + send =

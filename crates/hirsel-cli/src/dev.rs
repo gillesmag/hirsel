@@ -821,6 +821,11 @@ impl Supervisor<'_> {
 fn open_problem(result: Result<Open, Error>) -> String {
     match result {
         Ok(Open::Unproved(detail)) => detail,
+        Ok(Open::FrontRefused(launcher::AttachFailure::Unavailable(reason))) => reason.to_owned(),
+        Ok(Open::FrontRefused(launcher::AttachFailure::Capacity {
+            requested,
+            available,
+        })) => format!("Front capacity: {requested} bytes requested, {available} available"),
         Ok(Open::Refused(reply)) => format!("{reply:?}"),
         Ok(Open::Ready(..)) => unreachable!("ready result is handled at its caller"),
         Err(error) => error.to_string(),

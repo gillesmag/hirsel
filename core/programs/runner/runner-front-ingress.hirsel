@@ -1007,10 +1007,16 @@ fn front_dial_until_close(take job: DialReadJob) waits {
     }
 }
 
+// A relayed leg occupies an exchange row, but has no socket in this group.
+fn front_sockets_full(group: FrontGroup) -> bool {
+    map.len(group.connections) - map.len(group.legs) + map.len(group.h2_connections) >=
+        group.cfg.sockets_max
+}
+
 fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writer: WriteHalf,
     peer: Addr, accepted: u64, take stop: Option[Receiver[u64]], take lease: Option[EdgeLease]) ->
     bool {
-    if map.len(group.h2_connections) >= group.cfg.sockets_max {
+    if front_sockets_full(group) {
         return true
     }
     if group.last_connection == 18446744073709551615u64 {
@@ -1034,6 +1040,9 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
 
 fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepted: u64) ->
     bool waits {
+    if front_sockets_full(group) || map.len(group.connections) >= group.cfg.sockets_max {
+        return true
+    }
     if group.last_connection == 18446744073709551615u64 {
         return false
     }
@@ -1633,8 +1642,8 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         if (released || unlistened) && map.len(group.connections) == 0u64 {
             break
         }
-        if !withdrawn && !unlistened && !parked && !pending && map.len(group.connections) <
-            group.cfg.sockets_max {
+        if !withdrawn && !unlistened && !parked && !pending && !front_sockets_full(group) &&
+            map.len(group.connections) < group.cfg.sockets_max {
             let Some(next) = int.checked_add(deadline, 1u64) else {
                 break
             }
@@ -1678,18 +1687,11 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
                 pending = false
                 start_front_client(mut group, take arrival, accepted)
             },
-            // A handed connection takes no accept permit, so it is held to the socket
-            // limit here; one over the limit is closed. An H2 connection checks its own
-            // cap inside start_front_h2_client so it does not consume a Place slot while idle.
             HandedClient(take arrival, accepted) => match take arrival {
                 EdgeH2Client(take reader, take writer, peer, take stop, take lease) =>
                     start_front_h2_client(mut group, take reader, take writer, peer, accepted,
                     take stop, take lease),
-                take other => if map.len(group.connections) >= group.cfg.sockets_max {
-                    true
-                } else {
-                    start_front_client(mut group, take other, accepted)
-                },
+                take other => start_front_client(mut group, take other, accepted),
             },
             BeginExchange(id, take head) => begin_front_exchange(mut group, id, take head, out),
             BeginRelay(id, leg, take port) => begin_front_relay(mut group, id, leg, take port),

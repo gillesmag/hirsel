@@ -86,7 +86,7 @@ fn restored_report(registered: store.Restored, desc: runner.Describe, claim: Opt
     result.unwrap(std.codec.encode(codec, mut payload, read))
     runner.PlaceReady(version: registered.point.activation, store_hi: registered.child.hi,
         store_lo: registered.child.lo, release: result.unwrap(runner.described_release(desc)),
-        ready_ns: 0, read: take payload, describe: list.new())
+        ready_ns: 0, ingress_sockets: 0u64, read: take payload, describe: list.new())
 }
 
 fn restored_routed(h: Host) -> bool waits {

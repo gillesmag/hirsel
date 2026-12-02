@@ -597,7 +597,12 @@ impl ChildSupervisor {
             return false;
         }
         if accepting {
-            process.opened = None;
+            if let Some((HostReply::Opened(ready), _)) = process.opened.take()
+                && let front::FrontEnd::Held(stream) =
+                    std::mem::replace(&mut process.front, front::FrontEnd::Absent)
+            {
+                process.front = front::FrontEnd::Accepted(stream, ready.ingress_sockets);
+            }
             kept.state.store_accepted = true;
             self.sync_front(&child.group);
         }

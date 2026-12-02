@@ -1,7 +1,7 @@
 use super::*;
 use hirsel_core_ids::launch::LAUNCH_IMAGE_ENV;
 use hirsel_launch::places::Harness;
-use ingress::{GROUP_OWNERS, Ingress, Notice};
+use ingress::{Ingress, Notice};
 use session::{PlaceReady, write_frame};
 use std::io::Seek;
 use std::time::Instant;
@@ -14,6 +14,13 @@ pub(crate) enum Open {
     Ready(DevChild, Option<PlaceReady>),
     Refused(HostReply),
     Unproved(String),
+    FrontRefused(AttachFailure),
+}
+
+#[derive(Debug)]
+pub(crate) enum AttachFailure {
+    Capacity { requested: u64, available: u64 },
+    Unavailable(&'static str),
 }
 
 pub(crate) struct DevChild {
@@ -85,7 +92,7 @@ impl DevIngress {
         let held = self.held.take().filter(|held| {
             !lost
                 && !notices.iter().any(|notice| {
-                    matches!(notice, Notice::Withdrawn(t) | Notice::Refused(t) | Notice::Ended(t) if t == held)
+                    matches!(notice, Notice::Withdrawn(t) | Notice::Refused(t) | Notice::FrontCapacity(t, ..) | Notice::Ended(t) if t == held)
                 })
         });
         self.held = held;
@@ -107,10 +114,11 @@ impl DevIngress {
         listener: &TcpListener,
         front: UnixStream,
         generation: u64,
+        sockets_max: u64,
         deadline: Instant,
         poll: Duration,
         stopped: &impl Fn() -> bool,
-    ) -> io::Result<Result<(), &'static str>> {
+    ) -> io::Result<Result<(), AttachFailure>> {
         let (mut sent, mut withdrawing) = (None, false);
         while !stopped() && Instant::now() < deadline {
             let (lost, notices) =
@@ -124,10 +132,20 @@ impl DevIngress {
                         self.held = sent;
                         return Ok(Ok(()));
                     }
+                    Notice::FrontCapacity(transfer, requested, available)
+                        if sent == Some(transfer) =>
+                    {
+                        return Ok(Err(AttachFailure::Capacity {
+                            requested,
+                            available,
+                        }));
+                    }
                     Notice::Refused(transfer) | Notice::Ended(transfer)
                         if sent == Some(transfer) =>
                     {
-                        return Ok(Err("the ingress refused the place's Front"));
+                        return Ok(Err(AttachFailure::Unavailable(
+                            "the ingress refused the place's Front",
+                        )));
                     }
                     _ => {}
                 }
@@ -146,13 +164,15 @@ impl DevIngress {
                         Some(listener),
                         &front,
                         generation,
-                        GROUP_OWNERS,
+                        sockets_max,
                         None,
                     )?);
                 }
             }
         }
-        Ok(Err("the ingress did not attach the place's Front"))
+        Ok(Err(AttachFailure::Unavailable(
+            "the ingress did not attach the place's Front",
+        )))
     }
 }
 
@@ -422,10 +442,16 @@ pub(crate) fn open(
                     endpoint.stream.set_nonblocking(true)?;
                     let front = child.front.take().expect("serving Front");
                     let poll = timing.poll;
-                    if let Err(why) =
-                        ingress.attach(listener, front, generation, deadline, poll, &stopped)?
-                    {
-                        return Ok(Open::Unproved(why.into()));
+                    if let Err(why) = ingress.attach(
+                        listener,
+                        front,
+                        generation,
+                        ready.ingress_sockets,
+                        deadline,
+                        poll,
+                        &stopped,
+                    )? {
+                        return Ok(Open::FrontRefused(why));
                     }
                     if child.exited()?.is_some() {
                         return Ok(Open::Unproved("place exited after its open reply".into()));

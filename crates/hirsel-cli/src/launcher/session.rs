@@ -133,6 +133,7 @@ pub(crate) struct PlaceReady {
     pub(crate) store_lo: u64,
     pub(crate) release: Vec<u8>,
     pub(crate) ready_ns: u64,
+    pub(crate) ingress_sockets: u64,
     pub(crate) read: Vec<u8>,
     /// The opened release's encoded Describe.
     pub(crate) describe: Vec<u8>,
@@ -293,6 +294,7 @@ pub(crate) enum Refusal {
     Image(String),
     Spawn(String),
     Unbuilt(String),
+    FrontCapacity { requested: u64, available: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -762,6 +764,14 @@ impl Wire for Refusal {
             Self::Image(why) => (w.u32(4), w.bytes(why.as_bytes())).1,
             Self::Spawn(why) => (w.u32(5), w.bytes(why.as_bytes())).1,
             Self::Unbuilt(why) => (w.u32(6), w.bytes(why.as_bytes())).1,
+            Self::FrontCapacity {
+                requested,
+                available,
+            } => {
+                w.u32(7);
+                w.u64(*requested);
+                w.u64(*available);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -773,6 +783,10 @@ impl Wire for Refusal {
             4 => Self::Image(r.string()?),
             5 => Self::Spawn(r.string()?),
             6 => Self::Unbuilt(r.string()?),
+            7 => Self::FrontCapacity {
+                requested: r.u64()?,
+                available: r.u64()?,
+            },
             _ => return Err(malformed("refusal tag")),
         })
     }

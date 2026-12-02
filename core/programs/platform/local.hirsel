@@ -782,7 +782,7 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
         a.kids[i].dialer = Some(take dialing)
         let ready = runner.PlaceReady(version: s.activation, store_hi: s.store_id.0,
             store_lo: s.store_id.1, release: clone(s.release), ready_ns: host.mono_ns(a.clock),
-            read: clone(s.read), describe: list.new())
+            ingress_sockets: 0u64, read: clone(s.read), describe: list.new())
         list.push(mut events, Placed(take child, PlaceOpened(take ready)))
         if let Some(id) = id_of(name) {
             count_up(mut a, id)

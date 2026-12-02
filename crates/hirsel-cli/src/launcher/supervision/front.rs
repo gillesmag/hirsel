@@ -2,7 +2,7 @@
 //! of each group, once its Store is accepted, has the Front end of its stream sent to
 //! the ingress Execution with a duplicate of the group's listener. A cutover withdraws
 //! the old generation and attaches the new one only after the ingress has answered.
-use super::super::ingress::{GROUP_OWNERS, Ingress, Notice};
+use super::super::ingress::{Ingress, Notice};
 use super::super::ready::{Readiness, ReadyEvent};
 use super::super::session::{Child, Event, Group, Role};
 use super::{ChildNotice, ChildSupervisor};
@@ -28,6 +28,8 @@ pub(super) enum FrontEnd {
     Absent,
     /// Held until the child is selected with an accepted Store.
     Held(UnixStream),
+    /// Store accepted. The stream and its declared socket count transfer together.
+    Accepted(UnixStream, u64),
     /// Sent to the ingress Execution, which now holds the only host-side copy.
     Sent,
 }
@@ -83,7 +85,7 @@ impl ChildSupervisor {
                 && kept
                     .process
                     .as_ref()
-                    .is_some_and(|process| matches!(process.front, FrontEnd::Held(_)))
+                    .is_some_and(|process| matches!(process.front, FrontEnd::Accepted(..)))
         })
     }
 
@@ -121,14 +123,14 @@ impl ChildSupervisor {
             .get_mut(&wanted)
             .and_then(|kept| kept.process.as_mut())
             .expect("attachable");
-        let FrontEnd::Held(stream) = &process.front else {
+        let FrontEnd::Accepted(stream, sockets_max) = &process.front else {
             unreachable!("attachable")
         };
         match ingress.attach(
             listener.socket.as_ref().map(|s| &s.listener),
             stream,
             cut,
-            GROUP_OWNERS,
+            *sockets_max,
             place_key(&group.name),
         ) {
             Ok(transfer) => {
@@ -224,14 +226,22 @@ impl ChildSupervisor {
         }
         let ready = ingress.ready();
         for notice in notices {
-            let (transfer, finished) = match notice {
+            let (transfer, finished, capacity) = match notice {
                 Notice::Attached(_) => continue,
                 Notice::Sought(key) => {
                     out.push(ChildNotice::Event(Event::PlaceSought(key)));
                     continue;
                 }
-                Notice::Withdrawn(transfer) => (transfer, false),
-                Notice::Refused(transfer) | Notice::Ended(transfer) => (transfer, true),
+                Notice::Withdrawn(transfer) => (transfer, false, None),
+                Notice::Refused(transfer) | Notice::Ended(transfer) => (transfer, true, None),
+                Notice::FrontCapacity(transfer, requested, available) => (
+                    transfer,
+                    true,
+                    Some(super::super::session::Refusal::FrontCapacity {
+                        requested,
+                        available,
+                    }),
+                ),
             };
             let Some(group) = self
                 .fronts
@@ -245,6 +255,12 @@ impl ChildSupervisor {
             let held = self.fronts.accepting.remove(&group).expect("found above");
             // A refused attachment closed both rights, and an ended group closed its
             // Place stream: the child has no Front left.
+            if let Some(reason) = capacity {
+                out.push(ChildNotice::Event(Event::Refused(
+                    held.child.clone(),
+                    reason,
+                )));
+            }
             if finished && !held.withdrawing {
                 self.signal(&held.child, libc::SIGTERM);
             }

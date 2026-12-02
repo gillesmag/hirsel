@@ -368,6 +368,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
         Some(routes) => (routes.http.sockets_max, routes.http.drain_ms),
         None => (0u64, 0u64),
     }
+    let sockets_max = place_front_sockets(limit, app_sockets) ?=> hosting_shortage
     let (take head_http, take split_http, take app_stop) = match (take app_http, take app_funds) {
         (Some(take routes), Some(take selected)) => {
             let (take for_head, take for_serving, take stopping_app) = split_place_http(take routes,
@@ -549,12 +550,9 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                 }
                 let _ = channel.send(head_to, take start_message)
                 if let Some(control) = hosting {
-                    let ready_ns = host.mono_ns(clock)
-                    let release: Bytes = clone(current.release)
-                    if let Error(_) = channel.send(control.answer, PlaceOpened(PlaceReady(
-                        version: current.activation, store_hi: current.store_id.0,
-                        store_lo: current.store_id.1, release: take release, ready_ns: ready_ns,
-                        read: clone(current.read), describe: clone(opening_describe)))) {
+                    let opened = host_place_opened(current, host.mono_ns(clock), sockets_max,
+                        opening_describe)
+                    if let Error(_) = channel.send(control.answer, take opened) {
                         return Error(Missing("host control"))
                     }
                     continue
@@ -633,8 +631,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
             } else if let Some(take attached) = replace(mut connected, None) {
                 let funding = place_front_funding(limit, app_sockets,
                     wire_config.socket.max_frame) ?=> hosting_shortage
-                match start_place_front(Connected(take attached), tasks, front_generation, limit +
-                    1u64 + app_sockets, funding, shared_routes) {
+                match start_place_front(Connected(take attached), tasks, front_generation,
+                    sockets_max, funding, shared_routes) {
                     Ok((take intake, take owners, take app_front)) => {
                         _attached_sessions = Some(take owners)
                         if let Some(mut pending) = serve_http {

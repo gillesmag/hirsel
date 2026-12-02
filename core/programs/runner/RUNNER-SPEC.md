@@ -247,6 +247,11 @@ One Front Unit owns the transport and multiplexes its sessions over one connecti
 | `Frames(spans, bytes)`, `Written(session, n)` | The Front writes the session's ordered bytes and reports write progress. A terminal `Sent` or `Dropped` report settles the write slot. A prefix report alone keeps it occupied. |
 | `Close(session, code)`, `Closed(session, cause)` | Code zero drops the transport and reports `Lost`. A nonzero code requests an ordered Close frame. Each end of a session with a session row produces one terminal `Closed`, including a Place-initiated close. A plain HTTP exchange without a session row reports none. A Place that releases an exchange socket's write half ends the exchange as code zero does: the Front carries no half-close, and a read the Place still holds fails with `Reset`. |
 
+A supervised Place requests `max_sessions + 1 + app_sockets` sockets from host ingress.
+The extra slot can answer a Wire refusal. The app contribution is `PlaceHttp.http.sockets_max`
+when configured and zero otherwise. The reservation and capacity refusal are specified under
+“Ingress rights” in [launch.md](../../../docs/spec/launch.md).
+
 Network sessions share receives under NET-20. An idle socket occupies a row and holds no receive buffer. An in-process dial has no socket. Its reader feeds the same row decoder. A granted Call keeps its backing until delivery and settlement. For data outside the Call grant (other messages, Ping and Pong), the Front can hold one `max_frame` of backlog beyond transport credit, including bounded record overhead. It closes the offending session with 1013 on overflow. A non-Call message growing beyond 8,192 bytes needs room in the Front-wide scratch budget. Exhaustion closes that session with 1013.
 
 The session task waits on its inbox until the earliest deadline in one heap. It handles Hello expiry, credit reclaim, the session end deadline, individual call deadlines, idle probes and binding expiry. A clock adjustment must preserve the binding's exclusive wall-clock expiry. The Front keeps one heap for socket progress: a 30 s deadline for an incomplete message, the Close linger, the write deadline and guard re-probes during a blocked write. A control frame does not restart an incomplete message's deadline.

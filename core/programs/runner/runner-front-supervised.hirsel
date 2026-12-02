@@ -29,7 +29,7 @@ fn ingress_edge_udp() -> Option[UdpSocket] {
 }
 
 // One control record is a kind byte and little-endian words. The launcher orders
-// Attach(transfer, generation, owners, key), Withdraw(transfer), Found(finding, key) and
+// Attach(transfer, generation, sockets_max, key), Withdraw(transfer), Found(finding, key) and
 // Routes(serial, table); the ingress answers Attach and Withdraw with one notice and reports
 // the end of every attached group. The key is the rest of the Attach record: the bytes under
 // which the group's Place is reachable below `/place/<key>/`, or none for a group that is not
@@ -63,6 +63,8 @@ const INGRESS_WITHDRAWN: u8 = 3u8
 const INGRESS_ENDED: u8 = 4u8
 
 const INGRESS_SOUGHT: u8 = 5u8
+
+const INGRESS_FRONT_CAPACITY: u8 = 6u8
 
 type IngressEvent: send =
     IngressOrder(Bytes)
@@ -107,7 +109,7 @@ fn read_ingress_orders(take job: (ReadHalf, Sender[IngressEvent])) waits {
 type IngressGroup: send {
     transfer: u64,
     generation: u64,
-    owners: u64,
+    sockets_max: u64,
     funding: FrontFunding,
     listener: Option[Listener],
     place: Socket,
@@ -119,11 +121,11 @@ type IngressGroup: send {
 }
 
 fn run_ingress_group(take job: IngressGroup) waits {
-    let IngressGroup(transfer, generation, owners, funding, listener: take listener,
+    let IngressGroup(transfer, generation, sockets_max, funding, listener: take listener,
         place: take place, commands: take commands, routing: take routing, tasks, clock,
         events: take events) = take job
     let mut config = std.http.defaults()
-    config.sockets_max = owners + 1u64
+    config.sockets_max = sockets_max
     let _ = serve_front_group(take listener, take place, tasks, clock, take config, generation,
         funding, take commands, take routing)
     let _ = channel.send(events, IngressEnded(transfer))
@@ -146,20 +148,21 @@ fn ingress_notice(mut output: WriteHalf, kind: u8, transfer: u64) -> bool waits 
 // transfer newer than every earlier one, with its Place stream beside it. A group with no
 // listener (a class child) is reached only below `/place/<key>/`, so it needs a key.
 fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, transfer: u64,
-    tasks: Tasks, clock: Clock, events: Sender[IngressEvent], directory: FrontDirectory) -> u8 {
+    tasks: Tasks, clock: Clock, events: Sender[IngressEvent], directory: FrontDirectory,
+    edge: bool) -> Result[u8, Capacity] {
     let Ok(generation) = std.codec.take_u64(order, mut at) else {
-        return INGRESS_REFUSED
+        return Ok(INGRESS_REFUSED)
     }
-    let Ok(owners) = std.codec.take_u64(order, mut at) else {
-        return INGRESS_REFUSED
+    let Ok(sockets_max) = std.codec.take_u64(order, mut at) else {
+        return Ok(INGRESS_REFUSED)
     }
     let listener = ingress_listener(transfer)
     let Some(take place) = ingress_place(transfer) else {
-        return INGRESS_REFUSED
+        return Ok(INGRESS_REFUSED)
     }
     // Attach names no frame limit, so the ingress sizes its link for the WIRE default.
-    let Ok(funding) = wire_front_funding(owners, INGRESS_MAX_FRAME) else {
-        return INGRESS_REFUSED
+    let Ok(funding) = wire_front_funding(sockets_max, INGRESS_MAX_FRAME, edge) else {
+        return Ok(INGRESS_REFUSED)
     }
     let key: Option[Bytes] = if at == list.len(order) {
         None
@@ -167,25 +170,23 @@ fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, tr
         Some(clone(list.slice(order, at, list.len(order))))
     }
     if let (None, None) = (view listener, view key) {
-        return INGRESS_REFUSED
+        return Ok(INGRESS_REFUSED)
     }
     let edge_key: Option[Bytes] = clone(key)
     let Some(take routing) = front_routing(directory, transfer, take key, HolderRoute) else {
-        return INGRESS_REFUSED
+        return Ok(INGRESS_REFUSED)
     }
     let (take control, take commands) = front_group_control(8u64)
-    let Ok(take group) = task.try_spawn(tasks, bytes funding.group_bytes, IngressGroup(transfer,
-        generation, owners, funding, listener: take listener, place: take place,
-        commands: take commands, routing: Some(take routing), tasks, clock, events: channel.sender(
-        events)), run_ingress_group) else {
-        return INGRESS_REFUSED
-    }
+    let group = task.try_spawn(tasks, bytes funding.group_bytes, IngressGroup(transfer, generation,
+        sockets_max, funding, listener: take listener, place: take place, commands: take commands,
+        routing: Some(take routing), tasks, clock, events: channel.sender(events)),
+        run_ingress_group) ?=> |(cap, _)| cap
     map.insert(mut groups.controls, transfer, take control)
     map.insert(mut groups.running, transfer, take group)
     if let Some(take named) = take edge_key {
         map.insert(mut groups.keys, take named, transfer)
     }
-    INGRESS_ATTACHED
+    Ok(INGRESS_ATTACHED)
 }
 
 fn forward_edge_arrivals(take job: (Receiver[EdgeArrival], Sender[IngressEvent])) waits {
@@ -345,8 +346,21 @@ pub fn serve_ingress_with(tasks: Tasks, clock: Clock, n: Net, r: Random,
                     break
                 }
                 if wanted == INGRESS_ATTACH {
-                    (attach_ingress_group(mut groups, order, mut at, named, tasks, clock, to,
-                        directory), named)
+                    match attach_ingress_group(mut groups, order, mut at, named, tasks, clock, to,
+                        directory, !none(edge)) {
+                        Ok(kind) => (kind, named),
+                        Error(cap) => {
+                            let mut body: Bytes = list.with_capacity(25u64)
+                            std.codec.put_u8(mut body, INGRESS_FRONT_CAPACITY)
+                            std.codec.put_u64(mut body, named)
+                            std.codec.put_u64(mut body, cap.requested)
+                            std.codec.put_u64(mut body, cap.available)
+                            if !send_frame(mut output, body, INGRESS_FRAME, Never) {
+                                break
+                            }
+                            continue
+                        },
+                    }
                 } else if wanted == INGRESS_FOUND {
                     let Some(finding) = place_finding(named) else {
                         break

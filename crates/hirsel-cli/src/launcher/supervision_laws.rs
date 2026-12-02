@@ -96,6 +96,7 @@ exec sleep 30",
         store_lo: 12,
         release: vec![4; 32],
         ready_ns: 1,
+        ingress_sockets: 2,
         read: read.0,
         describe: Vec::new(),
     };

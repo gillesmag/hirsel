@@ -135,6 +135,7 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
         store_lo: 0,
         release: vec![4; 32],
         ready_ns: 1,
+        ingress_sockets: 2,
         read: Vec::new(),
         describe: Vec::new(),
     };

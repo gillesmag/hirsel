@@ -30,9 +30,6 @@ const ATTACH: u8 = 1;
 const WITHDRAW: u8 = 2;
 const FOUND: u8 = 3;
 const ROUTES: u8 = 4;
-/// Wire owners the ingress funds for one group. The Place holds its own session limit
-/// and refuses an open past it.
-pub(super) const GROUP_OWNERS: u64 = 256;
 /// The longest delay before a lost ingress is started again.
 const RESTART_MAX: Duration = Duration::from_secs(8);
 
@@ -41,6 +38,7 @@ const RESTART_MAX: Duration = Duration::from_secs(8);
 pub(super) enum Notice {
     Attached(u64),
     Refused(u64),
+    FrontCapacity(u64, u64, u64),
     Withdrawn(u64),
     Ended(u64),
     /// No Place is live under this key while an exchange waits on it.
@@ -214,7 +212,7 @@ impl Ingress {
         listener: Option<&TcpListener>,
         front: &UnixStream,
         generation: u64,
-        owners: u64,
+        sockets_max: u64,
         key: Option<&str>,
     ) -> io::Result<u64> {
         let Some(running) = self.running.as_mut().filter(|r| r.confirmed) else {
@@ -224,7 +222,7 @@ impl Ingress {
         running.start.attach(transfer, listener, front)?;
         self.next_transfer += 1;
         let mut order = vec![ATTACH];
-        for word in [transfer, generation, owners] {
+        for word in [transfer, generation, sockets_max] {
             order.extend_from_slice(&word.to_le_bytes());
         }
         order.extend_from_slice(key.unwrap_or_default().as_bytes());
@@ -310,6 +308,11 @@ impl Ingress {
                 match (frame.first(), word, rest.is_empty()) {
                     (Some(1), Some(transfer), true) => notices.push(Notice::Attached(transfer)),
                     (Some(2), Some(transfer), true) => notices.push(Notice::Refused(transfer)),
+                    (Some(6), Some(transfer), _) if rest.len() == 16 => {
+                        let requested = u64::from_le_bytes(rest[..8].try_into().unwrap());
+                        let available = u64::from_le_bytes(rest[8..].try_into().unwrap());
+                        notices.push(Notice::FrontCapacity(transfer, requested, available));
+                    }
                     (Some(3), Some(transfer), true) => notices.push(Notice::Withdrawn(transfer)),
                     (Some(4), Some(transfer), true) => notices.push(Notice::Ended(transfer)),
                     (Some(5), Some(0), false) => match std::str::from_utf8(rest) {

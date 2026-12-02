@@ -15,12 +15,12 @@ assert record[:2] == b"\x01\x01" and record[2:18] == challenge[6:] and len(fds) 
 size = struct.unpack("<I", control.recv(4, socket.MSG_WAITALL))[0]
 order = control.recv(size, socket.MSG_WAITALL)
 assert order[:1] == b"\x01" and order[1:9] == record[18:] and len(order) >= 25
-generation, _ = struct.unpack("<QQ", order[9:25])
+generation, sockets = struct.unpack("<QQ", order[9:25])
 listener = socket.socket(fileno=fds[0])
 place = socket.socket(fileno=fds[1])
 control.sendall(struct.pack("<IB", 9, 1) + order[1:9])
 client, _ = listener.accept()
-place.sendall(b"generation %d: " % generation + client.recv(5, socket.MSG_WAITALL))
+place.sendall(b"generation %d, sockets %d: " % (generation, sockets) + client.recv(5, socket.MSG_WAITALL))
 client.recv(1)
 "#;
 
@@ -41,6 +41,7 @@ fn selected_accepted_child_is_served_through_the_ingress() {
         store_lo: 0,
         release: vec![4; 32],
         ready_ns: 1,
+        ingress_sockets: 413,
         read: Vec::new(),
         describe: Vec::new(),
     };
@@ -74,7 +75,7 @@ fn selected_accepted_child_is_served_through_the_ingress() {
     );
     rig.ask(Request::Command(child.clone(), HostCommand::StoreAccepted));
     let end = Instant::now() + Duration::from_secs(10);
-    while served(&mut rig) != b"generation 3: hello" {
+    while served(&mut rig) != b"generation 3, sockets 413: hello" {
         assert!(Instant::now() < end, "the Front never reached the ingress");
     }
 
@@ -85,6 +86,143 @@ fn selected_accepted_child_is_served_through_the_ingress() {
         _ => None,
     });
     assert_eq!(status, Some(Status::Signal(libc::SIGTERM)));
+
+    declared_front_admission();
+}
+
+// A serving child on its real launcher descriptors. Publish an empty route table and
+// answer each Open with its session number, keeping every exchange live.
+fn declared_front_admission() {
+    use super::dev::{self, Open};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::os::fd::AsRawFd;
+    use std::process::Command;
+
+    const SOCKETS: u64 = 260;
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let child = work.join("place");
+    fs::write(
+        &child,
+        r#"#!/usr/bin/env python3
+import socket, struct
+from pathlib import Path
+
+control = socket.socket(fileno=4)
+front = socket.socket(fileno=7)
+control.sendall(Path("opened").read_bytes())
+front.sendall(struct.pack("<III", 8, 0, 0))  # Routes([])
+while True:
+    header = front.recv(4, socket.MSG_WAITALL)
+    if not header:
+        break
+    frame = front.recv(struct.unpack("<I", header)[0], socket.MSG_WAITALL)
+    if frame[:4] == bytes(4):  # Open
+        session, = struct.unpack_from("<Q", frame, 4)
+        # Frames([(session, 8)], session.to_le_bytes())
+        reply = struct.pack("<IIQQIQ", 3, 1, session, 8, 8, session)
+        front.sendall(struct.pack("<I", len(reply)) + reply)
+        # Read through the request head so a disconnected client releases its slot.
+        credit = struct.pack("<IQQ", 1, session, 4096)
+        front.sendall(struct.pack("<I", len(credit)) + credit)
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&child, fs::Permissions::from_mode(0o755)).unwrap();
+    let declare = |sockets_max| {
+        let ready = PlaceReady {
+            version: 0,
+            store_hi: 0,
+            store_lo: 0,
+            release: vec![4; 32],
+            ready_ns: 1,
+            ingress_sockets: sockets_max,
+            read: Vec::new(),
+            describe: Vec::new(),
+        };
+        write_frame(
+            &mut fs::File::create(work.join("opened")).unwrap(),
+            &HostReply::Opened(ready),
+        )
+        .unwrap();
+    };
+    declare(SOCKETS);
+    let host = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_HOST").unwrap())
+        .join("platform_main")
+        .canonicalize()
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let store = fs::File::open(work).unwrap();
+    let mut ingress = dev::DevIngress::start(Some(&host), work).unwrap();
+    let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
+    let mut open = || {
+        dev::open(
+            Command::new(&child),
+            work,
+            (&mut ingress, &listener, 1),
+            work,
+            store.as_raw_fd(),
+            |_| Ok(()),
+            timing,
+            None,
+            None,
+            || false,
+        )
+        .unwrap()
+    };
+    let Open::Ready(active, _) = open() else {
+        panic!("Front attachment failed")
+    };
+    let connect = || {
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        client
+    };
+    let mut held = Vec::new();
+    for session in 1..=SOCKETS {
+        let mut client = connect();
+        client
+            .write_all(b"GET /held HTTP/1.1\r\nHost: local\r\n\r\n")
+            .unwrap();
+        let mut response = [0; 8];
+        client
+            .read_exact(&mut response)
+            .unwrap_or_else(|e| panic!("socket {session}: {e}"));
+        assert_eq!(u64::from_le_bytes(response), session);
+        held.push(client);
+    }
+    let mut extra = connect();
+    extra
+        .write_all(b"GET /queued HTTP/1.1\r\nHost: local\r\n\r\n")
+        .unwrap();
+    let mut response = [0; 8];
+    let error = extra.read(&mut response).unwrap_err();
+    assert!(
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ),
+        "{error}"
+    );
+    // The listener retains the excess request until one funded slot returns.
+    drop(held.pop().unwrap());
+    extra.read_exact(&mut response).unwrap();
+    assert_eq!(u64::from_le_bytes(response), SOCKETS + 1);
+    drop((held, active));
+
+    // The distributed host image has a 1 GiB root. A second, valid declaration
+    // whose group cannot fit must return the actual byte shortage.
+    declare(10_000);
+    assert!(
+        matches!(open(), Open::FrontRefused(dev::AttachFailure::Capacity {
+        requested, available
+    }) if requested > available && available > 0)
+    );
 }
 
 /// A stand-in ingress that takes one transfer of a group with no listener: the datagram
@@ -125,6 +263,7 @@ fn a_group_with_no_listener_is_attached_by_its_key_alone() {
         store_lo: 0,
         release: vec![4; 32],
         ready_ns: 1,
+        ingress_sockets: 2,
         read: Vec::new(),
         describe: Vec::new(),
     };
@@ -361,6 +500,7 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
         store_lo: 0,
         release: vec![4; 32],
         ready_ns: 1,
+        ingress_sockets: 2,
         read: Vec::new(),
         describe: Vec::new(),
     };
@@ -501,6 +641,7 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
         store_lo: 0,
         release: vec![4; 32],
         ready_ns: 1,
+        ingress_sockets: 2,
         read: Vec::new(),
         describe: Vec::new(),
     };

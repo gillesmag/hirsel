@@ -69,6 +69,37 @@ fn refused_text(e: Refused) -> String {
     }
 }
 
+fn refused(mut h: Host, c: launcher.Child, why: launcher.Refusal, now: Now, mut out: List[
+    launcher.Request]) waits {
+    let Some(_) = current(h, c) else {
+        return
+    }
+    let Serving(gen) = c.role else {
+        helper_done(mut h, c, false, refusal_text(why), mut out);
+        return
+    }
+    let name = string.from(c.group.name)
+    if run_gen(h, name) != Some(gen) {
+        return
+    }
+    match why {
+        Retiring => set_run(mut h, name, None),
+        Held => unsuccessful(mut h, name, "held", true, now, mut out),
+        Image(e) => unsuccessful(mut h, name, e, true, now, mut out),
+        FrontCapacity(..) => {
+            // The serving child is still held until its Ended. That event owns the retry.
+            let mut v = vol_read(h, name)
+            v.cause = Some(refusal_text(why))
+            vol_put(mut h, name, take v)
+        },
+        Spawn(e) => unsuccessful(mut h, name, e, true, now, mut out),
+        // These do not change with a retry: the group is failing until an operator acts.
+        UnknownGroup => unsuccessful(mut h, name, "unknown group", false, now, mut out),
+        Mismatch => unsuccessful(mut h, name, "mismatch", false, now, mut out),
+        Unbuilt(e) => unsuccessful(mut h, name, e, false, now, mut out),
+    }
+}
+
 fn refusal_text(why: launcher.Refusal) -> String {
     match why {
         Held => "held",
@@ -78,5 +109,7 @@ fn refusal_text(why: launcher.Refusal) -> String {
         Image(e) => string.from(e),
         Spawn(e) => string.from(e),
         Unbuilt(e) => string.from(e),
+        FrontCapacity(requested, available) =>
+            "Front capacity: \(requested) bytes requested, \(available) available",
     }
 }

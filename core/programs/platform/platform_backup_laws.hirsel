@@ -49,7 +49,7 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     op_wake(mut r, "g")
     let live = last(r, "g")
     let ready = runner.PlaceReady(version: 1u64, store_hi: 11u64, store_lo: 22u64, release: image(),
-        ready_ns: SECOND_NS, read: list.new(), describe: list.new())
+        ready_ns: SECOND_NS, ingress_sockets: 0u64, read: list.new(), describe: list.new())
     old_says(mut r, live, PlaceOpened(ready))
     // Send BackupAsk while Ready: host forwards HostBackup without stopping the child.
     r.conns += 1u64
@@ -143,8 +143,8 @@ fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(
     op_wake(mut r, "g")
     let live = last(r, "g")
     old_says(mut r, live, PlaceOpened(runner.PlaceReady(version: 1u64, store_hi: 11u64,
-        store_lo: 22u64, release: image(), ready_ns: SECOND_NS, read: list.new(),
-        describe: list.new())))
+        store_lo: 22u64, release: image(), ready_ns: SECOND_NS, ingress_sockets: 0u64,
+        read: list.new(), describe: list.new())))
     let mut frame: Bytes = list.new()
     list.append(mut frame, b"a desk frame")
     r.conns += 1u64

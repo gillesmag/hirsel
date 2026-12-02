@@ -3205,7 +3205,7 @@ transfer consumes nothing.
 
 The stream (4) carries length-prefixed control records, a kind byte followed by
 little-endian 64-bit words. The launcher orders `Attach(1, transfer, generation,
-owners, role, key)` after it has sent the datagram and `Withdraw(2, transfer)` at a cutover or
+sockets_max, role, key)` after it has sent the datagram and `Withdraw(2, transfer)` at a cutover or
 stop. The key is the rest of the Attach record, and may be empty. The ingress answers `Attached(1, transfer)`, `Refused(2, transfer)` or
 `Withdrawn(3, transfer)` and reports `Ended(4, transfer)` when an attached group has
 finished. A withdrawn group stops accepting and keeps its open exchanges. The
@@ -3219,8 +3219,22 @@ The launcher attaches a group's selected serving child once that child's Store i
 accepted, and never before the ingress has answered its challenge. It starts every
 serving child with `--hirsel-generation=<child generation>`<!-- doc-ref: external --> and orders the attachment
 with the same generation, so the Place and its Front refuse each other's frames from any
-other generation. It gives each group 256 Wire owners. The Place holds its own session
-limit. At most one transfer accepts on a group's listener: when the selection moves, or
+other generation. The serving Place reports its Front socket count in
+`PlaceReady.ingress_sockets`. It requests its configured Wire session count, one slot
+to answer a Wire refusal, and the app router's declared socket count when present.
+An in-process shard already holds its Front and requests zero ingress sockets.
+Dev and supervision send the selected child's count in `Attach`. Ingress reserves
+the entire group grant from its own remaining task allowance. On a host with public
+edge listeners, each socket can fund the larger of the HTTP/1 tasks and the HTTP/2 driver.
+If the reservation fails, it closes the transferred rights and answers
+`FrontCapacity(6, transfer, requested_bytes, available_bytes)`. The launcher reports
+the capacity refusal for that child. A withdrawn group keeps its grant until it ends.
+At its socket limit the group stops accepting from its listener, leaving pending
+connections in the listener backlog until a slot opens. It closes an excess socket
+already accepted by the shared edge. HTTP/2 stream legs use exchange rows and
+consume no additional socket slots.
+
+At most one transfer accepts on a group's listener: when the selection moves, or
 the group retires or closes, the launcher orders `Withdraw` and attaches the next
 selected child only after `Withdrawn`, `Refused` or `Ended` for the old transfer. After
 the attachment the launcher closes its copy of the Front end, so the ingress holds the

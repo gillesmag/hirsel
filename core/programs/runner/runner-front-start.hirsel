@@ -240,24 +240,40 @@ pub fn serve_front_group(take listener: Option[Listener], take place: Socket, ta
         take commands), take routing)
 }
 
-// One extra open can receive a refusal while the Wire owners occupy every slot.
-// Each reader or writer receives a bounded frame, independent of the WebSocket message size.
-// A framed session's whole message crosses the link in one frame, so the link frame
-// has room for the largest message and its batch header.
-fn wire_front_funding(owners: u64, max_frame: u64) -> Result[FrontFunding, Capacity] {
-    place_front_funding(owners, 0u64, max_frame)
+// A supervised group may receive h2 sockets from the host edge.
+fn wire_front_funding(sockets_max: u64, max_frame: u64, edge: bool) -> Result[FrontFunding,
+    Capacity] {
+    let maximum = WIRE_OWNER_LIMIT * 2u64 + 1u64
+    if sockets_max == 0u64 || sockets_max > maximum {
+        return Error(Capacity(requested: sockets_max, available: maximum))
+    }
+    let h2_task = if edge {
+        let streams = order.min(sockets_max, H2_DEFAULT_STREAMS_MAX)
+        charged_task(h2_driver_bytes(h2_front_defaults(streams)))
+    } else {
+        0u64
+    }
+    Ok(front_socket_funding(sockets_max, max_frame, h2_task))
 }
 
 // A Place with app routes also carries its app router's sockets on the one stream.
 fn place_front_funding(owners: u64, app_sockets: u64, max_frame: u64) -> Result[FrontFunding,
     Capacity] {
+    Ok(front_socket_funding(place_front_sockets(owners, app_sockets)?, max_frame, 0u64))
+}
+
+// The app router and the Wire share the Front. One extra open can receive a Wire refusal.
+fn place_front_sockets(owners: u64, app_sockets: u64) -> Result[u64, Capacity] {
     if owners > WIRE_OWNER_LIMIT {
         return Error(Capacity(requested: owners, available: WIRE_OWNER_LIMIT))
     }
     if app_sockets > WIRE_OWNER_LIMIT {
         return Error(Capacity(requested: app_sockets, available: WIRE_OWNER_LIMIT))
     }
-    let connections = owners + 1u64 + app_sockets
+    Ok(owners + 1u64 + app_sockets)
+}
+
+fn front_socket_funding(connections: u64, max_frame: u64, h2_task: u64) -> FrontFunding {
     let row = std.wsock.RECEIVE_LOAN_BYTES
     let frame = order.max(row + 28u64, int.saturating_add(max_frame, 128u64))
     let reader = 131072u64
@@ -268,11 +284,11 @@ fn place_front_funding(owners: u64, app_sockets: u64, max_frame: u64) -> Result[
     // The link's reader and writer each hold a frame in hand and one in transit.
     // The Unit also holds its link inbox and, for local opens, the dial connection.
     let group = 262144u64 + 6u64 * frame + charged_task(reader + 2u64 * frame) + charged_task(
-        reader) + charged_task(writer + 2u64 * frame) + connections * (charged_task(reader) +
-        charged_task(writer) + row + 2076u64 + bytes[Option[Sender[Option[bool]]]]) +
-        front_link_bytes(frame) + 64u64 + connections * bytes[std.wsock.Dial]
-    Ok(FrontFunding(frame_limit: frame, row_bytes: row, group_bytes: group, reader_bytes: reader,
-        writer_bytes: writer, service_bytes: service))
+        reader) + charged_task(writer + 2u64 * frame) + connections * (order.max(charged_task(
+        reader) + charged_task(writer), h2_task) + row + 2076u64 + bytes[Option[Sender[Option[
+        bool]]]]) + front_link_bytes(frame) + 64u64 + connections * bytes[std.wsock.Dial]
+    FrontFunding(frame_limit: frame, row_bytes: row, group_bytes: group, reader_bytes: reader,
+        writer_bytes: writer, service_bytes: service)
 }
 
 // The Place starts the Front as its helper Unit, so the Unit's grant is admitted against
@@ -311,7 +327,7 @@ fn start_shared_front(take source: FrontSource, owners: u64, settings: WireConfi
     let funding = place_front_funding(owners, app_sockets,
         settings.socket.max_frame) ?=> hosting_shortage
     let mut config = std.http.defaults()
-    config.sockets_max = owners + 1u64 + app_sockets
+    config.sockets_max = place_front_sockets(owners, app_sockets) ?=> hosting_shortage
     config.first_head_ms = settings.socket.upgrade_ms
     let (take place_link, take group) = local_front_group(take source, tasks, clock, config,
         funding)?

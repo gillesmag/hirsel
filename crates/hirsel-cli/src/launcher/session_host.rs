@@ -117,6 +117,7 @@ impl Wire for HostReply {
                 w.u64(ready.store_lo);
                 w.bytes(&ready.release);
                 w.u64(ready.ready_ns);
+                w.u64(ready.ingress_sockets);
                 w.bytes(&ready.read);
                 w.bytes(&ready.describe);
             }
@@ -198,6 +199,7 @@ impl Wire for HostReply {
                 store_lo: r.u64()?,
                 release: r.bytes()?,
                 ready_ns: r.u64()?,
+                ingress_sockets: r.u64()?,
                 read: r.bytes()?,
                 describe: r.bytes()?,
             }),
