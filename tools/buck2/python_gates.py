@@ -267,6 +267,17 @@ def python_gates(out, call, Raw, reads, root):
     ]
     for target, script, inputs in python_units:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
+    out.append("\n" + call("hirsel_script_test", name="test-install-cargo-toolchain",
+                           script="tools/tests/install_cargo_toolchain.py", needs_llvm=False,
+                           files_env=exporter,
+                           data=Raw('glob(["tools/native-toolchain/darwin/*"]) + ' + repr([
+                               "tools/install-cargo-toolchain.sh", "//tools/toolchain-dist:compute_smoke.py",
+                               "//tools/toolchain-dist:darwin_host.py", "//tools/toolchain-dist:darwin_foreign.py",
+                               "//tools/buck2:apple_records.py", "//tools/buck2:generated.py",
+                               "//tools/buck2/native-toolchain:link-kit-source",
+                               "tools/native-toolchain/apple-targets.json", "tools/native-toolchain/llvm-23.lock",
+                               *product,
+                           ]))))
     out.append("\n" + call("hirsel_script_test", name="test-doc-constants-self-test",
                            script="tools/doc_constants.py", args=["--self-test"],
                            data=Raw('glob(["core/programs/store/*.hirsel", "core/programs/store/*.md"])'),

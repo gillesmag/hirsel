@@ -152,6 +152,11 @@ build="$target_dir/$target/release"
 "$build/hirsel" core-product --install "$stage"
 "$build/hirsel" std-product --install "$stage" --target "$target" \
     --runtime "$target_dir/$target/$runtime_profile/libhirsel_core_rt.a" --link-kit "$work/kit"
+if [[ "$target" == aarch64-apple-darwin ]]; then
+    python3 -B tools/toolchain-dist/darwin_foreign.py \
+        "$stage/libexec/hirsel/darwin-foreign" "$work/kit" \
+        tools/native-toolchain/llvm-23.lock tools/native-toolchain/darwin "$target"
+fi
 
 # Renaming over an empty directory also handles a prefix made with mktemp -d.
 python3 -c 'import os, sys; os.rename(*sys.argv[1:])' "$stage" "$prefix"
