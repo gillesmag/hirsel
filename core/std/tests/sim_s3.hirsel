@@ -777,7 +777,7 @@ fn object_ranges(tasks: Tasks) -> bool waits {
         fail("GET did not recognize insufficient capacity")
     }
     let mut entries: List[object.Entry] = list.with_capacity(1)
-    let page = result.unwrap(object.list(mut c, mut entries, "", "", OBJECT_END))
+    let page = result.unwrap(object.list(mut c, mut entries, "", "", 1, OBJECT_END))
     let _ = take c
     let seen = result.unwrap(task.join(take server))
     result.unwrap(task.join(take driver))
@@ -787,6 +787,41 @@ fn object_ranges(tasks: Tasks) -> bool waits {
     }
     seen.writes == 1 && seen.attempts == 5 && list.len(entries) == 1 && name == "one" &&
         !page.truncated
+}
+
+// expect: run object_list_respects_limit_with_spare_capacity(tasks) = true
+fn object_list_respects_limit_with_spare_capacity(tasks: Tasks) -> bool waits {
+    let (client, _, server, driver) = object_fixture(tasks, 56, "00000000", 412)
+    let mut c = take client
+    for key in["c", "a", "b"] {
+        let (stored, _) = object.store(mut c, key, string.into_bytes(string.from(key)), OBJECT_END)
+        let _ = result.unwrap(take stored)
+    }
+    let mut entries: List[object.Entry] = list.with_capacity(8)
+    let first = result.unwrap(object.list(mut c, mut entries, "", "", 1, OBJECT_END))
+    if !first.truncated {
+        fail("the first page passed key a despite a limit of one")
+    }
+    let mut after = string.new()
+    object.push_key(mut after, first.after)
+    assert(after == "a")
+    let last = result.unwrap(object.list(mut c, mut entries, "", after, 2, OBJECT_END))
+    let mut unreserved: List[object.Entry] = list.new()
+    let exact = result.unwrap(object.list(mut c, mut unreserved, "c", "", 1, OBJECT_END))
+    let _ = take c
+    result.unwrap(task.join(take server))
+    result.unwrap(task.join(take driver))
+    let mut names = string.new()
+    for entry in entries {
+        object.push_key(mut names, entry.key)
+    }
+    string.clear(mut after)
+    object.push_key(mut after, last.after)
+    let mut unreserved_names = string.new()
+    for entry in unreserved {
+        object.push_key(mut unreserved_names, entry.key)
+    }
+    names == "abc" && !last.truncated && after == "c" && unreserved_names == "c" && !exact.truncated
 }
 
 // expect: run s3_client_laws(tasks) = true

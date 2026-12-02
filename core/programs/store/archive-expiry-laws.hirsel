@@ -281,7 +281,7 @@ fn preview_recreation_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: 
         fail("recreation fixture still has a hold")
     }
     let mut files: List[std.object.Entry] = list.with_capacity(128)
-    let page = std.object.list(mut sink, mut files, "", "", due) ?=> Remote
+    let page = std.object.list(mut sink, mut files, "", "", 128, due) ?=> Remote
     if page.truncated || list.len(files) == 0 {
         fail("archive deletion fixture is incomplete")
     }
@@ -384,7 +384,7 @@ fn preview_eraser_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Task
     // The floor writer has applied its CAS and has not yet sent its first LIST.
     close(take db)?
     let mut files: List[std.object.Entry] = list.with_capacity(128)
-    let listing = std.object.list(mut inspect, mut files, "", "", due) ?=> Remote
+    let listing = std.object.list(mut inspect, mut files, "", "", 128, due) ?=> Remote
     if listing.truncated || list.len(files) == 0 {
         fail("incomplete erase fixture")
     }

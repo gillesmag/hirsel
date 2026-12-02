@@ -137,14 +137,14 @@ fn expiry_push_namespace(mut src: std.object.Client, id: types.StoreKey, inc: In
 
 fn expiry_erase(mut src: std.object.Client, kind: u8, floor: format.ArchiveBaseRowRep, held: Map[
     String, ()], op_ms: u64) -> Result[u64, Error] waits {
-    let mut batch: List[std.object.Entry] = list.with_capacity(1000)
+    let mut batch: List[std.object.Entry] = list.with_capacity(int.widen(std.object.LIST_PAGE_MAX))
     let mut after = string.new()
     let mut removed = 0u64
     // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut batch)
-        let page = std.object.list(mut src, mut batch, "", after, std.object.deadline_after_ms(src,
-            op_ms)) ?=> Remote
+        let page = std.object.list(mut src, mut batch, "", after, std.object.LIST_PAGE_MAX,
+            std.object.deadline_after_ms(src, op_ms)) ?=> Remote
         for entry in batch {
             let mut key = string.new()
             std.object.push_key(mut key, entry.key)

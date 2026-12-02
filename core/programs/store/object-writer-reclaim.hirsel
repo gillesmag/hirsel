@@ -241,7 +241,7 @@ fn history_abort_reclaimed_uploads(mut lane: ObjectJournalSession, pass: Reclaim
 }
 
 pub fn reclaim_page_bytes() -> u64 {
-    option.unwrap(charge.seq(bytes[std.object.Entry], std.object.LIST_PAGE_MAX))
+    option.unwrap(charge.seq(bytes[std.object.Entry], int.widen(std.object.LIST_PAGE_MAX)))
 }
 
 pub fn sweep_start() -> manifest.SweepCursor {
@@ -260,7 +260,8 @@ fn history_sweep_entries(mut lane: ObjectJournalSession, pass: ReclaimPass, mut 
     } else {
         history_entry_cursor(lane.sweep)
     }
-    let page = std.object.list(mut lane.client, mut members, "e-", after, deadline) ?=> Remote
+    let page = std.object.list(mut lane.client, mut members, "e-", after, std.object.LIST_PAGE_MAX,
+        deadline) ?=> Remote
     history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)?
     for member in members {
         let mut name = string.new()
@@ -291,7 +292,8 @@ fn history_reclaim_prefix(mut lane: ObjectJournalSession, pass: ReclaimPass, lea
     // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut members)
-        let page = std.object.list(mut lane.client, mut members, lead, after, deadline) ?=> Remote
+        let page = std.object.list(mut lane.client, mut members, lead, after,
+            std.object.LIST_PAGE_MAX, deadline) ?=> Remote
         history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)?
         for member in members {
             let mut name = string.new()
@@ -415,7 +417,7 @@ pub fn history_execute_reclaim(mut lane: ObjectJournalSession, fixed: ObjectRecl
     let pass = reclaim_pass_for_lane(mut lane, fixed, deadline, true)?
     let mut members = manifest.disk_allocation(fn() -> Result[List[std.object.Entry],
         types.Failure] {
-        Ok(list.with_capacity(std.object.LIST_PAGE_MAX))
+        Ok(list.with_capacity(int.widen(std.object.LIST_PAGE_MAX)))
     })?
     history_sweep_entries(mut lane, pass, mut members, deadline)?
     let start_live = history_entry_cursor(manifest.SweepCursor(position: pass.floor, epoch: 0,
@@ -450,7 +452,8 @@ pub fn probe_paused_writer(mut lane: ObjectJournalSession, deadline: u64) -> Res
 pub fn list_reclaim_objects(mut lane: ObjectJournalSession, prefix: String, after: String,
     mut members: List[std.object.Entry], deadline: u64) -> Result[std.object.Page,
     types.Failure] waits {
-    Ok(std.object.list(mut lane.client, mut members, prefix, after, deadline) ?=> Remote)
+    Ok(std.object.list(mut lane.client, mut members, prefix, after, std.object.LIST_PAGE_MAX,
+        deadline) ?=> Remote)
 }
 
 pub fn list_reclaim_uploads(mut lane: ObjectJournalSession, after: Option[std.object.UploadCursor],

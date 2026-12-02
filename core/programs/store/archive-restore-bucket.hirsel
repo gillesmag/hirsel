@@ -34,13 +34,14 @@ fn restore_disjoint(dest: std.object.Bucket, source: RestoreSource, names: Resto
 fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], op_ms: u64) -> Result[bool,
     Error] waits {
     let mut hinted = false
-    let mut batch: List[std.object.Entry] = list.with_capacity(std.object.LIST_PAGE_MAX)
+    let mut batch: List[std.object.Entry] = list.with_capacity(int.widen(std.object.LIST_PAGE_MAX))
     let mut after = string.new()
     // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut batch)
         let due = std.object.deadline_after_ms(dst, op_ms)
-        let page = std.object.list(mut dst, mut batch, "", after, due) ?=> Remote
+        let page = std.object.list(mut dst, mut batch, "", after, std.object.LIST_PAGE_MAX,
+            due) ?=> Remote
         let mut name = string.new()
         for member in batch {
             string.clear(mut name)

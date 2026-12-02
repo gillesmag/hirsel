@@ -786,8 +786,9 @@ fn place_objects(cl: MoveCluster, network: Net, clock: Clock, random: Random, pl
     let mut client = result.unwrap(live.place_client(place_bucket(network, cl.port, cl.key, place),
         cl.tasks, clock, random))
     let due = std.object.deadline_after_ms(client, 15000u64)
-    let mut found: List[std.object.Entry] = list.with_capacity(1000)
-    let page = result.unwrap(std.object.list(mut client, mut found, "", "", due))
+    let mut found: List[std.object.Entry] = list.with_capacity(int.widen(std.object.LIST_PAGE_MAX))
+    let page = result.unwrap(std.object.list(mut client, mut found, "", "",
+        std.object.LIST_PAGE_MAX, due))
     if page.truncated {
         fail("fixture: the place holds more objects than one listing")
     }

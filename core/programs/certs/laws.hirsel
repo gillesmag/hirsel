@@ -1294,7 +1294,7 @@ fn bucket_objects(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String, k
     let mut after = string.new()
     loop {
         let mut entries: List[std.object.Entry] = list.with_capacity(64u64)
-        let page = result.unwrap(std.object.list(mut client, mut entries, "", after,
+        let page = result.unwrap(std.object.list(mut client, mut entries, "", after, 64,
             std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)))
         for e in entries {
             let mut name = string.new()

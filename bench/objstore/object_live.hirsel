@@ -66,7 +66,7 @@ fn live_objects(mut c: std.object.Client, until: u64) -> bool waits {
         }
     }
     let mut entries: List[std.object.Entry] = list.with_capacity(10)
-    if let Ok(page) = std.object.list(mut c, mut entries, "", "", until) {
+    if let Ok(page) = std.object.list(mut c, mut entries, "", "", 10, until) {
         if page.truncated || list.len(entries) != 3 {
             return false
         }

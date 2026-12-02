@@ -34,6 +34,17 @@ pub fn decode_xml(mut out: String, data: String) -> Result[(), Error] {
     decoded
 }
 
+pkg fn encode_etag(mut out: String, raw: Bytes) {
+    for b in raw {
+        match b {
+            b'&' => string.push(mut out, "&amp;"),
+            b'<' => string.push(mut out, "&lt;"),
+            b'>' => string.push(mut out, "&gt;"),
+            _ => string.push_char(mut out, option.unwrap(char.from_u32(int.widen(b)))),
+        }
+    }
+}
+
 fn decode_entities(mut out: String, data: String) -> Result[(), Error] {
     let mut at = 0u64
     loop {

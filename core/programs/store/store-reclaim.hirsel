@@ -190,7 +190,7 @@ fn preview_on_lane(mut lane: object_writer.ObjectJournalSession, store_id: Store
         deadline, false))?
     let private_cursor = object_writer.paused_sweep(lane)
     let mut members = disk_allocation(fn() -> Result[List[std.object.Entry], Error] {
-        Ok(list.with_capacity(std.object.LIST_PAGE_MAX))
+        Ok(list.with_capacity(int.widen(std.object.LIST_PAGE_MAX)))
     })?
     let mut acc = PreviewAcc(items: list.new(), total_bytes: 0u64, max_items, omitted: 0u64)
     preview_sweep_entries(mut lane, pass, private_cursor, mut members, mut acc, deadline)?

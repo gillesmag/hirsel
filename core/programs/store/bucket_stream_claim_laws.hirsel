@@ -270,7 +270,7 @@ fn bucket_stream_set_prefix_listing(c: Clock, r: Random, tasks: Tasks) -> Result
     let _ = stored ?=> |problem| Remote(problem)
     let old = std.object.set_prefix(mut client, string.from("p1/o"))
     let mut found: List[std.object.Entry] = list.with_capacity(2)
-    let listed = std.object.list(mut client, mut found, "", "", due)
+    let listed = std.object.list(mut client, mut found, "", "", 2, due)
     let _ = take client
     let _ = std.sim.bucket.finish(take s)
     let _ = listed ?=> |problem| Remote(problem)

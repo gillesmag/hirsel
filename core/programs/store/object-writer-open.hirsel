@@ -10,12 +10,13 @@ pub fn history_check_empty(mut client: std.object.Client, deadline: u64) -> Resu
     let mut after = string.new()
     let mut listed_entries = manifest.disk_allocation(scoped fn() -> Result[List[std.object.Entry],
         types.Failure] {
-        Ok(list.with_capacity(1000))
+        Ok(list.with_capacity(int.widen(std.object.LIST_PAGE_MAX)))
     })?
     // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut listed_entries)
-        let page = match std.object.list(mut client, mut listed_entries, "", after, deadline) {
+        let page = match std.object.list(mut client, mut listed_entries, "", after,
+            std.object.LIST_PAGE_MAX, deadline) {
             Ok(value) => value,
             Error(take e) => return Error(Remote(take e)),
         }
