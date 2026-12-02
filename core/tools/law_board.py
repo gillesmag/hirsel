@@ -68,14 +68,26 @@ def temporary_scratch(prefix, parent):
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
+def default_compiler_store(env=None):
+    source = os.environ if env is None else env
+    explicit = source.get("HIRSEL_CACHE_DIR")
+    if explicit and Path(explicit).is_absolute():
+        return Path(explicit)
+    xdg = source.get("XDG_CACHE_HOME")
+    if xdg and Path(xdg).is_absolute():
+        base = Path(xdg)
+    else:
+        base = Path(source.get("HOME") or Path.home()) / ".cache"
+    return base / "hirsel/store"
+
+
 @contextmanager
-def package_environment(member, compiler_scratch):
+def package_environment(member, compiler_scratch=None):
     prefix = f"hirsel-laws-{member.replace('/', '-')}-"
     parent = os.getenv("HIRSEL_LAWS_SCRATCH_DIR", "/dev/shm")
     scratch_owner.sweep_orphaned(prefix, parent)
     with temporary_scratch(scratch_owner.owner_prefix(prefix), parent) as scratch:
-        cache = (compiler_scratch or scratch) / "cache"
-        yield os.environ | {"TMPDIR": str(scratch), "XDG_CACHE_HOME": str(cache)}
+        yield os.environ | {"TMPDIR": str(scratch)}
 
 
 def members(compiler):
@@ -164,8 +176,9 @@ def run_pins(args, compiler_scratch, cohorts=external_pins.COHORTS, pinset=None)
             logs.mkdir(parents=True, exist_ok=True)
             frozen = ["--frozen", "--package-store", str(store)]
             command = [str(args.compiler), "test", str(directory), *frozen,
-                       "--laws", "--json", "--test-timeout", "300", "--test-cache", str(args.test_cache),
-                       "--store", str(scratch / "pins-builds" / member.label)]
+                       "--laws", "--json", "--test-timeout", "300", "--test-cache", str(args.test_cache)]
+            if compiler_scratch is not None:
+                command.extend(["--store", str(compiler_scratch / "pins-builds" / member.label)])
             tested = run_tests(member.label, command, env, logs)
             (logs / "exit.json").write_text(json.dumps(tested))
             status |= int(tested != 0)
@@ -218,10 +231,10 @@ def run_durable_counts(compiler, logs, compiler_scratch):
         output = logs / f"durable-{package}.json"
         try:
             with package_environment(package, compiler_scratch) as env:
-                scratch = compiler_scratch or Path(env["TMPDIR"])
                 command = [compiler, "test", WORKSPACE / package, "--libraries", ROOT / "core",
-                           "--backend", "cranelift", "--json", "--rerun", "--test-timeout", "300",
-                           "--store", scratch / package]
+                           "--backend", "cranelift", "--json", "--rerun", "--test-timeout", "300"]
+                if compiler_scratch is not None:
+                    command += ["--store", compiler_scratch / package]
                 for case in expected:
                     command += ["--exact", case]
                 with output.open("w") as stdout, output.with_suffix(".stderr").open("w") as stderr:
@@ -329,12 +342,11 @@ def main():
     parser.add_argument("mode", choices=("nightly", "workspace", "s4"))
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--logs", type=Path, required=True)
-    user_cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     parser.add_argument("--test-cache", type=Path,
-                        default=user_cache / "hirsel/store")
+                        default=default_compiler_store())
     parser.add_argument("--compiler-scratch", type=Path,
-                        help="Parent directory for build stores and caches. Law scratch uses "
-                             "HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")
+                        help="Parent directory for per-package --store directories. Law scratch "
+                             "uses HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--packages", nargs="+", help="Run these nightly members alone")
     selection.add_argument("--pinset", help="Run only this nightly external cohort")

@@ -5,6 +5,7 @@ from argparse import Namespace
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -182,6 +183,71 @@ class LawBoardS4CliTest(unittest.TestCase):
                 code = law_board.main()
             self.assertEqual(code, 0)
             self.assertEqual(json.loads((logs / "s4.json").read_text()), rows)
+
+
+class LawBoardEnvironmentTest(unittest.TestCase):
+    def test_package_environment_uses_ephemeral_tmpdir_and_preserves_persistent_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch_parent = Path(tmp) / "shm-scratch"
+            scratch_parent.mkdir()
+            compiler_scratch = Path(tmp) / "compiler-scratch"
+            compiler_scratch.mkdir()
+            persistent_xdg = Path(tmp) / "persistent-xdg"
+            persistent_cache = Path(tmp) / "persistent-store"
+
+            # Unset cache vars stay unset (Hirsel falls back to ~/.cache/hirsel/store).
+            base_env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp,
+                        "HIRSEL_LAWS_SCRATCH_DIR": str(scratch_parent)}
+            with patch.dict(os.environ, base_env, clear=True):
+                with law_board.package_environment("store", None) as env:
+                    tmpdir = Path(env["TMPDIR"])
+                    self.assertTrue(tmpdir.is_dir())
+                    self.assertEqual(tmpdir.parent, scratch_parent)
+                    self.assertNotIn("XDG_CACHE_HOME", env)
+                    self.assertNotIn("HIRSEL_CACHE_DIR", env)
+                self.assertFalse(tmpdir.exists())
+
+            # Persistent XDG_CACHE_HOME and HIRSEL_CACHE_DIR are never redirected into scratch,
+            # even when compiler_scratch is supplied.
+            for scratch_arg in (None, compiler_scratch):
+                with self.subTest(compiler_scratch=scratch_arg):
+                    with patch.dict(os.environ, base_env | {
+                        "XDG_CACHE_HOME": str(persistent_xdg),
+                        "HIRSEL_CACHE_DIR": str(persistent_cache),
+                    }, clear=True):
+                        with law_board.package_environment("runner", scratch_arg) as env:
+                            tmpdir = Path(env["TMPDIR"])
+                            self.assertEqual(tmpdir.parent, scratch_parent)
+                            self.assertEqual(env["XDG_CACHE_HOME"], str(persistent_xdg))
+                            self.assertEqual(env["HIRSEL_CACHE_DIR"], str(persistent_cache))
+                            self.assertFalse(Path(env["XDG_CACHE_HOME"]).is_relative_to(scratch_parent))
+                            self.assertFalse(Path(env["HIRSEL_CACHE_DIR"]).is_relative_to(scratch_parent))
+                        self.assertFalse(tmpdir.exists())
+
+    def test_default_compiler_store_matches_hirsel_env_precedence(self):
+        self.assertEqual(
+            law_board.default_compiler_store({
+                "HOME": "/home/tester",
+                "XDG_CACHE_HOME": "/var/cache/xdg",
+                "HIRSEL_CACHE_DIR": "/opt/hirsel/store",
+            }),
+            Path("/opt/hirsel/store"),
+        )
+        self.assertEqual(
+            law_board.default_compiler_store({
+                "HOME": "/home/tester",
+                "XDG_CACHE_HOME": "/var/cache/xdg",
+                "HIRSEL_CACHE_DIR": "relative/ignored",
+            }),
+            Path("/var/cache/xdg/hirsel/store"),
+        )
+        self.assertEqual(
+            law_board.default_compiler_store({
+                "HOME": "/home/tester",
+                "XDG_CACHE_HOME": "relative/ignored",
+            }),
+            Path("/home/tester/.cache/hirsel/store"),
+        )
 
 
 if __name__ == "__main__":
