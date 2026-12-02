@@ -56,12 +56,12 @@ pub(super) struct Plan {
 }
 
 /// The `Net` rules and the TLS peer name an endpoint `SCHEME://HOST[:PORT]` derives.
-fn endpoint_grant(endpoint: &str) -> Result<(String, bool, String), String> {
-    let refused = || {
-        format!(
-            "host.telemetry.endpoint {endpoint:?} is not http://HOST[:PORT] or https://HOST[:PORT]"
-        )
-    };
+pub(super) fn endpoint_grant(
+    setting: &str,
+    endpoint: &str,
+) -> Result<(String, bool, String), String> {
+    let refused =
+        || format!("{setting} {endpoint:?} is not http://HOST[:PORT] or https://HOST[:PORT]");
     let (tls, rest) = match (
         endpoint.strip_prefix("https://"),
         endpoint.strip_prefix("http://"),
@@ -126,7 +126,7 @@ impl Plan {
         let Some(endpoint) = &settings.endpoint else {
             return Ok(None);
         };
-        let (rules, tls, host) = endpoint_grant(endpoint)?;
+        let (rules, tls, host) = endpoint_grant("host.telemetry.endpoint", endpoint)?;
         let header = settings.header.as_deref().unwrap_or("authorization");
         if header.is_empty() {
             return Err("host.telemetry.header is empty".into());

@@ -189,7 +189,7 @@ fn room_told(roster: RoomRoster, member: RoomMember, hub: Option[u64], at: u64) 
         return member.told[at]
     }
     match hub {
-        Some(seat) => roster.hub_told[seat * room_spokes(roster) + at - roster.public],
+        Some(room_seat) => roster.hub_told[room_seat * room_spokes(roster) + at - roster.public],
         None => 0u32,
     }
 }
@@ -199,7 +199,7 @@ fn room_changed(roster: RoomRoster, member: RoomMember, hub: Option[u64], at: u6
         return member.changed[at]
     }
     match hub {
-        Some(seat) => roster.hub_changed[seat * room_spokes(roster) + at - roster.public],
+        Some(room_seat) => roster.hub_changed[room_seat * room_spokes(roster) + at - roster.public],
         None => 0u8,
     }
 }
@@ -314,20 +314,20 @@ fn room_link(mut relay: RoomRelay, peer: RoomPeer, forward: bool, to: Option[Roo
     let at: u64 = int.widen(peer.seat)
     let _ = map.update(mut relay.desks, peer.session, scoped fn(mut desk: Box[RoomDesk]) {
         if let Some(take parked) = list.set(mut desk.seats, at, None) {
-            let mut seat = take parked
+            let mut room_seat = take parked
             if forward {
-                seat.after = to
+                room_seat.after = to
             } else {
-                seat.before = to
+                room_seat.before = to
             }
-            let _ = list.set(mut desk.seats, at, Some(take seat))
+            let _ = list.set(mut desk.seats, at, Some(take room_seat))
         }
     })
 }
 
 fn room_next_seat(relay: RoomRelay, peer: RoomPeer) -> Option[RoomPeer] {
     match room_desk_slot(relay, peer.session, peer.seat) {
-        Some(seat) => seat.after,
+        Some(room_seat) => room_seat.after,
         None => None,
     }
 }
@@ -459,8 +459,8 @@ fn room_desk_slot(relay: RoomRelay, id: RoomSession, position: u8) -> Option[Vie
     let desk = map.get(relay.desks, id)?
     let at: u64 = int.widen(position)
     match desk.seats[at] {
-        Some(seat) => {
-            let borrowed: View[RoomSeat] = seat;
+        Some(room_seat) => {
+            let borrowed: View[RoomSeat] = room_seat;
             Some(borrowed)
         },
         None => None
@@ -488,9 +488,9 @@ fn room_mark_seat(mut relay: RoomRelay, id: RoomSession, at: u64, peer_index: u6
     let mut marked: Option[u64] = None
     let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
         if let Some(take box_seat) = list.set(mut desk.seats, at, None) {
-            let mut seat = take box_seat
-            seat.member.changed[peer_index] = ROOM_STATE_PENDING
-            let _ = list.set(mut desk.seats, at, Some(take seat))
+            let mut room_seat = take box_seat
+            room_seat.member.changed[peer_index] = ROOM_STATE_PENDING
+            let _ = list.set(mut desk.seats, at, Some(take room_seat))
             marked = room_desk_mark(mut desk)
         }
     })
@@ -532,11 +532,11 @@ fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSe
         let Some(desk) = map.get(relay.desks, id) else {
             return
         }
-        let Some(seat) = desk.seats[at] else {
+        let Some(room_seat) = desk.seats[at] else {
             return
         }
-        (room_grant_at(rounds, desk.grants, seat.member.sub), seat.member.grant,
-            seat.member.admission, seat.roster_slot)
+        (room_grant_at(rounds, desk.grants, room_seat.member.sub), room_seat.member.grant,
+            room_seat.member.admission, room_seat.roster_slot)
     }
     let next = match effective {
         Some(entry) if entry.instance == applied.instance => entry,
@@ -581,7 +581,7 @@ fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSe
     }
     if !same && admission != 0u64 {
         let (room_index, cost) = match room_desk_slot(relay, id, index) {
-            Some(seat) => find_room(relay, seat.key),
+            Some(room_seat) => find_room(relay, room_seat.key),
             None => (None, 0u64),
         }
         relay.compared += cost
@@ -593,30 +593,31 @@ fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSe
 
 fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
     let (found, take allocate, peers, spokes, wanted, waiting) = {
-        let Some(seat) = room_desk_slot(relay, id, index) else {
+        let Some(room_seat) = room_desk_slot(relay, id, index) else {
             return false
         }
-        if room_denied(seat.member.grant.grant) || seat.member.admission != 0u64 {
+        if room_denied(room_seat.member.grant.grant) || room_seat.member.admission != 0u64 {
             return false
         }
-        let (found, _) = find_room(relay, seat.key)
-        let peers = list.len(seat.member.told)
-        let spokes: u64 = int.widen(seat.member.spokes)
+        let (found, _) = find_room(relay, room_seat.key)
+        let peers = list.len(room_seat.member.told)
+        let spokes: u64 = int.widen(room_seat.member.spokes)
         let alloc_key: Option[RoomKey] = if let None = found {
-            if room_roster_bytes(list.len(seat.key.arg), peers, spokes) > relay.room_bytes -
+            if room_roster_bytes(list.len(room_seat.key.arg), peers, spokes) > relay.room_bytes -
                 relay.used_room_bytes {
                 return false
             }
-            Some(clone(seat.key))
+            Some(clone(room_seat.key))
         } else {
             None
         }
-        let waiting: Option[(Option[RoomPeer], Option[RoomPeer])] = if seat.wait_order != 0u64 {
-            Some((seat.before, seat.after))
+        let waiting: Option[(Option[RoomPeer], Option[RoomPeer])] = if room_seat.wait_order !=
+            0u64 {
+            Some((room_seat.before, room_seat.after))
         } else {
             None
         }
-        (found, take alloc_key, peers, spokes, seat.member.grant.grant, waiting)
+        (found, take alloc_key, peers, spokes, room_seat.member.grant.grant, waiting)
     }
     let roster = match take allocate {
         Some(take key) => make_room_roster(mut relay, take key, peers, spokes),
@@ -706,8 +707,8 @@ fn room_refresh(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) 
         let position: u8 = int.narrow(i)
         room_reconcile_seat(mut relay, rounds, id, position)
         let needs_order = match room_desk_slot(relay, id, position) {
-            Some(seat) => !room_denied(seat.member.grant.grant) && seat.member.admission == 0u64 &&
-                seat.wait_order == 0u64,
+            Some(room_seat) => !room_denied(room_seat.member.grant.grant) &&
+                room_seat.member.admission == 0u64 && room_seat.wait_order == 0u64,
             None => false,
         }
         if needs_order {
@@ -718,11 +719,11 @@ fn room_refresh(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) 
             let last = relay.last_waiter
             let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
                 let parked = option.unwrap(list.set(mut desk.seats, i, None))
-                let mut seat = take parked
-                seat.wait_order = order
-                seat.before = last
-                seat.after = None
-                let _ = list.set(mut desk.seats, i, Some(take seat))
+                let mut room_seat = take parked
+                room_seat.wait_order = order
+                room_seat.before = last
+                room_seat.after = None
+                let _ = list.set(mut desk.seats, i, Some(take room_seat))
             })
             match last {
                 Some(previous) => room_link(mut relay, previous, true, Some(me)),
@@ -741,18 +742,19 @@ fn room_leave_seat(mut relay: RoomRelay, id: RoomSession, index: u8) {
     let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
         removed = list.set(mut desk.seats, at, None)
     })
-    if let Some(take seat) = take removed {
-        if seat.wait_order != 0u64 {
-            room_unwait(mut relay, seat.before, seat.after)
+    if let Some(take room_seat) = take removed {
+        if room_seat.wait_order != 0u64 {
+            room_unwait(mut relay, room_seat.before, room_seat.after)
         }
-        if seat.member.admission != 0u64 {
-            let (found, cost) = find_room(relay, seat.key)
+        if room_seat.member.admission != 0u64 {
+            let (found, cost) = find_room(relay, room_seat.key)
             relay.compared += cost
             if let Some(roster) = found {
-                room_remove_member(mut relay, roster, seat.roster_slot, (seat.before, seat.after))
+                room_remove_member(mut relay, roster, room_seat.roster_slot, (room_seat.before,
+                    room_seat.after))
             }
         }
-        let mut seat_to_return = Some(take seat)
+        let mut seat_to_return = Some(take room_seat)
         let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
             let moved = replace(mut seat_to_return, None)
             room_out(mut desk, Freed(option.unwrap(take moved)))
@@ -764,10 +766,10 @@ fn room_relay_state_update(mut relay: RoomRelay, id: RoomSession, carrier: RoomC
     let at: u64 = int.widen(carrier.room_slot)
     let mut dirty: Option[(u64, u64)] = None
     let (selected, cost) = {
-        let Some(seat) = room_desk_slot(relay, id, carrier.room_slot) else {
+        let Some(room_seat) = room_desk_slot(relay, id, carrier.room_slot) else {
             return
         }
-        find_room(relay, seat.key)
+        find_room(relay, room_seat.key)
     }
     relay.compared += cost
     let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
@@ -804,19 +806,19 @@ fn locate_message_sender(relay: RoomRelay, id: RoomSession, block: RoomMsgBlock)
     u64, u32)] {
     let desk = map.get(relay.desks, id)?
     for i in 0u64 .. ROOMS_PER_SESSION {
-        let Some(seat) = desk.seats[i] else {
+        let Some(room_seat) = desk.seats[i] else {
             continue
         }
-        let grant = seat.member.grant
-        if block.instance != grant.instance || block.admission != seat.member.admission ||
+        let grant = room_seat.member.grant
+        if block.instance != grant.instance || block.admission != room_seat.member.admission ||
             block.admission == 0u64 || block.member_epoch != grant.member_epoch || !room_seated(
             grant.grant) {
             continue
         }
-        let peer_index = seat.roster_slot?
-        let (found, _) = find_room(relay, seat.key)
+        let peer_index = room_seat.roster_slot?
+        let (found, _) = find_room(relay, room_seat.key)
         let room_index = found?
-        return Some((int.narrow(i), room_index, peer_index, seat.member.peer))
+        return Some((int.narrow(i), room_index, peer_index, room_seat.member.peer))
     }
     None
 }
@@ -861,9 +863,9 @@ fn room_deliver_message(mut relay: RoomRelay, rounds: Latest[RoundAt], from: Roo
         if !appended {
             let at: u64 = int.widen(to.seat)
             let parked = option.unwrap(list.set(mut desk.seats, at, None))
-            let mut seat = take parked
-            seat.member.gap = int.saturating_add(seat.member.gap, 1u32)
-            let _ = list.set(mut desk.seats, at, Some(take seat))
+            let mut room_seat = take parked
+            room_seat.member.gap = int.saturating_add(room_seat.member.gap, 1u32)
+            let _ = list.set(mut desk.seats, at, Some(take room_seat))
         }
     })
     room_due_push(mut relay, to.session, marked)
@@ -900,24 +902,24 @@ fn room_relay_message(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSes
     }
 }
 
-fn room_wait_reason(relay: RoomRelay, seat: RoomSeat, roster: Option[u64]) -> Option[
+fn room_wait_reason(relay: RoomRelay, room_seat: RoomSeat, roster: Option[u64]) -> Option[
     RoomFullReason] {
     if relay.next_admission == 18446744073709551615u64 {
         return Some(AdmissionIds)
     }
     if let Some(index) = roster {
-        if room_seated(seat.member.grant.grant) {
+        if room_seated(room_seat.member.grant.grant) {
             let occupied = view relay.rooms[index]
             if (occupied.count != 0u64 || occupied.watching != 0u64) && occupied.next_peer >=
                 4294967295u64 {
                 return Some(PeerIds)
             }
-            if none(first_room_vacancy(occupied, seat.member.grant.grant)) {
+            if none(first_room_vacancy(occupied, room_seat.member.grant.grant)) {
                 return Some(RoomSeats)
             }
         }
-    } else if room_roster_bytes(list.len(seat.key.arg), list.len(seat.member.told), int.widen(
-        seat.member.spokes)) > relay.room_bytes - relay.used_room_bytes {
+    } else if room_roster_bytes(list.len(room_seat.key.arg), list.len(room_seat.member.told),
+        int.widen(room_seat.member.spokes)) > relay.room_bytes - relay.used_room_bytes {
         return Some(RosterBytes)
     }
     None
@@ -958,9 +960,9 @@ fn room_collect_empty(mut relay: RoomRelay) {
     while let Some(waiter) = next {
         relay.visits += 1u64
         let (found, after) = match room_desk_slot(relay, waiter.session, waiter.seat) {
-            Some(seat) => {
-                let (found, _) = find_room(relay, seat.key)
-                (found, seat.after)
+            Some(room_seat) => {
+                let (found, _) = find_room(relay, room_seat.key)
+                (found, room_seat.after)
             },
             None => (None, None),
         }
@@ -996,10 +998,10 @@ fn room_select_waiters(mut relay: RoomRelay) {
     while let Some(waiter) = next {
         relay.visits += 1u64
         let (ready, after) = match room_desk_slot(relay, waiter.session, waiter.seat) {
-            Some(seat) => {
-                let (roster, _) = find_room(relay, seat.key)
-                (!room_denied(seat.member.grant.grant) && none(room_wait_reason(relay, seat,
-                    roster)), seat.after)
+            Some(room_seat) => {
+                let (roster, _) = find_room(relay, room_seat.key)
+                (!room_denied(room_seat.member.grant.grant) && none(room_wait_reason(relay,
+                    room_seat, roster)), room_seat.after)
             },
             None => (false, None),
         }

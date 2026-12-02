@@ -21,12 +21,13 @@ use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::recipe_build::ServingExecutor;
 use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_net::LaunchPlan;
+use hirsel_core_net::{LaunchPlan, resolver};
 use hirsel_pack::packed_place::{
     HeadCheckout, PackedError, PackedImage, PackedPlace, PackedSlot, PlaceStop, ServedGeneration,
     StagedPlace, serving_launch,
 };
 use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope, ServingScope, StopRequest};
+use hirsel_rt_host::{host::resolver::Resolver, secret::rights::SeatRights};
 use hirsel_rt_kernel::run_stop::ContainedWorker;
 use hirsel_rt_kernel::units::HostPool;
 use std::collections::BTreeMap;
@@ -53,6 +54,8 @@ pub(super) struct Start {
     pub(super) digest: [u8; 32],
     pub(super) n_place: u64,
     pub(super) scratch: PathBuf,
+    pub(super) places: bool,
+    pub(super) resolver: Option<resolver::Instance>,
 }
 
 /// One replacement: the Place it replaces, and where the launcher keeps the
@@ -134,6 +137,8 @@ impl Wire for Order {
                 w.bytes(&start.digest);
                 w.u64(start.n_place);
                 w.bytes(text(&start.scratch));
+                w.bool(start.places);
+                w.option(&start.resolver, |w, instance| w.bytes(instance));
             }
             Self::Stop(child) => {
                 w.u32(2);
@@ -171,6 +176,12 @@ impl Wire for Order {
                 digest: hash(r)?,
                 n_place: r.u64()?,
                 scratch: path(r)?,
+                places: r.bool()?,
+                resolver: r.option(|r| {
+                    r.slice()?
+                        .try_into()
+                        .map_err(|_| malformed("resolver instance"))
+                })?,
             })),
             2 => Self::Stop(Child::get(r)?),
             3 => Self::Kill(Child::get(r)?),
@@ -422,6 +433,8 @@ impl Host<'_> {
         control: OwnedFd,
         front: OwnedFd,
         places: Option<OwnedFd>,
+        seat: Option<SeatRights>,
+        resolver: Resolver,
     ) -> Result<(), Error> {
         let child = start.launch.child();
         let Mode::Serving(generation, serve) = &start.launch.mode else {
@@ -441,7 +454,7 @@ impl Host<'_> {
             .with_store_id(serve.store_id)
             .with_witness(serve.witness)
             .with_move_envelope(serve.move_envelope.clone());
-        let grants = ExecutionGrants::open(
+        let grants = ExecutionGrants::open_serving(
             &plan,
             ExecutionScope {
                 workdir: File::open(&start.launch.workdir)?.into(),
@@ -457,6 +470,8 @@ impl Host<'_> {
                     scratch: start.scratch,
                 }),
             },
+            seat,
+            resolver,
         )
         .map_err(|refusal| format!("grants: {refusal:?}"))?;
         let (stop, drain) = (place.stop_handle(), grants.stop_request());
@@ -602,12 +617,35 @@ impl Host<'_> {
                 Order::Start(start) => {
                     let child = start.launch.child();
                     let mut rights = rights.into_iter();
-                    let (Some(control), Some(front), places, None) =
-                        (rights.next(), rights.next(), rights.next(), rights.next())
-                    else {
-                        return Err(malformed("pack host start rights"));
+                    let absent = || malformed("pack host start rights");
+                    let control = rights.next().ok_or_else(absent)?;
+                    let front = rights.next().ok_or_else(absent)?;
+                    let places = start
+                        .places
+                        .then(|| rights.next().ok_or_else(absent))
+                        .transpose()?;
+                    let seated = matches!(&start.launch.mode, Mode::Serving(_, serve) if serve.seat.is_some());
+                    let seat = seated
+                        .then(|| rights.next().ok_or_else(absent))
+                        .transpose()?;
+                    let resolver = if let Some(instance) = start.resolver {
+                        let socket = UnixStream::from(rights.next().ok_or_else(absent)?);
+                        socket.peer_addr()?;
+                        Resolver::launcher(resolver::Client::new(socket, instance))
+                    } else {
+                        Resolver::default()
                     };
-                    if let Err(error) = self.start(runtime, *start, control, front, places) {
+                    if rights.next().is_some() {
+                        return Err(absent());
+                    }
+                    let started = seat
+                        .map(SeatRights::receive)
+                        .transpose()
+                        .map_err(Error::from)
+                        .and_then(|seat| {
+                            self.start(runtime, *start, control, front, places, seat, resolver)
+                        });
+                    if let Err(error) = started {
                         let mut board = self.board.lock().unwrap();
                         board.tell(Notice::Refused(child, error.to_string()));
                     }

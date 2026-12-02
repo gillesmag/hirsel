@@ -513,27 +513,6 @@ fn bind_request(name: String, g: GroupRow) -> launcher.Request {
     Bind(group_of(name, g.incarnation), string.from(g.listen))
 }
 
-fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly: Bytes, idle: u64,
-    candidate: Option[u64], witness: Option[u64]) -> launcher.Request {
-    let mode: launcher.Mode = ServingMode(gen, launcher.Serve(activation: activation, idle: idle,
-        candidate: candidate, store_id: g.store_id, witness: witness, move_envelope: start_claim(g),
-        packed_only: !is_none(g.class_template)))
-    let recording: Option[launcher.Recording] = match g.record {
-        Some(r) => {
-            let id = recording_id(g.incarnation, gen)
-            let mut destination = string.from(r.dir)
-            string.push(mut destination, "/")
-            std.hex.encode(mut destination, id)
-            string.push(mut destination, ".tape")
-            Some(launcher.Recording(id: take id, destination: take destination))
-        },
-        None => None,
-    }
-    Start(launcher.Launch(group: group_of(name, g.incarnation), assembly: clone(assembly),
-        workdir: string.from(g.workdir), args: clone(g.args), mode: mode,
-        recording: take recording))
-}
-
 fn child_of(name: String, incarnation: u64, gen: u64) -> launcher.Child {
     launcher.Child(group: group_of(name, incarnation), role: Serving(gen))
 }
@@ -779,7 +758,8 @@ fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.R
     }
     let (g, gen, assembly, activation, witness) = decided(mut h, take made)?
     let c = host_config(h)?
-    list.push(mut out, serving_launch(name, g, gen, activation, assembly, c.idle_ms, None, witness))
+    list.push(mut out, serving_launch(name, g, gen, activation, assembly, c.idle_ms, None, witness,
+        group_seat(h, name)?))
     let mut v = vol_read(h, name)
     v.run = Some(Run(gen: gen, phase: Requested, selected: launcher.Selection(
         activation: activation, assembly: clone(assembly))))
@@ -815,8 +795,8 @@ fn activate(mut h: Host, name: String, mut out: List[launcher.Request]) -> Resul
     }
     let (g, gen) = decided(mut h, take made)?
     let c = host_config(h)?
-    list.push(mut out, serving_launch(name, g, gen, g.activation, g.assembly, c.idle_ms, None,
-        None))
+    list.push(mut out, serving_launch(name, g, gen, g.activation, g.assembly, c.idle_ms, None, None,
+        group_seat(h, name)?))
     set_run(mut h, name, Some(Run(gen: gen, phase: Requested, selected: launcher.Selection(
         activation: g.activation, assembly: clone(g.assembly)))))
     dequeue(mut h, name)
@@ -833,6 +813,9 @@ fn wake_cause(mut h: Host, name: String, cause: Cause, now: Now, mut out: List[l
     }
     if !open_child_runnable(h, g)? {
         return Error(Denied("the class no longer holds the child's template"))
+    }
+    if !is_none(fleet_bucket(h)) && is_none(g.store_id) && is_none(group_place(h, name)?) {
+        return Ok(())
     }
     let operator = match cause {
         Operator => true,
@@ -1529,12 +1512,15 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             let Ok(cfg) = host_config(h) else {
                 continue
             }
+            let Ok(take seat) = group_seat(h, name) else {
+                continue
+            }
             let cut = Cut(attempt: d.attempt, incarnation: g.incarnation, old: d.old,
                 candidate: d.candidate, activation: d.activation, old_end: None, old_ended: false,
                 opened: false, candidate_end: None, held: false, release: clone(d.release))
             set_cut(mut h, name, Some(cut))
             list.push(mut out, serving_launch(name, g, d.candidate, d.activation, d.assembly,
-                cfg.idle_ms, Some(d.old), Some(d.activation)))
+                cfg.idle_ms, Some(d.old), Some(d.activation), take seat))
             list.push(mut out, cutover_command(name, g.incarnation, d.old, d.attempt, d.digest,
                 d.cutover_pause_ms, !is_none(d.retry_of)))
         } else {
@@ -2717,6 +2703,10 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
     }
     let activation = head + 1u64
     let now_s = h.clock_s
+    let Ok(take seat) = group_seat(h, name) else {
+        prep_fail(mut h, name, take p, "cannot read the group's Fleet assignment", true, mut out)
+        return
+    }
     let made = {
         let t = view h.t
         let q = view p
@@ -2803,7 +2793,7 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
     v.prep = None
     vol_put(mut h, name, take v)
     list.push(mut out, serving_launch(name, g, c, activation, p.assembly, cfg.idle_ms, Some(p.old),
-        Some(activation)))
+        Some(activation), take seat))
     list.push(mut out, cutover_command(name, g.incarnation, p.old, p.attempt, digest, pause_ms,
         retried))
 }

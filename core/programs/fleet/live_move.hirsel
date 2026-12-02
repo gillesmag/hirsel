@@ -43,7 +43,7 @@ pub type Wire: codec + key + send =
     | Move(u64, Order, Bytes, Bytes)
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
-/// Place P's Store is `place_store(bucket, P)`.
+/// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.
 pub type PlaceBucket {
     net: Net,
     bucket: std.object.Bucket,
@@ -111,22 +111,11 @@ pub fn fleet_bucket(net: Net, take settings: BucketSettings) -> Result[Option[Fl
         access: take id, key: take sealed)))
 }
 
-/// Where Place `place` of a Fleet in `root` keeps its Store: the prefix
-/// `<root prefix>place/<place>/` (fleet.md FLT-4 "The controller process").
-pub fn place_store(root: std.object.Bucket, place: u64) -> std.object.Bucket {
-    let mut prefix = string.from(root.prefix)
-    string.push(mut prefix, "place/")
-    string.push_u64(mut prefix, place)
-    string.push(mut prefix, "/")
-    std.object.Bucket(endpoint: clone(root.endpoint), aws_region: clone(root.aws_region),
-        bucket: clone(root.bucket), prefix: take prefix, style: root.style)
-}
-
 /// Place `place`'s Store in the Fleet bucket `at`, opened as `at` is.
 pub fn place_at(at: PlaceBucket, place: u64) -> PlaceBucket {
-    PlaceBucket(net: at.net, bucket: place_store(at.bucket, place), access: clone(at.access),
-        key: secret.share(at.key), lanes: at.lanes, op_ms: at.op_ms, share: at.share, sizes: clone(
-        at.sizes))
+    PlaceBucket(net: at.net, bucket: platform.fleet_place_bucket(at.bucket, place), access: clone(
+        at.access), key: secret.share(at.key), lanes: at.lanes, op_ms: at.op_ms, share: at.share,
+        sizes: clone(at.sizes))
 }
 
 // A Place this host serves: the writer it opened and the head pair that open installed.

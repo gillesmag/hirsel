@@ -18,6 +18,32 @@ pub(crate) struct Serve {
     pub(crate) witness: Option<u64>,
     pub(crate) move_envelope: Vec<u8>,
     pub(crate) packed_only: bool,
+    pub(crate) seat: Option<Seat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Seat {
+    pub(crate) endpoint: String,
+    pub(crate) region: String,
+    pub(crate) bucket: String,
+    pub(crate) prefix: String,
+}
+
+impl Wire for Seat {
+    fn put(&self, w: &mut Writer) {
+        for text in [&self.endpoint, &self.region, &self.bucket, &self.prefix] {
+            w.bytes(text.as_bytes());
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            endpoint: r.string()?,
+            region: r.string()?,
+            bucket: r.string()?,
+            prefix: r.string()?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,6 +130,7 @@ impl Wire for Mode {
                 w.option(&serve.witness, |w, &version| w.u64(version));
                 w.bytes(&serve.move_envelope);
                 w.bool(serve.packed_only);
+                w.option(&serve.seat, |w, seat| seat.put(w));
             }
             Self::Describe(a) => (w.u32(2), a.put(w)).1,
             Self::Preview(a, old) => {
@@ -140,6 +167,7 @@ impl Wire for Mode {
                     witness: r.option(Reader::u64)?,
                     move_envelope: decode_envelope(r)?,
                     packed_only: r.bool()?,
+                    seat: r.option(Seat::get)?,
                 },
             ),
             2 => Self::Describe(Attempt::get(r)?),

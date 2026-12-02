@@ -149,9 +149,8 @@ impl Cx<'_, '_, '_> {
             return self.optional_handle(handle, result, n);
         }
         if let Some(what @ 0..=1) = binding::SECRET_RIGHT.checked_sub(binding) {
-            // The rights op's selectors past the four ingress roles: 4 is a holder of
-            // the right's `Secret`, 5 its label.
-            let what = self.konst(Ty::Scalar(Scalar::U64), 4 + u64::from(what), n)?;
+            // After the five ingress roles, 5 reads the Secret and 6 reads its label.
+            let what = self.konst(Ty::Scalar(Scalar::U64), 5 + u64::from(what), n)?;
             let [word, ..] = self.runtime_row(
                 RtOp::IngressRight,
                 &[Arg::Value(vals[0]?), Arg::Value(what)],
@@ -161,6 +160,25 @@ impl Cx<'_, '_, '_> {
             return match binding == binding::SECRET_RIGHT {
                 true => self.optional_handle(word, result, n),
                 false => Some(Some(word)),
+            };
+        }
+        if let Some(kind @ 0..=4) = binding::SEAT_RIGHT.checked_sub(binding) {
+            let integer = Ty::Scalar(Scalar::U64);
+            let index = if kind >= 3 {
+                vals[0]?
+            } else {
+                self.konst(integer, 0, n)?
+            };
+            let role = self.konst(integer, 7 + u64::from(kind), n)?;
+            let [word, ..] = self.runtime_row(
+                RtOp::IngressRight,
+                &[Arg::Value(index), Arg::Value(role)],
+                n,
+            )?;
+            return if kind >= 3 {
+                Some(Some(word))
+            } else {
+                self.optional_handle(word, result, n)
             };
         }
         if binding == u16::MAX - 2 {

@@ -3,9 +3,9 @@
 //! each right as a granted `Secret`. The program reaches one only as a `Secret` holder.
 use super::{Made, Origin, Secret, Secrets};
 use hirsel_core_net::{
-    SecretPolicy,
+    CredGrant, GrantRule, SecretPolicy,
     secret_aead::SecretBytes,
-    secret_rights::{MAX_LEN, SECRET_RIGHTS_ENV, decode, designation},
+    secret_rights::{self, MAX_LEN, SECRET_RIGHTS_ENV, SecretRight, decode, designation},
 };
 use hirsel_rt_kernel::Context;
 use std::{
@@ -17,8 +17,89 @@ use zeroize::Zeroizing;
 
 /// Grant ordinals of secret rights start above every entry grant's.
 const FIRST_ORDINAL: u64 = 1 << 32;
+const SEAT_ORDINAL: u64 = 1 << 33;
 
 static RIGHTS: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
+static SEAT: Mutex<Option<Vec<SecretRight>>> = Mutex::new(None);
+
+pub(crate) fn take_startup_seat() -> io::Result<Option<SeatRights>> {
+    SEAT.lock()
+        .unwrap()
+        .take()
+        .map(SeatRights::load)
+        .transpose()
+}
+
+/// Runner-private launch rights pinned by one Execution's OS provider.
+pub struct SeatRights {
+    text: [String; 5],
+    pub(crate) secret_file: Option<String>,
+    net: crate::net::RulesStorage,
+    key: Option<Secret>,
+    cred: Option<crate::cred::Granted>,
+}
+
+impl SeatRights {
+    fn load(mut records: Vec<SecretRight>) -> io::Result<Self> {
+        use secret_rights::*;
+        let mut get = |number| {
+            let at = records
+                .iter()
+                .position(|r| r.label == label(FLEET_SEAT, number))?;
+            Some(records.swap_remove(at))
+        };
+        let mut text = |number| {
+            let record = get(number)?;
+            if record.policy != "text" {
+                return None;
+            }
+            String::from_utf8(record.material.to_vec()).ok()
+        };
+        let endpoint = text(SEAT_ENDPOINT).ok_or_else(refusal)?;
+        let region = text(SEAT_REGION).ok_or_else(refusal)?;
+        let bucket = text(SEAT_BUCKET).ok_or_else(refusal)?;
+        let prefix = text(SEAT_PREFIX).ok_or_else(refusal)?;
+        let access = text(SEAT_ACCESS);
+        let secret_file = text(SEAT_KEY_FILE);
+        let net = get(SEAT_NET).ok_or_else(refusal)?;
+        if net.policy != "net" {
+            return Err(refusal());
+        }
+        let rules = std::str::from_utf8(&net.material)
+            .map_err(|_| refusal())?
+            .split(';')
+            .map(GrantRule::parse)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| refusal())?;
+        let (access, key, cred) = match (access, get(SEAT_KEY), get(SEAT_CRED)) {
+            (Some(access), Some(key), None) => (access, Some(secret(key, SEAT_ORDINAL)?), None),
+            (None, None, Some(cred)) => {
+                let source = std::str::from_utf8(&cred.material).map_err(|_| refusal())?;
+                let record =
+                    CredGrant::new("fleet_seat", source, &cred.policy).map_err(|_| refusal())?;
+                let ttl = hirsel_core_net::imds_ttl_s()?;
+                let grant = crate::cred::Granted::bound(record, 0, ttl).ok_or_else(refusal)?;
+                (String::new(), None, Some(grant))
+            }
+            _ => return Err(refusal()),
+        };
+        if !records.is_empty() {
+            return Err(refusal());
+        }
+        Ok(Self {
+            text: [endpoint, region, bucket, prefix, access],
+            secret_file,
+            net: crate::net::RulesStorage::new(rules),
+            key,
+            cred,
+        })
+    }
+
+    /// The rights descriptor on a Start order to the pack host.
+    pub fn receive(pipe: OwnedFd) -> io::Result<Self> {
+        Self::load(read_descriptor(pipe)?)
+    }
+}
 
 fn refusal() -> io::Error {
     io::Error::new(
@@ -28,7 +109,7 @@ fn refusal() -> io::Error {
 }
 
 /// Every right of the descriptor behind `pipe`, read to its end.
-pub fn receive(pipe: OwnedFd) -> io::Result<Vec<(u64, Secret)>> {
+fn read_descriptor(pipe: OwnedFd) -> io::Result<Vec<SecretRight>> {
     // SAFETY: fstat fills the zeroed record for an owned descriptor.
     let fifo = unsafe {
         let mut stat: libc::stat = std::mem::zeroed();
@@ -42,21 +123,33 @@ pub fn receive(pipe: OwnedFd) -> io::Result<Vec<(u64, Secret)>> {
     std::fs::File::from(pipe)
         .take(MAX_LEN as u64 + 1)
         .read_to_end(&mut bytes)?;
-    let rights = decode(&bytes).ok_or_else(refusal)?;
+    if bytes.len() > MAX_LEN {
+        return Err(refusal());
+    }
+    decode(&bytes).ok_or_else(refusal)
+}
+
+fn secret(right: SecretRight, ordinal: u64) -> io::Result<Secret> {
+    let policy = SecretPolicy::parse(&right.policy).ok_or_else(refusal)?;
+    Ok(Secret::new(
+        Origin::root(Made::Granted(ordinal)),
+        policy,
+        Some(Arc::new(SecretBytes::new(right.material))),
+        None,
+    ))
+}
+
+fn public_rights(rights: Vec<SecretRight>) -> io::Result<Vec<(u64, Secret)>> {
     rights
         .into_iter()
         .zip(FIRST_ORDINAL..)
-        .map(|(right, ordinal)| {
-            let policy = SecretPolicy::parse(&right.policy).ok_or_else(refusal)?;
-            let secret = Secret::new(
-                Origin::root(Made::Granted(ordinal)),
-                policy,
-                Some(Arc::new(SecretBytes::new(right.material))),
-                None,
-            );
-            Ok((right.label, secret))
-        })
+        .map(|(right, ordinal)| Ok((right.label, secret(right, ordinal)?)))
         .collect()
+}
+
+/// Receives the public Secret grants of the descriptor.
+pub fn receive(pipe: OwnedFd) -> io::Result<Vec<(u64, Secret)>> {
+    public_rights(read_descriptor(pipe)?)
 }
 
 /// Runs once before any worker or guest code. Without the launcher's designation this
@@ -79,7 +172,13 @@ pub(crate) unsafe fn bootstrap() -> io::Result<()> {
     if value != designation(unsafe { libc::getppid() }, fd) {
         return Err(refusal());
     }
-    *RIGHTS.lock().unwrap() = receive(crate::entry::take_inherited(fd)?)?;
+    let (seat, public): (Vec<_>, Vec<_>) = read_descriptor(crate::entry::take_inherited(fd)?)?
+        .into_iter()
+        .partition(|right| right.label >> 32 == u64::from(secret_rights::FLEET_SEAT));
+    if !seat.is_empty() {
+        *SEAT.lock().unwrap() = Some(seat);
+    }
+    *RIGHTS.lock().unwrap() = public_rights(public)?;
     Ok(())
 }
 
@@ -111,4 +210,56 @@ pub unsafe fn right(context: *mut Context, index: u64, what: u64) -> u64 {
             .unwrap()
     };
     take(&rights, &mut secrets, index, what)
+}
+
+/// Read one Runner-private right. The opened Execution owns the underlying designations.
+///
+/// # Safety
+/// The guest entry pins the context and its host files on this worker.
+pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
+    // SAFETY: the live context pins its configuration. Only the OS provider owns seats.
+    let provider = unsafe { &*(*(*context).run).provider };
+    if !crate::os::owns(provider) {
+        return 0;
+    }
+    // SAFETY: the checked provider callbacks identify this as an OS provider.
+    let os = unsafe { &*provider.state.cast::<crate::os::OsProvider>() };
+    let Some(seat) = os.seat.as_deref() else {
+        return 0;
+    };
+    match role {
+        0 => unsafe {
+            (*crate::host_file::files(context))
+                .registry
+                .grant(*provider, seat.net.handle())
+        },
+        1 => seat.cred.as_ref().map_or(0, |cred| unsafe {
+            (*crate::host_file::files(context)).registry.host_grant(
+                *provider,
+                std::ptr::from_ref(cred) as u64,
+                crate::entry::CRED,
+            )
+        }),
+        2 => seat.key.as_ref().map_or(0, |key| unsafe {
+            (*crate::host_file::files(context))
+                .registry
+                .run_grants()
+                .secrets()
+                .lock()
+                .unwrap()
+                .push(key.clone(), None)
+        }),
+        3 => seat
+            .text
+            .get(index as usize)
+            .map_or(0, |text| text.len() as u64),
+        4 => seat.text.get((index >> 32) as usize).map_or(0, |text| {
+            text.as_bytes()
+                .get(index as u32 as usize)
+                .copied()
+                .unwrap_or(0)
+                .into()
+        }),
+        _ => 0,
+    }
 }

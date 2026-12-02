@@ -21,6 +21,13 @@ pub type Host {
     edge: Option[EdgeSettings],
     telemetry: Option[TelemetrySettings],
     fleet: Option[FleetSettings],
+    bucket: Option[BucketCredentials],
+}
+
+pub type BucketCredentials {
+    access: Option[String],
+    key: Option[String],
+    cred: Option[String],
 }
 
 /// The Telemetry Unit (launch.md "The Telemetry Unit"). Every default is policy.
@@ -140,9 +147,11 @@ pub type Group {
 }
 
 /// A Place class. `Class` names its template recipe (64 hex digits). `Open` names none: the Hub publishes the class's templates from source (launch.md "Open classes"), each linking only `package_roots`, and the class holds at most `templates` of them at once. An open class's `grants` may name only Clock, Random and Tasks. Both state the entry parameter they bind, the child's grant bindings in full, the child bound, each child's release memory allowance and the removal disposition.
-pub type PlaceClass = Class(param: String, template: String, grants: List[Grant], children: u64,
-    memory_bytes: Option[u64], retire: Retire) | Open(param: String, package_roots: List[String],
-    grants: List[Grant], children: u64, templates: u32, memory_bytes: Option[u64], retire: Retire)
+pub type PlaceClass =
+    Class(param: String, template: String, grants: List[Grant], children: u64, memory_bytes: Option[
+        u64], retire: Retire)
+    | Open(param: String, package_roots: List[String], grants: List[Grant], children: u64,
+        templates: u32, memory_bytes: Option[u64], retire: Retire)
 
 /// What the approved class does with a removed child's store after it drains.
 pub type Retire = Keep | Delete

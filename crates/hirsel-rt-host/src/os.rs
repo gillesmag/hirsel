@@ -80,6 +80,7 @@ pub struct OsProvider {
     /// Written only while the run starts, before any unit issues.
     pub unix_roots: UnixRoots,
     pub resolver: crate::host::resolver::Resolver,
+    pub(crate) seat: Option<Box<crate::secret::rights::SeatRights>>,
     next: AtomicU64,
     temporary: AtomicU64,
     pub(crate) inherited_listener: Mutex<Option<OwnedFd>>,
@@ -92,18 +93,6 @@ pub struct OsProvider {
     stderr: Option<OwnedFd>,
 }
 impl OsProvider {
-    #[cfg(feature = "unit-check")]
-    pub fn file_descriptor(&self, handle: u64) -> i32 {
-        self.file(handle)
-    }
-    #[cfg(feature = "unit-check")]
-    pub fn adopt_file(&mut self, fd: OwnedFd) -> u64 {
-        self.insert_file(fd)
-    }
-    #[cfg(feature = "unit-check")]
-    pub fn adopt_directory(&mut self, fd: OwnedFd) -> u64 {
-        self.insert_directory(fd)
-    }
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub fn new(stdout: OwnedFd, stderr: OwnedFd) -> Self {
         Self::from_streams(Some(stdout), Some(stderr))
@@ -123,6 +112,7 @@ impl OsProvider {
             tables: Default::default(),
             unix_roots: Default::default(),
             resolver: Default::default(),
+            seat: None,
             next: AtomicU64::new(1),
             temporary: AtomicU64::new(0),
             inherited_listener: Mutex::new(None),

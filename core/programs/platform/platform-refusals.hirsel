@@ -24,6 +24,7 @@ pub type Refused: send =
     | WrongIncarnation(u64)
     | Stale(u64)
     | Place(u64)
+    | NoCredentials
 
 fn class_of(e: Refused) -> operator.Class {
     match e {
@@ -41,6 +42,7 @@ fn class_of(e: Refused) -> operator.Class {
         WrongIncarnation(_) => DeniedClass,
         Stale(_) => ConflictClass,
         Place(_) => ConflictClass,
+        NoCredentials => DeniedClass,
     }
 }
 
@@ -62,6 +64,7 @@ fn refused_text(e: Refused) -> String {
         FrontConfig(_) => "invalid front configuration",
         WrongIncarnation(_) => "signed for another incarnation of this node",
         Stale(_) => "a stale assignment generation",
+        NoCredentials => "NoCredentials",
         Place(recorded) => "the group or the Place is recorded under Place \(recorded)",
     }
 }

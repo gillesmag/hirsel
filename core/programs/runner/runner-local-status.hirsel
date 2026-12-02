@@ -81,6 +81,33 @@ fn status_watch(take watch: Option[Sender[Receiver[Phase]]]) -> Result[Option[Se
     }
 }
 
+fn place_open_refusal(problem: StartError) -> HostReply {
+    match problem {
+        Open(NotCurrent(Active(version, _, read))) => {
+            PlaceCurrent(version, clone(read))
+        },
+        Open(NotCurrent(Empty)) => PlaceRefused("Empty"),
+        Seated => PlaceRefused("Seated"),
+        NoSeat => PlaceRefused("NoSeat"),
+        Full(_) => PlaceRefused("Full"),
+        Open(Store(Full(_))) => PlaceRefused("Full"),
+        Open(Store(Missing(name))) => {
+            PlaceRefused(clone(name))
+        },
+        Open(Store(Schema(_))) => PlaceRefused("Schema"),
+        Open(Store(Decode(_))) => PlaceRefused("Decode"),
+        Open(Store(Corrupt(_))) => PlaceRefused("Corrupt"),
+        Open(Store(Held)) => PlaceRefused("Held"),
+        Open(Store(Poisoned(_))) => PlaceRefused("Poisoned"),
+        Open(Store(Io(_))) => PlaceRefused("Io"),
+        Open(Place(_)) => PlaceRefused("Place"),
+        Open(IdentityUnknown) => PlaceRefused("Identity"),
+        Open(StoreMismatch((ehi, elo), (ahi, alo))) => PlaceStoreMismatch(ehi, elo, ahi, alo),
+        Open(PublisherStopped) => PlaceRefused("PublisherStopped"),
+        _ => PlaceRefused("Open"),
+    }
+}
+
 pub type StartDetail: shareable + cross {
     message: String,
 }
@@ -184,6 +211,8 @@ type StartImage: shareable + cross =
     | Full(StartCapacity)
     | Route(BindError)
     | StopLost
+    | Seated
+    | NoSeat
 
 pub opaque type EndImage: shareable + cross {
     result: Result[Ended, StartImage]
@@ -276,6 +305,8 @@ pub fn end_image(take ended: Result[Ended, StartError]) -> Shared[EndImage] {
         Error(Full(c)) => Error(Full(c)),
         Error(Route(take refused)) => Error(Route(take refused)),
         Error(StopLost) => Error(StopLost),
+        Error(Seated) => Error(Seated),
+        Error(NoSeat) => Error(NoSeat),
     }
     shared.new(EndImage(result: take result))
 }
@@ -293,6 +324,8 @@ pub fn end_of_image(image: Shared[EndImage]) -> Result[Ended, StartError] {
         Error(Full(c)) => Error(Full(c)),
         Error(Route(refused)) => Error(Route(clone(refused))),
         Error(StopLost) => Error(StopLost),
+        Error(Seated) => Error(Seated),
+        Error(NoSeat) => Error(NoSeat),
     }
 }
 

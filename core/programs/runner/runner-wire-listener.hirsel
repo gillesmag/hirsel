@@ -516,7 +516,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: shareable + send](ta
     }
     let resume: scoped[view] fn(mut WireRow[WireSession[G]], take Option[WireServiceSeat[G]]) = fn(
         mut row: WireRow[WireSession[G]], take parked_service: Option[WireServiceSeat[G]]) {
-        let Some(take seat) = take parked_service else {
+        let Some(take wire_seat) = take parked_service else {
             return
         }
         let grants = copy_call_grants(session_grants)
@@ -527,7 +527,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: shareable + send](ta
         let context: WireSession[G] = WireSession(room_link: take configured_room_link,
             wire: copy_bind_grant(session_wire), grants: take grants, head: LifecycleHead(
             channel.sender(head_to)), origin: arc.share(origin), budget: config.budget, me: Some(
-            copy_port(row.to)), publisher: Some(share_post(row.pub_to)), seat: take seat)
+            copy_port(row.to)), publisher: Some(share_post(row.pub_to)), seat: take wire_seat)
         row.service = Some(box.new(wire_service_callbacks(take context, events_enabled, None)))
     }
     let served = serve_rows(take transport, Some(ServeDrain(events: take events, window: take drain,

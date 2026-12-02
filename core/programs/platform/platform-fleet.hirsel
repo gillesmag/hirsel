@@ -507,6 +507,64 @@ pub fn group_place(h: Host, group: String) -> Result[Option[u64], Refused] waits
     }
 }
 
+fn fleet_bucket(h: Host) -> Option[operator.BucketCoordinates] {
+    match h.node.enrolled {
+        Some(e) => clone(e.seed.bucket),
+        None => None,
+    }
+}
+
+/// The Store namespace named by a signed Fleet Place number.
+pub fn fleet_place_bucket(root: std.object.Bucket, place: u64) -> std.object.Bucket {
+    let mut prefix = string.from(root.prefix)
+    string.push(mut prefix, "place/")
+    string.push_u64(mut prefix, place)
+    string.push(mut prefix, "/")
+    std.object.Bucket(endpoint: clone(root.endpoint), aws_region: clone(root.aws_region),
+        bucket: clone(root.bucket), prefix: take prefix, style: root.style)
+}
+
+fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] waits {
+    let Some(coords) = fleet_bucket(h) else {
+        return Ok(None)
+    }
+    let Some(place) = group_place(h, name)? else {
+        return Ok(None)
+    }
+    let bucket = fleet_place_bucket(std.object.Bucket(endpoint: clone(coords.endpoint),
+        aws_region: clone(coords.aws_region), bucket: clone(coords.name), prefix: clone(
+        coords.prefix), style: Path), place)
+    Ok(Some(launcher.Seat(endpoint: clone(bucket.endpoint), aws_region: clone(bucket.aws_region),
+        bucket: clone(bucket.bucket), prefix: clone(bucket.prefix))))
+}
+
+fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly: Bytes, idle: u64,
+    candidate: Option[u64], witness: Option[u64], take seat: Option[launcher.Seat]) ->
+    launcher.Request {
+    let store_id = if is_none(seat) {
+        g.store_id
+    } else {
+        None
+    }
+    let mode: launcher.Mode = ServingMode(gen, launcher.Serve(activation: activation, idle: idle,
+        candidate: candidate, store_id: store_id, witness: witness, move_envelope: start_claim(g),
+        packed_only: !is_none(g.class_template), seat: take seat))
+    let recording: Option[launcher.Recording] = match g.record {
+        Some(r) => {
+            let id = recording_id(g.incarnation, gen)
+            let mut destination = string.from(r.dir)
+            string.push(mut destination, "/")
+            std.hex.encode(mut destination, id)
+            string.push(mut destination, ".tape")
+            Some(launcher.Recording(id: take id, destination: take destination))
+        },
+        None => None,
+    }
+    Start(launcher.Launch(group: group_of(name, g.incarnation), assembly: clone(assembly),
+        workdir: string.from(g.workdir), args: clone(g.args), mode: mode,
+        recording: take recording))
+}
+
 // A verified assignment. `claim` is the move's claim, or empty when the group was not
 // moved: the launch this assignment starts opens under exactly that.
 fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Request],
@@ -522,18 +580,23 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
     }
     let mut out: List[launcher.Request] = list.new()
     let now_s = h.clock_s
+    let bucket_host = !is_none(fleet_bucket(h))
+    let credentials = h.policy.bucket_credential != None
     let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation,
         journal_store: None)
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
-            now_s), store.copy_env(t), store.copy_env(claim)), fn(mut tx, call_env) -> Result[
-            Option[(GroupRow, u64)], Refused] {
+            now_s), store.copy_env(t), store.copy_env(claim), bucket_host, credentials), fn(mut tx,
+            call_env) -> Result[Option[(GroupRow, u64)], Refused] {
             let Some(found) = st(store.fetch(tx, call_env.3 .groups, call_env.0))? else {
                 return Error(Unknown)
             }
             if let Some(_) = found.retiring {
                 return Error(Retiring)
+            }
+            if call_env.5 && !call_env.6 {
+                return Error(NoCredentials)
             }
             // One Place per group, one group per Place: checked before the generation floor,
             // so a refused order consumes no generation.
@@ -560,6 +623,9 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
             // running group only records its generation.
             let Some(w) = st(store.fetch(tx, call_env.3 .wake, call_env.0))? else {
                 return Error(Unknown)
+            }
+            if call_env.5 && is_none(recorded) && (w.gen != 0u64 || !is_none(found.store_id)) {
+                return Error(Denied("a Fleet seat requires a group registered without a Store"))
             }
             let clean = match w.wake {
                 Clean(_) => true,
@@ -605,7 +671,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
     }
     let c = host_config(h)?
     list.push(mut out, serving_launch(a.group, g, gen, g.activation, g.assembly, c.idle_ms, None,
-        None))
+        None, group_seat(h, a.group)?))
     set_run(mut h, a.group, Some(Run(gen: gen, phase: Requested, selected: launcher.Selection(
         activation: g.activation, assembly: clone(g.assembly)))))
     dequeue(mut h, a.group)
@@ -706,4 +772,18 @@ fn reserve_turn(mut h: Host, r: Reservation, sig: Bytes) -> Result[(), Refused] 
         })
     }
     decided(mut h, take made)
+}
+
+fn seat_preview(h: Host, name: String, grants: launcher.Grants) -> launcher.Grants waits {
+    let mut shown: launcher.Grants = clone(grants)
+    if let Ok(Some(_)) = group_seat(h, name) {
+        let Some(source) = view h.policy.bucket_credential else {
+            return take shown
+        }
+        list.push(mut shown.added, string.from(source))
+        list.sort(mut shown.added, fn(a: String, b: String) -> Order {
+            order.compare(a, b)
+        })
+    }
+    take shown
 }

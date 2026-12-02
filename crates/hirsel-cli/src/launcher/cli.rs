@@ -144,6 +144,13 @@ pub(crate) fn run(
             }
         }
     }
+    let bucket = super::seat::Credentials::resolve(
+        &mut settings,
+        file.as_mut().and_then(|host| host.bucket.take()),
+    )?;
+    if bucket.is_some() && bootstrap_spec.is_none() {
+        return Err("host.bucket requires --operator-listen".into());
+    }
     settings.finish()?;
     let state = private_dir(state_arg)?;
     // A host with an edge KEK runs `certs@1` from this installation's helper, on a Store
@@ -199,6 +206,7 @@ pub(crate) fn run(
         admission = Some(opened);
         Ok(stores)
     })?;
+    launcher.supervisor.bucket = bucket;
     launcher.admit_with(admission.expect("opened with the stores"))?;
     launcher.listen(bind_control(&control)?)?;
     let mut embedded = None;
@@ -259,6 +267,13 @@ pub(crate) fn run(
             OsString::from(policy.place_image_bytes.to_string()),
             OsString::from(compiler.0.to_string()),
         ]);
+        args.push(OsString::from(
+            launcher
+                .supervisor
+                .bucket
+                .as_ref()
+                .map_or_else(|| "-".into(), |bucket| bucket.preview()),
+        ));
         if fleet_listen.is_some() {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {

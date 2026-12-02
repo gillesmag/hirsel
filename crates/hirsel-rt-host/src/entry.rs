@@ -309,6 +309,7 @@ impl OsProcess {
                 listener: inherited,
                 operator,
                 resolver: broker,
+                seat,
                 control: host_control,
                 scratch,
                 exec,
@@ -332,6 +333,7 @@ impl OsProcess {
             };
             let mut os = Box::new(OsProvider::from_streams(stdout, stderr));
             os.resolver = broker;
+            os.seat = seat.map(Box::new);
             if !describe_mode && isolated_store.is_none() {
                 *os.inherited_listener.get_mut().unwrap() = inherited;
                 *os.inherited_unix.get_mut().unwrap() = operator;

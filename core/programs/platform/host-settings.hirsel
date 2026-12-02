@@ -50,6 +50,7 @@ pub type PlacesSettings: cross {
 // an enrolled host runs while this is set.
 pub type FleetSettings: cross {
     listen: Option[String],
+    bucket_credential: Option[String],
 }
 
 pub type GcSettings: cross {

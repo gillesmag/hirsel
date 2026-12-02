@@ -206,6 +206,8 @@ fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[Grants, LawHandle
             _ => {
                 match task.join(take running) {
                     Ok(Error(Open(_))) => fail("steps public law: place open failed"),
+                    Ok(Error(Seated)) => fail("steps public law: unexpected Fleet seat"),
+                    Ok(Error(NoSeat)) => fail("steps public law: Fleet seat missing"),
                     Ok(Error(Listen(_))) => fail("steps public law: place listen failed"),
                     Ok(Error(Missing(_))) => fail("steps public law: place config missing"),
                     Ok(Error(DuplicateSetting(take name))) => fail(take name),

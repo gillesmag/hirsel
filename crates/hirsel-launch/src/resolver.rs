@@ -51,10 +51,16 @@ impl Ceiling {
         command: &mut Command,
         lifecycle: Option<&UnixStream>,
     ) -> io::Result<UnixStream> {
+        let (child, instance) = self.channel(lifecycle)?;
+        command.env(wire::INSTANCE_ENV, hirsel_core_ids::hex::encode(&instance));
+        Ok(child)
+    }
+
+    /// The private lookup stream of a packed Execution, or a dedicated child's control slot.
+    pub fn channel(&self, lifecycle: Option<&UnixStream>) -> io::Result<(UnixStream, Instance)> {
         let (host, child) = UnixStream::pair()?;
         let mut instance = Instance::default();
         std::fs::File::open("/dev/urandom")?.read_exact(&mut instance)?;
-        command.env(wire::INSTANCE_ENV, hirsel_core_ids::hex::encode(&instance));
         if let Some(lifecycle) = lifecycle {
             wire::send_stream(&host, wire::LIFECYCLE, lifecycle)?;
         }
@@ -69,7 +75,7 @@ impl Ceiling {
         thread::Builder::new()
             .name("hirsel-resolver-channel".into())
             .spawn(move || wire::serve(host, broker))?;
-        Ok(child)
+        Ok((child, instance))
     }
 
     pub fn direct(&self, command: &mut Command) -> io::Result<()> {

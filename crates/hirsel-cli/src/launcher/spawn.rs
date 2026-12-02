@@ -256,6 +256,7 @@ pub(super) fn spawn_child(
     launch: &Launch,
     image: &Image,
     sinks: Option<&super::telemetry::Sinks>,
+    bucket: Option<&super::seat::Credentials>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     let workdir = match &image.edge {
@@ -327,8 +328,13 @@ pub(super) fn spawn_child(
                     .env("HIRSEL_RECORD_ID", hex::encode(&recording.id));
             }
             let (ours, theirs) = UnixStream::pair()?;
-            let control = if image.services.resolver.needed() {
-                image.services.resolver.start(&mut command, Some(&theirs))?
+            let mut resolver = image.services.resolver.clone();
+            let mut rights = super::seat::rights(launch, bucket, &mut resolver)?;
+            if let Some(bucket) = bucket.filter(|_| !rights.is_empty()) {
+                bucket.remove_environment(&mut command);
+            }
+            let control = if resolver.needed() {
+                resolver.start(&mut command, Some(&theirs))?
             } else {
                 theirs
             };
@@ -339,9 +345,13 @@ pub(super) fn spawn_child(
             // as secret rights, read from their sources at this start, and each
             // provider's public words as arguments (launch.md "Secret rights").
             if let Some(edge) = &image.edge {
-                let (rights, words) = crate::launch_settings::edge_start(&edge.settings)?;
-                // The helper's one Dir grant takes the first inherited slot's number.
-                let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD + 1;
+                let (edge_rights, words) = crate::launch_settings::edge_start(&edge.settings)?;
+                command.args(words).args(&edge.arguments);
+                rights.extend(edge_rights);
+            }
+            if !rights.is_empty() {
+                let slot =
+                    hirsel_core_ids::launch::FIRST_INHERITED_FD + i32::from(image.edge.is_some());
                 secret_delivery = Some(SecretDelivery::prepare(
                     poll,
                     &mut command,
@@ -349,7 +359,6 @@ pub(super) fn spawn_child(
                     slot,
                     &rights,
                 )?);
-                command.args(words).args(&edge.arguments);
             }
         }
         Mode::Describe(_) | Mode::Preview(_, _) => {

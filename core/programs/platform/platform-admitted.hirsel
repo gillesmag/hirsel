@@ -49,7 +49,8 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         fail_request(mut h, request, StoreClass, "invalid stored submission")
         return
     }
-    let mut facts = decision_of(row.input, summary.gate, AdmissionStage, summary.grants,
+    let grants = seat_preview(h, name, summary.grants)
+    let mut facts = decision_of(row.input, summary.gate, AdmissionStage, grants,
         operator.no_triggers())
     facts.root = Some(clone(root))
     if display != "" {
@@ -154,8 +155,9 @@ fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_
         install_first(mut h, name, d, key, fetch_ns, assemble_ns, restored, now, mut out)
         return
     }
-    match prepare(mut h, name, d.request, a, key, digest, summary.target, summary.n_place,
-        summary.grants, Some(fetch_ns), Some(assemble_ns)) {
+    let grants = seat_preview(h, name, summary.grants)
+    match prepare(mut h, name, d.request, a, key, digest, summary.target, summary.n_place, grants,
+        Some(fetch_ns), Some(assemble_ns)) {
         Ok(more) => {
             for q in more {
                 list.push(mut out, clone(q))

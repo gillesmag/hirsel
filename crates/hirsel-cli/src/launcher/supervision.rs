@@ -116,6 +116,7 @@ pub(super) struct ChildSupervisor {
     already_exited: Vec<Child>,
     fronts: front::Fronts,
     pack: Option<packed::PackHost>,
+    pub(super) bucket: Option<super::seat::Credentials>,
     /// The host's sink regions, when it runs a Telemetry Unit.
     pub(super) sinks: Option<super::telemetry::Sinks>,
 }
@@ -138,6 +139,7 @@ impl ChildSupervisor {
             already_exited: Vec::new(),
             fronts: front::Fronts::default(),
             pack: None,
+            bucket: None,
             sinks: None,
         }
     }
@@ -332,6 +334,7 @@ impl ChildSupervisor {
             &launch,
             &image,
             self.sinks.as_ref(),
+            self.bucket.as_ref(),
             #[cfg(test)]
             self.stderr.as_ref(),
         ) {
@@ -912,32 +915,6 @@ impl ChildSupervisor {
         notices.push(ChildNotice::Event(Event::Ended(child.clone(), end)));
         self.check_retired(&child.group, notices);
         Ok(())
-    }
-
-    fn deliver_secrets(&mut self, child: &Child) {
-        let Some(process) = self
-            .children
-            .get_mut(child)
-            .and_then(|kept| kept.process.as_mut())
-        else {
-            return;
-        };
-        let Some(delivery) = process.secret_delivery.as_mut() else {
-            return;
-        };
-        let outcome = delivery.send();
-        if matches!(outcome, Ok(false)) {
-            return;
-        }
-        self.tokens.remove(&delivery.watch.token());
-        process.secret_delivery = None;
-        if let Err(error) = outcome {
-            eprintln!(
-                "hirsel launcher: cannot deliver secret rights to {}: {error}",
-                child.group.name
-            );
-            self.signal(child, libc::SIGKILL);
-        }
     }
 
     #[cfg(test)]

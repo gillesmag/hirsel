@@ -201,10 +201,10 @@ fn head_client(c: Control, place: u64) -> Result[Option[std.object.Client], Move
         return Ok(None)
     }
     let deadline = std.clock.deadline_after_ms(host.mono_ns(src.clock), HEAD_OP_MS)
-    let client = std.object.start(src.at.net, src.tasks, place_store(src.at.bucket, place),
-        std.cred.from_secret(clone(src.at.access), secret.share(src.at.key), ""), None, System,
-        src.clock, src.random, std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        deadline) ?=> |_| NoHead
+    let client = std.object.start(src.at.net, src.tasks, platform.fleet_place_bucket(src.at.bucket,
+        place), std.cred.from_secret(clone(src.at.access), secret.share(src.at.key), ""), None,
+        System, src.clock, src.random, std.object.LaneConfig(requested_lanes: 1u64,
+        lane_bytes: 1048576u64), deadline) ?=> |_| NoHead
     Ok(Some(take client))
 }
 

@@ -173,6 +173,8 @@ fn switch(install: &Path, work: &Path) {
         digest: first.digest,
         n_place: N_PLACE,
         scratch: scratch.path().to_owned(),
+        places: false,
+        resolver: None,
     };
     HostPool::scope(2, POOL_BYTES, |pool| {
         let installer = hirsel_pack::start_serving(hirsel_pack::config(

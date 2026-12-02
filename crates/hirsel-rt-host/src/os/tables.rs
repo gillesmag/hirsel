@@ -38,6 +38,21 @@ pub(super) struct OpenFile {
     room: bool,
 }
 
+#[cfg(feature = "unit-check")]
+impl OsProvider {
+    pub fn file_descriptor(&self, handle: u64) -> i32 {
+        self.file(handle)
+    }
+
+    pub fn adopt_file(&mut self, fd: OwnedFd) -> u64 {
+        self.insert_file(fd)
+    }
+
+    pub fn adopt_directory(&mut self, fd: OwnedFd) -> u64 {
+        self.insert_directory(fd)
+    }
+}
+
 impl OsProvider {
     pub(super) fn id(&self) -> u64 {
         let id = self.next.fetch_add(1, Relaxed);

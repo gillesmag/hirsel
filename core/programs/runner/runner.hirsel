@@ -832,29 +832,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                             return Error(take problem)
                         }
                         if let Some(host) = hosting {
-                            let response = match problem {
-                                Open(NotCurrent(Active(version, _, read))) => {
-                                    PlaceCurrent(version, clone(read))
-                                },
-                                Open(NotCurrent(Empty)) => PlaceRefused("Empty"),
-                                Full(_) => PlaceRefused("Full"),
-                                Open(Store(Full(_))) => PlaceRefused("Full"),
-                                Open(Store(Missing(name))) => {
-                                    PlaceRefused(clone(name))
-                                },
-                                Open(Store(Schema(_))) => PlaceRefused("Schema"),
-                                Open(Store(Decode(_))) => PlaceRefused("Decode"),
-                                Open(Store(Corrupt(_))) => PlaceRefused("Corrupt"),
-                                Open(Store(Held)) => PlaceRefused("Held"),
-                                Open(Store(Poisoned(_))) => PlaceRefused("Poisoned"),
-                                Open(Store(Io(_))) => PlaceRefused("Io"),
-                                Open(Place(_)) => PlaceRefused("Place"),
-                                Open(IdentityUnknown) => PlaceRefused("Identity"),
-                                Open(StoreMismatch((ehi, elo), (ahi, alo))) => PlaceStoreMismatch(
-                                    ehi, elo, ahi, alo),
-                                Open(PublisherStopped) => PlaceRefused("PublisherStopped"),
-                                _ => PlaceRefused("Open"),
-                            }
+                            let response = place_open_refusal(problem)
                             let _ = channel.send(host.answer, take response)
                             if let Ok(()) = channel.receive(host.sent) {}
                         }

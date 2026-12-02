@@ -30,6 +30,7 @@ pub(crate) mod pack_host;
 mod places;
 mod ready;
 mod recovery;
+mod seat;
 mod secret_rights;
 pub(crate) mod session;
 #[cfg(test)]

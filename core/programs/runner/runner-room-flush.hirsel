@@ -7,7 +7,7 @@ type RoomDiff {
 
 fn relay_peer_id(relay: RoomRelay, peer: RoomPeer) -> u32 {
     match room_desk_slot(relay, peer.session, peer.seat) {
-        Some(seat) => seat.member.peer,
+        Some(room_seat) => room_seat.member.peer,
         None => 0u32,
     }
 }
@@ -16,15 +16,15 @@ fn room_diff(relay: RoomRelay, roster: RoomRoster, member: RoomMember, hub: Opti
     position: u64) -> RoomDiff {
     let previous = room_told(roster, member, hub, position)
     if let Some(peer) = roster.peers[position] {
-        if let Some(seat) = room_desk_slot(relay, peer.session, peer.seat) {
-            let current = seat.member.peer
+        if let Some(room_seat) = room_desk_slot(relay, peer.session, peer.seat) {
+            let current = room_seat.member.peer
             let join_size = if current != previous {
-                9u64 + list.len(seat.member.caller.subject)
+                9u64 + list.len(room_seat.member.caller.subject)
             } else {
                 0u64
             }
-            let current_size = if seat.member.state_present {
-                12u64 + list.len(seat.member.state)
+            let current_size = if room_seat.member.state_present {
+                12u64 + list.len(room_seat.member.state)
             } else {
                 8u64
             }
@@ -138,14 +138,14 @@ fn room_write_joins(relay: RoomRelay, roster: RoomRoster, member: RoomMember, hu
         let Some(peer) = peers[i] else {
             continue
         }
-        let Some(seat) = room_desk_slot(relay, peer.session, peer.seat) else {
+        let Some(room_seat) = room_desk_slot(relay, peer.session, peer.seat) else {
             continue
         }
-        if seat.member.peer == room_told(roster, member, hub, i) {
+        if room_seat.member.peer == room_told(roster, member, hub, i) {
             continue
         }
-        let source_caller: View[Caller] = seat.member.caller
-        std.codec.put_u32(mut out, seat.member.peer)
+        let source_caller: View[Caller] = room_seat.member.caller
+        std.codec.put_u32(mut out, room_seat.member.peer)
         list.push(mut out, source_caller.issuer)
         std.codec.put_u32(mut out, int.narrow(list.len(source_caller.subject)))
         list.append(mut out, source_caller.subject)
@@ -166,14 +166,14 @@ fn room_write_states(relay: RoomRelay, peers: List[Option[RoomPeer]], selected: 
         let Some(peer) = peers[i] else {
             continue
         }
-        let Some(seat) = room_desk_slot(relay, peer.session, peer.seat) else {
+        let Some(room_seat) = room_desk_slot(relay, peer.session, peer.seat) else {
             continue
         }
-        std.codec.put_u32(mut out, seat.member.peer)
-        if seat.member.state_present {
+        std.codec.put_u32(mut out, room_seat.member.peer)
+        if room_seat.member.state_present {
             std.codec.put_u32(mut out, 1u32)
-            std.codec.put_u32(mut out, int.narrow(list.len(seat.member.state)))
-            list.append(mut out, seat.member.state)
+            std.codec.put_u32(mut out, int.narrow(list.len(room_seat.member.state)))
+            list.append(mut out, room_seat.member.state)
         } else {
             std.codec.put_u32(mut out, 0u32)
         }
@@ -242,19 +242,20 @@ fn room_write_messages(relay: RoomRelay, roster: RoomRoster, member: RoomMember,
 
 type RoomFlushResult = NoPart | BufferFull(u32) | FullPart | DataPart(RoomPartSlots)
 
-fn room_flush_part(relay: RoomRelay, seat: RoomSeat, room_index: Option[u64], mut ring: RoomRing,
-    mut live: RoomLiveBuffer, mut selected: List[Option[u32]]) -> RoomFlushResult {
-    let member = view seat.member
+fn room_flush_part(relay: RoomRelay, room_seat: RoomSeat, room_index: Option[u64],
+    mut ring: RoomRing, mut live: RoomLiveBuffer, mut selected: List[Option[u32]]) ->
+    RoomFlushResult {
+    let member = view room_seat.member
     let identity = RoomPartIdentity(sub: member.sub, instance: member.grant.instance,
         member_epoch: member.grant.member_epoch, admission: member.admission)
     if room_denied(member.grant.grant) {
         return NoPart
     }
     if member.admission == 0u64 {
-        if seat.full_sent {
+        if room_seat.full_sent {
             return NoPart
         }
-        let Some(reason) = room_wait_reason(relay, seat, room_index) else {
+        let Some(reason) = room_wait_reason(relay, room_seat, room_index) else {
             return NoPart
         }
         if room_live_available(live) < room_part_fixed(Waiting(reason)) {
@@ -264,7 +265,7 @@ fn room_flush_part(relay: RoomRelay, seat: RoomSeat, room_index: Option[u64], mu
         return FullPart
     }
     let roster = view relay.rooms[option.unwrap(room_index)]
-    let hub = room_hub(roster, seat.roster_slot)
+    let hub = room_hub(roster, room_seat.roster_slot)
     let mut gap = member.gap
     let head = room_head_message(relay, roster, member, hub, mut ring, mut gap)
     if member.next_part == Delta && member.lost == 0u32 && gap == 0u32 && room_no_head(head) &&
@@ -313,26 +314,26 @@ fn room_flush_part(relay: RoomRelay, seat: RoomSeat, room_index: Option[u64], mu
     DataPart(plan)
 }
 
-fn apply_room_part(mut seat: RoomSeat, part: RoomFlushResult, selected: List[Option[u32]]) {
+fn apply_room_part(mut room_seat: RoomSeat, part: RoomFlushResult, selected: List[Option[u32]]) {
     match part {
         BufferFull(gap) => {
-            seat.member.gap = gap
+            room_seat.member.gap = gap
         },
         FullPart => {
-            seat.full_sent = true
+            room_seat.full_sent = true
         },
         DataPart(plan) => {
-            seat.member.next_part = Delta
-            seat.member.lost = 0u32
-            seat.member.gap = 0u32
-            seat.member.cursor = plan.next
+            room_seat.member.next_part = Delta
+            room_seat.member.lost = 0u32
+            room_seat.member.gap = 0u32
+            room_seat.member.cursor = plan.next
             // A head message can leave too little space for the next roster diff.
             // Give that diff the first reservation on the following Part.
-            seat.member.state_turn = !seat.member.state_turn && plan.blocked_state
-            for i in 0u64 .. list.len(seat.member.told) {
+            room_seat.member.state_turn = !room_seat.member.state_turn && plan.blocked_state
+            for i in 0u64 .. list.len(room_seat.member.told) {
                 if let Some(peer) = selected[i] {
-                    seat.member.told[i] = peer
-                    seat.member.changed[i] = 0u8
+                    room_seat.member.told[i] = peer
+                    room_seat.member.changed[i] = 0u8
                 }
             }
         },
@@ -344,11 +345,11 @@ fn room_any_changed(roster: RoomRoster, member: RoomMember, hub: Option[u64]) ->
     if list.contains(member.changed, ROOM_STATE_PENDING) {
         return true
     }
-    let Some(seat) = hub else {
+    let Some(room_seat) = hub else {
         return false
     }
     let spokes = room_spokes(roster)
-    for i in seat * spokes .. (seat + 1u64) * spokes {
+    for i in room_seat * spokes .. (room_seat + 1u64) * spokes {
         if roster.hub_changed[i] != 0u8 {
             return true
         }
@@ -359,7 +360,7 @@ fn room_any_changed(roster: RoomRoster, member: RoomMember, hub: Option[u64]) ->
 // A Join member's private seat marks live in its strip on the roster.
 fn apply_room_strip(mut roster: RoomRoster, hub: Option[u64], part: RoomFlushResult, selected: List[
     Option[u32]]) {
-    let Some(seat) = hub else {
+    let Some(room_seat) = hub else {
         return
     }
     let DataPart(_) = part else {
@@ -368,8 +369,8 @@ fn apply_room_strip(mut roster: RoomRoster, hub: Option[u64], part: RoomFlushRes
     let spokes = room_spokes(roster)
     for i in 0u64 .. spokes {
         if let Some(peer) = selected[roster.public + i] {
-            roster.hub_told[seat * spokes + i] = peer
-            roster.hub_changed[seat * spokes + i] = 0u8
+            roster.hub_told[room_seat * spokes + i] = peer
+            roster.hub_changed[room_seat * spokes + i] = 0u8
         }
     }
 }
@@ -439,8 +440,8 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
             None => list.new(),
         }
         let (result, held) = {
-            let seat = room_desk_slot(relay, id, int.narrow(current))
-            match seat {
+            let room_seat = room_desk_slot(relay, id, int.narrow(current))
+            match room_seat {
                 Some(member) => (room_flush_part(relay, member, room_index, mut ring, mut live,
                     mut selected), member.roster_slot),
                 None => (NoPart, None)
@@ -450,9 +451,9 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
             let Some(take parked) = list.set(mut desk.seats, current, None) else {
                 return
             }
-            let mut seat = take parked
-            apply_room_part(mut seat, result, selected)
-            let _ = list.set(mut desk.seats, current, Some(take seat))
+            let mut room_seat = take parked
+            apply_room_part(mut room_seat, result, selected)
+            let _ = list.set(mut desk.seats, current, Some(take room_seat))
         })
         if let Some(index) = room_index {
             let hub = room_hub(relay.rooms[index], held)

@@ -1091,6 +1091,8 @@ coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the grou
   whose enrolled seed names a bucket. A group with no accepted order has none and runs as
   RUNNER-SPEC §14 describes. On a host whose seed names no bucket an order seats nothing,
   the group runs on the host's own Store, and the controller binds no head for the Place.
+  On an enrolled bucket host, registration records the group and its image without opening
+  its Store, and the first accepted Fleet order starts its first serving launch.
 - **What the launch carries.** The catalog host composes the Bucket value and sends it
   with every serving launch of a seated group, beside the move envelope (launch.md "The
   move envelope"). The launcher adds the seat's rights to the child's rights descriptor,

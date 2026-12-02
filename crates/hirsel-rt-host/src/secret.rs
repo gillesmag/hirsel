@@ -201,48 +201,55 @@ pub fn read_grant([name, source, patterns]: [&[u8]; 3], index: u64) -> Result<Gr
     Granted::read(record, index)
 }
 
+/// Reads the material a Secret grant source designates, with the normal source diagnostics.
+pub fn source_material(source: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    let unusable = || SecretGrantError::Source(source.to_owned()).to_string();
+    let bytes = match SecretSource::parse(source).ok_or_else(unusable)? {
+        SecretSource::Env(name) => {
+            use std::os::unix::ffi::OsStringExt;
+            let value = std::env::var_os(name).ok_or_else(|| {
+                format!("[secret] source environment variable `{name}` is not set")
+            })?;
+            let value = Zeroizing::new(value.into_vec());
+            if value.is_empty() {
+                return Err(format!(
+                    "[secret] source environment variable `{name}` is empty"
+                ));
+            }
+            value
+        }
+        SecretSource::File(path) => {
+            let bytes = read_file("[secret] source file", path)?;
+            if bytes.is_empty() {
+                return Err(file_refusal("[secret] source file", path, "is empty"));
+            }
+            bytes
+        }
+        SecretSource::Dotenv { path, field } => {
+            let file = read_file("[secret] source dotenv file", path)?;
+            let name = source.rsplit_once('#').map_or("", |(_, name)| name);
+            let refusal = |reason: &str| {
+                file_refusal(
+                    "[secret] source dotenv file",
+                    path,
+                    &format!("field `{name}` {reason}"),
+                )
+            };
+            let value = field.select(&file).ok_or_else(|| refusal("is missing"))?;
+            if value.is_empty() {
+                return Err(refusal("is empty"));
+            }
+            Zeroizing::new(value.to_vec())
+        }
+    };
+    Ok(bytes)
+}
+
 impl Granted {
     pub fn read(record: SecretGrant, index: u64) -> Result<Self, String> {
-        let unusable = || SecretGrantError::Source(record.source.clone()).to_string();
-        let bytes = match SecretSource::parse(&record.source).ok_or_else(unusable)? {
-            SecretSource::Env(name) => {
-                use std::os::unix::ffi::OsStringExt;
-                let value = std::env::var_os(name).ok_or_else(|| {
-                    format!("[secret] source environment variable `{name}` is not set")
-                })?;
-                let value = Zeroizing::new(value.into_vec());
-                if value.is_empty() {
-                    return Err(format!(
-                        "[secret] source environment variable `{name}` is empty"
-                    ));
-                }
-                value
-            }
-            SecretSource::File(path) => {
-                let bytes = read_file("[secret] source file", path)?;
-                if bytes.is_empty() {
-                    return Err(file_refusal("[secret] source file", path, "is empty"));
-                }
-                bytes
-            }
-            SecretSource::Dotenv { path, field } => {
-                let file = read_file("[secret] source dotenv file", path)?;
-                let name = record.source.rsplit_once('#').map_or("", |(_, name)| name);
-                let refusal = |reason: &str| {
-                    file_refusal(
-                        "[secret] source dotenv file",
-                        path,
-                        &format!("field `{name}` {reason}"),
-                    )
-                };
-                let value = field.select(&file).ok_or_else(|| refusal("is missing"))?;
-                if value.is_empty() {
-                    return Err(refusal("is empty"));
-                }
-                Zeroizing::new(value.to_vec())
-            }
-        };
-        let policy = SecretPolicy::parse(&record.policy).ok_or_else(unusable)?;
+        let bytes = source_material(&record.source)?;
+        let policy = SecretPolicy::parse(&record.policy)
+            .ok_or_else(|| SecretGrantError::Source(record.source.clone()).to_string())?;
         if let Some(max) = policy.redact().filter(|max| bytes.len() as u64 > *max) {
             return Err(format!(
                 "[secret] source `{}` holds more than the {max} bytes of its policy's redact({max})",

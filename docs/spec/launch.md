@@ -2995,10 +2995,12 @@ generation, pack host PID, and elapsed time.
 
 **Move envelope.** For install mode (tag 0), the fields are the generation, install
 kind and `move_envelope`. For serving mode (tag 1), the fields are the generation and
-the serving record, whose last field after `witness` is `move_envelope`. Both encode
+the serving record, where `move_envelope` follows `witness`. Both encode
 the platform-authored envelope as a little-endian u32 length followed by the opaque
-bytes, before the launch's recording option. The limit is `MAX_MOVE_ENVELOPE = 4096`
-bytes. The decoder refuses a larger length as `MoveEnvelopeTooLarge`. An empty envelope
+bytes. Serving mode follows the envelope with the packed-only flag and the Place's
+optional seat (fleet.md FLT-10), then the launch's recording option. The limit is
+`MAX_MOVE_ENVELOPE = 4096` bytes. The decoder refuses a larger length as
+`MoveEnvelopeTooLarge`. An empty envelope
 is a zero length. The launcher carries the bytes to the child in its private
 `--hirsel-move-envelope=HEX`<!-- doc-ref: external --> prefix. The runtime offers the length at launch word 25
 and the bytes at word 26. The fake launcher retains the same bytes for each start.
@@ -3969,6 +3971,13 @@ operator's settings decide. A secret right can.
   Set 1 is the edge KEK: the number is the generation and the policy is `wrap`. Set 2 is
   a DNS provider credential: the number is the provider's position in `host.edge.dns`
   ([CERT-9](certs.md#cert-9-the-host-starts-certs1)).
+  Set 3 belongs to a Fleet seat. Its records carry the endpoint, region, bucket and prefix,
+  the Net ceiling, and the static access key ID and Secret or Cred source. A static key's
+  source path is checked against the entry's directory grants as in TLS-5.
+  Runner's private getters read those records from the current Execution. The public
+  `runner.secret_rights()` getter cannot see set 3. A packed Start passes the read end
+  on its order stream. The launcher streams the descriptor while the pack host reads it,
+  before the pack host reports the start.
 - **Taken once.** A running process takes no new right. The launcher reads the sources
   again at the next start of that process.
 

@@ -78,8 +78,8 @@ pub unsafe extern "C" fn hirsel_core_front_session(context: *mut Context) -> u64
 }
 
 /// Take one right the launcher gave this process: a role of the supervised ingress Execution
-/// (docs/spec/launch.md "Ingress rights"), or with role 4 or 5 the `Secret` or the label of
-/// secret right `transfer` (launch.md "Secret rights").
+/// (docs/spec/launch.md "Ingress rights"), with role 5 or 6 the `Secret` or label of
+/// secret right `transfer`, or with roles 7 through 11 a Runner-private seat right.
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
 #[unsafe(no_mangle)]
@@ -88,9 +88,13 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
     transfer: u64,
     role: u64,
 ) -> u64 {
-    if let Some(what @ 0..=1) = role.checked_sub(4) {
+    if let Some(what @ 0..=1) = role.checked_sub(5) {
         // SAFETY: the caller's contract is the secret rights reader's.
         return unsafe { hirsel_rt_host::secret::rights::right(context, transfer, what) };
+    }
+    if let Some(what @ 0..=4) = role.checked_sub(7) {
+        // SAFETY: the caller's contract is the seat rights reader's.
+        return unsafe { hirsel_rt_host::secret::rights::seat(context, transfer, what) };
     }
     let fd = hirsel_rt_host::host::ingress::take_right(transfer, role);
     if role == 4 {

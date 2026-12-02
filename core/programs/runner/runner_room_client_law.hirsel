@@ -26,10 +26,10 @@ fn client_agrees(relay: RoomRelay, m: room_client.Member[u32]) -> bool {
     let mut relay_peers: List[u32] = list.new()
     for occupied in roster.peers {
         if let Some(p) = occupied {
-            let Some(seat) = room_desk_slot(relay, p.session, p.seat) else {
+            let Some(room_seat) = room_desk_slot(relay, p.session, p.seat) else {
                 return false
             }
-            list.push(mut relay_peers, seat.member.peer)
+            list.push(mut relay_peers, room_seat.member.peer)
         }
     }
     if list.len(relay_peers) != list.len(m.roster.peers) {
@@ -98,21 +98,21 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(64u64)
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
-    let seat: (u32, u64, Grant) = (8u32, 65536u64, Join)
+    let room_seat: (u32, u64, Grant) = (8u32, 65536u64, Join)
     let mut m: room_client.Member[u32] = room_client.new_member()
     let mut into: List[room_client.RoomIn[u32, u32]] = list.new()
     // Joins: the watcher (peer 1, revision 2), then A (2, 3) and B (3, 4).
     let mut watcher = room_law_seed_desk(mut relay, rounds, RoomSession(low: 1u64, high: 0u64), to,
-        inbox, wire_port(channel.sender(owner)), seat, trace_sink)
+        inbox, wire_port(channel.sender(owner)), room_seat, trace_sink)
     let _ = client_take(mut relay, rounds, mut watcher, mut m, mut into, 100u64)?
     if m.you != Some(1u32) || m.roster.revision != Some(2u64) {
         return Error(1u64)
     }
     let a = room_law_seed_desk(mut relay, rounds, RoomSession(low: 2u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), seat, trace_sink)
+        wire_port(channel.sender(owner)), room_seat, trace_sink)
     let _ = client_take(mut relay, rounds, mut watcher, mut m, mut into, 110u64)?
     let b = room_law_seed_desk(mut relay, rounds, RoomSession(low: 3u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), seat, trace_sink)
+        wire_port(channel.sender(owner)), room_seat, trace_sink)
     let stale = client_take(mut relay, rounds, mut watcher, mut m, mut into, 120u64)?
     // A leaves (revision 5): the roster is {1, 3}.
     let mut leaving = take a
@@ -126,11 +126,11 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
     // 4 and 5 and no Left for 1 or 3, so both leave at its snapshot.
     room_law_disconnect(mut relay, rounds, inbox, mut watcher)
     let c = room_law_seed_desk(mut relay, rounds, RoomSession(low: 4u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), seat, trace_sink)
+        wire_port(channel.sender(owner)), room_seat, trace_sink)
     let mut gone = take b
     client_member_leaves(mut relay, rounds, inbox, mut gone)
     let mut back = room_law_seed_desk(mut relay, rounds, RoomSession(low: 5u64, high: 0u64), to,
-        inbox, wire_port(channel.sender(owner)), seat, trace_sink)
+        inbox, wire_port(channel.sender(owner)), room_seat, trace_sink)
     let image = client_take(mut relay, rounds, mut back, mut m, mut into, 140u64)?
     if image.kind != Complete(Some(5u32)) || !image.snapshot || m.you != Some(5u32) ||
         m.roster.revision != Some(9u64) || m.roster.incarnation != Some((0x0706050403020100u64,
@@ -161,7 +161,7 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
     let mut held: List[RoomOwner] = list.with_capacity(3u64)
     for i in 6u64 .. 9u64 {
         let member = room_law_seed_desk(mut relay, rounds, RoomSession(low: i, high: 0u64), to,
-            inbox, wire_port(channel.sender(owner)), seat, trace_sink)
+            inbox, wire_port(channel.sender(owner)), room_seat, trace_sink)
         list.push(mut held, take member)
     }
     let mut narrow = room_law_seed_desk(mut relay, rounds, RoomSession(low: 9u64, high: 0u64), to,
@@ -177,7 +177,7 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
     }
     // One more join is a one-Part diff on the new incarnation (peer 5, revision 6).
     let _late = room_law_seed_desk(mut relay, rounds, RoomSession(low: 10u64, high: 0u64), to,
-        inbox, wire_port(channel.sender(owner)), seat, trace_sink)
+        inbox, wire_port(channel.sender(owner)), room_seat, trace_sink)
     let _ = client_take(mut relay, rounds, mut narrow, mut m, mut into, 170u64)?
     if m.roster.revision != Some(6u64) || list.len(m.roster.peers) != 5u64 {
         return Error(8u64)
@@ -686,15 +686,15 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 *
         policy.relay_tokens)
     let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
-    let seat: (u32, u64, Grant) = (2u32, 65536u64, Join)
+    let room_seat: (u32, u64, Grant) = (2u32, 65536u64, Join)
     let mut sender = room_law_seed_desk(mut relay, rounds, RoomSession(low: 1u64, high: 0u64), to,
-        inbox, wire_port(channel.sender(owner)), seat, trace_sink)
-    room_law_join(mut relay, rounds, mut sender, inbox, (b"B", MESSAGE_MAX), seat)
+        inbox, wire_port(channel.sender(owner)), room_seat, trace_sink)
+    room_law_join(mut relay, rounds, mut sender, inbox, (b"B", MESSAGE_MAX), room_seat)
     let mut receiver = result.unwrap(room_owner(RoomLink(policy, relay: channel.sender(to),
         round_read: latest.handle(rounds), max_message: 32768u64, live_limit: 65536u64,
         hooks: room_hooks, t: trace_sink), RoomSession(low: 2u64, high: 0u64), wire_port(
         channel.sender(owner))))
-    room_law_join(mut relay, rounds, mut receiver, inbox, (b"B", MESSAGE_MAX), seat)
+    room_law_join(mut relay, rounds, mut receiver, inbox, (b"B", MESSAGE_MAX), room_seat)
     credit_law_settle(mut relay, rounds, mut sender)
     credit_law_settle(mut relay, rounds, mut receiver)
     if room_owner_credit(mut sender) != Some(policy.blocks) {
@@ -797,7 +797,7 @@ fn room_round_visits_one_room(trace_sink: Telemetry) -> Result[(), u64] {
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 * pairs *
         policy.relay_tokens)
     let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64 * pairs)
-    let seat: (u32, u64, Grant) = (2u32, 65536u64, Join)
+    let room_seat: (u32, u64, Grant) = (2u32, 65536u64, Join)
     let mut members: List[RoomOwner] = list.with_capacity(2u64 * pairs)
     for i in 0u64 .. 2u64 * pairs {
         let mut member = result.unwrap(room_owner(RoomLink(policy, relay: channel.sender(to),
@@ -806,7 +806,7 @@ fn room_round_visits_one_room(trace_sink: Telemetry) -> Result[(), u64] {
             channel.sender(owner))))
         let mut named: Bytes = list.new()
         list.push(mut named, int.truncate(i / 2u64))
-        room_law_join(mut relay, rounds, mut member, inbox, (take named, MESSAGE_MAX), seat)
+        room_law_join(mut relay, rounds, mut member, inbox, (take named, MESSAGE_MAX), room_seat)
         list.push(mut members, take member)
     }
     // Every member reads its image, and one state settles what the joins left queued.
@@ -944,8 +944,8 @@ fn independent_room_sender_progress(trace_sink: Telemetry) -> Result[(), u64] {
     let warmup = policy.blocks + 4u64
     for turn in 0u64 .. warmup + policy.blocks + 1u64 {
         if turn == warmup {
-            let seat = option.unwrap(room_desk_slot(relay, desks[1u64].id, 0u8))
-            if copies != warmup || lost != 0u32 || seat.member.gap == 0u32 {
+            let room_seat = option.unwrap(room_desk_slot(relay, desks[1u64].id, 0u8))
+            if copies != warmup || lost != 0u32 || room_seat.member.gap == 0u32 {
                 return Error(4u64)
             }
             // Only the flood's outstanding blocks can be ahead of this independent pair.

@@ -579,3 +579,9 @@ Accepts `managed` or `leader` at launcher startup. An explicit choice is require
 ## `host.fleet.listen`
 
 Accepts an `IP:PORT` at launcher startup and has no default. Binds only with an operator socket. On an enrolled host the launcher runs the Fleet link helper `fleet_link` on this UDP address; without it the host runs no link endpoint.
+
+<a id="host-bucket-credentials"></a>
+
+## `host.bucket` credentials
+
+`host.bucket.access` and `host.bucket.key` name the static access key ID and Secret source for a Fleet seat. `host.bucket.cred` names a refreshable Cred source. Neither form has a default, and host startup refuses a partial pair or both forms together. The catalog refuses a bucket-backed order with `NoCredentials` before recording its generation.

@@ -660,7 +660,7 @@ fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: T
     let call_entry = fixture.compute_entry(code.describe(idle_wire_length))
     // The Bytes codec contributes its four-byte length before the call argument.
     let length = frame - CALL_FRAME_HEADER_BYTES - CALL_ITEM_HEADER_BYTES - 4u64
-    for seat in 1u64 .. 3u64 {
+    for wire_seat in 1u64 .. 3u64 {
         let mut peer = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), None,
             5000u64))
         let sub = result.unwrap(fixture.subscribe(mut peer, view_entry, 0u32, 5000u64))
@@ -673,14 +673,14 @@ fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: T
             let Some(value) = view seen.rows[0u64].value else {
                 fail("the joined seat received a removed hook row")
             }
-            if result.unwrap(std.codec.decode(codec, value)) != seat * 2u64 - 1u64 {
+            if result.unwrap(std.codec.decode(codec, value)) != wire_seat * 2u64 - 1u64 {
                 fail("the joined seat did not observe its connect and prior disconnect hooks")
             }
         } else if list.len(seen.rows) != 0u64 {
             fail("the seat without hooks observed a hook write")
         }
         for unit in 1u64 .. 4u64 {
-            let marker = seat * 7u64 + unit
+            let marker = wire_seat * 7u64 + unit
             let mut input: Bytes = list.with_capacity(length)
             list.fill(mut input, length, int.narrow(marker))
             let reply = result.unwrap(fixture.call(mut peer, call_entry, take input, 5000u32))
@@ -701,13 +701,13 @@ fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: T
 
 fn idle_wire_bounce() {
     let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(1u64)
-    let seat = row_port(1u64, to)
-    result.unwrap(port_try(seat, wire_event(CreditWake)))
+    let wire_seat = row_port(1u64, to)
+    result.unwrap(port_try(wire_seat, wire_event(CreditWake)))
     let mut owed: List[DeliveryRow] = list.with_capacity(1u64)
     list.push(mut owed, DeliveryRow(stream: b"idle-wire", p: 7u64, outcome: Immediate(Returned(
         b"owed outcome")), credit: None))
     let Bounced(Notice(e: Updated(Update(version: 11u64, outcomes: take returned, ..)))) = offer(
-        seat, update(11u64, None, take owed)) else {
+        wire_seat, update(11u64, None, take owed)) else {
         fail("the publisher did not recover its offer from a full serve inbox")
     }
     {
@@ -720,7 +720,7 @@ fn idle_wire_bounce() {
         }
     }
     let _ = result.unwrap(channel.try_receive(inbox))
-    if let Took = offer(seat, update(11u64, None, take returned)) {} else {
+    if let Took = offer(wire_seat, update(11u64, None, take returned)) {} else {
         fail("the publisher could not retry its bounced offer")
     }
 }

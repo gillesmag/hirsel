@@ -82,6 +82,16 @@ fn view(text: &str) -> View {
 
 impl ExecutionGrants {
     pub fn open(plan: &LaunchPlan, scope: ExecutionScope) -> Result<Self, ExecutionRefusal> {
+        Self::open_serving(plan, scope, None, Default::default())
+    }
+
+    /// Opens an installed Place with its launcher's Runner-private seat and resolver.
+    pub fn open_serving(
+        plan: &LaunchPlan,
+        scope: ExecutionScope,
+        seat: Option<crate::secret::rights::SeatRights>,
+        resolver: crate::host::resolver::Resolver,
+    ) -> Result<Self, ExecutionRefusal> {
         const DEDICATED: [u8; 8] = [STDIN, ENV, SECRET, FOREIGN, EXEC, CRED, COMPILER, LOADER];
         let granted = |kind: u8| {
             plan.grant_mask & (1 << kind) != 0 || plan.parameters.iter().any(|p| p.kind == kind)
@@ -182,7 +192,8 @@ impl ExecutionGrants {
             launch: Box::new(scope.launch),
             listener: None,
             operator: None,
-            resolver: Default::default(),
+            resolver,
+            seat,
             control,
             scratch,
             exec: None,

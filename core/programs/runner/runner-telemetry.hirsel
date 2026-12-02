@@ -451,6 +451,8 @@ fn start_error_number(e: StartError) -> u8 {
         Full(_) => 7,
         Route(_) => 8,
         StopLost => 9,
+        Seated => 10,
+        NoSeat => 11,
     }
 }
 

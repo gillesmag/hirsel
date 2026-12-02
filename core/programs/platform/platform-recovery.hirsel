@@ -746,8 +746,10 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                     PlaceOpened(ready) => {
                         report_recovery(mut h, name, gen, ready.version, run.selected, ready.read,
                             true)
+                        let selected = launcher.Selection(activation: ready.version,
+                            assembly: clone(run.selected.assembly))
                         set_run(mut h, name, Some(Run(gen: gen, phase: Ready(now.mono_ns),
-                            selected: clone(run.selected))))
+                            selected: take selected)))
                         if let Ready(_) = run.phase {
                             ()
                         } else {

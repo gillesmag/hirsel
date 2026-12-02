@@ -9,12 +9,14 @@
 //! differ from its head's is replaced cold: the head is stopped, and the new
 //! release starts under the child's identity once the head has ended.
 use super::super::pack_host::{Notice, ORDER_FD, Order, Stage, Start, Unstaged, WORKER};
+use super::super::ready::WRITE;
+use super::super::secret_rights::SecretDelivery;
 use super::super::store_open::ServingOpen;
 use super::super::telemetry::{self, Kind, Lease, Sinks};
 use super::super::{above_launch_slots, wait_pid};
 use super::{
     Child, ChildNotice, ChildSupervisor, Conn, HostCommand, HostReply, Image, Launch, Mode,
-    PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, spawn,
+    PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, WatchTarget, spawn,
 };
 use crate::launcher::session::{Selection, Wire};
 use crate::resident::wire::write_message;
@@ -41,7 +43,7 @@ pub(in crate::launcher) struct PackHost {
     sinks: Option<Sinks>,
     running: Option<Running>,
     /// Starts the pack host has not answered.
-    starting: FxHashMap<Child, PreparedChild>,
+    pub(super) starting: FxHashMap<Child, PreparedChild>,
     serving: FxHashSet<Child>,
     /// The launch of each child the pack host starts or serves.
     launches: FxHashMap<Child, Launch>,
@@ -162,7 +164,8 @@ impl PackHost {
         launch: Launch,
         image: &Image,
         scratch: PathBuf,
-    ) -> io::Result<()> {
+        bucket: Option<&super::super::seat::Credentials>,
+    ) -> io::Result<Option<u64>> {
         let Mode::Serving(_, serve) = &launch.mode else {
             unreachable!("a packed start is a serving launch")
         };
@@ -177,13 +180,34 @@ impl PackHost {
             places = Some((Conn::new(poll, ours)?, params.clone()));
             hub = Some(theirs);
         }
+        let mut ceiling = hirsel_launch::resolver::Ceiling::default();
+        let records = super::super::seat::rights(&launch, bucket, &mut ceiling)?;
+        let (seat, mut secret_delivery) = (!records.is_empty())
+            .then(|| SecretDelivery::channel(poll, &records))
+            .transpose()?
+            .unzip();
+        // The pack host reads the rights before it sends Started.
+        let secret_token = if let Some(delivery) = &mut secret_delivery {
+            delivery.watch.set(WRITE)?;
+            Some(delivery.watch.token())
+        } else {
+            None
+        };
+        let (resolver, instance) = if ceiling.needed() {
+            let (channel, instance) = ceiling.channel(None)?;
+            (Some(channel), Some(instance))
+        } else {
+            (None, None)
+        };
         let rights: Vec<RawFd> = [&theirs, &place]
             .into_iter()
             .chain(&hub)
             .map(AsRawFd::as_raw_fd)
+            .chain(seat.iter().map(AsRawFd::as_raw_fd))
+            .chain(resolver.iter().map(AsRawFd::as_raw_fd))
             .collect();
         let prepared = PreparedChild {
-            secret_delivery: None,
+            secret_delivery,
             opening: Some(ServingOpen {
                 version: (serve.activation != 0).then_some(serve.activation),
                 store: serve.store_id,
@@ -209,11 +233,13 @@ impl PackHost {
             digest: image.digest,
             n_place: image.n_place,
             scratch,
+            places: hub.is_some(),
+            resolver: instance,
         }));
         self.order(poll, &order, &rights)?;
         self.launches.insert(child.clone(), kept);
         self.starting.insert(child, prepared);
-        Ok(())
+        Ok(secret_token)
     }
 }
 
@@ -265,8 +291,12 @@ impl ChildSupervisor {
             return Some((launch, image));
         };
         let child = launch.child();
-        match pack.order_start(poll, launch, &image, scratch) {
-            Ok(()) => {
+        match pack.order_start(poll, launch, &image, scratch, self.bucket.as_ref()) {
+            Ok(secret_token) => {
+                if let Some(token) = secret_token {
+                    self.tokens
+                        .insert(token, WatchTarget::SecretDelivery(child.clone()));
+                }
                 if let Some(signal) = pending_signal {
                     self.signal_packed(&child, signal);
                 }
@@ -399,7 +429,10 @@ impl ChildSupervisor {
                 }
                 Notice::Refused(child, why) => {
                     pack.launches.remove(&child);
-                    if pack.starting.remove(&child).is_some() {
+                    if let Some(prepared) = pack.starting.remove(&child) {
+                        if let Some(delivery) = prepared.secret_delivery {
+                            self.tokens.remove(&delivery.watch.token());
+                        }
                         self.fail_active_start(&child, Refusal::Spawn(why), notices);
                     }
                 }
@@ -451,13 +484,16 @@ impl ChildSupervisor {
         }
         if lost {
             let pack = self.pack.as_mut().expect("checked above");
-            let starting: Vec<_> = pack.starting.drain().map(|(child, _)| child).collect();
+            let starting: Vec<_> = pack.starting.drain().collect();
             let serving: Vec<_> = pack.serving.drain().collect();
             pack.relays.clear();
             pack.answering.clear();
             pack.launches.clear();
             pack.cold.clear();
-            for child in starting {
+            for (child, prepared) in starting {
+                if let Some(delivery) = prepared.secret_delivery {
+                    self.tokens.remove(&delivery.watch.token());
+                }
                 let why = Refusal::Spawn("the pack host was lost".into());
                 self.fail_active_start(&child, why, notices);
             }

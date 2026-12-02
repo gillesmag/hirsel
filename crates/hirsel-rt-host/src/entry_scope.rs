@@ -29,6 +29,7 @@ pub(crate) struct Scope<'a> {
     pub(crate) listener: Option<OwnedFd>,
     pub(crate) operator: Option<(OwnedFd, u32)>,
     pub(crate) resolver: crate::host::resolver::Resolver,
+    pub(crate) seat: Option<crate::secret::rights::SeatRights>,
     /// The lifecycle and Front streams of a serving launch.
     pub(crate) control: Option<(OwnedFd, OwnedFd)>,
     /// The serving launch's scratch directory, an absolute path.
@@ -255,6 +256,7 @@ impl OsProcess {
                     listener,
                     operator,
                     resolver: broker,
+                    seat: crate::secret::rights::take_startup_seat()?,
                     control: host_control,
                     scratch,
                     exec,

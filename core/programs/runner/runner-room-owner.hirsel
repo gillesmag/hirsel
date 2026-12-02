@@ -134,14 +134,14 @@ fn room_owner_join(mut owner: RoomOwner, sub: u32, generation: u64, take req: Ro
     let grant = RoomGrant(sub, instance: generation, grant: Denied, member_epoch: 0u32,
         publish_epoch: 0u32)
     let member = room_member(sub, take caller, grant, room_slot, bounds)
-    let seat = box.new(RoomSeat(key: take key, member: take member, wait_order: 0u64,
+    let room_seat = box.new(RoomSeat(key: take key, member: take member, wait_order: 0u64,
         roster_slot: None, full_sent: false, before: None, after: None))
     let pen = RoomPen(sub, instance: generation, membership: None, codec: take codec, bounds,
         carrier: Some(take carrier), state: take state, state_pending: false, state_present: false,
         state_admission: 0u64, state_epoch: 0u32, lost: 0u32, dirty: false, leaving: false,
         freed: false)
     let _ = list.set(mut owner.pens, available, Some(box.new(take pen)))
-    let _ = channel.try_send(owner.link.relay, Enter(owner.id, take seat))
+    let _ = channel.try_send(owner.link.relay, Enter(owner.id, take room_seat))
     Ok(())
 }
 
@@ -256,8 +256,8 @@ fn room_owner_drain(mut owner: RoomOwner) {
                 list.push(mut owner.messages, take message)
                 owner.granted += 1u64
             },
-            Freed(seat) => {
-                let index: u64 = int.widen(seat.member.room_slot)
+            Freed(room_seat) => {
+                let index: u64 = int.widen(room_seat.member.room_slot)
                 if let Some(take reserved) = list.set(mut owner.pens, index, None) {
                     let mut pen = take reserved
                     pen.freed = true

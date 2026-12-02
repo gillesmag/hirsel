@@ -33,6 +33,17 @@ pub const EDGE_KEK: u32 = 1;
 /// Label set of the host's DNS provider credentials; the number is the provider's
 /// position in `host.edge.dns`.
 pub const EDGE_DNS: u32 = 2;
+/// Private records held by the Runner for a Fleet seat.
+pub const FLEET_SEAT: u32 = 3;
+pub const SEAT_ENDPOINT: u32 = 0;
+pub const SEAT_REGION: u32 = 1;
+pub const SEAT_BUCKET: u32 = 2;
+pub const SEAT_PREFIX: u32 = 3;
+pub const SEAT_ACCESS: u32 = 4;
+pub const SEAT_NET: u32 = 5;
+pub const SEAT_KEY: u32 = 6;
+pub const SEAT_CRED: u32 = 7;
+pub const SEAT_KEY_FILE: u32 = 8;
 
 pub type Encoded = Zeroizing<Vec<u8>>;
 

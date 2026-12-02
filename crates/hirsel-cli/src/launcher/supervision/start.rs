@@ -184,4 +184,38 @@ impl ChildSupervisor {
         }
         Ok(())
     }
+
+    pub(super) fn deliver_secrets(&mut self, child: &Child) {
+        let slot = if let Some(starting) = self
+            .pack
+            .as_mut()
+            .and_then(|pack| pack.starting.get_mut(child))
+        {
+            &mut starting.secret_delivery
+        } else if let Some(process) = self
+            .children
+            .get_mut(child)
+            .and_then(|kept| kept.process.as_mut())
+        {
+            &mut process.secret_delivery
+        } else {
+            return;
+        };
+        let Some(delivery) = slot.as_mut() else {
+            return;
+        };
+        let outcome = delivery.send();
+        if matches!(outcome, Ok(false)) {
+            return;
+        }
+        self.tokens.remove(&delivery.watch.token());
+        *slot = None;
+        if let Err(error) = outcome {
+            eprintln!(
+                "hirsel launcher: cannot deliver secret rights to {}: {error}",
+                child.group.name
+            );
+            self.signal(child, libc::SIGKILL);
+        }
+    }
 }

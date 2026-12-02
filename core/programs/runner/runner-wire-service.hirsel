@@ -433,7 +433,7 @@ fn wire_service_in_generation[G: send](random: Random, take session_wire: Option
     WireServiceGeneration]) -> Service[WireSession[G]] {
     let anonymous = option.unwrap(anonymous_caller(random))
     let retirement = wire_retirement(head, anonymous)
-    let seat: WireServiceSeat[G] = WireServiceSeat(anonymous: take anonymous, n_place: 0u64,
+    let wire_seat: WireServiceSeat[G] = WireServiceSeat(anonymous: take anonymous, n_place: 0u64,
         place_generation: 0u64, handshake: AwaitHello, session_reply_max: DEFAULT_REPLY_MAX,
         launches: list.new(), pending: list.new(), held: map.new(), local_inflight: map.new(),
         refusals: 0u64, last: 0u64, generation: 0u64, joined: None, joining: None, join_lease: None,
@@ -442,7 +442,8 @@ fn wire_service_in_generation[G: send](random: Random, take session_wire: Option
         holding: false, leaving: list.new(), deferred_subs: list.new(), next_sub: 0u64,
         progress: None, taken: None, completes: 0u64, told_taken: 0u64)
     let context = WireSession(room_link: None, wire: take session_wire, grants: take grants,
-        head: take head, origin: take origin, budget, me: None, publisher: None, seat: take seat)
+        head: take head, origin: take origin, budget, me: None, publisher: None,
+        seat: take wire_seat)
     wire_service_callbacks(take context, false, Some(take retirement))
 }
 
@@ -465,26 +466,26 @@ fn wire_park_service[G: send](mut row: WireRow[WireSession[G]]) -> Option[WireSe
     }
     let Service(context: take context, ..) = box.unbox(take active)
     let WireSession(seat: take stored, ..) = take context
-    let mut seat = take stored
-    if map.len(seat.held) == 0u64 {
-        seat.held = map.new()
+    let mut wire_seat = take stored
+    if map.len(wire_seat.held) == 0u64 {
+        wire_seat.held = map.new()
     }
-    if map.len(seat.local_inflight) == 0u64 {
-        seat.local_inflight = map.new()
+    if map.len(wire_seat.local_inflight) == 0u64 {
+        wire_seat.local_inflight = map.new()
     }
-    if list.len(seat.leaving) == 0u64 {
-        seat.leaving = list.new()
+    if list.len(wire_seat.leaving) == 0u64 {
+        wire_seat.leaving = list.new()
     }
-    if list.len(seat.deferred_subs) == 0u64 {
-        seat.deferred_subs = list.new()
+    if list.len(wire_seat.deferred_subs) == 0u64 {
+        wire_seat.deferred_subs = list.new()
     }
-    if list.len(seat.subs) == 0u64 {
-        seat.subs = list.new()
+    if list.len(wire_seat.subs) == 0u64 {
+        wire_seat.subs = list.new()
     }
-    if list.len(seat.pub_subs) == 0u64 {
-        seat.pub_subs = list.new()
+    if list.len(wire_seat.pub_subs) == 0u64 {
+        wire_seat.pub_subs = list.new()
     }
-    Some(take seat)
+    Some(take wire_seat)
 }
 
 fn wire_can_read[G: send](s: WireSession[G]) -> bool noalloc {

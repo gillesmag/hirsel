@@ -23,20 +23,25 @@ impl SecretDelivery {
         slot: RawFd,
         rights: &[SecretRight],
     ) -> io::Result<Self> {
-        let bytes = secret_rights::encode(rights)?;
-        let (read, pipe) = secret_rights::pipe()?;
+        let (read, delivery) = Self::channel(poll, rights)?;
         slots.push((above_launch_slots(read.as_raw_fd())?, slot));
         command.env(
             secret_rights::SECRET_RIGHTS_ENV,
             secret_rights::designation(std::process::id() as i32, slot),
         );
-        let watch = poll.watch(pipe.as_raw_fd());
-        Ok(Self {
-            watch,
+        Ok(delivery)
+    }
+
+    pub(super) fn channel(poll: &Readiness, rights: &[SecretRight]) -> io::Result<(OwnedFd, Self)> {
+        let bytes = secret_rights::encode(rights)?;
+        let (read, pipe) = secret_rights::pipe()?;
+        let delivery = Self {
+            watch: poll.watch(pipe.as_raw_fd()),
             pipe,
             bytes,
             sent: 0,
-        })
+        };
+        Ok((read, delivery))
     }
 
     /// False leaves the remaining bytes for the next writable event.

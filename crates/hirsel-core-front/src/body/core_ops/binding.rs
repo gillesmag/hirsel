@@ -603,6 +603,7 @@ const FIRST_RUNNER_CALL: u16 = u16::MAX - 10;
 pub(in crate::body) const INGRESS_SESSION: u16 = u16::MAX - 64;
 /// The secret rights follow the five ingress rights.
 pub(in crate::body) const SECRET_RIGHT: u16 = INGRESS_SESSION - 5;
+pub(in crate::body) const SEAT_RIGHT: u16 = SECRET_RIGHT - 2;
 /// After the nine Runner call members.
 pub(super) const ADOPT_BINDINGS: u16 = u16::MAX - 19;
 pub(super) const RELEASE_BINDINGS: u16 = u16::MAX - 20;
@@ -640,6 +641,11 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "ingress_edge_udp" => INGRESS_SESSION - 4,
             "secret_right" => SECRET_RIGHT,
             "secret_right_label" => SECRET_RIGHT - 1,
+            "seat_net" => SEAT_RIGHT,
+            "seat_cred" => SEAT_RIGHT - 1,
+            "seat_key" => SEAT_RIGHT - 2,
+            "seat_text_len" => SEAT_RIGHT - 3,
+            "seat_text_byte" => SEAT_RIGHT - 4,
             "adopt_bindings" => ADOPT_BINDINGS,
             "release_bindings" => RELEASE_BINDINGS,
             name => {

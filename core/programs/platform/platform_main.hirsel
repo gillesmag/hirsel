@@ -319,7 +319,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         platform.PlacesPublishSettings(cpu_seconds: Some(number(argv, 22)?), memory_bytes: Some(
         number(argv, 23)?), wall_ms: Some(number(argv, 24)?), slots: Some(number(argv, 26)?))))),
         edge_keks: Some(number(argv, 21)?), fleet: Some(platform.FleetSettings(listen: fleet_listen(
-        argv, 25))))
+        argv, 25), bucket_credential: fleet_listen(argv, 29))))
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
     let db = match store.open(tasks, d, c, r, store.writer_opening(Directory, 2147483648u64,
         store.default_settings())) {

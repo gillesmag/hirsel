@@ -1,0 +1,102 @@
+fn place(mut registry: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
+    Ok(())
+}
+
+fn schema(mut declaration: store.Declare) -> Result[(), store.Error] {
+    Ok(())
+}
+
+fn remote_refusal(error: std.object.Error) -> String {
+    match error {
+        Fatal(Status(code, _)) => "bucket refused with HTTP \(code:d)",
+        Fatal(Malformed) => "malformed bucket response",
+        Fatal(Http(MalformedHead)) => "malformed bucket response head",
+        Retriable(Deadline) => "bucket request deadline",
+        Retriable(Net(Denied)) => "bucket Net denied",
+        Retriable(Http(Connect(Denied))) => "bucket connection denied",
+        Retriable(Http(Receive(_))) => "bucket response receive failed",
+        Retriable(Http(Write(_))) => "bucket request write failed",
+        Uncertain(_) => "bucket write uncertain",
+        TooLarge => "bucket response exceeds buffer",
+        NotFound => "bucket object missing",
+        Precondition => "bucket object failed the precondition",
+        _ => "other bucket error",
+    }
+}
+
+pub fn main(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process: Process,
+    errors: Stderr, telemetry: Telemetry) -> Result[(), Exit] waits {
+    let Some(_) = runner.launch_factory(c, code.describe(place), code.describe(schema),
+        code.describe(serve))? else {
+        return Ok(())
+    }
+    serve_with(n, proof, c, r, tasks, a, process, errors, telemetry, false)
+}
+
+fn serve(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process: Process,
+    errors: Stderr, telemetry: Telemetry) -> Result[(), Exit] waits {
+    serve_with(n, proof, c, r, tasks, a, process, errors, telemetry, true)
+}
+
+fn serve_with(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process: Process,
+    errors: Stderr, telemetry: Telemetry, hosted: bool) -> Result[(), Exit] waits {
+    let word = if args.len(a) == 0u64 {
+        None
+    } else {
+        args.get(a, args.len(a) - 1u64)
+    }
+    runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+        runner.Ended, runner.MainError] waits {
+        let selection = runner.launch_selection(a) ?=> Usage
+        assert(list.len(runner.secret_rights()) == 0u64)
+        let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+        let backing = if word == Some("wrong-backing") {
+            let key = result.unwrap(secret.seal(clone(string.as_bytes(
+                "application-owned fixture key")), "kdf"))
+            let other = std.object.Bucket(endpoint: "http://127.0.0.1:1", aws_region: "us-east-1",
+                bucket: "other", prefix: "application/", style: Path)
+            runner.bucket_backing(runner.BucketBacking(net: n, place: take other,
+                credentials: std.cred.from_secret("application", take key, ""), lanes: lanes,
+                level: "bucket", op_ms: 5000, cache: None, claim_auth: None))
+        } else {
+            runner.seat(runner.SeatTuning(lanes: lanes, level: "bucket", op_ms: 5000, cache: None))
+        }
+        let config: runner.PlaceSetup[(), (), ()] = runner.PlaceSetup(startup: None,
+            backing: take backing, sizes: store.default_settings(),
+            selection: take selection, place: code.describe(place), n_place: 1048576,
+            schema: code.describe(schema), session: runner.wire_defaults(65536,
+            std.http_origin.native_origin()), max_sessions: 4, proxies: list.new(),
+            publisher_bytes: Some(67108864), listen: Network(std.net.localhost(0u16)), net: n,
+            tasks, clock: c, random: r, telemetry, stop: runner.Stop(lag_ms: 0, grace_ms: 5000),
+            triggers: None, idle: None, http: None, members: None)
+        if let Some(text) = word {
+            if let Ok(at) = std.net.parse_addr(text) {
+                let Error(Denied) = host.connect(n, at, At(c, host.mono_ns(c) +
+                    1000000000u64)) else {
+                    let message = "app Net can connect to the bucket"
+                    result.unwrap(std.file.write(proof, "refusal", string.as_bytes(message)))
+                    fail(take message)
+                }
+            }
+        }
+        let served: runner.PlaceConfig[(), (), (), ()] = runner.place_config(take config, None,
+            None)
+        let status = result.unwrap(runner.status_root())
+        let ended = if hosted {
+            runner.serve_installed(a, take served, take stop, status, errors)
+        } else {
+            runner.operate_report(take served, take stop, status, None, errors)
+        }
+        if let Error(problem) = ended {
+            let mut first: Bytes = list.new()
+            if let Error(_) = std.file.read(proof, mut first, "refusal") {
+                let message = match problem {
+                    Open(Store(Remote(error))) => remote_refusal(error),
+                    _ => runner.start_text(problem),
+                }
+                result.unwrap(std.file.write(proof, "refusal", string.as_bytes(message)))
+            }
+        }
+        Ok((take ended) ?=> Start)
+    })
+}

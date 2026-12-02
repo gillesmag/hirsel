@@ -818,6 +818,8 @@ fn start_refused(e: runner.StartError) -> Refused {
         InapplicableSetting(_) => Failed(runner.start_text(e)),
         Route(_) => Failed(runner.start_text(e)),
         StopLost => Failed(runner.start_text(e)),
+        Seated => Failed(runner.start_text(e)),
+        NoSeat => Failed(runner.start_text(e)),
         Missing(what) => Failed(string.from(what)),
         Exceeds(b) => Failed(string.from(b.name)),
         ServerReserve(_) => Failed(runner.start_text(e)),

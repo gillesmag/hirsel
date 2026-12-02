@@ -45,6 +45,14 @@ pub type Child: codec + send {
 
 pub type InstallKind: codec + send = Genesis | Standalone(u64)
 
+// The path-style Bucket the catalog composed from enrollment and the signed Place.
+pub type Seat: codec + send {
+    endpoint: String,
+    aws_region: String,
+    bucket: String,
+    prefix: String
+}
+
 // A serving launch is a wake launch: `idle` is its nonzero idle time in milliseconds
 // (§14.4). `candidate` names OLD's `gen` when this child is a cutover's candidate (§14.3).
 pub type Serve: codec + send {
@@ -54,7 +62,8 @@ pub type Serve: codec + send {
     store_id: Option[(u64, u64)],
     witness: Option[u64],
     move_envelope: Bytes,
-    packed_only: bool
+    packed_only: bool,
+    seat: Option[Seat]
 }
 
 // What the child runs, by mode (launch.md "Child modes"). Preview carries OLD's entry
