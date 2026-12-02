@@ -250,10 +250,8 @@ Equality is structural. Order is numeric for integers and `char`, `false` before
 bytewise for text, lexicographic for tuples, sequences and records (fields in declaration
 order, a proper prefix first), and by declaration ordinal then payload for variants. A
 counted value and a view compare by payload. Floats, maps, callables, capabilities, resources and
-scoped types have neither bound. Comparison of a type that does not reach itself admits
-nothing, so a `noalloc` body may compare it; one of a recursive type, or of a type parameter
-that is not `plain`, is refused there ([LANG-8](language.md#lang-8-signatures)). So an order
-on two keys is one tuple comparison, not an `if` on the first key.
+scoped types have neither bound. So an order on two keys is one tuple comparison, not an
+`if` on the first key.
 
 ```hirsel
 type P: key + ordered { x: i64, y: i64 }

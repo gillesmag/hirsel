@@ -164,19 +164,4 @@ impl Cx<'_, '_, '_> {
             );
         }
     }
-
-    /// `==`, ordering or hashing of a value of `ty` walks with the engine's worklist
-    /// when the type reaches itself (FAIL-17). A rigid parameter that is not `plain`
-    /// may be such a type.
-    pub(super) fn may_admit_walk(&mut self, ty: TyId, n: NodeId) {
-        let recursive = if has_param(&self.t, ty) {
-            self.type_kind(ty) != Kind::Plain
-        } else {
-            matches!(self.rep(ty), Ok(Rep::Place(id))
-                if depth_steps::reaches_itself(&self.e.module.types, id))
-        };
-        if recursive {
-            self.may_admit(n, Admits::Operation("compares a recursive type"));
-        }
-    }
 }

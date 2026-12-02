@@ -1,0 +1,60 @@
+// LANG-8, FAIL-17 (language.md, failure.md): a map lookup admits nothing, so a `noalloc`
+// body may call `map.get`, whatever its key: a String key, and a key whose type reaches
+// itself, whose `==` and hash walk the engine's worklist and still admit nothing. A
+// checker that refused comparing a recursive type, or a `map.get` without `noalloc`,
+// would refuse `named` and `shaped`. Hand-derived: the String map holds "alpha" -> 10
+// and "beta" -> 20, so names() = 20 + 0 = 20; the tree map holds tree(3, 1) -> 5 and
+// tree(2, 1) -> 7, so trees() = 5 + 0 + 7 = 12.
+// expect: run names() = 20
+// expect: run trees() = 12
+type Tree: key {
+    tag: u64,
+    kids: List[Tree]
+}
+
+fn named(m: Map[String, u64], k: String) -> u64 noalloc {
+    match map.get(m, k) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+fn shaped(m: Map[Tree, u64], k: Tree) -> u64 noalloc {
+    match map.get(m, k) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+fn copied(s: String) -> String {
+    let mut out = string.new()
+    string.push(mut out, s)
+    take out
+}
+
+fn tree(depth: u64, tag: u64) -> Tree {
+    let mut t = Tree(tag: tag, kids: list.new())
+    let mut i = 0u64
+    while i < depth {
+        let prev = take t
+        let mut kids: List[Tree] = list.new()
+        list.push(mut kids, take prev)
+        t = Tree(tag: tag, kids: take kids)
+        i += 1u64
+    }
+    t
+}
+
+fn names() -> u64 {
+    let mut m: Map[String, u64] = map.new()
+    map.insert(mut m, copied("alpha"), 10)
+    map.insert(mut m, copied("beta"), 20)
+    named(m, copied("beta")) + named(m, copied("gamma"))
+}
+
+fn trees() -> u64 {
+    let mut m: Map[Tree, u64] = map.new()
+    map.insert(mut m, tree(3, 1), 5)
+    map.insert(mut m, tree(2, 1), 7)
+    shaped(m, tree(3, 1)) + shaped(m, tree(3, 2)) + shaped(m, tree(2, 1))
+}

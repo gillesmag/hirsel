@@ -18,7 +18,7 @@ pub fn len[K: key](s: Set[K]) -> u64 {
 }
 
 /// Whether k is present. Cost: expected O(1). Ex: `std.set.contains(seen, id)`
-pub fn contains[K: key](s: Set[K], k: K) -> bool {
+pub fn contains[K: key](s: Set[K], k: K) -> bool noalloc {
     map.contains(s.m, k)
 }
 

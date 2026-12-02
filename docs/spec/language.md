@@ -206,9 +206,7 @@ at the operation:
   owned `Bytes` included;
 - `clone` of a value that is not `plain`;
 - the drop of a value whose type is not `noalloc_drop`
-  ([OWN-4](ownership.md#own-4-bounds));
-- `==`, ordering or hashing of a recursive type, or of a type parameter that is not
-  `plain`.
+  ([OWN-4](ownership.md#own-4-bounds)).
 
 Growth is an admission ([MEM-26](budgets.md#mem-26-growth)), so a function that may grow a
 parameter is not `noalloc`, whatever its caller reserved; no signature states "admits only by

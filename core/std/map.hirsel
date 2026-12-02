@@ -14,7 +14,7 @@
 // replaces a present key's value without allocating. Neither moves a present key or
 // changes its order.
 /// Whether k is present: `map.get(m, k) != None`. Cost: as get. Ex: `map.contains(seen, k)`
-pub fn contains[K: key, V](m: Map[K, V], k: K) -> bool {
+pub fn contains[K: key, V](m: Map[K, V], k: K) -> bool noalloc {
     match map.get(m, k) {
         Some(_) => true,
         None => false,
@@ -23,7 +23,7 @@ pub fn contains[K: key, V](m: Map[K, V], k: K) -> bool {
 
 /// k's value copied out, or x when absent. Cost: as get.
 /// Ex: `let n = map.get_or(counts, w, 0)`
-pub fn get_or[K: key, V: plain](m: Map[K, V], k: K, x: V) -> V {
+pub fn get_or[K: key, V: plain](m: Map[K, V], k: K, x: V) -> V noalloc {
     match map.get(m, k) {
         Some(v) => v,
         None => x,

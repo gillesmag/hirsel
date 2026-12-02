@@ -468,7 +468,9 @@ functions.
   - Equality, ordering and hashing walk with a worklist that holds one entry of four words
     for each field still to visit on the path to the current node; a node's last field is
     visited without an entry. The nodes on that path are already charged, so the worklist
-    is engine bookkeeping like drop flags (MEM-19), and `==` never fails with `Capacity`.
+    is engine bookkeeping like drop flags (MEM-19), and `==` never fails with `Capacity`,
+    so a `noalloc` body may compare or hash any `key` type
+    ([LANG-8](language.md#lang-8-signatures)).
     The host refusing it is the run stop `HostMemory`. A failure inside the walk, such as
     its depth step under a bound (MEM-30), leaves the worklist as it was before the walk.
   - Mechanical release still never fails (FAIL-13), and glue that admits still fails only

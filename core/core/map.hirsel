@@ -5,7 +5,7 @@ pub fn len[K: key, V](m: Map[K, V]) -> u64 noalloc
 
 type Probe = Found(u64, u64) | Vacant(u64) | Crowded
 
-fn placement[K: key, V](m: Map[K, V], k: K) -> u64 {
+fn placement[K: key, V](m: Map[K, V], k: K) -> u64 noalloc {
     let class = fast_class(m)
     if class == 0 {
         strong(k)
@@ -23,17 +23,17 @@ fn placement[K: key, V](m: Map[K, V], k: K) -> u64 {
     }
 }
 
-fn more_groups[K: key, V](m: Map[K, V], scanned: u64, mask: u64) -> bool {
+fn more_groups[K: key, V](m: Map[K, V], scanned: u64, mask: u64) -> bool noalloc {
     scanned <= mask && (scanned != 8 || fast_class(m) == 0 || mode(m))
 }
 
-fn first_lane(bits: u64) -> u64 {
+fn first_lane(bits: u64) -> u64 noalloc {
     let lane: u64 = int.widen(int.trailing_zeros(bits))
     lane & 15
 }
 
 // Look for a match before terminating at EMPTY or using a remembered vacancy.
-fn probe[K: key, V](m: Map[K, V], k: K, p: u64, inserting: bool) -> Probe {
+fn probe[K: key, V](m: Map[K, V], k: K, p: u64, inserting: bool) -> Probe noalloc {
     let mask = group_mask(m)
     let tag = p >> 57
     let bucket_mask = mask << 4
@@ -75,7 +75,7 @@ fn probe[K: key, V](m: Map[K, V], k: K, p: u64, inserting: bool) -> Probe {
     }
 }
 
-pub fn get[K: key, V](m: Map[K, V], k: K) -> Option[View[V]] in m {
+pub fn get[K: key, V](m: Map[K, V], k: K) -> Option[View[V]] in m noalloc {
     if capacity(m) == 0 {
         return None
     }
@@ -367,31 +367,31 @@ pub fn update_or_insert[K: key, V, R](mut m: Map[K, V], take k: K, take initial:
 
 fn hash[K: key](k: K) -> u64
 
-fn place[K: key](k: K) -> u64
+fn place[K: key](k: K) -> u64 noalloc
 
-fn strong[K: key](k: K) -> u64
+fn strong[K: key](k: K) -> u64 noalloc
 
-fn fast_class[K: key, V](m: Map[K, V]) -> u8
+fn fast_class[K: key, V](m: Map[K, V]) -> u8 noalloc
 
 fn slots[K: key, V](m: Map[K, V]) -> u64
 
-fn capacity[K: key, V](m: Map[K, V]) -> u64
+fn capacity[K: key, V](m: Map[K, V]) -> u64 noalloc
 
-fn mode[K: key, V](m: Map[K, V]) -> bool
+fn mode[K: key, V](m: Map[K, V]) -> bool noalloc
 
-fn group_mask[K: key, V](m: Map[K, V]) -> u64
+fn group_mask[K: key, V](m: Map[K, V]) -> u64 noalloc
 
 fn strong_empty[K: key, V](m: Map[K, V]) -> bool
 
 fn set_strong_empty[K: key, V](mut m: Map[K, V])
 
-fn group_match[K: key, V](m: Map[K, V], g: u64, tag: u64) -> u64
+fn group_match[K: key, V](m: Map[K, V], g: u64, tag: u64) -> u64 noalloc
 
-fn group_empty[K: key, V](m: Map[K, V], g: u64) -> u64
+fn group_empty[K: key, V](m: Map[K, V], g: u64) -> u64 noalloc
 
-fn group_vacant[K: key, V](m: Map[K, V], g: u64) -> u64
+fn group_vacant[K: key, V](m: Map[K, V], g: u64) -> u64 noalloc
 
-fn bucket_entry[K: key, V](m: Map[K, V], b: u64) -> u64
+fn bucket_entry[K: key, V](m: Map[K, V], b: u64) -> u64 noalloc
 
 fn install[K: key, V](mut m: Map[K, V], b: u64, p: u64, i: u64)
 
@@ -405,9 +405,9 @@ fn set_strong[K: key, V](mut m: Map[K, V])
 
 fn slot_meta[K: key, V](m: Map[K, V], i: u64) -> u64
 
-fn slot_key[K: key, V](m: Map[K, V], i: u64) -> View[K] in m
+fn slot_key[K: key, V](m: Map[K, V], i: u64) -> View[K] in m noalloc
 
-fn slot_value[K: key, V](m: Map[K, V], i: u64) -> View[V] in m
+fn slot_value[K: key, V](m: Map[K, V], i: u64) -> View[V] in m noalloc
 
 fn with_value[K: key, V, R](mut m: Map[K, V], i: u64, f: scoped fn(mut V) -> R) -> R
 
