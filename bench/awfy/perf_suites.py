@@ -206,6 +206,15 @@ def locked_kit(kit, ticket):
     return locked
 
 
+def hirsel_linker(locked):
+    linker = locked.get("clang")
+    if linker is None and locked["suite"] == "compile" and locked.get("shard") == "registry":
+        linker = locked["files"].get("toolchain/bin/ld.lld") or locked["tools"].get("ld")
+    if not linker:
+        raise ValueError("prepared kit lacks a Hirsel linker digest")
+    return linker
+
+
 def arm_provenance(kit, locked):
     suite = locked["suite"]
     image_files = locked["files"]
@@ -223,7 +232,7 @@ def arm_provenance(kit, locked):
                                         for name in relevant_tools[arm] if name in locked["tools"]})}
         if arm == "hirsel":
             pins |= {"toolchain": locked["release"]["compiler_sha256"],
-                     "runtime": locked["release"]["runtime_archive_sha256"], "linker": locked["clang"]}
+                     "runtime": locked["release"]["runtime_archive_sha256"], "linker": hirsel_linker(locked)}
         if arm == "rust":
             lockfile = {"langarena": "arena/Cargo.lock", "compile": "compile/rust/Cargo.lock"}.get(suite)
             if lockfile:

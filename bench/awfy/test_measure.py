@@ -773,6 +773,60 @@ class PerfProducerLaw(unittest.TestCase):
                     self.assertIn('cache_control: "no-cache"',
                                   (libraries / "programs/registry/main.hirsel").read_text())
 
+    def test_compile_registry_linker_pin_passes_wire_validation(self):
+        # Perf board #1861: compile/registry kits use the shipping toolchain's
+        # bundled ld.lld and record clang=None in kit.json. arm_provenance must
+        # still emit a valid 64-hex linker digest accepted by perf_board.wire.
+        from perf_suites import arm_provenance, shard_rows
+        from perf_board import wire
+        from perf_producer import Producer
+
+        commit = "a" * 40
+        host = {"class": "i9-13900-p-core-registry", "id": "bazelbox-03",
+                "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900", "core_kind": "p-core",
+                "kernel": "7.0.0-22-generic", "cpus": {"measure": [4, 6, 12, 14]}, "environment": "c" * 64}
+        ticket = {
+            "attempt_id": "e3e1579b-6413-42c2-928a-420efc3bbffc",
+            "cohort": "e3e1579b-6413-42c2-928a-420efc3bbffc",
+            "catalog_revision": "d" * 64, "suite": "compile", "shard": "registry", "commit": commit,
+        }
+        release = {"compiler_sha256": "1" * 64, "runtime_archive_sha256": "2" * 64}
+        staged_ld, tool_ld, clang_digest = "3" * 64, "4" * 64, "5" * 64
+        at = "2026-12-02T18:55:04.123764Z"
+        values = {"instructions": 1000, "wall": 1.25, "peak_rss": 4096, "compiled_parts": 12}
+
+        for label, files, tools, expected_linker in (
+            ("staged toolchain ld.lld", {"toolchain/bin/ld.lld": staged_ld}, {"ld": tool_ld}, staged_ld),
+            ("tools ld fallback", {}, {"ld": tool_ld}, tool_ld),
+        ):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as temp:
+                kit = Path(temp)
+                locked = {"suite": "compile", "shard": "registry", "commit": commit, "peers": {},
+                          "files": files, "release": release, "tools": tools, "clang": None}
+                pins = arm_provenance(kit, locked)("hirsel")
+                self.assertEqual(pins["linker"], expected_linker)
+                emitted = []
+                producer = Producer(ticket, shard_rows("compile", "registry"), kit / "events", host,
+                                    "dispatch/fixture/returned/perf-evidence", submit=emitted.append)
+                producer.sample("compile/registry/release/cold", "hirsel", pins | {"image": "6" * 64},
+                                at, at, "raw/registry-release/cold/qualification.json", values)
+                self.assertEqual(len(emitted), 1)
+                parsed = wire.event(emitted[0])
+                self.assertEqual(parsed["pins"]["linker"], expected_linker)
+
+        with tempfile.TemporaryDirectory() as temp:
+            kit = Path(temp)
+            base = {"commit": commit, "peers": {}, "files": {}, "release": release, "clang": None}
+            for locked in (
+                base | {"suite": "compile", "shard": "registry", "tools": {}},
+                base | {"suite": "compile", "shard": "main", "tools": {"ld": tool_ld}},
+                base | {"suite": "awfy", "shard": None, "tools": {"ld": tool_ld}},
+            ):
+                with self.assertRaisesRegex(ValueError, "linker digest"):
+                    arm_provenance(kit, locked)("hirsel")
+            main_locked = base | {"suite": "compile", "shard": "main", "tools": {"ld": tool_ld}, "clang": clang_digest}
+            self.assertEqual(arm_provenance(kit, main_locked)("hirsel")["linker"], clang_digest)
+
     def test_structures_rejects_repeat_checksum_and_preserves_the_metric_boundary(self):
         from perf_language import structures_metrics
 
