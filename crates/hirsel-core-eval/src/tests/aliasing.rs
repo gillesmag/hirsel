@@ -336,3 +336,34 @@ fn roles_hold_or_stop_the_run() {
     );
     assert_eq!(shared, Ok(eval::Outcome::Returned(vec![12])));
 }
+
+#[test]
+fn view_buffer_roles_follow_slot_kernel_access() {
+    for (mark, expected) in [
+        ("", Some(roles::Role::ViewBuffers)),
+        ("  mark a1, v4, live : u8\n", None),
+    ] {
+        let ir = format!(
+            "core v1
+type t0 = own \"List[u8]\" {{ items: seq u8 }}
+sig g0 = (&view t0) -> (u8)
+inst n0 = core@1/m/read_slot [] []
+fn f0 = n0 g0 {{
+  addr a0 = v0 byte v1 : ptr
+  addr a1 = v2 index v1 : u8
+b0(v0: ptr):
+  v1: u64 = const 0
+  address a0
+  v2: ptr = read a0
+  address a1
+  v3: u8 = read a1
+  v4: u64 = const 1
+{mark}  return v3
+}}\n"
+        );
+        let module = parse(&ir).unwrap();
+        wf::module(&module).unwrap();
+        let roles = roles::Facts::new(&module).roles(&module, FuncId(0));
+        assert_eq!(roles[1], expected);
+    }
+}

@@ -1,11 +1,12 @@
 //! Storage roles (crate docs, "Roles"): derived from a body, never stored.
 //!
 //! `ViewBuffers` is the one role whose bytes another role may share: the buffers
-//! of every `view` carrier parameter, one role for all, since two views may share
+//! of ordinary `view` carrier parameters, one role for all, since two views may share
 //! one buffer. Nothing writes them during the call (OWN-10 freezes a viewed list's
 //! elements, OWN-9 keeps every `mut` argument off them), and another role may reach
 //! them only to read. The evaluator stops a run that writes one, or that reads one
-//! where another role wrote.
+//! where another role wrote. Core slot kernels can move elements behind a fixed
+//! header under an enclosing mutable loan. Their view buffers get no role.
 //!
 //! The alias claims stop at storage that values only refer to, which two arguments
 //! can share: `Rc` and `Arc` payloads, region and compact storage, maps, queues and
@@ -179,7 +180,7 @@ fn shape<'a>(m: &Module, f: &'a Function) -> Option<Shape<'a>> {
 /// The version of what [`Facts`] derive (crate docs, "Roles"). A product that
 /// records [`BodyFacts`] includes it in its key, and a change to what a fact
 /// claims or how it is derived bumps it.
-pub const FACTS_SCHEMA: u32 = 3;
+pub const FACTS_SCHEMA: u32 = 4;
 
 /// One parameter's facts, as a published body records them.
 #[derive(
@@ -462,11 +463,15 @@ impl Facts {
                 Some(Param::Address { loan: Loan::View, .. })
             ))
         };
+        // A core slot kernel marks the elements it moves. Its view of a fixed
+        // header can alias storage it fills, including through another view.
+        let slot_kernel = s.b.insts.iter().any(|i| matches!(i, Inst::Mark { .. }));
         s.locs
             .iter()
             .map(|l| {
                 l.and_then(|l| match l {
                     Loc::Carrier(root, _) if viewed(root) => None,
+                    Loc::Buffer(root) if slot_kernel && viewed(root) => None,
                     l => Some(l),
                 })
                 .map(|l| match l {

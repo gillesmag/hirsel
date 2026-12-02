@@ -1017,10 +1017,10 @@
 //!   within its 24 bytes. A parameter's entry value has its role only while no
 //!   edge targets the entry block. `view` parameters get none, because two views
 //!   of one place may be passed together.
-//! - A buffer is storage reached through a pointer read from a carrier role's data
-//!   word, then `index` or `byte` steps. A move hands a buffer from one carrier
-//!   to another, so buffers share one role, `Buffers`, unless the body seals their
-//!   carrier or views it (`ViewBuffers`, [`roles`]).
+//! - A buffer is storage reached through a carrier's data pointer by `index` or `byte`.
+//!   Moves transfer buffers between carriers, so they share `Buffers` unless the body
+//!   seals or views their carrier ([`roles`]). A view gives its buffer `ViewBuffers`,
+//!   except in a core slot kernel that marks elements as live or empty.
 //! - `Buffer(root)`: the buffers of a **sealed** `mut` or `take` parameter, whose
 //!   buffer never changes hands within the body. Every address that reaches the
 //!   carrier is a carrier-role word access, a `pointer` of one, or a `view` lend
