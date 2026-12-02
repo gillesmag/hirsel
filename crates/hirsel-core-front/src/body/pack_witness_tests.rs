@@ -622,16 +622,28 @@ fn packing_operations_check_source_arguments_and_authority() {
             crate::tests::program_inputs(&format!("{headers}{source}")),
         )
     });
-    let runner = crate::tests::inputs_for_package(
-        activation,
-        &crate::tests::core_dir(),
-        "runner",
-        "runner",
-        true,
+    let adapter = concat!(
+        "fn bound_adapter[F](f: StaticFn[F]) -> StaticFn[F] { f }\n",
+        "fn identity[T: plain](x: T) -> T { x }\n",
+        "fn bind() -> StaticFn[fn(u64) -> u64] { bound_adapter(identity) }",
     );
-    for (case, expected, package, (index, modules)) in
-        app_cases.chain([(activation, Some("PACK-14"), "runner", runner)])
-    {
+    let runner_cases = [
+        (activation, true, Some("PACK-14")),
+        (adapter, true, None),
+        (adapter, false, Some("LANG-12")),
+    ]
+    .into_iter()
+    .map(|(source, supplied, expected)| {
+        let inputs = crate::tests::inputs_for_package(
+            source,
+            &crate::tests::core_dir(),
+            "runner",
+            "runner",
+            supplied,
+        );
+        (source, expected, "runner", inputs)
+    });
+    for (case, expected, package, (index, modules)) in app_cases.chain(runner_cases) {
         let p = Program::declare(&index, &modules);
         let mut refusals = p.refusals.clone();
         let mut gaps = p.gaps.clone();
@@ -650,6 +662,14 @@ fn packing_operations_check_source_arguments_and_authority() {
             {
                 failures.push(format!("{}: {error}", fd.path));
             }
+        }
+        if case == adapter && expected == Some("LANG-12") {
+            assert!(
+                matches!(refusals.as_slice(), [r] if r.rule == "LANG-12"
+                    && r.message.contains("toolchain-supplied Runner")
+                    && r.message.contains("--libraries core")),
+                "{refusals:?}"
+            );
         }
         if !gaps.is_empty()
             || expected.map_or(!refusals.is_empty(), |rule| {

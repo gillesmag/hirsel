@@ -302,11 +302,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if self.defer_for_call_context() {
                 return (self.partial(ty, &scratch.found), None);
             }
-            self.refuse(
-                "LANG-12",
-                n,
-                "a function value's type parameters need an expected callable type",
-            );
+            let message = self
+                .bound_adapter_context_hint(want)
+                .unwrap_or("a function value's type parameters need an expected callable type");
+            self.refuse("LANG-12", n, message);
             return (ERROR, None);
         }
         scratch.tys.clear();

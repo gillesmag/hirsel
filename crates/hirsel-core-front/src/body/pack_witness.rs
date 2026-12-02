@@ -544,17 +544,37 @@ impl Cx<'_, '_, '_> {
 
     /// The toolchain Runner's PACK-17 binding operation that `f` declares.
     pub(super) fn runner_binding(&self, f: usize) -> Option<&'static str> {
+        let package = &self.p.fns[f].path.0.package;
+        self.runner_binding_name(f)
+            .filter(|_| self.p.index.supplied_by_toolchain(package))
+    }
+
+    fn runner_binding_name(&self, f: usize) -> Option<&'static str> {
         let path = &self.p.fns[f].path.0;
-        if !path
-            .package
-            .is_toolchain_runner(self.p.index.supplied_by_toolchain(&path.package))
-            || path.modules != ["runner"]
-        {
+        if !path.package.package_is("runner", "1") || path.modules != ["runner"] {
             return None;
         }
         ["bound_adapter", "descriptor_word", "capture_word"]
             .into_iter()
             .find(|name| path.name == *name)
+    }
+
+    pub(super) fn bound_adapter_context_hint(&self, want: Option<Want>) -> Option<&'static str> {
+        let calls::DiagnosticCallee::Named(f) = self.diagnostic_callee? else {
+            return None;
+        };
+        let package = &self.p.fns[f].path.0.package;
+        if self.runner_binding_name(f) != Some("bound_adapter")
+            || self.p.index.supplied_by_toolchain(package)
+        {
+            return None;
+        }
+        let (Role::StaticFn, _) = self.role_of(want?.ty)? else {
+            return None;
+        };
+        Some(
+            "bound_adapter takes a function item only in the toolchain-supplied Runner. To check the toolchain checkout, pass --libraries core from its root",
+        )
     }
 
     /// A private adapter's descriptor address, or the address of a typed capture,
