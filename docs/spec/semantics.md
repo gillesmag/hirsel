@@ -342,12 +342,22 @@ lane count (SEM-11) stay integer literals.
 it plain, and `n = 0` changes neither. `[a, b, c]` builds one from its elements, evaluated
 left to right: with an expected `Inline[T, n]` it has exactly `n` elements, each checked
 against `T`, and without one every element synthesises the same `T`; `[]` needs an expected
-type. Both forms build an `Inline` and nothing else, and no literal builds a `List`: one
-checked against an expected `List[T]` is refused by LANG-11 at the literal, and that refusal,
-like every other between the two forms, says how the expected form is written. `[x; n]`
-evaluates `x` exactly once, even when `n` is 0, and needs a plain `x`. Either
-form may be a constant ([LANG-20](language.md#lang-20-constants)). A construction
-interrupted by a failure cleans its completed elements in reverse. `a[i]` is a place, read
+type. `[x; n]` evaluates `x` exactly once, even when `n` is 0, and needs a plain
+`x`. Either inline form may be a constant ([LANG-20](language.md#lang-20-constants)).
+An interrupted inline construction cleans its completed elements in reverse.
+
+Where the expected type is `List[T]`, either bracket form builds that list and checks
+its elements against `T`. It reserves space before evaluating the elements, with the
+capacity and single admission of `list.with_capacity(n)`. Refusal raises `Capacity`
+with the requested and available bytes ([MEM-24](budgets.md#mem-24-logical-charges)).
+It evaluates the elements left to right and moves each into the list. If an element
+fails, the list owns and cleans the completed prefix. A repeat evaluates its plain
+operand once. An empty list admits nothing. In particular, `[]` has the effects of
+`list.new()` and is valid in a `noalloc` body. A length-zero repeat still evaluates
+its operand. An allocating literal is refused in a `noalloc` body. List values cannot
+be constants.
+
+For an `Inline`, `a[i]` is a place, read
 through a view and assigned or replaced like a field, never moved out of (OWN-14); it fails
 with `Bounds` when `i` is not below `n`. `for` iterates it from index 0 (SEM-6). An own
 array is cleaned from index 0. Region data holds no `Inline` array: a compact type has no

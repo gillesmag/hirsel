@@ -350,7 +350,7 @@ described below.
   `~`: its operand;
 - the expected type `T` of `e?`: `e`'s payload, and nothing else of `e`
   ([LANG-18](#lang-18-errors));
-- the expected type of a tuple or an `Inline` array ([SEM-9](semantics.md#sem-9-inline-arrays)):
+- the expected type of a tuple, an `Inline` array or a `List` literal ([SEM-9](semantics.md#sem-9-inline-arrays)):
   each component or element;
 - `bool` for a condition, a guard and each operand of `!`, `&&` and `||`; `u64` for an index, which a narrower unsigned index
   converts to ([LANG-21](#lang-21-operators)).
@@ -400,7 +400,7 @@ finds its type parameters and regions from its signature, expected result and ar
    **holes**.
 2. Arguments contribute type information in source order. A hole constrains nothing.
    Calls use the known parts of their expected result type. Tuples, record constructions
-   and inline arrays pass the known parts of their expected type to their components.
+   and bracket literals pass the known parts of their expected type to their components.
    If an argument needs more context, the call uses the types it can find in the other
    arguments before checking that argument fully. Newly fixed types can supply context
    to further arguments. This applies through nested calls, so both `f(of(), x)` and

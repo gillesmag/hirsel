@@ -413,7 +413,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let storage = self.list_storage(item, n)?;
         if matches!(storage, ListStorage::Empty) {
             let max = self.konst(Ty::Scalar(Scalar::U64), u64::MAX, n)?;
-            self.list_allocated(to, list_id, null, max, n);
+            self.list_allocated(to, list_id, null, max, zero, n);
             let value = self.pointer(to, n);
             self.temp(result, Some(value));
             return Some(value);
@@ -435,7 +435,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else {
             zero
         };
-        self.list_allocated(to, list_id, null, cap, n);
+        self.list_allocated(to, list_id, null, cap, zero, n);
         self.jump(done, &[], n);
 
         self.start(allocate);
@@ -443,7 +443,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (block, available) = self.list_allocate_aligned(&plan, place, align, n);
         let admitted = self.list_compare(CompareOp::Ne, block, null, n);
         self.raise_unless(admitted, plan.charge, available, n);
-        self.list_allocated(to, list_id, block, count, n);
+        self.list_allocated(to, list_id, block, count, zero, n);
         self.jump(done, &[], n);
         self.start(done);
         let value = self.pointer(to, n);
@@ -1882,10 +1882,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         list_id: TypeId,
         data: ValueId,
         capacity: ValueId,
+        zero: ValueId,
         n: NodeId,
     ) {
         let pointer = self.pointer(to, n);
-        let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n).unwrap();
         self.set_carrier_word(pointer, list_id, SeqWord::Data, data, n);
         self.set_carrier_word(pointer, list_id, SeqWord::Len, zero, n);
         self.set_carrier_word(pointer, list_id, SeqWord::Cap, capacity, n);

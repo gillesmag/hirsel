@@ -130,8 +130,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         roots: &[Option<TyId>],
     ) -> Discovery {
         let pt = g.params[i].ty;
-        if self.known_rooted(pt, found, roots).is_some() || self.defer_call_argument(e) {
+        if self.known_rooted(pt, found, roots).is_some() {
             return Discovery::Unavailable;
+        }
+        if self.defer_call_argument(e) {
+            return Discovery::Waiting;
         }
         let mut trial = found.to_vec();
         let mode = match g.params[i].mode {
@@ -215,7 +218,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// until their parameter type is known (LANG-11).
     pub(super) fn defer_call_argument(&mut self, n: NodeId) -> bool {
         match self.kind(n) {
-            NodeKind::Tuple | NodeKind::Array => self.literal_call_aggregate(n),
+            NodeKind::Tuple | NodeKind::Array | NodeKind::RepeatArray => {
+                self.literal_call_aggregate(n)
+            }
             NodeKind::Group => self.defer_call_argument(self.kids(n)[0]),
             _ => !self.synthesises(n),
         }
@@ -224,6 +229,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     fn literal_call_aggregate(&self, n: NodeId) -> bool {
         match self.kind(n) {
             NodeKind::Literal => self.unsuffixed_number(n),
+            NodeKind::RepeatArray => self.literal_call_aggregate(self.kids(n)[0]),
             NodeKind::Tuple | NodeKind::Array | NodeKind::Group => self
                 .kids(n)
                 .iter()
@@ -364,6 +370,8 @@ impl Cx<'_, '_, '_> {
             inner = self.kids(inner)[0];
         }
         (inner != n && self.kind(inner) == NodeKind::Call)
+            || matches!(self.kind(inner), NodeKind::Array | NodeKind::RepeatArray)
+                && self.list_literal_item(ty).is_some()
             || matches!(
                 self.t.kind(ty),
                 TyKind::Fn(..) | TyKind::Tuple(_) | TyKind::Array(..)

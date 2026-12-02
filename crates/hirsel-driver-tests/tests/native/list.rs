@@ -13,7 +13,7 @@ fn list_allocation(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let cases = include_str!("../../../../core/front/cases/body/list-with-capacity.hirsel");
     let source = format!(
-        "{cases}\npub fn main() -> Result[(), Exit] {{ if exact(3)==3u64 && exact(0)==0u64 && overflow()==18446744073709551615u64 && padding()==3u64 && short_limit()==3231u64 && empty_limit()==0u64 && zero_sized()==18446744073709551615u64 {{ Ok(()) }} else {{ Error(Exit(status:1)) }} }}"
+        "{cases}\npub fn main() -> Result[(), Exit] {{ if literal_values() && literal_refusal()==3231u64 && exact(3)==3u64 && exact(0)==0u64 && overflow()==18446744073709551615u64 && padding()==3u64 && short_limit()==3231u64 && empty_limit()==0u64 && zero_sized()==18446744073709551615u64 {{ Ok(()) }} else {{ Error(Exit(status:1)) }} }}"
     );
     let mut request = source_request(&source, dir.path());
     request.inputs.packages[1] =

@@ -2735,7 +2735,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 self.halt();
                 (ERROR, None)
             }
-            NodeKind::Array | NodeKind::RepeatArray => self.inline_literal(n, want),
+            NodeKind::Array | NodeKind::RepeatArray => self.sequence_literal(n, want),
             NodeKind::Tuple => self.tuple(n, want),
             NodeKind::Index | NodeKind::Projection => self.place_value(n, want),
             NodeKind::Try => self.try_(n, want),

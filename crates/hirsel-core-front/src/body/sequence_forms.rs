@@ -1,35 +1,18 @@
-//! SEM-9: `[..]` and `[x; n]` build an `Inline` and nothing else, and no literal
-//! builds a `List`. Every refusal between the two forms says how the expected one
-//! is written.
+//! SEM-9 bracket literals and diagnostics for sequence types.
 use super::*;
 
-const LIST_SPELLING: &str =
-    "`[..]` builds an `Inline`; build a `List` with `list.new()` and `list.push`";
 const INLINE_SPELLING: &str = "an `Inline` is written `[a, b]` or `[x; n]`";
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// Whether `ty`, or the type it views, is `List[T]` (true) or `Inline[T, n]` (false).
-    fn sequence_is_list(&self, ty: TyId) -> Option<bool> {
-        let ty = match self.t.kind(ty) {
-            TyKind::View(inner) => *inner,
-            _ => ty,
-        };
-        match self.t.kind(ty) {
-            TyKind::Array(..) => Some(false),
-            TyKind::Adt(d, _) if self.p.core_decl("List") == Some(*d) => Some(true),
-            _ => None,
-        }
-    }
-
     /// `message`, followed by the expected form's spelling when `found` is one of
     /// the two forms and `expected` is the other.
     pub(super) fn spelled(&self, message: String, found: TyId, expected: TyId) -> String {
-        let found = self.sequence_is_list(found);
-        let expected = self.sequence_is_list(expected);
-        match (found, expected) {
-            (Some(false), Some(true)) => format!("{message}: {LIST_SPELLING}"),
-            (Some(true), Some(false)) => format!("{message}: {INLINE_SPELLING}"),
-            _ => message,
+        if matches!(self.t.kind(self.bare(expected)), TyKind::Array(..))
+            && self.list_literal_item(self.bare(found)).is_some()
+        {
+            format!("{message}: {INLINE_SPELLING}")
+        } else {
+            message
         }
     }
 
@@ -45,22 +28,122 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.refuse_compared("LANG-11", e, found, before, message);
     }
 
-    /// A bracket literal is an `Inline` whatever its elements are, so an expected
-    /// `List` is refused at the literal, before an element asks for a type the
-    /// expectation cannot give it.
-    pub(super) fn inline_literal(
+    pub(super) fn list_literal_item(&self, ty: TyId) -> Option<TyId> {
+        match self.t.kind(ty) {
+            TyKind::Adt(d, args) if self.p.decls[d.index()].role == Some(Role::List) => {
+                Some(args[0])
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn sequence_literal(
         &mut self,
         n: NodeId,
         want: Option<Want>,
     ) -> (TyId, Option<ValueId>) {
-        if let Some(w) = want.filter(|w| w.payload == 0)
-            && self.sequence_is_list(w.ty) == Some(true)
-        {
-            let shown = self.shown(w.ty);
-            let message = format!("expected `{shown}`, found `Inline`: {LIST_SPELLING}");
-            self.refuse_compared("LANG-11", n, "Inline", shown, message);
+        let Some(mut item) = want
+            .filter(|w| w.payload == 0)
+            .and_then(|w| self.list_literal_item(w.ty))
+        else {
+            return self.array(n, want);
+        };
+        let children = self.kids(n);
+        let repeat = self.kind(n) == NodeKind::RepeatArray;
+        let (elements, count) = if repeat {
+            let Some(Num::Int(count)) = self.fold(children[1], Scalar::U64, true) else {
+                return (ERROR, None);
+            };
+            (&children[..1], count as u64)
+        } else {
+            (children, children.len() as u64)
+        };
+
+        // When an open List parameter gets its element type from the literal,
+        // determine the type before emitting the reservation or any operand.
+        let mut checked_first = false;
+        if has_hole(&self.t, item) {
+            let Some(&first) = elements.first() else {
+                if !self.defer_for_call_context() {
+                    self.refuse("LANG-11", n, "an empty list needs an expected element type");
+                }
+                return (ERROR, None);
+            };
+            if self.live() {
+                let (ty, clean, _) = self.probe(|cx| cx.expr(first, expect(item)).0);
+                if !clean || ty == ERROR {
+                    self.expr(first, expect(item));
+                    return (ERROR, None);
+                }
+                item = ty;
+            } else {
+                item = self.expr(first, expect(item)).0;
+                checked_first = true;
+            }
+        }
+        if item == ERROR {
             return (ERROR, None);
         }
-        self.array(n, want)
+        if self.type_kind(item) == Kind::Scoped {
+            self.refuse("OWN-19", n, "a scoped value is not a collection element");
+            return (ERROR, None);
+        }
+        if repeat && self.type_kind(item) != Kind::Plain {
+            self.refuse(
+                "SEM-9",
+                elements[0],
+                "a repeated list element must be plain",
+            );
+            return (ERROR, None);
+        }
+        let Some(ty) = self.list_ty(item, n) else {
+            return (ERROR, None);
+        };
+        let length = self.konst(Ty::Scalar(Scalar::U64), count, n);
+        // An early return can write to the outer destination while this list
+        // still owns its completed prefix.
+        let destination = self.destination;
+        if destination.is_some() && self.may_return(n) {
+            self.destination = None;
+        }
+        let header = length.and_then(|length| {
+            if count == 0 {
+                self.list_new(item, ty, n)
+            } else {
+                self.list_with_capacity(item, length, ty, n)
+            }
+        });
+        self.destination = destination;
+        for (i, &child) in elements.iter().enumerate().skip(usize::from(checked_first)) {
+            let slot = if repeat {
+                None
+            } else {
+                header.and_then(|header| {
+                    let rep = self.rep_at(item, child)?;
+                    rep.stored()?;
+                    let index = self.konst(Ty::Scalar(Scalar::U64), i as u64, child)?;
+                    let ptr = self.list_element(item, header, index, child)?;
+                    Some((self.pointer_address(ptr)?, rep))
+                })
+            };
+            let (_, value) = self.expr_into_field(child, expect(item), slot.map(|s| s.0), true);
+            if let (Some(header), Some(length), true) = (header, length, self.live()) {
+                if repeat {
+                    self.list_fill(item, header, length, value, false, child);
+                } else {
+                    if let Some((at, rep)) = slot {
+                        self.install(at, rep, value, child);
+                    }
+                    // Cleanup can now drop this element if the next one fails.
+                    if let (Some(carrier), Some(len)) = (
+                        self.list_carrier(item, n),
+                        self.konst(Ty::Scalar(Scalar::U64), i as u64 + 1, child),
+                    ) {
+                        self.set_carrier_word(header, carrier, SeqWord::Len, len, child);
+                    }
+                }
+            }
+        }
+        (ty, header.filter(|_| self.live()))
     }
 }

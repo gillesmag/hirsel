@@ -12,9 +12,7 @@ breaks and why. When the compiler refuses code it prints that short rule code (e
 
 ```hirsel run
 pub fn main(out: Stdout) -> Result[(), WriteError] waits {
-  let mut names: List[String] = list.new()
-  list.push(mut names, "ada")
-  list.push(mut names, "grace")
+  let names: List[String] = ["ada", "grace"]
   let mut line = string.new()
   for n in names {
     string.push(mut line, n)
@@ -31,6 +29,8 @@ ada grace 2
 ```
 
 Outcome: success.
+
+`List[String]` reserves two slots here. Without an expected type, the literal builds an `Inline[String, 2]`.
 
 Every outside effect enters as a parameter: `main` writes only because it receives
 `Stdout`. `main` may wait with or without the `waits` marker. It returns `Result[(), E]`:

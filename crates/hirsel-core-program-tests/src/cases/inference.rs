@@ -9,6 +9,7 @@ fn literal_aggregate_call_inference() {
         "inference-aggregate-tuple",
         "inference-aggregate-record",
         "inference-aggregate-array",
+        "list-literal-refused",
         "clone-scalar",
     ]
     .into_iter()

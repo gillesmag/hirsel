@@ -87,3 +87,86 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
         _ => None,
     }
 }
+
+// A geometric first push asks for four slots. Three nine-byte records instead
+// need round8(3 * (1 + 8)) = 32 bytes, even though their native stride is 16.
+// expect: run literal_refusal() = 3231 used 32
+fn literal_refusal() -> u64 {
+    let r = isolate(fn() -> Result[u64, Capacity] {
+        bound bytes 31 {
+            let xs: List[Padded] =[Padded(a: 2, b: 7); 3]
+            xs[2].b
+        }
+    })
+    match caught(take r) {
+        Some(e) => e.requested * 100 + e.available,
+        None => 0
+    }
+}
+
+// A deferred numeric literal must reserve before the next argument runs,
+// even when that argument supplies the element type.
+// expect: run argument_refusal() = 2423 used 32
+fn observe[T](xs: List[T], other: T) -> u64 {
+    list.capacity(xs)
+}
+
+fn later_argument() -> u64 {
+    fail("later argument ran before the list admission")
+}
+
+fn argument_refusal() -> u64 {
+    let r = isolate(fn() -> Result[u64, Capacity] {
+        bound bytes 23 {
+            observe([1, 2, 3], later_argument())
+        }
+    })
+    match caught(take r) {
+        Some(e) => e.requested * 100 + e.available,
+        None => 0
+    }
+}
+
+// Returning from an element must clean the first list's completed prefix
+// without dropping the list that takes its place in the caller's result.
+fn choose_list(stop: bool) -> List[Bytes] {
+    [b"old", if stop {
+        return[b"ok"]
+    } else {
+        b"end"
+    }]
+}
+
+// Losing the expected type in a tuple field or open call builds Inline.
+// Re-evaluating the repeated operand changes both the sequence and the counter.
+// expect: run literal_values() = true
+fn tick(mut n: u64) -> u64 {
+    n += 1
+    n
+}
+
+fn capacity_of[T](xs: List[T]) -> u64 {
+    list.capacity(xs)
+}
+
+fn empty_literal() -> List[u64] noalloc {
+    []
+}
+
+fn literal_values() -> bool {
+    let mut n: u64 = 3
+    let table: List[(String, List[u64])] =[("row",[tick(mut n), tick(mut n)]), ("repeat",[tick(
+        mut n); 3])]
+    let empty = bound bytes 0 {
+        let xs = empty_literal()
+        let ys: List[u64] =[tick(mut n); 0]
+        list.capacity(xs) == 0 && list.capacity(ys) == 0
+    }
+    let early = choose_list(true)
+    let complete = choose_list(false)
+    let (_, first) = table[0]
+    let (label, second) = table[1]
+    early[0] == b"ok" && complete[1] == b"end" && result.unwrap(empty) && n == 7 && label ==
+        "repeat" && first[0] == 4 && first[1] == 5 && second[2] == 6 && list.capacity(second) ==
+        3 && capacity_of([3u64, 5u64]) == 2
+}

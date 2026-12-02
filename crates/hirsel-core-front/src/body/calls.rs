@@ -428,15 +428,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.determined(f, found, checked, e, n);
                 continue;
             }
-            // A literal operand waits for the other arguments and the result (LANG-21).
-            if self.defer_call_argument(e)
-                && !(i == 1
-                    && g.path.is_core("map.insert")
-                    && self.known_rooted(g.params[i].ty, found, roots).is_some())
-            {
-                later.push((i, e));
-                continue;
-            }
             let pt = g.params[i].ty;
             let mut fixed = self.known_rooted(pt, found, roots);
             if fixed.is_none()
@@ -456,6 +447,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let from_discovery = fixed.is_none() && contextual.is_some();
             if let Some(contextual) = contextual {
                 fixed = fixed.or_else(|| self.known_rooted(pt, contextual, roots));
+            }
+            // A bracket literal may admit storage. Emit it in argument order
+            // once sibling discovery has supplied its expected element type.
+            if fixed.is_none() && self.defer_call_argument(e) {
+                later.push((i, e));
+                continue;
             }
             if from_discovery
                 && self.argument_discovery.is_some()

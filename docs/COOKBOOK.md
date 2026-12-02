@@ -191,8 +191,7 @@ type ServerJob: send {
 
 fn serve_api(take job: ServerJob) waits {
   let ServerJob(listener: take listener, clock: c, tasks: tasks, errors) = take job
-  let mut listeners: List[Listener] = list.new()
-  list.push(mut listeners, take listener)
+  let listeners: List[Listener] = [take listener]
   let mut builder: std.router.Builder[()] = std.router.builder()
   result.unwrap(std.router.add(mut builder, "GET", "/health", std.router.raw(health)))
   result.unwrap(std.router.add(mut builder, "GET", "/users/{id}", std.router.raw(user_by_id)))
@@ -950,65 +949,33 @@ fn find(names: List[String], name: String) -> Option[u64] {
   None
 }
 
-// A literal is already an own, static String: push it as is, with no string.from.
-fn pushed() -> List[String] {
-  let mut names: List[String] = list.new()
-  list.push(mut names, "ada")
-  list.push(mut names, "grace")
-  names
-}
-
-// Any number of elements: iterate an Inline literal of views and clone each into the List.
-fn listed() -> List[String] {
-  let mut names: List[String] = list.new()
-  for s in ["ada", "grace", "edsger"] {
-    list.push(mut names, clone(s))
-  }
-  names
-}
-
-// A builder that takes its parameters moves them into the List without a copy.
+// The return type supplies the expected list and element types.
 fn pair_of(take a: String, take b: String) -> List[String] {
-  let mut names: List[String] = list.with_capacity(2)
-  list.push(mut names, take a)
-  list.push(mut names, take b)
-  names
+  [take a, take b]
 }
 
 @test
 fn compares_whole_values() -> Result[(), SetupError] {
-  let names = listed()
+  let names: List[String] = ["ada", "grace", "edsger"]
   assert(find(names, "grace") == Some(1))
   assert(find(names, "alan") == None)
-  assert(pushed() == pair_of("ada", "grace"))
-  let mut rows: List[u64] = list.new()
-  for r in [4u64, 9u64, 0u64, 7u64] {
-    list.push(mut rows, r)
-  }
-  assert(total(rows) == Error(Corrupt(2)))
-  let mut wire: Bytes = list.new()
-  list.push(mut wire, 104u8)
-  list.push(mut wire, 105u8)
+  let pair: List[String] = ["ada", "grace"]
+  assert(pair == pair_of("ada", "grace"))
+  assert(total([4, 9, 0, 7]) == Error(Corrupt(2)))
+  let wire: Bytes = [104, 105]
   assert(wire == b"hi")
   Ok(())
 }
 
 @test
 fn binds_the_error_payload() -> Result[(), SetupError] {
-  let mut rows: List[u64] = list.new()
-  for r in [3u64, 0u64] {
-    list.push(mut rows, r)
-  }
-  let Error(Corrupt(at)) = total(rows) else {
+  let Error(Corrupt(at)) = total([3, 0]) else {
     fail("a zero row was accepted")
   }
   assert(at == 1)
   // Keep the real error: `?=> Parse` wraps the ParseError, and `?=> Rows` the RowError.
   let n: u64 = int.parse("12") ?=> Parse
-  let mut good: List[u64] = list.new()
-  list.push(mut good, 3u64)
-  list.push(mut good, n)
-  let sum = total(good) ?=> Rows
+  let sum = total([3, n]) ?=> Rows
   assert(sum == 15)
   Ok(())
 }
@@ -1020,8 +987,9 @@ give a test the error type of what it calls and propagate with `?`, or wrap with
 such as `?=> Parse` when two error types meet. `?=> |_| "open failed"` replaces the cause with
 a label, and `Error(())` reports nothing.
 
-There is no `List` literal: `[a, b, c]` builds an `Inline[T, 3]`. The three builders above are
-the ways to fill a `List` today, and none needs one helper per length.
+A parameter or return type can supply the expected `List[T]`. In `total([3, n])`,
+`total` takes a `List[u64]`, so the literal reserves two slots and checks both
+elements as `u64`.
 
 For a law over many inputs, use `std.prop.check(config, gen, law)` as in §6: an `assert` that
 fails inside the law fails that case, and the case is shrunk and reported. For time and the

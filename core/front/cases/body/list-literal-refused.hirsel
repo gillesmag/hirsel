@@ -1,0 +1,12 @@
+const ITEMS: List[u64] = [1]
+fn allocates() -> List[u64] noalloc { [1, 2] }
+fn duplicates() -> List[String] { ["own"; 2] }
+fn named() -> List[u64] { let pair = [1u64, 2u64]; pair }
+
+// A list cannot be static. Allocation in noalloc, copying an owner, and
+// conversion of an already inferred Inline each break a separate guarantee.
+// expect: refuse LANG-20 at 1:14
+// expect: refuse LANG-8 at 2:39
+// expect: refuse SEM-9 at 3:36
+// expect: refuse LANG-11 at 4:52
+// expect: compared LANG-11 at 4:52 | Inline[u64, 2] | core@1/core/List[u64]
