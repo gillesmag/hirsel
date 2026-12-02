@@ -13,11 +13,14 @@
 use crate::unit;
 use std::cell::Cell;
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 const RELAXED: Ordering = Ordering::Relaxed;
+
+mod record;
+pub use record::decode;
 
 /// The bit of a name that marks a record reporting a failed status. The ring
 /// admits such a record into its reserved eighth.
@@ -51,7 +54,8 @@ pub const STATS: usize = 8;
 pub const REGION_HEADER: u64 = 6 * 8;
 /// The region's words after its header: the operations that had no sink, then the
 /// tied sinks handed out.
-const PROCESS_WORDS: usize = 2;
+const PROCESS_WORDS: usize = 3;
+const WRITER_ATTACHED: usize = 2;
 /// A sink's words before its ring: head and tail (words ever written and drained),
 /// unreported drops by class, the stamps of the first and last drop, spans lost at
 /// `open` and updates past the cell bounds.
@@ -146,6 +150,7 @@ pub enum Record<'a> {
     /// `start` is absent when the span table had no room at `open`, or the span
     /// was never opened in this unit.
     Span {
+        id: u64,
         name: u32,
         start: Option<u64>,
         end: u64,
@@ -231,7 +236,12 @@ impl<'a> Region<'a> {
         &self.words[REGION_HEADER as usize / 8 + word]
     }
 
-    /// The operations that found no sink.
+    /// Whether a recording runtime mapped the region for writing.
+    pub fn writer_attached(&self) -> bool {
+        self.process(WRITER_ATTACHED).load(RELAXED) == 1
+    }
+
+    /// The operations that had no sink.
     pub fn unit_lost(&self) -> u64 {
         self.process(0).load(RELAXED)
     }
@@ -288,12 +298,12 @@ impl Sink<'_> {
 
     /// Stamp the start of `span`. Zero names no span.
     pub fn open(&self, span: u64, stamp: u64) {
-        let slot = (span != 0)
-            .then(|| {
-                self.span_slot(span, span)
-                    .or_else(|| self.span_slot(span, 0))
-            })
-            .flatten();
+        if span == 0 {
+            return;
+        }
+        let slot = self
+            .span_slot(span, span)
+            .or_else(|| self.span_slot(span, 0));
         match slot {
             Some(at) => {
                 self.span_ids[at].store(span, RELAXED);
@@ -326,7 +336,7 @@ impl Sink<'_> {
                 None => bump(&self.control[CELL_LOST], 1),
             }
         }
-        self.append(SPAN, name, stamp, Some(start), body);
+        self.append(SPAN, name, stamp, Some((start, span)), body);
     }
 
     /// Add to a counter, wrapping.
@@ -348,7 +358,14 @@ impl Sink<'_> {
     }
 
     /// `start` is present for a span record, and holds its start when known.
-    fn append(&self, kind: u64, name: u32, stamp: u64, start: Option<Option<u64>>, body: &[u8]) {
+    fn append(
+        &self,
+        kind: u64,
+        name: u32,
+        stamp: u64,
+        span: Option<(Option<u64>, u64)>,
+        body: &[u8],
+    ) {
         let failed = usize::from(name & FAILED != 0);
         let size = self.ring.len() as u64;
         let limit = if failed == 1 { size } else { size - size / 8 };
@@ -357,7 +374,7 @@ impl Sink<'_> {
             self.control[DROPPED + 1].load(RELAXED),
         ];
         let pending = lost != [0, 0];
-        let prefix = u64::from(start.is_some()) * 8;
+        let prefix = u64::from(span.is_some()) * 16;
         let need = HEADER
             + (prefix + body.len() as u64).div_ceil(8)
             + if pending { LOSS_WORDS } else { 0 };
@@ -386,11 +403,12 @@ impl Sink<'_> {
             self.control[DROPPED + 0].store(0, RELAXED);
             self.control[DROPPED + 1].store(0, RELAXED);
         }
-        let flags = u64::from(start == Some(None)) * START_LOST;
+        let flags = u64::from(span.is_some_and(|(start, _)| start.is_none())) * START_LOST;
         put(kind | flags << 8 | (prefix + body.len() as u64) << 16 | u64::from(name) << 32);
         put(stamp);
-        if let Some(start) = start {
+        if let Some((start, id)) = span {
             put(start.unwrap_or(0));
+            put(id);
         }
         for chunk in body.chunks(8) {
             let mut word = [0; 8];
@@ -409,33 +427,16 @@ impl Sink<'_> {
     pub fn drain(&self, mut each: impl FnMut(Record<'_>)) {
         let head = self.control[HEAD].load(Ordering::Acquire);
         let mut at = self.control[TAIL].load(RELAXED);
-        let mut bytes = [0; MAX_BODY + 8];
+        let mut bytes = [0; 32 + MAX_BODY];
         while at != head {
-            let header = self.word(at);
-            let stamp = self.word(at + 1);
-            let len = usize::from((header >> 16) as u16);
-            let body = &mut bytes[..len.next_multiple_of(8)];
-            for (i, chunk) in body.chunks_exact_mut(8).enumerate() {
-                chunk.copy_from_slice(&self.word(at + HEADER + i as u64).to_le_bytes());
+            let len = (self.word(at) >> 16) as u16;
+            let words = HEADER + u64::from(len).div_ceil(8);
+            let raw = &mut bytes[..words as usize * 8];
+            for (i, chunk) in raw.chunks_exact_mut(8).enumerate() {
+                chunk.copy_from_slice(&self.word(at + i as u64).to_le_bytes());
             }
-            at += HEADER + (body.len() / 8) as u64;
-            let body = &body[..len];
-            let word = |i: usize| u64::from_le_bytes(body[i * 8..][..8].try_into().unwrap());
-            let name = (header >> 32) as u32;
-            each(match header & 0xff {
-                EVENT => Record::Event { name, stamp, body },
-                SPAN => Record::Span {
-                    name,
-                    start: (header >> 8 & START_LOST == 0).then(|| word(0)),
-                    end: stamp,
-                    body: &body[8..],
-                },
-                _ => Record::Loss(Loss {
-                    dropped: [word(0), word(1)],
-                    first: word(2),
-                    last: word(3),
-                }),
-            });
+            each(decode(raw).expect("the sink writes whole records").0);
+            at += words;
             self.control[TAIL].store(at, Ordering::Release);
         }
     }
@@ -454,7 +455,7 @@ impl Sink<'_> {
     /// backlog left, ends the drain and discards the backlog; the second result
     /// says so.
     pub fn drain_into(&self, out: &mut [u8]) -> (usize, bool) {
-        let longest = HEADER + (MAX_BODY as u64 + 8).div_ceil(8);
+        let longest = HEADER + (MAX_BODY as u64 + 16).div_ceil(8);
         let head = self.control[HEAD].load(Ordering::Acquire);
         let mut at = self.control[TAIL].load(RELAXED);
         let mut wrote = 0;
@@ -575,6 +576,19 @@ fn refused(detail: &str) -> io::Error {
 }
 
 impl Mapping {
+    /// Make a sealed shared-memory region initialized with `config`.
+    pub fn create(config: Config) -> io::Result<OwnedFd> {
+        let bytes = config
+            .region_bytes()
+            .ok_or_else(|| refused("size overflow"))?;
+        let fd = crate::host::sys::shared_memory(bytes)?;
+        let mapping = Self::open(fd.as_fd(), Some(config))?;
+        for (word, value) in mapping.words().iter().zip(config.words()) {
+            word.store(value, RELAXED);
+        }
+        Ok(fd)
+    }
+
     /// Map the region `fd` holds. Its geometry is `config` when given, else its
     /// header's, and the object must be a shared memory object of exactly that
     /// region's size (sealed against resizing on Linux).
@@ -707,7 +721,7 @@ pub unsafe fn bootstrap() -> io::Result<()> {
     }
     // SAFETY: the launcher transferred this descriptor to the process alone.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    let mapping = Mapping::open(std::os::fd::AsFd::as_fd(&fd), None)?;
+    let mapping = Mapping::open(fd.as_fd(), None)?;
     let region = mapping.region();
     for (word, value) in GEOMETRY.iter().zip(region.config.words()) {
         word.store(value as u32, RELAXED);
@@ -717,6 +731,13 @@ pub unsafe fn bootstrap() -> io::Result<()> {
     // The process keeps the mapping and lets the descriptor go.
     std::mem::forget(mapping);
     Ok(())
+}
+
+/// Let the replay reader distinguish an empty stream from an uninstrumented image.
+pub fn acknowledge_recording_writer() {
+    if let Some(region) = region() {
+        region.process(WRITER_ATTACHED).store(1, RELAXED);
+    }
 }
 
 fn sink() -> Option<Sink<'static>> {

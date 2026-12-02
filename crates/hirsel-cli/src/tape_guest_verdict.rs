@@ -30,12 +30,16 @@ fn verdict(line: &str) -> Option<Value> {
 pub(crate) fn execute(
     command: &mut Command,
     outputs: Option<&Path>,
+    telemetry: Option<&Path>,
     require_same_build: bool,
     env: &mut Envelope<'_>,
 ) -> io::Result<()> {
     let mut log = tempfile::tempfile()?;
     command.stderr(log.try_clone()?);
-    let status = super::outputs::execute(command, outputs)?;
+    let (status, telemetry) = match telemetry {
+        Some(tape) => super::telemetry::execute(command, tape, outputs)?,
+        None => (super::outputs::execute(command, outputs)?, None),
+    };
     env.result["guest"] = json!({"exit":status.code(),"signal":status.signal()});
     log.rewind()?;
     let mut units = Vec::new();
@@ -57,6 +61,9 @@ pub(crate) fn execute(
     } else if status.success() {
         env.outcome = json!({"kind":"Sealed","effect":"none"});
         env.result["verdict"] = json!({"kind":"Sealed"});
+        if let Some(telemetry) = telemetry {
+            env.result["telemetry"] = json!(telemetry);
+        }
     } else {
         if let Some(first) = units.first() {
             env.exit = status.code().unwrap_or(1);

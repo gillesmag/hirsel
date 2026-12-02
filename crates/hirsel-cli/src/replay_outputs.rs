@@ -74,9 +74,17 @@ impl Drop for Stage {
 }
 
 pub(crate) fn execute(command: &mut Command, destination: Option<&Path>) -> io::Result<ExitStatus> {
+    execute_with(command, destination, |command| command.status())
+}
+
+pub(crate) fn execute_with(
+    command: &mut Command,
+    destination: Option<&Path>,
+    run: impl FnOnce(&mut Command) -> io::Result<ExitStatus>,
+) -> io::Result<ExitStatus> {
     command.env_remove(CAPTURE);
     let Some(destination) = destination else {
-        return command.status();
+        return run(command);
     };
     let leaf = destination.file_name().ok_or_else(|| {
         io::Error::new(
@@ -104,10 +112,10 @@ pub(crate) fn execute(command: &mut Command, destination: Option<&Path>) -> io::
     let files = open_dir(&stage.private, FILES)?;
     let result = (|| -> io::Result<_> {
         // The tape supplies replayed stdin deliveries. Only the exporter uses fd 0.
-        let status = command
+        command
             .env(CAPTURE, "1")
-            .stdin(Stdio::from(files.try_clone()?))
-            .status()?;
+            .stdin(Stdio::from(files.try_clone()?));
+        let status = run(command)?;
         if status.success() {
             fs::unlinkat(&files, "complete-v1", AtFlags::empty()).map_err(|error|
                 io::Error::other(format!("replay sealed but output export is incomplete or unsupported by this image: {error}")))?;

@@ -126,6 +126,11 @@ pub(super) fn validate_target_and_flags(
         output
     };
     admit_target(&flags.target, kind)?;
+    if flags.replay_view.telemetry.is_some()
+        && (flags.emulator.is_some() || flags.sysroot.is_some())
+    {
+        return Err("--telemetry requires a native replay process".into());
+    }
     if flags.link_kit.is_some() && flags.install_root.is_none() {
         return Err("--link-kit requires --install".into());
     }
@@ -173,7 +178,7 @@ pub(super) fn answer_hit(
     runner: &hirsel_test_runner::test_run::Runner,
     run_args: Vec<String>,
     record_path: Option<&str>,
-    replay_outputs: Option<&str>,
+    replay_view: &super::flags::ReplayView,
     profile: Option<&crate::prof_command::Run>,
     streams: Option<&[std::fs::File; 2]>,
     run_output: Option<hirsel_core_driver::store::Scratch>,
@@ -232,7 +237,7 @@ pub(super) fn answer_hit(
         runner,
         run_args,
         record_path,
-        replay_outputs,
+        replay_view,
         profile,
         streams,
         run_output,

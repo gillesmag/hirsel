@@ -519,7 +519,12 @@ numbered: the units from 0, then the tied threads.
 
 `drain` moves whole records out of one sink of the region in `slot`, oldest first, into
 the bytes of `into`, and frees their ring space. A record is its two header words and
-then its body, each word little-endian. A record that does not fit `into` whole stays in
+then its body, each word little-endian. The first header word is `kind | flags << 8 |
+body_bytes << 16 | name << 32`. The second is the record's stamp. Event (kind 1) bodies
+are the payload. Span (kind 2) bodies start with the start stamp and span id, then the
+payload. Flag bit 0 means the start stamp is absent. Loss (kind 3) bodies hold ordinary
+and failed drop counts and the first and last drop stamps. Records pad their bodies to
+a whole word. A record that does not fit `into` whole stays in
 the ring. The result is the number of bytes written, 0 for an empty or absent sink. The
 region's writer may be foreign code: a backlog larger than the ring, or a record longer
 than any record or than the backlog, ends the drain, and the backlog is discarded and

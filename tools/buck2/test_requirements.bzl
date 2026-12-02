@@ -213,6 +213,8 @@ OPENAT2_TEST_CASES = {
     ] + ["native::tests::exec_unix_recording_replays_without_host_resources"],
     "cli-native": [
         "native::tests::desk_replays_retained_http_release",
+        "native::tests::telemetry_replay_regenerates_live_records",
+        "native::tests::telemetry_export_preserves_journal_and_checkpoint_bytes",
     ] + DEV_TEST_CASES + ["native::tests::exec_child_records_its_own_replayable_output"],
     "core-driver-native": [
         "native::tests::rl9_narrowed_exec_crosses",

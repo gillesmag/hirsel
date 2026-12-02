@@ -485,6 +485,7 @@ pub enum CompilerOption {
     Replay,
     Candidate(String),
     ReplayOutputs(String),
+    ReplayTelemetry,
     ReplayUnit(String),
     Rerun,
     TestFailed,

@@ -448,6 +448,26 @@ The line a failed task dropped unjoined writes to the stop log
 ([CONC-8](spec/tasks.md#conc-8-abandoned-handles)) belongs to the recorded run, and its replay
 writes none.
 
+### Replay telemetry
+
+`hirsel tape replay --telemetry FILE` attaches a telemetry sink for replay. A sealed
+replay includes the regenerated, unsampled records in `result.telemetry`. Replay grows
+the sink when it detects loss and refuses capture if the required capacity cannot be
+provided. The tape and the Store supply the same inputs and retain the same bytes as
+ordinary replay. A tape recorded without a telemetry sink can regenerate the records.
+
+Every record has its numeric name, including the failed bit, and its payload as lowercase
+hex. A span also has its id and its optional start stamp. The `stamp` is the event or
+span-end time in monotonic nanoseconds, written as a decimal string, and `clock` names
+its origin (`replay` or `recorded`).
+
+If `FILE.ring` exists, replay reads its timing sidecar. The file starts with the ASCII
+bytes `HIRSEL-RING` and a version byte `01`, followed by whole records in the
+[drained ring format](spec/capabilities.md#cap-11-the-telemetry-sink). Replay uses the
+original times of uniquely matched span ids. Events and spans absent from the sidecar
+keep their replay times. The sidecar supplies only stamps and does not change the replay
+verdict or the order, names, ids and payloads of regenerated records.
+
 ### Export replayed output
 
 `hirsel tape replay PACKAGE --tape TAPE --outputs DIR` writes the bytes the

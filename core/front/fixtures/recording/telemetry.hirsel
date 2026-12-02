@@ -1,0 +1,16 @@
+// The two spans close in reverse order. Their records have the same name and
+// body, so the timing sidecar must join them by span id.
+pub fn main(t: Telemetry, a: Args, out: Stdout) -> Result[(), Exit] waits {
+    let outer = telemetry.SpanId(id: 16u64 + args.len(a))
+    let inner = telemetry.SpanId(id: 28u64 + args.len(a))
+    let name = telemetry.Name(id: 6)
+    telemetry.open(t, outer)
+    telemetry.open(t, inner)
+    for i in 0u64 .. 3072u64 {
+        telemetry.emit(t, telemetry.Name(id: 8), i + 42u64)
+    }
+    telemetry.close(t, inner, name, 55u64)
+    telemetry.close(t, outer, name, 55u64)
+    result.unwrap(stdout.write(out, "settled\n"))
+    Ok(())
+}

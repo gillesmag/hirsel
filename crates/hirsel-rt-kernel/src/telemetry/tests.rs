@@ -189,20 +189,21 @@ fn close_measures_a_span_from_its_open_stamp() {
     let mut spans = Vec::new();
     sink.drain(|record| match record {
         Record::Span {
+            id,
             name,
             start,
             end,
             body,
-        } => spans.push((name, start, end, body.to_vec())),
+        } => spans.push((id, name, start, end, body.to_vec())),
         other => panic!("{other:?}"),
     });
     assert_eq!(
         spans,
         [
-            (3, Some(100), 164, b"ok".to_vec()),
-            (3, None, 5000, vec![]),
-            (FAILED | 3, Some(6001), 6001, vec![]),
-            (9, None, 7000, vec![]),
+            (1, 3, Some(100), 164, b"ok".to_vec()),
+            (9, 3, None, 5000, vec![]),
+            (9, FAILED | 3, Some(6001), 6001, vec![]),
+            (77, 9, None, 7000, vec![]),
         ]
     );
     let histogram = sink.histogram(3).unwrap();

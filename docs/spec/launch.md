@@ -3297,9 +3297,10 @@ makes no sink, and every sink operation there is one load and a return.
 **Sinks are launcher memory.** A process cannot make its own sinks and no program
 attaches them. The launcher makes a **sink region** for a process before it starts it: an
 unnamed shared memory object (a memfd sealed against resizing on Linux, an unlinked POSIX
-shared memory object on macOS) holding a header with the region's geometry, two process
-words (the operations that had no sink and the tied sinks handed out) and then every
-sink of that process, the unit sinks by directory slot and then the tied ones. The geometry
+shared memory object on macOS) holding a header with the region's geometry, three process
+words (the operations that had no sink, the tied sinks handed out and the recording
+runtime's acknowledgement that it mapped the region), then the process's unit sinks by
+directory slot and its tied sinks. The geometry
 is the host's: `unit_sinks`, `tied_sinks`, `ring_bytes`, `open_spans` and `cells` of
 `host.telemetry`. The same geometry serves every process of the host.
 

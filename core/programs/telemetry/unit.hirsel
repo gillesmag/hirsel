@@ -14,7 +14,7 @@ const START_LOST: u64 = 1
 
 const FAILED_NAME: u64 = 2147483648
 
-// A span body after its start word: the W3C context (trace 16, span 8, flags 1), the
+// A span body after its start and id words: the W3C context (trace 16, span 8, flags 1), the
 // parent span id in network order, and the OTLP SpanKind number.
 const SPAN_HEAD: u64 = 34
 
@@ -175,8 +175,8 @@ pub fn traces(mut w: otlp.Writer, raw: Bytes, from: u64, c: Clocks, service: Str
             cut.next = list.len(raw)
             break
         }
-        if r.kind == SPAN && r.len >= 8 + SPAN_HEAD {
-            let h = r.body + 8
+        if r.kind == SPAN && r.len >= 16 + SPAN_HEAD {
+            let h = r.body + 16
             let hi = be(raw, h)
             let lo = be(raw, h + 8)
             if kept(r, hi, lo, raw[h + 24]) {

@@ -698,6 +698,9 @@ unsafe fn run_recording<const UNITS: bool>(
     unsafe {
         let _laws = crate::law::Run::start(sources);
         if let Some((path, mode, unit)) = pinned_replay(&*input) {
+            if !start::telemetry() {
+                return NOT_STARTED;
+            }
             #[cfg(feature = "prof")]
             let _profile = hirsel_rt_kernel::prof::Run::start_replay();
             return on_pool(UNITS, input, &|input| {
@@ -728,6 +731,9 @@ unsafe fn run_recording<const UNITS: bool>(
                 entry::hirsel_core_os_run_with_sources(input, names, sources, entry)
             };
         };
+        if !start::telemetry() {
+            return NOT_STARTED;
+        }
         let record_id = match id {
             None => None,
             Some(id) => match entry::prepare_hex(id.as_os_str().as_bytes()) {
@@ -784,6 +790,10 @@ pub unsafe extern "C" fn hirsel_core_os_replay(
     descriptors: *const u64,
     spawns: *const u64,
 ) -> u8 {
+    // SAFETY: this is the generated process entry, before the profiler or pool starts.
+    if !unsafe { start::telemetry() } {
+        return NOT_STARTED;
+    }
     #[cfg(feature = "prof")]
     let _profile = hirsel_rt_kernel::prof::Run::start_replay();
     // SAFETY: every pointer is a borrowed generated startup operand.

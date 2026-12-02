@@ -24,7 +24,7 @@ use hirsel_core_ids::launch::{INGRESS_TELEMETRY_SINK_FD, TELEMETRY_SINK_ENV, TEL
 use hirsel_core_net::ingress::{
     CONTROL_FD, IngressStart, RIGHTS_FD, TELEMETRY_ENV, ingress_designation,
 };
-use hirsel_rt_kernel::telemetry::Config;
+use hirsel_rt_kernel::telemetry::{Config, Mapping};
 
 const ATTACH: u8 = 1;
 const DETACH: u8 = 2;
@@ -231,7 +231,7 @@ struct Region {
 }
 
 struct Regions {
-    words: [u64; 6],
+    geometry: Config,
     bytes: u64,
     allowance: u64,
     charged: u64,
@@ -272,37 +272,10 @@ impl Regions {
     }
 }
 
-/// A region of `bytes` whose header holds `words`.
-fn region(bytes: u64, words: &[u64; 6]) -> io::Result<OwnedFd> {
-    let fd = hirsel_rt_kernel::host::sys::shared_memory(bytes)?;
-    let header = std::mem::size_of_val(words);
-    // SAFETY: a fresh shared mapping of the object's first bytes, unmapped below.
-    let map = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            header,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_SHARED,
-            fd.as_raw_fd(),
-            0,
-        )
-    };
-    if map == libc::MAP_FAILED {
-        return Err(io::Error::last_os_error());
-    }
-    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    // SAFETY: the mapping holds `header` writable bytes and is unmapped once.
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), map.cast::<u8>(), header);
-        libc::munmap(map, header);
-    }
-    Ok(fd)
-}
-
 impl Sinks {
     fn new(plan: &Plan) -> Self {
         Self(Rc::new(RefCell::new(Regions {
-            words: plan.geometry.words(),
+            geometry: plan.geometry,
             bytes: plan.region_bytes,
             allowance: plan.allowance,
             charged: 0,
@@ -316,7 +289,7 @@ impl Sinks {
     fn make(&self, kind: Kind, name: &str) -> Option<(u64, RawFd)> {
         let mut regions = self.0.borrow_mut();
         let made = (regions.charged + regions.bytes <= regions.allowance)
-            .then(|| region(regions.bytes, &regions.words))
+            .then(|| Mapping::create(regions.geometry))
             .and_then(|made| {
                 made.inspect_err(|error| {
                     eprintln!("hirsel launcher: cannot make a telemetry sink region: {error}");

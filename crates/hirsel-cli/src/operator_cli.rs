@@ -409,6 +409,7 @@ struct Replay {
     diagnose: bool,
     unit: Option<String>,
     outputs: Option<PathBuf>,
+    telemetry: bool,
 }
 
 impl Replay {
@@ -420,6 +421,7 @@ impl Replay {
         }
         let (mut state, mut tape, mut diagnose, mut unit) = (None, None, false, None);
         let mut outputs = None;
+        let mut telemetry = false;
         use CompilerOption as O;
         for option in invocation.options {
             match option {
@@ -428,6 +430,7 @@ impl Replay {
                 O::Tape(value) => tape = Some(PathBuf::from(value)),
                 O::Diagnose => diagnose = true,
                 O::ReplayOutputs(value) => outputs = Some(PathBuf::from(value)),
+                O::ReplayTelemetry => telemetry = true,
                 O::ReplayUnit(value) => unit = Some(value),
                 _ => return Err("unexpected option for host recording replay".into()),
             }
@@ -438,6 +441,7 @@ impl Replay {
             diagnose,
             unit,
             outputs,
+            telemetry,
         })
     }
 }
@@ -456,6 +460,7 @@ pub(crate) fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> 
             diagnose,
             unit,
             outputs,
+            telemetry,
         } = Replay::read(invocation).map_err(|e| Failure::input("arguments", e))?;
         let tape = tape.canonicalize().map_err(|e| Failure::input("tape", e))?;
         let state =
@@ -485,12 +490,32 @@ pub(crate) fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> 
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(gone()),
             Err(error) => return Err(Failure::input("image", error)),
         };
+        let image = if telemetry {
+            use std::os::fd::AsFd;
+            crate::tape_cli::telemetry::above_sink(image.as_fd())
+                .map_err(Failure::io)?
+                .into()
+        } else {
+            image
+        };
         let mut command = Command::new(hirsel_host_tools::fd_path(&image).map_err(Failure::io)?);
         command
             .arg("--hirsel-replay-recording")
             .arg(if diagnose { "diagnose" } else { "same" })
-            .arg(tape)
+            .arg(&tape)
             .args(unit);
+        if telemetry {
+            command.stdout(std::process::Stdio::null());
+            env.result = json!({"assembly":assembly.to_string()});
+            return crate::tape_cli::verdict::execute(
+                &mut command,
+                outputs.as_deref(),
+                Some(&tape),
+                !diagnose,
+                &mut env,
+            )
+            .map_err(Failure::io);
+        }
         if machine {
             command.stdout(std::process::Stdio::null());
         }
@@ -510,7 +535,7 @@ pub(crate) fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> 
     if let Err(error) = action() {
         env.fail(error);
     }
-    if !machine && env.exit == 0 {
+    if !machine && env.exit == 0 && env.result.get("telemetry").is_none() {
         println!("Sealed");
         Ok(0)
     } else {

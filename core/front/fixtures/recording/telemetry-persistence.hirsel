@@ -1,0 +1,59 @@
+// Use a fixed Store identity and wall clock in all three arms. Serve the same
+// recovered transaction on either side of a durable checkpoint.
+
+fn write(mut tx: store.Tx, input: (store.Table[u64, u64], u64)) -> Result[Bytes, Bytes] {
+    result.unwrap(store.put(mut tx, input.0, input.1, input.1 + 100u64))
+    Ok(b"telemetry-persistence-law")
+}
+
+fn serve(mut db: store.Db, table: store.Table[u64, u64], stream: store.StreamKey, p: u64,
+    t: Telemetry) waits {
+    let admitted = result.unwrap(store.admit(mut db, stream, p, store.request_digest(b"write",
+        b"argument")))
+    let Admitted(take token) = take admitted else {
+        fail("the call did not admit")
+    }
+    let at = result.unwrap(std.telemetry.context(11u64, 13u64, 17u64 + p, 1u8))
+    let plan = store.Plan(n_e: 524288u64, s_e: 2000000u64, reply_max: 64u64,
+        trace: Some(std.telemetry.scope(t, Some(at))))
+    let made = result.unwrap(store.serve(mut db, take token, plan, (clone(table), p), write))
+    let Committed(take receipt) = take made else {
+        fail("the call did not commit")
+    }
+    assert(receipt.reply == b"telemetry-persistence-law")
+    result.unwrap(store.durable(mut db, receipt.ticket))
+}
+
+pub fn main(d: Dir, t: Telemetry, tasks: Tasks, input: Stdin, out: Stdout) -> Result[(),
+    Exit] waits {
+    let (clock, take hand) = provide.clock(0u64, 100000u64)
+    let random = provide.random(5185u64)
+    let mut settings = store.default_settings()
+    settings.group_commits = Some(1u32)
+    let opening = store.writer_opening(Directory, 134217728u64, settings)
+    let mut db = result.unwrap(store.open(tasks, d, clock, random, opening))
+    let mut declaration = result.unwrap(store.declare(db, Migrate))
+    let definition = result.unwrap(store.declare_table(mut declaration, "rows",
+        std.codec.key_u64(), std.codec.of_u64()))
+    let table = result.unwrap(store.finish(mut declaration, take definition))
+    let _ = result.unwrap(store.seal(mut db, take declaration))
+    let stream = store.StreamKey(caller: store.Caller(issuer: 1u8, subject: b"law"),
+        id: store.StreamId(t: store.keyed_time(db), n: 1u64))
+    serve(mut db, table, stream, 0u64, t)
+    result.unwrap(stdout.write(out, "committed\n"))
+    // The host drains the first attempt while the Store is still open, then
+    // releases the checkpoint and second commit.
+    let mut release: Bytes = list.with_capacity(1u64)
+    let _ = result.unwrap(stdin.read(input, mut release, Never))
+    assert(release == b"c")
+    let cut = result.unwrap(store.checkpoint(mut db))
+    result.unwrap(store.durable(mut db, cut))
+    serve(mut db, table, stream, 1u64, t)
+    let reader = result.unwrap(store.reader(db, 0u64))
+    assert(result.unwrap(store.get(reader, store.snapshot(db), table, 0u64)) == Some(100u64))
+    assert(result.unwrap(store.get(reader, store.snapshot(db), table, 1u64)) == Some(101u64))
+    result.unwrap(store.close(take db))
+    result.unwrap(stdout.write(out, "checkpointed\n"))
+    let _ = take hand
+    Ok(())
+}

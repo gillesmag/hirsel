@@ -36,12 +36,14 @@ fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let mut candidate = None;
     let mut state = None;
     let mut entry = None;
+    let mut telemetry = false;
     let mut build = Vec::new();
     for option in req.options {
         match option {
             O::Candidate(path) => candidate = Some(path),
             O::HostState(path) => state = Some(PathBuf::from(path)),
             O::Entry(name) => entry = Some(name),
+            O::ReplayTelemetry => telemetry = true,
             O::Json => (),
             O::Libraries(v) => build.extend(["--libraries".into(), v]),
             O::Store(v) => build.extend(["--store".into(), v]),
@@ -101,6 +103,7 @@ fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             return Ok(());
         }
     };
+    let telemetry = telemetry.then(|| Path::new(&file));
     if let Some(candidate) = candidate {
         if Path::new(&candidate).is_file() {
             if entry.is_some() || !build.is_empty() {
@@ -110,7 +113,7 @@ fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
                 ));
             }
             let candidate = std::fs::canonicalize(candidate).map_err(Failure::io)?;
-            return image(&candidate, &tape, &header, env);
+            return image(&candidate, &tape, &header, telemetry, env);
         }
         let name = String::from_utf8(header.identity)
             .map_err(|_| Failure::input("entry", "invalid recorded entry"))?;
@@ -120,10 +123,11 @@ fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             &tape,
             private.path(),
             build,
+            telemetry,
             env,
         );
     }
-    recorded(state, entry, &tape, &header, pin, env)
+    recorded(state, entry, &tape, &header, pin, telemetry, env)
 }
 
 fn compare(
@@ -132,6 +136,7 @@ fn compare(
     tape: &Path,
     work: &Path,
     build: Vec<String>,
+    telemetry: Option<&Path>,
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
     let candidate = std::fs::canonicalize(candidate).map_err(Failure::io)?;
@@ -146,6 +151,18 @@ fn compare(
         .args(["--diagnose", "--json", "-o"])
         .arg(work.join("program"))
         .args(build);
+    if let Some(source) = telemetry {
+        command.arg("--telemetry");
+        if source != tape {
+            let sidecar = tape_cli::telemetry::sidecar(source);
+            let destination = tape_cli::telemetry::sidecar(tape);
+            match std::fs::copy(sidecar, destination) {
+                Ok(_) => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(Failure::io(error)),
+            }
+        }
+    }
     // The compiler has no use for the transport key.
     let output = command
         .env_remove("HIRSEL_TAPE_KEY_FILE")
@@ -177,6 +194,9 @@ fn compare(
     if let Some(units) = result["result"].get("units") {
         env.result["units"] = units.clone();
     }
+    if let Some(telemetry) = result["result"].get("telemetry") {
+        env.result["telemetry"] = telemetry.clone();
+    }
     Ok(())
 }
 
@@ -187,6 +207,7 @@ fn image(
     candidate: &Path,
     tape: &Path,
     header: &Header,
+    telemetry: Option<&Path>,
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
     use hirsel_core_layout::{Arch, ObjectFormat, Target};
@@ -230,7 +251,7 @@ fn image(
         .arg(tape)
         .env_remove("HIRSEL_TAPE_KEY_FILE")
         .stdout(Stdio::null());
-    tape_cli::verdict::execute(&mut command, None, false, env).map_err(Failure::io)
+    tape_cli::verdict::execute(&mut command, None, telemetry, false, env).map_err(Failure::io)
 }
 
 fn store(state: Option<PathBuf>) -> Result<PathBuf, Failure> {
@@ -307,6 +328,7 @@ fn recorded(
     tape: &Path,
     header: &Header,
     pin: Option<ContentHash>,
+    telemetry: Option<&Path>,
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
     if let Some(written) = entry {
@@ -350,6 +372,14 @@ fn recorded(
                 "the selected assembly refuses recording replay",
             )
         })?;
+    let image = if telemetry.is_some() {
+        use std::os::fd::AsFd;
+        crate::tape_cli::telemetry::above_sink(image.as_fd())
+            .map_err(Failure::io)?
+            .into()
+    } else {
+        image
+    };
     let mut command = Command::new(hirsel_host_tools::fd_path(&image).map_err(Failure::io)?);
     command
         .args(["--hirsel-replay-recording", "same"])
@@ -357,5 +387,5 @@ fn recorded(
         .env_remove("HIRSEL_TAPE_KEY_FILE")
         .stdout(Stdio::null());
     env.result = json!({"assembly":assembly.to_string()});
-    tape_cli::verdict::execute(&mut command, None, true, env).map_err(Failure::io)
+    tape_cli::verdict::execute(&mut command, None, telemetry, true, env).map_err(Failure::io)
 }

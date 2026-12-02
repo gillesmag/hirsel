@@ -57,3 +57,18 @@ pub(super) unsafe fn on_pool(
         run(input)
     }
 }
+
+/// Attach before the tape starts its unit pool. On replay there is no OsProcess
+/// to map the inherited sink.
+///
+/// # Safety
+/// Process startup is still single-threaded.
+pub(super) unsafe fn telemetry() -> bool {
+    // SAFETY: the caller has not started the unit pool or recorder.
+    if let Err(error) = unsafe { hirsel_rt_kernel::telemetry::bootstrap() } {
+        eprintln!("hirsel: {error}");
+        return false;
+    }
+    hirsel_rt_kernel::telemetry::acknowledge_recording_writer();
+    true
+}

@@ -58,7 +58,7 @@ pub(super) struct CompilerFlags {
     pub(super) recording_build: Option<bool>,
     pub(super) additional_runtimes: BTreeMap<Flavour, PathBuf>,
     pub(super) record_path: Option<String>,
-    pub(super) replay_outputs: Option<String>,
+    pub(super) replay_view: ReplayView,
     pub(super) replay_tape: Option<String>,
     pub(super) test_replay: bool,
     pub(super) test_laws: bool,
@@ -75,6 +75,12 @@ pub(super) struct CompilerFlags {
     pub(super) json: bool,
 }
 
+#[derive(Default)]
+pub(super) struct ReplayView {
+    pub output: Option<PathBuf>,
+    pub telemetry: Option<PathBuf>,
+}
+
 impl CompilerFlags {
     pub(super) fn read(
         options: Vec<Opt>,
@@ -87,6 +93,7 @@ impl CompilerFlags {
             target: hirsel_core_driver::host::HOST_TARGET.triple().to_owned(),
             ..Self::default()
         };
+        let mut replay_telemetry = false;
         for option in options {
             match option {
                 Opt::Emit(_) => unreachable!("request validates and removes --emit"),
@@ -148,7 +155,8 @@ impl CompilerFlags {
                 }
                 Opt::Record(value) => flags.record_path = Some(value),
                 Opt::Candidate(_) => return Err("--candidate requires tape replay FILE".into()),
-                Opt::ReplayOutputs(value) => flags.replay_outputs = Some(value),
+                Opt::ReplayOutputs(value) => flags.replay_view.output = Some(PathBuf::from(value)),
+                Opt::ReplayTelemetry => replay_telemetry = true,
                 Opt::Tape(value) => flags.replay_tape = Some(value),
                 Opt::ReplayUnit(_) => {
                     return Err("replay --unit needs --state DIR with --tape".into());
@@ -433,6 +441,9 @@ impl CompilerFlags {
                 flags.place_timeout = settings::duration(settings::PLACE_TIMEOUT, ms)?;
             }
             flags.recording_build = settings.recording()?;
+        }
+        if replay_telemetry {
+            flags.replay_view.telemetry = flags.replay_tape.as_deref().map(PathBuf::from);
         }
         settings.finish()?;
         Ok(flags)

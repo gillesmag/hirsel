@@ -15,14 +15,15 @@ fn word(mut raw: Bytes, x: u64) {
     }
 }
 
-// A span record as the sink drains it: header, end stamp, start stamp, the W3C context,
+// A span record as the sink drains it: header, end stamp, start stamp, span id, the W3C context,
 // the parent id, the kind, extra bytes, then zeros to a whole word.
 fn span(mut raw: Bytes, name: u64, start: u64, end: u64, id: u8, flags: u8, parent: u8, kind: u8,
     extra: Bytes) {
-    let len = 8 + 34 + list.len(extra)
+    let len = 16 + 34 + list.len(extra)
     word(mut raw, 2 | (len << 16) | (name << 32))
     word(mut raw, end)
     word(mut raw, start)
+    word(mut raw, int.widen(id))
     for i in 1u8 .. 17 {
         list.push(mut raw, i)
     }

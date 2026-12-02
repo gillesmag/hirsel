@@ -243,7 +243,7 @@ pub(super) fn finish(
     runner: &hirsel_test_runner::test_run::Runner,
     run_args: Vec<String>,
     record_path: Option<&str>,
-    replay_outputs: Option<&str>,
+    replay_view: &super::flags::ReplayView,
     profile: Option<&crate::prof_command::Run>,
     streams: Option<&[File; 2]>,
     mut run_output: Option<hirsel_core_driver::store::Scratch>,
@@ -299,7 +299,7 @@ pub(super) fn finish(
         }
         return conclude_with_remote(Outcome::Exit(env.render(true)), remote);
     }
-    if json && command == "tape replay" && profile.is_none() {
+    if (json || replay_view.telemetry.is_some()) && command == "tape replay" && profile.is_none() {
         use crate::operator_cli::finite::{Envelope, Failure};
         use serde_json::json;
         let mut env = Envelope::read(command);
@@ -311,7 +311,8 @@ pub(super) fn finish(
             guest.args(run_args).stdout(std::process::Stdio::null());
             crate::tape_cli::verdict::execute(
                 &mut guest,
-                replay_outputs.map(std::path::Path::new),
+                replay_view.output.as_deref(),
+                replay_view.telemetry.as_deref(),
                 false,
                 &mut env,
             )?;
@@ -325,7 +326,7 @@ pub(super) fn finish(
         if let Some(path) = metrics {
             meter.write_metrics(path)?;
         }
-        return conclude_with_remote(Outcome::Exit(env.render(true)), remote);
+        return conclude_with_remote(Outcome::Exit(env.render(json)), remote);
     }
     if command == "build" && module_worker() {
         use hirsel_core_ids::module_build::ModuleBuild;
@@ -457,7 +458,7 @@ pub(super) fn finish(
                     .into_iter()
                     .collect();
                 let mode = if command == "tape replay" {
-                    crate::tape_cli::outputs::Mode::Replay(replay_outputs.map(PathBuf::from))
+                    crate::tape_cli::outputs::Mode::Replay(replay_view.output.clone())
                 } else {
                     crate::tape_cli::outputs::Mode::Run
                 };

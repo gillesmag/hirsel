@@ -26,7 +26,7 @@ pub fn emit[E: plain](t: Telemetry, name: Name, e: E) noalloc
 // Stamp the start of span. A full table counts the loss.
 pub fn open(t: Telemetry, span: SpanId) noalloc
 
-// Finish span: append one record holding both stamps and the bytes of e, and
+// Finish span: append one record holding the span id, both stamps and the bytes of e, and
 // add the duration to the latency histogram of name.
 pub fn close[E: plain](t: Telemetry, span: SpanId, name: Name, e: E) noalloc
 

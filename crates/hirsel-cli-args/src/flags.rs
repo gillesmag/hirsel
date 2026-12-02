@@ -82,6 +82,7 @@ flags! {
     Tape ["--tape"] "TAPE" => "Replay this tape without host grants.";
     Candidate ["--candidate"] "DIR|IMAGE" => "Compare a candidate package or built recording image against the recorded run.";
     ReplayOutputs ["--outputs"] "DIR" => "Export committed standard streams and plaintext socket sends after a sealed replay.";
+    ReplayTelemetry ["--telemetry"] => "Regenerate unsampled telemetry records and use original span timings from TAPE.ring when available.";
     ReplayUnit ["--unit"] "NAME" => "Replay this unit's stream alone (root) and read no other stream.";
     Replay ["--replay"] => "Run each selected test in the recording build with recording on, then replay it and require Sealed.";
     ExpectVerdict ["--expect-verdict"] "VERDICT" => "With --replay, require each selected test's replay to end with VERDICT.";

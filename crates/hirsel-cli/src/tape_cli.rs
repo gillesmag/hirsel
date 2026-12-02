@@ -76,6 +76,9 @@ pub(crate) mod outputs;
 #[path = "tape_portable.rs"]
 pub(crate) mod portable;
 
+#[path = "tape_telemetry.rs"]
+pub(crate) mod telemetry;
+
 pub(crate) fn inspect_to(path: &Path, destination: &Path) -> io::Result<()> {
     let parent = destination.parent().filter(|p| !p.as_os_str().is_empty());
     let mut export = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;

@@ -327,3 +327,357 @@ fn desk_replays_retained_http_release() {
         "TapeUnreadable"
     );
 }
+
+/// TEL-L2: record with no sink, then compare the independently emitted live
+/// records with a sealed replay, ignoring stamps when no sidecar was saved.
+#[test]
+#[ignore = "explicit native integration target"]
+fn telemetry_replay_regenerates_live_records() {
+    crate::openat2_required::require();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let driver = root
+        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap())
+        .canonicalize()
+        .unwrap();
+    let root = root.canonicalize().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let app = work.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        app.join("main.hirsel"),
+        include_str!("../../../core/front/fixtures/recording/telemetry.hirsel"),
+    )
+    .unwrap();
+    let image = work.path().join("program");
+    let built = Command::new(&driver)
+        .current_dir(work.path())
+        .arg("build")
+        .arg(&app)
+        .args(["--source-core", "--source-std", "--libraries"])
+        .arg(root.join("core"))
+        .arg("--store")
+        .arg(work.path().join("cache"))
+        .arg("--runtime")
+        .arg(env_record_runtime())
+        .args([
+            "--backend",
+            "cranelift",
+            "--set",
+            "build.recording=true",
+            "--grant",
+            "Telemetry",
+            "--grant",
+            "Stdout",
+            "-o",
+        ])
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let tape = work.path().join("run.tape");
+    let input = "recorded argument";
+    let recorded = Command::new(&image)
+        .arg(input)
+        .env_remove(hirsel_core_ids::launch::TELEMETRY_SINK_ENV)
+        .env("HIRSEL_RECORD", &tape)
+        .output()
+        .unwrap();
+    assert!(recorded.status.success(), "{recorded:?}");
+    assert_eq!(recorded.stdout, b"settled\n");
+    assert!(tape.is_file());
+    let replay = || {
+        let output = Command::new(&driver)
+            .args(["tape", "replay", "--telemetry", "--json"])
+            .arg(&tape)
+            .arg("--candidate")
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["result"]["verdict"]["kind"], "Sealed", "{result}");
+        result["result"]["telemetry"].as_array().unwrap().clone()
+    };
+    use hirsel_rt_kernel::telemetry::{self, Config, Mapping, Record};
+    use std::os::fd::AsFd;
+    let config = Config {
+        units: 0,
+        tied: 1,
+        ring_bytes: 128 * 1024,
+        open_spans: 4,
+        counters: 0,
+        histograms: 10,
+    };
+    let shared = Mapping::create(config).unwrap();
+    let reader = Mapping::open(shared.as_fd(), Some(config)).unwrap();
+    let mut live = Command::new(&image);
+    live.arg(input).env_remove("HIRSEL_RECORD");
+    let _source = crate::tape_cli::telemetry::attach(&mut live, shared.as_fd()).unwrap();
+    let live = live.output().unwrap();
+    assert!(live.status.success(), "{live:?}");
+    assert_eq!(recorded.stdout, live.stdout);
+    let sink = reader.region().sink(0).unwrap();
+    let mut raw = vec![0; config.ring_bytes as usize];
+    let (n, corrupt) = sink.drain_into(&mut raw);
+    assert!(!corrupt);
+    assert!(sink.is_empty());
+    assert_eq!(sink.unreported().dropped, [0, 0]);
+    let raw = &raw[..n];
+    let mut offset = 0;
+    let mut want: Vec<(
+        serde_json::Value,
+        serde_json::Value,
+        serde_json::Value,
+        serde_json::Value,
+    )> = Vec::new();
+    let mut times = Vec::new();
+    while offset < raw.len() {
+        let (record, size) = telemetry::decode(&raw[offset..]).unwrap();
+        offset += size;
+        let (kind, name, id, body) = match record {
+            Record::Event { name, body, .. } => ("Event", name, None, body),
+            Record::Span {
+                name,
+                id,
+                start,
+                end,
+                body,
+            } => {
+                times.push((id.to_string(), start.unwrap().to_string(), end.to_string()));
+                ("Span", name, Some(id.to_string()), body)
+            }
+            Record::Loss(loss) => panic!("the live ring lost records: {loss:?}"),
+        };
+        want.push((
+            kind.into(),
+            name.into(),
+            id.into(),
+            hirsel_core_ids::hex::encode(body).into(),
+        ));
+    }
+    let without_stamps = |records: &[serde_json::Value]| -> Vec<_> {
+        records
+            .iter()
+            .map(|r| {
+                (
+                    r["kind"].clone(),
+                    r["name"].clone(),
+                    r["id"].clone(),
+                    r["body"].clone(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(want.len(), 3074);
+    assert_eq!(
+        times.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+        ["29", "17"]
+    );
+    let fresh = replay();
+    assert_eq!(without_stamps(&fresh), want);
+    assert!(fresh.iter().all(|r| r["clock"] == "replay"));
+
+    let mut sidecar = crate::tape_cli::telemetry::RING_MAGIC.to_vec();
+    // Reverse the spans in the sidecar. A timing join by name or record order
+    // would attach the other span's times.
+    let spans = 2 * 40;
+    sidecar.extend_from_slice(&raw[raw.len() - 40..]);
+    sidecar.extend_from_slice(&raw[raw.len() - spans..raw.len() - 40]);
+    std::fs::write(crate::tape_cli::telemetry::sidecar(&tape), sidecar).unwrap();
+    let timed = replay();
+    assert_eq!(without_stamps(&timed), want);
+    for (record, (id, start, end)) in timed[3072..].iter().zip(times) {
+        assert_eq!(record["id"], id);
+        assert_eq!(record["clock"], "recorded");
+        assert_eq!(record["start"], start);
+        assert_eq!(record["stamp"], end);
+    }
+}
+
+/// TEL-L11 extends recording's durable-byte differential. The exporter drains
+/// the first completed span while the host is still waiting to checkpoint.
+#[test]
+#[ignore = "explicit native integration target"]
+fn telemetry_export_preserves_journal_and_checkpoint_bytes() {
+    use hirsel_rt_kernel::telemetry::{Config, Mapping, Record};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::fd::AsFd,
+        process::Stdio,
+    };
+
+    crate::openat2_required::require();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let driver = root
+        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap())
+        .canonicalize()
+        .unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let app = work.path().join("app");
+    let store = work.path().join("store");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::create_dir(&store).unwrap();
+    for entry in std::fs::read_dir(root.join("core/programs/store")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), store.join(entry.file_name())).unwrap();
+        }
+    }
+    std::fs::write(
+        work.path().join("hirsel.hcfg"),
+        r#"pkg_v1.Workspace(members: ["app", "store"])"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("main.hirsel"),
+        include_str!("../../../core/front/fixtures/recording/telemetry-persistence.hirsel"),
+    )
+    .unwrap();
+    std::fs::write(app.join("hirsel.hcfg"), r#"pkg_v1.Package(
+        name: "local/telemetry_persistence", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
+        sources: [("main.hirsel", "main")], dependencies: [
+            ("std", Toolchain(package: "std", major: 1, authority: [])),
+            ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks, Telemetry])),
+        ],
+    )"#).unwrap();
+    let disk = work.path().join("disk");
+    std::fs::create_dir(&disk).unwrap();
+    let image = work.path().join("program");
+    let built = Command::new(&driver)
+        .current_dir(work.path())
+        .arg("build")
+        .arg(&app)
+        .args(["--source-core", "--source-std", "--libraries"])
+        .arg(root.join("core"))
+        .arg("--store")
+        .arg(work.path().join("cache"))
+        .arg("--runtime")
+        .arg(env_record_runtime())
+        .args([
+            "--backend",
+            "cranelift",
+            "--set",
+            "build.recording=true",
+            "--set",
+            "build.root_limit=536870912",
+            "--grant",
+            "Telemetry",
+            "--grant",
+            "Tasks",
+            "--grant",
+            "Stdin",
+            "--grant",
+            "Stdout",
+            "--dir",
+        ])
+        .arg(&disk)
+        .arg("-o")
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+
+    let files = || -> BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(&disk)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().unwrap();
+                (name == "MANIFEST" || name.starts_with("j-") || name.starts_with("p-"))
+                    .then(|| (name, std::fs::read(entry.path()).unwrap()))
+            })
+            .collect()
+    };
+    let config = Config {
+        units: 8,
+        tied: 1,
+        ring_bytes: 4096,
+        open_spans: 8,
+        counters: 10,
+        histograms: 10,
+    };
+    let shared = Mapping::create(config).unwrap();
+    let reader = Mapping::open(shared.as_fd(), Some(config)).unwrap();
+    let run = |tape: Option<&Path>, exporting: bool| {
+        let mut command = Command::new(&image);
+        command
+            .env_remove("HIRSEL_RECORD")
+            .env_remove(hirsel_core_ids::launch::TELEMETRY_SINK_ENV)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        if let Some(tape) = tape {
+            command.env("HIRSEL_RECORD", tape);
+        }
+        let _source = exporting
+            .then(|| crate::tape_cli::telemetry::attach(&mut command, shared.as_fd()).unwrap());
+        let mut guest = command.spawn().unwrap();
+        let mut stdout = BufReader::new(guest.stdout.take().unwrap());
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        assert_eq!(line, "committed\n");
+        let before = files();
+        assert!(before.iter().any(|(name, bytes)| {
+            name.starts_with("j-")
+                && bytes
+                    .windows(b"telemetry-persistence-law".len())
+                    .any(|w| w == b"telemetry-persistence-law")
+        }));
+        if exporting {
+            let mut closed = Vec::new();
+            let region = reader.region();
+            assert!(region.writer_attached());
+            for i in 0..region.sinks() {
+                region.sink(i).unwrap().drain(|record| {
+                    if let Record::Span {
+                        name,
+                        id,
+                        start: Some(start),
+                        end,
+                        body,
+                    } = record
+                    {
+                        // Native record fields are laid out by alignment. The first call
+                        // commits version 2 on attempt 1 after the schema commit.
+                        let version = u64::from_le_bytes(body[..8].try_into().unwrap());
+                        let attempt = u32::from_le_bytes(body[8..12].try_into().unwrap());
+                        closed.push((name, id, end >= start, version, attempt, body[12]));
+                    }
+                });
+            }
+            assert_eq!(
+                closed.len(),
+                1,
+                "the first Store attempt must reach the exporter"
+            );
+            let (name, id, timed, version, attempt, result) = closed[0];
+            assert_eq!((name, timed, version, attempt, result), (1, true, 2, 1, 0));
+            assert_ne!(id, 0);
+        }
+        guest.stdin.take().unwrap().write_all(b"c").unwrap();
+        line.clear();
+        stdout.read_line(&mut line).unwrap();
+        assert_eq!(line, "checkpointed\n");
+        assert!(guest.wait().unwrap().success());
+        let after = files();
+        assert_ne!(before["MANIFEST"], after["MANIFEST"]);
+        assert!(
+            after
+                .iter()
+                .any(|(name, bytes)| name.starts_with("p-") && !bytes.is_empty())
+        );
+        std::fs::remove_dir_all(&disk).unwrap();
+        std::fs::create_dir(&disk).unwrap();
+        (before, after)
+    };
+    let plain = run(None, false);
+    let tape = work.path().join("without-sink.tape");
+    let recorded = run(Some(&tape), false);
+    let exporting_tape = work.path().join("exporting.tape");
+    let exporting = run(Some(&exporting_tape), true);
+    assert!(tape.is_file() && exporting_tape.is_file());
+    assert_eq!(plain, recorded);
+    assert_eq!(recorded, exporting);
+}
