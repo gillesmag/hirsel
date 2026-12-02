@@ -110,7 +110,8 @@ pub fn place_command(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: h
         return Error(InvalidRequest)
     }
     let reader = store.reader(db, 1048576) ?=> |_| Storage
-    let found = store.get(reader, store.snapshot(db), d.placements, command.request) ?=> |_| Storage
+    let found = store.get(reader, store.snapshot(db), d.tables.placements,
+        command.request) ?=> |_| Storage
     if let Some(take earlier) = take found {
         if earlier.command != command {
             return Error(PlacementConflict)
@@ -128,18 +129,17 @@ pub fn place_command(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: h
         Error(e) => (None, Error(clone(e))),
     }
     let receipt = PlacementReceipt(command: clone(command), verdict: clone(verdict))
-    let tables = (store.copy_env(c.tables.places), store.copy_env(d.table), store.copy_env(
-        d.placements))
+    let tables = (store.copy_env(c.tables.places), store.copy_env(d.tables))
     let ran = store.run(mut db, None, (take tables, store.copy_env(edit), take receipt), fn(mut tx,
         e) -> Result[(), store.Error] {
-        let place = e.2 .command.place
+        let place = e.2.command.place
         if let Some(plan) = e.1 {
-            store.put(mut tx, e.0 .0, place, clone(plan.row))?
+            store.put(mut tx, e.0.0, place, clone(plan.row))?
             if let Some(order) = plan.delivery {
-                store.put(mut tx, e.0 .1, place, clone(order))?
+                put_delivery(mut tx, e.0.1, order)?
             }
         }
-        store.put(mut tx, e.0 .2, e.2 .command.request, clone(e.2))
+        store.put(mut tx, e.0.1.placements, e.2.command.request, clone(e.2))
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)

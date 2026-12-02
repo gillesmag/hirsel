@@ -656,7 +656,7 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
             if host_links.controller_member_bound(hub) == 0 {
                 return NotController
             }
-            mint_invite(mut db, d.invitations, join_seed(c, d, own), expiry,
+            mint_invite(mut db, d.tables.invitations, join_seed(c, d, own), expiry,
                 host_links.wall_clock(hub), d.signer.random)
         },
     }

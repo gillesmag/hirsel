@@ -1300,8 +1300,33 @@ the Fleet signed for that purpose.
 - **The request.** `hirsel fleet remove --place P --state DIR [--wait[=DURATION]]
   [--json]` asks the controller to remove Place P. The controller commits the Place as
   `Removing` in `fleet@1`. From that commit it issues no deploy, move or permit for P
-  other than removal's. A Place whose row never bound a head is recorded `Removed` at
-  once.
+  other than removal's. Only a Place for which the controller has never issued a signed
+  assignment can go straight to `Removed`. In the transaction that records a genesis
+  assignment, the controller retains its recipient (node and incarnation) and the
+  highest generation issued to that recipient. An FLT-4 refusal, redeploy, or subsequent
+  head binding preserves this record. The removal generation is strictly greater than
+  every assignment generation issued for P.
+- **The genesis fence.** Before authorizing any erase, the controller sends each
+  outstanding recipient a signed fence for P. The catalog durably rejects assignments
+  below the removal generation for that Place, including after restart or group
+  re-creation. It stops or drains every in-flight genesis launch and conditional create.
+  Only then may it sign `FenceReceipt(place, node, incarnation, remove_gen)`. A missing
+  group or an absent Bucket head alone supplies no fence.
+- **Attestation.** Enrollment binds a separate Ed25519 catalog public key to the NodeId.
+  Only the platform or launcher holds the signing key, outside `STATE/fleet` and every
+  directory the link helper can read. The controller verifies each receipt against that
+  key and its pending Place, recipient, incarnation and removal generation. Fence and
+  erase receipts have distinct signature domains. The link helper only relays them.
+  A recipient stays outstanding until its verified fence arrives or the node is evicted
+  and its Bucket credentials are revoked. Credential revocation cannot recall a copy of
+  an earlier conditional create still deliverable by the object service. Deleting the
+  head while such a copy is deliverable is outside the guarantee.
+- **The erase barrier.** After all recipients are fenced, including those issued an
+  order before a different host bound the Store, the controller authorizes one eraser.
+  For an unbound genesis, the eraser drains the designated prefix and the catalog signs
+  `RemoveReceipt(place, node, incarnation, remove_gen)` only after the launcher reports
+  `StoreDeleted`. The controller verifies that receipt and independently observes an
+  absent Bucket head before settling. An unanswered fence or erase stays `Removing`.
 - **The order.** Removal is a move whose destination erases. The controller issues a
   `Permit` over the head's pair (FLT-2) and signs `remove_message`: the context
   `"hirsel platform remove v1"`, one zero byte, the assignment's fields, then the claim.
@@ -1339,7 +1364,8 @@ the Fleet signed for that purpose.
   answered as `StoreKept(name)`: the host deletes the group's rows and owes nothing more.
   With no answer the host asks again at every start (RUNNER-SPEC §14.5), and the rerun
   presents the same claim. The controller settles removal as it settles a move, from the
-  head: an absent head under a `Removing` row commits `Removed`. A head at another pair
+  head: an absent head under a `Removing` row commits `Removed` once any outstanding
+  genesis authority has been fenced as above. A head at another pair
   than removal's means the order did not land, and the controller issues removal's permit
   again over that pair.
 - **A host alone never erases a seat.** Retiring a seated group on its host with disposal

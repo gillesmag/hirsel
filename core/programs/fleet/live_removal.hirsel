@@ -1,0 +1,7 @@
+// A refusal frees a placement slot. It does not recall a signed assignment.
+// These keys persist across FLT-4 redeploys and include every recipient incarnation.
+pub type GenesisRecipient: key + codec + send {
+    place: u64,
+    node: u64,
+    incarnation: u64
+}

@@ -171,7 +171,7 @@ pub fn redeem(mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
         message, proof.host_signature) {
         return JoinDenied(Invalid)
     }
-    let layout = (store.copy_env(cell), store.copy_env(d.invitations))
+    let layout = (store.copy_env(cell), store.copy_env(d.tables.invitations))
     let peer: (Bytes, fleet_kernel.roster.Pin, fleet_kernel.roster.Listen) = (clone(
         proof.invitation), pin, proof.listen)
     let limits = (host.wall_ms(clock), host_links.controller_member_bound(hub))
@@ -180,16 +180,16 @@ pub fn redeem(mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
     }
     let ran = store.run(mut db, None, (take layout, take peer, limits), fn(mut tx, e) -> Result[
         Result[(fleet_kernel.roster.Member, Bytes), JoinError], store.Error] {
-        let Some(grant) = store.fetch(tx, e.0 .1, e.1 .0)? else {
+        let Some(grant) = store.fetch(tx, e.0.1, e.1.0)? else {
             return Ok(Error(Invalid))
         }
         if grant.spent {
             return Ok(Error(Spent))
         }
-        if e.2 .0 >= grant.expiry_ms {
+        if e.2.0 >= grant.expiry_ms {
             return Ok(Error(Expired))
         }
-        let Some(take saved) = store.cell_fetch(tx, e.0 .0)? else {
+        let Some(take saved) = store.cell_fetch(tx, e.0.0)? else {
             return Ok(Error(Roster(Unknown)))
         }
         let mut roster = take saved
@@ -200,13 +200,13 @@ pub fn redeem(mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
         let Some(node) = int.checked_add(last, 1u64) else {
             return Ok(Error(Roster(Full)))
         }
-        let row = fleet_kernel.roster.enroll(mut roster, e.2 .1, node, e.1 .1, e.1 .2, None, None)
+        let row = fleet_kernel.roster.enroll(mut roster, e.2.1, node, e.1.1, e.1.2, None, None)
         let member = match row {
             Ok(m) => m,
             Error(reason) => return Ok(Error(Roster(reason))),
         }
-        store.cell_set(mut tx, e.0 .0, take roster)?
-        store.put(mut tx, e.0 .1, e.1 .0, InviteRow(expiry_ms: grant.expiry_ms,
+        store.cell_set(mut tx, e.0.0, take roster)?
+        store.put(mut tx, e.0.1, e.1.0, InviteRow(expiry_ms: grant.expiry_ms,
             seed_digest: clone(grant.seed_digest), spent: true))?
         Ok(Ok((member, clone(grant.seed_digest))))
     })

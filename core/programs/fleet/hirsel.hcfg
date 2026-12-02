@@ -14,6 +14,7 @@ pkg_v1.Package(
         ("live_move.hirsel", "live"),
         ("live_control.hirsel", "live"),
         ("live_registration.hirsel", "live"),
+        ("live_removal.hirsel", "live"),
         ("steering.hirsel", "steering"),
         ("live_assign.hirsel", "live"),
         ("placement.hirsel", "live"),
@@ -106,6 +107,7 @@ pkg_v1.Package(
             ("cluster_laws.hirsel", "laws"),
             ("move_laws.hirsel", "laws"),
             ("join_laws.hirsel", "laws"),
+            ("removal_laws.hirsel", "laws"),
             ("steering_laws.hirsel", "laws"),
             ("scale_sim_laws.hirsel", "laws"),
         ],
@@ -499,6 +501,19 @@ pkg_v1.Package(
                 ])),
             )),
             ("hirsel.ai/fleet@1/laws/fleet_deploy_delivers_signed_order", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Tasks,
+                    Net(Resolve("127.0.0.1")),
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/fleet_genesis_redeploy_retains_every_recipient", TestRun(
                 root_limit: Some(268435456),
                 grant_change: Some(ReplaceNonDir([
                     Clock,

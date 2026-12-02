@@ -1,0 +1,28 @@
+@test
+fn fleet_genesis_redeploy_retains_every_recipient(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.answer1 = Some(Refusal("unknown group"))
+    let Deployed(1u64, 6u64) = operator_ask(mut cl,
+        PlaceCommand(placement(3, 2, Some(1), "b", false))) else {
+        fail("could not deploy to A")
+    }
+    let started = host.mono_ns(clock)
+    while deploy_outcome(mut cl, 2) == None {
+        move_step(mut cl, clock, random)
+        check_time(clock, started, "A did not refuse its signed assignment")
+    }
+    let Deployed(2u64, 7u64) = operator_ask(mut cl,
+        PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
+        fail("could not redeploy to B")
+    }
+    let reader = result.unwrap(store.reader(cl.db, 0u64))
+    let snap = store.snapshot(cl.db)
+    let a = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
+    let b = live.GenesisRecipient(place: 2, node: 2, incarnation: 7)
+    if result.unwrap(store.get(reader, snap, cl.deliveries.tables.genesis, a)) != Some(1u64) ||
+        result.unwrap(store.get(reader, snap, cl.deliveries.tables.genesis, b)) != Some(2u64) {
+        fail("the removal ledger lost a signed genesis recipient across redeploy")
+    }
+    move_done(take cl)
+}

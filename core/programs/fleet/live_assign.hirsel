@@ -43,12 +43,17 @@ pub type Signer {
     random: Random
 }
 
+pub type DeliveryTables {
+    orders: store.Table[u64, Delivery],
+    genesis: store.Table[GenesisRecipient, u64],
+    invitations: store.Table[Bytes, InviteRow],
+    placements: store.Table[Bytes, PlacementReceipt]
+}
+
 /// Delivery rows keyed by Place number, as the controller's Place table is.
 pub type Deliveries {
     signer: Signer,
-    invitations: store.Table[Bytes, InviteRow],
-    placements: store.Table[Bytes, PlacementReceipt],
-    table: store.Table[u64, Delivery],
+    tables: DeliveryTables,
     rows: Map[u64, Delivery],
     sent_at: Map[u64, u64],
     // When each Place's open move was last sent to its destination host.
@@ -121,36 +126,30 @@ pub fn fleet_key(d: Deliveries) -> Bytes {
     clone(d.signer.public)
 }
 
-pub type DeliveryTables {
-    orders: store.Table[u64, Delivery],
-    invitations: store.Table[Bytes, InviteRow],
-    placements: store.Table[Bytes, PlacementReceipt]
-}
-
 pub fn delivery_declare(mut d: store.Declare) -> Result[DeliveryTables, store.Error] {
-    let co: std.codec.Codec[Delivery] = std.codec.of()
-    let decl = store.declare_table(mut d, "fleet.deliveries", std.codec.key_u64(), take co)?
-    let orders = store.finish(mut d, take decl)?
-    Ok(DeliveryTables(orders: take orders, invitations: invite_declare(mut d)?,
-        placements: placement_declare(mut d)?))
+    let value: std.codec.Codec[Delivery] = std.codec.of()
+    let orders = store.declare_table(mut d, "fleet.deliveries", std.codec.key_u64(), take value)?
+    let orders_table = store.finish(mut d, take orders)?
+    let key: std.codec.Key[GenesisRecipient] = std.codec.key_of()
+    let genesis = store.declare_table(mut d, "fleet.genesis", take key, std.codec.of_u64())?
+    Ok(DeliveryTables(orders: orders_table, genesis: store.finish(mut d, take genesis)?,
+        invitations: invite_declare(mut d)?, placements: placement_declare(mut d)?))
 }
 
 /// Load the committed delivery rows. A restarted controller resends the unanswered
 /// ones with the signatures it stored.
 pub fn delivery_open(db: store.Db, take tables: DeliveryTables, take signs: Signer) -> Result[
     Deliveries, MoveError] waits {
-    let DeliveryTables(orders: take table, invitations: take invitations,
-        placements: take placements) = take tables
     let reader = store.reader(db, 1048576) ?=> |_| Storage
     let snap = store.snapshot(db)
     let mut rows: Map[u64, Delivery] = map.new()
     let from: store.Bound[u64] = Unbounded
-    let mut stored = store.scan(reader, snap, table, take from, Unbounded) ?=> |_| Storage
+    let mut stored = store.scan(reader, snap, tables.orders, take from, Unbounded) ?=> |_| Storage
     while let Some((place, row)) = store.next(reader, mut stored) ?=> |_| Storage {
         map.insert(mut rows, place, clone(row))
     }
-    Ok(Deliveries(signer: take signs, invitations: take invitations, placements: take placements,
-        table: take table, rows: take rows, sent_at: map.new(), moved_at: map.new()))
+    Ok(Deliveries(signer: take signs, tables: take tables, rows: take rows, sent_at: map.new(),
+        moved_at: map.new()))
 }
 
 /// The delivery of `place`, if it was ever deployed.
@@ -176,11 +175,22 @@ fn stamp(m: Map[u64, u64], place: u64) -> u64 {
     }
 }
 
+// A refusal can release the placement row, but the signed order may still arrive.
+fn put_delivery(mut tx: store.Tx, tables: DeliveryTables, row: Delivery) -> Result[(),
+    store.Error] {
+    if row.outcome == None {
+        let o = view row.order
+        let key = GenesisRecipient(place: o.place, node: o.node, incarnation: o.incarnation)
+        store.put(mut tx, tables.genesis, take key, o.generation)?
+    }
+    store.put(mut tx, tables.orders, row.order.place, clone(row))
+}
+
 fn save_delivery(mut d: Deliveries, mut db: store.Db, place: u64, take row: Delivery) -> Result[(),
     MoveError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(d.table), place, store.copy_env(row)), fn(
-        mut tx, input) -> Result[(), store.Error] {
-        store.put(mut tx, input.0, input.1, clone(input.2))
+    let ran = store.run(mut db, None, (store.copy_env(d.tables), store.copy_env(row)), fn(mut tx,
+        input) -> Result[(), store.Error] {
+        put_delivery(mut tx, input.0, input.1)
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
@@ -336,9 +346,8 @@ pub fn delivery_message(mut d: Deliveries, mut c: Control, mut db: store.Db, fro
     if !frees {
         return save_delivery(mut d, mut db, place, take answered)
     }
-    let ran = store.run(mut db, None,
-        (store.copy_env(c.tables.places), place, store.copy_env(d.table), store.copy_env(answered)),
-        fn(mut tx, input) -> Result[(), store.Error] {
+    let ran = store.run(mut db, None, (store.copy_env(c.tables.places), place, store.copy_env(
+        d.tables.orders), store.copy_env(answered)), fn(mut tx, input) -> Result[(), store.Error] {
         let _ = store.delete(mut tx, input.0, input.1)?
         store.put(mut tx, input.2, input.1, clone(input.3))
     }) ?=> |_| Storage
