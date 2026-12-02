@@ -89,13 +89,26 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
         json: false)
     let mut verbs: List[Result[(), Exit]] = list.new()
     list.push(mut verbs, rows(ask, clone(every), out, err))
-    list.push(mut verbs, rows(ask, RowsArgs(collection: "items", key: Some("3"), lo: None, hi: None,
-        limit: None, json: true), out, err))
-    list.push(mut verbs, rows(ask, RowsArgs(collection: "items", key: None, lo: Some("5"), hi: Some(
-        "30"), limit: Some(4), json: false), out, err))
+    list.push(mut verbs, rows(ask,
+        RowsArgs(collection: "items", key: Some("3"), lo: None, hi: None, limit: None, json: true),
+        out, err))
+    list.push(mut verbs, rows(ask, RowsArgs(collection: "items", key: None, lo: Some("5"),
+        hi: Some("30"), limit: Some(4), json: false), out, err))
     list.push(mut verbs, inspect(ask, false, out, err))
     list.push(mut verbs, inspect(ask, true, out, err))
     list.push(mut verbs, stats(ask, out, err))
+    for fmt in [ExportJsonl, ExportCsv, ExportParquet] {
+        let mut cap = export_capture_new()
+        let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] {
+            export_capture_record(mut cap, tag, body)
+        }
+        let exported = export_full(ask, ExportBoundary(branch: 0, version: 0, token: None),
+            ExportArgs(format: fmt, since: None, scope: list.new()), send, err)
+        if let Ok(()) = exported {
+            let _ = export_verify_manifest(cap.files, "full", export_format_name(fmt))
+        }
+        list.push(mut verbs, take exported)
+    }
     for verb in verbs {
         if let Error(_) = verb {
             fail("a desk verb refused a read-only Directory")
@@ -109,11 +122,11 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     let mut requests: List[std.desk_frame.Request] = list.new()
     list.push(mut requests, Catalog)
     list.push(mut requests, Get(source: "items", keys: take keys))
-    list.push(mut requests, Page(source: "items", lo: Unbounded, hi: Unbounded, limits: page,
-        resume: None))
+    list.push(mut requests,
+        Page(source: "items", lo: Unbounded, hi: Unbounded, limits: page, resume: None))
     list.push(mut requests, Count(source: "items", lo: Included(clone(key)), hi: Unbounded))
-    list.push(mut requests, ChangesPage(source: "history", lo: Unbounded, hi: Unbounded,
-        limits: page))
+    list.push(mut requests,
+        ChangesPage(source: "history", lo: Unbounded, hi: Unbounded, limits: page))
     list.push(mut requests, Stats)
     for request in requests {
         let mut sent: Bytes = list.new()
@@ -151,8 +164,8 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     string.push(mut name, "scrub-stats-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let mut settings = store.default_settings()
-    settings.scrub = Some(store.ScrubSettings(target_ms: Some(10000u64), min_rate_bps: Some(
-        100000u64), max_rate_bps: Some(1000000u64), slice_bytes: Some(65536u64),
+    settings.scrub = Some(store.ScrubSettings(target_ms: Some(10000u64),
+        min_rate_bps: Some(100000u64), max_rate_bps: Some(1000000u64), slice_bytes: Some(65536u64),
         round_history: Some(0u64), repair: None))
     let options = store.writer_opening(Directory, 268435456, settings)
     let mut db = store.open(tasks, dir, c, r, options)?
@@ -260,17 +273,24 @@ fn desk_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Client, pa
         list.push(mut complaints, clone(line))
     }
     let ended = if which == 0 {
-        desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskRows(RowsArgs(
-            collection: "items", key: None, lo: None, hi: None, limit: None, json: false)), out,
-            err)
+        desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskRows(
+            RowsArgs(collection: "items", key: None, lo: None, hi: None, limit: None, json: false)),
+            out, err)
     } else if which == 1 || which == 2 {
         desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskInspect(which == 2),
             out, err)
     } else if which == 3 {
         desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskStats, out, err)
+    } else if which == 5 {
+        let send = scoped fn(_tag: u8, body: Bytes) -> Result[(), Exit] {
+            list.push(mut printed, "chunk-\(list.len(body))")
+            Ok(())
+        }
+        desk_export(work, work, sim.time, r, mut src, parent, false, first,
+            ExportArgs(format: ExportJsonl, since: None, scope: list.new()), send, err)
     } else {
-        desk_diff(work, work, sim.time, r, mut src, parent, false, first, second, DiffArgs(
-            collection: None, kind: None, explain: true, json: false), out, err)
+        desk_diff(work, work, sim.time, r, mut src, parent, false, first, second,
+            DiffArgs(collection: None, kind: None, explain: true, json: false), out, err)
     }
     let untouched = list.len(desk_law_tree(work)) == 0
     (take ended, take printed, take complaints, untouched)
@@ -352,13 +372,13 @@ fn desk_law_refusals(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Clien
         if !desk_law_has(seen, wanted) {
             list.push(mut seen, clone(wanted))
         }
-        for side in 0u64 .. 6 {
-            let (ended, printed, complaints, untouched) = if side < 5 {
+        for side in 0u64 .. 7 {
+            let (ended, printed, complaints, untouched) = if side < 6 {
                 desk_law_run(d, sim, r, mut src, parent, side, DeskTarget(clone(target), 0),
                     DeskLatest)
             } else {
-                desk_law_run(d, sim, r, mut src, parent, 4, DeskLatest, DeskTarget(clone(target),
-                    0))
+                desk_law_run(d, sim, r, mut src, parent, 4, DeskLatest,
+                    DeskTarget(clone(target), 0))
             }
             match ended {
                 Error(stop) if stop.status == 1u8 => (),
@@ -425,11 +445,11 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
         fail("L-D7: the fixture's interior COMMIT is not Present")
     }
     let mut marker = desk_law_archive_client(sim, tasks, 3)
-    let _ = s3.fetch(mut marker, "desk-verbs-start", list.new(), s3.deadline_after_ms(marker,
-        30000))
+    let _ = s3.fetch(mut marker, "desk-verbs-start", list.new(),
+        s3.deadline_after_ms(marker, 30000))
     let old = DeskTarget(Version(0, first), 0)
-    for at_latest in[true, false] {
-        for which in 0u64 .. 5 {
+    for at_latest in [true, false] {
+        for which in 0u64 .. 6 {
             let selector = if at_latest {
                 DeskLatest
             } else {
@@ -491,7 +511,7 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
     list.push(mut targets, Version(0, tip.version + 5))
     list.push(mut targets, Version(0, first))
     desk_law_refusals(d, sim, r, mut src, parent, targets, mut seen)?
-    for needed in["Past", "Future", "NoData", "BelowFloor"] {
+    for needed in ["Past", "Future", "NoData", "BelowFloor"] {
         if !desk_law_has(seen, needed) {
             fail("L-D5: no fixture selector resolved \(needed)")
         }

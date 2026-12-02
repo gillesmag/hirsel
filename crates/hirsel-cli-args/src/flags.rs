@@ -241,6 +241,9 @@ flags! {
     DeskTo ["--to"] "SELECTOR" => "The boundary the diff ends at, written as --at takes it.";
     DeskKind ["--kind"] "KIND" => "Print only added, removed or changed lines. changed includes schema lines.";
     DeskExplain ["--explain"] => "Print the plan first: changes (one mount) or merge (two key-ordered scans).";
+    DeskFormat ["--format"] "FORMAT" => "Write jsonl, csv or parquet.";
+    DeskOut ["--out"] "DIR" => "Create this directory with the exported files and manifest.json.";
+    DeskSince ["--since"] "MANIFEST" => "Export changes from the boundary recorded in this manifest.";
     Inputs ["--inputs"] "MANIFEST" => "Read an explicit CorpusManifest JSON file.";
     ComputeExport ["--export"] "DEFINITION" => "Select a public export by its full definition path.";
     ComputeInput ["--input"] "HEX" => "Call each selected export with this hex-encoded argument tuple.";

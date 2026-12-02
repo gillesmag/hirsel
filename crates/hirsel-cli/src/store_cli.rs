@@ -208,7 +208,7 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     }
     if matches!(
         invocation.command.name,
-        "store inspect" | "store stats" | "store rows" | "store diff"
+        "store inspect" | "store stats" | "store rows" | "store diff" | "store export"
     ) {
         return crate::operator_cli::store_desk::run(invocation);
     }
@@ -221,7 +221,8 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         "store repair" => ("repair", "store repair DIR --from SRC"),
         _ => {
             return Err(
-                "usage: hirsel store <inspect|stats|rows|diff|verify|repair|backup|restore>".into(),
+                "usage: hirsel store <inspect|stats|rows|diff|export|verify|repair|backup|restore>"
+                    .into(),
             );
         }
     };

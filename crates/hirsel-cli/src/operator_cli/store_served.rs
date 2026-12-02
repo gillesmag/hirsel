@@ -83,6 +83,22 @@ pub(crate) fn run(
     context: Option<&str>,
     argv: &[String],
 ) -> Result<i32, Error> {
+    run_with_output(written, state, context, argv, |tag, body| {
+        if tag != RECORD_TEXT {
+            return Err("the desk helper wrote an unknown record".into());
+        }
+        io::stdout().write_all(body)?;
+        Ok(())
+    })
+}
+
+pub(super) fn run_with_output(
+    written: &str,
+    state: Option<&Path>,
+    context: Option<&str>,
+    argv: &[String],
+    mut output: impl FnMut(u8, &[u8]) -> Result<(), Error>,
+) -> Result<i32, Error> {
     let refused = |why: &dyn std::fmt::Display, status: i32| {
         eprintln!("hirsel store: {why}");
         Ok(status)
@@ -163,21 +179,9 @@ fn run_helper(
     let mut from_helper = child.stdout.take().ok_or("the desk helper has no stdout")?;
     let mut pin = 0u64;
     let mut stopped = None;
-    loop {
-        let mut header = [0u8; 5];
-        match from_helper.read_exact(&mut header) {
-            Ok(()) => (),
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => break,
-            Err(error) => return Err(error.into()),
-        }
-        let size = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
-        if size > operator::MAX_FRAME {
-            return Err("the desk helper wrote an oversized record".into());
-        }
-        let mut body = vec![0u8; size];
-        from_helper.read_exact(&mut body)?;
-        match header[0] {
-            RECORD_TEXT => io::stdout().write_all(&body)?,
+    let mut output_error = None;
+    while let Some((tag, body)) = read_record(&mut from_helper)? {
+        match tag {
             RECORD_ASK => {
                 let reply = match exchange(pin, body) {
                     Ok((answered, reply)) => {
@@ -198,13 +202,21 @@ fn run_helper(
                 pipe.write_all(&reply)?;
                 pipe.flush()?;
             }
-            _ => return Err("the desk helper wrote an unknown record".into()),
+            _ => {
+                if let Err(error) = output(tag, &body) {
+                    output_error = Some(error);
+                    break;
+                }
+            }
         }
     }
     // Ending the helper's stdin ends a verb that still waits for a reply.
     drop(to_helper.take());
     drop(from_helper);
     let status = child.wait()?;
+    if let Some(error) = output_error {
+        return Err(error);
+    }
     match stopped {
         Some(Stop(why, code)) => {
             eprintln!("hirsel store: {why}");
@@ -212,4 +224,20 @@ fn run_helper(
         }
         None => Ok(status.code().unwrap_or(1)),
     }
+}
+
+pub(super) fn read_record(input: &mut impl Read) -> Result<Option<(u8, Vec<u8>)>, Error> {
+    let mut tag = [0];
+    if input.read(&mut tag)? == 0 {
+        return Ok(None);
+    }
+    let mut width = [0; 4];
+    input.read_exact(&mut width)?;
+    let size = u32::from_be_bytes(width) as usize;
+    if size > operator::MAX_FRAME {
+        return Err("the desk helper wrote an oversized record".into());
+    }
+    let mut body = vec![0; size];
+    input.read_exact(&mut body)?;
+    Ok(Some((tag[0], body)))
 }

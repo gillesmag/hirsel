@@ -541,6 +541,105 @@ fn desk_verb(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, pare
     }
 }
 
+fn export_point_boundary(point: store.RestorePoint, err: scoped fn(String) waits) -> Result[
+    ExportBoundary, Exit] waits {
+    let token = match store.encode_restore_token(point.token) {
+        Ok(take t) => take t,
+        Error(e) => return Error(desk_failure(err, e)),
+    }
+    Ok(ExportBoundary(branch: point.branch, version: point.version, token: Some(take token)))
+}
+
+fn desk_export(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, parent: store.StoreId,
+    directory: bool, selector: DeskSelector, a: ExportArgs, send: ExportEmit, err: scoped fn(
+    String) waits) -> Result[(), Exit] waits {
+    let parent_id = id_hex(parent.hi, parent.lo)
+    if let Some(since) = view a.since {
+        if since.store_id != parent_id {
+            return Error(desk_refusal(err, "Foreign"))
+        }
+        if directory {
+            desk_paired(from, mut src, parent, err)?
+        }
+        let from_selector: DeskSelector = match view since.token {
+            Some(tok_hex) => {
+                let Some(tok) = store.decode_restore_token(tok_hex) else {
+                    return Error(desk_refusal(err, "Malformed"))
+                }
+                if since.branch == 0 {
+                    DeskTarget(Boundary(tok), 0)
+                } else {
+                    DeskTarget(BranchBoundary(since.branch, tok), since.branch)
+                }
+            },
+            None => DeskTarget(Version(since.branch, since.version), since.branch),
+        }
+        let before = desk_resolve(false, from_selector, mut src, parent, err)?
+        let after = desk_resolve(directory, selector, mut src, parent, err)?
+        let DeskPoint(bp) = view before else {
+            return Error(desk_refusal(err, "Malformed"))
+        }
+        let since_boundary = export_point_boundary(bp, err)?
+        let archive = s3.opener(src)
+        if let DeskPoint(ap) = view after {
+            let to_boundary = export_point_boundary(ap, err)?
+            if store.timeline_shared(bp, ap) {
+                let forward = store.timeline_reaches(ap, bp)
+                let (capture, marked) = if forward {
+                    desk_mount(work, "m", c, r, archive, ap, Some(clone(bp)), err)?
+                } else {
+                    desk_mount(work, "m", c, r, archive, bp, Some(clone(ap)), err)?
+                }
+                let Some(earlier) = marked else {
+                    return Error(desk_refusal(err, "Lost"))
+                }
+                let later = store.read_only_snapshot(capture)
+                let from_reader = desk_reader(capture, archive, err)?
+                let to_reader = desk_reader(capture, archive, err)?
+                let pair = if forward {
+                    store.desk_session_pair(take from_reader, take to_reader, take earlier,
+                        take later)
+                } else {
+                    store.desk_session_pair(take from_reader, take to_reader, take later,
+                        take earlier)
+                }
+                let (from_session, to_session) = match take pair {
+                    Ok(take sessions) => take sessions,
+                    Error(e) => return Error(desk_failure(err, e)),
+                }
+                return export_since(from_session, to_session, true, parent_id, since_boundary,
+                    to_boundary, a, send, err)
+            }
+            let from_source = desk_source(from, work, "a", c, r, archive, before, err)?
+            let to_source = desk_source(from, work, "b", c, r, archive, after, err)?
+            return export_since(from_source.session, to_source.session, false, parent_id,
+                since_boundary, to_boundary, a, send, err)
+        }
+        let from_source = desk_source(from, work, "a", c, r, archive, before, err)?
+        let to_source = desk_source(from, work, "b", c, r, archive, after, err)?
+        let to_id = store.desk_identity(to_source.session)
+        let to_boundary = ExportBoundary(branch: 0, version: to_id.head, token: None)
+        return export_since(from_source.session, to_source.session, false, parent_id,
+            since_boundary, to_boundary, a, send, err)
+    }
+    if directory {
+        if let DeskTarget(_, _) = selector {
+            desk_paired(from, mut src, parent, err)?
+        }
+    }
+    let read = desk_resolve(directory, selector, mut src, parent, err)?
+    let (boundary, id_override): (ExportBoundary, Option[String]) = match view read {
+        DeskPoint(point) => (export_point_boundary(point, err)?, Some(clone(parent_id))),
+        DeskLocal => (ExportBoundary(branch: 0, version: 0, token: None), None),
+    }
+    let source = desk_source(from, work, "m", c, r, s3.opener(src), read, err)?
+    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
+        std.desk_frame.Refusal] waits {
+        exchange(from, c, source, request)
+    }
+    export_full_with_id(ask, take id_override, boundary, a, send, err)
+}
+
 /// The desk verbs of `archive_tool`. `from` is the Directory a `directory` MODE reads (fd 8,
 /// read-only); `work` is the scratch the mounts are staged in (fd 9), which the driver removes.
 pub fn archive_desk(from: Dir, work: Dir, c: Clock, r: Random, out: Stdout, err: Stderr,
@@ -562,6 +661,14 @@ pub fn archive_desk(from: Dir, work: Dir, c: Clock, r: Random, out: Stdout, err:
         let second = desk_selector(argv, 5)?
         let a = diff_args(argv, 8)?
         return desk_diff(from, work, c, r, mut src, parent, directory, selector, second, a, print,
+            complain)
+    }
+    if verb == "desk-export" {
+        let a = export_args(argv, 5)?
+        let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] waits {
+            record(out, tag, body)
+        }
+        return desk_export(from, work, c, r, mut src, parent, directory, selector, a, send,
             complain)
     }
     let parsed = if verb == "desk-rows" {

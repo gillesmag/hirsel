@@ -59,6 +59,9 @@ fn bearer(
         Binding::File(path) => {
             fs::read_to_string(path).map_err(|_| "depot token file unavailable")?
         }
+        Binding::Sealed(_) => {
+            return Err("sealed depot tokens are unsupported".into());
+        }
     };
     let token = token
         .strip_suffix("\r\n")

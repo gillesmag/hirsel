@@ -1,0 +1,682 @@
+// Logical export (JSONL, CSV, Parquet + manifest) and incremental `--since` export (STORE-SPEC §15.9).
+const RECORD_FILE: u8 = 2
+
+const RECORD_DATA: u8 = 3
+
+const EXPORT_CHUNK: u64 = 65536
+
+const EXPORT_PARQUET_GROUP_ROWS: u64 = 4096
+
+type ExportFormat: key = ExportJsonl | ExportCsv | ExportParquet
+
+type ExportSince {
+    store_id: String,
+    token: Option[String],
+    branch: u32,
+    version: u64
+}
+
+type ExportArgs {
+    format: ExportFormat,
+    since: Option[ExportSince],
+    scope: List[String]
+}
+
+type ExportBoundary {
+    branch: u32,
+    version: u64,
+    token: Option[String]
+}
+
+type ExportFileReceipt {
+    path: String,
+    rows: u64,
+    size: u64,
+    sha256: String
+}
+
+type ExportSchemaReceipt {
+    number: u16,
+    fingerprint: u64
+}
+
+type ExportCollectionReceipt {
+    name: String,
+    form: std.desk_frame.Form,
+    key_type: String,
+    key_fingerprint: u64,
+    schemas: List[ExportSchemaReceipt],
+    rows: u64,
+    upserts: u64,
+    deletes: u64,
+    columns: List[FlatColumn],
+    files: List[ExportFileReceipt]
+}
+
+type ExportEmit = scoped fn(u8, Bytes) -> Result[(), Exit] waits
+
+type ExportHasher {
+    hasher: std.sha256.Sha256,
+    size: u64
+}
+
+fn export_format_name(format: ExportFormat) -> String {
+    match format {
+        ExportJsonl => "jsonl",
+        ExportCsv => "csv",
+        ExportParquet => "parquet",
+    }
+}
+
+fn export_args(argv: Args, first: u64) -> Result[ExportArgs, Exit] {
+    let format_word = desk_operand(argv, first)?
+    let format: ExportFormat = if format_word == "jsonl" {
+        ExportJsonl
+    } else if format_word == "csv" {
+        ExportCsv
+    } else if format_word == "parquet" {
+        ExportParquet
+    } else {
+        return Error(desk_usage())
+    }
+    let marker = desk_operand(argv, first + 1)?
+    let (since, scope_at): (Option[ExportSince], u64) = if marker == "-" {
+        (None, first + 2)
+    } else {
+        let token_word = desk_operand(argv, first + 2)?
+        let branch_u64 = desk_number(argv, first + 3)?
+        if branch_u64 > 4294967295 {
+            return Error(desk_usage())
+        }
+        let version = desk_number(argv, first + 4)?
+        let token = if token_word == "-" {
+            None
+        } else {
+            Some(take token_word)
+        }
+        (Some(ExportSince(store_id: take marker, token: take token, branch: int.truncate(
+            branch_u64), version)), first + 5)
+    }
+    let mut scope: List[String] = list.new()
+    let mut i = scope_at
+    while let Some(name) = args.get(argv, i) {
+        list.push(mut scope, string.from(name))
+        i += 1
+    }
+    Ok(ExportArgs(format, since: take since, scope: take scope))
+}
+
+fn export_part_name(index: u64, format: ExportFormat) -> String {
+    let digits = "\(index)"
+    let mut out = string.from("part-")
+    let n = string.byte_len(digits)
+    if n < 4 {
+        for _ in 0u64 .. (4 - n) {
+            string.push(mut out, "0")
+        }
+    }
+    string.push(mut out, digits)
+    string.push(mut out, ".")
+    string.push(mut out, export_format_name(format))
+    take out
+}
+
+fn export_sink_open(send: ExportEmit, name: String) -> Result[ExportHasher, Exit] waits {
+    send(RECORD_FILE, string.as_bytes(name))?
+    Ok(ExportHasher(hasher: std.sha256.start(), size: 0))
+}
+
+fn export_sink_write(send: ExportEmit, mut sink: ExportHasher, data: Bytes) -> Result[(),
+    Exit] waits {
+    let total = list.len(data)
+    if total == 0 {
+        return Ok(())
+    }
+    std.sha256.add(mut sink.hasher, data, 0, total)
+    sink.size += total
+    let mut at = 0u64
+    while at < total {
+        let end = order.min(at + EXPORT_CHUNK, total)
+        send(RECORD_DATA, clone(list.slice(data, at, end)))?
+        at = end
+    }
+    Ok(())
+}
+
+fn export_sink_digest(sink: ExportHasher) -> String {
+    let raw = std.sha256.finish(sink.hasher)
+    let mut octets: Bytes = list.with_capacity(32)
+    for i in 0u64 .. 32 {
+        list.push(mut octets, raw[i])
+    }
+    let mut hex = string.with_capacity(64)
+    std.hex.encode(mut hex, octets)
+    take hex
+}
+
+fn export_key_json(form: KeyForm, raw: Bytes) -> String {
+    match form {
+        Unsigned(8) => match std.codec.decode_key(std.codec.key_u64(), raw) {
+            Ok(n) => "\"\(n)\"",
+            Error(_) => export_base64_json(raw),
+        },
+        Unsigned(4) => match std.codec.decode_key(std.codec.key_u32(), raw) {
+            Ok(n) => "\(n)",
+            Error(_) => export_base64_json(raw),
+        },
+        Unsigned(2) => match std.codec.decode_key(std.codec.key_u16(), raw) {
+            Ok(n) => "\(n)",
+            Error(_) => export_base64_json(raw),
+        },
+        Unsigned(1) => match std.codec.decode_key(std.codec.key_u8(), raw) {
+            Ok(n) => "\(n)",
+            Error(_) => export_base64_json(raw),
+        },
+        Signed(8) => match std.codec.decode_key(std.codec.key_i64(), raw) {
+            Ok(n) => "\"\(n)\"",
+            Error(_) => export_base64_json(raw),
+        },
+        Signed(4) => match std.codec.decode_key(std.codec.key_i32(), raw) {
+            Ok(n) => "\(n)",
+            Error(_) => export_base64_json(raw),
+        },
+        Signed(2) => match std.codec.decode_key(std.codec.key_i16(), raw) {
+            Ok(n) => "\(n)",
+            Error(_) => export_base64_json(raw),
+        },
+        Signed(1) => match std.codec.decode_key(std.codec.key_i8(), raw) {
+            Ok(n) => "\(n)",
+            Error(_) => export_base64_json(raw),
+        },
+        Truth => match std.codec.decode_key(std.codec.key_bool(), raw) {
+            Ok(b) => if b {
+                "true"
+            } else {
+                "false"
+            },
+            Error(_) => export_base64_json(raw),
+        },
+        Text => match std.codec.decode_key(std.codec.key_string(), raw) {
+            Ok(take s) => json_text(s),
+            Error(_) => export_base64_json(raw),
+        },
+        _ => export_base64_json(raw),
+    }
+}
+
+fn export_base64_json(raw: Bytes) -> String {
+    let mut encoded = string.new()
+    string.push(mut encoded, "\"")
+    std.base64.encode(mut encoded, raw)
+    string.push(mut encoded, "\"")
+    take encoded
+}
+
+fn export_value_json(schemas: List[(u16, std.codec.Schema)], stored: Bytes) -> Result[String,
+    std.desk_frame.Refusal] {
+    if list.len(schemas) == 0 {
+        return Ok(export_base64_json(stored))
+    }
+    if list.len(stored) < 2 {
+        return Error(Store("Decode"))
+    }
+    let num = schema_number(stored)
+    for (n, s) in schemas {
+        if n == num {
+            let body = list.slice(stored, 2, list.len(stored))
+            let mut pos = 0u64
+            let mut text: Bytes = list.new()
+            export_write_json_value(s, std.codec.schema_root(s), 0, body, mut pos, mut text)?
+            if pos != list.len(body) {
+                return Error(Store("Decode"))
+            }
+            return Ok(string.from_utf8(take text) ?=> |_| Store("Decode"))
+        }
+    }
+    Error(Store("Decode"))
+}
+
+fn export_restore_schemas(values: List[std.desk_frame.ValueSchema], mut out: List[(u16,
+    std.codec.Schema)], err: scoped fn(String) waits) -> Result[(), Exit] waits {
+    for v in values {
+        let mut exists = false
+        for (seen, _) in out {
+            if seen == v.number {
+                exists = true
+            }
+        }
+        if exists {
+            continue
+        }
+        let restored = match std.codec.restore_schema(v.schema, list.new()) {
+            Ok(take s) => take s,
+            Error(_) => return Error(
+                desk_refusal(err, "Corrupt: a retained value schema does not decode")),
+        }
+        list.push(mut out, (v.number, take restored))
+    }
+    Ok(())
+}
+
+fn export_collection_reserved(col: std.desk_frame.Collection) -> bool {
+    list.len(col.key) == 0 && list.len(col.values) == 0
+}
+
+fn export_select_full(collections: List[std.desk_frame.Collection], scope: List[String],
+    err: scoped fn(String) waits) -> Result[List[std.desk_frame.Collection], Exit] waits {
+    let mut out: List[std.desk_frame.Collection] = list.new()
+    if list.len(scope) != 0 {
+        for name in scope {
+            let Some(col) = find_collection(collections, name) else {
+                return Error(desk_refusal(err, "Unknown: no collection \(name)"))
+            }
+            if export_collection_reserved(col) {
+                return Error(desk_refusal(err, "Reserved: no desk reads the rows of \(name)"))
+            }
+            list.push(mut out, take col)
+        }
+        return Ok(take out)
+    }
+    for col in collections {
+        if !string.starts_with(col.name, "hirsel.") && !export_collection_reserved(col) {
+            list.push(mut out, clone(col))
+        }
+    }
+    list.sort(mut out, fn(a: std.desk_frame.Collection, b: std.desk_frame.Collection) -> Order {
+        order.compare(a.name, b.name)
+    })
+    Ok(take out)
+}
+
+fn export_select_since(before: List[std.desk_frame.Collection], after: List[
+    std.desk_frame.Collection], scope: List[String], err: scoped fn(String) waits) -> Result[List[
+    String], Exit] waits {
+    let mut names: List[String] = list.new()
+    if list.len(scope) != 0 {
+        for name in scope {
+            let in_from = find_collection(before, name)
+            let in_to = find_collection(after, name)
+            match (view in_from, view in_to) {
+                (None, None) => return Error(desk_refusal(err, "Unknown: no collection \(name)")),
+                (Some(c), _) if export_collection_reserved(c) => return Error(desk_refusal(err,
+                    "Reserved: no desk reads the rows of \(name)")),
+                (_, Some(c)) if export_collection_reserved(c) => return Error(desk_refusal(err,
+                    "Reserved: no desk reads the rows of \(name)")),
+                _ => list.push(mut names, clone(name)),
+            }
+        }
+        return Ok(take names)
+    }
+    for col in before {
+        if !string.starts_with(col.name, "hirsel.") && !export_collection_reserved(col) {
+            list.push(mut names, clone(col.name))
+        }
+    }
+    for col in after {
+        if !string.starts_with(col.name, "hirsel.") && !export_collection_reserved(col) &&
+            !std.list.contains(names, col.name) {
+            list.push(mut names, clone(col.name))
+        }
+    }
+    list.sort(mut names, fn(a: String, b: String) -> Order {
+        order.compare(a, b)
+    })
+    Ok(take names)
+}
+
+fn export_schema_receipts(col: std.desk_frame.Collection) -> List[ExportSchemaReceipt] {
+    let mut out: List[ExportSchemaReceipt] = list.with_capacity(list.len(col.values))
+    for v in col.values {
+        list.push(mut out, ExportSchemaReceipt(number: v.number, fingerprint: v.fingerprint))
+    }
+    take out
+}
+
+fn write_boundary_json(obj: std.json.Writer, mut out: String, mut fields: std.json.Items,
+    key: String, boundary: ExportBoundary) {
+    std.json.write_member(obj, mut out, mut fields, key)
+    std.json.object(obj, mut out, 1, scoped fn(b: std.json.Writer, mut b_out: String,
+        mut bf: std.json.Items) {
+        std.json.field_u64(b, mut b_out, mut bf, "branch", int.widen(boundary.branch))
+        std.json.field_string(b, mut b_out, mut bf, "version", "\(boundary.version)")
+        if let Some(tok) = view boundary.token {
+            std.json.field_string(b, mut b_out, mut bf, "token", tok)
+        }
+    })
+}
+
+fn export_manifest_json(store_id: String, format: ExportFormat, boundary: ExportBoundary,
+    since: Option[ExportBoundary], scope: List[String], receipts: List[ExportCollectionReceipt]) ->
+    String {
+    let mut text = string.new()
+    std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
+        std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
+            mut fields: std.json.Items) {
+            std.json.field_u64(obj, mut obj_out, mut fields, "schema_version", 1)
+            std.json.field_string(obj, mut obj_out, mut fields, "mode", if let Some(
+                _) = view since {
+                "since"
+            } else {
+                "full"
+            })
+            std.json.field_string(obj, mut obj_out, mut fields, "format",
+                export_format_name(format))
+            std.json.field_string(obj, mut obj_out, mut fields, "store_id", store_id)
+            write_boundary_json(obj, mut obj_out, mut fields, "boundary", boundary)
+            if let Some(base) = view since {
+                write_boundary_json(obj, mut obj_out, mut fields, "since", clone(base))
+            }
+            std.json.write_member(obj, mut obj_out, mut fields, "scope")
+            std.json.array(obj, mut obj_out, 1, scoped fn(a: std.json.Writer, mut a_out: String,
+                mut items: std.json.Items) {
+                for name in scope {
+                    std.json.element(a, mut a_out, mut items)
+                    std.json.write_string_value(a, mut a_out, name)
+                }
+            })
+            std.json.write_member(obj, mut obj_out, mut fields, "collections")
+            std.json.array(obj, mut obj_out, 1, scoped fn(a: std.json.Writer, mut a_out: String,
+                mut items: std.json.Items) {
+                for col in receipts {
+                    std.json.element(a, mut a_out, mut items)
+                    std.json.object(a, mut a_out, 2, scoped fn(c: std.json.Writer,
+                        mut c_out: String, mut cf: std.json.Items) {
+                        std.json.field_string(c, mut c_out, mut cf, "name", col.name)
+                        std.json.field_string(c, mut c_out, mut cf, "form", form_text(col.form))
+                        std.json.field_string(c, mut c_out, mut cf, "key_type", col.key_type)
+                        std.json.field_string(c, mut c_out, mut cf, "key_fingerprint",
+                            "\(col.key_fingerprint)")
+                        std.json.write_member(c, mut c_out, mut cf, "schemas")
+                        std.json.array(c, mut c_out, 3, scoped fn(sa: std.json.Writer,
+                            mut sa_out: String, mut sitems: std.json.Items) {
+                            for s in col.schemas {
+                                std.json.element(sa, mut sa_out, mut sitems)
+                                std.json.object(sa, mut sa_out, 4, scoped fn(so: std.json.Writer,
+                                    mut so_out: String, mut sf: std.json.Items) {
+                                    std.json.field_u64(so, mut so_out, mut sf, "number",
+                                        int.widen(s.number))
+                                    std.json.field_string(so, mut so_out, mut sf, "fingerprint",
+                                        "\(s.fingerprint)")
+                                })
+                            }
+                        })
+                        std.json.field_string(c, mut c_out, mut cf, "rows", "\(col.rows)")
+                        if let Some(_) = view since {
+                            std.json.field_string(c, mut c_out, mut cf, "upserts", "\(col.upserts)")
+                            std.json.field_string(c, mut c_out, mut cf, "deletes", "\(col.deletes)")
+                        }
+                        if list.len(col.columns) != 0 {
+                            std.json.write_member(c, mut c_out, mut cf, "columns")
+                            std.json.array(c, mut c_out, 3, scoped fn(ca: std.json.Writer,
+                                mut ca_out: String, mut citems: std.json.Items) {
+                                for flat in col.columns {
+                                    std.json.element(ca, mut ca_out, mut citems)
+                                    std.json.object(ca, mut ca_out, 4, scoped fn(
+                                        co: std.json.Writer, mut co_out: String,
+                                        mut colf: std.json.Items) {
+                                        std.json.field_string(co, mut co_out, mut colf, "name",
+                                            flat.path)
+                                        std.json.field_string(co, mut co_out, mut colf,
+                                            "hirsel_type", flat.hirsel_type)
+                                        std.json.field_string(co, mut co_out, mut colf, "encoding",
+                                            flat.encoding)
+                                        std.json.field_bool(co, mut co_out, mut colf, "nullable",
+                                            flat.nullable)
+                                    })
+                                }
+                            })
+                        }
+                        std.json.write_member(c, mut c_out, mut cf, "files")
+                        std.json.array(c, mut c_out, 3, scoped fn(fa: std.json.Writer,
+                            mut fa_out: String, mut fitems: std.json.Items) {
+                            for f in col.files {
+                                std.json.element(fa, mut fa_out, mut fitems)
+                                std.json.object(fa, mut fa_out, 4, scoped fn(fo: std.json.Writer,
+                                    mut fo_out: String, mut ff: std.json.Items) {
+                                    std.json.field_string(fo, mut fo_out, mut ff, "path", f.path)
+                                    std.json.field_string(fo, mut fo_out, mut ff, "rows",
+                                        "\(f.rows)")
+                                    std.json.field_string(fo, mut fo_out, mut ff, "bytes",
+                                        "\(f.size)")
+                                    std.json.field_string(fo, mut fo_out, mut ff, "sha256",
+                                        f.sha256)
+                                })
+                            }
+                        })
+                    })
+                }
+            })
+        })
+    })
+    string.push(mut text, "\n")
+    take text
+}
+
+// Writes one collection's rows (full or incremental) in the chosen format and returns its receipt.
+fn export_write_collection(store_id: String, boundary: ExportBoundary, index: u64,
+    format: ExportFormat, incremental: bool, col: std.desk_frame.Collection, schemas: List[(u16,
+    std.codec.Schema)], drive: scoped fn(scoped fn(Option[String], Bytes, Option[Bytes]) -> Result[
+    (), std.desk_frame.Refusal] waits) -> Result[(), std.desk_frame.Refusal] waits,
+    send: ExportEmit, err: scoped fn(String) waits) -> Result[ExportCollectionReceipt, Exit] waits {
+    let form = key_form(col.key)
+    let (key_type, _, _) = key_column_meta(form)
+    let key_fp = std.codec.fingerprint_of(col.key)
+    let path = export_part_name(index, format)
+    let mut plan: Option[FlatPlan] = None
+    let mut parquet_writer: Option[analytics.parquet.Writer] = None
+    if format != ExportJsonl {
+        let built = match flat_plan(form, schemas, incremental) {
+            Ok(take p) => take p,
+            Error(r) => return Error(desk_refusal(err, refusal_text(r))),
+        }
+        if format == ExportParquet {
+            let mut w = match analytics.parquet.writer(parquet_columns(built), Zstd(3),
+                EXPORT_PARQUET_GROUP_ROWS) {
+                Ok(take opened) => take opened,
+                Error(_) => return Error(desk_refusal(err, "Parquet")),
+            }
+            analytics.parquet.note(mut w, "hirsel.store_id", clone(store_id))
+            analytics.parquet.note(mut w, "hirsel.collection", clone(col.name))
+            analytics.parquet.note(mut w, "hirsel.boundary.version", "\(boundary.version)")
+            analytics.parquet.note(mut w, "hirsel.export.mode", if incremental {
+                "since"
+            } else {
+                "full"
+            })
+            parquet_writer = Some(take w)
+        }
+        plan = Some(take built)
+    }
+    let mut sink = export_sink_open(send, clone(path))?
+    let mut wrote_ok = true
+    if format == ExportCsv {
+        if let Some(p) = view plan {
+            let mut header: Bytes = list.new()
+            csv_header(p, mut header)
+            export_sink_write(send, mut sink, header)?
+        }
+    }
+    let mut row_count = 0u64
+    let mut upserts = 0u64
+    let mut deletes = 0u64
+    let mut buf: Bytes = list.with_capacity(4096)
+    let run = drive(scoped fn(op_tag: Option[String], raw_key: Bytes, stored: Option[Bytes]) ->
+        Result[(), std.desk_frame.Refusal] waits {
+        row_count += 1
+        if let Some(_) = view stored {
+            upserts += 1
+        } else {
+            deletes += 1
+        }
+        if format == ExportJsonl {
+            let key_json = export_key_json(form, raw_key)
+            let line = match (view op_tag, view stored) {
+                (None, Some(v)) => {
+                    let val_json = export_value_json(schemas, v)?
+                    "{\"key\":\(key_json),\"value\":\(val_json)}\n"
+                },
+                (Some(op_name), Some(v)) => {
+                    let val_json = export_value_json(schemas, v)?
+                    "{\"op\":\"\(op_name)\",\"key\":\(key_json),\"value\":\(val_json)}\n"
+                },
+                (Some(op_name), None) => "{\"op\":\"\(op_name)\",\"key\":\(key_json)}\n",
+                (None, None) => return Error(Store("Decode")),
+            }
+            if let Error(_) = export_sink_write(send, mut sink, string.as_bytes(line)) {
+                wrote_ok = false
+                return Error(Store("Io"))
+            }
+            return Ok(())
+        }
+        let Some(p) = view plan else {
+            return Error(Malformed)
+        }
+        let cells = flat_row(p, form, schemas, op_tag, raw_key, stored)?
+        if format == ExportCsv {
+            list.clear(mut buf)
+            csv_row(cells, mut buf)
+            if let Error(_) = export_sink_write(send, mut sink, buf) {
+                wrote_ok = false
+                return Error(Store("Io"))
+            }
+            return Ok(())
+        }
+        let Some(w0) = replace(mut parquet_writer, None) else {
+            return Error(Malformed)
+        }
+        let mut w = take w0
+        for cell in cells {
+            parquet_cell(mut w, cell)
+        }
+        parquet_writer = Some(take w)
+        Ok(())
+    })
+    match run {
+        Ok(()) => {},
+        Error(_) if !wrote_ok => return Error(Exit(status: 1u8)),
+        Error(r) => return Error(desk_refusal(err, refusal_text(r))),
+    }
+    if let Some(take w) = take parquet_writer {
+        let parquet_bytes = analytics.parquet.finish(take w)
+        export_sink_write(send, mut sink, parquet_bytes)?
+    }
+    let file_size = sink.size
+    let digest = export_sink_digest(take sink)
+    let mut files: List[ExportFileReceipt] = list.with_capacity(1)
+    list.push(mut files,
+        ExportFileReceipt(path: take path, rows: row_count, size: file_size, sha256: take digest))
+    let cols_meta: List[FlatColumn] = match take plan {
+        Some(take p) => clone(p.columns),
+        None => list.new(),
+    }
+    Ok(ExportCollectionReceipt(name: clone(col.name), form: col.form, key_type: take key_type,
+        key_fingerprint: key_fp, schemas: export_schema_receipts(col), rows: row_count, upserts,
+        deletes, columns: take cols_meta, files: take files))
+}
+
+fn export_full(ask: Ask, boundary_in: ExportBoundary, a: ExportArgs, send: ExportEmit,
+    err: scoped fn(String) waits) -> Result[(), Exit] waits {
+    export_full_with_id(ask, None, boundary_in, a, send, err)
+}
+
+fn export_full_with_id(ask: Ask, store_id_override: Option[String], boundary_in: ExportBoundary,
+    a: ExportArgs, send: ExportEmit, err: scoped fn(String) waits) -> Result[(), Exit] waits {
+    let (identity, collections) = catalog(ask, err)?
+    let store_id: String = match view store_id_override {
+        Some(id) => clone(id),
+        None => id_hex(identity.store_hi, identity.store_lo),
+    }
+    let mut boundary: ExportBoundary = clone(boundary_in)
+    if let None = view boundary.token {
+        boundary.version = identity.head
+    }
+    let selected = export_select_full(collections, a.scope, err)?
+    let mut receipts: List[ExportCollectionReceipt] = list.with_capacity(list.len(selected))
+    for i in 0u64 .. list.len(selected) {
+        let col: std.desk_frame.Collection = clone(selected[i])
+        let mut schemas: List[(u16, std.codec.Schema)] = list.new()
+        export_restore_schemas(col.values, mut schemas, err)?
+        let name: String = clone(col.name)
+        let receipt = export_write_collection(store_id, boundary, i, a.format, false, col, schemas,
+            scoped fn(emit_row: scoped fn(Option[String], Bytes, Option[Bytes]) -> Result[(),
+            std.desk_frame.Refusal] waits) -> Result[(), std.desk_frame.Refusal] waits {
+            let _ = std.desk_frame.page_rows(clone(name), Unbounded, Unbounded,
+                std.desk_frame.PageLimits(rows: PAGE_ROWS, byte_limit: PAGE_BYTES), None, ask,
+                scoped fn(row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] waits {
+                emit_row(None, row.key, Some(clone(row.value)))
+            })?
+            Ok(())
+        }, send, err)?
+        list.push(mut receipts, take receipt)
+    }
+    let manifest = export_manifest_json(store_id, a.format, boundary, None, a.scope, receipts)
+    let mut sink = export_sink_open(send, "manifest.json")?
+    export_sink_write(send, mut sink, string.as_bytes(manifest))
+}
+
+fn export_since(from: store.DeskSession, to: store.DeskSession, shared: bool, store_id: String,
+    since_boundary: ExportBoundary, to_boundary: ExportBoundary, a: ExportArgs, send: ExportEmit,
+    err: scoped fn(String) waits) -> Result[(), Exit] waits {
+    if let Some(since) = view a.since {
+        if since.store_id != store_id {
+            return Error(desk_refusal(err, "Foreign"))
+        }
+    }
+    let before = session_catalog(from, err)?
+    let after = session_catalog(to, err)?
+    let names = export_select_since(before, after, a.scope, err)?
+    let mut receipts: List[ExportCollectionReceipt] = list.with_capacity(list.len(names))
+    for i in 0u64 .. list.len(names) {
+        let name: String = clone(names[i])
+        let in_from = find_collection(before, name)
+        let in_to = find_collection(after, name)
+        let col: std.desk_frame.Collection = match (view in_from, view in_to) {
+            (_, Some(c)) => clone(c),
+            (Some(c), None) => clone(c),
+            (None, None) => return Error(desk_refusal(err, "Unknown: no collection \(name)")),
+        }
+        let mut schemas: List[(u16, std.codec.Schema)] = list.new()
+        if let Some(c) = view in_to {
+            export_restore_schemas(c.values, mut schemas, err)?
+        }
+        if let Some(c) = view in_from {
+            export_restore_schemas(c.values, mut schemas, err)?
+        }
+        let has_from = if let Some(_) = view in_from {
+            true
+        } else {
+            false
+        }
+        let has_to = if let Some(_) = view in_to {
+            true
+        } else {
+            false
+        }
+        let receipt = export_write_collection(store_id, to_boundary, i, a.format, true, col,
+            schemas, scoped fn(emit_row: scoped fn(Option[String], Bytes, Option[Bytes]) -> Result[
+            (), std.desk_frame.Refusal] waits) -> Result[(), std.desk_frame.Refusal] waits {
+            let visit = scoped fn(delta: store.DeskDelta) -> Result[(),
+                std.desk_frame.Refusal] waits {
+                match view delta.to {
+                    Some(v) => emit_row(Some("upsert"), delta.key, Some(clone(v))),
+                    None => emit_row(Some("delete"), delta.key, None),
+                }
+            }
+            let mut merged = !shared || !has_from || !has_to
+            if !merged {
+                let done = store.desk_diff_changes(from, to, clone(name), visit)?
+                merged = !done
+            }
+            if merged {
+                store.desk_diff_merge(from, to, clone(name), has_from, has_to, Unbounded, Unbounded,
+                    visit)?
+            }
+            Ok(())
+        }, send, err)?
+        list.push(mut receipts, take receipt)
+    }
+    let manifest = export_manifest_json(store_id, a.format, to_boundary, Some(clone(
+        since_boundary)), a.scope, receipts)
+    let mut sink = export_sink_open(send, "manifest.json")?
+    export_sink_write(send, mut sink, string.as_bytes(manifest))
+}

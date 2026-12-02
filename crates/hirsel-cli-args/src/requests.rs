@@ -367,6 +367,9 @@ pub enum StoreOption {
     DeskTo(String),
     DeskKind(String),
     DeskExplain,
+    DeskFormat(String),
+    DeskOut(String),
+    DeskSince(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

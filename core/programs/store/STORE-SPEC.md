@@ -5867,7 +5867,7 @@ The following are product qualification cases. The bounded retention projection 
 
 The desk reads a store's rows without the release that wrote them. Every source answers one
 frame protocol, `std.desk_frame`, and every client sends it: `hirsel store rows`, `inspect`,
-`stats` and `diff` today, and `eval --store` later, which reuses these types. A source is a
+`stats`, `diff` and `export` today, and `eval --store` later, which reuses these types. A source is a
 store directory, an archive ("Archive source" below) or a served Place ("Served source" below).
 
 **Frames.** A request is one of six reads. None writes.
@@ -6060,9 +6060,19 @@ them. `diff` takes no expression.
 |---|---|
 | L-D3 selector parity | On the PITR A2 fixture, `rows --at s` equals a full scan of the child `store restore --target s` publishes, for a base boundary, an interior COMMIT, and a selector on a branch other than main with the child's scan of that branch as oracle. A replay that stops one COMMIT early is red. |
 | L-D4 diff | L23's cases across an archive: `diff --from a --to b` equals the key-by-key comparison of scans of the two restored children, and the `changes` plan's lines equal the `merge` plan's, for a forward and a reversed pair. A merge that drops a delete is red. |
-| L-D5 refusal | For each `resolve_at` outcome but `Present` (the PITR selector cases), `rows`, `inspect`, `stats` and `diff` refuse with that outcome and its boundaries, and the object service serves no pack range. A gap time rounded to its neighbour is red. |
+| L-D5 refusal | For each `resolve_at` outcome but `Present` (the PITR selector cases), `rows`, `inspect`, `stats`, `diff` and `export` refuse with that outcome and its boundaries, and the object service serves no pack range. A gap time rounded to its neighbour is red. |
 | L-D7 zero write, archive half | Every verb succeeds against the object fake that fails PUT and DELETE, and the fake counts no write. |
+| L-D10 export consistency | A writer moves a unit between two tables atomically, keeping a sum constant. Full export reads all collections at one Snapshot so the exported sum equals that constant, and Parquet columns read back by DuckDB equal the JSONL rows. |
+| L-D11 incremental export | Applying `--since a` output (upserts and deletes, including trimmed Log spans) to export `a` equals the full export at `b`. |
 | L-A7 Timeline case (§15.8) | A Timeline reader racing expiry reads `BelowFloor` once the floor passes its base and `Lost` for a missing promised key, and serves no row of another base. |
+
+**`hirsel store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]`.**
+Every selected collection is read at one Snapshot and written into the new directory `DIR` alongside `manifest.json`. The helper holds no output directory grant; it streams framed file records to the CLI driver, which stages them privately and publishes `DIR` atomically with `NOREPLACE` only after `manifest.json` completes and the helper exits 0. Reserved `hirsel.*` collections are skipped unless named explicitly, and unreadable credential collections are always refused `Reserved`.
+
+- **Manifest.** `manifest.json` records `schema_version` (`1`), `mode` (`"full"` or `"since"`), `format`, `store_id`, the resolved `boundary` (`branch`, decimal `version`, and hex `token` when resolved at an archive), `since` (the base boundary in incremental mode), `scope`, and each collection's `name`, `form`, `key_type`, `key_fingerprint`, retained `schemas` (`number` and `fingerprint`), `rows` (and `upserts`/`deletes` in incremental mode), flat `columns` (`name`, `hirsel_type`, `encoding`, `nullable` for CSV and Parquet), and `files` (`path`, `rows`, `bytes`, `sha256`).
+- **JSONL.** Each line is lossless JSON: `{"key":..,"value":..}` in full mode, and `{"op":"upsert","key":..,"value":..}` or `{"op":"delete","key":..}` in incremental mode. Every sum variant (including `Option` and `Result`) is encoded as `{"Variant":[fields]}`. `u64` and `i64` values are decimal strings. Byte sequences (`Bytes` and composite keys) are standard base64 strings.
+- **CSV and Parquet.** Nested records flatten into dotted columns (`value.field.sub`). `Option` fields flatten into nullable columns (with a nullable `$present` boolean column for composite options). Sums and `Result` flatten into a `$tag` text column plus nullable payload columns per variant. `List` and `Map` values (and recursive cycles) flatten into JSON text columns using the lossless export JSON encoding. Fields absent from older retained schemas stay null on rows written by those schemas; the desk invents no defaults. Incremental exports prepend a non-null `op` column (`"upsert"` or `"delete"`) and leave value columns nullable so deletes carry null value cells. Parquet files are written with `analytics.parquet` (V1 pages, ZSTD compression).
+- **Incremental (`--since`).** `--since MANIFEST` reads the base manifest's `store_id`, `boundary` and `scope`. Mismatched `store_id` refuses `Foreign`, mismatched explicit `scope` is a usage error, and sources without an archive refuse `NoArchive`. Both base and target boundaries resolve before mounting; when they share a replay, changes stream through `ChangesPage` (O(k log n), expanding `Trimmed` log spans into deletes), and otherwise through key-ordered scan merge (O(n)). Export is a logical row read, not Store EXPORT, so a Preview child directory is readable.
 
 [`place.desk.lease_ms`]: ../../../docs/operator-settings.md#place-desk-lease-ms
 [`place.desk.pin_ms`]: ../../../docs/operator-settings.md#place-desk-pin-ms

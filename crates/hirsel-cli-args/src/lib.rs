@@ -362,7 +362,7 @@ commands! {
         [Rehearsal] Store(StoreOption), Tail: HELP, StoreRelease, StoreSnapshot as Once, Json;
     "store snapshot", "store snapshot [DIR] --release EXE -o FILE | store snapshot --state DIR --group NAME -o FILE", "Write the catalog snapshot of a copy of the store at DIR, of the release's own schema, or of a served group's store taken by its running host, to FILE.";
         Store(StoreOption), One: HELP, StoreRelease as Once, Output as Once, HostState as Once, GroupName as Once;
-    "store", "store <inspect|stats|rows|diff|verify|repair|backup|restore|rehearse|snapshot|archive>", "Inspect, read, compare, verify, repair, back up or restore a store.";
+    "store", "store <inspect|stats|rows|diff|export|verify|repair|backup|restore|rehearse|snapshot|archive>", "Inspect, read, compare, export, verify, repair, back up or restore a store.";
         Simple(NoOption), Namespace: HELP;
     "store inspect", "store inspect SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--schema]", "List the store's tables, indexes (kind, state, revision), cells and logs, or with --schema the Hirsel declarations of its retained schemas, read-only beside a live writer or at an archive boundary. SOURCE is a store directory, an archive descriptor, or group:NAME[@INCARNATION] for a group its host serves.";
         Store(StoreOption), One: HELP, DeskAt as Once, DeskArchive as Once, DeskSchema as Once, HostState as Once, Context as Once;
@@ -372,6 +372,8 @@ commands! {
         Store(StoreOption), Pair: HELP, DeskAt as Once, DeskArchive as Once, DeskKey as Once, DeskLo as Once, DeskHi as Once, DeskLimit as Once, Json as Once, HostState as Once, Context as Once;
     "store diff", "store diff SOURCE --from SELECTOR --to SELECTOR [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]", "Print the rows that differ between two boundaries of a store, in one collection or in every collection.";
         Store(StoreOption), OneOrPair: HELP, DeskFrom as Once, DeskTo as Once, DeskArchive as Once, DeskKind as Once, DeskExplain as Once, Json as Once;
+    "store export", "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]", "Export the selected collections at one read-only Store boundary.";
+        Store(StoreOption), Many: HELP, DeskAt as Once, DeskArchive as Once, DeskFormat as Once, DeskOut as Once, DeskSince as Once, Json as Once, HostState as Once, Context as Once;
     "store verify", "store verify DIR [--release EXE]", "Scrub a copy of the store; with --release, also walk every index the release binds against its table.";
         Store(StoreOption), One: HELP, StoreRelease;
     "store repair", "store repair DIR --release EXE | store repair DIR --from SRC", "With the store stopped, demote each index the release proves wrong and rebuild every unbuilt index, or repair each damaged pack from the stamped backup SRC.";

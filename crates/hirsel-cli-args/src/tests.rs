@@ -371,3 +371,62 @@ fn fleet_invite_uses_controller_allocated_identity() {
         assert!(parse(args).is_err(), "accepted retired arguments {args:?}");
     }
 }
+
+#[test]
+fn store_export_parses_options_and_collection_scope() {
+    use crate::{Invocation, StoreOption};
+    let run = |words: &[&str]| parse(words.iter().map(|s| s.to_string()));
+    let Action::Invoke(Invocation::Store(req)) = run(&[
+        "store",
+        "export",
+        "./state",
+        "orders",
+        "users",
+        "--format",
+        "parquet",
+        "--out",
+        "./dump",
+        "--at",
+        "version:0,4",
+        "--archive",
+        "@arch.hcfg",
+        "--since",
+        "./prev/manifest.json",
+        "--json",
+    ])
+    .unwrap() else {
+        panic!("expected store export invocation");
+    };
+    assert_eq!(req.command.name, "store export");
+    assert_eq!(req.positional.as_deref(), Some("./state"));
+    assert_eq!(req.arguments, vec!["orders", "users"]);
+    assert_eq!(
+        req.options,
+        vec![
+            StoreOption::DeskFormat("parquet".into()),
+            StoreOption::DeskOut("./dump".into()),
+            StoreOption::DeskAt("version:0,4".into()),
+            StoreOption::DeskArchive("@arch.hcfg".into()),
+            StoreOption::DeskSince("./prev/manifest.json".into()),
+            StoreOption::Json,
+        ]
+    );
+    assert!(
+        run(&[
+            "store",
+            "export",
+            "group:app",
+            "--state",
+            "./host",
+            "--format",
+            "csv",
+            "--out",
+            "./dump",
+        ])
+        .is_ok()
+    );
+    assert!(matches!(
+        run(&["store", "export", "--help"]).unwrap(),
+        Action::Help(Some(spec)) if spec.name == "store export"
+    ));
+}

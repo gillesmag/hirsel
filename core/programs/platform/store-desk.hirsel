@@ -34,8 +34,8 @@ type Source {
 }
 
 fn open_source(d: Dir, c: Clock) -> Result[Source, store.Error] waits {
-    let capture = store.open_read_only(d, c, store.writer_opening(Directory, 2147483648u64,
-        store.default_settings()))?
+    let capture = store.open_read_only(d, c,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings()))?
     let reader = store.read_only_reader(capture, store.READER_PIN_MIN)?
     let session = store.desk_session(take reader, store.read_only_snapshot(capture))?
     Ok(Source(capture: take capture, session: take session, mounted: false))
@@ -98,16 +98,16 @@ fn directory_stats(d: Dir, c: Clock) -> std.desk_frame.Reply waits {
             Error(e) => return Refused(Store(store.refusal_name(e))),
         }
         let budget = store.capture_need(prepared)
-        let identity: core.Cell[std.desk_frame.Identity] = cell.new(std.desk_frame.Identity(
-            store_hi: 0, store_lo: 0, head: 0))
+        let identity: core.Cell[std.desk_frame.Identity] = cell.new(
+            std.desk_frame.Identity(store_hi: 0, store_lo: 0, head: 0))
         let sizes: core.Cell[List[std.desk_frame.CollectionStats]] = cell.new(list.new())
         let lines: core.Cell[List[String]] = cell.new(list.new())
         let result = bound bytes budget.total {
             store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(),
                 store.Error] {
                 match fact {
-                    DescribeHead(id, head) => cell.set(identity, std.desk_frame.Identity(
-                        store_hi: id.hi, store_lo: id.lo, head: head)),
+                    DescribeHead(id, head) => cell.set(identity,
+                        std.desk_frame.Identity(store_hi: id.hi, store_lo: id.lo, head: head)),
                     DescribeCollection(entry) => cell.with(sizes, std.desk_frame.CollectionStats(
                         name: clone(entry.name), form: store.desk_form(entry.form),
                         state: describe_state(entry.state), revision: clone(entry.revision),
@@ -295,8 +295,8 @@ fn stats(ask: Ask, out: scoped fn(String) -> Result[(), Exit] waits, err: scoped
         Ok(Sized(identity, sizes, lines)) => {
             out(identity_line(identity))?
             for s in sizes {
-                out(collection_line(s.form, s.name, s.name, s.state, s.revision, s.rows, Some(
-                    s.charge)))?
+                out(collection_line(s.form, s.name, s.name, s.state, s.revision, s.rows,
+                    Some(s.charge)))?
             }
             for line in lines {
                 out("\(line)\n")?
@@ -580,8 +580,8 @@ fn rows(ask: Ask, a: RowsArgs, out: scoped fn(String) -> Result[(), Exit] waits,
         (take lo, take hi)
     }
     let printed: core.Cell[bool] = cell.new(true)
-    let next = std.desk_frame.page_rows(clone(a.collection), lo, hi, std.desk_frame.PageLimits(
-        rows: PAGE_ROWS, byte_limit: PAGE_BYTES), a.limit, ask, scoped fn(
+    let next = std.desk_frame.page_rows(clone(a.collection), lo, hi,
+        std.desk_frame.PageLimits(rows: PAGE_ROWS, byte_limit: PAGE_BYTES), a.limit, ask, scoped fn(
         row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] waits {
         let Ok(value) = value_json(col, row.value) else {
             return Error(Store("Decode"))
@@ -734,6 +734,17 @@ fn served(verb: String, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> R
     if verb == "served-stats" {
         return stats(ask, print, complain)
     }
+    if verb == "served-export" {
+        let a = export_args(argv, 1)?
+        if let Some(_) = view a.since {
+            return refused(complain, "NoArchive")
+        }
+        let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] waits {
+            record(out, tag, body)
+        }
+        return export_full(ask, ExportBoundary(branch: 0, version: 0, token: None), a, send,
+            complain)
+    }
     Error(Exit(status: 2u8))
 }
 
@@ -787,6 +798,17 @@ pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args
             Error(e) => return refused(complain, store.refusal_name(e)),
         }
         return diff_print(source.session, second.session, false, a, print, complain)
+    }
+    if verb == "export" {
+        let a = export_args(argv, 1)?
+        if let Some(_) = view a.since {
+            return refused(complain, "NoArchive")
+        }
+        let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] waits {
+            record(out, tag, body)
+        }
+        return export_full(ask, ExportBoundary(branch: 0, version: 0, token: None), a, send,
+            complain)
     }
     Error(Exit(status: 2u8))
 }

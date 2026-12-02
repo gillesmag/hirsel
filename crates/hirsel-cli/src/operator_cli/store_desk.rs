@@ -1,10 +1,13 @@
-//! `store inspect`, `stats`, `rows` and `diff` (STORE-SPEC §15.9). A Directory SOURCE at
+//! `store inspect`, `stats`, `rows`, `diff` and `export` (STORE-SPEC §15.9). A Directory SOURCE at
 //! `latest` is read by the `store_desk` helper through a read-only descriptor, and
 //! `group:NAME[@INCARNATION]` through the group's host (`store_served`), which has only
 //! `latest`. Every other read resolves a selector at an archive, so it runs in
 //! `archive_tool` under the archive's read credential, with a scratch directory this driver
 //! creates and removes.
 use super::{archive::Archive, pitr::selector, store_process};
+#[path = "store_export.rs"]
+mod export;
+use export::{Export, ExportOptions, Sink};
 use hirsel_cli_args::{Request, StoreOption as O};
 use std::{
     fs::{File, OpenOptions},
@@ -41,6 +44,9 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         "diff" => {
             "store diff SOURCE --from SELECTOR --to SELECTOR [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]"
         }
+        "export" => {
+            "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]"
+        }
         _ => {
             "store stats SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE]"
         }
@@ -50,11 +56,13 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         ("rows", [collection]) => Some(collection.clone()),
         ("diff", [collection]) => Some(collection.clone()),
         ("diff" | "inspect" | "stats", []) => None,
+        ("export", _) => None,
         _ => return Err(misuse()),
     };
     let (mut at, mut from, mut to, mut paired) = (None, None, None, None);
     let (mut kind, mut explain, mut json) = (None, false, false);
     let (mut state, mut context) = (None, None);
+    let mut export_options = ExportOptions::default();
     let mut flags: Vec<String> = Vec::new();
     for option in invocation.options {
         let (flag, value) = match option {
@@ -82,8 +90,20 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
                 explain = true;
                 continue;
             }
-            O::Json if verb == "diff" => {
+            O::Json if matches!(verb, "diff" | "export") => {
                 json = true;
+                continue;
+            }
+            O::DeskFormat(format) => {
+                export_options.format = Some(format);
+                continue;
+            }
+            O::DeskOut(path) => {
+                export_options.out = Some(path);
+                continue;
+            }
+            O::DeskSince(path) => {
+                export_options.since = Some(path);
                 continue;
             }
             O::HostState(dir) => {
@@ -108,6 +128,12 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     let Some(source) = invocation.positional.as_deref() else {
         return Err(misuse());
     };
+    let export = if verb == "export" {
+        Some(Export::new(export_options, invocation.arguments, json)?)
+    } else {
+        None
+    };
+    let incremental = export.as_ref().is_some_and(Export::incremental);
     let selectors = if verb == "diff" {
         let (Some(from), Some(to)) = (from, to) else {
             return Err(misuse());
@@ -128,6 +154,8 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         tail.push(kind.unwrap_or_else(|| "-".to_owned()));
         tail.push(u8::from(explain).to_string());
         tail.push(u8::from(json).to_string());
+    } else if let Some(export) = &export {
+        tail.extend(export.operands());
     } else {
         tail.extend(collection);
         tail.extend(flags);
@@ -164,12 +192,23 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         if verb == "diff" || paired.is_some() {
             return Err(misuse());
         }
-        if selectors[0][0] != "latest" {
+        if selectors[0][0] != "latest" || incremental {
             eprintln!("hirsel store: refused: NoArchive");
             return Ok(1);
         }
         let mut argv = vec![format!("served-{verb}")];
         argv.extend(tail);
+        if let Some(export) = export {
+            let mut sink = Sink::new(export)?;
+            let status = super::store_served::run_with_output(
+                written,
+                state.as_deref(),
+                context.as_deref(),
+                &argv,
+                |tag, body| sink.record(tag, body),
+            )?;
+            return sink.finish(status);
+        }
         return super::store_served::run(written, state.as_deref(), context.as_deref(), &argv);
     }
     if state.is_some() || context.is_some() {
@@ -183,13 +222,11 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     };
     let directory = !source.starts_with('@');
     let latest = selectors.iter().all(|words| words[0] == "latest");
-    if directory && latest {
+    if directory && latest && !incremental {
         let dir = open_dir(source)?;
-        let status = store_process::desk_command(&dir)?
-            .arg(verb)
-            .args(&tail)
-            .status()?;
-        return Ok(status.code().unwrap_or(1));
+        let mut command = store_process::desk_command(&dir)?;
+        command.arg(verb).args(&tail);
+        return export::run_helper(command, export);
     }
     let Some(descriptor) = descriptor else {
         eprintln!("hirsel store: refused: NoArchive");
@@ -211,8 +248,8 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     for words in &selectors {
         command.args(words);
     }
-    let status = command.args(&tail).status()?;
-    Ok(status.code().unwrap_or(1))
+    command.args(&tail);
+    export::run_helper(command, export)
 }
 
 fn open_dir(path: &str) -> std::io::Result<File> {

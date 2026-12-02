@@ -15,6 +15,13 @@ source = "via:hirsel.ai/certs@1"
 edges = ["std@1"]
 
 [[package]]
+id = "hirsel.ai/analytics@1"
+version = "1.0.0"
+root = "sha256:1c428646fbfff8822b49e2c90a1d08ac82edcd45cba9597f3cb3e3db3d2f9ab5"
+source = "git:https://github.com/hirsel-lang/analytics#e7992f61d67825c2ad0599ac33202f6f1d55453d"
+edges = ["hirsel.ai/s3@1", "std@1"]
+
+[[package]]
 id = "hirsel.ai/certs@1"
 version = "1.0.0"
 root = "sha256:76815411358d69ab61980c1225f63a603ae3ff3a224c22e5ea2e1f14afb01053"
@@ -254,7 +261,7 @@ edges = ["std@1", "store@1"]
 id = "platform@1"
 version = "1.0.0"
 source = "member:platform"
-edges = ["hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
+edges = ["hirsel.ai/analytics@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "replay@1"
