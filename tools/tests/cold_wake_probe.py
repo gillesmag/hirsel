@@ -70,9 +70,7 @@ def measure(hirsel, idle_ms, work):
     state.mkdir(mode=0o700)
     pin = work / "context.hcfg"
     addr = address()
-    launcher = [hirsel, "launcher", "--control", state / "launcher.sock", "--state", state,
-                "--set", "host.lifecycle=leader", "--operator-listen", state / "operator.sock",
-                "--admission", "tools/tests/fixtures/host-admission.hcfg", "--set", "host.max_places=4"]
+    launcher = [hirsel, "dev", "launcher", "--control", state / "launcher.sock", "--state", state, "--operator-listen", state / "operator.sock", "--set", "host.max_places=4"]
     if idle_ms is not None:
         launcher.extend(["--set", f"host.idle_ms={idle_ms}"])
     with process(launcher, env, state / "operator.sock") as host:

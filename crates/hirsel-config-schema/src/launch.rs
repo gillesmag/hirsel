@@ -127,8 +127,8 @@ pub const MAX_PLACES: Number = Number {
     unit: "Places",
     min: 1,
     max: u64::MAX,
-    default: None,
-    omitted: "Required for platform host startup.",
+    default: Some(64),
+    omitted: "",
     effect: "Limits how many Places can be live. Every start also needs the tenant and host reservations.",
 };
 pub const IDLE: Number = Number {
@@ -597,40 +597,44 @@ pub const SCHEMA_DEPTH: Number = Number {
     effect: "The source lowerer refuses a traversal beyond this depth before constructing the witness.",
 };
 const ADDRESSABLE_MAX: u64 = usize::MAX as u64;
-const ADMISSION_REQUIRED: &str = "Required in the launcher's admission file. New admissions use the envelope. Admitted releases keep their assembly records.";
 pub const ADMISSION_RECIPE: Number = Number {
     key: "admission.recipe_bytes",
     unit: "bytes",
     min: 1,
     max: ADDRESSABLE_MAX,
-    default: None,
-    omitted: ADMISSION_REQUIRED,
+    default: Some(16 << 20),
+    omitted: "",
     effect: "Bounds the encoded release recipe of one admission.",
 };
 pub const ADMISSION_CLOSURE: Number = Number {
+    default: Some(196_608),
     key: "admission.closure_objects",
     unit: "objects",
     effect: "Bounds the members of one release closure besides its root and fixes the outstanding object-count reservation.",
     ..ADMISSION_RECIPE
 };
 pub const ADMISSION_OBJECT: Number = Number {
+    default: Some(512 << 20),
     key: "admission.object_bytes",
     max: u64::MAX,
     effect: "Bounds the bytes of one uploaded closure bundle.",
     ..ADMISSION_RECIPE
 };
 pub const ADMISSION_DECODED: Number = Number {
+    default: Some(2 << 30),
     key: "admission.decoded_bytes",
     effect: "Bounds the bytes the admission decoder allocates for one release.",
     ..ADMISSION_RECIPE
 };
 pub const ADMISSION_MEMBERS: Number = Number {
+    default: Some(65_536),
     key: "admission.members",
     unit: "groups",
     effect: "Bounds the groups of one release recipe.",
     ..ADMISSION_RECIPE
 };
 pub const ADMISSION_EDGES: Number = Number {
+    default: Some(4 << 20),
     key: "admission.edges",
     unit: "references",
     effect: "Bounds the decoded reference slots of one release.",
@@ -709,7 +713,6 @@ pub const NUMERIC: &[Number] = &[
     WORKER_SILENCE,
 ];
 pub const RECORDING: &str = "build.recording";
-pub const LIFECYCLE: &str = "host.lifecycle";
 pub const FLEET_LISTEN: &str = "host.fleet.listen";
 pub const BUCKET_ACCESS: &str = "host.bucket.access";
 pub const BUCKET_KEY: &str = "host.bucket.key";
@@ -774,7 +777,7 @@ pub fn reference() -> String {
         writeln!(out, "\n\n{}", setting.effect).unwrap();
     }
     writeln!(out, "\n<a id=\"build-recording\"></a>\n\n## `{RECORDING}`\n\nAccepts a boolean and defaults to false. Binds when building an executable from source or from a recipe. True requires a recording runtime and does not activate a tape. Emitting a recipe or static library refuses true.").unwrap();
-    writeln!(out, "\n<a id=\"host-lifecycle\"></a>\n\n## `{LIFECYCLE}`\n\nAccepts `managed` or `leader` at launcher startup. An explicit choice is required. Platforms without cgroups require leader. Managed requires delegated cgroup v2.").unwrap();
+    writeln!(out, "\n<a id=\"host-control-listen\"></a>\n\n## `host.control_listen`\n\nThe UDP address of the local Fleet controller. Defaults to `127.0.0.1:7443`.").unwrap();
     writeln!(out, "\n<a id=\"host-fleet-listen\"></a>\n\n## `{FLEET_LISTEN}`\n\nAccepts an `IP:PORT` at launcher startup and has no default. Binds only with an operator socket. On an enrolled host the launcher runs the Fleet link helper `fleet_link` on this UDP address; without it the host runs no link endpoint.").unwrap();
     writeln!(out, "\n<a id=\"host-bucket-credentials\"></a>\n\n## `host.bucket` credentials\n\n`{BUCKET_ACCESS}` and `{BUCKET_KEY}` name the static access key ID and Secret source for a Fleet seat. `{BUCKET_CRED}` names a refreshable Cred source. Neither form has a default, and host startup refuses a partial pair or both forms together. The catalog refuses a bucket-backed order with `NoCredentials` before recording its generation.").unwrap();
     out

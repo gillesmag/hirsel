@@ -351,14 +351,11 @@ Additional CLI commands cover package workflows (`add`, `update`, `audit`, `lock
 `pack`, `publish`<!-- doc-ref: planned -->, `--locked`, `--offline`, `--frozen`; [Packages](spec/packages.md)), inspection and
 profiling (`inspect`, `prof`, `explain primer`; [Profiling](spec/profiling.md)), resident builds
 (`serve`, `--resident`), SDK generation and RPC calls (`sdk ts`, `sdk json`, `sdk swift`,
-`call`), and platform hosting (`host`, `launcher`, `deploy`, `op decide`,
+`call`), and platform hosting (`up`, `launcher`, `deploy`, `op decide`,
 `manifest show`; [Launch](spec/launch.md), [CLI](spec/cli.md)).
 
-Use `hirsel host --state DIR --admission FILE --set host.max_places=N --set host.lifecycle=MODE`
-on Linux. [`host.max_places`](launch-settings.md#host-max-places) and
-[`host.lifecycle`](launch-settings.md#host-lifecycle) are required: `managed` requires a delegated
-cgroup v2 subtree, and `leader` tracks direct children using pidfds. Startup accepts
-[`host.idle_ms`](launch-settings.md#host-idle-ms).
+Run `sudo hirsel up` from a complete installation on a systemd host. Set optional
+[host bounds](launch-settings.md#host-max-places) in `/etc/hirsel/host.hcfg`.
 The launcher starts the `platform_main` image embedded in the released executable.
 [Host startup](spec/launch.md#starting-the-host) describes direct launcher use.
 

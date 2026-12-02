@@ -213,7 +213,7 @@ binding inside the loaded image. Every text offset names a function start.
 ## PACK-3: The `Compiler` service
 
 Compilation always runs outside the pack host, in a **worker process** the service starts
-for that compile. `hirsel host`<!-- doc-ref: planned --> supervises a local service; a
+for that compile. The host started by `hirsel up` supervises a local service; a
 fleet worker may be configured with a shared builder on the same machine instead. A
 program sees one `Compiler` capability either way.
 

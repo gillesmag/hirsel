@@ -92,11 +92,10 @@ fn cold_class_children_through_place_route() {
 
     let launcher = LauncherGuard(
         Command::new(input("HIRSEL_COMPILER_WORKER"))
-            .args(["launcher", "--control"])
+            .args(["dev", "launcher", "--control"])
             .arg(&control)
             .arg("--state")
             .arg(&state)
-            .args(["--set", "host.lifecycle=leader"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

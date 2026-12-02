@@ -165,9 +165,8 @@ def stop_places(launcher):
 
 @contextmanager
 def host(compiler, state, log_path, *, measured=False, places=PLACES, idle_ms=HOST_IDLE_MS):
-    command = [compiler, "host", "--state", state, '--set', f"host.max_places={places}",
-               '--set', f"host.idle_ms={idle_ms}", '--set', 'host.lifecycle=leader',
-               "--admission", ROOT / "tools/tests/fixtures/host-admission.hcfg"]
+    command = [compiler, 'dev', 'launcher', '--control', str(state / 'launcher.sock'), '--operator-listen', str(state / 'operator.sock'), '--state', state, '--set', f"host.max_places={places}",
+               '--set', f"host.idle_ms={idle_ms}"]
     names = ("hirsel",)
     if measured and in_timing_slice():
         command = scoped_command(command, memory_bytes=2 << 30)

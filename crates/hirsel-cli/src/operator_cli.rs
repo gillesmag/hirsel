@@ -1,5 +1,5 @@
 //! The operator's commands (launch.md "Starting the host" and "The operator socket"):
-//! `hirsel host` runs the launcher with the installed platform host, `hirsel op decide` and
+//! `hirsel host run` runs the launcher with the installed platform host, `hirsel op decide` and
 //! `hirsel deploy` drive one exchange each on `STATE/operator.sock`, and `hirsel tape replay
 //! --state` resolves a recording's pin through the host or, with no host, the offline pin
 //! reader.
@@ -86,27 +86,22 @@ pub(crate) fn host(
     compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<HostOption>,
 ) -> Result<std::convert::Infallible, Error> {
-    if invocation.positional.is_some() || !invocation.arguments.is_empty() {
-        return Err(
-            "host takes no recipe or arguments; create groups with hirsel deploy --create".into(),
-        );
-    }
-    let mut state = None;
+    let state = PathBuf::from(crate::launcher::up::STATE);
     let mut options = Vec::new();
+    let mut explicit_settings = false;
     for option in invocation.options {
-        let forwarded = match option {
-            HostOption::HostState(value) => {
-                state = Some(PathBuf::from(value));
-                continue;
-            }
+        options.push(match option {
             HostOption::Setting(value) => LauncherOption::Setting(value),
-            HostOption::Admission(value) => LauncherOption::Admission(value),
-            HostOption::EdgeHttps(value) => LauncherOption::EdgeHttps(value),
-            HostOption::EdgeHttp(value) => LauncherOption::EdgeHttp(value),
-        };
-        options.push(forwarded);
+            HostOption::SettingsFile(value) => {
+                explicit_settings = true;
+                LauncherOption::SettingsFile(value)
+            }
+        });
     }
-    let state = state.ok_or("host requires --state DIR")?;
+    let default = Path::new("/etc/hirsel/host.hcfg");
+    if !explicit_settings && default.try_exists()? {
+        options.push(LauncherOption::SettingsFile(default.display().to_string()));
+    }
     let path = |name: &str| state.join(name).to_string_lossy().into_owned();
     options.extend([
         LauncherOption::HostState(state.to_string_lossy().into_owned()),

@@ -82,8 +82,6 @@ flags! {
     HostState ["--state"] "DIR" => "Private host state directory; the operator socket is STATE/operator.sock.";
     OperatorListen ["--operator-listen"] "SOCKET" => "Operator socket the platform host accepts deploys on.";
     PlatformHost ["--platform-host"] "FILE" => "Use this platform host executable instead of the embedded host.";
-    EdgeHttps ["--edge-https"] "ADDRESS:PORT" => "Bind the host's public TLS listener (443) here and give it to the ingress.";
-    EdgeHttp ["--edge-http"] "ADDRESS:PORT" => "Bind the host's public HTTP listener (80) here and give it to the ingress; alone, it serves the routes in plain HTTP behind a TLS-terminating upstream.";
     ReleaseManifest ["--manifest"] "PATH" => "Write a release manifest from an empty-list preview.";
     Url ["--url"] "URL" => "The running server's ws:// or wss:// address.";
     CallStream ["--stream"] "32-HEX" => "Send at position zero on this saved stream ID, or with --each at each line's position; resends are answered from the Store until retention removes the stream.";
@@ -251,7 +249,6 @@ flags! {
     Lib ["--lib"] => "Create lib.hirsel and a runnable main that exercises it.";
     DevMember ["--member"] "NAME" => "Run this workspace dev member. Repeat to select multiple Places.";
     Place ["--place"] => "Create a Runner Place with a local issuer, blobs, and a browser client.";
-    Admission ["--admission"] "FILE" => "Admission envelope the host declares for uploaded releases.";
     Link ["--link"] => "Bind a loopback byte relay for hirsel dev on an OS-assigned port.";
     SourceDir ["--source"] "DIR" => "Deploy the source tree under DIR, sent by content: the host compiles it. The positional names the package within DIR. Default \".\".";
     Coverage ["--coverage"] => "Report the function entries and source arms the selected tests reached.";

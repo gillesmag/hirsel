@@ -58,12 +58,17 @@ if sys.argv[1] == "ctl":
         sys.exit(64)
 assert sys.argv[1] == "ingress"
 parent = os.getppid()
-assert os.environ["HIRSEL_INGRESS"] == f"{parent}:3:4:6"
+assert os.environ["HIRSEL_INGRESS"] == f"{parent}:3:4:5:6:7"
 rights = socket.socket(fileno=3)
 challenge = rights.recv(64)
 assert len(challenge) == 22 and struct.unpack("<I", challenge[2:6])[0] == os.getpid()
 rights.send(b"\x01\x03" + challenge[2:])
 http = socket.socket(fileno=6)
+https = socket.socket(fileno=5)
+quic = socket.socket(fileno=7)
+assert http.getsockname() != https.getsockname() == quic.getsockname()
+assert https.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 1
+assert quic.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_DGRAM
 with socket.create_connection(http.getsockname()) as client:
     client.sendall(b"http")
     peer, _ = http.accept()
@@ -77,32 +82,27 @@ with socket.socket(socket.AF_UNIX) as ctl:
     )
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let admission = dir.path().join("admission");
-    std::fs::write(&admission, r#"host_v1.Admission(recipe_bytes: 16777216, closure_objects: 196608,
-            object_bytes: 536870912, decoded_bytes: 2147483648, members: 65536, edges: 4194304,
-            host: Some(Host(telemetry: Some(TelemetrySettings(endpoint: Some("http://127.0.0.1:1"),
-            unit_sinks: Some(3), tied_sinks: Some(2), ring_bytes: Some(4096), open_spans: Some(8), cells: Some(4))))))"#).unwrap();
-    let driver = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let settings = dir.path().join("host.hcfg");
+    std::fs::write(&settings, r#"host_v1.Host(max_places: Some(4),
+            telemetry: Some(TelemetrySettings(endpoint: Some("http://127.0.0.1:1"),
+            unit_sinks: Some(3), tied_sinks: Some(2), ring_bytes: Some(4096), open_spans: Some(8), cells: Some(4))))"#).unwrap();
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let driver = manifest
         .join("../..")
         .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
-    let out = Command::new(driver)
-        .args([
-            "launcher",
-            "--edge-http",
-            "127.0.0.1:0",
-            "--set",
-            "host.lifecycle=leader",
-            "--set",
-            "host.max_places=4",
-        ])
+    let out = Command::new("python3")
+        .arg(manifest.join("src/launcher/fixtures/socket_activation.py"))
+        .args(["127.0.0.1", "0", "0"])
+        .arg(driver)
+        .args(["dev", "launcher"])
         .arg("--state")
         .arg(&state)
         .arg("--control")
         .arg(state.join("launcher.sock"))
         .arg("--operator-listen")
         .arg(state.join("operator.sock"))
-        .arg("--admission")
-        .arg(admission)
+        .arg("--settings")
+        .arg(settings)
         .arg("--platform-host")
         .arg(program)
         .output()

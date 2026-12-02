@@ -1504,7 +1504,7 @@ receipt names the active generation, which a newer save's cycle replaces (rule 4
 This section specifies how many programs from many authors are run on one machine. It was
 ratified as Agent Platform 2027, Topics 2 and 3 (2026-11-22). The launcher is built as
 `hirsel launcher` ("The launcher" below says which of its parts), and the platform host
-and its catalog as the store package's `platform` and `platform_main` modules. `hirsel host`
+and its catalog as the store package's `platform` and `platform_main` modules. `hirsel up`
 starts the pair, and `hirsel deploy --spec SPEC --create`, `hirsel deploy` and `hirsel tape replay --state` are its
 operator clients ("The operator CLI" below). The cold-place wake contract they rely on is
 RUNNER-SPEC §14.
@@ -1664,19 +1664,24 @@ refused with the quota it exceeds. The host never evicts a live group to admit a
 
 ### Starting the host
 
-`hirsel launcher --state S --control S/launcher.sock --set host.lifecycle=MODE
---operator-listen S/operator.sock --admission FILE --set host.max_places=N`
-starts the platform host as its first and only bootstrap child. This mode requires
-`--admission` and [`host.max_places`](../launch-settings.md#host-max-places).
-The host startup accepts [`host.idle_ms`](../launch-settings.md#host-idle-ms) for
-passivation. The launcher requires [`host.lifecycle`](../launch-settings.md#host-lifecycle)
-on every platform. Reopening a catalog refuses a live-group limit below its durable Dirty count.
+Run `sudo hirsel up` from an installed release on a Linux systemd host. The installer
+creates the persistent service account `hirsel` and installs `hirsel.service` with
+`Delegate=yes`. Its socket units retain TCP 80, TCP 443 and UDP 443. The service runs
+`hirsel host run` with an empty capability bounding set. It checks the activation PID,
+socket names, protocol, listening state and bound addresses before passing the sockets to
+ingress. Startup exercises managed child creation in the delegated cgroup under the
+service account's security profile. A failed probe identifies the operation that failed.
+Systemd completes startup after the catalog and the local Fleet controller answer.
+
+The launcher reads optional overrides from `/etc/hirsel/host.hcfg` (type `host_v1.Host`).
+The [launch settings](../launch-settings.md) specify bounds including `host.max_places`
+and `host.idle_ms`. Reopening a catalog refuses a live-group limit below its durable Dirty count.
 The host pages its group catalog by [`host.operator.workload_page`](../launch-settings.md#host-operator-workload-page).
 It retains [`host.operator.event_retention`](../launch-settings.md#host-operator-event-retention) lifecycle events
 and returns up to [`host.operator.event_page`](../launch-settings.md#host-operator-event-page) matching events per page.
 A cursor older than retained history receives the oldest available position and a gap.
-The launcher binds both sockets
-mode 0600 and creates `S/catalog`. The released `hirsel` executable embeds the native
+The service uses `/var/lib/hirsel` as its state directory `S`. The launcher binds
+`S/launcher.sock` and `S/operator.sock` with mode 0600 and creates `S/catalog`. The released `hirsel` executable embeds the native
 `platform_main` image in an ELF section on Linux and a signed Mach-O section on macOS.
 The launcher stages that image in a private temporary directory for its lifetime and
 starts it with working directory S and the program-visible argv
@@ -1694,15 +1699,12 @@ resolver on descriptor 4.
 Nothing in the host changes its working directory. A missing host image ends the launcher
 with status 74.
 
-**The admission envelope.** FILE declares the published-release admission bounds
-[`recipe_bytes`](../launch-settings.md#admission-recipe-bytes), [`closure_objects`](../launch-settings.md#admission-closure-objects), [`object_bytes`](../launch-settings.md#admission-object-bytes), [`decoded_bytes`](../launch-settings.md#admission-decoded-bytes), [`members`](../launch-settings.md#admission-members) and [`edges`](../launch-settings.md#admission-edges)
-as required fields of a `host_v1.Admission` document. `closure_objects` also fixes the redundant
-object-count reservation, while the decoder keeps its own hard nesting ceiling. The
-launcher refuses a missing, repeated or unknown key. Before it opens the operator socket
-it writes the effective envelope to `S/admission`, so an attested publisher reads the
-host's bounds before upload; the operator CLI uses that file for its local recipe read and
-object exchange. The optional `host: Some(Host(...))` record supplies the host settings at startup.
-The same key in FILE and on the command line refuses, even for equal values.
+**The admission envelope.** The launcher binds the six `admission.*` settings from
+compiled defaults, optional fields of `Host.admission`, or CLI assignments.
+A field set twice refuses startup. `closure_objects` also fixes the outstanding
+object-count reservation. The decoder bounds nesting independently.
+The launcher publishes its effective bounds in `S/admission` before opening the
+operator socket. An attested publisher reads them before uploading a release.
 The envelope governs new admissions. Previously admitted releases keep
 their assembly records and can still start, replay, or be collected after a grant changes.
 
@@ -1877,11 +1879,9 @@ a recording image through `Approvals.recording`. Admission refuses a foreign cal
 
 ### The operator CLI
 
-`hirsel host --state S --admission FILE --set host.max_places=N --set host.lifecycle=MODE
-[--set host.idle_ms=M]` runs the launcher of "Starting the host" with `--control S/launcher.sock`,
-`--operator-listen S/operator.sock` and its embedded `platform_main` image.
-It requires `--admission`, `host.max_places` and `host.lifecycle`. macOS accepts `leader`. The state directory must be the
-operator's and mode 0700.
+The service owns `S=/var/lib/hirsel` with mode 0700. Run local operator commands
+as the `hirsel` service user. Repeating `hirsel up` preserves the state, identity and
+running service. A conflicting unit file or occupied public port refuses installation.
 
 The clients below connect to `S/operator.sock` only after checking that S is owned by their
 own UID with no group or other permission. Each prints `request <D hex>` on stderr before it
@@ -2931,8 +2931,8 @@ content-addressed: the code store, the image store and the assembly records, eac
 the hash of its own content (above). Such a file is either complete or absent after a crash,
 so keeping it is caching, not state. Its operations are these:
 
-`hirsel launcher --control SOCKET --state DIR --set host.lifecycle=MODE` serves the control
-session of RUNNER-SPEC §14.5 (`host.lifecycle` is required). It holds the launcher lock and the groups' listeners, starts
+`hirsel launcher --control SOCKET --state DIR` serves the control
+session of RUNNER-SPEC §14.5. It holds the launcher lock and the groups' listeners, starts
 children, and collects unused objects. `Bind` names the group and its listener address. An
 empty address binds no listener: a class child is bound so, from the turn that commits it,
 and its only way in is its Place route ("Front route").
@@ -3157,7 +3157,7 @@ answers with no child. The host binds the groups' addresses again and probes eve
 **One control socket.** The launcher's control socket is the platform's single
 authority boundary, as the control socket of "Authority" is. Its filesystem permission
 admits only the host's OS user. Operators and tenants reach the platform through the host,
-which decides and records each request before it asks the launcher. `hirsel host` is this
+which decides and records each request before it asks the launcher. `hirsel host run` is this
 pair: the launcher, plus the platform host it starts as its first group. `hirsel deploy --spec SPEC --create`
 and `hirsel deploy` send their requests to the host.
 
@@ -3369,10 +3369,9 @@ verified image descriptor at entry. A serving child receives its private control
 and connected Front stream (7). HTTP and SSE reach its router through host ingress. A dedicated
 raw protocol service may receive a separate listener under its declared network grants.
 
-On Linux, `--set host.lifecycle=MODE` is required; the launcher never falls back silently
-from cgroup containment to leader-only tracking. Neither mode uses a pidfile.
+The Linux service uses managed lifecycle. The development launcher tracks direct children.
 
-- **`--set host.lifecycle=managed`**: requires a delegated cgroup v2 subtree and fails startup before
+- Managed lifecycle requires a delegated cgroup v2 subtree and fails startup before
   opening stores or binding sockets if one cannot be opened (no cgroup2 mount or cgroup v2
   membership, membership outside every cgroup2 root, or a non-delegated cgroup directory).
   The launcher uses a subtree keyed by its state directory, found through
@@ -3383,12 +3382,11 @@ from cgroup containment to leader-only tracking. Neither mode uses a pidfile.
   populated, epoll waits for a population change. The launcher reports `Ended` after
   observing `populated 0`, reaping any adopted descendants and removing the cgroup. An
   explicit kill targets the whole cgroup.
-- **`--set host.lifecycle=leader`**: explicitly chooses direct-child tracking without creating or
+- `hirsel dev launcher` uses direct-child tracking without creating or
   recovering cgroups. The pidfd tracks and reaps the direct child; its descendants can
   outlive it and can keep inherited descriptors open.
 
-**macOS** (macOS slice S12). macOS has no cgroups, so the macOS launcher runs in `leader`
-mode (`host.lifecycle` must be set to `leader`; `--set host.lifecycle=managed` fails startup).
+**macOS** (macOS slice S12). macOS has no cgroups, so use the development launcher on macOS.
 It starts each child with
 `posix_spawn` in a new session (`POSIX_SPAWN_SETSID`), never with `fork`, tracks it with
 `EVFILT_PROC` registered in its kqueue before it can be reaped, and kills its process group.
@@ -3400,7 +3398,7 @@ clone is a new file, and macOS charges about 130 ms on the first exec of a file.
 `posix_spawn` fixes the environment before the child has a PID, so a raw protocol service's
 `LISTEN_PID` names the launcher, its parent (net.md, inherited listener).
 A descendant that starts its own session escapes the group kill and can outlive `Ended`.
-That is the same limit as Linux `--set host.lifecycle=leader`, stated here for operators. The
+That is the same limit as the Linux development launcher, stated here for operators. The
 cgroup inventory a successor recovers, `cgroup.kill` and the `cgroup_lifecycle` law do not
 apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux uses inotify.
 
@@ -3583,7 +3581,7 @@ first. Only a proven successful end delivers the report with `Ended`. Without
 that proof the catalog keeps the row Dirty and probes it.
 
 The image's recipe declares its Hirsel grants. The launcher runs children under its
-OS user and uses cgroups for lifecycle management in `--set host.lifecycle=managed` mode. The serving child's private endpoint
+OS user and uses cgroups for lifecycle management in managed mode. The serving child's private endpoint
 reaches only the launcher's handler for that child. Serving also gets the group's private
 staging directory for the export exchange. Prepare receives the path of the named export
 directory and syncs `PREPARED` there before it exits.
@@ -3744,7 +3742,7 @@ child of any group; `child_mode_authority`, for descriptors and the control sock
 its listener before the watch resumes. The delegated `cgroup_lifecycle` law checks
 that a successor recovers the predecessor's cgroup inventory and that an ordinary child's
 grandchild PID is gone by `Ended`, and `law_managed_lifecycle_fails_without_delegation`
-checks that `--set host.lifecycle=managed` fails startup without a delegatable cgroup v2 subtree
+checks that managed startup fails startup without a delegatable cgroup v2 subtree
 instead of falling back silently. The platform host suite
 (`platform_laws.hirsel`) also covers `collect_reservation_handoff`'s host half,
 admit-after-collect, store-identity enforcement, and drift-retry pause recovery.
@@ -3802,12 +3800,10 @@ every non-HTTP stream, and the ingress Execution is where public TLS ends.
 
 Port 80 serves two things and routes nothing: an HTTP-01 validation
 ([CERT-4](certs.md#cert-4-challenges)), and for every other request a `308` to the same
-host and target under `https`. A host whose TLS ends upstream, such as behind a
-Kubernetes Ingress, binds port 80 alone (`--edge-http` without `--edge-https`). Then port
-80 selects the HTTP group by the request's Host and path policy. An unknown
-host receives 421, including requests to a reserved Place path. A known host
-without a matching path receives 404. `--edge-https` without `--edge-http` is refused,
-because port 80 answers HTTP-01 for 443's certificates.
+host and target under `https`. When TLS ends upstream, an operator can activate only
+the named HTTP listener. Port 80 then selects the HTTP group by the request's Host and
+path policy. An unknown host receives 421, including requests to a reserved Place
+path. A known host without a matching path receives 404.
 
 Why the ingress terminates, and neither each group nor a separate product does:
 

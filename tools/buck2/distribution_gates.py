@@ -309,12 +309,11 @@ def distribution_gates(out, call, Raw, reads, slots):
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="fleet-deploy-delivery", script="tools/tests/fleet_deploy_delivery.py", host=True,
                             data=["core/tools/operator_fixture.py", "tools/tests/store_archive_server.py",
-                                  "tools/tests/fixtures/host-admission.hcfg",
                                   "tools/tests/fixtures/store-recovery-release/main.hirsel",
                                   "tools/tests/fixtures/store-recovery-release/hirsel.hcfg"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="fleet-journal", script="tools/tests/fleet_journal_law.py", host=True,
-                            data=["core/tools/operator_fixture.py", "tools/tests/fixtures/host-admission.hcfg",
+                            data=["core/tools/operator_fixture.py",
                                   "tools/tests/fleet_deploy_delivery.py", "tools/tests/store_archive_server.py",
                                   "tools/tests/fixtures/fleet-journal/main.hirsel",
                                   "tools/tests/fixtures/fleet-journal/hirsel.hcfg"],
@@ -322,12 +321,11 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_script_test", name="fleet-host-seat", script="tools/tests/fleet_deploy_delivery.py", host=True,
                             args=["--seat"],
                             data=["core/tools/operator_fixture.py", "tools/tests/store_archive_server.py",
-                                  "tools/tests/fixtures/host-admission.hcfg",
                                   "tools/tests/fixtures/fleet-seat/main.hirsel",
                                   "tools/tests/fixtures/fleet-seat/hirsel.hcfg"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="store-host-recovery", script="tools/tests/store_host_recovery.py", host=True,
-                            data=["core/tools/operator_fixture.py", "tools/tests/fixtures/host-admission.hcfg",
+                            data=["core/tools/operator_fixture.py",
                                   "tools/tests/fixtures/store-recovery-release/main.hirsel",
                                   "tools/tests/fixtures/store-recovery-release/hirsel.hcfg"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))

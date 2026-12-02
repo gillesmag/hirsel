@@ -278,15 +278,12 @@ mod tests {
             assert!(resolve(&rows).is_err(), "{rows:?}");
         }
         let file = tempfile::NamedTempFile::new().unwrap();
-        let document = "host_v1.Admission(recipe_bytes:1,closure_objects:1,object_bytes:1,decoded_bytes:1,members:1,edges:1,host:Some(Host(max_places:Some(2),lifecycle:Some(\"leader\"),operator:Some(OperatorSettings(reply_bytes:Some(127))))))";
+        let document = "host_v1.Host(max_places:Some(2),operator:Some(OperatorSettings(reply_bytes:Some(127))))";
         std::fs::write(file.path(), document).unwrap();
-        let (_, declared) =
-            crate::launcher::admit::launcher_envelope(true, Some(file.path().into())).unwrap();
-        let host = declared.unwrap();
-        assert_eq!(
-            (host.max_places, host.lifecycle.as_deref()),
-            (Some(2), Some("leader"))
-        );
+        let host =
+            hirsel_config_schema::read_file::<hirsel_config_schema::host_v1::Host>(file.path())
+                .unwrap();
+        assert_eq!(host.max_places, Some(2));
         assert_eq!(
             HostPolicy::resolve(&mut Assignments::default(), Some(&host))
                 .unwrap()

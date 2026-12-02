@@ -592,6 +592,12 @@ window:
   recorded and the controller keeps sending it. A deploy the controller refuses exits 1
   and records nothing. GROUP names a group the host already has registered; a host that
   does not know it refuses the order.
+- **Founding one host.** On first startup, `hirsel up` runs the local controller as node 1.
+  The service stores its P-256 link identity and Ed25519 assignment key under
+  `/var/lib/hirsel/identity`. Its controller records the roster in a Directory Store under
+  `/var/lib/hirsel/store`. The control Place requires no bucket on a single host.
+  `hirsel fleet status --state /var/lib/hirsel`, run as the service user, reads the
+  controller's durable membership. A restart reopens the same Store and identity.
 - **The controller process.** `hirsel fleet control --state DIR --node N --listen IP:PORT`
   runs the controller in the foreground (`fleet_control/main`, installed as
   `libexec/hirsel/fleet_control`). `DIR/store` holds the roster, the control table, the delivery

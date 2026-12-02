@@ -219,22 +219,17 @@ pub enum FleetOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostOption {
     Setting(String),
-    Admission(String),
-    HostState(String),
-    EdgeHttps(String),
-    EdgeHttp(String),
+    SettingsFile(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LauncherOption {
     Setting(String),
-    Admission(String),
+    SettingsFile(String),
     Control(String),
     HostState(String),
     OperatorListen(String),
     PlatformHost(String),
-    EdgeHttps(String),
-    EdgeHttp(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

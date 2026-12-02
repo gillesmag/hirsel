@@ -7,6 +7,7 @@
 //! endpoint notice is reported, as one ordered event stream. The launcher keeps no record
 //! that a decision reads again: what it knows of its children is in memory and reaches a
 //! new host through the inventory that answers `Hello`.
+mod activation;
 pub(crate) mod admit;
 mod admitting;
 mod bootstrap;
@@ -17,6 +18,7 @@ mod cutovers;
 mod deleting;
 pub(crate) mod dev;
 mod embedded_host;
+mod found;
 mod grants;
 #[cfg(test)]
 mod incident_law;
@@ -42,6 +44,7 @@ mod supervision;
 #[cfg(test)]
 mod supervision_laws;
 mod telemetry;
+pub(crate) mod up;
 
 pub(crate) use cgroup::Lifecycle;
 #[cfg(test)]
@@ -240,6 +243,7 @@ pub(crate) struct Launcher<I> {
     deleting: deleting::Deletions,
     /// The Fleet link helper the host starts (fleet.md FLT-10).
     link: link::Link,
+    controller: Option<found::Controller>,
     /// The platform host, when this launcher starts it; then only its process may hold the
     /// control session.
     pub(super) bootstrap: Option<bootstrap::Bootstrap>,
@@ -305,6 +309,7 @@ fn pipe() -> io::Result<(File, OwnedFd)> {
 impl<I: Images> Launcher<I> {
     /// A launcher over `state`, which it locks before it opens its objects with `open`;
     /// `state/scratch` holds each group's private scratch and export directories.
+    #[cfg(test)]
     pub(crate) fn new(
         state: &Path,
         lifecycle: Lifecycle,
@@ -325,7 +330,7 @@ impl<I: Images> Launcher<I> {
             Lifecycle::Managed if !hirsel_host_tools::CGROUPS => {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
-                    "host.lifecycle=managed requires a delegated cgroup v2 subtree",
+                    "managed launcher requires a delegated cgroup v2 subtree",
                 ));
             }
             Lifecycle::Managed => Some(delegate(state)?),
@@ -352,6 +357,7 @@ impl<I: Images> Launcher<I> {
             session: ControlSession::default(),
             admitting: None,
             cutovers: Cutovers::default(),
+            controller: None,
             link: link::Link::new(None, state.to_path_buf()),
             bootstrap: None,
             telemetry: None,
@@ -813,6 +819,15 @@ impl<I: Images> Launcher<I> {
         .min();
         let count = self.poll.wait(timeout, &mut events)?;
         let events = &events[..count];
+        if self
+            .controller
+            .as_ref()
+            .is_some_and(|c| c.watch.fired(events))
+        {
+            return Err(io::Error::other(
+                "Fleet controller exited; inspect its service log",
+            ));
+        }
         if let Some(bootstrap) = &mut self.bootstrap {
             bootstrap.turn(&self.poll, events)?;
         }

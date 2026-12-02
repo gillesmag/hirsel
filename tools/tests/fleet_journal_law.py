@@ -102,9 +102,9 @@ def run_case(hirsel, work, interrupt_close):
         bucket.interrupted_head = None
         bucket.stop_epoch = None
         bucket.place_heads = []
-        command = [hirsel, "launcher", "--control", state / "launcher.sock", "--state", state,
-                   "--operator-listen", state / "operator.sock", "--admission", "tools/tests/fixtures/host-admission.hcfg"]
-        for setting in ("host.lifecycle=leader", "host.max_places=4", "host.idle_ms=8000",
+        command = [hirsel, "dev", "launcher", "--control", state / "launcher.sock", "--state", state,
+                   "--operator-listen", state / "operator.sock"]
+        for setting in ("host.max_places=4", "host.idle_ms=8000",
                         "host.journal=" + PLAN, "host.journal.op_ms=5000",
                         "host.journal.lanes=1,1048576", "host.journal.janitor_share=2147483648",
                         "host.bucket.access=expiry", "host.bucket.key=file:" + str(bucket_key),

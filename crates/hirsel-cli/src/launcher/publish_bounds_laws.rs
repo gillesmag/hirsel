@@ -567,7 +567,7 @@ fn open_publish_assembly_refuses_pack7_violation() {
     let control = state.join("control.sock");
     let mut launcher = LauncherProcess(
         command()
-            .args(["launcher", "--set", "host.lifecycle=leader", "--state"])
+            .args(["dev", "launcher", "--state"])
             .arg(&state)
             .arg("--control")
             .arg(&control)

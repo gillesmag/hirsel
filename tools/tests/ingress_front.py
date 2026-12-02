@@ -376,19 +376,16 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
     assert re.fullmatch('[0-9a-f]{64}', recipe), recipe
 
     launcher_cmd = [
-        str(hirsel), 'launcher',
+        str(hirsel), 'dev', 'launcher',
         '--control', str(state / 'launcher.sock'),
         '--state', str(state),
-        '--set', 'host.lifecycle=leader',
         '--operator-listen', str(state / 'operator.sock'),
-        '--admission', str(ROOT / 'tools/tests/fixtures/host-admission.hcfg'),
         '--set', 'host.max_places=4',
         '--set', 'host.idle_ms=60000',
         '--platform-host', str(host_bin),
-        '--edge-https', '127.0.0.1:443',
-        '--edge-http', '127.0.0.1:80',
     ]
-    launcher = subprocess.Popen(launcher_cmd, cwd=ROOT, env=env)
+    activate = ROOT / 'crates/hirsel-cli/src/launcher/fixtures/socket_activation.py'
+    launcher = subprocess.Popen([sys.executable, activate, '127.0.0.1', '80', '443', *launcher_cmd], cwd=ROOT, env=env)
     catalog_stopped = False
     catalog_pid = None
     try:

@@ -31,13 +31,13 @@ pub(super) fn delegated(state: &Path) -> io::Result<PathBuf> {
     let cgroup = hirsel_host_tools::cgroup_membership(None).map_err(|error| {
         io::Error::new(
             error.kind(),
-            format!("host.lifecycle=managed requires a delegated cgroup v2 subtree: {error}"),
+            format!("managed launcher requires a delegated cgroup v2 subtree: {error}"),
         )
     })?;
     let mountinfo = hirsel_host_tools::mountinfo().map_err(|error| {
         io::Error::new(
             error.kind(),
-            format!("host.lifecycle=managed requires a delegated cgroup v2 subtree: {error}"),
+            format!("managed launcher requires a delegated cgroup v2 subtree: {error}"),
         )
     })?;
     delegated_from(&mountinfo, &cgroup, state)
@@ -47,7 +47,7 @@ fn delegated_from(mountinfo: &str, cgroup: &str, state: &Path) -> io::Result<Pat
     let parent = resolve(mountinfo, cgroup).map_err(|error| {
         io::Error::new(
             error.kind(),
-            format!("host.lifecycle=managed requires a delegated cgroup v2 subtree: {error}"),
+            format!("managed launcher requires a delegated cgroup v2 subtree: {error}"),
         )
     })?;
     let state = fs::canonicalize(state)?;
@@ -59,7 +59,7 @@ fn delegated_from(mountinfo: &str, cgroup: &str, state: &Path) -> io::Result<Pat
         Err(error) => Err(io::Error::new(
             error.kind(),
             format!(
-                "host.lifecycle=managed requires a delegated cgroup v2 subtree at {}: {error}",
+                "managed launcher requires a delegated cgroup v2 subtree at {}: {error}",
                 parent.display()
             ),
         )),
@@ -296,10 +296,10 @@ mod laws {
         );
     }
 
-    /// `host.lifecycle=managed` fails startup with the stated error when a delegatable
+    /// `managed launcher` fails startup with the stated error when a delegatable
     /// cgroup v2 subtree cannot be opened (no cgroup2 mount, missing or read-only
     /// directory), instead of falling back silently to leader-only tracking.
-    /// `host.lifecycle=leader` succeeds without probing cgroups.
+    /// `development launcher` succeeds without probing cgroups.
     #[test]
     fn law_managed_lifecycle_fails_without_delegation() {
         use super::super::{Image, Images, Launcher, Lifecycle};
@@ -349,8 +349,7 @@ mod laws {
             );
             let message = error.to_string();
             assert!(
-                message.contains("host.lifecycle=managed")
-                    && message.contains("delegated cgroup v2"),
+                message.contains("managed launcher") && message.contains("delegated cgroup v2"),
                 "unexpected error: {message}"
             );
         };

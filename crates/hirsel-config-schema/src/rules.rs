@@ -10,7 +10,7 @@ pub const MODULES: &[(&str, &[&str], bool)] = &[
     (
         "host_v1",
         &[
-            "Admission",
+            "Host",
             "Group",
             "Decision",
             "Network",

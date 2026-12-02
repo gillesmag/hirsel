@@ -3,6 +3,14 @@
 Run `hirsel help` for the command catalog. Use `hirsel help <command>` for
 the options accepted by a command.
 
+## Install a host
+
+`sudo hirsel up` installs and starts the system service. The command can be repeated after
+a successful install or an interrupted start. It returns success after systemd starts and
+enables the host. The host reads `/etc/hirsel/host.hcfg` if present.
+The service account owns the local operator socket in `/var/lib/hirsel`.
+See [Starting the host](launch.md#starting-the-host).
+
 ## Calling Place entries
 
 `hirsel call [SERVER] --url URL -- ENTRY [--FLAG VALUE...]`

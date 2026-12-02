@@ -261,9 +261,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
     fleet_key = assignment_key(control / "identity")
     host_pin = link_identity(state / "fleet", "host")
     control_addr, host_addr, group_addr, api_addr = address(), address(), address(), address()
-    launcher = [hirsel, "launcher", "--control", state / "launcher.sock", "--state", state,
-                "--set", "host.lifecycle=leader", "--operator-listen", state / "operator.sock",
-                "--admission", "tools/tests/fixtures/host-admission.hcfg", "--set", "host.max_places=4",
+    launcher = [hirsel, "dev", "launcher", "--control", state / "launcher.sock", "--state", state, "--operator-listen", state / "operator.sock", "--set", "host.max_places=4",
                 "--set", "host.idle_ms=2000", "--set", f"host.fleet.listen={host_addr}"]
     control_env = env.copy()
     if objects is not None:

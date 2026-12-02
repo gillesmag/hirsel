@@ -278,8 +278,14 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "manifest show", "manifest show PATH", "Print a release manifest.";
         Simple(NoOption), One: HELP;
-    "host", "host --state DIR --admission FILE --set host.max_places=N --set host.lifecycle=MODE [--edge-http ADDRESS:PORT [--edge-https ADDRESS:PORT]]", "Run the launcher and the installed platform host on STATE.";
-        Host(HostOption), One: Setting as Repeatable, HostState, HELP, Admission, EdgeHttps, EdgeHttp;
+    "up", "up", "Install and start the system host and its local Fleet controller.";
+        Simple(NoOption), None: HELP;
+    "host", "host <command>", "Manage a Hirsel host.";
+        Simple(NoOption), Namespace: HELP;
+    "host run", "host run [--settings FILE] [--set KEY=VALUE]", "Run the installed system service with its activated sockets.";
+        Host(HostOption), None: Setting as Repeatable, SettingsFile as Once, HELP;
+    "host ready", "host ready", "Wait for the system service's catalog and Fleet controller.";
+        Simple(NoOption), None: HELP;
     "host adopt", "host adopt @RESTORE.json --as GROUP.hcfg [--assembly HEX] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";
         [Deploy] Adopt(AdoptOption), One: HELP, AdoptSpec as Once, AdoptAssembly as Once, Plan as Once, Wait as Once, Context as Once, RequestId as Once, Json as Once;
     "host retire", "host retire --group NAME@INCARNATION [--delete-store] [--plan] [--context NAME|/FILE] [--json]", "Propose retiring this exact incarnation, keeping its store unless --delete-store is given.";
@@ -288,9 +294,10 @@ commands! {
         [Node] Observe(ObserveOption), None: HELP, Context as Once, Json as Once;
     "host enroll", "host enroll NODE --seed SEED [--context NAME|/FILE] [--json]", "Record the node ID the Fleet enrolled this host as and pin its join seed: the Fleet's assignment key and bucket coordinates.";
         [NodeEnroll] Observe(ObserveOption), One: HELP, FleetSeed as Once, Context as Once, Json as Once;
-    "launcher", "launcher --control SOCKET --state DIR --set host.lifecycle=MODE [--operator-listen SOCKET --admission FILE --set host.max_places=N [--platform-host FILE] [--edge-http ADDRESS:PORT [--edge-https ADDRESS:PORT]]]", "Hold the groups' listeners and start their children for the platform host.";
-        Launcher(LauncherOption), One: Setting as Repeatable,
-            Control, HostState, OperatorListen, PlatformHost, HELP, Admission, EdgeHttps, EdgeHttp;
+    "dev launcher", "dev launcher --control SOCKET --state DIR [--operator-listen SOCKET] [--platform-host FILE] [--settings FILE] [--set KEY=VALUE]", "Run a development launcher with direct-child tracking.";
+        Launcher(LauncherOption), None: Setting as Repeatable, Control, HostState, OperatorListen, PlatformHost, SettingsFile as Once, HELP;
+    "launcher", "launcher --control SOCKET --state DIR [--operator-listen SOCKET] [--platform-host FILE] [--settings FILE] [--set KEY=VALUE]", "Hold the groups' listeners and start their children under a delegated cgroup.";
+        Launcher(LauncherOption), None: Setting as Repeatable, Control, HostState, OperatorListen, PlatformHost, SettingsFile as Once, HELP;
     "launcher run", "launcher run IMAGE [-- arguments...]", "Run a built Hirsel executable with its declared host services.";
         Simple(NoOption), Tail: HELP;
     "rollback", "rollback ACTIVATION --group NAME[@INCARNATION] --spec SPEC [--context NAME|/FILE] [--plan] [--wait[=DURATION]] [--request-id D] [--json]", "Deploy a retained release to its current group.";

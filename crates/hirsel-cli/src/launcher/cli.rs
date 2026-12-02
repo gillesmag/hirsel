@@ -13,16 +13,6 @@ use super::{Launcher, STAGING_BYTES, private_dir};
 
 use crate::launch_settings as settings;
 
-fn resolve_lifecycle(value: Option<String>) -> Result<Lifecycle, Box<dyn std::error::Error>> {
-    match value.as_deref() {
-        Some("managed") if hirsel_host_tools::CGROUPS => Ok(Lifecycle::Managed),
-        Some("managed") => Err("host.lifecycle=managed requires Linux cgroups".into()),
-        Some("leader") => Ok(Lifecycle::Leader),
-        Some(_) => Err("host.lifecycle requires managed or leader".into()),
-        None => Err("host.lifecycle is required".into()),
-    }
-}
-
 /// Lock `state`, recover any child cgroups in managed mode, then serve the control
 /// session on `SOCKET`.
 pub(crate) fn run(
@@ -30,31 +20,37 @@ pub(crate) fn run(
     invocation: hirsel_cli_args::Request<hirsel_cli_args::LauncherOption>,
 ) -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     use hirsel_cli_args::LauncherOption as Opt;
-    let (mut control, mut state, mut admission_file) = (None, None, None);
+    let service = invocation.command.name == "host run";
+    let development = invocation.command.name == "dev launcher";
+    let (mut control, mut state, mut settings_file) = (None, None, None);
     let (mut operator, mut platform_host) = (None, None);
-    let (mut edge_https, mut edge_http) = (None, None);
     let mut settings = settings::Assignments::default();
     for option in invocation.options {
         match option {
             Opt::Control(value) => control = Some(PathBuf::from(value)),
-            Opt::Admission(value) => admission_file = Some(PathBuf::from(value)),
+            Opt::SettingsFile(value) => settings_file = Some(PathBuf::from(value)),
             Opt::HostState(value) => state = Some(PathBuf::from(value)),
             Opt::OperatorListen(value) => operator = Some(PathBuf::from(value)),
             Opt::PlatformHost(value) => platform_host = Some(PathBuf::from(value)),
-            Opt::EdgeHttps(value) => edge_https = Some(value),
-            Opt::EdgeHttp(value) => edge_http = Some(value),
             Opt::Setting(value) => settings.insert(&value)?,
         }
     }
     let state_arg = state.ok_or("--state DIR is required")?;
     let control = control.ok_or("--control SOCKET is required")?;
     let production = operator.is_some();
-    let (envelope, mut file) = launcher_envelope(production, admission_file)?;
-    let lifecycle = resolve_lifecycle(settings::merge(
-        settings::LIFECYCLE,
-        settings.take(settings::LIFECYCLE),
-        file.as_mut().and_then(|host| host.lifecycle.take()),
-    )?)?;
+    let mut file = settings_file
+        .as_deref()
+        .map(hirsel_config_schema::read_file::<hirsel_config_schema::host_v1::Host>)
+        .transpose()?;
+    let envelope = launcher_envelope(
+        &mut settings,
+        file.as_ref().and_then(|host| host.admission.as_ref()),
+    )?;
+    let lifecycle = if development {
+        Lifecycle::Leader
+    } else {
+        Lifecycle::Managed
+    };
     let policy = if production {
         settings::HostPolicy::resolve(&mut settings, file.as_ref())?
     } else {
@@ -68,7 +64,7 @@ pub(crate) fn run(
                 settings.number(settings::MAX_PLACES)?,
                 file.as_ref().and_then(|s| s.max_places),
             )?
-            .ok_or("host.max_places is required")?;
+            .unwrap_or_else(|| settings::MAX_PLACES.default.expect("host default"));
             settings::MAX_PLACES.check(max_places)?;
             let idle_ms = settings::merge(
                 settings::IDLE.key,
@@ -81,35 +77,13 @@ pub(crate) fn run(
         }
         _ => return Err("--platform-host requires --operator-listen".into()),
     };
-    // Bound once per host, before any child exists; the ingress gets a duplicate of each.
-    // `--edge-http` alone serves the routes in plain HTTP behind a TLS-terminating upstream;
-    // with `--edge-https` it answers HTTP-01 and redirects, so 443 never runs without it.
-    let edge = match (edge_https, edge_http) {
-        (None, None) => None,
-        (Some(_), None) => {
-            return Err("--edge-https requires --edge-http, which answers HTTP-01".into());
+    let edge = if service || std::env::var_os("LISTEN_FDS").is_some() {
+        if bootstrap_spec.is_none() {
+            return Err("public sockets require a platform host".into());
         }
-        (Some(_), Some(_)) if bootstrap_spec.is_none() => {
-            return Err("--edge-https requires --operator-listen".into());
-        }
-        (https, Some(http)) => {
-            let (https, quic) = match https {
-                Some(https_addr) => {
-                    let https = std::net::TcpListener::bind(&https_addr)
-                        .map_err(|e| format!("--edge-https {https_addr}: {e}"))?;
-                    let quic_addr = https
-                        .local_addr()
-                        .map_err(|e| format!("--edge-https {https_addr}: {e}"))?;
-                    let quic = std::net::UdpSocket::bind(quic_addr)
-                        .map_err(|e| format!("--edge-https UDP {quic_addr}: {e}"))?;
-                    (Some(https), Some(quic))
-                }
-                None => (None, None),
-            };
-            let http = std::net::TcpListener::bind(&http)
-                .map_err(|e| format!("--edge-http {http}: {e}"))?;
-            Some(super::ingress::Edge { https, http, quic })
-        }
+        Some(super::activation::take(!development)?)
+    } else {
+        None
     };
     // The Fleet link helper's UDP address (fleet.md FLT-10); the host runs the helper.
     let fleet_listen = settings::merge(
@@ -151,6 +125,15 @@ pub(crate) fn run(
     if bucket.is_some() && bootstrap_spec.is_none() {
         return Err("host.bucket requires --operator-listen".into());
     }
+    let controller_listen = if service {
+        settings::merge(
+            "host.control_listen",
+            settings.take("host.control_listen"),
+            file.as_mut().and_then(|f| f.control_listen.take()),
+        )?
+    } else {
+        None
+    };
     settings.finish()?;
     let state = private_dir(state_arg)?;
     // A host with an edge KEK runs `certs@1` from this installation's helper, on a Store
@@ -180,32 +163,43 @@ pub(crate) fn run(
         _ => None,
     };
     let mut admission = None;
-    let mut launcher = Launcher::new(&state, lifecycle, || {
-        let mut stores = Stores::open(
-            compiler,
-            &state,
-            std::time::Duration::from_secs(policy.publication_grace),
-        )?;
-        if let Some(edge) = certs.take() {
-            stores.host_edge(edge);
-        }
-        if production {
-            write_envelope(&state, &envelope, policy)?;
-        }
-        let mut opened = Admission::open(
-            compiler,
-            &state,
-            stores.records(),
-            envelope,
-            STAGING_BYTES,
-            policy,
-        )?;
-        if production {
-            opened.tree_limits = super::admit::TreeLimits::admitted();
-        }
-        admission = Some(opened);
-        Ok(stores)
-    })?;
+    let mut launcher = Launcher::new_with(
+        &state,
+        lifecycle,
+        || {
+            let mut stores = Stores::open(
+                compiler,
+                &state,
+                std::time::Duration::from_secs(policy.publication_grace),
+            )?;
+            if let Some(edge) = certs.take() {
+                stores.host_edge(edge);
+            }
+            if production {
+                write_envelope(&state, &envelope, policy)?;
+            }
+            let mut opened = Admission::open(
+                compiler,
+                &state,
+                stores.records(),
+                envelope,
+                STAGING_BYTES,
+                policy,
+            )?;
+            if production {
+                opened.tree_limits = super::admit::TreeLimits::admitted();
+            }
+            admission = Some(opened);
+            Ok(stores)
+        },
+        |state| {
+            let root = super::cgroup::delegated(state)?;
+            if service {
+                preflight_child(state, &root)?;
+            }
+            Ok(root)
+        },
+    )?;
     launcher.supervisor.bucket = bucket;
     launcher.admit_with(admission.expect("opened with the stores"))?;
     launcher.listen(bind_control(&control)?)?;
@@ -297,6 +291,14 @@ pub(crate) fn run(
             launcher.sinks(),
         ));
     }
+    if service {
+        let listen = controller_listen.as_deref().unwrap_or("127.0.0.1:7443");
+        launcher.controller = Some(super::found::Controller::start(
+            &launcher.poll,
+            &state,
+            listen,
+        )?);
+    }
     loop {
         launcher.wait_turn(None)?;
         if let Some(code) = launcher.bootstrap.as_ref().and_then(|b| b.stopped()) {
@@ -322,4 +324,23 @@ pub(crate) fn bind_control(path: &Path) -> io::Result<UnixListener> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
     Ok(listener)
+}
+
+// Exercise the same managed clone3(CLONE_PIDFD | CLONE_INTO_CGROUP), exec and
+// reap path as a workload, with the service UID and AppArmor policy in effect.
+fn preflight_child(state: &Path, root: &Path) -> io::Result<()> {
+    let directory = std::fs::File::open(root)?;
+    let command = std::process::Command::new("/usr/bin/true");
+    let child = super::spawn::start(&command, state, Vec::new(), Some(&directory), false)
+        .map_err(|error| {
+            let path = root.display();
+            let message = format!(
+                "managed clone3/exec in {path}: {error}; enable cgroup v2 delegation and permit clone3 in the service AppArmor and seccomp profiles"
+            );
+            io::Error::new(error.kind(), message)
+        })?;
+    if !super::wait_pid(child.pid())?.success() {
+        return Err(io::Error::other("managed clone3 probe child failed"));
+    }
+    Ok(())
 }

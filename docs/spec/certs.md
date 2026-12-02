@@ -461,7 +461,7 @@ through the launcher as it does any group's serving child.
 `certs.read_config` decodes the `place.certs` object into `certs.Config`. An absent
 field takes the default above, and a budget is `{ count, window_s }`.
 For the built-in helper, pass `--set place.certs.contact=mailto:operator@example.org`
-and `--set place.certs.terms_agreed=true` to `hirsel host`.
+and `--set place.certs.terms_agreed=true` to the service’s `hirsel host run` invocation.
 
 ## Build slices
 

@@ -23,9 +23,7 @@ def address():
 
 @contextmanager
 def launcher(hirsel, state, env):
-    host = subprocess.Popen([hirsel, "launcher", "--control", state / "launcher.sock", "--state", state,
-                             '--set', 'host.lifecycle=leader', "--operator-listen", state / "operator.sock",
-                             "--admission", "tools/tests/fixtures/host-admission.hcfg", '--set', 'host.max_places=4'], env=env)
+    host = subprocess.Popen([hirsel, "dev", "launcher", "--control", state / "launcher.sock", "--state", state, "--operator-listen", state / "operator.sock", '--set', 'host.max_places=4'], env=env)
     try:
         start = time.monotonic()
         while not listening(state / "operator.sock"):

@@ -403,7 +403,7 @@ def host_law(args, root, work, engine, name):
     @contextmanager
     def running_host(idle_ms=None):
         with tempfile.TemporaryFile(mode='w+') as log:
-            command = [compiler, 'host', '--state', str(state), '--set', 'host.max_places=1', '--set', 'host.lifecycle=leader', '--admission', str(root / 'tools/tests/fixtures/host-admission.hcfg')]
+            command = [compiler, 'dev', 'launcher', '--control', str(state / 'launcher.sock'), '--operator-listen', str(state / 'operator.sock'), '--state', str(state), '--set', 'host.max_places=1']
             if idle_ms is not None:
                 command += ['--set', f'host.idle_ms={idle_ms}']
             host = subprocess.Popen(command, stdout=log, stderr=log)
@@ -659,7 +659,7 @@ def install_child_law(compiler, state, work, old, new):
             end(identity, 0, 1)
 
     with tempfile.TemporaryFile() as log:
-        launcher = subprocess.Popen([compiler, 'launcher', '--control', str(control), '--state', str(state), '--set', 'host.lifecycle=leader'],
+        launcher = subprocess.Popen([compiler, 'dev', 'launcher', '--control', str(control), '--state', str(state)],
                                     stdout=log, stderr=log)
         try:
             deadline = time.monotonic() + 10

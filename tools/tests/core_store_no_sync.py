@@ -500,8 +500,7 @@ class StoreNoSync(unittest.TestCase):
             command = [installed, "deploy", "--recipe", recipe, "--spec", spec, "--create", "--context", pin,
                        "--code-store", code, "--json", "--wait"]
             with tempfile.TemporaryFile(mode="w+") as output, subprocess.Popen(
-                [installed, "host", "--state", state, '--set', 'host.max_places=1', '--set', 'host.lifecycle=leader',
-                 "--admission", ROOT / "tools/tests/fixtures/host-admission.hcfg"],
+                [installed, 'dev', 'launcher', '--control', str(state / 'launcher.sock'), '--operator-listen', str(state / 'operator.sock'), '--state', state, '--set', 'host.max_places=1'],
                 stdout=output, stderr=output, env=env,
             ) as host:
                 try:

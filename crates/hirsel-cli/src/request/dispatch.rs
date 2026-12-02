@@ -376,6 +376,14 @@ pub(super) fn run(
         Invocation::Tape(request) => {
             conclude(Outcome::Exit(operator_cli::finite::tape_export(request)))
         }
+        Invocation::Simple(request) if request.command.name == "up" => {
+            crate::launcher::up::install()?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::Simple(request) if request.command.name == "host ready" => {
+            crate::launcher::up::ready()?;
+            conclude(Outcome::Exit(0))
+        }
         Invocation::Simple(request) if request.command.name == "launcher run" => {
             let image = request.positional.ok_or("launcher run requires IMAGE")?;
             conclude(Outcome::Exit(hirsel_launch::run(

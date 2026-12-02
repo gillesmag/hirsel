@@ -324,3 +324,16 @@ fn preview_commands_describe_and_enforce_their_options() {
     assert!(run(&["preview", "create", "place", "--ttl", "3m", "--ttl", "1s"]).is_err());
     assert!(run(&["preview", "release", "place", "--ttl", "3m"]).is_err());
 }
+
+#[test]
+fn bare_box_host_entrypoints() {
+    let parse = |args: &[&str]| crate::parse(args.iter().copied().map(str::to_owned));
+    assert!(matches!(parse(&["up"]), Ok(Action::Invoke(_))));
+    assert!(matches!(parse(&["host", "run"]), Ok(Action::Invoke(_))));
+    assert!(parse(&["host", "--state", "state"]).is_err());
+    for flag in ["--admission", "--edge-http", "--edge-https"] {
+        for entry in [&["up"][..], &["host", "run"], &["launcher"]] {
+            assert!(parse(&[entry, &[flag, "value"]].concat()).is_err());
+        }
+    }
+}

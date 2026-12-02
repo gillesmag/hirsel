@@ -6,7 +6,7 @@
 
 ## `admission.recipe_bytes`
 
-Accepts a `u64` in bytes from 1 through 18446744073709551615. Required in the launcher's admission file. New admissions use the envelope. Admitted releases keep their assembly records.
+Accepts a `u64` in bytes from 1 through 18446744073709551615. Defaults to 16777216 bytes.
 
 Bounds the encoded release recipe of one admission.
 
@@ -14,7 +14,7 @@ Bounds the encoded release recipe of one admission.
 
 ## `admission.closure_objects`
 
-Accepts a `u64` in objects from 1 through 18446744073709551615. Required in the launcher's admission file. New admissions use the envelope. Admitted releases keep their assembly records.
+Accepts a `u64` in objects from 1 through 18446744073709551615. Defaults to 196608 objects.
 
 Bounds the members of one release closure besides its root and fixes the outstanding object-count reservation.
 
@@ -22,7 +22,7 @@ Bounds the members of one release closure besides its root and fixes the outstan
 
 ## `admission.object_bytes`
 
-Accepts a `u64` in bytes from 1 through 18446744073709551615. Required in the launcher's admission file. New admissions use the envelope. Admitted releases keep their assembly records.
+Accepts a `u64` in bytes from 1 through 18446744073709551615. Defaults to 536870912 bytes.
 
 Bounds the bytes of one uploaded closure bundle.
 
@@ -30,7 +30,7 @@ Bounds the bytes of one uploaded closure bundle.
 
 ## `admission.decoded_bytes`
 
-Accepts a `u64` in bytes from 1 through 18446744073709551615. Required in the launcher's admission file. New admissions use the envelope. Admitted releases keep their assembly records.
+Accepts a `u64` in bytes from 1 through 18446744073709551615. Defaults to 2147483648 bytes.
 
 Bounds the bytes the admission decoder allocates for one release.
 
@@ -38,7 +38,7 @@ Bounds the bytes the admission decoder allocates for one release.
 
 ## `admission.members`
 
-Accepts a `u64` in groups from 1 through 18446744073709551615. Required in the launcher's admission file. New admissions use the envelope. Admitted releases keep their assembly records.
+Accepts a `u64` in groups from 1 through 18446744073709551615. Defaults to 65536 groups.
 
 Bounds the groups of one release recipe.
 
@@ -46,7 +46,7 @@ Bounds the groups of one release recipe.
 
 ## `admission.edges`
 
-Accepts a `u64` in references from 1 through 18446744073709551615. Required in the launcher's admission file. New admissions use the envelope. Admitted releases keep their assembly records.
+Accepts a `u64` in references from 1 through 18446744073709551615. Defaults to 4194304 references.
 
 Bounds the decoded reference slots of one release.
 
@@ -134,7 +134,7 @@ Bounds the CLI's connection and call. A timeout after a possible send leaves the
 
 ## `host.max_places`
 
-Accepts a `u64` in Places from 1 through 18446744073709551615. Required for platform host startup.
+Accepts a `u64` in Places from 1 through 18446744073709551615. Defaults to 64 Places.
 
 Limits how many Places can be live. Every start also needs the tenant and host reservations.
 
@@ -568,11 +568,11 @@ Bounds the wait for the next byte of a registry response.
 
 Accepts a boolean and defaults to false. Binds when building an executable from source or from a recipe. True requires a recording runtime and does not activate a tape. Emitting a recipe or static library refuses true.
 
-<a id="host-lifecycle"></a>
+<a id="host-control-listen"></a>
 
-## `host.lifecycle`
+## `host.control_listen`
 
-Accepts `managed` or `leader` at launcher startup. An explicit choice is required. Platforms without cgroups require leader. Managed requires delegated cgroup v2.
+The UDP address of the local Fleet controller. Defaults to `127.0.0.1:7443`.
 
 <a id="host-fleet-listen"></a>
 

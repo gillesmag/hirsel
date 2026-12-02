@@ -1,17 +1,17 @@
-pub type Admission {
-    host: Option[Host],
+pub type AdmissionSettings {
     /// Maximum encoded size of an admitted recipe.
-    recipe_bytes: u64,
-    closure_objects: u64,
-    object_bytes: u64,
-    decoded_bytes: u64,
+    recipe_bytes: Option[u64],
+    closure_objects: Option[u64],
+    object_bytes: Option[u64],
+    decoded_bytes: Option[u64],
     /// Maximum number of members in an admitted closure.
-    members: u64,
-    edges: u64,
+    members: Option[u64],
+    edges: Option[u64],
 }
 
 pub type Host {
-    lifecycle: Option[String],
+    control_listen: Option[String],
+    admission: Option[AdmissionSettings],
     max_places: Option[u64],
     idle_ms: Option[u64],
     operator: Option[OperatorSettings],
