@@ -168,10 +168,18 @@ fn budget_runner_bytes() -> u64 {
         charge.channel(bytes[HeadInput], 65u64)) + 2u64 * budget_task(4096u64) + 262144u64 +
         option.unwrap(charge.block(bytes[()], 0u64))
     let head = 1048576u64 + head_own
-    let supervisor = 65536u64 + 6711u64 + option.unwrap(charge.channel(bytes[()], 1024u64)) +
-        option.unwrap(charge.channel(bytes[ServeInput], 29u64)) + budget_task(8192u64) + 16u64 *
-        budget_task(16384u64) + budget_task(0u64) + 65536u64
-    let serving = supervisor + 65536u64 + 4194304u64
+    let supervisor = 65536u64 + option.unwrap(charge.channel(bytes[()], 1024u64)) + option.unwrap(
+        charge.channel(bytes[ServeInput], 29u64)) + budget_task(8192u64) + 16u64 * budget_task(
+        16384u64) + budget_task(0u64) + 65536u64
+    // The one session's idle row and table entries, and its upgrade task's owner floor.
+    let row = option.unwrap(charge.boxed(bytes[WireRow[()]])) + option.unwrap(charge.boxed(
+        bytes[std.wsock.Reader])) + option.unwrap(charge.boxed(bytes[std.wsock.Writer])) +
+        option.unwrap(charge.boxed(bytes[Service[()]])) + option.unwrap(charge.channel(
+        bytes[WireStepJob[()]], 1u64)) + option.unwrap(charge.map(bytes[u64], bytes[SessionTask[
+        ()]], 1u64)) + 3u64 * option.unwrap(charge.map(bytes[u64], bytes[u64], 1u64)) + 2u64 *
+        option.unwrap(charge.seq(bytes[(u64, u64)], 1u64)) + option.unwrap(charge.seq(bytes[u64],
+        1u64)) + option.unwrap(charge.seq(bytes[RowSlot[()]], 1u64))
+    let serving = supervisor + row + 65536u64 + 4194304u64
     head + serving + budget_front_bytes() + 262144u64 + (65536u64 + 262144u64)
 }
 

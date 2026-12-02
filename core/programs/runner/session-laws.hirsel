@@ -12,21 +12,28 @@ fn pool_durable_add(mut tx: store.Tx, table: store.Table[u64, u32], author: Call
     Ok(total)
 }
 
+/// bug: a per-session floor sized for a task that rows replaced survived as a constant,
+/// so every idle session still reserved a whole session task's working set.
+/// oracle: Metal TPS Phase 2 law 12 (research-1129 p3-metal-preflight REPORT §3.2): a
+/// session row costs at most 4 KiB of logical bytes while idle; its declared credit
+/// (n_granted, 0 here) is the client's own allowance and is outside that bound. Sessions
+/// still upgrading hold at most `pending_max` tokens, so the cost is measured past them.
 pub fn law_serving_budget() -> bool {
     let config = wire_defaults(65536u64, std.http_origin.native_origin())
-    let total = match serving_bytes(config, 10000u64) {
-        Ok(n) => n,
-        Error(_) => return false
-    }
-    if total != 1125122048u64 {
+    let opening = config.socket.pending_max
+    let (Ok(open), Ok(cap)) = (serving_bytes(config, opening), serving_bytes(config,
+        WIRE_OWNER_LIMIT)) else {
         return false
     }
-    if let Ok(_) = serving_bytes(config, 10001u64) {
+    if cap < open || (cap - open) / (WIRE_OWNER_LIMIT - opening) > 4096u64 {
+        return false
+    }
+    if let Ok(_) = serving_bytes(config, WIRE_OWNER_LIMIT + 1u64) {
         return false
     }
     let mut excessive = config
     excessive.n_pool = 0xffffffffffffffffu64
-    if let Error(_) = serving_bytes(excessive, 10000u64) {
+    if let Error(_) = serving_bytes(excessive, WIRE_OWNER_LIMIT) {
         true
     } else {
         false
