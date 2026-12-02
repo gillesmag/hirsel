@@ -1,0 +1,43 @@
+fn storage_access_tag(ir: &str, name: &str) -> String {
+    let label = format!(" = !{{!\"{name}\",");
+    let (storage, _) = ir.lines().find_map(|line| line.split_once(&label)).unwrap();
+    let access = format!(" = !{{{storage}, {storage}, i64 0}}");
+    let tag = ir
+        .lines()
+        .find_map(|line| line.strip_suffix(&access))
+        .unwrap();
+    format!("!tbaa {tag}")
+}
+
+fn emitted_body<'a>(ir: &'a str, link: &str) -> &'a str {
+    [
+        ".body",
+        ".infallible",
+        ".ok",
+        ".ok-only",
+        ".ok-only.infallible",
+        "",
+    ]
+    .map(|suffix| format!("@{link}{suffix}("))
+    .into_iter()
+    .find_map(|symbol| {
+        let header = ir
+            .lines()
+            .find(|line| line.starts_with("define ") && line.contains(&symbol))?;
+        let (_, definition) = ir.split_once(header)?;
+        definition.split_once("\n}").map(|(body, _)| body)
+    })
+    .unwrap()
+}
+
+// Release passes may fold the increment in the private body or after inlining
+// that body in its exported entry. All variants carry the same item digest.
+fn counter_folds(folds: &hirsel_llvm_lazy::CounterRangeFolds, symbol: &str) -> usize {
+    folds
+        .iter()
+        .filter_map(|(name, count)| {
+            let suffix = name.strip_prefix(symbol.as_bytes())?;
+            (suffix.is_empty() || suffix.starts_with(b".")).then_some(count)
+        })
+        .sum()
+}

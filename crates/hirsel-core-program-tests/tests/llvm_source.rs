@@ -59,29 +59,7 @@ fn strings_lt(a: String, b: String) -> bool { a < b }
     }
 }
 
-fn storage_access_tag(ir: &str, name: &str) -> String {
-    let label = format!(" = !{{!\"{name}\",");
-    let (storage, _) = ir.lines().find_map(|line| line.split_once(&label)).unwrap();
-    let access = format!(" = !{{{storage}, {storage}, i64 0}}");
-    let tag = ir
-        .lines()
-        .find_map(|line| line.strip_suffix(&access))
-        .unwrap();
-    format!("!tbaa {tag}")
-}
-
-fn emitted_body<'a>(ir: &'a str, link: &str) -> &'a str {
-    [format!("@{link}.infallible("), format!("@{link}(")]
-        .into_iter()
-        .find_map(|symbol| {
-            let header = ir
-                .lines()
-                .find(|line| line.starts_with("define ") && line.contains(&symbol))?;
-            let (_, definition) = ir.split_once(header)?;
-            definition.split_once("\n}").map(|(body, _)| body)
-        })
-        .unwrap()
-}
+include!("support/llvm_body.rs");
 
 #[test]
 fn byte_word_projections_keep_data_tbaa_and_byte_alignment() {
@@ -1343,10 +1321,7 @@ fn check_counted_loop_agreement(
     names
         .into_iter()
         .filter(|(_, function)| exports.binary_search_by_key(&function.0, |id| id.0).is_ok())
-        .map(|(name, function)| {
-            let symbol = symbol(&program, function);
-            (name, folds.get(symbol.as_bytes()).copied().unwrap_or(0))
-        })
+        .map(|(name, function)| (name, counter_folds(&folds, &symbol(&program, function))))
         .collect()
 }
 
@@ -3181,7 +3156,7 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
                 .sum::<u64>();
             // Call + three widen calls + latch = five per complete trip.
             // The early trip has its call and two widens, then three tail latches.
-            let need = if early { 5 * at + 6 } else { 5 * n + 3 };
+            let need = 1 + if early { 5 * at + 6 } else { 5 * n + 3 };
             for s in (0..=48).chain([157, 158, 159, 160, 161, 162, 163, 164]) {
                 let want = if s < need {
                     2000000000u64 + s
@@ -3425,7 +3400,7 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
             // Two full scans each add their call and the outer latch; tail=3.
             // An early scan has its call, at full trips, its final conversion,
             // no outer latch, then the three tail latches.
-            let need = if early { 2 * at + 5 } else { 4 * n + 7 };
+            let need = 1 + if early { 2 * at + 5 } else { 4 * n + 7 };
             let mut words = [0u64; 8];
             for _ in 0..if early { 1 } else { 2 } {
                 for i in 0..if early { at + 1 } else { n } {
@@ -3523,7 +3498,7 @@ fn probe(s: u64, mode: u64, repeats: u64) -> u64 {
         for repeats in [0, 1, 7, 16384] {
             // One fork call, its branch's calls, then the outer latch.
             // Three empty tail latches finish the bound.
-            let need = repeats * (calls + 2) + 3;
+            let need = 1 + repeats * (calls + 2) + 3;
             for s in [0, 1, 2, 3, need - 1, need, need + 1, 65535, 65536, 65537] {
                 let want = if s < need {
                     2000000000 + s
@@ -3628,7 +3603,7 @@ fn failing(s: u64, n: u64) -> u64 {
             let early = at < n;
             // One source call, two Steps per completed trip, one final
             // conversion before exit, then three tail latches.
-            let need = 2 * if early { at } else { n } + 5;
+            let need = 1 + 2 * if early { at } else { n } + 5;
             let mut words = [0u64; 8];
             for i in 0..if early { at + 1 } else { n } {
                 words[(i % 8) as usize] += 1;
@@ -3742,7 +3717,7 @@ fn probe(s: u64, n: u64, at: u64) -> u64 {
             let trips = n.min(at);
             // One widening and latch per completed trip; an early break
             // pays its widening but no latch, then three tail latches.
-            let need = 2 * trips + u64::from(at < n) + 3;
+            let need = 1 + 2 * trips + u64::from(at < n) + 3;
             let checksum = (0..8u32)
                 .map(|i| (trips / 8 + u64::from(u64::from(i) < trips % 8)) * 10u64.pow(i))
                 .sum::<u64>();
@@ -3853,7 +3828,7 @@ fn probe(s: u64, n: u64, at: u64, mode: u64) -> u64 {
                 // One scan call; a normal trip widens once and latches once.
                 // The expensive trip widens two more times. An early trip
                 // widens twice and returns before its latch. Tail = three.
-                let need = if early {
+                let need = 1 + if early {
                     2 * at + 6
                 } else {
                     2 * n + 4 + 2 * u64::from(extra)
@@ -3979,7 +3954,7 @@ fn probe(s: u64, n: u64, at: u64, base: u64) -> u64 {
                 let completed = if early { at / 8 } else { trips };
                 // A full trip widens once and latches once. A break widens
                 // once, skips its latch, then pays the three tail latches.
-                let need = 2 * completed + u64::from(early) + 3;
+                let need = 1 + 2 * completed + u64::from(early) + 3;
                 let mut words = [0u64; 8];
                 for i in 0..completed + u64::from(early) {
                     words[(i % 8) as usize] += 1;
@@ -4014,9 +3989,9 @@ fn probe(s: u64, n: u64, at: u64, base: u64) -> u64 {
         // before another Step; the distance header exits and pays its tail.
         for s in 0..=9 {
             let args = vec![s, u64::MAX, u64::MAX, u64::MAX - 16];
-            let want = if name == "probe" && s >= 4 {
+            let want = if name == "probe" && s >= 5 {
                 eval::Outcome::Failed(vec!["Overflow".into()])
-            } else if s < if name == "probe" { 4 } else { 7 } {
+            } else if s < if name == "probe" { 5 } else { 8 } {
                 eval::Outcome::Returned(vec![2000000000u64 + s])
             } else {
                 eval::Outcome::Returned(vec![1000000011])
@@ -4283,7 +4258,7 @@ fn scan_prefixed(s: u64, n: u64, stop: u64) -> u64 {
         });
     }
     for n in [0u64, 1, 7, 32768] {
-        let need = 6 + 2 * n; // twice, its two callbacks, n widenings/latches, three tail latches.
+        let need = 1 + 6 + 2 * n; // Repeat, twice, two callbacks, widenings/latches, three tail latches.
         for d in [0, 1] {
             for s in [0, 1, 2, need - 1, need, need + 1, 65535, 65536, 65537] {
                 if d != 0 || n == 0 {
@@ -4340,7 +4315,7 @@ fn scan_prefixed(s: u64, n: u64, stop: u64) -> u64 {
         let cursor = n.min(stop);
         // Three calls, a widening and latch per increment, plus a widening
         // on each callback's break test when the byte stops the scan.
-        let need = 3 + 2 * cursor + if cursor < n { 2 } else { 0 };
+        let need = 1 + 3 + 2 * cursor + if cursor < n { 2 } else { 0 };
         for s in [
             0,
             1,
