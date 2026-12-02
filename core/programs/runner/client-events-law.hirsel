@@ -4,6 +4,19 @@ type EventClientPeer: send {
     inspected: Receiver[(u32, u8)]
 }
 
+// Mock peers ignore the client's background RTT Ping frames while waiting for protocol frames.
+fn event_client_receive(mut r: std.wsock.Reader, mut w: std.wsock.Writer,
+    mut out: std.wsock.Outbound, c: Clock, until: Until) -> Result[runner.Frame,
+    std.wsock.Error] waits {
+    loop {
+        let frame = wire_client.receive(mut r, mut w, mut out, c, until)?
+        if let Ping(_) = frame {
+            continue
+        }
+        return Ok(take frame)
+    }
+}
+
 fn event_client_send(mut writer: std.wsock.Writer, mut output: std.wsock.Outbound, clock: Clock,
     frame: runner.Frame) waits {
     let bytes_out = result.unwrap(encoded((std.codec.of() : std.codec.Codec[runner.Frame]), frame))
@@ -529,15 +542,27 @@ fn cut_peer(take job: CutPeer) waits {
         if quiet {
             // No server Ping and no application frames. Three probes span more
             // than the client's entire idle interval on this one connection.
-            for _ in 0u64 .. 3u64 {
+            // Ignore the client's initial RTT Ping frame without answering Pong so
+            // the connection stays quiet until the WebSocket idle probes fire.
+            let mut probes = 0u64
+            let frame_codec: std.codec.Codec[runner.Frame] = std.codec.of()
+            while probes < 3u64 {
                 let ping_until = At(server.clock,
                     std.clock.deadline_after_ms(host.mono_ns(server.clock), 5000u64))
-                let Ping(payload) = result.unwrap(std.wsock.read(mut r, ping_until)) else {
-                    fail("client did not initiate the idle probe")
+                match result.unwrap(std.wsock.read(mut r, ping_until)) {
+                    Ping(payload) => {
+                        let mut pong: Bytes = list.new()
+                        std.websocket.control(payload, mut pong)
+                        result.unwrap(wire_client.send(mut w, mut out, 10u8, pong, server.clock))
+                        probes += 1u64
+                    },
+                    Message(take b) => {
+                        let Ok(Ping(_)) = std.codec.decode(frame_codec, b) else {
+                            fail("client did not initiate the idle probe")
+                        }
+                    },
+                    _ => fail("client did not initiate the idle probe"),
                 }
-                let mut pong: Bytes = list.new()
-                std.websocket.control(payload, mut pong)
-                result.unwrap(wire_client.send(mut w, mut out, 10u8, pong, server.clock))
             }
             result.unwrap(channel.send(server.ready, ()))
         }
@@ -547,7 +572,7 @@ fn cut_peer(take job: CutPeer) waits {
             }
         }
         let Window(epoch, demand, _, _) = result.unwrap(
-            wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
+            event_client_receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected demand before dispatch")
         }
         if connection_no == 0u64 {
@@ -559,11 +584,11 @@ fn cut_peer(take job: CutPeer) waits {
             share_bytes: demand.byte_count)
         event_client_send(mut w, mut out, server.clock, Credit(epoch, grant))
         let Window(..) = result.unwrap(
-            wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
+            event_client_receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected demand withdrawal")
         }
         let Call(items, locals) = result.unwrap(
-            wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
+            event_client_receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected Call")
         }
         let mut done: List[runner.Done] = list.new()
