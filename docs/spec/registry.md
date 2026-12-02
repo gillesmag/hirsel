@@ -329,9 +329,8 @@ private registry uses it, and the public registry sets `["*"]`. Its `deny` rows 
 publish and enroll requests from named scopes or subjects with `denied`. At startup the writer
 loads the policy from the bucket object `policy/deny.json`. Its rows are
 `["scope",scope,reason]` or `["subject",subject,reason]`. An absent object means empty policy.
-`GET /v1/deny/<scope>` returns that scope's rows and any subject rows matching its current
-grants. Denials change no history and leave existing releases verifiable. Clients and
-the Directory handle names that look alike.
+Denials change no history and leave existing releases verifiable. Clients and the
+Directory handle names that look alike.
 
 ### Admission order and quotas
 
@@ -694,11 +693,17 @@ are insufficient to acknowledge it.
 | `e/<digest>` | Immutable public evidence or compiler facts. Expired tokens here are raw compact JWS, other evidence has the canonical encoding in §§1–3. |
 | `log/pending/<N>`, `status/pending/<N>` | Private, immutable winning proposal at parent size N (ungrouped decimal). |
 | `log/tile/…`, `status/tile/…` | Immutable C2SP hash tiles and entry bundles. |
+| `deny/<scope>.json` | Public deny snapshot. A JSON array of `["scope",scope,reason]` and `["subject",subject,reason]` rows. The writer publishes the scope's own row and subject rows matching its grants at startup, after it replays the release log and loads `policy/deny.json`. It removes snapshots for scopes with no remaining rows. |
 | `log/checkpoint`, `status/checkpoint` | Current signed checkpoint, including required cosignatures. Initialize a signed empty head by conditional creation. |
 | `log/heads/<size>`, `status/heads/<size>` | First quorum envelope for a batch ending at size, immutable. It becomes a publication-time receipt only after inclusion in the committed history. |
 
 At the origin, expose the two C2SP prefixes, content and public evidence. Keep reservations
-and pending private. The derived static version hint at `/versions/<name>` is a canonical list
+and pending private. Serve `/deny/<scope>.json` with `Cache-Control: no-store`.
+The Directory reads this public object for `/s/<scope>` and the JSON and MCP
+`scope` results. A missing object means no deny rows. The JSON and MCP results
+include a `denials` array of objects with `kind`, `target` and `reason` fields.
+The target is the scope name or the subject's fingerprint.
+The derived static version hint at `/versions/<name>` is a canonical list
 of `[version,min_hirsel,release_index,first_head_size]` rows. It may be rebuilt by scanning the release
 log; lag may delay discovery. A publisher receipt supplies the same locator immediately.
 Clients check hints against the logs. The history is sufficient to regenerate every hint.
