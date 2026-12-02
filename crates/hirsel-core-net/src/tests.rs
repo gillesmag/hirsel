@@ -119,11 +119,15 @@ fn udp_grants_bind_and_send_with_distinct_authority() {
     assert!(!v6.permits(v6.dir, 1, 0, 0xffff_7f00_0001, 53));
     assert!(!v6.permits(v6.dir, 1, 0xfe80_0000_0000_0000, 1, 53));
     assert_eq!(GrantRule::Address(send).logical_size(), 37);
-    // SAFETY: an address row contains no borrowed text.
-    assert_eq!(
-        unsafe { RuleView::address(send).decode() },
-        Some(GrantRule::Address(send))
-    );
+    // Every direction's row decodes as that address rule, never as a text-carrying kind.
+    for dir in AddressDirection::ALL {
+        let rule = Rule::parse(&format!("{} 127.0.0.0/8 1-65535", dir.word())).unwrap();
+        // SAFETY: an address row contains no borrowed text.
+        assert_eq!(
+            unsafe { RuleView::address(rule).decode() },
+            Some(GrantRule::Address(rule))
+        );
+    }
     let row = RuleRow::from(send);
     for invalid in [
         RuleRow { dir: 5, ..row },

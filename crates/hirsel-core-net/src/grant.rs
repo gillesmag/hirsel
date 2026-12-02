@@ -323,7 +323,9 @@ impl RuleView {
     const RESOLVE: u8 = 3;
     const UNIX: u8 = 4;
     const UNIX_ROOT: u8 = 5;
-    const TLS_CLIENT: u8 = 6;
+    // Above every `AddressDirection` tag (UdpBind 6, UdpSend 7): an address row's
+    // direction shares this byte, so a shared tag would decode it as this kind.
+    const TLS_CLIENT: u8 = 8;
 
     pub fn tls(rule: &TlsRule, patterns: &str) -> Self {
         Self::tls_row(Self::TLS, rule, patterns)
