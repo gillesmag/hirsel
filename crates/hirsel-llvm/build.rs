@@ -16,6 +16,10 @@ fn main() {
     ];
     println!(
         "cargo:rerun-if-changed={}",
+        manifest.join("bridge/core_passes.h").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
         manifest.join("bridge/aggregate_phi.h").display()
     );
     println!(

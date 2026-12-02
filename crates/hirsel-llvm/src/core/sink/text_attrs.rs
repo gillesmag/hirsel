@@ -28,7 +28,7 @@ pub(super) fn function_parameter(out: &mut String, p: &Parameter) {
         write!(out, " \"{TASK_CONTEXT_ATTRIBUTE}\"").unwrap();
     }
 }
-pub(super) fn function_attrs(out: &mut String, attrs: &FnAttrs) {
+pub(super) fn function_attrs(out: &mut String, attrs: &FnAttrs, no_jump_tables: bool) {
     match attrs.inline {
         Inline::Default => {}
         Inline::Always => out.push_str(" alwaysinline"),
@@ -52,7 +52,7 @@ pub(super) fn function_attrs(out: &mut String, attrs: &FnAttrs) {
     if attrs.map_probe {
         out.push_str(" \"hirsel-map-probe\"");
     }
-    if attrs.no_jump_tables {
+    if no_jump_tables || attrs.no_jump_tables {
         out.push_str(" \"no-jump-tables\"=\"true\"");
     }
     if !attrs.carriers.is_empty() {

@@ -45,7 +45,13 @@ mod optimized_ir;
 mod oracle;
 mod pack_code;
 mod partition;
-pub use optimized_ir::*;
+pub use optimized_ir::CompilationStage;
+#[cfg(not(hirsel_lazy_core))]
+use optimized_ir::compile_observation;
+#[cfg(all(test, not(hirsel_lazy_core)))]
+pub(crate) use optimized_ir::emitted_ir;
+#[cfg(not(hirsel_lazy_core))]
+pub use optimized_ir::{emit_object_observed, emit_optimized_ir_for_test};
 #[cfg(hirsel_lazy_core)]
 use oracle::printed_oracle;
 use partition::{Analyses, Foreign, ForeignBody, bodies, define_static, foreign_symbols, prepare};
@@ -87,7 +93,7 @@ use hirsel_core_layout::{
     isa::{Level, X86_64_LEVELS},
 };
 
-#[cfg(not(hirsel_lazy_core))]
+#[cfg(all(test, not(hirsel_lazy_core)))]
 use crate::context::{Context, Module as LlvmModule, TargetMachine};
 
 /// Optimisation of the generated object. All levels preserve checked arithmetic.
@@ -1243,9 +1249,17 @@ fn emit_object_site_binding(
 ) -> Result<Vec<u8>> {
     #[cfg(not(hirsel_lazy_core))]
     {
-        let _ = provided;
-        compile_observation(module, target, opt, observe_charge, source, |_| (), |_| ())
-            .map(|(bytes, ())| bytes)
+        compile_observation(
+            module,
+            target,
+            opt,
+            observe_charge,
+            source,
+            provided,
+            |_| (),
+            |_| (),
+        )
+        .map(|(bytes, ())| bytes)
     }
     #[cfg(hirsel_lazy_core)]
     {
@@ -1254,86 +1268,6 @@ fn emit_object_site_binding(
         crate::loader::compile_module(native, matches!(opt, Optimization::Speed), target)
             .map_err(Error::Llvm)
     }
-}
-
-/// Exclusive compilation stages, for the developer measurement entry.
-#[derive(Clone, Copy, Debug)]
-pub enum CompilationStage {
-    TextConstruction,
-    TargetSetup,
-    IrParse,
-    Optimization,
-    ObjectEmission,
-    Disposal,
-}
-
-/// Observe stage boundaries without changing the generated program.
-#[cfg(not(hirsel_lazy_core))]
-pub fn emit_object_observed(
-    module: &Module,
-    opt: Optimization,
-    observer: impl FnMut(CompilationStage),
-) -> Result<Vec<u8>> {
-    compile(module, opt, |_| (), observer).map(|(bytes, ())| bytes)
-}
-
-#[cfg(all(test, not(hirsel_lazy_core)))]
-pub(crate) fn emitted_ir(module: &Module, opt: Optimization) -> Result<String> {
-    compile(module, opt, |llvm| llvm.text(), |_| ()).map(|(_, ir)| ir)
-}
-
-#[cfg(not(hirsel_lazy_core))]
-fn compile<R>(
-    module: &Module,
-    opt: Optimization,
-    inspect: impl FnOnce(&LlvmModule<'_>) -> R,
-    observer: impl FnMut(CompilationStage),
-) -> Result<(Vec<u8>, R)> {
-    compile_observation(
-        module,
-        Target::X86_64Linux,
-        opt,
-        false,
-        SourceEmission {
-            batch_steps: true,
-            test_hooks: cfg!(test),
-            relocatable_sites: false,
-            debug_lines: false,
-            fixed_sites: &[],
-        },
-        inspect,
-        observer,
-    )
-}
-
-#[cfg(not(hirsel_lazy_core))]
-fn compile_observation<R>(
-    module: &Module,
-    target: Target,
-    opt: Optimization,
-    observe_charge: bool,
-    source: SourceEmission,
-    inspect: impl FnOnce(&LlvmModule<'_>) -> R,
-    mut observer: impl FnMut(CompilationStage),
-) -> Result<(Vec<u8>, R)> {
-    observer(CompilationStage::TextConstruction);
-    let ir = emit_ir_target_with_facts(module, target, observe_charge, facts_enabled(), source)?;
-    observer(CompilationStage::TargetSetup);
-    let machine =
-        TargetMachine::core(target, matches!(opt, Optimization::Speed)).map_err(Error::Llvm)?;
-    observer(CompilationStage::IrParse);
-    let context = Context::new();
-    let module = LlvmModule::parse(&context, "hirsel-core", &ir).map_err(Error::Llvm)?;
-    module.set_target(&machine);
-    observer(CompilationStage::Optimization);
-    if matches!(opt, Optimization::Speed) {
-        module.run_core_passes(&machine).map_err(Error::Llvm)?;
-    }
-    observer(CompilationStage::ObjectEmission);
-    let bytes = module.emit_object(&machine).map_err(Error::Llvm)?;
-    let result = inspect(&module);
-    observer(CompilationStage::Disposal);
-    Ok((bytes, result))
 }
 
 use values::{bits_ty, size, ty};

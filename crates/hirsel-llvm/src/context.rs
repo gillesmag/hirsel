@@ -5,9 +5,8 @@
 //! disposal and no handle outlives its owner. No raw handle leaves this module, and none is
 //! public.
 
-use std::ffi::{CStr, CString, c_char, c_uint, c_void};
+use std::ffi::{CStr, CString, c_char};
 use std::ptr;
-use std::sync::OnceLock;
 
 #[cfg(test)]
 use llvm_sys::analysis::{LLVMVerifierFailureAction, LLVMVerifyModule};
@@ -15,39 +14,13 @@ use llvm_sys::core::*;
 use llvm_sys::error::{LLVMDisposeErrorMessage, LLVMErrorRef, LLVMGetErrorMessage};
 use llvm_sys::ir_reader::LLVMParseIRInContext2;
 use llvm_sys::prelude::{LLVMBool, LLVMContextRef, LLVMMemoryBufferRef, LLVMModuleRef};
-use llvm_sys::target::{
-    LLVMDisposeTargetData, LLVMInitializeAArch64AsmPrinter, LLVMInitializeAArch64Target,
-    LLVMInitializeAArch64TargetInfo, LLVMInitializeAArch64TargetMC, LLVMInitializeX86AsmParser,
-    LLVMInitializeX86AsmPrinter, LLVMInitializeX86Target, LLVMInitializeX86TargetInfo,
-    LLVMInitializeX86TargetMC, LLVMSetModuleDataLayout,
-};
+use llvm_sys::target::{LLVMDisposeTargetData, LLVMSetModuleDataLayout};
 use llvm_sys::target_machine::{
-    LLVMCodeGenOptLevel, LLVMCodeModel, LLVMCreateTargetDataLayout, LLVMCreateTargetMachine,
-    LLVMDisposeTargetMachine, LLVMGetTargetFromTriple, LLVMRelocMode, LLVMTargetMachineRef,
-    LLVMTargetRef,
+    LLVMCreateTargetDataLayout, LLVMDisposeTargetMachine, LLVMTargetMachineRef,
 };
 
 #[cfg(test)]
 mod probe_tests;
-
-/// Registers the X86 and AArch64 code generators with LLVM, once per process.
-fn initialize_targets() {
-    static ONCE: OnceLock<()> = OnceLock::new();
-    ONCE.get_or_init(|| {
-        // SAFETY: target registration has no preconditions; OnceLock runs it once.
-        unsafe {
-            LLVMInitializeX86TargetInfo();
-            LLVMInitializeX86Target();
-            LLVMInitializeX86TargetMC();
-            LLVMInitializeX86AsmPrinter();
-            LLVMInitializeX86AsmParser();
-            LLVMInitializeAArch64TargetInfo();
-            LLVMInitializeAArch64Target();
-            LLVMInitializeAArch64TargetMC();
-            LLVMInitializeAArch64AsmPrinter();
-        }
-    });
-}
 
 /// Copies an LLVM-allocated message and frees it. A null message is empty.
 ///
@@ -110,7 +83,7 @@ impl Drop for Context {
 /// An owned `LLVMModule` within a borrowed `Context`.
 pub(crate) struct Module<'context> {
     raw: LLVMModuleRef,
-    context: &'context Context,
+    _context: &'context Context,
 }
 
 impl<'context> Module<'context> {
@@ -143,7 +116,10 @@ impl<'context> Module<'context> {
         if failed != 0 || raw.is_null() {
             return Err(message);
         }
-        Ok(Self { raw, context })
+        Ok(Self {
+            raw,
+            _context: context,
+        })
     }
 
     #[cfg(test)]
@@ -203,139 +179,19 @@ impl<'context> Module<'context> {
 
     /// Runs the shared release pipeline and its native lowering passes.
     pub(crate) fn run_core_passes(&self, machine: &TargetMachine) -> Result<(), String> {
-        // SAFETY: the module, its context and the target machine are live for
-        // the duration of the bridge calls.
+        unsafe extern "C" {
+            fn hirsel_llvm_run_standalone_release(
+                module: LLVMModuleRef,
+                machine: LLVMTargetMachineRef,
+            ) -> LLVMErrorRef;
+        }
+        // SAFETY: the module, its context and the target machine remain live.
+        let error = unsafe { hirsel_llvm_run_standalone_release(self.raw, machine.raw) };
+        if error.is_null() {
+            return Ok(());
+        }
+        // SAFETY: consume the bridge error, then copy and dispose of its message.
         unsafe {
-            let hint = LLVMGetEnumAttributeKindForName(b"inlinehint".as_ptr().cast(), 10);
-            let never = LLVMGetEnumAttributeKindForName(b"noinline".as_ptr().cast(), 8);
-            let mut function = LLVMGetFirstFunction(self.raw);
-            while !function.is_null() {
-                // A `noinline` definition (a `cold fn`, LANG-8) takes no hint.
-                if LLVMCountBasicBlocks(function) != 0
-                    && LLVMGetEnumAttributeAtIndex(
-                        function,
-                        llvm_sys::LLVMAttributeFunctionIndex,
-                        never,
-                    )
-                    .is_null()
-                {
-                    LLVMAddAttributeAtIndex(
-                        function,
-                        llvm_sys::LLVMAttributeFunctionIndex,
-                        LLVMCreateEnumAttribute(self.context.raw, hint, 0),
-                    );
-                }
-                function = LLVMGetNextFunction(function);
-            }
-            unsafe extern "C" {
-                fn hirsel_llvm_inline_snapshot_calls(module: LLVMModuleRef);
-                fn hirsel_llvm_optimize_release(
-                    module: LLVMModuleRef,
-                    machine: LLVMTargetMachineRef,
-                    prune: LLVMBool,
-                    prepay_steps: LLVMBool,
-                    report: Option<unsafe extern "C" fn(*mut c_void, *const c_char, usize, c_uint)>,
-                    source: *const c_void,
-                    receiver: *mut c_void,
-                    lent: *const u8,
-                    lent_len: usize,
-                ) -> LLVMErrorRef;
-                fn hirsel_llvm_specialize_release(
-                    module: LLVMModuleRef,
-                    machine: LLVMTargetMachineRef,
-                    has_lent: LLVMBool,
-                ) -> LLVMErrorRef;
-                fn hirsel_llvm_cleanup_release(
-                    module: LLVMModuleRef,
-                    machine: LLVMTargetMachineRef,
-                ) -> LLVMErrorRef;
-                fn hirsel_llvm_release_tail(module: LLVMModuleRef, machine: LLVMTargetMachineRef);
-                fn hirsel_llvm_sweep_release(
-                    module: LLVMModuleRef,
-                    machine: LLVMTargetMachineRef,
-                ) -> LLVMErrorRef;
-            }
-            hirsel_llvm_inline_snapshot_calls(self.raw);
-            let mut error = hirsel_llvm_optimize_release(
-                self.raw,
-                machine.raw,
-                0,
-                0,
-                None,
-                ptr::null(),
-                ptr::null_mut(),
-                std::ptr::null(),
-                0,
-            );
-            if error.is_null() {
-                unsafe extern "C" {
-                    fn hirsel_llvm_scalarize_aggregate_phis(
-                        module: LLVMModuleRef,
-                        context: LLVMContextRef,
-                    );
-                }
-                unsafe extern "C" {
-                    fn hirsel_llvm_promote_step_window(module: LLVMModuleRef);
-                    fn hirsel_llvm_guard_copy_loops(
-                        module: LLVMModuleRef,
-                        machine: LLVMTargetMachineRef,
-                    );
-                }
-                unsafe extern "C" {
-                    fn hirsel_llvm_inline_recursive_leaves(module: LLVMModuleRef);
-                }
-                error = hirsel_llvm_specialize_release(self.raw, machine.raw, 0);
-                if !error.is_null() {
-                    let message = LLVMGetErrorMessage(error);
-                    let text = CStr::from_ptr(message).to_string_lossy().into_owned();
-                    LLVMDisposeErrorMessage(message);
-                    return Err(text);
-                }
-                hirsel_llvm_inline_recursive_leaves(self.raw);
-                hirsel_llvm_guard_copy_loops(self.raw, machine.raw);
-                hirsel_llvm_promote_step_window(self.raw);
-                hirsel_llvm_scalarize_aggregate_phis(self.raw, self.context.raw);
-                error = hirsel_llvm_cleanup_release(self.raw, machine.raw);
-                if error.is_null() {
-                    hirsel_llvm_release_tail(self.raw, machine.raw);
-                    error = hirsel_llvm_sweep_release(self.raw, machine.raw);
-                }
-            }
-            if error.is_null() {
-                unsafe extern "C" {
-                    fn hirsel_llvm_if_convert_guarded_checks(module: LLVMModuleRef);
-                    fn hirsel_llvm_share_cold_sites(module: LLVMModuleRef);
-                    fn hirsel_llvm_share_cold_step_sync(
-                        module: LLVMModuleRef,
-                        machine: LLVMTargetMachineRef,
-                        source: *const c_void,
-                        receiver: *mut c_void,
-                    );
-                    fn hirsel_llvm_cold_failure_edges(
-                        module: LLVMModuleRef,
-                        context: LLVMContextRef,
-                    );
-                    fn hirsel_llvm_growth_arms_back(
-                        module: LLVMModuleRef,
-                        machine: LLVMTargetMachineRef,
-                    ) -> LLVMErrorRef;
-                    fn hirsel_llvm_align_release_functions(module: LLVMModuleRef);
-                }
-                hirsel_llvm_if_convert_guarded_checks(self.raw);
-                hirsel_llvm_share_cold_sites(self.raw);
-                hirsel_llvm_cold_failure_edges(self.raw, self.context.raw);
-                hirsel_llvm_share_cold_step_sync(
-                    self.raw,
-                    machine.raw,
-                    ptr::null(),
-                    ptr::null_mut(),
-                );
-                error = hirsel_llvm_growth_arms_back(self.raw, machine.raw);
-                hirsel_llvm_align_release_functions(self.raw);
-            }
-            if error.is_null() {
-                return Ok(());
-            }
             let message = LLVMGetErrorMessage(error);
             let text = borrowed_string(message);
             LLVMDisposeErrorMessage(message);
@@ -349,10 +205,9 @@ impl<'context> Module<'context> {
     /// frame faults in the fiber's guard on stack overflow.
     pub(crate) fn emit_object(&self, machine: &TargetMachine) -> Result<Vec<u8>, String> {
         unsafe extern "C" {
-            fn hirsel_llvm_promote_development_slots(module: LLVMModuleRef);
-            fn hirsel_llvm_configure_codegen(
+            fn hirsel_llvm_prepare_codegen(
                 module: LLVMModuleRef,
-                frame_pointers: LLVMBool,
+                speed: LLVMBool,
                 frame_limit: u64,
             );
             fn hirsel_llvm_emit_object(
@@ -362,12 +217,13 @@ impl<'context> Module<'context> {
                 buffer: *mut LLVMMemoryBufferRef,
             ) -> LLVMBool;
         }
-        // SAFETY: both calls mutate this live module and retain no references.
+        // SAFETY: the call mutates this live module and retains no references.
         unsafe {
-            if !machine.optimize {
-                hirsel_llvm_promote_development_slots(self.raw);
-            }
-            hirsel_llvm_configure_codegen(self.raw, 0, hirsel_core_layout::stack::FRAME_CEILING);
+            hirsel_llvm_prepare_codegen(
+                self.raw,
+                LLVMBool::from(machine.optimize),
+                hirsel_core_layout::stack::FRAME_CEILING,
+            );
         }
         let mut message = ptr::null_mut();
         let mut buffer: LLVMMemoryBufferRef = ptr::null_mut();
@@ -425,43 +281,35 @@ impl TargetMachine {
         features: &str,
         optimize: bool,
     ) -> Result<Self, String> {
-        initialize_targets();
+        unsafe extern "C" {
+            fn hirsel_llvm_target_machine(
+                triple: *const c_char,
+                cpu: *const c_char,
+                features: *const c_char,
+                speed: LLVMBool,
+                message: *mut *mut c_char,
+            ) -> LLVMTargetMachineRef;
+        }
         let triple_text = triple;
         let triple = c_string(triple);
         let cpu = c_string(cpu);
         let features = c_string(features);
-        let mut llvm_target: LLVMTargetRef = ptr::null_mut();
         let mut message = ptr::null_mut();
-        // SAFETY: the triple is NUL-terminated; LLVM writes a target or a message.
-        let failed =
-            unsafe { LLVMGetTargetFromTriple(triple.as_ptr(), &mut llvm_target, &mut message) };
-        // SAFETY: the message is null or ours to dispose of.
-        let message = unsafe { take_message(message) };
-        if failed != 0 {
-            return Err(message);
-        }
-        let level = if optimize {
-            LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive
-        } else {
-            LLVMCodeGenOptLevel::LLVMCodeGenLevelNone
-        };
-        // SAFETY: the target is registered and the strings are NUL-terminated; LLVM copies them.
+        // SAFETY: the strings are NUL-terminated. LLVM copies them and writes
+        // a caller-owned diagnostic on failure.
         let raw = unsafe {
-            LLVMCreateTargetMachine(
-                llvm_target,
+            hirsel_llvm_target_machine(
                 triple.as_ptr(),
                 cpu.as_ptr(),
                 features.as_ptr(),
-                level,
-                LLVMRelocMode::LLVMRelocPIC,
-                LLVMCodeModel::LLVMCodeModelDefault,
+                LLVMBool::from(optimize),
+                &mut message,
             )
         };
+        // SAFETY: the diagnostic is null or ours to dispose of.
+        let message = unsafe { take_message(message) };
         if raw.is_null() {
-            return Err(format!(
-                "LLVM could not create a target machine for {}",
-                triple_text
-            ));
+            return Err(message);
         }
         Ok(Self {
             raw,

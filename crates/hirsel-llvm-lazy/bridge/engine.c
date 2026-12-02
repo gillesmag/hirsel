@@ -12,36 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <pthread.h>
-#include "aggregate_phi.h"
-#include "failure_edges.h"
-#include "source_remark.h"
-extern void hirsel_llvm_promote_step_window(void *module);
-extern void hirsel_llvm_promote_development_slots(void *module);
-extern void hirsel_llvm_inline_recursive_leaves(void *module);
-extern void hirsel_llvm_inline_snapshot_calls(void *module);
-extern void hirsel_llvm_share_cold_sites(void *module);
-extern void hirsel_llvm_if_convert_guarded_checks(LLVMModuleRef module);
-extern void hirsel_llvm_guard_copy_loops(void *module, void *machine);
-extern void hirsel_llvm_configure_codegen(LLVMModuleRef module, LLVMBool frame_pointers, uint64_t frame_limit);
-extern LLVMBool hirsel_llvm_emit_object(LLVMTargetMachineRef machine, LLVMModuleRef module,
-                                       char **message, LLVMMemoryBufferRef *buffer);
-extern void hirsel_llvm_align_release_functions(LLVMModuleRef module);
-typedef void (*HirselLlvmCounterRangeReport)(void *, const char *, size_t, unsigned);
-extern void hirsel_llvm_share_cold_step_sync(void *module, void *machine,
-    HirselLlvmSourceRemark source, void *receiver);
-extern LLVMBool hirsel_llvm_release_partition(LLVMModuleRef module);
-extern LLVMErrorRef hirsel_llvm_optimize_release_partition(LLVMModuleRef module, LLVMTargetMachineRef machine,
-    HirselLlvmSourceRemark source, void *receiver);
-extern LLVMErrorRef hirsel_llvm_optimize_release(LLVMModuleRef module, LLVMTargetMachineRef machine,
-    LLVMBool prune, LLVMBool prepay_steps, HirselLlvmCounterRangeReport report, HirselLlvmSourceRemark source, void *receiver,
-    const uint8_t *lent, size_t lent_len);
-extern LLVMErrorRef hirsel_llvm_specialize_release(LLVMModuleRef module, LLVMTargetMachineRef machine,
-    LLVMBool has_lent);
-extern LLVMErrorRef hirsel_llvm_drop_lent(LLVMModuleRef module, LLVMTargetMachineRef machine);
-extern LLVMErrorRef hirsel_llvm_cleanup_release(LLVMModuleRef module, LLVMTargetMachineRef machine);
-extern LLVMErrorRef hirsel_llvm_sweep_release(LLVMModuleRef module, LLVMTargetMachineRef machine);
-extern LLVMErrorRef hirsel_llvm_growth_arms_back(LLVMModuleRef module, LLVMTargetMachineRef machine);
+#include "core_passes.h"
 
 typedef struct { uint8_t *data; size_t len; uint8_t failed; } HirselLlvmOutput;
 typedef struct { const uint8_t *data; size_t len; LLVMModuleRef module; } HirselLlvmUnit;
@@ -63,24 +34,6 @@ extern int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef mac
 extern int hirsel_llvm_generate_parts(LLVMTargetMachineRef machine, const uint8_t *const *codes,
     const size_t *lens, size_t count, unsigned jobs, HirselLlvmDeliver deliver, void *context, char **error);
 extern _Noreturn void hirsel_llvm_allocation_failed(const char *what);
-static pthread_once_t initialized = PTHREAD_ONCE_INIT;
-static void initialize(void) {
-    // Dense control flow leaves many copies of the same rematerializable
-    // register. Batch its live-interval updates before the coalescer visits
-    // every copy separately.
-    // Hirsel's debug info is line rows only; it emits no variable records.
-    // Instruction-referencing variable locations still run a machine-location
-    // dataflow over every block and stack slot for them. The DBG_VALUE-based
-    // tracker has nothing to do without variable records.
-    const char *options[] = {"hirsel", "-late-remat-update-threshold=16",
-        "-experimental-debug-variable-locations=false"};
-    LLVMParseCommandLineOptions(3, options, NULL);
-    LLVMInitializeX86TargetInfo(); LLVMInitializeX86Target();
-    LLVMInitializeX86TargetMC(); LLVMInitializeX86AsmPrinter();
-    LLVMInitializeX86AsmParser();
-    LLVMInitializeAArch64TargetInfo(); LLVMInitializeAArch64Target();
-    LLVMInitializeAArch64TargetMC(); LLVMInitializeAArch64AsmPrinter();
-}
 static void copy(HirselLlvmOutput *out, const void *data, size_t len, uint8_t failed) {
     out->data = malloc(len ? len : 1);
     if (!out->data) hirsel_llvm_allocation_failed("Engine output allocation failed");
@@ -483,21 +436,26 @@ static int public_body(LLVMValueRef f) {
 // with `out` holding the error.
 static LLVMTargetMachineRef target_machine(const char *triple, const char *cpu, const char *features,
                                            uint8_t speed, HirselLlvmOutput *out) {
-    unsigned major, minor, patch;
-    LLVMGetVersion(&major, &minor, &patch);
-    if (major != 23 || minor != 1 || patch != 5) {
-        error(out, "LLVM component requires pinned LLVM 23.1.5"); return NULL;
-    }
-    pthread_once(&initialized, initialize);
-    LLVMTargetRef target = NULL;
     char *message = NULL;
-    if (LLVMGetTargetFromTriple(triple, &target, &message)) {
-        error(out, message); LLVMDisposeMessage(message); return NULL;
+    LLVMTargetMachineRef machine = hirsel_llvm_target_machine(triple, cpu, features, speed, &message);
+    if (!machine) {
+        error(out, message);
+        LLVMDisposeMessage(message);
     }
-    LLVMTargetMachineRef machine = LLVMCreateTargetMachine(target, triple, cpu, features,
-        speed ? LLVMCodeGenLevelAggressive : LLVMCodeGenLevelNone, LLVMRelocPIC, LLVMCodeModelDefault);
-    if (!machine) error(out, "LLVM could not create the target machine");
     return machine;
+}
+
+typedef struct {
+    unsigned jobs;
+    HirselLlvmFindTail find;
+    HirselLlvmKeepTail keep;
+    void *receiver;
+} ReleaseTailRequest;
+
+static void run_release_tails(LLVMModuleRef module, LLVMTargetMachineRef machine, void *receiver) {
+    ReleaseTailRequest *request = receiver;
+    hirsel_llvm_release_tails(module, machine, request->jobs, request->find, request->keep,
+                             request->receiver);
 }
 
 static void emit_program(const HirselLlvmUnit *units, size_t count,
@@ -588,57 +546,15 @@ static void emit_program(const HirselLlvmUnit *units, size_t count,
     if (speed && !lend && partition) {
         e = hirsel_llvm_optimize_release_partition(module, machine, source, receiver);
     } else if (speed) {
-        unsigned hint = LLVMGetEnumAttributeKindForName("inlinehint", 10);
-        unsigned never = LLVMGetEnumAttributeKindForName("noinline", 8);
-        // A `noinline` definition (a `cold fn`, LANG-8) takes no hint.
-        for (LLVMValueRef f = LLVMGetFirstFunction(module); f; f = LLVMGetNextFunction(f))
-            if (LLVMCountBasicBlocks(f)
-                && !LLVMGetEnumAttributeAtIndex(f, LLVMAttributeFunctionIndex, never))
-                LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex,
-                    LLVMCreateEnumAttribute(context, hint, 0));
-        // The optimizer infers nonrecursive cleanup attributes after argument
-        // promotion. Revisit those arguments, then expose their local
-        // carrier values and fold checks implied by the caller's room test.
-        hirsel_llvm_inline_snapshot_calls(module);
-        LLVMValueRef refill = LLVMGetNamedFunction(module, "hirsel_core_step_out");
-        e = hirsel_llvm_optimize_release(module, machine, export_count != 0,
-                                        refill && LLVMGetFirstUse(refill), report, source, receiver,
-                                        lent, lent_len);
-        if (!e) e = hirsel_llvm_specialize_release(module, machine, lent_len != 0);
-        if (!e) {
-            hirsel_llvm_inline_recursive_leaves(module);
-            hirsel_llvm_guard_copy_loops(module, machine);
-            hirsel_llvm_promote_step_window(module);
-            if (lent_len) e = hirsel_llvm_drop_lent(module, machine);
-        }
-        if (!e) {
-            hirsel_scalarize_aggregate_phis(module, context);
-            e = hirsel_llvm_cleanup_release(module, machine);
-        }
-        if (!e) {
-            // Each definition's tail, held per definition by the caller.
-            hirsel_llvm_release_tails(module, machine, jobs, export_count ? find : NULL, keep, receiver);
-            e = hirsel_llvm_sweep_release(module, machine);
-        }
-        if (!e) {
-            hirsel_llvm_if_convert_guarded_checks(module);
-            hirsel_llvm_share_cold_sites(module);
-            hirsel_cold_failure_edges(module, context);
-            hirsel_llvm_share_cold_step_sync(module, machine, source, receiver);
-            e = hirsel_llvm_growth_arms_back(module, machine);
-        }
+        ReleaseTailRequest tail = { jobs, export_count ? find : NULL, keep, receiver };
+        e = hirsel_llvm_run_release(module, machine, export_count != 0, report, source,
+                                   receiver, lent, lent_len, export_count ? run_release_tails : NULL, &tail);
     }
     if (e) {
         char *text = LLVMGetErrorMessage(e); error(out, text);
         LLVMDisposeErrorMessage(text); goto done;
     }
-    if (speed) hirsel_llvm_align_release_functions(module);
-    if (!speed) hirsel_llvm_promote_development_slots(module);
-#ifdef HIRSEL_PROFILE_FRAME_POINTERS
-    hirsel_llvm_configure_codegen(module, 1, frame_limit);
-#else
-    hirsel_llvm_configure_codegen(module, 0, frame_limit);
-#endif
+    hirsel_llvm_prepare_codegen(module, speed, frame_limit);
     buffer = NULL; message = NULL;
     // A program is keyed in parts, one per definition, and what no caller
     // holds is generated per part on `jobs` threads, or with `jobs` 0 as one

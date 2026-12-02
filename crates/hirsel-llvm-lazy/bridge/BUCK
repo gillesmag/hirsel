@@ -4,15 +4,11 @@ cxx_library(
     name = "engine",
     srcs = ["engine.c"],
     headers = {
-        "aggregate_phi.h": "//crates/hirsel-llvm/bridge:aggregate_phi.h",
-        "failure_edges.h": "//crates/hirsel-llvm/bridge:failure_edges.h",
+        "core_passes.h": "//crates/hirsel-llvm/bridge:core_passes.h",
         "source_remark.h": "//crates/hirsel-llvm/bridge:source_remark.h",
     },
     header_namespace = "",
-    compiler_flags = ["-O2", "-fvisibility=hidden"] + select({
-        "//tools/buck2:profile_profiling": ["-DHIRSEL_PROFILE_FRAME_POINTERS"],
-        "DEFAULT": [],
-    }),
+    compiler_flags = ["-O2", "-fvisibility=hidden"],
     deps = ["toolchains//:libllvm", "//crates/hirsel-llvm/bridge:checked-copy-static", ":compose"],
     preferred_linkage = "shared",
     # The compiler loads this image, so it links at the installer's glibc floor.

@@ -22,6 +22,7 @@ fn main() -> Result<(), String> {
     );
     println!("cargo:rerun-if-env-changed=LLVM_SYS_231_PREFIX");
     for source in [
+        &shared.join("core_passes.h"),
         &shared.join("context_register.h"),
         &shared.join("frame_bound.h"),
         &shared.join("counted_exit.h"),
@@ -74,7 +75,13 @@ fn main() -> Result<(), String> {
         "cargo:rerun-if-changed={}",
         prefix.join(host.library).display()
     );
-    let shared_objects = ["checked_copy", "release_pipeline", "pass_cost"].map(|name| {
+    let shared_objects = [
+        "core_passes",
+        "checked_copy",
+        "release_pipeline",
+        "pass_cost",
+    ]
+    .map(|name| {
         let source = shared.join(format!("{name}.cpp"));
         println!("cargo:rerun-if-changed={}", source.display());
         let object = out.join(format!("{name}.o"));

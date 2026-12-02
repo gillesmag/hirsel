@@ -1,11 +1,14 @@
 load("@toolchains//:llvm.bzl", "llvm_cxx_header_flags")
 
-LLVM_BRIDGE_FLAGS = ["-std=c++17", "-O2", "-fno-exceptions", "-fno-rtti"] + llvm_cxx_header_flags()
+LLVM_BRIDGE_FLAGS = ["-std=c++17", "-O2", "-fno-exceptions", "-fno-rtti"] + llvm_cxx_header_flags() + select({
+    "//tools/buck2:profile_profiling": ["-DHIRSEL_PROFILE_FRAME_POINTERS"],
+    "DEFAULT": [],
+})
 
 cxx_library(
     name = "bridge",
     srcs = ["core_passes.cpp", "checked_copy.cpp", "release_pipeline.cpp", "pass_cost.cpp"],
-    headers = ["context_register.h", "frame_bound.h", "aggregate_phi.h", "counted_exit.h", "counter_range.h", "failure_edges.h", "guarded_check.h", "forward_reads.h", "loop_version.h", "step_tree.h", "pass_cost.h", "source_remark.h"],
+    headers = ["core_passes.h", "context_register.h", "frame_bound.h", "aggregate_phi.h", "counted_exit.h", "counter_range.h", "failure_edges.h", "guarded_check.h", "forward_reads.h", "loop_version.h", "step_tree.h", "pass_cost.h", "source_remark.h"],
     header_namespace = "",
     compiler_flags = LLVM_BRIDGE_FLAGS,
     deps = ["toolchains//:libllvm"],
@@ -14,8 +17,7 @@ cxx_library(
 )
 
 export_file(name = "frame_bound.h", mode = "reference", visibility = ["PUBLIC"])
-export_file(name = "aggregate_phi.h", mode = "reference", visibility = ["PUBLIC"])
-export_file(name = "failure_edges.h", mode = "reference", visibility = ["PUBLIC"])
+export_file(name = "core_passes.h", mode = "reference", visibility = ["PUBLIC"])
 
 export_file(name = "checked_copy.cpp", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "pass_cost.h", mode = "reference", visibility = ["PUBLIC"])
@@ -27,8 +29,8 @@ export_file(name = "guarded_check.h", mode = "reference", visibility = ["PUBLIC"
 
 cxx_library(
     name = "checked-copy-static",
-    srcs = ["checked_copy.cpp", "release_pipeline.cpp", "pass_cost.cpp"],
-    headers = ["context_register.h", "frame_bound.h", "counted_exit.h", "counter_range.h", "failure_edges.h", "guarded_check.h", "forward_reads.h", "loop_version.h", "step_tree.h", "pass_cost.h", "source_remark.h"],
+    srcs = ["core_passes.cpp", "checked_copy.cpp", "release_pipeline.cpp", "pass_cost.cpp"],
+    headers = ["core_passes.h", "context_register.h", "frame_bound.h", "aggregate_phi.h", "counted_exit.h", "counter_range.h", "failure_edges.h", "guarded_check.h", "forward_reads.h", "loop_version.h", "step_tree.h", "pass_cost.h", "source_remark.h"],
     header_namespace = "",
     compiler_flags = LLVM_BRIDGE_FLAGS,
     deps = ["toolchains//:libllvm"],

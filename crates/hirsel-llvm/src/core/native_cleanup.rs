@@ -61,12 +61,14 @@ pub(super) fn native_module(
         &mut native,
     )?;
     if let Some(dir) = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE") {
+        let mut text = sink::TextSink::default();
+        text.no_jump_tables = provided.no_jump_tables;
         printed_oracle(
             std::path::Path::new(&dir),
             module,
             &native.print().map_err(Error::Llvm)?,
             false,
-            sink::TextSink::default(),
+            text,
             |text| {
                 emit_module(
                     Cow::Borrowed(module),

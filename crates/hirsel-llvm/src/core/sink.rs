@@ -619,6 +619,7 @@ pub(super) trait Sink {
 /// fresh context and compares the print with the native module's.
 #[derive(Default)]
 pub(super) struct TextSink {
+    pub(super) no_jump_tables: bool,
     text: String,
     metadata: String,
     header: String,
@@ -720,7 +721,6 @@ fn rebind(code: &str, bound: &std::collections::HashMap<String, String>) -> Stri
     out.push_str(rest);
     out
 }
-
 mod text_attrs;
 use text_attrs::{function_attrs, function_parameter, parameter};
 
@@ -787,7 +787,7 @@ impl Sink for TextSink {
             function_parameter(out, p);
         }
         out.push(')');
-        function_attrs(out, attrs);
+        function_attrs(out, attrs, self.no_jump_tables);
         out.push('\n');
     }
     fn metadata(&mut self, id: usize, node: &Metadata) {
@@ -891,7 +891,7 @@ impl Sink for TextSink {
             write!(out, " {local}").unwrap();
         }
         out.push(')');
-        function_attrs(out, attrs);
+        function_attrs(out, attrs, self.no_jump_tables);
         self.allocations.clear();
         self.code.clear();
         self.bound.clear();
