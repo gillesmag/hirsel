@@ -715,6 +715,7 @@ tags!(HostOp {
     225 => SharedWatch,
     226 => SharedReserve,
     227 => SharedForget,
+    228 => WaitUntil,
 });
 
 tags!(RaiseCause {

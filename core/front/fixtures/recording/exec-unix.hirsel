@@ -11,7 +11,46 @@ fn launch(take program: String, mode: String) -> Launch {
         io: Streams(stdin: Piped, stdout: Piped, stderr: Discard))
 }
 
-pub fn main(e: Exec, n: Net) -> Result[(), Exit] waits {
+fn sweep_workers(e: Exec, c: Clock) -> bool waits {
+    let Spawned(take owned, _, take out, _) = result.unwrap(exec.spawn(e, launch("cat", "group")))
+    let mut child = take owned
+    let mut pipe = option.unwrap(take out)
+    let mut marker: Bytes = list.with_capacity(2)
+    if result.unwrap(host.recv_bounded(mut pipe, mut marker, 1, Never)) != 1 || marker[0] != b'!' {
+        return false
+    }
+    let deadline = host.mono_ns(c)
+    let grace = 400000000u64
+    let outcome = std.exec.run_until(mut child, c, deadline, grace)
+    match outcome {
+        Ok(std.exec.RunResult(termination: Exited(23), stage: Terminated, final_sweep: Some(Ok(
+            ())))) => {},
+        _ => return false,
+    }
+    if host.mono_ns(c) < deadline + grace {
+        return false
+    }
+    if result.unwrap(host.recv_bounded(mut pipe, mut marker, 1, Never)) != 1 || marker[1] != b'T' {
+        return false
+    }
+    let mut eof: Bytes = list.with_capacity(1)
+    result.unwrap(host.recv_bounded(mut pipe, mut eof, 1, Never)) == 0
+}
+
+fn drain_workers(e: Exec, tasks: Tasks) -> bool waits {
+    let mut args: List[Bytes] = list.with_capacity(1)
+    list.push(mut args, string.into_bytes("drain"))
+    let l = Launch(program: "cat", args: take args, env: list.new(), dir: "work", path: "",
+        io: Streams(stdin: Discard, stdout: Piped, stderr: Piped))
+    let captured = result.unwrap(std.exec.output(tasks, e, l, bytes 3, bytes 5, Never))
+    match captured.termination {
+        Exited(23) => captured.stdout.data == b"ooo" && captured.stderr.data == b"eeeee" &&
+            captured.stdout.truncated && captured.stderr.truncated,
+        _ => false,
+    }
+}
+
+pub fn main(e: Exec, n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
     let narrowed = result.unwrap(exec.narrow(e, Form(program: "cat", form: list.new())))
     let terminal = Launch(program: "cat", args: list.new(), env: list.new(), dir: "work", path: "",
         io: Terminal(size: TermSize(cols: 80, rows: 24)))
@@ -80,6 +119,12 @@ pub fn main(e: Exec, n: Net) -> Result[(), Exit] waits {
     match result.unwrap(std.process.wait(mut observer, Never)) {
         Exited(0) => {},
         _ => return Error(Exit(status: 9)),
+    }
+    if !sweep_workers(e, c) {
+        return Error(Exit(status: 12))
+    }
+    if !drain_workers(e, tasks) {
+        return Error(Exit(status: 13))
     }
     let mut receive = result.unwrap(host.bind_datagram(n, "work", "packet"))
     let mut send = result.unwrap(host.open_datagram(n))

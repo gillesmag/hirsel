@@ -84,7 +84,7 @@ pub struct Call<T> {
 pub struct Operations {
     pub spawn: unsafe extern "C" fn(*mut u8, *mut Request) -> Outcome,
     pub process: unsafe fn(&mut Request, u64) -> Step,
-    pub abort: unsafe fn(&mut Request, u8) -> Outcome,
+    pub abort: unsafe fn(&mut Request, u64, u8) -> Outcome,
 }
 
 static OPERATIONS: Operations = Operations {
@@ -229,13 +229,11 @@ unsafe fn process_native(r: &mut Request, token: u64) -> Step {
             }
         }
         EXEC_WAIT => {
+            use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due, retire_deadline};
             let process = call.native.as_mut().unwrap();
             // SAFETY: the caller pins that Clock and its designation.
-            let due = unsafe {
-                hirsel_rt_kernel::provider::deadline::DeadlineSite::Provider
-                    .query(call.until, token)
-            };
-            if due == hirsel_rt_kernel::provider::deadline::Due::Passed {
+            let due = unsafe { DeadlineSite::Provider.query(call.until, token) };
+            let outcome = if due == Due::Passed {
                 process.withdraw_wait();
                 TIMED_OUT
             } else {
@@ -256,7 +254,10 @@ unsafe fn process_native(r: &mut Request, token: u64) -> Step {
                         other(error)
                     }
                 }
-            }
+            };
+            // SAFETY: the request still pins the optional clock after the wait settles.
+            unsafe { retire_deadline(call.until, token) };
+            outcome
         }
         _ => unreachable!(),
     };
@@ -267,10 +268,12 @@ unsafe fn process_native(r: &mut Request, token: u64) -> Step {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-unsafe fn abort_native(r: &mut Request, why: u8) -> Outcome {
+unsafe fn abort_native(r: &mut Request, token: u64, why: u8) -> Outcome {
     // SAFETY: the pending wait owns its mutable borrow through abort.
     let call = unsafe { &mut (*r.path.cast_mut().cast::<Call<ProcCall>>()).data };
     call.native.as_mut().unwrap().withdraw_wait();
+    // SAFETY: the pending wait pins its optional clock.
+    unsafe { hirsel_rt_kernel::provider::deadline::retire_deadline(call.until, token) };
     if why == ABORT_DEADLINE {
         TIMED_OUT
     } else {
@@ -464,7 +467,13 @@ unsafe fn proc_op(
     };
     let mut r = request(op, mode, proc.handle, &raw mut call, site);
     // SAFETY: the Proc pins its provider and all operands through delivery.
-    unsafe { drive(context, &proc.provider, &mut r, None) }
+    unsafe {
+        if op == CLOSE {
+            drive(context, &proc.provider, &mut r, None)
+        } else {
+            drive_cancellable(context, &proc.provider, &mut r, ABORTED.error)
+        }
+    }
 }
 
 /// # Safety
@@ -484,8 +493,8 @@ pub unsafe extern "C" fn hirsel_core_exec_wait(
         if let Some(value) = proc.cached {
             hirsel_rt_kernel::process::deny_describe_capability(context);
             hirsel_rt_kernel::tasks::before_provider_entry();
-            if hirsel_rt_kernel::tasks::check_cancel(context, site) != 0 {
-                return Outcome::CANCELLED;
+            if hirsel_rt_kernel::tasks::check_abort(context, site) {
+                return ABORTED;
             }
             if !crate::port::socket_live(&proc.provider, proc.handle) {
                 return crate::provider::withdrawn(context, site);
@@ -543,6 +552,6 @@ unsafe fn process_native(_: &mut Request, _: u64) -> Step {
 }
 
 #[cfg(target_os = "ios")]
-unsafe fn abort_native(_: &mut Request, _: u8) -> Outcome {
+unsafe fn abort_native(_: &mut Request, _: u64, _: u8) -> Outcome {
     UNSUPPORTED
 }

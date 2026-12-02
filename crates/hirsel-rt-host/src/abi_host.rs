@@ -41,6 +41,7 @@ use hirsel_rt_kernel::cause;
 pub use crate::host_ops::{
     hirsel_core_host_at, hirsel_core_host_op, hirsel_core_host_rename,
     hirsel_core_host_sleep_until, hirsel_core_host_sleep_until_wall, hirsel_core_host_stat,
+    hirsel_core_host_wait_until,
 };
 pub use crate::provider::hirsel_core_host;
 

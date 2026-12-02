@@ -78,4 +78,165 @@ impl Cx<'_, '_, '_> {
         self.jump(join, &[], n);
         self.start(join);
     }
+
+    pub(super) fn runtime_host(
+        &mut self,
+        op: HostOp,
+        f: usize,
+        vals: &[Option<ValueId>],
+        result: TyId,
+        n: NodeId,
+    ) -> Option<ValueId> {
+        let u64t = Ty::Scalar(Scalar::U64);
+        let handle = if matches!(
+            op,
+            HostOp::Read
+                | HostOp::Write
+                | HostOp::ReadAt
+                | HostOp::WriteAt
+                | HostOp::NextEntries
+                | HostOp::StatFile
+                | HostOp::Close
+                | HostOp::TryLock
+                | HostOp::TryLockShared
+                | HostOp::ZeroAt
+                | HostOp::Unlock
+                | HostOp::Sync
+        ) {
+            self.runtime_key(vals[0]?, n)
+        } else {
+            vals[0]?
+        };
+        let mut args = [Arg::Value(handle); 3];
+        let len = match op {
+            HostOp::Rename | HostOp::ReadAt | HostOp::WriteAt | HostOp::ZeroAt => {
+                args[1] = Arg::Value(vals[1]?);
+                args[2] = Arg::Value(vals[2]?);
+                3
+            }
+            HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => {
+                args[1] = Arg::Value(vals[1]?);
+                2
+            }
+            HostOp::Open => {
+                args[1] = Arg::Value(vals[1]?);
+                args[2] = Arg::Value(self.runtime_mode(f, 2, vals[2]?, n)?);
+                3
+            }
+            HostOp::Entries => {
+                let option = self.p.fns[f].params[1].ty;
+                args[1] = Arg::Value(self.runtime_optional_carrier(option, vals[1], n)?);
+                2
+            }
+            HostOp::Read
+            | HostOp::Write
+            | HostOp::OpenDir
+            | HostOp::NextEntries
+            | HostOp::Stat
+            | HostOp::Mkdir
+            | HostOp::Mkdtemp
+            | HostOp::Mkstemp
+            | HostOp::Remove
+            | HostOp::RemoveTree
+            | HostOp::Stdout
+            | HostOp::Stderr
+            | HostOp::Random => {
+                args[1] = Arg::Value(vals[1]?);
+                2
+            }
+            _ => 1,
+        };
+        if matches!(op, HostOp::Random | HostOp::Stopped) {
+            return self.runtime_host_void(op, &args[..len], n);
+        }
+        if op == HostOp::Close {
+            // Explicit CLOSE consumes on error and pre-issue cancellation too.
+            // Its failure cleanup must not close the same key a second time.
+            self.consume(vals[0], n);
+        }
+        let stat = matches!(op, HostOp::Stat | HostOp::StatFile);
+        let (value, error, code, written, metadata) = if stat {
+            let [value, error, code, time, kind, inode] =
+                self.runtime_outputs(RtOp::Host(op), &args[..len], n)?;
+            (value, error, code, time, Some([kind, value, time, inode]))
+        } else {
+            let [value, error, code, written] =
+                self.runtime_row(RtOp::Host(op), &args[..len], n)?;
+            (value, error, code, written, None)
+        };
+        if matches!(op, HostOp::WallMs | HostOp::MonoNs | HostOp::BootNs) {
+            return Some(value);
+        }
+        let ok = self.runtime_compare(Ty::Scalar(Scalar::U8), error, 0, n)?;
+        if op == HostOp::WaitUntil {
+            return self.runtime_result(
+                result,
+                ok,
+                n,
+                |_, _, _| {},
+                |cx, to, ty| {
+                    if let Some(at) =
+                        cx.runtime_field(to, &[Step::CaseField { case: 1, field: 0 }], ty, n)
+                    {
+                        cx.runtime_case_payload(at, 0, UNIT, None, n);
+                    }
+                },
+            );
+        }
+        self.runtime_result(
+            result,
+            ok,
+            n,
+            |cx, to, ty| match op {
+                HostOp::Open | HostOp::Entries | HostOp::Mkstemp => {
+                    if let Some(to) =
+                        cx.runtime_field(to, &[Step::CaseField { case: 0, field: 0 }], ty, n)
+                    {
+                        cx.runtime_store(to, &[], u64t, value, n);
+                    }
+                }
+                HostOp::Read
+                | HostOp::ReadAt
+                | HostOp::Mkdtemp
+                | HostOp::Random
+                | HostOp::OpenDir
+                | HostOp::NextEntries => cx.runtime_case_payload(to, 0, ty, Some(value), n),
+                HostOp::Stat | HostOp::StatFile => {
+                    if let Some(at) =
+                        cx.runtime_field(to, &[Step::CaseField { case: 0, field: 0 }], ty, n)
+                    {
+                        cx.runtime_stat(ty, at, metadata.unwrap(), n);
+                    }
+                }
+                HostOp::TryLock | HostOp::TryLockShared | HostOp::ZeroExtension => {
+                    if let Some(boolean) = cx.runtime_nonzero(u64t, value, n) {
+                        cx.runtime_case_payload(to, 0, ty, Some(boolean), n);
+                    }
+                }
+                _ => {}
+            },
+            |cx, to, ty| {
+                if let Some(to) =
+                    cx.runtime_field(to, &[Step::CaseField { case: 1, field: 0 }], ty, n)
+                {
+                    if matches!(
+                        op,
+                        HostOp::Write | HostOp::WriteAt | HostOp::Stdout | HostOp::Stderr
+                    ) {
+                        cx.runtime_write_error(to, ty, written, error, code, n);
+                    } else {
+                        cx.runtime_io_error(to, error, code, n);
+                    }
+                }
+            },
+        )
+    }
+
+    /// A HostFile's entire carrier is the opaque u64 key into the run's
+    /// registry, not provider metadata.
+    pub(super) fn runtime_key(&mut self, value: ValueId, n: NodeId) -> ValueId {
+        let u64t = Ty::Scalar(Scalar::U64);
+        let at = self.address(AddressBase::Value(value), &[], PlaceTy::Value(u64t), n);
+        self.read_bits(at, u64t, n)
+    }
 }

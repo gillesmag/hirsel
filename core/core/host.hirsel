@@ -73,6 +73,9 @@ pub fn boot_ns(c: Clock) -> u64 noalloc
 
 pub fn sleep_until(c: Clock, deadline_ns: u64) waits noalloc
 
+/// Waits for the absolute monotonic deadline. A cancellation returns Aborted.
+pub fn wait_until(c: Clock, deadline_ns: u64) -> Result[(), ClockWaitError] waits noalloc
+
 pub fn sleep_until_wall(c: Clock, at_ms: u64) waits noalloc
 
 pub fn stopped(p: Process) waits noalloc

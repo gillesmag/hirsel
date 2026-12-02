@@ -407,7 +407,21 @@ pub unsafe extern "C" fn hirsel_core_host_sleep_until(
     site: u64,
 ) -> Outcome {
     // SAFETY: forwarded.
-    unsafe { clock_wait(context, SLEEP_UNTIL, handle, deadline, site) }
+    unsafe { clock_wait(context, SLEEP_UNTIL, handle, deadline, site, false) }
+}
+
+/// Waits on the same clock row and returns a typed cancellation.
+/// # Safety
+/// The caller pins the task and its granted Clock designation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_host_wait_until(
+    context: *mut Context,
+    handle: u64,
+    deadline: u64,
+    site: u64,
+) -> Outcome {
+    // SAFETY: the caller pins both the task and the clock.
+    unsafe { clock_wait(context, SLEEP_UNTIL, handle, deadline, site, true) }
 }
 
 /// Cancellable wait until the clock's wall time reaches `wall_ms`, carried as
@@ -420,7 +434,7 @@ pub unsafe extern "C" fn hirsel_core_host_sleep_until_wall(
     site: u64,
 ) -> Outcome {
     // SAFETY: forwarded.
-    unsafe { clock_wait(context, SLEEP_UNTIL_WALL, handle, wall_ms, site) }
+    unsafe { clock_wait(context, SLEEP_UNTIL_WALL, handle, wall_ms, site, false) }
 }
 
 unsafe fn clock_wait(
@@ -429,6 +443,7 @@ unsafe fn clock_wait(
     handle: u64,
     at: u64,
     site: u64,
+    cancellable: bool,
 ) -> Outcome {
     unsafe {
         let mut bytes = at.to_ne_bytes();
@@ -447,7 +462,11 @@ unsafe fn clock_wait(
         };
         let provider = hirsel_core_capability_provider(context, handle);
         request.handle = hirsel_core_capability_handle(context, handle);
-        drive(context, provider, &mut request, None)
+        if cancellable {
+            drive_cancellable(context, provider, &mut request, IoError { tag: 1, code: 0 })
+        } else {
+            drive(context, provider, &mut request, None)
+        }
     }
 }
 

@@ -154,7 +154,10 @@ impl Machine<'_> {
             HostOp::WallMs
                 | HostOp::MonoNs
                 | HostOp::BootNs
+                | HostOp::WaitUntil
                 | HostOp::ExecNarrow
+                | HostOp::ExecWait
+                | HostOp::ExecSignal
                 | HostOp::NetNarrow
                 | HostOp::NetClass
                 | HostOp::NetDenials
@@ -502,19 +505,28 @@ impl Machine<'_> {
                 self.check_cancel(t)?;
                 vec![]
             }
-            HostOp::SleepUntil | HostOp::SleepUntilWall => {
+            HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => {
                 // Ready if the deadline has passed, else park in W until its
                 // timer (os.rs `sleep_wait`); a cancellation that takes effect
                 // there fails the sleep Cancelled. The model's wall and
                 // monotonic readings are one counter, so a wall wait is this
                 // same wait.
+                if op == HostOp::WaitUntil && self.check_abort(t) {
+                    return Ok(error(1));
+                }
                 let deadline = a[1];
                 if deadline > self.host.world.clock {
                     self.host.sched.tasks[t.k].cancellable =
                         t.shield == 0 && t.obligations.len() == 1;
                     self.park(Some(Wait::Sleep(deadline)));
                     if std::mem::take(&mut self.host.sched.tasks[t.k].cancelled) {
-                        self.check_cancel(t)?;
+                        if op == HostOp::WaitUntil {
+                            if self.check_abort(t) {
+                                return Ok(error(1));
+                            }
+                        } else {
+                            self.check_cancel(t)?;
+                        }
                     }
                 }
                 ok(0, 0)

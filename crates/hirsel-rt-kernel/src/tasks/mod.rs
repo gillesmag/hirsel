@@ -25,6 +25,9 @@ use std::{
     },
 };
 
+mod cancel;
+pub(crate) use cancel::{cancel_pending_for, check_cancel_for};
+pub use cancel::{check_abort, check_cancel, foreign_cancel_flag, hirsel_core_check_cancel};
 pub mod continuations;
 pub use continuations::TaskHandle;
 pub use continuations::Waiters;
@@ -1141,13 +1144,19 @@ pub unsafe fn provider_operation(
     context: *mut Context,
     provider: &crate::provider::Provider,
     request: *mut crate::provider::Request,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
+    delivery: ProviderDelivery<'_>,
 ) -> crate::provider::Outcome {
     // SAFETY: forwarded; the stackful form always ends with an outcome.
     unsafe {
-        provider_operation_in::<false>(context, provider, request, issued)
+        provider_operation_in::<false>(context, provider, request, delivery)
             .unwrap_or_else(|| unreachable!("a stackful operation never returns parked"))
     }
+}
+
+#[derive(Default)]
+pub struct ProviderDelivery<'a> {
+    pub issued: Option<&'a mut Option<crate::provider::Outcome>>,
+    pub aborted: Option<crate::provider::IoError>,
 }
 /// `provider_operation` in the returnable form: None means the operation
 /// parked with its state in the task's frame record, and the caller returns
@@ -1162,14 +1171,16 @@ pub unsafe fn provider_operation_returnable(
     request: *mut crate::provider::Request,
 ) -> Option<crate::provider::Outcome> {
     // SAFETY: forwarded.
-    unsafe { provider_operation_in::<true>(context, provider, request, None) }
+    unsafe {
+        provider_operation_in::<true>(context, provider, request, ProviderDelivery::default())
+    }
 }
 #[inline(always)]
 unsafe fn provider_operation_in<const RETURNABLE: bool>(
     context: *mut Context,
     provider: &crate::provider::Provider,
     request: *mut crate::provider::Request,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
+    delivery: ProviderDelivery<'_>,
 ) -> Option<crate::provider::Outcome> {
     let provider = ProviderPort::borrow(provider);
     let task = crate::tasks::current_task();
@@ -1198,7 +1209,7 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
             );
         }
         if let Some(registration) = alone_wait {
-            let alone = slow_alone(context, provider, request, token, registration, issued);
+            let alone = slow_alone(context, provider, request, token, registration, delivery);
             return provider_outcome_opt!(token, Some(alone));
         }
         #[cfg(feature = "unit-check")]
@@ -1206,7 +1217,9 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
             let start = Start::Entry(None);
             return provider_outcome_opt!(
                 token,
-                off_fast_path::<RETURNABLE>(context, task, provider, request, token, start, issued)
+                off_fast_path::<RETURNABLE>(
+                    context, task, provider, request, token, start, delivery
+                )
             );
         }
         #[cfg(feature = "unit-check")]
@@ -1219,12 +1232,12 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
         if own_callbacks(provider.has_os_callbacks()) {
             provider_outcome_opt!(
                 token,
-                operation::<true, RETURNABLE>(context, task, provider, request, token, issued)
+                operation::<true, RETURNABLE>(context, task, provider, request, token, delivery)
             )
         } else {
             provider_outcome_opt!(
                 token,
-                operation::<false, RETURNABLE>(context, task, provider, request, token, issued)
+                operation::<false, RETURNABLE>(context, task, provider, request, token, delivery)
             )
         }
     }
@@ -1238,14 +1251,16 @@ unsafe fn off_fast_path<const RETURNABLE: bool>(
     request: *mut crate::provider::Request,
     token: u64,
     start: Start,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
+    delivery: ProviderDelivery<'_>,
 ) -> Option<crate::provider::Outcome> {
     // SAFETY: forwarded.
     unsafe {
         if RETURNABLE {
             returnable(context, task, provider, request, token, start)
         } else {
-            Some(slow(context, task, provider, request, token, start, issued))
+            Some(slow(
+                context, task, provider, request, token, start, delivery,
+            ))
         }
     }
 }
@@ -1260,7 +1275,7 @@ unsafe fn operation<const OS_CALLBACKS: bool, const RETURNABLE: bool>(
     provider: &ProviderPort,
     request: *mut crate::provider::Request,
     token: u64,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
+    delivery: ProviderDelivery<'_>,
 ) -> Option<crate::provider::Outcome> {
     // SAFETY: provider contract; request pinned by the caller through delivery.
     unsafe {
@@ -1272,14 +1287,14 @@ unsafe fn operation<const OS_CALLBACKS: bool, const RETURNABLE: bool>(
         if wait.kind != WAIT_READY {
             let start = Start::Entry(Some(wait));
             return off_fast_path::<RETURNABLE>(
-                context, task, provider, request, token, start, issued,
+                context, task, provider, request, token, start, delivery,
             );
         }
         let step = provider_callback!(token, Issue, provider.issue(request, token));
         if step.kind != STEP_DONE {
             let start = Start::Issued(step);
             return off_fast_path::<RETURNABLE>(
-                context, task, provider, request, token, start, issued,
+                context, task, provider, request, token, start, delivery,
             );
         }
         #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
@@ -1287,14 +1302,18 @@ unsafe fn operation<const OS_CALLBACKS: bool, const RETURNABLE: bool>(
         {
             return Some(step.outcome);
         }
-        if let Some(issued) = issued {
+        if let Some(issued) = delivery.issued {
             *issued = Some(step.outcome);
         }
-        Some(provider_callback!(
+        let outcome = provider_callback!(
             token,
             Deliver,
             provider.deliver::<OS_CALLBACKS>(request, step.outcome)
-        ))
+        );
+        if delivery.aborted == Some(outcome.error) {
+            check_abort(context, (*request).site);
+        }
+        Some(outcome)
     }
 }
 pub use crate::provider::port::own_callbacks;
@@ -1307,13 +1326,13 @@ unsafe fn slow_alone(
     request: *mut crate::provider::Request,
     token: u64,
     registration: AloneWait,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
+    delivery: ProviderDelivery<'_>,
 ) -> crate::provider::Outcome {
     let provider = *provider;
     // SAFETY: forwarded.
     unsafe {
         let outcome = alone(context, &provider, request, token, registration);
-        delivered(context, &provider, request, token, outcome, issued)
+        delivered(context, &provider, request, token, outcome, delivery)
     }
 }
 /// An operation that parks. The provider is copied before the first park.
@@ -1326,13 +1345,13 @@ unsafe fn slow(
     request: *mut crate::provider::Request,
     token: u64,
     start: Start,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
+    delivery: ProviderDelivery<'_>,
 ) -> crate::provider::Outcome {
     let provider = *provider;
     // SAFETY: forwarded.
     unsafe {
         let outcome = parked(task, &provider, request, token, start);
-        delivered(context, &provider, request, token, outcome, issued)
+        delivered(context, &provider, request, token, outcome, delivery)
     }
 }
 /// The end of an operation that left the fast path, in either form.
@@ -1344,13 +1363,21 @@ unsafe fn delivered(
     request: *mut crate::provider::Request,
     #[cfg_attr(not(feature = "prof"), allow(unused_variables))] token: u64,
     outcome: Option<crate::provider::Outcome>,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
+    delivery: ProviderDelivery<'_>,
 ) -> crate::provider::Outcome {
     // SAFETY: forwarded.
     unsafe {
         let Some(outcome) = outcome else {
             // The scheduler failed the operation in W because a request is
-            // pending and unshielded; observing it records the cause.
+            // pending and unshielded. A typed wait reports it as an error value.
+            if let Some(error) = delivery.aborted {
+                let observed = check_abort(context, (*request).site);
+                debug_assert!(observed);
+                return crate::provider::Outcome {
+                    error,
+                    ..Default::default()
+                };
+            }
             let observed = check_cancel(context, (*request).site);
             debug_assert_eq!(observed, 1);
             return crate::provider::Outcome::CANCELLED;
@@ -1359,10 +1386,15 @@ unsafe fn delivered(
         if outcome.error.code == libc::EIO as u32 && crate::io_sweep::take_undelivered(request) {
             return outcome;
         }
-        if let Some(issued) = issued {
+        if let Some(issued) = delivery.issued {
             *issued = Some(outcome);
         }
-        provider_callback!(token, Deliver, provider.deliver::<false>(request, outcome))
+        let outcome =
+            provider_callback!(token, Deliver, provider.deliver::<false>(request, outcome));
+        if delivery.aborted == Some(outcome.error) {
+            check_abort(context, (*request).site);
+        }
+        outcome
     }
 }
 /// The returnable form of `slow` with a scheduler: the operation's state is
@@ -1402,7 +1434,7 @@ unsafe fn returnable(
                 request,
                 token,
                 produced,
-                None,
+                ProviderDelivery::default(),
             )),
         }
     }
@@ -1432,7 +1464,7 @@ pub unsafe fn resume_returnable(context: *mut Context) -> Option<crate::provider
                     request,
                     (*op).token,
                     produced,
-                    None,
+                    ProviderDelivery::default(),
                 );
                 #[cfg(feature = "prof")]
                 prof_io_end((*op).token, &outcome);
@@ -2250,89 +2282,6 @@ pub(crate) unsafe fn event_wake_waiters(kind: u8, object: u64, value: u64, queue
             );
             poll_event(task, kind, value);
         }
-    }
-}
-
-/// # Safety
-/// The context and task belong to the running operation. Task may be null.
-#[inline(always)]
-pub(crate) unsafe fn cancel_pending_for(context: *mut Context, task: *mut Task) -> bool {
-    // SAFETY: the operation pins its exclusive, aligned task context.
-    let current = unsafe { NonNull::new_unchecked(context).as_ref() };
-    let requested = if task.is_null() {
-        &current.cancel_requested
-    } else {
-        // SAFETY: the active fiber pins the task.
-        unsafe { cancel_flag(task) }
-    };
-    cancel_takes_effect(current, requested)
-}
-
-/// # Safety
-/// The caller is the current task and pins its cancellation flag through
-/// delivery. Other threads may only load the flag atomically.
-pub unsafe fn foreign_cancel_flag(context: *const Context) -> *const AtomicBool {
-    // SAFETY: the current task pins this context and its request flag.
-    unsafe {
-        if (*context).cancel_shield != 0 || (*context).finalizing != 0 {
-            ptr::null()
-        } else {
-            cancel_flag(crate::tasks::current_task())
-        }
-    }
-}
-
-/// # Safety
-/// Context belongs to this task; primary is available on a normal path.
-#[inline(always)]
-pub unsafe fn check_cancel(context: *mut Context, site: u64) -> u8 {
-    // SAFETY: the operation pins the current task and its context.
-    unsafe { check_cancel_for(context, site, crate::tasks::current_task()) }
-}
-
-/// # Safety
-/// As for `check_cancel`, with the active task passed by the caller.
-#[inline(always)]
-pub(crate) unsafe fn check_cancel_for(context: *mut Context, site: u64, task: *mut Task) -> u8 {
-    // SAFETY: the operation pins the running task and its context.
-    if unsafe { cancel_pending_for(context, task) } {
-        // SAFETY: this task exclusively owns the observed request and primary.
-        unsafe { observe_cancel(context, site, task) };
-        1
-    } else {
-        0
-    }
-}
-#[cold]
-#[inline(never)]
-unsafe fn observe_cancel(context: *mut Context, site: u64, task: *mut Task) {
-    // SAFETY: the operation entry exclusively owns this task context.
-    unsafe {
-        before_commit();
-        if task.is_null() {
-            (*context).cancel_requested.store(false, Ordering::Release);
-        } else {
-            cancel_flag(task).store(false, Ordering::Release);
-        }
-        causes::record(&mut *context, Cause::new(cause::CANCELLED, site));
-        event(CANCELLED, 0, site);
-    }
-}
-/// # Safety
-/// Active context and available primary on a normal path. This is an explicit
-/// checkpoint; production pure code never calls it implicitly.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_check_cancel(context: *mut Context, site: u64) -> u8 {
-    // SAFETY: observe entry in its commit turn.
-    unsafe {
-        before_commit();
-        if check_cancel(context, site) != 0 {
-            return 1;
-        }
-        if (*context).events != 0 {
-            event_in(context, CHECK_CANCEL, 0, 0);
-        }
-        0
     }
 }
 

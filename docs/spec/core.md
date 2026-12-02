@@ -753,7 +753,10 @@ Outcome: success.
   cancellation point at its entry and while it waits
   ([CONC-7](tasks.md#conc-7-cancellation-points)), and its completion passes the replay
   point ([CAP-8](capabilities.md#cap-8-the-replay-point)). A relative sleep is
-  library code over it. `host.sleep_until_wall(c, at_ms)` is the absolute wall-time wait:
+  library code over it. `host.wait_until(c, deadline_ns)` waits on the same monotonic
+  deadline and returns `Ok(())` when it is reached or `Error(Aborted())` on cancellation.
+  Recording and replay use the same clock operation.
+  `host.sleep_until_wall(c, at_ms)` is the absolute wall-time wait:
   it returns once `host.wall_ms(c) >= at_ms`, at once for a reading already reached, and
   the run is not woken for it before then. The host provider measures what remains on its
   monotonic clock from a fresh pair of readings, and reads both clocks again when that

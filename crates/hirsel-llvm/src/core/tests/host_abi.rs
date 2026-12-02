@@ -166,7 +166,7 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::SecretAeadSeal | HostOp::SecretAeadOpen => {
             &["u64", "u64", "u8", "ptr", "u64", "u64", "ptr", "ptr", "ptr"]
         }
-        HostOp::SleepUntil | HostOp::SleepUntilWall => &["u64", "u64"],
+        HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => &["u64", "u64"],
         HostOp::Sync | HostOp::SyncDir | HostOp::ZeroExtension | HostOp::StatFile => &["u64"],
         _ => &["u64", "ptr"],
     }

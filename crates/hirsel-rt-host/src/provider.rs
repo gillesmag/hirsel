@@ -1,5 +1,5 @@
 //! CAP-8 issue/delivery seam. Host adapters and scripted adapters use the same ABI.
-use hirsel_rt_kernel::{Context, cause, causes};
+use hirsel_rt_kernel::{Context, cause, causes, tasks::ProviderDelivery};
 
 pub use hirsel_core_ids::host_op::*;
 
@@ -248,7 +248,31 @@ pub(crate) unsafe fn drive_with(
 ) -> Outcome {
     // SAFETY: forwarded; the stackful form always ends with an outcome.
     unsafe {
-        admit::<false>(context, provider, request, issued, authorize)
+        let delivery = ProviderDelivery {
+            issued,
+            aborted: None,
+        };
+        admit::<false>(context, provider, request, delivery, authorize)
+            .unwrap_or_else(|| unreachable!("a stackful operation never returns parked"))
+    }
+}
+
+/// Drives a row that returns cancellation as an error value.
+/// # Safety
+/// Same contract as `drive`.
+pub(crate) unsafe fn drive_cancellable(
+    context: *mut Context,
+    provider: *const Provider,
+    request: *mut Request,
+    aborted: IoError,
+) -> Outcome {
+    // SAFETY: forwarded; the stackful form always ends with an outcome.
+    unsafe {
+        let delivery = ProviderDelivery {
+            issued: None,
+            aborted: Some(aborted),
+        };
+        admit::<false>(context, provider, request, delivery, |_, _| None)
             .unwrap_or_else(|| unreachable!("a stackful operation never returns parked"))
     }
 }
@@ -264,9 +288,13 @@ pub(crate) unsafe fn returnable(
 ) -> Option<Outcome> {
     // SAFETY: forwarded caller contract.
     unsafe {
-        admit::<true>(context, provider, request, None, |provider, request| {
-            crate::net::authorize(context, provider, request)
-        })
+        admit::<true>(
+            context,
+            provider,
+            request,
+            ProviderDelivery::default(),
+            |provider, request| crate::net::authorize(context, provider, request),
+        )
     }
 }
 #[inline(always)]
@@ -274,7 +302,7 @@ unsafe fn admit<const RETURNABLE: bool>(
     context: *mut Context,
     provider: *const Provider,
     request: *mut Request,
-    issued: Option<&mut Option<Outcome>>,
+    delivery: ProviderDelivery<'_>,
     authorize: impl FnOnce(&Provider, &mut Request) -> Option<Outcome>,
 ) -> Option<Outcome> {
     // SAFETY: exclusively borrowed task context/request for this operation.
@@ -284,7 +312,14 @@ unsafe fn admit<const RETURNABLE: bool>(
         let site = (*request).site;
         let operation = (*request).operation;
         if cancellation_point(operation) {
-            if hirsel_rt_kernel::tasks::check_cancel(context, site) != 0 {
+            if let Some(error) = delivery.aborted {
+                if hirsel_rt_kernel::tasks::check_abort(context, site) {
+                    return Some(Outcome {
+                        error,
+                        ..Default::default()
+                    });
+                }
+            } else if hirsel_rt_kernel::tasks::check_cancel(context, site) != 0 {
                 return Some(Outcome::CANCELLED);
             }
             let request = &*request;
@@ -382,7 +417,7 @@ unsafe fn admit<const RETURNABLE: bool>(
             hirsel_rt_kernel::tasks::provider_operation_returnable(context, &*provider, request)
         } else {
             Some(hirsel_rt_kernel::tasks::provider_operation(
-                context, &*provider, request, issued,
+                context, &*provider, request, delivery,
             ))
         };
         // An exhausted random tape or a withdrawn provide cell (MEM-24) fails

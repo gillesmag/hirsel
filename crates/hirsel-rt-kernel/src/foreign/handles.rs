@@ -503,5 +503,7 @@ unsafe fn wait_for_use(context: *mut Context, operands: Operands, site: u64) -> 
     tasks::before_provider_entry();
     let mut request = super::helpers::request(RELEASE_WAIT_OP, site);
     // SAFETY: the frame and task stay pinned while waiting for this release.
-    unsafe { tasks::provider_operation(context, &provider, &mut request, None).status }
+    unsafe {
+        tasks::provider_operation(context, &provider, &mut request, Default::default()).status
+    }
 }

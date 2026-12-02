@@ -195,6 +195,8 @@ pub type Spawned = Spawned(Proc, Option[WriteHalf], Option[ReadHalf], Option[Rea
 
 pub type ExecError = Denied | TimedOut | Aborted | Other(u32)
 
+pub type ClockWaitError = Aborted()
+
 pub type Termination = Exited(u8) | Signalled(u8)
 
 pub type Signal = SigInt | SigTerm | SigKill

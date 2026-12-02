@@ -42,6 +42,7 @@ impl HostOp {
             | Self::MonoNs
             | Self::BootNs
             | Self::SleepUntil
+            | Self::WaitUntil
             | Self::SleepUntilWall
             | Self::ProvideClock => &[GrantKind::Clock],
             Self::Stdout | Self::ProvideStdout | Self::StdoutTerminal | Self::StdoutSize => {

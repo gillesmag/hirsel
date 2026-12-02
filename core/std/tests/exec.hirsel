@@ -11,7 +11,7 @@ fn drain_bytes(s: String) -> Bytes {
 }
 
 // A parent stop at time 5 starts the bounded wait. The child ignores
-// SIGTERM at deadline 12, then is killed and reaped at 12 + 3.
+// SIGTERM at deadline 12, then is killed and observed at 12 + 3.
 // expect: run run_until_escalates(tasks) = true
 fn run_until_escalates(tasks: Tasks) -> bool waits {
     run_until_escalates_seeded(tasks, 0)
@@ -36,8 +36,8 @@ fn run_until_escalates_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let mut child = take proc
     host.stopped(parent)
     let stopped = match exec.run_until(mut child, time, deadline, grace) {
-        Ok(outcome) => match (outcome.stage, outcome.termination) {
-            (Killed, Signalled(9)) => host.mono_ns(time) == deadline + grace,
+        Ok(outcome) => match (outcome.stage, outcome.termination, outcome.final_sweep) {
+            (Killed, Signalled(9), Some(Ok(()))) => host.mono_ns(time) == deadline + grace,
             _ => false,
         },
         _ => false,
@@ -47,7 +47,68 @@ fn run_until_escalates_seeded(tasks: Tasks, seed: u64) -> bool waits {
     result.unwrap(task.join(take alarm))
     result.unwrap(task.join(take driver))
     stopped && report.terms == 1 && report.kills == 1 && report.term_at == Some(deadline) &&
-        report.killed_at == Some(deadline + grace) && report.reaped_at == Some(deadline + grace)
+        report.killed_at == Some(deadline + grace) && report.observed_at == Some(deadline +
+        grace) && report.released_at == Some(deadline + grace)
+}
+
+// expect: run run_until_sweeps_after_leader_exit(tasks) = true
+fn run_until_sweeps_after_leader_exit(tasks: Tasks) -> bool waits {
+    sweep_after_leader_exit(tasks, 0, 12, 3, 15) && sweep_after_leader_exit(tasks,
+        18446744073709551611, 18446744073709551613, 9, 18446744073709551615)
+}
+
+fn sweep_after_leader_exit(tasks: Tasks, start: u64, deadline: u64, grace: u64, sweep: u64) ->
+    bool waits {
+    let (world, time) = sim.world.new(0, start, 0)
+    let driver = task.spawn(tasks, bytes 0, take world, drive)
+    let (e, port) = provide.exec(bytes 32)
+    let program = sim.exec.Program(name: "worker", exit: ExitOnTerm(23), stdout: list.new(),
+        stderr: list.new())
+    let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time,
+        port: take port), sim.exec.serve)
+    let l = Launch(program: "worker", args: list.new(), env: list.new(), dir: "work", path: "",
+        io: Streams(stdin: Discard, stdout: Discard, stderr: Discard))
+    let Spawned(take proc, _, _, _) = result.unwrap(exec.spawn(e, l))
+    let mut child = take proc
+    let outcome = result.unwrap(exec.run_until(mut child, time, deadline, grace))
+    let finished = host.mono_ns(time)
+    drop(take child)
+    let report = result.unwrap(task.join(take server))
+    result.unwrap(task.join(take driver))
+    match (outcome.stage, outcome.termination, outcome.final_sweep) {
+        (Terminated, Exited(23), Some(Ok(()))) => finished == sweep && report.terms == 1 &&
+            report.kills == 1 && report.term_at == Some(deadline) && report.observed_at == Some(
+            deadline) && report.killed_at == Some(sweep) && report.released_at == Some(sweep),
+        _ => false,
+    }
+}
+
+// expect: run run_until_expired_grace(tasks) = true
+fn run_until_expired_grace(tasks: Tasks) -> bool waits {
+    immediate_sweep(tasks, 12, 0) && immediate_sweep(tasks, 9, 2)
+}
+
+fn immediate_sweep(tasks: Tasks, deadline: u64, grace: u64) -> bool waits {
+    let (time, hand) = provide.clock(12, 0)
+    let (e, port) = provide.exec(bytes 32)
+    let program = sim.exec.Program(name: "worker", exit: ExitOnTerm(23), stdout: list.new(),
+        stderr: list.new())
+    let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time,
+        port: take port), sim.exec.serve)
+    let l = Launch(program: "worker", args: list.new(), env: list.new(), dir: "work", path: "",
+        io: Streams(stdin: Discard, stdout: Discard, stderr: Discard))
+    let Spawned(take proc, _, _, _) = result.unwrap(exec.spawn(e, l))
+    let mut child = take proc
+    let outcome = result.unwrap(exec.run_until(mut child, time, deadline, grace))
+    drop(take child)
+    let report = result.unwrap(task.join(take server))
+    drop(take hand)
+    match (outcome.stage, outcome.termination, outcome.final_sweep) {
+        (Killed, Exited(23), Some(Ok(()))) => report.terms == 1 && report.kills == 1 &&
+            report.term_at == Some(12) && report.killed_at == Some(12) && report.observed_at ==
+            Some(12) && report.released_at == Some(12),
+        _ => false,
+    }
 }
 
 type CloseAt: send {
@@ -85,8 +146,8 @@ fn run_until_exits_early_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let closer = task.spawn(tasks, bytes 0, CloseAt(stdin: take input, time, at), close_at)
     let mut child = take proc
     let early = match exec.run_until(mut child, time, at + 4, 3) {
-        Ok(outcome) => match (outcome.stage, outcome.termination) {
-            (Exited, Exited(0)) => host.mono_ns(time) == at,
+        Ok(outcome) => match (outcome.stage, outcome.termination, outcome.final_sweep) {
+            (Exited, Exited(0), None) => host.mono_ns(time) == at,
             _ => false,
         },
         _ => false,
@@ -95,7 +156,8 @@ fn run_until_exits_early_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let report = result.unwrap(task.join(take server))
     result.unwrap(task.join(take closer))
     result.unwrap(task.join(take driver))
-    early && report.terms == 0 && report.kills == 0 && report.reaped_at == Some(at)
+    early && report.terms == 0 && report.kills == 0 && report.observed_at == Some(at) &&
+        report.released_at == Some(at)
 }
 
 // The child waits for empty stdin before exiting. The collector must close
@@ -127,4 +189,62 @@ fn output_drains_past_limits_seeded(tasks: Tasks, seed: u64) -> bool waits {
     exited && prefix && list.len(captured.stdout.data) == cap && captured.stdout.truncated == (cap <
         5) && list.len(captured.stderr.data) == 0 && captured.stderr.truncated &&
         report.stdout_bytes == 5 && report.stderr_bytes == 4
+}
+
+// expect: run output_releases_resident_writers(tasks) = true
+fn output_releases_resident_writers(tasks: Tasks) -> bool waits {
+    output_with_writers(tasks, true) && output_with_writers(tasks, false)
+}
+
+fn output_with_writers(tasks: Tasks, resident: bool) -> bool waits {
+    let (world, time) = sim.world.new(0, 0, 0)
+    let driver = task.spawn(tasks, bytes 0, take world, drive)
+    let (e, port) = provide.exec(bytes 256)
+    let behavior: sim.exec.Behavior = if resident {
+        ResidentWriter(23)
+    } else {
+        EscapedWriter(23)
+    }
+    let program = sim.exec.Program(name: "report", exit: behavior, stdout: drain_bytes("hello"),
+        stderr: drain_bytes("oops"))
+    let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time,
+        port: take port), sim.exec.serve)
+    let l = Launch(program: "report", args: list.new(), env: list.new(), dir: "work", path: "",
+        io: Streams(stdin: Discard, stdout: Piped, stderr: Piped))
+    let until: Until = if resident {
+        Never
+    } else {
+        At(time, 12)
+    }
+    let captured = exec.output(tasks, e, l, bytes 2, bytes 3, until)
+    let finished = host.mono_ns(time)
+    let report = match task.join(take server) {
+        Ok(report) => report,
+        Error(Failed(take causes)) => {
+            for cause in causes {
+                match cause.kind {
+                    Capacity(_) => fail("exec model exceeded its task budget"),
+                    Bounds => fail("exec model exceeded its pipe bounds"),
+                    Fail(msg) => fail(string.from(msg)),
+                    _ => fail("exec model failed to finish a pipe"),
+                }
+            }
+            fail("exec model returned an empty failure")
+        },
+        Error(Cancelled(_)) => fail("exec model cancelled"),
+    }
+    result.unwrap(task.join(take driver))
+    if report.observed_at != Some(0) || report.released_at != Some(0) || report.stdout_bytes != 5 ||
+        report.stderr_bytes != 4 {
+        return false
+    }
+    match (resident, take captured) {
+        (true, Ok(take output)) => match output.termination {
+            Exited(23) => finished == 0 && output.stdout.data == b"he" && output.stderr.data ==
+                b"oop" && output.stdout.truncated && output.stderr.truncated,
+            _ => false,
+        },
+        (false, Error(Stdout(TimedOut))) => finished == 12,
+        _ => false,
+    }
 }

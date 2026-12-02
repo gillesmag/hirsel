@@ -190,8 +190,9 @@ reached by cancellation at all. At an entry, a pending request is observed befor
 else is done. A provider operation that has been issued completes and delivers a result
 ([CAP-8](capabilities.md#cap-8-the-replay-point)). Cancellation reaches it at issue, and,
 while it waits in progress for readiness, through its provider's abort, whose result is the
-operation's `Aborted` error; the request stays pending and is observed at the next
-cancellation point. An operation that does not wait after issue is reached only at issue,
+operation's `Aborted` error. The request stays pending until the next cancellation point
+unless the operation observes it as part of returning the typed error.
+An operation that does not wait after issue is reached only at issue,
 and in v1 only the socket operations, `stdin.read`, `stdin.read_secret`, the
 Unix socket operations ([NET-13](net.md#net-13-unix-streams), [NET-14](net.md#net-14-unix-datagrams)),
 I/O on a child's pipe halves, and `exec.wait` ([EXEC-5](exec.md#exec-5-wait-and-signal)) wait after issue.
@@ -204,8 +205,9 @@ sees the deadline or the `Clock`. Cancellation, the deadline and the server's
 deadline wins, the caller sees `Aborted` or `TimedOut` as from the host, and the reply
 returns `Error(Withdrawn)` with no effect on the caller, so a server commits its own state
 only after `reply` returns `Ok(())`.
-A user function declared `waits` is not itself a cancellation point. A flow operation ends at its closure within the stages' step bounds and observes no cancellation. A task looping over flow operations observes cancellation only where it reaches an explicit cancellation point. Observing a request is a failure with cause `Cancelled`
-([FAIL-2](failure.md#fail-2-causes)), which runs the task's cleanup. Pure code is never
+A user function declared `waits` is not itself a cancellation point. A flow operation ends at its closure within the stages' step bounds and observes no cancellation. A task looping over flow operations observes cancellation only where it reaches an explicit cancellation point. Observing a request normally raises the cause `Cancelled`
+([FAIL-2](failure.md#fail-2-causes)), which runs the task's cleanup. `host.wait_until`,
+`exec.wait` and `exec.signal` observe the request by returning a typed `Aborted` error. Pure code is never
 cancelled. A step bound may stop it, and the scheduler may run another task at its slice
 ends ([MEM-30](budgets.md#mem-30-step-bounds)); neither is a cancellation point. A **shield**, a finalizer
 ([FAIL-11](failure.md#fail-11-resources)) or the wait of CONC-8, holds a cancellation: inside

@@ -188,6 +188,8 @@ pub enum HostOp {
     /// TLS-1: a client handshake that presents a certificate chain and
     /// signs with a `mtls_client_id` key (`TLS_CONNECT`).
     TlsConnectPresenting = 262,
+    /// Typed cancellation over the same provider operation as SleepUntil.
+    WaitUntil = 264,
     /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
     StdoutSize = hirsel_core_ids::host_op::TERM_SIZE as isize,
     /// `stdin.read_secret`: an echo-off line, sealed by the host.
@@ -308,6 +310,7 @@ impl HostOp {
         HostOp::Stderr,
         HostOp::Rename,
         HostOp::SleepUntil,
+        HostOp::WaitUntil,
         HostOp::SleepUntilWall,
         HostOp::Sync,
         HostOp::SyncDir,
@@ -869,7 +872,9 @@ impl HostOp {
                 (vec![V(u64_), V(p), V(u8_), V(u64_), V(u64_)], outcome)
             }
             HostOp::Open => (vec![V(u64_), V(p), V(u8_)], outcome),
-            HostOp::SleepUntil | HostOp::SleepUntilWall => (vec![V(u64_), V(u64_)], outcome),
+            HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => {
+                (vec![V(u64_), V(u64_)], outcome)
+            }
             HostOp::Stat | HostOp::StatFile => {
                 let mut metadata = outcome;
                 metadata[3] = Ty::Scalar(Scalar::I64);
@@ -910,6 +915,7 @@ impl HostOp {
         match self {
             Self::StdinTerminal | Self::StderrTerminal => Self::StdoutTerminal as u8,
             Self::StderrSize => Self::StdoutSize as u8,
+            Self::WaitUntil => Self::SleepUntil as u8,
             _ => self as u8,
         }
     }

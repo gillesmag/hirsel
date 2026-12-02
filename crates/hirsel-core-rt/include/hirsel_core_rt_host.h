@@ -87,6 +87,7 @@ HirselCoreHostOutcome hirsel_core_host_shared_writable(HirselCoreContext *, uint
 HirselCoreHostOutcome hirsel_core_host_zero_at(HirselCoreContext *, uint64_t file, uint64_t at, uint64_t len, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_rename(HirselCoreContext *, uint64_t handle, HirselCoreBuffer *from, HirselCoreBuffer *to, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_sleep_until(HirselCoreContext *, uint64_t handle, uint64_t deadline_ns, uint64_t site);
+HirselCoreHostOutcome hirsel_core_host_wait_until(HirselCoreContext *, uint64_t handle, uint64_t deadline_ns, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_sleep_until_wall(HirselCoreContext *, uint64_t handle, uint64_t wall_ms, uint64_t site);
 /* HostFile (FORM #47): u64 provider handle; no cell, grant or charge.
    No public fields or inline offsets. OPEN returns it in

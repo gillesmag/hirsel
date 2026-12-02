@@ -1422,6 +1422,139 @@ fn exec_deadline_withdrawal(tasks: Tasks) -> bool waits {
     offer && staged == 1 && awaits && caller_ok && read_withdrew && wait_withdrew
 }
 
+type EscalationCase: send = SweepDenied | CancelInitial | CancelTerm | CancelTimer | CancelFinal
+
+type EscalationAttempt: send {
+    grant: Exec,
+    time: Clock,
+    scenario: EscalationCase
+}
+
+fn escalation_client(take input: EscalationAttempt) -> bool waits {
+    let EscalationAttempt(grant: e, time, scenario) = take input
+    let Spawned(take child, _, _, _) = result.unwrap(exec.spawn(e, exec_launch(Discard, Discard,
+        Discard)))
+    let mut proc = take child
+    let outcome = exec.run_until(mut proc, time, 12, 3)
+    if let SweepDenied = scenario {
+        return match outcome {
+            Ok(exec.RunResult(stage: Terminated, termination: Exited(23), final_sweep: Some(Error(
+                Other(1))))) => host.mono_ns(time) == 15,
+            _ => false,
+        }
+    }
+    let aborted = match outcome {
+        Error(Aborted) => true,
+        _ => false,
+    }
+    aborted && match exec.wait(mut proc, Never) {
+        Ok(Exited(23)) => true,
+        _ => false,
+    }
+}
+
+fn expect_await(call: Call[ExecOp]) {
+    assert(match provide.exec_op(call) {
+        Await(proc: 1) => true,
+        _ => false,
+    })
+}
+
+fn escalation_case(tasks: Tasks, scenario: EscalationCase) -> bool waits {
+    let (e, s) = provide.exec(bytes 32)
+    let (time, h) = provide.clock(0, 0)
+    let mut hand = take h
+    let mut port = take s
+    let mut client = task.spawn(tasks, bytes 64, EscalationAttempt(grant: e, time, scenario),
+        escalation_client)
+    let spawn = option.unwrap(provide.next(mut port))
+    result.unwrap(exec_answer(mut port, take spawn, Started(proc: 1, stdin: 0, stdout: 0,
+        stderr: 0)))
+    let initial = option.unwrap(provide.next(mut port))
+    expect_await(initial)
+    let mut cancelled_wait: Option[Call[ExecOp]] = None
+    if let CancelInitial = scenario {
+        cancelled_wait = Some(take initial)
+        task.cancel(mut client)
+    } else {
+        clock.advance_to(mut hand, 12)
+        let term = option.unwrap(provide.next(mut port))
+        assert(match provide.exec_op(term) {
+            Signal(proc: 1, signal: SigTerm) => true,
+            _ => false,
+        })
+        result.unwrap(exec_answer(mut port, take term, Done))
+        let grace = option.unwrap(provide.next(mut port))
+        expect_await(grace)
+        match scenario {
+            CancelTerm => {
+                cancelled_wait = Some(take grace)
+                task.cancel(mut client)
+            },
+            CancelFinal => {
+                clock.advance_to(mut hand, 15)
+            },
+            _ => {
+                result.unwrap(exec_answer(mut port, take grace, Ended(Exited(23))))
+                assert(clock.idle(mut hand) == Some(15))
+                if let CancelTimer = scenario {
+                    task.cancel(mut client)
+                } else {
+                    clock.advance_to(mut hand, 15)
+                }
+            },
+        }
+        if let SweepDenied = scenario {
+            let kill = option.unwrap(provide.next(mut port))
+            assert(match provide.exec_op(kill) {
+                Signal(proc: 1, signal: SigKill) => true,
+                _ => false,
+            })
+            result.unwrap(exec_answer(mut port, take kill, Failed(Other(1))))
+        }
+        if let CancelFinal = scenario {
+            let kill = option.unwrap(provide.next(mut port))
+            assert(match provide.exec_op(kill) {
+                Signal(proc: 1, signal: SigKill) => true,
+                _ => false,
+            })
+            result.unwrap(exec_answer(mut port, take kill, Done))
+            let last = option.unwrap(provide.next(mut port))
+            expect_await(last)
+            cancelled_wait = Some(take last)
+            task.cancel(mut client)
+        }
+    }
+    let another_wait = match scenario {
+        SweepDenied => false,
+        CancelTimer => false,
+        _ => true,
+    }
+    if another_wait {
+        let next = option.unwrap(provide.next(mut port))
+        expect_await(next)
+        let cancelled = option.unwrap(take cancelled_wait)
+        assert(match exec_answer(mut port, take cancelled, Ended(Exited(99))) {
+            Error(Withdrawn()) => true,
+            _ => false,
+        })
+        result.unwrap(exec_answer(mut port, take next, Ended(Exited(23))))
+    }
+    let release = option.unwrap(provide.next(mut port))
+    let released = match provide.exec_op(release) {
+        Released(id: 1, part: Whole) => true,
+        _ => false,
+    }
+    released && result.unwrap(task.join(take client))
+}
+
+// expect: run exec_escalation_parity(tasks) = true
+fn exec_escalation_parity(tasks: Tasks) -> bool waits {
+    escalation_case(tasks, SweepDenied) && escalation_case(tasks, CancelInitial) && escalation_case(
+        tasks, CancelTerm) && escalation_case(tasks, CancelTimer) && escalation_case(tasks,
+        CancelFinal)
+}
+
 fn exec_bytes(text: String) -> Bytes {
     let src = string.as_bytes(text)
     let mut data: Bytes = list.with_capacity(list.len(src))

@@ -1,33 +1,43 @@
 // Child lifecycle and pipe collection over the core Exec capability.
-/// The last stage reached before the child was reaped.
+/// The phase in which the direct child's termination was observed.
 pub type RunStage = Exited | Terminated | Killed
 
 pub type RunResult: send {
     termination: Termination,
-    stage: RunStage
+    stage: RunStage,
+    final_sweep: Option[Result[(), ExecError]]
 }
 
-/// Waits for a natural exit until the absolute monotonic deadline. On
-/// timeout, sends SIGTERM and allows grace_ns more time, then sends
-/// SIGKILL and waits for the reaped status. The last wait has no deadline.
-/// Other signal and wait errors leave the Proc with the caller.
+/// Waits for a natural exit until the absolute monotonic deadline. On timeout,
+/// sends group SIGTERM and requests group SIGKILL at the saturated sum of
+/// deadline_ns and grace_ns. The sweep still runs if the leader exits during
+/// grace. The last wait has no deadline. The caller retains the Proc.
 pub fn run_until(mut p: Proc, c: Clock, deadline_ns: u64, grace_ns: u64) -> Result[RunResult,
     ExecError] waits {
     match exec.wait(mut p, At(c, deadline_ns)) {
-        Ok(status) => return Ok(RunResult(termination: status, stage: Exited)),
+        Ok(status) => return Ok(RunResult(termination: status, stage: Exited, final_sweep: None)),
         Error(TimedOut) => (),
         Error(e) => return Error(e),
     }
     exec.signal(mut p, SigTerm)?
     let escalation = int.saturating_add(deadline_ns, grace_ns)
     match exec.wait(mut p, At(c, escalation)) {
-        Ok(status) => return Ok(RunResult(termination: status, stage: Terminated)),
+        Ok(status) => {
+            if let Error(_) = host.wait_until(c, escalation) {
+                return Error(Aborted)
+            }
+            let sweep = exec.signal(mut p, SigKill)
+            if let Error(Aborted) = sweep {
+                return Error(Aborted)
+            }
+            return Ok(RunResult(termination: status, stage: Terminated, final_sweep: Some(sweep)))
+        },
         Error(TimedOut) => (),
         Error(e) => return Error(e),
     }
     exec.signal(mut p, SigKill)?
-    let reaped = exec.wait(mut p, Never)?
-    Ok(RunResult(termination: reaped, stage: Killed))
+    let status = exec.wait(mut p, Never)?
+    Ok(RunResult(termination: status, stage: Killed, final_sweep: Some(Ok(()))))
 }
 
 /// A pipe's captured prefix and whether the child wrote more bytes.
@@ -36,7 +46,7 @@ pub type Capture: send {
     truncated: bool
 }
 
-/// The reaped termination and the two captures.
+/// The direct child's termination and the two captures.
 pub type Output: send {
     termination: Termination,
     stdout: Capture,
@@ -108,6 +118,7 @@ fn close_input(take input: Option[WriteHalf]) noalloc {}
 /// Spawns the supplied launch, closes its stdin, and drains both piped
 /// outputs concurrently. An unpiped output is empty. Beyond each limit,
 /// drops bytes while still draining to EOF. Uses until for wait and reads.
+/// Releases the group after observing termination and before joining the readers.
 /// Alloc: each piped stream gets a task, its rounded capture limit and
 /// 4096 bytes of scratch. The returned captures retain their own storage.
 pub fn output(tasks: Tasks, e: Exec, l: Launch, bytes stdout_max: u64, bytes stderr_max: u64,
@@ -125,6 +136,7 @@ pub fn output(tasks: Tasks, e: Exec, l: Launch, bytes stdout_max: u64, bytes std
         Ok(status) => status,
         Error(error) => return Error(Process(error)),
     }
+    drop(take p)
     let stdout = collect(take out_job, true)?
     let stderr = collect(take err_job, false)?
     Ok(Output(termination: termination, stdout: take stdout, stderr: take stderr))

@@ -374,16 +374,17 @@ impl Function<'_, '_, '_> {
                         &[U, K, Ty::Scalar(Scalar::U32), U, K],
                         &[self.context, args[0], args[1], args[2], site],
                     )?,
-                    HostOp::SleepUntil | HostOp::SleepUntilWall => self.c_call(
-                        if op == HostOp::SleepUntil {
-                            hirsel_core_host_sleep_until
-                        } else {
-                            hirsel_core_host_sleep_until_wall
-                        },
-                        &[P, U, U, U],
-                        &[U, K, Ty::Scalar(Scalar::U32), U, K],
-                        &[self.context, args[0], args[1], site],
-                    )?,
+                    HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => self
+                        .c_call(
+                            match op {
+                                HostOp::SleepUntil => hirsel_core_host_sleep_until,
+                                HostOp::SleepUntilWall => hirsel_core_host_sleep_until_wall,
+                                _ => hirsel_core_host_wait_until,
+                            },
+                            &[P, U, U, U],
+                            &[U, K, Ty::Scalar(Scalar::U32), U, K],
+                            &[self.context, args[0], args[1], site],
+                        )?,
                     HostOp::Stat | HostOp::StatFile => self.c_call(
                         op.io_symbol(),
                         &[P, K, U, P, K, U],

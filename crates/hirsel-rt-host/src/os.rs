@@ -834,7 +834,7 @@ unsafe extern "C" fn abort(
         } else if (*request).operation == PLACES_CALL {
             crate::places::abort(&mut *request)
         } else if (*request).operation == EXEC_WAIT {
-            (crate::exec_runtime::operations(request).abort)(&mut *request, reason)
+            (crate::exec_runtime::operations(request).abort)(&mut *request, token, reason)
         } else if matches!((*request).operation, STDIN_READ | STDIN_SECRET) {
             (stdin_operations(state, request).unwrap().abort)(request, token, reason)
         } else if unix_operation((*request).operation) {

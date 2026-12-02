@@ -294,8 +294,12 @@ impl FunctionEmitter<'_> {
                     word(at),
                 ],
             ),
-            HostOp::SleepUntil => self.native_call(
-                hirsel_core_host_sleep_until,
+            HostOp::SleepUntil | HostOp::WaitUntil => self.native_call(
+                if op == HostOp::WaitUntil {
+                    hirsel_core_host_wait_until
+                } else {
+                    hirsel_core_host_sleep_until
+                },
                 &results,
                 &[
                     ptr(CONTEXT),

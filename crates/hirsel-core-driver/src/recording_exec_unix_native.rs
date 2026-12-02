@@ -6,10 +6,47 @@ fn build_copy_filter(image: &Path) {
         &source,
         r#"#include <stdio.h>
 #include <errno.h>
+#include <signal.h>
 #include <string.h>
 #include <unistd.h>
 
+static void leader_term(int signal) { (void)signal; _exit(23); }
+
+static void worker_term(int signal) {
+    (void)signal;
+    if (write(1, "T", 1) != 1) _exit(4);
+}
+
+static int group(void) {
+    if (signal(SIGTERM, leader_term) == SIG_ERR) return 1;
+    pid_t worker = fork();
+    if (worker < 0) return 2;
+    if (worker == 0) {
+        if (signal(SIGTERM, worker_term) == SIG_ERR || write(1, "!", 1) != 1) _exit(3);
+    }
+    for (;;) pause();
+}
+
+static int fill(int fd, char byte, unsigned blocks) {
+    char data[4096];
+    memset(data, byte, sizeof(data));
+    for (unsigned i = 0; i < blocks; ++i) {
+        if (write(fd, data, sizeof(data)) != sizeof(data)) return 1;
+    }
+    return 0;
+}
+
+static int drain(void) {
+    if (fill(1, 'o', 64) || fill(2, 'e', 32)) return 1;
+    pid_t worker = fork();
+    if (worker < 0) return 2;
+    if (worker == 0) for (;;) pause();
+    return 23;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "group") == 0) return group();
+    if (argc == 2 && strcmp(argv[1], "drain") == 0) return drain();
     if (argc == 2 && strcmp(argv[1], "hold") == 0) {
         FILE *pid = fopen("held.pid", "w");
         if (!pid || fprintf(pid, "%ld", (long)getpid()) < 0 || fclose(pid)) return 2;
@@ -65,7 +102,7 @@ fn exec_unix_recording_replays_without_host_resources() {
     std::fs::write(
         &policy,
         format!(
-            "exec_v1.Policy(profiles: [(\"cat\", Profile(image: {:?}, sha256: \"{pin}\", argv0: \"cat\", args: [{empty_forms}[Lit(\"hold\")], [Lit(\"reaped\")], [Lit(\"{unused_arg}\")]], env: [], dirs: [(\"work\", {:?})]))])",
+            "exec_v1.Policy(profiles: [(\"cat\", Profile(image: {:?}, sha256: \"{pin}\", argv0: \"cat\", args: [{empty_forms}[Lit(\"hold\")], [Lit(\"reaped\")], [Lit(\"group\")], [Lit(\"drain\")], [Lit(\"{unused_arg}\")]], env: [], dirs: [(\"work\", {:?})]))])",
             image.to_str().unwrap(),
             work.to_str().unwrap(),
         ),
@@ -99,7 +136,9 @@ fn exec_unix_recording_replays_without_host_resources() {
     options.runtime = PathBuf::from(env_record_runtime());
     options.recording = true;
     options.output = dir.path().join("record");
-    options.grant_mask = 1 << grant_kind("Net").unwrap();
+    options.grant_mask = (1 << grant_kind("Net").unwrap())
+        | (1 << grant_kind("Clock").unwrap())
+        | (1 << grant_kind("Tasks").unwrap());
     options
         .exec_grants
         .push(hirsel_pkg::exec_binding::ExecBinding {
@@ -143,28 +182,56 @@ fn exec_unix_recording_replays_without_host_resources() {
         })
         .count();
     assert_eq!(
-        spawns, 4,
-        "only the four permitted stream launches reach the tape"
+        spawns, 6,
+        "only the permitted stream launches reach the tape"
     );
+    use hirsel_core_ids::host_op::{CLOSE, EXEC_SIGNAL, EXEC_WAIT, SLEEP_UNTIL};
+    use hirsel_tape_format::{Args, Frame, OK, TIMED_OUT};
     let controls: Vec<_> = frames
         .iter()
-        .filter_map(|frame| {
-            use hirsel_core_ids::host_op::{EXEC_SIGNAL, EXEC_WAIT};
-            use hirsel_tape_format::Frame;
-            match frame {
-                Frame::Op { op, object, .. } | Frame::Issue { op, object, .. }
-                    if matches!(*op, EXEC_WAIT | EXEC_SIGNAL) =>
-                {
-                    Some((*op, *object))
-                }
-                _ => None,
+        .filter_map(|frame| match frame {
+            Frame::Op { op, object, .. } | Frame::Issue { op, object, .. }
+                if matches!(*op, EXEC_WAIT | EXEC_SIGNAL | SLEEP_UNTIL) =>
+            {
+                Some((*op, *object))
             }
+            _ => None,
         })
         .collect();
-    use hirsel_core_ids::host_op::{EXEC_SIGNAL, EXEC_WAIT};
     assert!(
-        matches!(controls.as_slice(), [(EXEC_WAIT, a), (EXEC_SIGNAL, b), (EXEC_SIGNAL, c), (EXEC_WAIT, d), (EXEC_WAIT, _)] if a == b && c == d && a != c),
+        matches!(controls.as_slice(), [
+            (EXEC_WAIT, a), (EXEC_SIGNAL, b), (EXEC_SIGNAL, c), (EXEC_WAIT, d), (EXEC_WAIT, _),
+            (EXEC_WAIT, e), (EXEC_SIGNAL, f), (EXEC_WAIT, g), (SLEEP_UNTIL, _),
+            (EXEC_SIGNAL, h), (EXEC_WAIT, i)
+        ] if a == b && c == d && a != c && e == f && e == g && e == h && e != i),
         "{controls:?}"
+    );
+    let (_, sweep_proc) = controls[5];
+    let signals: Vec<_> = frames
+        .iter()
+        .filter_map(|frame| match frame {
+            Frame::Op {
+                op: EXEC_SIGNAL,
+                object,
+                args,
+                out,
+                ..
+            } if *object == sweep_proc => Some((args, out.status)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(signals, [(&Args::of(&[1]), OK), (&Args::of(&[2]), OK)]);
+    assert!(frames.iter().any(|frame| matches!(frame,
+        Frame::Op { op: EXEC_WAIT, object, out, .. } if *object == sweep_proc && out.status == TIMED_OUT
+    )));
+    assert_eq!(
+        frames
+            .iter()
+            .filter(|frame| matches!(frame,
+                Frame::Op { op: CLOSE, object, .. } if *object == sweep_proc
+            ))
+            .count(),
+        1
     );
     assert!(frames.iter().any(|frame| {
         matches!(frame, hirsel_tape_format::Frame::Grant { args: Some(bytes), .. }

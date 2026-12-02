@@ -179,7 +179,15 @@ impl Helpers {
         // records it here. The scheduler has already recorded a W cancellation.
         let mut issued = None;
         let outcome = unsafe {
-            tasks::provider_operation(context, &provider, &mut request, Some(&mut issued))
+            tasks::provider_operation(
+                context,
+                &provider,
+                &mut request,
+                tasks::ProviderDelivery {
+                    issued: Some(&mut issued),
+                    ..Default::default()
+                },
+            )
         };
         if outcome.status == crate::provider::Outcome::CANCELLED.status && issued.is_some() {
             // SAFETY: the task owns its cause cell again after delivery.

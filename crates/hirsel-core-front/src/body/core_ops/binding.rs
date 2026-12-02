@@ -52,6 +52,7 @@ operations! {
     ("host", "rename", Lane::Runtime(Kernel::Host(HostOp::Rename)), "B", "core-ops-914", false),
     ("host", "stopped", Lane::Runtime(Kernel::Host(HostOp::Stopped)), "B", "host-stopped-1426", false),
     ("host", "sleep_until", Lane::Runtime(Kernel::Host(HostOp::SleepUntil)), "B", "core-ops-914", false),
+    ("host", "wait_until", Lane::Runtime(Kernel::Host(HostOp::WaitUntil)), "B", "exec-std-9177", false),
     ("host", "sleep_until_wall", Lane::Runtime(Kernel::Host(HostOp::SleepUntilWall)), "B", "clock-fixture-1738", false),
     ("host", "sync", Lane::Runtime(Kernel::Host(HostOp::Sync)), "B", "core-ops-914", false),
     ("host", "sync_dir", Lane::Runtime(Kernel::Host(HostOp::SyncDir)), "B", "core-ops-914", false),

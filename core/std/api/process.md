@@ -43,8 +43,8 @@ grant. [Startup refusals](../../../docs/spec/exec.md#exec-1-an-exec-grant-confer
 `std.process.wait(mut proc, until)` returns `Exited(code)` or
 `Signalled(number)` once the supervisor observes the direct child's exit. A nonzero code is a
 successful wait. A timeout or cancellation leaves the handle with the caller.
-`std.process.kill(mut proc)` requests SIGKILL. Wait for the handle to observe
-which termination occurred.
+`std.process.kill(mut proc)` requests SIGKILL for the original group, including
+after a successful wait. It returns any error from the explicit signal request.
 
 The linear `Proc` owns the original launch group. Dropping it requests group
 SIGKILL, even after a successful wait, and transfers reaping to the supervisor. Drop returns without waiting,

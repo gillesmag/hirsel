@@ -1,5 +1,11 @@
 /// When a model program finishes without a signal.
-pub type Behavior: send = Immediate(u8) | Input(Bytes) | IgnoreTerm
+pub type Behavior: send =
+    Immediate(u8)
+    | Input(Bytes)
+    | IgnoreTerm
+    | ExitOnTerm(u8)
+    | ResidentWriter(u8)
+    | EscapedWriter(u8)
 
 /// A one-child program served on an Exec port. Each output contains a fixed
 /// stream of bytes available at launch. Input programs compare all stdin
@@ -17,7 +23,8 @@ pub type Report {
     kills: u64,
     term_at: Option[u64],
     killed_at: Option[u64],
-    reaped_at: Option[u64],
+    observed_at: Option[u64],
+    released_at: Option[u64],
     stdout_bytes: u64,
     stderr_bytes: u64
 }
@@ -31,6 +38,7 @@ pub type Server: send {
 type Child {
     started: bool,
     status: Option[Termination],
+    writers_open: bool,
     input_at: u64,
     input_matches: bool,
     out_at: u64,
@@ -83,6 +91,14 @@ fn start(program: Program, mut state: Child, stdin: Stdio, stdout: Stdio, stderr
             Immediate(code) => {
                 state.status = Some(Exited(code))
             },
+            ResidentWriter(code) => {
+                state.status = Some(Exited(code))
+                state.writers_open = true
+            },
+            EscapedWriter(code) => {
+                state.status = Some(Exited(code))
+                state.writers_open = true
+            },
             Input(_) => {
                 if piped(stdin, 2) == 0 {
                     state.status = at_eof(program, state)
@@ -100,12 +116,15 @@ fn transfer(source: Bytes, at: u64, max: u64, mut port: Served[ExecOp], mut call
 }
 
 fn read_pipe(program: Program, mut state: Child, pipe: u64, max: u64, mut port: Served[ExecOp],
-    take call: Call[ExecOp]) {
+    take call: Call[ExecOp]) -> Option[Call[ExecOp]] {
     let mut c = take call
     let staged = if pipe == 3 {
         transfer(program.stdout, state.out_at, max, mut port, mut c)
     } else {
         transfer(program.stderr, state.err_at, max, mut port, mut c)
+    }
+    if staged == 0 && state.writers_open {
+        return Some(take c)
     }
     if answer(mut port, take c, Count(staged)) {
         if pipe == 3 {
@@ -113,6 +132,13 @@ fn read_pipe(program: Program, mut state: Child, pipe: u64, max: u64, mut port: 
         } else {
             state.err_at += staged
         }
+    }
+    None
+}
+
+fn close_resident_writers(program: Program, mut state: Child) {
+    if let ResidentWriter(_) = program.exit {
+        state.writers_open = false
     }
 }
 
@@ -148,27 +174,34 @@ fn signal(program: Program, mut state: Child, time: Clock, mut report: Report, s
     if !answer(mut port, take call, Done) {
         return
     }
-    if let Some(_) = state.status {
-        return
-    }
     match s {
         SigTerm => {
             report.terms += 1
             report.term_at = Some(host.mono_ns(time))
-            match program.exit {
-                IgnoreTerm => (),
-                _ => {
-                    state.status = Some(Signalled(15))
-                },
+            if let None = state.status {
+                match program.exit {
+                    IgnoreTerm => (),
+                    ExitOnTerm(code) => {
+                        state.status = Some(Exited(code))
+                    },
+                    _ => {
+                        state.status = Some(Signalled(15))
+                    },
+                }
             }
         },
         SigKill => {
             report.kills += 1
             report.killed_at = Some(host.mono_ns(time))
-            state.status = Some(Signalled(9))
+            if let None = state.status {
+                state.status = Some(Signalled(9))
+            }
+            close_resident_writers(program, mut state)
         },
         SigInt => {
-            state.status = Some(Signalled(2))
+            if let None = state.status {
+                state.status = Some(Signalled(2))
+            }
         },
     }
 }
@@ -176,15 +209,21 @@ fn signal(program: Program, mut state: Child, time: Clock, mut report: Report, s
 /// Serves one matching launch and keeps its pipe prefixes until consumed
 /// or released. Spawn selects by program name. Args, env and cwd have no
 /// behavioral effect. SIGINT and SIGKILL terminate a running model. SIGTERM
-/// terminates it except under IgnoreTerm. Drive the clock with sim.world.run.
+/// terminates it except under IgnoreTerm. ExitOnTerm selects the exit code.
+/// ResidentWriter and EscapedWriter keep the pipes open after the leader exits.
+/// A group sweep or release closes a resident writer's pipes.
+/// Signal requests keep their receipts after observation. Release has its own receipt.
+/// Drive the clock with sim.world.run.
 pub fn serve(take server: Server) -> Report waits {
     let Server(program: take program, time, port: take served) = take server
     let mut port = take served
-    let mut state = Child(started: false, status: None, input_at: 0, input_matches: true, out_at: 0,
-        err_at: 0)
-    let mut report = Report(terms: 0, kills: 0, term_at: None, killed_at: None, reaped_at: None,
-        stdout_bytes: 0, stderr_bytes: 0)
+    let mut state = Child(started: false, status: None, writers_open: false, input_at: 0,
+        input_matches: true, out_at: 0, err_at: 0)
+    let mut report = Report(terms: 0, kills: 0, term_at: None, killed_at: None, observed_at: None,
+        released_at: None, stdout_bytes: 0, stderr_bytes: 0)
     let mut awaiting: Option[Call[ExecOp]] = None
+    let mut out_read: Option[Call[ExecOp]] = None
+    let mut err_read: Option[Call[ExecOp]] = None
     while let Some(take call) = provide.next(mut port) {
         match provide.exec_op(call) {
             Spawn(program: n, io: Streams(stdin: stdin, stdout: stdout, stderr: stderr), args: _,
@@ -198,8 +237,14 @@ pub fn serve(take server: Server) -> Report waits {
             },
             Signal(proc: _, signal: s) => signal(program, mut state, time, mut report, s, mut port,
                 take call),
-            Recv(pipe: pipe, max: max, room: _) => read_pipe(program, mut state, pipe, max,
-                mut port, take call),
+            Recv(pipe: pipe, max: max, room: _) => {
+                let pending = read_pipe(program, mut state, pipe, max, mut port, take call)
+                if pipe == 3 {
+                    out_read = take pending
+                } else {
+                    err_read = take pending
+                }
+            },
             Send(pipe: _, prefix: prefix, tail: tail) => write_pipe(program, mut state, prefix +
                 tail, mut port, take call),
             Released(id: id, part: part) => {
@@ -211,19 +256,35 @@ pub fn serve(take server: Server) -> Report waits {
                         }
                     },
                     (1, Whole) => {
+                        report.released_at = Some(host.mono_ns(time))
                         awaiting = None
                         if let None = state.status {
                             state.status = Some(Signalled(9))
                         }
+                        close_resident_writers(program, mut state)
+                    },
+                    (3, Read) => {
+                        out_read = None
+                    },
+                    (4, Read) => {
+                        err_read = None
                     },
                     _ => (),
                 }
             },
         }
+        if !state.writers_open {
+            if let Some(take read) = replace(mut out_read, None) {
+                let _ = answer(mut port, take read, Count(0))
+            }
+            if let Some(take read) = replace(mut err_read, None) {
+                let _ = answer(mut port, take read, Count(0))
+            }
+        }
         if let Some(status) = state.status {
             if let Some(take waiter) = replace(mut awaiting, None) {
                 if answer(mut port, take waiter, Ended(status)) {
-                    report.reaped_at = Some(host.mono_ns(time))
+                    report.observed_at = Some(host.mono_ns(time))
                 }
             }
         }

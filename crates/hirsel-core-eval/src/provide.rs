@@ -445,6 +445,7 @@ impl Machine<'_> {
                 | HostOp::MonoNs
                 | HostOp::BootNs
                 | HostOp::SleepUntil
+                | HostOp::WaitUntil
                 | HostOp::SleepUntilWall
                 | HostOp::Random
                 | HostOp::Stopped
@@ -755,12 +756,20 @@ impl Machine<'_> {
             | HostOp::MonoNs
             | HostOp::BootNs
             | HostOp::SleepUntil
+            | HostOp::WaitUntil
             | HostOp::SleepUntilWall
             | HostOp::Random
             | HostOp::Stopped => {
                 let c = self.cell(a[0])?;
-                if !matches!(op, HostOp::WallMs | HostOp::MonoNs | HostOp::BootNs)
-                    && let Err(cancelled) = self.check_cancel(t)
+                let typed_wait = op == HostOp::WaitUntil;
+                let aborted = || Ok(vec![0, 1, 0, 0]);
+                if typed_wait && self.check_abort(t) {
+                    return Some(aborted());
+                }
+                if !matches!(
+                    op,
+                    HostOp::WallMs | HostOp::MonoNs | HostOp::BootNs | HostOp::WaitUntil
+                ) && let Err(cancelled) = self.check_cancel(t)
                 {
                     return Some(Err(cancelled));
                 }
@@ -780,7 +789,7 @@ impl Machine<'_> {
                             wall
                         }]
                     }
-                    HostOp::SleepUntil => {
+                    HostOp::SleepUntil | HostOp::WaitUntil => {
                         let at = a[1];
                         loop {
                             let VirtualCell::Clock { mono, .. } = self.host.world.cells[c] else {
@@ -794,12 +803,12 @@ impl Machine<'_> {
                                 t.shield == 0 && t.obligations.len() == 1;
                             self.park(Some(Wait::Network(None)));
                             if std::mem::take(&mut self.host.sched.tasks[t.k].cancelled) {
-                                if let VirtualCell::Clock { timers, .. } =
-                                    &mut self.host.world.cells[c]
-                                {
-                                    timers.retain(|&(_, k)| k != t.k);
-                                }
-                                if let Err(cancelled) = self.check_cancel(t) {
+                                self.remove_cell_timer(c, t.k);
+                                if typed_wait {
+                                    if self.check_abort(t) {
+                                        return Some(aborted());
+                                    }
+                                } else if let Err(cancelled) = self.check_cancel(t) {
                                     return Some(Err(cancelled));
                                 }
                             }

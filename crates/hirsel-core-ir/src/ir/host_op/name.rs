@@ -29,6 +29,7 @@ impl HostOp {
             HostOp::Stderr => "stderr_write",
             HostOp::Rename => "host_rename",
             HostOp::SleepUntil => "host_sleep_until",
+            HostOp::WaitUntil => "host_wait_until",
             HostOp::SleepUntilWall => "host_sleep_until_wall",
             HostOp::Sync => "host_sync",
             HostOp::SyncDir => "host_sync_dir",
