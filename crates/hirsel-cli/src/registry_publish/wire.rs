@@ -380,7 +380,10 @@ fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8], proof: 
 impl Receipt {
     pub(super) fn covering_head(&self, client: &Client<'_>) -> AgentResult<Checkpoint> {
         let time = now().map_err(Refusal::internal)?;
-        let head = client.release_checkpoint(time).map_err(trust)?;
+        let head = client
+            .after_submit()
+            .release_checkpoint(time)
+            .map_err(trust)?;
         self.check_head(client, Log::Release, &head)?;
         Ok(head)
     }

@@ -209,6 +209,7 @@ fn check_registry_dependency(fixture: &Fixture, peer: &Peer) {
 fn single_publish_and_recipe_publish_use_distinct_commands() {
     let fixture = Fixture::new();
     let peer = Peer::start();
+    peer.state.lock().unwrap().cache_checkpoints = true;
     fixture.configure(&peer);
     let single = fixture.publish("workspace/base", &[]);
     assert_eq!(single.0, Some(0), "{single:?}");

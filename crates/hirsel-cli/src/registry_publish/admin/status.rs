@@ -146,6 +146,7 @@ pub(super) fn run(verb: &str, operand: Option<&str>, opts: AdminOptions) -> Resu
         &signed.proof,
     )?;
     let updated = client
+        .after_submit()
         .status_replay(now().map_err(Refusal::internal)?, None)
         .map_err(Refusal::trust)?;
     let covering = updated

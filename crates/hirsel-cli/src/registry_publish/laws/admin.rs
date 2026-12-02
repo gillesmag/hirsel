@@ -142,6 +142,7 @@ fn status_uses_the_verified_predecessor_and_checks_the_committed_event() {
         crate::registry_laws::hex(&Sha256::new().chain_update([0]).chain_update(raw).finalize())
     };
     let reinstate = ["registry", "reinstate", name, "--json"];
+    peer.state.lock().unwrap().cache_checkpoints = true;
     let (exit, out, err) = fixture.run_env(".", &reinstate, &env);
     assert_eq!(exit, Some(0), "{out}{err}");
     let receipt: Value = serde_json::from_str(&out).unwrap();
@@ -151,6 +152,7 @@ fn status_uses_the_verified_predecessor_and_checks_the_committed_event() {
     assert_eq!(current[2], predecessor);
     assert_eq!(current[0], "reinstate");
     assert_eq!(current[1], root);
+    peer.state.lock().unwrap().cache_checkpoints = false;
 
     let osv = fixture.dir.path().join("advisory.json");
     fs::write(&osv, br#"{
@@ -232,6 +234,7 @@ fn status_uses_the_verified_predecessor_and_checks_the_committed_event() {
 fn grant_and_revoke_verify_each_generation_and_confirm_one_owner() {
     let fixture = Fixture::new();
     let peer = Peer::start();
+    peer.state.lock().unwrap().cache_checkpoints = true;
     fixture.configure(&peer);
     let secondary = key_subject(
         Ed25519KeyPair::from_seed_unchecked(&[7; 32])
@@ -301,6 +304,7 @@ fn grant_and_revoke_verify_each_generation_and_confirm_one_owner() {
 fn enroll_reuses_its_pending_challenge_and_commits_a_bind_without_a_release() {
     let fixture = Fixture::new();
     let peer = Peer::start();
+    peer.state.lock().unwrap().cache_checkpoints = true;
     fixture.route_to(&peer);
     let env = [("HIRSEL_TEST_GENESIS_PEER", peer.authority.clone())];
     let args = ["registry", "enroll", "fixture.test", "--json"];

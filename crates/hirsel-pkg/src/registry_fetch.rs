@@ -29,6 +29,7 @@ pub struct Client<'a> {
     transport: &'a Transport,
     cache: &'a Path,
     read_only_cache: Option<&'a Path>,
+    revalidate_checkpoints: bool,
 }
 
 pub fn now() -> Result<u64> {
@@ -52,6 +53,7 @@ impl<'a> Client<'a> {
             transport,
             cache,
             read_only_cache: None,
+            revalidate_checkpoints: false,
         }
     }
 
@@ -62,6 +64,15 @@ impl<'a> Client<'a> {
 
     pub fn route(&self) -> &Route {
         self.route
+    }
+
+    /// Fetch mutable checkpoints from the origin when verifying a submission.
+    /// Proof objects still use the ordinary cache path.
+    pub fn after_submit(&self) -> Self {
+        Self {
+            revalidate_checkpoints: true,
+            ..*self
+        }
     }
 
     pub fn frame(
@@ -84,7 +95,7 @@ impl<'a> Client<'a> {
         }
         let path = format!("c/{}.zst", hex(&root.0));
         let mut body = self
-            .get(&path)?
+            .get(&path, false)?
             .ok_or_else(|| format!("{id} {root}: {} has no package frame", self.route.origin()))?;
         let len = body.content_length();
         let mut reader = body.as_reader();
@@ -549,7 +560,16 @@ impl<'a> Client<'a> {
     }
 
     fn read(&self, path: &str, limit: usize) -> Result<Option<Vec<u8>>> {
-        let Some(mut body) = self.get(path)? else {
+        self.read_with_revalidation(path, limit, false)
+    }
+
+    fn read_with_revalidation(
+        &self,
+        path: &str,
+        limit: usize,
+        revalidate: bool,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some(mut body) = self.get(path, revalidate)? else {
             return Ok(None);
         };
         if body.content_length().is_some_and(|len| len > limit as u64) {
@@ -565,20 +585,26 @@ impl<'a> Client<'a> {
         Ok(Some(bytes))
     }
 
-    fn get(&self, path: &str) -> Result<Option<ureq::Body>> {
+    fn get(&self, path: &str, revalidate: bool) -> Result<Option<ureq::Body>> {
         let agent = self
             .transport
             .registry_agent(self.routes.policy.workers)
             .ok_or("--offline does not fetch")?;
         let url = format!("{}/{path}", self.route.origin());
-        let response = agent
+        let request = agent
             .get(&url)
             .config()
             .https_only(true)
             .timeout_per_read(Some(self.routes.policy.silence))
             .max_redirects(0)
             .http_status_as_error(false)
-            .build()
+            .build();
+        let request = if revalidate {
+            request.header("Cache-Control", "no-cache")
+        } else {
+            request
+        };
+        let response = request
             .call()
             .map_err(|error| format!("fetching {url}: {error}"))?;
         match response.status().as_u16() {
@@ -678,7 +704,7 @@ impl LogCache<'_> {
         let path = format!("{}/checkpoint", self.log.prefix());
         let note = self
             .client
-            .read(&path, NOTE_LIMIT)?
+            .read_with_revalidation(&path, NOTE_LIMIT, self.client.revalidate_checkpoints)?
             .ok_or(Error::MissingObject)?;
         let candidate = self.trust().authenticate(&note)?;
         let checked = self.prove(|objects| {

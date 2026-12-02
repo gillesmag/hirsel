@@ -21,6 +21,8 @@ struct State {
     rows: Vec<Vec<u8>>,
     status_rows: Vec<Vec<u8>>,
     corrupt_status_bundle: bool,
+    cache_checkpoints: bool,
+    stale_checkpoints: BTreeMap<&'static str, Vec<u8>>,
     frames: BTreeMap<String, Vec<u8>>,
     misdirect_hint: bool,
     fail: bool,
@@ -583,6 +585,7 @@ fn serve(
     let mut size = 0;
     let mut content_type = String::new();
     let mut authorization = String::new();
+    let mut no_cache = false;
     loop {
         line.clear();
         if stream.read_line(&mut line)? == 0 || line == "\r\n" {
@@ -593,6 +596,7 @@ fn serve(
             "content-length" => size = value.trim().parse().unwrap(),
             "content-type" => content_type = value.trim().to_owned(),
             "authorization" => authorization = value.trim().to_owned(),
+            "cache-control" => no_cache = value.trim() == "no-cache",
             _ => {}
         }
     }
@@ -600,7 +604,24 @@ fn serve(
         assert_eq!(content_type, "application/octet-stream");
         let mut body = vec![0; size];
         stream.read_exact(&mut body)?;
-        state.post(authority, &body)
+        if !state.cache_checkpoints {
+            state.post(authority, &body)
+        } else {
+            let (release_path, status_path) = ("/log/checkpoint", "/status/checkpoint");
+            let (_, release) = state.get(authority, release_path);
+            let (_, status) = state.get(authority, status_path);
+            let result = state.post(authority, &body);
+            if result.0 == 200 {
+                let receipt: Value = serde_json::from_slice(&result.1).unwrap();
+                let (path, old) = if receipt[0].as_str().unwrap().ends_with("/status") {
+                    (status_path, status)
+                } else {
+                    (release_path, release)
+                };
+                state.stale_checkpoints.insert(path, old);
+            }
+            result
+        }
     } else if request == "POST /v1/discovery/subject_scopes HTTP/1.1\r\n" {
         assert_eq!(content_type, "application/json");
         let mut body = vec![0; size];
@@ -620,7 +641,17 @@ fn serve(
             .0;
         match path.strip_prefix("/token?") {
             Some(query) => state.token(query, authorization),
-            None => state.get(authority, path),
+            None if state.cache_checkpoints && no_cache => {
+                assert!(
+                    state.stale_checkpoints.remove(path).is_some(),
+                    "unnecessary cache bypass on {path}"
+                );
+                state.get(authority, path)
+            }
+            None => match state.stale_checkpoints.get(path) {
+                Some(stale) => (200, stale.clone()),
+                None => state.get(authority, path),
+            },
         }
     };
     let stream = stream.get_mut();

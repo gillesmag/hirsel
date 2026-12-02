@@ -154,7 +154,10 @@ pub(super) fn resume_genesis(
         return Ok(None);
     }
     let time = super::now().map_err(super::Refusal::internal)?;
-    let head = client.release_checkpoint(time).map_err(trust)?;
+    let head = client
+        .after_submit()
+        .release_checkpoint(time)
+        .map_err(trust)?;
     let hints = match client.verified_hints(&head, &job.id.name) {
         Ok(hints) => hints,
         Err(error) if error.downcast_ref::<super::TrustError>().is_some() => {
