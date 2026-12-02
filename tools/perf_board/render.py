@@ -121,6 +121,14 @@ def publish(store, catalog, destination, *, timing, evidence_root, wait=True):
         with store.snapshot() as db:
             snapshot = store.board_snapshot(catalog, db=db)
             checks = store.check_status(db=db)
+        declared = {
+            suite: {subject for shard in spec["shards"].values() if shard["kind"] == "check"
+                    for subject in shard["subjects"]}
+            for suite, spec in catalog.suites.items()
+            if any(shard["kind"] == "check" for shard in spec["shards"].values())
+        }
+        checks = [record for record in checks
+                  if record["job"] not in declared or record["subject"] in declared[record["job"]]]
         rows, attempts = _view(snapshot, timing)
         content = markdown(rows, attempts, checks, now, directory=destination.parent, evidence_root=evidence_root).encode()
         try:

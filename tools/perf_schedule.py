@@ -19,6 +19,7 @@ PROFILE = {
     "store": (86400, 0, 90 * 60, 0),
     "metal": (86400, 0, 30 * 60, 0),
     "s4": (86400, 0, 270 * 60, 0),
+    "laws": (86400, 3 * 3600 + 15 * 60, 30 * 60, 0),
 }
 
 CANONICAL_TARGETS = ("//:hirsel-cli-bin-hirsel", "//:hirsel-core-rt-archives", "//:hirsel-toolchain")

@@ -2,8 +2,10 @@
 
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
+from types import SimpleNamespace
 
 from perf_board.catalog import Catalog
 from perf_canary_feed import catalog as canary_catalog, specs
@@ -11,6 +13,9 @@ from perf_schedule import CANONICAL_TARGETS, PROFILE
 
 
 ROOT = Path(__file__).resolve().parents[2]
+LAW_BATCH_SECONDS = 1800
+LAW_SHARD_SECONDS = 120
+LAW_PIN_SECONDS = 600
 LANGUAGE_SOURCE = ("bench/awfy", "bench/perf-canary", "bench/structures",
                    "core/core", "core/std", "core/programs", "core/tools", "core/langarena",
                    "sdk/client", "tools/capped", "tools/loopback_peer.py", "tools/perf_canary_feed.py",
@@ -90,6 +95,35 @@ def sr_plan(settings):
         yield suite, "main", rows, job
 
 
+def _law_batches(entries, capacity):
+    return runpy.run_path(str(ROOT / "tools/boat-dispatch"))["batches"](entries, capacity)
+
+
+def pack_law_shards(shards, *, batch_seconds=LAW_BATCH_SECONDS,
+                    shard_seconds=LAW_SHARD_SECONDS, pin_seconds=LAW_PIN_SECONDS):
+    """Pack serial law shards into minimal Boat VM batches via boat-dispatch.batches()."""
+    entries = [
+        SimpleNamespace(
+            lane=shard,
+            seconds=min(batch_seconds, pin_seconds if shard.startswith("pins/") else shard_seconds),
+        )
+        for shard in sorted(shards)
+    ]
+    groups = sorted(_law_batches(entries, batch_seconds), key=lambda group: min(item.lane for item in group))
+    packed = []
+    for index, group in enumerate(groups, 1):
+        ordered = sorted(group, key=lambda item: item.lane)
+        subjects = [subject for item in ordered for subject in shards[item.lane]["subjects"]]
+        arguments = {
+            "law_subjects": [item.lane for item in ordered],
+            "law_subject_members": {item.lane: list(shards[item.lane]["subjects"]) for item in ordered},
+            "law_subject_seconds": {item.lane: item.seconds for item in ordered},
+            "batch_seconds": batch_seconds,
+        }
+        packed.append((f"batch-{index}", {"kind": "check", "subjects": subjects}, arguments))
+    return packed
+
+
 def check_plan(settings, manifest):
     jobs = manifest["jobs"]
     for suite, spec in manifest["catalog"]["suites"].items():
@@ -97,11 +131,20 @@ def check_plan(settings, manifest):
             yield suite, "nightly", spec["owner"], spec["shards"]["nightly"], None
             continue
         meta = jobs[suite]
+        placement = meta["placement"]
+        configured = settings["checks"].get(suite, {})
+        route = dict(settings["placements"][configured.get("placement", placement)])
+        cadence = meta["cadence"]
+        if suite == "laws" and route.get("resource") == "boat-law" and len(spec["shards"]) > 1:
+            interval, offset, batch_seconds, _ = PROFILE["laws"]
+            for shard, policy, arguments in pack_law_shards(spec["shards"], batch_seconds=batch_seconds):
+                job = route | dict(seconds=meta["seconds"], interval=interval, offset=offset,
+                                   targets=meta["targets"], command=[meta["worker"]], arguments=arguments)
+                if "(opt-in)" in cadence or configured.get("enabled") is False:
+                    job = None
+                yield suite, shard, spec["owner"], policy, job
+            continue
         for shard, policy in spec["shards"].items():
-            placement = meta["placement"]
-            configured = settings["checks"].get(suite, {})
-            route = dict(settings["placements"][configured.get("placement", placement)])
-            cadence = meta["cadence"]
             if cadence == "on shared build":
                 interval, offset = 1, 0
             elif cadence.startswith("Sat"):

@@ -12,7 +12,7 @@ import sys
 from types import SimpleNamespace
 
 from perf_board import wire
-from perf_board.build_diagnostics import BUILD_PHASES, observe
+from perf_board.build_diagnostics import BUILD_PHASES, classify, observe
 from perf_board.catalog import Catalog
 from perf_board.check_jobs import COMPILER, ROOT, SHIPPING_RUNTIME, Result, Unavailable, python, verdict
 from perf_board.store import Store
@@ -282,23 +282,32 @@ def build_diagnostics(w):
     rows = configuration(w)
     wire.require(rows == build_rows(), "build diagnostics catalog differs from the action inventory")
     observed = observe(log)
+    status = classify(observed)
     path = "build-actions.json"
     (w.out / path).write_bytes(wire.canonical(observed))
     count = 0
-    for stem, command in observed.items():
-        if command["cached"] or command["failed"]:
-            continue
+    for stem in (*status["executed"], *status["cached"]):
+        command = observed[stem]
         for phase, start, finish in (
             ("execute", command["end"] - command["wall"], command["end"]),
             ("upload", command["end"], command["end"] + command["upload"]),
         ):
+            if command["cached"]:
+                started, measured = w.started, wire.now()
+            else:
+                started = datetime.fromtimestamp(start, timezone.utc).isoformat()
+                measured = datetime.fromtimestamp(finish, timezone.utc).isoformat()
             sample(w, rows, f"{stem}/{phase}", "hirsel",
                    {"build_seconds": command["wall" if phase == "execute" else "upload"]}, path,
-                   started=datetime.fromtimestamp(start, timezone.utc).isoformat(),
-                   measured=datetime.fromtimestamp(finish, timezone.utc).isoformat())
+                   started=started, measured=measured)
             count += 1
-    if count != len(rows):
-        return Result("partial", count, len(rows), "one or more actions were cached, failed, or absent")
+    if status["failed"]:
+        return Result("failed", count, len(rows), f"failed build actions: {', '.join(status['failed'])}")
+    if status["absent"]:
+        return Result("partial", count, len(rows), f"missing build actions: {', '.join(status['absent'])}")
+    if status["cached"]:
+        return Result("ok", count, len(rows),
+                      f"satisfied from cache: {', '.join(status['cached'])}", complete=True)
     return Result("ok", count, len(rows), complete=True)
 
 

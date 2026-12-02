@@ -269,6 +269,46 @@ class PerfScheduleLaw(unittest.TestCase):
             late, _ = claimed(now + 3801)
             self.assertEqual(set(late), {("structures", "i9-p-core")})
 
+    def test_law_shards_pack_sixty_one_subjects_into_five_boat_batches(self):
+        sys.path.insert(0, str(TOOLS))
+        from perf_board.deployment import check_plan, pack_law_shards
+        from perf_schedule_worker import law_manifest_entries
+
+        shards = {
+            **{f"package/pkg{i:02d}": {"kind": "check", "subjects": [f"package/pkg{i:02d}"]} for i in range(60)},
+            "pins/realtime": {"kind": "check", "subjects": ["pins/realtime", "pins/realtime/quic"]},
+        }
+        packed = pack_law_shards(shards, batch_seconds=1800)
+        self.assertEqual(len(packed), 5)
+        all_subjects = [subj for _name, policy, _args in packed for subj in policy["subjects"]]
+        expected_subjects = [subj for policy in shards.values() for subj in policy["subjects"]]
+        self.assertCountEqual(all_subjects, expected_subjects)
+
+        settings = {
+            "checks": {},
+            "peers": "/unused",
+            "placements": {"boat-law": {"host": "boat-law", "resource": "boat-law"}},
+        }
+        manifest = {
+            "jobs": {"laws": {"seconds": 7200, "targets": ("//:hirsel-toolchain",),
+                              "placement": "boat-law", "cadence": "nightly", "worker": "tools/perf-check-worker"}},
+            "catalog": {"suites": {"laws": {"owner": "verification", "shards": shards}}},
+        }
+        planned = list(check_plan(settings, manifest))
+        self.assertEqual(len(planned), 5)
+        self.assertEqual([shard for _suite, shard, _owner, _policy, _job in planned],
+                         [f"batch-{i}" for i in range(1, 6)])
+        first_job = planned[0][4]
+        req = {
+            "id": "12345678-1234-4123-8123-123456789abc",
+            "law_subjects": first_job["arguments"]["law_subjects"],
+            "law_subject_seconds": first_job["arguments"]["law_subject_seconds"],
+        }
+        entries = law_manifest_entries(req, Path("/tmp/kit"), Path("/tmp/returned"))
+        self.assertEqual(len(entries), len(first_job["arguments"]["law_subjects"]))
+        self.assertLessEqual(sum(entry["seconds"] for entry in entries), 1800)
+        self.assertTrue(all(entry["controller"].endswith("perf_board_transport.py") for entry in entries))
+
 
 class PerfBoardPageTest(unittest.TestCase):
     def test_delayed_publication_ages_samples_and_exports_each_transition_once(self):
@@ -439,6 +479,52 @@ class PerfBoardPageTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertEqual(store.terminal(third["attempt_id"])["state"], "finished")
             self.assertTrue(store.publication_pending(page))
+
+    def test_retired_law_package_disappears_from_rendered_board(self):
+        sys.path.insert(0, str(TOOLS))
+        from perf_board.catalog import Catalog
+        from perf_board.page import Timing
+        from perf_board.render import publish
+        from perf_board_fixture import Feed, INSTRUCTIONS, suite
+
+        row = {"contract": "1" * 64, "rounds": 1, "engines": {"hirsel": {"toolchain": None}},
+               "metrics": {"instructions": INSTRUCTIONS}}
+        laws_with_doc = {"owner": "verification", "shards": {
+            pkg: {"kind": "check", "hosts": ["boat"], "subjects": [pkg]}
+            for pkg in ("package/doc", "package/store")
+        }}
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            feed = Feed(base / "state", {"awfy": suite({"mandelbrot": row}), "laws": laws_with_doc})
+            timing = {("awfy", "main", "boat"): Timing.for_cadence(
+                "hourly", initial_due="2026-11-30T08:00:00Z", next_due="2026-11-30T11:00:00Z")}
+            doc_ticket = feed.ticket("laws", "a" * 40, 1, shard="package/doc")
+            store_ticket = feed.ticket("laws", "a" * 40, 1, shard="package/store")
+            feed.submit(feed.event(
+                doc_ticket, "check", subject="package/doc", observed_at=feed.now, started_at=feed.now,
+                finished_at=feed.now, checked=10, expected=10, outcome="failed", complete=True,
+                first_error="doc@1/tests/d10_open_current_payload", evidence="laws/doc/tests.jsonl",
+            ))
+            feed.submit(feed.event(
+                store_ticket, "check", subject="package/store", observed_at=feed.now, started_at=feed.now,
+                finished_at=feed.now, checked=20, expected=20, outcome="ok", complete=True,
+                first_error=None, evidence="laws/store/run.log",
+            ))
+            page = base / "board.md"
+            publish(feed.store, feed.catalog, page, timing=timing, evidence_root=base / "evidence")
+            self.assertIn("package/doc", page.read_text())
+
+            # After package/doc is extracted and dropped from catalog, board Laws must be green without it.
+            laws_without_doc = {"owner": "verification", "shards": {
+                "package/store": {"kind": "check", "hosts": ["boat"], "subjects": ["package/store"]},
+            }}
+            updated = Catalog({"hosts": {"boat": {}}, "suites": {
+                "awfy": suite({"mandelbrot": row}), "laws": laws_without_doc,
+            }})
+            publish(feed.store, updated, page, timing=timing, evidence_root=base / "evidence")
+            rendered = page.read_text()
+            self.assertNotIn("package/doc", rendered)
+            self.assertIn("package/store · ok · 20/20 checked", rendered)
 
 
 if __name__ == "__main__":

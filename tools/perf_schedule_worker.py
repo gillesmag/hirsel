@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import runpy
 import shlex
 import shutil
@@ -226,6 +227,17 @@ def prepare_kit(request, repository, work, deadline=None):
     if request.get("pool") == "boat-law":
         guest.update(command=["law-source/tools/perf-check-worker"])
     write_json(kit / "perf-request.json", guest)
+    if request.get("pool") == "boat-law" and request.get("law_subjects"):
+        members_map = request.get("law_subject_members", {})
+        for index, subject in enumerate(request["law_subjects"], 1):
+            slug = _law_slug(subject)
+            subject_request = guest | {
+                "subject": subject,
+                "expected_subjects": list(members_map.get(subject, [subject])),
+                "evidence_output": f"{evidence}/{slug}",
+                "evidence_dir": f"dispatch/{request['id']}/returned/{evidence}/{slug}",
+            }
+            write_json(kit / f"perf-request-{index}.json", subject_request)
     shutil.copy2(TOOLS / "perf_board_transport.py", kit / "perf-board-emit")
     shutil.copy2(TOOLS / "perf_board_guest.py", kit / "perf_board_guest.py")
     shutil.copy2(TOOLS / "perf_core_lease.py", kit / "perf_core_lease.py")
@@ -238,24 +250,58 @@ def reproduce_events(work, receiver, attempt):
         submit(receiver, path.read_bytes(), attempt)
 
 
+def _law_slug(subject):
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", subject).strip("-") or "subject"
+
+
+def law_manifest_entries(request, kit, returned, *, evidence="perf-evidence"):
+    """Build boat-dispatch --manifest entries for a packed boat-law shard batch."""
+    seconds_map = request.get("law_subject_seconds", {})
+    entries = []
+    for index, subject in enumerate(request["law_subjects"], 1):
+        slug = _law_slug(subject)
+        lane = f"law-{slug}-{request['id'][:8]}"[:120]
+        entries.append({
+            "lane": lane,
+            "bundle": str(kit),
+            "command": (
+                f"mkdir -p {EVENTS} {evidence}/{slug} && export HIRSEL_PERF_EMIT=./perf-board-emit && "
+                f"exec python3 perf_board_guest.py perf-request-{index}.json"
+            ),
+            "seconds": int(seconds_map.get(subject, 120)),
+            "fetch": [f"{EVENTS}:{returned}", f"{evidence}/{slug}:{returned}/{evidence}"],
+            "controller": str(TOOLS / "perf_board_transport.py"),
+        })
+    return entries
+
+
 def measure_boat(request, repository, work, deadline, receiver):
     started = time.monotonic()
     law = request["pool"] == "boat-law"
     kit = prepare_kit(request, repository, work, deadline)
     evidence, returned = "perf-evidence", work / "returned"
-    remote = (f"mkdir -p {EVENTS} {evidence} && export HIRSEL_PERF_EMIT=./perf-board-emit && "
-              "exec python3 perf_board_guest.py perf-request.json")
     prepared = time.monotonic()
     logs = work / "boat"
     archives = work / "archives"
-    admission = (["--job-class", "law", "--defer-if-full"] if law else
-                 ["--job-class", "perf", "--perf-machine-type", request["reservation"].get("machine_type", "default")])
-    lane = "law" if law else "perf"
-    argv = [TOOLS / "boat-dispatch", *admission,
-            "--ttl", str(request["seconds"] + BOAT_TRANSFER_SECONDS + 2 * RETURN_GRACE),
-            "--log-dir", str(logs), "--bundle-cache", str(archives),
-            "--fetch", f"{EVENTS}:{returned}", "--fetch", f"{evidence}:{returned}",
-            "--controller", TOOLS / "perf_board_transport.py", f"{lane}-{request['id']}", kit, remote]
+    if law and request.get("law_subjects"):
+        manifest_path = work / "laws-manifest.json"
+        write_json(manifest_path, law_manifest_entries(request, kit, returned, evidence=evidence))
+        batch_seconds = int(request.get("batch_seconds", 1800))
+        ttl = max(int(request["seconds"]), batch_seconds) + BOAT_TRANSFER_SECONDS + 2 * RETURN_GRACE
+        argv = [TOOLS / "boat-dispatch", "--job-class", "law", "--defer-if-full",
+                "--manifest", str(manifest_path), "--batch-seconds", str(batch_seconds),
+                "--ttl", str(ttl), "--log-dir", str(logs), "--bundle-cache", str(archives)]
+    else:
+        remote = (f"mkdir -p {EVENTS} {evidence} && export HIRSEL_PERF_EMIT=./perf-board-emit && "
+                  "exec python3 perf_board_guest.py perf-request.json")
+        admission = (["--job-class", "law", "--defer-if-full"] if law else
+                     ["--job-class", "perf", "--perf-machine-type", request["reservation"].get("machine_type", "default")])
+        lane = "law" if law else "perf"
+        argv = [TOOLS / "boat-dispatch", *admission,
+                "--ttl", str(request["seconds"] + BOAT_TRANSFER_SECONDS + 2 * RETURN_GRACE),
+                "--log-dir", str(logs), "--bundle-cache", str(archives),
+                "--fetch", f"{EVENTS}:{returned}", "--fetch", f"{evidence}:{returned}",
+                "--controller", TOOLS / "perf_board_transport.py", f"{lane}-{request['id']}", kit, remote]
     env = os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver), "HIRSEL_PERF_ATTEMPT": request["id"]}
     try:
         status = run_logged(argv, work, deadline, env=env)

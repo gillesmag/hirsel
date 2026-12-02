@@ -91,6 +91,7 @@ class Result:
     reason: str | None = None
     complete: bool = False
     laws: list | None = None
+    evidence: str | None = None
 
 
 def verdict(code):
@@ -116,7 +117,8 @@ class Worker:
         self.request = request
         self.ticket = request["ticket"]
         self.job = self.ticket["suite"]
-        self.subject = self.ticket["shard"]
+        self.subject = request.get("subject", self.ticket["shard"])
+        self.expected_subjects = request.get("expected_subjects", self.ticket.get("subjects", []))
         self.out = Path(request["evidence_output"]).resolve()
         self.out.mkdir(parents=True, exist_ok=True)
         self.events = self.out / "events"
@@ -214,8 +216,8 @@ class Worker:
             with (self.out / "run.log").open("a") as log:
                 print(f"{result.outcome}: {result.reason}", file=log)
         if check:
-            self.status(result)
-            for subject in self.ticket.get("subjects", []):
+            self.status(result, path=result.evidence or "run.log")
+            for subject in self.expected_subjects:
                 if subject not in self.completed:
                     outcome = result.outcome if result.outcome != "ok" else "partial"
                     self.status(Result(outcome, expected=None, reason=result.reason or "no subject receipt"),
@@ -238,12 +240,55 @@ def launcher_cgroup(w):
     return verdict(w.command([BUCK, "test", "-j4", "//:core-driver-cgroup"], affinity=None))
 
 
-def law_receipt(logs, code):
+def _format_law_failure(test):
+    definition = test["definition"]
+    failure = test.get("failure")
+    if not failure:
+        return definition
+    if isinstance(failure, dict):
+        parts = []
+        if failure.get("kind"):
+            parts.append(str(failure["kind"]))
+        if failure.get("detail"):
+            parts.append(str(failure["detail"]))
+        summary = ": ".join(parts) if parts else json.dumps(failure, sort_keys=True)
+        if failure.get("site"):
+            summary = f"{summary} at {failure['site']}"
+    else:
+        summary = str(failure)
+    return f"{definition} ({summary})"
+
+
+def _law_failure_lines(logs, out):
+    sys.path.insert(0, str(ROOT / "core/tools"))
+    from law_report import read_test_report
+
+    lines = []
+    for path in sorted(logs.rglob("tests.jsonl")):
+        try:
+            report, _ = read_test_report(path)
+            tests = report["tests"]
+        except (OSError, ValueError, KeyError):
+            continue
+        rel = path.relative_to(out).as_posix() if path.is_relative_to(out) else str(path)
+        for test in tests:
+            if test.get("passed") is not False:
+                continue
+            status = test.get("status")
+            suffix = f" [status {status}]" if status is not None else ""
+            lines.append(f"failure: {_format_law_failure(test)}{suffix} (see {rel})")
+            if test.get("repro"):
+                lines.append(f"repro: {test['repro']}")
+    return lines
+
+
+def law_receipt(logs, code, *, root=None):
     sys.path.insert(0, str(ROOT / "core/tools"))
     from law_report import read_test_report
 
     checked = expected = 0
     first_red = None
+    first_evidence = None
     timed_out = code == 124
     reports = []
     incomplete = None
@@ -264,7 +309,10 @@ def law_receipt(logs, code):
             checked += not expired
             executed += test.get("source") == "executed" and not expired
             if test.get("passed") is False:
-                first_red = first_red or test["definition"]
+                if first_red is None:
+                    first_red = _format_law_failure(test)
+                    if root is not None and path.is_relative_to(root):
+                        first_evidence = path.relative_to(root).as_posix()
         if timed_out:
             continue
         repeat = path.with_name("repeat.jsonl")
@@ -292,13 +340,16 @@ def law_receipt(logs, code):
                                          for row in reach["definitions"]},
                             reached_outside=reach["reached_outside"]))
     if timed_out:
-        return Result("timed-out", checked, None, first_red or "package wall budget expired (exit 124)")
+        return Result("timed-out", checked, None, first_red or "package wall budget expired (exit 124)",
+                      evidence=first_evidence)
     if code and not checked:
         return Result("startup-failed", reason=f"law driver exit {code}")
     if incomplete or not executed or not reports or code == 2:
-        return Result("partial", checked, expected, incomplete or first_red or "zero executed law bodies")
+        return Result("partial", checked, expected, incomplete or first_red or "zero executed law bodies",
+                      evidence=first_evidence)
     if code or first_red:
-        return Result("failed", checked, expected, first_red or f"law driver exit {code}", True, reports)
+        return Result("failed", checked, expected, first_red or f"law driver exit {code}", True, reports,
+                      evidence=first_evidence)
     return Result("ok", checked, expected, complete=True, laws=reports)
 
 
@@ -325,13 +376,19 @@ def law_package(w, subject, output, seconds):
     name = str((output / "run").relative_to(w.out))
     code = w.command(python("core/tools/law_board.py", *args), timeout=seconds, name=name,
                      env=env, affinity=None if w.emit else CPUS)
+    details = _law_failure_lines(logs, w.out)
+    if details:
+        with (output / "run.log").open("a") as log:
+            for line in details:
+                print(line, file=log)
     if kind == "pins":
-        for output in sorted((logs / "pins" / package).glob("*/tests.jsonl")):
-            exit_file = output.parent / "exit.json"
-            report = law_receipt(output.parent, json.loads(exit_file.read_text()) if exit_file.exists() else code)
-            w.status(report, subject=f"{subject}/{output.parent.name}",
-                     path=output.relative_to(w.out).as_posix())
-    return law_receipt(logs, code)
+        for test_log in sorted((logs / "pins" / package).glob("*/tests.jsonl")):
+            exit_file = test_log.parent / "exit.json"
+            report = law_receipt(test_log.parent, json.loads(exit_file.read_text()) if exit_file.exists() else code,
+                                 root=w.out)
+            w.status(report, subject=f"{subject}/{test_log.parent.name}",
+                     path=test_log.relative_to(w.out).as_posix())
+    return law_receipt(logs, code, root=w.out)
 
 
 def laws(w):

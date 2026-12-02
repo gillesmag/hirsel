@@ -98,6 +98,83 @@ class BoardBisectTest(unittest.TestCase):
                     expected.append(f"probe-002-{midpoint[:12]}/instructions.tsv")
                 self.assertEqual(retained, expected)
 
+    def test_build_diagnostics_handles_re_cache_hits_distinct_from_failures(self):
+        import json
+
+        sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/toolchain-dist")]
+        from perf_board.remaining_jobs import build_diagnostics, build_rows
+
+        def action_event(target, category, phase, *, cached, failed=False):
+            report = {"details": {
+                "command_kind": {"command": {"RemoteCommand": {
+                    "action_digest": f"{target}/1", "cache_hit": cached,
+                    "details": {"platform": {"properties": []}},
+                }}},
+                "metadata": {"start_time": [1_700_000_000, 0], "execution_time_us": 2_000_000,
+                             "input_materialization_duration_us": 100_000, "queue_duration_us": 50_000,
+                             "wall_time_us": 2_650_000},
+            }}
+            action = {"key": {"owner": {"TargetLabel": {"label": {"package": "root//", "name": target}}}},
+                      "name": {"category": category, "identifier": phase},
+                      "commands": [report], "failed": failed}
+            return {"Event": {"data": {"SpanEnd": {"data": {"ActionExecution": action}}}}}
+
+        rows = build_rows()
+
+        class StubWorker:
+            def __init__(self, out, log):
+                self.out = out
+                self.started = "2026-12-02T22:00:00Z"
+                self.evidence = "dispatch/test/returned/perf-evidence"
+                self.ticket = {"commit": "a" * 40, "cohort": "cohort-1"}
+                self.request = {"build_event_log": str(log), "rows": rows, "host": {"class": "ctrl"}}
+                self.sent = []
+
+            def send(self, kind, **fields):
+                self.sent.append((kind, fields))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            # 1. All 3 actions are warm RE cache hits -> ok (not partial/failed), 6/6 samples emitted.
+            warm = root / "warm.jsonl"
+            warm.write_text("".join(json.dumps(item) + "\n" for item in (
+                action_event("hirsel-core-driver", "rustc", "rlib [pic]", cached=True),
+                action_event("toolchain-packages", "toolchain_packages", "", cached=True),
+                action_event("hirsel-toolchain", "toolchain_bundle", "", cached=True),
+            )))
+            w_warm = StubWorker(root / "out-warm", warm)
+            w_warm.out.mkdir()
+            res_warm = build_diagnostics(w_warm)
+            self.assertEqual((res_warm.outcome, res_warm.checked, res_warm.expected, res_warm.complete),
+                             ("ok", 6, 6, True))
+            self.assertIn("satisfied from cache", res_warm.reason)
+            self.assertEqual(len(w_warm.sent), 6)
+
+            # 2. One action actually failed -> failed (not conflated with cache hits).
+            red = root / "red.jsonl"
+            red.write_text("".join(json.dumps(item) + "\n" for item in (
+                action_event("hirsel-core-driver", "rustc", "rlib [pic]", cached=True),
+                action_event("toolchain-packages", "toolchain_packages", "", cached=False, failed=True),
+                action_event("hirsel-toolchain", "toolchain_bundle", "", cached=True),
+            )))
+            w_red = StubWorker(root / "out-red", red)
+            w_red.out.mkdir()
+            res_red = build_diagnostics(w_red)
+            self.assertEqual((res_red.outcome, res_red.checked, res_red.complete), ("failed", 4, False))
+            self.assertIn("failed build actions: packing", res_red.reason)
+
+            # 3. One action absent -> partial naming the missing action.
+            missing = root / "missing.jsonl"
+            missing.write_text("".join(json.dumps(item) + "\n" for item in (
+                action_event("hirsel-core-driver", "rustc", "rlib [pic]", cached=True),
+                action_event("toolchain-packages", "toolchain_packages", "", cached=False),
+            )))
+            w_miss = StubWorker(root / "out-miss", missing)
+            w_miss.out.mkdir()
+            res_miss = build_diagnostics(w_miss)
+            self.assertEqual((res_miss.outcome, res_miss.checked, res_miss.complete), ("partial", 4, False))
+            self.assertIn("missing build actions: bundle", res_miss.reason)
+
 
 if __name__ == "__main__":
     unittest.main()

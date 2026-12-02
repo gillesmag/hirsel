@@ -71,13 +71,30 @@ for target in sys.argv[1:]:
     print(Path(outputs["root//:" + target]).resolve(strict=True))
 ' "$@"
 }
-python3 tools/buck2/prepare.py
+build_log="$run/build.log"
+: > "$build_log"
+python3 tools/buck2/prepare.py 2>&1 | tee -a "$build_log"
 driver=hirsel-cli-bin-hirsel
 runtime=core-driver-runtime-pic
 recording=core-driver-record-runtime-pic
-outputs=$(.buck2/bin/buck2 build -j4 --show-json-output \
-  "//:$driver" "//:$runtime" "//:$recording")
-resolved=$(resolve_outputs "$driver" "$runtime" "$recording" <<<"$outputs")
+build_stdout="$run_tmp/build.stdout"
+build_stderr="$run_tmp/build.stderr"
+if .buck2/bin/buck2 build -j4 --show-json-output \
+  "//:$driver" "//:$runtime" "//:$recording" >"$build_stdout" 2>"$build_stderr"; then
+  build_status=0
+else
+  build_status=$?
+fi
+cat "$build_stderr" >> "$build_log"
+cat "$build_stderr" >&2
+if [[ -s $build_stdout ]]; then
+  cat "$build_stdout" >> "$build_log"
+fi
+if (( build_status != 0 )); then
+  exit "$build_status"
+fi
+outputs=$(cat "$build_stdout")
+resolved=$(resolve_outputs "$driver" "$runtime" "$recording" <<<"$outputs" 2>>"$build_log")
 readarray -t paths <<<"$resolved"
 export LLVM_SYS_231_PREFIX="$checkout/tools/buck2/toolchains/llvm-files"
 export LD_LIBRARY_PATH="$LLVM_SYS_231_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -106,8 +123,8 @@ if (( ${#law_filter[@]} == 0 )); then
   bridge_target='core-store-crash-provider[shared]'
   crash_runtime=core-scripted-runtime-pic
   crash_flags=()
-  if crash_outputs=$(.buck2/bin/buck2 build -j4 --show-json-output "//:$bridge_target" "//:$crash_runtime") &&
-     crash_paths=$(resolve_outputs "$bridge_target" "$crash_runtime" <<<"$crash_outputs"); then
+  if crash_outputs=$(.buck2/bin/buck2 build -j4 --show-json-output "//:$bridge_target" "//:$crash_runtime" 2>>"$build_log") &&
+     crash_paths=$(resolve_outputs "$bridge_target" "$crash_runtime" <<<"$crash_outputs" 2>>"$build_log"); then
     readarray -t crash <<<"$crash_paths"
     crash_flags=(--bridge "${crash[0]}" --crash-runtime "${crash[1]}")
   fi

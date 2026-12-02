@@ -220,8 +220,13 @@ def manifest_jobs(path):
         fetch = entry.get("fetch", [])
         if not isinstance(fetch, list):
             raise ValueError("manifest job fetch must be an array")
+        controller = entry.get("controller")
+        if controller is not None:
+            if not isinstance(controller, str) or not controller:
+                raise ValueError("manifest job controller must be a path string")
+            controller = (base / controller).resolve()
         jobs.append(Job(entry["lane"], Input(directory.resolve(), worktree), entry["command"],
-                        seconds, tuple(fetch_spec(spec, base) for spec in fetch)))
+                        seconds, tuple(fetch_spec(spec, base) for spec in fetch), controller))
     return jobs
 
 
@@ -294,12 +299,54 @@ class LocalBudget:
         self.db.execute("CREATE TABLE IF NOT EXISTS perf_starts ("
                         "token TEXT PRIMARY KEY, at INTEGER NOT NULL, expires INTEGER NOT NULL, "
                         "acknowledged INTEGER NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS starts ("
+                        "at INTEGER NOT NULL, job_class TEXT NOT NULL, lane TEXT NOT NULL)")
 
     def count(self, now, seconds):
         since = now - seconds
         return self.db.execute("SELECT (SELECT COUNT(*) FROM attempts WHERE at >= ?) + "
                                "(SELECT COUNT(*) FROM perf_starts WHERE acknowledged = 0 AND at > ?)",
                                (since, since)).fetchone()[0]
+
+    def record_start(self, job_class, lane, now=None):
+        at = int(time.time()) if now is None else int(now)
+        with self.db:
+            self.db.execute("INSERT INTO starts VALUES (?, ?, ?)", (at, job_class, lane))
+
+    def spend(self, now, limits):
+        since = now - self.DAY_SECONDS
+        rows = self.db.execute(
+            "SELECT job_class, COUNT(*) FROM starts WHERE at >= ? GROUP BY job_class", (since,)
+        ).fetchall()
+        by_class = {job_class: count for job_class, count in rows}
+        day = limits["starts"]["day"]
+        day_limit = day["limit"]
+        day_used = day["used"]
+        day_remaining = min(day["remaining"], day_limit - day_used)
+        accounted = sum(by_class.values())
+        return {
+            "limit": day_limit,
+            "used": day_used,
+            "remaining": max(day_remaining, 0),
+            "by_class": by_class,
+            "accounted": accounted,
+            "ad_hoc": max(0, day_used - accounted),
+            "ambiguous": self.count(now, self.DAY_SECONDS),
+        }
+
+    def spend_summary(self, now, limits):
+        report = self.spend(now, limits)
+        parts = [f"{name}={report['by_class'][name]}" for name in ("law", "perf", "vopr", "chaos")
+                 if report["by_class"].get(name)]
+        for name, count in sorted(report["by_class"].items()):
+            if name not in ("law", "perf", "vopr", "chaos") and count:
+                parts.append(f"{name}={count}")
+        if report["ad_hoc"]:
+            parts.append(f"ad-hoc={report['ad_hoc']}")
+        if report["ambiguous"]:
+            parts.append(f"ambiguous={report['ambiguous']}")
+        breakdown = ", ".join(parts) or "none"
+        return f"{breakdown} ({report['used']}/{report['limit']} used, {report['remaining']} left)"
 
     def reserve(self, limits, job_class, entitled=False):
         """Admit one start. `entitled` marks a nightly VOPR batch within NIGHT_STARTS."""
@@ -308,6 +355,7 @@ class LocalBudget:
         now = int(time.time())
         with self.db:
             self.db.execute("DELETE FROM attempts WHERE at < ?", (now - self.DAY_SECONDS,))
+            self.db.execute("DELETE FROM starts WHERE at < ?", (now - self.DAY_SECONDS,))
             self.db.execute("DELETE FROM perf_starts WHERE at <= ? AND expires <= ?",
                             (now - self.DAY_SECONDS, now))
             ambiguous = {window: self.count(now, seconds)
@@ -343,7 +391,10 @@ class LocalBudget:
         if active >= active_limit:
             raise unavailable(f"local Boat ledger is conserving ambiguous active starts{fallback}")
         if job_class == "law" and day_remaining <= NIGHT_STARTS:
-            raise LawStartUnavailable(f"the last {NIGHT_STARTS} Boat day starts are the nightly VOPR's; run locally")
+            raise LawStartUnavailable(
+                f"the last {NIGHT_STARTS} Boat day starts are the nightly VOPR's; run locally "
+                f"(24h spend: {self.spend_summary(now, limits)})"
+            )
         if job_class in ("vopr", "chaos") and not entitled and (
             day_remaining <= NIGHT_STARTS + LAW_DAY_RESERVE
             or hour_remaining <= 1
@@ -353,8 +404,11 @@ class LocalBudget:
             raise StartUnavailable("Boat VOPR deferred to preserve start capacity for laws")
         if job_class == "perf":
             if day_remaining <= NIGHT_STARTS + LAW_DAY_RESERVE:
-                raise DayStartsExhausted(f"Boat perf is out of day starts: the last "
-                                         f"{NIGHT_STARTS + LAW_DAY_RESERVE} are the laws' and the nightly VOPR's")
+                reserve = NIGHT_STARTS + LAW_DAY_RESERVE
+                raise DayStartsExhausted(
+                    f"Boat perf out of day starts: {day_remaining}/{day_limit} left "
+                    f"(reserve {reserve}; 24h spend: {self.spend_summary(now, limits)})"
+                )
             if hour_remaining <= 1 or minute_remaining <= 1 or active >= active_limit - 1:
                 raise StartUnavailable("Boat perf deferred to preserve shared start capacity")
             spent, live = self.db.execute("SELECT COUNT(CASE WHEN at > ? THEN 1 END), "
@@ -412,6 +466,7 @@ class LocalBudget:
                     with self.db:
                         self.db.execute("INSERT INTO perf_starts VALUES (?, ?, ?, 0)",
                                         (token, now, now + ttl + PERF_CREATE_GRACE))
+                self.record_start(job_class, lane)
                 yield token
 
     @contextmanager
@@ -681,6 +736,8 @@ def main():
     parser.add_argument("--bundle-cache", type=Path,
                         help="archive cache directory (default: the shared Boat bundle cache)")
     parser.add_argument("--dry-run", action="store_true", help="simulate VM starts without contacting Boat")
+    parser.add_argument("--spend", action="store_true",
+                        help="print 24-hour Boat start spend by class and ad-hoc starts")
     args = parser.parse_args()
     if args.manifest and (args.lane or args.worktree or args.fetch or args.controller):
         parser.error("--manifest supplies its own lanes, inputs, commands and fetch paths")
@@ -707,6 +764,18 @@ def main():
 
 
 def run(args, parser):
+    if args.spend:
+        state = None if args.dry_run else Path.home() / ".local/state/hirsel-boat"
+        if state is not None:
+            state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        invoke = DryRunBoat() if args.dry_run else boat
+        budget = LocalBudget(state)
+        try:
+            limits = json.loads(invoke("--json", "limits", "--all", check=True, capture_output=True).stdout)
+            print(f"24h Boat spend: {budget.spend_summary(int(time.time()), limits)}")
+        finally:
+            budget.db.close()
+        return 0
     if args.manifest:
         jobs = manifest_jobs(args.manifest)
     else:

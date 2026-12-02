@@ -680,6 +680,81 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
             packing = observe(log)["packing"]
         self.assertEqual((packing["wall"], packing["upload"], packing["cached"]), (903.689909, 432.629715, False))
 
+    def test_build_diagnostics_classify_treats_cache_hits_as_satisfied_not_missing(self):
+        from perf_board.build_diagnostics import classify
+
+        all_cached = {
+            "driver": {"cached": True, "failed": False},
+            "packing": {"cached": True, "failed": False},
+            "bundle": {"cached": True, "failed": False},
+        }
+        self.assertEqual(classify(all_cached), {
+            "executed": [], "cached": ["bundle", "driver", "packing"], "failed": [], "absent": [],
+        })
+        mixed_red = {
+            "driver": {"cached": True, "failed": False},
+            "packing": {"cached": False, "failed": True},
+        }
+        self.assertEqual(classify(mixed_red), {
+            "executed": [], "cached": ["driver"], "failed": ["packing"], "absent": ["bundle"],
+        })
+
+    def test_law_failure_reason_from_tests_jsonl_is_written_to_run_log_and_linked(self):
+        from perf_board import wire
+        from perf_board.catalog import Catalog
+        from perf_board.check_jobs import Worker, laws
+        from perf_board.store import Store
+
+        commit = "c" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            store = Store(base)
+            catalog = Catalog({"hosts": {"boat-law": {}}, "suites": {
+                "laws": {"owner": "verification", "shards": {
+                    "batch-1": {"kind": "check", "hosts": ["boat-law"], "subjects": ["package/store"]},
+                }},
+            }})
+            ticket = store.schedule(catalog, "laws", "batch-1", commit, "boat-law", 1, "1")
+            ticket = store.claim(catalog, "verification", "laws", "batch-1", commit, attempt_id=ticket["attempt_id"])
+            w = Worker(dict(
+                ticket=ticket, sha=commit, subject="package/store", expected_subjects=["package/store"],
+                evidence_output=base / "out", evidence_dir=f"dispatch/{ticket['attempt_id']}/returned/perf-evidence",
+                state=base, artifacts={"//:hirsel-toolchain": {"paths": [str(base)]}},
+            ))
+
+            def fake_cmd(*_args, **_kw):
+                pkg_dir = w.out / "laws/store"
+                pkg_dir.mkdir(parents=True, exist_ok=True)
+                report = {
+                    "summary": {"not_run": 0},
+                    "reach": {"package": "store@1", "tripwires": {"reached": 0, "total": 0},
+                              "definitions": [], "reached_outside": []},
+                    "tests": [{
+                        "definition": "store@1/tests/capacity_case",
+                        "passed": False,
+                        "timed_out": False,
+                        "source": "executed",
+                        "status": 101,
+                        "failure": {"kind": "Capacity", "detail": "requested: 8, available: 0",
+                                    "site": "@toolchain/std@1/codec.hirsel:366:26"},
+                        "repro": "hirsel test core/programs/store --exact store@1/tests/capacity_case --laws",
+                        "laws": [],
+                    }],
+                }
+                (pkg_dir / "tests.jsonl").write_bytes(wire.canonical(report) + b"\n")
+                return 1
+
+            with patch.dict(os.environ, {"HIRSEL_PERF_EMIT": ""}), patch.object(w, "command", side_effect=fake_cmd):
+                self.assertEqual(w.run(laws), 1)
+            run_log = (w.out / "run.log").read_text()
+            self.assertIn("Capacity: requested: 8, available: 0 at @toolchain/std@1/codec.hirsel:366:26", run_log)
+            self.assertIn("repro: hirsel test core/programs/store --exact store@1/tests/capacity_case --laws", run_log)
+            self.assertIn("laws/store/tests.jsonl", run_log)
+            status, = store.check_status(job="laws")
+            self.assertEqual(status["outcome"], "failed")
+            self.assertIn("Capacity: requested: 8, available: 0", status["first_error"])
+            self.assertTrue(status["evidence"].endswith("/laws/store/tests.jsonl"))
+
 
 class PerfBoardRankingTest(unittest.TestCase):
     def test_rank_only_fresh_same_acquisition_arms(self):

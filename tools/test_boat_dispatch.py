@@ -404,6 +404,82 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
             self.assertTrue(all(args[args.index("--from") + 1] == "hirsel-runner-base"
                                 and "--no-env" in args for args in backend.started))
 
+    def test_start_accounting_tracks_ad_hoc_starts_and_replaces_misleading_perf_refusal(self):
+        Budget = dispatcher["LocalBudget"]
+        DayStartsExhausted = dispatcher["DayStartsExhausted"]
+        now = 1_796_100_000
+
+        def limits_resp(used, limit=200):
+            data = {
+                "activeSandboxes": 1,
+                "maxActiveSandboxes": 100,
+                "starts": {
+                    "day": {"used": used, "remaining": limit - used, "limit": limit},
+                    "hour": {"used": 0, "remaining": 60, "limit": 60},
+                    "minute": {"used": 0, "remaining": 12, "limit": 12},
+                },
+            }
+            return subprocess.CompletedProcess([], 0, json.dumps(data).encode(), b"")
+
+        with tempfile.TemporaryDirectory() as scratch, patch("time.time", side_effect=lambda: now):
+            root = Path(scratch)
+            budget = Budget(root)
+            self.addCleanup(budget.db.close)
+            for idx in range(5):
+                with budget.admission("law", f"law-batch-{idx}", lambda *_a, **_k: limits_resp(10)):
+                    pass
+            for idx in range(3):
+                with budget.admission("perf", f"perf-{idx}", lambda *_a, **_k: limits_resp(20), ttl=120) as tok:
+                    budget.perf_created(tok, 120)
+                budget.perf_deleted(tok)
+            # Simulate 176 total starts used on the account: 5 law + 3 perf accounted, 168 ad-hoc (`boat new`).
+            report = budget.spend(now, json.loads(limits_resp(176).stdout))
+            self.assertEqual(report["by_class"], {"law": 5, "perf": 3})
+            self.assertEqual(report["accounted"], 8)
+            self.assertEqual(report["ad_hoc"], 168)
+            self.assertEqual(report["remaining"], 24)
+            with self.assertRaises(DayStartsExhausted) as exc:
+                with budget.admission("perf", "awfy", lambda *_a, **_k: limits_resp(176), ttl=120):
+                    self.fail("perf should defer at 24 remaining")
+            message = str(exc.exception)
+            self.assertNotIn("are the laws' and the nightly VOPR's", message)
+            self.assertIn("law=5", message)
+            self.assertIn("perf=3", message)
+            self.assertIn("ad-hoc=168", message)
+            self.assertIn("24/200 left", message)
+
+        # CLI --spend --dry-run prints the 24h summary without contacting Boat.
+        cli = subprocess.run([sys.executable, str(SCRIPT), "--spend", "--dry-run"], capture_output=True, text=True)
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        self.assertIn("24h Boat spend:", cli.stdout)
+
+    def test_sixty_one_law_shards_pack_into_five_vms_with_manifest_controller(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            kit = root / "kit"
+            kit.mkdir()
+            controller = root / "transport.py"
+            controller.write_text("#!/bin/sh\nexit 0\n")
+            entries = [
+                {
+                    "lane": f"law-pkg-{i:02d}",
+                    "bundle": str(kit),
+                    "command": "true",
+                    "seconds": 600 if i == 60 else 120,
+                    "controller": str(controller),
+                }
+                for i in range(61)
+            ]
+            manifest = root / "laws.json"
+            manifest.write_text(json.dumps(entries))
+            jobs = manifest_jobs(manifest)
+            self.assertEqual(len(jobs), 61)
+            self.assertTrue(all(job.controller == controller.resolve() for job in jobs))
+            groups = batches(jobs, 1800)
+            self.assertEqual(len(groups), 5)
+            self.assertEqual(sum(len(g) for g in groups), 61)
+            self.assertTrue(all(sum(job.seconds for job in g) <= 1800 for g in groups))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -29,3 +29,19 @@ def observe(log):
             wire.require(observed[stem]["cached"], f"ambiguous action for {stem}")
         observed[stem] = command
     return observed
+
+
+def classify(observed):
+    """Partition expected build actions into measured, cached, failed, and absent sets."""
+    executed, cached, failed, absent = [], [], [], []
+    for stem in sorted(BUILD_PHASES.values()):
+        command = observed.get(stem)
+        if command is None:
+            absent.append(stem)
+        elif command["failed"]:
+            failed.append(stem)
+        elif command["cached"]:
+            cached.append(stem)
+        else:
+            executed.append(stem)
+    return {"executed": executed, "cached": cached, "failed": failed, "absent": absent}

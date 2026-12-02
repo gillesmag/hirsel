@@ -202,6 +202,17 @@ def summarize(run, manifest, commit):
         except (OSError, ValueError) as error:
             errors.append(f"{ace_path.name}: {error}")
     focused = (run / "focused").exists()
+    build_log_path = run / "build.log"
+    build_log = None
+    stderr_tail = None
+    if build_log_path.is_file():
+        build_log = build_log_path.name
+        try:
+            lines = [line for line in build_log_path.read_text(errors="replace").splitlines() if line.strip()]
+            if lines:
+                stderr_tail = "\n".join(lines[-20:])[-2000:]
+        except OSError as error:
+            errors.append(f"{build_log_path.name}: {error}")
     second_witness = next(read_evidence(run / "second-witness.jsonl", errors), None)
     runner_events_witness = next(read_evidence(run / "runner-events-witness.jsonl", errors), None)
     if focused:
@@ -210,6 +221,8 @@ def summarize(run, manifest, commit):
         if runner_events_witness is None:
             runner_events_witness = {"status": "omitted", "reason": "focused"}
     return {
+        "build_log": build_log,
+        "stderr_tail": stderr_tail,
         "laws_prepared": sorted(prepared),
         "laws_unprepared": unprepared,
         "code_revision": revisions,

@@ -410,6 +410,66 @@ sys.exit(2)
             self.assertEqual(receipts["focused-omitted"]["runner_events_witness"], {"status": "omitted", "reason": "focused"})
             self.assertEqual(receipts["focused-omitted"]["status"], 0)
 
+    def test_nightly_build_failure_retains_build_log_and_stderr_tail_in_receipt(self):
+        tool = Path(__file__).with_name("vopr_nightly_receipt.py")
+        script = Path(__file__).resolve().parents[2] / "tools/nightly-vopr.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # 1. Receipt records build_log and stderr_tail when build.log exists.
+            run = root / "night-build-red"
+            run.mkdir()
+            (run / "build.log").write_text(
+                "Preparing Buck2...\nerror[E0004]: non-exhaustive patterns\nBUILD FAILED\n"
+            )
+            ran = subprocess.run([sys.executable, tool, run, run / "no-manifest", "a" * 40, "build", "3"])
+            self.assertEqual(ran.returncode, 3)
+            receipt = json.loads((root / "receipts.ndjson").read_text())
+            self.assertEqual(receipt["phase"], "build")
+            self.assertEqual(receipt["status"], 3)
+            self.assertEqual(receipt["build_log"], "build.log")
+            self.assertIn("error[E0004]: non-exhaustive patterns", receipt["stderr_tail"])
+            self.assertIn("BUILD FAILED", receipt["stderr_tail"])
+
+            # 2. Shell script syntax check and end-to-end build-failure capture with stubbed buck2.
+            syntax = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+            self.assertEqual(syntax.returncode, 0, syntax.stderr)
+            fake_repo = root / "repo"
+            (fake_repo / "tools/buck2").mkdir(parents=True)
+            (fake_repo / ".buck2/bin").mkdir(parents=True)
+            (fake_repo / "core/tools").mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", str(fake_repo)], check=True)
+            subprocess.run(["git", "-C", str(fake_repo), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(fake_repo), "config", "user.name", "test"], check=True)
+            (fake_repo / "tools/nightly-vopr.sh").write_text(script.read_text())
+            (fake_repo / "tools/nightly-vopr.sh").chmod(0o755)
+            (fake_repo / "tools/buck2/prepare.py").write_text("print('prepare ok')\n")
+            (fake_repo / ".buck2/bin/buck2").write_text(
+                "#!/bin/sh\necho 'simulated buck2 build failure on stderr' >&2\nexit 3\n"
+            )
+            (fake_repo / ".buck2/bin/buck2").chmod(0o755)
+            (fake_repo / "core/tools/vopr_nightly_receipt.py").write_text(
+                "import json, pathlib, sys\n"
+                "run, _m, commit, phase, status = sys.argv[1:6]\n"
+                "p = pathlib.Path(run)\n"
+                "log = (p / 'build.log').read_text() if (p / 'build.log').is_file() else ''\n"
+                "(p.parent / 'receipts.ndjson').write_text(json.dumps({'phase': phase, 'status': int(status), 'log': log}) + '\\n')\n"
+                "sys.exit(int(status))\n"
+            )
+            subprocess.run(["git", "-C", str(fake_repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(fake_repo), "commit", "-q", "-m", "stub"], check=True)
+            briefs = root / "briefs"
+            env = {**subprocess.os.environ, "HIRSEL_BRIEFS": str(briefs)}
+            failed = subprocess.run([str(fake_repo / "tools/nightly-vopr.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(failed.returncode, 3)
+            run_dirs = [p for p in (briefs / "vopr/nightly").iterdir() if p.is_dir()]
+            self.assertEqual(len(run_dirs), 1)
+            captured = (run_dirs[0] / "build.log").read_text()
+            self.assertIn("prepare ok", captured)
+            self.assertIn("simulated buck2 build failure on stderr", captured)
+            stub_receipt = json.loads((briefs / "vopr/nightly/receipts.ndjson").read_text())
+            self.assertEqual((stub_receipt["phase"], stub_receipt["status"]), ("build", 3))
+            self.assertIn("simulated buck2 build failure on stderr", stub_receipt["log"])
+
 
 if __name__ == "__main__":
     unittest.main()

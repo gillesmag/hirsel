@@ -209,11 +209,15 @@ def python_gates(out, call, Raw, reads, root):
     out.append("\n" + call("hirsel_script_test", name="test-board-freshness",
                            script="tools/tests/test_board_freshness.py", needs_llvm=False,
                            data=perf_page + ["tools/perf-schedule", "tools/perf_schedule_worker.py",
+                                 "tools/perf_board/deployment.py", "tools/perf_canary_feed.py",
+                                 "tools/perf_producer.py", "tools/boat-dispatch",
                                  "tools/perf_board_transport.py", "tools/perf_canary_runner.py",
                                  "tools/perf_core_lease.py"]))
     out.append("\n" + call("hirsel_script_test", name="test-perf-schedule", needs_llvm=False,
                            script="tools/tests/test_board_freshness.py", args=["PerfScheduleLaw"],
                            data=["tools/perf-schedule", "tools/perf_schedule.py", "tools/perf_schedule_worker.py",
+                                 "tools/perf_board/deployment.py", "tools/perf_canary_feed.py",
+                                 "tools/perf_producer.py", "tools/boat-dispatch",
                                  "tools/perf_board_transport.py", "tools/perf_canary_runner.py",
                                  "tools/perf_canary_state.py", "tools/perf_core_lease.py"] + perf_feed + [freshness_fixture]))
     out.append("\n" + call("hirsel_script_test", name="test-perf-board-page",
