@@ -52,14 +52,14 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     let mut work = wire_work()
-    owner.joined = Some(1u64)
-    list.push(mut owner.subs, (1u32, if replaced {
+    owner.seat.joined = Some(1u64)
+    list.push(mut owner.seat.subs, (1u32, if replaced {
         2u64
     } else {
         1u64
     }))
-    list.push(mut owner.subs, (2u32, 1u64))
-    list.push(mut owner.subs, (3u32, 1u64))
+    list.push(mut owner.seat.subs, (2u32, 1u64))
+    list.push(mut owner.seat.subs, (3u32, 1u64))
     result.unwrap(wire_update(mut owner, mut work, take pending))
     let mut batch_seen = false
     let mut fresh_end_seen = false
@@ -136,8 +136,8 @@ fn test_repair_complete_follows_delta(tasks: Tasks, clock: Clock, random: Random
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     let mut work = wire_work()
-    owner.joined = Some(1u64)
-    list.push(mut owner.subs, (3u32, 1u64))
+    owner.seat.joined = Some(1u64)
+    list.push(mut owner.seat.subs, (3u32, 1u64))
     result.unwrap(wire_update(mut owner, mut work, take pending))
     let mut sent: List[Group] = list.new()
     for item in work.state.output {

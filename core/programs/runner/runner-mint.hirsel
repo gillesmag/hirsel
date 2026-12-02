@@ -29,7 +29,7 @@ pub opaque type MintRequest[I: send, G: send]: send {
 // entries it may start.
 pub opaque type CallGrant[G: send]: send {
     to: Sender[MintRequest[(), G]],
-    entries: triggers.Entries,
+    entries: Arc[triggers.Entries],
 }
 
 type MintWorker[S: send, H: shareable + inert + send, I: send, G: send]: send {
@@ -261,7 +261,8 @@ fn grant_start[G: send, H: shareable + inert + send, S: send](take given: Grants
 fn grant_calls[G: send, H: shareable + inert + send, S: send](starting: GrantStart[G, H, S]) ->
     Option[CallGrant[G]] {
     match starting.call {
-        Some((m, entries)) => Some(CallGrant(to: channel.sender(m.to), entries: clone(entries))),
+        Some((m, entries)) => Some(CallGrant(to: channel.sender(m.to), entries: arc.new(clone(
+            entries)))),
         None => None
     }
 }
@@ -336,7 +337,7 @@ fn start_read_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks
     }
     let calls = match take call_start {
         Some((take m, take entries)) => Some(CallGrant(to: spawn_mint(tasks, h, take m,
-            mut workers), entries: take entries)),
+            mut workers), entries: arc.new(take entries))),
         None => None
     }
     let claims = match take claim {
@@ -503,7 +504,7 @@ fn call_grant_allows[G: send, H: shareable + inert + send](grant: CallGrant[G], 
 }
 
 fn copy_call_grant[G: send](grant: CallGrant[G]) -> CallGrant[G] {
-    CallGrant(to: channel.sender(grant.to), entries: clone(grant.entries))
+    CallGrant(to: channel.sender(grant.to), entries: arc.share(grant.entries))
 }
 
 pub fn copy_call_grants[G: send](supplied: Option[CallGrant[G]]) -> Option[CallGrant[G]] {

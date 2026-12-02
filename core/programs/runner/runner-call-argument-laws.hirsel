@@ -248,7 +248,7 @@ fn argument_law_binding(mut r: Registry[(), W3cHandles], entry: Bytes, empty: bo
 
 fn argument_disk_entries(mut rig: W3cRig) -> (Bytes, Bytes) {
     // Reconnect the same principal. Only call outcomes are subscribed on this session.
-    if let Open(caller: mut caller, ..) = rig.owner.handshake {
+    if let Open(caller: mut caller, ..) = rig.owner.seat.handshake {
         caller = law_caller(1)
     }
     rig.head.publish_images = false

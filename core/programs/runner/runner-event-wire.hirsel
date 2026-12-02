@@ -15,13 +15,13 @@ fn has_event_entries[G: send, H: shareable + inert + send](reg: Registry[G, H]) 
 }
 
 fn enable_event_wire[G: send](mut service: Service[WireSession[G]]) {
-    service.context.subscription_room = EventQuota(box.new(EventSessionBudget(room: None,
+    service.context.seat.subscription_room = EventQuota(box.new(EventSessionBudget(room: None,
         held: 0u64)))
     service.step = wire_event_step
 }
 
 fn owner_output_budget[G: send](s: WireSession[G]) -> u64 {
-    match s.subscription_room {
+    match s.seat.subscription_room {
         NoQuota => s.budget,
         PlainQuota(_) => s.budget,
         EventQuota(accounting) => int.saturating_sub(s.budget, accounting.held),
@@ -35,8 +35,8 @@ fn charge_held_frame(mut accounting: Box[EventSessionBudget], size: u64) {
 fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take input: ServiceInput) ->
     Result[Option[Frame], u16] {
     if let WPoll(true) = input {
-        if has_retired_event(work.state.output, s.subs) {
-            let version = s.last
+        if has_retired_event(work.state.output, s.seat.subs) {
+            let version = s.seat.last
             wire_reset_rows(mut s, mut work.state.output, version, list.new(), list.new(),
                 list.new())?
         }
@@ -47,7 +47,7 @@ fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
         _ => false
     }
     if released {
-        if let EventQuota(mut accounting) = s.subscription_room {
+        if let EventQuota(mut accounting) = s.seat.subscription_room {
             charge_held_frame(mut accounting, 0u64)
         }
     }
@@ -63,7 +63,7 @@ fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
             encoded_done_bytes(work.state.encoded)
         // Server encode_parts reserves payload + 14 before it writes either header.
         let held = option.unwrap(charge.seq(bytes[u8], size + 14u64))
-        if let EventQuota(mut accounting) = s.subscription_room {
+        if let EventQuota(mut accounting) = s.seat.subscription_room {
             charge_held_frame(mut accounting, held)
         }
         list.push(mut work.state.sending, WireMark(kind: EventStorage(held), credit: None))

@@ -31,8 +31,8 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     let mut work = wire_work()
-    owner.joined = Some(7u64)
-    list.push(mut owner.subs, (1u32, 1u64))
+    owner.seat.joined = Some(7u64)
+    list.push(mut owner.seat.subs, (1u32, 1u64))
     let repairs = 8u8
     let mut delivered = true
     for mark in 1u8 .. repairs + 1u8 {
@@ -84,7 +84,7 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
         }
     }
     let _ = take requests
-    delivered && !reset && !owner.reset_seen && exact
+    delivered && !reset && !owner.seat.reset_seen && exact
 }
 
 @test
@@ -119,10 +119,10 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     owner.publisher = Some(share_post(to))
-    owner.joined = Some(1u64)
+    owner.seat.joined = Some(1u64)
     wire_law_open(mut owner, law_caller(1u64))
-    list.reserve(mut owner.leaving, 1u64)
-    owner.join_lease = Some(result.unwrap(WireJoinLease(closing: take closing,
+    list.reserve(mut owner.seat.leaving, 1u64)
+    owner.seat.join_lease = Some(result.unwrap(WireJoinLease(closing: take closing,
         publisher: share_post(to))))
     wire_subscribed(mut owner, mut work, 8u32, SubscriptionInput(freshness: None, grants: None,
         room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
@@ -251,13 +251,13 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     owner.me = Some(wire_port(channel.sender(to_owner)))
     owner.publisher = Some(take to_pub)
     wire_law_open(mut owner, law_caller(1u64))
-    owner.joined = Some(7u64)
-    list.push(mut owner.subs, (1u32, 1u64))
-    list.push(mut owner.pub_subs, 1u32)
+    owner.seat.joined = Some(7u64)
+    list.push(mut owner.seat.subs, (1u32, 1u64))
+    list.push(mut owner.seat.pub_subs, 1u32)
     let zero = arc.new(Taken(n: 0u64))
     let root = latest.new(take zero)
     let register = latest.handle(root)
-    owner.taken = Some(take root)
+    owner.seat.taken = Some(take root)
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 7u64, to: wire_port(take to_owner),
@@ -389,11 +389,11 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
         },
         None => 0u64
     }
-    let live = generation != 0u64 && match sub_generation(owner.subs, 1u32) {
+    let live = generation != 0u64 && match sub_generation(owner.seat.subs, 1u32) {
         Some(g) => g == generation,
         None => false
     }
-    let joined_seven = match owner.joined {
+    let joined_seven = match owner.seat.joined {
         Some(who) => who == 7u64,
         None => false
     }

@@ -1,6 +1,6 @@
 fn wire_units[G: send](s: WireSession[G]) -> u64 {
     let mut units = 0u64
-    for (_, h) in s.held {
+    for (_, h) in s.seat.held {
         let live = list.len(h.owed) + h.queued
         units += if h.forwarded && live == 0u64 {
             1u64
@@ -8,7 +8,7 @@ fn wire_units[G: send](s: WireSession[G]) -> u64 {
             live
         }
     }
-    units += list.len(s.pending)
+    units += list.len(s.seat.pending)
     units
 }
 
@@ -67,12 +67,12 @@ fn wire_queue_checked(mut output: List[WireOutput], take frame: Frame, take mark
 
 fn wire_refused[G: send](mut s: WireSession[G], mut work: WireWork, stream: StreamId, p: u64,
     take why: Refusal) -> Result[(), u16] {
-    s.refusals += 1u64
+    s.seat.refusals += 1u64
     let mut done: List[Done] = list.new()
     list.push(mut done, Done(stream: stream, p: p, outcome: Refused(take why)))
     let mut marks: List[WireMark] = list.new()
     list.push(mut marks, WireMark(kind: V1, credit: wire_owner_credit(mut work)))
-    let version = s.last
+    let version = s.seat.last
     wire_queue(mut work.state.output, Batch(version, Holder, 0u64, list.new(), take done,
         list.new()), take marks, list.new())
     Ok(())
@@ -90,25 +90,25 @@ fn wire_row(mut work: WireWork, key: Bytes, stream: StreamId, p: u64, version: u
 
 fn wire_local_reply[G: send](mut s: WireSession[G], mut work: WireWork, id: u64,
     take outcome: Outcome) -> Result[(), u16] {
-    if map.contains(s.local_inflight, id) {
+    if map.contains(s.seat.local_inflight, id) {
         return Error(1008u16)
     }
-    map.insert(mut s.local_inflight, id, None)
+    map.insert(mut s.seat.local_inflight, id, None)
     let mut done: List[LocalDone] = list.with_capacity(1u64)
     list.push(mut done, LocalDone(id, outcome: take outcome))
     let mut marks: List[WireMark] = list.with_capacity(1u64)
     list.push(mut marks, WireMark(kind: LocalUnit(id), credit: wire_owner_credit(mut work)))
-    wire_queue(mut work.state.output, Batch(s.last, Holder, 0u64, list.new(), list.new(),
+    wire_queue(mut work.state.output, Batch(s.seat.last, Holder, 0u64, list.new(), list.new(),
         take done), take marks, list.new())
     Ok(())
 }
 
 fn wire_reset[G: send](mut s: WireSession[G], mut output: List[WireOutput], version: u64) -> Result[
     (), u16] {
-    if s.reset_seen {
+    if s.seat.reset_seen {
         return Error(1008u16)
     }
-    s.reset_seen = true
+    s.seat.reset_seen = true
     wire_reset_rows(mut s, mut output, version, list.new(), list.new(), list.new())
 }
 
@@ -150,12 +150,12 @@ fn wire_reset_rows[G: send](mut s: WireSession[G], mut output: List[WireOutput],
     for take mark in local_marks {
         list.push(mut marks, take mark)
     }
-    let _ = replace(mut s.subs, list.new())
-    let _ = replace(mut s.pub_subs, list.new())
+    let _ = replace(mut s.seat.subs, list.new())
+    let _ = replace(mut s.seat.pub_subs, list.new())
     wire_leave(mut s)
-    s.joined = None
-    let _ = replace(mut s.joining, None)
-    let _ = replace(mut s.subscription, None)
+    s.seat.joined = None
+    let _ = replace(mut s.seat.joining, None)
+    let _ = replace(mut s.seat.subscription, None)
     wire_queue(mut output, Reset(version, Holder, 0u64, take done, take local), take marks,
         list.new())
     Ok(())
@@ -260,8 +260,8 @@ fn wire_superseded(take output: WireOutput, replacing: List[(u32, u64)]) -> Opti
 
 fn wire_prune_output[G: send](mut s: WireSession[G], mut output: List[WireOutput], retired: Option[
     u32]) {
-    if has_retired_event(output, s.subs) {
-        let version = s.last
+    if has_retired_event(output, s.seat.subs) {
+        let version = s.seat.last
         result.unwrap(wire_reset_rows(mut s, mut output, version, list.new(), list.new(),
             list.new()))
         return
@@ -279,7 +279,7 @@ fn wire_prune_output[G: send](mut s: WireSession[G], mut output: List[WireOutput
                 }
             }
         }
-        if let Some(take current) = wire_current_output(s.subs, take queued) {
+        if let Some(take current) = wire_current_output(s.seat.subs, take queued) {
             let _ = list.set(mut output, kept, take current)
             kept += 1u64
         }
@@ -393,7 +393,7 @@ fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Op
             return Ok(None)
         }
         let next = list.remove(mut work.state.output, 0u64)
-        if let Some(take current) = wire_current_output(s.subs, take next) {
+        if let Some(take current) = wire_current_output(s.seat.subs, take next) {
             break take current
         }
     }
@@ -452,7 +452,7 @@ fn wire_dropped[G: send](mut s: WireSession[G], mut work: WireWork) -> Result[()
     }
     work.state.check = None
     work.state.sending_complete = false
-    let version = s.last
+    let version = s.seat.last
     wire_reset_rows(mut s, mut work.state.output, version, take done, take local, take marks)
 }
 
@@ -467,21 +467,21 @@ fn wire_sent[G: send](mut s: WireSession[G], mut work: WireWork) {
             EventInstances(_) => continue,
             EventStorage(_) => continue,
             V1 => {
-                s.refusals -= 1u64;
+                s.seat.refusals -= 1u64;
                 continue
             },
             LocalUnit(id) => {
-                let _ = map.remove(mut s.local_inflight, id)
+                let _ = map.remove(mut s.seat.local_inflight, id)
                 continue
             },
             Unit(take key) => take key,
             WriteUnit(take key) => take key,
         }
-        if let Some(take found) = map.remove(mut s.held, key) {
+        if let Some(take found) = map.remove(mut s.seat.held, key) {
             let mut h = take found
             h.queued -= 1u64
             if h.forwarded || h.queued != 0u64 || list.len(h.owed) != 0u64 {
-                map.insert(mut s.held, take key, take h)
+                map.insert(mut s.seat.held, take key, take h)
             }
         }
     }
@@ -513,8 +513,8 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
     for take answer in answers {
         match take answer {
             LocalDelivery(id, take outcome, _) => {
-                if let Some(take credit) = map.remove(mut s.local_inflight, id) {
-                    map.insert(mut s.local_inflight, id, None)
+                if let Some(take credit) = map.remove(mut s.seat.local_inflight, id) {
+                    map.insert(mut s.seat.local_inflight, id, None)
                     list.push(mut local, LocalDone(id, outcome: unpack_outcome(take outcome)))
                     list.push(mut local_marks, WireMark(kind: LocalUnit(id), credit: take credit))
                 }
@@ -529,7 +529,7 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         list.push(mut marks, take mark)
     }
     let current = match content {
-        Some(o) => match s.joined {
+        Some(o) => match s.seat.joined {
             Some(who) => who == o.session,
             _ => false
         },
@@ -539,12 +539,12 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         0u64 {
         return Ok(())
     }
-    s.last = if at > s.last {
+    s.seat.last = if at > s.seat.last {
         at
     } else {
-        s.last
+        s.seat.last
     }
-    let version = s.last
+    let version = s.seat.last
     let mut live_groups: List[OwedGroup] = list.new()
     let mut live_complete: List[u32] = list.new()
     let mut ended: List[TerminalUpdate] = list.new()
@@ -559,21 +559,21 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         }
         match take body {
             Reset(reset) => {
-                if reset.reasons == 0u8 && s.reset_seen {
+                if reset.reasons == 0u8 && s.seat.reset_seen {
                     return Error(1008u16)
                 }
                 if reset.reasons == 0u8 {
-                    s.reset_seen = true
+                    s.seat.reset_seen = true
                 }
                 return wire_reset_rows(mut s, mut output, version, staged_done(take done,
                     take packed_rows), take local, take marks)
             },
             Content(take owed) => {
-                s.completes += list.len(owe_completes(owed))
+                s.seat.completes += list.len(owe_completes(owed))
                 let OweContent(generations: take stamps, groups: take groups, ended: take stopped,
                     ..) = take owed
                 generations = take stamps
-                let retired = wire_drop_stale(mut generations, s.subs)
+                let retired = wire_drop_stale(mut generations, s.seat.subs)
                 if retired && source == EventRound {
                     return wire_reset_rows(mut s, mut output, version, staged_done(take done,
                         take packed_rows), take local, take marks)
@@ -590,14 +590,14 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
             },
         }
     }
-    let allowance = wire_group_allowance(s.origin.frame_max, s.session_reply_max)
+    let allowance = wire_group_allowance(s.origin.frame_max, s.seat.session_reply_max)
     let requested = cached_groups_size(live_groups)
     if requested > allowance {
         if list.len(live_complete) == 0u64 {
-            if s.reset_seen {
+            if s.seat.reset_seen {
                 return Error(1008u16)
             }
-            s.reset_seen = true
+            s.seat.reset_seen = true
             return wire_reset_rows(mut s, mut output, version, staged_done(take done,
                 take packed_rows), take local, take marks)
         }
@@ -632,10 +632,10 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         if wire_queued_bytes(output) + charge > s.budget {
             wire_prune_output(mut s, mut output, None)
             if wire_queued_bytes(output) + charge > s.budget {
-                if s.reset_seen {
+                if s.seat.reset_seen {
                     return Error(1008u16)
                 }
-                s.reset_seen = true
+                s.seat.reset_seen = true
                 return wire_reset_rows(mut s, mut output, version, staged_done(take done,
                     take packed_rows), take local, take marks)
             }
@@ -654,7 +654,7 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         let TerminalUpdate(sub, generation, version: checked_at, outcome: take why, ..) = take e
         // The ended sub stays in pub_subs: its flush retires the publisher's ended entry with
         // Unsubscribed, the same path as a client Unsubscribe (§3 "Ended entries").
-        if sub_generation(s.subs, sub) == Some(generation) {
+        if sub_generation(s.seat.subs, sub) == Some(generation) {
             wire_end_checked(mut s, mut output, sub, take why, Some(checked_at))
         }
     }
@@ -670,12 +670,12 @@ fn wire_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: 
     // A pre-W3c stored reply can exceed today's producer bound. Preserve its
     // bytes in the store and fail delivery explicitly before retaining its row.
     if let Returned(b) = told.outcome {
-        if list.len(b) > returned_room(s.session_reply_max) {
+        if list.len(b) > returned_room(s.seat.session_reply_max) {
             return Error(1009u16)
         }
     }
     let key = slot_key(told.stream, told.p)
-    if let Some(take found) = map.remove(mut s.held, key) {
+    if let Some(take found) = map.remove(mut s.seat.held, key) {
         let mut h = take found
         h.forwarded = false
         let owed = replace(mut h.owed, list.new())
@@ -707,7 +707,7 @@ fn wire_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: 
             list.push(mut marks, WireMark(kind: take mark, credit: take credit))
         }
         if h.queued != 0u64 {
-            map.insert(mut s.held, take key, take h)
+            map.insert(mut s.seat.held, take key, take h)
         }
     }
     Ok(())

@@ -50,7 +50,7 @@ fn wire_end[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u
 fn wire_end_checked[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u32,
     take outcome: Outcome, check: Option[u64]) {
     let mut generations: List[(u32, u64)] = list.new()
-    if let Some(generation) = sub_generation(s.subs, sub) {
+    if let Some(generation) = sub_generation(s.seat.subs, sub) {
         stamp_rows(mut generations, sub, generation)
     }
     wire_stop_sub(mut s, mut output, sub)
@@ -64,8 +64,8 @@ type DeferredSub: send {
 }
 
 fn wire_has_leaving[G: send](s: WireSession[G]) -> bool {
-    for sub in s.pub_subs {
-        if let None = sub_generation(s.subs, sub) {
+    for sub in s.seat.pub_subs {
+        if let None = sub_generation(s.seat.subs, sub) {
             return true
         }
     }
@@ -74,37 +74,37 @@ fn wire_has_leaving[G: send](s: WireSession[G]) -> bool {
 
 fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
     take input: SubscriptionInput) {
-    let who = option.unwrap(s.joined)
-    s.sub_generation += 1u64
-    let generation = s.sub_generation
-    list.reserve(mut s.subs, 1u64)
+    let who = option.unwrap(s.seat.joined)
+    s.seat.sub_generation += 1u64
+    let generation = s.seat.sub_generation
+    list.reserve(mut s.seat.subs, 1u64)
     if wire_has_leaving(s) {
-        list.push(mut s.deferred_subs, DeferredSub(sub: sub, generation: generation,
+        list.push(mut s.seat.deferred_subs, DeferredSub(sub: sub, generation: generation,
             input: take input))
     } else {
-        list.reserve(mut s.pub_subs, 1u64)
+        list.reserve(mut s.seat.pub_subs, 1u64)
         let sent = try_input(wire_publisher(s), WireSubscribed(who, sub, generation, take input))
         if let Error(_) = take sent {
             wire_end(mut s, mut work.state.output, sub, Refused(Overloaded));
             return
         }
-        list.push(mut s.pub_subs, sub)
+        list.push(mut s.seat.pub_subs, sub)
     }
-    list.push(mut s.subs, (sub, generation))
+    list.push(mut s.seat.subs, (sub, generation))
 }
 
 fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G,
     H], sub: u32, wire_slot: u32, take arg: Bytes, take resume: Option[Bytes], freshness: Option[
     Freshness]) -> Result[ServicePlan, u16] {
-    let Open(caller: subject, entries: entries) = view s.handshake else {
+    let Open(caller: subject, entries: entries) = view s.seat.handshake else {
         return Error(1008u16)
     }
     let fresh: u64 = int.widen(sub)
-    if fresh < s.next_sub {
+    if fresh < s.seat.next_sub {
         return Error(1002u16)
     }
-    s.next_sub = fresh + 1u64
-    let available = wire_group_allowance(s.origin.frame_max, s.session_reply_max)
+    s.seat.next_sub = fresh + 1u64
+    let available = wire_group_allowance(s.origin.frame_max, s.seat.session_reply_max)
     if available < COMPLETE_HEADER_BYTES {
         return Ok(SubscriptionRefusal(sub, Refused(Budget(Room(requested: COMPLETE_HEADER_BYTES,
             available: available)))))
@@ -134,7 +134,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
         Some(SessionQuery(None)) => None,
         _ => return Ok(SubscriptionRefusal(sub, Refused(NoEntry))),
     }
-    if list.len(s.subs) >= s.origin.max_subs {
+    if list.len(s.seat.subs) >= s.origin.max_subs {
         return Ok(SubscriptionRefusal(sub, Refused(NotAllowed)))
     }
     if let Some(registered) = room_entry {
@@ -161,10 +161,10 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     }
     let config = WireServiceConfig(frame_max: s.origin.frame_max, max_subs: s.origin.max_subs,
         budget: s.budget, quota_fixed: s.origin.quota_fixed)
-    let previous = replace(mut s.subscription_room, NoQuota)
+    let previous = replace(mut s.seat.subscription_room, NoQuota)
     let (take room_after, take held) = hold_in_owner_quota(take previous, config,
-        s.session_reply_max, take caller, take key, take arg)
-    s.subscription_room = take room_after
+        s.seat.session_reply_max, take caller, take key, take arg)
+    s.seat.subscription_room = take room_after
     match take held {
         Ok(take held_input) => {
             let mut input = take held_input
@@ -184,7 +184,7 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
         wire_end(mut s, mut work.state.output, sub, Refused(Overloaded))
         return Ok(())
     }
-    if let Some(_) = s.joined {
+    if let Some(_) = s.seat.joined {
         wire_subscribed(mut s, mut work, sub, take input);
         return Ok(())
     }
@@ -209,19 +209,19 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
         None => fail("runner: missing head lease")
     }
     // v2.22: the first Subscribe rides in the Join, so its room is reserved now.
-    list.reserve(mut s.subs, 1u64)
-    list.reserve(mut s.pub_subs, 1u64)
+    list.reserve(mut s.seat.subs, 1u64)
+    list.reserve(mut s.seat.pub_subs, 1u64)
     let taken = latest.new(arc.new(Taken(n: 0u64)))
-    s.sub_generation += 1u64
-    let generation = s.sub_generation
+    s.seat.sub_generation += 1u64
+    let generation = s.seat.sub_generation
     let first = Some(JoinSubscribe(sub: sub, generation: generation, input: take input))
-    let join = if s.marked {
-        s.mark = Some(take closing)
+    let join = if s.seat.marked {
+        s.seat.mark = Some(take closing)
         Join(to: wire_me(s), told: take told, mark: Some(take closed), closed: None, identity: Some(
             take identity), fence: Some(latest.handle(fence)), progress: Some(take progress),
             taken: Some(latest.handle(taken)), first: take first, http_credit: None)
     } else {
-        list.reserve(mut s.leaving, 1u64)
+        list.reserve(mut s.seat.leaving, 1u64)
         let lease = match WireJoinLease(closing: take closing, publisher: wire_publisher(s)) {
             Ok(take l) => take l,
             Error(_) => {
@@ -229,7 +229,7 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
                 return Ok(())
             }
         }
-        s.join_lease = Some(take lease)
+        s.seat.join_lease = Some(take lease)
         Join(to: wire_me(s), told: take told, mark: None, closed: Some(take closed), identity: Some(
             take identity), fence: Some(latest.handle(fence)), progress: Some(take progress),
             taken: Some(latest.handle(taken)), first: take first, http_credit: None)
@@ -237,22 +237,22 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
     // v2.22: the owner's loop sends the Join with a waiting send (§3); it holds no sub yet.
     work.state.join = Some(box.new(take join))
     work.state.fence = Some(take fence)
-    s.progress = Some(take token)
-    s.taken = Some(take taken)
-    s.completes = 0u64
-    s.told_taken = 0u64
+    s.seat.progress = Some(take token)
+    s.seat.taken = Some(take taken)
+    s.seat.completes = 0u64
+    s.seat.told_taken = 0u64
     // A fresh join can wait for its id while an old terminal frame is queued.
     wire_prune_output(mut s, mut work.state.output, Some(sub))
-    s.joining = Some(take hear)
-    s.subscription = Some((sub, generation))
+    s.seat.joining = Some(take hear)
+    s.seat.subscription = Some((sub, generation))
     Ok(())
 }
 
 fn wire_remove_sub[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u32) {
     let mut i = 0u64
-    while i < list.len(s.subs) {
-        if s.subs[i].0 == sub {
-            let _ = list.remove(mut s.subs, i)
+    while i < list.len(s.seat.subs) {
+        if s.seat.subs[i].0 == sub {
+            let _ = list.remove(mut s.seat.subs, i)
         } else {
             i += 1u64
         }
@@ -263,9 +263,9 @@ fn wire_remove_sub[G: send](mut s: WireSession[G], mut output: List[WireOutput],
 fn wire_stop_sub[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u32) {
     wire_remove_sub(mut s, mut output, sub)
     let mut at = 0u64
-    while at < list.len(s.deferred_subs) {
-        if s.deferred_subs[at].sub == sub {
-            let _ = list.remove(mut s.deferred_subs, at)
+    while at < list.len(s.seat.deferred_subs) {
+        if s.seat.deferred_subs[at].sub == sub {
+            let _ = list.remove(mut s.seat.deferred_subs, at)
         } else {
             at += 1u64
         }
@@ -275,10 +275,10 @@ fn wire_stop_sub[G: send](mut s: WireSession[G], mut output: List[WireOutput], s
 // A reset drops the join, after the writer retires a unit that can still use
 // that join's read set.
 fn wire_leave[G: send](mut s: WireSession[G]) {
-    while let Some(_) = list.pop(mut s.deferred_subs) {}
-    if let Some(take lease) = replace(mut s.join_lease, None) {
-        if s.holding {
-            list.push(mut s.leaving, take lease)
+    while let Some(_) = list.pop(mut s.seat.deferred_subs) {}
+    if let Some(take lease) = replace(mut s.seat.join_lease, None) {
+        if s.seat.holding {
+            list.push(mut s.seat.leaving, take lease)
         }
     }
 }
@@ -290,31 +290,31 @@ fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) 
     if let Some(_) = work.state.check {
         return take owed
     }
-    s.holding = false
-    while let Some(_) = list.pop(mut s.leaving) {}
-    let Some(who) = s.joined else {
+    s.seat.holding = false
+    while let Some(_) = list.pop(mut s.seat.leaving) {}
+    let Some(who) = s.seat.joined else {
         return take owed
     }
     let mut at = 0u64
-    while at < list.len(s.pub_subs) {
-        let sub = s.pub_subs[at]
-        if let None = sub_generation(s.subs, sub) {
+    while at < list.len(s.seat.pub_subs) {
+        let sub = s.seat.pub_subs[at]
+        if let None = sub_generation(s.seat.subs, sub) {
             list.push(mut owed, Unsubscribed(who, sub))
-            let _ = list.remove(mut s.pub_subs, at)
+            let _ = list.remove(mut s.seat.pub_subs, at)
         } else {
             at += 1u64
         }
     }
-    while list.len(s.deferred_subs) != 0u64 {
+    while list.len(s.seat.deferred_subs) != 0u64 {
         let DeferredSub(sub: sub, generation: generation, input: take input) = list.remove(
-            mut s.deferred_subs, 0u64)
-        list.reserve(mut s.pub_subs, 1u64)
+            mut s.seat.deferred_subs, 0u64)
+        list.reserve(mut s.seat.pub_subs, 1u64)
         list.push(mut owed, WireSubscribed(who, sub, generation, take input))
-        list.push(mut s.pub_subs, sub)
+        list.push(mut s.seat.pub_subs, sub)
     }
-    if list.len(s.subs) == 0u64 {
+    if list.len(s.seat.subs) == 0u64 {
         wire_leave(mut s)
-        s.joined = None
+        s.seat.joined = None
     }
     take owed
 }
@@ -340,10 +340,10 @@ fn wire_flush_send[G: send](mut s: WireSession[G], mut work: WireWork) waits {
 
 fn wire_check_room_input[G: send](s: WireSession[G], sub: u32) -> Result[(), u16] {
     let named: u64 = int.widen(sub)
-    if named >= s.next_sub {
+    if named >= s.seat.next_sub {
         return Error(1002u16)
     }
-    if let Some(_) = sub_generation(s.subs, sub) {
+    if let Some(_) = sub_generation(s.seat.subs, sub) {
         return Error(1002u16)
     }
     Ok(())

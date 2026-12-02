@@ -40,13 +40,13 @@ fn owe_law_stamp(mut o: Owe, sub: u32, generation: u64) {
 }
 
 fn wire_law_open[G: send](mut s: WireSession[G], take caller: Caller) {
-    s.handshake = Open(caller: take caller, entries: list.new())
+    s.seat.handshake = Open(caller: take caller, entries: list.new())
 }
 
 // Tests seed an already-open session one entry at a time.
 fn wire_know[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
     take key: Bytes) {
-    if let Open(caller: _, entries: mut entries, ..) = s.handshake {
+    if let Open(caller: _, entries: mut entries, ..) = s.seat.handshake {
         list.push(mut entries, wire_known_entry(r, take key))
     } else {
         fail("runner law: wire_know requires an open session")

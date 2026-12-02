@@ -54,8 +54,8 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         let mut service: Box[Service[WireSession[()]]] = box.new(wire_service_seed(random,
             no_wire(), head, clock, tasks, config, string.new()))
         let mut work = wire_work()
-        service.context.last = 8u64
-        list.push(mut service.context.subs, (1u32, 4u64))
+        service.context.seat.last = 8u64
+        list.push(mut service.context.seat.subs, (1u32, 4u64))
         work.state.check = Some(7u64)
         let mut owed_local: List[LocalDone] = list.with_capacity(1u64)
         list.push(mut owed_local, LocalDone(id: 22u64, outcome: Returned(b"owed")))
@@ -80,7 +80,7 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
                 b"ok"))?
         }
         if arm == 2u64 {
-            let _ = list.set(mut service.context.subs, 0u64, (1u32, 5u64))
+            let _ = list.set(mut service.context.seat.subs, 0u64, (1u32, 5u64))
         }
         match decide_held_packet(config, take check, take generations, private_frame, mut service,
             mut work, arm != 0u64)? {
@@ -145,9 +145,9 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
     row.hello_seen = true
     row.auth_end = Some(10u64)
     let mut service = option.unwrap(replace(mut row.service, None))
-    service.context.joined = Some(7u64)
-    list.push(mut service.context.subs, (1u32, 4u64))
-    map.insert(mut service.context.local_inflight, 22u64, None)
+    service.context.seat.joined = Some(7u64)
+    list.push(mut service.context.seat.subs, (1u32, 4u64))
+    map.insert(mut service.context.seat.local_inflight, 22u64, None)
     for i in 0u64 .. 2u64 {
         let owed = if i == 1u64 {
             Some(22u64)
@@ -380,7 +380,7 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
     wire_know(mut service.context, reg, query_key(code.describe(q1)))
     let mut reply_max = REPLY_CEILING
     while reply_max >= MIN_REPLY_MAX {
-        service.context.session_reply_max = reply_max
+        service.context.seat.session_reply_max = reply_max
         let sub: u32 = int.narrow(REPLY_CEILING - reply_max)
         let plan = wire_service_allocate(mut service.context, reg, ValidateSubscribe(sub, 0u32,
             no_arg(), None, None)) ?=> |_| string.from(
@@ -446,8 +446,8 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     enable_event_wire(mut service)
     let mut work = wire_work()
     work.state.splice = true
-    service.context.joined = Some(7u64)
-    list.push(mut service.context.subs, (1u32, 1u64))
+    service.context.seat.joined = Some(7u64)
+    list.push(mut service.context.seat.subs, (1u32, 1u64))
     let _ = result.unwrap(wire_event_step(mut service.context, mut work, WRunner(Notice(e: Updated(
         event_budget_update(1u32, 1u64, 10u64, None))))))
     let Some(take frame) = result.unwrap(wire_event_step(mut service.context, mut work, WPoll(
@@ -470,10 +470,10 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     }
     let charge = BATCH_HEADER_BYTES + cached_charge(owe_content_view(sample).groups)
     service.context.budget = held + wire_queued_bytes(work.state.output) + charge - 1u64
-    map.insert(mut service.context.local_inflight, 22u64, None)
+    map.insert(mut service.context.seat.local_inflight, 22u64, None)
     let _ = result.unwrap(wire_event_step(mut service.context, mut work, WRunner(Notice(e: Updated(
         event_budget_update(1u32, 1u64, 11u64, Some(22u64)))))))
-    if !service.context.reset_seen {
+    if !service.context.seat.reset_seen {
         return Error("first byte overrun did not count")
     }
     {
@@ -502,8 +502,8 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
         return Error("missing queued reset")
     }
     let _ = result.unwrap(wire_event_step(mut service.context, mut work, WSent))
-    service.context.joined = Some(7u64)
-    list.push(mut service.context.subs, (2u32, 2u64))
+    service.context.seat.joined = Some(7u64)
+    list.push(mut service.context.seat.subs, (2u32, 2u64))
     service.context.budget = wire_queued_bytes(work.state.output) + charge - 1u64
     if let Error(1008u16) = wire_event_step(mut service.context, mut work, WRunner(Notice(
         e: Updated(event_budget_update(2u32, 2u64, 12u64, None))))) {} else {

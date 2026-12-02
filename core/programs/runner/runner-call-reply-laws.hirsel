@@ -21,7 +21,7 @@ fn reply_law_place(mut reg: Registry[(), W3cHandles]) -> Result[(), RegisterErro
 }
 
 fn reply_law_install(mut rig: W3cRig) {
-    if let Open(caller: mut caller, ..) = rig.owner.handshake {
+    if let Open(caller: mut caller, ..) = rig.owner.seat.handshake {
         caller = law_caller(1)
     }
     rig.head.publish_images = false
@@ -157,9 +157,9 @@ fn reply_law_priced_slots(mut rig: W3cRig) {
         list.push(mut wants, Want(identity: clone(row.described.identity), args_fp: row.args_fp,
             result_fp: row.result_fp, recovery: row.described.recovery))
     }
-    let saved = replace(mut rig.owner.handshake, Binding(take wants))
+    let saved = replace(mut rig.owner.seat.handshake, Binding(take wants))
     let negotiated = result.unwrap(wire_accept_hello(mut rig.owner, rig.head.r, law_caller(1)))
-    rig.owner.handshake = take saved
+    rig.owner.seat.handshake = take saved
     let item = CreditAmount(calls: 1, byte_count: 40)
     let want = WindowWant(calls: 1, byte_count: 40, head_bytes: 40)
     for i in 0u64 .. list.len(negotiated) {

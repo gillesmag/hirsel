@@ -96,7 +96,8 @@ fn hosted_head_bytes[G: send, H: shareable + inert + send, S: send](n_publisher:
 }
 
 pub fn serving_bytes(c: WireConfig, owners: u64) -> Result[u64, Capacity] {
-    room_serving_bytes(c, bytes[Service[WireSession[()]]], owners, no_rooms(), 0u64, true)
+    room_serving_bytes(c, bytes[Service[WireSession[()]]], Some(bytes[Option[WireServiceSeat[()]]]),
+        owners, no_rooms(), 0u64, true)
 }
 
 fn listen_sockets(l: Listen) -> bool {
@@ -104,6 +105,12 @@ fn listen_sockets(l: Listen) -> bool {
         Network(_) => true,
         Local(_) => false,
     }
+}
+
+fn place_wire_serving_bytes[G: send](c: WireConfig, owners: u64, rooms: RoomPlan, supplied: Option[
+    Wire[G]], listen: Listen) -> Result[u64, Capacity] {
+    room_serving_bytes(c, bytes[Service[WireSession[G]]], Some(bytes[Option[WireServiceSeat[G]]]),
+        owners, rooms, wire_owner_bind_bytes(supplied), listen_sockets(listen))
 }
 
 // What serve_sockets spends beside its owners, pool and relay: its state, the
@@ -130,12 +137,9 @@ fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u
     add_place_bytes(fixed, c.n_service)
 }
 
-// The cap funds the row pool and the owner, seat, deadline and ready tables.
-// Each idle seat owns its service. The pool funds the active step.
-fn session_rows_bytes(owners: u64, service_bytes: u64) -> Result[u64, Capacity] {
-    let Some(service) = charge.boxed(service_bytes) else {
-        return Error(Capacity(requested: service_bytes, available: 18446744073709551608u64))
-    }
+// The cap funds pooled rows and the owner, seat, deadline and ready tables.
+// A generic service keeps its application context. Managed seats park their mutable state inline.
+fn session_rows_bytes(owners: u64, parked: u64, service: u64) -> Result[u64, Capacity] {
     let Some(seated) = int.checked_mul(owners, service) else {
         return Error(Capacity(requested: service, available: 18446744073709551615u64 / owners))
     }
@@ -148,9 +152,9 @@ fn session_rows_bytes(owners: u64, service_bytes: u64) -> Result[u64, Capacity] 
     let indices = option.unwrap(charge.map(bytes[u64], bytes[u32], map_capacity))
     let heap = option.unwrap(charge.seq(bytes[(u64, u64)], owners))
     let seats = option.unwrap(charge.map(bytes[u64], bytes[u64], map_capacity))
-    let ownership = option.unwrap(charge.map(bytes[u64], bytes[SessionTask[()]], map_capacity))
+    let ownership = option.unwrap(charge.map(bytes[u64], bytes[SessionTask[(), ()]], map_capacity))
     // Pool uses a tagged slot with a generation word. The ready deque doubles.
-    let rows = option.unwrap(charge.seq(bytes[RowSlot[()]] + 16u64, owners))
+    let rows = option.unwrap(charge.seq(bytes[RowSlot[(), ()]] + 16u64 + parked, owners))
     let ready = option.unwrap(charge.seq(bytes[u64], 2u64 * owners))
     let tables = ownership + seats + rows + ready + 2u64 * (indices + heap)
     add_place_bytes(seated, tables)
@@ -158,13 +162,13 @@ fn session_rows_bytes(owners: u64, service_bytes: u64) -> Result[u64, Capacity] 
 
 // The upgrade tasks in flight: one owner floor for each session that holds a pending
 // token, never more than the pool's tokens.
-fn opening_bytes(c: WireConfig, owners: u64) -> u64 {
+fn opening_bytes(c: WireConfig, owners: u64, service: u64) -> u64 {
     let opening = option.unwrap(charge.boxed(bytes[WireOpening[()]]))
-    order.min(owners, c.socket.pending_max) * (WIRE_OWNER_FLOOR + opening)
+    order.min(owners, c.socket.pending_max) * (WIRE_OWNER_FLOOR + opening + service)
 }
 
-fn room_serving_bytes(c: WireConfig, service_bytes: u64, owners: u64, rooms: RoomPlan,
-    bind_term: u64, sockets: bool) -> Result[u64, Capacity] {
+fn room_serving_bytes(c: WireConfig, service_bytes: u64, parked_service: Option[u64], owners: u64,
+    rooms: RoomPlan, bind_term: u64, sockets: bool) -> Result[u64, Capacity] {
     if c.n_granted > WIRE_SESSION_CEILING {
         return Error(Capacity(requested: c.n_granted, available: WIRE_SESSION_CEILING))
     }
@@ -180,10 +184,17 @@ fn room_serving_bytes(c: WireConfig, service_bytes: u64, owners: u64, rooms: Roo
             return Error(Capacity(requested: short.value, available: short.limit))
         }
     }
-    let rows = add_place_bytes(session_rows_bytes(owners, service_bytes)?, opening_bytes(c,
-        owners))?
+    let Some(service) = charge.boxed(service_bytes) else {
+        return Error(Capacity(requested: service_bytes, available: 18446744073709551608u64))
+    }
+    let (parked, seated, active) = match parked_service {
+        Some(width) => (width, 0u64, service),
+        None => (0u64, service, 0u64),
+    }
+    let rows = add_place_bytes(session_rows_bytes(owners, parked, seated)?, opening_bytes(c, owners,
+        active))?
     let floors = add_place_bytes(owners * (c.n_granted + bind_term + rooms.owner_bytes), rows)?
-    let supervisor = serve_supervisor_bytes(c, owners, sockets)?
+    let supervisor = add_place_bytes(serve_supervisor_bytes(c, owners, sockets)?, active)?
     let overhead = order.min(supervisor, WIRE_OVERHEAD)
     let pooled = add_place_bytes(overhead + floors, c.n_pool)?
     let wires = add_place_bytes(pooled, rooms.relay_bytes)?
@@ -283,8 +294,7 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send, A: shareab
     n_publisher: u64) -> Result[u64, Capacity] {
     let head = head_bytes(n_publisher, p.grants, rooms, p.wire)?
     let funded_head = add_place_bytes(head, claims)?
-    let serving = room_serving_bytes(wire_config, bytes[Service[WireSession[G]]], p.max_sessions,
-        rooms, wire_owner_bind_bytes(p.wire), listen_sockets(p.listen))?
+    let serving = place_wire_serving_bytes(wire_config, p.max_sessions, rooms, p.wire, p.listen)?
     let tasks = add_place_bytes(funded_head, serving)?
     let local = add_place_bytes(tasks, place_http_server_bytes(p.http)?)?
     let hosted = add_place_bytes(local, host_control_bytes(n_place, !none(p.startup))?)?

@@ -512,8 +512,8 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
             return Ok(())
         }
         let owner = wire_me(s)
-        let id = RoomSession(low: list.word_le(s.anonymous.subject, 0u64), high: list.word_le(
-            s.anonymous.subject, 8u64))
+        let id = RoomSession(low: list.word_le(s.seat.anonymous.subject, 0u64), high: list.word_le(
+            s.seat.anonymous.subject, 8u64))
         let hooks = (link.hooks)()
         match wire_room_open(hooks, take link, id, owner) {
             Ok(take room_owner_state) => {
@@ -528,7 +528,8 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
     let mut owned = option.unwrap(replace(mut work.state.rooms, None))
     let caller: Caller = clone(prepared.caller)
     let hooks = (owned.link.hooks)()
-    let installed = (hooks.join)(mut owned, sub, s.sub_generation + 1u64, take request, take caller)
+    let installed = (hooks.join)(mut owned, sub, s.seat.sub_generation + 1u64, take request,
+        take caller)
     let grants = RoomGrants(root: latest.handle(owned.grants), hooks: owned.link.hooks)
     work.state.rooms = Some(take owned)
     if let Error(take refusal) = take installed {
@@ -544,12 +545,12 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
 
 fn wire_room_sync[G: send](s: WireSession[G], mut work: WireWork) {
     if let Some(mut rooms) = work.state.rooms {
-        let pending = match s.subscription {
+        let pending = match s.seat.subscription {
             Some((sub, _)) => Some(sub),
             None => None
         }
         let hooks = (rooms.link.hooks)()
-        (hooks.sync)(mut rooms, pending, s.subs)
+        (hooks.sync)(mut rooms, pending, s.seat.subs)
     }
 }
 
@@ -570,7 +571,7 @@ fn room_owner_sync(mut rooms: RoomOwner, pending: Option[u32], subs: List[(u32, 
 
 fn wire_room_state[G: send](s: WireSession[G], mut work: WireWork, sub: u32, value: Option[
     Bytes]) -> Result[(), u16] {
-    if let None = sub_generation(s.subs, sub) {
+    if let None = sub_generation(s.seat.subs, sub) {
         return wire_check_room_input(s, sub)
     }
     let Some(take previous) = replace(mut work.state.rooms, None) else {
@@ -599,7 +600,7 @@ fn wire_room_message[G: send](s: WireSession[G], mut work: WireWork, sub: u32, t
     let mut rooms = take previous
     let mut named = Some(sub)
     let mut handled: Result[(), u16] = Ok(())
-    if none(sub_generation(s.subs, sub)) {
+    if none(sub_generation(s.seat.subs, sub)) {
         named = None
         handled = wire_check_room_input(s, sub)
     }

@@ -736,9 +736,9 @@ fn test_wire_session(tasks: Tasks, clock: Clock, random: Random, net: Net, sink:
     string.push(mut report, "\nServing reservation bytes per seat after the opening window ")
     string.push_u64(mut report, (full - initial) / (WIRE_OWNER_LIMIT - opening))
     string.push(mut report,
-        "\nWire row, embedded progress, service, publisher slot, credit peer and update bytes ")
-    for size in[bytes[WireRow[()]], bytes[WireProgress], bytes[Service[WireSession[()]]],
-        bytes[Joiner], bytes[CreditPeer], bytes[CreditUpdate]] {
+        "\nWire row, embedded progress, parked service state, active service, publisher slot, credit peer and update bytes ")
+    for size in[bytes[WireRow[()]], bytes[WireProgress], bytes[Option[WireServiceSeat[()]]],
+        bytes[Service[WireSession[()]]], bytes[Joiner], bytes[CreditPeer], bytes[CreditUpdate]] {
         string.push_u64(mut report, size)
         string.push(mut report, " ")
     }

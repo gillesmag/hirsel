@@ -91,12 +91,12 @@ fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64],
     let tag = result.unwrap(std.codec.take_u32(raw, mut at))
     if tag == 0u32 {
         let payload = result.unwrap(std.codec.take_bytes_view(raw, mut at))
-        if list.len(payload) > returned_room(s.session_reply_max) {
+        if list.len(payload) > returned_room(s.seat.session_reply_max) {
             return Error(1009u16)
         }
     }
     let key = slot_key(stream, p)
-    if let Some(take found) = map.remove(mut s.held, key) {
+    if let Some(take found) = map.remove(mut s.seat.held, key) {
         let mut h = take found
         h.forwarded = false
         let owed = replace(mut h.owed, list.new())
@@ -119,7 +119,7 @@ fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64],
             list.push(mut marks, WireMark(kind: take mark, credit: take credit))
         }
         if h.queued != 0u64 {
-            map.insert(mut s.held, take key, take h)
+            map.insert(mut s.seat.held, take key, take h)
         }
     }
     Ok(())

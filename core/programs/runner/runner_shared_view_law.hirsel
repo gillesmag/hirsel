@@ -317,8 +317,8 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
         enable_event_wire(mut service)
         let Service(context: take fresh, ..) = take service
         let mut connection = take fresh
-        connection.joined = Some(who)
-        list.push(mut connection.subs, (1u32, 1u64))
+        connection.seat.joined = Some(who)
+        list.push(mut connection.seat.subs, (1u32, 1u64))
         let mut work = wire_work()
         work.state.splice = true
         list.push(mut peers, ProjectionPeer(who, notices: take notices, wire: take connection,

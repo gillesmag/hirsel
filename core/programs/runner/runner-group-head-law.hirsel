@@ -7,7 +7,7 @@ type GroupCall {
 }
 
 fn group_caller(rig: W3cRig) -> Caller {
-    match rig.owner.handshake {
+    match rig.owner.seat.handshake {
         Open(caller: c, ..) => clone(c),
         _ => fail("group law: the rig session is not open"),
     }

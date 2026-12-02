@@ -97,19 +97,19 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     let mut ctx = take initial
     wire_law_open(mut ctx, law_caller(1u64))
     ctx.publisher = Some(take pub_to)
-    ctx.joined = Some(23u64)
-    ctx.next_sub = 8u64
-    ctx.sub_generation = 1u64
-    list.push(mut ctx.subs, (7u32, 1u64))
-    list.push(mut ctx.pub_subs, 7u32)
+    ctx.seat.joined = Some(23u64)
+    ctx.seat.next_sub = 8u64
+    ctx.seat.sub_generation = 1u64
+    list.push(mut ctx.seat.subs, (7u32, 1u64))
+    list.push(mut ctx.seat.pub_subs, 7u32)
     let mut work = wire_work()
     work.state.check = Some(10u64)
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Unsubscribe(7u32), 0u64)))
-    if !list.contains(ctx.pub_subs, 7u32) {
+    if !list.contains(ctx.seat.pub_subs, 7u32) {
         return Error(1u64)
     }
     let reg = result.unwrap(placed(code.describe(http_law_place), HTTP_LAW_PLACE_BYTES))
-    if let Open(entries: mut entries, ..) = ctx.handshake {
+    if let Open(entries: mut entries, ..) = ctx.seat.handshake {
         list.push(mut entries, (http_law_key(reg.t.exported[1u64]), Registered))
     }
     let next = result.unwrap(wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"\x00\x00\x00\x00",
@@ -125,17 +125,18 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     }
     // The first successor owns the outgoing sub's slot. It occupies no PubIn
     // cell until the writer finishes and the old read set can be removed.
-    if list.len(ctx.deferred_subs) != 1u64 || ctx.deferred_subs[0u64].sub != 8u32 {
+    if list.len(ctx.seat.deferred_subs) != 1u64 || ctx.seat.deferred_subs[0u64].sub != 8u32 {
         return Error(4u64)
     }
-    if !list.contains(ctx.pub_subs, 7u32) || list.contains(ctx.pub_subs, 8u32) {
+    if !list.contains(ctx.seat.pub_subs, 7u32) || list.contains(ctx.seat.pub_subs, 8u32) {
         return Error(5u64)
     }
     let receiver = task.spawn(tasks, bytes 4096u64, take pub_from, owner_receive_successor)
     let _ = result.unwrap(wire_step(mut ctx, mut work, WSent))
     wire_flush_send(mut ctx, mut work)
     let (take remaining, exact) = result.unwrap(task.join(take receiver))
-    if !exact || list.len(ctx.deferred_subs) != 0u64 || !list.contains(ctx.pub_subs, 8u32) {
+    if !exact || list.len(ctx.seat.deferred_subs) != 0u64 || !list.contains(ctx.seat.pub_subs,
+        8u32) {
         return Error(6u64)
     }
     if let Error(1002u16) = wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"", None, None) {} else {
@@ -154,7 +155,7 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Unsubscribe(8u32), 0u64)))
     let idle = task.spawn(tasks, bytes 4096u64, take remaining, owner_receive_idle_unsubscribe)
     wire_flush_send(mut ctx, mut work)
-    if !result.unwrap(task.join(take idle)) || list.len(ctx.pub_subs) != 0u64 {
+    if !result.unwrap(task.join(take idle)) || list.len(ctx.seat.pub_subs) != 0u64 {
         return Error(7u64)
     }
     Ok(())
@@ -211,13 +212,13 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
         tasks, clone(config), string.new())
     let mut ctx = take initial
     wire_law_open(mut ctx, law_caller(1u64))
-    if let Open(entries: mut entries, ..) = ctx.handshake {
+    if let Open(entries: mut entries, ..) = ctx.seat.handshake {
         list.push(mut entries, (http_law_key(reg.t.exported[0u64]), Registered))
         list.push(mut entries, (http_law_key(reg.t.exported[1u64]), Registered))
     }
     ctx.me = Some(wire_port(channel.sender(owner_to)))
     ctx.publisher = Some(take pub_to)
-    ctx.joined = Some(1u64)
+    ctx.seat.joined = Some(1u64)
     ctx.room_link = Some(RoomLink(policy: config.room_policy, relay: take relay_to,
         round_read: latest.handle(rounds), max_message: int.widen(MESSAGE_MAX),
         live_limit: int.widen(LIVE_MAX), hooks: room_hooks, t: trace_sink))
@@ -242,7 +243,7 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
         publish_wire_subscription(mut b, mut joined, mut owes, 1u64, got, gen, take input)
     }
     stage_room_grants(b.subs, mut joined, 1u64)
-    if terminal_law_quota_used(mut ctx.subscription_room) != 9u64 {
+    if terminal_law_quota_used(mut ctx.seat.subscription_room) != 9u64 {
         return Error(2u64)
     }
     end_entry(mut b.subs, 1u64, 0u32)
@@ -293,7 +294,7 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     }
     if unsubscribed != 2u64 || !subscribed || map.len(group) != 8u64 || map.contains(group, 0u32) ||
         map.contains(group, 8u32) || !map.contains(group, 9u32) || ninth.grant != Join ||
-        terminal_law_quota_used(mut ctx.subscription_room) != 8u64 {
+        terminal_law_quota_used(mut ctx.seat.subscription_room) != 8u64 {
         return Error(10u64)
     }
     Ok(())

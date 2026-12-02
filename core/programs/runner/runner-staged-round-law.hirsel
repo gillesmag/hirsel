@@ -204,7 +204,7 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
         wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     let Service(context: take fresh, ..) = take service
     let mut owner = take fresh
-    owner.handshake = Open(caller: law_caller(1u64), entries: list.new())
+    owner.seat.handshake = Open(caller: law_caller(1u64), entries: list.new())
     let mut work = wire_work()
     work.state.splice = true
     let (events, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
@@ -224,7 +224,7 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
     if let Ok(WireEvent(e: JoinReady)) = channel.receive(inbox) {} else {
         fail("L61 subscriber did not become ready")
     }
-    owner.joined = Some(who)
+    owner.seat.joined = Some(who)
     owner.publisher = Some(share_post(to))
     wire_subscribed(mut owner, mut work, 1u32, take input)
     Some(StagedOwner(owner: take owner, work: take work, to: wire_port(take reply_to),
@@ -730,9 +730,9 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let req_digest = store.request_digest(b"f5", b"")
     let held_entry = WireHeld(stream: sid, p: 0u64, digest: req_digest, forwarded: true,
         queued: 0u64, owed: take owed_list)
-    map.insert(mut peer.owner.held, take held_slot, take held_entry)
+    map.insert(mut peer.owner.seat.held, take held_slot, take held_entry)
     let reply_payload: Bytes = clone(b"2")
-    let who = option.unwrap(peer.owner.joined)
+    let who = option.unwrap(peer.owner.seat.joined)
     law_port(mut hd, who, peer.to)
     let first = CallWaiter(owner: who, origin: Wire(None))
     let held_worker = Worker(p: 0u64, digest: req_digest, version: v, outcome: Immediate(Returned(

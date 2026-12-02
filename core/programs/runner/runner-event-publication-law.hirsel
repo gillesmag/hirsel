@@ -40,7 +40,7 @@ fn board_local(mut hd: Head[(), Qh], mut peer: StagedOwner, clock: Clock, identi
         caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value), work: None,
         lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(identity),
         seed: None)
-    map.insert(mut peer.owner.local_inflight, id, None)
+    map.insert(mut peer.owner.seat.local_inflight, id, None)
     let port = Some(copy_port(peer.to))
     execute_local(mut hd, take req, port, false) ?=> |_| "head failed emitting call"
     Ok(())

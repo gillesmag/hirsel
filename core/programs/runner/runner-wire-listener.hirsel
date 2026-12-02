@@ -175,18 +175,18 @@ type WireOpening[C: send] {
     control: Option[OwnerControl],
 }
 
-type SessionTask[C: send] {
+type SessionTask[C: send, S: send] {
     front: u64,
     opening: Option[Box[WireOpening[C]]],
     retirement: Option[WireRetirement],
-    row: Option[std.pool.Id[RowSlot[C]]],
+    row: Option[std.pool.Id[RowSlot[C, S]]],
     // The Front closed the session before it was seated.
     gone: bool,
     // A plain exchange, answered within its request deadline.
     passing: bool,
 }
 
-fn passing_held[C: send](owners: Map[u64, SessionTask[C]]) -> bool {
+fn passing_held[C: send, S: send](owners: Map[u64, SessionTask[C, S]]) -> bool {
     for (_, entry) in owners {
         if entry.passing {
             return true
@@ -196,14 +196,14 @@ fn passing_held[C: send](owners: Map[u64, SessionTask[C]]) -> bool {
 }
 
 // A row's place in the pool. The row is out of it while it runs.
-type RowSlot[C: send] {
-    row: Option[WireRow[C]],
+type RowSlot[C: send, S: send] {
+    row: Option[(WireRow[C], S)],
     in_message_batch: bool
 }
 
-fn row_take[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]]) -> Option[
-    WireRow[C]] {
-    match std.pool.update(mut rows, h, fn(mut cell: RowSlot[C]) -> Option[WireRow[C]] {
+fn row_take[C: send, S: send](mut rows: std.pool.Pool[RowSlot[C, S]], h: std.pool.Id[RowSlot[C,
+    S]]) -> Option[(WireRow[C], S)] {
+    match std.pool.update(mut rows, h, fn(mut cell: RowSlot[C, S]) -> Option[(WireRow[C], S)] {
         cell.in_message_batch = false
         replace(mut cell.row, None)
     }) {
@@ -212,22 +212,22 @@ fn row_take[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot
     }
 }
 
-fn row_put[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]],
-    take row: WireRow[C]) {
-    let mut holder = Some(take row)
-    let _ = std.pool.update(mut rows, h, fn(mut cell: RowSlot[C]) {
+fn row_put[C: send, S: send](mut rows: std.pool.Pool[RowSlot[C, S]], h: std.pool.Id[RowSlot[C, S]],
+    take row: WireRow[C], take parked_service: S) {
+    let mut holder = Some((take row, take parked_service))
+    let _ = std.pool.update(mut rows, h, fn(mut cell: RowSlot[C, S]) {
         cell.row = replace(mut holder, None)
     })
 }
 
-fn deliver_row_event[C: send](owners: Map[u64, SessionTask[C]], mut rows: std.pool.Pool[RowSlot[C]],
-    mut ready: Deque[u64], id: u64, take arrived: WireEvent) {
+fn deliver_row_event[C: send, S: send](owners: Map[u64, SessionTask[C, S]], mut rows: std.pool.Pool[
+    RowSlot[C, S]], mut ready: Deque[u64], id: u64, take arrived: WireEvent) {
     let Some(SessionTask(row: Some(handle), ..)) = map.get(owners, id) else {
         return
     }
     let mut holder = Some(take arrived)
-    let delivered = std.pool.update(mut rows, handle, fn(mut row_cell: RowSlot[C]) {
-        if let Some(mut row) = row_cell.row {
+    let delivered = std.pool.update(mut rows, handle, fn(mut row_cell: RowSlot[C, S]) {
+        if let Some((mut row, _)) = row_cell.row {
             if let Some(take carried) = replace(mut holder, None) {
                 deque.push_back(mut row.mail, take carried)
             }
@@ -514,10 +514,26 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: shareable + send](ta
         let (limits, take owner) = start_admission_owner(tasks, clock, limit)
         (Some(new_session_owners(head_to, limits, tasks)), Some(take owner))
     }
-    let served = serve_sockets(take transport, Some(ServeDrain(events: take events,
-        window: take drain, status: take status, idle: idle, first_write: take first_write,
-        report: report)), make, wire_allocator(take registered, n_place), take sessions,
-        take announce)
+    let resume: scoped[view] fn(mut WireRow[WireSession[G]], take Option[WireServiceSeat[G]]) = fn(
+        mut row: WireRow[WireSession[G]], take parked_service: Option[WireServiceSeat[G]]) {
+        let Some(take seat) = take parked_service else {
+            return
+        }
+        let grants = copy_call_grants(session_grants)
+        let configured_room_link = match relay {
+            Some((ports, _)) => Some(copy_room_link(ports)),
+            None => None,
+        }
+        let context: WireSession[G] = WireSession(room_link: take configured_room_link,
+            wire: copy_bind_grant(session_wire), grants: take grants, head: LifecycleHead(
+            channel.sender(head_to)), origin: arc.share(origin), budget: config.budget, me: Some(
+            copy_port(row.to)), publisher: Some(share_post(row.pub_to)), seat: take seat)
+        row.service = Some(box.new(wire_service_callbacks(take context, events_enabled, None)))
+    }
+    let served = serve_rows(take transport, Some(ServeDrain(events: take events, window: take drain,
+        status: take status, idle: idle, first_write: take first_write, report: report)), make,
+        wire_allocator(take registered, n_place), take sessions, take announce, wire_park_service,
+        resume)
     if let Some(take driver) = take limiter {
         let _ = task.join(take driver)
     }
@@ -557,6 +573,16 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
     take announce: Option[Sender[SessionPool[C]]]) -> Result[u64, std.wsock.Error] waits {
+    serve_rows(take seed, take lifecycle, make, take allocate, take sessions, take announce, fn(
+        mut _row: WireRow[C]) -> () {}, fn(mut _row: WireRow[C], take _stored: ()) {})
+}
+
+fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain],
+    make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
+    take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
+    take announce: Option[Sender[SessionPool[C]]], park_service: scoped[view] fn(mut WireRow[C]) ->
+    S, resume_service: scoped[view] fn(mut WireRow[C], take S)) -> Result[u64,
+    std.wsock.Error] waits {
     let hooked = !none(sessions)
     let mut session_owners = take sessions
     let ServeTransport(listener: take listener, config: config, window, tasks: tasks, clock: time,
@@ -608,9 +634,9 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     let (front_taken, relay_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut accepting: Option[Task[()]] = Some(task.spawn(tasks, bytes 8192u64, (take incoming,
         channel.sender(to), take relay_wait), forward_front_admissions))
-    let mut owners: Map[u64, SessionTask[C]] = map.new()
+    let mut owners: Map[u64, SessionTask[C, S]] = map.new()
     map.reserve(mut owners, limit)
-    let mut rows: std.pool.Pool[RowSlot[C]] = std.pool.with_capacity(limit)
+    let mut rows: std.pool.Pool[RowSlot[C, S]] = std.pool.with_capacity(limit)
     // Each framed session's owner, by its Front session.
     let mut seats: Map[u64, u64] = map.new()
     map.reserve(mut seats, limit)
@@ -648,10 +674,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 Some(SessionTask(row: Some(h), ..)) => h,
                 _ => continue,
             }
-            let Some(take seated_row) = row_take(mut rows, handle) else {
+            let Some((take seated_row, take saved_service)) = row_take(mut rows, handle) else {
                 continue
             }
             let mut row = take seated_row
+            resume_service(mut row, take saved_service)
             match wire_row_run(mut row, mut shared, mut effects) {
                 Waiting => {
                     match wire_owner_due(mut row) {
@@ -662,7 +689,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                         Some(end) => deadline_set(mut wall_due, id, end),
                         None => deadline_remove(mut wall_due, id),
                     }
-                    row_put(mut rows, handle, take row)
+                    let parked_service = park_service(mut row)
+                    row_put(mut rows, handle, take row, take parked_service)
                 },
                 _ => {
                     deadline_remove(mut due, id)
@@ -845,9 +873,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     front: FrontPort(session: front, output: channel.sender(output)), to: row_port(
                     id, to), read_window), id, hooked, mut shared)
                 match take opened {
-                    Ok(take row) => {
-                        let at_row = std.pool.insert(mut rows, RowSlot(row: Some(take row),
-                            in_message_batch: false))
+                    Ok(take opened_row) => {
+                        let mut row = take opened_row
+                        let parked_service = park_service(mut row)
+                        let at_row = std.pool.insert(mut rows, RowSlot(row: Some((take row,
+                            take parked_service)), in_message_batch: false))
                         if let Some(take joined) = map.remove(mut owners, id) {
                             let mut seated_task = take joined
                             seated_task.row = Some(at_row)
@@ -910,9 +940,9 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                         let mut whole: Bytes = list.with_capacity(count)
                         list.append(mut whole, list.slice(data, from, from + count))
                         let mut holder = Some(take whole)
-                        let scheduled = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[
-                            C]) -> bool {
-                            if let Some(mut row) = cell.row {
+                        let scheduled = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C,
+                            S]) -> bool {
+                            if let Some((mut row, _)) = cell.row {
                                 if let Some(take payload) = replace(mut holder, None) {
                                     wire_row_message(mut row, mut shared, take payload)
                                 }
@@ -934,8 +964,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                         Some(SessionTask(row: Some(h), ..)) => h,
                         _ => continue,
                     }
-                    let _ = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C]) {
-                        if let Some(mut row) = cell.row {
+                    let _ = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C, S]) {
+                        if let Some((mut row, _)) = cell.row {
                             wire_row_signal(mut row, kind, payload)
                         }
                     })
@@ -1198,7 +1228,7 @@ pub type WireSockets: send = HostSockets | ProvidedSockets
 /// `bytes[Service[C]]` for the supplied service's context type.
 pub fn serve_wire_bytes(c: WireConfig, service_bytes: u64, sessions: u64, bind_term: u64) -> Result[
     u64, Capacity] {
-    let serving = room_serving_bytes(c, service_bytes, sessions, no_rooms(), bind_term, true)?
+    let serving = room_serving_bytes(c, service_bytes, None, sessions, no_rooms(), bind_term, true)?
     add_place_bytes(serving, wire_front_bytes(sessions, c.socket.max_frame)?)
 }
 
@@ -1224,7 +1254,7 @@ fn serve_wire_until[C: send](take listener: Listener, sockets: WireSockets, task
         return Error(Allocation(window_budget_capacity(shortage)))
     }
     // The caller supplies an allocator that already owns its Registry.
-    let required = match room_serving_bytes(c, bytes[Service[C]], max_sessions, no_rooms(),
+    let required = match room_serving_bytes(c, bytes[Service[C]], None, max_sessions, no_rooms(),
         bind_term, true) {
         Ok(total) => total,
         Error(cap) => return Error(Allocation(cap))

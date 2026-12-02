@@ -71,7 +71,7 @@ pub opaque type Entry[A] {
     codec: std.codec.Codec[A]
 }
 
-type EntryRef: send {
+type EntryRef: shareable + send {
     path: Bytes,
     schema: Bytes,
     granted: bool
@@ -83,7 +83,7 @@ pub opaque type Destination: codec + send {
     granted: bool
 }
 
-pub opaque type Entries: send {
+pub opaque type Entries: shareable + send {
     listed: List[EntryRef]
 }
 

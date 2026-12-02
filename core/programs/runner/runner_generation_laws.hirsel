@@ -112,7 +112,7 @@ fn generation_law_hello(shared: WireShared[WireSession[TriggerContext]], random:
         generation_law_old_write))))
     list.push(mut wanted, generation_law_want(code.identity(code.describe(
         generation_law_new_write))))
-    service.context.handshake = Binding(take wanted)
+    service.context.seat.handshake = Binding(take wanted)
     let AllocatedState(service: take greeted, status: take status, ..) = option.unwrap(
         shared_allocate(shared, box.new(take service), AcceptHello(store.Caller(issuer: 1u8,
         subject: list.new()))))
@@ -121,7 +121,7 @@ fn generation_law_hello(shared: WireShared[WireSession[TriggerContext]], random:
     }
     let mut old = false
     let mut new = false
-    if let Placing(caller: _, entries, ..) = greeted.context.handshake {
+    if let Placing(caller: _, entries, ..) = greeted.context.seat.handshake {
         if let Registered = entries[0].1 {
             old = true
         }
