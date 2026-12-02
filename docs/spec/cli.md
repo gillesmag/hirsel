@@ -1339,8 +1339,10 @@ under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_ru
   `--seeds`, `--seed-base` or `--explain`. With no recorded failure it selects no test;
   refusal cases still run, as under any selection.
 - **`-j N`** runs up to N test instances at once. Each instance reaches, looks up,
-  builds and runs its test on its own worker; a test that needs an exclusive run
-  starts once the others have ended and runs alone. Rows, repro lines and the summary
+  builds and runs its test on its own worker. Test builds share the compiler process's
+  memory grant. Each admitted build uses one thread and releases its seat before
+  launching the test. A test that needs an exclusive run starts once the others have
+  ended and runs alone. Rows, repro lines and the summary
   are the same at every N and print in selection order.
 - **`--fail-fast`** starts no test after the first unsuccessful run. Tests already
   running finish. Each test left unstarted prints `not run DEFINITION: --fail-fast after

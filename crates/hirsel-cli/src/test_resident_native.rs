@@ -598,30 +598,71 @@ fn resident_server_peak_over_distinct_packages_is_the_largest_alone() {
     );
 }
 
+fn overlapping_tests(functions: usize, tests: usize, prefix: &str) -> PackageLaw {
+    use std::fmt::Write as _;
+    let law = PackageLaw::new();
+    law.manifest("app", "local/app", "1.0.0",
+        r#"sources: [("main.hirsel", "main")], dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: [])),"#);
+    let mut source = String::new();
+    for i in 0..functions {
+        writeln!(source, "fn {prefix}{i}(x: u64) -> u64 {{ x + 1u64 }}").unwrap();
+    }
+    source.push_str("fn common(x0: u64) -> u64 {\n");
+    for i in 0..functions {
+        writeln!(source, "    let x{} = {prefix}{i}(x{i})", i + 1).unwrap();
+    }
+    writeln!(source, "    x{functions}\n}}").unwrap();
+    for i in 0..tests {
+        writeln!(source, "@test\nfn law_{i:03}() -> Result[(), ()] {{ if common(0u64) == {functions}u64 {{ Ok(()) }} else {{ Error(()) }} }}").unwrap();
+    }
+    law.write("app/main.hirsel", source);
+    law
+}
+
+/// Eight independent cold builds used to start a full instance pool each. They
+/// must build and execute under the same compiler grant on a wide host.
+#[test]
+fn parallel_test_builds_fit_one_process_grant() {
+    let law = overlapping_tests(64, 8, "f");
+    let Link::Driver(cc) = hirsel_core_driver::test_fixtures::test_link() else {
+        unreachable!()
+    };
+    let args = [
+        "test",
+        "app",
+        "-j",
+        "8",
+        "--json",
+        "--cc",
+        cc.to_str().unwrap(),
+    ];
+    let mut command = law.command(&args, "packages");
+    command.env("HIRSEL_MEMORY_LIMIT", "512M");
+    let stdout = PackageLaw::pass(PackageLaw::output(command));
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let outcomes: Vec<_> = report["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["definition"].as_str().unwrap().to_owned(),
+                row["passed"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    let expected: Vec<_> = (0..8)
+        .map(|i| (format!("local/app@1/main/law_{i:03}"), true))
+        .collect();
+    assert_eq!(outcomes, expected);
+}
+
 /// Each test reaches the same functions. Long definition paths make the cost
 /// of retaining and encoding a separate graph per test visible in a small package.
 #[test]
 fn package_test_plans_share_overlapping_closures() {
-    use std::fmt::Write as _;
-    const FUNCTIONS: usize = 96;
     const TESTS: usize = 512;
-    let law = PackageLaw::new();
-    law.manifest("app", "local/app", "1.0.0",
-        r#"sources: [("main.hirsel", "main")], dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: [])),"#);
-    let prefix = "part_".repeat(168);
-    let mut source = String::new();
-    for i in 0..FUNCTIONS {
-        writeln!(source, "fn {prefix}{i}(x: u64) -> u64 {{ x + 1u64 }}").unwrap();
-    }
-    source.push_str("fn common(x0: u64) -> u64 {\n");
-    for i in 0..FUNCTIONS {
-        writeln!(source, "    let x{} = {prefix}{i}(x{i})", i + 1).unwrap();
-    }
-    writeln!(source, "    x{FUNCTIONS}\n}}").unwrap();
-    for i in 0..TESTS {
-        writeln!(source, "@test\nfn law_{i:03}() -> Result[(), ()] {{ if common(0u64) == {FUNCTIONS}u64 {{ Ok(()) }} else {{ Error(()) }} }}").unwrap();
-    }
-    law.write("app/main.hirsel", source);
+    let law = overlapping_tests(96, TESTS, &"part_".repeat(168));
     let Link::Driver(cc) = hirsel_core_driver::test_fixtures::test_link() else {
         unreachable!()
     };

@@ -2020,6 +2020,7 @@ name = "hirsel-test-runner"
 version = "0.2.0-pre"
 dependencies = [
  "base64",
+ "hirsel-compiler",
  "hirsel-compiler-id",
  "hirsel-core-driver",
  "hirsel-core-ids",

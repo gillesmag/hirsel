@@ -14,9 +14,11 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+pub mod admission;
+use admission::{Grant, Seat};
 pub mod check_library;
 pub mod grant;
 mod grant_settings;
@@ -171,37 +173,14 @@ pub enum Refusal {
     Internal(String),
 }
 
-#[derive(Default)]
-pub(crate) struct Seats {
-    pub(crate) running: usize,
-    waiting: usize,
-    input_bytes: u64,
-}
-
 pub struct Service {
     pub(crate) worker: PathBuf,
     pub(crate) scratch: PathBuf,
     caps: Caps,
-    workers: usize,
-    queue: usize,
-    input_allowance: u64,
+    grant: Grant,
     /// The image cache directory and its byte limit, for `check_library` workers.
     pub(crate) images: Option<(PathBuf, u64)>,
-    pub(crate) seats: Mutex<Seats>,
-    freed: Condvar,
     pub(crate) jobs: AtomicU64,
-}
-
-/// A running worker's seat, given back when it drops.
-pub(crate) struct Seat<'a>(&'a Service, u64);
-
-impl Drop for Seat<'_> {
-    fn drop(&mut self) {
-        let mut seats = self.0.seats.lock().unwrap();
-        seats.running -= 1;
-        seats.input_bytes -= self.1;
-        self.0.freed.notify_one();
-    }
 }
 
 /// A job's directory, removed when it drops.
@@ -274,12 +253,8 @@ impl Service {
             worker,
             scratch,
             caps,
-            workers,
-            queue,
-            input_allowance,
+            grant: Grant::new(workers, queue, input_allowance),
             images: None,
-            seats: Mutex::default(),
-            freed: Condvar::new(),
             jobs: AtomicU64::new(0),
         }
     }
@@ -292,24 +267,7 @@ impl Service {
     }
 
     pub(crate) fn seat(&self, input_bytes: u64) -> Result<Seat<'_>, Refusal> {
-        let mut seats = self.seats.lock().unwrap();
-        if seats.running >= self.workers && seats.waiting >= self.queue {
-            return Err(Refusal::Busy);
-        }
-        if input_bytes > self.input_allowance - seats.input_bytes {
-            return Err(Refusal::Limit(Limit::Memory));
-        }
-        seats.input_bytes += input_bytes;
-        if seats.running >= self.workers {
-            seats.waiting += 1;
-            seats = self
-                .freed
-                .wait_while(seats, |seats| seats.running >= self.workers)
-                .unwrap();
-            seats.waiting -= 1;
-        }
-        seats.running += 1;
-        Ok(Seat(self, input_bytes))
+        self.grant.take(input_bytes)
     }
 
     /// Run one isolated, target-independent registry library check (`registry.md` §2)

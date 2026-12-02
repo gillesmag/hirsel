@@ -75,9 +75,14 @@ impl Service {
             return;
         };
         // No worker takes a seat while images are replaced or evicted.
-        let seats = self.seats.lock().unwrap();
-        let alone = seats.running == 1;
-        let mut kept: Vec<(SystemTime, PathBuf, u64)> = std::fs::read_dir(&staging.accepted)
+        self.grant
+            .with_running(|running| staging.promote(staged, limit, running == 1));
+    }
+}
+
+impl Staging {
+    fn promote(&self, staged: std::fs::ReadDir, limit: u64, alone: bool) {
+        let mut kept: Vec<(SystemTime, PathBuf, u64)> = std::fs::read_dir(&self.accepted)
             .into_iter()
             .flatten()
             .flatten()
@@ -94,7 +99,7 @@ impl Service {
         kept.sort();
         let mut total: u64 = kept.iter().map(|(_, _, length)| length).sum();
         for entry in staged.flatten() {
-            let target = staging.accepted.join(entry.file_name());
+            let target = self.accepted.join(entry.file_name());
             let length = bytes(&entry.path());
             if length > limit {
                 continue;
@@ -133,6 +138,5 @@ impl Service {
                 total += length;
             }
         }
-        drop(seats);
     }
 }

@@ -5,6 +5,7 @@ use hirsel_core_driver::native::EntryDecl;
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::DefPath;
 
+mod build_grant;
 mod cache;
 mod coverage;
 mod failure;

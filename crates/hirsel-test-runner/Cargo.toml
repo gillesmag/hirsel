@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 base64 = "=0.23.1"
+hirsel-compiler = { path = "../hirsel-compiler" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
@@ -15,6 +16,7 @@ hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-core-syntax = { path = "../hirsel-core-syntax" }
+hirsel-guard = { path = "../hirsel-guard" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-launch = { path = "../hirsel-launch" }
 hirsel-native-link = { path = "../hirsel-native-link" }
@@ -30,7 +32,6 @@ zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false, features = ["native-test-fixtures"] }
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
-hirsel-guard = { path = "../hirsel-guard" }
 hirsel-mod = { path = "../hirsel-mod" }
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-test-platform = { path = "../hirsel-test-platform" }

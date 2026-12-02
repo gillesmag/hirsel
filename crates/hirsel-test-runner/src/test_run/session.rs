@@ -788,7 +788,7 @@ impl Units {
             None
         } else {
             let _building = self.building.get(&state.test).map(lock);
-            match state.step(&self.product, &cx, ran) {
+            match super::build_grant::compile(|| state.step(&self.product, &cx, ran)) {
                 Ok(spec) => return Some(spec),
                 Err(result) => {
                     if !matches!(&result, Ok((outcome, _)) if outcome.passed()) {

@@ -32,6 +32,7 @@ mod host;
 pub mod output;
 mod thread;
 mod worker;
+pub use worker::with_one_job;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU8, Ordering};

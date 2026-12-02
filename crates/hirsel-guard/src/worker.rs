@@ -15,6 +15,19 @@ pub(crate) fn share() -> Option<usize> {
     Some(SHARE.get()).filter(|&share| share > 0)
 }
 
+/// Run an in-process compiler request on its admitted thread. Nested walks and
+/// emitters reuse that thread's stack, as they do in a one-job service worker.
+pub fn with_one_job<T>(work: impl FnOnce() -> T) -> T {
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SHARE.set(self.0);
+        }
+    }
+    let _restore = Restore(SHARE.replace(1));
+    work()
+}
+
 /// What the workers of a pool inherit from the thread starting it.
 pub(crate) struct Inherited {
     share: usize,
