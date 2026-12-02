@@ -207,3 +207,15 @@ fn formatter_spaces_array_repeats() {
 "#;
     assert_eq!(formatted(source, ParseMode::Source), source);
 }
+
+#[test]
+fn formatter_attaches_chained_tuple_projections() {
+    let source = r#"fn f() {
+    sample.0.1.2;
+    sample.0.field;
+    1 .0.1;
+    1.25 .0.1
+}
+"#;
+    assert_eq!(formatted(source, ParseMode::Source), source);
+}

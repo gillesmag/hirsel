@@ -136,6 +136,7 @@ struct Role {
     open: bool,
     close: bool,
     unary: bool,
+    tuple_index: bool,
     attach: bool,
     spaced_colon: bool,
     list_literal: bool,
@@ -198,6 +199,10 @@ fn item_text(item: &Item, roles: &mut [Role]) -> String {
                     .find(|&i| tree.tokens[i].kind == TokenKind::Semicolon)
                     .unwrap();
                 roles[semicolon].inline_semicolon = true;
+            }
+            NodeKind::Projection => {
+                let index = node.token.unwrap().0 as usize;
+                roles[index].tuple_index = tree.tokens[index].kind == TokenKind::Integer;
             }
             NodeKind::Unary => {
                 if let Some(token) = node.token {
@@ -583,8 +588,8 @@ fn space(a: TokenKind, before: Role, b: TokenKind, role: Role) -> bool {
         return false;
     }
     if b == Dot {
-        // Joining a numeric literal to a projection dot could form a float.
-        return matches!(a, TokenKind::Integer | TokenKind::Float);
+        // Projection indices already followed a dot, so the lexer scans them as integers.
+        return !before.tuple_index && matches!(a, Integer | Float);
     }
     if matches!(a, LParen | LBracket | Dot | At) {
         return false;
