@@ -118,3 +118,75 @@ pub fn stop(take d: Driver) waits {
     let _ = arm(take wall, None)
     let _ = arm(take mono, None)
 }
+
+// The due-time wait follows the minimum of the due index without the queued rows; the
+// backoff timer follows the earliest retry (§14.3, §14.5).
+pub fn timers(h: Host) -> Timers waits {
+    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let mut wall: Option[u64] = None
+    if let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded,
+        Unbounded) {
+        let mut rows = take scanned
+        while let Ok(Some((k, _))) = store.next(read_handle, mut rows) {
+            if let None = queued_at(h, k.name) {
+                if due_template_held(h, k.name) {
+                    wall = Some(k.at)
+                    break
+                }
+            }
+        }
+    }
+    let mut mono: Option[u64] = None
+    for (name, v) in h.vol {
+        if let Some(adm) = v.admit {
+            if let Some(receive) = adm.receive {
+                wall = Some(match wall {
+                    Some(at) => order.min(at, receive.deadline_ms),
+                    None => receive.deadline_ms,
+                })
+            }
+        }
+        if let Some(at) = v.retry_at {
+            let earlier = match mono {
+                Some(m) => at < m,
+                None => true
+            }
+            if earlier && due_template_held(h, name) {
+                mono = Some(at)
+            }
+        }
+    }
+    for admission in h.publishes {
+        wall = Some(match wall {
+            Some(at) => order.min(at, admission.deadline),
+            None => admission.deadline,
+        })
+    }
+    Timers(wall_ms: wall, mono_ns: journal_timer(h, link_timer(h, mono)))
+}
+
+// Wakes every Clean row whose due time has passed, in due order.
+fn due_wakes(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
+    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let mut due: List[DueKey] = list.new()
+    {
+        let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded,
+            Unbounded) else {
+            return
+        }
+        let mut rows = take scanned
+        while let Ok(Some((k, _))) = store.next(read_handle, mut rows) {
+            if k.at > now.wall_ms {
+                break
+            }
+            if let None = queued_at(h, k.name) {
+                if due_template_held(h, k.name) {
+                    list.push(mut due, clone(k))
+                }
+            }
+        }
+    }
+    for k in due {
+        let _ = wake_cause(mut h, k.name, Due(k.at), now, mut out)
+    }
+}

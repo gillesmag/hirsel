@@ -160,7 +160,8 @@ fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits
 @test
 fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 1u32)
-    let cap = must(set_quota(mut r.h, "ci", Quota(groups: 2u64, live: 2u64), r.now), "quota")
+    let cap = must(set_quota(mut r.h, "ci", Quota(groups: 2u64, live: 2u64, template_bytes: None,
+        deploy_rate: None), r.now), "quota")
     pump(mut r, take cap)
     expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1), "remove: no first child")
     let Ok(take closing) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {

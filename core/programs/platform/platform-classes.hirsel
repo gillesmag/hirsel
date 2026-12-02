@@ -48,9 +48,11 @@ type ClassRow: codec + send {
     secret: Bytes,
     draining: u32,
     ending: Option[ClassEnd],
-    // None until the template's admission at approval assembles it; a class without one
-    // registers no child. An open class has no template to admit and stays None.
-    image: Option[ClassImage]
+    // A fixed class's image, once assembled at approval. Open classes keep their
+    // admitted images in published.
+    image: Option[ClassImage],
+    published: List[HeldTemplate],
+    template_clock: u64
 }
 
 type ChildKey {
@@ -64,7 +66,8 @@ type ChildKey {
 type ChildRow: codec + send {
     key: Bytes,
     seed: Bytes,
-    digest: Bytes
+    digest: Bytes,
+    template: Option[Bytes]
 }
 
 // The PlaceKey text of the child: its group name, store location and Front route key.
@@ -77,11 +80,14 @@ pub type PlaceRefused: send =
     PlaceFull(PlaceLimit)
     | PlaceConflict
     | PlaceGone
+    | PlaceDenied
+    | PlaceUnpublished
     | PlaceUnavailable(Refused)
 
 pub type PlaceChild: send {
     key: Bytes,
-    place: String
+    place: String,
+    template: Option[Bytes]
 }
 
 // Why a class transaction commits nothing: the child is already as asked, or a refusal.
@@ -298,7 +304,7 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
     let mut row = ClassRow(template: clone(line.template), grants: clone(line.grants),
         children: line.children, count: 0u32, memory: line.memory, retire: line.retire,
         prefix: string.from(line.prefix), secret: clone(secret), draining: 0u32, ending: None,
-        image: clone(built))
+        image: clone(built), published: list.new(), template_clock: 0u64)
     if let Some(old) = st(store.fetch(tx, t.classes, class))? {
         if let Some(_) = old.ending {
             return Error(Retiring)
@@ -306,6 +312,8 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
         row.count = old.count
         row.secret = clone(old.secret)
         row.draining = old.draining
+        row.template_clock = old.template_clock
+        class_keep_templates(mut tx, t, class, hub.tenant, old, mut row)?
         if is_none(built) && plan_bytes(old.template) == plan_bytes(line.template) {
             row.image = clone(old.image)
         }
@@ -363,8 +371,9 @@ fn is_open(t: operator.ClassTemplate) -> bool {
 // line"): each added or changed line in full, the line each change or drop replaces, and the
 // classes it drops with their registered children. An unchanged line adds nothing. `tenant`
 // and `prefix` are the Hub's, for the lines the document adds.
-fn class_changes(live: List[(String, ClassRow)], tenant: String, prefix: String, lines: List[
-    operator.ClassLine]) -> (launcher.Grants, List[operator.ClassCount]) {
+fn class_changes(h: Host, hub: String, live: List[(String, ClassRow)], tenant: String,
+    prefix: String, lines: List[operator.ClassLine]) -> Result[(launcher.Grants, List[
+    operator.ClassCount]), Refused] waits {
     let mut g = launcher.no_grants()
     let mut dropped: List[operator.ClassCount] = list.new()
     for (param, c) in live {
@@ -387,10 +396,50 @@ fn class_changes(live: List[(String, ClassRow)], tenant: String, prefix: String,
             plan_bytes(row_line(entry.0, entry.1)) == plan_bytes(line)
         })
         if !same {
-            list.push(mut g.added, class_line(line, tenant, prefix, known_executor(live, line)))
+            let mut shown = class_line(line, tenant, prefix, known_executor(live, line))
+            for (param, row) in live {
+                if param == line.param {
+                    let class = ClassId(hub: string.from(hub), param: string.from(param))
+                    string.push(mut shown, narrowed_class(h, class, row, line)?)
+                }
+            }
+            list.push(mut g.added, take shown)
         }
     }
-    (take g, take dropped)
+    Ok((take g, take dropped))
+}
+
+fn narrowed_class(h: Host, class: ClassId, before: ClassRow, after: operator.ClassLine) -> Result[
+    String, Refused] waits {
+    let OpenTemplate(line) = view after.template else {
+        return Ok("")
+    }
+    let mut dropped_recipes: Map[Bytes, ()] = map.new()
+    let mut templates = 0u64
+    for template in before.published {
+        if !template_allowed(template, after.grants, line.package_roots) {
+            templates += 1u64
+            map.insert(mut dropped_recipes, clone(template.recipe), ())
+        }
+    }
+    if templates == 0u64 {
+        return Ok("")
+    }
+    let reader = st(store.reader(h.db, 0u64))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.class_children, Included(
+        child_at(class, "")), Unbounded))?
+    let mut children = 0u64
+    while let Some((key, child)) = st(store.next(reader, mut rows))? {
+        if key.hub != class.hub || key.param != class.param {
+            break
+        }
+        if let Some(recipe) = view child.template {
+            if let Some(_) = map.get(dropped_recipes, recipe) {
+                children += 1u64
+            }
+        }
+    }
+    Ok("\n    narrowing refuses \(templates) templates and \(children) children")
 }
 
 fn row_executor(c: ClassRow) -> Option[Executor] {
@@ -439,7 +488,14 @@ fn class_hold(mut h: Host, conn: u64, d: Bytes, g: launcher.Group, spec: operato
         refuse(mut h, conn, InvalidClass, why)
         return true
     }
-    let (grants, dropped) = class_changes(live, row.tenant, row.store, spec.classes)
+    let (grants, dropped) = match class_changes(h, g.name, live, row.tenant, row.store,
+        spec.classes) {
+        Ok(take changes) => take changes,
+        Error(why) => {
+            refuse(mut h, conn, class_of(why), refused_text(why))
+            return true
+        },
+    }
     if list.len(grants.added) == 0u64 && list.len(grants.dropped) == 0u64 {
         return false
     }
@@ -475,12 +531,12 @@ fn class_hold(mut h: Host, conn: u64, d: Bytes, g: launcher.Group, spec: operato
 // or changes nothing. The requests are sent as any host turn's.
 pub fn place_ensure(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Result[(PlaceAnswer,
     List[launcher.Request]), PlaceRefused] waits {
-    let r = place_ensure_turn(mut h, class, key, seed)
+    let r = place_ensure_turn(mut h, class, key, seed, None)
     place_turned(mut h, take r)
 }
 
-fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Result[(PlaceAnswer,
-    List[launcher.Request]), PlaceRefused] waits {
+fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, template: Option[
+    Bytes]) -> Result[(PlaceAnswer, List[launcher.Request]), PlaceRefused] waits {
     if list.len(key) > h.policy.place_key_bytes {
         return Error(PlaceFull(KeyBytes(int.narrow(h.policy.place_key_bytes))))
     }
@@ -490,12 +546,27 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Re
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(key), store.copy_env(seed),
-            store.copy_env(t)), fn(mut tx, env) -> Result[(String, GroupRow), PlaceStop] {
+            store.copy_env(t), store.copy_env(template)), fn(mut tx, env) -> Result[(String,
+            GroupRow), PlaceStop] {
             let mut c = live_class(tx, env.3, env.0)?
-            let recorded: Option[ClassImage] = clone(c.image)
-            let Some(built) = recorded else {
-                return Error(Declined(PlaceUnavailable(Missing(
-                    "the class template is not assembled"))))
+            let class_template: operator.ClassTemplate = clone(c.template)
+            let selected: Option[Bytes] = clone(env.4)
+            let (assembly, chosen): (Bytes, Option[u64]) = match (take class_template,
+                take selected) {
+                (OpenTemplate(_), Some(recipe)) => {
+                    let Some(at) = held_template(c, recipe) else {
+                        return Error(Declined(PlaceUnpublished))
+                    }
+                    (clone(c.published[at].assembly), Some(at))
+                },
+                (FixedTemplate(_), None) => {
+                    let Some(built) = view c.image else {
+                        return Error(Declined(PlaceUnavailable(Missing(
+                            "the class template is not assembled"))))
+                    }
+                    (clone(built.assembly), None)
+                },
+                _ => return Error(Declined(PlaceDenied)),
             }
             let place = place_key(c.secret, env.1)
             let digest = inline_head(std.sha256.hash(env.2), 32u64)
@@ -524,16 +595,26 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Re
             let mut dir = string.from(c.prefix)
             string.push(mut dir, "/")
             string.push(mut dir, place)
+            let author = if is_none(chosen) {
+                hub.author
+            } else {
+                Untrusted
+            }
             let spec = NewGroup(name: string.from(place), tenant: string.from(hub.tenant),
-                workdir: string.from(dir), author: hub.author, listen: string.new(), front: None,
-                store: take dir, memory: c.memory, assembly: clone(built.assembly),
-                activation: 0u64, args: list.new(), record: None)
-            let g = place_refusal(add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0)),
+                workdir: string.from(dir), author: author, listen: string.new(), front: None,
+                store: take dir, memory: c.memory, assembly: take assembly, activation: 0u64,
+                args: list.new(), record: None)
+            let mut g = place_refusal(add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0)),
                 None))?
+            if let Some(template_at) = chosen {
+                template_touch(mut c, template_at)
+                g.class_template = clone(env.4)
+                place_store(store.put(mut tx, env.3 .groups, place, clone(g)))?
+            }
             c.count += 1u32
             place_store(store.put(mut tx, env.3 .classes, env.0, c))?
             place_store(store.put(mut tx, env.3 .class_children, at, ChildRow(key: clone(env.1),
-                seed: clone(env.2), digest: take digest)))?
+                seed: clone(env.2), digest: take digest, template: clone(env.4))))?
             Ok((take place, g))
         })
     }
@@ -619,7 +700,8 @@ pub fn place_list(h: Host, class: ClassId, after: Option[String], limit: u32) ->
         if k.hub != class.hub || k.param != class.param {
             break
         }
-        list.push(mut out, PlaceChild(key: clone(row.key), place: string.from(k.place)))
+        list.push(mut out, PlaceChild(key: clone(row.key), place: string.from(k.place),
+            template: clone(row.template)))
     }
     Ok(take out)
 }
@@ -767,6 +849,9 @@ fn class_retire_batch(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(Li
     if c.draining != 0u32 {
         st(store.put(mut tx, t.classes, class, c))?
         return Ok((take removed, false))
+    }
+    if let Some(hub) = st(store.fetch(tx, t.groups, class.hub))? {
+        template_release_bytes(mut tx, t, hub.tenant, c.published)?
     }
     let _ = st(store.delete(mut tx, t.classes, class))?
     if let WithHub(disposition) = cause {

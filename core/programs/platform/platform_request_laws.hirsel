@@ -422,7 +422,8 @@ fn observe_group(mut r: Rig, name: String) -> operator.Precondition waits {
 fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // 1. ObserveGroupAsk reclaims an abandoned post-approval creation after restart past deadline.
     let mut r = rig(c, rnd, 4u64)
-    let cap = must(set_quota(mut r.h, "t", Quota(groups: 1u64, live: 1u64), r.now), "quota")
+    let cap = must(set_quota(mut r.h, "t", Quota(groups: 1u64, live: 1u64, template_bytes: None,
+        deploy_rate: None), r.now), "quota")
     pump(mut r, take cap)
     let d1 = request_id(101u64)
     let c1 = register_as(mut r, d1, registration("abandoned", "s-shared"))
@@ -452,7 +453,8 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     unplug(mut b)
     // 2. RegisterAsk directly also reclaims an abandoned past-deadline creation.
     let mut r2 = rig(c, rnd, 4u64)
-    let cap2 = must(set_quota(mut r2.h, "t", Quota(groups: 1u64, live: 1u64), r2.now), "quota")
+    let cap2 = must(set_quota(mut r2.h, "t", Quota(groups: 1u64, live: 1u64, template_bytes: None,
+        deploy_rate: None), r2.now), "quota")
     pump(mut r2, take cap2)
     let d3 = request_id(103u64)
     let stale_absence = observe_group(mut r2, "direct")

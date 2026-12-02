@@ -223,6 +223,11 @@ pub(crate) fn run(
         );
         // The host asks for the link helper only when it has an address to run it on.
         args.push(OsString::from(fleet_listen.as_deref().unwrap_or("-")));
+        args.extend([
+            OsString::from(policy.place_publish_slots.to_string()),
+            OsString::from(policy.place_image_bytes.to_string()),
+            OsString::from(hirsel_compiler_id::IDENTITY.0.to_string()),
+        ]);
         if fleet_listen.is_some() {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {

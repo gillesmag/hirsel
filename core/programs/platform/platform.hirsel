@@ -50,6 +50,7 @@ pub type GroupRow: codec + send {
     // The Place class this group is a child of (launch.md "Place classes"); none for a
     // group an operator registered.
     class: Option[ClassId],
+    class_template: Option[Bytes],
 }
 
 // Which of an Undecided deploy's two recorded pairs the group's next probe opens: NEW's
@@ -149,14 +150,24 @@ pub type Pin: codec + send {
     expires: u64
 }
 
+pub type DeployRate: codec + send {
+    calls: u64,
+    window_ms: u64
+}
+
 pub type Quota: codec + send {
     groups: u64,
-    live: u64
+    live: u64,
+    template_bytes: Option[u64],
+    deploy_rate: Option[DeployRate]
 }
 
 type Usage: codec + send {
     groups: u64,
-    live: u64
+    live: u64,
+    template_bytes: u64,
+    publish_until_ms: u64,
+    publish_calls: u64
 }
 
 type LiveLimits: codec + send {
@@ -378,6 +389,9 @@ pub opaque type Host {
     // The desk frames sent to serving places and not yet answered, by ask number.
     desks: Map[u64, DeskWait],
     next_desk: u64,
+    publishes: List[OpenPublish],
+    next_publish: u64,
+    toolchain: Bytes,
     // This open's node row: its incarnation is fixed for the life of the process.
     node: NodeRow,
     link: LinkState,
@@ -471,8 +485,9 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
         clock_s: 0u64, observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64,
         events: take events, collecting: Unfenced, owners: map.new(), shown: map.new(),
         outbox: list.new(), later: list.new(), unsynced: None, failed: false, next_backup: 1u64,
-        desks: map.new(), next_desk: 1u64, node: NodeRow(enrolled: None, incarnation: 0u64),
-        link: link_idle(), routes_sent: None, journal: journal_idle())
+        desks: map.new(), next_desk: 1u64, publishes: list.new(), next_publish: 1u64,
+        toolchain: list.new(), node: NodeRow(enrolled: None, incarnation: 0u64), link: link_idle(),
+        routes_sent: None, journal: journal_idle())
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?
@@ -499,8 +514,8 @@ fn bind_request(name: String, g: GroupRow) -> launcher.Request {
 fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly: Bytes, idle: u64,
     candidate: Option[u64], witness: Option[u64]) -> launcher.Request {
     let mode: launcher.Mode = ServingMode(gen, launcher.Serve(activation: activation, idle: idle,
-        candidate: candidate, store_id: g.store_id, witness: witness, move_envelope: start_claim(
-        g)))
+        candidate: candidate, store_id: g.store_id, witness: witness, move_envelope: start_claim(g),
+        packed_only: !is_none(g.class_template)))
     let recording: Option[launcher.Recording] = match g.record {
         Some(r) => {
             let id = recording_id(g.incarnation, gen)
@@ -623,7 +638,8 @@ fn enqueue(mut h: Host, name: String, since: u64) {
 fn usage_of(tx: store.Tx, t: Tables, tenant: String) -> Result[Usage, Refused] {
     match st(store.fetch(tx, t.usage, tenant))? {
         Some(u) => Ok(u),
-        None => Ok(Usage(groups: 0u64, live: 0u64))
+        None => Ok(Usage(groups: 0u64, live: 0u64, template_bytes: 0u64, publish_until_ms: 0u64,
+            publish_calls: 0u64))
     }
 }
 
@@ -746,6 +762,11 @@ fn mark_clean(mut tx: store.Tx, t: Tables, name: String, g: u64, next_due: Optio
 
 fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.Request]) -> Result[
     (), Refused] waits {
+    if let Some(g) = group_row(h, name)? {
+        if !open_child_runnable(h, g)? {
+            return Error(Denied("the class no longer holds the child's template"))
+        }
+    }
     let now_s = h.clock_s
     let made = {
         let t = view h.t
@@ -778,6 +799,11 @@ fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.R
 // A cold group's wake (§14.3, the Cold row): the check, `Dirty(gen + 1)`, a launch.
 fn activate(mut h: Host, name: String, mut out: List[launcher.Request]) -> Result[(),
     Refused] waits {
+    if let Some(g) = group_row(h, name)? {
+        if !open_child_runnable(h, g)? {
+            return Error(Denied("the class no longer holds the child's template"))
+        }
+    }
     let now_s = h.clock_s
     let made = {
         let t = view h.t
@@ -805,6 +831,9 @@ fn wake_cause(mut h: Host, name: String, cause: Cause, now: Now, mut out: List[l
     Result[(), Refused] waits {
     let Some(g) = group_row(h, name)? else {
         return Error(Unknown)
+    }
+    if !open_child_runnable(h, g)? {
+        return Error(Denied("the class no longer holds the child's template"))
     }
     let operator = match cause {
         Operator => true,
@@ -1525,30 +1554,6 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
     }
 }
 
-// Wakes every Clean row whose due time has passed, in due order.
-fn due_wakes(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
-    let mut due: List[DueKey] = list.new()
-    {
-        let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded,
-            Unbounded) else {
-            return
-        }
-        let mut rows = take scanned
-        while let Ok(Some((k, _))) = store.next(read_handle, mut rows) {
-            if k.at > now.wall_ms {
-                break
-            }
-            if let None = queued_at(h, k.name) {
-                list.push(mut due, clone(k))
-            }
-        }
-    }
-    for k in due {
-        let _ = wake_cause(mut h, k.name, Due(k.at), now, mut out)
-    }
-}
-
 fn launched(mut h: Host, c: launcher.Child) {
     let Serving(gen) = c.role else {
         return
@@ -1599,7 +1604,15 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             now, mut out),
         RecoveredAssembly(a, key, digest, fetch, asm, description) => assembled(mut h, a, key,
             digest, fetch, asm, Some(clone(description)), now, mut out),
-        AdmissionFailed(a, why) => unadmitted(mut h, a, why),
+        AdmissionFailed(a, why) => if let Some(i) = publish_attempt(h, a) {
+            publish_finish(mut h, i, publish_failure(why), mut out)
+        } else {
+            unadmitted(mut h, a, why)
+        },
+        PublishAdmitted(a, recipe, summary, roots) => publish_admitted(mut h, a, recipe, summary,
+            roots, mut out),
+        PublishAssembled(a, assembly, image_bytes, recipe_bytes, describe) => publish_assembled(
+            mut h, a, assembly, image_bytes, recipe_bytes, describe, mut out),
         Fenced => fenced(mut h, now, mut out),
         Collected(_) => {
             if let Fencing = h.collecting {
@@ -1628,7 +1641,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     let mut retry: List[String] = list.new()
     for (name, v) in h.vol {
         if let Some(at) = v.retry_at {
-            if at <= now.mono_ns {
+            if at <= now.mono_ns && due_template_held(h, name) {
                 list.push(mut retry, string.from(name))
             }
         }
@@ -1638,47 +1651,10 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     }
     link_due(mut h, now.mono_ns, mut out)
     expire_source_uploads(mut h, now.wall_ms)
+    publish_expire(mut h, now.wall_ms, mut out)
     due_wakes(mut h, now, mut out)
     drain_later(mut h, mut out)
     turned(mut h, take out)
-}
-
-// The due-time wait follows the minimum of the due index without the queued rows; the
-// backoff timer follows the earliest retry (§14.3, §14.5).
-pub fn timers(h: Host) -> Timers waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
-    let mut wall: Option[u64] = None
-    if let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded,
-        Unbounded) {
-        let mut rows = take scanned
-        while let Ok(Some((k, _))) = store.next(read_handle, mut rows) {
-            if let None = queued_at(h, k.name) {
-                wall = Some(k.at);
-                break
-            }
-        }
-    }
-    let mut mono: Option[u64] = None
-    for (_, v) in h.vol {
-        if let Some(adm) = v.admit {
-            if let Some(receive) = adm.receive {
-                wall = Some(match wall {
-                    Some(at) => order.min(at, receive.deadline_ms),
-                    None => receive.deadline_ms,
-                })
-            }
-        }
-        if let Some(at) = v.retry_at {
-            let earlier = match mono {
-                Some(m) => at < m,
-                None => true
-            }
-            if earlier {
-                mono = Some(at)
-            }
-        }
-    }
-    Timers(wall_ms: wall, mono_ns: journal_timer(h, link_timer(h, mono)))
 }
 
 // An operator request to a group: wake it first (§14.3); a full host answers `Full`.
@@ -1743,6 +1719,16 @@ fn set_quota_turn(mut h: Host, tenant: String, q: Quota, now: Now) -> Result[Lis
             }
             if call_env.0 .groups < u.groups {
                 return Error(Busy(u.groups))
+            }
+            if let Some(cap) = call_env.0 .template_bytes {
+                if cap < u.template_bytes {
+                    return Error(Busy(u.template_bytes))
+                }
+            }
+            if let Some(rate) = call_env.0 .deploy_rate {
+                if rate.window_ms == 0u64 {
+                    return Error(Denied("the deploy rate window must be positive"))
+                }
             }
             st(store.put(mut tx, call_env.2 .quotas, call_env.1, call_env.0))
         })
@@ -1838,6 +1824,9 @@ fn admission_refusal(h: Host, name: String, g: GroupRow, d: Bytes, input: operat
     String)] waits {
     if let Some(_) = g.retiring {
         return Some((UnknownGroupClass, "the group is retiring"))
+    }
+    if !is_none(g.class_template) {
+        return Some((DeniedClass, "the Hub chooses the open class child's template"))
     }
     if !sorted_unique(foreign) || !sorted_unique(exec) {
         return Some((InvalidClass, "Foreign and Exec lines are sorted and without duplicates"))

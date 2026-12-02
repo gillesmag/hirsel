@@ -535,8 +535,8 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L41: raising max_places did not start the queued place")
     // Raising a full tenant's quota makes room.
     let mut quota = rig(c, rnd, 10u64)
-    let set = must(set_quota(mut quota.h, "t", Quota(groups: 10u64, live: 2u64), quota.now),
-        "quota")
+    let set = must(set_quota(mut quota.h, "t", Quota(groups: 10u64, live: 2u64,
+        template_bytes: None, deploy_rate: None), quota.now), "quota")
     pump(mut quota, take set)
     cold_due(mut quota, "c", "t", T0 + 1000u64)
     add(mut quota, "a", "t")
@@ -545,8 +545,8 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     op_wake(mut quota, "b")
     at_wall(mut quota, T0 + 1000u64)
     expect(launches(quota, "c") == 1u64, "L41: a place started past its tenant's live quota")
-    let lifted = must(set_quota(mut quota.h, "t", Quota(groups: 10u64, live: 3u64), quota.now),
-        "raise quota")
+    let lifted = must(set_quota(mut quota.h, "t", Quota(groups: 10u64, live: 3u64,
+        template_bytes: None, deploy_rate: None), quota.now), "raise quota")
     pump(mut quota, take lifted)
     expect(gens(quota, "c") == two(1u64, 2u64),
         "L41: raising the quota did not start the queued place")
@@ -559,8 +559,8 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(gens(back, "c") == one(2u64), "L41: the restart lost the queued wake")
     // A queued place of a full tenant does not hold back another tenant's due place.
     let mut mixed = rig(c, rnd, 10u64)
-    let cap = must(set_quota(mut mixed.h, "full", Quota(groups: 10u64, live: 1u64), mixed.now),
-        "quota")
+    let cap = must(set_quota(mut mixed.h, "full", Quota(groups: 10u64, live: 1u64,
+        template_bytes: None, deploy_rate: None), mixed.now), "quota")
     pump(mut mixed, take cap)
     cold_due(mut mixed, "c", "full", T0 + 1000u64)
     cold_due(mut mixed, "d", "other", T0 + 1000u64)
@@ -1348,7 +1348,7 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                         store_id: None, store_claim: None, claim_attempt: list.new(),
                         moved: list.new(), incarnation: 1000000u64 + i, retiring: None,
                         args: list.new(), record: None, packages: list.new(), source: None,
-                        class: None)
+                        class: None, class_template: None)
                     st(store.put(mut tx, call_env.3 .groups, name, g))?
                     let at: Option[u64] = if i < call_env.0 {
                         Some(T0 + 10u64)

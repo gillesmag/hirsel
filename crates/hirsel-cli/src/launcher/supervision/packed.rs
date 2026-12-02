@@ -253,6 +253,14 @@ impl ChildSupervisor {
                 .is_some_and(|w| w.starts_with("--hirsel-"));
         let scratch = self.scratch_of(&launch.group);
         let Some(pack) = self.pack.as_mut().filter(|_| packs) else {
+            if matches!(&launch.mode, Mode::Serving(_, serve) if serve.packed_only) {
+                self.fail_active_start(
+                    &launch.child(),
+                    Refusal::Unbuilt("an open class child requires a packed serving image".into()),
+                    notices,
+                );
+                return None;
+            }
             return Some((launch, image));
         };
         let child = launch.child();

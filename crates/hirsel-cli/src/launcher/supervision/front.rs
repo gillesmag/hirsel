@@ -46,6 +46,18 @@ pub(super) struct Fronts {
 }
 
 impl ChildSupervisor {
+    pub(in crate::launcher) fn suspend_serving(&mut self, child: &Child) {
+        if let Role::Serving(generation) = child.role {
+            if let Some(listener) = self.listener_mut(&child.group)
+                && listener.selected() == Some(generation)
+            {
+                listener.clear_selection();
+                self.withdraw_front(&child.group);
+            }
+            self.signal(child, libc::SIGTERM);
+        }
+    }
+
     pub(in crate::launcher) fn select_serving(&mut self, child: &Child, cut: u64) {
         if child.role == Role::Serving(cut)
             && let Some(listener) = self.listener_mut(&child.group)

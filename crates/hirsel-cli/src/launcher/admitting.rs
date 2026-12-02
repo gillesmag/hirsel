@@ -13,7 +13,7 @@ use std::os::fd::AsRawFd;
 use std::sync::{Arc, mpsc};
 
 /// Concurrent admissions; a further `Admit` fails until one ends.
-const ADMISSIONS: usize = 4;
+const ADMISSIONS: usize = hirsel_config_schema::host_v1::LAUNCHER_ADMISSION_SLOTS as usize;
 
 /// Admission state: the stores, the running workers, and the notes they send.
 pub(super) struct Admissions {
@@ -82,11 +82,17 @@ impl Admissions {
             GroupAdmitState::Unknown => Some("unknown group"),
             GroupAdmitState::Retiring => Some("the group is retiring"),
             _ if self.workers.contains_key(&attempt) => Some("the attempt is admitting"),
-            _ if self.workers.len() >= ADMISSIONS => Some("busy: every admission slot runs"),
             _ => None,
         };
         if let Some(why) = refusal {
             return Some(invalid(attempt, why));
+        }
+        if self.workers.len() >= ADMISSIONS {
+            return Some(if matches!(input, Input::HubSource(..)) {
+                Event::AdmissionFailed(attempt, Failure::AdmissionBusy)
+            } else {
+                invalid(attempt, "busy: every admission slot runs")
+            });
         }
         let Some(deadline) = admit::deadline_from_wall_ms(deadline_ms) else {
             return Some(self.failed(attempt, "the admission deadline passed before Admit"));
@@ -103,8 +109,14 @@ impl Admissions {
             },
             Input::Attested(r) => root(&r).map(admit::Source::Attested),
             Input::Publication(r) => root(&r).map(admit::Source::Publication),
+            Input::HubSource(bytes, image_bytes) => {
+                match admit::source(&bytes, true, Some(image_bytes), self.admission.tree_limits) {
+                    Ok(source) => Some(source),
+                    Err(why) => return Some(Event::AdmissionFailed(attempt, why)),
+                }
+            }
             Input::Source(bytes, gated) => {
-                match admit::source(&bytes, gated, self.admission.tree_limits) {
+                match admit::source(&bytes, gated, None, self.admission.tree_limits) {
                     Ok(source) => Some(source),
                     Err(why) => return Some(Event::AdmissionFailed(attempt, why)),
                 }
@@ -201,10 +213,14 @@ impl Admissions {
                     root,
                     summary,
                     display,
+                    hub_roots,
                     ..
                 } => {
                     self.workers.get_mut(&attempt).unwrap().admitted = true;
-                    events.push(Event::Admitted(attempt, root, summary, display));
+                    events.push(match hub_roots {
+                        Some(roots) => Event::PublishAdmitted(attempt, root, summary, roots),
+                        None => Event::Admitted(attempt, root, summary, display),
+                    });
                 }
                 admit::Note::Assembled {
                     key,
@@ -212,10 +228,21 @@ impl Admissions {
                     fetch,
                     assembly,
                     recovered,
+                    hub_image,
                     ..
                 } => {
                     self.workers.remove(&attempt);
                     reserved.push((attempt, key));
+                    if let Some((image_bytes, recipe_bytes, describe)) = hub_image {
+                        events.push(Event::PublishAssembled(
+                            attempt,
+                            key.to_vec(),
+                            image_bytes,
+                            recipe_bytes,
+                            describe,
+                        ));
+                        continue;
+                    }
                     if let Some(proof) = recovered {
                         events.push(Event::RecoveredAssembly(
                             attempt,

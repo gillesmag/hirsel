@@ -75,6 +75,9 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
                     if let Some(built) = c.image {
                         list.push(mut roots, clone(built.assembly))
                     }
+                    for held in c.published {
+                        list.push(mut roots, clone(held.assembly))
+                    }
                 },
                 Ok(None) => break,
                 Error(_) => return Error("classes"),

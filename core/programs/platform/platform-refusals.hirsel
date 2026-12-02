@@ -1,5 +1,11 @@
 // Why the platform host refuses a request, and the operator class and text it answers with.
-pub type Limit: send = Count(u64) | Live(String, u64) | Groups(String, u64)
+pub type Limit: send =
+    Count(u64)
+    | Live(String, u64)
+    | Groups(String, u64)
+    | Templates(u32)
+    | TenantStorage(u64)
+    | DeployRate
 
 // `WrongIncarnation(current)`: a fleet message signed for another process of this node.
 // `Stale(recorded)`: an assignment generation below the one the catalog holds (§14.12.2).

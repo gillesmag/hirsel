@@ -17,6 +17,7 @@ pub(crate) struct Serve {
     pub(crate) store_id: Option<(u64, u64)>,
     pub(crate) witness: Option<u64>,
     pub(crate) move_envelope: Vec<u8>,
+    pub(crate) packed_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +103,7 @@ impl Wire for Mode {
                 });
                 w.option(&serve.witness, |w, &version| w.u64(version));
                 w.bytes(&serve.move_envelope);
+                w.bool(serve.packed_only);
             }
             Self::Describe(a) => (w.u32(2), a.put(w)).1,
             Self::Preview(a, old) => {
@@ -137,6 +139,7 @@ impl Wire for Mode {
                     store_id: r.option(|r| Ok((r.u64()?, r.u64()?)))?,
                     witness: r.option(Reader::u64)?,
                     move_envelope: decode_envelope(r)?,
+                    packed_only: r.bool()?,
                 },
             ),
             2 => Self::Describe(Attempt::get(r)?),

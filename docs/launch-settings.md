@@ -274,6 +274,22 @@ Accepts a `u64` in bytes from 1 through 4294967295. Defaults to 65536 bytes.
 
 Bounds the seed of `places.ensure`. A longer seed is refused `Full(SeedBytes(n))` before the catalog is read.
 
+<a id="host-places-image-bytes"></a>
+
+## `host.places.image_bytes`
+
+Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 67108864 bytes.
+
+Bounds the assembled executable and packed serving module of one open class template.
+
+<a id="host-places-publish-slots"></a>
+
+## `host.places.publish.slots`
+
+Accepts a `u64` in admissions from 1 through 3. Defaults to 3 admissions.
+
+Caps concurrent open class publications and reserves at least one launcher admission slot for operator requests.
+
 <a id="host-places-publish-cpu-seconds"></a>
 
 ## `host.places.publish.cpu_seconds`

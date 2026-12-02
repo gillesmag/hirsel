@@ -53,7 +53,8 @@ pub type Serve: codec + send {
     candidate: Option[u64],
     store_id: Option[(u64, u64)],
     witness: Option[u64],
-    move_envelope: Bytes
+    move_envelope: Bytes,
+    packed_only: bool
 }
 
 // What the child runs, by mode (launch.md "Child modes"). Preview carries OLD's entry
@@ -93,6 +94,7 @@ pub type Input: codec + send =
     | Publication(Bytes)
     | Source(Bytes, bool)
     | Recovered(Bytes)
+    | HubSource(Bytes, u64)
 
 // Submitted source: the files of a workspace whose root holds its `hirsel.hcfg` and
 // `hirsel.lock`, the package directory to publish within it, and the `--grant` and `--dir`
@@ -233,7 +235,7 @@ pub type PublishLimits: codec + send {
 }
 
 // Which child process of a Source publish reached a resource limit.
-pub type PublishChild: codec + send = BuildChild | GateChild
+pub type PublishChild: codec + send = BuildChild | GateChild | DescribeChild
 
 // Which resource limit stopped a publish child, with its configured bound.
 pub type PublishLimit: codec + send = CpuLimit(u64) | MemoryLimit(u64) | WallLimit(u64)
@@ -319,6 +321,8 @@ pub type Failure: codec + send =
     | Red(List[String])
     | GateLost(String)
     | Pack7(u32, String, String)
+    | ImageFull(u64)
+    | AdmissionBusy
 
 // A cutover the launcher forwarded to OLD and still holds, by (OLD, attempt).
 pub type CutoverKey: codec + send {
@@ -380,6 +384,7 @@ pub type Request: codec + send =
     | EdgeRoutes(Bytes)
     | StartJournal(u64, String, String, String, String)
     | JournalDecision(u64, Child, Option[String])
+    | SuspendServing(Child)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -465,6 +470,8 @@ pub type Event: codec + send =
     | JournalConnected(u64)
     | JournalOffered(u64, Child)
     | JournalEnded(u64, End)
+    | PublishAdmitted(Attempt, Bytes, Summary, List[Bytes])
+    | PublishAssembled(Attempt, Bytes, u64, u64, Bytes)
 
 pub fn role_of(m: Mode) -> Role {
     match m {
@@ -839,6 +846,15 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                     }
                     if gen == cut && fresh && !f.listeners[i].retiring {
                         f.listeners[i].selected = Some(cut)
+                    }
+                }
+            }
+        },
+        SuspendServing(c) => {
+            if let Some(i) = find_listener(f, c.group) {
+                if let Serving(gen) = c.role {
+                    if f.listeners[i].selected == Some(gen) {
+                        f.listeners[i].selected = None
                     }
                 }
             }

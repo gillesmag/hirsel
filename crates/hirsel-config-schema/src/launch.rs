@@ -292,6 +292,24 @@ pub const PLACE_SEED_BYTES: Number = Number {
     omitted: "",
     effect: "Bounds the seed of `places.ensure`. A longer seed is refused `Full(SeedBytes(n))` before the catalog is read.",
 };
+pub const PLACE_IMAGE_BYTES: Number = Number {
+    key: "host.places.image_bytes",
+    unit: "bytes",
+    min: 1,
+    max: isize::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_PLACE_IMAGE_BYTES),
+    omitted: "",
+    effect: "Bounds the assembled executable and packed serving module of one open class template.",
+};
+pub const PLACE_PUBLISH_SLOTS: Number = Number {
+    key: "host.places.publish.slots",
+    unit: "admissions",
+    min: 1,
+    max: crate::host_v1::LAUNCHER_ADMISSION_SLOTS - 1,
+    default: Some(crate::host_v1::DEFAULT_PLACE_PUBLISH_SLOTS),
+    omitted: "",
+    effect: "Caps concurrent open class publications and reserves at least one launcher admission slot for operator requests.",
+};
 pub const PLACE_PUBLISH_CPU: Number = Number {
     key: "host.places.publish.cpu_seconds",
     unit: "seconds",
@@ -662,6 +680,8 @@ pub const NUMERIC: &[Number] = &[
     PUBLICATION_GRACE,
     PLACE_KEY_BYTES,
     PLACE_SEED_BYTES,
+    PLACE_IMAGE_BYTES,
+    PLACE_PUBLISH_SLOTS,
     PLACE_PUBLISH_CPU,
     PLACE_PUBLISH_MEMORY,
     PLACE_PUBLISH_WALL,

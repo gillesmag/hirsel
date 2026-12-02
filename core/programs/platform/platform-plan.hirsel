@@ -547,6 +547,7 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
             return
         },
     }
+    stop_revoked_open_children(h, Some(string.from(name)), mut out)
     if let Error(e) = classes_drive(mut h, Some(string.from(name)), mut out) {
         fail_request(mut h, d, class_of(e), refused_text(e))
         return
@@ -567,5 +568,6 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         memory: spec.memory, assembly: list.new(), activation: 0u64, retained: list.new(),
         recovery: None, store_id: None, store_claim: None, claim_attempt: list.new(),
         moved: list.new(), incarnation: incarnation, retiring: None, args: clone(spec.args),
-        record: clone(spec.record), packages: clone(spec.packages), source: None, class: None)
+        record: clone(spec.record), packages: clone(spec.packages), source: None, class: None,
+        class_template: None)
 }

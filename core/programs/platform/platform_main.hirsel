@@ -315,8 +315,9 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         number(argv, 12)?), healthy_reset: Some(number(argv, 13)?))), gc: Some(platform.GcSettings(
         interval: Some(number(argv, 14)?), publication_grace: Some(number(argv, 15)?))),
         places: Some(platform.PlacesSettings(key_bytes: Some(number(argv, 19)?), seed_bytes: Some(
-        number(argv, 20)?), publish: Some(platform.PlacesPublishSettings(cpu_seconds: Some(number(
-        argv, 22)?), memory_bytes: Some(number(argv, 23)?), wall_ms: Some(number(argv, 24)?))))),
+        number(argv, 20)?), image_bytes: Some(number(argv, 27)?), publish: Some(
+        platform.PlacesPublishSettings(cpu_seconds: Some(number(argv, 22)?), memory_bytes: Some(
+        number(argv, 23)?), wall_ms: Some(number(argv, 24)?), slots: Some(number(argv, 26)?))))),
         edge_keks: Some(number(argv, 21)?), fleet: Some(platform.FleetSettings(listen: fleet_listen(
         argv, 25))))
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
@@ -328,6 +329,13 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let (take h0, take hello) = match platform.open(take db, r, config) {
         Ok(take opened) => take opened,
         Error(_) => return Error(Exit(status: 74u8))
+    }
+    let Some(compiler) = args.get(argv, 28u64) else {
+        return Error(Exit(status: 64u8))
+    }
+    let mut identity: Bytes = list.new()
+    if !std.hex.decode(mut identity, string.as_bytes(compiler)) || list.len(identity) != 32u64 {
+        return Error(Exit(status: 64u8))
     }
     let socket = match host.connect_unix(n, root, path, Never) {
         Ok(take s) => take s,
@@ -357,6 +365,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let mut conns: Map[u64, Conn] = map.new()
     let mut next_conn = 1u64
     let mut h = take h0
+    platform.set_publish_toolchain(mut h, take identity)
     let mut driving = platform.driver(tasks, c, take to)
     let mut sent = true
     for req in hello {

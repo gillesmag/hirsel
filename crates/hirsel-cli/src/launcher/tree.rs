@@ -113,18 +113,18 @@ const LOCK_FILE: &str = "hirsel.lock";
 pub(in crate::launcher) fn lock_roots_allowed(
     tree: &Tree,
     packages: &[[u8; 32]],
-) -> Result<(), Failure> {
+) -> Result<Vec<[u8; 32]>, Failure> {
     let Some((_, lock)) = tree.files.iter().find(|(path, _)| path == LOCK_FILE) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let Some(pinned) = hirsel_pkg::package_lock::pinned_roots(lock) else {
         return Err(Failure::Invalid(format!("{LOCK_FILE} is not a lock file")));
     };
     match pinned
-        .into_iter()
+        .iter()
         .find(|(_, root, _)| !packages.contains(&root.0))
     {
-        None => Ok(()),
+        None => Ok(pinned.into_iter().map(|(_, root, _)| root.0).collect()),
         Some((id, root, source)) => Err(Failure::Invalid(format!(
             "{id} {root} is not one of the group's package roots, and {} does not fetch (source {source})",
             hirsel_pkg::package_lock::FROZEN_FLAG

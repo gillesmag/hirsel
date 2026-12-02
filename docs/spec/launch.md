@@ -2493,10 +2493,9 @@ and the template can change in one submission under one decision.
 
 #### Open classes
 
-*Built: the open line of a deploy ("The line" below: the allow list, the preview line, the hold
-on change and the refusal of a change between a recipe and `Open`), proved by
-`open_class_line` in `platform_preview_laws.hirsel`. Not built: the operations, the templates
-held, a line that narrows, the bounds and the laws below.*
+*Built: the open line of a deploy and `publish`, including bounded source admission, the
+per-class template cache, tenant byte charges and collection roots. `on` selects a held
+template for `ensure` and `list`. `upgrade` and its settler and cold-child wake are planned.*
 
 A class line whose `template` is `Open` names no recipe. The Hub publishes the class's
 templates from source and chooses one for each child. The operator approves what any
@@ -2536,9 +2535,9 @@ The preview shows it as one grant line of the Hub:
   the language is outside it until this rule names it.
 - **The grants are a ceiling.** A template's recipe may bind fewer grants than the line
   states and never one the line does not state.
-- **Packed only.** Every template of an open class selects the packed executor. An open
-  class has no dedicated child, so no code a Hub publishes runs as an OS process of the
-  launcher's user.
+- **Packed serving.** A template of an open class serves only in the packed executor.
+  No published code serves as an OS process. Build, law gate and describe run as bounded
+  admission children without serving grants. The law gate uses its test grant allow list.
 - **The line holds like any line.** A change of any of its facts holds the deploy for a
   decision. A deploy that changes a line between a recipe and `Open` is refused
   `Error(Invalid)`: that is one class dropped and another declared.
@@ -2606,11 +2605,12 @@ computed, a refusal at any step records nothing, and nothing holds for a person:
    a `Places` parameter, and when executor selection on R's launch plan does not give
    the packed executor. A root limit over the line's `memory_bytes` answers
    `Error(Full(Memory(n)))`.
-5. **The image.** The launcher assembles R. An image over `host.places.image_bytes`<!-- doc-ref: planned -->
+5. **The image.** The launcher assembles R. An image over [`host.places.image_bytes`](../launch-settings.md#host-places-image-bytes)
    answers `Error(Full(ImageBytes(n)))`. The serving pool's mask must admit the image's
    complete import table ([PACK-7](packing.md#pack-7-the-import-mask)); an import
-   outside it answers `Error(Denied(text))` naming the import row. The host runs the
-   template's describe check once.
+   outside it answers `Error(Denied(text))` naming the import row. The launcher runs the
+   template's describe check once in a grant-free child under the publish CPU, memory and
+   process-group wall clock limits. It returns the same typed limit answers as build and gate.
 6. **The record.** One commit of the catalog adds the template to the class row: R's
    hash, its assembly record, its grant bindings, its lock roots, the gate's
    `Green(tree, H, toolchain)` and its image bytes. The same commit charges those bytes
@@ -2695,10 +2695,10 @@ templates and children the new line refuses.
 | Bound | Named by | Charged to | Over it |
 |---|---|---|---|
 | source of one publish | `host.operator.source_bytes` | the request | `Full(SourceBytes(n))` |
-| processor, memory and wall time of the build child and of the gate's test child | [`host.places.publish.cpu_seconds`](../launch-settings.md#host-places-publish-cpu-seconds), [`host.places.publish.memory_bytes`](../launch-settings.md#host-places-publish-memory-bytes), [`host.places.publish.wall_ms`](../launch-settings.md#host-places-publish-wall-ms), enforced as the caps of a `Compiler` worker are ([PACK-3](packing.md#worker-seats-and-caps)), inside `host.operator.admission_ms` | the request | `Full(Cpu)`, `Full(BuildMemory(n))`, `Full(Wall)` |
-| publishes at once | `host.places.publish.slots`<!-- doc-ref: planned -->, fewer than the launcher's admission slots, so one slot is never a Hub's | the host | `Busy`, with no queue |
+| processor, memory and wall time of each build, gate and describe child | [`host.places.publish.cpu_seconds`](../launch-settings.md#host-places-publish-cpu-seconds), [`host.places.publish.memory_bytes`](../launch-settings.md#host-places-publish-memory-bytes), [`host.places.publish.wall_ms`](../launch-settings.md#host-places-publish-wall-ms), enforced as the caps of a `Compiler` worker are ([PACK-3](packing.md#worker-seats-and-caps)), inside `host.operator.admission_ms` | the request | `Full(Cpu)`, `Full(BuildMemory(n))`, `Full(Wall)` |
+| publishes at once | [`host.places.publish.slots`](../launch-settings.md#host-places-publish-slots), fewer than the launcher's admission slots, so one slot is never a Hub's | the host | `Busy`, with no queue |
 | publishes and upgrades over time | the tenant's deploy rate (`quotas`); a `publish` answered from the class row is not counted | the Hub's tenant | `Full(Rate)` |
-| one image | `host.places.image_bytes`<!-- doc-ref: planned --> | the request | `Full(ImageBytes(n))` |
+| one image | [`host.places.image_bytes`](../launch-settings.md#host-places-image-bytes) | the request | `Full(ImageBytes(n))` |
 | templates held | the line's `templates` | the class | `Full(Templates(n))` |
 | stored recipes and images | the tenant's byte quota (`quotas`) | the Hub's tenant | `Full(TenantBytes(n))` |
 | children, and each child's memory | the line's `children` and `memory_bytes`, and the tenant's group quota | the class and the tenant | `Full(Class(n))`, `Full(Tenant(n))` |

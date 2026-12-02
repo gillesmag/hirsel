@@ -616,6 +616,9 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         Stop(take c) => if let Some(i) = kid_index(a, c) {
             stop_kid(mut a.kids[i])
         },
+        SuspendServing(take c) => if let Some(i) = kid_index(a, c) {
+            stop_kid(mut a.kids[i])
+        },
         // A place task cannot be cut without its drain: a kill is the drain, which ends at
         // the place's own grace deadline (§14.9).
         Kill(take c) => if let Some(i) = kid_index(a, c) {

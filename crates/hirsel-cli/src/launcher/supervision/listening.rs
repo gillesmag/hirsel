@@ -52,6 +52,10 @@ impl Listening {
         self.selected = cut;
     }
 
+    pub(super) fn clear_selection(&mut self) {
+        self.selected_active = false;
+    }
+
     /// A connection waits in the backlog.
     pub(super) fn readable(&self) -> bool {
         self.socket

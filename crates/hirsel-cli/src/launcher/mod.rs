@@ -496,6 +496,7 @@ impl<I: Images> Launcher<I> {
             }
             Request::Start(launch) => self.start(launch),
             Request::SelectServing(child, cut) => self.supervisor.select_serving(&child, cut),
+            Request::SuspendServing(child) => self.supervisor.suspend_serving(&child),
             Request::Stop(child) => {
                 let sig = if matches!(child.role, Role::Install(_)) {
                     libc::SIGKILL

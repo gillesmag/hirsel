@@ -18,6 +18,8 @@ pub opaque type Policy: cross {
     place_publish_cpu_seconds: u64,
     place_publish_memory_bytes: u64,
     place_publish_wall_ms: u64,
+    place_publish_slots: u64,
+    place_image_bytes: u64,
     certs: bool,
     // `host.fleet.listen`: where the Fleet link helper listens, or None for no helper.
     fleet_listen: Option[String],
@@ -87,7 +89,7 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         "host.gc.publication_grace")?
     let places = match input.places {
         Some(v) => v,
-        None => PlacesSettings(key_bytes: None, seed_bytes: None, publish: None),
+        None => PlacesSettings(key_bytes: None, seed_bytes: None, image_bytes: None, publish: None),
     }
     let place_key_bytes = policy_number(places.key_bytes, DEFAULT_PLACE_KEY_BYTES, 4294967295u64,
         "host.places.key_bytes")?
@@ -95,7 +97,8 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         "host.places.seed_bytes")?
     let publish = match places.publish {
         Some(v) => v,
-        None => PlacesPublishSettings(cpu_seconds: None, memory_bytes: None, wall_ms: None),
+        None => PlacesPublishSettings(cpu_seconds: None, memory_bytes: None, wall_ms: None,
+            slots: None),
     }
     let place_publish_cpu_seconds = policy_number(publish.cpu_seconds,
         DEFAULT_PLACE_PUBLISH_CPU_SECONDS, all / 1000000000, "host.places.publish.cpu_seconds")?
@@ -104,6 +107,10 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         "host.places.publish.memory_bytes")?
     let place_publish_wall_ms = policy_number(publish.wall_ms, DEFAULT_PLACE_PUBLISH_WALL_MS, all /
         1000000, "host.places.publish.wall_ms")?
+    let place_publish_slots = policy_number(publish.slots, DEFAULT_PLACE_PUBLISH_SLOTS,
+        LAUNCHER_ADMISSION_SLOTS - 1u64, "host.places.publish.slots")?
+    let place_image_bytes = policy_number(places.image_bytes, DEFAULT_PLACE_IMAGE_BYTES,
+        9223372036854775807u64, "host.places.image_bytes")?
     if backoff_first > max {
         return Error("host.restart.backoff_first exceeds host.restart.max")
     }
@@ -117,7 +124,8 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         source_bytes: source_bytes, manifest_bytes: manifest_bytes, reply_bytes: reply_bytes,
         workload_page, event_retention, event_page, interval_ns: interval * 1000000000,
         place_key_bytes, place_seed_bytes, place_publish_cpu_seconds, place_publish_memory_bytes,
-        place_publish_wall_ms, certs: match input.edge_keks {
+        place_publish_wall_ms, place_publish_slots, place_image_bytes,
+        certs: match input.edge_keks {
         Some(n) => n != 0,
         None => false,
     }, fleet_listen: match input.fleet {

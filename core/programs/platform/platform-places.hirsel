@@ -46,6 +46,9 @@ const PLACE_DENIED: u8 = 4u8
 
 const PLACE_UNAVAILABLE: u8 = 5u8
 
+// The largest PlacesAnswered header plus the template hash's and describe's wire fields.
+const PUBLISH_ANSWER_OVERHEAD: u64 = 97u64
+
 // A frame's reader: every field is inside the frame, or the frame is refused.
 type PlaceCursor {
     at: u64,
@@ -173,6 +176,8 @@ fn place_refused(why: PlaceRefused) -> Bytes {
         PlaceFull(SeedBytes(n)) => (3u8, int.widen(n)),
         PlaceConflict => return place_tag(PLACE_CONFLICT),
         PlaceGone => return place_tag(PLACE_GONE),
+        PlaceDenied => return place_tag(PLACE_DENIED),
+        PlaceUnpublished => return place_tag(6u8),
         PlaceUnavailable(_) => return place_tag(PLACE_UNAVAILABLE),
     }
     let mut out = place_tag(PLACE_FULL)
@@ -201,25 +206,27 @@ fn place_denied(why: String) -> Bytes {
 // The reply to `f` for `class`, with each launcher request the catalog decided pushed to
 // `out`. `origin` is the Front origin every `Reach.base` starts with. A seed request
 // answers `Denied`: a Hub holds no seed (a class child's is answered by `places_asked`).
-// Every class here is fixed (launch.md "Open classes"): `publish` answers `Denied("the
-// class is not open")`, and `upgrade` and every operation through `places.on` answer
-// `Denied`.
+// The harness routes fixed classes here. A launcher publish is an asynchronous host
+// admission and keeps its caller's identity until the final reply.
 pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, mut out: List[
     launcher.Request]) -> Bytes waits {
-    if let AskPublish(_) = f.ask {
-        return place_denied("the class is not open")
-    }
     if f.template != None {
-        return place_tag(PLACE_DENIED)
+        let Ok(Some(row)) = class_catalog_row(h, class) else {
+            return place_unavailable()
+        }
+        if !is_open(row.template) {
+            return place_tag(PLACE_DENIED)
+        }
     }
     match f.ask {
         AskKeyed(key, what) => {
             if !in_scope(key, f.scope) {
                 return place_tag(PLACE_DENIED)
             }
-            place_keyed(mut h, class, origin, key, what, mut out)
+            place_keyed(mut h, class, origin, key, what, f.template, mut out)
         },
-        AskList(after, limit) => place_listing(h, class, origin, clone(after), limit, f.scope),
+        AskList(after, limit) => place_listing(h, class, origin, clone(after), limit, f.scope,
+            f.template),
         AskSeed => place_tag(PLACE_DENIED),
         AskPublish(_) => place_denied("the class is not open"),
         AskUnknown => place_tag(PLACE_DENIED),
@@ -228,23 +235,26 @@ pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, m
 
 // The reply to an ask of the child `key` names, which the caller found in the frame's scope.
 fn place_keyed(mut h: Host, class: ClassId, origin: String, key: Bytes, what: KeyedAsk,
-    mut out: List[launcher.Request]) -> Bytes waits {
+    template: Option[Bytes], mut out: List[launcher.Request]) -> Bytes waits {
     match what {
-        KeyEnsure(seed) => match place_ensure(mut h, class, key, seed) {
-            Ok((got, take requests)) => {
-                for take r in take requests {
-                    list.push(mut out, take r)
-                }
-                let (created, key_of): (u8, String) = match got {
-                    PlaceCreated(k) => (1u8, string.from(k)),
-                    PlaceExists(k) => (0u8, string.from(k)),
-                }
-                let mut body = place_tag(PLACE_OK)
-                list.push(mut body, created)
-                put_reach(mut body, origin, key_of)
-                body
-            },
-            Error(why) => place_refused(why),
+        KeyEnsure(seed) => {
+            let ensured_place = place_ensure_turn(mut h, class, key, seed, template)
+            match place_turned(mut h, take ensured_place) {
+                Ok((got, take requests)) => {
+                    for take r in take requests {
+                        list.push(mut out, take r)
+                    }
+                    let (created, key_of): (u8, String) = match got {
+                        PlaceCreated(k) => (1u8, string.from(k)),
+                        PlaceExists(k) => (0u8, string.from(k)),
+                    }
+                    let mut body = place_tag(PLACE_OK)
+                    list.push(mut body, created)
+                    put_reach(mut body, origin, key_of)
+                    body
+                },
+                Error(why) => place_refused(why),
+            }
         },
         KeyRemove => match place_remove(mut h, class, key) {
             Ok(take requests) => {
@@ -261,7 +271,15 @@ fn place_keyed(mut h: Host, class: ClassId, origin: String, key: Bytes, what: Ke
 
 // Up to `limit` children in scope after `after`, in ascending PlaceKey order.
 fn place_listing(h: Host, class: ClassId, origin: String, take after: Option[String], limit: u64,
-    scope: List[Bytes]) -> Bytes waits {
+    scope: List[Bytes], template: Option[Bytes]) -> Bytes waits {
+    if let Some(recipe) = view template {
+        let Ok(Some(row)) = class_catalog_row(h, class) else {
+            return place_unavailable()
+        }
+        if is_none(held_template(row, recipe)) {
+            return place_tag(6u8)
+        }
+    }
     let mut found: List[PlaceChild] = list.new()
     let mut from = take after
     let page: u32 = 256u32
@@ -273,7 +291,8 @@ fn place_listing(h: Host, class: ClassId, origin: String, take after: Option[Str
         let short = list.len(children) < int.widen(page)
         for child in children {
             from = Some(string.from(child.place))
-            if list.len(found) < limit && in_scope(child.key, scope) {
+            if list.len(found) < limit && in_scope(child.key, scope) && (is_none(template) ||
+                child.template == template) {
                 list.push(mut found, clone(child))
             }
         }
@@ -311,7 +330,14 @@ fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, frame: By
             c.group.incarnation => child_seed(h, c.group.name, clone(row.class)),
         (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {
             let class = ClassId(hub: string.from(c.group.name), param: string.from(param))
-            place_serve(mut h, class, front_origin(row), f, mut out)
+            if let AskPublish(raw) = f.ask {
+                let Some(take reply) = publish_ask(mut h, class, row, c, n, raw, mut out) else {
+                    return
+                }
+                take reply
+            } else {
+                place_serve(mut h, class, front_origin(row), f, mut out)
+            }
         },
         _ => place_unavailable(),
     }
@@ -350,4 +376,616 @@ pub fn harness_seed(mut h: Host, take class: ClassId, key: Bytes, seed: Bytes) -
         Error(why) => return place_refused(why),
     }
     child_seed(h, place, Some(take class))
+}
+
+// A held template is catalog authority for a child. The launcher reserves the
+// assembly until the transaction that charges and records this row is durable.
+type HeldTemplate: codec + send {
+    recipe: Bytes,
+    assembly: Bytes,
+    source: Bytes,
+    grants: List[String],
+    roots: List[Bytes],
+    gate: launcher.Green,
+    image_bytes: u64,
+    recipe_bytes: u64,
+    describe: Bytes,
+    used: u64
+}
+
+type PublishCaller {
+    child: launcher.Child,
+    number: u64
+}
+
+type PublishStage = Checking | Building(HeldTemplate)
+
+type OpenPublish {
+    class: ClassId,
+    attempt: launcher.Attempt,
+    incarnation: u64,
+    line: Bytes,
+    secret: Bytes,
+    tree: Bytes,
+    stage: PublishStage,
+    calls: List[PublishCaller],
+    deadline: u64
+}
+
+fn publish_text(tag: u8, why: String) -> Bytes {
+    let mut out = place_tag(tag)
+    put_place_bytes(mut out, string.as_bytes(why))
+    out
+}
+
+fn publish_full(kind: u8, maximum: u64) -> Bytes {
+    let mut out = place_tag(PLACE_FULL)
+    list.push(mut out, kind)
+    list.put_word_le(mut out, maximum)
+    out
+}
+
+fn publish_reply(row: HeldTemplate) -> Bytes {
+    let mut out = place_tag(PLACE_OK)
+    put_place_bytes(mut out, row.recipe)
+    put_place_bytes(mut out, row.describe)
+    out
+}
+
+fn publish_failure(why: launcher.Failure) -> Bytes {
+    match why {
+        Denied(text) => place_denied(text),
+        Invalid(text) => publish_text(9u8, text),
+        Unassembled(text) => publish_text(9u8, text),
+        Uncompiled(text) => publish_text(7u8, text),
+        Limited(_, CpuLimit(_), _) => publish_full(10u8, 0u64),
+        Limited(_, MemoryLimit(n), _) => publish_full(8u8, n),
+        Limited(_, WallLimit(_), _) => publish_full(11u8, 0u64),
+        Red(rows) => {
+            let mut out = place_tag(8u8)
+            list.put_word_le(mut out, list.len(rows))
+            for row in rows {
+                put_place_bytes(mut out, string.as_bytes(row))
+            }
+            out
+        },
+        GateLost(_) => place_unavailable(),
+        Pack7(i, symbol, kind) => place_denied("PACK-7 import row \(i): \(symbol) (\(kind))"),
+        ImageFull(n) => publish_full(6u8, n),
+        AdmissionBusy => place_tag(10u8),
+    }
+}
+
+fn publish_tree(raw: Bytes, policy: Policy, allowed: List[String]) -> Result[launcher.Tree, Bytes] {
+    let invalid = "malformed publish tree"
+    let mut cursor = PlaceCursor(at: 0u64, ok: true)
+    let package = string.from_utf8(place_field(raw, mut cursor)) ?=> |_| publish_text(9u8, invalid)
+    let n_grants = place_word(raw, mut cursor)
+    let mut grants: List[String] = list.new()
+    for _ in 0u64 .. n_grants {
+        let grant = string.from_utf8(place_field(raw, mut cursor)) ?=> |_| publish_text(9u8,
+            invalid)
+        if !cursor.ok {
+            return Error(publish_text(9u8, invalid))
+        }
+        if !list.any(allowed, fn(line: String) -> bool {
+            line == grant
+        }) {
+            return Error(place_denied(grant))
+        }
+        list.push(mut grants, take grant)
+    }
+    let n_files = place_word(raw, mut cursor)
+    let mut files: List[places.TreeFile] = list.new()
+    let mut content_bytes = 0u64
+    for _ in 0u64 .. n_files {
+        let path = string.from_utf8(place_field(raw, mut cursor)) ?=> |_| publish_text(9u8, invalid)
+        let content = place_field(raw, mut cursor)
+        if !cursor.ok {
+            return Error(publish_text(9u8, invalid))
+        }
+        content_bytes += list.len(content)
+        if content_bytes > policy.source_bytes {
+            return Error(publish_full(5u8, policy.source_bytes))
+        }
+        list.push(mut files, places.TreeFile(path: take path, content: take content))
+    }
+    if !cursor.ok || cursor.at != list.len(raw) {
+        return Error(publish_text(9u8, invalid))
+    }
+    if list.len(raw) > policy.source_bytes + policy.manifest_bytes {
+        return Error(publish_text(9u8, "source tree: over its byte limit"))
+    }
+    Ok(launcher.Tree(package: take package, grants: take grants, dirs: list.new(),
+        files: take files, required_entries: list.new()))
+}
+
+fn class_catalog_row(h: Host, class: ClassId) -> Result[Option[ClassRow], Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    st(store.get(reader, store.snapshot(h.db), h.t.classes, class))
+}
+
+fn same_class(a: ClassId, b: ClassId) -> bool {
+    a.hub == b.hub && a.param == b.param
+}
+
+fn open_line_bytes(class: ClassId, row: ClassRow) -> Bytes {
+    let codec: std.codec.Codec[operator.ClassLine] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut encoded, row_line(class.param, row)))
+    encoded
+}
+
+fn publish_attempt(h: Host, a: launcher.Attempt) -> Option[u64] {
+    for i in 0u64 .. list.len(h.publishes) {
+        if same_attempt(h.publishes[i].attempt, a) {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn publish_for(h: Host, class: ClassId) -> Option[u64] {
+    for i in 0u64 .. list.len(h.publishes) {
+        if same_class(h.publishes[i].class, class) {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn publish_finish(mut h: Host, at: u64, reply: Bytes, mut out: List[launcher.Request]) {
+    let row: OpenPublish = clone(h.publishes[at])
+    let Some(take tail) = list.pop(mut h.publishes) else {
+        fail("missing publish attempt")
+    }
+    if at < list.len(h.publishes) {
+        h.publishes[at] = take tail
+    }
+    list.push(mut out, Release(row.attempt))
+    for call in row.calls {
+        list.push(mut out, PlacesAnswered(clone(call.child), call.number, clone(reply)))
+    }
+}
+
+fn publish_expire(mut h: Host, now: u64, mut out: List[launcher.Request]) {
+    let mut i = 0u64
+    while i < list.len(h.publishes) {
+        if h.publishes[i].deadline <= now {
+            publish_finish(mut h, i, publish_full(11u8, 0u64), mut out)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+fn held_template(row: ClassRow, recipe: Bytes) -> Option[u64] {
+    for i in 0u64 .. list.len(row.published) {
+        if row.published[i].recipe == recipe {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn template_touch(mut row: ClassRow, at: u64) {
+    row.template_clock += 1u64
+    row.published[at].used = row.template_clock
+}
+
+fn template_allowed(template: HeldTemplate, grants: List[String], roots: List[Bytes]) -> bool {
+    list.all(template.grants, fn(g: String) -> bool {
+        list.any(grants, fn(allowed: String) -> bool {
+            g == allowed
+        })
+    }) && list.all(template.roots, fn(root: Bytes) -> bool {
+        list.any(roots, fn(allowed: Bytes) -> bool {
+            root == allowed
+        })
+    })
+}
+
+fn publish_stop(why: Refused) -> Bytes {
+    match why {
+        Full(Templates(n)) => publish_full(4u8, int.widen(n)),
+        Full(TenantStorage(n)) => publish_full(9u8, n),
+        Full(DeployRate) => publish_full(12u8, 0u64),
+        Busy(_) => place_tag(10u8),
+        Denied(detail) => place_denied(detail),
+        _ => place_unavailable(),
+    }
+}
+
+fn charge_publish(mut h: Host, tenant: String) -> Result[(), Refused] waits {
+    let now = h.observed_ms
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(tenant), store.copy_env(now)),
+            fn(mut tx, env) -> Result[(), Refused] {
+            let Some(q) = quota_of(tx, env.0, env.1)? else {
+                return Ok(())
+            }
+            let Some(rate) = q.deploy_rate else {
+                return Ok(())
+            }
+            let mut u = usage_of(tx, env.0, env.1)?
+            if env.2 >= u.publish_until_ms {
+                u.publish_until_ms = int.saturating_add(env.2, rate.window_ms)
+                u.publish_calls = 0u64
+            }
+            if u.publish_calls >= rate.calls {
+                return Error(Full(DeployRate))
+            }
+            u.publish_calls += 1u64
+            st(store.put(mut tx, env.0 .usage, env.1, u))
+        })
+    }
+    decided(mut h, take made)
+}
+
+fn cached_publication(mut h: Host, class: ClassId, row: ClassRow, tree: Bytes) -> Result[Option[
+    Bytes], Refused] waits {
+    for i in 0u64 .. list.len(row.published) {
+        let template = row.published[i]
+        if template.source != tree || template.gate.toolchain != h.toolchain {
+            continue
+        }
+        let reply = publish_reply(template)
+        let mut saved: ClassRow = clone(row)
+        template_touch(mut saved, i)
+        let made = {
+            let t = view h.t
+            store.run(mut h.db, None, (store.copy_env(t), store.copy_env(class), store.copy_env(
+                saved)), fn(mut tx, env) -> Result[(), Refused] {
+                st(store.put(mut tx, env.0 .classes, env.1, clone(env.2)))
+            })
+        }
+        decided(mut h, take made)?
+        return Ok(Some(take reply))
+    }
+    Ok(None)
+}
+
+fn publish_ask(mut h: Host, class: ClassId, hub: GroupRow, child: launcher.Child, n: u64,
+    raw: Bytes, mut out: List[launcher.Request]) -> Option[Bytes] waits {
+    let Ok(Some(row)) = class_catalog_row(h, class) else {
+        return Some(place_unavailable())
+    }
+    let OpenTemplate(line) = view row.template else {
+        return Some(place_denied("the class is not open"))
+    }
+    if !is_none(row.ending) || !is_none(hub.retiring) {
+        return Some(place_denied("the class is ending"))
+    }
+    let tree = match publish_tree(raw, h.policy, row.grants) {
+        Ok(tree) => tree,
+        Error(take why) => return Some(take why),
+    }
+    let hash = digest_of(raw)
+    match cached_publication(mut h, class, row, hash) {
+        Ok(Some(take reply)) => return Some(take reply),
+        Error(why) => return Some(publish_stop(why)),
+        Ok(None) => (),
+    }
+    if let Some(i) = publish_for(h, class) {
+        {
+            let flight = view h.publishes[i]
+            if flight.tree != hash || flight.secret != row.secret {
+                return Some(place_tag(10u8))
+            }
+        }
+        list.push(mut h.publishes[i].calls, PublishCaller(child: clone(child), number: n))
+        return None
+    }
+    if line.templates == 0u32 {
+        return Some(publish_full(4u8, 0u64))
+    }
+    if list.len(h.publishes) >= h.policy.place_publish_slots {
+        return Some(place_tag(10u8))
+    }
+    let mut encoded: Bytes = list.new()
+    let codec: std.codec.Codec[launcher.Tree] = std.codec.of()
+    if let Error(_) = std.codec.encode(codec, mut encoded, tree) {
+        return Some(publish_text(9u8, "source does not encode as a launcher tree"))
+    }
+    let Some(deadline) = int.checked_add(h.observed_ms, h.policy.admission_ms) else {
+        return Some(place_unavailable())
+    }
+    if let Error(why) = charge_publish(mut h, hub.tenant) {
+        return Some(publish_stop(why))
+    }
+    let attempt = launcher.Attempt(hi: h.node.incarnation, lo: h.next_publish)
+    h.next_publish += 1u64
+    let mut calls: List[PublishCaller] = list.new()
+    list.push(mut calls, PublishCaller(child: clone(child), number: n))
+    list.push(mut h.publishes, OpenPublish(class: clone(class), attempt: attempt,
+        incarnation: hub.incarnation, line: open_line_bytes(class, row), secret: clone(row.secret),
+        tree: hash, stage: Checking, calls: take calls, deadline: deadline))
+    let limits = launcher.PublishLimits(cpu_seconds: h.policy.place_publish_cpu_seconds,
+        memory_bytes: h.policy.place_publish_memory_bytes, wall_ms: h.policy.place_publish_wall_ms)
+    list.push(mut out, Admit(clone(child.group), attempt, HubSource(take encoded,
+        h.policy.place_image_bytes), launcher.Approvals(recording: false, foreign: list.new(),
+        exec: list.new(), workdir: string.from(hub.workdir), old: None, packages: clone(
+        line.package_roots), publish: Some(limits)), deadline))
+    None
+}
+
+fn checked_publish_row(h: Host, p: OpenPublish) -> Option[(GroupRow, ClassRow)] waits {
+    let Ok(Some(hub)) = group_row(h, p.class.hub) else {
+        return None
+    }
+    let Ok(Some(row)) = class_catalog_row(h, p.class) else {
+        return None
+    }
+    if hub.incarnation != p.incarnation || !is_none(hub.retiring) || !is_none(row.ending) ||
+        row.secret != p.secret || p.line != open_line_bytes(p.class, row) {
+        return None
+    }
+    Some((hub, row))
+}
+
+fn publish_admitted(mut h: Host, a: launcher.Attempt, recipe: Bytes, summary: launcher.Summary,
+    roots: List[Bytes], mut out: List[launcher.Request]) waits {
+    let Some(i) = publish_attempt(h, a) else {
+        return
+    }
+    let p: OpenPublish = clone(h.publishes[i])
+    if h.observed_ms >= p.deadline {
+        publish_finish(mut h, i, publish_full(11u8, 0u64), mut out)
+        return
+    }
+    let Checking = view p.stage else {
+        return
+    }
+    let Some((_, row)) = checked_publish_row(h, p) else {
+        publish_finish(mut h, i, place_denied("the class line changed"), mut out)
+        return
+    }
+    if let Some(n) = row.memory {
+        if summary.root_limit > n {
+            publish_finish(mut h, i, publish_full(7u8, n), mut out)
+            return
+        }
+    }
+    let Some(gate) = view summary.gate else {
+        publish_finish(mut h, i, place_unavailable(), mut out)
+        return
+    }
+    if gate.root != recipe || gate.toolchain != h.toolchain {
+        publish_finish(mut h, i, place_unavailable(), mut out)
+        return
+    }
+    let OpenTemplate(line) = view row.template else {
+        publish_finish(mut h, i, place_denied("the class is not open"), mut out)
+        return
+    }
+    let held = HeldTemplate(recipe: clone(recipe), assembly: list.new(), source: clone(p.tree),
+        grants: clone(summary.grants.added), roots: clone(roots), gate: clone(gate),
+        image_bytes: 0u64, recipe_bytes: 0u64, describe: list.new(), used: 0u64)
+    if !template_allowed(held, row.grants, line.package_roots) {
+        publish_finish(mut h, i, place_denied("the template exceeds the class line"), mut out)
+        return
+    }
+    h.publishes[i].stage = Building(take held)
+    list.push(mut out, Assemble(a))
+}
+
+fn template_evictable(tx: store.Tx, t: Tables, class: ClassId, row: ClassRow) -> Result[Option[u64],
+    Refused] {
+    let mut claimed: Map[Bytes, ()] = map.new()
+    let mut groups = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
+    while let Some((_, g)) = st(store.next_in(tx, mut groups))? {
+        if let Some(owner) = view g.class {
+            let Some(recipe) = view g.class_template else {
+                continue
+            }
+            if same_class(owner, class) {
+                map.insert(mut claimed, clone(recipe), ())
+            }
+        }
+    }
+    let mut oldest: Option[u64] = None
+    for i in 0u64 .. list.len(row.published) {
+        if let None = map.get(claimed, row.published[i].recipe) {
+            if let Some(prior) = oldest {
+                if row.published[prior].used <= row.published[i].used {
+                    continue
+                }
+            }
+            oldest = Some(i)
+        }
+    }
+    Ok(oldest)
+}
+
+fn publish_record(mut tx: store.Tx, t: Tables, class: ClassId, tenant: String, take row: ClassRow,
+    take candidate: HeldTemplate) -> Result[Bytes, Refused] {
+    let mut updated = take row
+    let slots = match view updated.template {
+        OpenTemplate(line) => line.templates,
+        FixedTemplate(_) => return Error(Denied("the class is not open")),
+    }
+    if let Some(at) = held_template(updated, candidate.recipe) {
+        template_touch(mut updated, at)
+        let reply = publish_reply(updated.published[at])
+        st(store.put(mut tx, t.classes, class, take updated))?
+        return Ok(take reply)
+    }
+    let added = take candidate
+    let mut u = usage_of(tx, t, tenant)?
+    if list.len(updated.published) >= int.widen(slots) {
+        let Some(at) = template_evictable(tx, t, class, updated)? else {
+            return Error(Full(Templates(slots)))
+        }
+        u.template_bytes -= updated.published[at].image_bytes + updated.published[at].recipe_bytes
+        updated.published[at] = take added
+        template_touch(mut updated, at)
+        return commit_template(mut tx, t, class, tenant, take updated, u, at)
+    }
+    list.push(mut updated.published, take added)
+    let at = list.len(updated.published) - 1u64
+    template_touch(mut updated, at)
+    commit_template(mut tx, t, class, tenant, take updated, u, at)
+}
+
+fn commit_template(mut tx: store.Tx, t: Tables, class: ClassId, tenant: String, take row: ClassRow,
+    take usage: Usage, at: u64) -> Result[Bytes, Refused] {
+    let mut u = take usage
+    let quota = quota_of(tx, t, tenant)?
+    let maximum = match quota {
+        Some(Quota(template_bytes: Some(n), ..)) => n,
+        _ => 18446744073709551615u64,
+    }
+    let charge = row.published[at].image_bytes + row.published[at].recipe_bytes
+    let Some(n) = int.checked_add(u.template_bytes, charge) else {
+        return Error(Full(TenantStorage(maximum)))
+    }
+    if n > maximum {
+        return Error(Full(TenantStorage(maximum)))
+    }
+    u.template_bytes = n
+    let reply = publish_reply(row.published[at])
+    st(store.put(mut tx, t.usage, tenant, take u))?
+    st(store.put(mut tx, t.classes, class, take row))?
+    Ok(take reply)
+}
+
+fn publish_assembled(mut h: Host, a: launcher.Attempt, assembly: Bytes, image_bytes: u64,
+    recipe_bytes: u64, describe: Bytes, mut out: List[launcher.Request]) waits {
+    let Some(i) = publish_attempt(h, a) else {
+        return
+    }
+    let p: OpenPublish = clone(h.publishes[i])
+    if h.observed_ms >= p.deadline {
+        publish_finish(mut h, i, publish_full(11u8, 0u64), mut out)
+        return
+    }
+    let Building(row) = view p.stage else {
+        return
+    }
+    let Some((hub, class_row)) = checked_publish_row(h, h.publishes[i]) else {
+        publish_finish(mut h, i, place_denied("the class line changed"), mut out)
+        return
+    }
+    if let Error(_) = runner.decode_description(describe) {
+        publish_finish(mut h, i, publish_text(9u8, "the template's answer is not a Describe"),
+            mut out)
+        return
+    }
+    for call in p.calls {
+        if list.len(describe) + string.byte_len(call.child.group.name) + PUBLISH_ANSWER_OVERHEAD >
+            launcher.MAX_FRAME {
+            publish_finish(mut h, i, publish_text(9u8, "Describe exceeds the places frame"),
+                mut out)
+            return
+        }
+    }
+    let mut saved: HeldTemplate = clone(row)
+    saved.assembly = clone(assembly)
+    saved.image_bytes = image_bytes
+    saved.recipe_bytes = recipe_bytes
+    saved.describe = clone(describe)
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(p.class), store.copy_env(
+            hub.tenant), store.copy_env(class_row), store.copy_env(saved)), fn(mut tx, env) ->
+            Result[Bytes, Refused] {
+            publish_record(mut tx, env.0, env.1, env.2, clone(env.3), clone(env.4))
+        })
+    }
+    let reply = match decided(mut h, take made) {
+        Ok(take body) => take body,
+        Error(why) => publish_stop(why),
+    }
+    publish_finish(mut h, i, reply, mut out)
+}
+
+fn template_release_bytes(mut tx: store.Tx, t: Tables, tenant: String, removed: List[
+    HeldTemplate]) -> Result[(), Refused] {
+    if list.len(removed) == 0u64 {
+        return Ok(())
+    }
+    let mut used = usage_of(tx, t, tenant)?
+    for item in removed {
+        used.template_bytes -= item.image_bytes + item.recipe_bytes
+    }
+    st(store.put(mut tx, t.usage, tenant, take used))
+}
+
+fn class_keep_templates(mut tx: store.Tx, t: Tables, class: ClassId, tenant: String, old: ClassRow,
+    mut row: ClassRow) -> Result[(), Refused] {
+    let OpenTemplate(line) = view row.template else {
+        return Ok(())
+    }
+    let mut removed: List[HeldTemplate] = list.new()
+    for template in old.published {
+        if template_allowed(template, row.grants, line.package_roots) {
+            list.push(mut row.published, clone(template))
+        } else {
+            list.push(mut removed, clone(template))
+        }
+    }
+    while list.len(row.published) > int.widen(line.templates) {
+        let Some(at) = template_evictable(tx, t, class, row)? else {
+            return Error(Full(Templates(line.templates)))
+        }
+        let Some(take tail) = list.pop(mut row.published) else {
+            fail("empty template cache")
+        }
+        if at < list.len(row.published) {
+            list.push(mut removed, clone(row.published[at]))
+            row.published[at] = take tail
+        } else {
+            list.push(mut removed, take tail)
+        }
+    }
+    template_release_bytes(mut tx, t, tenant, removed)
+}
+
+pub fn set_publish_toolchain(mut h: Host, take identity: Bytes) {
+    h.toolchain = take identity
+}
+
+fn open_child_runnable(h: Host, child: GroupRow) -> Result[bool, Refused] waits {
+    let Some(recipe) = view child.class_template else {
+        return Ok(true)
+    }
+    let Some(class) = view child.class else {
+        return Ok(false)
+    }
+    let Some(row) = class_catalog_row(h, class)? else {
+        return Ok(false)
+    }
+    Ok(is_none(row.ending) && !is_none(held_template(row, recipe)))
+}
+
+fn stop_revoked_open_children(h: Host, hub: Option[String], mut out: List[launcher.Request]) waits {
+    for (name, state) in h.vol {
+        let Some(run) = view state.run else {
+            continue
+        }
+        let Ok(Some(row)) = group_row(h, name) else {
+            continue
+        }
+        let Some(class) = view row.class else {
+            continue
+        }
+        if !is_none(hub) && hub != Some(string.from(class.hub)) {
+            continue
+        }
+        if let Ok(true) = open_child_runnable(h, row) {
+            continue
+        }
+        list.push(mut out, SuspendServing(child_of(name, row.incarnation, run.gen)))
+    }
+}
+
+fn due_template_held(h: Host, name: String) -> bool waits {
+    match group_row(h, name) {
+        Ok(Some(group)) => match open_child_runnable(h, group) {
+            Ok(held) => held,
+            Error(_) => false,
+        },
+        _ => false,
+    }
 }

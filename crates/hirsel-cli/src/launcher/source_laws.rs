@@ -49,15 +49,15 @@ fn source_tree_byte_and_content_limits_are_exact() {
     };
     let mut policy = crate::launch_settings::HostPolicy::default();
     policy.source_bytes = 17;
-    assert!(super::admit::source(&content_tree(17), false, policy.into()).is_ok());
+    assert!(super::admit::source(&content_tree(17), false, None, policy.into()).is_ok());
     assert!(
-        matches!(super::admit::source(&content_tree(18), false, policy.into()),
+        matches!(super::admit::source(&content_tree(18), false, None, policy.into()),
         Err(Failure::Invalid(text)) if text.contains("content limit"))
     );
     let mut short = content_tree(17);
     short.pop();
     assert!(matches!(
-        super::admit::source(&short, false, policy.into()),
+        super::admit::source(&short, false, None, policy.into()),
         Err(Failure::Invalid(_))
     ));
     let pipe_limits = PublishLimits {
@@ -87,14 +87,14 @@ fn source_tree_byte_and_content_limits_are_exact() {
     let over_tree = padded_tree((5 << 20) + 1);
     assert_eq!(exact_tree.len(), 5 << 20);
     assert_eq!(over_tree.len(), (5 << 20) + 1);
-    assert!(super::admit::source(&exact_tree, false, bounds).is_ok());
+    assert!(super::admit::source(&exact_tree, false, None, bounds).is_ok());
     assert!(matches!(
-        super::admit::source(&over_tree, false, bounds),
+        super::admit::source(&over_tree, false, None, bounds),
         Err(Failure::Invalid(text)) if text == "source tree: over its byte limit"
     ));
-    assert!(super::admit::source(&content_tree(4 << 20), false, bounds).is_ok());
+    assert!(super::admit::source(&content_tree(4 << 20), false, None, bounds).is_ok());
     assert!(matches!(
-        super::admit::source(&content_tree((4 << 20) + 1), false, bounds),
+        super::admit::source(&content_tree((4 << 20) + 1), false, None, bounds),
         Err(Failure::Invalid(text)) if text == "source tree: its files are over the content limit"
     ));
 }
@@ -798,9 +798,12 @@ fn source_links_only_its_groups_package_roots() {
             if text.contains("fixture.test/json@1") && text.contains(&root(0xab))),
         "a root outside the group's list was linked"
     );
-    assert_eq!(allowed(&pinned, &[[0xcd; 32], [0xab; 32]]), Ok(()));
+    assert_eq!(
+        allowed(&pinned, &[[0xcd; 32], [0xab; 32]]),
+        Ok(vec![[0xab; 32]])
+    );
     let unpinned = tree("# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n");
-    assert_eq!(allowed(&unpinned, &[]), Ok(()));
+    assert_eq!(allowed(&unpinned, &[]), Ok(Vec::new()));
     assert!(
         matches!(
             allowed(&tree("version = 1\n"), &[]),

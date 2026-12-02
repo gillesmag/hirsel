@@ -34,6 +34,7 @@ pub type PlacesPublishSettings: cross {
     cpu_seconds: Option[u64],
     memory_bytes: Option[u64],
     wall_ms: Option[u64],
+    slots: Option[u64],
 }
 
 // `host.places.key_bytes`, `host.places.seed_bytes` and `host.places.publish.*`
@@ -41,6 +42,7 @@ pub type PlacesPublishSettings: cross {
 pub type PlacesSettings: cross {
     key_bytes: Option[u64],
     seed_bytes: Option[u64],
+    image_bytes: Option[u64],
     publish: Option[PlacesPublishSettings],
 }
 
@@ -88,6 +90,12 @@ pub const DEFAULT_EVENT_PAGE: u64 = 64
 pub const DEFAULT_PLACE_KEY_BYTES: u64 = 256
 
 pub const DEFAULT_PLACE_SEED_BYTES: u64 = 65536
+
+pub const LAUNCHER_ADMISSION_SLOTS: u64 = 4
+
+pub const DEFAULT_PLACE_PUBLISH_SLOTS: u64 = 3
+
+pub const DEFAULT_PLACE_IMAGE_BYTES: u64 = 67108864
 
 pub const DEFAULT_PLACE_PUBLISH_CPU_SECONDS: u64 = 120
 

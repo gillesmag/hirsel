@@ -212,6 +212,8 @@ fn failure_class(why: launcher.Failure) -> operator.Class {
         Red(_) => RedClass,
         GateLost(_) => BusyClass,
         Pack7(_, _, _) => DeniedClass,
+        ImageFull(_) => FullClass,
+        AdmissionBusy => BusyClass,
     }
 }
 
@@ -232,7 +234,9 @@ fn failure_text(why: launcher.Failure) -> String {
             }
             text
         },
-        GateLost(w) => string.from(w),
+        ImageFull(n) => "image exceeds \(n) bytes",
+        AdmissionBusy => "every admission slot runs",
+        GateLost(text) => string.from(text),
         Pack7(row, sym, cls) => {
             let mut text = string.from("PACK-7: serving pool refuses import row ")
             string.push_u64(mut text, int.widen(row))

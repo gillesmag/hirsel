@@ -607,6 +607,10 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
     }
     let name = string.from(c.group.name)
     if let PlaceOpened(ready) = reply {
+        if !due_template_held(h, name) {
+            list.push(mut out, SuspendServing(clone(c)))
+            return
+        }
         let is_current = run_gen(h, name) == Some(gen)
         let candidate = cut_of(h, name)
         let is_candidate = match candidate {
@@ -784,6 +788,9 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
     }
     sync_edge_routes(mut h, true, mut out)
     h.collecting = Unfenced
+    while list.len(h.publishes) != 0u64 {
+        publish_finish(mut h, 0u64, place_unavailable(), mut out)
+    }
     let mut names: List[String] = list.new()
     for (name, _) in h.vol {
         list.push(mut names, string.from(name))
@@ -803,7 +810,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
     let mut ends: List[(launcher.Child, launcher.End, bool)] = list.new()
     for s in children {
         let c = s.child
-        let Some(_) = current(h, c) else {
+        let Some(group) = current(h, c) else {
             stop_or_ack(c, s.phase, mut out);
             continue
         }
@@ -844,7 +851,15 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
                 },
                 None => false,
             }
-            if committed || s.store_accepted {
+            let routable = match open_child_runnable(h, group) {
+                Ok(permitted) => permitted,
+                Error(_) => false,
+            }
+            if !routable {
+                if let Started = s.phase {
+                    list.push(mut out, SuspendServing(clone(c)))
+                }
+            } else if committed || s.store_accepted {
                 if let Started = s.phase {
                     list.push(mut out, SelectServing(clone(c), gen))
                 }

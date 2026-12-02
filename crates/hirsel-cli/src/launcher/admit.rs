@@ -171,11 +171,13 @@ pub(super) enum Note {
         root: Vec<u8>,
         summary: Summary,
         display: String,
+        hub_roots: Option<Vec<[u8; 32]>>,
     },
     Assembled {
         id: u64,
         attempt: Attempt,
         recovered: Option<Vec<u8>>,
+        hub_image: Option<open_publish::Image>,
         key: [u8; 32],
         digest: Vec<u8>,
         fetch: u64,
@@ -187,7 +189,7 @@ pub(super) enum Note {
 /// Where the worker's recipe comes from.
 enum Local {
     Publication(ContentHash),
-    Tree(Tree, Option<[u8; 32]>),
+    Tree(Tree, Option<[u8; 32]>, Option<u64>),
     Recovered(crate::operator::Recovery),
 }
 pub(super) enum Source {
@@ -198,7 +200,7 @@ pub(super) enum Source {
     Publication(ContentHash),
     /// The worker publishes this source into the code store, which then sends it. With
     /// the tree's digest, the law gate runs on it first.
-    Tree(Tree, Option<[u8; 32]>),
+    Tree(Tree, Option<[u8; 32]>, Option<u64>),
 }
 
 #[cfg(test)]
@@ -211,15 +213,6 @@ pub(super) fn fixture_deadline_ms() -> u64 {
             .as_millis(),
     )
     .unwrap()
-}
-
-/// The source a submitted tree's codec `bytes` admit; a gated one carries the SHA-256 of
-/// the tree's manifest, the bytes the operator's Begin named it by, which a green gate names.
-pub(super) fn source(bytes: &[u8], gated: bool, limits: TreeLimits) -> Result<Source, Failure> {
-    use sha2::Digest as _;
-    let tree = submitted::tree(bytes, limits)?;
-    let digest = gated.then(|| sha2::Sha256::digest(tree.manifest()).into());
-    Ok(Source::Tree(tree, digest))
 }
 
 /// The loop's handle on one admitting attempt. Dropping it cancels the attempt: the worker
@@ -275,7 +268,11 @@ impl Worker {
             Source::Attested(root) => (Some(Conn::new(poll, ours)?), Some(root), None),
             Source::Publication(root) => (None, None, Some((Local::Publication(root), ours))),
             Source::Recovered(plan) => (None, None, Some((Local::Recovered(plan), ours))),
-            Source::Tree(tree, gate) => (None, None, Some((Local::Tree(tree, gate), ours))),
+            Source::Tree(tree, gate, image_bytes) => (
+                None,
+                None,
+                Some((Local::Tree(tree, gate, image_bytes), ours)),
+            ),
         };
         let cancelled = cancel.clone();
         std::thread::Builder::new()
@@ -283,6 +280,7 @@ impl Worker {
             .spawn(move || {
                 let mut green = None;
                 let mut recovered = None;
+                let mut hub = None;
                 let publication = match local {
                     None => None,
                     Some((Local::Recovered(plan), ours)) => {
@@ -302,7 +300,21 @@ impl Worker {
                         }
                     }
                     Some((Local::Publication(root), ours)) => Some((root, ours)),
-                    Some((Local::Tree(tree, gate), ours)) => {
+                    Some((Local::Tree(tree, gate, image_bytes), ours)) => {
+                        let roots = match lock_roots_allowed(&tree, &approvals.packages) {
+                            Ok(roots) => roots,
+                            Err(why) => return tell(Note::Failed(id, attempt, why)),
+                        };
+                        if let Some(image_bytes) = image_bytes {
+                            hub = Some(open_publish::Hub {
+                                requested: tree.grants.clone(),
+                                roots,
+                                image_bytes,
+                                limits: approvals.publish.unwrap_or(admission.publish_limits),
+                                cancel: &cancelled,
+                                deadline,
+                            });
+                        }
                         match publish(&admission, &tree, gate, &approvals, &cancelled, deadline) {
                             None => return,
                             Some(Ok((root, gated))) => {
@@ -328,6 +340,7 @@ impl Worker {
                     green,
                     &approvals,
                     &gone,
+                    hub,
                     deadline,
                     &tell,
                 );
@@ -457,6 +470,9 @@ pub(super) mod bounded;
 
 #[path = "gate.rs"]
 pub(crate) mod gate;
+#[path = "open_publish.rs"]
+mod open_publish;
+pub(super) use open_publish::source;
 
 #[path = "envelope.rs"]
 mod envelope;
@@ -503,9 +519,6 @@ fn publish(
         return unrun(&"the admission deadline passed");
     }
     let old = approvals.old.as_deref();
-    if let Err(outside) = lock_roots_allowed(tree, &approvals.packages) {
-        return Some(Err(outside));
-    }
     // The gate's authority check costs no compile, so it comes first.
     if gate.is_some()
         && let Err(denied) = gate::authority(tree)
@@ -680,6 +693,7 @@ fn work(
     green: Option<Green>,
     approvals: &Approvals,
     go: &mpsc::Receiver<()>,
+    hub: Option<open_publish::Hub<'_>>,
     deadline: Instant,
     tell: &impl Fn(Note),
 ) -> Option<Note> {
@@ -748,6 +762,11 @@ fn work(
         },
         Err(why) => return fail(why),
     };
+    if let Some(hub) = &hub
+        && let Err(why) = hub.check(admitted.release(), &summary.grants.added)
+    {
+        return fail(why);
+    }
     let mut display = deploy_foreign_lines(recipe, root);
     for audit in admitted.release().foreign_audits() {
         match serde_json::to_string(audit) {
@@ -772,6 +791,7 @@ fn work(
         root: root.0.to_vec(),
         summary,
         display,
+        hub_roots: hub.as_ref().map(|hub| hub.roots.clone()),
     });
     go.recv().ok()?;
     let build = Instant::now();
@@ -790,20 +810,26 @@ fn work(
             fetch,
             assembly: nanos(build),
             recovered: Some(proof),
+            hub_image: None,
         });
         return None;
     }
-    match assemble(ad, admitted, approvals.recording, |record| {
-        Note::Assembled {
+    match assemble(
+        ad,
+        admitted,
+        approvals.recording,
+        hub,
+        |record, hub_image| Note::Assembled {
             id,
             attempt,
             recovered: None,
+            hub_image,
             key: record.identity.0,
             digest: record.digest.0.to_vec(),
             fetch,
             assembly: nanos(build),
-        }
-    }) {
+        },
+    ) {
         Ok(note) => {
             tell(note.0);
             drop(note.1);
@@ -855,10 +881,12 @@ fn assemble<'a>(
     ad: &'a Admission,
     admitted: AdmittedRelease<'_, RuntimeRelease>,
     recording: bool,
-    note: impl FnOnce(&AssemblyRecord) -> Note,
+    hub: Option<open_publish::Hub<'_>>,
+    note: impl FnOnce(&AssemblyRecord, Option<open_publish::Image>) -> Note,
 ) -> Result<(Note, std::sync::MutexGuard<'a, ()>), Failure> {
     let unassembled = |e: &dyn std::fmt::Display| Failure::Unassembled(e.to_string());
     let (verified, lease) = admitted.into_parts();
+    let recipe_bytes = verified.recipe_bytes().len() as u64;
     lease
         .publish(&ad.code, verified.recipe_bytes())
         .map_err(|e| unassembled(&e))?;
@@ -866,6 +894,7 @@ fn assemble<'a>(
     let audit = hirsel_core_driver::foreign_archive::late_load::selected(publication.recipe())
         .map_err(|e| unassembled(&e))?;
     let launch = &publication.recipe().launch;
+    let launch_allowance = launch.n_place;
     let executable = match &ad.executable {
         Some(path) => path.clone(),
         None => hirsel_host_tools::compiler_executable().map_err(|e| unassembled(&e))?,
@@ -914,8 +943,12 @@ fn assemble<'a>(
         })
         .transpose()?
         .flatten()
-        .map(|product| fs::read(product.executable).map_err(|e| unassembled(&e)))
-        .transpose()?;
+        .map(|product| product.executable);
+    if hub.is_some() && module.is_none() {
+        return Err(Failure::Denied(
+            "the release has no packed serving image".into(),
+        ));
+    }
     let product = publication
         .assemble_image(&native, Default::default(), library.as_deref())
         .map_err(native_assembly_failure)?;
@@ -927,13 +960,29 @@ fn assemble<'a>(
             .require_p3(hirsel_compiler_id::IDENTITY, record.link_closure)
             .map_err(|e| unassembled(&e))?;
     }
+    let hub_image = hub
+        .map(|hub| {
+            let (image_bytes, describe) = hub.describe(
+                &product.executable,
+                staging.path(),
+                launch_allowance,
+                module.as_deref(),
+                ad.diagnostics_bytes,
+            )?;
+            Ok::<_, Failure>((image_bytes, recipe_bytes, describe))
+        })
+        .transpose()?;
+    let module = module
+        .map(fs::read)
+        .transpose()
+        .map_err(|e| unassembled(&e))?;
     let image = fs::read(product.executable).map_err(|e| unassembled(&e))?;
     let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
     ad.records
         .put_assembly(&record, &image, module.as_deref())
         .map_err(|e| unassembled(&e))?;
     drop(lease);
-    Ok((note(&record), guard))
+    Ok((note(&record, hub_image), guard))
 }
 
 /// The wake pipe's write end: a worker writes one byte after each note; a full pipe

@@ -225,6 +225,7 @@ pub(crate) enum Request {
     StartLink(String, u64, u64, Vec<u8>),
     /// The whole edge routing table from the catalog (launch.md "The edge feed").
     EdgeRoutes(Vec<u8>),
+    SuspendServing(Child),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -324,6 +325,8 @@ pub(crate) enum Event {
     PlaceSought(String),
     /// The link helper started for this incarnation ended.
     LinkEnded(u64, End),
+    PublishAdmitted(Attempt, Vec<u8>, Summary, Vec<[u8; 32]>),
+    PublishAssembled(Attempt, Vec<u8>, u64, u64, Vec<u8>),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -705,6 +708,7 @@ session_wire!(Request, "request tag", w, r;
         }
         Self::EdgeRoutes(table)
     },
+    26 => SuspendServing(child) { child.put(w); } => Self::SuspendServing(Child::get(r)?),
 );
 
 impl Wire for End {
@@ -858,34 +862,12 @@ session_wire!(Event, "event tag", w, r;
     14 => Admitted(a, root, summary, display) {
         a.put(w);
         w.bytes(root);
-        w.u64(summary.root_limit);
-        w.u64(summary.old_root_limit);
-        summary.grants.put(w);
-        w.bytes(summary.target.as_bytes());
-        w.u64(summary.n_place);
-        w.option(&summary.gate, |w, green| {
-            w.bytes(&green.tree);
-            w.bytes(&green.root);
-            w.bytes(&green.toolchain);
-        });
+        summary.put(w);
         w.bytes(display.as_bytes());
     } => Self::Admitted(
         Attempt::get(r)?,
         r.bytes()?,
-        Summary {
-            root_limit: r.u64()?,
-            old_root_limit: r.u64()?,
-            grants: Grants::get(r)?,
-            target: r.string()?,
-            n_place: r.u64()?,
-            gate: r.option(|r| {
-                Ok(Green {
-                    tree: r.bytes()?,
-                    root: r.bytes()?,
-                    toolchain: r.bytes()?,
-                })
-            })?,
-        },
+        Summary::get(r)?,
         r.string()?,
     ),
     15 => Assembled(a, key, digest, fetch, assembly) {
@@ -898,6 +880,8 @@ session_wire!(Event, "event tag", w, r;
     16 => AdmissionFailed(a, failure) {
         a.put(w);
         let (tag, why) = match failure {
+            Failure::ImageFull(bound) => { w.u32(8); w.u64(*bound); return; },
+            Failure::AdmissionBusy => { w.u32(9); return; },
             Failure::Denied(why) => (0, why),
             Failure::Invalid(why) => (1, why),
             Failure::Unassembled(why) => (2, why),
@@ -940,6 +924,8 @@ session_wire!(Event, "event tag", w, r;
                 symbol: r.string()?,
                 class: r.string()?,
             },
+            8 => Failure::ImageFull(r.u64()?),
+            9 => Failure::AdmissionBusy,
             _ => return Err(malformed("admission failure tag")),
         },
     ),
@@ -963,6 +949,12 @@ session_wire!(Event, "event tag", w, r;
         w.u64(*incarnation);
         end.put(w);
     } => Self::LinkEnded(r.u64()?, End::get(r)?),
+    26 => PublishAdmitted(a, root, summary, roots) {
+        a.put(w); w.bytes(root); summary.put(w); put_roots(w, roots);
+    } => Self::PublishAdmitted(Attempt::get(r)?, r.bytes()?, Summary::get(r)?, get_roots(r)?),
+    27 => PublishAssembled(a, key, image_bytes, recipe_bytes, describe) {
+        a.put(w); w.bytes(key); w.u64(*image_bytes); w.u64(*recipe_bytes); w.bytes(describe);
+    } => Self::PublishAssembled(Attempt::get(r)?, r.bytes()?, r.u64()?, r.u64()?, r.bytes()?),
 );
 
 #[path = "session_mode.rs"]

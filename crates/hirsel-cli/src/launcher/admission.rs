@@ -14,6 +14,7 @@ pub(crate) enum Input {
     Publication(Vec<u8>),
     Source(Vec<u8>, bool),
     Recovered(Vec<u8>),
+    HubSource(Vec<u8>, u64),
 }
 
 /// Resource bounds for one Source admission's build and law-gate children
@@ -30,6 +31,7 @@ pub(crate) struct PublishLimits {
 pub(crate) enum PublishChild {
     Build,
     Gate,
+    Describe,
 }
 
 impl PublishChild {
@@ -37,6 +39,7 @@ impl PublishChild {
         match self {
             Self::Build => "build child",
             Self::Gate => "law-gate child",
+            Self::Describe => "describe child",
         }
     }
 }
@@ -112,6 +115,8 @@ pub(crate) enum Failure {
         symbol: String,
         class: String,
     },
+    ImageFull(u64),
+    AdmissionBusy,
 }
 
 impl Wire for PublishLimits {
@@ -134,12 +139,14 @@ impl Wire for PublishChild {
         w.u32(match self {
             Self::Build => 0,
             Self::Gate => 1,
+            Self::Describe => 2,
         });
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         Ok(match r.u32()? {
             0 => Self::Build,
             1 => Self::Gate,
+            2 => Self::Describe,
             _ => return Err(malformed("publish child tag")),
         })
     }
@@ -172,11 +179,14 @@ impl Wire for Input {
             Self::Publication(r) => (1, r),
             Self::Source(tree, _) => (2, tree),
             Self::Recovered(proof) => (3, proof),
+            Self::HubSource(tree, _) => (4, tree),
         };
         w.u32(tag);
         w.bytes(bytes);
-        if let Self::Source(_, gate) = self {
-            w.bool(*gate);
+        match self {
+            Self::Source(_, gate) => w.bool(*gate),
+            Self::HubSource(_, image_bytes) => w.u64(*image_bytes),
+            _ => {}
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -185,7 +195,39 @@ impl Wire for Input {
             1 => Self::Publication(r.bytes()?),
             2 => Self::Source(r.bytes()?, r.bool()?),
             3 => Self::Recovered(r.bytes()?),
+            4 => Self::HubSource(r.bytes()?, r.u64()?),
             _ => return Err(malformed("admission input tag")),
+        })
+    }
+}
+
+impl Wire for Summary {
+    fn put(&self, w: &mut Writer) {
+        w.u64(self.root_limit);
+        w.u64(self.old_root_limit);
+        self.grants.put(w);
+        w.bytes(self.target.as_bytes());
+        w.u64(self.n_place);
+        w.option(&self.gate, |w, green| {
+            w.bytes(&green.tree);
+            w.bytes(&green.root);
+            w.bytes(&green.toolchain);
+        });
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Summary {
+            root_limit: r.u64()?,
+            old_root_limit: r.u64()?,
+            grants: Grants::get(r)?,
+            target: r.string()?,
+            n_place: r.u64()?,
+            gate: r.option(|r| {
+                Ok(Green {
+                    tree: r.bytes()?,
+                    root: r.bytes()?,
+                    toolchain: r.bytes()?,
+                })
+            })?,
         })
     }
 }

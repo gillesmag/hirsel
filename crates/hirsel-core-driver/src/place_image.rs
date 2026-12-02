@@ -145,18 +145,8 @@ impl VerifiedRelease {
         &self,
         options: &NativeOptions,
     ) -> Result<hirsel_core_net::LaunchPlan, NativeStop> {
-        let main = self.recipe().serve().expect("admitted Serve");
-        let entry = match &main.role {
-            Role::Serve(wire::Serve::Place(placement)) => &placement.factory.identity,
-            _ => &main.identity,
-        };
         let (_, annex) = self.serve_body();
-        let parameters = annex
-            .1
-            .as_deref()
-            .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?;
-        let (options, _) = launch_options(self.recipe(), parameters, None, options)?;
-        crate::native_entry::launch_plan(&entry.definition.to_string(), parameters, &options)
+        launch_plan(self.recipe(), annex, options)
     }
 
     /// Where the launcher serves this release (launch.md "Serving executor").
@@ -430,6 +420,41 @@ impl VerifiedRelease {
             }),
         }
     }
+}
+
+impl crate::code_admission::RuntimeRelease {
+    /// Executor selection from the runtime verifier's checked serving annex.
+    pub fn serving_plan(
+        &self,
+        options: &NativeOptions,
+    ) -> Result<(hirsel_core_net::LaunchPlan, ServingExecutor), NativeStop> {
+        let main = self.recipe().serve().expect("admitted Serve");
+        let annex = &self.closure.export.units[&main.identity].annex;
+        let plan = launch_plan(self.recipe(), annex, options)?;
+        let executor = serving_executor(
+            matches!(main.role, Role::Serve(wire::Serve::Place(_))),
+            &plan,
+        );
+        Ok((plan, executor))
+    }
+}
+
+fn launch_plan(
+    recipe: &Recipe,
+    annex: &Annex,
+    options: &NativeOptions,
+) -> Result<hirsel_core_net::LaunchPlan, NativeStop> {
+    let main = recipe.serve().expect("admitted Serve");
+    let entry = match &main.role {
+        Role::Serve(wire::Serve::Place(placement)) => &placement.factory.identity,
+        _ => &main.identity,
+    };
+    let parameters = annex
+        .1
+        .as_deref()
+        .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?;
+    let (options, _) = launch_options(recipe, parameters, None, options)?;
+    crate::native_entry::launch_plan(&entry.definition.to_string(), parameters, &options)
 }
 
 pub use hirsel_core_eval::PlaceProgram as EvaluatorPlace;

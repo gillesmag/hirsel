@@ -872,6 +872,184 @@ fn live_open_hub(mut r: Rig, name: String) waits {
         approved_line(open_class(2000u32), name)), "class_approve")
 }
 
+fn open_publish_hub(mut r: Rig, slots: u32) -> launcher.Child waits {
+    add(mut r, "hub", "t")
+    let _ = must(class_approve(mut r.h, repos(), approved_line(open_class(slots), "hub")),
+        "approve open class")
+    op_wake(mut r, "hub")
+    last(r, "hub")
+}
+
+fn open_place_ask(mut r: Rig, hub: launcher.Child, n: u64, take frame: Bytes) waits {
+    let mut events: List[launcher.Event] = list.new()
+    list.push(mut events, PlacesAsked(clone(hub), n, "repos", take frame))
+    feed(mut r, take events)
+}
+
+fn open_place_answer(r: Rig, hub: launcher.Child, n: u64) -> Option[Bytes] {
+    for q in r.asked {
+        if let PlacesAnswered(c, ask, body) = q {
+            if launcher.same_child(c, hub) && ask == n {
+                return Some(clone(body))
+            }
+        }
+    }
+    None
+}
+
+fn open_publish_request(source: String) -> Bytes {
+    let mut tree: Bytes = list.new()
+    frame_field(mut tree, ".")
+    list.put_word_le(mut tree, 0u64)
+    list.put_word_le(mut tree, 2u64)
+    frame_field(mut tree, "hirsel.hcfg")
+    frame_field(mut tree, source)
+    frame_field(mut tree, "hirsel.lock")
+    frame_field(mut tree, "version = 2\n")
+    let mut request: Bytes = list.new()
+    list.push(mut request, 5u8)
+    list.put_word_le(mut request, list.len(tree))
+    list.append(mut request, tree)
+    place_request(take request, list.new())
+}
+
+@test
+fn open_ensure_requires_template(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let hub = open_publish_hub(mut r, 2u32)
+    let before = catalog_version(r)
+    open_place_ask(mut r, hub, 1u64, ensure_request("child", "seed", list.new()))
+    expect(open_place_answer(r, hub, 1u64) == Some(bytes_of(1u64, 4u8)) && catalog_version(r) ==
+        before, "ensure without a template must answer Denied")
+    Ok(())
+}
+
+@test
+fn open_publish_single_flight(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let hub = open_publish_hub(mut r, 2u32)
+    let before = admits(r)
+    open_place_ask(mut r, hub, 1u64, open_publish_request("first"))
+    open_place_ask(mut r, hub, 2u64, open_publish_request("same class"))
+    expect(admits(r) == before + 1u64 && is_none(open_place_answer(r, hub, 1u64)) &&
+        open_place_answer(r, hub, 2u64) == Some(bytes_of(1u64, 10u8)),
+        "a second tree in the same class must answer Busy while the first admits")
+    open_place_ask(mut r, hub, 3u64, open_publish_request("first"))
+    expect(admits(r) == before + 1u64 && is_none(open_place_answer(r, hub, 3u64)),
+        "concurrent calls for one tree must join its admission")
+    finish_open_publish(mut r, 80u8, 20u64)
+    let first = open_place_answer(r, hub, 1u64)
+    expect(are_publish_bytes(first, 80u8) && open_place_answer(r, hub, 3u64) == first,
+        "both callers must receive the admitted template and describe")
+    open_place_ask(mut r, hub, 4u64, open_publish_request("first"))
+    expect(open_place_answer(r, hub, 4u64) == first && admits(r) == before + 1u64,
+        "a repeated tree must use the catalog without compiling")
+    Ok(())
+}
+
+fn are_publish_bytes(reply: Option[Bytes], recipe: u8) -> bool {
+    let Some(body) = view reply else {
+        return false
+    }
+    let mut at = PlaceCursor(at: 1u64, ok: true)
+    list.len(body) > 0u64 && body[0u64] == 0u8 && place_field(body, mut at) == bytes_of(32u64,
+        recipe) && place_field(body, mut at) == describe_answer() && at.ok && at.at == list.len(
+        body)
+}
+
+fn finish_open_publish(mut r: Rig, recipe: u8, image_bytes: u64) waits {
+    let Some((a, HubSource(_, _))) = last_admit(r) else {
+        fail("the launcher must receive the Hub's source")
+    }
+    let root = bytes_of(32u64, recipe)
+    let mut summary = summary_of(1u64, 0u64, launcher.no_grants())
+    summary.gate = Some(launcher.Green(tree: bytes_of(32u64, recipe), root: clone(root),
+        toolchain: list.new()))
+    let mut events: List[launcher.Event] = list.new()
+    list.push(mut events, PublishAdmitted(a, clone(root), take summary, list.new()))
+    feed(mut r, take events)
+    expect(asked_assemble(r, a), "a green packed template must proceed to assembly")
+    let mut built: List[launcher.Event] = list.new()
+    list.push(mut built, PublishAssembled(a, clone(root), image_bytes - 1u64, 1u64,
+        describe_answer()))
+    feed(mut r, take built)
+}
+
+fn open_on_request(key: String, recipe: u8) -> Bytes {
+    let mut body: Bytes = list.new()
+    list.push(mut body, 1u8)
+    frame_field(mut body, key)
+    frame_field(mut body, "seed")
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 1u64)
+    list.put_word_le(mut body, 32u64)
+    list.append(mut body, bytes_of(32u64, recipe))
+    body
+}
+
+@test
+fn open_publish_templates_full(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let hub = open_publish_hub(mut r, 0u32)
+    let before = catalog_version(r)
+    let admissions = admits(r)
+    open_place_ask(mut r, hub, 1u64, open_publish_request("over the template limit"))
+    let mut full: Bytes = list.new()
+    list.push(mut full, 1u8)
+    list.push(mut full, 4u8)
+    list.put_word_le(mut full, 0u64)
+    expect(open_place_answer(r, hub, 1u64) == Some(take full) && admits(r) == admissions &&
+        catalog_version(r) == before,
+        "a class with no template slots must answer Full(Templates(0))")
+    let _ = must(class_approve(mut r.h, repos(), approved_line(open_class(2u32), "hub")),
+        "two template slots")
+    let _ = must(set_quota(mut r.h, "t", Quota(groups: 10u64, live: 4u64, template_bytes: Some(
+        50u64), deploy_rate: None), r.now), "tenant quota")
+    open_place_ask(mut r, hub, 2u64, open_publish_request("one"))
+    finish_open_publish(mut r, 81u8, 20u64)
+    open_place_ask(mut r, hub, 3u64, open_publish_request("two"))
+    finish_open_publish(mut r, 82u8, 20u64)
+    expect(are_publish_bytes(open_place_answer(r, hub, 2u64), 81u8) && are_publish_bytes(
+        open_place_answer(r, hub, 3u64), 82u8), "two held templates use both of the class slots")
+    open_place_ask(mut r, hub, 4u64, open_publish_request("one"))
+    expect(are_publish_bytes(open_place_answer(r, hub, 4u64), 81u8),
+        "publishing one again must touch its cache entry")
+    open_place_ask(mut r, hub, 5u64, open_publish_request("three"))
+    finish_open_publish(mut r, 83u8, 25u64)
+    expect(are_publish_bytes(open_place_answer(r, hub, 5u64), 83u8),
+        "eviction must release the old image bytes before charging the new image")
+    open_place_ask(mut r, hub, 6u64, open_on_request("evicted", 82u8))
+    expect(open_place_answer(r, hub, 6u64) == Some(bytes_of(1u64, 6u8)),
+        "publishing three must drop the least recently used template, two")
+    let unchanged = catalog_version(r)
+    open_place_ask(mut r, hub, 10u64, open_publish_request("too large for this tenant"))
+    finish_open_publish(mut r, 85u8, 41u64)
+    let mut over_quota: Bytes = list.new()
+    list.push(mut over_quota, 1u8)
+    list.push(mut over_quota, 9u8)
+    list.put_word_le(mut over_quota, 50u64)
+    expect(open_place_answer(r, hub, 10u64) == Some(take over_quota) && catalog_version(r) ==
+        unchanged, "tenant byte refusal must preserve the cache and its charge")
+    open_place_ask(mut r, hub, 7u64, open_on_request("first child", 81u8))
+    open_place_ask(mut r, hub, 8u64, open_on_request("second child", 83u8))
+    expect(match (open_place_answer(r, hub, 7u64), open_place_answer(r, hub, 8u64)) {
+        (Some(a), Some(b)) => list.len(a) > 2u64 && list.len(b) > 2u64 && a[0u64] == 0u8 &&
+            a[1u64] == 1u8 && b[0u64] == 0u8 && b[1u64] == 1u8 && a != b,
+        _ => false,
+    }, "the children must register on both cached templates")
+    let charged = catalog_version(r)
+    open_place_ask(mut r, hub, 9u64, open_publish_request("four"))
+    finish_open_publish(mut r, 84u8, 1u64)
+    let mut occupied: Bytes = list.new()
+    list.push(mut occupied, 1u8)
+    list.push(mut occupied, 4u8)
+    list.put_word_le(mut occupied, 2u64)
+    expect(open_place_answer(r, hub, 9u64) == Some(take occupied) && catalog_version(r) == charged,
+        "a publish must preserve both children's templates when every slot is occupied")
+    Ok(())
+}
+
 // Whether connection `conn` was refused as Invalid with exactly `why`.
 fn invalid_with(r: Rig, conn: u64, why: String) -> bool {
     list.any(got_on(r, conn), fn(x: operator.Answer) -> bool {
