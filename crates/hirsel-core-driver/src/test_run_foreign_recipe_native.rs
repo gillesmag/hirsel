@@ -1,4 +1,59 @@
 #[test]
+fn direct_foreign_build_writes_the_executed_programs_debug_bundle() {
+    use hirsel_core_ir::debug_bundle::DebugBundle;
+
+    let law = PackageLaw::new();
+    let fixture = law.libraries.join("programs/ffi_laws");
+    for file in [
+        "hirsel.hcfg",
+        "laws.hirsel",
+        "native.hirsel",
+        "main.hirsel",
+        "tests.hirsel",
+        "libffi_laws.a",
+        "libffi_laws-aarch64-apple-darwin.a",
+    ] {
+        law.write(
+            &format!("ffi_laws/{file}"),
+            std::fs::read(fixture.join(file)).unwrap(),
+        );
+    }
+    let build = PackageLaw::pass(law.run(&[
+        "build",
+        "ffi_laws",
+        "--grant",
+        "Foreign=hirsel.ai/ffi_laws@1/laws/Laws",
+        "--json",
+        "-o",
+        "program",
+    ]));
+    let report: serde_json::Value = serde_json::from_str(&build).unwrap();
+    let bytes = std::fs::read(law.path("program.hirsel-debug")).unwrap();
+    let bundle = DebugBundle::decode(&bytes, hirsel_compiler_id::IDENTITY.0).unwrap();
+    assert_eq!(
+        report["result"]["native"]["revision"],
+        serde_json::to_value(bundle.revision).unwrap()
+    );
+    let run = Command::new(law.path("program")).output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stderr, b"freed 3\nfreed 2\nfreed 1\n");
+
+    let (exit, out, err) = law.run(&[
+        "test",
+        "ffi_laws",
+        "--backend",
+        "eval",
+        "--exact",
+        "hirsel.ai/ffi_laws@1/tests/fl6_reaches_without_calling",
+    ]);
+    assert_eq!(exit, Some(1), "{out}{err}");
+    assert!(
+        format!("{out}{err}").contains("foreign code requires a native build"),
+        "{out}{err}"
+    );
+}
+
+#[test]
 fn foreign_recipe_build_uses_only_selected_sealed_archive() {
     use crate::code_store::{CodeStore, ObjectKind};
     use hirsel_core_ir::{decode::Debit, release_recipe::Recipe};

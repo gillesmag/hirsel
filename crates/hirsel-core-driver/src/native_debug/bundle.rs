@@ -35,10 +35,11 @@ impl CheckProduct {
         // A build makes its bundle beside the units it compiled, so this walk
         // keeps each unit as its compact recipe and the join decodes one at a
         // time: the bundle holds the joined program and no second copy of it.
-        let mut instances = InstanceSet::compact().for_target(Some(layout));
+        let mut instances = InstanceSet::for_reach(true).for_target(Some(layout));
         let reached = self
             .instances_into([root.clone()], limit, &mut instances)
             .map_err(|stop| io::Error::other(stop.to_string()))?;
+        self.bind_foreign_addresses(&mut instances)?;
         let units = Units::new(reached, instances);
         let revision = units
             .revision(&root)
