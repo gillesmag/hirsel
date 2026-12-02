@@ -256,8 +256,8 @@ fn front_close_preserves_frame_boundary(n: Net, c: Clock, tasks: Tasks) -> Resul
     let mut reader = take source
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
     let prefix = b"\x82\x04a"
-    framed_law_send(mut law, Unit(session, FrontRelease(auth_end: None, guarded: false,
-        starts_frame: true), clone(prefix)))
+    framed_law_send(mut law, Unit(session,
+        FrontRelease(auth_end: None, guarded: false, starts_frame: true), clone(prefix)))
     let Some(Sent(written)) = row_law_receive_until(mut law, until) else {
         return Error("the prefix had no receipt")
     }
@@ -284,16 +284,16 @@ fn front_close_preserves_frame_boundary(n: Net, c: Clock, tasks: Tasks) -> Resul
     }
     let (next, take next_source, _next_sink) = framed_law_client(mut law, n)
     let mut next_reader = take next_source
-    framed_law_send(mut law, Unit(next, FrontRelease(auth_end: None, guarded: false,
-        starts_frame: true), clone(prefix)))
+    framed_law_send(mut law,
+        Unit(next, FrontRelease(auth_end: None, guarded: false, starts_frame: true), clone(prefix)))
     let Some(Sent(first)) = row_law_receive_until(mut law, until) else {
         return Error("the second prefix had no receipt")
     }
     if first != next {
         return Error("the second prefix receipt named the wrong session")
     }
-    framed_law_send(mut law, Unit(next, FrontRelease(auth_end: None, guarded: false,
-        starts_frame: false), b"bcd"))
+    framed_law_send(mut law,
+        Unit(next, FrontRelease(auth_end: None, guarded: false, starts_frame: false), b"bcd"))
     let Some(Sent(last)) = row_law_receive_until(mut law, until) else {
         return Error("the suffix had no receipt")
     }
@@ -343,16 +343,16 @@ fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool)
         // cannot send even its header until this frame is read.
         list.append(mut filler, b"\x82\x7e\x0f\xfc")
         list.fill(mut filler, EVENT_PIPE - 4u64, 0u8)
-        framed_law_send(mut law, Unit(session, FrontRelease(auth_end: None, guarded: false,
-            starts_frame: true), clone(filler)))
+        framed_law_send(mut law, Unit(session,
+            FrontRelease(auth_end: None, guarded: false, starts_frame: true), clone(filler)))
         if let Some(Sent(id)) = row_law_receive_until(mut law, until) {
             assert(id == session)
         } else {
             return Error("public frame did not fill the pipe")
         }
     }
-    framed_law_send(mut law, Unit(session, FrontRelease(auth_end: None, guarded: true,
-        starts_frame: true), b"\x82\x02ok"))
+    framed_law_send(mut law, Unit(session,
+        FrontRelease(auth_end: None, guarded: true, starts_frame: true), b"\x82\x02ok"))
     if core.clock.idle(mut time) != Some(100000000u64) {
         return Error("Front did not wait for a guard verdict before writing")
     }
@@ -361,8 +361,8 @@ fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool)
     } else {
         return Error("Front did not probe before the guarded write")
     }
-    framed_law_send(mut law, Unit(other, FrontRelease(auth_end: None, guarded: false,
-        starts_frame: true), b"\x82\x02hi"))
+    framed_law_send(mut law, Unit(other,
+        FrontRelease(auth_end: None, guarded: false, starts_frame: true), b"\x82\x02hi"))
     if let Some(Sent(id)) = row_law_receive_until(mut law, until) {
         assert(id == other)
     } else {
@@ -426,4 +426,90 @@ fn front_guard_checks_blocked_writes_and_unanswered_probes(clock: Clock, tasks: 
     row_law_guard_case(clock, tasks, false, false)?
     row_law_guard_case(clock, tasks, true, true)?
     row_law_guard_case(clock, tasks, false, true)
+}
+
+fn local_write_law_dial(dialer: std.wsock.Dialer, take to_place: FrontOutput,
+    take from_front: FrontInput, until: Until) -> Result[(Inbox[Bytes], u64, FrontOutput,
+    FrontInput, core.Client[Bytes]), String] waits {
+    let (take back, take replies) = result.unwrap(
+        std.wsock.local_conn(std.wsock.defaults(std.http_origin.native_origin())))
+    let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
+        conn.new(1u64, bytes 0u64)
+    let (take accept, feedback) = result.unwrap(take made)
+    result.unwrap(conn.send(dialer.to,
+        std.wsock.Dial(back: take back, accept: take accept, credential: list.new())))
+    let mut input = take from_front
+    let mut output = take to_place
+    let Some(take frame) = next_front_frame(mut input, 4096u64) else {
+        return Error("the Front dropped the dial")
+    }
+    let Some(Open(session, ..)) = decode_front_input(frame) else {
+        return Error("the Front failed to announce the dial")
+    }
+    let upgraded = option.unwrap(encode_front_output(Upgraded(session)))
+    if !write_front_frame(mut output, upgraded, 4096u64) {
+        return Error("the Front dropped the upgrade")
+    }
+    let Ok(std.wsock.Accepted(code: 101u16, to: take to)) = conn.receive_until(feedback,
+        until) else {
+        return Error("the Front did not accept the dial")
+    }
+    Ok((take replies, session, take output, take input, take to))
+}
+
+fn local_write_law_got(inbox: Inbox[Bytes], until: Until, expected: Bytes) -> bool waits {
+    match conn.receive_until(inbox, until) {
+        Ok(data) => data == expected,
+        Error(_) => false,
+    }
+}
+
+// A blocked writer wakes on inbox room while the Front's clock stands still.
+@test
+fn front_local_write_resumes_on_room(watchdog: Clock, tasks: Tasks) -> Result[(), String] waits {
+    let (clock, take time) = provide.clock(0u64, 0u64)
+    let (take dialer, take dials) = result.unwrap(std.wsock.dials(2u64))
+    let (take host_link, take place_link) = local_front_link()
+    let group = task.spawn(tasks, bytes 4194304u64, (take dials, take host_link, tasks, clock), fn(
+        take job) waits {
+        let (take arrivals, take link, workers, front_clock) = take job
+        let _ = run_front_group(
+            LocalDials(take arrivals, std.wsock.defaults(std.http_origin.native_origin())),
+            take link, workers, front_clock, std.http.defaults(), GroupLimits(generation: 1u64,
+            frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 4096u64),
+            None, None)
+    })
+    let (take from_front, take to_place) = split_front_link(take place_link)
+    let mut output = take to_place
+    let mut routes: List[(String, String)] = list.new()
+    list.push(mut routes, ("GET", "/hirsel"))
+    let published = option.unwrap(encode_front_output(Routes(take routes)))
+    assert(write_front_frame(mut output, published, 4096u64))
+    let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
+    let (take slow, slow_session, take to_second, take after_first, take slow_to) =
+        local_write_law_dial(dialer, take output, take from_front, until)?
+    let (take fast, fast_session, take after_dials, take reports, take fast_to) =
+        local_write_law_dial(dialer, take to_second, take after_first, until)?
+    let mut to = take after_dials
+    let write = fn(mut link: FrontOutput, session: u64, take data: Bytes) waits {
+        let mut spans: List[(u64, u64)] = list.with_capacity(1u64)
+        list.push(mut spans, (session, list.len(data)))
+        let raw = option.unwrap(encode_front_output(Frames(take spans, take data)))
+        assert(write_front_frame(mut link, raw, 4096u64))
+    }
+    write(mut to, slow_session, b"before")
+    write(mut to, slow_session, b"after")
+    write(mut to, fast_session, b"sibling")
+    if !local_write_law_got(fast, until, b"sibling") {
+        return Error("the full local inbox blocked its sibling")
+    }
+    if !local_write_law_got(slow, until, b"before") || !local_write_law_got(slow, until, b"after") {
+        return Error("the writer lost order or needed the clock to advance to resume")
+    }
+    let _ = take slow_to
+    let _ = take fast_to
+    let _ = take reports
+    let _ = take time
+    let _ = task.cancel_join(take group)
+    Ok(())
 }

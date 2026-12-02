@@ -581,10 +581,10 @@ fn place_refusal(stopped: bool) -> Bytes {
     }
 }
 
-fn write_front_bytes(mut output: std.wsock.Out, data: Bytes, until: Until) -> bool waits {
+fn write_front_bytes(mut output: FrontSink, data: Bytes, until: Until) -> bool waits {
     let mut at = 0u64
     while at < list.len(data) {
-        match std.wsock.put(mut output, list.slice(data, at, list.len(data)), until) {
+        match front_put(mut output, list.slice(data, at, list.len(data)), until) {
             Ok(n) if n > 0u64 => {
                 at += n
             },
@@ -634,7 +634,7 @@ fn front_frame_boundary(seen: FrontSentFrames) -> bool noalloc {
     seen.have == 0u64 && seen.left == 0u64
 }
 
-fn send_front_close(mut output: std.wsock.Out, seen: FrontSentFrames, data: Bytes, until: Until) ->
+fn send_front_close(mut output: FrontSink, seen: FrontSentFrames, data: Bytes, until: Until) ->
     bool waits {
     front_frame_boundary(seen) && write_front_bytes(mut output, data, until)
 }
@@ -690,7 +690,7 @@ fn track_front_frames(mut seen: FrontSentFrames, data: Bytes, count: u64) noallo
 // When the serving loop drops the exchange without finishing it, the client gets a
 // typed refusal if no response byte was written, or a named close between two frames
 // of an upgraded session.
-fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding: FrontHttp1Encoding,
+fn write_front_leg(mut output: FrontSink, take leg: LegWriter, mut encoding: FrontHttp1Encoding,
     clock: Clock, write_ms: u64, refuse_ms: u64, stop: Option[EdgeStop]) -> bool waits {
     let LegWriter(id, frames: take frames, port: take port, done: take done,
         refused: take refused) = take leg
@@ -856,7 +856,7 @@ type WriteLegJob: send {
 
 // Only this worker can send a dial to the selected holder. The socket on the
 // reader stream speaks the same masked WebSocket frames as a local Wire dial.
-fn write_reader_leg(take work: WriteLegJob) waits {
+fn write_reader_leg(connection: u64, take work: WriteLegJob) waits {
     let WriteLegJob(session, routing: take routing, back: take back, orders: take orders,
         events: take events, clock, until, write_ms) = take work
     let Ok(DialHolder(take credential)) = channel.receive_until(orders, until) else {
@@ -890,8 +890,9 @@ fn write_reader_leg(take work: WriteLegJob) waits {
     if let Error(_) = channel.send(events, ToPlace(Written(session, received))) {
         return
     }
-    write_front_client(FrontWriteJob(sink: Local(take to), clock, write_ms, refuse_ms: write_ms,
-        orders: take orders, events: take events, stop: None, alt_svc: None))
+    write_front_client(FrontWriteJob(sink: Local(take to, connection, channel.sender(events)),
+        clock, write_ms, refuse_ms: write_ms, orders: take orders, events: take events, stop: None,
+        alt_svc: None))
 }
 
 fn send_write_leg_credential(mut group: FrontGroup, session: u64, take credential: Bytes,
@@ -915,8 +916,8 @@ fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn
         return front_send(mut group, out, WriteLegOpened(request, None))
     }
     if !role_reads(routing.role) || none(routing.key) || map.len(group.connections) >=
-        group.cfg.sockets_max || group.last_connection == 18446744073709551615u64 ||
-        group.last_session >= FRONT_CONTROL_HANDLE - 1u64 {
+        group.cfg.sockets_max || group.last_connection >= FRONT_LOCAL_WRITE_BIT - 1u64 ||
+        group.last_session >= FRONT_LOCAL_WRITE_BIT - 1u64 {
         return front_send(mut group, out, WriteLegOpened(request, None))
     }
     let Ok((take back, take replies)) = std.wsock.local_conn(
@@ -945,7 +946,7 @@ fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn
         take job), fn(take seed: (u64, WriteLegJob)) waits {
         let (connection, take work) = take seed
         let events = channel.sender(work.events)
-        write_reader_leg(take work)
+        write_reader_leg(connection, take work)
         let _ = channel.send(events, ClientFinished(connection))
     }) else {
         let _ = task.cancel_join(take reading)
@@ -1064,8 +1065,8 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
         let _ = channel.try_send(writes, RefuseLeg(InvalidTarget))
         return true
     }
-    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection ==
-        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64 {
+    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection >=
+        FRONT_LOCAL_WRITE_BIT - 1u64 || group.last_session >= FRONT_LOCAL_WRITE_BIT - 1u64 {
         let _ = channel.try_send(writes, RefuseLeg(Full))
         return true
     }
@@ -1094,8 +1095,8 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
 fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[FrontIn]) ->
     bool waits {
     let H2RouteLeg(id, conn, stream, opening: take opening, owner: take owner) = take leg
-    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection ==
-        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64 || !none(
+    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection >=
+        FRONT_LOCAL_WRITE_BIT - 1u64 || group.last_session >= FRONT_LOCAL_WRITE_BIT - 1u64 || !none(
         front_leg_connection(group, id)) {
         let _ = channel.try_send(owner, H2Cmd(conn, H2LegClosed(stream)))
         return true
@@ -1152,8 +1153,8 @@ fn abort_front_h2_leg(mut group: FrontGroup, leg: LegId, conn: u64, stream: u32,
 fn admit_front_h3_leg(mut group: FrontGroup, take leg: H3RouteLeg, out: Sender[FrontIn]) ->
     bool waits {
     let H3RouteLeg(id, conn, stream, opening: take opening, inbox: take inbox) = take leg
-    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection ==
-        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64 || !none(
+    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection >=
+        FRONT_LOCAL_WRITE_BIT - 1u64 || group.last_session >= FRONT_LOCAL_WRITE_BIT - 1u64 || !none(
         front_leg_connection(group, id)) {
         let _ = channel.try_send(inbox, H3LegClosed(conn, stream))
         return true

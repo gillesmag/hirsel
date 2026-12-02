@@ -1047,7 +1047,7 @@ pub fn local_conn(config: Config) -> Result[(Client[Bytes], Inbox[Bytes]), Error
     Ok(made ?=> Allocation)
 }
 
-const LOCAL_CHUNK: u64 = 256u64
+pub const LOCAL_CHUNK: u64 = 256u64
 
 /// What one direction of an in-process session admits (CONC-17): each end of a session
 /// pays this for the connection it receives on, the place's owner on top of its floor.

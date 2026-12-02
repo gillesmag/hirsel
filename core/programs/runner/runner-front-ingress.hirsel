@@ -313,6 +313,7 @@ type FrontEvent: send =
     | HandedLocal(u64, Inbox[Bytes])
     | RowBytes(u64, Bytes)
     | SharedReady
+    | LocalWrite(FrontLocalWrite)
     | BeginRelay(u64, LegId, Sender[FrontEvent])
     | RelayOpen(RouteLeg)
     | RelayGone(LegId)
@@ -663,7 +664,7 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
 }
 
 type FrontWriteJob: send {
-    sink: std.wsock.Out,
+    sink: FrontSink,
     clock: Clock,
     write_ms: u64,
     refuse_ms: u64,
@@ -689,7 +690,7 @@ fn front_probe(events: Sender[FrontEvent], session: u64, clock: Clock, deadline:
     }
 }
 
-fn front_binding_close(mut output: std.wsock.Out, session: u64, clock: Clock, events: Sender[
+fn front_binding_close(mut output: FrontSink, session: u64, clock: Clock, events: Sender[
     FrontEvent], close_ms: u64, at_boundary: bool, code: u16) -> bool waits {
     let cause: FrontCause = if code == 4402u16 {
         BindingRevoked
@@ -705,8 +706,8 @@ fn front_binding_close(mut output: std.wsock.Out, session: u64, clock: Clock, ev
     false
 }
 
-fn write_front_unit_bytes(mut output: std.wsock.Out, session: u64, release: FrontRelease,
-    data: Bytes, clock: Clock, deadline: u64, close_ms: u64, events: Sender[FrontEvent],
+fn write_front_unit_bytes(mut output: FrontSink, session: u64, release: FrontRelease, data: Bytes,
+    clock: Clock, deadline: u64, close_ms: u64, events: Sender[FrontEvent],
     mut seen: FrontSentFrames) -> bool waits {
     let mut at = 0u64
     while at < list.len(data) {
@@ -744,7 +745,7 @@ fn write_front_unit_bytes(mut output: std.wsock.Out, session: u64, release: Fron
             continue
         }
         let remaining = list.slice(data, at, list.len(data))
-        match std.wsock.put(mut output, remaining, At(clock, until)) {
+        match front_put(mut output, remaining, At(clock, until)) {
             Ok(n) if n > 0u64 => {
                 track_front_frames(mut seen, remaining, n)
                 at += n
@@ -1032,6 +1033,7 @@ type FrontGroup {
     sessions: Map[u64, u64],
     rows: Map[u64, FrontRow],
     local_inputs: Map[u64, Inbox[Bytes]],
+    local_writes: Map[u64, FrontLocalWrite],
     shared: Option[SharedReceive],
     piece: Bytes,
     scratch_left: u64,
@@ -1177,7 +1179,7 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
         }
         return true
     }
-    if group.last_connection == 18446744073709551615u64 {
+    if group.last_connection >= FRONT_LOCAL_WRITE_BIT - 1u64 {
         return false
     }
     group.last_connection += 1u64
@@ -1186,7 +1188,7 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
     // A Close frame the Front makes can queue behind the one frame in flight.
     let (writes, frames): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(2u64)
     let (take output, take reading, take write_stop, take write_alt_svc, take edge_lease): (
-        std.wsock.Out, Task[()], Option[EdgeStop], Option[EdgeAltSvc], Option[EdgeLease]) =
+        FrontSink, Task[()], Option[EdgeStop], Option[EdgeAltSvc], Option[EdgeLease]) =
         match take arrival {
         NetworkClient(take socket, peer, shared) => {
             let (take reader, take writer) = net.split(take socket)
@@ -1240,7 +1242,8 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
                 take job, front_dial_until_close) else {
                 return true
             }
-            (Local(take output), take reader_task, None, None, None)
+            (Local(take output, id, channel.sender(group.events)), take reader_task, None, None,
+                None)
         },
         EdgeH2Client(..) => return true,
     }
@@ -1270,6 +1273,7 @@ fn stop_front_client_notify(mut group: FrontGroup, id: u64, notify_h2: bool) -> 
     let Some(take held) = map.remove(mut group.connections, id) else {
         return None
     }
+    front_cancel_local_write(mut group, id)
     let FrontConnection(session, writes: take writes, tasks: take tasks, leg, ..) = take held
     if notify_h2 {
         match take writes {
@@ -1334,17 +1338,6 @@ fn send_front_input(out: Sender[FrontIn], take item: FrontIn) -> bool waits {
     }
 }
 
-// Whole messages of framed sessions gather in one batch. Everything else the
-// group sends follows what the batch already holds.
-fn front_flush(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits {
-    if list.len(group.spans) == 0u64 {
-        return true
-    }
-    let spans = replace(mut group.spans, list.new())
-    let data = replace(mut group.batch, list.new())
-    send_front_input(out, Messages(take spans, take data))
-}
-
 fn front_send(mut group: FrontGroup, out: Sender[FrontIn], take item: FrontIn) -> bool waits {
     front_flush(mut group, out) && send_front_input(out, take item)
 }
@@ -1384,7 +1377,7 @@ fn begin_front_exchange(mut group: FrontGroup, connection: u64, take opening: Fr
         return true
     }
     let mut client = take held
-    if !none(client.session) || group.last_session == FRONT_CONTROL_HANDLE - 1u64 {
+    if !none(client.session) || group.last_session >= FRONT_LOCAL_WRITE_BIT - 1u64 {
         return false
     }
     client.away = None
@@ -1838,6 +1831,10 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         }
         let healthy = match take item {
             SharedReady => front_shared_ready(mut group, Some(channel.sender(out))),
+            LocalWrite(take request) => {
+                front_start_local_write(mut group, take request)
+                true
+            },
             Handed(s, take half, take tail) => front_handed(mut group, s, take half, take tail,
                 out),
             HandedLocal(s, take input) => front_local_handed(mut group, s, take input, out),
