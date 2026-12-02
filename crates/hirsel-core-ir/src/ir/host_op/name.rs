@@ -164,6 +164,8 @@ impl HostOp {
             HostOp::SharedWritable => "host_shared_writable",
             HostOp::SharedWatch => "host_shared_watch",
             HostOp::SharedReserve => "host_shared_reserve",
+            HostOp::SharedAddCredit => "host_shared_add_credit",
+            HostOp::SharedCredit => "host_shared_credit",
             HostOp::SharedForget => "host_shared_forget",
             HostOp::ScramSha256 => "scram_sha256",
             HostOp::ScramFinalLen => "scram_final_len",

@@ -1,3 +1,14 @@
+/// Add a read half with an initial byte allowance. Zero starts it paused.
+pub fn shared_add_credit(mut s: SharedReceive, take r: ReadHalf, key: u64, credit: u64) -> Result[
+    (), NetError] {
+    host.shared_add_credit(mut s, take r, key, credit)
+}
+
+/// Replace a credit-controlled member's remaining allowance. Zero pauses it.
+pub fn shared_credit(mut s: SharedReceive, key: u64, credit: u64) -> Result[(), NetError] {
+    host.shared_credit(mut s, key, credit)
+}
+
 /// Accepts the expected TCP peer, closing unrelated connections. Each accept
 /// uses the same absolute deadline.
 pub fn accept_from(mut listener: Listener, expected: Addr, until: Until) -> Result[Socket,
@@ -114,14 +125,14 @@ pub fn v6_bits(ip: Ip) -> Option[(u64, u64)] noalloc {
 }
 
 pub fn from_v4_bits(bits: u32) -> Ip noalloc {
-    V4(int.truncate(bits >> 24), int.truncate(bits >> 16), int.truncate(bits >> 8), int.truncate(
-        bits))
+    V4(int.truncate(bits >> 24), int.truncate(bits >> 16), int.truncate(bits >> 8),
+        int.truncate(bits))
 }
 
 pub fn from_v6_bits(high: u64, low: u64) -> Ip noalloc {
-    V6(int.truncate(high >> 48), int.truncate(high >> 32), int.truncate(high >> 16), int.truncate(
-        high), int.truncate(low >> 48), int.truncate(low >> 32), int.truncate(low >> 16),
-        int.truncate(low))
+    V6(int.truncate(high >> 48), int.truncate(high >> 32), int.truncate(high >> 16),
+        int.truncate(high), int.truncate(low >> 48), int.truncate(low >> 32), int.truncate(low >>
+        16), int.truncate(low))
 }
 
 /// Invalid(i) identifies the byte where a numeric literal is refused,
@@ -173,7 +184,7 @@ pub fn parse_ip(text: String) -> Result[Ip, ParseIpError] noalloc {
 
 fn parse_ip_bytes(b: Bytes) -> Result[Ip, ParseIpError] noalloc {
     let n = list.len(b)
-    let mut words: Inline[u16, 8] =[0; 8]
+    let mut words: Inline[u16, 8] = [0; 8]
     let mut groups: u64 = 0
     let mut gap: Option[u64] = None
     let mut at: u64 = 0
@@ -346,8 +357,8 @@ pub fn prefix(ip: Ip, bits: u8) -> Option[Prefix] noalloc {
                 return None
             }
             let high_bits = order.min(bits, 64)
-            from_v6_bits(pack_v6(a, b, c, d) & mask64(high_bits), pack_v6(e, f, g, h) & mask64(
-                bits - high_bits))
+            from_v6_bits(pack_v6(a, b, c, d) & mask64(high_bits),
+                pack_v6(e, f, g, h) & mask64(bits - high_bits))
         },
     }
     Some(Prefix(address, bits))
@@ -392,7 +403,7 @@ pub fn overlaps(a: Prefix, b: Prefix) -> bool noalloc {
 }
 
 fn append_number(mut out: Inline[u8, 64], mut at: u64, value: u64, radix: u32) noalloc {
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     let start = int.radix_digits(value, radix, mut digits)
     for i in start .. 64 {
         out[at] = digits[i]
@@ -453,7 +464,7 @@ fn spell_ipv6(mut out: Inline[u8, 64], mut at: u64, words: Inline[u16, 8]) noall
 
 fn spell_ip(mut out: Inline[u8, 64], mut at: u64, ip: Ip, mixed: bool) noalloc {
     match ip {
-        V4(a, b, c, d) => spell_ipv4(mut out, mut at,[a, b, c, d]),
+        V4(a, b, c, d) => spell_ipv4(mut out, mut at, [a, b, c, d]),
         V6(a, b, c, d, e, f, g, h) => {
             if mixed && a == 0 && b == 0 && c == 0 && d == 0 && e == 0 && f == 0xffff {
                 let lead = string.as_bytes("::ffff:")
@@ -461,10 +472,10 @@ fn spell_ip(mut out: Inline[u8, 64], mut at: u64, ip: Ip, mixed: bool) noalloc {
                     out[at] = lead[i]
                     at += 1
                 }
-                spell_ipv4(mut out, mut at,[int.truncate(g >> 8), int.truncate(g), int.truncate(h >>
-                    8), int.truncate(h)])
+                spell_ipv4(mut out, mut at,
+                    [int.truncate(g >> 8), int.truncate(g), int.truncate(h >> 8), int.truncate(h)])
             } else {
-                spell_ipv6(mut out, mut at,[a, b, c, d, e, f, g, h])
+                spell_ipv6(mut out, mut at, [a, b, c, d, e, f, g, h])
             }
         },
     }
@@ -480,7 +491,7 @@ fn append_spelling(mut out: String, ascii: Inline[u8, 64], len: u64) {
 /// Appends a canonical IP literal. Mapped IPv6 uses dotted notation per RFC 5952.
 /// Alloc: reserves the suffix before appending. Capacity leaves out unchanged.
 pub fn push_ip(mut out: String, ip: Ip) {
-    let mut ascii: Inline[u8, 64] =[0; 64]
+    let mut ascii: Inline[u8, 64] = [0; 64]
     let mut at: u64 = 0
     spell_ip(mut ascii, mut at, ip, true)
     append_spelling(mut out, ascii, at)
@@ -524,7 +535,7 @@ pub fn push_error(mut out: String, e: NetError, dir: NetDirection, addr: Addr) {
 
 /// Appends p's canonical network address, '/' and decimal prefix length.
 pub fn push_prefix(mut out: String, p: Prefix) {
-    let mut ascii: Inline[u8, 64] =[0; 64]
+    let mut ascii: Inline[u8, 64] = [0; 64]
     let mut at: u64 = 0
     spell_ip(mut ascii, mut at, p.address, true)
     ascii[at] = b'/'
@@ -546,7 +557,7 @@ pub fn parse_canonical_ip(text: Bytes) -> Option[Ip] noalloc {
     if let V4(_, _, _, _) = ip {
         return Some(ip)
     }
-    let mut ascii: Inline[u8, 64] =[0; 64]
+    let mut ascii: Inline[u8, 64] = [0; 64]
     let mut at: u64 = 0
     spell_ip(mut ascii, mut at, ip, list.find_byte(text, 0, n, b'.') != None)
     if at != n {

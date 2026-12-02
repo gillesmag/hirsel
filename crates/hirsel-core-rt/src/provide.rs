@@ -12,7 +12,7 @@ pub(crate) mod clock;
 mod net;
 pub(crate) mod payload;
 mod quiet;
-use calls::{Calls, PortCall};
+use calls::{Calls, PortCall, collect, settle};
 use cells::{Cells, cell, live};
 use hirsel_rt_kernel::{readiness, run_stop, tasks};
 use quiet::{IDLE, SERVERS, register};
@@ -673,38 +673,6 @@ fn next_step(state: *mut u8, port: &Mutex<Port>, handle: u64, token: u64) -> Ste
         register(&SERVERS, token, state);
     }
     pending()
-}
-
-/// A caller's resume or abort: collect the answer, or with `end` settle the
-/// unanswered call with it: cancelled (status 1, which `deliver` records) or
-/// timed out. A reply to a call settled so is Withdrawn.
-/// # Safety
-/// `request` is the caller's pinned request on this port.
-unsafe fn collect(
-    port: &Mutex<Port>,
-    request: &Request,
-    token: u64,
-    end: Option<Outcome>,
-) -> Option<Outcome> {
-    let mut port = lock(port);
-    let id = port.by_token(token)?;
-    let call = port.calls.get_mut(&id).expect("live call");
-    let outcome = match (call.answer, end) {
-        (Some(answer), _) => answer,
-        (None, Some(end)) => {
-            port.free_staged(id);
-            port.closed_call(id);
-            end
-        }
-        (None, None) => return None,
-    };
-    port.calls.get_mut(&id).expect("live call").finished = true;
-    port.prune(id);
-    let vocab = port.vocab;
-    drop(port);
-    // SAFETY: the call still pins its adapter and clock through delivery.
-    unsafe { retire_deadline(call_until(vocab, request), token) };
-    Some(outcome)
 }
 
 /// I: every cell operation finishes here.

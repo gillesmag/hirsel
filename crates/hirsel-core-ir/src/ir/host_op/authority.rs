@@ -84,6 +84,8 @@ impl HostOp {
             | Self::SharedWritable
             | Self::SharedWatch
             | Self::SharedReserve
+            | Self::SharedAddCredit
+            | Self::SharedCredit
             | Self::SharedForget
             | Self::UnixConnect
             | Self::UnixListen

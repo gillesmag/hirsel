@@ -22,6 +22,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             | HostOp::SharedWritable
             | HostOp::SharedWatch
             | HostOp::SharedReserve
+            | HostOp::SharedCredit
+            | HostOp::SharedAddCredit
             | HostOp::SharedForget => self.runtime_shared(op, vals, result, n),
             HostOp::NetClass => self.runtime_net_class(f, vals, result, n),
             HostOp::NetDenials => self.runtime_net_denials(vals, result, n),
@@ -41,12 +43,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let operands = match op {
             // The sender is borrowed; the run time keeps its own.
             HostOp::SharedReceive => vec![self.runtime_handle(vals[0]?, n), vals[1]?],
-            HostOp::SharedAdd | HostOp::SharedAddWriter => {
-                let operands = vec![
+            HostOp::SharedAdd | HostOp::SharedAddWriter | HostOp::SharedAddCredit => {
+                let mut operands = vec![
                     self.runtime_key(vals[0]?, n),
                     self.runtime_key(vals[1]?, n),
                     vals[2]?,
                 ];
+                if op == HostOp::SharedAddCredit {
+                    operands.push(vals[3]?);
+                }
                 // The half is consumed on every edge: a refused one is closed.
                 self.consume(vals[1], n);
                 operands
@@ -61,6 +66,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             HostOp::SharedSend | HostOp::SharedCommit => {
                 vec![self.runtime_key(vals[0]?, n), vals[1]?, vals[2]?, vals[3]?]
             }
+            HostOp::SharedCredit => vec![self.runtime_key(vals[0]?, n), vals[1]?, vals[2]?],
             HostOp::SharedWritable => vec![self.runtime_key(vals[0]?, n)],
             // The inbox or client is borrowed for the call.
             HostOp::SharedWatch => vec![

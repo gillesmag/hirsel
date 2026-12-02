@@ -424,6 +424,8 @@ operations! {
     ("host", "shared_writable", Lane::Runtime(Kernel::Net(HostOp::SharedWritable)), "B", "front-send-runtime-9144", false),
     ("host", "shared_watch", Lane::Runtime(Kernel::Net(HostOp::SharedWatch)), "B", "front-send-runtime-9144", false),
     ("host", "shared_reserve", Lane::Runtime(Kernel::Net(HostOp::SharedReserve)), "B", "front-send-runtime-9144", false),
+    ("host", "shared_add_credit", Lane::Runtime(Kernel::Net(HostOp::SharedAddCredit)), "B", "shared-take-credit-reclaim-9205", false),
+    ("host", "shared_credit", Lane::Runtime(Kernel::Net(HostOp::SharedCredit)), "B", "shared-take-credit-reclaim-9205", false),
     ("host", "shared_forget", Lane::Runtime(Kernel::Net(HostOp::SharedForget)), "B", "front-send-runtime-9144", false),
     ("stdin", "read", Lane::Runtime(Kernel::Net(HostOp::StdinRead)), "B", "stdin-env-1501", false),
     ("stdin", "read_secret", Lane::Runtime(Kernel::Net(HostOp::StdinSecret)), "B", "cli-s4-secret-2713", false),

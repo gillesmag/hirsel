@@ -421,6 +421,8 @@ impl Machine<'_> {
             | HostOp::SharedRemoveWriter
             | HostOp::SharedWatch
             | HostOp::SharedReserve
+            | HostOp::SharedAddCredit
+            | HostOp::SharedCredit
             | HostOp::SharedForget
             | HostOp::SharedSend
             | HostOp::SharedCommit

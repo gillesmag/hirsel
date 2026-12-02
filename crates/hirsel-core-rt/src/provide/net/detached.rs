@@ -82,11 +82,10 @@ unsafe fn detached_collect(
     end: bool,
 ) -> Option<Outcome> {
     let port = net_port(provider)?;
-    let end = end.then(|| lock(port).closed);
     // SAFETY: the shared receive pins its request until this returns Some.
-    let outcome = unsafe { collect(port, &*request, token, end) };
-    if outcome.is_some() || end.is_some() {
+    let outcome = unsafe { settle(port, &*request, token, end) };
+    if outcome.is_some() || end {
         lock(&WAKES).remove(&token);
     }
-    outcome
+    outcome.flatten()
 }

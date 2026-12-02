@@ -92,3 +92,11 @@ decimal length. Ingress's mapped-peer trust policy uses these operations.
 example `Denied: Connect IPv4 192.0.2.7 port 443`. For a rejected UDP batch,
 `net.denials(n).last_missing` identifies the first uncovered destination in that batch
 until another missing-rule refusal on the same provider replaces it.
+
+## Shared receive credit
+
+`std.net.shared_add_credit(mut s, take r, key, credit)` registers a read half with a
+byte allowance. Each take spends its returned byte count. `std.net.shared_credit(mut s,
+key, credit)` replaces the remaining allowance. Set it to zero to pause one member
+while other members continue, then set it to the next allowance to resume.
+Both operations return `Result[(), NetError]`. [Shared receives](../../../docs/spec/net.md#net-20-shared-receives)

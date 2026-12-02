@@ -77,6 +77,8 @@ HirselCoreHostOutcome hirsel_core_host_at(HirselCoreContext *, uint8_t op, uint6
    half, and take the next ready member into operand. */
 HirselCoreHostOutcome hirsel_core_host_shared_receive(HirselCoreContext *, HirselCoreChannel *, uint64_t note, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_shared_add(HirselCoreContext *, uint64_t shared, uint64_t half, uint64_t name, uint64_t site);
+HirselCoreHostOutcome hirsel_core_host_shared_add_credit(HirselCoreContext *, uint64_t shared, uint64_t half, uint64_t name, uint64_t credit, uint64_t site);
+HirselCoreHostOutcome hirsel_core_host_shared_credit(HirselCoreContext *, uint64_t shared, uint64_t name, uint64_t credit, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_shared_remove(HirselCoreContext *, uint64_t shared, uint64_t name, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_shared_take(HirselCoreContext *, uint64_t shared, HirselCoreBuffer *operand, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_shared_add_writer(HirselCoreContext *, uint64_t shared, uint64_t half, uint64_t name, uint64_t site);
@@ -84,6 +86,11 @@ HirselCoreHostOutcome hirsel_core_host_shared_remove_writer(HirselCoreContext *,
 HirselCoreHostOutcome hirsel_core_host_shared_send(HirselCoreContext *, uint64_t shared, uint64_t name, const HirselCoreBuffer *prefix, const HirselCoreBuffer *tail, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_shared_commit(HirselCoreContext *, uint64_t shared, uint64_t name, const HirselCoreBuffer *prefix, const HirselCoreBuffer *tail, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_shared_writable(HirselCoreContext *, uint64_t shared, uint64_t site);
+typedef struct HirselCoreInbox HirselCoreInbox;
+typedef struct HirselCoreClient HirselCoreClient;
+HirselCoreHostOutcome hirsel_core_host_shared_watch(HirselCoreContext *, uint64_t shared, HirselCoreInbox *inbox, uint64_t key, uint64_t site);
+HirselCoreHostOutcome hirsel_core_host_shared_reserve(HirselCoreContext *, uint64_t shared, HirselCoreClient *client, uint64_t room, uint64_t key, uint64_t site);
+HirselCoreHostOutcome hirsel_core_host_shared_forget(HirselCoreContext *, uint64_t shared, uint64_t key, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_zero_at(HirselCoreContext *, uint64_t file, uint64_t at, uint64_t len, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_rename(HirselCoreContext *, uint64_t handle, HirselCoreBuffer *from, HirselCoreBuffer *to, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_sleep_until(HirselCoreContext *, uint64_t handle, uint64_t deadline_ns, uint64_t site);

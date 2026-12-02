@@ -1,6 +1,6 @@
 //! A port's calls: bodies in reusable slots, ordered by id over slot indices,
 //! so issuing, requeueing and forgetting a call moves an index, not its body.
-use super::Request;
+use super::{Mutex, Outcome, Port, Request, call_until, lock, retire_deadline};
 use std::collections::BTreeMap;
 
 pub(super) struct PortCall {
@@ -94,4 +94,48 @@ impl std::ops::Index<&u64> for Calls {
     fn index(&self, id: &u64) -> &PortCall {
         self.get(id).expect("live call")
     }
+}
+
+/// A caller's resume or abort: collect the answer, or with `end` settle the
+/// unanswered call with it: cancelled (status 1, which `deliver` records) or
+/// timed out. A reply to a call settled so is Withdrawn.
+/// # Safety
+/// `request` is the caller's pinned request on this port.
+pub(super) unsafe fn collect(
+    port: &Mutex<Port>,
+    request: &Request,
+    token: u64,
+    end: Option<Outcome>,
+) -> Option<Outcome> {
+    // SAFETY: the caller keeps the request pinned.
+    unsafe { settle(port, request, token, end.is_some()) }.and_then(|answer| answer.or(end))
+}
+
+/// Outer None is a missing or pending call. An inner None means this
+/// collection withdrew the call before its server committed an answer.
+pub(super) unsafe fn settle(
+    port: &Mutex<Port>,
+    request: &Request,
+    token: u64,
+    withdraw: bool,
+) -> Option<Option<Outcome>> {
+    let mut port = lock(port);
+    let id = port.by_token(token)?;
+    let call = port.calls.get_mut(&id).expect("live call");
+    let outcome = match (call.answer, withdraw) {
+        (Some(answer), _) => Some(answer),
+        (None, true) => {
+            port.free_staged(id);
+            port.closed_call(id);
+            None
+        }
+        (None, false) => return None,
+    };
+    port.calls.get_mut(&id).expect("live call").finished = true;
+    port.prune(id);
+    let vocab = port.vocab;
+    drop(port);
+    // SAFETY: the call still pins its adapter and clock through delivery.
+    unsafe { retire_deadline(call_until(vocab, request), token) };
+    Some(outcome)
 }

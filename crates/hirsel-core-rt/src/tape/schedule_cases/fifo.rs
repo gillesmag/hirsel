@@ -297,6 +297,7 @@ fn fifo_completion_keeps_its_side_of_the_silent_checkpoint() {
 struct Shared {
     live: bool,
     taken: Vec<(u64, Vec<u8>)>,
+    retained: usize,
     /// Each answer of the lent half, in order: whether it succeeded and its
     /// committed count or woken name.
     sent: Vec<(bool, u64)>,
@@ -464,7 +465,10 @@ unsafe extern "C" fn shared_root(context: *mut Context, _: *mut u8, input: *mut 
     }
 }
 
-fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Shared) {
+fn run_shared(
+    root: tasks::layout::Body,
+    bytes: Option<&[u8]>,
+) -> (Store, Result<(), Fault>, Shared) {
     let mut store = Store::default();
     if let Some(bytes) = bytes {
         store.files.insert(b"t".to_vec(), bytes.to_vec());
@@ -483,6 +487,7 @@ fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Shared) {
     let mut case = Shared {
         live: bytes.is_none(),
         taken: Vec::new(),
+        retained: 0,
         sent: Vec::new(),
         peer: Vec::new(),
     };
@@ -495,7 +500,7 @@ fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Shared) {
     unsafe {
         run_root_with_unit_contained(
             &mut context,
-            shared_root,
+            root,
             (&raw mut input).cast(),
             ptr::null_mut(),
             size_of::<*mut Shared>(),
@@ -516,7 +521,7 @@ fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Shared) {
 /// as recorded, and its live peer read exactly the bytes those counts cover.
 #[test]
 fn shared_receive_replays_each_socket_in_order() {
-    let (store, result, live) = run_shared(None);
+    let (store, result, live) = run_shared(shared_root, None);
     assert_eq!(result, Ok(()));
     let (wake, sends) = (live.sent.len() - 3, live.sent.len() - 1);
     assert_eq!(live.sent[wake..], [(true, 3), (false, 0), (true, 1)]);
@@ -544,10 +549,170 @@ fn shared_receive_replays_each_socket_in_order() {
             sent
         );
     }
-    let (_, result, replayed) = run_shared(Some(store.file()));
+    let (_, result, replayed) = run_shared(shared_root, Some(store.file()));
     assert_eq!(result, Ok(()));
     assert_eq!(replayed.taken, recorded);
     assert_eq!(replayed.sent, live.sent);
+}
+
+unsafe extern "C" fn churn_sets(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+    use hirsel_rt_host::net::*;
+    use hirsel_rt_kernel::provider::IoError;
+    use std::{io::Read, os::fd::OwnedFd, os::unix::net::UnixStream};
+    // SAFETY: each set owns the registered half until it is dropped.
+    unsafe {
+        let case = &mut *input.cast::<*mut Shared>().read();
+        let queue = hirsel_core_channel_new(context, 1, value::<u64>(8), 0);
+        let mut previous = None;
+        for _ in 0..257 {
+            let set = hirsel_core_host_shared_receive(context, queue.sender, 7, 0).value;
+            if let Some(stale) = previous {
+                hirsel_core_socket_drop(context, stale);
+            }
+            let (ours, mut peer) = UnixStream::pair().unwrap();
+            let socket = (*(*context).host_files.open())
+                .insert(OwnedFd::from(ours))
+                .unwrap();
+            let split = hirsel_core_net_split(context, socket, 0);
+            hirsel_core_socket_drop(context, split.written);
+            assert_eq!(
+                hirsel_core_host_shared_add(context, set, split.value, 1, 0).error,
+                IoError::OK
+            );
+            hirsel_core_socket_drop(context, set);
+            assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+            previous = Some(set);
+        }
+        case.retained = shared_retained_entries();
+        hirsel_core_sender_drop(queue.sender);
+        hirsel_core_receiver_drop(context, queue.receiver);
+    }
+    0
+}
+
+#[test]
+fn shared_receive_churn_releases_ordinal_entries() {
+    let (_, result, live) = run_shared(churn_sets, None);
+    assert_eq!(result, Ok(()));
+    assert_eq!(live.retained, 0, "ordinal entries after the last drop");
+}
+
+unsafe extern "C" fn credit_root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+    use hirsel_rt_host::net::*;
+    use hirsel_rt_kernel::provider::IoError;
+    use std::{
+        io::Write,
+        os::fd::{AsRawFd, OwnedFd},
+        os::unix::net::UnixStream,
+    };
+    // SAFETY: the fixture pins the case, peers and files until the root exits.
+    unsafe {
+        let case = &mut *input.cast::<*mut Shared>().read();
+        let queue = hirsel_core_channel_new(context, 1, value::<u64>(8), 0);
+        let set = hirsel_core_host_shared_receive(context, queue.sender, 7, 0).value;
+        let mut peers = Vec::new();
+        let mut probe = None;
+        for name in [1, 2] {
+            let mut half = (name << 2) | 1;
+            if case.live {
+                let (ours, theirs) = UnixStream::pair().unwrap();
+                if name == 1 {
+                    probe = Some(ours.try_clone().unwrap());
+                }
+                peers.push(theirs);
+                let key = (*(*context).host_files.open())
+                    .insert(OwnedFd::from(ours))
+                    .unwrap();
+                let split = hirsel_core_net_split(context, key, 0);
+                hirsel_core_socket_drop(context, split.written);
+                half = split.value;
+            }
+            let added = if name == 1 {
+                hirsel_core_host_shared_add_credit(context, set, half, name, 2, 0)
+            } else {
+                hirsel_core_host_shared_add(context, set, half, name, 0)
+            };
+            assert_eq!(added.error, IoError::OK);
+        }
+        for stage in 0..3 {
+            if case.live {
+                match stage {
+                    0 => peers[0].write_all(b"abcde").unwrap(),
+                    1 => {
+                        peers[0].write_all(b"fg").unwrap();
+                        peers[1].write_all(b"B").unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            let mut bytes = [0; 16];
+            loop {
+                let mut out = Buffer {
+                    data: bytes.as_mut_ptr(),
+                    len: 0,
+                    capacity: bytes.len(),
+                };
+                let took = hirsel_core_host_shared_take(context, set, &mut out, 0);
+                if took.error == IoError::OK {
+                    case.taken.push((took.value, bytes[..out.len].to_vec()));
+                    break;
+                }
+                let mut note = 0u64;
+                assert!(
+                    hirsel_core_receive(context, queue.receiver, (&raw mut note).cast(), 0)
+                        .transferred
+                );
+                assert_eq!(note, 7);
+            }
+            if stage == 1 {
+                let mut out = Buffer {
+                    data: bytes.as_mut_ptr(),
+                    len: 0,
+                    capacity: bytes.len(),
+                };
+                assert_ne!(
+                    hirsel_core_host_shared_take(context, set, &mut out, 0).error,
+                    IoError::OK
+                );
+                if let Some(probe) = &probe {
+                    let n = libc::recv(
+                        probe.as_raw_fd(),
+                        bytes.as_mut_ptr().cast(),
+                        bytes.len(),
+                        libc::MSG_PEEK | libc::MSG_DONTWAIT,
+                    );
+                    assert!(n >= 0);
+                    case.peer.extend_from_slice(&bytes[..n as usize]);
+                }
+                assert_eq!(
+                    hirsel_core_host_shared_credit(context, set, 1, 5, 0).error,
+                    IoError::OK
+                );
+            }
+        }
+        hirsel_core_socket_drop(context, set);
+        hirsel_core_sender_drop(queue.sender);
+        hirsel_core_receiver_drop(context, queue.receiver);
+    }
+    0
+}
+
+#[test]
+fn shared_receive_credit_leaves_excess_with_the_transport() {
+    let (store, result, live) = run_shared(credit_root, None);
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        live.taken,
+        [
+            (1, b"ab".to_vec()),
+            (2, b"B".to_vec()),
+            (1, b"cdefg".to_vec())
+        ]
+    );
+    assert_eq!(live.peer, b"cdefg");
+    let (_, result, replay) = run_shared(credit_root, Some(store.file()));
+    assert_eq!(result, Ok(()));
+    assert_eq!(replay.taken, live.taken);
 }
 
 /// The sender waits for each receive to enter before publishing. A recorded

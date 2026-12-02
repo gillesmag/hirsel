@@ -156,8 +156,9 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::ScheduleSframeOpener
         | HostOp::ScheduleSframeSendOverlaps
         | HostOp::SharedAdd
+        | HostOp::SharedCredit
         | HostOp::SharedAddWriter => &["u64"; 3],
-        HostOp::ScheduleSframeSealer => &["u64"; 4],
+        HostOp::SharedAddCredit | HostOp::ScheduleSframeSealer => &["u64"; 4],
         HostOp::ScheduleNextOpener => &["u64"],
         HostOp::ScheduleOpener | HostOp::ScheduleSpaceInfo => &["u64", "u64"],
         HostOp::ScheduleHeaderMask => &["u64", "u64", "bool"],

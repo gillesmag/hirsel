@@ -127,14 +127,7 @@ impl Served {
 
     /// Whether a take or a wake would find something.
     pub(super) fn pending(&self) -> bool {
-        !self.readable.is_empty()
-            || !self.woken.is_empty()
-            || !self
-                .done
-                .done
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_empty()
+        !self.readable.is_empty() || !self.woken.is_empty()
     }
 
     /// Queue `op` on `key`'s port for the member `owner`. `bytes` are a
@@ -197,6 +190,30 @@ impl Served {
                 Ok(call)
             }
             Some(outcome) => Err(outcome),
+        }
+    }
+
+    /// Revoke an oversized pending receive before new bytes can reach it.
+    /// A reply that won the port lock already committed its bytes.
+    pub(super) fn credit(&mut self, name: u64, reader: &mut Reader, old: u64, credit: u64) {
+        let revoke =
+            matches!(&reader.state, Read::Receiving(call) if call.bytes.len() as u64 > credit);
+        if revoke {
+            let Read::Receiving(call) = std::mem::replace(&mut reader.state, Read::Done) else {
+                unreachable!()
+            };
+            self.calls.remove(&call.token);
+            reader.state = call.received(true);
+        }
+        if credit == 0 {
+            self.readable.retain(|&key| key != name);
+        } else if (old == 0 || revoke)
+            && matches!(
+                reader.state,
+                Read::Readable | Read::Holding(..) | Read::Ended | Read::Failed(_)
+            )
+        {
+            self.readable.push_back(name);
         }
     }
 
@@ -329,28 +346,19 @@ impl Set {
                 self.served.woken.push_back((name, committed));
                 continue;
             }
-            let reader = self
-                .members
-                .get_mut(&name)
-                .and_then(|member| member.served.as_mut())
-                .expect("a pending receive's member");
+            let member = self.members.get_mut(&name).expect("a pending member");
+            let reader = member.served.as_mut().expect("a pending receive's member");
             reader.state = match std::mem::replace(&mut reader.state, Read::Done) {
                 Read::Waiting(call) => match call.collect() {
                     outcome if ok(outcome) => Read::Readable,
                     outcome => Read::Failed(outcome),
                 },
-                Read::Receiving(mut call) => {
-                    let got = call.request.buffer.len;
-                    call.bytes.truncate(got);
-                    match call.collect_kept() {
-                        (outcome, _) if !ok(outcome) => Read::Failed(outcome),
-                        (_, bytes) if bytes.bytes.is_empty() => Read::Ended,
-                        (_, bytes) => Read::Holding(bytes, 0),
-                    }
-                }
+                Read::Receiving(call) => call.received(false),
                 state => state,
             };
-            self.served.readable.push_back(name);
+            if member.credit != Some(0) {
+                self.served.readable.push_back(name);
+            }
         }
     }
 
@@ -359,12 +367,14 @@ impl Set {
         self.settle_served();
         while let Some(name) = self.served.readable.pop_front() {
             let member = self.members.get_mut(&name).expect("a queued member");
+            let room = out.len().min(member.credit.unwrap_or(u64::MAX) as usize);
+            debug_assert!(room > 0);
             let carrier = member.carrier;
             let reader = member.served.as_mut().expect("a served member");
             let provider = reader.provider;
             match std::mem::replace(&mut reader.state, Read::Done) {
                 Read::Readable => {
-                    let room = vec![0; out.len().min(ROOM)];
+                    let room = vec![0; room.min(ROOM)];
                     // SAFETY: the run pins its files.
                     let issued = unsafe {
                         self.served.issue(
@@ -387,7 +397,7 @@ impl Set {
                     }
                 }
                 Read::Holding(call, at) => {
-                    let len = (call.bytes.len() - at).min(out.len());
+                    let len = (call.bytes.len() - at).min(room);
                     out[..len].copy_from_slice(&call.bytes[at..at + len]);
                     if at + len < call.bytes.len() {
                         reader.state = Read::Holding(call, at + len);
@@ -488,14 +498,21 @@ impl Set {
 }
 
 impl Call {
-    /// The settled receive's answer and its storage, whose bytes are the
-    /// ones received.
-    fn collect_kept(self: Box<Self>) -> (Outcome, Box<Self>) {
-        // SAFETY: the request has stayed at this address since issue.
+    /// Collect or withdraw under the port lock before reading its buffer.
+    fn received(mut self: Box<Self>, withdraw: bool) -> Read {
+        // SAFETY: the call pins its request through collection.
         let outcome = unsafe {
-            crate::port::detached_collect(&self.provider, &self.request, self.token, false)
+            crate::port::detached_collect(&self.provider, &self.request, self.token, withdraw)
+        };
+        match outcome {
+            None if withdraw => Read::Readable,
+            None => Read::Failed(RESET),
+            Some(outcome) if !ok(outcome) => Read::Failed(outcome),
+            Some(_) if self.request.buffer.len == 0 => Read::Ended,
+            Some(_) => {
+                self.bytes.truncate(self.request.buffer.len);
+                Read::Holding(self, 0)
+            }
         }
-        .unwrap_or(RESET);
-        (outcome, self)
     }
 }

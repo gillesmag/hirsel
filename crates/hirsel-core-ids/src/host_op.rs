@@ -212,6 +212,8 @@ host_ops! {
     SHARED_WATCH = 208,
     SHARED_RESERVE = 209,
     SHARED_FORGET = 210,
+    SHARED_ADD_CREDIT = 211,
+    SHARED_CREDIT = 212,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

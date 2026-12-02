@@ -15,7 +15,7 @@
 //! send that would block arms the half, and the half's next writable edge
 //! queues its name once, however many edges follow.
 use super::*;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 /// A socket's membership of a shared receive.
 pub(super) struct Member {
@@ -31,6 +31,7 @@ pub(super) struct Member {
     /// Its bytes pass through a session the holder keeps: a take names the
     /// readable socket and reads nothing.
     layered: bool,
+    paused: bool,
 }
 
 /// A socket's write half, lent to the holder of a shared receive.
@@ -47,30 +48,22 @@ pub(super) struct Writer {
 impl Writer {
     /// A writable or failed edge of the write half `key`. An edge nobody
     /// armed is not a wake, and a queued one is not queued again.
-    fn writable(&mut self, key: u64, sets: &mut [Option<Set>], waiting: &mut usize) {
+    fn writable(&mut self, key: u64, sets: &mut BTreeMap<u32, Set>, waiting: &mut usize) {
         if self.armed && !self.queued {
             self.armed = false;
             self.queued = true;
             *waiting -= 1;
-            sets[self.set as usize]
-                .as_mut()
-                .unwrap()
-                .writable
-                .push_back(key);
+            sets.get_mut(&self.set).unwrap().writable.push_back(key);
         }
     }
 }
 
 impl Member {
     /// A readable or terminal edge of the member whose read half is `key`.
-    fn readable(&mut self, key: u64, sets: &mut [Option<Set>]) {
-        if self.receive.is_none() && !self.queued && !self.done {
+    fn readable(&mut self, key: u64, sets: &mut BTreeMap<u32, Set>) {
+        if self.receive.is_none() && !self.queued && !self.done && !self.paused {
             self.queued = true;
-            sets[self.set as usize]
-                .as_mut()
-                .unwrap()
-                .ready
-                .push_back(key);
+            sets.get_mut(&self.set).unwrap().ready.push_back(key);
         }
     }
 }
@@ -83,21 +76,23 @@ struct Set {
     writable: VecDeque<u64>,
     #[cfg(target_os = "linux")]
     arrivals: Arc<uring::recv::Arrivals>,
+    #[cfg(target_os = "linux")]
+    try_ready_first: bool,
 }
 
 /// Opening the first shared receive installs its edge and teardown code.
-/// Before then the entries are an empty vector with no storage to release.
+/// Before then the entries are an empty map with no storage to release.
 #[derive(Default)]
 pub(super) struct Sets {
-    entries: ManuallyDrop<Vec<Option<Set>>>,
+    entries: ManuallyDrop<BTreeMap<u32, Set>>,
     operations: Option<&'static Operations>,
 }
 
 struct Operations {
-    readable: fn(&mut Member, u64, &mut [Option<Set>]),
-    writable: fn(&mut Writer, u64, &mut [Option<Set>], &mut usize),
+    readable: fn(&mut Member, u64, &mut BTreeMap<u32, Set>),
+    writable: fn(&mut Writer, u64, &mut BTreeMap<u32, Set>, &mut usize),
     close_all: fn(&mut Sockets),
-    release_entries: fn(&mut Vec<Option<Set>>),
+    release_entries: fn(&mut BTreeMap<u32, Set>),
 }
 
 impl Sets {
@@ -173,15 +168,16 @@ impl Sockets {
             release_entries: |entries| drop(std::mem::take(entries)),
         });
         let entries = &mut self.sets.entries;
-        let set = match entries.iter().position(Option::is_none) {
-            Some(set) => set,
-            None => {
-                entries.push(None);
-                entries.len() - 1
-            }
-        };
-        entries[set] = Some(Set::default());
-        set as u32
+        let set = entries
+            .last_key_value()
+            .map_or(Some(0), |(&last, _)| last.checked_add(1))
+            .unwrap_or_else(|| {
+                (0..u32::MAX)
+                    .find(|id| !entries.contains_key(id))
+                    .expect("shared receive slots exhausted")
+            });
+        entries.insert(set, Set::default());
+        set
     }
 
     /// Close `set` and the read half of every socket in it.
@@ -201,7 +197,7 @@ impl Sockets {
                 self.shared_unlend(key ^ 3);
             }
         }
-        self.sets.entries[set as usize] = None;
+        self.sets.entries.remove(&set);
     }
 
     pub(super) fn close_shared(&mut self) {
@@ -211,23 +207,33 @@ impl Sockets {
     }
 
     fn shared_close_all(&mut self) {
-        for set in 0..self.sets.entries.len() {
-            if self.sets.entries[set].is_some() {
-                self.shared_close(set as u32);
-            }
+        while let Some((&set, _)) = self.sets.entries.last_key_value() {
+            self.shared_close(set);
         }
     }
 
     /// Give the read half `key` to `set` under the name `user`. Bytes already
     /// received on it are taken first.
     pub fn shared_add(&mut self, set: u32, key: u64, user: u64) -> io::Result<()> {
-        self.shared_add_member(set, key, user, false)
+        self.shared_add_member(set, key, user, false, true)
     }
 
     /// As `shared_add`, for a read half whose bytes the holder reads through
     /// its own session: a take answers `Readable` and reads nothing.
     pub fn shared_add_layered(&mut self, set: u32, key: u64, user: u64) -> io::Result<()> {
-        self.shared_add_member(set, key, user, true)
+        self.shared_add_member(set, key, user, true, false)
+    }
+
+    /// Credit-controlled raw and TLS members use readability on every backend.
+    /// No receive can run ahead of the taker's current allowance.
+    pub fn shared_add_bounded(
+        &mut self,
+        set: u32,
+        key: u64,
+        user: u64,
+        layered: bool,
+    ) -> io::Result<()> {
+        self.shared_add_member(set, key, user, layered, false)
     }
 
     fn shared_add_member(
@@ -236,6 +242,7 @@ impl Sockets {
         key: u64,
         user: u64,
         layered: bool,
+        prefetch: bool,
     ) -> io::Result<()> {
         assert_eq!(key & 3, 1, "a shared receive takes a read half");
         self.register(key)?;
@@ -246,20 +253,19 @@ impl Sockets {
             done: false,
             receive: None,
             layered,
+            paused: false,
         };
+        #[cfg(not(target_os = "linux"))]
+        let _ = prefetch;
         #[cfg(target_os = "linux")]
-        if !layered {
+        if prefetch {
             let index = slot_of(key);
             let tag =
                 Self::registration_tag(self.shared_unit(), index, self.slots[index].generation);
             let record = self.record(key);
             let (poller, owner) = self.home(record.home);
             if let Backend::Uring(ring) = &poller.backend {
-                let arrivals = self.sets.entries[set as usize]
-                    .as_ref()
-                    .unwrap()
-                    .arrivals
-                    .clone();
+                let arrivals = self.sets.entries[&set].arrivals.clone();
                 member.receive =
                     Some(ring.receive_add(tag, key, record.home, record.fd.clone(), arrivals)?);
                 // The receive reports what arrives; the poll keeps the rest.
@@ -269,8 +275,9 @@ impl Sockets {
         }
         if member.receive.is_none() {
             member.queued = true;
-            self.sets.entries[set as usize]
-                .as_mut()
+            self.sets
+                .entries
+                .get_mut(&set)
                 .unwrap()
                 .ready
                 .push_back(key);
@@ -287,7 +294,7 @@ impl Sockets {
             return false;
         };
         if member.queued {
-            let set = self.sets.entries[member.set as usize].as_mut().unwrap();
+            let set = self.sets.entries.get_mut(&member.set).unwrap();
             set.ready.retain(|&queued| queued != key);
         }
         #[cfg(target_os = "linux")]
@@ -303,10 +310,7 @@ impl Sockets {
             ring.receive_remove(receive);
             // The ring gives back every buffer it completes from here on, so
             // this drops the socket's last queued arrivals.
-            let arrivals = &self.sets.entries[member.set as usize]
-                .as_ref()
-                .unwrap()
-                .arrivals;
+            let arrivals = &self.sets.entries[&member.set].arrivals;
             let mut dropped = Vec::new();
             arrivals.queue().retain(|arrival| {
                 if arrival.socket == key {
@@ -327,7 +331,7 @@ impl Sockets {
 
     /// Whether a take from `set` would find something to try.
     pub fn shared_pending(&self, set: u32) -> bool {
-        let set = self.sets.entries[set as usize].as_ref().unwrap();
+        let set = &self.sets.entries[&set];
         #[cfg(target_os = "linux")]
         if !set.arrivals.queue().is_empty() {
             return true;
@@ -338,18 +342,36 @@ impl Sockets {
     /// Take the next available piece from `set` into `out`, which is not
     /// empty. Never waits.
     pub fn shared_take(&mut self, set: u32, out: &mut [u8]) -> SharedTaken {
+        self.shared_take_with_credit(set, out, |_| usize::MAX)
+    }
+
+    /// The caller owns the byte allowance. A paused half is absent from both queues.
+    pub fn shared_take_with_credit(
+        &mut self,
+        set: u32,
+        out: &mut [u8],
+        room: impl Fn(u64) -> usize,
+    ) -> SharedTaken {
         debug_assert!(!out.is_empty());
         #[cfg(target_os = "linux")]
+        if std::mem::take(&mut self.sets.entries.get_mut(&set).unwrap().try_ready_first) {
+            let taken = self.take_ready(set, out, &room);
+            if taken != SharedTaken::Empty {
+                return taken;
+            }
+        }
+        #[cfg(target_os = "linux")]
         if let Some(taken) = self.take_arrival(set, out) {
+            self.sets.entries.get_mut(&set).unwrap().try_ready_first = true;
             return taken;
         }
-        self.take_ready(set, out)
+        self.take_ready(set, out, &room)
     }
 
     #[cfg(target_os = "linux")]
     fn take_arrival(&mut self, set: u32, out: &mut [u8]) -> Option<SharedTaken> {
         loop {
-            let arrivals = &self.sets.entries[set as usize].as_ref().unwrap().arrivals;
+            let arrivals = &self.sets.entries[&set].arrivals;
             let mut arrival = arrivals.queue().pop_front()?;
             let (poller, owner) = match &self.shared {
                 Some(shared) => (
@@ -415,9 +437,14 @@ impl Sockets {
         }
     }
 
-    fn take_ready(&mut self, set: u32, out: &mut [u8]) -> SharedTaken {
+    fn take_ready(
+        &mut self,
+        set: u32,
+        out: &mut [u8],
+        room: &impl Fn(u64) -> usize,
+    ) -> SharedTaken {
         loop {
-            let ready = &mut self.sets.entries[set as usize].as_mut().unwrap().ready;
+            let ready = &mut self.sets.entries.get_mut(&set).unwrap().ready;
             let Some(socket) = ready.pop_front() else {
                 return SharedTaken::Empty;
             };
@@ -429,6 +456,9 @@ impl Sockets {
                 member.queued = false;
                 return SharedTaken::Readable { key, socket };
             }
+            let limit = room(key).min(out.len());
+            let out = &mut out[..limit];
+            debug_assert!(!out.is_empty());
             // SAFETY: a live socket and a writable buffer of `out.len()`.
             let n =
                 unsafe { libc::recv(fd, out.as_mut_ptr().cast(), out.len(), libc::MSG_DONTWAIT) };
@@ -464,15 +494,35 @@ impl Sockets {
         }
     }
 
+    /// Stop publishing readable edges while a member has no credit. Resume
+    /// probes once, including when its last edge occurred during the pause.
+    pub fn shared_pause(&mut self, socket: u64, paused: bool) {
+        let member = self.record_mut(socket).shared.as_mut().unwrap();
+        member.paused = paused;
+        if paused && member.queued {
+            member.queued = false;
+            let set = member.set;
+            self.sets
+                .entries
+                .get_mut(&set)
+                .unwrap()
+                .ready
+                .retain(|&key| key != socket);
+        } else if !paused {
+            self.shared_requeue(socket);
+        }
+    }
+
     /// The holder read the layered read half `socket` and its session may
     /// hold more: it is taken again after every member queued behind it.
     pub fn shared_requeue(&mut self, socket: u64) {
         let member = self.record_mut(socket).shared.as_mut().unwrap();
-        if !member.queued && !member.done {
+        if !member.queued && !member.done && !member.paused {
             member.queued = true;
-            let set = member.set as usize;
-            self.sets.entries[set]
-                .as_mut()
+            let set = member.set;
+            self.sets
+                .entries
+                .get_mut(&set)
                 .unwrap()
                 .ready
                 .push_back(socket);
@@ -509,7 +559,7 @@ impl Sockets {
             self.waiting -= 1;
         }
         if writer.queued {
-            let set = self.sets.entries[writer.set as usize].as_mut().unwrap();
+            let set = self.sets.entries.get_mut(&writer.set).unwrap();
             set.writable.retain(|&queued| queued != key);
         }
         self.release(key)
@@ -584,8 +634,10 @@ impl Sockets {
 
     /// The name of the next lent write half whose blocked send can go on.
     pub fn shared_writable(&mut self, set: u32) -> Option<u64> {
-        let key = self.sets.entries[set as usize]
-            .as_mut()
+        let key = self
+            .sets
+            .entries
+            .get_mut(&set)
             .unwrap()
             .writable
             .pop_front()?;

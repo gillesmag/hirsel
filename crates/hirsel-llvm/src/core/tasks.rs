@@ -232,6 +232,8 @@ impl FunctionEmitter<'_> {
             | HostOp::SharedWritable
             | HostOp::SharedWatch
             | HostOp::SharedReserve
+            | HostOp::SharedAddCredit
+            | HostOp::SharedCredit
             | HostOp::SharedForget
             | HostOp::NetJoin => {
                 let symbol = if rec.is_some() {

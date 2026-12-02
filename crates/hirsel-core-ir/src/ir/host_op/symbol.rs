@@ -131,6 +131,8 @@ impl HostOp {
             Self::SharedWritable => native_import::hirsel_core_host_shared_writable,
             Self::SharedWatch => native_import::hirsel_core_host_shared_watch,
             Self::SharedReserve => native_import::hirsel_core_host_shared_reserve,
+            Self::SharedAddCredit => native_import::hirsel_core_host_shared_add_credit,
+            Self::SharedCredit => native_import::hirsel_core_host_shared_credit,
             Self::SharedForget => native_import::hirsel_core_host_shared_forget,
             Self::ScramSha256 => native_import::hirsel_core_scram_sha256,
             Self::ScramFinalLen => native_import::hirsel_core_scram_final_len,

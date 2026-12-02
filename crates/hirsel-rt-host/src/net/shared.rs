@@ -23,6 +23,11 @@ use hirsel_tape_format::Sent;
 use std::collections::BTreeMap;
 
 mod local;
+mod read;
+pub use read::{
+    hirsel_core_host_shared_add, hirsel_core_host_shared_add_credit,
+    hirsel_core_host_shared_credit, hirsel_core_host_shared_remove, hirsel_core_host_shared_take,
+};
 mod served;
 pub use local::{
     hirsel_core_host_shared_forget, hirsel_core_host_shared_reserve, hirsel_core_host_shared_watch,
@@ -43,6 +48,7 @@ struct Member {
     carrier: u64,
     /// Its end was taken: the failure, or 0 for the peer's end.
     done: Option<u32>,
+    credit: Option<u64>,
     /// A served socket's half: its calls stand in for readiness.
     served: Option<served::Reader>,
 }
@@ -98,10 +104,13 @@ struct Set {
     local: local::Local,
 }
 
-/// A run's shared receives by ordinal. An ordinal is never reused, so a
-/// replay numbers them as the recording did.
+/// Only live sets have entries. The creation ordinal also guards the carrier
+/// against reuse of the reactor slot, and keeps tape identities stable.
 #[derive(Default)]
-pub(crate) struct Sets(Vec<Option<Box<Set>>>);
+pub(crate) struct Sets {
+    live: BTreeMap<u64, Box<Set>>,
+    next: u64,
+}
 
 /// The running task's run's sets, made at its first shared receive; null
 /// outside a task.
@@ -116,19 +125,27 @@ fn sets() -> *mut Sets {
     (&raw mut **receives).cast()
 }
 
+/// Number of ordinal entries the current run retains.
+/// # Safety
+/// Called by a task in the observed run.
+#[cfg(feature = "unit-check")]
+pub unsafe fn shared_retained_entries() -> usize {
+    // SAFETY: this test observation runs inside the owning task.
+    unsafe { (*sets()).live.len() }
+}
+
 impl SharedReceives for Sets {
     fn waits(&self) -> bool {
-        self.0.iter().flatten().any(|set| {
+        self.live.values().any(|set| {
             // SAFETY: the set holds a sender, which pins the channel.
             // A served member's answer is the program's own to give (FAIL-15).
             set.armed
-                && (set
-                    .members
+                && (set.members.values().any(|member| {
+                    member.done.is_none() && member.credit != Some(0) && member.served.is_none()
+                }) || set
+                    .writers
                     .values()
-                    .any(|member| member.done.is_none() && member.served.is_none())
-                    || set.writers.values().any(|writer| {
-                        (writer.blocked || writer.flushing) && writer.served.is_none()
-                    })
+                    .any(|writer| (writer.blocked || writer.flushing) && writer.served.is_none())
                     || set.local.reserving())
                 && unsafe { hirsel_rt_kernel::channel::open(set.channel) }
         })
@@ -139,10 +156,7 @@ impl SharedReceives for Sets {
         #[cfg(feature = "record")]
         if let Some(group) = group.filter(|group| group.replaying()) {
             while let Some((ordinal, frame)) = crate::recording::shared_ready_due(group) {
-                let set = usize::try_from(ordinal)
-                    .ok()
-                    .and_then(|ordinal| self.0.get_mut(ordinal))
-                    .and_then(Option::as_mut);
+                let set = self.live.get_mut(&ordinal);
                 // SAFETY: as for a live publication.
                 let delivered = set.is_some_and(|set| unsafe {
                     set.armed = false;
@@ -160,8 +174,8 @@ impl SharedReceives for Sets {
             }
             return published;
         }
-        for (ordinal, set) in self.0.iter_mut().enumerate() {
-            let Some(set) = set else { continue };
+        for (&ordinal, set) in &mut self.live {
+            set.settle_served();
             // SAFETY: the run pins its files; the set's sender pins the channel.
             unsafe {
                 if set.armed
@@ -173,7 +187,7 @@ impl SharedReceives for Sets {
                     set.armed = false;
                     published = true;
                     #[cfg(feature = "record")]
-                    crate::recording::shared_ready(group, ordinal as u64);
+                    crate::recording::shared_ready(group, ordinal);
                 }
             }
             let _ = ordinal;
@@ -203,8 +217,9 @@ fn failed(errno: i32) -> Outcome {
 unsafe fn set_of(key: u64) -> &'static mut Set {
     // SAFETY: a live carrier names a live set of the running task's run.
     unsafe {
-        (&mut (*sets()).0)[(key & !TAG_MASK) as usize]
-            .as_mut()
+        (*sets())
+            .live
+            .get_mut(&(key & !TAG_MASK))
             .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
     }
 }
@@ -300,6 +315,12 @@ pub unsafe extern "C" fn hirsel_core_host_shared_receive(
         if sets.is_null() || (*context).host_files.open().is_null() {
             return DENIED;
         }
+        let sets = &mut *sets;
+        let ordinal = sets.next;
+        if ordinal > !TAG_MASK {
+            hirsel_rt_kernel::run_stop::stop_static(b"HostHandles");
+        }
+        sets.next += 1;
         let files = host_file::files(context);
         let set = Set {
             files,
@@ -312,263 +333,10 @@ pub unsafe extern "C" fn hirsel_core_host_shared_receive(
             served: served::Served::new(),
             local: Default::default(),
         };
-        let sets = &mut (*sets).0;
-        sets.push(Some(Box::new(set)));
+        sets.live.insert(ordinal, Box::new(set));
         Outcome {
-            value: TAG | (sets.len() as u64 - 1),
+            value: TAG | ordinal,
             ..Outcome::default()
-        }
-    }
-}
-
-/// # Safety
-/// A live shared receive and a uniquely owned read half, which is consumed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_host_shared_add(
-    context: *mut Context,
-    shared: u64,
-    half: u64,
-    name: u64,
-    _site: u64,
-) -> Outcome {
-    // SAFETY: the task owns the half and pins its run's files.
-    unsafe {
-        let set = set_of(shared);
-        let files = set.files;
-        if let Some(provider) = served::half(context, files, half, 1)
-            && !set.members.contains_key(&name)
-        {
-            return match set.add_served(provider, half, name) {
-                Ok(reader) => {
-                    set.members.insert(
-                        name,
-                        Member {
-                            carrier: half,
-                            done: None,
-                            served: Some(reader),
-                        },
-                    );
-                    Outcome::default()
-                }
-                Err(outcome) => {
-                    hirsel_core_socket_drop(context, half);
-                    outcome
-                }
-            };
-        }
-        // A pipe and a datagram socket have no stream in this registry.
-        if !stream_half(context, files, half, 1) || set.members.contains_key(&name) {
-            hirsel_core_socket_drop(context, half);
-            return crate::os_net::error(libc::EINVAL);
-        }
-        if let Some(source) = source(files, half) {
-            let poller = match (*files).sockets.poller() {
-                Ok(poller) => poller,
-                Err(e) => {
-                    hirsel_core_socket_drop(context, half);
-                    return crate::os_net::error(e.raw_os_error().unwrap_or(libc::EIO));
-                }
-            };
-            // A TLS stream's bytes are its session's to open.
-            let added = if (*files).tls_sessions.contains_key(&(source & !3)) {
-                (*files)
-                    .sockets
-                    .shared_add_layered(set.reactor, source, name)
-            } else {
-                (*files).sockets.shared_add(set.reactor, source, name)
-            };
-            if let Err(e) = added {
-                hirsel_core_socket_drop(context, half);
-                return crate::os_net::error(e.raw_os_error().unwrap_or(libc::EIO));
-            }
-            hirsel_rt_kernel::tasks::attach_net(&raw mut (*files).sockets, poller);
-        }
-        set.members.insert(
-            name,
-            Member {
-                carrier: half,
-                done: None,
-                served: None,
-            },
-        );
-        Outcome::default()
-    }
-}
-
-/// # Safety
-/// A live shared receive.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_host_shared_remove(
-    _context: *mut Context,
-    shared: u64,
-    name: u64,
-    _site: u64,
-) -> Outcome {
-    // SAFETY: the task pins its run's files.
-    unsafe {
-        let set = set_of(shared);
-        let Some(mut member) = set.members.remove(&name) else {
-            return crate::os_net::error(libc::ENOENT);
-        };
-        match member.served.take() {
-            Some(reader) => set.remove_served_reader(name, member.carrier, reader),
-            None => release(set.files, member.carrier),
-        }
-        match member.done {
-            Some(errno) if errno != 0 => failed(errno as i32),
-            _ => Outcome::default(),
-        }
-    }
-}
-
-/// # Safety
-/// A live shared receive and a live Bytes carrier.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_host_shared_take(
-    _context: *mut Context,
-    shared: u64,
-    operand: *mut Buffer,
-    _site: u64,
-) -> Outcome {
-    // SAFETY: the task pins its run's files and the carrier.
-    unsafe {
-        let set = set_of(shared);
-        let buffer = (*operand).appendable();
-        let room = buffer.capacity.saturating_sub(buffer.len);
-        if room == 0 {
-            return crate::os_net::error(libc::ENOBUFS);
-        }
-        #[cfg(any(feature = "charge-observation", feature = "unit-check"))]
-        if hirsel_rt_kernel::io_sweep::synchronous(SHARED_TAKE, _site) {
-            return crate::os_net::error(libc::EIO);
-        }
-        let out = std::slice::from_raw_parts_mut(buffer.data.add(buffer.len), room);
-        #[cfg(feature = "record")]
-        let group = hirsel_rt_kernel::tasks::current_group();
-        // Each take is an in-operation take point, whatever it finds.
-        #[cfg(feature = "record")]
-        Group::reach(group);
-        // A served member's server answers a replay too: nothing is recorded.
-        let served = set.take_served(out);
-        #[cfg(feature = "record")]
-        let replayed = group
-            .filter(|group| served.is_none() && group.replaying())
-            .map(|group| {
-                use crate::recording::Piece;
-                let ordinal = shared_ordinal(shared);
-                match crate::recording::shared_taken_due(group, ordinal) {
-                    None => SharedTaken::Empty,
-                    Some((key, Piece::Bytes(bytes), frame)) => {
-                        if bytes.len() > room || !set.members.contains_key(&key) {
-                            crate::recording::shared_mismatch(
-                                group,
-                                &frame,
-                                "a take that does not fit this run",
-                            );
-                            return SharedTaken::Empty;
-                        }
-                        out[..bytes.len()].copy_from_slice(&bytes);
-                        SharedTaken::Bytes {
-                            key,
-                            len: bytes.len(),
-                        }
-                    }
-                    Some((key, Piece::Ended, _)) => SharedTaken::Ended { key },
-                    Some((key, Piece::Failed(errno), _)) => SharedTaken::Failed {
-                        key,
-                        errno: errno as i32,
-                    },
-                }
-            });
-        #[cfg(not(feature = "record"))]
-        let replayed: Option<SharedTaken> = None;
-        let taken = match served.or(replayed) {
-            Some(taken) => taken,
-            None => {
-                let taken = take_live(set, out);
-                #[cfg(feature = "record")]
-                {
-                    use hirsel_tape_format::Taken;
-                    let ordinal = shared_ordinal(shared);
-                    let record = crate::recording::shared_taken;
-                    match taken {
-                        SharedTaken::Empty | SharedTaken::Readable { .. } => {}
-                        SharedTaken::Bytes { key, len } => {
-                            record(group, ordinal, key, Taken::Bytes(&out[..len]));
-                        }
-                        SharedTaken::Ended { key } => record(group, ordinal, key, Taken::Ended),
-                        SharedTaken::Failed { key, errno } => {
-                            record(group, ordinal, key, Taken::Failed(errno as u32));
-                        }
-                    }
-                }
-                taken
-            }
-        };
-        let finish = |set: &mut Set, key: u64, errno: u32| {
-            if let Some(member) = set.members.get_mut(&key) {
-                member.done = Some(errno);
-            }
-            Outcome {
-                value: key,
-                ..Outcome::default()
-            }
-        };
-        match taken {
-            SharedTaken::Empty | SharedTaken::Readable { .. } => {
-                set.armed = true;
-                crate::os_net::signal(6)
-            }
-            SharedTaken::Bytes { key, len } => {
-                (*operand).len = buffer.len + len;
-                Outcome {
-                    value: key,
-                    written: len as u64,
-                    ..Outcome::default()
-                }
-            }
-            SharedTaken::Ended { key } => finish(set, key, 0),
-            // A failure is never errno 0.
-            SharedTaken::Failed { key, errno } => finish(set, key, (errno as u32).max(1)),
-        }
-    }
-}
-
-/// The next piece of a live set. A TLS member's bytes come through its
-/// session, which may hold more than one take's worth.
-unsafe fn take_live(set: &mut Set, out: &mut [u8]) -> SharedTaken {
-    // SAFETY: the run pins its files, and a layered member has a session.
-    unsafe {
-        let files = set.files;
-        loop {
-            let (key, socket) = match (*files).sockets.shared_take(set.reactor, out) {
-                SharedTaken::Readable { key, socket } => (key, socket),
-                taken => return taken,
-            };
-            let fd = (*files).sockets.fd(socket);
-            let stream = (*files).tls_sessions.get_mut(&(socket & !3)).unwrap();
-            match stream.receive(fd, out) {
-                // It read the socket dry: its next edge queues it again.
-                None => {}
-                Some(got) if got.error == IoError::OK && got.status == 0 && got.value != 0 => {
-                    (*files).sockets.shared_requeue(socket);
-                    return SharedTaken::Bytes {
-                        key,
-                        len: got.value as usize,
-                    };
-                }
-                Some(got) => {
-                    (*files).sockets.shared_finish(socket);
-                    return if got.error == IoError::OK && got.status == 0 {
-                        SharedTaken::Ended { key }
-                    } else {
-                        SharedTaken::Failed {
-                            key,
-                            errno: pack(got) as i32,
-                        }
-                    };
-                }
-            }
         }
     }
 }
@@ -942,7 +710,7 @@ pub(crate) unsafe fn drop_shared(key: u64) {
     // SAFETY: the task pins its run's files; the set held one sender.
     unsafe {
         let sets = sets();
-        let Some(mut set) = (&mut (*sets).0)[(key & !TAG_MASK) as usize].take() else {
+        let Some(mut set) = (*sets).live.remove(&(key & !TAG_MASK)) else {
             return;
         };
         for (name, mut member) in std::mem::take(&mut set.members) {

@@ -92,6 +92,8 @@ impl HostOp {
                     | HostOp::SharedWritable
                     | HostOp::SharedWatch
                     | HostOp::SharedReserve
+                    | HostOp::SharedAddCredit
+                    | HostOp::SharedCredit
                     | HostOp::SharedForget
                     | HostOp::PlacesNarrow
                     | HostOp::SeedRead

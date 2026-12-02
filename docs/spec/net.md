@@ -1753,6 +1753,20 @@ or of a datagram socket, and a name the shared receive already holds, are refuse
 like any others. A TLS stream's read half gives its decrypted application bytes, and its
 failures are those of a TLS receive ([TLS-2](tls.md#tls-2-io-and-effects)).
 
+`std.net.shared_add_credit(mut s, take r, key, credit)` adds a read half with an initial
+allowance in application bytes. Its ownership and duplicate-name rules match `shared_add`.
+Each take spends the number of bytes returned. At zero the socket stays open and offers
+neither data nor EOF. Other members continue to be serviced.
+`std.net.shared_credit(mut s, key, credit)` replaces the remaining allowance. A positive
+allowance resumes the member in stream order, including a pending EOF. A missing read
+key returns `Other(ENOENT)`; a member added without credit control returns `Other(EINVAL)`.
+
+Credit-controlled members use readiness on all pollers. A plain socket read and a served
+Net receive request fit both the caller's room and the member's allowance. Shrinking
+credit withdraws an outstanding served receive if its room exceeds the new limit;
+bytes a server already committed remain in order. TLS authenticates whole records and
+retains any undispatched plaintext in its bounded session buffer.
+
 `shared_take` appends one piece to `buf` and returns `(key, n)`: `n > 0` bytes of the
 socket named `key`, at most `buf`'s spare room, or `n = 0` when that socket finished, by
 its peer's end or by a failure. A finished socket gives nothing more. Pieces of one socket
@@ -1765,7 +1779,8 @@ take the result is `Error(TimedOut)`, and with no spare room in `buf` it is
 it and not yet taken are dropped. It returns `Ok(())` for a socket that was live or ended
 by its peer, the failure for a socket that failed, and `Error(Other(ENOENT))` for a name
 the shared receive does not hold. Dropping the `SharedReceive` closes every half it
-holds and drops its sender.
+holds and drops its sender. The run releases the set entry and its queues. Its creation
+ordinal remains unique for the run, including after reuse of a reactor slot.
 
 **Lent write halves.** `shared_add_writer` lends the write half `w` under the name `key`.
 Write names are apart from read names, so one socket's two halves may share a name. The
@@ -1859,11 +1874,11 @@ scheduler sends `note` on it between tasks when a take would return a piece or
 it sends no more until a take or `shared_writable` has returned `Error(TimedOut)`, so a
 holder that drains both until then misses nothing and is never noted twice for the same
 pieces or wakes. A full channel delays the note to a later scheduler turn; it is never
-dropped. A shared receive that still holds an unfinished socket or a lent half that is
+dropped. A shared receive that still holds an unfinished socket with read credit or a lent half that is
 owed a wake, and whose channel has a receiver, is an outside wait: the run is not
 deadlocked while its holder waits for the note.
 
-**Datapaths.** On io_uring each socket has one multishot receive over the ring's provided
+**Datapaths.** On io_uring each unbounded plain socket has one multishot receive over the ring's provided
 buffers. The kernel picks a buffer only when bytes arrive, so an idle socket holds none,
 and a take copies one completion's bytes out and gives the buffer back from the taking
 thread. When the ring has no free buffer the kernel leaves the bytes in the socket, and

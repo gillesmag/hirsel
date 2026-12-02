@@ -223,6 +223,8 @@ pub enum HostOp {
     SharedWritable = hirsel_core_ids::host_op::SHARED_WRITABLE as isize,
     SharedWatch = hirsel_core_ids::host_op::SHARED_WATCH as isize,
     SharedReserve = hirsel_core_ids::host_op::SHARED_RESERVE as isize,
+    SharedAddCredit = hirsel_core_ids::host_op::SHARED_ADD_CREDIT as isize,
+    SharedCredit = hirsel_core_ids::host_op::SHARED_CREDIT as isize,
     SharedForget = hirsel_core_ids::host_op::SHARED_FORGET as isize,
     /// CAP-5: one request to the launcher's `places` service.
     PlacesCall = hirsel_core_ids::host_op::PLACES_CALL as isize,
@@ -434,6 +436,8 @@ impl HostOp {
         HostOp::SharedWatch,
         HostOp::SharedReserve,
         HostOp::SharedForget,
+        HostOp::SharedAddCredit,
+        HostOp::SharedCredit,
         HostOp::PlacesCall,
         HostOp::PlacesNarrow,
         HostOp::SeedRead,
@@ -798,9 +802,10 @@ impl HostOp {
             HostOp::ScheduleSframeOpener
             | HostOp::ScheduleSframeSendOverlaps
             | HostOp::SharedAdd
+            | HostOp::SharedCredit
             | HostOp::SharedAddWriter => (vec![V(u64_); 3], outcome),
             HostOp::SharedTake => (vec![V(u64_), V(p)], outcome),
-            HostOp::ScheduleSframeSealer => (vec![V(u64_); 4], outcome),
+            HostOp::SharedAddCredit | HostOp::ScheduleSframeSealer => (vec![V(u64_); 4], outcome),
             HostOp::ScheduleFinished | HostOp::ScheduleVerifyFinished => {
                 (vec![V(u64_), V(u64_), V(p), V(p)], outcome)
             }

@@ -101,6 +101,11 @@ pub fn shared_receive(tx: Sender[u64], note: u64) -> Result[SharedReceive, NetEr
 
 pub fn shared_add(mut s: SharedReceive, take r: ReadHalf, key: u64) -> Result[(), NetError]
 
+pub fn shared_add_credit(mut s: SharedReceive, take r: ReadHalf, key: u64, credit: u64) -> Result[
+    (), NetError]
+
+pub fn shared_credit(mut s: SharedReceive, key: u64, credit: u64) -> Result[(), NetError]
+
 pub fn shared_remove(mut s: SharedReceive, key: u64) -> Result[(), NetError]
 
 pub fn shared_take(mut s: SharedReceive, mut buf: Bytes) -> Result[(u64, u64), NetError]

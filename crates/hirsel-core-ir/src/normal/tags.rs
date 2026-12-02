@@ -720,6 +720,8 @@ tags!(HostOp {
     229 => TlsDerive,
     230 => TlsHandshakePsk,
     231 => TlsResumptionMaster,
+    232 => SharedAddCredit,
+    233 => SharedCredit,
 });
 
 tags!(RaiseCause {
