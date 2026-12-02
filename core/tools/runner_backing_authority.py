@@ -11,9 +11,9 @@ import tempfile
 
 LOCAL = ['Dir', 'Clock', 'Random', 'Tasks']
 BUCKET = ['Dir', 'Net', 'Clock', 'Random', 'Tasks', 'Secret', 'Cred']
-DISK_PLACE = ['Dir', 'Net', 'Clock', 'Random', 'Stderr', 'Process', 'Tasks', 'Args']
+DISK_PLACE = ['Dir', 'Net', 'Clock', 'Random', 'Stderr', 'Process', 'Tasks', 'Args', 'Secret', 'Telemetry']
 BACKINGS = {
-    'memory_backing': ['Clock', 'Random'],
+    'memory_backing': ['Random'],
     'disk_backing': LOCAL,
     'temp_backing': LOCAL,
     'sim_backing': LOCAL,
@@ -33,9 +33,9 @@ def check_binding_interface(interface):
                 continue
             inputs, _, output = item['signature'].rpartition('->')
             takes_policy = re.search(r'\b(Wire|BindGrant)\b', inputs) or (
-                'StaticFn' in inputs and re.search(r'\b(BoundCaller|LiveBinding|Caller)\b', inputs))
+                'StaticFn' in inputs and re.search(r'\b(BoundCaller|WatchedCaller|LiveBinding|Caller)\b', inputs))
             caller_result = re.match(
-                r'\s*(?:Result\[)?(?:[\w@./]+[./])?(?:BoundCaller|LiveBinding|Caller)\b', output)
+                r'\s*(?:Result\[)?(?:[\w@./]+[./])?(?:BoundCaller|WatchedCaller|LiveBinding|Caller)\b', output)
             binds_credential = re.search(r'\bBytes\b', inputs) and caller_result
             builds_binding = re.search(r'\b(Wire|BindGrant)\b', output)
             if (binds_credential or builds_binding) and not takes_policy:
