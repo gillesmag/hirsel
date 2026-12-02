@@ -37,7 +37,7 @@ pub fn main(
                 selection: runner.launch_selection(args) ?=> Usage, place: reg,
                 n_place: 16777216u64, schema: shape, session: runner.wire_defaults(131072u64,
                 std.http_origin.native_origin()), max_sessions: 4u64, proxies: list.new(),
-                publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1),
+                publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0, 0, 1),
                 port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
                 telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
                 triggers: None, idle: None, http: None, members: None)

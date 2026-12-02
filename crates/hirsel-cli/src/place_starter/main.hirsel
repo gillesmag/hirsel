@@ -179,7 +179,7 @@ fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Rando
     Ok(runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
         sizes: store.default_settings(), selection: take selected, place: code.describe(register),
         n_place: PLACE_BYTES, schema: code.describe(schema), session: take session,
-        max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
+        max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(
         Addr(ip: V4(127, 0, 0, 1), port: 0u16)), net: net, tasks: tasks, clock: clock,
         random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
         triggers: None, idle: None, http: None, members: None))

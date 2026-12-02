@@ -295,8 +295,8 @@ fn dev_fixture_config(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a:
     Ok(PlaceSetup(startup: None, backing: runner.disk_backing(d), sizes: store.default_settings(),
         selection: launch_selection(a) ?=> Usage, place: reg, n_place: 1048576u64, schema: schema,
         session: wire_defaults(65536u64, std.http_origin.native_origin()), max_sessions: 2u64,
-        proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0,
-        1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random, telemetry: trace_sink,
+        proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0,
+        0, 1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random, telemetry: trace_sink,
         stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: Some(TriggerConfig(
         entries: dev_fixture_entries(), author: store.Caller(issuer: 0u8, subject: list.new()))),
         idle: None, http: None, members: None))

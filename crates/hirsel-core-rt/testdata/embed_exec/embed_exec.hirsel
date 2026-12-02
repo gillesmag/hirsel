@@ -135,7 +135,7 @@ pub fn main(
                 backing: runner.disk_backing(store_dir), sizes: store.default_settings(),
                 selection: runner.launch_selection(a) ?=> Usage, place: reg, n_place: 16777216u64,
                 schema: schema, session: sess, max_sessions: 4u64, proxies: list.new(),
-                publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1),
+                publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0, 0, 1),
                 port: 0u16)), net: n, tasks: tasks, clock: c, random: random, telemetry: trace_sink,
                 stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None, idle: None,
                 http: None, members: None)

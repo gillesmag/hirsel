@@ -40,7 +40,7 @@ fn configuration(d: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, n: Net,
         sizes: store.default_settings(), selection: (runner.launch_selection(a) ?=> Usage),
         place: code.describe(place), n_place: N_PLACE, schema: code.describe(schema),
         session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
-        max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(
+        max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Network(
         std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None, idle: None, http: None,
         members: None))

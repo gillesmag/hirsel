@@ -159,7 +159,7 @@ fn configuration(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, stor
         sizes: store.default_settings(), selection: take selected, place: code.describe(place),
         n_place: 1048576, schema: binding, session: runner.wire_defaults(65536,
         std.http_origin.native_origin()), max_sessions: 4, proxies: list.new(),
-        publisher_bytes: Some(67108864), listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
+        publisher_bytes: Some(67108864), listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
         net: n, tasks, clock: c, random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0,
         grace_ms: 5000), triggers: None, idle: None, http: None, members: None))
 }

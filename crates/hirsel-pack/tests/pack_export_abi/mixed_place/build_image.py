@@ -30,7 +30,8 @@ def build(backend, kind, output, base, packages):
     with tempfile.TemporaryDirectory(dir=os.environ["BUCK_SCRATCH_PATH"]) as scratch:
         work = Path(scratch).resolve()
         env = dict(os.environ, XDG_CACHE_HOME=str(work / "cache"),
-                   XDG_DATA_HOME=str(work / "data"), TMPDIR=str(work),
+                   XDG_DATA_HOME=str(work / "data"),
+                   XDG_STATE_HOME=str(work / "state"), TMPDIR=str(work),
                    HIRSEL_JOBS="1", HIRSEL_MEMORY_LIMIT="2G")
         prefix = work / "toolchain"
         prefix.mkdir()

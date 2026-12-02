@@ -160,10 +160,10 @@ fn handoff_serve(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Arg
             selection: take selected, place: code.describe(dispatch_place), n_place: 1048576u64,
             schema: code.describe(schema), session: runner.wire_defaults(65536u64,
             std.http_origin.native_origin()), max_sessions: 8u64, proxies: list.new(),
-            publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
-            net: net, tasks: tasks, clock: clock, random: random, telemetry: trace_sink,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None,
-            triggers: None, idle: None, http: None, members: None)
+            publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0, 0, 1),
+            port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
+            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None,
+            grants: None, triggers: None, idle: None, http: None, members: None)
         Ok(runner.serve_installed(args, take config, take stop, result.unwrap(runner.status_root()),
             errors) ?=> Start)
     })
@@ -188,10 +188,10 @@ fn mismatched_serve(net: Net, clock: Clock, random: Random, tasks: Tasks, args: 
             selection: take selected, place: code.describe(unit_place), n_place: 1048576u64,
             schema: code.describe(unit_schema), session: runner.wire_defaults(65536u64,
             std.http_origin.native_origin()), max_sessions: 8u64, proxies: list.new(),
-            publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
-            net: net, tasks: tasks, clock: clock, random: random, telemetry: trace_sink,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None,
-            triggers: None, idle: None, http: None, members: None)
+            publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0, 0, 1),
+            port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
+            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None,
+            grants: None, triggers: None, idle: None, http: None, members: None)
         Ok(runner.serve_installed(args, take config, take stop, result.unwrap(runner.status_root()),
             errors) ?=> Start)
     })
