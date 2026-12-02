@@ -38,17 +38,6 @@ OPTIMIZE = [
     '-split-functions', '-split-strategy=cdsplit', '-split-all-cold',
     '-jump-tables=move', '-icf=all', '-update-debug-sections', '-dyno-stats',
 ]
-# On AArch64 BOLT supports cdsplit only when all code is within one direct
-# branch (128 MiB), where it needs no long-jump stubs.
-if platform.machine() == 'aarch64':
-    OPTIMIZE.append('-compact-code-model')
-# BOLT refuses to widen an ADR in a function it cannot fully analyse. In the
-# ARM64 engine that is one function: over 1 MiB after inlining, with jump
-# tables whose base is an ADR. It keeps its ThinLTO layout, uninstrumented.
-UNREWRITTEN = {
-    'aarch64': ['_ZN4llvm17SLPVectorizerPass15vectorizeStoresENS_8ArrayRefIPNS_9StoreInstEEERNS_13slpvectorizer'
-                '7BoUpSLPERNS_8DenseSetISt5tupleIJPNS_5ValueESB_SB_SB_jEENS_12DenseMapInfoISC_vEEEEb'],
-}
 
 
 def run(command, work, env=None, **options):
@@ -119,9 +108,8 @@ def held_out(compilers, runtime, work):
     return seconds
 
 
-def instrumentation_shards(source, work, skipped):
-    """Partition defined function symbols by address so aliases stay together.
-    BOLT rejects a selection combined with -skip-funcs, so `skipped` names are left out."""
+def instrumentation_shards(source, work):
+    """Partition defined function symbols by address so aliases stay together."""
     symbols = subprocess.check_output(
         [CC.with_name('llvm-nm'), '--format=posix', '--numeric-sort', '--defined-only', source],
         text=True)
@@ -130,7 +118,7 @@ def instrumentation_shards(source, work, skipped):
     start = None
     for line in symbols.splitlines():
         name, kind, address, *_ = line.split()
-        if kind not in 'TtWwi' or name in skipped:
+        if kind not in 'TtWwi':
             continue
         address = int(address, 16)
         if start is None:
@@ -160,7 +148,6 @@ def optimize(kind, compiler, library, runtime, output, *, data=None, profile_onl
     bolt = os.environ.get('LLVM_BOLT', 'llvm-bolt')
     # Limit BOLT's per-thread memory during instrumentation and rewriting.
     tool = [bolt, '-thread-count=1', '-relocs']
-    skipped = UNREWRITTEN.get(platform.machine(), []) if kind == 'engine' else []
     with tempfile.TemporaryDirectory(prefix='hirsel-bolt-') as scratch:
         work = Path(scratch)
         source = compiler if kind == 'compiler' else library
@@ -168,7 +155,7 @@ def optimize(kind, compiler, library, runtime, output, *, data=None, profile_onl
             # BOLT updates DWARF addresses in uncompressed sections.
             source = work / 'hirsel'
             run([OBJCOPY, '--decompress-debug-sections', compiler, source], work)
-        profile = data if data is not None else profile_of(kind, compiler, library, runtime, source, tool, work, skipped)
+        profile = data if data is not None else profile_of(kind, compiler, library, runtime, source, tool, work)
         if profile_only:
             shutil.copyfile(profile, output)
             return
@@ -177,22 +164,21 @@ def optimize(kind, compiler, library, runtime, output, *, data=None, profile_onl
             # BOLT's note records its command line, whose paths are temporary
             # directories; the shipped compiler must not depend on them.
             note = ['--bolt-info=0'] if kind == 'compiler' else []
-            skip = ['-skip-funcs=' + ','.join(skipped)] if skipped else []
-            run([*tool, source, '-data', profile, *OPTIMIZE, *skip, *note, '-o', candidate], work)
+            run([*tool, source, '-data', profile, *OPTIMIZE, *note, '-o', candidate], work)
             if kind == 'compiler':
                 run([OBJCOPY, '--compress-debug-sections=zlib', candidate], work)
                 held_out({'input': compiler, 'bolt': candidate}, runtime, work)
             candidate.replace(output)
 
 
-def profile_of(kind, compiler, library, runtime, source, tool, work, skipped):
+def profile_of(kind, compiler, library, runtime, source, tool, work):
     """Instrument `source`, train it on WORKLOADS and return the merged profile in `work`."""
     merge = os.environ.get('MERGE_FDATA', 'merge-fdata')
     instrumented = shadow(library.parent, compiler, work / 'shadow')
     target = instrumented if kind == 'compiler' else shadow_engine(instrumented)
     staged = target.with_name('instrumented')
     recorded = set()
-    for batch, selection in instrumentation_shards(source, work, skipped):
+    for batch, selection in instrumentation_shards(source, work):
         print(f'bolt: instrumenting {kind} function group {batch.name}', flush=True)
         profile = batch / 'prof.fdata'
         run([*tool, source, '-instrument', *selection, f'-instrumentation-binpath={target}',
@@ -231,6 +217,8 @@ def main():
     compiler.add_argument('output', type=Path)
     compiler.add_argument('--fdata', type=Path, required=True)
     args = parser.parse_args()
+    if platform.machine() == 'aarch64':
+        parser.error('ARM64 links preserve the Cortex-A53 erratum 843419 workaround without BOLT')
     if args.command == 'engine':
         artifacts = json.loads(args.artifacts.read_text())
         optimize('engine', Path(artifacts['compiler']).resolve(), args.library.resolve(),

@@ -76,7 +76,7 @@ case "${1:-}" in
     (( $# == 1 )) || usage
     printf '%q DIR ARTIFACTS bootstrap\n' "$here/build-libllvm"
     printf '%q DIR\n' "$here/build-static-lld"
-    for stage in profile-runtime instr train opt bolt-tools bolt guard; do
+    for stage in profile-runtime instr train opt bolt-tools engine guard; do
       printf '%q DIR ARTIFACTS %s\n' "$here/build-libllvm" "$stage"
     done
     ;;
