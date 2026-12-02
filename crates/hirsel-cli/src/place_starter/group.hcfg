@@ -12,5 +12,6 @@ host_v1.Group(
     args: ["--origin", "http://127.0.0.1:7800"],
     front: None,
     places: [],
-    recording: None,
+    tape: None,
+    recording_policy: None,
 )

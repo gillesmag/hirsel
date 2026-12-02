@@ -66,6 +66,7 @@ def main():
                                              cwd=app, capture_output=True, text=True)
                     self.assertEqual(test.returncode, 0, test.stdout + test.stderr)
                     self.assertIn('test_answer' if library else 'test_twice', test.stdout)
+                    expected = b'' if library else b'Hello, Hirsel!\n'
                     for engine in ['cranelift', 'llvm']:
                         build = self.progress.run([str(compiler), 'build', str(app), '--runtime', str(runtime),
                                                 '--backend', engine, '-o', str(work / 'program'), '--json'],
@@ -73,7 +74,7 @@ def main():
                         self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
                         self.assertIsNotNone(json.loads(build.stdout)['result']['native'])
                         run = self.progress.run([str(work / 'program')], capture_output=True)
-                        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, b'', b''))
+                        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, expected, b''))
                     original = (app / 'main.hirsel').read_bytes()
                     again = self.progress.run([str(compiler), 'new', str(app)], cwd=ROOT, capture_output=True)
                     self.assertEqual(again.returncode, 2)
@@ -90,7 +91,7 @@ def main():
                     for release in [False, True]:
                         seen = set()
                         for choice, expected in [(None, False), ('off', False), ('on', True)]:
-                            # The scaffold is an empty main, with no heap workload.
+                            # The scaffold writes a fixed greeting, with no heap workload.
                             flags = ['--release', '--set', f'build.root_limit={1 << 20}'] if release else []
                             if choice is not None:
                                 flags += ['--debug-lines', choice]
@@ -141,7 +142,7 @@ def main():
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertTrue(json.loads(result.stdout)['result']['native']['linked'])
                     ran = self.progress.run([str(work / 'program')], capture_output=True)
-                    self.assertEqual((ran.returncode, ran.stdout, ran.stderr), (0, b'', b''))
+                    self.assertEqual((ran.returncode, ran.stdout, ran.stderr), (0, b'Hello, Hirsel!\n', b''))
                 # Direct linking invokes the pinned link editor itself.  The
                 # configured cc is only a compatibility input for recipe
                 # capture; it must not be called for either executable link.
@@ -186,7 +187,7 @@ def main():
                                               '--json', '-o', str(work / 'program')).stdout)['result']
                     self.assertIsNotNone(built['native'])
                     run = invoke(work / 'program')
-                    self.assertEqual((run.stdout, run.stderr), ('', ''))
+                    self.assertEqual((run.stdout, run.stderr), ('Hello, Hirsel!\n', ''))
                 moved = work / 'moved-toolchain'
                 root.rename(moved)
                 installed = moved / 'hirsel'
@@ -591,6 +592,8 @@ def main():
                             (app / 'tests.hirsel').write_text('')
                         manifest = app / 'hirsel.hcfg'
                         config = manifest.read_text()
+                        if test == 'reads_utf8':
+                            config = re.sub(r'^    program: .*\n', '', config, flags=re.M)
                         if settings is None:
                             config = config.replace('grants: []', 'grants: [Tasks]')
                         else:

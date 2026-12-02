@@ -40,3 +40,60 @@ fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
         assert_eq!((&site["line"], &site["column"]), (&2.into(), &21.into()));
     }
 }
+
+#[test]
+fn first_day_errors_name_the_correction() {
+    // Missing deployment input was masked by a failed context lookup. Misspelled
+    // commands sent users to generic help and appended a machine outcome.
+    let dir = tempfile::tempdir().unwrap();
+    let cases: &[(&[&str], &str, &str)] = &[
+        (
+            &["deploy"],
+            "spec",
+            "deploy requires the group specification (--spec SPEC). See https://github.com/hirsel-lang/hirsel/blob/main/docs/FIRST-DAY.md#deploy-a-place",
+        ),
+        (
+            &["deply"],
+            "arguments",
+            "unknown command `deply`. Did you mean `hirsel deploy`?",
+        ),
+        (
+            &["sdk", "tx"],
+            "arguments",
+            "unknown command `sdk tx`. Did you mean `hirsel sdk ts`?",
+        ),
+        (
+            &["help", "toolchain", "lst"],
+            "arguments",
+            "unknown command `toolchain lst`. Did you mean `hirsel toolchain list`?",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for &(args, field, detail) in cases {
+        let run = |args: &[&str]| {
+            Command::new(hirsel_bin())
+                .current_dir(dir.path())
+                .env("XDG_CONFIG_HOME", dir.path().join("config"))
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let human = run(args);
+        let expected = format!("hirsel: InvalidInput: {detail}\n");
+        if human.status.code() != Some(2) || stderr(&human) != expected {
+            failures.push(format!("{args:?}: {}\n{}", human.status, stderr(&human)));
+        }
+
+        let machine = run(&[args, &["--json"]].concat());
+        let reply: Value = serde_json::from_slice(&machine.stdout).unwrap();
+        if machine.status.code() != Some(2)
+            || reply["outcome"]["effect"] != "none"
+            || reply["error"]["code"] != "InvalidInput"
+            || reply["error"]["field"] != field
+            || reply["error"]["detail"] != detail
+        {
+            failures.push(format!("{args:?} --json: {}\n{reply}", machine.status));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

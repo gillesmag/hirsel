@@ -214,10 +214,21 @@ impl<'a> Envelope<'a> {
         self.error = Some(failure);
     }
     pub(crate) fn render(&self, machine: bool) -> i32 {
+        self.render_output(machine, false)
+    }
+
+    pub(super) fn render_usage_error(&self, machine: bool) -> i32 {
+        self.render_output(machine, true)
+    }
+
+    fn render_output(&self, machine: bool, usage_error: bool) -> i32 {
         if machine {
             println!("{}", serde_json::to_string(self).unwrap());
         } else if let Some(error) = &self.error {
             eprintln!("hirsel: {}: {}", error.code, error.detail);
+            if usage_error {
+                return self.exit;
+            }
             if let Some(field) = error.field {
                 eprintln!("field {field}");
             }
@@ -263,6 +274,10 @@ pub(crate) fn invalid(name: &str, detail: String, json: bool) -> i32 {
 pub(crate) fn invalid_parse(name: &str, error: ParseError, json: bool) -> i32 {
     let mut env = Envelope::read(name);
     let failure = match error {
+        ParseError::UnknownCommand(command) => {
+            env.fail(Failure::input("arguments", unknown_command(&command)));
+            return env.render_usage_error(json);
+        }
         ParseError::Arguments(detail) => Failure::input("arguments", detail),
         ParseError::Duplicate {
             option,
@@ -299,6 +314,30 @@ pub(crate) fn invalid_parse(name: &str, error: ParseError, json: bool) -> i32 {
     env.render(json)
 }
 
+fn unknown_command(name: &str) -> String {
+    use hirsel_core_driver::diagnostics::spelling_distance;
+
+    let qualified = name.contains(' ');
+    let nearest = cli::COMMANDS.iter().min_by_key(|command| {
+        let spelling = if qualified {
+            command.name
+        } else {
+            command.name.rsplit(' ').next().unwrap_or(command.name)
+        };
+        (
+            spelling_distance(spelling, name),
+            command.name.contains(' '),
+            command.name,
+        )
+    });
+    let mut detail = format!("unknown command `{name}`");
+    if let Some(command) = nearest {
+        use std::fmt::Write as _;
+        write!(detail, ". Did you mean `hirsel {}`?", command.name).unwrap();
+    }
+    detail
+}
+
 pub(crate) fn help(request: Request<HelpOption>) -> i32 {
     let path = request
         .positional
@@ -312,7 +351,7 @@ pub(crate) fn help(request: Request<HelpOption>) -> i32 {
     } else {
         match cli::named(&path) {
             Ok(cmd) => Some(cmd),
-            Err(e) => return invalid("help", e, machine),
+            Err(_) => return invalid_parse("help", ParseError::UnknownCommand(path), machine),
         }
     };
     schema_help(target, machine)

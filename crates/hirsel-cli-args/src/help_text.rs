@@ -1,10 +1,12 @@
-use super::{COMMANDS, CommandSpec, HELP, Positionals};
+use super::{COMMANDS, CommandSpec, HELP, ParseError, Positionals};
+use std::fmt::Write;
 
 pub fn named(name: &str) -> Result<&'static CommandSpec, String> {
-    COMMANDS
-        .iter()
-        .find(|c| c.name == name)
-        .ok_or_else(|| format!("unknown command `{name}`; use help"))
+    find(name).ok_or_else(|| ParseError::UnknownCommand(name.to_owned()).into_detail())
+}
+
+pub(super) fn find(name: &str) -> Option<&'static CommandSpec> {
+    COMMANDS.iter().find(|command| command.name == name)
 }
 
 pub(super) fn children(
@@ -39,10 +41,18 @@ pub fn help(command: Option<&CommandSpec>) -> String {
         }
         result
     } else {
-        let mut result =
-            "Usage: hirsel <command> [options]\n       hirsel --version\n\nCommands:\n".to_owned();
-        for command in COMMANDS.iter().filter(|c| !c.name.contains(' ')) {
-            result.push_str(&format!("  {:<16} {}\n", command.name, command.description));
+        let mut result = "Usage: hirsel <command> [options]\n       hirsel --version\n".to_owned();
+        let top_level = COMMANDS
+            .iter()
+            .filter(|command| !command.name.contains(' '));
+        for (heading, first_day) in [("First day", true), ("Other commands", false)] {
+            writeln!(result, "\n{heading}:").unwrap();
+            for command in top_level
+                .clone()
+                .filter(|command| command.first_day == first_day)
+            {
+                writeln!(result, "  {:<16} {}", command.name, command.description).unwrap();
+            }
         }
         result.push_str("\nUse help <command>, <command> --help, or <command> -h for options.\n");
         result

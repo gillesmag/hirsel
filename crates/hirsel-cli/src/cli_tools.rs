@@ -298,6 +298,27 @@ pub enum Scaffold {
 #[path = "place_starter/mod.rs"]
 pub(crate) mod place_starter;
 
+fn scaffold_manifest(
+    sources: impl Iterator<Item = &'static str>,
+    stdout: bool,
+) -> io::Result<String> {
+    use std::fmt::Write;
+    let minimum = hirsel_pkg::installed::running_version()?.new_package_minimum();
+    let mut manifest = format!(
+        "pkg_v1.Package(\n    name: \"local/app\", version: \"1.0.0\", min_hirsel: \"{minimum}\", charge: ChargeV1,\n    sources: [\n",
+    );
+    for file in sources {
+        let module = file.strip_suffix(".hirsel").unwrap();
+        writeln!(manifest, "        ({file:?}, {module:?}),").unwrap();
+    }
+    manifest.push_str("    ],\n    dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))],\n");
+    if stdout {
+        manifest.push_str("    program: Some(Program(grants: Some([Stdout]))),\n");
+    }
+    manifest.push_str("    tests: Some(Tests(sources: [(\"tests.hirsel\", \"tests\")], root_limit: Some(67108864), grants: [], runs: [])),\n)\n");
+    Ok(manifest)
+}
+
 /// Scaffold a Hirsel package into a new or existing directory without clobbering existing files.
 pub fn scaffold(directory: &Path, template: Scaffold) -> std::io::Result<()> {
     use std::io::Write;
@@ -321,7 +342,14 @@ pub fn scaffold(directory: &Path, template: Scaffold) -> std::io::Result<()> {
     let main = if library {
         "pub fn main() -> Result[(), Exit] {\n    if lib.answer() == 42 {\n        Ok(())\n    } else {\n        Error(Exit(status: 1))\n    }\n}\n"
     } else {
-        "pub fn main() -> Result[(), Exit] {\n    Ok(())\n}\n\npub fn twice(n: u64) -> u64 {\n    n + n\n}\n"
+        r#"pub fn main(out: Stdout) -> Result[(), WriteError] waits {
+    stdout.write(out, "Hello, Hirsel!\n")
+}
+
+pub fn twice(n: u64) -> u64 {
+    n + n
+}
+"#
     };
     let lib = "pub fn answer() -> u64 {\n    42\n}\n";
     let test = if library {
@@ -332,7 +360,7 @@ pub fn scaffold(directory: &Path, template: Scaffold) -> std::io::Result<()> {
     let sources = ["main.hirsel"]
         .into_iter()
         .chain(library.then_some("lib.hirsel"));
-    let manifest = hirsel_pkg::package_dir::scaffold_manifest(sources)?;
+    let manifest = scaffold_manifest(sources, template == Scaffold::Application)?;
     let basic: Vec<(&str, &str)> = [
         (hirsel_pkg::package_dir::MANIFEST, manifest.as_str()),
         ("main.hirsel", main),
@@ -418,8 +446,8 @@ pub(crate) fn print_scaffold_summary(directory: &str, template: Scaffold) {
     println!("  hirsel test");
     if template == Scaffold::Place {
         println!("  hirsel sdk ts . --output web/sdk/main");
-        println!("  hirsel dev");
-        println!("  hirsel dev token     # Paste the token into the local page");
+        println!("  hirsel dev -- --origin '{{origin}}'");
+        println!("  hirsel dev token     # Run in another terminal and paste into the local page");
     }
 }
 

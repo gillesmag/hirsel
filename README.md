@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <sub>Pre-release · Linux x86_64 (glibc 2.28+) and macOS arm64 (Apple Silicon, macOS 26+)</sub>
+  <sub>Pre-release · Linux x86_64 and aarch64 (glibc 2.28+) · macOS arm64 (Apple Silicon, macOS 26+)</sub>
 </p>
 
 <picture>
@@ -79,12 +79,15 @@ hirsel check && hirsel test && hirsel run
 
 ```sh
 hirsel new app --place && cd app
+hirsel check
+hirsel test
 hirsel sdk ts . --output web/sdk/main   # or hirsel sdk swift for Apple clients
-hirsel dev                              # serve, rebuild on edit, restore subscriptions
-hirsel dev token                        # paste into the local page
+hirsel dev -- --origin '{origin}'       # open the loopback address dev prints
 ```
 
-`hirsel new --lib` creates a library. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy`, or across a Fleet with `hirsel fleet invite` / `join` / `deploy` ([CLI spec](docs/spec/cli.md)).
+In another terminal in `app`, run `hirsel dev token` and paste the token into the page.
+
+`hirsel new --lib` creates a library. Follow the [first-day guide](docs/FIRST-DAY.md) to add a library, develop a Place and deploy it. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy`, or across a Fleet with `hirsel fleet deploy` ([CLI spec](docs/spec/cli.md)).
 
 ## What's included
 
@@ -104,7 +107,7 @@ Highlights from [github.com/hirsel-lang](https://github.com/hirsel-lang):
   - **[sqlite](https://github.com/hirsel-lang/sqlite)** — SQLite bindings with explicit `Foreign` capabilities.
 - **Apps** — [lash](https://github.com/hirsel-lang/lash) (durable LLM agent harness), [js](https://github.com/hirsel-lang/js) (JavaScript/TypeScript VM), [fank](https://github.com/hirsel-lang/fank) (Fleet-native CI/CD), [checkboxes](https://github.com/hirsel-lang/checkboxes) (One Million Checkboxes), [brownout](https://github.com/hirsel-lang/brownout) (3D robot arena).
 
-Browse the full catalog at **[pkg.hirsel.ai](https://pkg.hirsel.ai)** and [github.com/hirsel-lang](https://github.com/hirsel-lang), and showcase apps at [hirsel.ai/gallery](https://hirsel.ai/gallery/). `pkg.hirsel.ai` is currently an unwitnessed preview registry — trust its pinned route once in `~/.config/hirsel/config.hcfg` (shown on each package page), then run `hirsel add <scope>/<pkg>@1` and `hirsel audit`.
+Browse the full catalog at **[pkg.hirsel.ai](https://pkg.hirsel.ai)** and [github.com/hirsel-lang](https://github.com/hirsel-lang). The toolchain ships a pinned Global route for the unwitnessed preview registry at `pkg.hirsel.ai`. Run `hirsel add <scope>/<pkg>@1` and `hirsel audit`.
 
 ## For agents
 

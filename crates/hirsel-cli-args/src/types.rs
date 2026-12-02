@@ -38,6 +38,7 @@ pub(crate) enum ReadContract {
 pub struct CommandSpec {
     pub name: &'static str,
     pub(super) usage: &'static str,
+    pub(super) first_day: bool,
     pub(super) description: &'static str,
     pub(crate) contract: Option<ReadContract>,
     pub(super) schema: &'static dyn CommandSchema,
@@ -147,6 +148,7 @@ pub(super) enum Multiplicity {
 
 #[derive(Debug)]
 pub enum ParseError {
+    UnknownCommand(String),
     Arguments(String),
     Duplicate {
         option: &'static str,
@@ -158,6 +160,7 @@ pub enum ParseError {
 impl ParseError {
     pub fn into_detail(self) -> String {
         match self {
+            Self::UnknownCommand(name) => format!("unknown command `{name}`"),
             Self::Arguments(detail) => detail,
             Self::Duplicate { option, .. } => format!("{option} given twice"),
         }

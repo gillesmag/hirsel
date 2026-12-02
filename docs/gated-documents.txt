@@ -12,6 +12,7 @@
 # as directories (spec_tests.rs, core/tools/check_std_api_recipes.py), so they are not listed.
 README.md fences
 docs/PRIMER.md fences-std commands max-bytes=26000
+docs/FIRST-DAY.md commands
 docs/COOKBOOK.md fences-std
 docs/examples.md fences
 docs/coverage.md fences

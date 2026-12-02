@@ -1,4 +1,4 @@
-use super::help_text::{children, describe_options, is_help, named};
+use super::help_text::{children, describe_options, find, is_help};
 use super::{
     Argument, CommandSchema, CommandSpec, Invocation, Kind, Multiplicity, ParseError, Positionals,
     Request, Schema,
@@ -221,11 +221,17 @@ pub fn parse_detailed(arguments: impl IntoIterator<Item = String>) -> Result<Act
             Err(ParseError::Arguments("--version takes no arguments".into()))
         };
     }
-    let command = select(named(&name)?, &mut arguments);
-    if matches!(command.schema.positionals(), Positionals::Namespace)
-        && arguments.peek().is_none_or(|word| is_help(word))
-    {
-        return Ok(Action::Help(Some(command)));
+    let command = find(&name).ok_or(ParseError::UnknownCommand(name))?;
+    let command = select(command, &mut arguments);
+    if matches!(command.schema.positionals(), Positionals::Namespace) {
+        let word = match arguments.peek() {
+            Some(word) if !is_help(word) => word,
+            _ => return Ok(Action::Help(Some(command))),
+        };
+        if !word.starts_with('-') {
+            let path = format!("{} {word}", command.name);
+            return Err(ParseError::UnknownCommand(path));
+        }
     }
     command.schema.parse(command, &mut arguments)
 }
@@ -248,7 +254,7 @@ fn select(
 
 pub fn command_path(args: &[String]) -> &str {
     match args.split_first() {
-        Some((name, rest)) => named(name)
+        Some((name, rest)) => find(name)
             .map(|command| select(command, &mut rest.iter().cloned().peekable()).name)
             .unwrap_or(name),
         None => "help",
@@ -267,7 +273,7 @@ pub fn requires_offline(args: &[std::ffi::OsString]) -> bool {
     if is_help(name) || name == "--version" {
         return false;
     }
-    let Ok(command) = named(name) else {
+    let Some(command) = find(name) else {
         return true;
     };
     let command = select(

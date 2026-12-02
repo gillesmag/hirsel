@@ -79,12 +79,13 @@ macro_rules! multiplicity {
 }
 
 macro_rules! commands {
-    ($($name:literal, $usage:literal, $description:literal;
+    ($($(#[$group:ident])? $name:literal, $usage:literal, $description:literal;
         $([$contract:ident])? $request:ident($ty:ident), $positionals:ident: $($option:ident $(as $rule:ident)?),*;)*) => {
         pub static COMMANDS: &[CommandSpec] = &[$(CommandSpec {
             name: $name,
             usage: $usage,
             description: $description,
+            first_day: commands!(@first_day $($group)?),
             contract: commands!(@contract $($contract)?),
             schema: &Schema::<$ty> {
                 positionals: Positionals::$positionals,
@@ -93,11 +94,48 @@ macro_rules! commands {
             },
         }),*];
     };
+    (@first_day first_day) => { true };
+    (@first_day) => { false };
     (@contract $name:ident) => { Some(types::ReadContract::$name) };
     (@contract) => { None };
 }
 
 commands! {
+    #[first_day]
+    "new", "new <package-dir> [--lib | --place]", "Create a runnable application, library, or Runner Place.";
+        New(NewOption), One: HELP, Lib, Place;
+    #[first_day]
+    "check", "check [package-dir] [options]", "Check a package or an explicit input manifest.";
+        [Check] Compiler(CompilerOption), One: Setting as Repeatable,
+            PackageStore, Locked, Offline, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
+            Store, Inputs, Metrics, ProfileFront, Image, CheckAgainst as Once;
+    #[first_day]
+    "test", "test [package-dir | --workspace [DIR]] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
+        Compiler(CompilerOption), One: Setting as Repeatable,
+            PackageStore, Locked, Offline, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, HELP,
+            Resident, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
+            LinkOnly, TestTimeout, Rerun, TestFailed, FailFast, FailEach, ListTests, TestCache, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
+            DebugLines, TestBackend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
+            Libraries, Store, Inputs, Metrics, Image, Coverage, CoverageOut, CoverageBase, CoverageTargets,
+            CoverageRuns, SeedBase, Emit;
+    #[first_day]
+    "run", "run [package-dir] [options] [-- arguments...]", "Build and run a native executable.";
+        [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable, SettingsFile as Once,
+            PackageStore, Locked, Offline, Frozen, Record, HELP, Resident, Json, SourceCore, SourceStd, CoreProduct,
+            Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
+            Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
+    #[first_day]
+    "add", "add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--offline] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
+        [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
+    #[first_day]
+    "dev", "dev [DIR] [--member NAME] [--link] [--record] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
+        [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, Setting as Repeatable, SettingsFile as Once,
+            HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
+            Store, Link, DevRecord, PlatformHost, Json;
+    #[first_day]
+    "deploy", "deploy [DIR [--source ROOT] | --recipe R] --spec SPEC [--create] [--plan] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
+        [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, GroupSpec as Once, Create as Once, Plan as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
+
     "version", "version [--json]", "Show the running Hirsel installation.";
         [Version] Version(VersionOption), None: HELP, Json as Once;
     "upgrade", "upgrade [--check | --dry-run] [--version <ver> | --channel <name>] [--json]", "Check or plan a toolchain upgrade.";
@@ -156,10 +194,6 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "data check", "data check FILE [--schema MODULE.FUNCTION] [--package NAME] [--json]", "Check a data document against its built-in or package-registered schema.";
         DataCheck(DataCheckOption), One: HELP, DataSchema as Once, DataPackage as Once, Json as Once;
-    "check", "check [package-dir] [options]", "Check a package or an explicit input manifest.";
-        [Check] Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Offline, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
-            Store, Inputs, Metrics, ProfileFront, Image, CheckAgainst as Once;
     "fix", "fix [package-dir] [--maybe] [--placeholder] [options]", "Apply the safe fixes of a package's diagnostics and check it again.";
         [Fix] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Offline, Frozen, HELP, Json, FixMaybe, FixPlaceholder, Libraries, Store;
@@ -191,8 +225,6 @@ commands! {
         Vendor(VendorOption), One: HELP, Json as Once;
     "vendor import", "vendor import [DIR] --archive FILE --package-store STORE", "Verify a closure archive against the lock and admit it into a new store.";
         Vendor(VendorOption), One: HELP, VendorArchive as Once, PackageStore as Once;
-    "add", "add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--offline] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
-        [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
     "update", "update [ALIAS|ID[@VERSION]] [--plan] [--offline] [--package-store DIR] [--json]", "Refresh dependency bindings and select compatible roots.";
         [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
     "audit", "audit [DIR] [--since REV] [--locked] [--offline] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies, or what the workspace's own packages gained since a revision.";
@@ -235,8 +267,6 @@ commands! {
             Control, HostState, OperatorListen, PlatformHost, HELP, Admission, EdgeHttps, EdgeHttp;
     "launcher run", "launcher run IMAGE [-- arguments...]", "Run a built Hirsel executable with its declared host services.";
         Simple(NoOption), Tail: HELP;
-    "deploy", "deploy [DIR [--source ROOT] | --recipe R] --spec SPEC [--create] [--plan] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
-        [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, GroupSpec as Once, Create as Once, Plan as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
     "rollback", "rollback ACTIVATION --group NAME[@INCARNATION] --spec SPEC [--context NAME|/FILE] [--plan] [--wait[=DURATION]] [--request-id D] [--json]", "Deploy a retained release to its current group.";
         [Deploy] Deploy(DeployOption), One: HELP, GroupSpec as Once, Plan as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
     "ps", "ps [--context NAME|/FILE] [--group NAME[@INCARNATION]] [--after NAME] [--json]", "List observed workloads without starting them.";
@@ -247,10 +277,6 @@ commands! {
         [Lifecycle] Observe(ObserveOption), None: HELP, Context as Once, GroupName as Once, Follow as Once, After as Once, Json as Once;
     "op decide", "op decide OP|@RECEIPT.json [--decision FILE | --approve FILE] [--wait[=DURATION]] [--context NAME|/FILE] [--json]", "Approve or refuse an exact operator plan.";
         [Decision] Decide(DecideOption), Operation: HELP, DecisionFile as Once, Approve as Once, Wait as Once, Context as Once, Json;
-    "dev", "dev [DIR] [--member NAME] [--link] [--record] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
-        [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, Setting as Repeatable, SettingsFile as Once,
-            HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
-            Store, Link, DevRecord, PlatformHost, Json;
     "dev link", "dev link <hold|open|cut>", "Control this package's dev byte relay.";
         Simple(NoOption), Namespace: HELP;
     "dev link hold", "dev link hold in|out|both [DIR] [--json]", "Hold relayed bytes toward the client, toward the Place, or both.";
@@ -321,11 +347,6 @@ commands! {
         Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, SimSeed, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,
             Release, Backend, Runtime, Libraries, Store;
-    "run", "run [package-dir] [options] [-- arguments...]", "Build and run a native executable.";
-        [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable, SettingsFile as Once,
-            PackageStore, Locked, Offline, Frozen, Record, HELP, Resident, Json, SourceCore, SourceStd, CoreProduct,
-            Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
-            Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
     "serve", "serve [--settings FILE] [--set KEY=VALUE] [--stop]", "Serve this toolchain's build, run and test requests from every directory.";
         Serve(ServeOption), One: HELP, Setting as Repeatable, SettingsFile as Once, Stop;
     "prof", "prof <command>", "Capture or inspect a CPU profile or symbolize a panic.";
@@ -390,14 +411,6 @@ commands! {
         [TapeExport] Tape(TapeOption), One: TapeOut, HostState, Json, HELP;
     "tape inspect", "tape inspect TAPE --include-credentials --out FILE [--json]", "Write credential-bearing frame details to a private file.";
         [TapeExport] Tape(TapeOption), One: IncludeCredentials, TapeOut, Json, HELP;
-    "test", "test [package-dir | --workspace [DIR]] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
-        Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Offline, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, HELP,
-            Resident, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
-            LinkOnly, TestTimeout, Rerun, TestFailed, FailFast, FailEach, ListTests, TestCache, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
-            DebugLines, TestBackend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
-            Libraries, Store, Inputs, Metrics, Image, Coverage, CoverageOut, CoverageBase, CoverageTargets,
-            CoverageRuns, SeedBase, Emit;
     "inspect", "inspect [package-dir | ARCHIVE.hpkg | DEPENDENCY | --core | --std] [--interface [--module MODULE] [--filter TEXT] [--json] | --foreign-header MODULE | --foreign-abi MODULE | --dependents DEF [--transitive] | --unused [--library]]", "Inspect a package's declarations and dependencies. The default is --interface.";
         Compiler(CompilerOption), One:
             PackageStore, Locked, Offline, Frozen, Interface, InspectModule, InspectFilter, ForeignHeader, ForeignAbi,
@@ -413,8 +426,6 @@ commands! {
         Compiler(CompilerOption), None:
             EmbedRuntime, ExecHelper, RecordingRuntime, ProfRuntime, ProfRecordingRuntime, ObservedRuntime, ObservedRecordingRuntime,
             Install, LinkKit, HELP, Json, Name, Runtime, Target, Store, Metrics, Image;
-    "new", "new <package-dir> [--lib | --place]", "Create a runnable application, library, or Runner Place.";
-        New(NewOption), One: HELP, Lib, Place;
     "env", "env [--json] [options]", "Report the compiler and selected installation, products and runtime.";
         Compiler(CompilerOption), None: HELP, Json, CoreProduct, Runtime, Target;
     "fmt", "fmt [--check] [--signatures|--data] <FILE|DIR>... | --stdin", "Format source files, source directories, or standard input.";

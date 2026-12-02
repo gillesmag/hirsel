@@ -440,6 +440,7 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    program: Some(Program(grants: Some([Stdout]))),
     tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864), grants: [], runs: [])),
 )
 ```
@@ -455,7 +456,7 @@ hirsel new app && cd app
 hirsel check                       # check program and test sources
 hirsel explain LANG-11             # explain a compiler rule code, with an example
 hirsel test                        # run every @test, each in its own process
-hirsel run -- a b                  # build and run (pass --grant KIND when main takes grants)
+hirsel run -- a b                  # build and run with the manifest grants
 hirsel run . --record run.tape     # record a run into an owner-only tape
 hirsel tape replay . --tape run.tape    # replay a recording with no host grants
 hirsel build --release --set build.root_limit=1048576 -o program  # build a native executable
@@ -474,9 +475,9 @@ document.
 
 ## 11. A command that reads a file
 
-Replace `main.hirsel` in a package created with `hirsel new` and empty its generated
-`tests.hirsel`. This example keeps its test beside `main`. Index zero in `Args` is the first
-argument after `--`, and `Dir` confines access to paths under the directory passed to `--dir`.
+Replace `main.hirsel`, empty `tests.hirsel`, and remove the manifest's `program` field
+to grant capabilities on the command line. `Args` starts with the first argument after
+`--`. `Dir` confines access to paths under the directory passed to `--dir`.
 
 ```hirsel
 pub fn main(argv: Args, files: Dir, out: Stdout) -> Result[(), Exit] waits {
@@ -516,8 +517,8 @@ hirsel test
 
 ## 12. An HTTP server and client test
 
-Replace `main.hirsel` in a new package and empty its generated `tests.hirsel`. The test
-listens on port zero and connects to the bound address returned by `host.listen`.
+Replace `main.hirsel`, empty `tests.hirsel`, and remove the manifest's `program` field.
+The test connects to the ephemeral port returned by `host.listen`.
 
 ```hirsel
 fn hello(req: std.http.Request, scratch: Region, mut out: std.http.Responder, state: ()) -> Result[std.http.Outcome, std.http.HandlerError] {

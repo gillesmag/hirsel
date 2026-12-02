@@ -26,11 +26,10 @@ pub(super) struct Prepared {
 impl Inputs {
     pub fn open(&self, state: &Path, saved_digest: Option<&str>) -> Result<Prepared, Failure> {
         // Every deploy carries the group document; only a creation binds its grants.
-        let path = self
-            .spec
-            .as_deref()
-            .ok_or_else(|| Failure::input("spec", "name the group's document with --spec SPEC"))?;
-        let (registration, mut grants) = config::group(path)?;
+        let spec = self.spec.as_deref().ok_or_else(|| {
+            Failure::input("spec", "deployment receipt has no group specification")
+        })?;
+        let (registration, mut grants) = config::group(spec)?;
         if !self.create {
             grants.clear();
         }
@@ -83,8 +82,22 @@ pub(crate) fn deploy(req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read(req.command.name);
     env.contract = "submit";
-    if let Err(e) = submit(req, &mut env) {
-        env.fail(e);
+    if !req
+        .options
+        .iter()
+        .any(|option| matches!(option, O::GroupSpec(_)))
+    {
+        env.fail(Failure::input(
+            "spec",
+            format!(
+                "{} requires the group specification (--spec SPEC). See https://github.com/hirsel-lang/hirsel/blob/main/docs/FIRST-DAY.md#deploy-a-place",
+                req.command.name
+            ),
+        ));
+        return env.render_usage_error(json);
+    }
+    if let Err(error) = submit(req, &mut env) {
+        env.fail(error);
     }
     env.render(json)
 }
