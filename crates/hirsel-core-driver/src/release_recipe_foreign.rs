@@ -1,7 +1,59 @@
 //! Foreign leaves and the recipe's ordered launch grants.
 use super::*;
+use hirsel_core_ids::ForeignThread;
 
 type Selected<'a> = BTreeMap<ContentHash, &'a ForeignArchiveCapture>;
+type ForeignModules = BTreeMap<String, ForeignLeaf>;
+
+/// FFI-7 applies to reached modules across the whole image.
+fn check_initial_thread<'a>(
+    entry: &DefPath,
+    output: OutputKind,
+    modules: impl Iterator<Item = &'a ForeignLeaf>,
+) -> Result<(), NativeStop> {
+    let mut claims: Vec<_> = modules
+        .filter(|leaf| leaf.thread() == ForeignThread::Initial && !leaf.functions.is_empty())
+        .collect();
+    claims.sort_by_cached_key(|leaf| leaf.module.definition_identity());
+    if let [first, second, ..] = claims.as_slice() {
+        return Err(NativeStop::Entry(format!(
+            "FFI-7: {} and {} both claim the initial thread",
+            first.module, second.module
+        )));
+    }
+    if output == OutputKind::StaticLibrary
+        && let Some(function) = claims
+            .iter()
+            .flat_map(|leaf| &leaf.functions)
+            .map(|function| &function.identity.definition)
+            .min_by_key(|path| path.definition_identity())
+    {
+        return Err(NativeStop::Entry(format!(
+            "FFI-7: an embedded image cannot claim the initial thread: {entry} reaches {function}"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn check_launch_foreign(
+    recipe: &Recipe,
+    options: &NativeOptions,
+) -> Result<(), NativeStop> {
+    let entry = &recipe
+        .serve()
+        .expect("a checked recipe has main")
+        .identity
+        .definition;
+    if options.recording
+        && let Some(reason) = crate::reachability::foreign_recording_refusal(recipe)
+    {
+        return Err(NativeStop::ForeignRecording {
+            reason,
+            site: entry.to_string(),
+        });
+    }
+    check_initial_thread(entry, options.output_kind, recipe.foreign_modules.iter())
+}
 
 pub(super) struct ForeignRelease {
     pub(super) modules: Vec<ForeignLeaf>,
@@ -33,6 +85,7 @@ impl CheckProduct {
             }
         }
         let mut modules = self.foreign_modules(functions)?;
+        check_initial_thread(entry, options.output_kind, modules.values())?;
         let native_link = if modules.is_empty() || options.runtime.as_os_str().is_empty() {
             None
         } else {
@@ -102,17 +155,10 @@ impl CheckProduct {
         })
     }
 
-    pub(in crate::native) fn reached_foreign_modules(
-        &self,
-        reached: &Reachable<'_>,
-    ) -> Result<BTreeMap<String, ForeignLeaf>, NativeStop> {
-        self.foreign_modules(&reached.materialized.foreign)
-    }
-
     fn foreign_modules(
         &self,
         functions: &BTreeSet<Identity>,
-    ) -> Result<BTreeMap<String, ForeignLeaf>, NativeStop> {
+    ) -> Result<ForeignModules, NativeStop> {
         let mut modules = BTreeMap::new();
         for identity in functions {
             let function = &identity.definition;
@@ -208,16 +254,19 @@ impl CheckProduct {
     pub(in crate::native) fn preflight_foreign_link(
         &self,
         reached: &Reachable<'_>,
+        entry: &DefPath,
         options: &NativeOptions,
         inputs: &crate::native::NativeInputs,
-    ) -> Result<LinkArchives, NativeStop> {
+    ) -> Result<(LinkArchives, ForeignModules), NativeStop> {
         // A recording build of native-reaching code is refused after this (FFI-8).
         if reached.materialized.foreign.is_empty()
             || options.recording && reached.native_foreign_functions(self).next().is_some()
         {
-            return Ok(LinkArchives::default());
+            return Ok((LinkArchives::default(), BTreeMap::new()));
         }
         let instances = reached.require()?;
+        let modules = self.foreign_modules(&reached.materialized.foreign)?;
+        check_initial_thread(entry, options.output_kind, modules.values())?;
         let cache = contained::PartCache::new(options, inputs.toolchain.image)?;
         let modules = self.reached_foreign_modules(reached)?;
         let is_place = options.output_kind == hirsel_core_layout::OutputKind::Executable
@@ -240,7 +289,7 @@ impl CheckProduct {
         if is_place {
             sealed.require_place_p3(options.compiler, &inputs.recipe, inputs.toolchain.runtime)?;
         }
-        Ok(sealed)
+        Ok((sealed, modules))
     }
 
     /// Verify captured foreign inputs without assembling a native executable.

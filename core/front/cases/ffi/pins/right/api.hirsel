@@ -1,0 +1,5 @@
+pub opaque type Right {}
+
+pub fn step(f: Foreign[Right]) waits {
+    native.step(f)
+}

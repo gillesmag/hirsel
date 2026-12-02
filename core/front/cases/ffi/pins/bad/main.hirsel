@@ -1,0 +1,5 @@
+pub opaque type Owned {}
+
+pub fn main() -> Result[(), Exit] {
+    Ok(())
+}

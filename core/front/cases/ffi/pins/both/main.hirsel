@@ -1,0 +1,7 @@
+pub opaque type Left {}
+
+pub fn main(r: Foreign[other.api.Right], l: Foreign[Left]) -> Result[(), Exit] waits {
+    other.api.step(r)
+    left.step(l)
+    Ok(())
+}

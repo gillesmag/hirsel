@@ -1,0 +1,4 @@
+pub fn main(f: Foreign[other.api.Right]) -> Result[(), Exit] waits {
+    other.api.step(f)
+    Ok(())
+}

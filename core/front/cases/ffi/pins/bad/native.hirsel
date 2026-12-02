@@ -1,0 +1,2 @@
+pub fn step(f: Foreign[main.Owned])
+// expect: refuse FFI-7 at 1:8

@@ -9,19 +9,7 @@ pub(super) fn launch_options(
     error: Option<crate::entry_show::ErrorShown>,
     options: &NativeOptions,
 ) -> Result<(NativeOptions, EntryDecl), NativeStop> {
-    if options.recording
-        && let Some(reason) = crate::reachability::foreign_recording_refusal(recipe)
-    {
-        return Err(NativeStop::ForeignRecording {
-            reason,
-            site: recipe
-                .serve()
-                .expect("a checked recipe has main")
-                .identity
-                .definition
-                .to_string(),
-        });
-    }
+    super::foreign::check_launch_foreign(recipe, options)?;
     let mut options = options.clone();
     options.target.clone_from(&recipe.launch.target);
     options.backend = match recipe.launch.backend {

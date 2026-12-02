@@ -88,7 +88,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         } else {
             if let Some(fun) = self.program.function(&id.definition) {
                 if let Some(how) = self.program.index.module_containment(fun.site.module) {
-                    return Err(format!("{how:?} foreign call"));
+                    return Err(format!("{} foreign call", how.name()));
                 }
                 if fun.waits {
                     return Err("waits function".into());
@@ -202,7 +202,7 @@ fn inspect(program: &Program<'_>, module: &Module) -> Result<(), String> {
                 if let Some(f) = program.function(path)
                     && let Some(how) = program.index.module_containment(f.site.module)
                 {
-                    checked = Err(format!("{path}: {how:?} foreign call"));
+                    checked = Err(format!("{path}: {} foreign call", how.name()));
                 }
             }
             if let Err(why) = checked {

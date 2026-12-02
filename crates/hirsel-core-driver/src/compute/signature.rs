@@ -129,7 +129,7 @@ pub(super) fn export(
         .function(path)
         .ok_or_else(|| fail("expected a function"))?;
     if let Some(how) = program.index.module_containment(function.site.module) {
-        return Err(fail(&format!("{how:?} foreign call")));
+        return Err(fail(&format!("{} foreign call", how.name())));
     }
     if function.waits || function.is_test || !function.generics.is_empty() {
         return Err(fail("compute requires a closed synchronous function"));

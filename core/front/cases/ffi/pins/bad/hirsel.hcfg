@@ -1,0 +1,9 @@
+pkg_v1.Package(
+    name: "local/bad",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main"), ("native.hirsel", "native")],
+    dependencies: [],
+    foreign: Some([("native", Native(symbols: "hbad_", thread: Some(Own), archives: []))]),
+)

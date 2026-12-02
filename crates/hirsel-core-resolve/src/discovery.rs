@@ -1,4 +1,4 @@
-use hirsel_core_ids::PackageId;
+use hirsel_core_ids::{ForeignThread, PackageId};
 use hirsel_core_syntax::{Derive, ParseMode, ParseOutput, Symbols, parse_bytes};
 use std::path::{Path, PathBuf};
 
@@ -140,14 +140,23 @@ pub enum ForeignCode {
     Wasm(ForeignArchiveCapture),
 }
 
-/// How a foreign module's code runs: linked into the program (FFI-2), or as a
-/// contained WebAssembly instance (FFI-10).
+/// How a foreign module's code runs: linked into the program with a thread
+/// declaration (FFI-2), or as a contained WebAssembly instance (FFI-10).
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub enum Containment {
-    Native,
+    Native(ForeignThread),
     Wasm,
+}
+
+impl Containment {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Native(_) => "Native",
+            Self::Wasm => "Wasm",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -159,7 +168,7 @@ pub struct ForeignModuleCapture {
 impl ForeignModuleCapture {
     pub fn containment(&self) -> Containment {
         match self.code {
-            ForeignCode::Native { .. } => Containment::Native,
+            ForeignCode::Native { thread, .. } => Containment::Native(thread),
             ForeignCode::Wasm(_) => Containment::Wasm,
         }
     }

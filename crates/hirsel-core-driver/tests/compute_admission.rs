@@ -277,9 +277,13 @@ fn only_selected_closed_compute_roots_are_admitted() {
         err.contains("dependencies.unused") && err.contains("nonempty"),
         "{err}"
     );
-    for containment in [
-        hirsel_core_resolve::Containment::Native,
-        hirsel_core_resolve::Containment::Wasm,
+    use hirsel_core_resolve::Containment;
+    for (containment, reason) in [
+        (
+            Containment::Native(hirsel_core_ids::ForeignThread::Any),
+            "Native foreign call",
+        ),
+        (Containment::Wasm, "Wasm foreign call"),
     ] {
         let mut foreign = request.clone();
         let fixture = libraries.join("programs/wasm_laws");
@@ -322,9 +326,7 @@ pub fn probe() -> u64 { native.count(token()) }"#,
         );
         let err = rejected.unwrap_err().to_string();
         assert!(
-            err.contains("zzforeign/probe")
-                && err.contains("native/count")
-                && err.contains(&format!("{containment:?} foreign call")),
+            err.contains("zzforeign/probe") && err.contains("native/count") && err.contains(reason),
             "{err}"
         );
     }

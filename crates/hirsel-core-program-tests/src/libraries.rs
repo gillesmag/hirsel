@@ -105,7 +105,7 @@ fn member_manifest(root: &Path) -> PackageManifest {
                 .foreign
                 .get(&modules)
                 .map(|foreign| match &foreign.code {
-                    Code::Native { .. } => Containment::Native,
+                    Code::Native { thread, .. } => Containment::Native(*thread),
                     Code::Wasm(_) => Containment::Wasm,
                 }),
             captured: None,

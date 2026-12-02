@@ -4,10 +4,10 @@ mod callables;
 use crate::{Checked, package, repo};
 use hirsel_core_eval as eval;
 use hirsel_core_front::*;
-use hirsel_core_ids::DefPath;
+use hirsel_core_ids::{DefPath, ForeignThread};
 use hirsel_core_ir::{FuncId, Identity, Module, Param, Ty, wf};
 use hirsel_core_resolve::{
-    CorpusManifest, ModulePath, ModuleSource, NameIndex, PackageManifest, Site,
+    Containment, CorpusManifest, ModulePath, ModuleSource, NameIndex, PackageManifest, Site,
 };
 use std::path::{Path, PathBuf};
 use std::{borrow::Cow, collections::HashMap};
@@ -1610,7 +1610,7 @@ pub fn release(f: Foreign[main.Law], take p: foreign.Ptr[main.Obj]) -> i32 waits
         .unwrap()
         .sources
         .push(ModuleSource {
-            foreign: Some(hirsel_core_resolve::Containment::Native),
+            foreign: Some(Containment::Native(ForeignThread::Any)),
             captured: None,
             file: native,
             modules: vec!["native".into()],

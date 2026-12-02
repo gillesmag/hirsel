@@ -1,12 +1,12 @@
-//! Foreign declarations (FFI-2, FFI-4 to FFI-6), before body checking or archive admission.
+//! Foreign declarations (FFI-2, FFI-4 to FFI-7), before body checking or archive admission.
 use crate::decls::is_core_prelude;
 use crate::{
     DeclBody, DeclId, Def, ERROR, FnDecl, H_RAW_HANDLE, Mode, ParamDecl, Program, Repr, Role, Rows,
     TyId, TyKind, TyRead, TypeDecl, refusal,
 };
-use hirsel_core_ids::DefPath;
+use hirsel_core_ids::{DefPath, ForeignThread};
 use hirsel_core_layout::Scalar;
-use hirsel_core_resolve::{ModuleId, Refusal, Site, Target};
+use hirsel_core_resolve::{Containment, ModuleId, Refusal, Site, Target};
 use hirsel_core_syntax::{NodeId, NodeKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -169,7 +169,7 @@ impl Program<'_> {
         Some((self.decls[declaration.index()].path.clone(), header))
     }
 
-    /// The C ABI of a module whose declarations have passed FFI-2 and FFI-4 to FFI-6.
+    /// The C ABI of a module whose declarations have passed FFI-2 and FFI-4 to FFI-7.
     pub fn foreign_abi(&self, module: ModuleId) -> Option<Vec<AbiSignature>> {
         if !self.index.module_is_foreign(module) || !self.refusals.is_empty() {
             return None;
@@ -254,9 +254,9 @@ impl Program<'_> {
         let local_start = self.fns.base_len();
         for (function, fd) in self.fns.iter().enumerate() {
             let module = fd.site.module;
-            if !self.index.module_is_foreign(module) {
+            let Some(containment) = self.index.module_containment(module) else {
                 continue;
-            }
+            };
             if fd.noalloc && function >= local_start {
                 refusals.push(refusal(
                     "LANG-8",
@@ -336,13 +336,24 @@ impl Program<'_> {
                 _ => {}
             }
 
-            let contained = self.index.module_containment(module)
-                == Some(hirsel_core_resolve::Containment::Wasm);
+            let contained = containment == Containment::Wasm;
             if contained && fd.waits {
                 refusals.push(refusal(
                     "FFI-12",
                     fd.site,
                     "a contained function is never waits",
+                ));
+            }
+            if matches!(
+                containment,
+                Containment::Native(ForeignThread::Own | ForeignThread::Initial)
+            ) && !fd.waits
+            {
+                let path = &self.decls[interface.index()].path;
+                refusals.push(refusal(
+                    "FFI-7",
+                    fd.site,
+                    format!("a function of the pinned interface {path} is waits"),
                 ));
             }
             let params = &fd.params[1..];

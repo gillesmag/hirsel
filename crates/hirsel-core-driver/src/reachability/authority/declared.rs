@@ -47,7 +47,7 @@ impl Source<'_> {
     fn read(&self, path: &DefPath) -> Arc<Declaration> {
         let mut declaration = Declaration::default();
         if let Some(how) = self.contained.get(path) {
-            if *how == Containment::Native {
+            if matches!(how, Containment::Native(_)) {
                 declaration
                     .node
                     .operation(GrantKind::Foreign, "Foreign".into());
