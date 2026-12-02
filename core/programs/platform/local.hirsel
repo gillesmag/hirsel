@@ -292,11 +292,13 @@ pub fn name_of(id: u64) -> String {
     s
 }
 
-fn id_of(name: String) -> Option[u64] {
-    let Some(digits) = string.strip_prefix(name, "s") else {
+fn id_of(name: String) -> Option[u64] noalloc {
+    let raw = string.as_bytes(name)
+    if list.len(raw) == 0 || raw[0] != b's' {
         return None
     }
-    match (int.parse(string.from(digits)) : Result[u64, ParseError]) {
+    let digits = string.slice(name, 1, list.len(raw))
+    match (int.parse(digits) : Result[u64, ParseError]) {
         Ok(n) => Some(n),
         Error(_) => None
     }
@@ -316,7 +318,7 @@ fn now(a: Actor) -> platform.Now {
     platform.Now(wall_ms: host.wall_ms(a.clock), mono_ns: host.mono_ns(a.clock))
 }
 
-fn kid_index(a: Actor, c: launcher.Child) -> Option[u64] {
+fn kid_index(a: Actor, c: launcher.Child) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(a.kids) {
         if launcher.same_child(a.kids[i].child, c) {
             return Some(i)
@@ -325,7 +327,7 @@ fn kid_index(a: Actor, c: launcher.Child) -> Option[u64] {
     None
 }
 
-fn serving_kid(a: Actor, name: String) -> Option[u64] {
+fn serving_kid(a: Actor, name: String) -> Option[u64] noalloc {
     let Some(child) = map.get(a.serving, name) else {
         return None
     }
@@ -356,7 +358,7 @@ fn select_serving(mut a: Actor, take child: launcher.Child, cut: u64) {
     map.insert(mut a.serving, take name, take child)
 }
 
-fn group_has_kid(a: Actor, name: String) -> bool {
+fn group_has_kid(a: Actor, name: String) -> bool noalloc {
     for k in a.kids {
         if k.child.group.name == name {
             return true
@@ -478,7 +480,7 @@ fn dispatch_start(mut a: Actor) waits {
     }
 }
 
-fn job_index(a: Actor, job: u64) -> Option[u64] {
+fn job_index(a: Actor, job: u64) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(a.kids) {
         if a.kids[i].job == job {
             return Some(i)
@@ -746,7 +748,7 @@ fn refuse_routes(mut a: Actor, name: String, why: Refused) {
     a.routes = take kept
 }
 
-fn routed(a: Actor, name: String) -> bool {
+fn routed(a: Actor, name: String) -> bool noalloc {
     for r in a.routes {
         if r.0 == name {
             return true

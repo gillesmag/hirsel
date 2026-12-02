@@ -312,7 +312,7 @@ fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher
 
 // The admission deadline starts at Begin and survives reattachment
 // (launch.md "The operator socket").
-fn admission_deadline(h: Host, now: Now) -> Option[u64] {
+fn admission_deadline(h: Host, now: Now) -> Option[u64] noalloc {
     int.checked_add(now.wall_ms, h.policy.admission_ms)
 }
 
@@ -547,12 +547,11 @@ fn executor_of(grants: List[String]) -> Executor {
     Packed
 }
 
-fn sorted_unique(xs: List[String]) -> bool {
+fn sorted_unique(xs: List[String]) -> bool noalloc {
     let mut i = 1u64
     while i < list.len(xs) {
-        match order.compare(xs[i - 1u64], xs[i]) {
-            Less => (),
-            _ => return false,
+        if xs[i - 1u64] >= xs[i] {
+            return false
         }
         i += 1u64
     }

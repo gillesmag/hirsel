@@ -14,24 +14,27 @@
 //   does;
 // - tags: 0 Ok, 1 Full `[kind][n]`, 2 Conflict, 3 Gone, 4 Denied, 5 Unavailable,
 //   6 Unpublished, 7 Uncompiled, 8 Red, 9 Invalid, 10 Busy, 11 Unsettled, 12 Failed.
-// What an ask does to the one Place its key names: ensure with a seed, remove, or upgrade
-// with fates.
-pub type KeyedAsk: send = KeyEnsure(Bytes) | KeyRemove | KeyUpgrade(Bytes)
+type PlaceField: send {
+    start: u64,
+    end: u64,
+}
 
-// Every ask that names a Place is an `AskKeyed` of its application key, which is where
-// `place_serve` holds the key to the frame's scope.
-pub type PlaceAsk: send =
-    AskKeyed(Bytes, KeyedAsk)
-    | AskList(Option[String], u64)
+type KeyedAsk: send = KeyEnsure(PlaceField) | KeyRemove | KeyUpgrade
+
+type PlaceAsk: send =
+    AskKeyed(PlaceField, KeyedAsk)
+    | AskList(Option[PlaceField], u64)
     | AskSeed
-    | AskPublish(Bytes)
+    | AskPublish(PlaceField)
     | AskUnknown
 
-pub type PlaceFrame: send {
+pub opaque type PlaceFrame: send {
+    raw: Bytes,
     ask: PlaceAsk,
     param: u64,
-    scope: List[Bytes],
-    template: Option[Bytes]
+    scope_start: u64,
+    scope_count: u64,
+    template: Option[PlaceField],
 }
 
 const PLACE_OK: u8 = 0u8
@@ -49,101 +52,105 @@ const PLACE_UNAVAILABLE: u8 = 5u8
 // The largest PlacesAnswered header plus the template hash's and describe's wire fields.
 const PUBLISH_ANSWER_OVERHEAD: u64 = 97u64
 
-// A frame's reader: every field is inside the frame, or the frame is refused.
-type PlaceCursor {
-    at: u64,
-    ok: bool
-}
-
-fn place_word(b: Bytes, mut c: PlaceCursor) -> u64 {
-    if !c.ok || list.len(b) < c.at + 8u64 {
-        c.ok = false
-        return 0u64
+fn place_word(b: Bytes, mut at: u64) -> Option[u64] noalloc {
+    if list.len(b) - at < 8u64 {
+        return None
     }
-    let n: u64 = list.word_le(b, c.at)
-    c.at += 8u64
-    n
+    let n: u64 = list.word_le(b, at)
+    at += 8u64
+    Some(n)
 }
 
-fn place_field(b: Bytes, mut c: PlaceCursor) -> Bytes {
-    let n = place_word(b, mut c)
-    if !c.ok || list.len(b) - c.at < n {
-        c.ok = false
-        return list.new()
+fn place_field(b: Bytes, mut at: u64) -> Option[PlaceField] noalloc {
+    let n = place_word(b, mut at)?
+    if list.len(b) - at < n {
+        return None
     }
-    let mut out: Bytes = list.with_capacity(n)
-    list.append(mut out, list.slice(b, c.at, c.at + n))
-    c.at += n
-    take out
+    let start = at
+    at += n
+    Some(PlaceField(start, end: at))
 }
 
-// The request in `frame`, or None for a frame that is not one. A seed request, and a request
-// kind this host does not know, is the kind alone, whatever follows it.
-pub fn place_frame(frame: Bytes) -> Option[PlaceFrame] {
+fn field_bytes(b: Bytes, field: PlaceField) -> View[Bytes] in b noalloc {
+    list.slice(b, field.start, field.end)
+}
+
+// Keep the wire bytes and validated offsets. Neither an owned field nor a scope list
+// is needed to dispatch the request. Seed and unknown kinds ignore the remaining bytes.
+pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
     if list.len(frame) == 0u64 {
         return None
     }
-    let mut c = PlaceCursor(at: 1u64, ok: true)
-    let ask = match frame[0u64] {
+    let mut at = 1u64
+    let ask: PlaceAsk = match frame[0u64] {
         1u8 => {
-            let key = place_field(frame, mut c)
-            let seed = place_field(frame, mut c)
-            AskKeyed(take key, KeyEnsure(take seed))
+            let key = place_field(frame, mut at)?
+            let seed = place_field(frame, mut at)?
+            AskKeyed(key, KeyEnsure(seed))
         },
-        2u8 => AskKeyed(place_field(frame, mut c), KeyRemove),
+        2u8 => AskKeyed(place_field(frame, mut at)?, KeyRemove),
         3u8 => {
-            let mut after: Option[String] = None
-            if list.len(frame) > c.at && frame[c.at] == 1u8 {
-                c.at += 1u64
-                match string.from_utf8(place_field(frame, mut c)) {
-                    Ok(take text) => {
-                        after = Some(take text)
-                    },
-                    Error(_) => {
-                        c.ok = false
-                    },
-                }
-            } else if list.len(frame) > c.at && frame[c.at] == 0u8 {
-                c.at += 1u64
-            } else {
-                c.ok = false
+            if at == list.len(frame) {
+                return None
             }
-            let limit = place_word(frame, mut c)
-            AskList(take after, limit)
+            let flag = frame[at]
+            at += 1u64
+            let after = match flag {
+                0u8 => None,
+                1u8 => {
+                    let field = place_field(frame, mut at)?
+                    let _ = string.view_utf8(field_bytes(frame, field))?
+                    Some(field)
+                },
+                _ => return None,
+            }
+            AskList(after, place_word(frame, mut at)?)
         },
-        4u8 => return Some(PlaceFrame(ask: AskSeed, param: 0u64, scope: list.new(),
-            template: None)),
-        5u8 => AskPublish(place_field(frame, mut c)),
+        4u8 => AskSeed,
+        5u8 => AskPublish(place_field(frame, mut at)?),
         6u8 => {
-            let key = place_field(frame, mut c)
-            let fates = place_field(frame, mut c)
-            AskKeyed(take key, KeyUpgrade(take fates))
+            let key = place_field(frame, mut at)?
+            let _ = place_field(frame, mut at)?
+            AskKeyed(key, KeyUpgrade)
         },
-        _ => return Some(PlaceFrame(ask: AskUnknown, param: 0u64, scope: list.new(),
-            template: None)),
+        _ => AskUnknown,
     }
-    let param = place_word(frame, mut c)
-    let n = place_word(frame, mut c)
-    let mut scope: List[Bytes] = list.new()
-    let mut i = 0u64
-    while c.ok && i < n {
-        list.push(mut scope, place_field(frame, mut c))
-        i += 1u64
+    let kind_only = match ask {
+        AskSeed => true,
+        AskUnknown => true,
+        _ => false,
     }
-    let mut template: Option[Bytes] = None
-    match place_word(frame, mut c) {
-        0u64 => (),
-        1u64 => {
-            template = Some(place_field(frame, mut c))
-        },
-        _ => {
-            c.ok = false
-        },
+    if kind_only {
+        return Some(PlaceFrame(raw: take frame, ask, param: 0u64, scope_start: 0u64,
+            scope_count: 0u64, template: None))
     }
-    if !c.ok || c.at != list.len(frame) {
+    let param = place_word(frame, mut at)?
+    let scope_count = place_word(frame, mut at)?
+    let scope_start = at
+    for _ in 0u64 .. scope_count {
+        let _ = place_field(frame, mut at)?
+    }
+    let template = match place_word(frame, mut at)? {
+        0u64 => None,
+        1u64 => Some(place_field(frame, mut at)?),
+        _ => return None,
+    }
+    if at != list.len(frame) {
         return None
     }
-    Some(PlaceFrame(ask: take ask, param: param, scope: take scope, template: take template))
+    Some(PlaceFrame(raw: take frame, ask, param, scope_start, scope_count, template))
+}
+
+pub fn place_frame_param(f: PlaceFrame) -> u64 noalloc {
+    f.param
+}
+
+pub fn place_frame_is_seed(f: PlaceFrame) -> bool noalloc {
+    if let AskSeed = f.ask {
+        true
+    } else {
+        false
+    }
 }
 
 fn put_place_bytes(mut out: Bytes, b: Bytes) {
@@ -187,9 +194,12 @@ fn place_refused(why: PlaceRefused) -> Bytes {
 }
 
 // Whether `key` starts with every prefix of the request's scope.
-fn in_scope(key: Bytes, scope: List[Bytes]) -> bool {
-    for p in scope {
-        if list.len(key) < list.len(p) || list.slice(key, 0u64, list.len(p)) != p {
+fn in_scope(key: Bytes, f: PlaceFrame) -> bool noalloc {
+    let mut at = f.scope_start
+    for _ in 0u64 .. f.scope_count {
+        let field = option.unwrap(place_field(f.raw, mut at))
+        let prefix = field_bytes(f.raw, field)
+        if list.len(key) < list.len(prefix) || list.slice(key, 0u64, list.len(prefix)) != prefix {
             return false
         }
     }
@@ -210,7 +220,7 @@ fn place_denied(why: String) -> Bytes {
 // admission and keeps its caller's identity until the final reply.
 pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, mut out: List[
     launcher.Request]) -> Bytes waits {
-    if f.template != None {
+    if !is_none(f.template) {
         let Ok(Some(row)) = class_catalog_row(h, class) else {
             return place_unavailable()
         }
@@ -219,14 +229,25 @@ pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, m
         }
     }
     match f.ask {
-        AskKeyed(key, what) => {
-            if !in_scope(key, f.scope) {
+        AskKeyed(field, what) => {
+            let key = field_bytes(f.raw, field)
+            if !in_scope(key, f) {
                 return place_tag(PLACE_DENIED)
             }
-            place_keyed(mut h, class, origin, key, what, f.template, mut out)
+            place_keyed(mut h, class, origin, key, what, f, mut out)
         },
-        AskList(after, limit) => place_listing(h, class, origin, clone(after), limit, f.scope,
-            f.template),
+        AskList(after, limit) => {
+            let from = match after {
+                Some(field) => {
+                    let Some(text) = string.view_utf8(field_bytes(f.raw, field)) else {
+                        fail("invalid validated Place cursor")
+                    }
+                    Some(string.from(text))
+                },
+                None => None,
+            }
+            place_listing(h, class, origin, take from, limit, f)
+        },
         AskSeed => place_tag(PLACE_DENIED),
         AskPublish(_) => place_denied("the class is not open"),
         AskUnknown => place_tag(PLACE_DENIED),
@@ -235,10 +256,15 @@ pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, m
 
 // The reply to an ask of the child `key` names, which the caller found in the frame's scope.
 fn place_keyed(mut h: Host, class: ClassId, origin: String, key: Bytes, what: KeyedAsk,
-    template: Option[Bytes], mut out: List[launcher.Request]) -> Bytes waits {
+    f: PlaceFrame, mut out: List[launcher.Request]) -> Bytes waits {
     match what {
         KeyEnsure(seed) => {
-            let ensured_place = place_ensure_turn(mut h, class, key, seed, template)
+            let template: Option[Bytes] = match f.template {
+                Some(field) => Some(clone(field_bytes(f.raw, field))),
+                None => None,
+            }
+            let ensured_place = place_ensure_turn(mut h, class, key, field_bytes(f.raw, seed),
+                template)
             match place_turned(mut h, take ensured_place) {
                 Ok((got, take requests)) => {
                     for take r in take requests {
@@ -265,14 +291,15 @@ fn place_keyed(mut h: Host, class: ClassId, origin: String, key: Bytes, what: Ke
             },
             Error(why) => place_refused(why),
         },
-        KeyUpgrade(_) => place_tag(PLACE_DENIED),
+        KeyUpgrade => place_tag(PLACE_DENIED),
     }
 }
 
 // Up to `limit` children in scope after `after`, in ascending PlaceKey order.
 fn place_listing(h: Host, class: ClassId, origin: String, take after: Option[String], limit: u64,
-    scope: List[Bytes], template: Option[Bytes]) -> Bytes waits {
-    if let Some(recipe) = view template {
+    f: PlaceFrame) -> Bytes waits {
+    if let Some(field) = f.template {
+        let recipe = field_bytes(f.raw, field)
         let Ok(Some(row)) = class_catalog_row(h, class) else {
             return place_unavailable()
         }
@@ -291,8 +318,12 @@ fn place_listing(h: Host, class: ClassId, origin: String, take after: Option[Str
         let short = list.len(children) < int.widen(page)
         for child in children {
             from = Some(string.from(child.place))
-            if list.len(found) < limit && in_scope(child.key, scope) && (is_none(template) ||
-                child.template == template) {
+            let same_template = match (f.template, child.template) {
+                (Some(field), Some(recipe)) => recipe == field_bytes(f.raw, field),
+                (Some(_), None) => false,
+                (None, _) => true,
+            }
+            if list.len(found) < limit && same_template && in_scope(child.key, f) {
                 list.push(mut found, clone(child))
             }
         }
@@ -323,15 +354,16 @@ fn front_origin(row: GroupRow) -> String {
 // seed request is the child's own: a class child is granted its seed (launch.md "What
 // `ensure` supplies"), and any other group is denied one. A child that is not of its group's
 // current incarnation is answered `Unavailable`; the launcher is stopping it.
-fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, frame: Bytes, mut out: List[
-    launcher.Request]) waits {
-    let body = match (place_frame(frame), group_row(h, c.group.name)) {
+fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, take frame: Bytes,
+    mut out: List[launcher.Request]) waits {
+    let body = match (place_frame(take frame), group_row(h, c.group.name)) {
         (Some(PlaceFrame(ask: AskSeed, ..)), Ok(Some(row))) if row.incarnation ==
             c.group.incarnation => child_seed(h, c.group.name, clone(row.class)),
         (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {
             let class = ClassId(hub: string.from(c.group.name), param: string.from(param))
-            if let AskPublish(raw) = f.ask {
-                let Some(take reply) = publish_ask(mut h, class, row, c, n, raw, mut out) else {
+            if let AskPublish(tree) = f.ask {
+                let Some(take reply) = publish_ask(mut h, class, row, c, n, field_bytes(f.raw,
+                    tree), mut out) else {
                     return
                 }
                 take reply
@@ -456,47 +488,57 @@ fn publish_failure(why: launcher.Failure) -> Bytes {
     }
 }
 
+fn publish_field_text(raw: Bytes, mut at: u64) -> Result[View[String], ()] in raw noalloc {
+    let Some(field) = place_field(raw, mut at) else {
+        return Error(())
+    }
+    let Some(text) = string.view_utf8(field_bytes(raw, field)) else {
+        return Error(())
+    }
+    Ok(view text)
+}
+
 fn publish_tree(raw: Bytes, policy: Policy, allowed: List[String]) -> Result[launcher.Tree, Bytes] {
     let invalid = "malformed publish tree"
-    let mut cursor = PlaceCursor(at: 0u64, ok: true)
-    let package = string.from_utf8(place_field(raw, mut cursor)) ?=> |_| publish_text(9u8, invalid)
-    let n_grants = place_word(raw, mut cursor)
+    let mut at = 0u64
+    let package = publish_field_text(raw, mut at) ?=> |_| publish_text(9u8, invalid)
+    let Some(n_grants) = place_word(raw, mut at) else {
+        return Error(publish_text(9u8, invalid))
+    }
     let mut grants: List[String] = list.new()
     for _ in 0u64 .. n_grants {
-        let grant = string.from_utf8(place_field(raw, mut cursor)) ?=> |_| publish_text(9u8,
-            invalid)
-        if !cursor.ok {
-            return Error(publish_text(9u8, invalid))
-        }
+        let grant = publish_field_text(raw, mut at) ?=> |_| publish_text(9u8, invalid)
         if !list.any(allowed, fn(line: String) -> bool {
             line == grant
         }) {
             return Error(place_denied(grant))
         }
-        list.push(mut grants, take grant)
+        list.push(mut grants, string.from(grant))
     }
-    let n_files = place_word(raw, mut cursor)
+    let Some(n_files) = place_word(raw, mut at) else {
+        return Error(publish_text(9u8, invalid))
+    }
     let mut files: List[places.TreeFile] = list.new()
     let mut content_bytes = 0u64
     for _ in 0u64 .. n_files {
-        let path = string.from_utf8(place_field(raw, mut cursor)) ?=> |_| publish_text(9u8, invalid)
-        let content = place_field(raw, mut cursor)
-        if !cursor.ok {
+        let path = publish_field_text(raw, mut at) ?=> |_| publish_text(9u8, invalid)
+        let Some(content) = place_field(raw, mut at) else {
             return Error(publish_text(9u8, invalid))
         }
-        content_bytes += list.len(content)
+        content_bytes += content.end - content.start
         if content_bytes > policy.source_bytes {
             return Error(publish_full(5u8, policy.source_bytes))
         }
-        list.push(mut files, places.TreeFile(path: take path, content: take content))
+        list.push(mut files, places.TreeFile(path: string.from(path), content: clone(field_bytes(
+            raw, content))))
     }
-    if !cursor.ok || cursor.at != list.len(raw) {
+    if at != list.len(raw) {
         return Error(publish_text(9u8, invalid))
     }
     if list.len(raw) > policy.source_bytes + policy.manifest_bytes {
         return Error(publish_text(9u8, "source tree: over its byte limit"))
     }
-    Ok(launcher.Tree(package: take package, grants: take grants, dirs: list.new(),
+    Ok(launcher.Tree(package: string.from(package), grants: take grants, dirs: list.new(),
         files: take files, required_entries: list.new()))
 }
 

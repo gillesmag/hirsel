@@ -224,7 +224,7 @@ fn set_demander[H: key + shareable, R: key + shareable](mut s: State[H, R], buck
     }
 }
 
-fn gcd(a: u64, b: u64) -> u64 {
+fn gcd(a: u64, b: u64) -> u64 noalloc {
     let mut x = a
     let mut y = b
     while y > 0 {
@@ -235,7 +235,7 @@ fn gcd(a: u64, b: u64) -> u64 {
     x
 }
 
-fn grant_count(counts: Map[u64, u64], principal: u64) -> u64 {
+fn grant_count(counts: Map[u64, u64], principal: u64) -> u64 noalloc {
     match map.get(counts, principal) {
         Some(n) => n,
         None => 0,
@@ -288,7 +288,7 @@ fn retire[H: key + shareable, R: key + shareable](mut s: State[H, R], id: u64, m
 }
 
 fn same_stream[H: key + shareable, R: key + shareable](s: State[H, R], credit: protocol.Credit[H,
-    R], stream: u64) -> bool {
+    R], stream: u64) -> bool noalloc {
     if let Some(worker) = map.get(s.workers, credit.host) {
         return credit.desk_session == s.config.session && worker.live && worker.stream == stream &&
             worker.run == credit.run && worker.epoch == credit.owner_epoch && worker.epoch != 0
@@ -296,7 +296,7 @@ fn same_stream[H: key + shareable, R: key + shareable](s: State[H, R], credit: p
     false
 }
 
-fn includes_principal(positions: List[Position], principal: u64) -> bool {
+fn includes_principal(positions: List[Position], principal: u64) -> bool noalloc {
     for position in positions {
         if position.principal == principal {
             return true
@@ -306,7 +306,7 @@ fn includes_principal(positions: List[Position], principal: u64) -> bool {
 }
 
 fn entry_index[H: key + shareable, R: key + shareable](s: State[H, R], host: H, slot: u64) ->
-    Option[u64] {
+    Option[u64] noalloc {
     if slot < s.config.slots_per_worker {
         if let Some(worker) = map.get(s.workers, host) {
             return Some(worker.first_slot + slot)
@@ -440,7 +440,7 @@ fn set_demand[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: A
 }
 
 fn waiting[H: key + shareable, R: key + shareable](s: State[H, R], class_id: u64, principal: u64) ->
-    Option[Ask] {
+    Option[Ask] noalloc {
     let bucket = (class_id, principal)
     let granted: u64 = grant_count(s.outstanding, principal)
     if !map.contains(s.ready, bucket) || granted >= s.config.grants_per_principal {
@@ -470,7 +470,7 @@ fn waiting[H: key + shareable, R: key + shareable](s: State[H, R], class_id: u64
     choice
 }
 
-fn grant_slot[H: key + shareable, R: key + shareable](s: State[H, R], ask: Ask) -> u64 {
+fn grant_slot[H: key + shareable, R: key + shareable](s: State[H, R], ask: Ask) -> u64 noalloc {
     let ready = option.unwrap(map.get(s.ready, (ask.class_id, ask.principal)))
     ready[list.len(ready) - 1]
 }
@@ -497,7 +497,8 @@ fn grant[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: Ask, i
     s.entries[id] = Some(take entry)
 }
 
-fn eligible[H: key + shareable, R: key + shareable](s: State[H, R], principal: u64) -> Option[Ask] {
+fn eligible[H: key + shareable, R: key + shareable](s: State[H, R], principal: u64) -> Option[
+    Ask] noalloc {
     if grant_count(s.pending, principal) == 0 {
         return None
     }
@@ -539,7 +540,8 @@ fn update_tags[H: key + shareable, R: key + shareable](mut s: State[H, R]) {
     }
 }
 
-fn select_head[H: key + shareable, R: key + shareable](s: State[H, R]) -> Option[(Ask, u64)] {
+fn select_head[H: key + shareable, R: key + shareable](s: State[H, R]) -> Option[(Ask,
+    u64)] noalloc {
     let mut best: Option[(Ask, u64)] = None
     for (principal, head) in s.head_tags {
         let earlier = match best {

@@ -2,15 +2,6 @@
 // kernel names holders and attempts as `Id16`; a Store head carries each as 16 bytes.
 // A destination host opens the Place's Store under `head_auth` of the kernel's issued
 // claim, and the controller settles from `place_head`, one read-only GET of the head.
-fn id_word(raw: Bytes, at: u64) -> u64 {
-    let mut out: u64 = 0
-    for i in 0u64 .. 8 {
-        let b: u64 = int.widen(raw[at + i])
-        out = out | (b << (8 * i))
-    }
-    out
-}
-
 // An attempt keeps the `ORIGIN` frame's order: low word first.
 fn attempt_bytes(id: fleet_kernel.move_kernel.Id16) -> Bytes {
     let mut out: Bytes = list.with_capacity(16)
@@ -19,11 +10,11 @@ fn attempt_bytes(id: fleet_kernel.move_kernel.Id16) -> Bytes {
     take out
 }
 
-fn attempt_id(raw: Bytes) -> Option[fleet_kernel.move_kernel.Id16] {
+fn attempt_id(raw: Bytes) -> Option[fleet_kernel.move_kernel.Id16] noalloc {
     if list.len(raw) != 16 {
         return None
     }
-    Some(fleet_kernel.move_kernel.Id16(lo: id_word(raw, 0), hi: id_word(raw, 8)))
+    Some(fleet_kernel.move_kernel.Id16(lo: list.word_le(raw, 0), hi: list.word_le(raw, 8)))
 }
 
 // A holder keeps the head pair's order: high word first.
@@ -34,14 +25,14 @@ fn holder_bytes(id: fleet_kernel.move_kernel.Id16) -> Bytes {
     take out
 }
 
-fn holder_id(raw: Bytes) -> Option[fleet_kernel.move_kernel.Id16] {
+fn holder_id(raw: Bytes) -> Option[fleet_kernel.move_kernel.Id16] noalloc {
     if list.len(raw) != 16 {
         return None
     }
-    Some(fleet_kernel.move_kernel.Id16(lo: id_word(raw, 8), hi: id_word(raw, 0)))
+    Some(fleet_kernel.move_kernel.Id16(lo: list.word_le(raw, 8), hi: list.word_le(raw, 0)))
 }
 
-fn store_class(class: fleet_kernel.move_kernel.ClaimClass) -> store.ClaimClass {
+fn store_class(class: fleet_kernel.move_kernel.ClaimClass) -> store.ClaimClass noalloc {
     match class {
         Permit => Permit,
         Continue => Continue,
@@ -49,7 +40,7 @@ fn store_class(class: fleet_kernel.move_kernel.ClaimClass) -> store.ClaimClass {
     }
 }
 
-fn kernel_class(class: store.ClaimClass) -> fleet_kernel.move_kernel.ClaimClass {
+fn kernel_class(class: store.ClaimClass) -> fleet_kernel.move_kernel.ClaimClass noalloc {
     match class {
         Permit => Permit,
         Continue => Continue,
@@ -63,7 +54,7 @@ pub fn head_claim(pair: fleet_kernel.move_kernel.HeadPair) -> store.Claim {
 }
 
 /// The kernel head pair a Store claim names.
-pub fn claim_pair(claim: store.Claim) -> Option[fleet_kernel.move_kernel.HeadPair] {
+pub fn claim_pair(claim: store.Claim) -> Option[fleet_kernel.move_kernel.HeadPair] noalloc {
     Some(fleet_kernel.move_kernel.HeadPair(epoch: claim.epoch, holder: holder_id(claim.holder)?))
 }
 

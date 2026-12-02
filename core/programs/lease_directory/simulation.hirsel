@@ -8,25 +8,25 @@ pub opaque type SimDirectory[K: key]: send {
 
 pub fn sim_directory_new[K: key](cfg: DirectoryConfig, take key_codec: std.codec.Key[K], min_key: K,
     max_key: K, boot_ns: u64) -> Result[SimDirectory[K], DirError] {
-    let meta = new_partition(cfg, key_codec, min_key, max_key)?
-    let (take next, session) = eval_takeover(meta, boot_ns)?
-    Ok(SimDirectory(meta: take next, session: session, key_codec: take key_codec, rows: map.new()))
+    let mut meta = new_partition(cfg, key_codec, min_key, max_key)?
+    let session = eval_takeover(mut meta, boot_ns)?
+    Ok(SimDirectory(meta: take meta, session: session, key_codec: take key_codec, rows: map.new()))
 }
 
 pub fn sim_directory_takeover[K: key](mut d: SimDirectory[K], boot_ns: u64) -> Result[DirSession,
     DirError] {
-    let (take next, session) = eval_takeover(d.meta, boot_ns)?
-    d.meta = take next
+    let session = eval_takeover(mut d.meta, boot_ns)?
     d.session = session
     Ok(session)
 }
 
 pub fn sim_directory_claim[K: key](mut d: SimDirectory[K], boot_ns: u64, take req: ClaimReq[K]) ->
     Result[LeaseGrant, DirError] {
-    check_key_in_partition(d.meta, d.key_codec, req.key)?
-    let existing = sim_row(d, req.key)
-    let (take row, grant) = eval_claim(d.meta, d.session, take existing, boot_ns, req)?
-    let ClaimReq(key: take key, ..) = take req
+    let mut claim = take req
+    check_key_in_partition(d.meta, d.key_codec, claim.key)?
+    let (take row, grant) = eval_claim(d.meta, d.session, map.get(d.rows, claim.key), boot_ns,
+        mut claim)?
+    let ClaimReq(key: take key, ..) = take claim
     map.insert(mut d.rows, take key, take row)
     Ok(grant)
 }
@@ -35,8 +35,7 @@ pub fn sim_directory_renew[K: key](mut d: SimDirectory[K], boot_ns: u64, take re
     Result[LeaseGrant, DirError] {
     check_key_in_partition(d.meta, d.key_codec, req.key)?
     let existing = sim_row(d, req.key)
-    let (take next, take row, grant) = eval_renew(d.meta, d.session, take existing, boot_ns, req)?
-    d.meta = take next
+    let (take row, grant) = eval_renew(mut d.meta, d.session, take existing, boot_ns, req)?
     let RenewReq(key: take key, ..) = take req
     map.insert(mut d.rows, take key, take row)
     Ok(grant)

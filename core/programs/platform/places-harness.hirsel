@@ -145,15 +145,15 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option
 
 // The answer to one request frame. The harness registers children and starts none, so it
 // carries out no launcher request the catalog decides.
-fn answer(mut h: platform.Host, mut approved: List[u64], seed: (Bytes, Bytes), frame: Bytes) ->
+fn answer(mut h: platform.Host, mut approved: List[u64], seed: (Bytes, Bytes), take frame: Bytes) ->
     Bytes waits {
-    let Some(take f) = platform.place_frame(frame) else {
+    let Some(take f) = platform.place_frame(take frame) else {
         return platform.place_unavailable()
     }
-    if let AskSeed = f.ask {
+    if platform.place_frame_is_seed(f) {
         return platform.harness_seed(mut h, seed_class(), seed.0, seed.1)
     }
-    let Some(class) = class_at(mut h, mut approved, f.param) else {
+    let Some(class) = class_at(mut h, mut approved, platform.place_frame_param(f)) else {
         return platform.place_unavailable()
     }
     let mut decided: List[launcher.Request] = list.new()
@@ -213,7 +213,7 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdo
                 }
             },
             Asked(take frame, take reply) => {
-                let _ = channel.send(reply, answer(mut h, mut approved, seed, frame))
+                let _ = channel.send(reply, answer(mut h, mut approved, seed, take frame))
             },
         }
     }

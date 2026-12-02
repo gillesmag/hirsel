@@ -26,7 +26,7 @@ pub fn directory_u64_takeover(mut tx: store.Tx, h: Handles, boot_ns: u64) -> Res
 pub fn directory_u64_claim(mut tx: store.Tx, h: Handles, _caller: runner.Caller, boot_ns: u64,
     session: lease_directory.DirSession, take req: lease_directory.ClaimReq[u64]) -> Result[
     lease_directory.LeaseGrant, lease_directory.DirError] {
-    lease_directory.claim_tx(mut tx, h, session, boot_ns, req)
+    lease_directory.claim_tx(mut tx, h, session, boot_ns, take req)
 }
 
 pub fn directory_u64_renew(mut tx: store.Tx, h: Handles, _caller: runner.Caller, boot_ns: u64,

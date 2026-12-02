@@ -97,7 +97,7 @@ pub type Control {
     bucket: Option[platform.operator.BucketCoordinates]
 }
 
-fn at_or_zero(m: Map[u64, u64], place: u64) -> u64 {
+fn at_or_zero(m: Map[u64, u64], place: u64) -> u64 noalloc {
     match map.get(m, place) {
         Some(n) => n,
         None => 0,
@@ -337,7 +337,7 @@ pub fn deploy_target(c: Control, hub: host_links.HostLinks, named: Option[u64]) 
 
 /// Current holder node and head epoch of a place, as clients route by them. None
 /// until the controller has read the Place's head.
-pub fn route(c: Control, place: u64) -> Option[(u64, u64)] {
+pub fn route(c: Control, place: u64) -> Option[(u64, u64)] noalloc {
     match map.get(c.rows, place) {
         Some(row) if row.head_store != None => Some((row.kernel.incumbent_node,
             row.kernel.known_head.pair.epoch)),
@@ -398,7 +398,7 @@ fn fresh_witness(c: Control, hub: host_links.HostLinks, node: u64) -> Option[Wit
 
 // Slots of `node` the committed rows already account for: one per Place it holds
 // and per open permit that targets it.
-fn reserved(c: Control, node: u64) -> u64 {
+fn reserved(c: Control, node: u64) -> u64 noalloc {
     let mut used: u64 = 0
     for (_, r) in c.rows {
         let mut takes = r.kernel.incumbent_node == node
@@ -479,14 +479,14 @@ fn recovery_target(c: Control, hub: host_links.HostLinks, row: PlaceRow) -> Opti
 }
 
 /// True when `place` is bound to its Store and has no open move.
-pub fn settled(c: Control, place: u64) -> bool {
+pub fn settled(c: Control, place: u64) -> bool noalloc {
     match map.get(c.rows, place) {
         Some(row) => row.head_store != None && list.len(row.kernel.open_permits) == 0,
         None => false,
     }
 }
 
-fn transfer(c: Control, permit: fleet_kernel.move_kernel.PermitRow) -> Transfer {
+fn transfer(c: Control, permit: fleet_kernel.move_kernel.PermitRow) -> Transfer noalloc {
     let mut witness: Option[Witness] = None
     if let Some(seen) = option.copied(map.get(c.witness, permit.target_node)) {
         if seen.incarnation == permit.target_incarnation {

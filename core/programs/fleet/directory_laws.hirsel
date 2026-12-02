@@ -537,12 +537,14 @@ fn directory_refuses_repeated_renewal() -> Result[(), ()] {
 fn directory_claim_reserves_without_granting_time() -> Result[(), ()] {
     let session = lease_directory.DirSession(dir_epoch: 1, takeover_boot_ns: 100,
         quarantine_until_boot_ns: 100)
-    let (take row, grant) = result.unwrap(lease_directory.eval_claim(regression_meta(), session,
-        None, 100, regression_claim()))
+    let mut meta = regression_meta()
+    let mut claim = regression_claim()
+    let (take row, grant) = result.unwrap(lease_directory.eval_claim(meta, session, None, 100,
+        mut claim))
     if grant.lease_ns != 0 || grant.wait_ns != 100 || grant.dir_boot_ns != 100 {
         fail("a claim must reserve for 100 ns and grant zero forwarding time")
     }
-    let Error(Expired) = lease_directory.eval_renew(regression_meta(), session, Some(take row), 200,
+    let Error(Expired) = lease_directory.eval_renew(mut meta, session, Some(take row), 200,
         regression_renew(1, 9100)) else {
         fail("the first-renew window could be used after expiry")
     }
@@ -556,14 +558,14 @@ fn directory_term_does_not_wrap() -> Result[(), ()] {
     let meta = regression_meta()
     let session = lease_directory.DirSession(dir_epoch: 1, takeover_boot_ns: 100,
         quarantine_until_boot_ns: 100)
-    let (take claimed, _) = result.unwrap(lease_directory.eval_claim(meta, session, None, 100,
-        regression_claim()))
-    let mut row = take claimed
     let mut claim = regression_claim()
+    let (take claimed, _) = result.unwrap(lease_directory.eval_claim(meta, session, None, 100,
+        mut claim))
+    let mut row = take claimed
     row.term = 18446744073709551615u64
     claim.expect_term = row.term
-    let Error(Overflow) = lease_directory.eval_claim(meta, session, Some(take row), 200,
-        claim) else {
+    let Error(Overflow) = lease_directory.eval_claim(meta, session, Some(view row), 200,
+        mut claim) else {
         fail("a term increment overflowed")
     }
     Ok(())
@@ -575,7 +577,7 @@ fn directory_term_does_not_wrap() -> Result[(), ()] {
 fn directory_epoch_does_not_wrap() -> Result[(), ()] {
     let mut meta = regression_meta()
     meta.dir_epoch = 18446744073709551615u64
-    let Error(Overflow) = lease_directory.eval_takeover(meta, 100) else {
+    let Error(Overflow) = lease_directory.eval_takeover(mut meta, 100) else {
         fail("an epoch increment overflowed")
     }
     Ok(())
@@ -585,30 +587,30 @@ fn directory_epoch_does_not_wrap() -> Result[(), ()] {
 /// oracle: FLT-5 D3/D4/D6 require the successor to wait for both the quarantine and the renewed exclusion.
 @test
 fn directory_quarantine_renewal_preserves_exclusion_on_release() -> Result[(), ()] {
-    let meta = regression_meta()
+    let mut meta = regression_meta()
+    let mut claim = regression_claim()
     let s1 = lease_directory.DirSession(dir_epoch: 1, takeover_boot_ns: 100,
         quarantine_until_boot_ns: 100)
     let (take claimed, _) = result.unwrap(lease_directory.eval_claim(meta, s1, None, 100,
-        regression_claim()))
-    let (take renewed_meta, take renewed, _) = result.unwrap(lease_directory.eval_renew(meta, s1,
-        Some(take claimed), 101, regression_renew(1, 9001)))
-    let (take reopened_meta, s2) = result.unwrap(lease_directory.eval_takeover(renewed_meta, 500))
-    let (take resumed_meta, take resumed, _) = result.unwrap(lease_directory.eval_renew(
-        reopened_meta, s2, Some(take renewed), 550, regression_renew(2, 9002)))
+        mut claim))
+    let (take renewed, _) = result.unwrap(lease_directory.eval_renew(mut meta, s1, Some(
+        take claimed), 101, regression_renew(1, 9001)))
+    let s2 = result.unwrap(lease_directory.eval_takeover(mut meta, 500))
+    let (take resumed, _) = result.unwrap(lease_directory.eval_renew(mut meta, s2, Some(
+        take renewed), 550, regression_renew(2, 9002)))
     let mut shorter = regression_renew(3, 9012)
     shorter.lease_ns = 10
-    let (_, take shortened, _) = result.unwrap(lease_directory.eval_renew(resumed_meta, s2, Some(
+    let (take shortened, _) = result.unwrap(lease_directory.eval_renew(mut meta, s2, Some(
         take resumed), 560, shorter))
-    let released = result.unwrap(lease_directory.eval_release(resumed_meta, s2, Some(
-        take shortened), 561, lease_directory.ReleaseReq(key: 0u64,
-        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        term: 1)))
+    let released = result.unwrap(lease_directory.eval_release(meta, s2, Some(take shortened), 561,
+        lease_directory.ReleaseReq(key: 0u64, holder: lease_directory.HolderId(node: 1,
+        incarnation: 1, session_key_digest: (0, 0, 0, 0)), term: 1)))
     let mut contender = regression_claim()
     contender.holder = lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0,
         0, 0))
     contender.expect_term = 1
-    let Error(Held(50)) = lease_directory.eval_claim(resumed_meta, s2, Some(take released), 600,
-        contender) else {
+    let Error(Held(50)) = lease_directory.eval_claim(meta, s2, Some(view released), 600,
+        mut contender) else {
         fail("succession ignored the incumbent renewal's exclusion after quarantine")
     }
     Ok(())

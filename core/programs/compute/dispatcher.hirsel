@@ -8,7 +8,7 @@ pub type ReleasePolicy: codec + send {
 }
 
 /// Inputs come from release admission and the reachable sink contracts.
-pub fn classify(p: ReleasePolicy) -> protocol.RetryClass {
+pub fn classify(p: ReleasePolicy) -> protocol.RetryClass noalloc {
     if p.single_handle || p.has_net {
         (Effectful : protocol.RetryClass)
     } else if p.no_grants && p.deterministic && p.tolerates_duplicates {
@@ -105,7 +105,7 @@ fn finish[H: key + shareable, R: key + shareable, C: key + shareable](mut s: Sta
 }
 
 fn refusal[H: key + shareable, R: key + shareable, C: key + shareable](s: State[H, R, C]) ->
-    Outcome[H, R] {
+    Outcome[H, R] noalloc {
     if s.uncertain {
         Undecided
     } else if s.limit_seen {
@@ -146,11 +146,14 @@ fn send[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State
 }
 
 fn unanswered[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State[H, R, C],
-    take target: protocol.Credit[H, R], mut out: List[Action[H, R, C]]) {
+    mut out: List[Action[H, R, C]]) {
     s.uncertain = true
     if s.exchanges == 3 {
         finish(mut s, Undecided, mut out)
     } else if s.retry == (Effectful : protocol.RetryClass) {
+        let Waiting(take target, _) = replace(mut s.phase, Finished) else {
+            fail("a recovery requires a pending exchange")
+        }
         s.exchanges += 1
         list.push(mut out, Recover(s.exchanges, clone(target), s.attempt))
         s.phase = Waiting(take target, true)
@@ -160,19 +163,29 @@ fn unanswered[H: key + shareable, R: key + shareable, C: key + shareable](mut s:
 }
 
 fn reply[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State[H, R, C],
-    take target: protocol.Credit[H, R], pinned: bool, take answer: Reply[H, R], mut out: List[
-    Action[H, R, C]]) {
+    take answer: Reply[H, R], mut out: List[Action[H, R, C]]) {
+    let Some(pinned) = waiting(s) else {
+        return
+    }
     match take answer {
         Answer(Admitted(take checkout, _)) => {
-            if checkout.credit == target && checkout.principal == s.attempt.principal {
+            let same = match s.phase {
+                Waiting(target, _) => checkout.credit == target,
+                _ => false,
+            }
+            if same && checkout.principal == s.attempt.principal {
                 finish(mut s, Created(take checkout), mut out)
             } else {
                 finish(mut s, Undecided, mut out)
             }
         },
         Answer(Replayed(take checkout)) => {
-            if checkout.credit.host == target.host && checkout.credit.run == target.run &&
-                checkout.principal == s.attempt.principal {
+            let same = match s.phase {
+                Waiting(target, _) => checkout.credit.host == target.host && checkout.credit.run ==
+                    target.run,
+                _ => false,
+            }
+            if same && checkout.principal == s.attempt.principal {
                 finish(mut s, Duplicate(take checkout), mut out)
             } else {
                 finish(mut s, Undecided, mut out)
@@ -181,10 +194,10 @@ fn reply[H: key + shareable, R: key + shareable, C: key + shareable](mut s: Stat
         Answer(Pending) => {
             s.uncertain = true
         },
-        Answer(EndedBeforeReply) => unanswered(mut s, take target, mut out),
+        Answer(EndedBeforeReply) => unanswered(mut s, mut out),
         Answer(Refused(reason)) => {
             if pinned {
-                unanswered(mut s, take target, mut out)
+                unanswered(mut s, mut out)
             } else {
                 match reason {
                     Limit => retry_after_refusal(mut s, true, mut out),
@@ -198,12 +211,12 @@ fn reply[H: key + shareable, R: key + shareable, C: key + shareable](mut s: Stat
                 }
             }
         },
-        Unanswered => unanswered(mut s, take target, mut out),
+        Unanswered => unanswered(mut s, mut out),
         Gone(may_have_run) => {
             if pinned || (may_have_run && s.retry == (Effectful : protocol.RetryClass)) {
                 finish(mut s, Undecided, mut out)
             } else if may_have_run {
-                unanswered(mut s, take target, mut out)
+                unanswered(mut s, mut out)
             } else {
                 retry_after_refusal(mut s, false, mut out)
             }
@@ -212,9 +225,9 @@ fn reply[H: key + shareable, R: key + shareable, C: key + shareable](mut s: Stat
 }
 
 fn waiting[H: key + shareable, R: key + shareable, C: key + shareable](s: State[H, R, C]) -> Option[
-    (protocol.Credit[H, R], bool)] {
+    bool] noalloc {
     match s.phase {
-        Waiting(target, pinned) => Some((clone(target), pinned)),
+        Waiting(_, pinned) => Some(pinned),
         _ => None,
     }
 }
@@ -263,31 +276,29 @@ pub fn step[H: key + shareable, R: key + shareable, C: key + shareable](take sta
         PlacementTimeout(probe, take remote) => placement_finished(mut s, probe, NoCredit,
             take remote, mut out),
         WorkerReply(exchange, take answer) => {
-            let pending = waiting(s)
-            if let Some((take target, pinned)) = take pending {
-                if exchange == s.exchanges {
-                    reply(mut s, take target, pinned, take answer, mut out)
-                }
+            if exchange == s.exchanges {
+                reply(mut s, take answer, mut out)
             }
         },
         WorkerRestarted(host, run) => {
-            let pending = waiting(s)
-            if let Some((take target, _)) = take pending {
-                if host == target.host && run != target.run {
-                    if s.retry == (Effectful : protocol.RetryClass) {
-                        finish(mut s, Undecided, mut out)
-                    } else {
-                        unanswered(mut s, take target, mut out)
-                    }
+            let restarted = match s.phase {
+                Waiting(target, _) => host == target.host && run != target.run,
+                _ => false,
+            }
+            if restarted {
+                if s.retry == (Effectful : protocol.RetryClass) {
+                    finish(mut s, Undecided, mut out)
+                } else {
+                    unanswered(mut s, mut out)
                 }
             }
         },
         ExchangeSendRefused(exchange) => {
             // The transport admitted nothing. The action already spent an exchange.
-            if let Some((take target, pinned)) = waiting(s) {
+            if let Some(pinned) = waiting(s) {
                 if exchange == s.exchanges {
                     if pinned {
-                        unanswered(mut s, take target, mut out)
+                        unanswered(mut s, mut out)
                     } else {
                         retry_after_refusal(mut s, false, mut out)
                     }
@@ -295,10 +306,9 @@ pub fn step[H: key + shareable, R: key + shareable, C: key + shareable](take sta
             }
         },
         ExchangeTimeout(exchange) => {
-            let pending = waiting(s)
-            if let Some((take target, _)) = take pending {
+            if let Waiting(_, _) = s.phase {
                 if exchange == s.exchanges {
-                    unanswered(mut s, take target, mut out)
+                    unanswered(mut s, mut out)
                 }
             }
         },
@@ -332,7 +342,7 @@ pub type SessionEvent: codec + send = Request(protocol.Attempt) | Close
 
 pub type SessionAction: codec + send = Accepted(protocol.Attempt) | SessionClosed
 
-pub fn open_session(caller: u64, principal: u64, id: u64) -> Session {
+pub fn open_session(caller: u64, principal: u64, id: u64) -> Session noalloc {
     Session(caller: caller, principal: principal, id: id, last_seq: None, open: true)
 }
 

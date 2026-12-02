@@ -575,10 +575,11 @@ pub fn wake_row(h: Host, name: String) -> Option[WakeRow] waits {
     }
 }
 
-fn run_gen(h: Host, name: String) -> Option[u64] {
-    match vol_read(h, name).run {
+fn run_gen(h: Host, name: String) -> Option[u64] noalloc {
+    let v = map.get(h.vol, name)?
+    match v.run {
         Some(r) => Some(r.gen),
-        None => None
+        None => None,
     }
 }
 
@@ -598,7 +599,7 @@ fn set_run(mut h: Host, name: String, take r: Option[Run]) {
     vol_put(mut h, name, take v)
 }
 
-fn queued_at(h: Host, name: String) -> Option[u64] {
+fn queued_at(h: Host, name: String) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(h.queue) {
         if h.queue[i].name == name {
             return Some(i)
@@ -608,13 +609,9 @@ fn queued_at(h: Host, name: String) -> Option[u64] {
 }
 
 fn dequeue(mut h: Host, name: String) {
-    let mut kept: List[Queued] = list.new()
-    for q in h.queue {
-        if q.name != name {
-            list.push(mut kept, clone(q))
-        }
+    if let Some(i) = queued_at(h, name) {
+        let _ = list.remove(mut h.queue, i)
     }
-    h.queue = take kept
 }
 
 // One queue entry per group, with its earliest cause, in (cause time, name) order.
@@ -1593,7 +1590,8 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         StoreDeleted(name) => {
             let _ = store_deleted(mut h, name)
         },
-        PlacesAsked(c, n, param, frame) => places_asked(mut h, c, n, param, frame, mut out),
+        PlacesAsked(c, n, param, take frame) => places_asked(mut h, c, n, param, take frame,
+            mut out),
         PlaceSought(key) => sought(mut h, key, now, mut out),
         Placed(c, reply) => placed(mut h, c, reply, now, mut out),
         CutoverResult(c, attempt, reply) => cutover_result(mut h, c, attempt, reply, now, mut out),
@@ -1907,7 +1905,7 @@ fn admission_of(h: Host, name: String, d: Bytes) -> Option[Admitting] {
 }
 
 // The owner of request d, if one is attached.
-fn owner_of(h: Host, d: Bytes) -> Option[u64] {
+fn owner_of(h: Host, d: Bytes) -> Option[u64] noalloc {
     match map.get(h.owners, d) {
         Some(c) => Some(c),
         None => None
@@ -2495,7 +2493,7 @@ fn set_prep(mut h: Host, name: String, take p: Option[Prep]) {
     map.insert(mut h.vol, string.from(name), take v)
 }
 
-fn is_helper(p: Prep, c: launcher.Child) -> bool {
+fn is_helper(p: Prep, c: launcher.Child) -> bool noalloc {
     match p.helper {
         Some(k) => launcher.same_child(k, c),
         None => false
@@ -2503,7 +2501,7 @@ fn is_helper(p: Prep, c: launcher.Child) -> bool {
 }
 
 // An export directory name: nonempty ASCII letters, digits, `-` and `_`.
-fn is_none[T](o: Option[T]) -> bool {
+fn is_none[T](o: Option[T]) -> bool noalloc {
     match o {
         None => true,
         Some(_) => false

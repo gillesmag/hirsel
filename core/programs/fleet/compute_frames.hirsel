@@ -7,7 +7,7 @@ pub type ComputeFrameError =
     | FrameEncode(std.codec.BoundedEncodeError)
     | FrameDecode(std.codec.DecodeError)
 
-fn kind_byte(kind: ComputeStreamKind) -> u8 {
+fn kind_byte(kind: ComputeStreamKind) -> u8 noalloc {
     match kind {
         DeskSession => 0,
         DispatcherSession => 1,
@@ -16,7 +16,7 @@ fn kind_byte(kind: ComputeStreamKind) -> u8 {
 }
 
 /// The caller reads just this byte before selecting a stream's message decoder.
-pub fn compute_stream_kind(byte: u8) -> Result[ComputeStreamKind, ComputeFrameError] {
+pub fn compute_stream_kind(byte: u8) -> Result[ComputeStreamKind, ComputeFrameError] noalloc {
     match byte {
         0 => Ok(DeskSession),
         1 => Ok(DispatcherSession),
@@ -26,7 +26,8 @@ pub fn compute_stream_kind(byte: u8) -> Result[ComputeStreamKind, ComputeFrameEr
 }
 
 /// Validate the length before reserving any body storage. None means the prefix is incomplete.
-pub fn compute_frame_length(header: Bytes, max: u32) -> Result[Option[u32], ComputeFrameError] {
+pub fn compute_frame_length(header: Bytes, max: u32) -> Result[Option[u32],
+    ComputeFrameError] noalloc {
     if list.len(header) < 4 {
         return Ok(None)
     }

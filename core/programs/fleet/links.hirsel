@@ -248,19 +248,19 @@ pub fn member_rows(h: HostLinks) -> List[fleet_kernel.roster.Member] {
     all
 }
 
-fn fleet_link(h: HostLinks, node: u64) -> Option[Link] {
+fn fleet_link(h: HostLinks, node: u64) -> Option[Link] noalloc {
     option.copied(map.get(h.links, node))
 }
 
-fn retry_at(h: HostLinks, node: u64) -> u64 {
+fn retry_at(h: HostLinks, node: u64) -> u64 noalloc {
     map.get_or(h.retry, node, 0u64)
 }
 
-pub fn local_node(h: HostLinks) -> u64 {
+pub fn local_node(h: HostLinks) -> u64 noalloc {
     h.local.node
 }
 
-pub fn local_incarnation(h: HostLinks) -> u64 {
+pub fn local_incarnation(h: HostLinks) -> u64 noalloc {
     h.local.incarnation
 }
 
@@ -342,7 +342,7 @@ fn self_allowed(h: HostLinks) -> bool {
     true
 }
 
-fn dialer(h: HostLinks, peer: u64) -> bool {
+fn dialer(h: HostLinks, peer: u64) -> bool noalloc {
     if peer == h.local.controller {
         return true
     }

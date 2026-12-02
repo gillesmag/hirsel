@@ -73,7 +73,7 @@ pub type ComputeRateRefusal: key = MissingRate | BelowPacket | BurstRange
 const BIT_NANOS_PER_BYTE: u64 = 8000000000
 
 // floor(ms * bps / divisor) over the full 128-bit product, or BurstRange past u64.
-fn scaled_rate(ms: u64, bps: u64, divisor: u64) -> Result[u64, ComputeRateRefusal] {
+fn scaled_rate(ms: u64, bps: u64, divisor: u64) -> Result[u64, ComputeRateRefusal] noalloc {
     let (hi, lo) = int.mul_wide(ms, bps)
     if hi >= divisor {
         return Error(BurstRange)
@@ -97,7 +97,7 @@ fn scaled_rate(ms: u64, bps: u64, divisor: u64) -> Result[u64, ComputeRateRefusa
 }
 
 fn compute_burst(slack_ms: u32, egress: u64, ingress: u64, incoming: u64) -> Result[u64,
-    ComputeRateRefusal] {
+    ComputeRateRefusal] noalloc {
     let ms: u64 = int.widen(slack_ms)
     // Divide the ingress share only in the final quotient so the cap has one floor.
     if egress <= ingress / incoming {
@@ -113,7 +113,8 @@ fn compute_burst(slack_ms: u32, egress: u64, ingress: u64, incoming: u64) -> Res
 /// A bidirectional Compute link needs a full packet of room in both directions.
 /// Return the local and peer burst caps respectively, or the reason to refuse the link.
 pub fn compute_link_budget(policy: ComputeTransportPolicy, local: fleet_kernel.roster.Member,
-    peer: fleet_kernel.roster.Member, packet_bytes: u16) -> Result[(u64, u64), ComputeRateRefusal] {
+    peer: fleet_kernel.roster.Member, packet_bytes: u16) -> Result[(u64, u64),
+    ComputeRateRefusal] noalloc {
     let Some(egress) = local.compute_egress_bps else {
         return Error(MissingRate)
     }
@@ -128,7 +129,8 @@ pub fn compute_link_budget(policy: ComputeTransportPolicy, local: fleet_kernel.r
     }
     let send = compute_burst(policy.control_slack_ms, egress, peer_ingress, policy.incoming)?
     let receive = compute_burst(policy.control_slack_ms, peer_egress, ingress, policy.incoming)?
-    if order.min(send, receive) < int.widen(packet_bytes) {
+    let needed: u64 = int.widen(packet_bytes)
+    if send < needed || receive < needed {
         return Error(BelowPacket)
     }
     Ok((send, receive))
@@ -146,18 +148,19 @@ pub opaque type ComputeRelease {
     next_at: u64,
 }
 
-pub fn compute_uplink(egress_bps: u64) -> ComputeUplink {
+pub fn compute_uplink(egress_bps: u64) -> ComputeUplink noalloc {
     ComputeUplink(egress_bps, busy_until: 0)
 }
 
 /// `incoming` is the number of incoming links that share the receiver's ingress.
-pub fn compute_release(ingress_bps: u64, burst_bytes: u64, incoming: u64) -> ComputeRelease {
+pub fn compute_release(ingress_bps: u64, burst_bytes: u64, incoming: u64) ->
+    ComputeRelease noalloc {
     ComputeRelease(ingress_bps, burst_bytes, incoming, next_at: 0)
 }
 
 // ceil(bytes * bit_nanos / bps), including products that do not fit in u64.
 // An unrepresentable wait must never open the gate early.
-fn compute_wire_time(count: u64, bit_nanos: u64, bps: u64) -> u64 {
+fn compute_wire_time(count: u64, bit_nanos: u64, bps: u64) -> u64 noalloc {
     if count == 0 {
         return 0
     }
@@ -200,13 +203,14 @@ pub fn compute_release_at(clock: ComputeUplink, link: ComputeRelease) -> u64 {
     order.max(clock.busy_until, link.next_at)
 }
 
-pub fn compute_link_release_at(link: ComputeRelease) -> u64 {
+pub fn compute_link_release_at(link: ComputeRelease) -> u64 noalloc {
     link.next_at
 }
 
 /// Advance the link clock from committed stream-packet bytes, not the grant or queued bytes.
 /// The uplink is charged separately for all accepted datagrams.
-pub fn compute_charge_link(mut link: ComputeRelease, clock: ComputeUplink, now: u64, count: u64) {
+pub fn compute_charge_link(mut link: ComputeRelease, clock: ComputeUplink, now: u64,
+    count: u64) noalloc {
     if count != 0 {
         let egress = compute_wire_time(count, BIT_NANOS_PER_BYTE, clock.egress_bps)
         let share = compute_wire_time(count, int.saturating_mul(BIT_NANOS_PER_BYTE, link.incoming),
@@ -314,11 +318,11 @@ pub fn compute_events(mut h: HostLinks, mut out: List[ComputeEvent]) {
     list.clear(mut h.compute.events)
 }
 
-fn compute_link(h: HostLinks, node: u64) -> Option[ComputeLink] {
+fn compute_link(h: HostLinks, node: u64) -> Option[ComputeLink] noalloc {
     option.copied(map.get(h.compute.links, node))
 }
 
-pub fn compute_connected(h: HostLinks, node: u64) -> bool {
+pub fn compute_connected(h: HostLinks, node: u64) -> bool noalloc {
     if let Some(link) = compute_link(h, node) {
         return link.ready
     }
@@ -391,7 +395,7 @@ pub fn compute_reset(mut h: HostLinks, node: u64, s: quic.StreamId, code: u64) -
     Ok(())
 }
 
-fn serving(m: fleet_kernel.roster.Member) -> bool {
+fn serving(m: fleet_kernel.roster.Member) -> bool noalloc {
     m.status == Serving || m.status == Draining
 }
 
@@ -528,7 +532,7 @@ fn compute_maintain(mut h: HostLinks, now: u64) {
     }
 }
 
-fn compute_node(h: HostLinks, c: quic.ConnectionHandle) -> Option[u64] {
+fn compute_node(h: HostLinks, c: quic.ConnectionHandle) -> Option[u64] noalloc {
     for (node, link) in h.compute.links {
         if link.handle == c {
             return Some(node)
@@ -683,27 +687,33 @@ fn flush(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, now: u64) -> Res
     Ok((sent, deadline, full))
 }
 
-fn due_release(h: HostLinks, now: u64) -> Option[u64] {
+fn due_release(h: HostLinks, now: u64) -> Option[u64] noalloc {
     let Some(up) = h.compute.uplink else {
         return None
     }
-    // Round robin in node order: the lowest due node above the cursor, else the lowest.
-    let mut lowest: Option[u64] = None
-    for node in compute_nodes(h) {
-        let Some(link) = compute_link(h, node) else {
-            continue
-        }
-        if !link.ready || now < compute_release_at(up, link.release) {
+    if now < up.busy_until {
+        return None
+    }
+    // Round robin in node order, independent of the map's iteration order.
+    let mut next: Option[u64] = None
+    let mut wrap: Option[u64] = None
+    for (node, link) in h.compute.links {
+        if !link.ready || now < link.release.next_at {
             continue
         }
         if node > h.compute.cursor {
-            return Some(node)
-        }
-        if lowest == None {
-            lowest = Some(node)
+            if next == None || next > Some(node) {
+                next = Some(node)
+            }
+        } else if wrap == None || wrap > Some(node) {
+            wrap = Some(node)
         }
     }
-    lowest
+    if next == None {
+        wrap
+    } else {
+        next
+    }
 }
 
 /// The next instant a link with written frames may release, if any.

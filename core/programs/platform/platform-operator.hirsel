@@ -432,13 +432,11 @@ pub fn group_names(h: Host) -> List[String] waits {
 }
 
 // The serving child the host has accepted as Ready for this group, if any: its gen.
-pub fn serving_ready(h: Host, name: String) -> Option[u64] {
-    match vol_read(h, name).run {
-        Some(r) => match r.phase {
-            Ready(_) => Some(r.gen),
-            _ => None
-        },
-        None => None
+pub fn serving_ready(h: Host, name: String) -> Option[u64] noalloc {
+    let v = map.get(h.vol, name)?
+    match v.run {
+        Some(Run(gen: gen, phase: Ready(_), ..)) => Some(gen),
+        _ => None,
     }
 }
 
@@ -476,10 +474,7 @@ fn notify(mut h: Host) waits {
         let done = operator.terminal(p)
         if let Ok(Some(g)) = group_row(h, r.group.name) {
             if g.incarnation == r.group.incarnation {
-                let generation = match vol_read(h, r.group.name).run {
-                    Some(run) => Some(run.gen),
-                    None => None,
-                }
+                let generation = run_gen(h, r.group.name)
                 record_event(mut h, r.group.incarnation, generation, Some(g.activation),
                     event_request_id(d), OperationLifecycle(observed_phase(p)))
             }

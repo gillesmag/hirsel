@@ -341,8 +341,8 @@ fn within(first: String, second: String) -> List[String] {
 
 // The host's reply to `frame` as the `places` service gives it, with the launcher requests
 // it decided carried out.
-fn place_served(mut r: Rig, frame: Bytes) -> Bytes waits {
-    let Some(take f) = place_frame(frame) else {
+fn place_served(mut r: Rig, take frame: Bytes) -> Bytes waits {
+    let Some(take f) = place_frame(take frame) else {
         fail("scope law: the frame is not a request")
     }
     let mut requests: List[launcher.Request] = list.new()

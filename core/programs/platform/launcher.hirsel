@@ -132,7 +132,7 @@ pub type ManifestFile: codec + send {
 
 // Whether `path` is plain and relative: `/`-separated, with no empty, `.` or `..` component
 // and no NUL.
-fn plain_path(path: String) -> bool {
+fn plain_path(path: String) -> bool noalloc {
     let b = string.as_bytes(path)
     let n = list.len(b)
     let mut start = 0u64
@@ -473,7 +473,7 @@ pub type Event: codec + send =
     | PublishAdmitted(Attempt, Bytes, Summary, List[Bytes])
     | PublishAssembled(Attempt, Bytes, u64, u64, Bytes)
 
-pub fn role_of(m: Mode) -> Role {
+pub fn role_of(m: Mode) -> Role noalloc {
     match m {
         InstallMode(g, _, _) => Install(g),
         ServingMode(g, _) => Serving(g),
@@ -509,15 +509,15 @@ pub fn decode_request(body: Bytes) -> Result[Request, RequestDecodeError] {
     Ok(take request)
 }
 
-pub fn same_group(a: Group, b: Group) -> bool {
+pub fn same_group(a: Group, b: Group) -> bool noalloc {
     a.incarnation == b.incarnation && a.name == b.name
 }
 
-fn same_attempt(a: Attempt, b: Attempt) -> bool {
+fn same_attempt(a: Attempt, b: Attempt) -> bool noalloc {
     a.hi == b.hi && a.lo == b.lo
 }
 
-pub fn same_child(a: Child, b: Child) -> bool {
+pub fn same_child(a: Child, b: Child) -> bool noalloc {
     if !same_group(a.group, b.group) {
         return false
     }
@@ -531,7 +531,7 @@ pub fn same_child(a: Child, b: Child) -> bool {
     }
 }
 
-fn holds_store(r: Role) -> bool {
+fn holds_store(r: Role) -> bool noalloc {
     match r {
         Install(_) => true,
         Serving(_) => true,
@@ -577,7 +577,7 @@ pub fn fake() -> Fake {
         fenced: false)
 }
 
-fn find_held(f: Fake, old: Child) -> Option[u64] {
+fn find_held(f: Fake, old: Child) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(f.cutovers) {
         if same_child(f.cutovers[i].key.old, old) {
             return Some(i)
@@ -586,7 +586,7 @@ fn find_held(f: Fake, old: Child) -> Option[u64] {
     None
 }
 
-fn find_key(f: Fake, old: Child, a: Attempt) -> Option[u64] {
+fn find_key(f: Fake, old: Child, a: Attempt) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(f.cutovers) {
         let k = f.cutovers[i].key
         if same_child(k.old, old) && k.attempt.hi == a.hi && k.attempt.lo == a.lo {
@@ -667,16 +667,16 @@ pub fn cutover_reply(mut f: Fake, old: Child, take reply: runner.HostReply) -> L
 }
 
 // How many cutover commands reached a serving child.
-pub fn forwards(f: Fake) -> u64 {
+pub fn forwards(f: Fake) -> u64 noalloc {
     f.forwards
 }
 
 // The cutovers the fake still holds.
-pub fn held(f: Fake) -> u64 {
+pub fn held(f: Fake) -> u64 noalloc {
     list.len(f.cutovers)
 }
 
-fn find_listener(f: Fake, g: Group) -> Option[u64] {
+fn find_listener(f: Fake, g: Group) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(f.listeners) {
         if same_group(f.listeners[i].group, g) {
             return Some(i)
@@ -685,7 +685,7 @@ fn find_listener(f: Fake, g: Group) -> Option[u64] {
     None
 }
 
-fn find_child(f: Fake, c: Child) -> Option[u64] {
+fn find_child(f: Fake, c: Child) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(f.children) {
         if same_child(f.children[i].state.child, c) {
             return Some(i)
@@ -694,7 +694,7 @@ fn find_child(f: Fake, c: Child) -> Option[u64] {
     None
 }
 
-fn live(p: Phase) -> bool {
+fn live(p: Phase) -> bool noalloc {
     match p {
         Started => true,
         Exited(_) => false,
@@ -710,7 +710,7 @@ pub fn move_envelope(f: Fake, child: Child) -> Option[Bytes] {
 }
 
 // Whether the group has a live serving launch, so its listener is not watched.
-fn serving_live(f: Fake, g: Group) -> bool {
+fn serving_live(f: Fake, g: Group) -> bool noalloc {
     for i in 0u64 .. list.len(f.children) {
         let kept = f.children[i].state
         if same_group(kept.child.group, g) && live(kept.phase) {
@@ -722,7 +722,7 @@ fn serving_live(f: Fake, g: Group) -> bool {
     false
 }
 
-fn group_live(f: Fake, g: Group) -> bool {
+fn group_live(f: Fake, g: Group) -> bool noalloc {
     for i in 0u64 .. list.len(f.children) {
         let kept = f.children[i].state
         if same_group(kept.child.group, g) && live(kept.phase) {
@@ -734,7 +734,7 @@ fn group_live(f: Fake, g: Group) -> bool {
 
 // The one-launch rule of §14.3: a store-holding launch is refused while another lives,
 // unless it is the one candidate that names the live serving child's gen.
-fn one_launch(f: Fake, launch: Launch) -> bool {
+fn one_launch(f: Fake, launch: Launch) -> bool noalloc {
     let role = role_of(launch.mode)
     if !holds_store(role) {
         return true
@@ -921,7 +921,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
 }
 
 // Whether a new exchange would go to this child.
-pub fn routes_to(f: Fake, c: Child) -> bool {
+pub fn routes_to(f: Fake, c: Child) -> bool noalloc {
     let Serving(gen) = c.role else {
         return false
     }
@@ -1003,7 +1003,7 @@ pub fn accept(mut f: Fake, g: Group) {
 }
 
 // Whether a collection fence is held.
-pub fn fenced(f: Fake) -> bool {
+pub fn fenced(f: Fake) -> bool noalloc {
     f.fenced
 }
 

@@ -134,19 +134,19 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
     }))
 }
 
-pub fn max_places_of(policy: Policy) -> u64 {
+pub fn max_places_of(policy: Policy) -> u64 noalloc {
     policy.max_places
 }
 
-pub fn reply_limit_of(policy: Policy) -> u64 {
+pub fn reply_limit_of(policy: Policy) -> u64 noalloc {
     policy.reply_bytes
 }
 
-pub fn collection_interval_ns_of(policy: Policy) -> u64 {
+pub fn collection_interval_ns_of(policy: Policy) -> u64 noalloc {
     policy.interval_ns
 }
 
-fn backoff_ns(policy: Policy, count: u64) -> u64 {
+fn backoff_ns(policy: Policy, count: u64) -> u64 noalloc {
     if count <= 1u64 {
         return 0u64
     }

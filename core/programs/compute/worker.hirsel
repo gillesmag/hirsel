@@ -288,11 +288,12 @@ fn initial_escrows(escrows: List[Escrow]) -> Map[u64, EscrowBalance] {
     take balances
 }
 
-pub fn occupied[H: key + shareable, R: key + shareable](s: State[H, R]) -> u64 {
+pub fn occupied[H: key + shareable, R: key + shareable](s: State[H, R]) -> u64 noalloc {
     s.occupied
 }
 
-pub fn available[H: key + shareable, R: key + shareable](s: State[H, R]) -> resources.Vector {
+pub fn available[H: key + shareable, R: key + shareable](s: State[H, R]) ->
+    resources.Vector noalloc {
     s.available
 }
 
@@ -323,7 +324,7 @@ pub fn class_capacity[H: key + shareable, R: key + shareable](s: State[H, R], cl
     resources.stock_capacity(s.available, profile.cost, hold_cost(profile, true), warm, fresh)
 }
 
-fn session_of(attempt: protocol.Attempt) -> Session {
+fn session_of(attempt: protocol.Attempt) -> Session noalloc {
     Session(caller: attempt.caller, principal: attempt.principal, id: attempt.session)
 }
 
@@ -334,7 +335,7 @@ fn credit_at[H: key + shareable, R: key + shareable](s: State[H, R], slot: u64) 
         owner_epoch: entry.owner_epoch, desk_session: entry.desk_session)
 }
 
-fn right(escrows: Map[u64, EscrowBalance], principal: u64) -> u64 {
+fn right(escrows: Map[u64, EscrowBalance], principal: u64) -> u64 noalloc {
     match map.get(escrows, principal) {
         Some(balance) => balance.free,
         None => 0,
@@ -366,7 +367,7 @@ fn freeze_decrease[H: key + shareable, R: key + shareable](mut s: State[H, R], p
     }
 }
 
-fn return_right(mut balance: EscrowBalance) -> Option[(u64, u64)] {
+fn return_right(mut balance: EscrowBalance) -> Option[(u64, u64)] noalloc {
     let pending: TransferProgress = balance.progress
     if let Frozen(frozen) = pending {
         if frozen.held < frozen.amount {
@@ -430,7 +431,7 @@ fn commit_assignment[H: key + shareable, R: key + shareable](mut s: State[H, R],
     }
 }
 
-fn hold_cost(profile: Class, warm: bool) -> resources.Vector {
+fn hold_cost(profile: Class, warm: bool) -> resources.Vector noalloc {
     if warm {
         resources.debit(profile.cost, profile.warm_cost)
     } else {
@@ -502,7 +503,7 @@ fn mint[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64, m
 }
 
 fn current[H: key + shareable, R: key + shareable](s: State[H, R], credit: protocol.Credit[H, R]) ->
-    bool {
+    bool noalloc {
     credit.host == s.config.host && credit.run == s.run && credit.slot < list.len(s.slots) &&
         credit.serial == s.slots[credit.slot].serial && credit.owner_epoch ==
         s.slots[credit.slot].owner_epoch && credit.desk_session == s.slots[credit.slot].desk_session
@@ -520,7 +521,7 @@ fn withdraw[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u6
 }
 
 fn release_offer[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64,
-    class_id: u64, profile: Class) {
+    class_id: u64, profile: Class) noalloc {
     s.slots[slot].phase = Free
     s.available = resources.refund(s.available, hold_cost(profile, s.slots[slot].warm))
     s.windows[class_id] -= 1
@@ -652,7 +653,7 @@ fn retire_attempts[H: key + shareable, R: key + shareable](mut s: State[H, R], s
 }
 
 fn occupant[H: key + shareable, R: key + shareable](s: State[H, R], checkout: protocol.Checkout[H,
-    R]) -> Option[Occupancy] {
+    R]) -> Option[Occupancy] noalloc {
     if let Open = s.custody {} else {
         return None
     }
@@ -669,7 +670,7 @@ fn occupant[H: key + shareable, R: key + shareable](s: State[H, R], checkout: pr
 }
 
 fn handle_fresh[H: key + shareable, R: key + shareable](s: State[H, R], checkout: protocol.Checkout[
-    H, R], principal: u64, permitted: bool) -> bool {
+    H, R], principal: u64, permitted: bool) -> bool noalloc {
     if !permitted || checkout.principal != principal {
         return false
     }

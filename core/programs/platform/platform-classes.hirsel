@@ -360,7 +360,7 @@ fn class_reshaped(live: List[(String, ClassRow)], lines: List[operator.ClassLine
     None
 }
 
-fn is_open(t: operator.ClassTemplate) -> bool {
+fn is_open(t: operator.ClassTemplate) -> bool noalloc {
     match t {
         OpenTemplate(_) => true,
         FixedTemplate(_) => false,

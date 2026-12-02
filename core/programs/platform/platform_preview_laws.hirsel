@@ -185,7 +185,7 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
 fn entry_of(identity: u8, revision: u8) -> runner.Exported {
     let described = runner.Described(kind: Transact, identity: bytes_of(32u64, identity),
         args: list.new(), result: list.new(), recovery: Some(Recovered),
-        reply_max: runner.DEFAULT_REPLY_MAX)
+        reply_max: runner.DEFAULT_REPLY_MAX, reads: None)
     runner.Exported(described: described, args_fp: 0u64, result_fp: 0u64, revision: bytes_of(32u64,
         revision))
 }
@@ -951,10 +951,13 @@ fn are_publish_bytes(reply: Option[Bytes], recipe: u8) -> bool {
     let Some(body) = view reply else {
         return false
     }
-    let mut at = PlaceCursor(at: 1u64, ok: true)
-    list.len(body) > 0u64 && body[0u64] == 0u8 && place_field(body, mut at) == bytes_of(32u64,
-        recipe) && place_field(body, mut at) == describe_answer() && at.ok && at.at == list.len(
-        body)
+    let describe = describe_answer()
+    let mut expected = bytes_of(1u64, 0u8)
+    list.put_word_le(mut expected, 32u64)
+    list.fill(mut expected, 32u64, recipe)
+    list.put_word_le(mut expected, list.len(describe))
+    list.append(mut expected, describe)
+    body == expected
 }
 
 fn finish_open_publish(mut r: Rig, recipe: u8, image_bytes: u64) waits {

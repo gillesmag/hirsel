@@ -80,12 +80,12 @@ fn next_node(mut tx: store.Tx, t: Tables) -> Result[NodeRow, Refused] {
 }
 
 // This process's node incarnation (§14.12.1): one more than the last open's.
-pub fn host_incarnation(h: Host) -> u64 {
+pub fn host_incarnation(h: Host) -> u64 noalloc {
     h.node.incarnation
 }
 
 // The `NodeId` fleet@1 enrolled this host as, or None before enrollment.
-pub fn enrolled(h: Host) -> Option[u64] {
+pub fn enrolled(h: Host) -> Option[u64] noalloc {
     match h.node.enrolled {
         Some(e) => Some(e.node),
         None => None,

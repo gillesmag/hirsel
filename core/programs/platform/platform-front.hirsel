@@ -212,7 +212,7 @@ fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) w
 fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) waits {
     let finding: launcher.Finding = match group_row(h, key) {
         Ok(Some(g)) if is_none(g.retiring) => match wake_cause(mut h, key, Arrival, now, mut out) {
-            Ok(()) if !is_none(vol_read(h, key).run) || !is_none(queued_at(h, key)) => Waking,
+            Ok(()) if !is_none(run_gen(h, key)) || !is_none(queued_at(h, key)) => Waking,
             Ok(()) => Unwakeable,
             Error(Unknown) => Unregistered,
             Error(Retiring) => Unregistered,

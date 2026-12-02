@@ -48,7 +48,7 @@ fn desk_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], pin:
     }
 }
 
-fn desk_plan(p: runner.DeskPlan) -> operator.DeskPlan {
+fn desk_plan(p: runner.DeskPlan) -> operator.DeskPlan noalloc {
     match p {
         NoPlan => UnreadDeskPlan,
         CatalogPlan => CatalogDeskPlan,
@@ -60,7 +60,7 @@ fn desk_plan(p: runner.DeskPlan) -> operator.DeskPlan {
     }
 }
 
-fn plan_tag(p: operator.DeskPlan) -> u8 {
+fn plan_tag(p: operator.DeskPlan) -> u8 noalloc {
     match p {
         UnreadDeskPlan => 0u8,
         CatalogDeskPlan => 1u8,

@@ -11,7 +11,7 @@ pub type Vector: codec + key + send {
     disk_iops: u64
 }
 
-fn ceiling(available: u64, cost: u64) -> u64 {
+fn ceiling(available: u64, cost: u64) -> u64 noalloc {
     if cost == 0 {
         18446744073709551615
     } else {
@@ -34,7 +34,7 @@ pub fn capacity(available: Vector, cost: Vector) -> u64 {
     slots
 }
 
-pub fn debit(available: Vector, cost: Vector) -> Vector {
+pub fn debit(available: Vector, cost: Vector) -> Vector noalloc {
     Vector(
         memory_bytes: available.memory_bytes - cost.memory_bytes,
         address_space: available.address_space - cost.address_space,
@@ -49,7 +49,7 @@ pub fn debit(available: Vector, cost: Vector) -> Vector {
     )
 }
 
-pub fn refund(available: Vector, cost: Vector) -> Vector {
+pub fn refund(available: Vector, cost: Vector) -> Vector noalloc {
     Vector(
         memory_bytes: available.memory_bytes + cost.memory_bytes,
         address_space: available.address_space + cost.address_space,
@@ -64,18 +64,18 @@ pub fn refund(available: Vector, cost: Vector) -> Vector {
     )
 }
 
-pub fn occupied(cost: Vector) -> Vector {
+pub fn occupied(cost: Vector) -> Vector noalloc {
     let mut out = cost
     out.starts = 0
     out
 }
 
-pub fn zero() -> Vector {
+pub fn zero() -> Vector noalloc {
     Vector(memory_bytes: 0, address_space: 0, warm_stock: 0, mappings: 0, fds: 0, connections: 0,
         starts: 0, stacks: 0, cpu: 0, disk_iops: 0)
 }
 
-fn multiply(cost: Vector, n: u64) -> Vector {
+fn multiply(cost: Vector, n: u64) -> Vector noalloc {
     Vector(
         memory_bytes: cost.memory_bytes * n,
         address_space: cost.address_space * n,
