@@ -295,6 +295,33 @@ impl GrantRule {
     }
 }
 
+// A row's tag decides how it decodes, so no text tag may equal an address
+// direction's tag (15c5e91f gave TlsClient UdpBind's 6 and dropped every UDP
+// bind grant).
+const _: () = {
+    let text = [
+        RuleView::TLS,
+        RuleView::RESOLVE,
+        RuleView::UNIX,
+        RuleView::UNIX_ROOT,
+        RuleView::TLS_CLIENT,
+    ];
+    let mut i = 0;
+    while i < text.len() {
+        let mut j = 0;
+        while j < AddressDirection::ALL.len() {
+            assert!(text[i] != AddressDirection::ALL[j] as u8);
+            j += 1;
+        }
+        let mut k = i + 1;
+        while k < text.len() {
+            assert!(text[i] != text[k]);
+            k += 1;
+        }
+        i += 1;
+    }
+};
+
 /// C grant row. TLS, Resolve and Unix use the length-delimited text field.
 /// Unix uses `hi` as the split between label and path. A launch-only root row
 /// uses the same split with a host path and never enters the runtime rule list.
