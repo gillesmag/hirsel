@@ -919,17 +919,20 @@ Bucket-backed on `objects@1`, placed by a deploy request (FLT-4), and moved unde
 ([CERT-2](certs.md#cert-2-one-sender-commit-before-send)). A host that serves alone runs
 the same Place on its own Store.
 
-- **Availability.** `certs@1` has one holder. Only issuance and renewal need it. Every
-  ingress keeps serving its installed certificate set while `certs@1` has no holder or is
+- **Availability.** `certs@1` has one holder. It applies name declarations, issues
+  certificates and renews them. Every ingress keeps serving its installed
+  certificate set while `certs@1` has no holder or is
   moving, and reads the certificate rows from the bucket
   ([CERT-7](certs.md#cert-7-failure-behaviour)). `fleet@1` being unreachable changes
   nothing at the edge.
 - **Who reads it.** `certs@1` answers its certificate and challenge query `edge`
   ([CERT-5](certs.md#cert-5-the-ingress-installs-by-proof)) to one kind of Caller: the
-  ingress of an enrolled host. On that host's own Place stream the session's peer is
-  `Local`, which only the ingress's own dial carries. From another host it arrives on a
-  mutually pinned peer link bound to the enrolled `NodeId` (FLT-6). No group is granted
-  it.
+  ingress of an enrolled host. On that host's certificate Place stream, Wire binds
+  the private ingress origin from the Front Open. Across hosts, the receiving Front
+  accepts this origin only on a mutually pinned link bound to the enrolled `NodeId`
+  (FLT-6) whose sending Front identified the exchange as its own ingress dial.
+  Forwarding a network client's or group's exchange over the same link confers no
+  ingress grant.
 
 **What enrollment carries.** Enrollment moves public data only. An invitation holds a
 node number, the SPKI pin of the host's link identity and its listen address (FLT-4).

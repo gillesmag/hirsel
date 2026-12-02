@@ -48,7 +48,7 @@ pub fn carrier(take line: Line, tasks: Tasks, take ca: Receiver[Exchange], take 
 | table | row | notes |
 |---|---|---|
 | `account` | directory URL, account URL, contact, the account key as a `wrap` blob, `kek_gen` | one row per directory; the key is ES256 |
-| `names` | name → its `Challenge` and the group that owns it | derived from the catalog's `groups.front.names` in the catalog transaction that writes them; nothing else adds a name |
+| `names` | name → its `Challenge` and the group that owns it | the holder derives these rows from committed `groups.front.names` over the edge feed |
 | `certs` | `{ name, chain, key_wrap, kek_gen, not_before, not_after, renew_at, ari }` | one row per name; `renew_at` is a named `At(T)` alarm |
 | `orders` | the order's step, its URLs, the new key as a `wrap` blob, `attempt`, `retry_at`, and whether it carries `replaces` | at most one live order per name |
 | `challenges` | `Http01(token)` → key authorisation, or `TlsAlpn01(name)` → the 32-byte digest | present only while an authorisation is pending |
@@ -58,14 +58,28 @@ pub fn carrier(take line: Line, tasks: Tasks, take ca: Receiver[Exchange], take 
 
 - **One certificate per name.** Each `FrontName` has its own certificate, key and order.
   A wildcard is one name. A failure, a limit or a renewal of one name touches no other.
-- **Names come from the catalog only.** A name enters `names` when a group's `front`
-  row is written and leaves when the row no longer holds it. Leaving deletes the name's
-  `certs`, `orders` and `challenges` rows in the same transaction. No request, handshake
-  or SNI value adds a name.
-- **A name's challenge is checked when the catalog row is written.** A wildcard takes
-  `Dns01` and nothing else (`ChallengeForWildcard`). A `Dns01` name whose zone has no
-  `dns` row is refused `NoDnsProvider`. A name with no `challenge` in the operator's
-  request is `TlsAlpn01`, or `Dns01` for a wildcard.
+- **The catalog owns the declaration.** On a `front` write it fills an omitted
+  challenge with `TlsAlpn01` for an exact name or `Dns01` for a wildcard. It refuses
+  an explicit non-DNS challenge for a wildcard with `ChallengeForWildcard`.
+- **The holder owns the projection.** The ingress sends the declared names from the
+  whole [routes table](launch.md#the-edge-feed) to the `certs@1` holder. In its own
+  Store transaction the holder replaces that catalog's declarations and records the
+  applied catalog position. Replaying a position or delivering an older one changes
+  nothing. An unchanged name keeps its order and alarms. A change of owner or
+  challenge retires work for the old declaration. When a name leaves, the holder
+  deletes its `names`, `certs`, `orders` and `challenges` rows together.
+  A late completion of a deleted order cannot recreate any of them.
+  In a Fleet the source is the authenticated host. Its table replaces only its own
+  declarations. Identical declarations share one certificate until the last is
+  withdrawn. Conflicting declarations block issuance for that name and appear in
+  per-name status with the declaring hosts and groups.
+- **DNS admission belongs to the holder.** It checks a `Dns01` declaration against
+  the longest matching zone in its `dns` table (CERT-4) before it starts an order.
+  With no matching row the catalog write still succeeds and the route stays declared.
+  Per-name status reports `NoDnsProvider(name)`, with state `Absent` before first
+  issuance. The holder starts no order for this name and spends no order budget.
+  Other names keep issuing, and a certificate already installed stays in the set. Adding the missing
+  zone rechecks the declaration and makes it eligible without another catalog write.
 - **The account.** The first order creates the account from
   `place.certs.directory`, `place.certs.contact` and `place.certs.terms_agreed`. The
   last two have no default. Without both, `certs@1` creates no account, starts no order,
@@ -232,13 +246,18 @@ authorisation settles, and it joins the route events of the Front's class-wide r
 
 ### CERT-5: The ingress installs by proof
 
-Each ingress holds one Wire session to `certs@1` and one subscription on it, to the
-query `edge` ([Launch H1](launch.md#the-edge-feed)). An answer is every `certs` row and
+Each ingress subscribes to the query `edge` on a Wire session to `certs@1`
+([Launch H1](launch.md#the-edge-feed)). An answer is every `certs` row and
 every `challenges` row of one snapshot, so a certificate and the challenge that preceded
-it never come from two states. `certs@1` answers `edge` to a session whose peer is
-`Local`, which only the ingress's own dial through its Front directory carries, and to a
-pinned peer link of an enrolled host (FLT-9). It answers no session that arrived from a
-network client, and no group is granted it. The ingress removes a served name that an
+it never come from two states. `certs@1` grants `edge` only to a Wire session bound
+to the origin of the supervised ingress's own dial. The Front sets the transport
+peer to `Ingress` on the private Open to `certs@1`. The accepting Runner preserves
+that origin through Wire binding on that session. An ingress has no group
+registration. A registered group's
+`PlaceCaller`, a generic local dial, a loopback address and client-supplied bytes
+confer no such grant. For a remote Open the enrolled host's mutually pinned link
+must authenticate both the host and the ingress origin of this exchange (FLT-9).
+An unverified session receives no row. The ingress removes a served name that an
 answer no longer holds. When a `certs` row arrives that it has not proven, the ingress
 proves it under [TLS-10](tls.md#tls-10-rotation):
 
@@ -300,17 +319,19 @@ issuance beside the key of another.
 | the CA rate-limits | `retry_at` is at least the CA's `Retry-After`, and the budget holds the order |
 | `certs@1` has no holder | every ingress keeps serving its installed set. No certificate renews until a holder exists |
 | a certificate passes `not_after` unrenewed | it stays installed and is served, and its state is `Expired` |
-| a new name, before its first issuance | `unrecognized_name`. A renewal never interrupts service; a first issue takes as long as the CA takes |
+| a new name, before its first issuance | the ingress can serve a covering wildcard certificate under the Launch H1 SNI rules. With no covering certificate it declines with `unrecognized_name` |
 | the KEK on a host is wrong or missing | every proof fails there, nothing installs, and the host reports it. Other hosts are unaffected |
 | the ingress restarts | it rebuilds the set from the first `edge` answer before it accepts on 443 |
 | the ingress's session to `certs@1` ends | the installed set stays. The ingress dials again through its Front directory and compares the next answer with the set |
 | a validation reaches a host without the row | the ingress asks the holder once; with no answer it declines, and the failure is counted |
 
-In a Fleet, each host reads `certs@1`'s rows from a follower of its bucket, which needs
-no holder. A host can therefore restart its ingress and rebuild its certificate set while
-`certs@1` has no holder or is moving. Only issuance needs the holder.
+In a Fleet, a local reader can serve the rows from its bucket follower without a
+holder. A host with an eligible reader can therefore rebuild its certificate set
+while `certs@1` has no holder or is moving. Issuance and changes to the name
+projection resume when a holder is available.
 
-**Status.** For each name: its `State`, `not_after`, `renew_at`, and for a live order
+**Status.** For each name: its `State`, any declaration refusal (including
+`NoDnsProvider` before an order exists), `not_after`, `renew_at`, and for a live order
 its step, `attempt`, `retry_at` and last cause. For each host: the certificate set's
 installed rows, each failed proof, and the KEK generations it holds. `certs.status_of`
 and `certs.statuses` read the per-name part from `certs`, `orders` and `names` in one
@@ -401,9 +422,12 @@ through the launcher as it does any group's serving child.
 - **Refusals.** With no KEK generation the entry ends before it opens or claims a Store
   (`KekMissing`, CERT-6), and the host's status names it. A `dns` row that names an entry
   the host does not grant fails that name's order `Ungranted`; no other name is affected.
-- **Attachment.** The launcher attaches the serving child to the ingress under the name
-  `certs@1` ([Launch H1](launch.md#the-edge-feed)), which is how the ingress's session
-  reaches it.
+- **Attachment.** A holder or local reader of `certs@1` keeps running when its
+  ingress ends. Losing the Front stream retires that attachment and its sessions.
+  The launcher attaches a fresh stream to the same child under `certs@1` after the
+  replacement ingress answers its challenge ([Launch H1](launch.md#the-edge-feed)).
+  The child keeps its Store and serving role throughout. Only the catalog host
+  orders a new serving child after a child failure.
 
 ## Settings
 
@@ -437,11 +461,10 @@ field takes the default above, and a budget is `{ count, window_s }`.
 | **A6** DNS-01 | A3 | the `present` and `clear` seam, Route 53, then Cloudflare |
 | **A7** Fleet | A3 | [FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek): `certs@1` on `objects@1`, the KEK grant and its generations, status |
 | **A9** host start | A3 | CERT-9: the `certs_host` helper, its secret rights from `host.edge.kek` and `host.edge.dns`, the supervisor of `certs.carrier` and `runner.operate`, and the group `certs@1` in a serving host's catalog |
-| **A8** edge feed | A4, A9 | [Launch H1](launch.md#the-edge-feed): the `edge` query and its `Local` grant, the ingress's session, and the KEK generations at ingress start |
+| **A8** edge feed | A4, A9 | [Launch H1](launch.md#the-edge-feed): the `edge` query and its ingress grant, the ingress's session, and the KEK generations at ingress start |
 
-A host serves its rows from a bucket follower (CERT-7) once the Runner's reader
-generation exists; before that an ingress subscribes to the holder. The ingress's dial
-is the same in both: the Front directory picks the reader when one is registered.
+The Front directory selects a registered local reader for the rows subscription
+(CERT-7), otherwise the holder.
 
 ## Laws
 
@@ -489,14 +512,19 @@ Each law names the bug it catches, its oracle and the harness its cases join.
   `edge_handshake_never_gaps`.
 - **`certs_host_start`** (A9). On a host started as production starts it, with a KEK
   source and a model CA, a name written to a group's `front` is issued with no step that
-  names `certs@1`, and a host with no KEK source reports `KekMissing` and claims no
-  Store. Ending the carrier task ends the child, and the restarted child finishes the
-  order it found. *Bug:* nothing starts the Place; the carrier or the KEK is not wired to
+  names `certs@1`. A `Dns01` name with no matching zone commits in the catalog,
+  shows `NoDnsProvider` in certificate status and sends no order to the CA. Adding
+  the zone starts issuance. Replaying a routes table leaves the order count unchanged.
+  Removing the name clears its certificate, order and challenges in one snapshot,
+  even after delivery of an older table. A host with no KEK source reports
+  `KekMissing` and claims no Store. Ending the carrier task ends the child, and the
+  restarted child finishes the order it found. *Bug:* nothing starts the Place; the carrier or the KEK is not wired to
   the entry; a dead carrier leaves a Place that never sends. *Oracle:* the model CA's
   request log and the Store's claim record. *Harness:*
   `core/programs/platform/platform_fleet_laws.hirsel`, beside `challenge_any_host`.
-- **`edge_feed_grant`.** A session to `certs@1` from a network client, and one relayed
-  under another group's listener, are each refused the `edge` query and receive no row.
+- **`edge_feed_grant`.** The supervised ingress reads a known row. A loopback Web
+  client, a generic local dial, a registered group on its own stream, and a client
+  relayed across a pinned link each receive a refusal and no row.
   *Bug:* a group or a browser reads every certificate row and challenge. *Oracle:* the
   grant rule of CERT-5. *Harness:* `core/programs/certs/laws.hirsel`.
 - **`challenge_any_host`.** After `certs@1` marks a challenge ready, a validation that

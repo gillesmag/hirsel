@@ -3111,7 +3111,7 @@ transfer consumes nothing.
 
 The stream (4) carries length-prefixed control records, a kind byte followed by
 little-endian 64-bit words. The launcher orders `Attach(1, transfer, generation,
-owners, key)` after it has sent the datagram and `Withdraw(2, transfer)` at a cutover or
+owners, role, key)` after it has sent the datagram and `Withdraw(2, transfer)` at a cutover or
 stop. The key is the rest of the Attach record, and may be empty. The ingress answers `Attached(1, transfer)`, `Refused(2, transfer)` or
 `Withdrawn(3, transfer)` and reports `Ended(4, transfer)` when an attached group has
 finished. A withdrawn group stops accepting and keeps its open exchanges. The
@@ -3131,7 +3131,8 @@ the group retires or closes, the launcher orders `Withdraw` and attaches the nex
 selected child only after `Withdrawn`, `Refused` or `Ended` for the old transfer. After
 the attachment the launcher closes its copy of the Front end, so the ingress holds the
 only host-side end of that Place stream. A serving child whose attachment is refused,
-or whose group ends while it still accepts, receives SIGTERM.
+or whose group ends while it still accepts, receives SIGTERM. The built-in
+`certs@1` attachment has the lifetime specified below.
 
 **Place routes.** Every listener the ingress holds serves one more route beside its
 own Place's routes: every path below `/place/<key>/` reaches the Place registered under
@@ -3181,8 +3182,9 @@ and that has no reader answers as stopped. A reader registers once its first cat
 returned, withdraws while its follower restarts, and is never started by a request: a
 request for a cold Place wakes or reaches the holder. An exchange that the reader's own
 group relays under the reader's own key is the reader's write leg and goes to the holder.
-The launcher's `Attach` record carries no role, so every group it attaches is a holder;
-reader assignment is placement's.
+The launcher takes the attachment's role from the selected child's placement. The
+role word is 0 for a holder and 1 for a local reader. Reattaching that child
+preserves its role.
 
 The registered Place receives the exchange on its own Front stream as it receives its
 own: the target and the request line carry no `/place/<key>` prefix, the route key is
@@ -3213,12 +3215,23 @@ or a Place route.
 directory answers them with the `404`. A session reached through another group's
 listener also ends, without the close frame, when that group's own Place stream ends.
 
-When the ingress Execution ends, every Place stream it held closes. The launcher sends
-SIGTERM to each serving child whose Front end it had sent, reports each `Ended` to the
-catalog host as usual, and starts a new ingress with new pairs and a new receiver
-number: at once the first time, then after 250 ms doubling to 8 s, reset by an answered
-challenge. A child whose Front end the launcher still holds keeps running and is
-attached to the new ingress. A launcher loss ends the ingress with its control session.
+When the ingress Execution ends, every Place stream it held closes. For ordinary groups
+the launcher sends SIGTERM to each serving child whose Front end it had sent and
+reports each child's `Ended` to the catalog host. A child whose Front end the launcher
+still holds keeps running and attaches to the replacement. The launcher starts a
+new ingress with new pairs and a new receiver number, at once the first time,
+then after 250 ms doubling to 8 s, reset by
+an answered challenge. A launcher loss ends the ingress with its control session.
+
+The catalog host owns the lifecycle and placement of `certs@1` (CERT-9). Loss or
+refusal of its Front attachment ends the exchanges on that stream. Its serving child
+keeps its Store open and the launcher retains the selected child and its role. Once
+the new ingress answers the launcher's challenge, the launcher creates a fresh Front
+stream pair. It passes the Place end to the live child over its private launcher
+channel and attaches the Front end under the same key and role with a fresh transfer
+number. Both endpoints discard the old attachment's frames and sessions. This also
+applies to a Fleet host's local `certs@1` reader. Reattachment needs neither a
+catalog command nor a new Store claim.
 
 **Dedicated child lifecycle.** The launcher starts the image directly in a
 new session, enters its working directory by descriptor, and passes only its mode's
@@ -3689,9 +3702,9 @@ as a stream with a PROXY v2 header), and the ACME challenge that proves each nam
 Place's resolved [`place.turn.lifetime_max_s`](../operator-settings.md#place-turn-lifetime-max-s)
 in seconds, so the route is visibly a TURN allocation owner rather than an unknown stream.
 A group serves either HTTP or one stream protocol on its listener, never both. The host's
-routing table carries `front`. The ingress receives that table over the edge feed (below),
-and `certs@1` derives its `names` table from it in the catalog transaction that writes the
-row, so no file is generated for another program and no group sees another's names. An
+routing table carries `front`. The ingress receives that table over the edge feed
+(below). The holder of `certs@1` projects its names in the certificate Store
+([CERT-1](certs.md#cert-1-tables)). An
 `Http` front is refused `InvalidName` on a group whose name is not a Place key ("Place
 routes" above), because the ingress reaches the group by that key. *Reversible:* the field
 is catalog data.
@@ -3758,8 +3771,9 @@ legs, each from the process that owns the data:
 | rows | certificate rows and challenge rows | `certs@1` | one Wire session that the ingress dials through its own Front directory |
 
 **Routes.** After every `Inventory`, and after every catalog commit that changes the
-routing table, the catalog host sends the launcher the whole table: for each group with a
-`front`, its names and one of `Http(key)`, `Stream(listen, idle_ns)` or
+routing table, the catalog host sends the launcher the whole table at its committed
+catalog position. For each group with a `front` it carries the group identity, each
+name with its resolved challenge, and one of `Http(key)`, `Stream(listen, idle_ns)` or
 `Turn(listen, lifetime_s)`. The launcher keeps the latest table and a serial that it
 raises for each one, and orders `Routes(4, serial, table)` on the control stream: to a
 started ingress after its challenge and before any `Attach`, and to a running ingress at
@@ -3776,9 +3790,23 @@ The grant is the control stream itself: only the launcher holds its other end, a
 ingress has proven itself to the launcher by the challenge ("Ingress rights" above). The
 catalog host reaches the ingress in no other way and still proxies no byte.
 
+On receipt of a table, the ingress sends its name declarations and catalog position
+in a holder-directed reconciliation call to `certs@1` (CERT-1). If the subscription
+is on a reader, the ingress opens the call directly to the holder. This call requires
+the same authenticated ingress origin as the rows subscription, scoped to the source
+host's own catalog. The ingress keeps the latest whole table for retry until the
+holder commits it or a newer table supersedes it. The launcher serial orders route
+delivery within a launcher lifetime. The catalog position orders durable name
+updates across launcher restarts. A missing table supplies no declarations to apply.
+An explicitly empty table withdraws that catalog's names.
+
 **Rows.** The ingress opens one Wire session to `certs@1` by a local dial through its
 Front directory, under the name `certs@1`, and subscribes to the one query `edge`
-([CERT-5](certs.md#cert-5-the-ingress-installs-by-proof)). Each answer holds every
+([CERT-5](certs.md#cert-5-the-ingress-installs-by-proof)). Only the supervised Front's
+private edge-feed task can originate an Open with transport peer `Ingress`. The Front sends
+that Open on the selected certificate Place's Front stream. A listener, another
+local dial or a group's launcher stream cannot select this origin. The receiving
+Runner binds it to the Wire session before dispatch. Each answer holds every
 certificate row and every pending challenge row of one snapshot. The ingress installs
 each row it has not proven yet, removes the served names the answer no longer holds, and
 registers and clears challenge routes to match.
@@ -3788,14 +3816,17 @@ the other.
 
 | event | routes | rows |
 |---|---|---|
-| the ingress starts | the launcher sends the table it keeps | the ingress dials `certs@1` and reads the first answer |
+| the ingress restarts while the catalog host is down | the launcher sends its retained routes and grants the configured KEK generations again | the launcher reattaches the selected certificate child. The ingress dials the local reader or holder and proves the first `edge` answer |
 | the catalog host restarts | the ingress keeps its table; the host sends the table again after `Inventory` | unchanged |
-| the launcher restarts | the ingress ends with its control session and starts again | as for an ingress start |
+| the launcher restarts | the ingress ends with its control session. The catalog host supplies a new table after `Inventory` | the new ingress reads a first answer once a certificate reader or holder is reachable |
 | `certs@1` moves, loses its holder, or its serving child ends | unchanged | the session ends; the ingress keeps its installed set and dials again, at once and then after 250 ms doubling to 8 s. The directory resolves the name to a local reader, else to the holder on this host or on a peer link |
 
 A started ingress accepts on 443 and 80 once it holds a routes table and has installed
 the rows of a first `edge` answer. Until then connections wait in the launcher-held
-backlogs. An ingress restart needs the catalog host for neither leg.
+backlogs. Reconciliation of names at the holder does not gate these reads. A catalog
+outage alone delays neither leg of an ingress restart. If the certificate child
+also died and no eligible reader or holder is reachable, the listeners keep their
+backlogs until the rows leg recovers.
 
 Why two legs and not one subscription from the catalog host:
 
@@ -4082,9 +4113,10 @@ unchanged: the header waits in the launcher-held backlog with the connection, an
   routes. A `front` row written through the operator socket makes `openssl s_client
   -servername` for its name reach that group's listener, with no step on the ingress.
   Removing the row ends the next hello with `unrecognized_name`. After the ingress is
-  killed, with the catalog host stopped, the same names reach the same listeners once the
-  launcher has started it again. *Oracle:* OpenSSL's client and which listener's socket
-  the kernel connected.
+  killed, with the catalog host stopped, the same certificate child stays live. The
+  replacement ingress serves the previously issued leaf on its first successful handshake
+  and the same names reach the same listeners. *Oracle:* the launcher's child identity,
+  OpenSSL's peer certificate and the listener's accepted socket.
 - **`wildcard_default_group`** (A8). It catches a wildcard that matches two labels or
   none, a wildcard that beats an exact name, a `/place/<key>/` exchange that waits on or
   wakes the default group, and a non-Place target that reaches a Place. The match table
