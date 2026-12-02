@@ -96,7 +96,7 @@ fn std_differential(modes: &[&str]) -> usize {
             // The std product's prebuild into the library image every
             // program here is checked over.
             let target = native_options(Backend::Llvm, dir.path()).target;
-            product.prebuilt_std(&target).unwrap().lower().unwrap();
+            product.prebuilt_std(&target).unwrap().lower(None).unwrap();
         }
         let project = dir.path().join(name);
         let mut base = native_options(Backend::Llvm, &dir.path().join("shared"));

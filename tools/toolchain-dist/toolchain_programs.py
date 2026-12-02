@@ -141,12 +141,13 @@ def link_darwin_host(archive, objects, output):
                     '-o', output], check=True)
 
 
-def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, output):
+def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, output, target=None):
     product = hcfg.product(product, compiler)
     store_root = store_tool_root(product)
     helpers = product['helpers']
-    environment = json.loads(subprocess.check_output([compiler, 'env', '--json']))
-    target = environment['target']
+    if target is None:
+        environment = json.loads(subprocess.check_output([compiler, 'env', '--json']))
+        target = environment['target']
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work, prefix='store-retain-') as directory:
         directory = Path(directory)
@@ -162,6 +163,7 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
         objects = directory / 'objects'
         subprocess.run([compiler, '--emit-store-retain-objects', programs / 'platform',
                         '--entry', f"platform@1/{helpers['store_tool']['entry']}", '--emit', 'module',
+                        '--target', target,
                         '--source-core', '--source-std', '--libraries', staged,
                         '--set', f'build.root_limit={store_root}', '--store', directory / 'cas',
                         '-o', objects], stdout=subprocess.DEVNULL, check=True)
@@ -181,12 +183,13 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
 class Helpers:
     """Build the host programs product.hcfg names with the installation at `root`."""
 
-    def __init__(self, product, root, source, work):
+    def __init__(self, product, root, source, work, target=None):
         cwd, fd = ('.', '/dev/fd') if platform.system() == 'Darwin' else ('/proc/self/cwd', '/proc/self/fd')
         self.product = hcfg.product(product, root / 'hirsel')
         self.store_root = store_tool_root(self.product)
         self.values = dict(self.product['sockets'], cwd=cwd, fd=fd)
         self.root, self.source, self.work = root, source, work
+        self.target = target
         self.staged = {}
 
     def build(self, name, image):
@@ -203,6 +206,7 @@ class Helpers:
         default_limit = self.store_root if name in ('store_tool', 'store_desk', 'archive_tool', 'bucket_tool') else 1 << 30
         limit = helper.get('root_limit', default_limit)
         subprocess.run([self.root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
+                        *(['--target', self.target] if self.target else []),
                         *(['--frozen'] if source_package is not None else []),
                         *libraries, *grants, '--set', f'build.root_limit={limit}', '-o', image],
                        stdout=subprocess.DEVNULL, check=True)
@@ -241,9 +245,9 @@ def installed(product):
     return paths
 
 
-def helper(product, root, source, work, name, output):
+def helper(product, root, source, work, name, output, target=None):
     output.mkdir(parents=True, exist_ok=True)
-    Helpers(product, root, source, work).build(name, output / name)
+    Helpers(product, root, source, work, target=target).build(name, output / name)
     # notices.py classifies the shipped helpers from `installed` without building them.
     left = sorted(p.relative_to(output).as_posix() for p in output.rglob('*') if not p.is_dir())
     if platform.system() != 'Darwin' and not (
@@ -260,8 +264,8 @@ if __name__ == '__main__':
     elif command == 'helpers':
         helpers(*map(Path, args))
     elif command == 'helper':
-        helper(*map(Path, args[:4]), args[4], Path(args[5]))
+        helper(*map(Path, args[:4]), args[4], Path(args[5]), *(args[6:7]))
     elif command == 'store-retain':
-        store_retain(*map(Path, args))
+        store_retain(*map(Path, args[:8]), *(args[8:9]))
     else:
         sys.exit(f'toolchain_programs.py: unknown command {command}')

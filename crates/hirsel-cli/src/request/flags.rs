@@ -21,6 +21,7 @@ pub(super) struct CompilerFlags {
     pub(super) install_root: Option<PathBuf>,
     pub(super) exec_helper: Option<PathBuf>,
     pub(super) link_kit: Option<PathBuf>,
+    pub(super) consumer_llvm: Option<PathBuf>,
     pub(super) core_product: Option<PathBuf>,
     pub(super) source_core: bool,
     pub(super) source_std: bool,
@@ -211,6 +212,7 @@ impl CompilerFlags {
                 Opt::Diagnose => flags.diagnose = true,
                 Opt::Install(value) => flags.install_root = Some(PathBuf::from(value)),
                 Opt::LinkKit(value) => flags.link_kit = Some(PathBuf::from(value)),
+                Opt::ConsumerLlvm(value) => flags.consumer_llvm = Some(PathBuf::from(value)),
                 Opt::SourceCore => flags.source_core = true,
                 Opt::SourceStd => flags.source_std = true,
                 Opt::Name(value) => flags.product_name = Some(value),
@@ -314,6 +316,17 @@ impl CompilerFlags {
                 | Opt::TestFixture(_)
                 | Opt::Workspace => unreachable!("CLI early command option"),
             }
+        }
+        if flags.consumer_llvm.is_some()
+            && (!flags.explicit_target
+                || flags.store.is_none()
+                || flags.image_path.is_some()
+                || flags.install_root.is_some())
+        {
+            return Err(
+                "--consumer-llvm requires --target and --store, without --image or --install"
+                    .into(),
+            );
         }
         if command == "test" {
             use hirsel_core_ids::launch::{read_only_dir_path, read_only_dir_slot, xdg_slot};

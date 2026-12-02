@@ -2,6 +2,7 @@
 //! entry point as the executable.
 use crate::{definition_path, operator_cli, toolchain};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
+use hirsel_core_driver::installation::prebuild_release;
 use hirsel_core_driver::{
     Backend, CheckRequest, CoreImage, Driver, LibraryInput, Link, Meter, NativeOptions,
     code_store::CodeStore, diagnostics::DiagnosticPaths, installation::installed_packages,
@@ -92,6 +93,7 @@ fn run_compiler_request(
         install_root,
         exec_helper,
         link_kit,
+        consumer_llvm: llvm,
         mut core_product,
         source_core,
         source_std,
@@ -497,12 +499,8 @@ fn run_compiler_request(
             };
             (package.image, package.rebuilt)
         };
-        // An explicit target asks for the image's prebuilt release std, which
-        // an install prebuilds for its own target.
         if command == "std-product" && explicit_target && install_root.is_none() {
-            hirsel_core_driver::installation::prebuild_release(
-                compiler, &image, &target, &mut meter,
-            )?;
+            prebuild_release(compiler, &image, &target, llvm.as_deref(), &mut meter)?;
         }
         let name = if let Some(written) = product_name {
             let name = definition_path::resolve_product(&written, &image)?;

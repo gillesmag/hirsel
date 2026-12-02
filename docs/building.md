@@ -167,7 +167,10 @@ It leaves out:
 The LLVM engine library and each target's runtime archive are keyed by their own
 identities, beside this one. The engine library's key is the content of its file, which
 differs by host, so what LLVM lowers (the release std, LLVM units and objects) is cached
-per host. A linked program takes no byte of that key: a program's source bindings hash the
+per host. When Buck cross-builds the ARM64 Linux distribution, the native x86_64 compiler
+generates the release std for both Linux targets. The distribution prebuild uses the
+pinned ARM64 engine's file to name the packs the ARM64 installation will read.
+A linked program takes no byte of that key: a program's source bindings hash the
 std's points, which are all the source note takes from it, not the std's key. A Mach-O's
 debug rows name each function. An ELF's debug rows name a part by an alias symbol,
 `__hirsel_debug_<key>_<section>`, whose key derives from content the engine file never

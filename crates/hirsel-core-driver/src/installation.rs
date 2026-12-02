@@ -712,7 +712,7 @@ pub fn publish_product(
         }
     }
     if std && let Some(target) = executable {
-        prebuild_release(compiler, &product.image, target, meter)?;
+        prebuild_release(compiler, &product.image, target, None, meter)?;
     }
     installed.registration.write(&root)?;
     Ok(product)
@@ -725,6 +725,7 @@ pub fn prebuild_release(
     compiler: hirsel_core_ids::CompilerIdentity,
     image: &CoreImage,
     target: &str,
+    consumer_llvm: Option<&Path>,
     meter: &mut Meter,
 ) -> io::Result<()> {
     // The walk decodes every std body into the image it reads. An image of
@@ -746,7 +747,7 @@ pub fn prebuild_release(
     let prebuild = |stop| io::Error::other(format!("prebuilding the release std: {stop}"));
     let side = product.prebuilt_std(target).map_err(prebuild)?;
     drop(product);
-    side.lower().map_err(prebuild)?;
+    side.lower(consumer_llvm).map_err(prebuild)?;
     meter.finish("std product/release prebuild");
     Ok(())
 }

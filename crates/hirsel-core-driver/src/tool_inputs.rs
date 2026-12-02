@@ -245,6 +245,13 @@ pub(crate) fn llvm_library() -> io::Result<ContentHash> {
         .map_err(|e| io::Error::new(e.kind(), e.to_string()))
 }
 
+pub(crate) fn release_std_llvm(consumer: Option<&Path>) -> io::Result<ContentHash> {
+    match consumer {
+        Some(path) => Ok(recorded(path, &recipes()?)?.content),
+        None => llvm_library(),
+    }
+}
+
 /// Recapture is reserved for a recipe whose previously recorded toolchain
 /// input disappeared.  Ordinary builds never invoke the C driver. An
 /// installation has no driver to recapture through: its recipe is its own.

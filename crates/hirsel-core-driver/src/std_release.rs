@@ -161,7 +161,7 @@ pub(crate) fn std_side(
     options: &NativeOptions,
 ) -> Result<StdSide, NativeStop> {
     let generator = Generator::of(options);
-    let kin = generator.kin()?;
+    let kin = generator.kin(crate::tool_inputs::llvm_library()?)?;
     let empty = |key| StdSide {
         key,
         roots: BTreeSet::new(),
@@ -405,7 +405,7 @@ pub(crate) struct PrebuiltStd {
 
 impl PrebuiltStd {
     /// Lower the side, generate every part's object, and publish them.
-    pub(crate) fn lower(self) -> Result<(), NativeStop> {
+    pub(crate) fn lower(self, consumer_llvm: Option<&Path>) -> Result<(), NativeStop> {
         // The shipping release builds, which observe no logical charges.
         let generator = Generator {
             compiler: self.compiler,
@@ -415,7 +415,7 @@ impl PrebuiltStd {
             track_pack_owners: false,
             capture: false,
         };
-        let kin = generator.kin()?;
+        let kin = generator.kin(crate::tool_inputs::release_std_llvm(consumer_llvm)?)?;
         let (_, key, _, _) = lower(&generator, kin, self.units, &self.store, self.modules, None)?;
         self.store.put_keyed(prebuilt_name(kin)?, &encode(&key)?)?;
         Ok(self.store.commit()?)
@@ -730,9 +730,8 @@ impl<'a> Generator<'a> {
     /// The toolchain and variant a side's code is a function of besides its
     /// units: every side of one kin is lowered by the same generator. The
     /// runtime a program links is not one: the side's code reads none of it.
-    fn kin(&self) -> io::Result<ContentHash> {
+    fn kin(&self, llvm: ContentHash) -> io::Result<ContentHash> {
         let compiler = self.compiler.0;
-        let llvm = crate::tool_inputs::llvm_library()?;
         let kin = crate::native::key(
             "hirsel.core-std-kin.v1",
             &(

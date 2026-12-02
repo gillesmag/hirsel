@@ -18,8 +18,10 @@ refuses one whose bytes do not match its name. `--train-profile` writes both;
 the BOLT profile is trained on the PGO-use compiler built from the PGO profile
 beside it, the only binary it is valid for. The aarch64 Linux compiler is not
 BOLTed (product.py compiler_bolted), so there it writes and takes only the PGO profile. An unprofiled Linux bundle uses the pinned
-glibc 2.28 sysroot on Kiln. On an x86_64 release host, Buck runs AArch64 assembly
-steps through binfmt and all C and Rust links on Kiln. Profiled releases use
+glibc 2.28 sysroot on Kiln. On an x86_64 release host, Buck cross-builds the
+release std, toolchain packages, `store_retain`, and helpers with the native
+compiler and links C and Rust on Kiln. Only AArch64 base installation and final
+bundle assembly execute the target compiler through binfmt. Profiled releases use
 `--local` on a clean runner in the pinned glibc 2.28 image. `--host aarch64-apple-darwin` builds on an Apple Silicon Mac with Cargo
 and packages runtime archives from a Linux bundle (`product.py export-runtimes`). Training
 uses one tools/capped command at a time. Keep output and work outside the
@@ -276,7 +278,7 @@ RELOCATION_PROGRAM = r'''pub fn main(out: Stdout) -> Result[(), Exit] waits {
 '''
 
 
-def relocation_witness(compiler, work, env):
+def relocation_witness(compiler, work, env, *, cross=False):
     """Build a program on each backend with `compiler` and run it; return the executables."""
     project = work / 'app'
     subprocess.run([compiler, 'new', project], cwd=work, env=env, check=True)
@@ -286,9 +288,16 @@ def relocation_witness(compiler, work, env):
     executables = []
     for backend in ('cranelift', 'llvm'):
         executable = work / backend
-        subprocess.run([compiler, 'build', project, '--backend', backend,
-                        '-o', executable],
-                       cwd=work, env=env, check=True)
+        command = [compiler, 'build', project, '--backend', backend, '-o', executable]
+        if cross and backend == 'llvm':
+            result = subprocess.run([*command, '--release', '--set', 'build.root_limit=67108864', '--json'],
+                                    cwd=work, env=env, check=True, text=True, stdout=subprocess.PIPE)
+            native = json.loads(result.stdout)['result']['native']
+            if not (native['linked'] and native['compiled'] > 0 and native['reach']['std_lowered'] == 0):
+                raise ValueError(f'ARM64 release build did not use the shipped std: {native["reach"]}')
+            print('dist: ARM64 release std cache hit', flush=True)
+        else:
+            subprocess.run(command, cwd=work, env=env, check=True)
         actual = subprocess.check_output([executable], cwd=work, env=env)
         if actual != expected:
             raise ValueError(f'{backend} relocation witness wrote {actual!r}, expected {expected!r}')
@@ -331,7 +340,7 @@ def witness(output, target):
             for name in ('QEMU_LD_PREFIX', 'QEMU_SET_ENV'):
                 if value := os.environ.get(name):
                     env[name] = value
-            relocation_witness(moved / 'hirsel', work, env)
+            relocation_witness(moved / 'hirsel', work, env, cross=target != HOST_TARGET)
             check_compute(moved, work, target)
             shutil.rmtree(packages)
             shipped.rename(packages)
