@@ -13,7 +13,7 @@ pub fn append[E: inert](l: Log[E], take e: E) {
     cell.with(l.entries, take e, list.push)
 }
 
-pub fn finish[E: inert](take l: Log[E]) -> List[E] {
+pub fn finish[E: inert](take l: Log[E]) -> List[E] noalloc {
     let Log(entries: take entries) = take l
     cell.into_inner(take entries)
 }
@@ -85,4 +85,4 @@ pub fn finish_samples(take observer: Samples) -> Result[Bytes, u64] {
     Ok(take out)
 }
 
-fn work_steps(code: u64, units: u64)
+fn work_steps(code: u64, units: u64) noalloc

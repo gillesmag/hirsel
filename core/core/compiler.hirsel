@@ -288,7 +288,7 @@ pub fn list_source(c: Compiler, content: Bytes, first: u64, limit: u64) -> Resul
     Ok(sidebar(data, mut at))
 }
 
-fn neighbor(b: Bytes, mut at: u64) -> Option[u64] {
+fn neighbor(b: Bytes, mut at: u64) -> Option[u64] noalloc {
     let n = count(b, mut at)
     if n == 0 {
         None
@@ -453,13 +453,13 @@ fn refusal(tag: u64, take reply: Bytes) -> Refusal {
     Unavailable(result.unwrap(string.from_utf8(take reply)))
 }
 
-fn byte(b: Bytes, mut at: u64) -> u8 {
+fn byte(b: Bytes, mut at: u64) -> u8 noalloc {
     let v = b[at]
     at = at + 1
     v
 }
 
-fn count(b: Bytes, mut at: u64) -> u64 {
+fn count(b: Bytes, mut at: u64) -> u64 noalloc {
     let n: u32 = list.word_le(b, at)
     at = at + 4
     int.widen(n)
@@ -586,7 +586,7 @@ fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
 // work table (hirsel-core-ids work_steps::code: 0 walk) and `units` its units.
 // Each decoding or measuring loop takes one walk step per element, the row's
 // ceiling for a single element, so every loop cycle holds a charge.
-fn work_steps(code: u64, units: u64)
+fn work_steps(code: u64, units: u64) noalloc
 
 /// A verified closure held for guest requests. It belongs to the Compiler
 /// designation that made it, so guest operations take no separate grant.
@@ -706,7 +706,7 @@ pub fn admit_module[F](c: Compiler, pool: Loader, reference: ExportRef[F]) -> Re
     }
 }
 
-fn read_digest(b: Bytes, mut at: u64) -> Inline[u8, 32] {
+fn read_digest(b: Bytes, mut at: u64) -> Inline[u8, 32] noalloc {
     let mut digest: Inline[u8, 32] =[0; 32]
     for i in 0u64 .. 32 {
         work_steps(0, 1)
@@ -715,7 +715,7 @@ fn read_digest(b: Bytes, mut at: u64) -> Inline[u8, 32] {
     digest
 }
 
-fn word(b: Bytes, mut at: u64) -> u64 {
+fn word(b: Bytes, mut at: u64) -> u64 noalloc {
     let n: u64 = list.word_le(b, at)
     at = at + 8
     n

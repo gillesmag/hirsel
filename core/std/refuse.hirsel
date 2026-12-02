@@ -23,7 +23,7 @@ pub type Swept {
 }
 
 /// The least budget past `c`, refused at `budget`; the next byte when `c` names no shortfall.
-pub fn past(budget: u64, c: Capacity) -> u64 {
+pub fn past(budget: u64, c: Capacity) -> u64 noalloc {
     if c.requested > c.available {
         budget + (c.requested - c.available)
     } else {
@@ -32,7 +32,7 @@ pub fn past(budget: u64, c: Capacity) -> u64 {
 }
 
 /// The byte limit when `b` bounds call `call`.
-pub fn bounded(b: Option[Budget], call: u64) -> Option[u64] {
+pub fn bounded(b: Option[Budget], call: u64) -> Option[u64] noalloc {
     match b {
         Some(x) if x.call == call => Some(x.limit),
         _ => None,

@@ -10,7 +10,7 @@ pub type Config: send {
 }
 
 /// WIRE 2.3 defaults. Limits are validated before any connection allocation.
-pub fn defaults(take origin: http_origin.OriginPolicy) -> Config {
+pub fn defaults(take origin: http_origin.OriginPolicy) -> Config noalloc {
     Config(max_frame: 262144, upgrade_ms: 5000, hello_ms: 10000, pending_max: 1024, close_ms: 5000,
         idle_ms: 30000, origin: take origin)
 }
@@ -24,14 +24,14 @@ pub type Error: send =
     | Configuration
     | Busy
 
-fn valid(config: Config) -> bool {
+fn valid(config: Config) -> bool noalloc {
     config.max_frame != 0 && config.max_frame & (config.max_frame - 1) == 0 && config.max_frame <=
         0xfffffffffffffff1 && config.pending_max != 0 && config.upgrade_ms <= 18446744073709 &&
         config.hello_ms <= 18446744073709 && config.close_ms <= 18446744073709 && config.idle_ms !=
         0 && config.idle_ms <= 18446744073709
 }
 
-fn after(now: u64, ms: u64) -> u64 {
+fn after(now: u64, ms: u64) -> u64 noalloc {
     now + ms * 1000000
 }
 
@@ -92,26 +92,26 @@ pub opaque type Timers: send {
 pub type Due: key + send = Wait | SendPing | SendClose | Expired
 
 /// Absolute Hello and idle deadlines begin at completion of the 101 response.
-pub fn timers(config: Config, now: u64) -> Timers {
+pub fn timers(config: Config, now: u64) -> Timers noalloc {
     Timers(idle_ms: config.idle_ms, close_ms: config.close_ms, hello: Some(after(now,
         config.hello_ms)), idle: after(now, config.idle_ms), probing: false, close: None,
         peer_closed: false, close_sent: false)
 }
 
 /// Called only after Hello is accepted; unrelated frames never extend Hello.
-pub fn welcomed(mut t: Timers) {
+pub fn welcomed(mut t: Timers) noalloc {
     t.hello = None
 }
 
 /// Every received frame, including Pong, restarts idle observation.
-pub fn activity(mut t: Timers, now: u64) {
+pub fn activity(mut t: Timers, now: u64) noalloc {
     t.idle = after(now, t.idle_ms)
     t.probing = false
 }
 
 /// Starts one absolute deadline for either direction. Repeated close events
 /// never extend it. The owner passes this same state to both child operations.
-pub fn closing(mut t: Timers, now: u64, peer: bool) {
+pub fn closing(mut t: Timers, now: u64, peer: bool) noalloc {
     if t.close == None {
         t.close = Some(after(now, t.close_ms))
     }
@@ -119,13 +119,13 @@ pub fn closing(mut t: Timers, now: u64, peer: bool) {
 }
 
 /// Marks the Close flushed by the sole writer, independently of peer receipt.
-pub fn close_sent(mut t: Timers) {
+pub fn close_sent(mut t: Timers) noalloc {
     t.close_sent = true
 }
 
 /// A complete handshake may release immediately; otherwise expiry cancels and
 /// joins both children. Pure time decision, also exercised under virtual time.
-pub fn due(mut t: Timers, now: u64) -> Due {
+pub fn due(mut t: Timers, now: u64) -> Due noalloc {
     if let Some(end) = t.close {
         if now >= end || t.peer_closed && t.close_sent {
             return Expired
@@ -152,7 +152,7 @@ pub fn due(mut t: Timers, now: u64) -> Due {
 
 /// Minimum of the caller's operation deadline and every applicable protocol
 /// deadline. Try-first host I/O may still commit immediately at this instant.
-pub fn until(t: Timers, c: Clock, outer: Until) -> Until {
+pub fn until(t: Timers, c: Clock, outer: Until) -> Until noalloc {
     let mut end = match t.close {
         Some(deadline) => deadline,
         None => {
@@ -174,7 +174,7 @@ pub fn until(t: Timers, c: Clock, outer: Until) -> Until {
     At(c, end)
 }
 
-fn expired(deadline: Until) -> bool {
+fn expired(deadline: Until) -> bool noalloc {
     match deadline {
         At(c, end) => host.mono_ns(c) >= end,
         Never => false
@@ -218,7 +218,7 @@ pub opaque type Outbound: send {
 /// Owner-side encoder. Client role needs a granted Random, consumed fresh on
 /// every frame, including control frames. Encoded buffers stay owner-funded.
 pub fn outbound(role: websocket.Role, config: Config, random: Option[Random]) -> Result[Outbound,
-    Error] {
+    Error] noalloc {
     if !valid(config) {
         return Error(Configuration)
     }
@@ -298,7 +298,7 @@ pub fn encode_parts(o: Outbound, mut out: Bytes, n: u64, append: scoped fn(mut B
 
 /// One pending frame, moved from its allocating owner. A busy writer returns
 /// the offered buffer unchanged; controls wait behind a part-written frame.
-pub fn offer(mut w: WriteBuffer, take frame: Bytes) -> Result[(), Bytes] {
+pub fn offer(mut w: WriteBuffer, take frame: Bytes) -> Result[(), Bytes] noalloc {
     if !idle(w) {
         return Error(take frame)
     }
@@ -325,12 +325,12 @@ pub fn flush(mut w: Writer, mut out: Outbound, deadline: Until) -> Result[bool, 
 }
 
 /// Empty one-frame buffer and inline control debt, independent of its socket.
-pub fn write_buffer() -> WriteBuffer {
+pub fn write_buffer() -> WriteBuffer noalloc {
     WriteBuffer(pending: list.new(), cursor: 0, pong: None)
 }
 
 /// Queue a frame for the sole socket writer; busy returns it unchanged.
-pub fn stage(mut w: Writer, take frame: Bytes) -> Result[(), Bytes] {
+pub fn stage(mut w: Writer, take frame: Bytes) -> Result[(), Bytes] noalloc {
     offer(mut w.buffer, take frame)
 }
 
@@ -340,7 +340,7 @@ pub fn pong(mut w: Writer, control: websocket.Control) {
 }
 
 /// Current unsent prefix, borrowed until host.send_pair completes.
-pub fn remaining(b: WriteBuffer) -> View[Bytes] in b {
+pub fn remaining(b: WriteBuffer) -> View[Bytes] in b noalloc {
     list.slice(b.pending, b.cursor, list.len(b.pending))
 }
 
@@ -354,7 +354,7 @@ pub fn wrote(mut b: WriteBuffer, count: u64) {
 }
 
 /// Whether both the pending frame and control debt have drained.
-pub fn idle(b: WriteBuffer) -> bool {
+pub fn idle(b: WriteBuffer) -> bool noalloc {
     b.cursor == list.len(b.pending) && match b.pong {
         None => true,
         Some(_) => false
@@ -388,7 +388,7 @@ pub fn owe_pong(mut w: WriteBuffer, control: websocket.Control) {
 
 pub const MESSAGE_NS: u64 = 30000000000
 
-fn message_expired(r: Reader, now: u64) -> bool {
+fn message_expired(r: Reader, now: u64) -> bool noalloc {
     match r.message_end {
         Some(end) => now >= end,
         None => false
@@ -396,7 +396,7 @@ fn message_expired(r: Reader, now: u64) -> bool {
 }
 
 /// Whether the next live read starts at a message boundary with no input.
-pub fn awaiting_message(r: Reader) -> bool {
+pub fn awaiting_message(r: Reader) -> bool noalloc {
     r.cursor == list.len(r.input) && r.message_end == None
 }
 
@@ -567,7 +567,7 @@ pub fn read(mut r: Reader, deadline: Until) -> Result[websocket.Event, Error] wa
 }
 
 /// Releases decoder storage before returning the read half for TCP drain.
-pub fn finish_read(mut r: Reader) {
+pub fn finish_read(mut r: Reader) noalloc {
     websocket.discard(mut r.decoder)
     let old = replace(mut r.input, list.new())
 }
@@ -661,7 +661,7 @@ type Request {
     deadline: Until,
 }
 
-fn route_end(input: Bytes, target: http1.Span) -> u64 {
+fn route_end(input: Bytes, target: http1.Span) -> u64 noalloc {
     for i in target.start .. target.end {
         if input[i] == b'?' || input[i] == b'#' {
             return i
@@ -858,7 +858,7 @@ pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Byte
         Client, config, Some(random))?, timers: timers(config, host.mono_ns(clock))))
 }
 
-fn opening_error(take failure: websocket.Error) -> Error {
+fn opening_error(take failure: websocket.Error) -> Error noalloc {
     match take failure {
         HttpStatus(code) if code >= 400 && code <= 599 => Http(code),
         HeadTooLarge => Http(431),
@@ -869,16 +869,16 @@ fn opening_error(take failure: websocket.Error) -> Error {
 }
 
 /// Whether the socket writer has no pending frame or Pong debt.
-pub fn drained(w: Writer) -> bool {
+pub fn drained(w: Writer) -> bool noalloc {
     idle(w.buffer)
 }
 
-fn read_half(take reader: Reader) -> In {
+fn read_half(take reader: Reader) -> In noalloc {
     let Reader(half: input, ..) = take reader
     take input
 }
 
-fn write_half(take writer: Writer) -> Out {
+fn write_half(take writer: Writer) -> Out noalloc {
     let Writer(half: output, ..) = take writer
     take output
 }
@@ -948,7 +948,7 @@ pub fn finish(take writer: Writer, take reader: Reader, clock: Clock, deadline_n
 }
 
 /// The Hello deadline fixed at completion of the 101 response.
-pub fn hello_deadline(t: Timers) -> Option[u64] {
+pub fn hello_deadline(t: Timers) -> Option[u64] noalloc {
     t.hello
 }
 
@@ -998,7 +998,7 @@ const LOCAL_ROOM: u64 = 4u64 * LOCAL_CHUNK
 
 /// What one direction of an in-process session admits (CONC-17): each end of a session
 /// pays this for the connection it receives on, the place's owner on top of its floor.
-pub fn local_session_bytes() -> u64 {
+pub fn local_session_bytes() -> u64 noalloc {
     64u64 + LOCAL_ITEMS * bytes[Bytes] + LOCAL_ROOM
 }
 
@@ -1056,7 +1056,7 @@ pub fn dials(cap: u64) -> Result[(Dialer, Inbox[Dial]), Capacity] {
 }
 
 /// Another dialer of the same place.
-pub fn copy_dialer(d: Dialer) -> Dialer {
+pub fn copy_dialer(d: Dialer) -> Dialer noalloc {
     Dialer(to: conn.client(d.to))
 }
 

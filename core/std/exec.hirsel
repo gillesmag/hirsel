@@ -103,7 +103,7 @@ fn collect(take handle: Option[Task[Result[Capture, NetError]]], stdout: bool) -
     }
 }
 
-fn close_input(take input: Option[WriteHalf]) {}
+fn close_input(take input: Option[WriteHalf]) noalloc {}
 
 /// Spawns the supplied launch, closes its stdin, and drains both piped
 /// outputs concurrently. An unpiped output is empty. Beyond each limit,

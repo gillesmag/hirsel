@@ -19,7 +19,7 @@ pub type Config: send {
     source_v6: Ip
 }
 
-pub fn defaults() -> Config {
+pub fn defaults() -> Config noalloc {
     Config(loss: Loss(good_to_bad: 0, bad_to_good: 0, good_loss: 0, bad_loss: 0), delay_ns: 0,
         jitter_ns: 0, reorder: 0, reorder_ns: 0, duplicate: 0, rebind: 0,
         source_v4: net.LOCALHOST_V4, source_v6: net.LOCALHOST_V6)
@@ -27,11 +27,11 @@ pub fn defaults() -> Config {
 
 const ppm: u64 = 1000000
 
-fn chance(mut plan: sim.world.Plan, probability: u64) -> bool {
+fn chance(mut plan: sim.world.Plan, probability: u64) -> bool noalloc {
     probability == ppm || (probability != 0 && sim.world.pick(mut plan, ppm) < probability)
 }
 
-fn drop_one(loss: Loss, mut bad: bool, mut plan: sim.world.Plan) -> bool {
+fn drop_one(loss: Loss, mut bad: bool, mut plan: sim.world.Plan) -> bool noalloc {
     let dropped = chance(mut plan, if bad {
         loss.bad_loss
     } else {
@@ -45,22 +45,22 @@ fn drop_one(loss: Loss, mut bad: bool, mut plan: sim.world.Plan) -> bool {
     dropped
 }
 
-fn v6(ip: Ip) -> bool {
+fn v6(ip: Ip) -> bool noalloc {
     match ip {
         V6(_, _, _, _, _, _, _, _) => true,
         _ => false
     }
 }
 
-fn unspecified(ip: Ip) -> bool {
+fn unspecified(ip: Ip) -> bool noalloc {
     ip == net.UNSPECIFIED_V4 || ip == net.UNSPECIFIED_V6
 }
 
-fn covers(local: Ip, peer: Ip) -> bool {
+fn covers(local: Ip, peer: Ip) -> bool noalloc {
     local == peer || (unspecified(local) && v6(local) == v6(peer))
 }
 
-fn fnv(payload: Bytes) -> u64 {
+fn fnv(payload: Bytes) -> u64 noalloc {
     let mut hash = 0xcbf29ce484222325u64
     for byte in payload {
         hash = int.wrapping_mul(hash ^ int.widen(byte), 0x100000001b3)
@@ -212,7 +212,7 @@ fn answer(mut port: Served[NetOp], take call: Call[NetOp], reply: NetReply) -> b
     }
 }
 
-fn target(state: State, to: Addr) -> Option[u64] {
+fn target(state: State, to: Addr) -> Option[u64] noalloc {
     for (id, binding) in state.bindings {
         let addr = match binding.outside {
             Some(outside) => outside,
@@ -225,7 +225,7 @@ fn target(state: State, to: Addr) -> Option[u64] {
     None
 }
 
-fn conflicts(state: State, addr: Addr) -> bool {
+fn conflicts(state: State, addr: Addr) -> bool noalloc {
     for (_, binding) in state.bindings {
         if binding.local.port == addr.port && (covers(binding.local.ip, addr.ip) || covers(addr.ip,
             binding.local.ip)) {
@@ -241,7 +241,7 @@ fn conflicts(state: State, addr: Addr) -> bool {
     false
 }
 
-fn ephemeral(state: State, ip: Ip) -> Option[(Addr, u64)] {
+fn ephemeral(state: State, ip: Ip) -> Option[(Addr, u64)] noalloc {
     let origin = state.ephemeral
     let mut cursor = origin
     loop {
@@ -311,7 +311,7 @@ fn release(mut state: State, id: u64) {
     }
 }
 
-fn address(payload: Bytes, at: u64) -> Addr {
+fn address(payload: Bytes, at: u64) -> Addr noalloc {
     let ip = if payload[at] == 0u8 {
         let low: u64 = list.word_le(payload, at + 9)
         net.from_v4_bits(int.truncate(low))
@@ -328,7 +328,7 @@ fn schedule(mut state: State, at: u64, take item: InFlight) {
     map.insert(mut state.flight, serial, take item)
 }
 
-fn binding_id(sockets: Map[u64, Socket], id: u64) -> Option[u64] {
+fn binding_id(sockets: Map[u64, Socket], id: u64) -> Option[u64] noalloc {
     match map.get(sockets, id) {
         Some(socket) => Some(socket.binding),
         None => None
@@ -542,7 +542,7 @@ fn capture(mut state: State, r: Record) {
     }
 }
 
-fn next_arrival(arrivals: Heap[Arrival]) -> Option[u64] {
+fn next_arrival(arrivals: Heap[Arrival]) -> Option[u64] noalloc {
     match heap.peek(arrivals) {
         Some(next) => Some(next.at),
         None => None
@@ -627,7 +627,7 @@ fn incoming(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
     }
 }
 
-fn rule(rules: List[Rule], from: Ip, to: Ip) -> Option[Link] {
+fn rule(rules: List[Rule], from: Ip, to: Ip) -> Option[Link] noalloc {
     for r in rules {
         if r.from == from && r.to == to {
             return Some(clone(r.link))
@@ -658,7 +658,7 @@ fn numbers(text: String) -> Option[List[u64]] {
     Some(out)
 }
 
-fn ip_at(words: List[u64], at: u64) -> Option[Ip] {
+fn ip_at(words: List[u64], at: u64) -> Option[Ip] noalloc {
     if words[at] == 4 && words[at + 1] <= 0xffffffff && words[at + 2] == 0 {
         Some(net.from_v4_bits(int.truncate(words[at + 1])))
     } else if words[at] == 6 {
@@ -741,7 +741,7 @@ pub type Server: send {
     captures: List[Record]
 }
 
-fn alarm(take timer: (Clock, u64)) waits {
+fn alarm(take timer: (Clock, u64)) waits noalloc {
     host.sleep_until(timer.0, timer.1)
 }
 

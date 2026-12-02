@@ -15,7 +15,7 @@ pub opaque type Pattern {
     base: u64
 }
 
-fn scalar(s: String, at: u64) -> (u32, u64) {
+fn scalar(s: String, at: u64) -> (u32, u64) noalloc {
     let (c, after) = option.unwrap(string.next_scalar(s, at))
     (char.to_u32(c), after)
 }
@@ -56,7 +56,7 @@ fn class_at(p: String, mut ranges: List[Range], open: u64) -> Result[(Token, u64
     Error(Syntax(open))
 }
 
-fn class_scalar(p: String, at: u64) -> Result[(u32, u64), path.PatternError] {
+fn class_scalar(p: String, at: u64) -> Result[(u32, u64), path.PatternError] noalloc {
     let b = string.as_bytes(p)
     let i = if b[at] == b'\\' {
         at + 1
@@ -72,7 +72,7 @@ fn class_scalar(p: String, at: u64) -> Result[(u32, u64), path.PatternError] {
     Ok(scalar(p, i))
 }
 
-fn separator(b: Bytes, at: u64) -> u64 {
+fn separator(b: Bytes, at: u64) -> u64 noalloc {
     if at == list.len(b) {
         0
     } else if b[at] == b'/' {
@@ -159,11 +159,11 @@ pub fn compile(p: String) -> Result[Pattern, path.PatternError] {
 }
 
 /// The end byte offset of the literal base in the pattern source.
-pub fn base(m: Pattern) -> u64 {
+pub fn base(m: Pattern) -> u64 noalloc {
     m.base
 }
 
-fn class_has(ranges: List[Range], lo: u64, hi: u64, c: u32) -> bool {
+fn class_has(ranges: List[Range], lo: u64, hi: u64, c: u32) -> bool noalloc {
     for i in lo .. hi {
         if ranges[i].lo <= c && c <= ranges[i].hi {
             return true
@@ -172,7 +172,8 @@ fn class_has(ranges: List[Range], lo: u64, hi: u64, c: u32) -> bool {
     false
 }
 
-fn component_accepts(m: Pattern, mut live: List[bool], lo: u64, hi: u64, part: String) -> bool {
+fn component_accepts(m: Pattern, mut live: List[bool], lo: u64, hi: u64, part: String) ->
+    bool noalloc {
     list.fill_slice(mut live, lo, hi - lo + 1, false)
     live[lo] = true
     for i in lo .. hi {
@@ -209,7 +210,7 @@ fn component_accepts(m: Pattern, mut live: List[bool], lo: u64, hi: u64, part: S
     live[hi]
 }
 
-fn close_components(m: Pattern, mut live: List[bool]) {
+fn close_components(m: Pattern, mut live: List[bool]) noalloc {
     for i in 0u64 .. list.len(m.parts) {
         if live[i] {
             if let Recursive = m.parts[i] {

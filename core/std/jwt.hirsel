@@ -121,7 +121,7 @@ pub const MAX_JWKS: u64 = 1048576
 const U64_MAX: u64 = 18446744073709551615u64
 
 /// The JWS "alg" spelling, a static literal: the call allocates nothing.
-pub fn alg_name(a: Alg) -> String {
+pub fn alg_name(a: Alg) -> String noalloc {
     match a {
         Hs256 => "HS256",
         Hs384 => "HS384",
@@ -132,7 +132,7 @@ pub fn alg_name(a: Alg) -> String {
     }
 }
 
-fn parse_alg(s: String) -> Option[Alg] {
+fn parse_alg(s: String) -> Option[Alg] noalloc {
     if s == "HS256" {
         Some(Hs256)
     } else if s == "HS384" {
@@ -150,7 +150,7 @@ fn parse_alg(s: String) -> Option[Alg] {
     }
 }
 
-fn family(a: Alg) -> Family {
+fn family(a: Alg) -> Family noalloc {
     match a {
         Hs256 => Mac,
         Hs384 => Mac,
@@ -162,7 +162,7 @@ fn family(a: Alg) -> Family {
 }
 
 // RFC 7518 section 3.2 requires a MAC key at least as long as the digest.
-fn jws_mac(a: Alg) -> Option[(JwsMacAlg, u64)] {
+fn jws_mac(a: Alg) -> Option[(JwsMacAlg, u64)] noalloc {
     match a {
         Hs256 => Some((Sha256, 32)),
         Hs384 => Some((Sha384, 48)),
@@ -171,14 +171,14 @@ fn jws_mac(a: Alg) -> Option[(JwsMacAlg, u64)] {
     }
 }
 
-fn jws_mac_error(take e: JwsMacError) -> Error {
+fn jws_mac_error(take e: JwsMacError) -> Error noalloc {
     match e {
         Denied => Denied,
         ShortKey => BadKey,
     }
 }
 
-fn public_family(m: PublicMaterial) -> Family {
+fn public_family(m: PublicMaterial) -> Family noalloc {
     match m {
         EdPoint(_) => OkpKey,
         EcPoint(_) => EcKey,
@@ -187,16 +187,16 @@ fn public_family(m: PublicMaterial) -> Family {
 }
 
 /// An allowlist of exactly one algorithm.
-pub fn allow(a: Alg) -> Allow {
+pub fn allow(a: Alg) -> Allow noalloc {
     Allow(first: a, rest: list.new())
 }
 
-fn allowed(accept: Allow, a: Alg) -> bool {
+fn allowed(accept: Allow, a: Alg) -> bool noalloc {
     accept.first == a || list.contains(accept.rest, a)
 }
 
 /// An HMAC key. Its Secret needs the `mac` or `verify` use.
-pub fn hmac_key(take key: Secret) -> HmacKey {
+pub fn hmac_key(take key: Secret) -> HmacKey noalloc {
     HmacKey(key: take key, alg: None, kid: None)
 }
 
@@ -222,11 +222,11 @@ pub fn p256_key(x: Bytes, y: Bytes) -> Result[PublicKey, Error] {
 // P-256 field elements are eight 32-bit limbs, least significant first.
 const P256_P: Inline[u64, 8] =[0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0, 1, 0xffffffff]
 
-const P256_B: Inline[u64, 8] =[0x27d2604b, 0x3bce3c3e, 0xcc53b0f6, 0x651d06b0, 0x769886bc, 0xb3ebbd55,
-    0xaa3a93e7, 0x5ac635d8]
+const P256_B: Inline[u64, 8] =[0x27d2604b, 0x3bce3c3e, 0xcc53b0f6, 0x651d06b0, 0x769886bc,
+    0xb3ebbd55, 0xaa3a93e7, 0x5ac635d8]
 
 fn p256_limbs(b: Bytes) -> Inline[u64, 8] {
-    let mut out: Inline[u64, 8] = [0; 8]
+    let mut out: Inline[u64, 8] =[0; 8]
     for i in 0u64 .. 8 {
         let mut limb = 0u64
         for j in 0u64 .. 4 {
@@ -249,7 +249,7 @@ fn p256_below_p(a: Inline[u64, 8]) -> bool {
 
 // a + b mod p, for a and b below p.
 fn p256_add(a: Inline[u64, 8], b: Inline[u64, 8]) -> Inline[u64, 8] {
-    let mut sum: Inline[u64, 8] = [0; 8]
+    let mut sum: Inline[u64, 8] =[0; 8]
     let mut carry = 0u64
     for i in 0u64 .. 8 {
         let limb = a[i] + b[i] + carry
@@ -270,7 +270,7 @@ fn p256_add(a: Inline[u64, 8], b: Inline[u64, 8]) -> Inline[u64, 8] {
 
 // a * b mod p by double-and-add over b's bits; a public key is not secret.
 fn p256_mul(a: Inline[u64, 8], b: Inline[u64, 8]) -> Inline[u64, 8] {
-    let mut out: Inline[u64, 8] = [0; 8]
+    let mut out: Inline[u64, 8] =[0; 8]
     for i in 0u64 .. 256 {
         let bit = 255 - i
         out = p256_add(out, out)
@@ -308,11 +308,11 @@ fn p256_material(x: Bytes, y: Bytes) -> Result[PublicMaterial, Error] {
 
 /// An RSA public key: minimal unsigned big-endian modulus of 2048 to 8192
 /// bits and exponent of at most 4 bytes (RFC 7518 sections 3.3 and 6.3.1).
-pub fn rsa_key(take n: Bytes, take e: Bytes) -> Result[PublicKey, Error] {
+pub fn rsa_key(take n: Bytes, take e: Bytes) -> Result[PublicKey, Error] noalloc {
     Ok(PublicKey(material: rsa_material(take n, take e)?, alg: None, kid: None))
 }
 
-fn rsa_material(take n: Bytes, take e: Bytes) -> Result[PublicMaterial, Error] {
+fn rsa_material(take n: Bytes, take e: Bytes) -> Result[PublicMaterial, Error] noalloc {
     let n_len = list.len(n)
     let e_len = list.len(e)
     if n_len < 256 || n_len > 1024 || n[0] == 0 || (n_len == 256 && n[0] < 128u8) {
@@ -326,7 +326,7 @@ fn rsa_material(take n: Bytes, take e: Bytes) -> Result[PublicMaterial, Error] {
 }
 
 /// The same HMAC key with kid set, for selection from HmacKeys.
-pub fn with_kid(take k: HmacKey, take kid: String) -> HmacKey {
+pub fn with_kid(take k: HmacKey, take kid: String) -> HmacKey noalloc {
     let mut out = take k
     out.kid = Some(take kid)
     out
@@ -335,12 +335,12 @@ pub fn with_kid(take k: HmacKey, take kid: String) -> HmacKey {
 /// A signer for alg. The Secret holds an HMAC key with the `mac` use for
 /// HS256, HS384 or HS512, or a PKCS#8 private key with `sign(ed25519)`, `sign(p256)` or
 /// `sign(rs256)` (TLS-5).
-pub fn signer(alg: Alg, random: Random, take key: Secret) -> Signer {
+pub fn signer(alg: Alg, random: Random, take key: Secret) -> Signer noalloc {
     Signer(alg: alg, key: take key, random: random, kid: None)
 }
 
 /// The same signer, writing kid into the headers sign_jwt makes.
-pub fn signer_with_kid(take s: Signer, take kid: String) -> Signer {
+pub fn signer_with_kid(take s: Signer, take kid: String) -> Signer noalloc {
     let mut out = take s
     out.kid = Some(take kid)
     out
@@ -357,11 +357,11 @@ type HeaderSeen {
     names: set.Set[String]
 }
 
-fn json_fault(take _e: json.Error) -> Error {
+fn json_fault(take _e: json.Error) -> Error noalloc {
     Malformed(Json)
 }
 
-fn object_start(s: String) -> bool {
+fn object_start(s: String) -> bool noalloc {
     let b = string.as_bytes(s)
     let n = list.len(b)
     let mut i: u64 = 0
@@ -436,7 +436,7 @@ fn decode_segment(token: String, lo: u64, hi: u64) -> Result[Bytes, Error] {
     Ok(take b)
 }
 
-fn utf8(take b: Bytes) -> Result[String, Error] {
+fn utf8(take b: Bytes) -> Result[String, Error] noalloc {
     match string.from_utf8(take b) {
         Ok(take s) => Ok(take s),
         Error(_) => Error(Malformed(Utf8)),
@@ -476,7 +476,7 @@ fn allowed_compact(token: String, accept: Allow) -> Result[Compact, Error] {
     Ok(Compact(header: take header, signed: d2, payload: take payload, signature: take signature))
 }
 
-fn admit_key(alg: Alg, kind: Family, pin: Option[Alg]) -> Result[(), Error] {
+fn admit_key(alg: Alg, kind: Family, pin: Option[Alg]) -> Result[(), Error] noalloc {
     if family(alg) != kind || (pin != None && pin != Some(alg)) {
         Error(WrongKey)
     } else {
@@ -485,7 +485,7 @@ fn admit_key(alg: Alg, kind: Family, pin: Option[Alg]) -> Result[(), Error] {
 }
 
 fn verify_public_signature(m: PublicMaterial, pin: Option[Alg], token: String, parts: Compact) ->
-    Result[bool, Error] {
+    Result[bool, Error] noalloc {
     admit_key(parts.header.alg, public_family(m), pin)?
     let input = list.slice(string.as_bytes(token), 0, parts.signed)
     let sig = view parts.signature
@@ -497,7 +497,7 @@ fn verify_public_signature(m: PublicMaterial, pin: Option[Alg], token: String, p
     })
 }
 
-fn verify_hmac_signature(k: HmacKey, token: String, parts: Compact) -> Result[bool, Error] {
+fn verify_hmac_signature(k: HmacKey, token: String, parts: Compact) -> Result[bool, Error] noalloc {
     let alg = parts.header.alg
     let Some((mac, _)) = jws_mac(alg) else {
         return Error(WrongKey)
@@ -507,7 +507,7 @@ fn verify_hmac_signature(k: HmacKey, token: String, parts: Compact) -> Result[bo
     Ok(secret.jws_hmac_verify(k.key, mac, input, parts.signature) ?=> jws_mac_error)
 }
 
-fn checked_jws(take parts: Compact, good: bool) -> Result[Jws, Error] {
+fn checked_jws(take parts: Compact, good: bool) -> Result[Jws, Error] noalloc {
     if !good {
         return Error(BadSignature)
     }
@@ -633,7 +633,7 @@ fn parse_claims(text: String) -> Result[ClaimsSeen, Error] {
     Ok(take seen)
 }
 
-fn later(now: u64, leeway: u64) -> u64 {
+fn later(now: u64, leeway: u64) -> u64 noalloc {
     if now > U64_MAX - leeway {
         U64_MAX
     } else {
@@ -642,7 +642,7 @@ fn later(now: u64, leeway: u64) -> u64 {
 }
 
 // Leeway moves only the trusted clock, so no claim value can overflow.
-fn check_claims(c: ClaimsSeen, r: Rules) -> Result[(), Error] {
+fn check_claims(c: ClaimsSeen, r: Rules) -> Result[(), Error] noalloc {
     match c.exp {
         Some(exp) => {
             if r.now_secs >= r.leeway_secs && exp <= r.now_secs - r.leeway_secs {
@@ -755,11 +755,11 @@ fn sign_bytes(s: Signer, input: Bytes) -> Result[Bytes, Error] {
     }
 }
 
-fn encoded_len(n: u64) -> u64 {
+fn encoded_len(n: u64) -> u64 noalloc {
     n + (n + 2) / 3
 }
 
-fn minimum_signature_len(alg: Alg) -> u64 {
+fn minimum_signature_len(alg: Alg) -> u64 noalloc {
     match family(alg) {
         Mac => {
             let (_, tag_len) = option.unwrap(jws_mac(alg))
@@ -771,7 +771,7 @@ fn minimum_signature_len(alg: Alg) -> u64 {
     }
 }
 
-fn check_token_size(header_len: u64, payload_len: u64, sig_len: u64) -> Result[(), Error] {
+fn check_token_size(header_len: u64, payload_len: u64, sig_len: u64) -> Result[(), Error] noalloc {
     if header_len > MAX_TOKEN || payload_len > MAX_TOKEN || encoded_len(header_len) + encoded_len(
         payload_len) + encoded_len(sig_len) + 2 > MAX_TOKEN {
         return Error(Malformed(Size))
@@ -916,7 +916,7 @@ fn member(m: Option[String]) -> Result[Bytes, Error] {
     }
 }
 
-fn is(m: Option[String], want: String) -> bool {
+fn is(m: Option[String], want: String) -> bool noalloc {
     match view m {
         Some(v) => v == want,
         None => false,
@@ -1117,11 +1117,11 @@ pub fn jwks_hmac(text: String) -> Result[HmacKeys, Error] {
 
 /// HMAC keys the caller built, such as several with_kid(hmac_key(s), kid), in
 /// the order verify_jwt_hmac selects among them.
-pub fn hmac_keys(take keys: List[HmacKey]) -> HmacKeys {
+pub fn hmac_keys(take keys: List[HmacKey]) -> HmacKeys noalloc {
     HmacKeys(keys: take keys)
 }
 
 /// The number of usable public keys in the set.
-pub fn public_len(keys: PublicKeys) -> u64 {
+pub fn public_len(keys: PublicKeys) -> u64 noalloc {
     list.len(keys.keys)
 }

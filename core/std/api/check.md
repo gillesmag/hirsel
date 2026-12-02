@@ -3,7 +3,7 @@
 `check.xxh3(b, lo, hi)` returns XXH3-64 with seed zero and the default secret over
 `b[lo,hi)`. `check.start()` makes a streaming `Xxh3`. `check.add(mut s, b, lo, hi)`
 appends a range. `check.finish(s)` reads its digest without changing the state,
-which can accept further input. These operations allocate nothing and retain no
+which can accept further input. These operations declare `noalloc` and retain no
 view of the input. Invalid ranges have `list.slice`'s checked semantics.
 
 One-shot hashing reads directly from the borrowed range. Streaming keeps its

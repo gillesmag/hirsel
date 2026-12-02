@@ -8,12 +8,12 @@ pub opaque type Set[K: key] {
 }
 
 /// An empty set with no storage. Ex: `let mut seen: std.set.Set[u64] = std.set.new()`
-pub fn new[K: key]() -> Set[K] {
+pub fn new[K: key]() -> Set[K] noalloc {
     Set(m: map.new())
 }
 
 /// Number of keys. Cost: O(1). Ex: `std.set.len(seen)`
-pub fn len[K: key](s: Set[K]) -> u64 {
+pub fn len[K: key](s: Set[K]) -> u64 noalloc {
     map.len(s.m)
 }
 
@@ -44,6 +44,6 @@ pub fn remove[K: key](mut s: Set[K], k: K) -> bool {
 
 /// A view of the backing map in insertion order, for `for (k, _) in set.entries(s)`.
 /// View: anchored to s; FREEZE s. Alloc: nothing. Cost: O(1).
-pub fn entries[K: key](s: Set[K]) -> View[Map[K, ()]] in s {
+pub fn entries[K: key](s: Set[K]) -> View[Map[K, ()]] in s noalloc {
     view s.m
 }

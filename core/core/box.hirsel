@@ -1,4 +1,4 @@
 // Module `box` (MEM-13).
 pub fn new[T](take x: T) -> Box[T]
 
-pub fn unbox[T](take b: Box[T]) -> T
+pub fn unbox[T](take b: Box[T]) -> T noalloc

@@ -9,7 +9,7 @@ digits. The std parsers report the first invalid or overflowing digit. Core
 `int.parse` checks the whole grammar before reporting OutOfRange.
 The parsers take O(input length) time and skip per-digit overflow checks when
 the decimal digit count guarantees that the value fits. They and the ASCII
-helpers allocate nothing.
+helpers declare `noalloc`.
 
 Core `int.ilog2(x)` is floor(log2(x)) for an unsigned `x`, as a `u32`; a signed
 `T` is refused. It returns `Option[u32]`, `None` for 0. The unprefixed partial

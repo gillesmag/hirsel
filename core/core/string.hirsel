@@ -17,7 +17,7 @@ pub fn with_capacity(n: u64) -> String {
     of_bytes(take b)
 }
 
-pub fn from_utf8(take b: Bytes) -> Result[String, Bytes] {
+pub fn from_utf8(take b: Bytes) -> Result[String, Bytes] noalloc {
     if is_utf8(b) {
         Ok(of_bytes(take b))
     } else {
@@ -35,14 +35,13 @@ pub fn view_utf8(b: Bytes) -> Option[View[String]] in b noalloc {
     }
 }
 
-
 const ALPHABET: Inline[u8, 64] =[b'A', b'B', b'C', b'D', b'E', b'F', b'G', b'H', b'I', b'J', b'K',
     b'L', b'M', b'N', b'O', b'P', b'Q', b'R', b'S', b'T', b'U', b'V', b'W', b'X', b'Y', b'Z', b'a',
     b'b', b'c', b'd', b'e', b'f', b'g', b'h', b'i', b'j', b'k', b'l', b'm', b'n', b'o', b'p', b'q',
     b'r', b's', b't', b'u', b'v', b'w', b'x', b'y', b'z', b'0', b'1', b'2', b'3', b'4', b'5', b'6',
     b'7', b'8', b'9', b'+', b'/']
 
-fn base64_symbol(x: u8) -> u8 {
+fn base64_symbol(x: u8) -> u8 noalloc {
     ALPHABET[int.widen(x & 63)]
 }
 
@@ -57,7 +56,7 @@ const ENCODE_PICK: Inline[u8, 32] =[5, 4, 6, 5, 8, 7, 9, 8, 11, 10, 12, 11, 14, 
 const ENCODE_ROLL: Inline[u8, 16] =[65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 237,
     240, 0, 0]
 
-fn encode_base64_triple(b: Bytes, mut out: Bytes, src: u64, dst: u64) {
+fn encode_base64_triple(b: Bytes, mut out: Bytes, src: u64, dst: u64) noalloc {
     let a = b[src]
     let c = b[src + 1]
     let d = b[src + 2]
@@ -97,7 +96,7 @@ pub fn push_base64(mut s: String, b: Bytes) {
     s = of_bytes(take out)
 }
 
-fn base64_len(n: u64) -> u64 {
+fn base64_len(n: u64) -> u64 noalloc {
     (n / 3 + if n % 3 == 0 {
         0
     } else {
@@ -106,7 +105,7 @@ fn base64_len(n: u64) -> u64 {
 }
 
 // out has size spare bytes; every failure point is behind the caller's reservation and charges.
-fn write_base64(b: Bytes, mut out: Bytes, size: u64) {
+fn write_base64(b: Bytes, mut out: Bytes, size: u64) noalloc {
     let n = list.len(b)
     let tail = n % 3
     let mut src: u64 = 0
@@ -568,7 +567,7 @@ pub fn push_u64(mut s: String, n: u64) {
     append_reserved_digits(mut s, digits, start)
 }
 
-fn append_reserved_digits(mut s: String, digits: Inline[u8, 64], start: u64) {
+fn append_reserved_digits(mut s: String, digits: Inline[u8, 64], start: u64) noalloc {
     let owned = replace(mut s, string.new())
     let mut b = to_bytes(take owned)
     // The whole suffix was reserved and contains only ASCII digits.
@@ -616,7 +615,7 @@ pkg fn aligned_byte(s: String, before: u64, count: u64, at: u64) -> u8 noalloc {
     }
 }
 
-pkg fn bool_text(value: bool) -> String {
+pkg fn bool_text(value: bool) -> String noalloc {
     if value {
         "true"
     } else {
@@ -631,7 +630,8 @@ pub opaque type IntegerField {
     negative: bool
 }
 
-pkg fn integer_field[T: integer](value: T, width: u64, base: u32, upper: bool) -> IntegerField {
+pkg fn integer_field[T: integer](value: T, width: u64, base: u32, upper: bool) ->
+    IntegerField noalloc {
     let mut digits: Inline[u8, 64] =[0; 64]
     let start = int.radix_digits(int.unsigned_abs(value), base, mut digits)
     let negative = value < 0
@@ -709,7 +709,7 @@ fn map_ascii(mut s: String, first: u8) {
     }
 }
 
-fn map_owned_ascii(mut s: String, first: u8) {
+fn map_owned_ascii(mut s: String, first: u8) noalloc {
     let n = string.byte_len(s)
     work_steps(4, n)
     let owned = replace(mut s, string.new())
@@ -730,11 +730,11 @@ fn map_owned_ascii(mut s: String, first: u8) {
 // {data, length, capacity}; these rewrite or reinterpret a carrier and check nothing, so each
 // caller establishes the precondition stated on it.
 // b is UTF-8. (As a List, b already owns its storage or is empty.)
-fn of_bytes(take b: Bytes) -> String
+fn of_bytes(take b: Bytes) -> String noalloc
 
 // s owns its storage or is empty: capacity(as_bytes(s)) > 0 or byte_len(s) == 0. A static String
 // with bytes never becomes a List, which would write in place; copy it or reserve first.
-fn to_bytes(take s: String) -> Bytes
+fn to_bytes(take s: String) -> Bytes noalloc
 
 // b is UTF-8 cut at scalar boundaries at both ends.
 fn view_string(b: Bytes) -> View[String] in b noalloc
@@ -744,11 +744,11 @@ fn shorten(mut s: String, n: u64) noalloc
 
 // Base64's private output tail. `out` has spare capacity for every write; the caller
 // publishes exactly one past the tail's last initialized byte.
-fn base64_tail_lanes(mut out: Bytes, at: u64, v: Simd[u8, 32])
+fn base64_tail_lanes(mut out: Bytes, at: u64, v: Simd[u8, 32]) noalloc
 
-fn base64_tail_quad(mut out: Bytes, at: u64, a: u8, b: u8, c: u8, d: u8)
+fn base64_tail_quad(mut out: Bytes, at: u64, a: u8, b: u8, c: u8, d: u8) noalloc
 
-fn base64_tail_publish(mut out: Bytes, len: u64)
+fn base64_tail_publish(mut out: Bytes, len: u64) noalloc
 
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,

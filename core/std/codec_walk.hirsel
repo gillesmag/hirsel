@@ -138,7 +138,7 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
 // Whether every encoding of the type at `at` is zero bytes: (), and tuples and records
 // of such fields. Never and a sum are not; past WALK_DEPTH neither is, and the walk then
 // stops there.
-fn zero_width(s: codec.Schema, expr: Bytes, at: u64, depth: u64) -> bool {
+fn zero_width(s: codec.Schema, expr: Bytes, at: u64, depth: u64) -> bool noalloc {
     if depth == WALK_DEPTH {
         return false
     }

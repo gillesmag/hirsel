@@ -8,7 +8,7 @@ pub fn matches[K, Q](full: codec.Key[K], leading: codec.Key[Q]) -> Result[bool, 
     Ok(key_schema_prefix(whole, part))
 }
 
-fn key_schema_prefix(whole: Bytes, part: Bytes) -> bool {
+fn key_schema_prefix(whole: Bytes, part: Bytes) -> bool noalloc {
     if whole == part {
         return true
     }
@@ -40,7 +40,7 @@ fn key_schema_prefix(whole: Bytes, part: Bytes) -> bool {
 }
 
 // In a checked schema, skip tuple headers to compare the concatenated components.
-fn next_key_component(raw: Bytes, start: u64) -> u64 {
+fn next_key_component(raw: Bytes, start: u64) -> u64 noalloc {
     let mut at = start
     while at < list.len(raw) && raw[at] == 18 {
         at += 5
@@ -48,7 +48,7 @@ fn next_key_component(raw: Bytes, start: u64) -> u64 {
     at
 }
 
-fn key_component_end(raw: Bytes, start: u64) -> Option[u64] {
+fn key_component_end(raw: Bytes, start: u64) -> Option[u64] noalloc {
     let mut at = start
     let mut remaining = 1u64
     while remaining > 0 {

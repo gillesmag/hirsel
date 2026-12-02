@@ -5,7 +5,7 @@ pub type BodyError: key {
     close: bool
 }
 
-fn failure(status: u16) -> BodyError {
+fn failure(status: u16) -> BodyError noalloc {
     BodyError(status, close: true)
 }
 
@@ -50,31 +50,32 @@ pub type JsonResponseError = JsonEncoding(json.TypedWriteError) | JsonResponse(R
 pub type HandlerError = ResponseError
 
 /// Builds a final response. Only the connection may send informational statuses.
-pub fn response(status: u16, take body: Bytes, close: bool) -> Result[Response, ResponseError] {
+pub fn response(status: u16, take body: Bytes, close: bool) -> Result[Response,
+    ResponseError] noalloc {
     response_frozen(status, bytebuf.freeze(take body), close)
 }
 
 /// Builds a response with an immutable payload.
 pub fn response_frozen(status: u16, take body: FrozenBytes, close: bool) -> Result[Response,
-    ResponseError] {
+    ResponseError] noalloc {
     response_with(status, OwnedBody(take body), close)
 }
 
 /// Builds a fixed-length response from a whole shared payload.
 pub fn response_shared(status: u16, take body: Arc[Bytes], close: bool) -> Result[Response,
-    ResponseError] {
+    ResponseError] noalloc {
     response_with(status, SharedBody(WholeArc(take body)), close)
 }
 
 /// Builds a fixed-length response that borrows its bytes from the slice's backing.
 pub fn response_slice(status: u16, take body: stream.Slice, close: bool) -> Result[Response,
-    ResponseError] {
+    ResponseError] noalloc {
     response_with(status, SharedBody(SharedSlice(take body)), close)
 }
 
 /// Creates a fixed-length disk response. The connection opens the span for reading.
 pub fn response_file(status: u16, take span: http_writer.FileSpan) -> Result[Response,
-    ResponseError] {
+    ResponseError] noalloc {
     response_with(status, FileBody(take span), false)
 }
 
@@ -101,7 +102,7 @@ pub fn response_typed[T](status: u16, format: json.Format[T], value: T) -> Resul
 
 /// Creates a fixed-length response whose body uses the connection buffer.
 pub fn response_measured(status: u16, length: u64, take write: BodyWriter) -> Result[Response,
-    ResponseError] {
+    ResponseError] noalloc {
     response_with(status, MeasuredBody(length, take write), false)
 }
 
@@ -122,7 +123,7 @@ pub type ReleaseGate: send {
     retry_s: u64,
 }
 
-pub fn release_passes(round: u64, fence: ReleaseFence, version: u64) -> bool {
+pub fn release_passes(round: u64, fence: ReleaseFence, version: u64) -> bool noalloc {
     if round == 18446744073709551615u64 || fence.latest == 18446744073709551615u64 {
         return false
     }
@@ -134,14 +135,15 @@ pub fn release_passes(round: u64, fence: ReleaseFence, version: u64) -> bool {
     effective <= version
 }
 
-pub fn read_fence(round: Latest[ReleaseRound], fence: Latest[ReleaseFence], version: u64) -> bool {
+pub fn read_fence(round: Latest[ReleaseRound], fence: Latest[ReleaseFence], version: u64) ->
+    bool noalloc {
     let visible = latest.read(round).at
     let current = latest.read(fence)
     release_passes(visible, current, version)
 }
 
 pub fn guard_response(mut reply: Response, round: Latest[ReleaseRound], fence: Latest[ReleaseFence],
-    version: u64, retry_s: u64) {
+    version: u64, retry_s: u64) noalloc {
     if let Some(_) = view reply.release {
         return
     }
@@ -149,7 +151,8 @@ pub fn guard_response(mut reply: Response, round: Latest[ReleaseRound], fence: L
         version: version, retry_s))
 }
 
-pub fn guard_read(mut reply: Response, take check: Option[stream_watch.Guard], end: Option[u64]) {
+pub fn guard_read(mut reply: Response, take check: Option[stream_watch.Guard], end: Option[
+    u64]) noalloc {
     if let Some(_) = view reply.auth_guard {
         return
     }
@@ -161,7 +164,7 @@ pub fn guard_read(mut reply: Response, take check: Option[stream_watch.Guard], e
 }
 
 fn response_with(status: u16, take body: ResponseBody, close: bool) -> Result[Response,
-    ResponseError] {
+    ResponseError] noalloc {
     if status < 200 || status > 599 {
         return Error(StatusInvalid)
     }
@@ -169,7 +172,7 @@ fn response_with(status: u16, take body: ResponseBody, close: bool) -> Result[Re
         committed: false, release: None, auth_guard: None, auth_end: None, read_permit: None))
 }
 
-fn response_length(r: Response) -> u64 {
+fn response_length(r: Response) -> u64 noalloc {
     match r.body {
         OwnedBody(data) => list.len(bytebuf.as_bytes(data)),
         SharedBody(data) => list.len(http_writer.shared_bytes(data)),
@@ -180,12 +183,12 @@ fn response_length(r: Response) -> u64 {
     }
 }
 
-pub fn check_response_field(name: Bytes, value: Bytes) -> Result[(), HandlerError] {
+pub fn check_response_field(name: Bytes, value: Bytes) -> Result[(), HandlerError] noalloc {
     http_connection_fields.check(name, value)
 }
 
 /// Checks each field as `check_response_field` does, in order.
-pub fn check_response_fields(fields: List[(Bytes, Bytes)]) -> Result[(), HandlerError] {
+pub fn check_response_fields(fields: List[(Bytes, Bytes)]) -> Result[(), HandlerError] noalloc {
     for (name, value) in fields {
         check_response_field(name, value)?
     }
@@ -251,12 +254,12 @@ fn response_head(mut out: Bytes, r: Response, version: u8, close: bool, wall_ms:
     http_writer.head_text(mut out, "\r\n")
 }
 
-fn part(b: Bytes, span: http1.Span) -> View[Bytes] in b {
+fn part(b: Bytes, span: http1.Span) -> View[Bytes] in b noalloc {
     list.slice(b, span.start, span.end)
 }
 
 /// Validates the HTTP Host field authority, including an optional numeric port.
-pub fn valid_authority(b: Bytes) -> bool {
+pub fn valid_authority(b: Bytes) -> bool noalloc {
     http_connection_fields.valid_authority(b)
 }
 
@@ -294,7 +297,7 @@ pub type Config: cross + shareable + send {
 }
 
 /// Standalone server ceilings. A connection reserves its bytes at spawn.
-pub fn defaults() -> Config {
+pub fn defaults() -> Config noalloc {
     Config(ingress: list.new(), sockets_max: 512, http_max: 512, upgrades_max: 0, conns_max: 512,
         ip_sockets_max: 512, refuse_max: 16, refuse_ms: 1000, inbox_cap: 64,
         head_max: http1.HEAD_MAX, fields_max: 64, pipeline_max: 8192, body_inline: 16384,
@@ -319,23 +322,22 @@ pub opaque scoped type Request {
     out_cap: u64
 }
 
-pub fn method(r: Request) -> View[Bytes] in r {
+pub fn method(r: Request) -> View[Bytes] in r noalloc {
     part(r.input, r.head.method)
 }
 
 /// Returns the tag of the matched route. Routes added with router.add use zero.
-pub fn route_tag(r: Request) -> u64 {
+pub fn route_tag(r: Request) -> u64 noalloc {
     r.route_tag
 }
 
 /// Returns the transport peer's IP before applying any forwarded fields.
-pub fn peer_ip(r: Request) -> Ip {
+pub fn peer_ip(r: Request) -> Ip noalloc {
     r.peer
 }
 
-/// Marks an authoritative result from a tagged route. Ordinary handler
-/// headers always go through the reserved-field check.
-pub fn mark_committed(mut reply: Response, request: Request) -> Result[(), ResponseError] {
+/// Marks a tagged result as authoritative. Handler headers still pass the reserved-field check.
+pub fn mark_committed(mut reply: Response, request: Request) -> Result[(), ResponseError] noalloc {
     if request.route_tag == 0u64 {
         return Error(HeaderReserved)
     }
@@ -361,39 +363,39 @@ pub fn mark_refused(mut reply: Response, request: Request, kind: Bytes) -> Resul
     push_field(mut reply, bytebuf.freeze(copy_bytes(b"Hirsel-Refused")), bytebuf.freeze(take value))
 }
 
-pub fn target(r: Request) -> View[Bytes] in r {
+pub fn target(r: Request) -> View[Bytes] in r noalloc {
     part(r.input, r.head.target)
 }
 
-pub fn path(r: Request) -> View[Bytes] in r {
+pub fn path(r: Request) -> View[Bytes] in r noalloc {
     part(r.input, r.meta.path)
 }
 
-pub fn segments(r: Request) -> View[List[String]] in r {
+pub fn segments(r: Request) -> View[List[String]] in r noalloc {
     view r.segments
 }
 
-pub fn capture(r: Request, name: String) -> Option[View[String]] in r {
+pub fn capture(r: Request, name: String) -> Option[View[String]] in r noalloc {
     match router.capture_index(r.route, name) {
         Some(i) => list.get(r.segments, i),
         None => None,
     }
 }
 
-pub fn capture_tail(r: Request, name: String) -> Option[View[List[String]]] in r {
+pub fn capture_tail(r: Request, name: String) -> Option[View[List[String]]] in r noalloc {
     match router.tail_index(r.route, name) {
         Some(i) => Some(list.slice(r.segments, i, list.len(r.segments))),
         None => None,
     }
 }
 
-pub fn query(r: Request) -> View[Bytes] in r {
+pub fn query(r: Request) -> View[Bytes] in r noalloc {
     part(r.input, r.meta.query)
 }
 
 pub type QueryError: key = Escape | Utf8 | Repeated
 
-fn query_error(take e: uri.Error) -> QueryError {
+fn query_error(take e: uri.Error) -> QueryError noalloc {
     match e {
         NotUtf8(_) => Utf8,
         _ => Escape,
@@ -428,17 +430,17 @@ pub fn query_param(r: Request, mut out: String, name: String) -> Result[bool, Qu
     Ok(true)
 }
 
-pub fn field(r: Request, name: Bytes) -> Option[View[Bytes]] in r {
+pub fn field(r: Request, name: Bytes) -> Option[View[Bytes]] in r noalloc {
     field_at(r, name, 0)
 }
 
 /// Returns the credential from one RFC 6750 Authorization field.
-pub fn bearer_token(r: Request) -> Result[Option[View[Bytes]], ()] in r {
-    let Some(raw) = field(r, b"authorization") else {
+pub fn bearer_token(r: Request) -> Result[Option[View[Bytes]], ()] in r noalloc {
+    let Some(raw) = field(r, string.as_bytes("authorization")) else {
         return Ok(None)
     }
-    if field_at(r, b"authorization", 1) != None || list.len(raw) < 8 || !http1.equal_ascii(
-        list.slice(raw, 0, 7), b"Bearer ") {
+    if field_at(r, string.as_bytes("authorization"), 1) != None || list.len(raw) < 8 ||
+        !http1.equal_ascii(list.slice(raw, 0, 7), string.as_bytes("Bearer ")) {
         return Error(())
     }
     let mut at = 7u64
@@ -454,7 +456,7 @@ pub fn bearer_token(r: Request) -> Result[Option[View[Bytes]], ()] in r {
         if byte == b'=' {
             padding = true
         } else if padding || !(int.is_ascii_alpha(byte) || int.is_ascii_digit(byte) ||
-            list.contains(b"-._~+/", byte)) {
+            list.contains(string.as_bytes("-._~+/"), byte)) {
             return Error(())
         }
     }
@@ -462,15 +464,16 @@ pub fn bearer_token(r: Request) -> Result[Option[View[Bytes]], ()] in r {
 }
 
 /// Requires exactly one Origin equal to the supplied serialized origin.
-pub fn origin_matches(r: Request, expected: String) -> bool {
-    if let Some(origin) = field(r, b"origin") {
-        return origin == string.as_bytes(expected) && field_at(r, b"origin", 1) == None
+pub fn origin_matches(r: Request, expected: String) -> bool noalloc {
+    if let Some(origin) = field(r, string.as_bytes("origin")) {
+        return origin == string.as_bytes(expected) && field_at(r, string.as_bytes("origin"), 1) ==
+            None
     }
     false
 }
 
 /// Returns an actual header field in its received order, including repetitions.
-pub fn header_at(r: Request, index: u64) -> Option[(View[Bytes], View[Bytes])] in r {
+pub fn header_at(r: Request, index: u64) -> Option[(View[Bytes], View[Bytes])] in r noalloc {
     if index >= r.head.count {
         return None
     }
@@ -484,7 +487,7 @@ pub fn relay_fields(r: Request, mut out: List[(Bytes, Bytes)]) {
     http_connection_fields.relay_fields(mut out, r.input, r.head)
 }
 
-pub fn field_at(r: Request, name: Bytes, index: u64) -> Option[View[Bytes]] in r {
+pub fn field_at(r: Request, name: Bytes, index: u64) -> Option[View[Bytes]] in r noalloc {
     if http1.equal_ascii(name, string.as_bytes("host")) {
         if index != 0 {
             return None
@@ -510,11 +513,11 @@ pub fn handler_deadline(r: Request) -> u64 {
     clamp_deadline(r.stop, r.deadline)
 }
 
-pub fn inline_body(r: Request) -> Option[View[Bytes]] in r {
+pub fn inline_body(r: Request) -> Option[View[Bytes]] in r noalloc {
     r.inline_body
 }
 
-pub fn upgrade_offer(r: Request, protocol: String) -> Result[u64, HandlerError] {
+pub fn upgrade_offer(r: Request, protocol: String) -> Result[u64, HandlerError] noalloc {
     let offered = string.as_bytes(protocol)
     if !r.meta.upgrade_requested || !http1.valid_upgrade_protocol(offered) {
         return Error(InvalidUpgrade)
@@ -530,7 +533,7 @@ pub fn upgrade_offer(r: Request, protocol: String) -> Result[u64, HandlerError] 
 }
 
 /// Admits a tunnel only on a CONNECT request. Returns the state limit as upgrade_offer does.
-pub fn tunnel_offer(r: Request) -> Result[u64, HandlerError] {
+pub fn tunnel_offer(r: Request) -> Result[u64, HandlerError] noalloc {
     if !r.meta.connect {
         return Error(InvalidUpgrade)
     }
@@ -561,7 +564,7 @@ pub fn connect_target(r: Request) -> Option[ConnectTarget] {
     }
 }
 
-pub fn handover_limits(r: Request) -> (u64, u64) {
+pub fn handover_limits(r: Request) -> (u64, u64) noalloc {
     (r.out_cap, r.state_max)
 }
 
@@ -605,7 +608,7 @@ pub opaque type DrainSignal: send {
     deadline: Latest[Option[u64]]
 }
 
-fn share_signal(signal: Option[DrainSignal]) -> Option[DrainSignal] {
+fn share_signal(signal: Option[DrainSignal]) -> Option[DrainSignal] noalloc {
     if let Some(s) = signal {
         Some(DrainSignal(deadline: latest.handle(s.deadline)))
     } else {
@@ -823,7 +826,7 @@ pub fn read_done(take permit: ReadPermit) waits {
     held.armed = false
 }
 
-fn body_fault(mut b: WireBody, status: u16) -> BodyError {
+fn body_fault(mut b: WireBody, status: u16) -> BodyError noalloc {
     let error = failure(status)
     b.fault = Some(error)
     error
@@ -836,7 +839,7 @@ type BodyPiece =
     | BodyDone
     | BodyFailed(BodyError)
 
-fn body_piece(mut b: WireBody, max: u64) -> BodyPiece {
+fn body_piece(mut b: WireBody, max: u64) -> BodyPiece noalloc {
     if let Some(e) = b.fault {
         return BodyFailed(e)
     }
@@ -901,8 +904,7 @@ fn refill_body(mut b: WireBody, max: u64, deadline: u64, timeout_status: u16) ->
     }
 }
 
-/// Appends decoded bytes within the caller-provided spare capacity. Returns
-/// zero at body EOF. Use a nonempty spare buffer for a read.
+/// Appends within spare capacity. Use a nonempty buffer. Zero means body EOF.
 pub fn read(mut b: Body, mut into: Bytes) -> Result[u64, BodyError] waits {
     let buffer = replace(mut into, list.new())
     if let Error(Closed(take refused)) = channel.send(b.requests, Read(take buffer)) {
@@ -973,8 +975,7 @@ fn pull_body(mut b: WireBody, mut into: Bytes) -> Result[u64, BodyError] waits {
     }
 }
 
-/// Appends the unread body under the route's effective body_max. An error
-/// leaves `out` at its entry length.
+/// Appends the unread body within the route's `body_max`. Errors preserve the length of `out`.
 pub fn read_body(mut b: Body, mut out: Bytes) -> Result[(), BodyError] waits {
     let from = list.len(out)
     let piece = order.min(8192, int.saturating_add(b.body_max, 1))
@@ -1042,7 +1043,7 @@ fn drain(mut b: WireBody, remaining: u64, deadline: u64) -> bool waits {
 pub type Outcome: send = Reply(Response) | Upgrade(upgrade.Spec) | Stream(stream.Spec)
 
 /// Builds a final handler reply with an empty body.
-pub fn empty_reply(status: u16, close: bool) -> Result[Outcome, HandlerError] {
+pub fn empty_reply(status: u16, close: bool) -> Result[Outcome, HandlerError] noalloc {
     Ok(Reply(response(status, b"", close)?))
 }
 
@@ -1057,9 +1058,9 @@ type Step =
     | CloseConnection(RequestEnd)
     | MoveSocket(u64, Handover)
 
-fn discard(take bytes_to_drop: Bytes) {}
+fn discard(take bytes_to_drop: Bytes) noalloc {}
 
-fn write_succeeded(r: Result[(), NetError]) -> bool {
+fn write_succeeded(r: Result[(), NetError]) -> bool noalloc {
     match r {
         Ok(()) => true,
         Error(_) => false
@@ -1680,7 +1681,7 @@ pub fn protocol_stop(notice: EstablishedNotice) -> Option[u64] {
     stop_deadline(notice.stop)
 }
 
-pub fn protocol_signal(notice: EstablishedNotice) -> Option[DrainSignal] {
+pub fn protocol_signal(notice: EstablishedNotice) -> Option[DrainSignal] noalloc {
     share_signal(notice.stop)
 }
 
@@ -1705,7 +1706,7 @@ pub opaque type StreamControl: send {
     stop: Option[DrainSignal]
 }
 
-pub fn stream_signal(control: Option[StreamControl]) -> Option[DrainSignal] {
+pub fn stream_signal(control: Option[StreamControl]) -> Option[DrainSignal] noalloc {
     if let Some(s) = control {
         share_signal(s.stop)
     } else {
@@ -1713,14 +1714,14 @@ pub fn stream_signal(control: Option[StreamControl]) -> Option[DrainSignal] {
     }
 }
 
-pub fn register_stream(control: StreamControl, take stop: stream.StopHandle) -> bool waits {
+pub fn register_stream(control: StreamControl, take stop: stream.StopHandle) -> bool waits noalloc {
     match channel.send(control.inbox, StreamReady(control.slot, control.generation, take stop)) {
         Ok(()) => true,
         Error(_) => false,
     }
 }
 
-pub fn upgrade_established(mut notice: EstablishedNotice) -> bool waits {
+pub fn upgrade_established(mut notice: EstablishedNotice) -> bool waits noalloc {
     if !notice.marked {
         if let Error(_) = channel.send(notice.inbox, Established(notice.slot, notice.generation)) {
             return false
@@ -1804,7 +1805,7 @@ fn retire_connection[R: send](take job: RetireConnection[R]) waits {
 
 fn ignore_retirement[R: send](take _context: R) {}
 
-fn no_connection_retirement[R: send](_context: R) -> bool {
+fn no_connection_retirement[R: send](_context: R) -> bool noalloc {
     false
 }
 
@@ -2265,7 +2266,7 @@ type SessionsJob: send {
     inbox: Sender[ConnectionSignal],
 }
 
-fn receive_exchanges(take job: SessionsJob) waits {
+fn receive_exchanges(take job: SessionsJob) waits noalloc {
     let SessionsJob(exchanges: take exchanges, inbox: take inbox) = take job
     while let Ok(take exchange) = channel.receive(exchanges) {
         let http_front.Exchange(peer, target: take exchange_target, stream: take stream,
@@ -2386,7 +2387,7 @@ resource type ServerTasks {
     }
 }
 
-fn refuse(mut slots: List[RefusalSlot], take socket: Socket, at: u64) {
+fn refuse(mut slots: List[RefusalSlot], take socket: Socket, at: u64) noalloc {
     for i in 0u64 .. list.len(slots) {
         if !slots[i].busy {
             let job = RefusalJob(socket: take socket, at)
@@ -2398,7 +2399,7 @@ fn refuse(mut slots: List[RefusalSlot], take socket: Socket, at: u64) {
     }
 }
 
-fn bytes_for_connection(cfg: Config) -> u64 {
+fn bytes_for_connection(cfg: Config) -> u64 noalloc {
     let input = cfg.head_max + cfg.pipeline_max + cfg.body_inline
     // List carriers are inline. MEM-24 rounds their allocations to 8.
     let read_bytes = (input + 7) / 8 * 8
@@ -2414,7 +2415,7 @@ fn bytes_for_connection(cfg: Config) -> u64 {
 /// to the caller when it transfers them. Kernel socket memory has its own account.
 pub fn supervisor_bytes(cfg: Config, router_size: u64, retirement_slot: u64, listeners: u64,
     state_bytes: u64, state_size: u64, stream_context: u64, upgrade_retained: u64,
-    upgrade_limit: Option[u64], stream_group: Option[u64]) -> Option[u64] {
+    upgrade_limit: Option[u64], stream_group: Option[u64]) -> Option[u64] noalloc {
     if !valid_config(cfg) {
         return None
     }
@@ -2464,7 +2465,7 @@ pub fn supervisor_bytes(cfg: Config, router_size: u64, retirement_slot: u64, lis
     Some(total)
 }
 
-fn valid_config(cfg: Config) -> bool {
+fn valid_config(cfg: Config) -> bool noalloc {
     let valid_head = cfg.head_max > 0 && cfg.head_max <= http1.HEAD_MAX && cfg.fields_max <= 64 &&
         cfg.inbox_cap > 0
     let valid_stream = cfg.streams_max == 0 || cfg.heartbeat_ms > 0
@@ -2477,7 +2478,7 @@ fn valid_config(cfg: Config) -> bool {
         18446744073709551608
 }
 
-fn source_key(ip: Ip) -> (u64, u64, u64) {
+fn source_key(ip: Ip) -> (u64, u64, u64) noalloc {
     if let Some(bits) = net.v4_bits(ip) {
         return (4u64, 0u64, int.widen(bits))
     }
@@ -2489,7 +2490,7 @@ fn source_key(ip: Ip) -> (u64, u64, u64) {
     }
 }
 
-fn promotion_slot(slots: List[Option[PromotedSlot]], start: u64, end: u64) -> u64 {
+fn promotion_slot(slots: List[Option[PromotedSlot]], start: u64, end: u64) -> u64 noalloc {
     for i in start .. end {
         if let None = slots[i] {
             return i
@@ -2697,7 +2698,7 @@ fn close_admission(mut group: ServerTasks) waits {
     }
 }
 
-fn has_sockets(group: ServerTasks) -> bool {
+fn has_sockets(group: ServerTasks) -> bool noalloc {
     for current in group.connections {
         if let Some(_) = current {
             return true
@@ -2711,7 +2712,7 @@ fn has_sockets(group: ServerTasks) -> bool {
     false
 }
 
-fn discard_socket(take socket: Socket) {}
+fn discard_socket(take socket: Socket) noalloc {}
 
 fn accept_on(mut acceptors: List[Task[()]], take listeners: List[Listener], c: Clock, tasks: Tasks,
     inbox: Sender[ConnectionSignal]) {
@@ -2867,13 +2868,13 @@ pub type ConnectionLifecycle[S: send, R: send] {
     retire: fn(take R) waits
 }
 
-fn request_complete[S: send](_state: S, _end: RequestEnd) {}
+fn request_complete[S: send](_state: S, _end: RequestEnd) noalloc {}
 
-fn no_stream[R: send](_retirement: Option[R]) -> Option[()] {
+fn no_stream[R: send](_retirement: Option[R]) -> Option[()] noalloc {
     None
 }
 
-pub fn promotion_defaults[S: send, R: send](state_bytes: u64) -> ConnectionLifecycle[S, R] {
+pub fn promotion_defaults[S: send, R: send](state_bytes: u64) -> ConnectionLifecycle[S, R] noalloc {
     ConnectionLifecycle(state_bytes, stream_bytes: 0, request_done: request_complete,
         needs_retirement: no_connection_retirement, retire: ignore_retirement)
 }
@@ -3348,7 +3349,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
 /// Selects a request body boundary from the already parsed Head. No allocation.
 /// HTTP-4 refuses ambiguous framing before interpreting any body bytes.
 /// Ex: `http.framing(bytes, view h, 1048576)`.
-pub fn framing(b: Bytes, h: View[http1.Head], body_max: u64) -> Result[Framing, BodyError] {
+pub fn framing(b: Bytes, h: View[http1.Head], body_max: u64) -> Result[Framing, BodyError] noalloc {
     http_connection_fields.frame_fields(b, h, http_connection_fields.collect_framing(b, h),
         body_max)
 }
@@ -3356,7 +3357,7 @@ pub fn framing(b: Bytes, h: View[http1.Head], body_max: u64) -> Result[Framing, 
 /// RFC 9112 §6.3 response framing. Bodiless responses pass hypothetical
 /// length metadata through untouched. Only chunked transfer coding is decoded.
 pub fn response_framing(b: Bytes, h: View[http1.Head], head_request: bool, body_max: u64) -> Result[
-    Framing, BodyError] {
+    Framing, BodyError] noalloc {
     if head_request || h.status == 204 || h.status == 304 || h.status < 200 {
         return Ok(Empty)
     }
@@ -3384,7 +3385,7 @@ pub type BodyProgress: key = More | Data(http1.Span) | Done | Failed(BodyError)
 /// Starts a fixed-storage body decoder after framing succeeds. Head is read only here; trailers
 /// never change it and share head_max bytes with it (more is 431). All errors permanently latch
 /// close. Ex: `let mut d = http.decoder(frame, h, body_max, head_max)`.
-pub fn decoder(frame: Framing, h: http1.Head, body_max: u64, head_max: u64) -> Decoder {
+pub fn decoder(frame: Framing, h: http1.Head, body_max: u64, head_max: u64) -> Decoder noalloc {
     let mut d = Decoder(state: Finished, used: 0, decoded: 0, remaining: 0, body_max, size: 0,
         digits: 0, line_bytes: 0, trailer_bytes: h.end, head_max, trailer_fields: h.count,
         error: failure(400))
@@ -3406,9 +3407,8 @@ pub fn decoder(frame: Framing, h: http1.Head, body_max: u64, head_max: u64) -> D
     d
 }
 
-/// Returns the number of consecutive payload bytes allowed by the decoder.
-/// None indicates framing or completion. A zero window requires EOF.
-pub fn body_payload(d: Decoder) -> Option[u64] {
+/// Returns the payload window. None means framing or completion. Zero means EOF is required.
+pub fn body_payload(d: Decoder) -> Option[u64] noalloc {
     match d.state {
         Fixed => Some(d.remaining),
         ChunkData => Some(d.remaining),
@@ -3418,7 +3418,7 @@ pub fn body_payload(d: Decoder) -> Option[u64] {
 }
 
 /// Accounts for payload read directly into output, within the current window.
-pub fn advance_body_payload(mut d: Decoder, n: u64) {
+pub fn advance_body_payload(mut d: Decoder, n: u64) noalloc {
     d.decoded += n
     if d.state != UntilEof {
         d.remaining -= n
@@ -3437,14 +3437,14 @@ pub fn advance_body_payload(mut d: Decoder, n: u64) {
 /// Pass its unconsumed suffix to the next call. More needs more network bytes;
 /// Done leaves the pipelined tail untouched. Data is a view into this input.
 /// Ex: `http.decode(mut d, input)`.
-pub fn decode(mut d: Decoder, b: Bytes) -> BodyProgress {
+pub fn decode(mut d: Decoder, b: Bytes) -> BodyProgress noalloc {
     http1.decode_body(mut d, b)
 }
 
 /// End of input finishes a close-delimited body. A short Content-Length
 /// body or unfinished chunk framing permanently closes the connection.
 /// Ex: `http.body_eof(mut d)`.
-pub fn body_eof(mut d: Decoder) -> Result[(), BodyError] {
+pub fn body_eof(mut d: Decoder) -> Result[(), BodyError] noalloc {
     if d.state == Finished || d.state == UntilEof {
         d.state = Finished
         return Ok(())

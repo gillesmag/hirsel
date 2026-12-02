@@ -28,20 +28,20 @@ pub opaque type CookieWriter {
     started: bool
 }
 
-fn span(start: u64, end: u64) -> http1.Span {
+fn span(start: u64, end: u64) -> http1.Span noalloc {
     http1.Span(start, end)
 }
 
-fn width(s: http1.Span) -> u64 {
+fn width(s: http1.Span) -> u64 noalloc {
     s.end - s.start
 }
 
-fn cookie_octet(b: u8) -> bool {
+fn cookie_octet(b: u8) -> bool noalloc {
     b == 33 || (b >= 35 && b <= 43) || (b >= 45 && b <= 58) || (b >= 60 && b <= 91) || (b >= 93 &&
         b <= 126)
 }
 
-fn valid_name(data: Bytes, s: http1.Span) -> bool {
+fn valid_name(data: Bytes, s: http1.Span) -> bool noalloc {
     if s.end <= s.start {
         return false
     }
@@ -53,7 +53,7 @@ fn valid_name(data: Bytes, s: http1.Span) -> bool {
     true
 }
 
-fn valid_value(data: Bytes, s: http1.Span) -> bool {
+fn valid_value(data: Bytes, s: http1.Span) -> bool noalloc {
     let mut start = s.start
     let mut end = s.end
     if end - start >= 2 && data[start] == b'"' {
@@ -71,7 +71,7 @@ fn valid_value(data: Bytes, s: http1.Span) -> bool {
     true
 }
 
-fn trim(data: Bytes, start: u64, end: u64) -> http1.Span {
+fn trim(data: Bytes, start: u64, end: u64) -> http1.Span noalloc {
     let mut lo = start
     let mut hi = end
     while lo < hi && (data[lo] == b' ' || data[lo] == 9) {
@@ -83,7 +83,7 @@ fn trim(data: Bytes, start: u64, end: u64) -> http1.Span {
     span(lo, hi)
 }
 
-fn pair_at(data: Bytes, piece: http1.Span, trim_name: bool) -> Result[Pair, Error] {
+fn pair_at(data: Bytes, piece: http1.Span, trim_name: bool) -> Result[Pair, Error] noalloc {
     let Some(eq) = list.find_byte(data, piece.start, piece.end, b'=') else {
         return Error(Invalid(piece.start))
     }
@@ -102,7 +102,7 @@ fn pair_at(data: Bytes, piece: http1.Span, trim_name: bool) -> Result[Pair, Erro
     Ok(Pair(name, value))
 }
 
-fn next_piece(data: Bytes, at: u64) -> (http1.Span, u64) {
+fn next_piece(data: Bytes, at: u64) -> (http1.Span, u64) noalloc {
     let n = list.len(data)
     let end = match list.find_byte(data, at, n, b';') {
         Some(i) => i,
@@ -150,7 +150,7 @@ pub fn parse_cookie(mut out: List[Pair], data: Bytes, max_pairs: u64) -> Result[
     Ok(())
 }
 
-fn text_at(data: Bytes, s: http1.Span, text: Bytes) -> bool {
+fn text_at(data: Bytes, s: http1.Span, text: Bytes) -> bool noalloc {
     if width(s) != list.len(text) {
         return false
     }
@@ -162,7 +162,7 @@ fn text_at(data: Bytes, s: http1.Span, text: Bytes) -> bool {
     true
 }
 
-fn parse_max_age(data: Bytes, s: http1.Span) -> Option[i64] {
+fn parse_max_age(data: Bytes, s: http1.Span) -> Option[i64] noalloc {
     let mut at = s.start
     let negative = at < s.end && data[at] == b'-'
     if negative {
@@ -190,7 +190,7 @@ fn parse_max_age(data: Bytes, s: http1.Span) -> Option[i64] {
     })
 }
 
-fn valid_domain(data: Bytes, s: http1.Span) -> bool {
+fn valid_domain(data: Bytes, s: http1.Span) -> bool noalloc {
     let mut label_len: u64 = 0
     let mut ends_in_hyphen = false
     for i in s.start .. s.end {
@@ -212,7 +212,7 @@ fn valid_domain(data: Bytes, s: http1.Span) -> bool {
     label_len != 0 && !ends_in_hyphen
 }
 
-fn valid_path(data: Bytes, s: http1.Span) -> bool {
+fn valid_path(data: Bytes, s: http1.Span) -> bool noalloc {
     if width(s) == 0 || data[s.start] != b'/' {
         return false
     }
@@ -225,12 +225,12 @@ fn valid_path(data: Bytes, s: http1.Span) -> bool {
     true
 }
 
-fn date_delimiter(b: u8) -> bool {
+fn date_delimiter(b: u8) -> bool noalloc {
     b == 9 || (b >= 32 && b <= 47) || (b >= 59 && b <= 64) || (b >= 91 && b <= 96) || (b >= 123 &&
         b <= 126)
 }
 
-fn date_number(data: Bytes, token: http1.Span, min: u64, max: u64) -> Option[u16] {
+fn date_number(data: Bytes, token: http1.Span, min: u64, max: u64) -> Option[u16] noalloc {
     let mut end = token.start
     while end < token.end && int.is_ascii_digit(data[end]) {
         end += 1
@@ -245,7 +245,7 @@ fn date_number(data: Bytes, token: http1.Span, min: u64, max: u64) -> Option[u16
     }
 }
 
-fn date_clock(data: Bytes, token: http1.Span) -> Option[(u8, u8, u8)] {
+fn date_clock(data: Bytes, token: http1.Span) -> Option[(u8, u8, u8)] noalloc {
     let Some(a) = list.find_byte(data, token.start, token.end, b':') else {
         return None
     }
@@ -269,7 +269,7 @@ fn date_clock(data: Bytes, token: http1.Span) -> Option[(u8, u8, u8)] {
     Some((int.narrow(hour), int.narrow(minute), int.narrow(second)))
 }
 
-fn date_month(data: Bytes, token: http1.Span) -> Option[u8] {
+fn date_month(data: Bytes, token: http1.Span) -> Option[u8] noalloc {
     if width(token) < 3 {
         return None
     }
@@ -284,7 +284,7 @@ fn date_month(data: Bytes, token: http1.Span) -> Option[u8] {
 }
 
 // RFC 6265 §5.1.1 recognizes the first token of each kind in any order.
-fn cookie_date(data: Bytes, field: http1.Span) -> Option[time.Timestamp] {
+fn cookie_date(data: Bytes, field: http1.Span) -> Option[time.Timestamp] noalloc {
     let mut clock: Option[(u8, u8, u8)] = None
     let mut day: Option[u16] = None
     let mut month: Option[u8] = None
@@ -357,7 +357,7 @@ fn cookie_date(data: Bytes, field: http1.Span) -> Option[time.Timestamp] {
 /// Max-Age attributes are ignored. Recognized attributes are case-insensitive.
 /// Spans refer to data. Fails: Invalid(i) for a malformed name/value pair.
 /// Alloc: nothing. Cost: O(len).
-pub fn parse_set_cookie(data: Bytes) -> Result[SetCookie, Error] {
+pub fn parse_set_cookie(data: Bytes) -> Result[SetCookie, Error] noalloc {
     let n = list.len(data)
     let (first, first_next) = next_piece(data, 0)
     let pair = pair_at(data, first, true)?
@@ -412,11 +412,11 @@ pub fn parse_set_cookie(data: Bytes) -> Result[SetCookie, Error] {
 }
 
 /// Fresh Cookie field writer state.
-pub fn cookie_writer() -> CookieWriter {
+pub fn cookie_writer() -> CookieWriter noalloc {
     CookieWriter(started: false)
 }
 
-fn validate_pair(name: Bytes, value: Bytes) -> Result[(), Error] {
+fn validate_pair(name: Bytes, value: Bytes) -> Result[(), Error] noalloc {
     if !valid_name(name, span(0, list.len(name))) {
         return Error(Invalid(0))
     }

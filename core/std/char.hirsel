@@ -4,7 +4,7 @@
 // collide. A char is plain, 4 bytes, key + ordered.
 /// 'a'..='z' mapped to 'A'..='Z'; every other scalar unchanged. Cost: O(1).
 /// Ex: `string.push_char(mut out, char.to_ascii_upper(c))`
-pub fn to_ascii_upper(c: char) -> char {
+pub fn to_ascii_upper(c: char) -> char noalloc {
     if c >= 'a' && c <= 'z' {
         option.unwrap(char.from_u32(char.to_u32(c) - 32))
     } else {
@@ -14,7 +14,7 @@ pub fn to_ascii_upper(c: char) -> char {
 
 /// 'A'..='Z' mapped to 'a'..='z'; every other scalar unchanged. Cost: O(1).
 /// Ex: `string.push_char(mut out, char.to_ascii_lower(c))`
-pub fn to_ascii_lower(c: char) -> char {
+pub fn to_ascii_lower(c: char) -> char noalloc {
     if c >= 'A' && c <= 'Z' {
         option.unwrap(char.from_u32(char.to_u32(c) + 32))
     } else {
@@ -23,21 +23,21 @@ pub fn to_ascii_lower(c: char) -> char {
 }
 
 /// Whether c is '0'..='9' (Rust is_ascii_digit). Cost: O(1). Ex: `char.is_ascii_digit('7')` is true
-pub fn is_ascii_digit(c: char) -> bool {
+pub fn is_ascii_digit(c: char) -> bool noalloc {
     let v = char.to_u32(c)
     v < 128 && int.is_ascii_digit(int.narrow(v))
 }
 
 /// Whether c is 'A'..='Z' or 'a'..='z' (Rust is_ascii_alphabetic). Cost: O(1).
 /// Ex: `char.is_ascii_alpha('é')` is false
-pub fn is_ascii_alpha(c: char) -> bool {
+pub fn is_ascii_alpha(c: char) -> bool noalloc {
     let v = char.to_u32(c)
     v < 128 && int.is_ascii_alpha(int.narrow(v))
 }
 
 /// Whether c is space, tab, line feed, form feed or carriage return; U+000B is not
 /// (Rust is_ascii_whitespace, the WhatWG set). Cost: O(1). Ex: `char.is_ascii_whitespace('\t')` is true
-pub fn is_ascii_whitespace(c: char) -> bool {
+pub fn is_ascii_whitespace(c: char) -> bool noalloc {
     c == ' ' || c == '\t' || c == '\n' || c == '\r' || char.to_u32(c) == 0x0C
 }
 
@@ -45,7 +45,7 @@ pub fn is_ascii_whitespace(c: char) -> bool {
 /// 'A'..'Z' for 10 to 35 (Rust char::to_digit). Fails: Fail when base is outside 2..=36.
 /// Cost: O(1).
 /// Ex: `char.digit('f', 16)` is Some(15)
-pub fn digit(c: char, base: u32) -> Option[u32] {
+pub fn digit(c: char, base: u32) -> Option[u32] noalloc {
     assert(base >= 2)
     assert(base <= 36)
     let byte: Option[u8] = int.try_narrow(char.to_u32(c))
@@ -91,7 +91,7 @@ pub type Category: key =
     | Cn
 
 // The low five bits are the category; the high three hold derived properties.
-fn prop(code: u32) -> u8 {
+fn prop(code: u32) -> u8 noalloc {
     if code < 0x80 {
         return prop_ascii(code)
     }
@@ -106,7 +106,7 @@ fn prop(code: u32) -> u8 {
 
 /// The Unicode General_Category of c. Fails: no operation-specific failure. Alloc: nothing.
 /// Cost: O(1). Ex: `char.category('½')` is No.
-pub fn category(c: char) -> Category {
+pub fn category(c: char) -> Category noalloc {
     match prop(char.to_u32(c)) & 31 {
         0 => Lu,
         1 => Ll,
@@ -142,7 +142,7 @@ pub fn category(c: char) -> Category {
 
 /// Whether c has the Unicode Alphabetic property. Fails: no operation-specific failure.
 /// Alloc: nothing. Cost: O(1). Ex: `char.is_alphabetic('Ⅷ')` is true.
-pub fn is_alphabetic(c: char) -> bool {
+pub fn is_alphabetic(c: char) -> bool noalloc {
     let code = char.to_u32(c)
     if code < 0x80 {
         int.is_ascii_alpha(int.truncate(code))
@@ -153,7 +153,7 @@ pub fn is_alphabetic(c: char) -> bool {
 
 /// Whether c has a Unicode letter category (Lu through Lo). Fails: no operation-specific failure.
 /// Alloc: nothing. Cost: O(1). Ex: `char.is_letter('Ⅷ')` is false.
-pub fn is_letter(c: char) -> bool {
+pub fn is_letter(c: char) -> bool noalloc {
     let code = char.to_u32(c)
     if code < 0x80 {
         int.is_ascii_alpha(int.truncate(code))
@@ -164,7 +164,7 @@ pub fn is_letter(c: char) -> bool {
 
 /// Whether c has a Unicode number category (Nd, Nl or No). Fails: no operation-specific failure.
 /// Alloc: nothing. Cost: O(1). Ex: `char.is_numeric('½')` is true.
-pub fn is_numeric(c: char) -> bool {
+pub fn is_numeric(c: char) -> bool noalloc {
     let code = char.to_u32(c)
     if code < 0x80 {
         int.is_ascii_digit(int.truncate(code))
@@ -175,7 +175,7 @@ pub fn is_numeric(c: char) -> bool {
 
 /// Whether c is a Unicode decimal digit (Nd). Fails: no operation-specific failure.
 /// Alloc: nothing. Cost: O(1). Ex: `char.is_decimal('٠')` is true.
-pub fn is_decimal(c: char) -> bool {
+pub fn is_decimal(c: char) -> bool noalloc {
     let code = char.to_u32(c)
     if code < 0x80 {
         int.is_ascii_digit(int.truncate(code))
@@ -187,7 +187,7 @@ pub fn is_decimal(c: char) -> bool {
 /// Whether c has the Unicode Alphabetic property or a number category.
 /// Fails: no operation-specific failure. Alloc: nothing. Cost: O(1).
 /// Ex: `char.is_alphanumeric('½')` is true.
-pub fn is_alphanumeric(c: char) -> bool {
+pub fn is_alphanumeric(c: char) -> bool noalloc {
     let code = char.to_u32(c)
     if code < 0x80 {
         int.is_ascii_alpha(int.truncate(code)) || int.is_ascii_digit(int.truncate(code))
@@ -199,7 +199,7 @@ pub fn is_alphanumeric(c: char) -> bool {
 
 /// Whether c has the Unicode White_Space property. Fails: no operation-specific failure.
 /// Alloc: nothing. Cost: O(1). Ex: `char.is_whitespace('\u{b}')` is true.
-pub fn is_whitespace(c: char) -> bool {
+pub fn is_whitespace(c: char) -> bool noalloc {
     let code = char.to_u32(c)
     if code < 0x80 {
         return (code >= 9 && code <= 13) || code == 0x20
@@ -210,7 +210,7 @@ pub fn is_whitespace(c: char) -> bool {
 
 /// Whether c has the Unicode Uppercase property. Fails: no operation-specific failure.
 /// Alloc: nothing. Cost: O(1). Ex: `char.is_uppercase('Ⅷ')` is true.
-pub fn is_uppercase(c: char) -> bool {
+pub fn is_uppercase(c: char) -> bool noalloc {
     let code = char.to_u32(c)
     if code < 0x80 {
         code >= 0x41 && code <= 0x5a
@@ -221,7 +221,7 @@ pub fn is_uppercase(c: char) -> bool {
 
 /// Whether c has the Unicode Lowercase property. Fails: no operation-specific failure.
 /// Alloc: nothing. Cost: O(1). Ex: `char.is_lowercase('ª')` is true.
-pub fn is_lowercase(c: char) -> bool {
+pub fn is_lowercase(c: char) -> bool noalloc {
     let code = char.to_u32(c)
     if code < 0x80 {
         code >= 0x61 && code <= 0x7a
@@ -923,7 +923,7 @@ const PROP_S2: Inline[u64, 1713] =[0x0505050505050505, 0x0505050505050505, 0x050
     0xa3a3a3a3a3a3a3a3, 0xa3a3a3a3a3a3a3a3, 0xa1a1a1a1a1a1a1a1, 0x1c1c60601414a3a1,
     0xa1a1a1a1a1a1a1a1, 0xa1a1a1a1a1a1a1a1]
 
-fn prop_ascii(code: u32) -> u8 {
+fn prop_ascii(code: u32) -> u8 noalloc {
     if code < 0x20 {
         return 25
     }
@@ -1011,7 +1011,7 @@ fn prop_ascii(code: u32) -> u8 {
     25
 }
 
-fn prop_high(code: u32) -> u8 {
+fn prop_high(code: u32) -> u8 noalloc {
     if code < 0x2a6e0 {
         return 36
     }

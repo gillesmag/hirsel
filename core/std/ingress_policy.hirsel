@@ -1,6 +1,6 @@
 // Trusted ingress policy: which peer may name a request's source, and the source key
 // admission uses. Independent of Net authority; `wsock` and `http` apply it.
-fn normalize(ip: Ip) -> Ip {
+fn normalize(ip: Ip) -> Ip noalloc {
     match ip {
         V6(0, 0, 0, 0, 0, 0xffff, hi, lo) => V4(int.truncate(hi >> 8), int.truncate(hi),
             int.truncate(lo >> 8), int.truncate(lo)),
@@ -8,12 +8,12 @@ fn normalize(ip: Ip) -> Ip {
     }
 }
 
-pub fn parse_ip(s: String) -> Option[Ip] {
+pub fn parse_ip(s: String) -> Option[Ip] noalloc {
     literal(string.as_bytes(s))
 }
 
 /// Parses a trusted prefix using ingress's canonical spelling and mapped-IP policy.
-pub fn parse_prefix(s: String) -> Option[net.Prefix] {
+pub fn parse_prefix(s: String) -> Option[net.Prefix] noalloc {
     let Some((address, _)) = string.split_once(s, "/") else {
         return None
     }
@@ -30,13 +30,13 @@ pub fn parse_prefix(s: String) -> Option[net.Prefix] {
     net.prefix(ip, bits)
 }
 
-fn literal(b: Bytes) -> Option[Ip] {
+fn literal(b: Bytes) -> Option[Ip] noalloc {
     let ip = net.parse_canonical_ip(b)?
     Some(normalize(ip))
 }
 
 /// Tests the ingress prefixes against the peer and its IPv4-mapped equivalent.
-pub fn trusted(peer: Ip, ingress: List[net.Prefix]) -> bool {
+pub fn trusted(peer: Ip, ingress: List[net.Prefix]) -> bool noalloc {
     for p in ingress {
         if net.contains(p, peer) || net.contains(p, normalize(peer)) {
             return true
@@ -45,7 +45,7 @@ pub fn trusted(peer: Ip, ingress: List[net.Prefix]) -> bool {
     false
 }
 
-fn forwarded_source(b: Bytes, h: http1.Head) -> Result[Ip, u16] {
+fn forwarded_source(b: Bytes, h: http1.Head) -> Result[Ip, u16] noalloc {
     let mut value: Option[http1.Span] = None
     for i in 0u64 .. h.count {
         let f = h.fields[i]
@@ -69,7 +69,7 @@ fn forwarded_source(b: Bytes, h: http1.Head) -> Result[Ip, u16] {
 
 /// Source key from a head the caller has already parsed. Error is HTTP 400.
 pub fn source_for_head(b: Bytes, h: http1.Head, peer: Ip, ingress: List[net.Prefix]) -> Result[Ip,
-    u16] {
+    u16] noalloc {
     if trusted(peer, ingress) {
         forwarded_source(b, h)
     } else {
@@ -80,7 +80,7 @@ pub fn source_for_head(b: Bytes, h: http1.Head, peer: Ip, ingress: List[net.Pref
 /// Source key for a complete HTTP request. Trusted ingress must supply one
 /// canonical XFF literal; other peers' XFF is ignored. Error is HTTP 400.
 /// O(head + ingress prefixes), no allocation. Ex: `ingress_policy.source(b, peer, ingress)`.
-pub fn source(b: Bytes, peer: Ip, ingress: List[net.Prefix]) -> Result[Ip, u16] {
+pub fn source(b: Bytes, peer: Ip, ingress: List[net.Prefix]) -> Result[Ip, u16] noalloc {
     if !trusted(peer, ingress) {
         return Ok(normalize(peer))
     }

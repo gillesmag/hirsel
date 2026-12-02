@@ -2,14 +2,14 @@
 /// A fault at a byte offset in the input, or a refused growth of the output string.
 pub type Error = Invalid(u64)
 
-fn component_fault(c: String) -> Option[u64] {
+fn component_fault(c: String) -> Option[u64] noalloc {
     if c == "" || c == "." || c == ".." {
         return Some(0)
     }
     string.find(c, 0, "\0")
 }
 
-fn first_fault(p: String) -> Option[u64] {
+fn first_fault(p: String) -> Option[u64] noalloc {
     let mut at: u64 = 0
     while let Some((part, next)) = string.next_split(p, at, "/") {
         if let Some(i) = component_fault(part) {
@@ -22,14 +22,14 @@ fn first_fault(p: String) -> Option[u64] {
 
 /// Whether p is a valid path relative to a Dir. Fails: never. Alloc: nothing. Cost: O(len).
 /// Ex: `if !std.path.is_valid(key) { return Error(BadRequest) }`
-pub fn is_valid(p: String) -> bool {
+pub fn is_valid(p: String) -> bool noalloc {
     first_fault(p) == None
 }
 
 /// Checks p and identifies its first fault. Fails: Invalid at the start of an empty, `.`
 /// or `..` component or at a NUL byte. An empty p gives Invalid(0).
 /// Alloc: nothing. Cost: O(len). Ex: `std.path.check(key)?`
-pub fn check(p: String) -> Result[(), Error] {
+pub fn check(p: String) -> Result[(), Error] noalloc {
     match first_fault(p) {
         Some(i) => Error(Invalid(i)),
         None => Ok(()),
@@ -39,7 +39,7 @@ pub fn check(p: String) -> Result[(), Error] {
 /// Whether c is one valid component, as required by host.mkdtemp. It must be nonempty,
 /// differ from `.` and `..`, and be free of slash and NUL.
 /// Fails: never. Alloc: nothing. Cost: O(len). Ex: `std.path.is_name(upload)`
-pub fn is_name(c: String) -> bool {
+pub fn is_name(c: String) -> bool noalloc {
     string.find(c, 0, "/") == None && component_fault(c) == None
 }
 
@@ -63,7 +63,7 @@ pub fn join(mut out: String, p: String) -> Result[(), Error] {
     Ok(())
 }
 
-fn name_parts(base: String) -> Option[(View[String], View[String])] in base {
+fn name_parts(base: String) -> Option[(View[String], View[String])] in base noalloc {
     let Some((head, ext)) = string.rsplit_once(base, ".") else {
         return None
     }
@@ -76,7 +76,7 @@ fn name_parts(base: String) -> Option[(View[String], View[String])] in base {
 /// The bytes before the last slash, or None if p has no slash.
 /// Fails: never. View: anchored to p. Alloc: nothing. Cost: O(len) worst case.
 /// Ex: `std.path.parent("a/b/c")` gives `a/b`. `c` has no parent.
-pub fn parent(p: String) -> Option[View[String]] in p {
+pub fn parent(p: String) -> Option[View[String]] in p noalloc {
     match string.rsplit_once(p, "/") {
         Some((head, _)) => Some(head),
         None => None,
@@ -86,7 +86,7 @@ pub fn parent(p: String) -> Option[View[String]] in p {
 /// The bytes after the last slash, or all of p if it has no slash.
 /// Fails: never. View: anchored to p. Alloc: nothing. Cost: O(len) worst case.
 /// Ex: `std.path.name("a/b.txt")` gives `b.txt`.
-pub fn name(p: String) -> View[String] in p {
+pub fn name(p: String) -> View[String] in p noalloc {
     match string.rsplit_once(p, "/") {
         Some((_, base)) => base,
         None => string.slice(p, 0, string.byte_len(p)),
@@ -97,7 +97,7 @@ pub fn name(p: String) -> View[String] in p {
 /// dot begins the name. Fails: never. View: anchored to p. Alloc: nothing. Cost: O(len) worst case.
 /// Ex: `a.tar.gz` gives `gz`, `.bashrc` gives None, `a.` gives an empty view, and
 /// `.config.toml` gives `toml`.
-pub fn extension(p: String) -> Option[View[String]] in p {
+pub fn extension(p: String) -> Option[View[String]] in p noalloc {
     match name_parts(name(p)) {
         Some((_, ext)) => Some(ext),
         None => None,
@@ -107,7 +107,7 @@ pub fn extension(p: String) -> Option[View[String]] in p {
 /// The name without its final dot and extension, or the whole name if extension gives None.
 /// Fails: never. View: anchored to p. Alloc: nothing. Cost: O(len) worst case.
 /// Ex: `a.tar.gz` gives `a.tar`, `.bashrc` gives `.bashrc`, and `a.` gives `a`.
-pub fn stem(p: String) -> View[String] in p {
+pub fn stem(p: String) -> View[String] in p noalloc {
     let base = name(p)
     match name_parts(base) {
         Some((head, _)) => head,
@@ -119,7 +119,7 @@ pub fn stem(p: String) -> View[String] in p {
 /// component prefix differs or p equals base.
 /// Fails: never. View: anchored to p. Alloc: nothing. Cost: O(len base).
 /// Ex: `std.path.strip_base("a/b/c", "a")` gives `b/c`, and stripping `a` from `ab/c` gives None.
-pub fn strip_base(p: String, base: String) -> Option[View[String]] in p {
+pub fn strip_base(p: String, base: String) -> Option[View[String]] in p noalloc {
     let at = string.byte_len(base)
     let end = string.byte_len(p)
     if at < end && string.as_bytes(p)[at] == b'/' && string.starts_with(p, base) {

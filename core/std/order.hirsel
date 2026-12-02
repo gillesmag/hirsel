@@ -3,7 +3,7 @@
 // bool, char, (), String, Text, and tuples, Option, Result, List and FixedSpan of
 // ordered types), so integers and strings need no comparison of their own.
 /// The smaller of a and b; a when equal. Cost: O(1). Ex: `std.order.min(n, 64)`
-pub fn min[T: ordered + plain](a: T, b: T) -> T {
+pub fn min[T: ordered + plain](a: T, b: T) -> T noalloc {
     if b < a {
         b
     } else {
@@ -12,7 +12,7 @@ pub fn min[T: ordered + plain](a: T, b: T) -> T {
 }
 
 /// The larger of a and b; b when equal. Cost: O(1). Ex: `std.order.max(width, 4)`
-pub fn max[T: ordered + plain](a: T, b: T) -> T {
+pub fn max[T: ordered + plain](a: T, b: T) -> T noalloc {
     if b < a {
         a
     } else {
@@ -22,7 +22,7 @@ pub fn max[T: ordered + plain](a: T, b: T) -> T {
 
 /// Reverses Less and Greater; Equal stays Equal. Alloc: nothing. Cost: O(1).
 /// Ex: `std.order.reverse(std.order.compare(a, b))`
-pub fn reverse(o: Order) -> Order {
+pub fn reverse(o: Order) -> Order noalloc {
     match o {
         Less => Greater,
         Equal => Equal,
@@ -33,7 +33,7 @@ pub fn reverse(o: Order) -> Order {
 /// Uses b only when a is Equal, for lexicographic comparisons. Both arguments are
 /// evaluated before the call. Alloc: nothing. Cost: O(1).
 /// Ex: `std.order.then(std.order.compare(a.key, b.key), std.order.compare(a.id, b.id))`
-pub fn then(a: Order, b: Order) -> Order {
+pub fn then(a: Order, b: Order) -> Order noalloc {
     match a {
         Equal => b,
         _ => a,
@@ -43,7 +43,7 @@ pub fn then(a: Order, b: Order) -> Order {
 /// Bounds x to [lo, hi]. Fails with Fail if lo > hi.
 /// Alloc: nothing. Cost: at most three ordered comparisons.
 /// Ex: `order.clamp(n, 1, 64)`
-pub fn clamp[T: ordered + plain](x: T, lo: T, hi: T) -> T {
+pub fn clamp[T: ordered + plain](x: T, lo: T, hi: T) -> T noalloc {
     assert(hi >= lo)
     if x < lo {
         lo

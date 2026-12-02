@@ -1,8 +1,8 @@
 // Module `rc` (MEM-14, MEM-16).
 pub fn new[T: shareable](take x: T) -> Rc[T]
 
-pub fn share[T: shareable](h: Rc[T]) -> Rc[T]
+pub fn share[T: shareable](h: Rc[T]) -> Rc[T] noalloc
 
-pub fn try_unwrap[T: shareable](take h: Rc[T]) -> Result[T, Rc[T]]
+pub fn try_unwrap[T: shareable](take h: Rc[T]) -> Result[T, Rc[T]] noalloc
 
 pub fn with_unique[T: shareable, R](mut h: Rc[T], f: scoped fn(mut T) -> R) -> Option[R]

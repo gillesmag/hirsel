@@ -34,7 +34,7 @@ pub fn push[T: ordered](mut h: Heap[T], take x: T) {
 
 // A caller that constructed into spare space already published the last slot.
 // If the item belongs there, no copy of it has been made.
-fn prepare_push[T: ordered](h: Heap[T], i: u64) {
+fn prepare_push[T: ordered](h: Heap[T], i: u64) noalloc {
     slots_unmark_spare(h.items, i)
 }
 
@@ -90,9 +90,9 @@ pub fn pop[T: ordered](mut h: Heap[T]) -> Option[T] {
 
 // These operate on List's allocation while its live set contains a hole.
 // Views, clones and cleanup see an inhabited prefix at every public boundary.
-fn slots_unmark_spare[T](s: List[T], i: u64)
+fn slots_unmark_spare[T](s: List[T], i: u64) noalloc
 
-fn slots_publish_spare[T](mut s: List[T], i: u64)
+fn slots_publish_spare[T](mut s: List[T], i: u64) noalloc
 
 fn slots_put[T](mut xs: List[T], i: u64, take x: T) noalloc
 
@@ -133,6 +133,6 @@ fn grow[T: ordered](mut h: Heap[T]) {
 
 fn slots_new[T](n: u64) -> List[T]
 
-fn slots_move[T](mut src: List[T], i: u64, mut dst: List[T], j: u64, n: u64)
+fn slots_move[T](mut src: List[T], i: u64, mut dst: List[T], j: u64, n: u64) noalloc
 
-fn slots_free[T](take xs: List[T])
+fn slots_free[T](take xs: List[T]) noalloc

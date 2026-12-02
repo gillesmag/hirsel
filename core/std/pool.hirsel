@@ -45,7 +45,7 @@ pub type Stale = WrongPool | Removed
 
 /// An empty pool with no storage and a fresh identity (`unique.new`, which cannot fail).
 /// Alloc: nothing. Ex: `let mut p: std.pool.Pool[Entry] = std.pool.new()`
-pub fn new[T]() -> Pool[T] {
+pub fn new[T]() -> Pool[T] noalloc {
     Pool(me: unique.new(), slots: list.new(), free: NONE, live: 0)
 }
 
@@ -58,7 +58,7 @@ pub fn with_capacity[T](n: u64) -> Pool[T] {
 }
 
 /// Number of live values. Cost: O(1). Ex: `std.pool.len(p)`
-pub fn len[T](p: Pool[T]) -> u64 {
+pub fn len[T](p: Pool[T]) -> u64 noalloc {
     p.live
 }
 
@@ -86,7 +86,7 @@ pub fn insert[T](mut p: Pool[T], take x: T) -> Id[T] {
 
 /// A view of h's value. Fails: Error(Stale). View: anchored to p; FREEZE p. Cost: O(1).
 /// Ex: `match std.pool.get(l.pool, h) { Ok(e) => string.byte_len(e.value), Error(_) => 0 }`
-pub fn get[T](p: Pool[T], h: Id[T]) -> Result[View[T], Stale] in p {
+pub fn get[T](p: Pool[T], h: Id[T]) -> Result[View[T], Stale] in p noalloc {
     if h.pool != p.me {
         return Error(WrongPool)
     }
@@ -97,7 +97,7 @@ pub fn get[T](p: Pool[T], h: Id[T]) -> Result[View[T], Stale] in p {
 }
 
 /// h's value copied out, or x when h is stale. Cost: O(1). Ex: `std.pool.get_or(b, i, 0)`
-pub fn get_or[T: plain](p: Pool[T], h: Id[T], x: T) -> T {
+pub fn get_or[T: plain](p: Pool[T], h: Id[T], x: T) -> T noalloc {
     match get(p, h) {
         Ok(v) => v,
         Error(_) => x,
@@ -105,7 +105,7 @@ pub fn get_or[T: plain](p: Pool[T], h: Id[T], x: T) -> T {
 }
 
 /// Whether h resolves. Cost: O(1). Ex: `std.pool.contains(p, h)`
-pub fn contains[T](p: Pool[T], h: Id[T]) -> bool {
+pub fn contains[T](p: Pool[T], h: Id[T]) -> bool noalloc {
     match get(p, h) {
         Ok(_) => true,
         Error(_) => false,
@@ -160,7 +160,7 @@ pub fn remove[T](mut p: Pool[T], h: Id[T]) -> Result[T, Stale] {
     }
 }
 
-fn check[T](p: Pool[T], h: Id[T]) -> Result[(), Stale] {
+fn check[T](p: Pool[T], h: Id[T]) -> Result[(), Stale] noalloc {
     match get(p, h) {
         Ok(_) => Ok(()),
         Error(e) => Error(e),
@@ -193,7 +193,7 @@ pub fn clear[T](mut p: Pool[T]) {
 /// independent of insertion order. View: anchored to p; FREEZE p while held.
 /// Alloc: nothing. Cost: O(slots scanned), O(slots) for a complete walk.
 /// Ex: `if let Some((h, value, at)) = std.pool.next(p, 0) { .. }`
-pub fn next[T](p: Pool[T], at: u64) -> Option[(Id[T], View[T], u64)] in p {
+pub fn next[T](p: Pool[T], at: u64) -> Option[(Id[T], View[T], u64)] in p noalloc {
     let mut i = at
     while i < list.len(p.slots) {
         if let Occupied(g, v) = p.slots[i] {

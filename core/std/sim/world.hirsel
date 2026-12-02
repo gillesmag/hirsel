@@ -97,7 +97,7 @@ pub type WriteFaults: send {
     lost_write: u64
 }
 
-fn no_write_faults() -> WriteFaults {
+fn no_write_faults() -> WriteFaults noalloc {
     WriteFaults(corrupt: 0, misdirect: 0, lost_write: 0)
 }
 
@@ -113,23 +113,23 @@ pub fn new(seed: u64, start_mono_ns: u64, start_wall_ms: u64) -> (World, Clock) 
     (World(seed: seed, hand: Some(take h), now: start_mono_ns, plan: plan(seed)), c)
 }
 
-pub fn initial_seed(w: World) -> u64 {
+pub fn initial_seed(w: World) -> u64 noalloc {
     w.seed
 }
 
 /// An independent decision stream beginning at seed.
-pub fn plan(seed: u64) -> Plan {
+pub fn plan(seed: u64) -> Plan noalloc {
     Plan(state: seed, faults: map.new(), writes: no_write_faults(), rest: RestFaults(rot: 0),
         scripted: None)
 }
 
-fn mix(state: u64) -> u64 {
+fn mix(state: u64) -> u64 noalloc {
     let a = int.wrapping_mul(state ^ (state >> 30), 0xbf58476d1ce4e5b9)
     let b = int.wrapping_mul(a ^ (a >> 27), 0x94d049bb133111eb)
     b ^ (b >> 31)
 }
 
-fn draw(mut state: u64) -> u64 {
+fn draw(mut state: u64) -> u64 noalloc {
     state = int.wrapping_add(state, 0x9e3779b97f4a7c15)
     mix(state)
 }
@@ -181,7 +181,7 @@ pub fn script_gen(providers: u64, max_draws: u64) -> prop.Gen[Script] {
     }, show_script)
 }
 
-fn scripted_word(mut scripted: Draws, mut state: u64) -> u64 {
+fn scripted_word(mut scripted: Draws, mut state: u64) -> u64 noalloc {
     if scripted.next >= list.len(scripted.words) {
         return draw(mut state)
     }
@@ -191,7 +191,7 @@ fn scripted_word(mut scripted: Draws, mut state: u64) -> u64 {
 }
 
 /// Chooses an index in [0, n) from the plan. n must be positive.
-pub fn pick(mut p: Plan, n: u64) -> u64 {
+pub fn pick(mut p: Plan, n: u64) -> u64 noalloc {
     let threshold = int.wrapping_neg(n) % n
     if let Some(mut scripted) = p.scripted {
         let (high, _) = int.mul_wide(scripted_word(mut scripted, mut p.state), n)
@@ -205,7 +205,7 @@ pub fn pick(mut p: Plan, n: u64) -> u64 {
     }
 }
 
-pub fn choose(mut w: World, n: u64) -> u64 {
+pub fn choose(mut w: World, n: u64) -> u64 noalloc {
     pick(mut w.plan, n)
 }
 
@@ -222,7 +222,7 @@ pub fn take_fault(mut p: Plan, site: u64) -> Option[Fault] {
     map.remove(mut p.faults, site)
 }
 
-pub fn set_write_faults(mut p: Plan, rates: WriteFaults) {
+pub fn set_write_faults(mut p: Plan, rates: WriteFaults) noalloc {
     assert(rates.corrupt <= 10000)
     assert(rates.misdirect <= 10000 - rates.corrupt)
     assert(rates.lost_write <= 10000 - rates.corrupt - rates.misdirect)
@@ -231,7 +231,7 @@ pub fn set_write_faults(mut p: Plan, rates: WriteFaults) {
 
 /// Draws the next filesystem write fault. A disabled distribution consumes no
 /// draws, preserving scripts and crash cuts that predate write faults.
-pub fn write_fault(mut p: Plan) -> Option[Fault] {
+pub fn write_fault(mut p: Plan) -> Option[Fault] noalloc {
     let misdirect = p.writes.corrupt + p.writes.misdirect
     let lost = misdirect + p.writes.lost_write
     if lost == 0 {
@@ -249,7 +249,7 @@ pub fn write_fault(mut p: Plan) -> Option[Fault] {
     }
 }
 
-pub fn set_rest_faults(mut p: Plan, rates: RestFaults) {
+pub fn set_rest_faults(mut p: Plan, rates: RestFaults) noalloc {
     assert(rates.rot <= 10000)
     p.rest = rates
 }
@@ -257,7 +257,7 @@ pub fn set_rest_faults(mut p: Plan, rates: RestFaults) {
 /// Draws whether a durable byte rots before the next filesystem request. A
 /// zero chance consumes no draws, preserving scripts and crash cuts that
 /// predate rest faults.
-pub fn rest_fault(mut p: Plan) -> bool {
+pub fn rest_fault(mut p: Plan) -> bool noalloc {
     p.rest.rot != 0 && pick(mut p, 10000) < p.rest.rot
 }
 
@@ -274,7 +274,7 @@ pub type Swarm: send {
     rest: RestFaults
 }
 
-fn kind_index(f: Fault) -> u64 {
+fn kind_index(f: Fault) -> u64 noalloc {
     match f {
         Eio => 0,
         SyncUnknown => 1,
@@ -289,7 +289,7 @@ fn kind_index(f: Fault) -> u64 {
 /// Each of the six kinds, in `Fault` order, is on with chance 1/2 and then
 /// takes one of four rates; a kind outside `kinds` stays off but still
 /// consumes its draws, so a kind's setting depends only on the seed.
-pub fn swarm(seed: u64, kinds: List[Fault]) -> Swarm {
+pub fn swarm(seed: u64, kinds: List[Fault]) -> Swarm noalloc {
     let mut wanted: Inline[bool, 6] =[false, false, false, false, false, false]
     for f in kinds {
         wanted[kind_index(f)] = true
@@ -313,7 +313,7 @@ pub fn swarm(seed: u64, kinds: List[Fault]) -> Swarm {
 }
 
 /// Whether the swarm turns `f` on.
-pub fn swarm_on(s: Swarm, f: Fault) -> bool {
+pub fn swarm_on(s: Swarm, f: Fault) -> bool noalloc {
     let rate = match f {
         Eio => s.eio,
         SyncUnknown => s.sync_unknown,
@@ -373,7 +373,7 @@ pub fn progress(mut l: Liveness, point: String) {
 
 /// Takes one step of the budget, or fails with `liveness:` naming the budget
 /// and the last progress point once it is spent.
-pub fn tick(mut l: Liveness) -> Result[(), String] {
+pub fn tick(mut l: Liveness) -> Result[(), String] noalloc {
     if l.steps >= l.budget {
         return Error(
             "liveness: not converged within \(l.budget) fault-free steps; last progress at step \(l.at): \(l.point)")
@@ -384,19 +384,19 @@ pub fn tick(mut l: Liveness) -> Result[(), String] {
 
 /// Moves the decision stream and its faults to a server. Future world draws
 /// start from a new stream derived from the current one.
-pub fn detach(mut w: World) -> Plan {
+pub fn detach(mut w: World) -> Plan noalloc {
     let next = draw(mut w.plan.state)
     replace(mut w.plan, plan(next))
 }
 
 /// Drives virtual timers at quiescence. Returns when no timer remains.
-pub fn run(mut w: World) waits {
+pub fn run(mut w: World) waits noalloc {
     while step(mut w) {}
 }
 
 /// Waits for quiescence and advances the clock to the earliest pending
 /// timer. False when there was none.
-pub fn step(mut w: World) -> bool waits {
+pub fn step(mut w: World) -> bool waits noalloc {
     if let Some(mut hand) = w.hand {
         return match clock.idle(mut hand) {
             Some(at) => {
@@ -411,7 +411,7 @@ pub fn step(mut w: World) -> bool waits {
 }
 
 /// True once `clocks` has taken the world's hand.
-pub fn driven(w: World) -> bool {
+pub fn driven(w: World) -> bool noalloc {
     match w.hand {
         Some(_) => false,
         None => true
@@ -507,7 +507,7 @@ pub fn repro(c: Clocks, mut out: String) {
 }
 
 // A jump due while paused happens at the first instant outside the pause.
-fn jump_time(h: Hand, when: u64) -> u64 {
+fn jump_time(h: Hand, when: u64) -> u64 noalloc {
     let mut at = when
     for p in h.pauses {
         if at < p.start {
@@ -518,7 +518,7 @@ fn jump_time(h: Hand, when: u64) -> u64 {
     at
 }
 
-fn awake(h: Hand, t: u64) -> u64 {
+fn awake(h: Hand, t: u64) -> u64 noalloc {
     let mut elapsed = t
     for p in h.pauses {
         if t <= p.start {
@@ -530,7 +530,7 @@ fn awake(h: Hand, t: u64) -> u64 {
 }
 
 // Monotonic drift uses awake time. Boot drift uses the whole timeline.
-fn reading(c: Clocks, index: u64, t: u64, elapsed: u64) -> u64 {
+fn reading(c: Clocks, index: u64, t: u64, elapsed: u64) -> u64 noalloc {
     let h = c.hands[index]
     let rate: u64 = int.truncate(int.abs(h.rate_ppm))
     let drift = int.saturating_add(int.saturating_mul(elapsed / ppm, rate), (elapsed % ppm) * rate /
@@ -550,7 +550,7 @@ fn reading(c: Clocks, index: u64, t: u64, elapsed: u64) -> u64 {
 
 // The first timeline instant, not before the current one, at which clock
 // `index` reads at least `deadline`.
-fn reach(c: Clocks, index: u64, deadline: u64) -> Option[u64] {
+fn reach(c: Clocks, index: u64, deadline: u64) -> Option[u64] noalloc {
     let h = c.hands[index]
     if reading(c, index, c.base, awake(h, c.base)) >= deadline {
         return Some(c.base)
@@ -571,7 +571,7 @@ fn reach(c: Clocks, index: u64, deadline: u64) -> Option[u64] {
     Some(hi)
 }
 
-fn earlier(a: Option[u64], b: u64) -> Option[u64] {
+fn earlier(a: Option[u64], b: u64) -> Option[u64] noalloc {
     match a {
         Some(x) if x <= b => Some(x),
         _ => Some(b)
@@ -590,7 +590,7 @@ type Idler: send {
     reports: Sender[Idle]
 }
 
-fn idler(take i: Idler) waits {
+fn idler(take i: Idler) waits noalloc {
     let Idler(index, hands: take hands, reports: take reports) = take i
     while let Ok(take given) = channel.receive(hands) {
         let mut hand = take given
@@ -677,7 +677,7 @@ pub fn drive(take c: Clocks, tasks: Tasks) waits {
 }
 
 /// Reads the seed that `hirsel test --sim` provides to an Env parameter.
-pub fn test_seed(e: Env) -> Option[u64] {
+pub fn test_seed(e: Env) -> Option[u64] noalloc {
     match env.get(e, "HIRSEL_TEST_SIM_SEED") {
         Ok(Some(text)) => {
             let parsed: Result[u64, ParseError] = int.parse(text)
@@ -760,7 +760,7 @@ pub fn pick_observed(mut p: Plan, mut feedback: Feedback, provider: u64, site: u
 }
 
 /// The first word whose multiply-high observation chooses index at the given arity.
-fn word_for(index: u64, arity: u64) -> u64 {
+fn word_for(index: u64, arity: u64) -> u64 noalloc {
     let mut lo: u64 = 0
     let mut hi: u64 = 0xffffffffffffffff
     while lo < hi {
@@ -797,7 +797,7 @@ fn witness(s: Script, trace: Feedback, point: DrawPoint) -> Script {
     take candidate
 }
 
-fn feature(observation: Observation) -> (u64, u64, u64) {
+fn feature(observation: Observation) -> (u64, u64, u64) noalloc {
     let (bucket, _) = int.mul_wide(word_for(observation.outcome, observation.point.arity), 16)
     (observation.point.provider, observation.point.site, bucket)
 }

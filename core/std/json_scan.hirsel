@@ -1,5 +1,5 @@
 // Stop before the first quote, escape or control in the complete blocks.
-pub fn string_blocks(input: Bytes, start: u64) -> u64 {
+pub fn string_blocks(input: Bytes, start: u64) -> u64 noalloc {
     let quote: Simd[u8, 32] = simd.splat(b'"')
     let slash: Simd[u8, 32] = simd.splat(b'\\')
     let space: Simd[u8, 32] = simd.splat(0x20)
@@ -19,7 +19,7 @@ pub fn string_blocks(input: Bytes, start: u64) -> u64 {
 }
 
 // The first marked byte is exact. A borrow can only mark higher bytes.
-pub fn string_word_prefix(b: Bytes, i: u64) -> u64 {
+pub fn string_word_prefix(b: Bytes, i: u64) -> u64 noalloc {
     let v = list.word_le(b, i)
     let q = v ^ 0x2222222222222222
     let slash = v ^ 0x5c5c5c5c5c5c5c5c
@@ -32,7 +32,7 @@ pub fn string_word_prefix(b: Bytes, i: u64) -> u64 {
 }
 
 // The cursor only advances within the input, by at most one complete word.
-pkg fn next_quote_escape(b: Bytes, start: u64, end: u64) -> u64 {
+pkg fn next_quote_escape(b: Bytes, start: u64, end: u64) -> u64 noalloc {
     let mut i = start
     while int.wrapping_sub(end, i) >= 8 {
         let run = string_word_prefix(b, i)
@@ -52,7 +52,7 @@ pkg fn next_quote_escape(b: Bytes, start: u64, end: u64) -> u64 {
 // Index of the escape in ESCAPES, or 255 for a byte that can be copied verbatim.
 const ESCAPE_OFFSETS: Inline[u8, 256] = escape_offsets()
 
-fn escape_offsets() -> Inline[u8, 256] {
+fn escape_offsets() -> Inline[u8, 256] noalloc {
     let mut offsets: Inline[u8, 256] =[255; 256]
     for c in 0u8 .. 32 {
         offsets[c] = 14 + 6 * c
@@ -67,7 +67,7 @@ fn escape_offsets() -> Inline[u8, 256] {
     offsets
 }
 
-pkg fn quoted_escape(escapes: String, c: u8) -> View[String] in escapes {
+pkg fn quoted_escape(escapes: String, c: u8) -> View[String] in escapes noalloc {
     let offset: u64 = int.widen(ESCAPE_OFFSETS[c])
     let width: u64 = if offset < 14 {
         2

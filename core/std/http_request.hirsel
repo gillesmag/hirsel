@@ -16,7 +16,7 @@ pub fn text(mut out: Bytes, data: String) -> Result[(), http_client.Error] {
     append(mut out, string.as_bytes(data))
 }
 
-pub fn reserved(name: Bytes) -> bool {
+pub fn reserved(name: Bytes) -> bool noalloc {
     http1.equal_ascii(name, string.as_bytes("host")) || http1.equal_ascii(name, string.as_bytes(
         "content-length")) || http1.equal_ascii(name, string.as_bytes("transfer-encoding")) ||
         http1.equal_ascii(name, string.as_bytes("trailer")) || http1.equal_ascii(name,
@@ -32,7 +32,7 @@ pub fn field_prefix(mut out: Bytes, name: Bytes, value: Bytes) -> Result[(), htt
     append(mut out, value)
 }
 
-pub fn number(mut out: Bytes, n: u64, radix: u32) -> Result[(), http_client.Error] {
+pub fn number(mut out: Bytes, n: u64, radix: u32) -> Result[(), http_client.Error] noalloc {
     let mut digits: Inline[u8, 64] =[0; 64]
     let digits_at = int.radix_digits(n, radix, mut digits)
     if 64 - digits_at > order.min(8192, list.capacity(out)) - list.len(out) {
@@ -59,7 +59,7 @@ pub fn mark(mut marks: List[u64], at: u64, kind: u64, a: u64, b: u64) {
     list.push(mut marks, b)
 }
 
-pub fn sealed(segments: List[http_client.Segment]) -> bool {
+pub fn sealed(segments: List[http_client.Segment]) -> bool noalloc {
     for segment in segments {
         if let Sealed(_, _) = segment {
             return true

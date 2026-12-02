@@ -1,10 +1,11 @@
 // Two ASCII digits, with upper case available for formats that require it.
-pub fn encode_byte(b: u8, upper: bool) -> (u8, u8) {
-    let digits = if upper {
-        b"0123456789ABCDEF"
+pub fn encode_byte(b: u8, upper: bool) -> (u8, u8) noalloc {
+    let alphabet = if upper {
+        "0123456789ABCDEF"
     } else {
-        b"0123456789abcdef"
+        "0123456789abcdef"
     }
+    let digits = string.as_bytes(alphabet)
     (digits[int.widen(b >> 4)], digits[int.widen(b & 15)])
 }
 
@@ -23,7 +24,7 @@ pub fn encode(mut out: String, b: Bytes) {
 }
 
 /// Returns the value of one ASCII hex digit in either case, or 255 for any other byte.
-pub fn digit(b: u8) -> u8 {
+pub fn digit(b: u8) -> u8 noalloc {
     if int.is_ascii_digit(b) {
         return b - b'0'
     }

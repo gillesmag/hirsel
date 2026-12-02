@@ -216,8 +216,9 @@ Output:
 
 Outcome: failure, primary cause `Fail("assert")` at 2:3.
 
-- **Allocation.** `list.new`, `string.new`, `map.new`, `deque.new` and `heap.new` are
-  `noalloc`; `list.with_capacity(0)` and an empty `span.builder` allocate nothing; `list.with_capacity(n)` admits exactly `n` elements and
+- **Allocation.** `list.new`, `string.new`, `map.new`, `deque.new`, `heap.new`,
+  `columns.new` and `span.builder` are `noalloc`. `list.with_capacity(0)` allocates
+  nothing. `list.with_capacity(n)` admits exactly `n` elements and
   `span.with_capacity(r, n)` exactly `8 + n × size(T)`, rounded up to 8, its count header
   even when `n` is 0; `text.copy_in` admits its count header even for empty text.
   `build_stream_in` admits `n` bytes once, and `finish_trim` refunds all of them past the
@@ -535,8 +536,9 @@ Outcome: success.
 - **Order.** `order.compare(a, b)` returns the `Order` that `<` decides for every
   `ordered` type: `Less` when `a < b`, `Greater` when `b < a`, and `Equal` otherwise. It
   orders the two values once, leaving at the first component that differs, so a `String`,
-  `Text` or `List[u8]` is read over its common prefix once. It fails in no case, admits
-  nothing and takes one step whatever the values, as each core call does
+  `Text` or `List[u8]` is read over its common prefix once. Its signature is `noalloc`
+  for every `T: ordered`, including recursive shapes. It raises no catchable failure
+  and takes one step whatever the values, as each core call does
   ([MEM-30](budgets.md#mem-30-step-bounds)). `std.order` extends this module with `min`, `max`,
   `clamp` and the `Order` combinators.
 - **Integers.** The `integer` and `float` bounds ([OWN-4](ownership.md#own-4-bounds)) say

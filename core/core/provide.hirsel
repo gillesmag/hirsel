@@ -30,7 +30,7 @@ fn stderr_port(bytes n: u64, size: u64) -> (Stderr, Served[StreamOp])
 
 // A virtual stream's terminal word: 0 for None, else bit 32 with `cols | rows << 16`.
 // A zero dimension is a terminal that gives no size, as a descriptor's.
-fn size_word(terminal: Option[TermSize]) -> u64 {
+fn size_word(terminal: Option[TermSize]) -> u64 noalloc {
     match terminal {
         Some(TermSize(cols: c, rows: r)) => {
             let cols: u64 = int.widen(c)
@@ -49,11 +49,11 @@ pub fn exec(bytes n: u64) -> (Exec, Served[ExecOp])
 
 pub fn next[Op](mut s: Served[Op]) -> Option[Call[Op]] waits
 
-pub fn payload[Op](c: Call[Op], field: u64, mut out: Bytes)
+pub fn payload[Op](c: Call[Op], field: u64, mut out: Bytes) noalloc
 
 // Append at most max bytes of the field and return the number of bytes omitted.
 // A settled call appends nothing and returns zero.
-pub fn payload_prefix[Op](c: Call[Op], field: u64, max: u64, mut out: Bytes) -> u64
+pub fn payload_prefix[Op](c: Call[Op], field: u64, max: u64, mut out: Bytes) -> u64 noalloc
 
 // A SendSecret call's Secret at index `i` of its `secrets`, narrowed to the
 // stream's verified name: a new designation charged as `secret.narrow`
@@ -68,13 +68,13 @@ pub fn fill[Op](mut s: Served[Op], mut c: Call[Op], b: Bytes) -> u64
 pub fn fill_packets(mut s: Served[NetOp], mut c: Call[NetOp], take p: List[UdpStaged]) -> u64
 
 // Word `i` of the call's Op: 0 is its variant, then its fields.
-fn word[Op](c: Call[Op], i: u64) -> u64
+fn word[Op](c: Call[Op], i: u64) -> u64 noalloc
 
-pub fn stream_op(c: Call[StreamOp]) -> StreamOp {
+pub fn stream_op(c: Call[StreamOp]) -> StreamOp noalloc {
     Write(len: word(c, 1))
 }
 
-fn open_mode(w: u64) -> OpenMode {
+fn open_mode(w: u64) -> OpenMode noalloc {
     if w == 0 {
         Read
     } else if w == 1 {
@@ -94,7 +94,7 @@ fn open_mode(w: u64) -> OpenMode {
     }
 }
 
-pub fn dir_op(c: Call[DirOp]) -> DirOp {
+pub fn dir_op(c: Call[DirOp]) -> DirOp noalloc {
     let t = word(c, 0)
     let a = word(c, 1)
     let b = word(c, 2)
@@ -153,7 +153,7 @@ pub fn dir_op(c: Call[DirOp]) -> DirOp {
 }
 
 // An address's words: family (V4 0, V6 1), high and low bits, port.
-fn addr(family: u64, hi: u64, lo: u64, port: u64) -> Addr {
+fn addr(family: u64, hi: u64, lo: u64, port: u64) -> Addr noalloc {
     let ip: Ip = if family == 0 {
         V4(int.truncate(lo >> 24), int.truncate(lo >> 16), int.truncate(lo >> 8), int.truncate(lo))
     } else {
@@ -164,7 +164,7 @@ fn addr(family: u64, hi: u64, lo: u64, port: u64) -> Addr {
     Addr(ip: ip, port: int.truncate(port))
 }
 
-fn part(w: u64) -> Part {
+fn part(w: u64) -> Part noalloc {
     if w == 1 {
         Read
     } else if w == 2 {
@@ -174,7 +174,7 @@ fn part(w: u64) -> Part {
     }
 }
 
-pub fn net_op(c: Call[NetOp]) -> NetOp {
+pub fn net_op(c: Call[NetOp]) -> NetOp noalloc {
     let t = word(c, 0)
     let a = word(c, 1)
     let b = word(c, 2)
@@ -253,7 +253,7 @@ pub fn net_op(c: Call[NetOp]) -> NetOp {
     }
 }
 
-fn stdio(w: u64) -> Stdio {
+fn stdio(w: u64) -> Stdio noalloc {
     if w == 0 {
         Discard
     } else {
@@ -261,7 +261,7 @@ fn stdio(w: u64) -> Stdio {
     }
 }
 
-pub fn exec_op(c: Call[ExecOp]) -> ExecOp {
+pub fn exec_op(c: Call[ExecOp]) -> ExecOp noalloc {
     let t = word(c, 0)
     let a = word(c, 1)
     let b = word(c, 2)
@@ -299,12 +299,12 @@ pub opaque type Reply[Op] {
     w5: u64
 }
 
-fn words[Op](tag: u64, w0: u64, w1: u64, w2: u64) -> Reply[Op] {
+fn words[Op](tag: u64, w0: u64, w1: u64, w2: u64) -> Reply[Op] noalloc {
     Reply(tag: tag, w0: w0, w1: w1, w2: w2, w3: 0, w4: 0, w5: 0)
 }
 
 // The run time's error tag and code for an IoError.
-fn io_words(e: IoError) -> (u64, u64) {
+fn io_words(e: IoError) -> (u64, u64) noalloc {
     match e {
         NotFound => (1, 0),
         Denied => (2, 0),
@@ -314,7 +314,7 @@ fn io_words(e: IoError) -> (u64, u64) {
     }
 }
 
-fn kind_word(k: Kind) -> u64 {
+fn kind_word(k: Kind) -> u64 noalloc {
     match k {
         File => 0,
         Directory => 1,
@@ -325,7 +325,7 @@ fn kind_word(k: Kind) -> u64 {
 
 // A reply's tags are shared: Done 0, Failed 1, WriteFailed 2, then the
 // DirReply variants in declaration order.
-pub fn stream_reply(r: StreamReply) -> Reply[StreamOp] {
+pub fn stream_reply(r: StreamReply) -> Reply[StreamOp] noalloc {
     match r {
         Done => words(0, 0, 0, 0),
         WriteFailed(e) => {
@@ -335,7 +335,7 @@ pub fn stream_reply(r: StreamReply) -> Reply[StreamOp] {
     }
 }
 
-pub fn dir_reply(r: DirReply) -> Reply[DirOp] {
+pub fn dir_reply(r: DirReply) -> Reply[DirOp] noalloc {
     match r {
         Done => words(0, 0, 0, 0),
         Failed(e) => {
@@ -370,7 +370,7 @@ pub fn dir_reply(r: DirReply) -> Reply[DirOp] {
 
 // The run time's error tag and code for a NetError (Tls: the failure's case,
 // with the certificate failure or protocol byte above it).
-fn net_words(e: NetError) -> (u64, u64) {
+fn net_words(e: NetError) -> (u64, u64) noalloc {
     match e {
         Denied => (1, 0),
         Refused => (2, 0),
@@ -423,12 +423,12 @@ fn net_words(e: NetError) -> (u64, u64) {
     }
 }
 
-fn ip_half(a: u16, b: u16, c: u16, d: u16) -> u64 {
+fn ip_half(a: u16, b: u16, c: u16, d: u16) -> u64 noalloc {
     (int.widen(a) : u64) << 48 | (int.widen(b) : u64) << 32 | (int.widen(c) : u64) << 16 |
         int.widen(d)
 }
 
-fn ip_words(endpoint: Addr) -> (u64, u64, u64) {
+fn ip_words(endpoint: Addr) -> (u64, u64, u64) noalloc {
     match endpoint.ip {
         V4(a, b, c, d) => (0, 0, (int.widen(a) : u64) << 24 | (int.widen(b) : u64) << 16 |
             (int.widen(c) : u64) << 8 | int.widen(d)),
@@ -436,14 +436,14 @@ fn ip_words(endpoint: Addr) -> (u64, u64, u64) {
     }
 }
 
-fn addr_reply(tag: u64, id: u64, a: Addr) -> Reply[NetOp] {
+fn addr_reply(tag: u64, id: u64, a: Addr) -> Reply[NetOp] noalloc {
     let (family, hi, lo) = ip_words(a)
     Reply(tag: tag, w0: id, w1: family, w2: hi, w3: lo, w4: int.widen(a.port), w5: 0)
 }
 
 // NetReply tags share the DirReply numbering where the variants agree: Done
 // 0, Failed 1, Count 3, then Socket 9, Listener 10 and Secured 11.
-pub fn net_reply(r: NetReply) -> Reply[NetOp] {
+pub fn net_reply(r: NetReply) -> Reply[NetOp] noalloc {
     match r {
         Done => words(0, 0, 0, 0),
         Failed(e) => {
@@ -483,7 +483,7 @@ pub fn net_reply(r: NetReply) -> Reply[NetOp] {
     }
 }
 
-pub fn exec_reply(r: ExecReply) -> Reply[ExecOp] {
+pub fn exec_reply(r: ExecReply) -> Reply[ExecOp] noalloc {
     match r {
         Done => words(0, 0, 0, 0),
         Failed(e) => {

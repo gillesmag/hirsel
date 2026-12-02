@@ -75,11 +75,11 @@ const MAX_LABEL: u64 = 63
 
 const OPT: u16 = 41
 
-fn label_byte(b: u8) -> bool {
+fn label_byte(b: u8) -> bool noalloc {
     int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'_'
 }
 
-fn type_code(kind: RrType) -> u16 {
+fn type_code(kind: RrType) -> u16 noalloc {
     match kind {
         A => 1u16,
         Aaaa => 28u16,
@@ -90,7 +90,7 @@ fn type_code(kind: RrType) -> u16 {
     }
 }
 
-fn code_type(code: u16) -> Option[RrType] {
+fn code_type(code: u16) -> Option[RrType] noalloc {
     if code == 1 {
         Some(A)
     } else if code == 28 {
@@ -119,13 +119,13 @@ fn push_u64(mut out: Bytes, v: u64) {
     }
 }
 
-fn u16_at(m: Bytes, at: u64) -> u16 {
+fn u16_at(m: Bytes, at: u64) -> u16 noalloc {
     let hi: u16 = int.widen(m[at])
     let lo: u16 = int.widen(m[at + 1])
     (hi << 8) | lo
 }
 
-fn u32_at(m: Bytes, at: u64) -> u32 {
+fn u32_at(m: Bytes, at: u64) -> u32 noalloc {
     let mut v: u32 = 0
     for i in at .. at + 4 {
         let b: u32 = int.widen(m[i])
@@ -134,7 +134,7 @@ fn u32_at(m: Bytes, at: u64) -> u32 {
     v
 }
 
-fn u64_at(m: Bytes, at: u64) -> u64 {
+fn u64_at(m: Bytes, at: u64) -> u64 noalloc {
     let mut v: u64 = 0
     for i in at .. at + 8 {
         v = (v << 8) | int.widen(m[i])
@@ -217,7 +217,7 @@ pub fn name_text(n: Name, mut out: String) -> u64 {
 
 // Whether every label of n is ASCII letters, digits, '-' and '_', the bytes
 // name() accepts.
-fn is_host(n: Name) -> bool {
+fn is_host(n: Name) -> bool noalloc {
     let mut at = 0u64
     while at < list.len(n.wire) && n.wire[at] != 0 {
         let len: u64 = int.widen(n.wire[at])
@@ -389,7 +389,7 @@ fn read_name(m: Bytes, mut at: u64, end: u64, over: Error) -> Result[Name, Error
     }
 }
 
-fn rcode(v: u16) -> Rcode {
+fn rcode(v: u16) -> Rcode noalloc {
     if v == 0 {
         NoError
     } else if v == 1 {
@@ -574,12 +574,12 @@ pub type Config: send {
 
 /// Two attempts per server, five seconds each, a 1232-byte EDNS payload and
 /// sixteen CNAME links. Ex: `defaults(servers)`.
-pub fn defaults(take servers: List[Addr]) -> Config {
+pub fn defaults(take servers: List[Addr]) -> Config noalloc {
     Config(servers: take servers, attempts: 2, attempt_ns: 5000000000, udp_payload: 1232,
         cname_chain_max: 16)
 }
 
-fn ipv6(server: Addr) -> bool {
+fn ipv6(server: Addr) -> bool noalloc {
     match server.ip {
         V4(_, _, _, _) => false,
         V6(_, _, _, _, _, _, _, _) => true,
@@ -704,7 +704,7 @@ fn receive_match(mut socket: UdpSocket, server: Addr, state: Plan, mut reply: By
     }
 }
 
-fn plan_event(take status: Result[(), NetError], take reply: Bytes) -> PlanEvent {
+fn plan_event(take status: Result[(), NetError], take reply: Bytes) -> PlanEvent noalloc {
     match take status {
         Ok(()) => Reply(take reply),
         Error(TimedOut) => AttemptTimeout,
@@ -923,16 +923,16 @@ type Plan {
     tcp: bool,
 }
 
-fn plan(take qname: Name, kind: RrType, cfg: Config) -> Plan {
+fn plan(take qname: Name, kind: RrType, cfg: Config) -> Plan noalloc {
     Plan(name: take qname, kind: kind, cname_chain_max: cfg.cname_chain_max, servers: list.len(
         cfg.servers), attempts: cfg.attempts, server: 0, attempt: 0, id: 0, tcp: false)
 }
 
-fn plan_set_id(mut s: Plan, id: u16) {
+fn plan_set_id(mut s: Plan, id: u16) noalloc {
     s.id = id
 }
 
-fn plan_answers(s: Plan, answer: Answer) -> bool {
+fn plan_answers(s: Plan, answer: Answer) -> bool noalloc {
     answer.id == s.id && answer.kind == s.kind && answer.name == s.name
 }
 
@@ -982,7 +982,7 @@ fn canonical_name(answer: Answer, first: Name, limit: u64) -> Result[Name, Error
     }
 }
 
-fn plan_advance(mut s: Plan, skip_server: bool) -> Step {
+fn plan_advance(mut s: Plan, skip_server: bool) -> Step noalloc {
     s.tcp = false
     if skip_server || s.attempt >= s.attempts {
         s.server += 1
@@ -1043,11 +1043,11 @@ fn plan_next(take state: Plan, take event: PlanEvent) -> (Plan, Step) {
     (take s, take action)
 }
 
-fn conf_blank(b: u8) -> bool {
+fn conf_blank(b: u8) -> bool noalloc {
     b == 32 || b == 9 || b == 13
 }
 
-fn conf_word(b: Bytes, mut at: u64, end: u64) -> (u64, u64) {
+fn conf_word(b: Bytes, mut at: u64, end: u64) -> (u64, u64) noalloc {
     while at < end && conf_blank(b[at]) {
         at += 1
     }
@@ -1058,7 +1058,7 @@ fn conf_word(b: Bytes, mut at: u64, end: u64) -> (u64, u64) {
     (first, at)
 }
 
-fn conf_positive(b: Bytes, lo: u64, end: u64, limit: u64, line: u64) -> Result[u64, Error] {
+fn conf_positive(b: Bytes, lo: u64, end: u64, limit: u64, line: u64) -> Result[u64, Error] noalloc {
     match int.parse_decimal_span(b, lo, end, limit) {
         Ok(value) if value > 0 => Ok(value),
         _ => Error(ResolverLine(line)),

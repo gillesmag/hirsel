@@ -8,7 +8,7 @@
 /// that overflows u64 (Go ParseUint). Cost: O(len); decimal input of at most 19 digits
 /// needs no per-digit overflow check.
 /// Ex: `let cp: Option[u32] = int.try_narrow(int.parse_uint(hex4, 16)?)`
-pub fn parse_uint(s: String, base: u32) -> Result[u64, ParseError] {
+pub fn parse_uint(s: String, base: u32) -> Result[u64, ParseError] noalloc {
     assert(base >= 2)
     assert(base <= 36)
     let b = string.as_bytes(s)
@@ -20,7 +20,7 @@ pub fn parse_uint(s: String, base: u32) -> Result[u64, ParseError] {
 
 /// As parse_uint, with an optional leading '-'; "-" alone is Error(Invalid(1)), and the
 /// range is i64's, so "-9223372036854775808" parses. Ex: `let d = int.parse_int(field, 10)?`
-pub fn parse_int(s: String, base: u32) -> Result[i64, ParseError] {
+pub fn parse_int(s: String, base: u32) -> Result[i64, ParseError] noalloc {
     assert(base >= 2)
     assert(base <= 36)
     let b = string.as_bytes(s)
@@ -57,7 +57,8 @@ pub fn parse_int(s: String, base: u32) -> Result[i64, ParseError] {
 /// reads as zero. Fails with Invalid at a reversed span's start or at the first
 /// nondigit, OutOfRange at the first excess digit, or Bounds when it needs a
 /// byte beyond b. Alloc: nothing. Cost: O(end - start).
-pub fn parse_decimal_span(b: Bytes, start: u64, end: u64, limit: u64) -> Result[u64, ParseError] {
+pub fn parse_decimal_span(b: Bytes, start: u64, end: u64, limit: u64) -> Result[u64,
+    ParseError] noalloc {
     if start > end {
         return Error(Invalid(start))
     }
@@ -67,7 +68,7 @@ pub fn parse_decimal_span(b: Bytes, start: u64, end: u64, limit: u64) -> Result[
 // The greatest magnitude for each decimal digit count that always fits u64.
 const DECIMAL_MAX: Inline[u64, 20] = decimal_maxima()
 
-fn decimal_maxima() -> Inline[u64, 20] {
+fn decimal_maxima() -> Inline[u64, 20] noalloc {
     let mut maxima: Inline[u64, 20] =[0; 20]
     for count in 1u64 .. 20 {
         maxima[count] = 10 * maxima[count - 1] + 9
@@ -75,7 +76,8 @@ fn decimal_maxima() -> Inline[u64, 20] {
     maxima
 }
 
-fn digits(b: Bytes, start: u64, end: u64, base: u32, limit: u64) -> Result[u64, ParseError] {
+fn digits(b: Bytes, start: u64, end: u64, base: u32, limit: u64) -> Result[u64,
+    ParseError] noalloc {
     let mut v: u64 = 0
     let len = end - start
     if base == 10 && len < 20 && DECIMAL_MAX[len] <= limit {
@@ -101,20 +103,20 @@ fn digits(b: Bytes, start: u64, end: u64, base: u32, limit: u64) -> Result[u64, 
 
 /// Whether the byte b is b'0'..=b'9' (Rust u8::is_ascii_digit); char.is_ascii_digit is the
 /// same test on a scalar. Cost: O(1). Ex: `while i < n && int.is_ascii_digit(b[i]) { i += 1 }`
-pub fn is_ascii_digit(b: u8) -> bool {
+pub fn is_ascii_digit(b: u8) -> bool noalloc {
     b >= b'0' && b <= b'9'
 }
 
 /// Whether the byte b is b'A'..=b'Z' or b'a'..=b'z' (Rust u8::is_ascii_alphabetic).
 /// Cost: O(1). Ex: `if int.is_ascii_alpha(b[i]) { .. }`
-pub fn is_ascii_alpha(b: u8) -> bool {
+pub fn is_ascii_alpha(b: u8) -> bool noalloc {
     let l = b | 0x20
     l >= b'a' && l <= b'z'
 }
 
 /// b'A'..=b'Z' mapped to b'a'..=b'z'; every other byte unchanged (Rust
 /// u8::to_ascii_lowercase). Cost: O(1). Ex: `if int.to_ascii_lower(b[i]) != p[k] { return false }`
-pub fn to_ascii_lower(b: u8) -> u8 {
+pub fn to_ascii_lower(b: u8) -> u8 noalloc {
     if b >= b'A' && b <= b'Z' {
         b | 0x20
     } else {
@@ -124,13 +126,13 @@ pub fn to_ascii_lower(b: u8) -> u8 {
 
 /// A word scan marks zero bytes in their high bits. The lowest mark is exact.
 /// Subtraction can also mark higher bytes through a borrow. Cost: O(1).
-pub fn zero_byte_marks(x: u64) -> u64 {
+pub fn zero_byte_marks(x: u64) -> u64 noalloc {
     int.wrapping_sub(x, 0x0101010101010101) & ~x & 0x8080808080808080
 }
 
 /// Floor of log base b, or None for x = 0 or b < 2.
 /// Alloc: nothing. Cost: at most 63 divisions.
-pub fn ilog(x: u64, b: u64) -> Option[u32] {
+pub fn ilog(x: u64, b: u64) -> Option[u32] noalloc {
     if x == 0 || b < 2 {
         return None
     }
@@ -145,12 +147,12 @@ pub fn ilog(x: u64, b: u64) -> Option[u32] {
 
 /// Floor of log base ten, or None for zero.
 /// Alloc: nothing. Cost: at most 19 divisions.
-pub fn ilog10(x: u64) -> Option[u32] {
+pub fn ilog10(x: u64) -> Option[u32] noalloc {
     ilog(x, 10)
 }
 
 /// Floor of the square root of x. Alloc: nothing. Cost: 32 digit steps.
-pub fn isqrt(x: u64) -> u64 {
+pub fn isqrt(x: u64) -> u64 noalloc {
     let mut rest = x
     let mut root: u64 = 0
     let mut bit = 1u64 << 62
@@ -169,7 +171,7 @@ pub fn isqrt(x: u64) -> u64 {
 
 /// Greatest common divisor of two magnitudes, with gcd(0, 0) = 0.
 /// Alloc: nothing. Cost: logarithmic in the smaller nonzero magnitude.
-pub fn gcd(a: u64, b: u64) -> u64 {
+pub fn gcd(a: u64, b: u64) -> u64 noalloc {
     let mut x = a
     let mut y = b
     while y != 0 {
@@ -182,7 +184,7 @@ pub fn gcd(a: u64, b: u64) -> u64 {
 
 /// Least common multiple of two magnitudes. A zero operand gives zero.
 /// Fails with Overflow if the result does not fit. Alloc: nothing. Cost: as gcd.
-pub fn lcm(a: u64, b: u64) -> u64 {
+pub fn lcm(a: u64, b: u64) -> u64 noalloc {
     if a == 0 || b == 0 {
         0
     } else {
@@ -192,7 +194,7 @@ pub fn lcm(a: u64, b: u64) -> u64 {
 
 /// Least common multiple of two magnitudes, or None on overflow.
 /// A zero operand gives Some(0). Alloc: nothing. Cost: as gcd.
-pub fn checked_lcm(a: u64, b: u64) -> Option[u64] {
+pub fn checked_lcm(a: u64, b: u64) -> Option[u64] noalloc {
     if a == 0 || b == 0 {
         Some(0)
     } else {

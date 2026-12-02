@@ -6,7 +6,7 @@ pub type Session[S: send]: send {
     run: fn(take Taken, take S) waits
 }
 
-pub fn no_session[R: send](_key: u64, _connection: Option[R]) -> Option[Session[()]] {
+pub fn no_session[R: send](_key: u64, _connection: Option[R]) -> Option[Session[()]] noalloc {
     None
 }
 
@@ -30,7 +30,7 @@ pub fn spec(req: http.Request, protocol: String, reserve: u64, take session: Tar
 
 /// Accepts a CONNECT. The session's socket carries the raw tunnel bytes after the 200.
 pub fn tunnel(req: http.Request, reserve: u64, take session: Target) -> Result[Spec,
-    http.HandlerError] {
+    http.HandlerError] noalloc {
     let _ = http.tunnel_offer(req)?
     Ok(Spec(handshake: Tunnel, fields: list.new(), reservation: reserve, session: take session))
 }
@@ -185,7 +185,7 @@ fn enter[E: send](take entry: Entry[E]) waits {
 // The protocol task has no transport until it has decoded its argument and the
 // independent owner has completed the entire 101. A closed begin channel also
 // covers failures before start(), without depending on a guest finalizer.
-pub fn owner_bytes(reserve: u64) -> u64 {
+pub fn owner_bytes(reserve: u64) -> u64 noalloc {
     int.saturating_add(reserve, 288u64 + 64 + bytes[()] + 64 + bytes[Result[Socket, NetError]] +
         8192)
 }
@@ -266,9 +266,9 @@ pub fn drive[E: send](tasks: Tasks, take transfer: Transfer, take notice: http.E
     }
 }
 
-fn discard(take backing: Bytes) {}
+fn discard(take backing: Bytes) noalloc {}
 
-pub fn established(mut s: Socket) -> bool waits {
+pub fn established(mut s: Socket) -> bool waits noalloc {
     http.upgrade_established(mut s.notice)
 }
 

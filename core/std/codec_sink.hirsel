@@ -12,7 +12,7 @@ pub fn append[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]], mut 
 }
 
 // Check the wire width before any narrowing or output admission.
-pub fn checked_count(n: u64) -> Result[u32, codec.EncodeError] {
+pub fn checked_count(n: u64) -> Result[u32, codec.EncodeError] noalloc {
     if n > 0xffffffff {
         return Error(CountOverflow(n))
     }
@@ -51,7 +51,7 @@ pub fn append_octets(mut out: Bytes, xs: Bytes) {
     }
 }
 
-pub fn unit(x: (), s: Sink) {}
+pub fn unit(x: (), s: Sink) noalloc {}
 
 pub fn write_bool(x: bool, s: Sink) {
     (s.emit)(1, scoped fn(mut b: Bytes) {

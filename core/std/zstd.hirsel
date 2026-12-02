@@ -51,20 +51,20 @@ pkg type Weights {
     len: u64
 }
 
-pkg fn empty_weights() -> Weights {
+pkg fn empty_weights() -> Weights noalloc {
     Weights(values: [0; 256], len: 0)
 }
 
-fn weight_push(mut weights: Weights, n: u64) {
+fn weight_push(mut weights: Weights, n: u64) noalloc {
     weights.values[weights.len] = n
     weights.len += 1
 }
 
-fn empty_fse() -> Fse {
+fn empty_fse() -> Fse noalloc {
     Fse(log: 0, present: false, entries: [0; 512])
 }
 
-fn empty_tables() -> Tables {
+fn empty_tables() -> Tables noalloc {
     Tables(literals: empty_fse(), offsets: empty_fse(), matches: empty_fse(), huffman: Huffman(
         log: 0, entries: [0; 2048]), repeats: [1, 4, 8])
 }
@@ -88,11 +88,11 @@ type Reverse {
 }
 
 // Every caller passes a positive value.
-pkg fn log2(value: u64) -> u64 {
+pkg fn log2(value: u64) -> u64 noalloc {
     int.widen(option.unwrap(int.ilog2(value)))
 }
 
-fn word(data: Bytes, mut c: Cursor, n: u64) -> Result[u64, ZstdError] {
+fn word(data: Bytes, mut c: Cursor, n: u64) -> Result[u64, ZstdError] noalloc {
     if n > list.len(data) - c.pos {
         return Error(Truncated())
     }
@@ -107,7 +107,7 @@ fn word(data: Bytes, mut c: Cursor, n: u64) -> Result[u64, ZstdError] {
     Ok(value)
 }
 
-fn section(data: Bytes, mut c: Cursor, n: u64) -> Result[u64, ZstdError] {
+fn section(data: Bytes, mut c: Cursor, n: u64) -> Result[u64, ZstdError] noalloc {
     if n > list.len(data) - c.pos {
         return Error(Truncated())
     }
@@ -117,7 +117,7 @@ fn section(data: Bytes, mut c: Cursor, n: u64) -> Result[u64, ZstdError] {
 }
 
 // Forward normalized-count headers use a low-aligned 64-bit reservoir.
-fn forward(data: Bytes, mut b: Bits, n: u64) -> Result[u64, ZstdError] {
+fn forward(data: Bytes, mut b: Bits, n: u64) -> Result[u64, ZstdError] noalloc {
     if n > list.len(data) * 8 - b.pos {
         return Error(Truncated())
     }
@@ -136,7 +136,7 @@ fn forward(data: Bytes, mut b: Bits, n: u64) -> Result[u64, ZstdError] {
     Ok(value)
 }
 
-fn reverse(data: Bytes) -> Result[Reverse, ZstdError] {
+fn reverse(data: Bytes) -> Result[Reverse, ZstdError] noalloc {
     let len = list.len(data)
     if len == 0 {
         return Error(Corrupt())
@@ -156,7 +156,7 @@ fn reverse(data: Bytes) -> Result[Reverse, ZstdError] {
 
 // A high-aligned 64-bit reservoir. Each input byte is loaded only once;
 // the section end and stop bit are checked before any refill, including tails.
-fn refill(data: Bytes, mut b: Reverse) -> () {
+fn refill(data: Bytes, mut b: Reverse) -> () noalloc {
     while b.valid <= 56 && b.pos > 0 {
         b.pos -= 1
         let byte: u64 = int.widen(data[b.pos])
@@ -165,7 +165,7 @@ fn refill(data: Bytes, mut b: Reverse) -> () {
     }
 }
 
-fn backward(data: Bytes, mut b: Reverse, n: u64) -> Result[u64, ZstdError] {
+fn backward(data: Bytes, mut b: Reverse, n: u64) -> Result[u64, ZstdError] noalloc {
     if n > b.left {
         return Error(Corrupt())
     }
@@ -186,7 +186,7 @@ fn backward(data: Bytes, mut b: Reverse, n: u64) -> Result[u64, ZstdError] {
 // positive counts spread with the RFC step, then symbolNext builds each state.
 // A single positive count filling the table is valid (all entries use 0 bits).
 // `values` encodes normalized counts plus one (0 = -1, 1 = absent).
-fn build_fse(values: Weights, accuracy: u64) -> Result[Fse, ZstdError] {
+fn build_fse(values: Weights, accuracy: u64) -> Result[Fse, ZstdError] noalloc {
     let size = 1u64 << accuracy
     let mut symbols: Inline[u64, 512] =[0; 512]
     let mut high = size
@@ -247,7 +247,8 @@ fn build_fse(values: Weights, accuracy: u64) -> Result[Fse, ZstdError] {
 }
 
 // Zig Table.decode: variable-width probabilities, zero runs, then byte align.
-fn read_fse(data: Bytes, mut c: Cursor, max_symbols: u64, max_log: u64) -> Result[Fse, ZstdError] {
+fn read_fse(data: Bytes, mut c: Cursor, max_symbols: u64, max_log: u64) -> Result[Fse,
+    ZstdError] noalloc {
     let chunk = list.slice(data, c.pos, list.len(data))
     let mut b = Bits(pos: 0, loaded: 0, buffer: 0, valid: 0)
     let accuracy = forward(chunk, mut b, 4)? + 5
@@ -305,7 +306,7 @@ fn read_fse(data: Bytes, mut c: Cursor, max_symbols: u64, max_log: u64) -> Resul
 
 // Zig HuffmanTree.assignWeights: two interleaved FSE states. A state update
 // that crosses the bitstream end emits the other state's final symbol too.
-fn fse_weights(data: Bytes) -> Result[Weights, ZstdError] {
+fn fse_weights(data: Bytes) -> Result[Weights, ZstdError] noalloc {
     let mut c = Cursor(pos: 0)
     let decoding_table = read_fse(data, mut c, 256, 6)?
     let stream = list.slice(data, c.pos, list.len(data))
@@ -337,7 +338,7 @@ fn fse_weights(data: Bytes) -> Result[Weights, ZstdError] {
 // Zig HuffmanTree.build, with the RFC's exact power-of-two remainder check.
 // Weight ordering puts the longest codes first; each fills 2^(weight-1)
 // contiguous lookup entries. Table entries carry the consumed code length.
-fn build_huffman(initial_weights: Weights) -> Result[Huffman, ZstdError] {
+fn build_huffman(initial_weights: Weights) -> Result[Huffman, ZstdError] noalloc {
     let mut weights = initial_weights
     let mut total: u64 = 0
     let mut i: u64 = 0
@@ -391,7 +392,7 @@ fn build_huffman(initial_weights: Weights) -> Result[Huffman, ZstdError] {
     Ok(Huffman(log: accuracy, entries: entries))
 }
 
-fn read_huffman(data: Bytes, mut c: Cursor) -> Result[Huffman, ZstdError] {
+fn read_huffman(data: Bytes, mut c: Cursor) -> Result[Huffman, ZstdError] noalloc {
     let header = word(data, mut c, 1)?
     if header < 128 {
         let start_compressed = section(data, mut c, header)?
@@ -524,7 +525,7 @@ fn read_literals(data: Bytes, mut c: Cursor, mut tables: Tables, block_limit: u6
     Ok(())
 }
 
-pkg fn predef_weights(which: u64) -> Weights {
+pkg fn predef_weights(which: u64) -> Weights noalloc {
     // RFC 8878 default distributions, in Zig's count-plus-one representation.
     if which == 0 {
         Weights(values: [5, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3,
@@ -562,7 +563,7 @@ pkg fn predef_weights(which: u64) -> Weights {
     }
 }
 
-fn predefined(which: u64) -> Result[Fse, ZstdError] {
+fn predefined(which: u64) -> Result[Fse, ZstdError] noalloc {
     build_fse(predef_weights(which), if which == 1 {
         5u64
     } else {
@@ -571,7 +572,7 @@ fn predefined(which: u64) -> Result[Fse, ZstdError] {
 }
 
 fn sequence_table(data: Bytes, mut c: Cursor, mode: u64, which: u64, mut decoding_table: Fse) ->
-    Result[(), ZstdError] {
+    Result[(), ZstdError] noalloc {
     let max_symbol = if which == 0 {
         35u64
     } else if which == 1 {
@@ -617,7 +618,7 @@ pkg const ML_BITS: Inline[u64, 53] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 
 // Zig Decode.nextSequence: zero literals shift repeat codes by one; code 3
 // then means repeat[0]-1. The repeats survive all blocks, including raw/RLE.
-fn offset(value: u64, literal_length: u64, mut t: Tables) -> Result[u64, ZstdError] {
+fn offset(value: u64, literal_length: u64, mut t: Tables) -> Result[u64, ZstdError] noalloc {
     let mut distance: u64 = 0
     if value > 3 {
         distance = value - 3
@@ -655,11 +656,11 @@ fn offset(value: u64, literal_length: u64, mut t: Tables) -> Result[u64, ZstdErr
     Ok(distance)
 }
 
-fn data_error(error: ZstdError) -> Error {
+fn data_error(error: ZstdError) -> Error noalloc {
     Data(error)
 }
 
-fn parse_dictionary(data: Bytes, mut c: Cursor, mut t: Tables) -> Result[u64, ZstdError] {
+fn parse_dictionary(data: Bytes, mut c: Cursor, mut t: Tables) -> Result[u64, ZstdError] noalloc {
     let id = word(data, mut c, 4)?
     if id == 0 {
         return Error(Corrupt())
@@ -722,29 +723,29 @@ const PRIME4: u64 = 9650029242287828579
 
 const PRIME5: u64 = 2870177450012600261
 
-pkg fn xxh_start() -> Xxh64 {
+pkg fn xxh_start() -> Xxh64 noalloc {
     Xxh64(lanes: [int.wrapping_add(PRIME1, PRIME2), PRIME2, 0, int.wrapping_sub(0u64, PRIME1)],
         total: 0, mem: [0; 32], used: 0)
 }
 
-fn rotl(value: u64, bits: u64) -> u64 {
+fn rotl(value: u64, bits: u64) -> u64 noalloc {
     value << bits | value >> (64u64 - bits)
 }
 
-fn mul(a: u64, b: u64) -> u64 {
+fn mul(a: u64, b: u64) -> u64 noalloc {
     int.wrapping_mul(a, b)
 }
 
-fn round(acc: u64, input: u64) -> u64 {
+fn round(acc: u64, input: u64) -> u64 noalloc {
     mul(rotl(int.wrapping_add(acc, mul(input, PRIME2)), 31), PRIME1)
 }
 
-fn merge_round(acc: u64, value: u64) -> u64 {
+fn merge_round(acc: u64, value: u64) -> u64 noalloc {
     int.wrapping_add(mul(acc ^ round(0, value), PRIME1), PRIME4)
 }
 
 // The little-endian word of `count` chunk at `at`.
-fn partial_word(mem: Inline[u8, 32], at: u64, count: u64) -> u64 {
+fn partial_word(mem: Inline[u8, 32], at: u64, count: u64) -> u64 noalloc {
     let mut value: u64 = 0
     let mut j = count
     while j > 0 {
@@ -758,16 +759,16 @@ fn partial_word(mem: Inline[u8, 32], at: u64, count: u64) -> u64 {
 // cespare/xxhash xxhash_other.go:64-75 (writeBlocks): keep the four
 // accumulators local and read complete stripes directly from the input.
 // Both storage-specific loops use this kernel; only partial stripes use mem.
-fn stripe(lanes: Inline[u64, 4], a: u64, b: u64, c: u64, d: u64) -> Inline[u64, 4] {
+fn stripe(lanes: Inline[u64, 4], a: u64, b: u64, c: u64, d: u64) -> Inline[u64, 4] noalloc {
     [round(lanes[0], a), round(lanes[1], b), round(lanes[2], c), round(lanes[3], d)]
 }
 
-fn buffered_stripe(mut state: Xxh64) -> () {
+fn buffered_stripe(mut state: Xxh64) -> () noalloc {
     state.lanes = stripe(state.lanes, partial_word(state.mem, 0, 8), partial_word(state.mem, 8, 8),
         partial_word(state.mem, 16, 8), partial_word(state.mem, 24, 8))
 }
 
-fn write_bytes_blocks(mut state: Xxh64, data: Bytes, start: u64, end: u64) -> u64 {
+fn write_bytes_blocks(mut state: Xxh64, data: Bytes, start: u64, end: u64) -> u64 noalloc {
     let mut lanes = state.lanes
     let mut at = start
     while end - at >= 32 {
@@ -780,7 +781,7 @@ fn write_bytes_blocks(mut state: Xxh64, data: Bytes, start: u64, end: u64) -> u6
 }
 
 // cespare/xxhash xxhash.go:72-109 (Digest.Write): fill, stripes, tail.
-pkg fn xxh_add(mut state: Xxh64, data: Bytes) -> () {
+pkg fn xxh_add(mut state: Xxh64, data: Bytes) -> () noalloc {
     let end = list.len(data)
     let mut at: u64 = 0
     state.total = int.wrapping_add(state.total, end - at)
@@ -809,7 +810,7 @@ pkg fn xxh_add(mut state: Xxh64, data: Bytes) -> () {
     }
 }
 
-pkg fn xxh_finish(state: Xxh64) -> u32 {
+pkg fn xxh_finish(state: Xxh64) -> u32 noalloc {
     let mut h: u64 = 0
     if state.total >= 32 {
         let v1 = state.lanes[0]
@@ -895,7 +896,7 @@ pub opaque type Decoder: send {
     dict: Option[DictionaryState]
 }
 
-pkg fn smaller(a: u64, b: u64) -> u64 {
+pkg fn smaller(a: u64, b: u64) -> u64 noalloc {
     if a < b {
         a
     } else {
@@ -1003,7 +1004,7 @@ fn emit_match(mut f: Frame, mut s: Scratch, distance: u64, n: u64, dict: Bytes) 
     Ok(())
 }
 
-fn check_room(f: Frame, produced: u64, count: u64, room: u64) -> Result[(), ZstdError] {
+fn check_room(f: Frame, produced: u64, count: u64, room: u64) -> Result[(), ZstdError] noalloc {
     if count > smaller(f.window, BLOCK_LIMIT) - produced {
         return Error(BlockOversize())
     }
@@ -1125,7 +1126,7 @@ fn fill_buffer(mut into: Bytes, input: Bytes, mut at: u64, n: u64) -> bool {
     list.len(into) == n
 }
 
-fn id_width(descriptor: u64) -> u64 {
+fn id_width(descriptor: u64) -> u64 noalloc {
     let flag = descriptor & 3
     if flag == 3 {
         4
@@ -1134,7 +1135,7 @@ fn id_width(descriptor: u64) -> u64 {
     }
 }
 
-fn content_width(descriptor: u64) -> u64 {
+fn content_width(descriptor: u64) -> u64 noalloc {
     let flag = descriptor >> 6
     if flag == 0 && descriptor & 32 == 0 {
         0
@@ -1385,7 +1386,7 @@ pub fn decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u6
     Ok(flate.Step(consumed: at, produced: list.len(out) - start, stop: stop))
 }
 
-fn frame_prefix(data: Bytes, at: u64) -> bool {
+fn frame_prefix(data: Bytes, at: u64) -> bool noalloc {
     let n = smaller(4, list.len(data) - at)
     let mut standard = true
     let mut skippable = true
@@ -1464,7 +1465,7 @@ pkg fn put_byte(mut out: Bytes, x: u8) {
     list.push(mut out, x)
 }
 
-pkg fn same_byte(data: Bytes, at: u64, n: u64) -> bool {
+pkg fn same_byte(data: Bytes, at: u64, n: u64) -> bool noalloc {
     let first = data[at]
     for i in (at + 1) .. (at + n) {
         if data[i] != first {

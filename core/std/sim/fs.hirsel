@@ -84,7 +84,7 @@ pub fn new() -> Fs {
 }
 
 /// Receipts a tapped server could not send: its tap was full or closed.
-pub fn receipts_dropped(fs: Fs) -> u64 {
+pub fn receipts_dropped(fs: Fs) -> u64 noalloc {
     fs.dropped
 }
 
@@ -181,7 +181,7 @@ fn undelivered(mut fs: Fs, mut session: Session, node: u64, op: String) {
     emit(mut fs, session, op, node, (0, 0, 0), None, Undelivered)
 }
 
-fn current(node: Inode) -> View[sim.fs_disk.Version] in node {
+fn current(node: Inode) -> View[sim.fs_disk.Version] in node noalloc {
     node.history[list.len(node.history) - 1]
 }
 
@@ -211,7 +211,7 @@ type NameEdit {
     after: Option[u64]
 }
 
-fn named(names: Map[String, u64], name: String) -> Option[u64] {
+fn named(names: Map[String, u64], name: String) -> Option[u64] noalloc {
     match map.get(names, name) {
         Some(id) => Some(id),
         None => None
@@ -342,14 +342,14 @@ pub fn crash(mut fs: Fs, mut plan: sim.world.Plan) {
     fs.crashes += 1
 }
 
-fn lookup(node: Inode, name: String) -> Option[u64] {
+fn lookup(node: Inode, name: String) -> Option[u64] noalloc {
     match map.get(current(node).names, name) {
         Some(id) => Some(id),
         None => None
     }
 }
 
-fn parent(fs: Fs, start: u64, p: String) -> Result[u64, IoError] {
+fn parent(fs: Fs, start: u64, p: String) -> Result[u64, IoError] noalloc {
     if !path.is_valid(p) {
         return Error(Denied)
     }
@@ -372,7 +372,7 @@ fn parent(fs: Fs, start: u64, p: String) -> Result[u64, IoError] {
     Error(Denied)
 }
 
-fn target(fs: Fs, dir: u64, name: String) -> Result[u64, IoError] {
+fn target(fs: Fs, dir: u64, name: String) -> Result[u64, IoError] noalloc {
     let root = parent(fs, dir, name)?
     match lookup(fs.nodes[root], path.name(name)) {
         Some(id) => Ok(id),
@@ -409,11 +409,11 @@ fn refuse(mut s: Served[DirOp], take c: Call[DirOp], e: IoError) {
     let _ = answer(mut s, take c, Failed(e))
 }
 
-fn written_error(e: IoError) -> DirReply {
+fn written_error(e: IoError) -> DirReply noalloc {
     WriteFailed(WriteError(written: 0, error: e))
 }
 
-fn stat(node: Inode, id: u64) -> DirReply {
+fn stat(node: Inode, id: u64) -> DirReply noalloc {
     let v = current(node)
     Stat(Stat(kind: if node.directory {
         Directory
@@ -452,14 +452,14 @@ fn insert_node(mut fs: Fs, dir: u64, take v: sim.fs_disk.Version, take node: Ino
     list.push(mut fs.nodes, take node)
 }
 
-fn file_handle(session: Session, id: u64) -> OpenFile {
+fn file_handle(session: Session, id: u64) -> OpenFile noalloc {
     match map.get(session.files, id) {
         Some(f) => f,
         None => fail("unknown simulated file")
     }
 }
 
-fn dir_handle(session: Session, id: u64) -> u64 {
+fn dir_handle(session: Session, id: u64) -> u64 noalloc {
     if id == 0 {
         return 0
     }
@@ -1011,7 +1011,7 @@ fn sync(mut fs: Fs, mut session: Session, node: u64, op: String, fault: Option[s
     }
 }
 
-fn io_fault(fault: Option[sim.world.Fault]) -> bool {
+fn io_fault(fault: Option[sim.world.Fault]) -> bool noalloc {
     match fault {
         Some(Eio) => true,
         Some(SyncUnknown) => true,
@@ -1019,7 +1019,7 @@ fn io_fault(fault: Option[sim.world.Fault]) -> bool {
     }
 }
 
-fn sync_commits(mut plan: sim.world.Plan, fault: Option[sim.world.Fault]) -> bool {
+fn sync_commits(mut plan: sim.world.Plan, fault: Option[sim.world.Fault]) -> bool noalloc {
     match fault {
         Some(SyncUnknown) => sim.world.pick(mut plan, 2) == 1,
         Some(Eio) => false,

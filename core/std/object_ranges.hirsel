@@ -2,7 +2,7 @@
 /// `size` bytes (RFC 9110 §14.1.2), or None when it is unsatisfiable: no byte
 /// of the object lies in it, as for any range of an empty object, or
 /// `Span(first, last)` has last < first.
-pub fn range_span(want: object.Want, size: u64) -> Option[(u64, u64)] {
+pub fn range_span(want: object.Want, size: u64) -> Option[(u64, u64)] noalloc {
     match want {
         Whole => Some((0, size)),
         From(first) if first < size => Some((first, size)),
@@ -13,7 +13,7 @@ pub fn range_span(want: object.Want, size: u64) -> Option[(u64, u64)] {
     }
 }
 
-pub fn decimal(b: Bytes, lo: u64, hi: u64) -> Result[u64, object.Error] {
+pub fn decimal(b: Bytes, lo: u64, hi: u64) -> Result[u64, object.Error] noalloc {
     match int.parse_decimal_span(b, lo, hi, 18446744073709551615u64) {
         Ok(n) => Ok(n),
         Error(_) => Error(Fatal(Malformed)),
@@ -26,7 +26,7 @@ pub type Range: send {
     size: u64
 }
 
-pub fn content_range(b: Bytes) -> Result[Range, object.Error] {
+pub fn content_range(b: Bytes) -> Result[Range, object.Error] noalloc {
     if list.len(b) < 11 || list.slice(b, 0, 6) != string.as_bytes("bytes ") {
         return Error(Fatal(Malformed))
     }

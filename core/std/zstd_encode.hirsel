@@ -108,16 +108,16 @@ pkg type State: send {
     tables: List[EncTables]
 }
 
-fn empty_fse_ctable() -> FseCTable {
+fn empty_fse_ctable() -> FseCTable noalloc {
     FseCTable(log: 0, valid: false, rle_sym: 0, prob: [0; 64], cumul: [0; 64], max_bits: [0; 64],
         threshold: [0; 64], state_table: [0; 512])
 }
 
-fn empty_huff_enc() -> HuffEnc {
+fn empty_huff_enc() -> HuffEnc noalloc {
     HuffEnc(valid: false, max_bits: 0, bits: [0; 256], codes: [0; 256])
 }
 
-fn build_fse_ctable(values: zstd.Weights, accuracy: u64, mut ct: FseCTable) {
+fn build_fse_ctable(values: zstd.Weights, accuracy: u64, mut ct: FseCTable) noalloc {
     let size = 1u64 << accuracy
     ct.log = accuracy
     ct.valid = true
@@ -175,7 +175,7 @@ fn build_fse_ctable(values: zstd.Weights, accuracy: u64, mut ct: FseCTable) {
     }
 }
 
-fn build_rle_ctable(sym: u64, mut ct: FseCTable) {
+fn build_rle_ctable(sym: u64, mut ct: FseCTable) noalloc {
     ct.log = 0
     ct.valid = true
     ct.rle_sym = sym
@@ -188,11 +188,11 @@ fn build_rle_ctable(sym: u64, mut ct: FseCTable) {
     ct.prob[sym] = 1
 }
 
-fn sb_start() -> SmallBits {
+fn sb_start() -> SmallBits noalloc {
     SmallBits(buf: [0; 256], len: 0, word: 0, bits: 0)
 }
 
-fn sb_write(mut b: SmallBits, val: u64, n: u64) {
+fn sb_write(mut b: SmallBits, val: u64, n: u64) noalloc {
     if n == 0 {
         return
     }
@@ -206,7 +206,7 @@ fn sb_write(mut b: SmallBits, val: u64, n: u64) {
     }
 }
 
-fn sb_flush_zero(mut b: SmallBits) {
+fn sb_flush_zero(mut b: SmallBits) noalloc {
     if b.bits > 0 {
         b.buf[b.len] = int.truncate(b.word)
         b.len += 1
@@ -215,7 +215,7 @@ fn sb_flush_zero(mut b: SmallBits) {
     }
 }
 
-fn sb_flush_sentinel(mut b: SmallBits) {
+fn sb_flush_sentinel(mut b: SmallBits) noalloc {
     sb_write(mut b, 1, 1)
     sb_flush_zero(mut b)
 }
@@ -248,7 +248,7 @@ fn bw_finish(mut b: StreamBits, mut out: Bytes) {
     }
 }
 
-fn fse_init_state(ct: FseCTable, sym: u64) -> u64 {
+fn fse_init_state(ct: FseCTable, sym: u64) -> u64 noalloc {
     if ct.log == 0 {
         return 0
     }
@@ -275,7 +275,7 @@ fn fse_encode_stream(ct: FseCTable, mut state: u64, sym: u64, mut b: StreamBits,
     state = int.widen(ct.state_table[base + ((s >> nb) - p)])
 }
 
-fn fse_encode_small(ct: FseCTable, mut state: u64, sym: u64, mut b: SmallBits) {
+fn fse_encode_small(ct: FseCTable, mut state: u64, sym: u64, mut b: SmallBits) noalloc {
     if ct.log == 0 {
         return
     }
@@ -298,7 +298,7 @@ fn fse_encode_small(ct: FseCTable, mut state: u64, sym: u64, mut b: SmallBits) {
 // Normalize counts[0..alphabet] into count-plus-one zstd.Weights (0 = -1, 1 = 0, p+1 = p).
 // Caller ensures at least 2 distinct symbols are present and (1 << accuracy) >= distinct.
 fn fse_normalize(counts: Inline[u64, 256], alphabet: u64, total_count: u64, accuracy: u64) ->
-    zstd.Weights {
+    zstd.Weights noalloc {
     let table_size = 1u64 << accuracy
     let scale = 62 - accuracy
     let step = (1u64 << 62) / total_count
@@ -386,7 +386,7 @@ fn fse_normalize(counts: Inline[u64, 256], alphabet: u64, total_count: u64, accu
 }
 
 // Serialize normalized counts into b (caller starts with fresh SmallBits).
-fn fse_write_header(norm: zstd.Weights, accuracy: u64, mut b: SmallBits) {
+fn fse_write_header(norm: zstd.Weights, accuracy: u64, mut b: SmallBits) noalloc {
     let size = 1u64 << accuracy
     sb_write(mut b, accuracy - 5, 4)
     let mut total: u64 = 0
@@ -429,7 +429,8 @@ fn fse_write_header(norm: zstd.Weights, accuracy: u64, mut b: SmallBits) {
 
 // Exact expected bitstream cost in bits (including header_bytes and initial state) for ct,
 // or 0xffffffffffffffff if ct cannot represent all present symbols.
-fn fse_cost_bits(ct: FseCTable, counts: Inline[u64, 256], alphabet: u64, header_bytes: u64) -> u64 {
+fn fse_cost_bits(ct: FseCTable, counts: Inline[u64, 256], alphabet: u64, header_bytes: u64) ->
+    u64 noalloc {
     if !ct.valid {
         return 0xffffffffffffffff
     }
@@ -460,7 +461,7 @@ fn fse_cost_bits(ct: FseCTable, counts: Inline[u64, 256], alphabet: u64, header_
     header_bytes * 8 + ct.log + (scaled + size - 1) / size
 }
 
-fn fse_choose_log(total: u64, distinct: u64, max_log: u64) -> u64 {
+fn fse_choose_log(total: u64, distinct: u64, max_log: u64) -> u64 noalloc {
     let mut acc: u64 = if total < 64 {
         5
     } else {
@@ -484,7 +485,7 @@ fn fse_choose_log(total: u64, distinct: u64, max_log: u64) -> u64 {
 // Returns (mode, header_len, rle_sym).
 fn select_fse_mode(counts: Inline[u64, 256], alphabet: u64, total: u64, max_log: u64,
     predef: FseCTable, prev: FseCTable, mut cand: FseCTable, mut hdr: Inline[u8, 128]) -> (u64, u64,
-    u64) {
+    u64) noalloc {
     let mut distinct: u64 = 0
     let mut only_sym: u64 = 0
     for s in 0u64 .. alphabet {
@@ -529,7 +530,7 @@ fn select_fse_mode(counts: Inline[u64, 256], alphabet: u64, total: u64, max_log:
 }
 
 // --- Huffman literal coding ---
-fn sort_inline_asc(mut xs: Inline[u64, 256], n: u64) {
+fn sort_inline_asc(mut xs: Inline[u64, 256], n: u64) noalloc {
     let mut gap: u64 = 1
     while gap < n / 3 {
         gap = gap * 3 + 1
@@ -551,7 +552,7 @@ fn sort_inline_asc(mut xs: Inline[u64, 256], n: u64) {
 }
 
 // Moffat-Katajainen in-place Huffman tree depths on ascending weights a[0..n], n >= 2.
-fn huff_depths(mut a: Inline[u64, 256], n: u64) {
+fn huff_depths(mut a: Inline[u64, 256], n: u64) noalloc {
     a[0] = a[0] + a[1]
     let mut root: u64 = 0
     let mut leaf: u64 = 2
@@ -605,7 +606,7 @@ fn huff_depths(mut a: Inline[u64, 256], n: u64) {
 
 // Build a canonical Zstandard Huffman encoding table (max 11 bits) from counts[0..256].
 // Returns (distinct_count, last_sym).
-fn build_huff_enc(mut t: EncTables) -> (u64, u64) {
+fn build_huff_enc(mut t: EncTables) -> (u64, u64) noalloc {
     let mut used: u64 = 0
     let mut last_sym: u64 = 0
     for s in 0u64 .. 256 {
@@ -684,7 +685,7 @@ fn build_huff_enc(mut t: EncTables) -> (u64, u64) {
 
 // Serialize cand_huff weights[0..last_sym] into t.huff_hdr (including the leading 1-byte header).
 // Returns total header length, or 0 if unencodable (cannot beat raw).
-fn write_huff_header(mut t: EncTables, last_sym: u64) -> u64 {
+fn write_huff_header(mut t: EncTables, last_sym: u64) -> u64 noalloc {
     let m = last_sym
     let max_bits = t.cand_huff.max_bits
     let mut weights: Inline[u64, 256] =[0; 256]
@@ -773,7 +774,7 @@ fn write_huff_header(mut t: EncTables, last_sym: u64) -> u64 {
     0
 }
 
-fn huff_cost_bits(h: HuffEnc, counts: Inline[u64, 256]) -> u64 {
+fn huff_cost_bits(h: HuffEnc, counts: Inline[u64, 256]) -> u64 noalloc {
     if !h.valid {
         return 0xffffffffffffffff
     }
@@ -822,7 +823,7 @@ fn encode_huff_stream(lits: Bytes, lo: u64, hi: u64, h: HuffEnc, mut out: Bytes)
     bw_finish(mut bw, mut out)
 }
 
-fn raw_lit_header_len(n: u64) -> u64 {
+fn raw_lit_header_len(n: u64) -> u64 noalloc {
     if n < 32 {
         1
     } else if n < 4096 {
@@ -988,7 +989,7 @@ fn encode_literals_section(lits: Bytes, mut t: EncTables, mut out: Bytes) -> (u6
 }
 
 // --- Sequence coding ---
-fn ll_code(ll: u64) -> u64 {
+fn ll_code(ll: u64) -> u64 noalloc {
     if ll < 16 {
         ll
     } else if ll < 24 {
@@ -1004,7 +1005,7 @@ fn ll_code(ll: u64) -> u64 {
     }
 }
 
-fn ml_code(ml: u64) -> u64 {
+fn ml_code(ml: u64) -> u64 noalloc {
     let m = ml - 3
     if m < 32 {
         m
@@ -1025,7 +1026,7 @@ fn ml_code(ml: u64) -> u64 {
     }
 }
 
-fn encode_offset_value(lit_len: u64, dist: u64, mut reps: Inline[u64, 3]) -> u64 {
+fn encode_offset_value(lit_len: u64, dist: u64, mut reps: Inline[u64, 3]) -> u64 noalloc {
     if lit_len > 0 {
         if dist == reps[0] {
             return 1
@@ -1067,7 +1068,7 @@ fn encode_offset_value(lit_len: u64, dist: u64, mut reps: Inline[u64, 3]) -> u64
 }
 
 // --- Match finder ---
-fn shared(data: Bytes, a: u64, b: u64, limit: u64) -> u64 {
+fn shared(data: Bytes, a: u64, b: u64, limit: u64) -> u64 noalloc {
     let mut n: u64 = 0
     while n + 8 <= limit {
         let x: u64 = list.word_le(data, a + n)
@@ -1085,7 +1086,8 @@ fn shared(data: Bytes, a: u64, b: u64, limit: u64) -> u64 {
     n
 }
 
-fn hash_insert_4(mut e: State, idx: u64, rel_pos: u64, h_shift: u32, chain_mask: u64) -> u64 {
+fn hash_insert_4(mut e: State, idx: u64, rel_pos: u64, h_shift: u32, chain_mask: u64) ->
+    u64 noalloc {
     let w4: u32 = list.word_le(e.buf, idx)
     let h: u64 = int.widen(int.wrapping_mul(w4, 2654435761u32) >> h_shift)
     let prev: u64 = int.widen(e.heads[h])
@@ -1095,7 +1097,7 @@ fn hash_insert_4(mut e: State, idx: u64, rel_pos: u64, h_shift: u32, chain_mask:
     prev
 }
 
-fn match_score(len: u64, dist: u64, is_rep: bool) -> u64 {
+fn match_score(len: u64, dist: u64, is_rep: bool) -> u64 noalloc {
     let cost = if is_rep {
         2u64
     } else {
@@ -1110,7 +1112,7 @@ fn match_score(len: u64, dist: u64, is_rep: bool) -> u64 {
 }
 
 // Fast 4-byte-prefix repeat/chain match length helper: avoids calling shared() when < 4 bytes match.
-fn rep_match_len(buf: Bytes, a: u64, b: u64, avail: u64, cur_w4: u32) -> u64 {
+fn rep_match_len(buf: Bytes, a: u64, b: u64, avail: u64, cur_w4: u32) -> u64 noalloc {
     let w: u32 = list.word_le(buf, a)
     let diff32 = w ^ cur_w4
     if diff32 == 0 {
@@ -1125,7 +1127,8 @@ fn rep_match_len(buf: Bytes, a: u64, b: u64, avail: u64, cur_w4: u32) -> u64 {
 // Find best match at buffer index `at` (stream offset `rel_pos` from `e.pos_epoch`),
 // returning (match_len, dist, is_rep). `first_cand` is the previous head+1 from hash_insert_4.
 fn find_best_match(e: State, at: u64, end: u64, rel_pos: u64, min_rel: u64, first_cand: u64,
-    reps: Inline[u64, 3], lit_len: u64, chain_limit: u64, chain_mask: u64) -> (u64, u64, bool) {
+    reps: Inline[u64, 3], lit_len: u64, chain_limit: u64, chain_mask: u64) -> (u64, u64,
+    bool) noalloc {
     let avail = end - at
     if avail < 4 {
         return (0u64, 0u64, false)
@@ -1431,7 +1434,8 @@ fn write_seq_table_header(mut out: Bytes, mode: u64, hdr: Inline[u8, 128], hdr_l
     }
 }
 
-fn pick_ctable(mode: u64, predef: FseCTable, prev: FseCTable, cand: FseCTable) -> FseCTable {
+fn pick_ctable(mode: u64, predef: FseCTable, prev: FseCTable, cand: FseCTable) ->
+    FseCTable noalloc {
     if mode == 0 {
         predef
     } else if mode == 3 {
@@ -1442,7 +1446,7 @@ fn pick_ctable(mode: u64, predef: FseCTable, prev: FseCTable, cand: FseCTable) -
 }
 
 fn select_fse_for(counts: Inline[u64, 256], total: u64, which: u64, mut t: EncTables) -> (u64, u64,
-    u64) {
+    u64) noalloc {
     if which == 0 {
         select_fse_mode(counts, 36, total, 9, t.predef_ll, t.prev_ll, mut t.cand_ll, mut t.hdr_ll)
     } else if which == 1 {

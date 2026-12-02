@@ -16,7 +16,7 @@ pub opaque type Logger {
     line: Bytes
 }
 
-fn anchored_time(unix_ns: u64, mono_ns: u64, c: Clock) -> u64 {
+fn anchored_time(unix_ns: u64, mono_ns: u64, c: Clock) -> u64 noalloc {
     unix_ns + (host.mono_ns(c) - mono_ns)
 }
 
@@ -24,17 +24,17 @@ fn anchored_time(unix_ns: u64, mono_ns: u64, c: Clock) -> u64 {
 /// the Unix time `host.wall_ms(c) * 1_000_000 + (m - host.mono_ns(c))` of this call. Sets
 /// the minimum log level. Alloc: nothing.
 /// Fails: Overflow if the wall time in nanoseconds exceeds 2^64 - 1.
-pub fn logger(c: Clock, min: telemetry.Level) -> Logger {
+pub fn logger(c: Clock, min: telemetry.Level) -> Logger noalloc {
     let unix_ns = host.wall_ms(c) * 1000000
     Logger(unix_ns, mono_ns: host.mono_ns(c), min: min, line: list.new())
 }
 
 /// Whether level meets the logger's minimum. Alloc: nothing. Cost: O(1).
-pub fn enabled(l: Logger, level: telemetry.Level) -> bool {
+pub fn enabled(l: Logger, level: telemetry.Level) -> bool noalloc {
     level_rank(level) >= level_rank(l.min)
 }
 
-fn level_rank(level: telemetry.Level) -> u8 {
+fn level_rank(level: telemetry.Level) -> u8 noalloc {
     match level {
         Debug => 0,
         Info => 1,

@@ -161,7 +161,7 @@ pub fn get[K: key, V](m: Map[K, V], k: K) -> Option[View[V]] in m noalloc {
     }
 }
 
-fn probe_insert[K: key, V](m: Map[K, V], k: K) -> (u64, Probe) {
+fn probe_insert[K: key, V](m: Map[K, V], k: K) -> (u64, Probe) noalloc {
     if capacity(m) == 0 {
         return (0, Vacant(0))
     }
@@ -171,7 +171,7 @@ fn probe_insert[K: key, V](m: Map[K, V], k: K) -> (u64, Probe) {
 
 // The in-place insertion lowerer only needs the entry on Found, or the
 // placement word and bucket on Vacant. Crowded has no valid bucket.
-fn probe_staged[K: key, V](m: Map[K, V], k: K) -> (u64, u64, bool, bool) {
+fn probe_staged[K: key, V](m: Map[K, V], k: K) -> (u64, u64, bool, bool) noalloc {
     let (p, r) = probe_insert(m, k)
     match r {
         Found(i, _) => (p, i, true, false),
@@ -180,7 +180,7 @@ fn probe_staged[K: key, V](m: Map[K, V], k: K) -> (u64, u64, bool, bool) {
     }
 }
 
-fn vacancy[K: key, V](m: Map[K, V], p: u64) -> Option[u64] {
+fn vacancy[K: key, V](m: Map[K, V], p: u64) -> Option[u64] noalloc {
     let mask = group_mask(m)
     let mut g = p & mask
     let mut n: u64 = 0
@@ -199,7 +199,7 @@ fn vacancy[K: key, V](m: Map[K, V], p: u64) -> Option[u64] {
     None
 }
 
-fn place_entry[K: key, V](mut m: Map[K, V], p: u64, i: u64) -> bool {
+fn place_entry[K: key, V](mut m: Map[K, V], p: u64, i: u64) -> bool noalloc {
     match vacancy(m, p) {
         Some(b) => {
             install(mut m, b, p, i)
@@ -209,14 +209,14 @@ fn place_entry[K: key, V](mut m: Map[K, V], p: u64, i: u64) -> bool {
     }
 }
 
-fn commit[K: key, V](mut m: Map[K, V], b: u64, p: u64) {
+fn commit[K: key, V](mut m: Map[K, V], b: u64, p: u64) noalloc {
     let i = slots(m)
     install(mut m, b, p, i)
     advance(mut m)
 }
 
 // Promotion rebuilds the live prefix without reading the staged next slot.
-fn promote[K: key, V](mut m: Map[K, V]) {
+fn promote[K: key, V](mut m: Map[K, V]) noalloc {
     set_strong(mut m)
     clear_index(mut m)
     let count = slots(m)
@@ -230,7 +230,7 @@ fn promote[K: key, V](mut m: Map[K, V]) {
     }
 }
 
-fn rebuild[K: key, V](mut m: Map[K, V]) {
+fn rebuild[K: key, V](mut m: Map[K, V]) noalloc {
     clear_index(mut m)
     let count = slots(m)
     let mut i: u64 = 0
@@ -246,7 +246,7 @@ fn rebuild[K: key, V](mut m: Map[K, V]) {
 
 // The pending key is known absent. After a rebuild its earlier bucket and word
 // no longer apply. Strong post-promotion placement always has a vacancy.
-fn reprobe_crowded[K: key, V](mut m: Map[K, V], k: K) -> (u64, u64) {
+fn reprobe_crowded[K: key, V](mut m: Map[K, V], k: K) -> (u64, u64) noalloc {
     promote(mut m)
     let p = strong(k)
     let mask = group_mask(m)
@@ -263,7 +263,7 @@ fn reprobe_crowded[K: key, V](mut m: Map[K, V], k: K) -> (u64, u64) {
     }
 }
 
-fn commit_crowded[K: key, V](mut m: Map[K, V], k: K) {
+fn commit_crowded[K: key, V](mut m: Map[K, V], k: K) noalloc {
     let (b, p) = reprobe_crowded(mut m, k)
     commit(mut m, b, p)
 }
@@ -348,7 +348,7 @@ pub fn try_reserve[K: key, V](mut m: Map[K, V], n: u64) -> Result[(), Capacity] 
     Ok(())
 }
 
-fn room[K: key, V](m: Map[K, V], n: u64) -> Room {
+fn room[K: key, V](m: Map[K, V], n: u64) -> Room noalloc {
     let cap = capacity(m)
     let used = slots(m)
     if n <= cap - used {
@@ -365,7 +365,7 @@ fn room[K: key, V](m: Map[K, V], n: u64) -> Room {
     }
 }
 
-fn growth_target(cap: u64, needed: u64) -> u64 {
+fn growth_target(cap: u64, needed: u64) -> u64 noalloc {
     if needed > 576460752303423488 {
         return needed
     }
@@ -435,7 +435,7 @@ pub fn update_or_insert[K: key, V, R](mut m: Map[K, V], take k: K, take initial:
     with_value(mut m, entry, f)
 }
 
-fn hash[K: key](k: K) -> u64
+fn hash[K: key](k: K) -> u64 noalloc
 
 fn place[K: key](k: K) -> u64 noalloc
 
@@ -443,7 +443,7 @@ fn strong[K: key](k: K) -> u64 noalloc
 
 fn fast_class[K: key, V](m: Map[K, V]) -> u8 noalloc
 
-fn slots[K: key, V](m: Map[K, V]) -> u64
+fn slots[K: key, V](m: Map[K, V]) -> u64 noalloc
 
 fn capacity[K: key, V](m: Map[K, V]) -> u64 noalloc
 
@@ -451,9 +451,9 @@ fn mode[K: key, V](m: Map[K, V]) -> bool noalloc
 
 fn group_mask[K: key, V](m: Map[K, V]) -> u64 noalloc
 
-fn strong_empty[K: key, V](m: Map[K, V]) -> bool
+fn strong_empty[K: key, V](m: Map[K, V]) -> bool noalloc
 
-fn set_strong_empty[K: key, V](mut m: Map[K, V])
+fn set_strong_empty[K: key, V](mut m: Map[K, V]) noalloc
 
 fn group_match[K: key, V](m: Map[K, V], g: u64, tag: u64) -> u64 noalloc
 
@@ -463,17 +463,17 @@ fn group_vacant[K: key, V](m: Map[K, V], g: u64) -> u64 noalloc
 
 fn bucket_entry[K: key, V](m: Map[K, V], b: u64) -> u64 noalloc
 
-fn install[K: key, V](mut m: Map[K, V], b: u64, p: u64, i: u64)
+fn install[K: key, V](mut m: Map[K, V], b: u64, p: u64, i: u64) noalloc
 
-fn advance[K: key, V](mut m: Map[K, V])
+fn advance[K: key, V](mut m: Map[K, V]) noalloc
 
-fn erase[K: key, V](mut m: Map[K, V], b: u64)
+fn erase[K: key, V](mut m: Map[K, V], b: u64) noalloc
 
-fn clear_index[K: key, V](mut m: Map[K, V])
+fn clear_index[K: key, V](mut m: Map[K, V]) noalloc
 
-fn set_strong[K: key, V](mut m: Map[K, V])
+fn set_strong[K: key, V](mut m: Map[K, V]) noalloc
 
-fn slot_meta[K: key, V](m: Map[K, V], i: u64) -> u64
+fn slot_meta[K: key, V](m: Map[K, V], i: u64) -> u64 noalloc
 
 fn slot_key[K: key, V](m: Map[K, V], i: u64) -> View[K] in m noalloc
 
@@ -481,17 +481,17 @@ fn slot_value[K: key, V](m: Map[K, V], i: u64) -> View[V] in m noalloc
 
 fn with_value[K: key, V, R](mut m: Map[K, V], i: u64, f: scoped fn(mut V) -> R) -> R
 
-fn swap_value[K: key, V](mut m: Map[K, V], i: u64, take v: V) -> V
+fn swap_value[K: key, V](mut m: Map[K, V], i: u64, take v: V) -> V noalloc
 
 fn kill[K: key, V](mut m: Map[K, V], i: u64) -> V
 
-fn take_entry[K: key, V](mut m: Map[K, V], i: u64) -> (K, V)
+fn take_entry[K: key, V](mut m: Map[K, V], i: u64) -> (K, V) noalloc
 
-fn push_entry[K: key, V](mut m: Map[K, V], take k: K, take v: V)
+fn push_entry[K: key, V](mut m: Map[K, V], take k: K, take v: V) noalloc
 
-fn copy_entry[K: key, V](mut m: Map[K, V], meta: u64, take k: K, take v: V)
+fn copy_entry[K: key, V](mut m: Map[K, V], meta: u64, take k: K, take v: V) noalloc
 
-fn compact[K: key, V](mut m: Map[K, V])
+fn compact[K: key, V](mut m: Map[K, V]) noalloc
 
 fn regrow[K: key, V](mut m: Map[K, V], cap: u64)
 

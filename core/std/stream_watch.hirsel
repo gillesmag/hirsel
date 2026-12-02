@@ -85,7 +85,7 @@ pub fn release_guard(service: Sender[Probe], take key: Bytes) -> Guard {
     Guard(service: channel.sender(service), key: arc.new(take key))
 }
 
-pub fn guarded(check: Option[Guard]) -> bool {
+pub fn guarded(check: Option[Guard]) -> bool noalloc {
     if let Some(_) = view check {
         return true
     }
@@ -95,7 +95,7 @@ pub fn guarded(check: Option[Guard]) -> bool {
 pub const PROBE_BYTES: u64 = 4096
 
 // A release probe owns one one-place reply channel while it waits.
-pub fn probe_bytes(check: Option[Guard]) -> u64 {
+pub fn probe_bytes(check: Option[Guard]) -> u64 noalloc {
     if guarded(check) {
         PROBE_BYTES
     } else {
@@ -104,14 +104,14 @@ pub fn probe_bytes(check: Option[Guard]) -> u64 {
 }
 
 /// Bound a blocked write so revocation can be observed before its next attempt.
-pub fn probe_deadline(check: Option[Guard], c: Clock, end: u64) -> u64 {
+pub fn probe_deadline(check: Option[Guard], c: Clock, end: u64) -> u64 noalloc {
     if guarded(check) {
         return order.min(end, clock.deadline_after_ms(host.mono_ns(c), 100u64))
     }
     end
 }
 
-pub fn copy_guard(check: Option[Guard]) -> Option[Guard] {
+pub fn copy_guard(check: Option[Guard]) -> Option[Guard] noalloc {
     if let Some(g) = view check {
         return Some(Guard(service: channel.sender(g.service), key: arc.share(g.key)))
     }
@@ -164,7 +164,7 @@ pub fn polled() -> Polled {
 
 /// Takes the answer to the last probe and asks again. `Revoked` when that probe was
 /// denied, `Unanswered` when it has no answer or the authority reader is gone.
-pub fn poll(check: Option[Guard], mut watch: Polled) -> Verdict {
+pub fn poll(check: Option[Guard], mut watch: Polled) -> Verdict noalloc {
     let Some(g) = view check else {
         return Live
     }
@@ -192,7 +192,7 @@ type GuardAlarm[E: send]: send {
     event: E
 }
 
-fn signal_wall_expiry(take job: (Clock, u64, Sender[bool])) waits {
+fn signal_wall_expiry(take job: (Clock, u64, Sender[bool])) waits noalloc {
     let (c, end, take answer) = take job
     host.sleep_until_wall(c, end)
     let _ = channel.send(answer, false)

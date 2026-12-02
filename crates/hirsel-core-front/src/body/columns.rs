@@ -53,10 +53,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let cols = self.columns_of(item, n)?;
         let header = |i: usize| vals.get(i).copied().flatten();
         Some(match name {
-            "new" => {
-                let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
-                self.columns_fresh(&cols, zero, result, n)
-            }
+            "new" => self.empty_list(result, n),
             "with_capacity" => self.columns_fresh(&cols, vals[0]?, result, n),
             "len" => Some(self.read_sequence_word(header(0)?, 8, U64, n)),
             "capacity" => Some(self.read_sequence_word(header(0)?, 16, U64, n)),
@@ -542,7 +539,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(plan)
     }
 
-    /// `columns.new` and `columns.with_capacity`: a carrier with room for `count`
+    /// `columns.with_capacity`: a carrier with room for `count`
     /// rows, allocated in the current limit; a refusal raises `Capacity`.
     fn columns_fresh(
         &mut self,

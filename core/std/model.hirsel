@@ -2,7 +2,7 @@ pub opaque type Bag[M: key + ordered]: key {
     entries: List[(M, u64)]
 }
 
-pub fn bag_new[M: key + ordered]() -> Bag[M] {
+pub fn bag_new[M: key + ordered]() -> Bag[M] noalloc {
     Bag(entries: list.new())
 }
 
@@ -40,7 +40,7 @@ pub fn bag_count[M: key + ordered](b: Bag[M], m: M) -> u64 {
     }
 }
 
-pub fn bag_size[M: key + ordered](b: Bag[M]) -> u64 {
+pub fn bag_size[M: key + ordered](b: Bag[M]) -> u64 noalloc {
     let mut count: u64 = 0
     for (_, copies) in b.entries {
         count += copies
@@ -48,7 +48,7 @@ pub fn bag_size[M: key + ordered](b: Bag[M]) -> u64 {
     count
 }
 
-pub fn bag_entries[M: key + ordered](b: Bag[M]) -> View[List[(M, u64)]] in b {
+pub fn bag_entries[M: key + ordered](b: Bag[M]) -> View[List[(M, u64)]] in b noalloc {
     view b.entries
 }
 
@@ -115,7 +115,7 @@ type HandlerError {
 
 type Breadcrumb[A] = Initial(u64) | Action(u64, u64, A)
 
-fn discovered[S: key](states: map.IndexSet[S], i: u64) -> View[S] in states {
+fn discovered[S: key](states: map.IndexSet[S], i: u64) -> View[S] in states noalloc {
     let Some(state) = map.key_at(states, i) else {
         fail("model: missing discovered state")
     }
@@ -205,7 +205,7 @@ fn follow[S: key, A](m: Model[S, A], b: Bounds, state: S, action: A, mut counts:
     Ok(Accepted(take next))
 }
 
-fn utf8_prefix(text: String, limit: u64) -> u64 {
+fn utf8_prefix(text: String, limit: u64) -> u64 noalloc {
     let mut end = limit
     let data = string.as_bytes(text)
     while data[end] & 0xc0 == 0x80 {
@@ -277,7 +277,7 @@ fn make_failure[A](show: own fn(A, mut String), b: Bounds, links: List[Breadcrum
         handler: take fault)
 }
 
-fn validate[S: key, A](m: Model[S, A]) {
+fn validate[S: key, A](m: Model[S, A]) noalloc {
     assert(list.len(m.init) != 0)
     assert(list.len(m.sometimes) != 0)
 }
@@ -389,7 +389,7 @@ pub fn kind(f: Failure) -> Kind {
     clone(f.reason)
 }
 
-pub fn depth(f: Failure) -> u64 {
+pub fn depth(f: Failure) -> u64 noalloc {
     f.depth
 }
 
@@ -482,7 +482,7 @@ fn bad_replay(step: u64) -> Never {
     fail(take message)
 }
 
-fn read_uleb(data: Bytes, mut at: u64) -> Option[u64] {
+fn read_uleb(data: Bytes, mut at: u64) -> Option[u64] noalloc {
     let mut value: u64 = 0
     for i in 0u64 .. 10 {
         if at == list.len(data) {

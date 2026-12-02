@@ -90,7 +90,7 @@ pub fn handle[T: send](mut t: Tally[T]) -> Result[Handle[T], HandleError] {
 
 /// The handle's index: unique among the owner's handles and fixed by the owner's program
 /// order, so `(std.tally.index(h), local_seq)` is a deterministic id. Cost: O(1).
-pub fn index[T: send](h: Handle[T]) -> u64 {
+pub fn index[T: send](h: Handle[T]) -> u64 noalloc {
     h.index
 }
 

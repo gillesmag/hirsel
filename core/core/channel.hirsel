@@ -1,14 +1,15 @@
 // Module `channel` (CONC-4, CONC-5).
 pub fn new[T: send](cap: u64) -> (Sender[T], Receiver[T])
 
-pub fn sender[T: send](tx: Sender[T]) -> Sender[T]
+pub fn sender[T: send](tx: Sender[T]) -> Sender[T] noalloc
 
-pub fn send[T: send](tx: Sender[T], take x: T) -> Result[(), Closed[T]] waits
+pub fn send[T: send](tx: Sender[T], take x: T) -> Result[(), Closed[T]] waits noalloc
 
-pub fn try_send[T: send](tx: Sender[T], take x: T) -> Result[(), SendError[T]]
+pub fn try_send[T: send](tx: Sender[T], take x: T) -> Result[(), SendError[T]] noalloc
 
-pub fn receive[T: send](rx: Receiver[T]) -> Result[T, Closed[()]] waits
+pub fn receive[T: send](rx: Receiver[T]) -> Result[T, Closed[()]] waits noalloc
 
-pub fn receive_until[T: send](rx: Receiver[T], until: Until) -> Result[T, ReceiveError] waits
+pub fn receive_until[T: send](rx: Receiver[T], until: Until) -> Result[T,
+    ReceiveError] waits noalloc
 
-pub fn try_receive[T: send](rx: Receiver[T]) -> Result[T, ReceiveError]
+pub fn try_receive[T: send](rx: Receiver[T]) -> Result[T, ReceiveError] noalloc

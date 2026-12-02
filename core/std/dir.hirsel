@@ -182,7 +182,7 @@ pub fn next(mut w: Walker) -> Result[Option[Entry], WalkError] waits {
 }
 
 /// Skips the children of the directory just returned, before any listing is opened.
-pub fn skip(mut w: Walker) {
+pub fn skip(mut w: Walker) noalloc {
     if !w.root && list.len(w.frames) > 0 {
         w.pending = false
     }

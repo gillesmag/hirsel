@@ -59,13 +59,13 @@ pub fn application(mut s: Schedule, finished_hash: Bytes) -> Result[(), Schedule
 
 pub fn key_update(mut s: Schedule, local: bool) -> Result[(), ScheduleError]
 
-pub fn retire(mut s: Schedule, space: packet.Space) -> Result[(), ScheduleError]
+pub fn retire(mut s: Schedule, space: packet.Space) -> Result[(), ScheduleError] noalloc
 
 pub fn finished(s: Schedule, of: Side, transcript_hash: Bytes, mut out: Bytes) -> Result[u64,
-    ScheduleError]
+    ScheduleError] noalloc
 
 pub fn verify_finished(s: Schedule, of: Side, transcript_hash: Bytes, received: Bytes) -> Result[
-    bool, ScheduleError]
+    bool, ScheduleError] noalloc
 
 pub fn sealer(mut s: Schedule, space: packet.Space, domain: u64, floor: u64) -> Result[
     packet.Sealer, ScheduleError]
@@ -87,6 +87,7 @@ pub fn sframe_opener(s: Schedule, ahead: u64, kid: u64) -> Result[packet.Opener,
 
 /// Whether the SFrame send block intersects the next `count` KIDs starting at `first_kid`.
 /// An empty range or one containing a KID beyond u64 returns Invalid.
-pub fn sframe_send_overlaps(s: Schedule, first_kid: u64, count: u64) -> Result[bool, ScheduleError]
+pub fn sframe_send_overlaps(s: Schedule, first_kid: u64, count: u64) -> Result[bool,
+    ScheduleError] noalloc
 
 pub fn sframe_ratchet(mut s: Schedule, steps: u64) -> Result[(), ScheduleError]

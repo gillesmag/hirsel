@@ -15,16 +15,16 @@ pub fn buffer(size: u64) -> EventBuf {
     EventBuf(data: take data)
 }
 
-pub fn as_bytes(out: EventBuf) -> View[Bytes] in out {
+pub fn as_bytes(out: EventBuf) -> View[Bytes] in out noalloc {
     view out.data
 }
 
-pub fn into_bytes(take out: EventBuf) -> Bytes {
+pub fn into_bytes(take out: EventBuf) -> Bytes noalloc {
     let EventBuf(data: take data) = take out
     take data
 }
 
-fn valid_field(value: String, id_field: bool) -> bool {
+fn valid_field(value: String, id_field: bool) -> bool noalloc {
     for c in string.as_bytes(value) {
         if c == b'\r' || c == b'\n' || id_field && c == 0 {
             return false
@@ -33,7 +33,7 @@ fn valid_field(value: String, id_field: bool) -> bool {
     true
 }
 
-fn line(raw: Bytes, from: u64) -> (u64, u64) {
+fn line(raw: Bytes, from: u64) -> (u64, u64) noalloc {
     let n = list.len(raw)
     let Some(end) = list.find_byte2(raw, from, n, b'\r', b'\n') else {
         return (n, n)
@@ -45,7 +45,7 @@ fn line(raw: Bytes, from: u64) -> (u64, u64) {
     }
 }
 
-fn size_for_lines(raw: Bytes, prefix: u64) -> u64 {
+fn size_for_lines(raw: Bytes, prefix: u64) -> u64 noalloc {
     let n = list.len(raw)
     let mut start: u64 = 0
     let mut needed: u64 = 0
@@ -78,7 +78,7 @@ fn push_lines(mut data: Bytes, prefix: String, raw: Bytes) {
     }
 }
 
-fn spare(out: EventBuf) -> u64 {
+fn spare(out: EventBuf) -> u64 noalloc {
     list.capacity(out.data) - list.len(out.data)
 }
 
@@ -156,17 +156,17 @@ pub opaque type Decoder: send {
 }
 
 /// Grows its buffers as input arrives, up to `max_bytes` of content per buffer.
-pub fn decoder(max_bytes: u64) -> Decoder {
+pub fn decoder(max_bytes: u64) -> Decoder noalloc {
     Decoder(max_bytes, line: list.new(), data: list.new(), name: list.new(), pending_id: list.new(),
         last_id: list.new(), id_changed: false, retry: None, first_line: true, skip_lf: false,
         stopped: false)
 }
 
-pub fn last_event_id(d: Decoder) -> View[Bytes] in d {
+pub fn last_event_id(d: Decoder) -> View[Bytes] in d noalloc {
     view d.last_id
 }
 
-pub fn retry_ms(d: Decoder) -> Option[u64] {
+pub fn retry_ms(d: Decoder) -> Option[u64] noalloc {
     d.retry
 }
 
@@ -202,7 +202,7 @@ fn append_utf8(mut out: Bytes, raw: Bytes, max: u64) -> Result[(), SseError] {
     Ok(())
 }
 
-fn retry_digits(value: Bytes) -> Result[Option[u64], SseError] {
+fn retry_digits(value: Bytes) -> Result[Option[u64], SseError] noalloc {
     if list.len(value) == 0 {
         return Ok(None)
     }
@@ -356,16 +356,16 @@ pub type HeadDefaults {
     accel_buffering_default: bool,
 }
 
-pub fn head_defaults(fields: List[(Bytes, Bytes)]) -> HeadDefaults {
+pub fn head_defaults(fields: List[(Bytes, Bytes)]) -> HeadDefaults noalloc {
     let mut sse = false
     let mut cache_control = false
     let mut accel_buffering = false
     for (name, value) in fields {
-        if http1.equal_ascii(name, b"content-type") {
+        if http1.equal_ascii(name, string.as_bytes("content-type")) {
             sse = sse || event_stream(value)
-        } else if http1.equal_ascii(name, b"cache-control") {
+        } else if http1.equal_ascii(name, string.as_bytes("cache-control")) {
             cache_control = true
-        } else if http1.equal_ascii(name, b"x-accel-buffering") {
+        } else if http1.equal_ascii(name, string.as_bytes("x-accel-buffering")) {
             accel_buffering = true
         }
     }
@@ -373,8 +373,8 @@ pub fn head_defaults(fields: List[(Bytes, Bytes)]) -> HeadDefaults {
         accel_buffering_default: sse && !accel_buffering)
 }
 
-fn event_stream(value: Bytes) -> bool {
-    let media = b"text/event-stream"
+fn event_stream(value: Bytes) -> bool noalloc {
+    let media = string.as_bytes("text/event-stream")
     let n = list.len(media)
     if list.len(value) < n || !http1.equal_ascii(list.slice(value, 0, n), media) {
         return false

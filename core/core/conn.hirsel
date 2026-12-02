@@ -1,7 +1,7 @@
 // Module `conn` (CONC-17): connections between units.
 pub fn new[T: cross](cap: u64, bytes b: u64) -> Result[(Client[T], Inbox[T]), Capacity]
 
-pub fn client[T: cross](c: Client[T]) -> Client[T]
+pub fn client[T: cross](c: Client[T]) -> Client[T] noalloc
 
 pub fn send[T: cross](c: Client[T], take x: T) -> Result[(), Closed[T]] waits
 

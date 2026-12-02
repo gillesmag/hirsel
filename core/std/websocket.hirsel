@@ -9,11 +9,11 @@ pub type Role: key + send = Server | Client
 /// Close 4405 `WireRevision` and no other frame (RUNNER-SPEC §3 "Frames").
 pub type Upgrade = Waiting | Upgraded(u64, Bytes) | Revision(u64, Bytes) | Refused(u16)
 
-fn part(b: Bytes, s: http1.Span) -> View[Bytes] in b {
+fn part(b: Bytes, s: http1.Span) -> View[Bytes] in b noalloc {
     list.slice(b, s.start, s.end)
 }
 
-fn field(b: Bytes, h: http1.Head, name: String) -> Result[Option[http1.Span], u16] {
+fn field(b: Bytes, h: http1.Head, name: String) -> Result[Option[http1.Span], u16] noalloc {
     let mut found: Option[http1.Span] = None
     for i in 0u64 .. h.count {
         let f = h.fields[i]
@@ -27,14 +27,14 @@ fn field(b: Bytes, h: http1.Head, name: String) -> Result[Option[http1.Span], u1
     Ok(found)
 }
 
-fn is_field(b: Bytes, h: http1.Head, name: String, value: String) -> bool {
+fn is_field(b: Bytes, h: http1.Head, name: String, value: String) -> bool noalloc {
     match field(b, h, name) {
         Ok(Some(s)) => http1.equal_ascii(part(b, s), string.as_bytes(value)),
         _ => false
     }
 }
 
-fn connection(b: Bytes, h: http1.Head) -> bool {
+fn connection(b: Bytes, h: http1.Head) -> bool noalloc {
     for i in 0u64 .. h.count {
         let f = h.fields[i]
         if http1.equal_ascii(part(b, f.name), string.as_bytes("connection")) && http1.contains(part(
@@ -45,7 +45,7 @@ fn connection(b: Bytes, h: http1.Head) -> bool {
     false
 }
 
-fn offers_protocol(b: Bytes, wanted: Bytes) -> bool {
+fn offers_protocol(b: Bytes, wanted: Bytes) -> bool noalloc {
     let n = list.len(b)
     let mut at = 0u64
     while at < n {
@@ -73,7 +73,7 @@ fn offers_protocol(b: Bytes, wanted: Bytes) -> bool {
     false
 }
 
-fn require_protocol(b: Bytes, h: http1.Head, protocol: String) -> Result[(), u16] {
+fn require_protocol(b: Bytes, h: http1.Head, protocol: String) -> Result[(), u16] noalloc {
     if let Some(span) = field(b, h, "sec-websocket-protocol")? {
         if list.len(string.as_bytes(protocol)) != 0 && offers_protocol(part(b, span),
             string.as_bytes(protocol)) {
@@ -135,7 +135,7 @@ pub fn accept_head(b: Bytes, h: http1.Head, subprotocol: Option[String]) -> Resu
     Ok(key)
 }
 
-fn route_checks(b: Bytes, h: http1.Head) -> Result[(), u16] {
+fn route_checks(b: Bytes, h: http1.Head) -> Result[(), u16] noalloc {
     // No HTTP body is consumed by an upgrade, so its framing cannot create
     // a second interpretation of the read-ahead as body bytes.
     if field(b, h, "transfer-encoding")? != None {
@@ -236,14 +236,14 @@ pub opaque type Decoder: send {
 
 // Configured payload caps are powers of two (WIRE section 2.2). This keeps
 // the old-plus-new growth bound independent of arbitrary read boundaries.
-fn check_max(max_frame: u64) {
+fn check_max(max_frame: u64) noalloc {
     assert(max_frame != 0)
     assert(max_frame & (max_frame - 1) == 0)
 }
 
 /// Empty frame decoder. max_frame caps each frame and the assembled message.
 /// No allocation until payload bytes arrive. Ex: `websocket.decoder(Server, 262144)`.
-pub fn decoder(role: Role, max_frame: u64) -> Decoder {
+pub fn decoder(role: Role, max_frame: u64) -> Decoder noalloc {
     check_max(max_frame)
     Decoder(role, max: max_frame, header: [0; 14], have: 0, need: 2, length_end: 2, ready: false,
         length: 0, received: 0, opcode: 0, fin: false, masked: false, fragmented: false,
@@ -254,24 +254,24 @@ pub fn decoder(role: Role, max_frame: u64) -> Decoder {
 /// Completed physical frames, including non-final data fragments. O(1), no
 /// allocation. The driver observes progress even when next returns Need.
 /// Ex: `websocket.frame_count(d)` to renew a connection's idle timer.
-pub fn frame_count(d: Decoder) -> u64 {
+pub fn frame_count(d: Decoder) -> u64 noalloc {
     d.frames
 }
 
 /// Whether a frame header or a fragmented message is still incomplete.
-pub fn incomplete(d: Decoder) -> bool {
+pub fn incomplete(d: Decoder) -> bool noalloc {
     !d.ended && (d.have != 0 || d.fragmented)
 }
 
 /// Payload storage held by the decoder, excluding its inline header/control.
 /// O(1). Ex: `websocket.buffered(d)` for input-arrival accounting.
-pub fn buffered(d: Decoder) -> u64 {
+pub fn buffered(d: Decoder) -> u64 noalloc {
     list.len(d.message)
 }
 
 /// Payload capacity, never above max_frame. O(1).
 /// Ex: `websocket.capacity(d)` after a partial frame.
-pub fn capacity(d: Decoder) -> u64 {
+pub fn capacity(d: Decoder) -> u64 noalloc {
     list.capacity(d.message)
 }
 
@@ -280,11 +280,11 @@ type Utf8: send {
     tail: Inline[u8, 3]
 }
 
-fn fresh_utf8() -> Utf8 {
+fn fresh_utf8() -> Utf8 noalloc {
     Utf8(tail: [0; 3])
 }
 
-fn validate_fragment(utf: Utf8, b: Bytes) -> Option[Utf8] {
+fn validate_fragment(utf: Utf8, b: Bytes) -> Option[Utf8] noalloc {
     let n = list.len(b)
     let mut used: u64 = 0
     if utf.tail[0] != 0 {
@@ -331,11 +331,11 @@ fn validate_fragment(utf: Utf8, b: Bytes) -> Option[Utf8] {
     }
 }
 
-fn valid_code(code: u16) -> bool {
+fn valid_code(code: u16) -> bool noalloc {
     code >= 1000 && code <= 1003 || code >= 1007 && code <= 1014 || code >= 3000 && code < 5000
 }
 
-fn close_error(c: Control) -> u16 {
+fn close_error(c: Control) -> u16 noalloc {
     if c.len == 0 {
         return 0
     }
@@ -363,17 +363,17 @@ fn close_error(c: Control) -> u16 {
 }
 
 /// Releases an incomplete message when its reader stops decoding.
-pub fn discard(mut d: Decoder) {
+pub fn discard(mut d: Decoder) noalloc {
     d.ended = true
     let old = replace(mut d.message, list.new())
 }
 
-fn reject(mut d: Decoder, code: u16) -> Event {
+fn reject(mut d: Decoder, code: u16) -> Event noalloc {
     discard(mut d)
     Reject(code)
 }
 
-fn header_check(mut d: Decoder) -> u16 {
+fn header_check(mut d: Decoder) -> u16 noalloc {
     let a = d.header[0]
     let b = d.header[1]
     d.opcode = a & 15
@@ -411,7 +411,7 @@ fn header_check(mut d: Decoder) -> u16 {
     0
 }
 
-fn length_check(mut d: Decoder) -> u16 {
+fn length_check(mut d: Decoder) -> u16 noalloc {
     let tag = d.header[1] & 127
     let mut length: u64 = int.widen(tag)
     if tag >= 126 {
@@ -488,7 +488,7 @@ fn append_masked(mut out: Bytes, input: Bytes, mask: Inline[u8, 4], phase: u64) 
     }
 }
 
-fn finish_frame(mut d: Decoder) -> Event {
+fn finish_frame(mut d: Decoder) -> Event noalloc {
     d.frames += 1
     d.ready = false
     d.have = 0
@@ -667,7 +667,7 @@ pub opaque type Encoder: send {
 /// Outgoing frame machine. Client masks are supplied by its entropy owner;
 /// each encode call requires a fresh four-byte mask. No allocation.
 /// Ex: `websocket.encoder(Client, 262144)`.
-pub fn encoder(role: Role, max_frame: u64) -> Encoder {
+pub fn encoder(role: Role, max_frame: u64) -> Encoder noalloc {
     check_max(max_frame)
     Encoder(role, max: max_frame, fragmented: false, total: 0, text: false, utf8: fresh_utf8(),
         closed: false)
@@ -868,7 +868,7 @@ pub opaque type Offer {
 
 pub type Progress = Pending | Accepted(u64, Option[String]) | Refused(Error)
 
-fn text_part(text: String, span: http1.Span) -> View[String] in text {
+fn text_part(text: String, span: http1.Span) -> View[String] in text noalloc {
     string.slice(text, span.start, span.end)
 }
 
@@ -941,13 +941,15 @@ fn append_head(mut out: Bytes, data: Bytes) -> Result[(), Error] {
     Ok(())
 }
 
-fn reserved_header(name: Bytes) -> bool {
-    http1.equal_ascii(name, b"host") || http1.equal_ascii(name, b"connection") || http1.equal_ascii(
-        name, b"upgrade") || http1.equal_ascii(name, b"content-length") || http1.equal_ascii(name,
-        b"transfer-encoding") || http1.equal_ascii(name, b"sec-websocket-version") ||
-        http1.equal_ascii(name, b"sec-websocket-key") || http1.equal_ascii(name,
-        b"sec-websocket-accept") || http1.equal_ascii(name, b"sec-websocket-protocol") ||
-        http1.equal_ascii(name, b"sec-websocket-extensions")
+fn reserved_header(name: Bytes) -> bool noalloc {
+    http1.equal_ascii(name, string.as_bytes("host")) || http1.equal_ascii(name, string.as_bytes(
+        "connection")) || http1.equal_ascii(name, string.as_bytes("upgrade")) || http1.equal_ascii(
+        name, string.as_bytes("content-length")) || http1.equal_ascii(name, string.as_bytes(
+        "transfer-encoding")) || http1.equal_ascii(name, string.as_bytes(
+        "sec-websocket-version")) || http1.equal_ascii(name, string.as_bytes(
+        "sec-websocket-key")) || http1.equal_ascii(name, string.as_bytes("sec-websocket-accept")) ||
+        http1.equal_ascii(name, string.as_bytes("sec-websocket-protocol")) || http1.equal_ascii(
+        name, string.as_bytes("sec-websocket-extensions"))
 }
 
 fn append_protocols(mut out: Bytes, protocols: List[String]) -> Result[(), Error] {
@@ -1031,11 +1033,11 @@ pub fn offer(host: String, target: String, take protocols: List[String], headers
         cursor: http1.response_cursor(), finished: false))
 }
 
-pub fn request(o: Offer) -> View[Bytes] in o {
+pub fn request(o: Offer) -> View[Bytes] in o noalloc {
     view o.request
 }
 
-fn has_list_member(value: Bytes, wanted: Bytes, upgrade_protocol: bool) -> Option[bool] {
+fn has_list_member(value: Bytes, wanted: Bytes, upgrade_protocol: bool) -> Option[bool] noalloc {
     let len = list.len(value)
     let mut start = 0u64
     let mut found = false
@@ -1185,7 +1187,7 @@ pub opaque type Session: send {
 
 const READ_BYTES: u64 = 8192
 
-fn check_deadline(c: Clock, deadline: u64) -> Result[(), Error] {
+fn check_deadline(c: Clock, deadline: u64) -> Result[(), Error] noalloc {
     if host.mono_ns(c) >= deadline {
         Error(Network(TimedOut))
     } else {
@@ -1274,7 +1276,7 @@ fn open_transport(n: Net, peer: Endpoint, trust: Option[Trust], c: Clock, deadli
 
 /// max_payload bounds both a frame and a reassembled message. It must be a power
 /// of two of at least 128 so that every RFC 6455 control frame fits.
-fn client_frames(max_payload: u64) -> Result[Frames, u16] {
+fn client_frames(max_payload: u64) -> Result[Frames, u16] noalloc {
     if max_payload < 128 || max_payload & (max_payload - 1) != 0 {
         return Error(1009)
     }
@@ -1302,14 +1304,14 @@ pub fn connect(n: Net, trust: Option[Trust], clock: Clock, random: Random, url: 
         input: take buffer, cursor, frames: take state), take protocol))
 }
 
-fn clear_input(mut session: Session) {
+fn clear_input(mut session: Session) noalloc {
     let _ = replace(mut session.input, list.new())
     session.cursor = 0
     discard(mut session.frames.decoder)
     session.frames.read_ended = true
 }
 
-fn retire(mut session: Session) {
+fn retire(mut session: Session) noalloc {
     let _ = replace(mut session.transport, None)
     clear_input(mut session)
 }

@@ -8,7 +8,7 @@ pub type MediaType {
 
 pub type Error: key = InvalidMediaType | RepeatedParameter
 
-fn is_token(value: Bytes) -> bool {
+fn is_token(value: Bytes) -> bool noalloc {
     if list.len(value) == 0 {
         return false
     }
@@ -20,19 +20,19 @@ fn is_token(value: Bytes) -> bool {
     true
 }
 
-fn skip_ows(text: Bytes, mut at: u64) {
+fn skip_ows(text: Bytes, mut at: u64) noalloc {
     while at < list.len(text) && (text[at] == b' ' || text[at] == b'\t') {
         at += 1
     }
 }
 
-fn scan_token(text: Bytes, mut at: u64) {
+fn scan_token(text: Bytes, mut at: u64) noalloc {
     while at < list.len(text) && http1.token(text[at]) {
         at += 1
     }
 }
 
-fn quoted_byte(byte: u8) -> bool {
+fn quoted_byte(byte: u8) -> bool noalloc {
     (byte >= 32 || byte == b'\t') && byte != 127
 }
 
@@ -114,7 +114,7 @@ fn read_parameters(mut out: List[(Bytes, Bytes)], text: Bytes) -> Result[(), Err
     Ok(())
 }
 
-fn lower(mut text: Bytes) {
+fn lower(mut text: Bytes) noalloc {
     for i in 0u64 .. list.len(text) {
         text[i] = int.to_ascii_lower(text[i])
     }
@@ -149,7 +149,7 @@ pub fn parse(text: Bytes) -> Result[MediaType, Error] {
 }
 
 /// Borrows the first parameter with this name, ASCII case-insensitively.
-pub fn parameter(m: MediaType, name: Bytes) -> Option[View[Bytes]] in m {
+pub fn parameter(m: MediaType, name: Bytes) -> Option[View[Bytes]] in m noalloc {
     for (key, value) in m.parameters {
         if http1.equal_ascii(key, name) {
             return Some(list.slice(value, 0, list.len(value)))

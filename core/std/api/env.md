@@ -7,9 +7,9 @@ Core module `env` reads the environment variables a run was granted:
 
 ```
 pub type EnvError = Denied | NotUtf8
-pub fn get(e: Env, variable: String) -> Result[Option[View[String]], EnvError] in e
-pub fn len(e: Env) -> u64
-pub fn name(e: Env, i: u64) -> Option[View[String]] in e
+pub fn get(e: Env, variable: String) -> Result[Option[View[String]], EnvError] in e noalloc
+pub fn len(e: Env) -> u64 noalloc
+pub fn name(e: Env, i: u64) -> Option[View[String]] in e noalloc
 pub fn narrow(e: Env, names: String) -> Result[Env, RuleError]
 ```
 

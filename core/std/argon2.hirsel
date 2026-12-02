@@ -1,7 +1,7 @@
 pub type PhcError = Malformed | Argon2(Argon2Error)
 
 /// The RFC 9106 second recommendation: 64 MiB, three passes, four lanes.
-pub fn recommended() -> Argon2Cost {
+pub fn recommended() -> Argon2Cost noalloc {
     Argon2Cost(memory_kib: 65536, passes: 3, lanes: 4)
 }
 
@@ -20,7 +20,8 @@ fn push_base64(mut out: String, input: Bytes) {
 
 /// Appends the Argon2id PHC string of a 32-byte tag over password and a caller-supplied salt.
 /// An error leaves out unchanged: the tag is computed before the first write.
-pub fn hash(mut out: String, password: Bytes, salt: Bytes, cost: Argon2Cost) -> Result[(), PhcError] {
+pub fn hash(mut out: String, password: Bytes, salt: Bytes, cost: Argon2Cost) -> Result[(),
+    PhcError] {
     let digest = tag(password, salt, cost, 32)?
     string.push(mut out, "$argon2id$v=19$m=\(cost.memory_kib),t=\(cost.passes),p=\(cost.lanes)$")
     push_base64(mut out, salt)
@@ -29,7 +30,7 @@ pub fn hash(mut out: String, password: Bytes, salt: Bytes, cost: Argon2Cost) -> 
     Ok(())
 }
 
-fn decimal(input: Bytes, lo: u64, hi: u64) -> Result[u64, PhcError] {
+fn decimal(input: Bytes, lo: u64, hi: u64) -> Result[u64, PhcError] noalloc {
     if lo == hi || (hi - lo > 1 && input[lo] == b'0') {
         return Error(Malformed)
     }
@@ -54,7 +55,7 @@ fn require[T](take option: Option[T]) -> Result[T, PhcError] {
     }
 }
 
-fn cost_word(value: u64) -> Result[u32, PhcError] {
+fn cost_word(value: u64) -> Result[u32, PhcError] noalloc {
     let narrowed: Option[u32] = int.try_narrow(value)
     match narrowed {
         Some(word) => Ok(word),

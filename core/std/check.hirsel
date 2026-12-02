@@ -26,16 +26,16 @@ pub opaque type Xxh3 {
     acc: Inline[u64, 8]
 }
 
-pub fn start() -> Xxh3 {
+pub fn start() -> Xxh3 noalloc {
     Xxh3(total: 0, stripes: 0, pending_len: 0, tail_len: 0, short: [0; 256], pending: [0; 64],
         tail: [0; 64], acc: initial_acc())
 }
 
-fn secret(at: u64) -> u64 {
+fn secret(at: u64) -> u64 noalloc {
     inline.word_le(SECRET, at)
 }
 
-fn advance(mut acc: Inline[u64, 8], stripes: u64, count: u64) -> u64 {
+fn advance(mut acc: Inline[u64, 8], stripes: u64, count: u64) -> u64 noalloc {
     let complete = stripes + count
     if complete == 16 {
         for i in 0u64 .. 8 {
@@ -47,14 +47,14 @@ fn advance(mut acc: Inline[u64, 8], stripes: u64, count: u64) -> u64 {
     complete
 }
 
-fn buffered_stripe(mut s: Xxh3) {
+fn buffered_stripe(mut s: Xxh3) noalloc {
     check.xxh3_stripe(mut s.acc, s.pending, SECRET, s.stripes * 8)
     s.stripes = advance(mut s.acc, s.stripes, 1)
     s.pending_len = 0
 }
 
 // Leave the final, possibly overlapping stripe for finish.
-fn full_stripes(mut acc: Inline[u64, 8], b: Bytes, at: u64, stripes: u64) -> (u64, u64) {
+fn full_stripes(mut acc: Inline[u64, 8], b: Bytes, at: u64, stripes: u64) -> (u64, u64) noalloc {
     let n = list.len(b)
     let mut next = at
     let mut stripe = stripes
@@ -76,7 +76,7 @@ fn full_stripes(mut acc: Inline[u64, 8], b: Bytes, at: u64, stripes: u64) -> (u6
 
 /// Append b[lo,hi); bounds have the same checked semantics as list.slice.
 /// No allocation; retains no view of b. Empty ranges do nothing.
-pub fn add(mut s: Xxh3, b: Bytes, lo: u64, hi: u64) {
+pub fn add(mut s: Xxh3, b: Bytes, lo: u64, hi: u64) noalloc {
     let chunk = list.slice(b, lo, hi)
     let n = list.len(chunk)
     if n == 0 {
@@ -137,17 +137,17 @@ pub fn add(mut s: Xxh3, b: Bytes, lo: u64, hi: u64) {
     }
 }
 
-fn fold(a: u64, b: u64) -> u64 {
+fn fold(a: u64, b: u64) -> u64 noalloc {
     let (hi, lo) = int.mul_wide(a, b)
     hi ^ lo
 }
 
-fn avalanche(x: u64) -> u64 {
+fn avalanche(x: u64) -> u64 noalloc {
     let z = int.wrapping_mul(x ^ (x >> 37), 0x165667919E3779F9u64)
     z ^ (z >> 32)
 }
 
-fn merge(acc: Inline[u64, 8], n: u64) -> u64 {
+fn merge(acc: Inline[u64, 8], n: u64) -> u64 noalloc {
     let mut sum = int.wrapping_mul(n, 0x9E3779B185EBCA87u64)
     for i in 0u64 .. 4 {
         sum = int.wrapping_add(sum, fold(acc[i * 2] ^ secret(11 + i * 16), acc[i * 2 + 1] ^ secret(
@@ -158,7 +158,7 @@ fn merge(acc: Inline[u64, 8], n: u64) -> u64 {
 
 /// Digest of all ranges added so far. Leaves s usable for further add calls.
 /// No allocation and no state change.
-pub fn finish(s: Xxh3) -> u64 {
+pub fn finish(s: Xxh3) -> u64 noalloc {
     if s.total <= 240 {
         return check.xxh3_short_inline(s.short, s.total)
     }
@@ -167,13 +167,13 @@ pub fn finish(s: Xxh3) -> u64 {
     merge(acc, s.total)
 }
 
-fn initial_acc() -> Inline[u64, 8] {
+fn initial_acc() -> Inline[u64, 8] noalloc {
     [0xC2B2AE3Du64, 0x9E3779B185EBCA87u64, 0xC2B2AE3D27D4EB4Fu64, 0x165667B19E3779F9u64,
         0x85EBCA77C2B2AE63u64, 0x85EBCA77u64, 0x27D4EB2F165667C5u64, 0x9E3779B1u64]
 }
 
 /// XXH3-64 with seed zero and the default secret over b[lo,hi). No allocation.
-pub fn xxh3(b: Bytes, lo: u64, hi: u64) -> u64 {
+pub fn xxh3(b: Bytes, lo: u64, hi: u64) -> u64 noalloc {
     let chunk = list.slice(b, lo, hi)
     let n = list.len(chunk)
     if n <= 240 {

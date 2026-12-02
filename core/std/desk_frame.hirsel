@@ -143,7 +143,7 @@ fn put_frame[T](c: codec.Codec[T], mut out: Bytes, x: T) -> Result[(), codec.Enc
 }
 
 /// The body length of the frame whose 4-byte header is at `at` in b.
-pub fn frame_length(b: Bytes, at: u64) -> u64 {
+pub fn frame_length(b: Bytes, at: u64) -> u64 noalloc {
     let n: u32 = list.word_be(b, at)
     int.widen(n)
 }

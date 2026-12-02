@@ -152,7 +152,7 @@ fn key_id(mut out: Bytes, tag: u8, public: Bytes) {
 }
 
 fn checked_times(serial: u64, public: Bytes, common_name: String, not_before: time.Timestamp,
-    not_after: time.Timestamp) -> Result[(time.Civil, time.Civil), BuildError] {
+    not_after: time.Timestamp) -> Result[(time.Civil, time.Civil), BuildError] noalloc {
     if serial == 0 || list.len(public) != 65 || public[0] != 4 || string.byte_len(common_name) ==
         0 || time.unix_secs(not_before) > time.unix_secs(not_after) || time.subsec_nanos(
         not_before) != 0 || time.subsec_nanos(not_after) != 0 {
@@ -224,8 +224,8 @@ pub type Issuer {
 /// out. It carries a critical basicConstraints with cA set, a critical keyUsage
 /// of keyCertSign and cRLSign, and a subjectKeyIdentifier. Arguments are
 /// checked as for self_signed_p256. An error leaves out unchanged.
-pub fn ca_p256(mut out: Bytes, issuer: Issuer, r: Random, serial: u64,
-    not_before: time.Timestamp, not_after: time.Timestamp) -> Result[(), BuildError] {
+pub fn ca_p256(mut out: Bytes, issuer: Issuer, r: Random, serial: u64, not_before: time.Timestamp,
+    not_after: time.Timestamp) -> Result[(), BuildError] {
     let (start, end) = checked_times(serial, issuer.public, issuer.common_name, not_before,
         not_after)?
     let mut extensions: Bytes = list.with_capacity(64)
@@ -241,7 +241,7 @@ pub fn ca_p256(mut out: Bytes, issuer: Issuer, r: Random, serial: u64,
 
 // A DNS name of 1 to 253 bytes: dot-separated labels of 1 to 63 ASCII
 // letters, digits and hyphens, the first of which may be a lone "*".
-fn dns_name(b: Bytes) -> bool {
+fn dns_name(b: Bytes) -> bool noalloc {
     let end = list.len(b)
     if end == 0 || end > 253 {
         return false
@@ -313,8 +313,8 @@ fn alternative_names(names: List[San]) -> Result[Bytes, BuildError] {
 /// and subject and authority key identifiers. A client verifies a name only
 /// against the subjectAltName; common_name is the subject's display name.
 pub fn leaf_p256(mut out: Bytes, issuer: Issuer, r: Random, public: Bytes, serial: u64,
-    common_name: String, names: List[San], not_before: time.Timestamp,
-    not_after: time.Timestamp) -> Result[(), BuildError] {
+    common_name: String, names: List[San], not_before: time.Timestamp, not_after: time.Timestamp) ->
+    Result[(), BuildError] {
     let (start, end) = checked_times(serial, public, common_name, not_before, not_after)?
     if list.len(names) == 0 || list.len(issuer.public) != 65 || issuer.public[0] != 4 ||
         string.byte_len(issuer.common_name) == 0 {
@@ -376,7 +376,7 @@ pub fn csr_p256(mut out: Bytes, key: Secret, r: Random, public: Bytes, names: Li
 }
 
 // The subject common name of every TLS-ALPN-01 challenge certificate.
-fn challenge_subject() -> String {
+fn challenge_subject() -> String noalloc {
     "ACME challenge"
 }
 

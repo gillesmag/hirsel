@@ -13,13 +13,13 @@
 /// A view of the first element, or None when empty: `list.get(xs, 0)`, returned under
 /// OWN-20. View: anchored to xs; FREEZE xs. Cost: O(1).
 /// Ex: `let Some(h) = list.first(lines) else { return Error(Empty) }`
-pub fn first[T](xs: List[T]) -> Option[View[T]] in xs {
+pub fn first[T](xs: List[T]) -> Option[View[T]] in xs noalloc {
     list.get(xs, 0)
 }
 
 /// xs[i] copied out, or x when i >= len, as map.get_or and pool.get_or. Cost: O(1).
 /// Ex: `let b = list.get_or(bytes, i, 0)`
-pub fn get_or[T: plain](xs: List[T], i: u64, x: T) -> T {
+pub fn get_or[T: plain](xs: List[T], i: u64, x: T) -> T noalloc {
     match list.get(xs, i) {
         Some(v) => v,
         None => x,
@@ -30,7 +30,7 @@ pub fn get_or[T: plain](xs: List[T], i: u64, x: T) -> T {
 // Scan 128-byte groups and finish with in-range 32-byte loads.
 // Requires len(hay) - from >= 32.
 fn find_byte_lanes(hay: Bytes, from: u64, n0: u8, n1: u8, n2: u8, n3: u8, multi: bool) -> Option[
-    u64] {
+    u64] noalloc {
     let end = list.len(hay)
     let v0: Simd[u8, 32] = simd.splat(n0)
     let v1: Simd[u8, 32] = simd.splat(n1)
@@ -97,7 +97,7 @@ fn find_byte_lanes(hay: Bytes, from: u64, n0: u8, n1: u8, n2: u8, n3: u8, multi:
 }
 
 fn byte_mask32(block: Simd[u8, 32], v0: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd[u8, 32], v3: Simd[
-    u8, 32], multi: bool) -> u64 {
+    u8, 32], multi: bool) -> u64 noalloc {
     let first_match = simd.eq(block, v0)
     if multi {
         simd.bitmask(first_match | other_byte_matches(block, v1, v2, v3))
@@ -107,12 +107,12 @@ fn byte_mask32(block: Simd[u8, 32], v0: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd
 }
 
 fn other_byte_matches(block: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd[u8, 32], v3: Simd[u8, 32]) ->
-    Simd[u8, 32] {
+    Simd[u8, 32] noalloc {
     simd.eq(block, v1) | (simd.eq(block, v2) | simd.eq(block, v3))
 }
 
 // Short-span 16-byte SIMD search for two to four delimiter bytes (16 <= len < 32).
-fn find_byte4_lanes16(hay: Bytes, n0: u8, n1: u8, n2: u8, n3: u8) -> Option[u64] {
+fn find_byte4_lanes16(hay: Bytes, n0: u8, n1: u8, n2: u8, n3: u8) -> Option[u64] noalloc {
     let n = list.len(hay)
     let v0: Simd[u8, 16] = simd.splat(n0)
     let v1: Simd[u8, 16] = simd.splat(n1)
@@ -140,7 +140,7 @@ fn find_byte4_lanes16(hay: Bytes, n0: u8, n1: u8, n2: u8, n3: u8) -> Option[u64]
 
 /// The first absolute index of byte in xs[start..end], or None (Rust memchr).
 /// Fails: Bounds for an invalid range. Alloc: nothing. Cost: O(end - start).
-pub fn find_byte(xs: Bytes, start: u64, end: u64, byte: u8) -> Option[u64] {
+pub fn find_byte(xs: Bytes, start: u64, end: u64, byte: u8) -> Option[u64] noalloc {
     let b = list.slice(xs, start, end)
     let n = list.len(b)
     let one: u64 = int.widen(byte)
@@ -202,17 +202,18 @@ pub fn find_byte(xs: Bytes, start: u64, end: u64, byte: u8) -> Option[u64] {
 }
 
 /// As find_byte, matching either byte. Rust memchr2.
-pub fn find_byte2(xs: Bytes, start: u64, end: u64, a: u8, b: u8) -> Option[u64] {
+pub fn find_byte2(xs: Bytes, start: u64, end: u64, a: u8, b: u8) -> Option[u64] noalloc {
     find_byte4(xs, start, end, a, b, a, b)
 }
 
 /// As find_byte, matching any of three bytes. Rust memchr3.
-pub fn find_byte3(xs: Bytes, start: u64, end: u64, a: u8, b: u8, c: u8) -> Option[u64] {
+pub fn find_byte3(xs: Bytes, start: u64, end: u64, a: u8, b: u8, c: u8) -> Option[u64] noalloc {
     find_byte4(xs, start, end, a, b, c, c)
 }
 
 /// As find_byte, matching any of four bytes. Repeated needles are equivalent to one.
-pub fn find_byte4(xs: Bytes, start: u64, end: u64, a: u8, b: u8, c: u8, d: u8) -> Option[u64] {
+pub fn find_byte4(xs: Bytes, start: u64, end: u64, a: u8, b: u8, c: u8, d: u8) -> Option[
+    u64] noalloc {
     let hay = list.slice(xs, start, end)
     let n = list.len(hay)
     if n >= 32 {
@@ -239,7 +240,7 @@ pub fn find_byte4(xs: Bytes, start: u64, end: u64, a: u8, b: u8, c: u8, d: u8) -
 }
 
 /// Whether xs begins with prefix. Alloc: nothing. Cost: O(len(prefix)).
-pub fn starts_with[T: key](xs: List[T], prefix: List[T]) -> bool {
+pub fn starts_with[T: key](xs: List[T], prefix: List[T]) -> bool noalloc {
     starts_with_at(xs, 0, prefix)
 }
 
@@ -247,7 +248,7 @@ pub fn starts_with[T: key](xs: List[T], prefix: List[T]) -> bool {
 /// is past the end or the prefix does not fit. An empty prefix matches at len(xs).
 /// Alloc: nothing. Cost: O(len(prefix)).
 /// Ex: `list.starts_with_at(xs, offset, prefix)`.
-pub fn starts_with_at[T: key](xs: List[T], at: u64, prefix: List[T]) -> bool {
+pub fn starts_with_at[T: key](xs: List[T], at: u64, prefix: List[T]) -> bool noalloc {
     let len = list.len(xs)
     let n = list.len(prefix)
     if at > len || n > len - at {
@@ -267,7 +268,7 @@ pub fn starts_with_at[T: key](xs: List[T], at: u64, prefix: List[T]) -> bool {
 
 /// A view of the last element, or None when empty. View: anchored to xs; FREEZE xs.
 /// Cost: O(1). Ex: `if let Some(top) = list.last(stack) { .. }`
-pub fn last[T](xs: List[T]) -> Option[View[T]] in xs {
+pub fn last[T](xs: List[T]) -> Option[View[T]] in xs noalloc {
     let n = list.len(xs)
     if n == 0 {
         None
@@ -276,20 +277,19 @@ pub fn last[T](xs: List[T]) -> Option[View[T]] in xs {
     }
 }
 
-/// Removes and returns element i, shifting i+1.. down; order kept. Library code: a chain
-/// of `list.set` from the end after a `list.pop`.
-/// Fails: Bounds (failure) when i >= len. Alloc: nothing. Cost: O(len - i) moves.
+/// Removes and returns element i, shifting i+1.. down and preserving order.
+/// Fails: Bounds when i >= len. Alloc: nothing. Cost: O(len - i) moves.
 /// Ex: `let oldest = list.remove(mut undo, 0)`
-pub fn remove[T](mut xs: List[T], i: u64) -> T {
+pub fn remove[T](mut xs: List[T], i: u64) -> T noalloc {
     check_index(xs, i)
-    let mut x = option.unwrap(list.pop(mut xs))
-    let mut j = list.len(xs)
-    while j > i {
-        j -= 1
-        let y = list.set(mut xs, j, take x)
-        x = y
+    let tail_index = list.len(xs) - 1
+    for j in i .. tail_index {
+        list.swap(mut xs, j, j + 1)
     }
-    x
+    match list.pop(mut xs) {
+        Some(take removed) => take removed,
+        None => fail("remove from an empty list"),
+    }
 }
 
 /// Inserts x at i, shifting i.. up by one.
@@ -313,18 +313,20 @@ pub fn insert[T](mut xs: List[T], i: u64, take x: T) {
 /// Removes and returns element i, moving the last element into its place; order not kept.
 /// Fails: Bounds (failure) when i >= len. Alloc: nothing. Cost: O(1).
 /// Ex: `let x = list.swap_remove(mut xs, i)`
-pub fn swap_remove[T](mut xs: List[T], i: u64) -> T {
+pub fn swap_remove[T](mut xs: List[T], i: u64) -> T noalloc {
     check_index(xs, i)
-    let tail = option.unwrap(list.pop(mut xs))
-    if i == list.len(xs) {
-        tail
-    } else {
-        list.set(mut xs, i, take tail)
+    let tail_index = list.len(xs) - 1
+    if i != tail_index {
+        list.swap(mut xs, i, tail_index)
+    }
+    match list.pop(mut xs) {
+        Some(take removed) => take removed,
+        None => fail("remove from an empty list"),
     }
 }
 
 /// Reverses the elements in place. Alloc: nothing. Cost: O(len). Ex: `list.reverse(mut path)`
-pub fn reverse[T](mut xs: List[T]) {
+pub fn reverse[T](mut xs: List[T]) noalloc {
     let mut i: u64 = 0
     let mut j = list.len(xs)
     while i + 1 < j {
@@ -373,7 +375,7 @@ pub fn sort[T](mut xs: List[T], before: scoped fn(T, T) -> Order) {
 /// with Overflow; there is no generic widening sum (no numeric bound, OWN-4). Cannot
 /// overflow below 2^56 bytes. Alloc: nothing. Cost: O(len).
 /// Ex: `let s = list.sum_bytes(string.as_bytes(out))`
-pub fn sum_bytes(b: Bytes) -> u64 {
+pub fn sum_bytes(b: Bytes) -> u64 noalloc {
     let n = list.len(b)
     if n < 72057594037927936 {
         let mut a: u64 = 0
@@ -406,7 +408,7 @@ pub fn sum_bytes(b: Bytes) -> u64 {
 // Private helpers. Moving elements uses only `list.pop`, `list.set` and `list.push`:
 // `list.set` returns the element it replaces, so no placeholder value is needed.
 /// Fails with Bounds when i >= len, at the index.
-fn check_index[T](xs: List[T], i: u64) {
+fn check_index[T](xs: List[T], i: u64) noalloc {
     let _ = view xs[i]
 }
 
@@ -557,7 +559,7 @@ fn sift_down_by_index[C](mut storage: C, base: u64, root: u64, n: u64, compare_a
 }
 
 /// Whether x occurs, using structural equality. Alloc: nothing. Cost: O(len).
-pub fn contains[T: key](xs: List[T], x: T) -> bool {
+pub fn contains[T: key](xs: List[T], x: T) -> bool noalloc {
     for y in xs {
         if y == x {
             return true

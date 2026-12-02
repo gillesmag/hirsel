@@ -6,7 +6,8 @@ This module extends core's float conversions with decimal parsing, formatting
 and numeric helpers. Parsing at each width rounds directly to that width.
 The decimal parser uses an exact fast path, Eisel-Lemire multiplication and a
 bounded stack decimal fallback, with no allocation. The source gives the grammar,
-range errors and formatting rules for each operation.
+range errors and formatting rules for each operation. Parsers, predicates,
+shortest digit extraction and numeric functions declare `noalloc`.
 
 float's push_fixed64 builds its digits as Bytes
 and passes them through `string.from_utf8`, revalidating about 20 ASCII bytes per number that

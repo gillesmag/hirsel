@@ -84,7 +84,7 @@ fn asset_path(directory: String, name: String) -> String {
     take path
 }
 
-fn safe_module_path(path: String, slash: bool) -> bool {
+fn safe_module_path(path: String, slash: bool) -> bool noalloc {
     let mut substantive = false
     for byte in string.as_bytes(path) {
         if (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') || (byte >= b'0' &&

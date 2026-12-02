@@ -32,7 +32,7 @@ pub type Mismatch: send {
     declared: String
 }
 
-fn count_at(b: Bytes, at: u64) -> u64 {
+fn count_at(b: Bytes, at: u64) -> u64 noalloc {
     let a: u64 = int.widen(b[at])
     let c: u64 = int.widen(b[at + 1])
     let d: u64 = int.widen(b[at + 2])
@@ -53,7 +53,7 @@ pub fn name_text(b: Bytes, at: u64) -> String {
 
 // The definition a reference at `at` names: `all` is the writer's schema, `wlen` bytes,
 // then the reader's, and each side's references index its own definitions.
-fn def_at(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], at: u64) -> u64 {
+fn def_at(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], at: u64) -> u64 noalloc {
     let index = count_at(all, at + 1)
     if at < wlen {
         wdefs[index]

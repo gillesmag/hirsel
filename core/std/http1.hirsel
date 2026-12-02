@@ -72,27 +72,27 @@ pub type Cursor {
 
 /// Starts a request scan beside a fresh head. examined counts actual byte reads.
 /// Ex: `let mut cur = http1.cursor()`.
-pub fn cursor() -> Cursor {
+pub fn cursor() -> Cursor noalloc {
     Cursor(state: Leading, response: false, offset: 0, line_end: 0, line_start: 0, start: 0,
         name_end: 0, value_start: 0, value_end: 0, part: 0, utf8_left: 0, utf8_low: 128,
         utf8_high: 191, examined: 0, result: Partial)
 }
 
 /// Starts a response scan, including any leading empty lines.
-pub fn response_cursor() -> Cursor {
+pub fn response_cursor() -> Cursor noalloc {
     let mut cur = cursor()
     cur.response = true
     cur.state = StatusLeading
     cur
 }
 
-fn finish_field(mut h: Head, mut cur: Cursor) {
+fn finish_field(mut h: Head, mut cur: Cursor) noalloc {
     h.fields[h.count] = Header(name: Span(start: cur.start, end: cur.name_end), value: Span(
         start: cur.value_start, end: cur.value_end))
     h.count += 1
 }
 
-fn target_byte(c: u8, mut cur: Cursor) -> bool {
+fn target_byte(c: u8, mut cur: Cursor) -> bool noalloc {
     if cur.utf8_left > 0 {
         if c < cur.utf8_low || c > cur.utf8_high {
             return false
@@ -118,7 +118,8 @@ fn target_byte(c: u8, mut cur: Cursor) -> bool {
 
 // The component owns its ASCII run until a separator, invalid byte, or
 // fragment boundary. Other token bytes use the full RFC 9110 classifier.
-fn scan_token(b: Bytes, first: u8, start: u64, limit: u64, separator: u8) -> (u64, Progress) {
+fn scan_token(b: Bytes, first: u8, start: u64, limit: u64, separator: u8) -> (u64,
+    Progress) noalloc {
     let mut c = first
     let mut next = start
     loop {
@@ -143,7 +144,7 @@ fn scan_token(b: Bytes, first: u8, start: u64, limit: u64, separator: u8) -> (u6
 /// Initialize h with head() and cur with cursor() or response_cursor() per head. Terminal
 /// results are sticky. Each head byte is read once; no allocation or I/O.
 /// Ex: `http1.resume(b, mut h, mut cur)`.
-pub fn resume(b: Bytes, mut h: Head, mut cur: Cursor) -> Progress {
+pub fn resume(b: Bytes, mut h: Head, mut cur: Cursor) -> Progress noalloc {
     if cur.result != Partial {
         return cur.result
     }
@@ -463,14 +464,14 @@ pub fn resume(b: Bytes, mut h: Head, mut cur: Cursor) -> Progress {
 
 /// Empty offset head; parsers reset it before each call. No allocation.
 /// Ex: `let mut h = http1.head()`.
-pub fn head() -> Head {
+pub fn head() -> Head noalloc {
     let z = Span(start: 0, end: 0)
     Head(method: z, target: z, version: 0, status: 0, reason: z, fields: [Header(name: z,
         value: z); 64], count: 0, end: 0)
 }
 
 /// Checks an Upgrade token with an optional protocol version.
-pub fn valid_upgrade_protocol(protocol: Bytes) -> bool {
+pub fn valid_upgrade_protocol(protocol: Bytes) -> bool noalloc {
     let n = list.len(protocol)
     if n == 0 {
         return false
@@ -488,14 +489,14 @@ pub fn valid_upgrade_protocol(protocol: Bytes) -> bool {
 }
 
 /// Whether c is an RFC 9110 field-name token byte.
-pub fn token(c: u8) -> bool {
+pub fn token(c: u8) -> bool noalloc {
     int.is_ascii_alpha(c) || int.is_ascii_digit(c) || c == 33 || c == 35 || c == 36 || c == 37 ||
         c == 38 || c == 39 || c == 42 || c == 43 || c == 45 || c == 46 || c == 94 || c == 95 || c ==
         96 || c == 124 || c == 126
 }
 
 /// Checks a nonempty field name and an opaque HTTP field value.
-pub fn valid_field(name: Bytes, value: Bytes) -> bool {
+pub fn valid_field(name: Bytes, value: Bytes) -> bool noalloc {
     if list.len(name) == 0 {
         return false
     }
@@ -515,7 +516,7 @@ pub fn valid_field(name: Bytes, value: Bytes) -> bool {
 /// Parses one request head, capped at HEAD_MAX bytes and 64 fields. A complete
 /// head sets h.end; any read-ahead remains in b[h.end..]. O(head), no allocation.
 /// Partial keeps initialized fields. Ex: `http1.request(b, mut h)`.
-pub fn request(b: Bytes, mut h: Head) -> Progress {
+pub fn request(b: Bytes, mut h: Head) -> Progress noalloc {
     h = head()
     let mut cur = cursor()
     resume(b, mut h, mut cur)
@@ -523,7 +524,7 @@ pub fn request(b: Bytes, mut h: Head) -> Progress {
 
 /// Bounded status-head parser for HTTP clients and the WebSocket 101 check.
 /// Same offsets, limits and strict header rules as request. Ex: `http1.response(b, mut h)`.
-pub fn response(b: Bytes, mut h: Head) -> Progress {
+pub fn response(b: Bytes, mut h: Head) -> Progress noalloc {
     h = head()
     let mut cur = response_cursor()
     resume(b, mut h, mut cur)
@@ -531,7 +532,7 @@ pub fn response(b: Bytes, mut h: Head) -> Progress {
 
 /// Compares ASCII bytes without changing their spelling. O(n), no allocation.
 /// Ex: `http1.equal_ascii(value, string.as_bytes("websocket"))`.
-pub fn equal_ascii(a: Bytes, b: Bytes) -> bool {
+pub fn equal_ascii(a: Bytes, b: Bytes) -> bool noalloc {
     if list.len(a) != list.len(b) {
         return false
     }
@@ -545,7 +546,7 @@ pub fn equal_ascii(a: Bytes, b: Bytes) -> bool {
 
 /// Comma/space/tab-separated ASCII token membership. O(n), no allocation.
 /// Ex: `http1.contains(value, string.as_bytes("upgrade"))`.
-pub fn contains(b: Bytes, wanted: Bytes) -> bool {
+pub fn contains(b: Bytes, wanted: Bytes) -> bool noalloc {
     let mut at: u64 = 0
     let n = list.len(b)
     while at < n {
@@ -572,16 +573,16 @@ pub type EncodingWeights {
 }
 
 /// An empty set of Accept-Encoding weights.
-pub fn encoding_weights() -> EncodingWeights {
+pub fn encoding_weights() -> EncodingWeights noalloc {
     EncodingWeights(identity: None, gzip: None, brotli: None, wildcard: None)
 }
 
-fn ows(c: u8) -> bool {
+fn ows(c: u8) -> bool noalloc {
     c == b' ' || c == b'\t'
 }
 
 /// Trim HTTP optional whitespace (space or horizontal tab).
-pub fn trim_ows(raw: Bytes) -> View[Bytes] in raw {
+pub fn trim_ows(raw: Bytes) -> View[Bytes] in raw noalloc {
     let mut from: u64 = 0
     let mut end = list.len(raw)
     while from < end && ows(raw[from]) {
@@ -593,7 +594,7 @@ pub fn trim_ows(raw: Bytes) -> View[Bytes] in raw {
     list.slice(raw, from, end)
 }
 
-fn weight(parameter: Bytes) -> Option[u16] {
+fn weight(parameter: Bytes) -> Option[u16] noalloc {
     let p = trim_ows(parameter)
     let n = list.len(p)
     if n < 3 || n > 7 || (p[0] != b'q' && p[0] != b'Q') || p[1] != b'=' || (p[2] != b'0' && p[2] !=
@@ -625,7 +626,7 @@ fn weight(parameter: Bytes) -> Option[u16] {
     Some(value)
 }
 
-fn higher(current: Option[u16], proposed: u16) -> Option[u16] {
+fn higher(current: Option[u16], proposed: u16) -> Option[u16] noalloc {
     match current {
         Some(existing) => Some(order.max(existing, proposed)),
         None => Some(proposed),
@@ -634,7 +635,7 @@ fn higher(current: Option[u16], proposed: u16) -> Option[u16] {
 
 /// Accumulate one Accept-Encoding field. Invalid items are ignored and
 /// repeated codings keep their greatest quality.
-pub fn accept_encoding(mut q: EncodingWeights, raw: Bytes) {
+pub fn accept_encoding(mut q: EncodingWeights, raw: Bytes) noalloc {
     let n = list.len(raw)
     let mut from: u64 = 0
     while from < n {
@@ -693,12 +694,12 @@ pub type BodyState: key =
     | Finished
     | Broken
 
-fn decoder_fail(mut d: http.Decoder, status: u16) {
+fn decoder_fail(mut d: http.Decoder, status: u16) noalloc {
     d.error = http.BodyError(status, close: true)
     d.state = Broken
 }
 
-fn extension_end(c: u8, mut d: http.Decoder) {
+fn extension_end(c: u8, mut d: http.Decoder) noalloc {
     if c == b';' {
         d.state = ExtStart
     } else if c == 13 {
@@ -710,7 +711,7 @@ fn extension_end(c: u8, mut d: http.Decoder) {
     }
 }
 
-fn extension_name_end(c: u8, mut d: http.Decoder) {
+fn extension_name_end(c: u8, mut d: http.Decoder) noalloc {
     if c == b'=' {
         d.state = ExtValueStart
     } else if http_connection_fields.whitespace(c) {
@@ -720,7 +721,7 @@ fn extension_name_end(c: u8, mut d: http.Decoder) {
     }
 }
 
-fn chunk_line(c: u8, mut d: http.Decoder) {
+fn chunk_line(c: u8, mut d: http.Decoder) noalloc {
     match d.state {
         Size => {
             match int.ascii_digit(c, 16) {
@@ -831,12 +832,12 @@ fn chunk_line(c: u8, mut d: http.Decoder) {
     }
 }
 
-fn in_trailers(d: http.Decoder) -> bool {
+fn in_trailers(d: http.Decoder) -> bool noalloc {
     d.state == TrailerStart || d.state == TrailerName || d.state == TrailerValue || d.state ==
         TrailerLf || d.state == TrailerEndLf
 }
 
-fn trailer(c: u8, mut d: http.Decoder) {
+fn trailer(c: u8, mut d: http.Decoder) noalloc {
     match d.state {
         TrailerStart => {
             if c == 13 {
@@ -883,7 +884,7 @@ fn trailer(c: u8, mut d: http.Decoder) {
 }
 
 /// Advances the HTTP/1 body decoder through a fragment.
-pub fn decode_body(mut d: http.Decoder, b: Bytes) -> http.BodyProgress {
+pub fn decode_body(mut d: http.Decoder, b: Bytes) -> http.BodyProgress noalloc {
     d.used = 0
     loop {
         if d.state == Finished {

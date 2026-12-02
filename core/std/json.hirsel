@@ -53,7 +53,7 @@ const MAX_DEPTH: u64 = 128
 /// Error(Depth) at the first container beyond the 128-container nesting limit.
 /// Alloc: nothing. Cost: O(len); each number once more through float.parse64.
 /// Ex: `let n = std.json.size(line)?`; `[12,"ab",[true,30],[]]` takes 73 bytes
-pub fn size(s: String) -> Result[u64, Error] {
+pub fn size(s: String) -> Result[u64, Error] noalloc {
     let mut i: u64 = 0
     let n = value_size(s, mut i)?
     skip(s, mut i)
@@ -243,14 +243,14 @@ fn tree_value[T, E](s: String, mut i: u64, depth: u64, before: scoped fn() -> Re
 }
 
 /// Identifies the next value's kind without advancing the cursor.
-pub fn peek(s: String, c: Cursor) -> Result[ValueKind, Error] {
+pub fn peek(s: String, c: Cursor) -> Result[ValueKind, Error] noalloc {
     let mut pos = c.at
     skip(s, mut pos)
     value_start(s, mut pos)
 }
 
 /// Reads one JSON boolean.
-pub fn read_bool(s: String, mut c: Cursor) -> Result[bool, Error] {
+pub fn read_bool(s: String, mut c: Cursor) -> Result[bool, Error] noalloc {
     let (start, end) = expect_kind(s, c.at, JsonBool)?
     c.at = end
     Ok(at(s, start) == b't')
@@ -269,7 +269,7 @@ pub fn read_string(mut out: String, s: String, mut c: Cursor) -> Result[(), Erro
 }
 
 /// Reads one canonical signed decimal integer with an exact range check.
-pub fn read_i64(s: String, mut c: Cursor) -> Result[i64, Error] {
+pub fn read_i64(s: String, mut c: Cursor) -> Result[i64, Error] noalloc {
     let (start, end) = integer_span(s, c.at)?
     let value: i64 = int.parse(string.slice(s, start, end)) ?=> |e| integer_error(e, start)
     c.at = end
@@ -277,14 +277,14 @@ pub fn read_i64(s: String, mut c: Cursor) -> Result[i64, Error] {
 }
 
 /// Reads one canonical unsigned decimal integer with an exact range check.
-pub fn read_u64(s: String, mut c: Cursor) -> Result[u64, Error] {
+pub fn read_u64(s: String, mut c: Cursor) -> Result[u64, Error] noalloc {
     let (start, end) = integer_span(s, c.at)?
     let value: u64 = int.parse(string.slice(s, start, end)) ?=> |e| integer_error(e, start)
     c.at = end
     Ok(value)
 }
 
-fn integer_span(s: String, from: u64) -> Result[(u64, u64), Error] {
+fn integer_span(s: String, from: u64) -> Result[(u64, u64), Error] noalloc {
     let (start, _) = expect_kind(s, from, JsonNumber)?
     let end = number_end(s, start)
     if !canonical_decimal(string.slice(s, start, end)) {
@@ -293,7 +293,7 @@ fn integer_span(s: String, from: u64) -> Result[(u64, u64), Error] {
     Ok((start, end))
 }
 
-fn integer_error(e: ParseError, start: u64) -> Error {
+fn integer_error(e: ParseError, start: u64) -> Error noalloc {
     match e {
         OutOfRange => IntegerRange(start),
         Invalid(offset) => Syntax(start + offset),
@@ -301,7 +301,7 @@ fn integer_error(e: ParseError, start: u64) -> Error {
     }
 }
 
-fn expect_kind(s: String, from: u64, expected: ValueKind) -> Result[(u64, u64), Error] {
+fn expect_kind(s: String, from: u64, expected: ValueKind) -> Result[(u64, u64), Error] noalloc {
     let mut pos = from
     skip(s, mut pos)
     let start = pos
@@ -326,7 +326,7 @@ pub fn read_option[T](s: String, mut c: Cursor, read_some: scoped fn(String, mut
 }
 
 /// Checks and consumes one value, returning its original bytes without surrounding whitespace.
-pub fn read_raw(s: String, mut c: Cursor) -> Result[View[String], Error] in s {
+pub fn read_raw(s: String, mut c: Cursor) -> Result[View[String], Error] in s noalloc {
     let mut start = c.at
     skip(s, mut start)
     let (_, end) = sized_value(s, start)?
@@ -335,7 +335,7 @@ pub fn read_raw(s: String, mut c: Cursor) -> Result[View[String], Error] in s {
 }
 
 /// Reads one finite JSON number, with the same grammar as parse.
-pub fn read_f64(s: String, mut c: Cursor) -> Result[f64, Error] {
+pub fn read_f64(s: String, mut c: Cursor) -> Result[f64, Error] noalloc {
     skip(s, mut c.at)
     let first = at(s, c.at)
     if first != b'-' && !int.is_ascii_digit(first) {
@@ -345,12 +345,12 @@ pub fn read_f64(s: String, mut c: Cursor) -> Result[f64, Error] {
 }
 
 /// Checks and consumes one complete value without allocating a document.
-pub fn skip_value(s: String, mut c: Cursor) -> Result[(), Error] {
+pub fn skip_value(s: String, mut c: Cursor) -> Result[(), Error] noalloc {
     let _ = value_size(s, mut c.at)?
     Ok(())
 }
 
-fn opening(s: String, mut i: u64, expected: u8) -> Result[(), Error] {
+fn opening(s: String, mut i: u64, expected: u8) -> Result[(), Error] noalloc {
     skip(s, mut i)
     if at(s, i) != expected {
         return Error(Syntax(i))
@@ -360,7 +360,7 @@ fn opening(s: String, mut i: u64, expected: u8) -> Result[(), Error] {
 }
 
 // Validate the quoted key and its colon before any decoder takes ownership of it.
-fn member_name(s: String, mut i: u64) -> Result[(u64, u64, u64), Error] {
+fn member_name(s: String, mut i: u64) -> Result[(u64, u64, u64), Error] noalloc {
     skip(s, mut i)
     if at(s, i) != b'"' {
         return Error(Syntax(i))
@@ -661,7 +661,7 @@ pub fn append_quoted(mut out: Bytes, value: String) {
 /// Finds the last member of ms whose key equals k, as a view of its value.
 /// Returns None when no member matches. Alloc: none. Cost: one pass.
 /// Ex: `match std.json.find(ms, "name") { Some(v) => .., None => .. }`
-pub fn find[in a](ms: IndexedSpan[Member] in a, k: String) -> Option[View[Json]] in ms {
+pub fn find[in a](ms: IndexedSpan[Member] in a, k: String) -> Option[View[Json]] in ms noalloc {
     let mut found: Option[View[Json]] in ms = None
     for m in ms {
         if text.as_string(m.key) == k {
@@ -699,7 +699,7 @@ pub fn index[in a](ms: IndexedSpan[Member] in a) -> ObjectIndex[in a] {
 }
 
 /// Reports whether any decoded key occurs more than once in the indexed object.
-pub fn has_duplicates[in a](x: ObjectIndex[in a]) -> bool {
+pub fn has_duplicates[in a](x: ObjectIndex[in a]) -> bool noalloc {
     for i in 1u64 .. list.len(x.ordinals) {
         let previous = member(x.members, x.ordinals[i - 1])
         let current = member(x.members, x.ordinals[i])
@@ -775,7 +775,7 @@ fn below[in a](x: ObjectIndex[in a], k: String) -> u64 {
 }
 
 /// Orders ordinals x and y by their members' keys, then by ordinal.
-fn by_key[in a](ms: IndexedSpan[Member] in a, x: u32, y: u32) -> Order {
+fn by_key[in a](ms: IndexedSpan[Member] in a, x: u32, y: u32) -> Order noalloc {
     let kx = member(ms, x).key
     let ky = member(ms, y).key
     if kx < ky {
@@ -792,7 +792,7 @@ fn by_key[in a](ms: IndexedSpan[Member] in a, x: u32, y: u32) -> Order {
 }
 
 /// Member o of ms. Every ordinal in an index came from 0 .. seq.len(ms).
-fn member[in a](ms: IndexedSpan[Member] in a, o: u32) -> View[Member] in ms {
+fn member[in a](ms: IndexedSpan[Member] in a, o: u32) -> View[Member] in ms noalloc {
     match indexed.get(ms, int.widen(o)) {
         Some(m) => m,
         None => fail("json: an ordinal past the members"),
@@ -800,7 +800,7 @@ fn member[in a](ms: IndexedSpan[Member] in a, o: u32) -> View[Member] in ms {
 }
 
 /// Borrows the decoded string from a string node. Other kinds return None.
-pub fn as_text(x: Json) -> Option[View[String]] in x {
+pub fn as_text(x: Json) -> Option[View[String]] in x noalloc {
     match x {
         Str(t) => Some(text.as_string(t)),
         _ => None,
@@ -808,7 +808,7 @@ pub fn as_text(x: Json) -> Option[View[String]] in x {
 }
 
 /// Reads a numeric node as an exact canonical i64.
-pub fn as_i64(x: Json) -> Option[i64] {
+pub fn as_i64(x: Json) -> Option[i64] noalloc {
     let Some(s) = integer_spelling(x) else {
         return None
     }
@@ -820,7 +820,7 @@ pub fn as_i64(x: Json) -> Option[i64] {
 }
 
 /// Reads a numeric node as an exact canonical u64.
-pub fn as_u64(x: Json) -> Option[u64] {
+pub fn as_u64(x: Json) -> Option[u64] noalloc {
     let Some(s) = integer_spelling(x) else {
         return None
     }
@@ -831,7 +831,7 @@ pub fn as_u64(x: Json) -> Option[u64] {
     }
 }
 
-fn integer_spelling(x: Json) -> Option[View[String]] in x {
+fn integer_spelling(x: Json) -> Option[View[String]] in x noalloc {
     let Num(spelling) = x else {
         return None
     }
@@ -844,7 +844,7 @@ fn integer_spelling(x: Json) -> Option[View[String]] in x {
 }
 
 /// Reads a numeric node as a finite binary64.
-pub fn as_f64(x: Json) -> Option[f64] {
+pub fn as_f64(x: Json) -> Option[f64] noalloc {
     let Num(spelling) = x else {
         return None
     }
@@ -902,7 +902,8 @@ fn pointer_at(x: Json, p: String, start: u64) -> Option[View[Json]] in x {
     pointer_at(child, p, end + 1)
 }
 
-fn pointer_member[in a](ms: IndexedSpan[Member] in a, key: String) -> Option[View[Json]] in ms {
+fn pointer_member[in a](ms: IndexedSpan[Member] in a, key: String) -> Option[View[
+    Json]] in ms noalloc {
     let mut found: Option[View[Json]] in ms = None
     for m in ms {
         if text.as_string(m.key) == key {
@@ -931,7 +932,7 @@ fn pointer_unescape(token: String) -> Option[String] {
     Some(take key)
 }
 
-fn literal(s: String, mut i: u64, word: String) -> Result[(), Error] {
+fn literal(s: String, mut i: u64, word: String) -> Result[(), Error] noalloc {
     if !list.starts_with_at(string.as_bytes(s), i, string.as_bytes(word)) {
         return Error(Syntax(i))
     }
@@ -939,7 +940,7 @@ fn literal(s: String, mut i: u64, word: String) -> Result[(), Error] {
     Ok(())
 }
 
-fn value_start(s: String, mut i: u64) -> Result[ValueKind, Error] {
+fn value_start(s: String, mut i: u64) -> Result[ValueKind, Error] noalloc {
     let c = at(s, i)
     match c {
         b'n' => {
@@ -971,7 +972,7 @@ fn value_start(s: String, mut i: u64) -> Result[ValueKind, Error] {
     }
 }
 
-fn value_size(s: String, mut i: u64) -> Result[u64, Error] {
+fn value_size(s: String, mut i: u64) -> Result[u64, Error] noalloc {
     let (n, after) = sized_value(s, i)?
     i = after
     Ok(n)
@@ -982,7 +983,7 @@ fn value_size(s: String, mut i: u64) -> Result[u64, Error] {
 // (1 = '}') of a 128-bit shift register, so nothing is initialized per call. The
 // position comes in and goes out by value, so the walk stays one shared copy that
 // size and every skip_value call, the way the recursive sizer did.
-fn sized_value(s: String, from: u64) -> Result[(u64, u64), Error] {
+fn sized_value(s: String, from: u64) -> Result[(u64, u64), Error] noalloc {
     let mut i = from
     let mut n: u64 = 0
     let mut close: u8 = 0
@@ -1053,7 +1054,7 @@ fn sized_value(s: String, from: u64) -> Result[(u64, u64), Error] {
 }
 
 /// At the opening '"': the decoded UTF-8 length of the string.
-fn string_size(s: String, mut i: u64) -> Result[u64, Error] {
+fn string_size(s: String, mut i: u64) -> Result[u64, Error] noalloc {
     i += 1
     let start = i
     let b = string.as_bytes(s)
@@ -1075,7 +1076,7 @@ fn string_size(s: String, mut i: u64) -> Result[u64, Error] {
     string_size_rest(s, int.wrapping_sub(i, start), mut i)
 }
 
-fn string_size_rest(s: String, prefix: u64, mut i: u64) -> Result[u64, Error] {
+fn string_size_rest(s: String, prefix: u64, mut i: u64) -> Result[u64, Error] noalloc {
     let mut n = prefix
     let b = string.as_bytes(s)
     let end = list.len(b)
@@ -1112,13 +1113,13 @@ fn string_size_rest(s: String, prefix: u64, mut i: u64) -> Result[u64, Error] {
 
 /// At a number's first byte: the length of its spelling. float.parse64 checks the
 /// grammar, which is JSON's, and the range.
-fn number_size(s: String, mut i: u64) -> Result[u64, Error] {
+fn number_size(s: String, mut i: u64) -> Result[u64, Error] noalloc {
     let start = i
     let _ = read_number(s, mut i)?
     Ok(i - start)
 }
 
-fn number_end(s: String, from: u64) -> u64 {
+fn number_end(s: String, from: u64) -> u64 noalloc {
     let mut i = from
     let b = string.as_bytes(s)
     let end = list.len(b)
@@ -1145,7 +1146,7 @@ fn number_end(s: String, from: u64) -> u64 {
     i
 }
 
-fn read_number(s: String, mut i: u64) -> Result[f64, Error] {
+fn read_number(s: String, mut i: u64) -> Result[f64, Error] noalloc {
     let start = i
     i = number_end(s, start)
     match float.parse64(string.slice(s, start, i)) {
@@ -1157,7 +1158,7 @@ fn read_number(s: String, mut i: u64) -> Result[f64, Error] {
 }
 
 /// Skips whitespace; if the byte at i is `end`, steps past it and returns true.
-fn ends(s: String, mut i: u64, end: u8) -> bool {
+fn ends(s: String, mut i: u64, end: u8) -> bool noalloc {
     skip(s, mut i)
     if at(s, i) == end {
         i += 1
@@ -1169,7 +1170,7 @@ fn ends(s: String, mut i: u64, end: u8) -> bool {
 
 /// After an element: true when `end` closes the container. False after a ',', which
 /// another element must follow, so a trailing comma is Syntax at the `end` after it.
-fn after_item(s: String, mut i: u64, end: u8) -> Result[bool, Error] {
+fn after_item(s: String, mut i: u64, end: u8) -> Result[bool, Error] noalloc {
     skip(s, mut i)
     let c = at(s, i)
     if c == end {
@@ -1185,7 +1186,7 @@ fn after_item(s: String, mut i: u64, end: u8) -> Result[bool, Error] {
 
 /// At the '\' of `\uXXXX`: the scalar it denotes, reading a surrogate pair as one scalar.
 /// A lone surrogate is Syntax, because a Text holds valid UTF-8 only.
-fn unicode(s: String, mut i: u64) -> Result[char, Error] {
+fn unicode(s: String, mut i: u64) -> Result[char, Error] noalloc {
     let start = i
     let hi = hex4(s, i + 2)?
     i += 6
@@ -1208,7 +1209,7 @@ fn unicode(s: String, mut i: u64) -> Result[char, Error] {
 }
 
 /// The four hex digits at p.
-fn hex4(s: String, p: u64) -> Result[u32, Error] {
+fn hex4(s: String, p: u64) -> Result[u32, Error] noalloc {
     let mut v: u32 = 0
     for k in p .. p + 4 {
         let Some(digit) = int.ascii_digit(at(s, k), 16) else {
@@ -1302,7 +1303,7 @@ type DecodedStringPart: key = StringRun(u64, u64) | StringEscape(char)
 
 // Consumes a run or escape before the closing quote accepted by string_size.
 // Runs stop at ASCII delimiters, so their offsets are String boundaries.
-fn decoded_string_part(s: String, mut i: u64) -> Result[DecodedStringPart, Error] {
+fn decoded_string_part(s: String, mut i: u64) -> Result[DecodedStringPart, Error] noalloc {
     if at(s, i) == b'\\' {
         let escape = at(s, i + 1)
         let c = if escape == b'u' {
@@ -1341,7 +1342,7 @@ fn write_string[in r](s: String, mut i: u64, take t: core.Writer[Text, in r]) ->
 }
 
 /// The character a one-letter escape denotes.
-fn unescape(e: u8) -> char {
+fn unescape(e: u8) -> char noalloc {
     if e == b'n' {
         '\n'
     } else if e == b't' {
@@ -1361,7 +1362,7 @@ fn unescape(e: u8) -> char {
 // Bytes.
 /// Byte i of s, or 0 past its end. 0 is no JSON token byte, so the end of s
 /// is refused where a token is expected.
-fn at(s: String, i: u64) -> u8 {
+fn at(s: String, i: u64) -> u8 noalloc {
     let b = string.as_bytes(s)
     if i < list.len(b) {
         b[i]
@@ -1371,7 +1372,7 @@ fn at(s: String, i: u64) -> u8 {
 }
 
 /// Skips JSON whitespace: space, tab, line feed, carriage return.
-fn skip(s: String, mut i: u64) {
+fn skip(s: String, mut i: u64) noalloc {
     loop {
         let c = at(s, i)
         if c != b' ' && c != b'\t' && c != b'\n' && c != b'\r' {
@@ -1382,17 +1383,17 @@ fn skip(s: String, mut i: u64) {
 }
 
 /// A byte that can appear in a number's spelling. float.parse64 checks where each one may go.
-fn is_number_byte(x: u8) -> bool {
+fn is_number_byte(x: u8) -> bool noalloc {
     int.is_ascii_digit(x) || x == b'-' || x == b'+' || x == b'.' || x == b'e' || x == b'E'
 }
 
-fn is_escape(e: u8) -> bool {
+fn is_escape(e: u8) -> bool noalloc {
     e == b'"' || e == b'\\' || e == b'/' || e == b'b' || e == b'f' || e == b'n' || e == b'r' || e ==
         b't'
 }
 
 /// The char of an ASCII byte.
-fn ascii(x: u8) -> char {
+fn ascii(x: u8) -> char noalloc {
     match char.from_u32(int.widen(x)) {
         Some(c) => c,
         None => fail("json: an ASCII byte is a scalar"),
@@ -1458,8 +1459,7 @@ pub type InputIssue =
     | DepthLimit
     | CodecValue(codec.DecodeError)
 
-/// Input offsets are byte offsets in the original JSON. Paths use RFC 6901
-/// JSON Pointer, with the empty string denoting the root.
+/// Offsets count input bytes. Paths use RFC 6901 JSON Pointer. The empty string is the root.
 pub type TypedError =
     Input(u64, String, InputIssue)
     | Schema(u8, SchemaIssue)
@@ -1480,8 +1480,7 @@ pub fn interop[T: codec]() -> Result[Format[T], TypedError] {
 /// An annotation must select a schema object by RFC 6901 JSON Pointer.
 pub type SchemaWriteError = json_schema.SchemaWriteError
 
-/// Appends one JSON Schema draft 2020-12 document for the format's wire shape.
-/// An annotation error leaves out intact.
+/// Appends draft 2020-12 JSON Schema for the wire shape. Annotation errors leave `out` intact.
 pub fn schema[T](mut out: Bytes, format: Format[T], annotations: List[(String, String)]) -> Result[
     (), SchemaWriteError] {
     json_schema.write(format.plan, mut out, annotations)
@@ -1494,7 +1493,7 @@ fn prepare[T: codec](profile: Profile) -> Result[Format[T], TypedError] {
     Ok(Format(binary, plan: arc.new(take plan)))
 }
 
-fn uses_codec_key_check(plan: JsonPlan) -> bool {
+fn uses_codec_key_check(plan: JsonPlan) -> bool noalloc {
     if plan.profile == Strict {
         return false
     }
@@ -1725,7 +1724,7 @@ scoped type TypedInput {
     decoded: String
 }
 
-fn text_input(s: String) -> TypedInput in s {
+fn text_input(s: String) -> TypedInput in s noalloc {
     TypedInput(source: view s, decoded: string.new())
 }
 
@@ -1810,7 +1809,7 @@ fn put_typed_count(n: u64, mut out: Bytes) -> Result[(), TypedError] {
     Ok(())
 }
 
-fn patch_typed_count(mut out: Bytes, start: u64, n: u64) -> Result[(), TypedError] {
+fn patch_typed_count(mut out: Bytes, start: u64, n: u64) -> Result[(), TypedError] noalloc {
     if n > 4294967295 {
         return Error(LengthOverflow)
     }
@@ -1929,7 +1928,7 @@ fn read_sequence(plan: JsonPlan, item: u64, value: Option[u64], s: String, depth
     patch_typed_count(mut out, start, n)
 }
 
-pub fn string_map(plan: JsonPlan, key: u64) -> bool {
+pub fn string_map(plan: JsonPlan, key: u64) -> bool noalloc {
     plan.profile == Interop && match plan.shapes[key] {
         Atom(13) => true,
         _ => false,
@@ -2010,7 +2009,7 @@ type RecordPart {
     mark_end: u64
 }
 
-fn field_index(fields: List[Field], name: String) -> Option[u64] {
+fn field_index(fields: List[Field], name: String) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(fields) {
         if fields[i].name == name {
             return Some(i)
@@ -2223,7 +2222,7 @@ fn bare_number(s: String, mut d: ReadTyped) -> Result[u64, TypedError] {
     Ok(d.pos)
 }
 
-fn canonical_decimal(s: String) -> bool {
+fn canonical_decimal(s: String) -> bool noalloc {
     let b = string.as_bytes(s)
     let n = list.len(b)
     if n == 0 {
@@ -2384,10 +2383,9 @@ scoped type TypedWriter {
     pass: WritePass
 }
 
-fn ignore_output_byte(_byte: u8) {}
+fn ignore_output_byte(_byte: u8) noalloc {}
 
-/// Measures the canonical JSON of a value already encoded by format's codec.
-/// No bytes are written and the transcoder allocates nothing.
+/// Measures canonical JSON for an encoded codec value without writing or allocating.
 pub fn typed_length[T](format: Format[T], binary: Bytes) -> Result[u64, TypedWriteError] {
     let w = TypedWriter(byte: ignore_output_byte, pass: Measure)
     write_profile(format.plan, binary, w)
@@ -2472,7 +2470,7 @@ fn binary_read[T](take r: Result[T, codec.DecodeError]) -> Result[T, TypedWriteE
     }
 }
 
-fn output_count(mut length: u64, add: u64) -> Result[(), TypedWriteError] {
+fn output_count(mut length: u64, add: u64) -> Result[(), TypedWriteError] noalloc {
     let Some(n) = int.checked_add(length, add) else {
         return Error(LengthOverflow)
     }
@@ -2532,11 +2530,11 @@ type WritePiece =
     | RecordKey(u64, u64, bool)
     | VariantKey(u64, u64, u64)
 
-fn write_cursor(root: u64) -> WriteCursor {
+fn write_cursor(root: u64) -> WriteCursor noalloc {
     WriteCursor(frames: [(0, 0); 64], top: 0, depth: 0, pos: 0, pending: Some(root))
 }
 
-fn open_write(mut cursor: WriteCursor) -> Result[(), TypedWriteError] {
+fn open_write(mut cursor: WriteCursor) -> Result[(), TypedWriteError] noalloc {
     if cursor.depth == TYPED_DEPTH {
         return Error(DepthLimit)
     }
@@ -2546,7 +2544,7 @@ fn open_write(mut cursor: WriteCursor) -> Result[(), TypedWriteError] {
 
 // One frame is two words. The first packs the shape and kind. A variant
 // packs its u32 tag and field in the second. Maps use three states per pair.
-fn emit_frame(mut cursor: WriteCursor, node: u64, kind: u64, state: u64) {
+fn emit_frame(mut cursor: WriteCursor, node: u64, kind: u64, state: u64) noalloc {
     cursor.frames[cursor.top] = ((node << 3) | kind, state)
     cursor.top += 1
 }
@@ -2752,7 +2750,7 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
 }
 
 fn end_piece(mut cursor: WriteCursor, piece: WritePiece, levels: u64) -> Result[Option[WritePiece],
-    TypedWriteError] {
+    TypedWriteError] noalloc {
     cursor.top -= 1
     cursor.depth -= levels
     Ok(Some(piece))
@@ -3097,7 +3095,7 @@ fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames
 
 // The JSON containers a walked value opens: an Option's Some and a variant with no values
 // none, a variant of two or more values its object and array.
-fn walked_containers(open: Walking) -> u64 {
+fn walked_containers(open: Walking) -> u64 noalloc {
     match open {
         WalkWrap => 0,
         WalkParts => 2,
@@ -3558,7 +3556,7 @@ fn patch_tokens(s: String, op: u64) -> Result[List[String], PatchError] {
 }
 
 fn patch_required[in a](ms: IndexedSpan[Member] in a, key: String, op: u64) -> Result[View[Json],
-    PatchError] in ms {
+    PatchError] in ms noalloc {
     match pointer_member(ms, key) {
         Some(value) => Ok(value),
         None => Error(InvalidOperation(op)),
@@ -3638,7 +3636,7 @@ fn patch_apply[in a](take tree: PatchNode, action: String, ms: IndexedSpan[Membe
     patch_put(take reduced, path, take value, true, op)
 }
 
-fn patch_prefix(from: List[String], path: List[String]) -> bool {
+fn patch_prefix(from: List[String], path: List[String]) -> bool noalloc {
     if list.len(from) > list.len(path) {
         return false
     }
@@ -3656,7 +3654,8 @@ fn patch_test(tree: PatchNode, path: List[String], expected: Json, op: u64) -> R
     Ok(patch_equal(value, expected))
 }
 
-fn patch_require_target(tree: PatchNode, path: List[String], op: u64) -> Result[(), PatchError] {
+fn patch_require_target(tree: PatchNode, path: List[String], op: u64) -> Result[(),
+    PatchError] noalloc {
     let _ = patch_lookup(tree, path, 0, op)?
     Ok(())
 }
@@ -3668,7 +3667,7 @@ fn patch_select_copy(tree: PatchNode, path: List[String], op: u64) -> Result[Pat
 }
 
 fn patch_lookup(j: PatchNode, path: List[String], depth: u64, op: u64) -> Result[View[PatchNode],
-    PatchError] in j {
+    PatchError] in j noalloc {
     if depth == list.len(path) {
         return Ok(view j)
     }
@@ -3688,7 +3687,8 @@ fn patch_lookup(j: PatchNode, path: List[String], depth: u64, op: u64) -> Result
     }
 }
 
-fn patch_member(xs: List[PatchMember], key: String, op: u64) -> Result[Option[u64], PatchError] {
+fn patch_member(xs: List[PatchMember], key: String, op: u64) -> Result[Option[u64],
+    PatchError] noalloc {
     let mut found: Option[u64] = None
     for i in 0 .. list.len(xs) {
         if xs[i].key == key {
@@ -3701,7 +3701,7 @@ fn patch_member(xs: List[PatchMember], key: String, op: u64) -> Result[Option[u6
     Ok(found)
 }
 
-fn patch_index(token: String, n: u64, adding: bool, op: u64) -> Result[u64, PatchError] {
+fn patch_index(token: String, n: u64, adding: bool, op: u64) -> Result[u64, PatchError] noalloc {
     if adding && token == "-" {
         return Ok(n)
     }
@@ -3724,7 +3724,7 @@ fn patch_put(take tree: PatchNode, path: List[String], take value: PatchNode, ad
     patch_edit(take tree, path, 0, Some(take value), add, op)
 }
 
-fn patch_depth(j: PatchNode, depth: u64) -> Result[(), PatchError] {
+fn patch_depth(j: PatchNode, depth: u64) -> Result[(), PatchError] noalloc {
     match j {
         PArr(xs) => {
             if depth >= MAX_DEPTH {

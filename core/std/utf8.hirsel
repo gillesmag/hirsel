@@ -6,6 +6,6 @@ pub type Utf8Error = string.Utf8Error
 /// unit. None means the span ends partway through a scalar, so a streaming
 /// caller can retain that suffix and prepend it to the next span.
 /// Cost: O(len). Ex: `std.utf8.validate(input)?`.
-pub fn validate(b: Bytes) -> Result[(), Utf8Error] {
+pub fn validate(b: Bytes) -> Result[(), Utf8Error] noalloc {
     string.validate_utf8(b)
 }

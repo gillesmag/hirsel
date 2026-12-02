@@ -65,21 +65,22 @@ pub fn zero_extension(d: Dir) -> Result[bool, IoError] waits
 /// Fills the entire writable capacity and sets the length to capacity. Zero capacity raises Bounds.
 pub fn random(r: Random, mut b: Bytes) noalloc
 
-pub fn wall_ms(c: Clock) -> u64
+pub fn wall_ms(c: Clock) -> u64 noalloc
 
-pub fn mono_ns(c: Clock) -> u64
+pub fn mono_ns(c: Clock) -> u64 noalloc
 
-pub fn boot_ns(c: Clock) -> u64
+pub fn boot_ns(c: Clock) -> u64 noalloc
 
-pub fn sleep_until(c: Clock, deadline_ns: u64) waits
+pub fn sleep_until(c: Clock, deadline_ns: u64) waits noalloc
 
-pub fn sleep_until_wall(c: Clock, at_ms: u64) waits
+pub fn sleep_until_wall(c: Clock, at_ms: u64) waits noalloc
 
-pub fn stopped(p: Process) waits
+pub fn stopped(p: Process) waits noalloc
 
 pub fn connect(n: Net, a: Addr, until: Until) -> Result[Socket, NetError] waits
 
-pub fn resolve(n: Net, name: String, mut out: List[Ip], until: Until) -> Result[u64, NetError] waits
+pub fn resolve(n: Net, name: String, mut out: List[Ip], until: Until) -> Result[u64,
+    NetError] waits noalloc
 
 pub fn listen(n: Net, a: Addr, backlog: u16) -> Result[(Listener, Addr), NetError] waits
 

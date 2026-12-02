@@ -152,24 +152,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             return (ERROR, None);
         }
-        // LANG-13 permits a non-waiting item where a waiting callable is
-        // expected. The carrier has that type, while its descriptor keeps the
-        // source header and uses the item's own adapter.
+        // A descriptor's view of the callable can use weaker effect guarantees.
+        // Its identity and adapter still come from the declared function.
         let carried = if revision_only {
             expected.expect("the generated codec fixes the owner type")
-        } else if expected.is_some_and(|expected| {
-            matches!(
-                self.t.kind(expected),
-                TyKind::Fn(_, _, Marks { waits: true, .. }, Callable::Plain)
-            )
-        }) && let TyKind::Fn(params, result, marks @ Marks { waits: false, .. }, kind) =
-            self.t.kind(ty).clone()
+        } else if let Some(expected) = expected
+            && let TyKind::Fn(_, _, outer, Callable::Plain) = *self.t.kind(expected)
+            && let TyKind::Fn(params, result, inner, kind) = self.t.kind(ty).clone()
+            && inner != outer
+            && inner.fits(outer)
         {
-            let marks = Marks {
-                waits: true,
-                ..marks
-            };
-            self.t.mk(TyKind::Fn(params, result, marks, kind))
+            self.t.mk(TyKind::Fn(params, result, outer, kind))
         } else {
             ty
         };

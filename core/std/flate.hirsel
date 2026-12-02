@@ -98,7 +98,7 @@ pub fn decoder(format: Format) -> Decoder {
         last: false, pending: 0, distance: 0, header_crc: 0, crc: 0, adler_a: 1, adler_b: 0)
 }
 
-fn read_bits(mut b: Bits, input: Bytes, n: u64) -> Result[u64, FlateError] {
+fn read_bits(mut b: Bits, input: Bytes, n: u64) -> Result[u64, FlateError] noalloc {
     while b.count < b.used + n {
         if b.at == list.len(input) {
             return Error(Truncated())
@@ -113,25 +113,25 @@ fn read_bits(mut b: Bits, input: Bytes, n: u64) -> Result[u64, FlateError] {
     Ok(value)
 }
 
-fn commit(mut b: Bits) {
+fn commit(mut b: Bits) noalloc {
     b.data = b.data >> b.used
     b.count -= b.used
     b.used = 0
 }
 
-fn position(b: Bits) -> u64 {
+fn position(b: Bits) -> u64 noalloc {
     b.offset + b.at - (b.count - b.used) / 8
 }
 
-fn unit_offset(b: Bits) -> u64 {
+fn unit_offset(b: Bits) -> u64 noalloc {
     b.offset + b.at - (b.count + 7) / 8
 }
 
-fn reversed8(byte: u64) -> u64 {
+fn reversed8(byte: u64) -> u64 noalloc {
     ((byte * 0x0202020202) & 0x010884422010) % 1023
 }
 
-fn fixed_symbol(mut b: Bits, input: Bytes) -> Result[u64, FlateError] {
+fn fixed_symbol(mut b: Bits, input: Bytes) -> Result[u64, FlateError] noalloc {
     let first = reversed8(read_bits(mut b, input, 7)? << 1)
     if first < 24 {
         return Ok(first + 256)
@@ -146,7 +146,7 @@ fn fixed_symbol(mut b: Bits, input: Bytes) -> Result[u64, FlateError] {
     }
 }
 
-fn build_codes(mut tables: List[u16], root: u64, start: u64, n: u64) -> bool {
+fn build_codes(mut tables: List[u16], root: u64, start: u64, n: u64) -> bool noalloc {
     let mut count: Inline[u16, 16] =[0; 16]
     let mut max: u64 = 0
     for i in 0u64 .. n {
@@ -185,7 +185,8 @@ fn build_codes(mut tables: List[u16], root: u64, start: u64, n: u64) -> bool {
     true
 }
 
-fn read_symbol(mut b: Bits, input: Bytes, tables: List[u16], root: u64) -> Result[u64, FlateError] {
+fn read_symbol(mut b: Bits, input: Bytes, tables: List[u16], root: u64) -> Result[u64,
+    FlateError] noalloc {
     let max: u64 = int.widen(tables[root])
     let mut code: u64 = 0
     let mut first: u64 = 0
@@ -203,7 +204,7 @@ fn read_symbol(mut b: Bits, input: Bytes, tables: List[u16], root: u64) -> Resul
     Error(Corrupt(unit_offset(b)))
 }
 
-fn next_gzip_field(flags: u8, after: u8) -> Phase {
+fn next_gzip_field(flags: u8, after: u8) -> Phase noalloc {
     if after < 4 && flags & 4 != 0 {
         ExtraLength(flags)
     } else if after < 8 && flags & 8 != 0 {
@@ -217,7 +218,7 @@ fn next_gzip_field(flags: u8, after: u8) -> Phase {
     }
 }
 
-fn after_block(last: bool) -> Phase {
+fn after_block(last: bool) -> Phase noalloc {
     if last {
         Trailer()
     } else {
@@ -231,11 +232,11 @@ fn emit(mut d: Decoder, mut out: Bytes, byte: u8) {
     d.size += 1
 }
 
-fn match_byte(d: Decoder) -> u8 {
+fn match_byte(d: Decoder) -> u8 noalloc {
     d.window[(d.size - d.distance) & (WINDOW - 1)]
 }
 
-fn length_base(code: u64) -> (u64, u64) {
+fn length_base(code: u64) -> (u64, u64) noalloc {
     if code < 265 {
         (code - 254, 0u64)
     } else if code == 285 {
@@ -555,7 +556,7 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[O
     Ok(None())
 }
 
-fn adler(mut a: u32, mut b: u32, out: Bytes, lo: u64, hi: u64) {
+fn adler(mut a: u32, mut b: u32, out: Bytes, lo: u64, hi: u64) noalloc {
     let mut start = lo
     while start < hi {
         let end = start + order.min(hi - start, 5552) // Both sums fit u32 for 5552 bytes.
@@ -569,7 +570,7 @@ fn adler(mut a: u32, mut b: u32, out: Bytes, lo: u64, hi: u64) {
     }
 }
 
-fn checksum(mut d: Decoder, out: Bytes, lo: u64) {
+fn checksum(mut d: Decoder, out: Bytes, lo: u64) noalloc {
     let hi = list.len(out)
     match d.format {
         Raw() => (),
@@ -640,7 +641,7 @@ pub fn decode_step_bounded(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64
 }
 
 /// Start another member after decode_step reaches a stream boundary.
-pub fn next_member(mut d: Decoder) {
+pub fn next_member(mut d: Decoder) noalloc {
     if let End() = d.phase {
         d.phase = Start()
         d.bits = Bits(data: 0, count: 0, used: 0, at: 0, offset: 0)
@@ -873,7 +874,7 @@ fn write_code(mut e: Encoder, symbol: u64) {
 }
 
 // The length symbol above 257 and its extra bit count, for a length minus three.
-fn length_symbol(short: u64) -> (u64, u64) {
+fn length_symbol(short: u64) -> (u64, u64) noalloc {
     if short < 8 {
         (short, 0u64)
     } else if short == 255 {
@@ -886,7 +887,7 @@ fn length_symbol(short: u64) -> (u64, u64) {
 }
 
 // The distance symbol and its extra bit count, for a distance minus one.
-fn distance_symbol(near: u64) -> (u64, u64) {
+fn distance_symbol(near: u64) -> (u64, u64) noalloc {
     if near < 4 {
         (near, 0u64)
     } else {
@@ -896,7 +897,7 @@ fn distance_symbol(near: u64) -> (u64, u64) {
     }
 }
 
-fn smaller(a: u64, b: u64) -> u64 {
+fn smaller(a: u64, b: u64) -> u64 noalloc {
     if a < b {
         a
     } else {
@@ -905,7 +906,7 @@ fn smaller(a: u64, b: u64) -> u64 {
 }
 
 // The length of the common prefix of data at a and at b, a before b, at most limit.
-fn shared(data: Bytes, a: u64, b: u64, limit: u64) -> u64 {
+fn shared(data: Bytes, a: u64, b: u64, limit: u64) -> u64 noalloc {
     let mut n: u64 = 0
     while n + 8 <= limit {
         let x: u64 = list.word_le(data, a + n)
@@ -925,7 +926,7 @@ fn shared(data: Bytes, a: u64, b: u64, limit: u64) -> u64 {
 
 // The longest match of three bytes or more along the chain from first, as
 // (length, distance). A length of two means none.
-fn longest(e: Encoder, at: u64, first: u64, end: u64, depth: u64, nice: u64) -> (u64, u64) {
+fn longest(e: Encoder, at: u64, first: u64, end: u64, depth: u64, nice: u64) -> (u64, u64) noalloc {
     let limit = smaller(end - at, 258)
     let mut candidate = first
     let mut hops = depth
@@ -951,7 +952,7 @@ fn longest(e: Encoder, at: u64, first: u64, end: u64, depth: u64, nice: u64) -> 
 
 // Enters position at into the chain of its first three bytes and returns the
 // chain's earlier head plus one, or zero.
-fn enter(mut e: Encoder, at: u64, tag: u32) -> u64 {
+fn enter(mut e: Encoder, at: u64, tag: u32) -> u64 noalloc {
     let quad: u32 = list.word_le(e.block, at)
     let wide: u64 = int.widen(quad)
     let key = (((wide & 0xffffff) * 2654435761) >> 17) & (list.len(e.heads) - 1u64)
@@ -1021,7 +1022,7 @@ fn scan(mut e: Encoder) {
     e.counts[256] += 1
 }
 
-fn sort_ascending(mut xs: List[u64]) {
+fn sort_ascending(mut xs: List[u64]) noalloc {
     let n = list.len(xs)
     let mut gap: u64 = 1
     while gap < n / 3 {
@@ -1045,7 +1046,7 @@ fn sort_ascending(mut xs: List[u64]) {
 }
 
 // Replaces two or more ascending weights with their depths in a Huffman tree.
-fn depths(mut a: List[u64]) {
+fn depths(mut a: List[u64]) noalloc {
     let n = list.len(a)
     a[0] = a[0] + a[1]
     let mut root: u64 = 0
@@ -1202,7 +1203,7 @@ fn assign_codes(mut e: Encoder, lo: u64, n: u64) {
     }
 }
 
-fn header_length(e: Encoder, literals: u64, at: u64) -> u8 {
+fn header_length(e: Encoder, literals: u64, at: u64) -> u8 noalloc {
     if at < literals {
         e.lengths[at]
     } else {
@@ -1256,7 +1257,7 @@ fn header_runs(mut e: Encoder, literals: u64, distances: u64) {
     }
 }
 
-fn run_extra(symbol: u64) -> u64 {
+fn run_extra(symbol: u64) -> u64 noalloc {
     if symbol == 16 {
         2
     } else if symbol == 17 {

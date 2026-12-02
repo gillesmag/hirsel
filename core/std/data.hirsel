@@ -109,12 +109,12 @@ pub fn push_report(mut out: String, report: Report) {
 }
 
 /// Bind T to the literal module alias used by its documents.
-pub fn witness[T](alias: String) -> Witness[T] {
+pub fn witness[T](alias: String) -> Witness[T] noalloc {
     witness(alias)
 }
 
 /// Decode one document using the witness and the caller's limits.
-pub fn decode[T](w: Witness[T], input: Bytes, limits: Limits) -> Result[T, Report] {
+pub fn decode[T](w: Witness[T], input: Bytes, limits: Limits) -> Result[T, Report] noalloc {
     decode(w, input, limits)
 }
 

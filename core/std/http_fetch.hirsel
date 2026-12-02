@@ -171,14 +171,14 @@ const ADDRESSES: u64 = 64
 /// the origin keys the coordinator copies.
 const HOST_MAX: u64 = 255
 
-fn roots_bytes(trust: Trust) -> Option[u64] {
+fn roots_bytes(trust: Trust) -> Option[u64] noalloc {
     match trust {
         Roots(data) => charge.round(list.len(data)),
         System => Some(0),
     }
 }
 
-fn pool_charge(conns: u64, waiting: u64, roots: u64) -> Option[(u64, u64)] {
+fn pool_charge(conns: u64, waiting: u64, roots: u64) -> Option[(u64, u64)] noalloc {
     let asks_bytes = charge.channel(bytes[Ask], order.max(waiting, 1))?
     let back_bytes = charge.channel(bytes[Back], conns)?
     let tables = charge.seq(bytes[Idle], conns)? + charge.seq(bytes[Dial], conns)? + charge.seq(
@@ -211,7 +211,7 @@ fn pattern_of(text: String) -> Pattern {
     }
 }
 
-fn same_pattern(a: Pattern, b: Pattern) -> bool {
+fn same_pattern(a: Pattern, b: Pattern) -> bool noalloc {
     match a {
         Exact(x) => if let Exact(y) = b {
             x == y
@@ -276,7 +276,7 @@ fn identity_table(take identities: List[http_client.Identity]) -> Result[List[En
     Ok(take table)
 }
 
-fn same_name(a: String, b: String) -> bool {
+fn same_name(a: String, b: String) -> bool noalloc {
     if a == b {
         return true
     }
@@ -288,7 +288,7 @@ fn same_name(a: String, b: String) -> bool {
 
 // How specific the most specific pattern of `e` covering `host` is: an exact name
 // above every wildcard, a longer wildcard above a shorter one, and 0 for none.
-fn coverage(e: Entry, host: String) -> u64 {
+fn coverage(e: Entry, host: String) -> u64 noalloc {
     let mut best: u64 = 0
     for p in e.patterns {
         let rank = match p {
@@ -357,11 +357,11 @@ pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, take identities: 
 }
 
 /// A new handle on the pool. Admits nothing.
-pub fn handle(p: Pool) -> Client {
+pub fn handle(p: Pool) -> Client noalloc {
     Client(ask: channel.sender(p.ask), clock: p.clock, limits: p.limits)
 }
 
-fn same_site(a: Arc[Site], b: Arc[Site]) -> bool {
+fn same_site(a: Arc[Site], b: Arc[Site]) -> bool noalloc {
     a.tls == b.tls && a.port == b.port && a.host == b.host
 }
 
@@ -479,7 +479,7 @@ fn serve(mut co: Coordinator, mut dials: List[Dial], now: u64) waits {
     }
 }
 
-fn newest_idle(co: Coordinator, site: Arc[Site]) -> Option[u64] {
+fn newest_idle(co: Coordinator, site: Arc[Site]) -> Option[u64] noalloc {
     let mut at = list.len(co.idle)
     while at != 0 {
         at -= 1
@@ -549,7 +549,7 @@ fn start_dial(mut co: Coordinator, mut dials: List[Dial], take c: Checkout) {
     }
 }
 
-fn alarm(take a: Alarm) waits {
+fn alarm(take a: Alarm) waits noalloc {
     host.sleep_until(a.clock, a.at)
     let _ = channel.try_send(a.wake, Wake)
 }
@@ -584,15 +584,15 @@ fn rearm(co: Coordinator, mut timer: Option[Task[()]], mut timer_at: u64, now: u
     }
 }
 
-fn http_error(take e: http_client.Error) -> http_client.FetchError {
+fn http_error(take e: http_client.Error) -> http_client.FetchError noalloc {
     Http(e)
 }
 
-fn url_error(take e: uri.Error) -> http_client.FetchError {
+fn url_error(take e: uri.Error) -> http_client.FetchError noalloc {
     Url(e)
 }
 
-fn part(s: String, span: http1.Span) -> View[String] in s {
+fn part(s: String, span: http1.Span) -> View[String] in s noalloc {
     string.slice(s, span.start, span.end)
 }
 
@@ -747,7 +747,8 @@ fn park(take lease: Lease) {
 
 // The outcome of a failed exchange: once request bytes left and no response byte
 // arrived, the server may have acted on the request.
-fn outcome_of(take e: http_client.Error, conn: http_client.Connection) -> http_client.FetchError {
+fn outcome_of(take e: http_client.Error, conn: http_client.Connection) ->
+    http_client.FetchError noalloc {
     if http_client.request_started(conn) && !http_client.response_started(conn) {
         Uncertain(take e)
     } else {
@@ -755,7 +756,7 @@ fn outcome_of(take e: http_client.Error, conn: http_client.Connection) -> http_c
     }
 }
 
-fn transport(e: http_client.Error) -> bool {
+fn transport(e: http_client.Error) -> bool noalloc {
     match e {
         Write(_) => true,
         Receive(_) => true,
@@ -766,7 +767,8 @@ fn transport(e: http_client.Error) -> bool {
 
 // HTTP-18: a reused connection's failure before any response byte is retried when no
 // request byte left, or when the method is safe.
-fn retryable(f: http_client.FetchError, conn: http_client.Connection, method: String) -> bool {
+fn retryable(f: http_client.FetchError, conn: http_client.Connection, method: String) ->
+    bool noalloc {
     if http_client.response_started(conn) {
         return false
     }
@@ -818,31 +820,33 @@ fn hop(cl: Client, u: HopUrl, take kept: Option[Lease], method: String, headers:
     Ok(take fresh)
 }
 
-fn is_header(name: String, expected: Bytes) -> bool {
+fn is_header(name: String, expected: Bytes) -> bool noalloc {
     http1.equal_ascii(string.as_bytes(name), expected)
 }
 
-fn body_header(name: String) -> bool {
-    is_header(name, b"content-encoding") || is_header(name, b"content-language") || is_header(name,
-        b"content-location") || is_header(name, b"content-type") || is_header(name, b"digest") ||
-        is_header(name, b"last-modified")
+fn body_header(name: String) -> bool noalloc {
+    is_header(name, string.as_bytes("content-encoding")) || is_header(name, string.as_bytes(
+        "content-language")) || is_header(name, string.as_bytes("content-location")) || is_header(
+        name, string.as_bytes("content-type")) || is_header(name, string.as_bytes("digest")) ||
+        is_header(name, string.as_bytes("last-modified"))
 }
 
-fn credential(h: http_client.Header) -> bool {
+fn credential(h: http_client.Header) -> bool noalloc {
     if let Protected(_, _) = h.value {
         return true
     }
-    is_header(h.name, b"authorization") || is_header(h.name, b"proxy-authorization") || is_header(
-        h.name, b"cookie")
+    is_header(h.name, string.as_bytes("authorization")) || is_header(h.name, string.as_bytes(
+        "proxy-authorization")) || is_header(h.name, string.as_bytes("cookie"))
 }
 
-fn automatic(cl: Client, method: String, headers: List[http_client.Header], strip: bool) -> bool {
+fn automatic(cl: Client, method: String, headers: List[http_client.Header], strip: bool) ->
+    bool noalloc {
     if !cl.limits.decode || method == "HEAD" {
         return false
     }
     for field in headers {
-        if (!strip || !credential(field)) && (is_header(field.name, b"accept-encoding") ||
-            is_header(field.name, b"range")) {
+        if (!strip || !credential(field)) && (is_header(field.name, string.as_bytes(
+            "accept-encoding")) || is_header(field.name, string.as_bytes("range"))) {
             return false
         }
     }
@@ -870,7 +874,7 @@ fn hop_headers(source: List[http_client.Header], strip: bool, dropped: bool, off
     take out
 }
 
-fn redirect_status(status: u16) -> bool {
+fn redirect_status(status: u16) -> bool noalloc {
     status == 301 || status == 302 || status == 303 || status == 307 || status == 308
 }
 
@@ -1060,7 +1064,8 @@ pub opaque type Upload: send {
 }
 
 // A refusal made before the operation sent anything says nothing about the server.
-fn upload_error(take e: http_client.Error, conn: http_client.Connection) -> http_client.FetchError {
+fn upload_error(take e: http_client.Error, conn: http_client.Connection) ->
+    http_client.FetchError noalloc {
     match e {
         InvalidRequest => Http(InvalidRequest),
         State => Http(State),
@@ -1252,7 +1257,7 @@ pub fn get(cl: Client, mut out: Bytes, url: String, deadline_ns: u64) -> Result[
     Ok(http_client.status(h))
 }
 
-pub fn head(r: Response) -> View[http_client.ResponseHead] in r {
+pub fn head(r: Response) -> View[http_client.ResponseHead] in r noalloc {
     if let Some(lease) = view r.lease {
         return http_client.head(lease.conn)
     }
@@ -1262,11 +1267,11 @@ pub fn head(r: Response) -> View[http_client.ResponseHead] in r {
     view h
 }
 
-pub fn response_url(r: Response) -> View[String] in r {
+pub fn response_url(r: Response) -> View[String] in r noalloc {
     view r.url.text
 }
 
-pub fn response_coding(r: Response) -> Option[http_client.ContentCoding] {
+pub fn response_coding(r: Response) -> Option[http_client.ContentCoding] noalloc {
     r.coding
 }
 

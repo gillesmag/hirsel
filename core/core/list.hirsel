@@ -150,7 +150,7 @@ fn sort_ordered_comparison[T: ordered](mut xs: List[T]) {
     })
 }
 
-fn sort_ordered_integer[T: integer](mut xs: List[T]) {
+fn sort_ordered_integer[T: integer](mut xs: List[T]) noalloc {
     let zero: T = int.truncate(0u64)
     let minus_one: T = int.wrapping_sub(zero, int.truncate(1u64))
     let bias: u8 = if minus_one < zero {
@@ -166,7 +166,7 @@ fn sort_ordered_integer[T: integer](mut xs: List[T]) {
 // Each digit has an unfilled interval [next, end). A swap fills one slot of the
 // displaced key's bucket; the current bucket's cursor advances only when its
 // own digit arrives. Refine each resulting bucket by the next less significant byte.
-fn radix[T: integer](mut xs: List[T], lo: u64, hi: u64, shift: u32, bias: u8) {
+fn radix[T: integer](mut xs: List[T], lo: u64, hi: u64, shift: u32, bias: u8) noalloc {
     if hi - lo <= 64 {
         if hi - lo > 1 {
             for i in lo + 1 .. hi {
@@ -224,26 +224,26 @@ type Slots[T] {
     raw: List[T]
 }
 
-fn slots_empty[T]() -> Slots[T]
+fn slots_empty[T]() -> Slots[T] noalloc
 
 fn slots_new[T](n: u64) -> Slots[T]
 
-fn slots_put[T](mut s: Slots[T], i: u64, take x: T)
+fn slots_put[T](mut s: Slots[T], i: u64, take x: T) noalloc
 
-fn slots_take[T](mut s: Slots[T], i: u64) -> T
+fn slots_take[T](mut s: Slots[T], i: u64) -> T noalloc
 
-fn slots_view[T](s: Slots[T], i: u64) -> View[T] in s
+fn slots_view[T](s: Slots[T], i: u64) -> View[T] in s noalloc
 
 // Distinct mutable carriers. Updates both live counts.
-fn slots_move[T](mut src: Slots[T], i: u64, mut dst: Slots[T], j: u64, n: u64)
+fn slots_move[T](mut src: Slots[T], i: u64, mut dst: Slots[T], j: u64, n: u64) noalloc
 
 // Same carrier, including i == j. Keeps its live count.
-fn slots_shift[T](mut s: Slots[T], i: u64, j: u64)
+fn slots_shift[T](mut s: Slots[T], i: u64, j: u64) noalloc
 
-fn slots_free[T](take s: Slots[T])
+fn slots_free[T](take s: Slots[T]) noalloc
 
 // Discard only a no-drop element ring; preserves evaluator liveness.
-fn slots_forget_ring[T](mut s: Slots[T], head: u64)
+fn slots_forget_ring[T](mut s: Slots[T], head: u64) noalloc
 
 // Stable sort on the shape of Rust's driftsort (library/core/src/slice/sort/stable/
 // drift.rs, quicksort.rs and merge.rs at a7c37f9f): Powersort merge order over logical
@@ -286,7 +286,7 @@ pub fn sort_stable[T](mut xs: List[T], before: scoped fn(T, T) -> Order) {
 // Quicksort leaves and eager runs this short go to small_sort. Rust's
 // SMALL_SORT_GENERAL_THRESHOLD is 32; 40 was measured faster here (LangArena Sort
 // and BWT instructions, 24 to 64 tried).
-fn small_len() -> u64 {
+fn small_len() -> u64 noalloc {
     40
 }
 
@@ -346,7 +346,7 @@ fn drift[T](mut g: Hole[T], lo: u64, hi: u64, eager: bool, before: scoped fn(T, 
 }
 
 // 2^ceil(log2(n) / 2) refined by one Newton step (drift.rs `sqrt_approx`).
-fn sqrt_approx(n: u64) -> u64 {
+fn sqrt_approx(n: u64) -> u64 noalloc {
     let log: u64 = int.widen(option.unwrap(int.ilog2(n | 1)))
     let shift = (log + 1) / 2
     ((1u64 << shift) + (n >> shift)) / 2
@@ -401,7 +401,7 @@ fn existing_run[T](xs: View[List[T]], lo: u64, hi: u64, before: scoped fn(T, T) 
     (end - lo, descending)
 }
 
-fn reverse_run[T](mut g: Hole[T], lo: u64, hi: u64) {
+fn reverse_run[T](mut g: Hole[T], lo: u64, hi: u64) noalloc {
     let mut a = lo
     let mut b = hi - 1
     while a < b {
@@ -940,7 +940,8 @@ fn partition_scan[T](mut st: Active, xs: View[List[T]], s: View[List[T]], pivot_
 }
 
 // Left keys go to scratch up from 0, right keys down from t - st.c.
-fn partition_one[T](mut st: Active, xs: View[List[T]], s: View[List[T]], t: u64, left: bool) {
+fn partition_one[T](mut st: Active, xs: View[List[T]], s: View[List[T]], t: u64,
+    left: bool) noalloc {
     let base: u64 = if left {
         0
     } else {
@@ -1030,7 +1031,7 @@ type Active {
     e: u64
 }
 
-fn idle() -> Active {
+fn idle() -> Active noalloc {
     Active(op: 0, a: 0, b: 0, c: 0, d: 0, e: 0)
 }
 
@@ -1077,11 +1078,11 @@ scoped type Hole[T] {
 // These private aliases keep both headers fixed while Hole tracks liveness.
 // xs retains its original length and capacity, and the empty scratch header
 // frees only the backing allocation after Hole has restored every live slot.
-fn slots_list_view[T](xs: View[List[T]], i: u64) -> View[T] in xs
+fn slots_list_view[T](xs: View[List[T]], i: u64) -> View[T] in xs noalloc
 
-fn slots_list_move[T](src: View[List[T]], i: u64, dst: View[List[T]], j: u64, n: u64)
+fn slots_list_move[T](src: View[List[T]], i: u64, dst: View[List[T]], j: u64, n: u64) noalloc
 
-fn slots_finish_list[T](xs: View[List[T]])
+fn slots_finish_list[T](xs: View[List[T]]) noalloc
 
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,

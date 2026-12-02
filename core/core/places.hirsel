@@ -288,7 +288,7 @@ pub fn upgrade(p: Places, key: Bytes, fates: Fates) -> Result[Moved, MoveRefused
 }
 
 // 0 for no fate, 1 `Release` and 2 `Cancel`.
-fn fate_byte(f: Option[HeldFate]) -> u8 {
+fn fate_byte(f: Option[HeldFate]) -> u8 noalloc {
     match f {
         None => 0u8,
         Some(Release) => 1u8,
@@ -315,7 +315,7 @@ fn put_bytes(mut out: Bytes, b: Bytes) {
     list.append(mut out, b)
 }
 
-fn word(b: Bytes, mut at: u64) -> u64 {
+fn word(b: Bytes, mut at: u64) -> u64 noalloc {
     let n: u64 = list.word_le(b, at)
     at = at + 8
     n
@@ -340,7 +340,7 @@ fn read_reach(b: Bytes, mut at: u64) -> Reach {
 }
 
 // A `Full` answer's payload: the limit's kind, then its bound.
-fn full_limit(reply: Bytes) -> Limit {
+fn full_limit(reply: Bytes) -> Limit noalloc {
     let mut at: u64 = 1
     let n = word(reply, mut at)
     match reply[0] {
@@ -360,7 +360,7 @@ fn full_limit(reply: Bytes) -> Limit {
     }
 }
 
-fn refusal(tag: u64, reply: Bytes) -> Refused {
+fn refusal(tag: u64, reply: Bytes) -> Refused noalloc {
     match tag {
         1 => Full(full_limit(reply)),
         2 => Conflict,

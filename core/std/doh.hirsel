@@ -11,7 +11,7 @@ pub type DohError: send =
 
 pub const MAX_RESPONSE: u64 = 65535
 
-fn resolver_ok(resolver: String) -> bool {
+fn resolver_ok(resolver: String) -> bool noalloc {
     let Ok(u) = uri.parse(resolver) else {
         return false
     }
@@ -19,8 +19,8 @@ fn resolver_ok(resolver: String) -> bool {
     let Some(scheme) = u.scheme else {
         return false
     }
-    http1.equal_ascii(list.slice(data, scheme.start, scheme.end), b"https") && u.host != None &&
-        u.userinfo == None && u.query == None && u.fragment == None
+    http1.equal_ascii(list.slice(data, scheme.start, scheme.end), string.as_bytes("https")) &&
+        u.host != None && u.userinfo == None && u.query == None && u.fragment == None
 }
 
 /// Appends resolver, "?dns=" and the unpadded base64url of the ID-0 query.

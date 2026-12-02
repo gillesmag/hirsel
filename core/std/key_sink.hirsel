@@ -40,7 +40,7 @@ pub fn reversed[T](walk: StaticFn[fn(T, Sink)], x: T, out: Sink) {
     (code.callable(walk))(x, inverted)
 }
 
-pub fn write_unit(_x: (), _out: Sink) {}
+pub fn write_unit(_x: (), _out: Sink) noalloc {}
 
 pub fn write_bool(x: bool, out: Sink) {
     write_u8(if x {

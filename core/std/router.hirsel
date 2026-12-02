@@ -8,7 +8,7 @@ pub type Route[S: send]: shareable + send {
 }
 
 pub fn raw[S: send](handler: fn(http.Request, Region, mut http.Responder, S) -> Result[http.Outcome,
-    http.HandlerError] waits) -> Route[S] {
+    http.HandlerError] waits) -> Route[S] noalloc {
     Route(handler, body_max: None, upgrade_bytes: None, stream_bytes: None, steps: None)
 }
 
@@ -51,12 +51,12 @@ pub type AddError: send = InvalidMethod | InvalidPattern
 
 pub type RouteConflict: key {}
 
-pub fn builder[S: send]() -> Builder[S] {
+pub fn builder[S: send]() -> Builder[S] noalloc {
     Builder(entries: list.new())
 }
 
 /// Largest declared upgrade and stream-group allowances among the registered routes.
-pub fn handover_bounds[S: send](b: Builder[S]) -> (Option[u64], Option[u64]) {
+pub fn handover_bounds[S: send](b: Builder[S]) -> (Option[u64], Option[u64]) noalloc {
     let mut upgrade: Option[u64] = None
     let mut stream: Option[u64] = None
     for entry in b.entries {
@@ -109,7 +109,7 @@ pub fn published_routes[S: send](r: Router[S]) -> List[(String, String)] {
     take published
 }
 
-fn name_valid(name: String) -> bool {
+fn name_valid(name: String) -> bool noalloc {
     let raw_bytes = string.as_bytes(name)
     if list.len(raw_bytes) == 0 {
         return false
@@ -214,7 +214,7 @@ pub fn add_tagged[S: send](mut b: Builder[S], method: String, pattern: String, t
 }
 
 /// Clears tags on routes supplied by an application before mounting generated routes.
-pub fn clear_tags[S: send](mut b: Builder[S]) {
+pub fn clear_tags[S: send](mut b: Builder[S]) noalloc {
     for i in 0u64 .. list.len(b.entries) {
         b.entries[i].tag = 0u64
     }
@@ -238,7 +238,7 @@ pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: Stri
     Ok(())
 }
 
-fn capture_index_in(pieces: List[Segment], name: String) -> Option[u64] {
+fn capture_index_in(pieces: List[Segment], name: String) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(pieces) {
         if let Capture(s) = pieces[i] {
             if s == name {
@@ -249,11 +249,11 @@ fn capture_index_in(pieces: List[Segment], name: String) -> Option[u64] {
     None
 }
 
-pub fn capture_index(p: Pattern, name: String) -> Option[u64] {
+pub fn capture_index(p: Pattern, name: String) -> Option[u64] noalloc {
     capture_index_in(p.pieces, name)
 }
 
-pub fn tail_index(p: Pattern, name: String) -> Option[u64] {
+pub fn tail_index(p: Pattern, name: String) -> Option[u64] noalloc {
     if let Some(s) = p.tail {
         if s == name {
             return Some(list.len(p.pieces))
@@ -262,7 +262,7 @@ pub fn tail_index(p: Pattern, name: String) -> Option[u64] {
     None
 }
 
-fn minimum(p: Pattern) -> u64 {
+fn minimum(p: Pattern) -> u64 noalloc {
     let n = list.len(p.pieces)
     if n > 0 && p.tail != None {
         n + 1
@@ -275,7 +275,7 @@ type Relationship: key = Disjoint | LeftSpecific | RightSpecific | Conflict
 
 // Go net/http pattern.go matches by strict subset. A preference in both
 // directions makes an overlap a conflict as long as a common path exists.
-fn relationship(a: Pattern, b: Pattern) -> Relationship {
+fn relationship(a: Pattern, b: Pattern) -> Relationship noalloc {
     let an = list.len(a.pieces)
     let bn = list.len(b.pieces)
     let amin = minimum(a)
@@ -378,7 +378,7 @@ pub fn published_index(table: List[(String, String)]) -> Result[RouteIndex, AddE
     Ok(take index)
 }
 
-fn matches(p: Pattern, path: List[String]) -> bool {
+fn matches(p: Pattern, path: List[String]) -> bool noalloc {
     let n = list.len(p.pieces)
     let len = list.len(path)
     if len < minimum(p) || p.tail == None && len != n {
@@ -401,27 +401,27 @@ fn matches(p: Pattern, path: List[String]) -> bool {
     true
 }
 
-pub fn registered_entry[S: send](r: Router[S], index: u64) -> View[Entry[S]] in r {
+pub fn registered_entry[S: send](r: Router[S], index: u64) -> View[Entry[S]] in r noalloc {
     view r.entries[index]
 }
 
 pub fn select[S: send](r: Router[S], method: Bytes, path: List[String]) -> Option[View[Entry[
-    S]]] in r {
+    S]]] in r noalloc {
     let i = route_key(r.index, method, path)?
     list.get(r.entries, i)
 }
 
-pub fn route_key(index: RouteIndex, method: Bytes, path: List[String]) -> Option[u64] {
+pub fn route_key(index: RouteIndex, method: Bytes, path: List[String]) -> Option[u64] noalloc {
     if let Some(key) = method_key(index, method, path) {
         return Some(key)
     }
-    if method == b"HEAD" {
-        return method_key(index, b"GET", path)
+    if method == string.as_bytes("HEAD") {
+        return method_key(index, string.as_bytes("GET"), path)
     }
     None
 }
 
-fn method_key(index: RouteIndex, method: Bytes, path: List[String]) -> Option[u64] {
+fn method_key(index: RouteIndex, method: Bytes, path: List[String]) -> Option[u64] noalloc {
     let routes = map.get(index.methods, method)?
     if let Some(key) = map.get(routes.literals, path) {
         return Some(key)
@@ -442,7 +442,7 @@ fn method_key(index: RouteIndex, method: Bytes, path: List[String]) -> Option[u6
     Some(routes.parameters[i].0)
 }
 
-fn has_method(methods: Bytes, from: u64, method: String) -> bool {
+fn has_method(methods: Bytes, from: u64, method: String) -> bool noalloc {
     let mut start = from
     while start < list.len(methods) {
         let mut end = start

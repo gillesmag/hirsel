@@ -6,7 +6,7 @@ pub fn write_bytes(out: Stdout, b: Bytes) -> Result[(), WriteError] waits
 pub fn is_terminal(o: Stdout) -> bool noalloc
 
 // The terminal's size, or None when the stream is not a terminal or gives no size.
-pub fn size(o: Stdout) -> Option[TermSize] {
+pub fn size(o: Stdout) -> Option[TermSize] noalloc {
     let w = size_word(o)
     let cols: u16 = int.truncate(w)
     let rows: u16 = int.truncate(w >> 16)
@@ -18,4 +18,4 @@ pub fn size(o: Stdout) -> Option[TermSize] {
 }
 
 // `cols | rows << 16`, zero when the stream is not a terminal or gives no size.
-fn size_word(o: Stdout) -> u64
+fn size_word(o: Stdout) -> u64 noalloc

@@ -16,7 +16,7 @@
 // `while let` loop; `for` iterates only built-in sources (SEM-6).
 /// Whether i is a scalar boundary: i == byte_len, or i < byte_len and byte i is not a
 /// continuation byte. Cost: O(1). Ex: `if !string.is_boundary(text, at) { return Error(BadPosition) }`
-pub fn is_boundary(s: String, i: u64) -> bool {
+pub fn is_boundary(s: String, i: u64) -> bool noalloc {
     let n = string.byte_len(s)
     if i >= n {
         return i == n
@@ -98,7 +98,7 @@ pub fn push_repeat(mut out: String, s: String, n: u64) {
 /// Empties s; keeps an owned s's storage, and a static s (a literal) becomes the empty
 /// static string, so clearing admits nothing (core truncate to 0). Alloc: nothing. Cost: O(1).
 /// Ex: `string.clear(mut line)`
-pub fn clear(mut s: String) {
+pub fn clear(mut s: String) noalloc {
     string.truncate(mut s, 0)
 }
 
@@ -107,7 +107,7 @@ pub fn clear(mut s: String) {
 /// Alloc: nothing.
 /// Cost: O(byte_len(s) - start + byte_len(pat)) worst case.
 /// Ex: `let Some(colon) = string.find(line, 0, ":") else { return Error(Malformed) }`
-pub fn find(s: String, start: u64, pat: String) -> Option[u64] {
+pub fn find(s: String, start: u64, pat: String) -> Option[u64] noalloc {
     let n = string.byte_len(s)
     let needle = string.as_bytes(pat)
     let m = list.len(needle)
@@ -167,13 +167,14 @@ pub fn find(s: String, start: u64, pat: String) -> Option[u64] {
 
 /// Whether pat occurs in s. The empty pattern is present in every string.
 /// Alloc: nothing. Cost: as find. Ex: `string.contains(name, "/")`
-pub fn contains(s: String, pat: String) -> bool {
+pub fn contains(s: String, pat: String) -> bool noalloc {
     find(s, 0, pat) != None
 }
 
 // Filter 32 candidate starts at once. The last load in each pair ends at or
 // before the end of hay, including when the final group overlaps the one before it.
-fn find_short(hay: Bytes, from: u64, needle: Bytes, m: u64, last_group: u64) -> Option[u64] {
+fn find_short(hay: Bytes, from: u64, needle: Bytes, m: u64, last_group: u64) -> Option[
+    u64] noalloc {
     let first: Simd[u8, 32] = simd.splat(needle[0])
     let last: Simd[u8, 32] = simd.splat(needle[m - 1])
     let mut at = from
@@ -201,7 +202,7 @@ fn find_short(hay: Bytes, from: u64, needle: Bytes, m: u64, last_group: u64) -> 
 
 // Both directions use the same Two-Way search. In reverse, logical byte zero
 // is the last physical byte, and all offsets in this search are still logical.
-fn search_byte(b: Bytes, i: u64, reverse: bool) -> u8 {
+fn search_byte(b: Bytes, i: u64, reverse: bool) -> u8 noalloc {
     if reverse {
         b[list.len(b) - 1 - i]
     } else {
@@ -211,7 +212,7 @@ fn search_byte(b: Bytes, i: u64, reverse: bool) -> u8 {
 
 // Crochemore-Perrin Two-Way search, using memchr's critical factorization.
 fn find_two_way(hay: Bytes, from: u64, needle: Bytes, m: u64, last: u64, reverse: bool) -> Option[
-    u64] {
+    u64] noalloc {
     let (min_cut, min_period) = extreme_suffix(needle, m, false, reverse)
     let (max_cut, max_period) = extreme_suffix(needle, m, true, reverse)
     let (cut, period) = if min_cut > max_cut {
@@ -267,7 +268,7 @@ fn find_two_way(hay: Bytes, from: u64, needle: Bytes, m: u64, last: u64, reverse
 }
 
 // Start and period of the lexicographically extreme suffix in either byte order.
-fn extreme_suffix(needle: Bytes, m: u64, largest: bool, reverse: bool) -> (u64, u64) {
+fn extreme_suffix(needle: Bytes, m: u64, largest: bool, reverse: bool) -> (u64, u64) noalloc {
     let mut suffix: u64 = 0
     let mut period: u64 = 1
     let mut candidate: u64 = 1
@@ -296,12 +297,12 @@ fn extreme_suffix(needle: Bytes, m: u64, largest: bool, reverse: bool) -> (u64, 
 }
 
 /// Whether s begins with p. Cost: O(len(p)). Ex: `string.starts_with(line, "GET ")`
-pub fn starts_with(s: String, p: String) -> bool {
+pub fn starts_with(s: String, p: String) -> bool noalloc {
     list.starts_with(string.as_bytes(s), string.as_bytes(p))
 }
 
 /// Whether s ends with p. Cost: O(len(p)). Ex: `string.ends_with(name, ".json")`
-pub fn ends_with(s: String, p: String) -> bool {
+pub fn ends_with(s: String, p: String) -> bool noalloc {
     let n = string.byte_len(s)
     let m = string.byte_len(p)
     m <= n && list.slice(string.as_bytes(s), n - m, n) == string.as_bytes(p)
@@ -311,7 +312,7 @@ pub fn ends_with(s: String, p: String) -> bool {
 /// occur (Rust str::split_once). An empty sep splits at 0. View: both anchored to s;
 /// FREEZE s. Alloc: nothing. Cost: as find.
 /// Ex: `let Some((key, value)) = string.split_once(line, ": ") else { return Error(NoColon) }`
-pub fn split_once(s: String, sep: String) -> Option[(View[String], View[String])] in s {
+pub fn split_once(s: String, sep: String) -> Option[(View[String], View[String])] in s noalloc {
     // A match of valid UTF-8 in valid UTF-8 starts and ends on scalar boundaries, so
     // neither slice can fail.
     let Some(at) = find(s, 0, sep) else {
@@ -324,7 +325,7 @@ pub fn split_once(s: String, sep: String) -> Option[(View[String], View[String])
 /// The parts before and after the last start of sep, including overlapping matches.
 /// None when sep is absent. An empty sep splits at the end.
 /// View: both anchored to s; FREEZE s. Alloc: nothing. Cost: O(len(s) + len(sep)).
-pub fn rsplit_once(s: String, sep: String) -> Option[(View[String], View[String])] in s {
+pub fn rsplit_once(s: String, sep: String) -> Option[(View[String], View[String])] in s noalloc {
     let n = string.byte_len(s)
     let m = string.byte_len(sep)
     if m > n {
@@ -349,7 +350,7 @@ pub fn rsplit_once(s: String, sep: String) -> Option[(View[String], View[String]
 /// byte_len(s) + 1 or falls inside a scalar; Fail when sep is empty. View: anchored to s;
 /// FREEZE s. Alloc: nothing. Cost: as find from at.
 /// Ex: `while let Some((field, next)) = string.next_split(row, at, ",") { ...; at = next }`
-pub fn next_split(s: String, at: u64, sep: String) -> Option[(View[String], u64)] in s {
+pub fn next_split(s: String, at: u64, sep: String) -> Option[(View[String], u64)] in s noalloc {
     let n = string.byte_len(s)
     if at == n + 1 {
         return None
@@ -368,7 +369,7 @@ pub fn next_split(s: String, at: u64, sep: String) -> Option[(View[String], u64)
 /// in its line. None when at is byte_len(s). Fails: Bounds when at exceeds byte_len(s) or
 /// falls inside a scalar. View: anchored to s; FREEZE s. Alloc: nothing. Cost: as find from at.
 /// Ex: `while let Some((line, next)) = string.next_line(text, at) { ...; at = next }`
-pub fn next_line(s: String, at: u64) -> Option[(View[String], u64)] in s {
+pub fn next_line(s: String, at: u64) -> Option[(View[String], u64)] in s noalloc {
     let n = string.byte_len(s)
     if at == n {
         return None
@@ -397,7 +398,7 @@ pub fn each_line(s: String, visit: scoped fn(String)) {
 /// s without its leading p, or None when s does not begin with p (Rust strip_prefix).
 /// View: anchored to s; FREEZE s. Alloc: nothing. Cost: O(len(p)).
 /// Ex: `let Some(route) = string.strip_prefix(line, "GET ") else { return Error(NotGet) }`
-pub fn strip_prefix(s: String, p: String) -> Option[View[String]] in s {
+pub fn strip_prefix(s: String, p: String) -> Option[View[String]] in s noalloc {
     if starts_with(s, p) {
         Some(string.slice(s, string.byte_len(p), string.byte_len(s)))
     } else {
@@ -408,7 +409,7 @@ pub fn strip_prefix(s: String, p: String) -> Option[View[String]] in s {
 /// s without its trailing p, or None when s does not end with p (Rust strip_suffix).
 /// View: anchored to s; FREEZE s. Alloc: nothing. Cost: O(len(p)).
 /// Ex: `let stem = match string.strip_suffix(name, ".json") { Some(t) => t, None => name }`
-pub fn strip_suffix(s: String, p: String) -> Option[View[String]] in s {
+pub fn strip_suffix(s: String, p: String) -> Option[View[String]] in s noalloc {
     if ends_with(s, p) {
         Some(string.slice(s, 0, string.byte_len(s) - string.byte_len(p)))
     } else {
@@ -419,7 +420,7 @@ pub fn strip_suffix(s: String, p: String) -> Option[View[String]] in s {
 /// s without leading and trailing ASCII whitespace (space, \t, \n, \r, form feed), as
 /// Rust trim_ascii; no other scalar is whitespace here. View: anchored to s; FREEZE s.
 /// Alloc: nothing. Cost: O(whitespace trimmed). Ex: `let v = string.trim_ascii(value)`
-pub fn trim_ascii(s: String) -> View[String] in s {
+pub fn trim_ascii(s: String) -> View[String] in s noalloc {
     let b = string.as_bytes(s)
     let mut lo: u64 = 0
     let mut hi = list.len(b)
@@ -432,13 +433,13 @@ pub fn trim_ascii(s: String) -> View[String] in s {
     string.slice(s, lo, hi)
 }
 
-fn is_ascii_space(x: u8) -> bool {
+fn is_ascii_space(x: u8) -> bool noalloc {
     x == b' ' || x == b'\t' || x == b'\n' || x == b'\r' || x == 0x0c
 }
 
 /// s without leading and trailing Unicode White_Space (char.is_whitespace).
 /// View: anchored to s; FREEZE s. Alloc: nothing. Cost: O(whitespace trimmed + 1).
-pub fn trim(s: String) -> View[String] in s {
+pub fn trim(s: String) -> View[String] in s noalloc {
     let mut lo: u64 = 0
     while let Some((c, next)) = string.next_scalar(s, lo) {
         if !char.is_whitespace(c) {
@@ -464,7 +465,7 @@ pub fn trim(s: String) -> View[String] in s {
 
 type CaseMapping = CaseIdentity | CaseScalar(char) | CaseExpansion(u64, u64)
 
-fn upper_action(code: u32) -> u8 {
+fn upper_action(code: u32) -> u8 noalloc {
     let index: u64 = int.widen(code)
     let page = index >> 9
     let level2 = ((UPPER_L1[page >> 3] >> ((page & 7) << 3)) & 255) << 5
@@ -474,7 +475,7 @@ fn upper_action(code: u32) -> u8 {
     int.truncate(UPPER_L3[at >> 3] >> ((at & 7) << 3))
 }
 
-fn lower_action(code: u32) -> u8 {
+fn lower_action(code: u32) -> u8 noalloc {
     let index: u64 = int.widen(code)
     let page = index >> 9
     let level2 = ((LOWER_L1[page >> 3] >> ((page & 7) << 3)) & 255) << 5
@@ -484,7 +485,7 @@ fn lower_action(code: u32) -> u8 {
     int.truncate(LOWER_L3[at >> 3] >> ((at & 7) << 3))
 }
 
-fn upper_case(c: char) -> CaseMapping {
+fn upper_case(c: char) -> CaseMapping noalloc {
     let code = char.to_u32(c)
     if code < 0xb5 {
         if code >= 0x61 && code <= 0x7a {
@@ -507,7 +508,7 @@ fn upper_case(c: char) -> CaseMapping {
     CaseScalar(option.unwrap(char.from_u32(int.wrapping_add(code, int.truncate(entry)))))
 }
 
-fn lower_case(c: char) -> CaseMapping {
+fn lower_case(c: char) -> CaseMapping noalloc {
     let code = char.to_u32(c)
     if code < 0xc0 {
         if code >= 0x41 && code <= 0x5a {
@@ -633,7 +634,7 @@ pub fn push_lower(mut out: String, s: String) {
     push_converted(mut out, s, lower_case, LOWER_EXPANSIONS, b'A')
 }
 
-fn fold_case(c: char) -> CaseMapping {
+fn fold_case(c: char) -> CaseMapping noalloc {
     let code = char.to_u32(c)
     if code < 0xb5 {
         return lower_case(c)
@@ -704,7 +705,8 @@ const NORM_T_COUNT: u32 = 28
 const NORM_LV_COUNT: u32 = NORM_V_COUNT * NORM_T_COUNT
 
 // Each record has a search key in its high bits and the value in its low bits.
-fn normalization_record(table: FrozenBytes, key: u64, shift: u64, start: u64, end: u64) -> u64 {
+fn normalization_record(table: FrozenBytes, key: u64, shift: u64, start: u64, end: u64) ->
+    u64 noalloc {
     let data = bytebuf.as_bytes(table)
     let mut low = start
     let mut high = end
@@ -724,7 +726,7 @@ fn normalization_record(table: FrozenBytes, key: u64, shift: u64, start: u64, en
     0
 }
 
-fn normalization_page(index: FrozenBytes, code: u32) -> (u64, u64) {
+fn normalization_page(index: FrozenBytes, code: u32) -> (u64, u64) noalloc {
     let data = bytebuf.as_bytes(index)
     let at: u64 = int.widen((code >> 8) * 2)
     if at + 4 > list.len(data) {
@@ -789,7 +791,7 @@ type Normalization {
     compose: bool
 }
 
-fn compare_combining_class(a: u32, b: u32) -> Order {
+fn compare_combining_class(a: u32, b: u32) -> Order noalloc {
     order.compare(a >> 21, b >> 21)
 }
 
@@ -1383,7 +1385,7 @@ pub fn join(mut out: String, parts: List[String], sep: String) {
     }
 }
 
-fn joined_bytes(parts: List[String], sep: String) -> u64 {
+fn joined_bytes(parts: List[String], sep: String) -> u64 noalloc {
     let n = list.len(parts)
     if n == 0 {
         return 0

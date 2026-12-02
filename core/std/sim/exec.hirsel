@@ -44,14 +44,14 @@ fn answer(mut port: Served[ExecOp], take call: Call[ExecOp], r: ExecReply) -> bo
     }
 }
 
-fn piped(s: Stdio, id: u64) -> u64 {
+fn piped(s: Stdio, id: u64) -> u64 noalloc {
     match s {
         Piped => id,
         Discard => 0,
     }
 }
 
-fn at_eof(program: Program, state: Child) -> Option[Termination] {
+fn at_eof(program: Program, state: Child) -> Option[Termination] noalloc {
     match program.exit {
         Input(expected) => Some(Exited(if state.input_matches && state.input_at == list.len(
             expected) {
@@ -116,7 +116,7 @@ fn read_pipe(program: Program, mut state: Child, pipe: u64, max: u64, mut port: 
     }
 }
 
-fn prefix_matches(expected: Bytes, at: u64, incoming: Bytes) -> bool {
+fn prefix_matches(expected: Bytes, at: u64, incoming: Bytes) -> bool noalloc {
     let n = list.len(incoming)
     n <= list.len(expected) - at && list.slice(expected, at, at + n) == incoming
 }

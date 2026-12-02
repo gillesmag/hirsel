@@ -71,7 +71,7 @@ pub fn lines(take src: Input, cap: u64) -> Lines {
 
 /// Raw bytes accumulated for the current line, including any trailing partial scalar.
 /// Retained after Capacity/NotUtf8. Alloc: nothing; the returned view freezes l.
-pub fn prefix(l: Lines) -> View[Bytes] in l {
+pub fn prefix(l: Lines) -> View[Bytes] in l noalloc {
     list.slice(l.pending, 0, list.len(l.pending))
 }
 
@@ -145,7 +145,7 @@ pub fn read_line(mut l: Lines, mut line: String) -> Result[bool, Error] waits {
     }
 }
 
-fn newline_or_end(b: Bytes, start: u64, end: u64) -> u64 {
+fn newline_or_end(b: Bytes, start: u64, end: u64) -> u64 noalloc {
     match list.find_byte(b, start, end, b'\n') {
         Some(at) => at,
         None => end,
@@ -220,7 +220,7 @@ pub fn out(o: Stdout, cap: u64) -> Out {
 }
 
 /// The retained suffix awaiting flush; freezes w. Alloc: none.
-pub fn pending(w: Out) -> View[Bytes] in w {
+pub fn pending(w: Out) -> View[Bytes] in w noalloc {
     list.slice(w.buffer, 0, list.len(w.buffer))
 }
 

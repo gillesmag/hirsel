@@ -2,7 +2,7 @@
 // RFC 4648's standard alphabet in decode order. 255 marks invalid bytes.
 const VALUES: Inline[u8, 256] = alphabet_values()
 
-fn alphabet_values() -> Inline[u8, 256] {
+fn alphabet_values() -> Inline[u8, 256] noalloc {
     let mut values: Inline[u8, 256] =[255; 256]
     for i in 0u8 .. 26 {
         values[b'A' + i] = i
@@ -16,11 +16,11 @@ fn alphabet_values() -> Inline[u8, 256] {
     values
 }
 
-fn value(x: u8) -> u8 {
+fn value(x: u8) -> u8 noalloc {
     VALUES[x]
 }
 
-pkg fn encode_group(b: Bytes, offset: u64) -> (u8, u8, u8, u8) {
+pkg fn encode_group(b: Bytes, offset: u64) -> (u8, u8, u8, u8) noalloc {
     let alphabet = string.as_bytes(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
     let a: u64 = int.widen(b[offset])
@@ -60,7 +60,10 @@ pub fn encode_bytes(mut out: Bytes, b: Bytes) {
 }
 
 // RFC 4648 section 5's alphabet in value order.
-const URL: Inline[char, 64] =['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_']
+const URL: Inline[char, 64] =['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N',
+    'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g',
+    'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_']
 
 fn push_url(mut out: String, bits: u64) {
     string.push_char(mut out, URL[bits & 63])
@@ -112,7 +115,7 @@ pub fn encode_url(mut out: String, b: Bytes, padded: bool) {
     }
 }
 
-fn decode_value(b: u8, url: bool) -> u8 {
+fn decode_value(b: u8, url: bool) -> u8 noalloc {
     if url {
         match b {
             b'-' => 62,
@@ -141,7 +144,7 @@ const HIGH_CLASS: Inline[u8, 16] =[16, 16, 1, 2, 4, 8, 4, 8, 16, 16, 16, 16, 16,
 const LOW_FORBIDDEN: Inline[u8, 16] =[21, 17, 17, 17, 17, 17, 17, 17, 17, 17, 19, 26, 27, 27, 27,
     26]
 
-fn decode_blocks(b: Bytes, end: u64, mut out: Bytes, start: u64) -> bool {
+fn decode_blocks(b: Bytes, end: u64, mut out: Bytes, start: u64) -> bool noalloc {
     let mut src: u64 = 0
     let mut dst = start
     let mut bad: Simd[u8, 32] = simd.splat(0)

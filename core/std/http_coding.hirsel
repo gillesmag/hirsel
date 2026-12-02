@@ -16,7 +16,7 @@ pub opaque type Body: send {
 }
 
 pub fn coding_of(h: http_client.ResponseHead, offer: bool) -> Result[Option[
-    http_client.ContentCoding], http_client.FetchError] {
+    http_client.ContentCoding], http_client.FetchError] noalloc {
     let code = http_client.status(h)
     if !offer || code == 204 || code == 304 {
         return Ok(None)
@@ -25,20 +25,21 @@ pub fn coding_of(h: http_client.ResponseHead, offer: bool) -> Result[Option[
     let mut applied: Option[http_client.ContentCoding] = None
     for i in 0u64 .. http_client.field_count(h) {
         if let Some((name, value)) = http_client.field_at(h, i) {
-            if !http1.equal_ascii(name, b"content-encoding") {
+            if !http1.equal_ascii(name, string.as_bytes("content-encoding")) {
                 continue
             }
             if seen {
                 return Error(Coding(Unsupported))
             }
             seen = true
-            applied = if http1.equal_ascii(value, b"gzip") || http1.equal_ascii(value, b"x-gzip") {
+            applied = if http1.equal_ascii(value, string.as_bytes("gzip")) || http1.equal_ascii(
+                value, string.as_bytes("x-gzip")) {
                 Some(Gzip)
-            } else if http1.equal_ascii(value, b"deflate") {
+            } else if http1.equal_ascii(value, string.as_bytes("deflate")) {
                 Some(Deflate)
-            } else if http1.equal_ascii(value, b"zstd") {
+            } else if http1.equal_ascii(value, string.as_bytes("zstd")) {
                 Some(Zstd)
-            } else if http1.equal_ascii(value, b"identity") {
+            } else if http1.equal_ascii(value, string.as_bytes("identity")) {
                 None
             } else {
                 return Error(Coding(Unsupported))
@@ -48,7 +49,7 @@ pub fn coding_of(h: http_client.ResponseHead, offer: bool) -> Result[Option[
     Ok(applied)
 }
 
-pub fn encoded_limit(max: u64) -> u64 {
+pub fn encoded_limit(max: u64) -> u64 noalloc {
     let blocks = max / 65535 + (if max % 65535 == 0 {
         0u64
     } else {
@@ -65,21 +66,21 @@ fn refill(mut b: Body, mut conn: http_client.Connection) -> Result[(),
     Ok(())
 }
 
-fn flate_error(take e: flate.FlateError) -> http_client.FetchError {
+fn flate_error(take e: flate.FlateError) -> http_client.FetchError noalloc {
     match e {
         TooLarge => Http(TooLarge),
         _ => Coding(Flate(e)),
     }
 }
 
-pub fn too_large(e: http_client.FetchError) -> bool {
+pub fn too_large(e: http_client.FetchError) -> bool noalloc {
     if let Http(TooLarge) = e {
         return true
     }
     false
 }
 
-fn zstd_error(take e: zstd.ZstdError) -> http_client.FetchError {
+fn zstd_error(take e: zstd.ZstdError) -> http_client.FetchError noalloc {
     match e {
         TooLarge => Http(TooLarge),
         _ => Coding(Zstd(e)),
@@ -175,6 +176,6 @@ pub fn body(kind: http_client.ContentCoding, max: u64, max_window: u64, clock: C
         remaining: max, clock, deadline, boundary: false, wire_end: false)
 }
 
-fn http_error(take e: http_client.Error) -> http_client.FetchError {
+fn http_error(take e: http_client.Error) -> http_client.FetchError noalloc {
     Http(e)
 }

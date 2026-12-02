@@ -44,7 +44,7 @@ pub opaque type Replaced[K: ordered + shareable + send, V: shareable + send]: se
 
 /// The stored value before replacement, without copying its payload.
 pub fn replaced_value[K: ordered + shareable + send, V: shareable + send](old: Replaced[K, V]) ->
-    View[V] in old {
+    View[V] in old noalloc {
     match old.value {
         Moved(v) => view v,
         Held(row) => view row.value
@@ -72,17 +72,18 @@ fn copied[T: shareable](x: T) -> T {
 }
 
 /// Empty, with no allocation.
-pub fn new[K: ordered + shareable + send, V: shareable + send]() -> OMap[K, V] {
+pub fn new[K: ordered + shareable + send, V: shareable + send]() -> OMap[K, V] noalloc {
     OMap(head: None)
 }
 
 /// O(1) version: share the root, allocate nothing.
-pub fn snapshot[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) -> OMap[K, V] {
+pub fn snapshot[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) -> OMap[K,
+    V] noalloc {
     OMap(head: root(m))
 }
 
 /// Entry count, O(1).
-pub fn len[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) -> u64 {
+pub fn len[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) -> u64 noalloc {
     match m.head {
         Some(n) => n.size,
         None => 0
@@ -91,7 +92,7 @@ pub fn len[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) ->
 
 /// Root holder for a checkpoint or another task, O(1), no allocation.
 pub fn root[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) -> Option[Arc[Node[K,
-    V]]] {
+    V]]] noalloc {
     match m.head {
         Some(n) => Some(arc.share(n)),
         None => None
@@ -101,22 +102,25 @@ pub fn root[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) -
 /// Publish decoded nodes without rechecking tree invariants. Loading is eager:
 /// every child must have been constructed before its parent. O(1).
 pub fn from_root[K: ordered + shareable + send, V: shareable + send](take head: Option[Arc[Node[K,
-    V]]]) -> OMap[K, V] {
+    V]]]) -> OMap[K, V] noalloc {
     OMap(head: take head)
 }
 
 /// Caller-assigned identity, unchanged when a subtree is shared.
-pub fn node_id[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]]) -> u64 {
+pub fn node_id[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]]) ->
+    u64 noalloc {
     n.stamp
 }
 
 /// Zero for leaves, one plus the children's level for branches.
-pub fn node_level[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]]) -> u64 {
+pub fn node_level[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]]) ->
+    u64 noalloc {
     n.depth
 }
 
 /// Number of leaf entries or branch children, at most 32.
-pub fn node_count[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]]) -> u64 {
+pub fn node_count[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]]) ->
+    u64 noalloc {
     if n.depth == 0 {
         list.len(n.rows)
     } else {
@@ -125,19 +129,20 @@ pub fn node_count[K: ordered + shareable + send, V: shareable + send](n: Arc[Nod
 }
 
 /// Total leaf entries beneath this node.
-pub fn node_len[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]]) -> u64 {
+pub fn node_len[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]]) ->
+    u64 noalloc {
     n.size
 }
 
 /// Leaf key i, or minimum key of branch child i. None outside count.
 pub fn node_key[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]], i: u64) ->
-    Option[View[K]] in n {
+    Option[View[K]] in n noalloc {
     node_key_at(n, i)
 }
 
 /// Leaf value i. None for branches or outside count.
 pub fn node_value[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]], i: u64) ->
-    Option[View[V]] in n {
+    Option[View[V]] in n noalloc {
     if i < list.len(n.rows) {
         Some(view n.rows[i].value)
     } else {
@@ -147,7 +152,7 @@ pub fn node_value[K: ordered + shareable + send, V: shareable + send](n: Arc[Nod
 
 /// Child i as an owned Arc holder. None for leaves or outside count.
 pub fn node_child[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]], i: u64) ->
-    Option[Arc[Node[K, V]]] {
+    Option[Arc[Node[K, V]]] noalloc {
     if i < list.len(n.kids) {
         Some(arc.share(n.kids[i]))
     } else {
@@ -157,7 +162,7 @@ pub fn node_child[K: ordered + shareable + send, V: shareable + send](n: Arc[Nod
 
 /// MEM-24 storage of one tree in O(1). The owner counts entry-owned allocations.
 pub fn storage_charge[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V],
-    key_bytes: u64, value_bytes: u64) -> u64 {
+    key_bytes: u64, value_bytes: u64) -> u64 noalloc {
     let node = match m.head {
         Some(n) => n,
         None => return 0,
@@ -171,12 +176,12 @@ pub fn storage_charge[K: ordered + shareable + send, V: shareable + send](m: OMa
 
 // The counted node header is 112 bytes, including its cached Storage.
 fn leaf_storage[K: ordered + shareable + send, V: shareable + send](rows: List[Arc[Entry[K, V]]]) ->
-    Storage {
+    Storage noalloc {
     Storage(fixed: 112 + 8 * list.capacity(rows), decoded: 0)
 }
 
 fn branch_storage[K: ordered + shareable + send, V: shareable + send](kids: List[Arc[Node[K, V]]],
-    lows: Option[Arc[List[Separator[K, V]]]]) -> Storage {
+    lows: Option[Arc[List[Separator[K, V]]]]) -> Storage noalloc {
     let mut fixed = 112 + 8 * list.capacity(kids)
     let mut decoded = 0u64
     if let Some(keys) = lows {
@@ -196,19 +201,19 @@ fn branch_storage[K: ordered + shareable + send, V: shareable + send](kids: List
 
 /// Traversal of MEM-24 storage for laws that check the cached total.
 pub fn scan_storage_charge[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V],
-    key_bytes: u64, value_bytes: u64) -> u64 {
+    key_bytes: u64, value_bytes: u64) -> u64 noalloc {
     match m.head {
         Some(node) => node_storage_charge(node, key_bytes, value_bytes),
         None => 0,
     }
 }
 
-fn storage_round(total: u64) -> u64 {
+fn storage_round(total: u64) -> u64 noalloc {
     int.saturating_add(total, 7) & 0xfffffffffffffff8u64
 }
 
 fn node_storage_charge[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]],
-    key_bytes: u64, value_bytes: u64) -> u64 {
+    key_bytes: u64, value_bytes: u64) -> u64 noalloc {
     // Five u64s, two List headers, an optional Arc, and the counted header.
     let mut total = 112 + 8 * (list.capacity(n.rows) + list.capacity(n.kids))
     let entry_bytes = storage_round(int.saturating_add(8, int.saturating_add(key_bytes,
@@ -346,7 +351,7 @@ fn lookup[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]]
 }
 
 fn key_order[K: ordered + shareable + send, V: shareable + send](ks: List[Arc[Entry[K, V]]], i: u64,
-    k: K) -> Order {
+    k: K) -> Order noalloc {
     order.compare(ks[i].key, k)
 }
 
@@ -544,7 +549,7 @@ fn fresh_branch[K: ordered + shareable + send, V: shareable + send](mut ids: u64
 }
 
 fn node_key_at[K: ordered + shareable + send, V: shareable + send](n: Node[K, V], i: u64) -> Option[
-    View[K]] in n {
+    View[K]] in n noalloc {
     match n.lows {
         Some(xs) => if i < list.len(xs) {
             Some(separator_key(xs[i]))
@@ -559,7 +564,8 @@ fn node_key_at[K: ordered + shareable + send, V: shareable + send](n: Node[K, V]
     }
 }
 
-fn before_minimum[K: ordered + shareable + send, V: shareable + send](n: Node[K, V], k: K) -> bool {
+fn before_minimum[K: ordered + shareable + send, V: shareable + send](n: Node[K, V], k: K) ->
+    bool noalloc {
     match n.lows {
         Some(xs) => k < separator_key(xs[0]),
         None => k < n.rows[0].key
@@ -567,7 +573,7 @@ fn before_minimum[K: ordered + shareable + send, V: shareable + send](n: Node[K,
 }
 
 fn separator_key[K: ordered + shareable + send, V: shareable + send](s: Separator[K, V]) -> View[
-    K] in s {
+    K] in s noalloc {
     match s {
         Row(r) => view r.key,
         Decoded(k) => k
@@ -575,14 +581,15 @@ fn separator_key[K: ordered + shareable + send, V: shareable + send](s: Separato
 }
 
 fn share_separator[K: ordered + shareable + send, V: shareable + send](s: Separator[K, V]) ->
-    Separator[K, V] {
+    Separator[K, V] noalloc {
     match s {
         Row(r) => Row(arc.share(r)),
         Decoded(k) => Decoded(arc.share(k))
     }
 }
 
-fn minimum[K: ordered + shareable + send, V: shareable + send](n: Node[K, V]) -> Separator[K, V] {
+fn minimum[K: ordered + shareable + send, V: shareable + send](n: Node[K, V]) -> Separator[K,
+    V] noalloc {
     match n.lows {
         Some(xs) => share_separator(xs[0]),
         None => Row(arc.share(n.rows[0]))
@@ -597,7 +604,7 @@ fn new_entry[K: ordered + shareable + send, V: shareable + send](k: K, v: V) -> 
 
 // Unchanged separator blocks remain shared across versions.
 fn share_lows[K: ordered + shareable + send, V: shareable + send](n: Node[K, V]) -> Option[Arc[List[
-    Separator[K, V]]]] {
+    Separator[K, V]]]] noalloc {
     match n.lows {
         Some(xs) => Some(arc.share(xs)),
         None => None
@@ -900,7 +907,8 @@ fn split_owned_node[K: ordered + shareable + send, V: shareable + send](mut ids:
     arc.new(take right)
 }
 
-fn refresh_storage[K: ordered + shareable + send, V: shareable + send](mut node: Node[K, V]) {
+fn refresh_storage[K: ordered + shareable + send, V: shareable + send](mut node: Node[K,
+    V]) noalloc {
     node.storage = if node.depth == 0 {
         leaf_storage(node.rows)
     } else {
@@ -1043,7 +1051,7 @@ fn merge_pair[K: ordered + shareable + send, V: shareable + send](mut ids: u64, 
 
 /// Least entry, no allocation.
 pub fn first[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) -> Option[(View[K],
-    View[V])] in m {
+    View[V])] in m noalloc {
     match m.head {
         Some(n) => endpoint(n, false),
         None => None
@@ -1052,7 +1060,7 @@ pub fn first[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) 
 
 /// Greatest entry, no allocation.
 pub fn last[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) -> Option[(View[K],
-    View[V])] in m {
+    View[V])] in m noalloc {
     match m.head {
         Some(n) => endpoint(n, true),
         None => None
@@ -1060,7 +1068,7 @@ pub fn last[K: ordered + shareable + send, V: shareable + send](m: OMap[K, V]) -
 }
 
 fn endpoint[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]], high: bool) ->
-    Option[(View[K], View[V])] in n {
+    Option[(View[K], View[V])] in n noalloc {
     let i = if high {
         node_count(n) - 1
     } else {
@@ -1115,7 +1123,7 @@ fn seek[K: ordered + shareable + send, V: shareable + send](n: Arc[Node[K, V]], 
     }
 }
 
-fn within_upper[K: ordered + shareable + send](hi: Bound[K], k: K) -> bool {
+fn within_upper[K: ordered + shareable + send](hi: Bound[K], k: K) -> bool noalloc {
     match hi {
         Unbounded => true,
         Included(v) => !(v < k),

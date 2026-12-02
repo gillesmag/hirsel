@@ -2,4 +2,4 @@
 /// Three-way order, the order of `<`: Less when a < b, Greater when b < a, else Equal,
 /// from one ordering of a and b. Cost: O(1) for scalars; one pass over the common prefix
 /// for sequences. Use `list.sort_ordered(mut ids)` to sort in this order.
-pub fn compare[T: ordered](a: T, b: T) -> Order
+pub fn compare[T: ordered](a: T, b: T) -> Order noalloc

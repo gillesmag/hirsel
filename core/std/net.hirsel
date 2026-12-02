@@ -19,7 +19,7 @@ pub fn accept_from(mut listener: Listener, expected: Addr, until: Until) -> Resu
 // NET-7 graceful TCP end, composed from existing ownership and host.recv_bounded.
 pub type FinishError: send = Network(NetError)
 
-fn release_write(take w: WriteHalf) {}
+fn release_write(take w: WriteHalf) noalloc {}
 
 /// Shut down output, drain raw input to EOF under one absolute deadline, then
 /// release the read owner. O(received bytes), fixed 8192-byte scratch. Reset,
@@ -70,34 +70,34 @@ pub const UNSPECIFIED_V4: Ip = V4(0, 0, 0, 0)
 
 pub const UNSPECIFIED_V6: Ip = V6(0, 0, 0, 0, 0, 0, 0, 0)
 
-pub fn localhost(port: u16) -> Addr {
+pub fn localhost(port: u16) -> Addr noalloc {
     Addr(ip: LOCALHOST_V4, port)
 }
 
-pub fn localhost_v6(port: u16) -> Addr {
+pub fn localhost_v6(port: u16) -> Addr noalloc {
     Addr(ip: LOCALHOST_V6, port)
 }
 
-pub fn unspecified(port: u16) -> Addr {
+pub fn unspecified(port: u16) -> Addr noalloc {
     Addr(ip: UNSPECIFIED_V4, port)
 }
 
-pub fn unspecified_v6(port: u16) -> Addr {
+pub fn unspecified_v6(port: u16) -> Addr noalloc {
     Addr(ip: UNSPECIFIED_V6, port)
 }
 
-fn pack_v4(a: u8, b: u8, c: u8, d: u8) -> u32 {
+fn pack_v4(a: u8, b: u8, c: u8, d: u8) -> u32 noalloc {
     (int.widen(a) : u32) << 24 | (int.widen(b) : u32) << 16 | (int.widen(c) : u32) << 8 | int.widen(
         d)
 }
 
-fn pack_v6(a: u16, b: u16, c: u16, d: u16) -> u64 {
+fn pack_v6(a: u16, b: u16, c: u16, d: u16) -> u64 noalloc {
     (int.widen(a) : u64) << 48 | (int.widen(b) : u64) << 32 | (int.widen(c) : u64) << 16 |
         int.widen(d)
 }
 
 /// The IPv4 address as a network-order number. None for IPv6.
-pub fn v4_bits(ip: Ip) -> Option[u32] {
+pub fn v4_bits(ip: Ip) -> Option[u32] noalloc {
     match ip {
         V4(a, b, c, d) => Some(pack_v4(a, b, c, d)),
         _ => None,
@@ -106,19 +106,19 @@ pub fn v4_bits(ip: Ip) -> Option[u32] {
 
 /// The two network-order halves of an IPv6 address, most significant first.
 /// None for IPv4.
-pub fn v6_bits(ip: Ip) -> Option[(u64, u64)] {
+pub fn v6_bits(ip: Ip) -> Option[(u64, u64)] noalloc {
     match ip {
         V6(a, b, c, d, e, f, g, h) => Some((pack_v6(a, b, c, d), pack_v6(e, f, g, h))),
         _ => None,
     }
 }
 
-pub fn from_v4_bits(bits: u32) -> Ip {
+pub fn from_v4_bits(bits: u32) -> Ip noalloc {
     V4(int.truncate(bits >> 24), int.truncate(bits >> 16), int.truncate(bits >> 8), int.truncate(
         bits))
 }
 
-pub fn from_v6_bits(high: u64, low: u64) -> Ip {
+pub fn from_v6_bits(high: u64, low: u64) -> Ip noalloc {
     V6(int.truncate(high >> 48), int.truncate(high >> 32), int.truncate(high >> 16), int.truncate(
         high), int.truncate(low >> 48), int.truncate(low >> 32), int.truncate(low >> 16),
         int.truncate(low))
@@ -128,7 +128,7 @@ pub fn from_v6_bits(high: u64, low: u64) -> Ip {
 /// or the input length when another byte was required.
 pub type ParseIpError: key = Invalid(u64)
 
-fn parse_ipv4(b: Bytes, start: u64) -> Result[u32, ParseIpError] {
+fn parse_ipv4(b: Bytes, start: u64) -> Result[u32, ParseIpError] noalloc {
     let n = list.len(b)
     let mut at = start
     let mut address: u32 = 0
@@ -167,11 +167,11 @@ fn parse_ipv4(b: Bytes, start: u64) -> Result[u32, ParseIpError] {
 /// IPv4 octets forbid leading zeroes. IPv6 may have
 /// one :: replacing one or more groups and a trailing dotted IPv4 address.
 /// Alloc: nothing. Cost: O(len). Fails: Invalid(i). Returns mapped addresses as V6.
-pub fn parse_ip(text: String) -> Result[Ip, ParseIpError] {
+pub fn parse_ip(text: String) -> Result[Ip, ParseIpError] noalloc {
     parse_ip_bytes(string.as_bytes(text))
 }
 
-fn parse_ip_bytes(b: Bytes) -> Result[Ip, ParseIpError] {
+fn parse_ip_bytes(b: Bytes) -> Result[Ip, ParseIpError] noalloc {
     let n = list.len(b)
     let mut words: Inline[u16, 8] =[0; 8]
     let mut groups: u64 = 0
@@ -261,7 +261,7 @@ fn parse_ip_bytes(b: Bytes) -> Result[Ip, ParseIpError] {
 
 /// Parses `v4:port` or `[v6]:port`. The port is decimal in 0..65535.
 /// Invalid(i) reports a byte offset in the whole endpoint. Alloc: nothing.
-pub fn parse_addr(text: String) -> Result[Addr, ParseIpError] {
+pub fn parse_addr(text: String) -> Result[Addr, ParseIpError] noalloc {
     let b = string.as_bytes(text)
     let n = list.len(b)
     let bracketed = n != 0 && b[0] == b'['
@@ -316,7 +316,7 @@ pub opaque type Prefix: cross + key {
     bits: u8
 }
 
-fn mask32(bits: u8) -> u32 {
+fn mask32(bits: u8) -> u32 noalloc {
     if bits == 0 {
         0
     } else {
@@ -324,7 +324,7 @@ fn mask32(bits: u8) -> u32 {
     }
 }
 
-fn mask64(bits: u8) -> u64 {
+fn mask64(bits: u8) -> u64 noalloc {
     if bits == 0 {
         0
     } else {
@@ -333,7 +333,7 @@ fn mask64(bits: u8) -> u64 {
 }
 
 /// Constructs an IP prefix with its host bits cleared. None for an invalid length.
-pub fn prefix(ip: Ip, bits: u8) -> Option[Prefix] {
+pub fn prefix(ip: Ip, bits: u8) -> Option[Prefix] noalloc {
     let address = match ip {
         V4(a, b, c, d) => {
             if bits > 32 {
@@ -354,7 +354,7 @@ pub fn prefix(ip: Ip, bits: u8) -> Option[Prefix] {
 }
 
 /// Parses an IPv4 or IPv6 literal followed by '/' and a decimal prefix length.
-pub fn parse_prefix(text: String) -> Option[Prefix] {
+pub fn parse_prefix(text: String) -> Option[Prefix] noalloc {
     let Some((address, length)) = string.split_once(text, "/") else {
         return None
     }
@@ -368,22 +368,22 @@ pub fn parse_prefix(text: String) -> Option[Prefix] {
 }
 
 /// The first address of p's network, in the original family.
-pub fn network(p: Prefix) -> Ip {
+pub fn network(p: Prefix) -> Ip noalloc {
     p.address
 }
 
 /// The number of leading network bits.
-pub fn prefix_length(p: Prefix) -> u8 {
+pub fn prefix_length(p: Prefix) -> u8 noalloc {
     p.bits
 }
 
 /// Whether ip belongs to p. IPv4 and IPv6 remain distinct families.
-pub fn contains(p: Prefix, ip: Ip) -> bool {
+pub fn contains(p: Prefix, ip: Ip) -> bool noalloc {
     prefix(ip, p.bits) == Some(p)
 }
 
 /// Whether any address belongs to both prefixes.
-pub fn overlaps(a: Prefix, b: Prefix) -> bool {
+pub fn overlaps(a: Prefix, b: Prefix) -> bool noalloc {
     if a.bits <= b.bits {
         contains(a, b.address)
     } else {
@@ -391,7 +391,7 @@ pub fn overlaps(a: Prefix, b: Prefix) -> bool {
     }
 }
 
-fn append_number(mut out: Inline[u8, 64], mut at: u64, value: u64, radix: u32) {
+fn append_number(mut out: Inline[u8, 64], mut at: u64, value: u64, radix: u32) noalloc {
     let mut digits: Inline[u8, 64] =[0; 64]
     let start = int.radix_digits(value, radix, mut digits)
     for i in start .. 64 {
@@ -400,7 +400,7 @@ fn append_number(mut out: Inline[u8, 64], mut at: u64, value: u64, radix: u32) {
     }
 }
 
-fn spell_ipv4(mut out: Inline[u8, 64], mut at: u64, octets: Inline[u8, 4]) {
+fn spell_ipv4(mut out: Inline[u8, 64], mut at: u64, octets: Inline[u8, 4]) noalloc {
     for i in 0u64 .. 4 {
         if i != 0 {
             out[at] = b'.'
@@ -410,7 +410,7 @@ fn spell_ipv4(mut out: Inline[u8, 64], mut at: u64, octets: Inline[u8, 4]) {
     }
 }
 
-fn zero_run(words: Inline[u16, 8]) -> (u64, u64) {
+fn zero_run(words: Inline[u16, 8]) -> (u64, u64) noalloc {
     let mut first: u64 = 8
     let mut length: u64 = 1
     let mut i: u64 = 0
@@ -431,7 +431,7 @@ fn zero_run(words: Inline[u16, 8]) -> (u64, u64) {
     (first, length)
 }
 
-fn spell_ipv6(mut out: Inline[u8, 64], mut at: u64, words: Inline[u16, 8]) {
+fn spell_ipv6(mut out: Inline[u8, 64], mut at: u64, words: Inline[u16, 8]) noalloc {
     let (gap, len) = zero_run(words)
     let mut i: u64 = 0
     while i < 8 {
@@ -451,7 +451,7 @@ fn spell_ipv6(mut out: Inline[u8, 64], mut at: u64, words: Inline[u16, 8]) {
     }
 }
 
-fn spell_ip(mut out: Inline[u8, 64], mut at: u64, ip: Ip, mixed: bool) {
+fn spell_ip(mut out: Inline[u8, 64], mut at: u64, ip: Ip, mixed: bool) noalloc {
     match ip {
         V4(a, b, c, d) => spell_ipv4(mut out, mut at,[a, b, c, d]),
         V6(a, b, c, d, e, f, g, h) => {
@@ -535,7 +535,7 @@ pub fn push_prefix(mut out: String, p: Prefix) {
 
 /// Parses canonical IPv4 and RFC 5952 IPv6 spelling. Mapped IPv6 also accepts
 /// the canonical all-hex spelling. Alloc: nothing.
-pub fn parse_canonical_ip(text: Bytes) -> Option[Ip] {
+pub fn parse_canonical_ip(text: Bytes) -> Option[Ip] noalloc {
     let n = list.len(text)
     if n > 39 {
         return None

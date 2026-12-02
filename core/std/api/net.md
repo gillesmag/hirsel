@@ -57,11 +57,11 @@ of `lookup` do not mistake an empty result for success. That is how Go's `Lookup
 
 ## Numeric addresses and prefixes
 
-`net.parse_ip(text: String) -> Result[Ip, ParseIpError]` accepts IPv4 dotted
+`net.parse_ip(text: String) -> Result[Ip, ParseIpError] noalloc` accepts IPv4 dotted
 quads and the IPv6 text forms in RFC 4291 §2.2. IPv4 octets are decimal and
 forbid leading zeroes. IPv6 allows leading zeroes within a group, one `::` for
 one or more zero groups, and a final dotted quad in place of two groups.
-`net.parse_addr(text: String) -> Result[Addr, ParseIpError]` accepts `v4:port`
+`net.parse_addr(text: String) -> Result[Addr, ParseIpError] noalloc` accepts `v4:port`
 and `[v6]:port` with a decimal port in `0..=65535`. Both parsers require the
 whole input to match and report `Invalid(byte_offset)` on refusal.
 

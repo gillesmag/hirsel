@@ -10,7 +10,8 @@ pub fn xml_field(data: String, tag: String) -> Option[View[String]] in data {
     xml_content(data, opening, closing)
 }
 
-pub fn xml_content(data: String, opening: String, closing: String) -> Option[View[String]] in data {
+pub fn xml_content(data: String, opening: String, closing: String) -> Option[View[
+    String]] in data noalloc {
     let Some(first) = string.find(data, 0, opening) else {
         return None
     }
@@ -97,7 +98,7 @@ fn decode_entities(mut out: String, data: String) -> Result[(), Error] {
     }
 }
 
-pub fn fragment(b: Bytes, begin_at: u64, needle: Bytes) -> Option[u64] {
+pub fn fragment(b: Bytes, begin_at: u64, needle: Bytes) -> Option[u64] noalloc {
     if list.len(needle) > list.len(b) {
         return None
     }

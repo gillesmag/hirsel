@@ -12,9 +12,9 @@ pub fn send_secret(mut w: WriteHalf, wire: Bytes, secrets: List[Secret], marks: 
 
 pub fn hello(take s: Socket, until: Until) -> Result[Hello, NetError] waits
 
-pub fn server_name(h: Hello) -> View[String] in h
+pub fn server_name(h: Hello) -> View[String] in h noalloc
 
-pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h
+pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h noalloc
 
 pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) ->
     Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
@@ -22,4 +22,4 @@ pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String]
 pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes,
     alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 
-pub fn verified_name(w: WriteHalf) -> View[String] in w
+pub fn verified_name(w: WriteHalf) -> View[String] in w noalloc

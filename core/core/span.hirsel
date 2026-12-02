@@ -1,11 +1,11 @@
 // Module `span` (MEM-3, MEM-12).
-pub fn builder[T: plain](r: Region) -> SpanBuilder[T, in r]
+pub fn builder[T: plain](r: Region) -> SpanBuilder[T, in r] noalloc
 
 pub fn with_capacity[T: plain](r: Region, n: u64) -> SpanBuilder[T, in r]
 
 pub fn push[T: plain, in r](mut b: SpanBuilder[T, in r], x: T)
 
-pub fn finish[T: plain, in r](take b: SpanBuilder[T, in r]) -> FixedSpan[T] in r
+pub fn finish[T: plain, in r](take b: SpanBuilder[T, in r]) -> FixedSpan[T] in r noalloc
 
 pub fn len[T: plain](s: FixedSpan[T]) -> u64 noalloc
 

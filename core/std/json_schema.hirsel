@@ -92,7 +92,7 @@ fn schema_references(plan: json.JsonPlan, root: u64) -> Bytes {
     take shared
 }
 
-fn schema_count(plan: json.JsonPlan, id: u64, mut shared: Bytes) {
+fn schema_count(plan: json.JsonPlan, id: u64, mut shared: Bytes) noalloc {
     let form = plan.facts[id].form
     if let Atom(_) = plan.shapes[form] {
         return
@@ -353,7 +353,7 @@ fn schema_atom(profile: json.Profile, op: u8, mut w: SchemaWriter) {
     string.push(mut w.text, keywords)
 }
 
-fn schema_float(profile: json.Profile) -> String {
+fn schema_float(profile: json.Profile) -> String noalloc {
     if profile == Strict {
         "\"type\":[\"number\",\"string\"],\"pattern\":\"^(?:NaN|-?Infinity)$\""
     } else {
@@ -463,7 +463,7 @@ pub fn length_bound(plan: json.JsonPlan) -> Option[LengthBound] {
     Some(LengthBound(a: a, b: b))
 }
 
-fn zero_text(plan: json.JsonPlan, id: u64, mut memo: List[Option[u64]]) -> Option[u64] {
+fn zero_text(plan: json.JsonPlan, id: u64, mut memo: List[Option[u64]]) -> Option[u64] noalloc {
     if let Some(amount) = memo[id] {
         return Some(amount)
     }
@@ -617,7 +617,7 @@ fn compile_definition(b: Bytes, mut shapes: List[json.Shape], mut seen: Bytes, m
 // Tuples, records and via types can follow a required child without consuming
 // codec bytes. A DFS over those edges checks cycles and finds LEAST == 0.
 fn shape_fact(shapes: List[json.Shape], mut facts: List[json.ShapeFact], node: u64) -> Result[(),
-    json.TypedError] {
+    json.TypedError] noalloc {
     match facts[node].state {
         2 => return Ok(()),
         1 => return Error(Schema(19, NonConsumingCycle)),

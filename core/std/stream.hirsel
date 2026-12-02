@@ -14,7 +14,7 @@ pub const DEFAULT_LEASE: Lease = Lease(milliseconds: 300000)
 pub type LeaseError: send = ZeroLease()
 
 /// Refuses a zero stream lifetime.
-pub fn lease(milliseconds: u64) -> Result[Lease, LeaseError] {
+pub fn lease(milliseconds: u64) -> Result[Lease, LeaseError] noalloc {
     if milliseconds == 0 {
         return Error(ZeroLease())
     }
@@ -41,7 +41,7 @@ type Source: send =
     | Managed(StaticFn[fn()])
     | Contextual
 
-fn producer_fits(room: Bounds, state_max: u64) -> Result[(), http.HandlerError] {
+fn producer_fits(room: Bounds, state_max: u64) -> Result[(), http.HandlerError] noalloc {
     let need = int.saturating_add(int.saturating_mul(3u64, room.event_max), state_max)
     if room.producer_bytes < need {
         return Error(ProducerLimit(room.producer_bytes, need))
@@ -101,14 +101,14 @@ fn encode_spec[P: codec + send](spec_status: u16, room: Bounds, state: P, out_ca
     }
 }
 
-fn relayed(source: Source) -> bool {
+fn relayed(source: Source) -> bool noalloc {
     match source {
         Relayed(..) => true,
         _ => false,
     }
 }
 
-pub fn managed(offer: Offer) -> bool {
+pub fn managed(offer: Offer) -> bool noalloc {
     if let Managed(_) = offer.source {
         true
     } else {
@@ -116,7 +116,7 @@ pub fn managed(offer: Offer) -> bool {
     }
 }
 
-pub fn needs_context(offer: Offer) -> bool {
+pub fn needs_context(offer: Offer) -> bool noalloc {
     match offer.source {
         Managed(_) => true,
         Contextual => true,
@@ -146,7 +146,7 @@ pub opaque type Slice: send + cross {
 }
 
 /// Bytes [at, at + len) of backing, or None when the range does not lie within it.
-pub fn slice(take backing: Shared[Bytes], at: u64, len: u64) -> Option[Slice] {
+pub fn slice(take backing: Shared[Bytes], at: u64, len: u64) -> Option[Slice] noalloc {
     let size = list.len(backing)
     if at > size || len > size - at {
         return None
@@ -154,19 +154,19 @@ pub fn slice(take backing: Shared[Bytes], at: u64, len: u64) -> Option[Slice] {
     Some(Slice(backing: take backing, at, len))
 }
 
-pub fn slice_len(s: Slice) -> u64 {
+pub fn slice_len(s: Slice) -> u64 noalloc {
     s.len
 }
 
 /// The slice's bytes, readable while `s` is held.
-pub fn slice_bytes(s: Slice) -> View[Bytes] in s {
+pub fn slice_bytes(s: Slice) -> View[Bytes] in s noalloc {
     list.slice(s.backing, s.at, s.at + s.len)
 }
 
 /// One body item: bytes the producer made, or a shared slice it lends.
 pub type Piece: send = Made(Bytes) | Lent(Slice)
 
-fn piece_len(p: Piece) -> u64 {
+fn piece_len(p: Piece) -> u64 noalloc {
     match p {
         Made(b) => list.len(b),
         Lent(s) => s.len,
@@ -195,7 +195,7 @@ pub fn spec_fixed(req: http.Request, response_status: u16, length: u64, room: Bo
     Ok(take fixed)
 }
 
-pub fn content_length(s: Spec) -> Option[u64] {
+pub fn content_length(s: Spec) -> Option[u64] noalloc {
     s.length
 }
 
@@ -236,7 +236,7 @@ fn held_spec(req: http.Request, response_status: u16, room: Bounds, take head_fi
 }
 
 /// Gives a private stream its binding's exclusive wall-clock deadline.
-pub fn expire_at(mut offer: Spec, expires_at_ms: Option[u64]) {
+pub fn expire_at(mut offer: Spec, expires_at_ms: Option[u64]) noalloc {
     if let Managed(_) = offer.source {
         return
     }
@@ -244,7 +244,7 @@ pub fn expire_at(mut offer: Spec, expires_at_ms: Option[u64]) {
 }
 
 /// Bound an in-flight write by the time remaining on the binding.
-pub fn release_deadline(c: Clock, expires: Option[u64], deadline: u64) -> u64 {
+pub fn release_deadline(c: Clock, expires: Option[u64], deadline: u64) -> u64 noalloc {
     if let Some(end) = expires {
         let now = host.mono_ns(c)
         let remaining = int.saturating_sub(end, host.wall_ms(c))
@@ -253,7 +253,7 @@ pub fn release_deadline(c: Clock, expires: Option[u64], deadline: u64) -> u64 {
     deadline
 }
 
-pub fn pre_head_refusal(s: Spec, c: Clock, now: u64, deadline: u64) -> Option[u16] {
+pub fn pre_head_refusal(s: Spec, c: Clock, now: u64, deadline: u64) -> Option[u16] noalloc {
     if auth_lapsed(c, s.expires_at_ms) {
         Some(401u16)
     } else if now >= deadline {
@@ -263,7 +263,7 @@ pub fn pre_head_refusal(s: Spec, c: Clock, now: u64, deadline: u64) -> Option[u1
     }
 }
 
-pub fn auth_lapsed(c: Clock, expires_at_ms: Option[u64]) -> bool {
+pub fn auth_lapsed(c: Clock, expires_at_ms: Option[u64]) -> bool noalloc {
     match expires_at_ms {
         Some(at) => host.wall_ms(c) >= at,
         None => false,
@@ -276,11 +276,11 @@ pub fn header(mut s: Spec, take name: Bytes, take value: Bytes) -> Result[(), ht
     Ok(())
 }
 
-pub fn status(s: Spec) -> u16 {
+pub fn status(s: Spec) -> u16 noalloc {
     s.status
 }
 
-pub fn fields(s: Spec) -> View[List[(Bytes, Bytes)]] in s {
+pub fn fields(s: Spec) -> View[List[(Bytes, Bytes)]] in s noalloc {
     view s.fields
 }
 
@@ -358,7 +358,7 @@ pub opaque type StopHandle: send {
     inbox: Sender[Delivery]
 }
 
-pub fn signal_stop(handle: StopHandle) {
+pub fn signal_stop(handle: StopHandle) noalloc {
     let _ = channel.try_send(handle.inbox, Stop)
 }
 
@@ -389,7 +389,7 @@ pub opaque type Seed: send {
     room: Bounds
 }
 
-fn discard(take buffer: Bytes) {}
+fn discard(take buffer: Bytes) noalloc {}
 
 fn next_event[P: send, E](take previous: P, room: Bounds, next: fn(mut P) -> Result[Option[Piece],
     E] waits) -> Result[(P, Result[Result[Option[Piece], E], Capacity]), OutOfTime] waits {
@@ -854,7 +854,7 @@ fn writer[E: send](take job: Writer[E]) -> (WriteHalf, bool) waits {
     (take socket, attempted)
 }
 
-fn after_expiry(unit: Unit) -> bool {
+fn after_expiry(unit: Unit) -> bool noalloc {
     match unit {
         AuthTerminal(..) => true,
         AuthRefusal => true,
@@ -876,7 +876,7 @@ fn write_auth_refusal(mut socket: WriteHalf, c: Clock, ms: u64, signal: Option[h
     }
 }
 
-fn unit_refusal(unit: Unit) -> Option[u64] {
+fn unit_refusal(unit: Unit) -> Option[u64] noalloc {
     let gate = match unit {
         Measured(event, _, _) => view event.gate,
         FirstFailure(_, fence) => view fence,
@@ -890,7 +890,7 @@ fn unit_refusal(unit: Unit) -> Option[u64] {
     None
 }
 
-fn unit_started(unit: Unit) -> bool {
+fn unit_started(unit: Unit) -> bool noalloc {
     match unit {
         Measured(_, _, initial) => initial,
         FirstFailure(_, _) => true,
@@ -957,7 +957,7 @@ fn forward_delivery[E: send](take job: (Receiver[Delivery], Sender[E], fn(take D
 }
 
 pub fn managed_timing(work: Work) -> (Clock, u64, u64, u64, Option[u64], Option[
-    stream_watch.Guard]) {
+    stream_watch.Guard]) noalloc {
     (work.clock, work.pre_head, work.lease_ms, work.write_ms, work.expires, stream_watch.copy_guard(
         work.guard))
 }
@@ -1090,7 +1090,7 @@ pub fn managed_stop(active: ManagedWriter) -> Option[u64] {
 }
 
 /// Dropping the last unit sender releases the writer after its queued unit.
-pub fn finish_managed(take active: ManagedWriter) {}
+pub fn finish_managed(take active: ManagedWriter) noalloc {}
 
 const CONTEXT_START: u64 = 288 + 64 + bytes[Start] + 64 + bytes[Transport] + 64 + bytes[Option[
     Causes]] + 8192
@@ -1098,7 +1098,7 @@ const CONTEXT_START: u64 = 288 + 64 + bytes[Start] + 64 + bytes[Transport] + 64 
 const MANAGED_START: u64 = 288 + 64 + bytes[Start] + 64 + bytes[WriterControl] + 64 +
     bytes[Delivery] + 288
 
-pub fn managed_reservation(out_cap: u64) -> u64 {
+pub fn managed_reservation(out_cap: u64) -> u64 noalloc {
     int.saturating_add(MANAGED_BYTES + MANAGED_START, (int.saturating_add(out_cap, 7u64) / 8u64) *
         8u64)
 }
@@ -1106,13 +1106,13 @@ pub fn managed_reservation(out_cap: u64) -> u64 {
 const EXPIRY_BYTES: u64 = 288 + 4096
 
 /// Managed group with a guard, expiry alarm and the largest admitted encoded seed.
-pub fn managed_ceiling(out_cap: u64, state_max: u64) -> Option[u64] {
+pub fn managed_ceiling(out_cap: u64, state_max: u64) -> Option[u64] noalloc {
     let base = int.checked_add(MANAGED_BYTES + MANAGED_START, charge.round(out_cap)?)?
     int.checked_add(int.checked_add(base, charge.round(state_max)?)?, stream_watch.PROBE_BYTES +
         EXPIRY_BYTES)
 }
 
-pub fn reservation(offer: Offer, out_cap: u64) -> u64 {
+pub fn reservation(offer: Offer, out_cap: u64) -> u64 noalloc {
     // HTTP-15 rows 10–13b. The spawner pays the group's own task record.
     let owner: u64 = 256 + 104 + 64 + 96 + 8192
     let children: u64 = 296 + (296 + 64) + (288 + 4096) + 288
@@ -1138,20 +1138,20 @@ pub fn reservation(offer: Offer, out_cap: u64) -> u64 {
         int.saturating_add(output, offer.room.producer_bytes))
 }
 
-fn stop_producer(mut running: Option[Task[()]]) {
+fn stop_producer(mut running: Option[Task[()]]) noalloc {
     if let Some(mut producer) = running {
         task.cancel(mut producer)
     }
 }
 
-pub fn guard_release(mut offer: Spec, take check: stream_watch.Guard) {
+pub fn guard_release(mut offer: Spec, take check: stream_watch.Guard) noalloc {
     if let Managed(_) = offer.source {
         return
     }
     offer.guard = Some(take check)
 }
 
-pub fn expiry_wake(message: Delivery) -> bool {
+pub fn expiry_wake(message: Delivery) -> bool noalloc {
     match message {
         Expiry => true,
         UnitExpired => true,
@@ -1159,11 +1159,11 @@ pub fn expiry_wake(message: Delivery) -> bool {
     }
 }
 
-fn same_delivery(take event: Delivery) -> Delivery {
+fn same_delivery(take event: Delivery) -> Delivery noalloc {
     take event
 }
 
-fn unused_context(take seed: Seed, clock: Clock, take state: ()) {}
+fn unused_context(take seed: Seed, clock: Clock, take state: ()) noalloc {}
 
 pub fn drive_contextual[P: send](take job: Work, take state: P, run: fn(take Seed, Clock,
     take P) waits) waits {
@@ -1178,7 +1178,7 @@ pub fn drive_contextual[P: send](take job: Work, take state: P, run: fn(take See
     }
 }
 
-fn cancel_observer(mut watcher: Option[Task[Option[Causes]]]) {
+fn cancel_observer(mut watcher: Option[Task[Option[Causes]]]) noalloc {
     if let Some(mut child) = watcher {
         task.cancel(mut child)
     }

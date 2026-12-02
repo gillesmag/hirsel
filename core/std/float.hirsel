@@ -26,7 +26,7 @@
 /// A value too small rounds to a signed zero and is Ok. Alloc: nothing.
 /// Cost: O(len); step 3 is O(digits x shifts), at most about 768 x 30 digit steps.
 /// Ex: `let x = float.parse64(token)?`
-pub fn parse64(s: String) -> Result[f64, ParseError] {
+pub fn parse64(s: String) -> Result[f64, ParseError] noalloc {
     let n = scan(s)?
     if !n.many && n.exponent >= -22 && n.exponent <= 22 && n.mantissa <= 9007199254740992 {
         let mut v: f64 = float.from_int(n.mantissa)
@@ -58,7 +58,7 @@ pub fn parse64(s: String) -> Result[f64, ParseError] {
 }
 
 /// As parse64, rounded once to f32. Ex: `let y = float.parse32(token)?`
-pub fn parse32(s: String) -> Result[f32, ParseError] {
+pub fn parse32(s: String) -> Result[f32, ParseError] noalloc {
     let n = scan(s)?
     if !n.many && n.exponent >= -10 && n.exponent <= 10 && n.mantissa <= 16777216 {
         let mut v: f32 = float.from_int(n.mantissa)
@@ -93,7 +93,7 @@ pub fn parse32(s: String) -> Result[f32, ParseError] {
 /// Whether x is neither infinite nor NaN: its exponent bits (`float.to_bits64`) are not
 /// all ones.
 /// Cost: O(1). Ex: `float.is_finite(x)`
-pub fn is_finite(x: f64) -> bool {
+pub fn is_finite(x: f64) -> bool noalloc {
     float.to_bits64(x) & 0x7ff0000000000000 != 0x7ff0000000000000
 }
 
@@ -109,12 +109,12 @@ type Format {
     even_hi: i64,
 }
 
-fn format64() -> Format {
+fn format64() -> Format noalloc {
     Format(bits: 52, min_exp: -1023, inf: 2047, smallest10: -342, largest10: 308, even_lo: -4,
         even_hi: 23)
 }
 
-fn format32() -> Format {
+fn format32() -> Format noalloc {
     Format(bits: 23, min_exp: -127, inf: 255, smallest10: -65, largest10: 38, even_lo: -17,
         even_hi: 10)
 }
@@ -139,7 +139,7 @@ type WrittenExponent {
 // Beyond this margin both conversion paths have settled overflow or underflow.
 const EXPONENT_MARGIN: u64 = 400
 
-fn add_written(point: i64, written: WrittenExponent) -> i64 {
+fn add_written(point: i64, written: WrittenExponent) -> i64 noalloc {
     if written.magnitude == 0 {
         return point
     }
@@ -174,7 +174,7 @@ fn add_written(point: i64, written: WrittenExponent) -> i64 {
 /// As Rust's parse_number: every digit goes into a wrapping u64, eight at a time where
 /// eight are there, and the exponent is the fraction's length; only a number of more than
 /// 19 significant digits, whose wrapped mantissa is wrong, is scanned again (`long`).
-fn scan(s: String) -> Result[Scanned, ParseError] {
+fn scan(s: String) -> Result[Scanned, ParseError] noalloc {
     let b = string.as_bytes(s)
     let n = list.len(b)
     if n == 0 {
@@ -261,7 +261,7 @@ fn scan(s: String) -> Result[Scanned, ParseError] {
 
 /// The digits of b from i accumulated onto x, wrapping (the caller rescans past 19
 /// significant digits), and the index of the first byte that is not a digit.
-fn accumulate(b: Bytes, i: u64, from: u64) -> (u64, u64) {
+fn accumulate(b: Bytes, i: u64, from: u64) -> (u64, u64) noalloc {
     let n = list.len(b)
     let mut x = from
     let mut k = i
@@ -288,7 +288,7 @@ fn accumulate(b: Bytes, i: u64, from: u64) -> (u64, u64) {
 
 /// The value of eight ASCII digits read little-endian, the first digit most significant
 /// (Rust's parse_8digits): pairs, then fours, then the eight, by multiply-and-shift.
-fn eight(w: u64) -> u64 {
+fn eight(w: u64) -> u64 noalloc {
     let v = w - 0x3030303030303030
     let pairs = int.wrapping_mul(v, 10) + (v >> 8)
     let low = int.wrapping_mul(pairs & 0x000000FF000000FF, 0x000F424000000064)
@@ -299,7 +299,7 @@ fn eight(w: u64) -> u64 {
 /// A number of more than 19 significant digits, already checked against the grammar,
 /// scanned again as Rust's: its first 19 significant digits (leading zeros leave the
 /// mantissa 0), the exponent they leave, and `many`; `written` is the explicit exponent.
-fn long(b: Bytes, negative: bool, at: u64, written: WrittenExponent) -> Scanned {
+fn long(b: Bytes, negative: bool, at: u64, written: WrittenExponent) -> Scanned noalloc {
     let n = list.len(b)
     let mut x: u64 = 0
     let mut i = at
@@ -335,7 +335,7 @@ fn long(b: Bytes, negative: bool, at: u64, written: WrittenExponent) -> Scanned 
 /// The rounded (mantissa, biased exponent) of a scanned number that missed the exact fast
 /// path: Eisel-Lemire, then the big decimal when Lemire cannot decide. An exponent of
 /// fmt.inf is an infinity.
-fn decide(fmt: Format, s: String, n: Scanned) -> (u64, i64) {
+fn decide(fmt: Format, s: String, n: Scanned) -> (u64, i64) noalloc {
     let (m, e) = lemire(fmt, n.exponent, n.mantissa)
     if e >= 0 {
         if !n.many {
@@ -355,7 +355,7 @@ const ALL_ONES: u64 = 0xffffffffffffffff
 
 /// Eisel-Lemire: w x 10^q rounded to fmt as (mantissa, biased exponent), or an exponent of
 /// -1 when the truncated power of five cannot decide the rounding.
-fn lemire(fmt: Format, q: i64, w: u64) -> (u64, i64) {
+fn lemire(fmt: Format, q: i64, w: u64) -> (u64, i64) noalloc {
     if w == 0 || q < fmt.smallest10 {
         return (0, 0)
     }
@@ -411,13 +411,13 @@ fn lemire(fmt: Format, q: i64, w: u64) -> (u64, i64) {
 }
 
 /// floor(log2(10^q)) + 63, for q in -342..=308.
-fn power(q: i64) -> i64 {
+fn power(q: i64) -> i64 noalloc {
     (int.wrapping_mul(q, 217706) >> 16) + 63
 }
 
 /// The high 64 bits of w x 5^q (w normalized), in two products only when the first leaves
 /// the bits below `precision` undecided; returned (low, high) as Rust's.
-fn product(q: i64, w: u64, precision: u64) -> (u64, u64) {
+fn product(q: i64, w: u64, precision: u64) -> (u64, u64) noalloc {
     let mask = ALL_ONES >> precision
     let index: u64 = int.narrow(q + 342)
     let (hi5, lo5) = ryu.parse_factor(index)
@@ -435,14 +435,14 @@ fn product(q: i64, w: u64, precision: u64) -> (u64, u64) {
 }
 
 /// The leading zero bits of x, which is not 0.
-fn leading_zeros(x: u64) -> u64 {
+fn leading_zeros(x: u64) -> u64 noalloc {
     int.widen(int.leading_zeros(x))
 }
 
 /// The binary shift that moves the decimal point by at most n places, 60 past 18.
 const SHIFTS: Inline[u64, 19] = decimal_shifts()
 
-fn decimal_shifts() -> Inline[u64, 19] {
+fn decimal_shifts() -> Inline[u64, 19] noalloc {
     let mut shifts: Inline[u64, 19] =[0; 19]
     let mut ten_to_i: u64 = 1
     for i in 1u64 .. 19 {
@@ -452,7 +452,7 @@ fn decimal_shifts() -> Inline[u64, 19] {
     shifts
 }
 
-fn shift_for(n: i64) -> u64 {
+fn shift_for(n: i64) -> u64 noalloc {
     if n < 19 {
         let k: u64 = int.narrow(n)
         SHIFTS[k]
@@ -461,7 +461,7 @@ fn shift_for(n: i64) -> u64 {
     }
 }
 
-fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) {
+fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) noalloc {
     let mut d = read_decimal(b, at, written)
     if d.count == 0 || d.point < -324 {
         return (0, 0)
@@ -531,7 +531,7 @@ fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) 
 }
 
 /// The digits of b[at..], which `scan` accepted, as a decimal.Decimal.
-fn read_decimal(b: Bytes, at: u64, written: WrittenExponent) -> decimal.Decimal {
+fn read_decimal(b: Bytes, at: u64, written: WrittenExponent) -> decimal.Decimal noalloc {
     let mut d = decimal.Decimal(digits: [0; 768], count: 0, point: 0, truncated: false)
     let n = list.len(b)
     let mut i = at
@@ -582,7 +582,7 @@ fn read_decimal(b: Bytes, at: u64, written: WrittenExponent) -> decimal.Decimal 
 }
 
 /// The integer part of d, rounded half to even; all ones when it has more than 18 digits.
-fn round_decimal(d: decimal.Decimal) -> u64 {
+fn round_decimal(d: decimal.Decimal) -> u64 noalloc {
     if d.count == 0 || d.point < 0 {
         return 0
     }
@@ -614,7 +614,7 @@ fn round_decimal(d: decimal.Decimal) -> u64 {
 /// Exact powers of ten for the fast path.
 const POW10_64: Inline[f64, 23] = exact_powers10_64()
 
-fn exact_powers10_64() -> Inline[f64, 23] {
+fn exact_powers10_64() -> Inline[f64, 23] noalloc {
     let mut powers: Inline[f64, 23] =[1.0; 23]
     let mut value: f64 = 1.0
     for i in 1u64 .. 23 {
@@ -626,7 +626,7 @@ fn exact_powers10_64() -> Inline[f64, 23] {
 
 const POW10_32: Inline[f32, 11] = exact_powers10_32()
 
-fn exact_powers10_32() -> Inline[f32, 11] {
+fn exact_powers10_32() -> Inline[f32, 11] noalloc {
     let mut powers: Inline[f32, 11] =[1.0; 11]
     let mut value: f32 = 1.0
     for i in 1u64 .. 11 {
@@ -738,7 +738,7 @@ type ShortestLayout {
     point: i64
 }
 
-fn shortest_layout(c: u64, p: i64, json: bool) -> ShortestLayout {
+fn shortest_layout(c: u64, p: i64, json: bool) -> ShortestLayout noalloc {
     let len = decimal_len(c)
     let width: i64 = int.narrow(len)
     let point = width + p
@@ -771,7 +771,7 @@ fn shortest_layout(c: u64, p: i64, json: bool) -> ShortestLayout {
     ShortestLayout(whole, fraction, fractional: places != 0, zeros, scientific, point)
 }
 
-fn decimal_point(whole: u64) -> String {
+fn decimal_point(whole: u64) -> String noalloc {
     if whole == 0 {
         "0."
     } else {
@@ -779,7 +779,7 @@ fn decimal_point(whole: u64) -> String {
     }
 }
 
-fn exponent_parts(exponent: i64) -> (String, u64) {
+fn exponent_parts(exponent: i64) -> (String, u64) noalloc {
     // serde_json 1.0.154 uses Zmij's signed exponent spelling.
     if exponent < 0 {
         ("e-", int.narrow(-exponent))
@@ -789,7 +789,7 @@ fn exponent_parts(exponent: i64) -> (String, u64) {
 }
 
 /// The number of decimal digits push_u64 writes for v: 1 for 0.
-fn decimal_len(v: u64) -> u64 {
+fn decimal_len(v: u64) -> u64 noalloc {
     // Treat zero as one. For other values the low bit cannot cross a power of ten.
     let value = v | 1
     let bits = 64 - leading_zeros(value)
@@ -821,18 +821,18 @@ pub fn push_fixed64(mut s: String, x: f64, digits: u64) {
 /// either signed zero. Fails: Fail when x is not finite. Alloc: nothing.
 /// Cost: O(1) for binary64.
 /// Ex: `float.shortest64(0.3)` is (3, -1)
-pub fn shortest64(x: f64) -> (u64, i64) {
+pub fn shortest64(x: f64) -> (u64, i64) noalloc {
     ryu.shortest64(float.to_bits64(x))
 }
 
 /// The shortest decimal that parses back to a finite f32, as (c, p) with
 /// |x| = c × 10^p and no trailing zeros. (0, 0) for either signed zero.
 /// Fails: Fail when x is not finite. Alloc: nothing. Cost: O(1) for binary32.
-pub fn shortest32(x: f32) -> (u64, i64) {
+pub fn shortest32(x: f32) -> (u64, i64) noalloc {
     ryu.shortest32(float.to_bits32(x))
 }
 
-fn special(bits: u64) -> String {
+fn special(bits: u64) -> String noalloc {
     if bits & 0xfffffffffffff != 0 {
         "NaN"
     } else if bits >> 63 != 0 {
@@ -935,11 +935,11 @@ const EXP_TAB: Inline[u64, 256] =[0x0000000000000000, 0x3ff0000000000000, 0x3c9b
 /// underflows to 0 below -745.1332191019411; exp(NaN) is NaN, exp(-inf) is 0.
 /// Alloc: nothing. Cost: O(1).
 /// Ex: `let decay = float.exp(-t / tau)`
-pub fn exp(x: f64) -> f64 {
+pub fn exp(x: f64) -> f64 noalloc {
     exp_with_tail(x, 0.0)
 }
 
-fn exp_with_tail(x: f64, xtail: f64) -> f64 {
+fn exp_with_tail(x: f64, xtail: f64) -> f64 noalloc {
     let bits = float.to_bits64(x)
     // Top 12 bits of |x|: 0x3c9 is 2^-54's, 0x408 is 512's and 0x409 is 1024's.
     let abstop = (bits >> 52) & 0x7ff
@@ -965,7 +965,7 @@ fn exp_with_tail(x: f64, xtail: f64) -> f64 {
     exp_scaled(sbits, tmp, ki, large)
 }
 
-fn exp_scaled(sbits: u64, tmp: f64, ki: u64, large: bool) -> f64 {
+fn exp_scaled(sbits: u64, tmp: f64, ki: u64, large: bool) -> f64 noalloc {
     if large {
         return exp_near_range_end(tmp, sbits, ki)
     }
@@ -974,7 +974,7 @@ fn exp_scaled(sbits: u64, tmp: f64, ki: u64, large: bool) -> f64 {
 }
 
 // Table scale (with a possibly wrapped exponent), relative correction, and reduction index.
-fn exp_reduction(x: f64, xtail: f64) -> (u64, f64, u64) {
+fn exp_reduction(x: f64, xtail: f64) -> (u64, f64, u64) noalloc {
     let shifted = EXP_INVLN2N * x + EXP_SHIFT
     let ki = float.to_bits64(shifted)
     let kd = shifted - EXP_SHIFT
@@ -982,7 +982,7 @@ fn exp_reduction(x: f64, xtail: f64) -> (u64, f64, u64) {
     exp_cell(ki, r)
 }
 
-fn exp_cell(ki: u64, r: f64) -> (u64, f64, u64) {
+fn exp_cell(ki: u64, r: f64) -> (u64, f64, u64) noalloc {
     let idx = 2 * (ki % 128)
     let tail = float.from_bits64(EXP_TAB[idx])
     // The bits of 2^(k/N): a valid double while -1023 N < k < 1024 N.
@@ -996,7 +996,7 @@ fn exp_cell(ki: u64, r: f64) -> (u64, f64, u64) {
 // 512 <= |x| < 1024: scale's exponent may be out of range, so it is formed 2^1009 lower
 // (k > 0) or 2^1022 higher (k < 0) and multiplied back last. Below 1, the sum is rounded
 // once at 1's precision first, so the subnormal result is not rounded twice.
-fn exp_near_range_end(tmp: f64, sbits: u64, ki: u64) -> f64 {
+fn exp_near_range_end(tmp: f64, sbits: u64, ki: u64) -> f64 noalloc {
     if ki & 0x80000000 == 0 {
         let scale = float.from_bits64(int.wrapping_sub(sbits, 0x3f10000000000000))
         return float.from_bits64(0x7f00000000000000) * (scale + scale * tmp)
@@ -1152,7 +1152,7 @@ const LN2_LO: f64 = 5.497923018708371e-14
 
 // For finite positive x, return ln(x) and its rounding residual. The pair's
 // relative error is at most 1.3 * 2^-68. The split ln(c) keeps k*LN2_HI + logc exact.
-fn log_parts(magnitude: u64) -> (f64, f64) {
+fn log_parts(magnitude: u64) -> (f64, f64) noalloc {
     let bits = if magnitude < 0x0010000000000000 {
         let normalized = float.from_bits64(magnitude) * 4503599627370496.0
         int.wrapping_sub(float.to_bits64(normalized), 52u64 << 52)
@@ -1189,7 +1189,7 @@ const F64_ONE: u64 = 0x3ff0000000000000
 const F64_SIGN: u64 = 0x8000000000000000
 
 /// Natural logarithm. See std.float's Natural logarithms and powers contract.
-pub fn ln(x: f64) -> f64 {
+pub fn ln(x: f64) -> f64 noalloc {
     let bits = float.to_bits64(x)
     if bits & ~F64_SIGN == 0 {
         return float.from_bits64(F64_SIGN | F64_INF)
@@ -1207,7 +1207,7 @@ pub fn ln(x: f64) -> f64 {
 type ExponentKind = Fractional | OddInteger | EvenInteger
 
 // Classify finite nonzero |y| without converting a potentially enormous value to an integer.
-fn exponent_kind(magnitude: u64) -> ExponentKind {
+fn exponent_kind(magnitude: u64) -> ExponentKind noalloc {
     let e = magnitude >> 52
     if e < 1023 {
         return Fractional
@@ -1227,7 +1227,7 @@ fn exponent_kind(magnitude: u64) -> ExponentKind {
 }
 
 /// x raised to y. See std.float's Natural logarithms and powers contract.
-pub fn pow(x: f64, y: f64) -> f64 {
+pub fn pow(x: f64, y: f64) -> f64 noalloc {
     let xb = float.to_bits64(x)
     let yb = float.to_bits64(y)
     let ax = xb & ~F64_SIGN
@@ -1355,17 +1355,12 @@ const TWO_OVER_PI: Inline[u64, 20] =[
     0xa2f9836e4e441529,
 ]
 
-fn trig_high(x: f64) -> u32 {
+fn trig_high(x: f64) -> u32 noalloc {
     let hi: u32 = int.truncate(float.to_bits64(x) >> 32)
     hi & 0x7fffffff
 }
 
-fn trig_trunc(x: f64) -> i32 {
-    let converted: Result[i32, FloatError] = float.to_int(x)
-    result.unwrap(converted)
-}
-
-fn kernel_sin(x: f64, y: f64, reduced: bool) -> f64 {
+fn kernel_sin(x: f64, y: f64, reduced: bool) -> f64 noalloc {
     let z = x * x
     let w = z * z
     let r = SIN_S2 + z * (SIN_S3 + z * SIN_S4) + z * w * (SIN_S5 + z * SIN_S6)
@@ -1377,7 +1372,7 @@ fn kernel_sin(x: f64, y: f64, reduced: bool) -> f64 {
     }
 }
 
-fn kernel_cos(x: f64, y: f64) -> f64 {
+fn kernel_cos(x: f64, y: f64) -> f64 noalloc {
     let z = x * x
     let w = z * z
     let r = z * (COS_C1 + z * (COS_C2 + z * COS_C3)) + w * w * (COS_C4 + z * (COS_C5 + z * COS_C6))
@@ -1386,11 +1381,14 @@ fn kernel_cos(x: f64, y: f64) -> f64 {
     y0 + (((1.0 - y0) - half) + (z * r - x * y))
 }
 
-fn trig_medium(x: f64, ix: u32) -> (i32, f64, f64) {
+fn trig_medium(x: f64, ix: u32) -> (i32, f64, f64) noalloc {
     let to_int = 6755399441055744.0f64
     let rounded = x * INV_PIO2 + to_int
     let multiple = rounded - to_int
-    let quadrant = trig_trunc(multiple)
+    let converted: Result[i32, FloatError] = float.to_int(multiple)
+    let Ok(quadrant) = converted else {
+        fail("trigonometric quadrant does not fit i32")
+    }
     let mut r = x - multiple * PIO2_1
     let mut w = multiple * PIO2_1T
     let mut y0 = r - w
@@ -1414,7 +1412,7 @@ fn trig_medium(x: f64, ix: u32) -> (i32, f64, f64) {
     (quadrant, y0, (r - y0) - w)
 }
 
-fn trig_near(x: f64, negative: bool, magnitude: i32) -> (i32, f64, f64) {
+fn trig_near(x: f64, negative: bool, magnitude: i32) -> (i32, f64, f64) noalloc {
     let n = if negative {
         -magnitude
     } else {
@@ -1427,7 +1425,7 @@ fn trig_near(x: f64, negative: bool, magnitude: i32) -> (i32, f64, f64) {
     (n, y0, (r - y0) - tail)
 }
 
-cold fn trig_reduce(x: f64) -> (i32, f64, f64) {
+cold fn trig_reduce(x: f64) -> (i32, f64, f64) noalloc {
     let bits = float.to_bits64(x)
     let negative = bits >> 63 != 0
     let ix = trig_high(x)
@@ -1464,7 +1462,7 @@ cold fn trig_reduce(x: f64) -> (i32, f64, f64) {
 }
 
 // Extract up to 53 consecutive bits of the exact fixed-point product.
-fn trig_window(limbs: Inline[u64, 21], bit: u64, mask: u64) -> u64 {
+fn trig_window(limbs: Inline[u64, 21], bit: u64, mask: u64) -> u64 noalloc {
     let index = bit / 64
     let shift = bit % 64
     let low = limbs[index] >> shift
@@ -1477,7 +1475,7 @@ fn trig_window(limbs: Inline[u64, 21], bit: u64, mask: u64) -> u64 {
 // Payne-Hanek reduction. For x = m * 2^(e-52), the binary point in
 // m * floor(2^1280 * 2/pi) is at 1280+52-e. See api/float.md for
 // the full-range distance bound and error in the two-part remainder.
-cold fn trig_reduce_large(bits: u64) -> (i32, f64, f64) {
+cold fn trig_reduce_large(bits: u64) -> (i32, f64, f64) noalloc {
     let m = (bits & 0xfffffffffffff) | (1u64 << 52)
     let point = 2355u64 - (bits >> 52)
     let mut limbs: Inline[u64, 21] =[0; 21]
@@ -1518,7 +1516,7 @@ cold fn trig_reduce_large(bits: u64) -> (i32, f64, f64) {
 
 /// Sine of x in radians. Finite inputs use the libm binary64 kernel.
 /// Infinities and NaN return canonical NaN. Alloc: nothing.
-pub fn sin(x: f64) -> f64 {
+pub fn sin(x: f64) -> f64 noalloc {
     let hi = trig_high(x)
     if hi <= 0x3fe921fb {
         if hi < 0x3e500000 {
@@ -1539,7 +1537,7 @@ pub fn sin(x: f64) -> f64 {
 }
 
 /// Cosine of x in radians. The nonfinite and allocation contracts are as sin.
-pub fn cos(x: f64) -> f64 {
+pub fn cos(x: f64) -> f64 noalloc {
     let hi = trig_high(x)
     if hi <= 0x3fe921fb {
         if hi < 0x3e46a09e {
@@ -1561,7 +1559,7 @@ pub fn cos(x: f64) -> f64 {
 
 /// Returns the sine and cosine of x in radians with one argument reduction.
 /// Infinities and NaN return two canonical NaNs. Alloc: nothing.
-pub fn sin_cos(x: f64) -> (f64, f64) {
+pub fn sin_cos(x: f64) -> (f64, f64) noalloc {
     let hi = trig_high(x)
     if hi <= 0x3fe921fb {
         if hi < 0x3e46a09e {
@@ -1588,7 +1586,7 @@ pub fn sin_cos(x: f64) -> (f64, f64) {
 /// The IEEE class at the input's own width.
 pub type FloatClass: key = Zero | Subnormal | Normal | Infinite | Nan
 
-fn binary_class(magnitude: u64, fraction: u64, infinity: u64) -> FloatClass {
+fn binary_class(magnitude: u64, fraction: u64, infinity: u64) -> FloatClass noalloc {
     if magnitude == 0 {
         Zero
     } else if magnitude < 1u64 << fraction {
@@ -1603,7 +1601,7 @@ fn binary_class(magnitude: u64, fraction: u64, infinity: u64) -> FloatClass {
 }
 
 // Adjacent word in numeric order after the caller has handled NaN.
-fn binary_neighbor(word: u64, sign: u64, infinity: u64, up: bool) -> u64 {
+fn binary_neighbor(word: u64, sign: u64, infinity: u64, up: bool) -> u64 noalloc {
     let magnitude = word & ~sign
     let negative = word & sign != 0
     if magnitude == 0 {
@@ -1626,7 +1624,7 @@ fn binary_neighbor(word: u64, sign: u64, infinity: u64, up: bool) -> u64 {
 
 // For a nonzero finite magnitude, return a significand with its high bit at
 // `fraction` and the exponent of that high bit.
-fn binary_parts(magnitude: u64, fraction: u64, bias: i32) -> (u64, i32) {
+fn binary_parts(magnitude: u64, fraction: u64, bias: i32) -> (u64, i32) noalloc {
     let hidden = 1u64 << fraction
     let biased: i32 = int.narrow(magnitude >> fraction)
     if biased != 0 {
@@ -1640,7 +1638,7 @@ fn binary_parts(magnitude: u64, fraction: u64, bias: i32) -> (u64, i32) {
 
 // Encode a normalized significand. On the subnormal side compare the bits
 // that fall out with half a destination ulp. The carry may make it normal.
-fn binary_scaled(significand: u64, exponent: i64, fraction: u64, bias: i32) -> u64 {
+fn binary_scaled(significand: u64, exponent: i64, fraction: u64, bias: i32) -> u64 noalloc {
     let wide_bias: i64 = int.widen(bias)
     let hidden = 1u64 << fraction
     if exponent > wide_bias {
@@ -1670,7 +1668,7 @@ fn binary_scaled(significand: u64, exponent: i64, fraction: u64, bias: i32) -> u
 
 // Reduce the integer significand modulo the divisor at a common exponent.
 // Shift by as many bits as fit the u64 temporary at each step.
-fn binary_remainder(a: u64, b: u64, fraction: u64, bias: i32) -> u64 {
+fn binary_remainder(a: u64, b: u64, fraction: u64, bias: i32) -> u64 noalloc {
     let (sa, ea) = binary_parts(a, fraction, bias)
     let (sb, eb) = binary_parts(b, fraction, bias)
     let mut shift: u64 = int.narrow(ea - eb)
@@ -1731,49 +1729,49 @@ pub const NEG_INFINITY: f64 = float.from_bits64(0xfff0000000000000)
 pub const NAN: f64 = float.from_bits64(0x7ff8000000000000)
 
 /// Classifies x by its IEEE encoding.
-pub fn classify(x: f64) -> FloatClass {
+pub fn classify(x: f64) -> FloatClass noalloc {
     binary_class((float.to_bits64(x) & ~F64_SIGN), 52, F64_INF)
 }
 
 /// Whether x is NaN.
-pub fn is_nan(x: f64) -> bool {
+pub fn is_nan(x: f64) -> bool noalloc {
     (float.to_bits64(x) & ~F64_SIGN) > F64_INF
 }
 
 /// Whether x is either infinity.
-pub fn is_infinite(x: f64) -> bool {
+pub fn is_infinite(x: f64) -> bool noalloc {
     (float.to_bits64(x) & ~F64_SIGN) == F64_INF
 }
 
 /// Whether x is finite and normal.
-pub fn is_normal(x: f64) -> bool {
+pub fn is_normal(x: f64) -> bool noalloc {
     let magnitude = float.to_bits64(x) & ~F64_SIGN
     magnitude >= 1u64 << 52 && magnitude < F64_INF
 }
 
 /// Whether x is subnormal.
-pub fn is_subnormal(x: f64) -> bool {
+pub fn is_subnormal(x: f64) -> bool noalloc {
     let magnitude = float.to_bits64(x) & ~F64_SIGN
     magnitude != 0 && magnitude < 1u64 << 52
 }
 
 /// Whether x has a clear sign bit.
-pub fn is_sign_positive(x: f64) -> bool {
+pub fn is_sign_positive(x: f64) -> bool noalloc {
     float.to_bits64(x) & F64_SIGN == 0
 }
 
 /// Whether x has a set sign bit.
-pub fn is_sign_negative(x: f64) -> bool {
+pub fn is_sign_negative(x: f64) -> bool noalloc {
     float.to_bits64(x) & F64_SIGN != 0
 }
 
 /// Uses the magnitude of x and the sign bit of sign.
-pub fn copysign(x: f64, sign: f64) -> f64 {
+pub fn copysign(x: f64, sign: f64) -> f64 noalloc {
     float.from_bits64((float.to_bits64(x) & ~F64_SIGN) | (float.to_bits64(sign) & F64_SIGN))
 }
 
 /// Returns 1 or -1 according to the sign bit, or NaN for NaN.
-pub fn signum(x: f64) -> f64 {
+pub fn signum(x: f64) -> f64 noalloc {
     if is_nan(x) {
         NAN
     } else {
@@ -1782,7 +1780,7 @@ pub fn signum(x: f64) -> f64 {
 }
 
 /// Chooses the numeric operand when exactly one operand is NaN.
-pub fn min(x: f64, y: f64) -> f64 {
+pub fn min(x: f64, y: f64) -> f64 noalloc {
     if is_nan(y) || float.lt(x, y) {
         x
     } else if float.eq(x, 0.0) && float.eq(y, 0.0) {
@@ -1793,7 +1791,7 @@ pub fn min(x: f64, y: f64) -> f64 {
 }
 
 /// Chooses the numeric operand when exactly one operand is NaN.
-pub fn max(x: f64, y: f64) -> f64 {
+pub fn max(x: f64, y: f64) -> f64 noalloc {
     if is_nan(y) || float.gt(x, y) {
         x
     } else if float.eq(x, 0.0) && float.eq(y, 0.0) {
@@ -1804,7 +1802,7 @@ pub fn max(x: f64, y: f64) -> f64 {
 }
 
 /// Bounds x to [lo, hi], preserving its bits on equality or NaN. Fails with Fail for invalid bounds.
-pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
+pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 noalloc {
     assert(!is_nan(lo))
     assert(!is_nan(hi))
     assert(!float.gt(lo, hi))
@@ -1818,7 +1816,7 @@ pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
 }
 
 /// Steps to the adjacent number toward positive infinity.
-pub fn next_up(x: f64) -> f64 {
+pub fn next_up(x: f64) -> f64 noalloc {
     if is_nan(x) {
         x
     } else {
@@ -1827,7 +1825,7 @@ pub fn next_up(x: f64) -> f64 {
 }
 
 /// Steps to the adjacent number toward negative infinity.
-pub fn next_down(x: f64) -> f64 {
+pub fn next_down(x: f64) -> f64 noalloc {
     if is_nan(x) {
         x
     } else {
@@ -1836,7 +1834,7 @@ pub fn next_down(x: f64) -> f64 {
 }
 
 /// Steps from x toward toward. On equality returns toward.
-pub fn nextafter(x: f64, toward: f64) -> f64 {
+pub fn nextafter(x: f64, toward: f64) -> f64 noalloc {
     if is_nan(x) || is_nan(toward) {
         NAN
     } else if float.eq(x, toward) {
@@ -1849,7 +1847,7 @@ pub fn nextafter(x: f64, toward: f64) -> f64 {
 }
 
 /// Returns a signed mantissa of magnitude [0.5, 1) and a binary exponent.
-pub fn frexp(x: f64) -> (f64, i32) {
+pub fn frexp(x: f64) -> (f64, i32) noalloc {
     let word = float.to_bits64(x)
     let magnitude = word & ~F64_SIGN
     if magnitude == 0 || magnitude >= F64_INF {
@@ -1861,7 +1859,7 @@ pub fn frexp(x: f64) -> (f64, i32) {
 }
 
 /// Floor of log2(abs(x)), or None for zero, infinity or NaN.
-pub fn ilogb(x: f64) -> Option[i32] {
+pub fn ilogb(x: f64) -> Option[i32] noalloc {
     let magnitude = float.to_bits64(x) & ~F64_SIGN
     if magnitude == 0 || magnitude >= F64_INF {
         return None
@@ -1871,7 +1869,7 @@ pub fn ilogb(x: f64) -> Option[i32] {
 }
 
 /// Rounds x × 2^n once to the destination width.
-pub fn ldexp(x: f64, n: i32) -> f64 {
+pub fn ldexp(x: f64, n: i32) -> f64 noalloc {
     let word = float.to_bits64(x)
     let magnitude = word & ~F64_SIGN
     if magnitude == 0 || magnitude >= F64_INF {
@@ -1885,12 +1883,12 @@ pub fn ldexp(x: f64, n: i32) -> f64 {
 }
 
 /// Returns x - trunc(x) in the input width.
-pub fn fract(x: f64) -> f64 {
+pub fn fract(x: f64) -> f64 noalloc {
     x - float.trunc(x)
 }
 
 /// Returns the fractional then integral part, both with the input sign.
-pub fn modf(x: f64) -> (f64, f64) {
+pub fn modf(x: f64) -> (f64, f64) noalloc {
     let whole = float.trunc(x)
     let fraction: f64 = if is_infinite(x) {
         0.0
@@ -1901,7 +1899,7 @@ pub fn modf(x: f64) -> (f64, f64) {
 }
 
 /// Exact truncating remainder with the dividend sign. Alloc: nothing.
-pub fn fmod(x: f64, y: f64) -> f64 {
+pub fn fmod(x: f64, y: f64) -> f64 noalloc {
     let word = float.to_bits64(x)
     let a = word & ~F64_SIGN
     let b = float.to_bits64(y) & ~F64_SIGN
@@ -1916,7 +1914,7 @@ pub fn fmod(x: f64, y: f64) -> f64 {
 }
 
 /// Adjusts a negative truncating remainder by adding abs(y).
-pub fn rem_euclid(x: f64, y: f64) -> f64 {
+pub fn rem_euclid(x: f64, y: f64) -> f64 noalloc {
     let r = fmod(x, y)
     if float.lt(r, 0.0) {
         r + float.abs(y)
@@ -1926,7 +1924,7 @@ pub fn rem_euclid(x: f64, y: f64) -> f64 {
 }
 
 /// Rounded Euclidean quotient, with NaN on invalid operands.
-pub fn div_euclid(x: f64, y: f64) -> f64 {
+pub fn div_euclid(x: f64, y: f64) -> f64 noalloc {
     let r = fmod(x, y)
     if is_nan(r) {
         return r
@@ -1940,7 +1938,7 @@ pub fn div_euclid(x: f64, y: f64) -> f64 {
 }
 
 /// Rounds the exact mean without intermediate overflow or underflow.
-pub fn midpoint(x: f64, y: f64) -> f64 {
+pub fn midpoint(x: f64, y: f64) -> f64 noalloc {
     let hi = MAX * 0.5
     let lo = MIN_POSITIVE * 2.0
     let a = float.abs(x)
@@ -1957,7 +1955,7 @@ pub fn midpoint(x: f64, y: f64) -> f64 {
 }
 
 /// Returns 1/x rounded once in the input width.
-pub fn recip(x: f64) -> f64 {
+pub fn recip(x: f64) -> f64 noalloc {
     1.0 / x
 }
 
@@ -2002,54 +2000,54 @@ pub const NEG_INFINITY_F32: f32 = float.from_bits32(0xff800000)
 pub const NAN_F32: f32 = float.from_bits32(0x7fc00000)
 
 /// Classifies x by its IEEE encoding.
-pub fn classify_f32(x: f32) -> FloatClass {
+pub fn classify_f32(x: f32) -> FloatClass noalloc {
     binary_class(int.widen((float.to_bits32(x) & ~F32_SIGN)), 23, int.widen(F32_INF))
 }
 
 /// Whether x is NaN.
-pub fn is_nan_f32(x: f32) -> bool {
+pub fn is_nan_f32(x: f32) -> bool noalloc {
     (float.to_bits32(x) & ~F32_SIGN) > F32_INF
 }
 
 /// Whether x is either infinity.
-pub fn is_infinite_f32(x: f32) -> bool {
+pub fn is_infinite_f32(x: f32) -> bool noalloc {
     (float.to_bits32(x) & ~F32_SIGN) == F32_INF
 }
 
 /// Whether x is neither infinite nor NaN.
-pub fn is_finite_f32(x: f32) -> bool {
+pub fn is_finite_f32(x: f32) -> bool noalloc {
     (float.to_bits32(x) & ~F32_SIGN) < F32_INF
 }
 
 /// Whether x is finite and normal.
-pub fn is_normal_f32(x: f32) -> bool {
+pub fn is_normal_f32(x: f32) -> bool noalloc {
     let magnitude = float.to_bits32(x) & ~F32_SIGN
     magnitude >= 1u32 << 23 && magnitude < F32_INF
 }
 
 /// Whether x is subnormal.
-pub fn is_subnormal_f32(x: f32) -> bool {
+pub fn is_subnormal_f32(x: f32) -> bool noalloc {
     let magnitude = float.to_bits32(x) & ~F32_SIGN
     magnitude != 0 && magnitude < 1u32 << 23
 }
 
 /// Whether x has a clear sign bit.
-pub fn is_sign_positive_f32(x: f32) -> bool {
+pub fn is_sign_positive_f32(x: f32) -> bool noalloc {
     float.to_bits32(x) & F32_SIGN == 0
 }
 
 /// Whether x has a set sign bit.
-pub fn is_sign_negative_f32(x: f32) -> bool {
+pub fn is_sign_negative_f32(x: f32) -> bool noalloc {
     float.to_bits32(x) & F32_SIGN != 0
 }
 
 /// Uses the magnitude of x and the sign bit of sign.
-pub fn copysign_f32(x: f32, sign: f32) -> f32 {
+pub fn copysign_f32(x: f32, sign: f32) -> f32 noalloc {
     float.from_bits32((float.to_bits32(x) & ~F32_SIGN) | (float.to_bits32(sign) & F32_SIGN))
 }
 
 /// Returns 1 or -1 according to the sign bit, or NaN for NaN.
-pub fn signum_f32(x: f32) -> f32 {
+pub fn signum_f32(x: f32) -> f32 noalloc {
     if is_nan_f32(x) {
         NAN_F32
     } else {
@@ -2058,7 +2056,7 @@ pub fn signum_f32(x: f32) -> f32 {
 }
 
 /// Chooses the numeric operand when exactly one operand is NaN.
-pub fn min_f32(x: f32, y: f32) -> f32 {
+pub fn min_f32(x: f32, y: f32) -> f32 noalloc {
     if is_nan_f32(y) || float.lt(x, y) {
         x
     } else if float.eq(x, 0.0) && float.eq(y, 0.0) {
@@ -2069,7 +2067,7 @@ pub fn min_f32(x: f32, y: f32) -> f32 {
 }
 
 /// Chooses the numeric operand when exactly one operand is NaN.
-pub fn max_f32(x: f32, y: f32) -> f32 {
+pub fn max_f32(x: f32, y: f32) -> f32 noalloc {
     if is_nan_f32(y) || float.gt(x, y) {
         x
     } else if float.eq(x, 0.0) && float.eq(y, 0.0) {
@@ -2080,7 +2078,7 @@ pub fn max_f32(x: f32, y: f32) -> f32 {
 }
 
 /// Bounds x to [lo, hi], preserving its bits on equality or NaN. Fails with Fail for invalid bounds.
-pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 noalloc {
     assert(!is_nan_f32(lo))
     assert(!is_nan_f32(hi))
     assert(!float.gt(lo, hi))
@@ -2094,7 +2092,7 @@ pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
 }
 
 /// Steps to the adjacent number toward positive infinity.
-pub fn next_up_f32(x: f32) -> f32 {
+pub fn next_up_f32(x: f32) -> f32 noalloc {
     if is_nan_f32(x) {
         x
     } else {
@@ -2104,7 +2102,7 @@ pub fn next_up_f32(x: f32) -> f32 {
 }
 
 /// Steps to the adjacent number toward negative infinity.
-pub fn next_down_f32(x: f32) -> f32 {
+pub fn next_down_f32(x: f32) -> f32 noalloc {
     if is_nan_f32(x) {
         x
     } else {
@@ -2114,7 +2112,7 @@ pub fn next_down_f32(x: f32) -> f32 {
 }
 
 /// Steps from x toward toward. On equality returns toward.
-pub fn nextafter_f32(x: f32, toward: f32) -> f32 {
+pub fn nextafter_f32(x: f32, toward: f32) -> f32 noalloc {
     if is_nan_f32(x) || is_nan_f32(toward) {
         NAN_F32
     } else if float.eq(x, toward) {
@@ -2127,7 +2125,7 @@ pub fn nextafter_f32(x: f32, toward: f32) -> f32 {
 }
 
 /// Returns a signed mantissa of magnitude [0.5, 1) and a binary exponent.
-pub fn frexp_f32(x: f32) -> (f32, i32) {
+pub fn frexp_f32(x: f32) -> (f32, i32) noalloc {
     let word = float.to_bits32(x)
     let magnitude = word & ~F32_SIGN
     if magnitude == 0 || magnitude >= F32_INF {
@@ -2139,7 +2137,7 @@ pub fn frexp_f32(x: f32) -> (f32, i32) {
 }
 
 /// Floor of log2(abs(x)), or None for zero, infinity or NaN.
-pub fn ilogb_f32(x: f32) -> Option[i32] {
+pub fn ilogb_f32(x: f32) -> Option[i32] noalloc {
     let magnitude = float.to_bits32(x) & ~F32_SIGN
     if magnitude == 0 || magnitude >= F32_INF {
         return None
@@ -2149,7 +2147,7 @@ pub fn ilogb_f32(x: f32) -> Option[i32] {
 }
 
 /// Rounds x × 2^n once to the destination width.
-pub fn ldexp_f32(x: f32, n: i32) -> f32 {
+pub fn ldexp_f32(x: f32, n: i32) -> f32 noalloc {
     let word = float.to_bits32(x)
     let magnitude = word & ~F32_SIGN
     if magnitude == 0 || magnitude >= F32_INF {
@@ -2163,12 +2161,12 @@ pub fn ldexp_f32(x: f32, n: i32) -> f32 {
 }
 
 /// Returns x - trunc(x) in the input width.
-pub fn fract_f32(x: f32) -> f32 {
+pub fn fract_f32(x: f32) -> f32 noalloc {
     x - float.trunc(x)
 }
 
 /// Returns the fractional then integral part, both with the input sign.
-pub fn modf_f32(x: f32) -> (f32, f32) {
+pub fn modf_f32(x: f32) -> (f32, f32) noalloc {
     let whole = float.trunc(x)
     let fraction: f32 = if is_infinite_f32(x) {
         0.0
@@ -2179,7 +2177,7 @@ pub fn modf_f32(x: f32) -> (f32, f32) {
 }
 
 /// Exact truncating remainder with the dividend sign. Alloc: nothing.
-pub fn fmod_f32(x: f32, y: f32) -> f32 {
+pub fn fmod_f32(x: f32, y: f32) -> f32 noalloc {
     let word = float.to_bits32(x)
     let a = word & ~F32_SIGN
     let b = float.to_bits32(y) & ~F32_SIGN
@@ -2194,7 +2192,7 @@ pub fn fmod_f32(x: f32, y: f32) -> f32 {
 }
 
 /// Adjusts a negative truncating remainder by adding abs(y).
-pub fn rem_euclid_f32(x: f32, y: f32) -> f32 {
+pub fn rem_euclid_f32(x: f32, y: f32) -> f32 noalloc {
     let r = fmod_f32(x, y)
     if float.lt(r, 0.0) {
         r + float.abs(y)
@@ -2204,7 +2202,7 @@ pub fn rem_euclid_f32(x: f32, y: f32) -> f32 {
 }
 
 /// Rounded Euclidean quotient, with NaN on invalid operands.
-pub fn div_euclid_f32(x: f32, y: f32) -> f32 {
+pub fn div_euclid_f32(x: f32, y: f32) -> f32 noalloc {
     let r = fmod_f32(x, y)
     if is_nan_f32(r) {
         return r
@@ -2218,7 +2216,7 @@ pub fn div_euclid_f32(x: f32, y: f32) -> f32 {
 }
 
 /// Rounds the exact mean without intermediate overflow or underflow.
-pub fn midpoint_f32(x: f32, y: f32) -> f32 {
+pub fn midpoint_f32(x: f32, y: f32) -> f32 noalloc {
     let hi = MAX_F32 * 0.5
     let lo = MIN_POSITIVE_F32 * 2.0
     let a = float.abs(x)
@@ -2235,26 +2233,26 @@ pub fn midpoint_f32(x: f32, y: f32) -> f32 {
 }
 
 /// Returns 1/x rounded once in the input width.
-pub fn recip_f32(x: f32) -> f32 {
+pub fn recip_f32(x: f32) -> f32 noalloc {
     1.0 / x
 }
 
 // The error-free sum retains the low word even when a and b nearly cancel.
-fn sum_parts(a: f64, b: f64) -> (f64, f64) {
+fn sum_parts(a: f64, b: f64) -> (f64, f64) noalloc {
     let s = a + b
     let v = s - a
     (s, (a - (s - v)) + (b - v))
 }
 
 // log(hi + lo), with hi positive, finite and lo at most half an ulp of hi.
-fn log_sum(hi: f64, lo: f64) -> f64 {
+fn log_sum(hi: f64, lo: f64) -> f64 noalloc {
     let (h, l) = log_parts(float.to_bits64(hi))
     let r = lo / hi
     h + (l + float.mul_add(-0.5 * r, r, r))
 }
 
 /// Two raised to x. Representable integral powers are exact.
-pub fn exp2(x: f64) -> f64 {
+pub fn exp2(x: f64) -> f64 noalloc {
     if float.le(x, -1075.0) {
         return 0.0
     }
@@ -2273,7 +2271,7 @@ pub fn exp2(x: f64) -> f64 {
 
 // exp(x)-1 as a sum on |x| <= 1/2. Horner evaluates the Taylor terms
 // from x^2/2 through x^17/17!, so subtraction near zero never loses x.
-fn small_expm1(x: f64) -> (f64, f64) {
+fn small_expm1(x: f64) -> (f64, f64) noalloc {
     let mut p: f64 = 1.0
     for i in 0u64 .. 15 {
         let n: f64 = float.from_int(17u64 - i)
@@ -2289,7 +2287,7 @@ fn small_expm1(x: f64) -> (f64, f64) {
 
 // Return exp(x)-1 and its low word away from overflow. Form scale-1 and
 // the table's correction separately so subtracting one does not lose a bit.
-fn expm1_parts(x: f64) -> (f64, f64) {
+fn expm1_parts(x: f64) -> (f64, f64) noalloc {
     if float.le(float.abs(x), 0.5) {
         return small_expm1(x)
     }
@@ -2302,7 +2300,7 @@ fn expm1_parts(x: f64) -> (f64, f64) {
 }
 
 /// exp(x)-1, preserving signed zero and small differences from one.
-pub fn expm1(x: f64) -> f64 {
+pub fn expm1(x: f64) -> f64 noalloc {
     if float.lt(x, -38.0) {
         return -1.0
     }
@@ -2316,7 +2314,7 @@ pub fn expm1(x: f64) -> f64 {
     h + l
 }
 
-fn scaled_log(x: f64, factor: f64, tail: f64) -> f64 {
+fn scaled_log(x: f64, factor: f64, tail: f64) -> f64 noalloc {
     if !float.gt(x, 0.0) || !is_finite(x) {
         return ln(x)
     }
@@ -2325,17 +2323,17 @@ fn scaled_log(x: f64, factor: f64, tail: f64) -> f64 {
 }
 
 /// Base-two logarithm. Powers of two have exact integer results.
-pub fn log2(x: f64) -> f64 {
+pub fn log2(x: f64) -> f64 noalloc {
     scaled_log(x, LOG2_E, 2.0355273740931033e-17)
 }
 
 /// Base-ten logarithm.
-pub fn log10(x: f64) -> f64 {
+pub fn log10(x: f64) -> f64 noalloc {
     scaled_log(x, LOG10_E, 1.0983196502167651e-17)
 }
 
 /// Natural logarithm of 1+x, preserving the part lost when forming 1+x.
-pub fn log1p(x: f64) -> f64 {
+pub fn log1p(x: f64) -> f64 noalloc {
     if float.eq(x, -1.0) {
         return NEG_INFINITY
     }
@@ -2350,7 +2348,7 @@ pub fn log1p(x: f64) -> f64 {
 }
 
 /// ln(x)/ln(base) in the input width. The base must be finite, positive and unequal to one.
-pub fn log(x: f64, base: f64) -> f64 {
+pub fn log(x: f64, base: f64) -> f64 noalloc {
     if !is_finite(base) || !float.gt(base, 0.0) || float.eq(base, 1.0) {
         return NAN
     }
@@ -2358,14 +2356,14 @@ pub fn log(x: f64, base: f64) -> f64 {
 }
 
 /// Integer power. Every i32 exponent converts exactly to binary64.
-pub fn powi(x: f64, n: i32) -> f64 {
+pub fn powi(x: f64, n: i32) -> f64 noalloc {
     pow(x, float.from_int(n))
 }
 
 // Half of exp(a), with its low word. Adjust the table exponent before scaling,
 // including when exp(a) itself would overflow. At the last finite input
 // the table can round up to 2^1024; form that cell at half scale first.
-fn half_exp(a: f64) -> (f64, f64) {
+fn half_exp(a: f64) -> (f64, f64) noalloc {
     let (bits, tmp, _) = exp_reduction(a, 0.0)
     let quarter = float.from_bits64(int.wrapping_sub(bits, 2u64 << 52))
     let q = float.mul_add(quarter, tmp, quarter)
@@ -2373,7 +2371,7 @@ fn half_exp(a: f64) -> (f64, f64) {
     (2.0 * q, 2.0 * l)
 }
 
-fn hyperbolic_sum(a: f64, sign: f64) -> f64 {
+fn hyperbolic_sum(a: f64, sign: f64) -> f64 noalloc {
     if is_nan(a) {
         return a
     }
@@ -2391,7 +2389,7 @@ fn hyperbolic_sum(a: f64, sign: f64) -> f64 {
 }
 
 /// Hyperbolic sine. Odd, including for signed zeros and infinities.
-pub fn sinh(x: f64) -> f64 {
+pub fn sinh(x: f64) -> f64 noalloc {
     let a = float.abs(x)
     if float.le(a, 0.5) {
         // sinh(x) = x + x^3/3! + ... . The next term is below 2^-73.
@@ -2408,7 +2406,7 @@ pub fn sinh(x: f64) -> f64 {
 }
 
 /// Hyperbolic cosine. The half-exponential remains finite above the exp overflow threshold.
-pub fn cosh(x: f64) -> f64 {
+pub fn cosh(x: f64) -> f64 noalloc {
     let a = float.abs(x)
     if float.lt(a, 0.5) {
         let (t, l) = small_expm1(a)
@@ -2418,7 +2416,7 @@ pub fn cosh(x: f64) -> f64 {
 }
 
 /// Hyperbolic tangent with signed saturation at one.
-pub fn tanh(x: f64) -> f64 {
+pub fn tanh(x: f64) -> f64 noalloc {
     let a = float.abs(x)
     if is_nan(x) || float.lt(a, 0.00000001) {
         return x
@@ -2434,7 +2432,7 @@ pub fn tanh(x: f64) -> f64 {
 
 // log(a + sqrt(a^2 +/- 1)). Large a uses ln(2a) without forming 2a.
 // For acosh, (a-1)(a+1) preserves the small radicand next to one.
-fn inverse_hyperbolic(a: f64, plus: bool) -> f64 {
+fn inverse_hyperbolic(a: f64, plus: bool) -> f64 noalloc {
     if float.gt(a, 134217728.0) {
         let (h, l) = log_parts(float.to_bits64(a))
         let (s, e) = sum_parts(h, LN2_HI)
@@ -2457,7 +2455,7 @@ fn inverse_hyperbolic(a: f64, plus: bool) -> f64 {
 }
 
 /// Inverse hyperbolic sine, preserving signed zero and infinity.
-pub fn asinh(x: f64) -> f64 {
+pub fn asinh(x: f64) -> f64 noalloc {
     let a = float.abs(x)
     if !is_finite(x) || float.lt(a, 0.00000001) {
         return x
@@ -2466,7 +2464,7 @@ pub fn asinh(x: f64) -> f64 {
 }
 
 /// Inverse hyperbolic cosine on [1,+infinity].
-pub fn acosh(x: f64) -> f64 {
+pub fn acosh(x: f64) -> f64 noalloc {
     if float.lt(x, 1.0) {
         return NAN
     }
@@ -2480,7 +2478,7 @@ pub fn acosh(x: f64) -> f64 {
 }
 
 /// Inverse hyperbolic tangent. The endpoints return signed infinity.
-pub fn atanh(x: f64) -> f64 {
+pub fn atanh(x: f64) -> f64 noalloc {
     let a = float.abs(x)
     if float.gt(a, 1.0) {
         return NAN
@@ -2499,82 +2497,82 @@ pub fn atanh(x: f64) -> f64 {
 }
 
 /// Binary32 exp, evaluated with a binary64 intermediate.
-pub fn exp_f32(x: f32) -> f32 {
+pub fn exp_f32(x: f32) -> f32 noalloc {
     float.narrow(exp(float.widen(x)))
 }
 
 /// Binary32 exp2, evaluated with a binary64 intermediate.
-pub fn exp2_f32(x: f32) -> f32 {
+pub fn exp2_f32(x: f32) -> f32 noalloc {
     float.narrow(exp2(float.widen(x)))
 }
 
 /// Binary32 expm1, evaluated with a binary64 intermediate.
-pub fn expm1_f32(x: f32) -> f32 {
+pub fn expm1_f32(x: f32) -> f32 noalloc {
     float.narrow(expm1(float.widen(x)))
 }
 
 /// Binary32 ln, evaluated with a binary64 intermediate.
-pub fn ln_f32(x: f32) -> f32 {
+pub fn ln_f32(x: f32) -> f32 noalloc {
     float.narrow(ln(float.widen(x)))
 }
 
 /// Binary32 log2, evaluated with a binary64 intermediate.
-pub fn log2_f32(x: f32) -> f32 {
+pub fn log2_f32(x: f32) -> f32 noalloc {
     float.narrow(log2(float.widen(x)))
 }
 
 /// Binary32 log10, evaluated with a binary64 intermediate.
-pub fn log10_f32(x: f32) -> f32 {
+pub fn log10_f32(x: f32) -> f32 noalloc {
     float.narrow(log10(float.widen(x)))
 }
 
 /// Binary32 log1p, evaluated with a binary64 intermediate.
-pub fn log1p_f32(x: f32) -> f32 {
+pub fn log1p_f32(x: f32) -> f32 noalloc {
     float.narrow(log1p(float.widen(x)))
 }
 
 /// Binary32 pow, evaluated with a binary64 intermediate.
-pub fn pow_f32(x: f32, y: f32) -> f32 {
+pub fn pow_f32(x: f32, y: f32) -> f32 noalloc {
     float.narrow(pow(float.widen(x), float.widen(y)))
 }
 
 /// Binary32 powi, evaluated with a binary64 intermediate.
-pub fn powi_f32(x: f32, n: i32) -> f32 {
+pub fn powi_f32(x: f32, n: i32) -> f32 noalloc {
     float.narrow(powi(float.widen(x), n))
 }
 
 /// Binary32 sinh, evaluated with a binary64 intermediate.
-pub fn sinh_f32(x: f32) -> f32 {
+pub fn sinh_f32(x: f32) -> f32 noalloc {
     float.narrow(sinh(float.widen(x)))
 }
 
 /// Binary32 cosh, evaluated with a binary64 intermediate.
-pub fn cosh_f32(x: f32) -> f32 {
+pub fn cosh_f32(x: f32) -> f32 noalloc {
     float.narrow(cosh(float.widen(x)))
 }
 
 /// Binary32 tanh, evaluated with a binary64 intermediate.
-pub fn tanh_f32(x: f32) -> f32 {
+pub fn tanh_f32(x: f32) -> f32 noalloc {
     float.narrow(tanh(float.widen(x)))
 }
 
 /// Binary32 asinh, evaluated with a binary64 intermediate.
-pub fn asinh_f32(x: f32) -> f32 {
+pub fn asinh_f32(x: f32) -> f32 noalloc {
     float.narrow(asinh(float.widen(x)))
 }
 
 /// Binary32 acosh, evaluated with a binary64 intermediate.
-pub fn acosh_f32(x: f32) -> f32 {
+pub fn acosh_f32(x: f32) -> f32 noalloc {
     float.narrow(acosh(float.widen(x)))
 }
 
 /// Binary32 atanh, evaluated with a binary64 intermediate.
-pub fn atanh_f32(x: f32) -> f32 {
+pub fn atanh_f32(x: f32) -> f32 noalloc {
     float.narrow(atanh(float.widen(x)))
 }
 
 /// ln_f32(x)/ln_f32(base), including the binary32 division.
-pub fn log_f32(x: f32, base: f32) -> f32 {
+pub fn log_f32(x: f32, base: f32) -> f32 noalloc {
     if !is_finite_f32(base) || !float.gt(base, 0.0) || float.eq(base, 1.0) {
         return NAN_F32
     }
@@ -2585,7 +2583,7 @@ pub fn log_f32(x: f32, base: f32) -> f32 {
 const HALF_PI_LOW: f64 = 6.123233995736766e-17
 
 // Evaluate (numerator + nlow)/(denominator + dlow), retaining the residual.
-fn angle_ratio(numerator: f64, nlow: f64, denominator: f64, dlow: f64) -> (f64, f64) {
+fn angle_ratio(numerator: f64, nlow: f64, denominator: f64, dlow: f64) -> (f64, f64) noalloc {
     let q = numerator / denominator
     (q, (float.mul_add(-q, denominator, numerator) + (nlow - q * dlow)) / denominator)
 }
@@ -2615,7 +2613,7 @@ const TAN_COSINE: Inline[f64, 9] =[
 
 // Taylor tails through degrees 19 and 20 on the shared reduced interval.
 // Keep both sums unrounded until division, especially for the reciprocal at poles.
-fn tangent_reduced(x: f64, tail: f64, reciprocal: bool) -> f64 {
+fn tangent_reduced(x: f64, tail: f64, reciprocal: bool) -> f64 noalloc {
     let z = x * x
     let mut sp = 0.0f64
     for c in TAN_SINE {
@@ -2647,7 +2645,7 @@ fn tangent_reduced(x: f64, tail: f64, reciprocal: bool) -> f64 {
 }
 
 /// Tangent in radians. Preserves signed zero. Nonfinite arguments give NaN.
-pub fn tan(x: f64) -> f64 {
+pub fn tan(x: f64) -> f64 noalloc {
     let hi = trig_high(x)
     if hi < 0x3e400000 {
         return x
@@ -2695,7 +2693,7 @@ const ASIN_TAIL: Inline[f64, 28] =[
 
 // asin(sqrt(z)) = (s + tail) * (1 + z*P(z)).
 // The caller supplies an exact half-angle square, or s itself with zero tail.
-fn asin_tail(s: f64, z: f64, tail: f64) -> f64 {
+fn asin_tail(s: f64, z: f64, tail: f64) -> f64 noalloc {
     let mut p = 0.0f64
     for c in ASIN_TAIL {
         p = float.mul_add(p, z, c)
@@ -2703,7 +2701,7 @@ fn asin_tail(s: f64, z: f64, tail: f64) -> f64 {
     float.mul_add(s * z, p, tail * (1.0 + z * p))
 }
 
-fn half_asin(a: f64) -> (f64, f64) {
+fn half_asin(a: f64) -> (f64, f64) noalloc {
     let z = (1.0 - a) * 0.5
     let s = float.sqrt(z)
     let low = float.mul_add(-s, s, z) / (2.0 * s)
@@ -2711,7 +2709,7 @@ fn half_asin(a: f64) -> (f64, f64) {
 }
 
 /// Principal arcsine in radians. Outside [-1,1] returns canonical NaN.
-pub fn asin(x: f64) -> f64 {
+pub fn asin(x: f64) -> f64 noalloc {
     let a = float.abs(x)
     if float.le(a, 0.5) {
         if float.eq(a, 0.0) {
@@ -2731,7 +2729,7 @@ pub fn asin(x: f64) -> f64 {
 }
 
 /// Principal arccosine in [0,pi]. Outside [-1,1] returns canonical NaN.
-pub fn acos(x: f64) -> f64 {
+pub fn acos(x: f64) -> f64 noalloc {
     let a = float.abs(x)
     if float.le(a, 0.5) {
         let (h, l) = sum_parts(FRAC_PI_2, -x)
@@ -2791,7 +2789,7 @@ const ATAN_TAIL: Inline[f64, 32] =[
 
 // 0 <= a <= b, with b in [1/2,1). Above 1/2 use atan(a/b) =
 // pi/4 + atan((a-b)/(a+b)). The alternating tail is bounded by |q|^67/67.
-fn acute_atan(a: f64, b: f64) -> (f64, f64) {
+fn acute_atan(a: f64, b: f64) -> (f64, f64) noalloc {
     let diagonal = float.gt(a, 0.5 * b)
     let (q, low) = if diagonal {
         let (den, tail) = sum_parts(a, b)
@@ -2813,7 +2811,7 @@ fn acute_atan(a: f64, b: f64) -> (f64, f64) {
 }
 
 /// Signed principal angle of (x,y), including all signed-zero and infinite quadrants.
-pub fn atan2(y: f64, x: f64) -> f64 {
+pub fn atan2(y: f64, x: f64) -> f64 noalloc {
     let a = float.abs(y)
     let b = float.abs(x)
     let left = is_sign_negative(x)
@@ -2870,12 +2868,12 @@ pub fn atan2(y: f64, x: f64) -> f64 {
 }
 
 /// Principal arctangent in radians, including signed zero and signed pi/2 at infinity.
-pub fn atan(x: f64) -> f64 {
+pub fn atan(x: f64) -> f64 noalloc {
     atan2(x, 1.0)
 }
 
 /// Signed real cube root. Exact on representable perfect cubes.
-pub fn cbrt(x: f64) -> f64 {
+pub fn cbrt(x: f64) -> f64 noalloc {
     if float.eq(x, 0.0) || !is_finite(x) {
         return x
     }
@@ -2895,7 +2893,7 @@ pub fn cbrt(x: f64) -> f64 {
 
 // Compare the exact sum of squares with the square of the overflow midpoint.
 // In units of half a major-operand ulp, the deficit is (limit-a)*(limit+a).
-fn hypot_overflows(a: u64, b: u64, fraction: u64, bias: i32) -> bool {
+fn hypot_overflows(a: u64, b: u64, fraction: u64, bias: i32) -> bool noalloc {
     let (m, e) = binary_parts(order.max(a, b), fraction, bias)
     if e != bias || a == 0 || b == 0 {
         return false
@@ -2918,7 +2916,7 @@ fn hypot_overflows(a: u64, b: u64, fraction: u64, bias: i32) -> bool {
 }
 
 /// Euclidean length. Infinity takes precedence over NaN. Zero returns the other magnitude.
-pub fn hypot(x: f64, y: f64) -> f64 {
+pub fn hypot(x: f64, y: f64) -> f64 noalloc {
     if is_infinite(x) || is_infinite(y) {
         return INFINITY
     }
@@ -2956,7 +2954,7 @@ pub fn hypot(x: f64, y: f64) -> f64 {
 }
 
 /// Converts degrees using the mathematical factor pi/180. Preserves signed zero and infinities.
-pub fn to_radians(x: f64) -> f64 {
+pub fn to_radians(x: f64) -> f64 noalloc {
     if float.eq(x, 0.0) || !is_finite(x) {
         return x
     }
@@ -2964,7 +2962,7 @@ pub fn to_radians(x: f64) -> f64 {
 }
 
 /// Converts radians using 180/pi. A magnitude beyond the RN overflow boundary gives infinity.
-pub fn to_degrees(x: f64) -> f64 {
+pub fn to_degrees(x: f64) -> f64 noalloc {
     if float.eq(x, 0.0) || !is_finite(x) {
         return x
     }
@@ -2972,53 +2970,53 @@ pub fn to_degrees(x: f64) -> f64 {
 }
 
 /// Binary32 sin, with the same domain and special results as binary64.
-pub fn sin_f32(x: f32) -> f32 {
+pub fn sin_f32(x: f32) -> f32 noalloc {
     float.narrow(sin(float.widen(x)))
 }
 
 /// Binary32 cos, with the same domain and special results as binary64.
-pub fn cos_f32(x: f32) -> f32 {
+pub fn cos_f32(x: f32) -> f32 noalloc {
     float.narrow(cos(float.widen(x)))
 }
 
 /// Binary32 sin_cos, with the same domain and special results as binary64.
-pub fn sin_cos_f32(x: f32) -> (f32, f32) {
+pub fn sin_cos_f32(x: f32) -> (f32, f32) noalloc {
     let (s, c) = sin_cos(float.widen(x))
     (float.narrow(s), float.narrow(c))
 }
 
 /// Binary32 tan, with the same domain and special results as binary64.
-pub fn tan_f32(x: f32) -> f32 {
+pub fn tan_f32(x: f32) -> f32 noalloc {
     float.narrow(tan(float.widen(x)))
 }
 
 /// Binary32 asin, with the same domain and special results as binary64.
-pub fn asin_f32(x: f32) -> f32 {
+pub fn asin_f32(x: f32) -> f32 noalloc {
     float.narrow(asin(float.widen(x)))
 }
 
 /// Binary32 acos, with the same domain and special results as binary64.
-pub fn acos_f32(x: f32) -> f32 {
+pub fn acos_f32(x: f32) -> f32 noalloc {
     float.narrow(acos(float.widen(x)))
 }
 
 /// Binary32 atan, with the same domain and special results as binary64.
-pub fn atan_f32(x: f32) -> f32 {
+pub fn atan_f32(x: f32) -> f32 noalloc {
     float.narrow(atan(float.widen(x)))
 }
 
 /// Binary32 atan2, with the same domain and special results as binary64.
-pub fn atan2_f32(y: f32, x: f32) -> f32 {
+pub fn atan2_f32(y: f32, x: f32) -> f32 noalloc {
     float.narrow(atan2(float.widen(y), float.widen(x)))
 }
 
 /// Binary32 cbrt, with the same domain and special results as binary64.
-pub fn cbrt_f32(x: f32) -> f32 {
+pub fn cbrt_f32(x: f32) -> f32 noalloc {
     float.narrow(cbrt(float.widen(x)))
 }
 
 /// Binary32 hypot, with the same domain and special results as binary64.
-pub fn hypot_f32(x: f32, y: f32) -> f32 {
+pub fn hypot_f32(x: f32, y: f32) -> f32 noalloc {
     let r: f32 = float.narrow(hypot(float.widen(x), float.widen(y)))
     if float.ge(r, MAX_F32) && is_finite_f32(x) && is_finite_f32(y) {
         let a: u64 = int.widen(float.to_bits32(float.abs(x)))
@@ -3033,11 +3031,11 @@ pub fn hypot_f32(x: f32, y: f32) -> f32 {
 }
 
 /// Binary32 to_radians, with the same domain and special results as binary64.
-pub fn to_radians_f32(x: f32) -> f32 {
+pub fn to_radians_f32(x: f32) -> f32 noalloc {
     float.narrow(to_radians(float.widen(x)))
 }
 
 /// Binary32 to_degrees, with the same domain and special results as binary64.
-pub fn to_degrees_f32(x: f32) -> f32 {
+pub fn to_degrees_f32(x: f32) -> f32 noalloc {
     float.narrow(to_degrees(float.widen(x)))
 }

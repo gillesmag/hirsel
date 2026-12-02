@@ -5,13 +5,13 @@
 // leaves len and the charge unchanged (MEM-26). A row has no address: whole rows
 // move by value through push, pop, set, get and swap_remove, and an element is
 // c.f[i]. get and fill copy rows, so they take a plain T.
-pub fn new[T]() -> Columns[T]
+pub fn new[T]() -> Columns[T] noalloc
 
 pub fn with_capacity[T](n: u64) -> Columns[T]
 
-pub fn len[T](c: Columns[T]) -> u64
+pub fn len[T](c: Columns[T]) -> u64 noalloc
 
-pub fn capacity[T](c: Columns[T]) -> u64
+pub fn capacity[T](c: Columns[T]) -> u64 noalloc
 
 pub fn reserve[T](mut c: Columns[T], n: u64)
 
@@ -20,17 +20,17 @@ pub fn try_reserve[T](mut c: Columns[T], n: u64) -> Result[(), Capacity]
 
 pub fn push[T](mut c: Columns[T], take x: T)
 
-pub fn pop[T](mut c: Columns[T]) -> Option[T]
+pub fn pop[T](mut c: Columns[T]) -> Option[T] noalloc
 
 // Remove row i and move the last row into its place. Fails with Bounds unless
 // i < len.
-pub fn swap_remove[T](mut c: Columns[T], i: u64) -> T
+pub fn swap_remove[T](mut c: Columns[T], i: u64) -> T noalloc
 
 // Replace row i, returning the old row. Fails with Bounds unless i < len.
-pub fn set[T](mut c: Columns[T], i: u64, take x: T) -> T
+pub fn set[T](mut c: Columns[T], i: u64, take x: T) -> T noalloc
 
 // A copy of row i, or None past the end.
-pub fn get[T: plain](c: Columns[T], i: u64) -> Option[T]
+pub fn get[T: plain](c: Columns[T], i: u64) -> Option[T] noalloc
 
 pub fn fill[T: plain](mut c: Columns[T], n: u64, x: T)
 
@@ -40,6 +40,6 @@ pub fn clear[T](mut c: Columns[T])
 // does; no change when n >= len. The capacity stays.
 pub fn truncate[T](mut c: Columns[T], n: u64)
 
-pub fn lanes[T: plain](c: Columns[T], at: u64) -> Simd[f32, 4]
+pub fn lanes[T: plain](c: Columns[T], at: u64) -> Simd[f32, 4] noalloc
 
-pub fn set_lanes[T: plain](mut c: Columns[T], at: u64, v: Simd[f32, 4])
+pub fn set_lanes[T: plain](mut c: Columns[T], at: u64, v: Simd[f32, 4]) noalloc

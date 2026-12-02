@@ -41,7 +41,7 @@ pub opaque type Server: send {
     fallback: bool
 }
 
-fn valid_name(n: String) -> bool {
+fn valid_name(n: String) -> bool noalloc {
     let text = string.as_bytes(n)
     let end = list.len(text)
     end > 0 && text[end - 1] != b'.'
@@ -109,7 +109,7 @@ pub type Terminator: send {
 }
 
 /// The terminator that serves `held` with this module's share and handshake.
-pub fn terminator(take held: Server) -> Terminator {
+pub fn terminator(take held: Server) -> Terminator noalloc {
     let holder: fn(Server) -> Server = share
     let accept_one: fn(take Socket, Server, Until) -> Result[(ReadHalf, WriteHalf),
         NetError] waits = handshake
@@ -123,7 +123,7 @@ pub fn another(t: Terminator) -> Terminator {
 
 // Whether a certificate name matches the client's name without regard to
 // ASCII case. A wildcard stands for exactly one leftmost label.
-fn wildcard_matches(pattern: Bytes, wanted: Bytes) -> bool {
+fn wildcard_matches(pattern: Bytes, wanted: Bytes) -> bool noalloc {
     if list.len(pattern) < 3 || pattern[0] != b'*' || pattern[1] != b'.' {
         return false
     }
@@ -138,14 +138,14 @@ fn wildcard_matches(pattern: Bytes, wanted: Bytes) -> bool {
 /// Whether the wildcard `pattern` (`*.` and a suffix) covers `name`, without regard to
 /// ASCII case. The wildcard stands for exactly one leftmost label; a pattern that is
 /// not a wildcard covers nothing.
-pub fn wildcard_covers(pattern: String, name: String) -> bool {
+pub fn wildcard_covers(pattern: String, name: String) -> bool noalloc {
     wildcard_matches(string.as_bytes(pattern), string.as_bytes(name))
 }
 
 // The certificate holding the client's name: an exact name wins over a
 // wildcard. A client that sent no name, or a name none holds, gets the first
 // certificate of a server built from identities and none at the edge.
-fn chosen(s: Server, set: List[Certificate], name: String) -> Option[u64] {
+fn chosen(s: Server, set: List[Certificate], name: String) -> Option[u64] noalloc {
     let wanted = string.as_bytes(name)
     let mut wild: Option[u64] = None
     if list.len(wanted) > 0 {
@@ -171,7 +171,7 @@ fn chosen(s: Server, set: List[Certificate], name: String) -> Option[u64] {
     }
 }
 
-fn kek_of(s: Server, generation: u32) -> Option[u64] {
+fn kek_of(s: Server, generation: u32) -> Option[u64] noalloc {
     for i in 0u64 .. list.len(s.keks) {
         if s.keks[i].generation == generation {
             return Some(i)
@@ -376,7 +376,7 @@ pub fn run_ca(r: Random, common_name: String, not_before: time.Timestamp,
 }
 
 /// The CA certificate in DER.
-pub fn certificate(ca: RunCa) -> View[Bytes] in ca {
+pub fn certificate(ca: RunCa) -> View[Bytes] in ca noalloc {
     list.slice(ca.der, 0, list.len(ca.der))
 }
 

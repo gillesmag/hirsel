@@ -1,4 +1,4 @@
 // Module `args` (PROG-3).
-pub fn len(a: Args) -> u64
+pub fn len(a: Args) -> u64 noalloc
 
-pub fn get(a: Args, i: u64) -> Option[View[String]] in a
+pub fn get(a: Args, i: u64) -> Option[View[String]] in a noalloc

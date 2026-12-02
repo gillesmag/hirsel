@@ -10,7 +10,7 @@
 /// and the completion without waiting (CAP-8).
 /// Fails: Overflow (failure), before waiting, when the reading plus ns exceeds 2^64 - 1.
 /// Ex: `std.clock.sleep_ns(c, 5_000_000)`
-pub fn sleep_ns(c: Clock, ns: u64) waits {
+pub fn sleep_ns(c: Clock, ns: u64) waits noalloc {
     host.sleep_until(c, host.mono_ns(c) + ns)
 }
 
@@ -18,14 +18,14 @@ pub fn sleep_ns(c: Clock, ns: u64) waits {
 /// counting while the host or a simulated node is suspended.
 /// Cost: O(1).
 /// Ex: `clock.boot_ns(c)`
-pub fn boot_ns(c: Clock) -> u64 {
+pub fn boot_ns(c: Clock) -> u64 noalloc {
     host.boot_ns(c)
 }
 
 /// The deadline at plus ms milliseconds, in monotonic nanoseconds. Saturates at
 /// u64's maximum when the conversion or addition overflows. Cost: O(1).
 /// Ex: `clock.deadline_after_ms(2_000_000, 5)` is 7_000_000.
-pub fn deadline_after_ms(at: u64, ms: u64) -> u64 {
+pub fn deadline_after_ms(at: u64, ms: u64) -> u64 noalloc {
     int.saturating_add(at, int.saturating_mul(ms, 1000000u64))
 }
 

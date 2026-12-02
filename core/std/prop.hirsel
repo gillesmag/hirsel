@@ -31,7 +31,7 @@ pub type Gen[T] {
 }
 
 pub fn make[T](take draw_fn: own fn(mut Source) -> T, take show_fn: own fn(T, mut String)) -> Gen[
-    T] {
+    T] noalloc {
     Gen(draw: take draw_fn, show: take show_fn)
 }
 
@@ -202,7 +202,7 @@ fn show_signed(value: i64, mut out: String) {
     string.push_i64(mut out, value)
 }
 
-pub fn bool_() -> Gen[bool] {
+pub fn bool_() -> Gen[bool] noalloc {
     make(fn(mut s: Source) -> bool {
         below(mut s, 2) != 0
     }, fn(value: bool, mut out: String) {
@@ -218,7 +218,7 @@ pub fn u64_in(lo: u64, hi: u64) -> Gen[u64] {
     assert(lo <= hi)
     let distance = hi - lo
     make(fn(mut s: Source) -> u64 {
-        lo + edge_or_inclusive(mut s, distance, [0, distance, 0, distance])
+        lo + edge_or_inclusive(mut s, distance,[0, distance, 0, distance])
     }, show_unsigned)
 }
 
@@ -226,7 +226,7 @@ const SIGN_BIT: u64 = 0x8000000000000000
 
 const SIGNED_MIN: i64 = -9223372036854775808
 
-fn signed_rank(x: i64) -> u64 {
+fn signed_rank(x: i64) -> u64 noalloc {
     if x < 0 {
         int.narrow(x - SIGNED_MIN)
     } else {
@@ -235,7 +235,7 @@ fn signed_rank(x: i64) -> u64 {
     }
 }
 
-fn signed_value(rank: u64) -> i64 {
+fn signed_value(rank: u64) -> i64 noalloc {
     if rank < SIGN_BIT {
         let n: i64 = int.narrow(rank)
         SIGNED_MIN + n
@@ -244,7 +244,7 @@ fn signed_value(rank: u64) -> i64 {
     }
 }
 
-fn zigzag(index: u64, origin: u64, left: u64, right: u64) -> u64 {
+fn zigzag(index: u64, origin: u64, left: u64, right: u64) -> u64 noalloc {
     let both = order.min(left, right)
     if index > both * 2 {
         if right > left {
@@ -260,7 +260,7 @@ fn zigzag(index: u64, origin: u64, left: u64, right: u64) -> u64 {
 }
 
 // The zigzag index of `rank`, inverting `zigzag`.
-fn zigzag_index(rank: u64, origin: u64, left: u64, right: u64) -> u64 {
+fn zigzag_index(rank: u64, origin: u64, left: u64, right: u64) -> u64 noalloc {
     let both = order.min(left, right)
     if rank >= origin {
         let step = rank - origin
@@ -294,23 +294,23 @@ pub fn i64_in(lo: i64, hi: i64) -> Gen[i64] {
     } else {
         0
     }
-    let edges: Inline[u64, 4] =[zigzag_index(first, origin, left, right), zigzag_index(last,
-        origin, left, right), 0, minus_one]
+    let edges: Inline[u64, 4] =[zigzag_index(first, origin, left, right), zigzag_index(last, origin,
+        left, right), 0, minus_one]
     make(fn(mut s: Source) -> i64 {
         let index = edge_or_inclusive(mut s, last - first, edges)
         signed_value(zigzag(index, origin, left, right))
     }, show_signed)
 }
 
-pub fn u8_any() -> Gen[u8] {
+pub fn u8_any() -> Gen[u8] noalloc {
     make(fn(mut s: Source) -> u8 {
-        int.narrow(edge_or_inclusive(mut s, 255, [0, 255, 0, 255]))
+        int.narrow(edge_or_inclusive(mut s, 255,[0, 255, 0, 255]))
     }, fn(value: u8, mut out: String) {
         string.push_u64(mut out, int.widen(value))
     })
 }
 
-fn scalar_rank(c: char) -> u64 {
+fn scalar_rank(c: char) -> u64 noalloc {
     let code: u64 = int.widen(char.to_u32(c))
     if code >= 0xe000 {
         code - 0x800
@@ -593,14 +593,14 @@ pub type Config {
     replay: Option[String]
 }
 
-pub fn config() -> Config {
+pub fn config() -> Config noalloc {
     Config(seed: 0, cases: 100, max_choices: 4096, max_rejects: 1000, max_shrinks: 1000,
-        gen_steps: 1000000, case_steps: 10000000, case_bytes: 262144, edge_cases: 4, sim_seed:
-        None, replay: None)
+        gen_steps: 1000000, case_steps: 10000000, case_bytes: 262144, edge_cases: 4, sim_seed: None,
+        replay: None)
 }
 
 /// Returns `cond`. The law observer counts true calls under `label`.
-pub fn sometimes(label: String, cond: bool) -> bool {
+pub fn sometimes(label: String, cond: bool) -> bool noalloc {
     cond
 }
 
@@ -641,7 +641,7 @@ fn put_uleb(mut data: Bytes, n: u64) {
     list.push(mut data, int.narrow(left))
 }
 
-fn read_uleb(data: Bytes, mut at: u64) -> Option[u64] {
+fn read_uleb(data: Bytes, mut at: u64) -> Option[u64] noalloc {
     let mut n: u64 = 0
     for i in 0u64 .. 10 {
         if at >= list.len(data) {
@@ -665,7 +665,7 @@ fn read_uleb(data: Bytes, mut at: u64) -> Option[u64] {
     None
 }
 
-fn bad_token() -> Never {
+fn bad_token() -> Never noalloc {
     fail("prop: config: bad replay token")
 }
 
@@ -855,8 +855,14 @@ type Counterexample {
     failure: FailureInfo
 }
 
-type Edit = Cut(u64, u64) | Zero(u64, u64) | Descendant(Span, Span) | Lower(u64, u64) | LowerEqual(
-    u64, u64) | Transfer(u64, u64, u64) | SortSiblings(u64)
+type Edit =
+    Cut(u64, u64)
+    | Zero(u64, u64)
+    | Descendant(Span, Span)
+    | Lower(u64, u64)
+    | LowerEqual(u64, u64)
+    | Transfer(u64, u64, u64)
+    | SortSiblings(u64)
 
 type Cursor {
     pass: u64,
@@ -880,12 +886,12 @@ type Shrink {
     changed: bool
 }
 
-fn cursor(pass: u64) -> Cursor {
+fn cursor(pass: u64) -> Cursor noalloc {
     Cursor(pass, left: 0, right: 1, span_width: 18446744073709551615, block: 5, phase: 0, bit: 64,
         base: 0, good: 0, bad: 0, units: 0, amount: 0)
 }
 
-fn smaller(a: List[Choice], b: List[Choice]) -> bool {
+fn smaller(a: List[Choice], b: List[Choice]) -> bool noalloc {
     let len_a = list.len(a)
     let len_b = list.len(b)
     if len_a != len_b {
@@ -899,7 +905,7 @@ fn smaller(a: List[Choice], b: List[Choice]) -> bool {
     false
 }
 
-fn cut_span(mut scan: Cursor, spans: List[Span]) -> Option[Edit] {
+fn cut_span(mut scan: Cursor, spans: List[Span]) -> Option[Edit] noalloc {
     let mut best: Option[u64] = None
     let mut width: u64 = 0
     for i in 0u64 .. list.len(spans) {
@@ -917,7 +923,7 @@ fn cut_span(mut scan: Cursor, spans: List[Span]) -> Option[Edit] {
     None
 }
 
-fn cut_block(mut scan: Cursor, len: u64) -> Option[Edit] {
+fn cut_block(mut scan: Cursor, len: u64) -> Option[Edit] noalloc {
     while scan.block > 0 {
         if scan.block <= len && scan.left <= len - scan.block {
             let left = scan.left
@@ -930,7 +936,7 @@ fn cut_block(mut scan: Cursor, len: u64) -> Option[Edit] {
     None
 }
 
-fn zero_span(mut scan: Cursor, best: Counterexample) -> Option[Edit] {
+fn zero_span(mut scan: Cursor, best: Counterexample) -> Option[Edit] noalloc {
     while scan.left < list.len(best.spans) {
         let item = best.spans[scan.left]
         scan.left += 1
@@ -943,7 +949,7 @@ fn zero_span(mut scan: Cursor, best: Counterexample) -> Option[Edit] {
     None
 }
 
-fn enclosed(spans: List[Span], outer: u64, inner: u64) -> bool {
+fn enclosed(spans: List[Span], outer: u64, inner: u64) -> bool noalloc {
     let mut at = spans[inner].parent
     while let Some(i) = at {
         if i <= outer {
@@ -954,13 +960,13 @@ fn enclosed(spans: List[Span], outer: u64, inner: u64) -> bool {
     false
 }
 
-fn next_pair(mut scan: Cursor) {
+fn next_pair(mut scan: Cursor) noalloc {
     scan.left += 1
     scan.right = scan.left + 1
     scan.amount = 0
 }
 
-fn pass_descendant(mut scan: Cursor, spans: List[Span]) -> Option[Edit] {
+fn pass_descendant(mut scan: Cursor, spans: List[Span]) -> Option[Edit] noalloc {
     let n = list.len(spans)
     while scan.left < n {
         let outer = spans[scan.left]
@@ -976,7 +982,7 @@ fn pass_descendant(mut scan: Cursor, spans: List[Span]) -> Option[Edit] {
     None
 }
 
-fn stride(scan: Cursor) -> u64 {
+fn stride(scan: Cursor) -> u64 noalloc {
     if scan.phase == 4 {
         2
     } else {
@@ -984,7 +990,7 @@ fn stride(scan: Cursor) -> u64 {
     }
 }
 
-fn next_subtraction(mut scan: Cursor, improved: bool) {
+fn next_subtraction(mut scan: Cursor, improved: bool) noalloc {
     if improved {
         scan.good = scan.units
     } else {
@@ -1000,7 +1006,7 @@ fn next_subtraction(mut scan: Cursor, improved: bool) {
     }
 }
 
-fn next_number(mut scan: Cursor, value: u64) -> Option[u64] {
+fn next_number(mut scan: Cursor, value: u64) -> Option[u64] noalloc {
     while scan.phase < 6 && value != 0 {
         match scan.phase {
             0 => {
@@ -1057,7 +1063,7 @@ fn next_number(mut scan: Cursor, value: u64) -> Option[u64] {
     None
 }
 
-fn group_start(tape: List[Choice], i: u64) -> bool {
+fn group_start(tape: List[Choice], i: u64) -> bool noalloc {
     let value = tape[i].value
     for j in 0u64 .. i {
         if tape[j].value == value {
@@ -1072,7 +1078,7 @@ fn group_start(tape: List[Choice], i: u64) -> bool {
     false
 }
 
-fn minimize(mut scan: Cursor, tape: List[Choice]) -> Option[Edit] {
+fn minimize(mut scan: Cursor, tape: List[Choice]) -> Option[Edit] noalloc {
     while scan.left < list.len(tape) {
         let value = tape[scan.left].value
         if scan.pass == 5 || (value != 0 && group_start(tape, scan.left)) {
@@ -1092,7 +1098,7 @@ fn minimize(mut scan: Cursor, tape: List[Choice]) -> Option[Edit] {
     None
 }
 
-fn transfer_pair(mut scan: Cursor, tape: List[Choice]) -> Option[Edit] {
+fn transfer_pair(mut scan: Cursor, tape: List[Choice]) -> Option[Edit] noalloc {
     let n = list.len(tape)
     while scan.left < n {
         let value = tape[scan.left].value
@@ -1112,7 +1118,7 @@ fn transfer_pair(mut scan: Cursor, tape: List[Choice]) -> Option[Edit] {
     None
 }
 
-fn span_order(a: Span, b: Span, tape: List[Choice]) -> Order {
+fn span_order(a: Span, b: Span, tape: List[Choice]) -> Order noalloc {
     let na = a.end - a.start
     let nb = b.end - b.start
     for i in 0u64 .. order.min(na, nb) {
@@ -1125,11 +1131,11 @@ fn span_order(a: Span, b: Span, tape: List[Choice]) -> Order {
     order.compare(na, nb)
 }
 
-fn same_siblings(a: Span, b: Span) -> bool {
+fn same_siblings(a: Span, b: Span) -> bool noalloc {
     a.parent == b.parent && a.label == b.label && a.start < a.end && b.start < b.end
 }
 
-fn first_sibling(spans: List[Span], at: u64) -> bool {
+fn first_sibling(spans: List[Span], at: u64) -> bool noalloc {
     let selected = spans[at]
     for i in 0u64 .. at {
         if same_siblings(spans[i], selected) {
@@ -1139,7 +1145,7 @@ fn first_sibling(spans: List[Span], at: u64) -> bool {
     true
 }
 
-fn unordered_siblings(best: Counterexample, at: u64) -> bool {
+fn unordered_siblings(best: Counterexample, at: u64) -> bool noalloc {
     let mut previous = best.spans[at]
     for i in at + 1 .. list.len(best.spans) {
         let current = best.spans[i]
@@ -1153,7 +1159,7 @@ fn unordered_siblings(best: Counterexample, at: u64) -> bool {
     false
 }
 
-fn sort_siblings(mut scan: Cursor, best: Counterexample) -> Option[Edit] {
+fn sort_siblings(mut scan: Cursor, best: Counterexample) -> Option[Edit] noalloc {
     while scan.left < list.len(best.spans) {
         let at = scan.left
         scan.left += 1
@@ -1164,7 +1170,7 @@ fn sort_siblings(mut scan: Cursor, best: Counterexample) -> Option[Edit] {
     None
 }
 
-fn next_edit(mut scan: Cursor, best: Counterexample) -> Option[Edit] {
+fn next_edit(mut scan: Cursor, best: Counterexample) -> Option[Edit] noalloc {
     match scan.pass {
         1 => cut_span(mut scan, best.spans),
         2 => cut_block(mut scan, list.len(best.tape)),
@@ -1183,7 +1189,7 @@ fn push_values(mut out: List[u64], tape: List[Choice], start: u64, end: u64) {
     }
 }
 
-fn edit_value(edit: Edit, tape: List[Choice], i: u64) -> u64 {
+fn edit_value(edit: Edit, tape: List[Choice], i: u64) -> u64 noalloc {
     let value = tape[i].value
     match edit {
         Zero(first, last) if first <= i && i < last => 0,
@@ -1260,7 +1266,7 @@ fn next_trial(mut shrink: Shrink, cap: u64) -> Option[List[u64]] {
     None
 }
 
-fn review_trial(mut shrink: Shrink, take trial: Option[Counterexample]) {
+fn review_trial(mut shrink: Shrink, take trial: Option[Counterexample]) noalloc {
     let mut improved = false
     if let Some(take candidate) = take trial {
         if candidate.failure.class == shrink.best.failure.class && smaller(candidate.tape,
@@ -1516,7 +1522,7 @@ pub type Case[T: send]: send {
     tasks: Tasks
 }
 
-fn mix(seed: u64) -> u64 {
+fn mix(seed: u64) -> u64 noalloc {
     // SplitMix64, as used for the first draw of std.sim.world.plan.
     let advanced = int.wrapping_add(seed, 0x9e3779b97f4a7c15)
     let a = int.wrapping_mul(advanced ^ (advanced >> 30), 0xbf58476d1ce4e5b9)
@@ -1524,7 +1530,7 @@ fn mix(seed: u64) -> u64 {
     b ^ (b >> 31)
 }
 
-pub fn world_seed(sim: u64, index: u64) -> u64 {
+pub fn world_seed(sim: u64, index: u64) -> u64 noalloc {
     mix(sim ^ mix(index))
 }
 
@@ -1724,7 +1730,7 @@ fn corpus_report(cfg: Config, key: Corpus, f: Found) -> Never {
     fail(take out)
 }
 
-fn corpus_field(input: String, mut at: u64) -> View[String] in input {
+fn corpus_field(input: String, mut at: u64) -> View[String] in input noalloc {
     let Some((part, next)) = string.next_split(input, at, " ") else {
         fail("prop: invalid runner corpus input")
     }
@@ -1732,7 +1738,7 @@ fn corpus_field(input: String, mut at: u64) -> View[String] in input {
     part
 }
 
-fn corpus_u64(text: String) -> u64 {
+fn corpus_u64(text: String) -> u64 noalloc {
     let value: Result[u64, ParseError] = int.parse(text)
     match value {
         Ok(n) => n,
@@ -1740,7 +1746,7 @@ fn corpus_u64(text: String) -> u64 {
     }
 }
 
-fn corpus_stale() -> Never {
+fn corpus_stale() -> Never noalloc {
     fail("prop-corpus-v2 stale")
 }
 
@@ -1773,7 +1779,7 @@ fn corpus_replay(input: String, active: Config, key: Corpus) -> (Config, Replay,
         edge_cases: active.edge_cases, sim_seed, replay: None), take saved_tape, take bounds)
 }
 
-fn consumed(s: Source, values: List[u64]) -> bool {
+fn consumed(s: Source, values: List[u64]) -> bool noalloc {
     if s.overrun || s.invalid || list.len(s.tape) != list.len(values) {
         return false
     }

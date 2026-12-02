@@ -62,7 +62,7 @@ pub fn multipart(media_header: Bytes, limits: MultipartLimits) -> Result[Multipa
         0), previous_cr: false, line_start: 0, buffer: list.new(), part: None, fault: None))
 }
 
-fn check_boundary(b: Bytes) -> Result[(), MultipartError] {
+fn check_boundary(b: Bytes) -> Result[(), MultipartError] noalloc {
     let n = list.len(b)
     if n == 0 {
         return Error(MissingBoundary)
@@ -81,23 +81,23 @@ fn check_boundary(b: Bytes) -> Result[(), MultipartError] {
     Ok(())
 }
 
-fn form_boundary_char(ch: u8) -> bool {
+fn form_boundary_char(ch: u8) -> bool noalloc {
     ch >= b'A' && ch <= b'Z' || ch >= b'a' && ch <= b'z' || int.is_ascii_digit(ch) || ch == b' ' ||
         ch == b'\'' || ch == b'(' || ch == b')' || ch == b'+' || ch == b'_' || ch == b',' || ch ==
         b'-' || ch == b'.' || ch == b'/' || ch == b':' || ch == b'=' || ch == b'?'
 }
 
-fn form_space(ch: u8) -> bool {
+fn form_space(ch: u8) -> bool noalloc {
     ch == b' ' || ch == b'\t'
 }
 
-fn form_ows(value: Bytes, mut at: u64) {
+fn form_ows(value: Bytes, mut at: u64) noalloc {
     while at < list.len(value) && form_space(value[at]) {
         at += 1
     }
 }
 
-fn form_trim(value: Bytes, start: u64, end: u64) -> View[Bytes] in value {
+fn form_trim(value: Bytes, start: u64, end: u64) -> View[Bytes] in value noalloc {
     let mut lo = start
     let mut hi = end
     form_ows(list.slice(value, 0, end), mut lo)
@@ -107,7 +107,7 @@ fn form_trim(value: Bytes, start: u64, end: u64) -> View[Bytes] in value {
     list.slice(value, lo, hi)
 }
 
-fn form_kind(value: Bytes, mut at: u64) -> View[Bytes] in value {
+fn form_kind(value: Bytes, mut at: u64) -> View[Bytes] in value noalloc {
     at = match list.find_byte(value, 0, list.len(value), b';') {
         Some(i) => i,
         None => list.len(value),
@@ -219,7 +219,7 @@ fn form_byte(mut form: Multipart, byte: u8, on_part: scoped fn(MultipartPart, By
     }
 }
 
-fn form_tail(delimiter: Bytes, previous: MultipartTail, byte: u8) -> MultipartTail {
+fn form_tail(delimiter: Bytes, previous: MultipartTail, byte: u8) -> MultipartTail noalloc {
     match previous {
         FormPrefix(i) => {
             if byte != delimiter[i] {
@@ -245,7 +245,7 @@ fn form_tail(delimiter: Bytes, previous: MultipartTail, byte: u8) -> MultipartTa
     }
 }
 
-fn form_padding(close: bool, byte: u8) -> MultipartTail {
+fn form_padding(close: bool, byte: u8) -> MultipartTail noalloc {
     if form_space(byte) {
         FormPadding(close)
     } else if byte == b'\r' {

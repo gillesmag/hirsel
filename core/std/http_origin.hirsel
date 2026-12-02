@@ -49,13 +49,13 @@ pub fn origin_policy(take origins: List[String], require_origin: bool) -> Result
 }
 
 /// An empty allowlist that admits clients that omit Origin.
-pub fn native_origin() -> OriginPolicy {
+pub fn native_origin() -> OriginPolicy noalloc {
     OriginPolicy(origins: None, require_origin: false)
 }
 
 /// Checks the value of a single Origin field. Valid entries contain ASCII letters
 /// only in the scheme and host, so folding the comparison leaves the port exact.
-pub fn origin_allowed(policy: OriginPolicy, origin: Option[View[Bytes]]) -> bool {
+pub fn origin_allowed(policy: OriginPolicy, origin: Option[View[Bytes]]) -> bool noalloc {
     let Some(value) = origin else {
         return !policy.require_origin
     }
@@ -71,11 +71,13 @@ pub fn origin_allowed(policy: OriginPolicy, origin: Option[View[Bytes]]) -> bool
 }
 
 /// Extracts a single Origin from a parsed HTTP/1 head. Repeated fields refuse.
-pkg fn upgrade_origin_allowed(policy: OriginPolicy, input: Bytes, head: View[http1.Head]) -> bool {
+pkg fn upgrade_origin_allowed(policy: OriginPolicy, input: Bytes, head: View[http1.Head]) ->
+    bool noalloc {
     let mut origin: Option[http1.Span] = None
     for i in 0u64 .. head.count {
         let field = head.fields[i]
-        if http1.equal_ascii(list.slice(input, field.name.start, field.name.end), b"origin") {
+        if http1.equal_ascii(list.slice(input, field.name.start, field.name.end), string.as_bytes(
+            "origin")) {
             if origin != None {
                 return false
             }

@@ -10,7 +10,7 @@ type Body {
     end: u64
 }
 
-fn field(data: Bytes, mut at: u64, end: u64, tag: u8) -> Result[Body, ()] {
+fn field(data: Bytes, mut at: u64, end: u64, tag: u8) -> Result[Body, ()] noalloc {
     if end - at < 2 || data[at] != tag {
         return Error(())
     }
@@ -38,7 +38,7 @@ fn field(data: Bytes, mut at: u64, end: u64, tag: u8) -> Result[Body, ()] {
     Ok(Body(start: start, end: at))
 }
 
-fn optional_field(data: Bytes, mut at: u64, end: u64, tag: u8) -> Result[(), ()] {
+fn optional_field(data: Bytes, mut at: u64, end: u64, tag: u8) -> Result[(), ()] noalloc {
     if at < end && data[at] == tag {
         let _ = field(data, mut at, end, tag)?
     }
@@ -48,7 +48,7 @@ fn optional_field(data: Bytes, mut at: u64, end: u64, tag: u8) -> Result[(), ()]
 // The certificate's subjectPublicKeyInfo, its range, the body of its
 // extensions field, empty when absent, and the body of its version field,
 // empty when absent.
-fn subject_public_key_info(data: Bytes) -> Result[(Body, SpkiRange, Body, Body), ()] {
+fn subject_public_key_info(data: Bytes) -> Result[(Body, SpkiRange, Body, Body), ()] noalloc {
     let end = list.len(data)
     let mut at = 0u64
     let cert = field(data, mut at, end, 0x30)?
@@ -211,7 +211,7 @@ pub fn read(der: Bytes) -> PublicKey {
 }
 
 /// Locate the complete DER SubjectPublicKeyInfo, including its tag and length.
-pub fn spki_range(der: Bytes) -> Option[SpkiRange] {
+pub fn spki_range(der: Bytes) -> Option[SpkiRange] noalloc {
     match subject_public_key_info(der) {
         Ok((_, range, _, _)) => Some(range),
         Error(_) => None,

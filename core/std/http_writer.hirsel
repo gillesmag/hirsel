@@ -5,11 +5,11 @@ pkg type ResponseField: send {
     value: FrozenBytes
 }
 
-pkg fn has_body(status: u16) -> bool {
+pkg fn has_body(status: u16) -> bool noalloc {
     status != 204 && status != 304
 }
 
-pkg fn shared_bytes(body: SharedPayload) -> View[Bytes] in body {
+pkg fn shared_bytes(body: SharedPayload) -> View[Bytes] in body noalloc {
     match body {
         WholeArc(data) => list.slice(data, 0, list.len(data)),
         SharedSlice(data) => stream.slice_bytes(data),
@@ -207,7 +207,7 @@ pub fn guarded_file(mut writer: WriteHalf, mut out: Bytes, span: FileSpan, c: Cl
     Ok(())
 }
 
-fn refusal_head(status: u16) -> String {
+fn refusal_head(status: u16) -> String noalloc {
     match status {
         401 => "HTTP/1.1 401 Unauthorized\r\n",
         400 => "HTTP/1.1 400 Bad Request\r\n",
@@ -257,7 +257,7 @@ pub fn head_text(mut out: Bytes, s: String) -> Result[(), http.ResponseError] {
     append_head(mut out, string.as_bytes(s))
 }
 
-fn decimal(mut out: Bytes, n: u64, width: u64) -> Result[(), http.ResponseError] {
+fn decimal(mut out: Bytes, n: u64, width: u64) -> Result[(), http.ResponseError] noalloc {
     let mut digits: Inline[u8, 64] =[0; 64]
     let mut start = int.radix_digits(n, 10, mut digits)
     while 64 - start < width {
@@ -352,7 +352,7 @@ pub opaque type DateCache {
     data: Inline[u8, 48]
 }
 
-pub fn date_cache() -> DateCache {
+pub fn date_cache() -> DateCache noalloc {
     DateCache(second: None, length: 0, data: [0; 48])
 }
 

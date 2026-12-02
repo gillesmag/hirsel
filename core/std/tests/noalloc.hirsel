@@ -192,3 +192,111 @@ fn noalloc_admits_nothing() -> bool {
         false
     }
 }
+
+fn signed_order(a: i64, b: i64) -> Order noalloc {
+    order.compare(a, b)
+}
+
+fn unsigned_order(a: u64, b: u64) -> Order noalloc {
+    order.compare(a, b)
+}
+
+fn generic_order[T: ordered](a: T, b: T) -> Order noalloc {
+    order.compare(a, b)
+}
+
+type OrderedTree: ordered {
+    kids: List[OrderedTree],
+    tag: u64
+}
+
+fn finite64(x: f64) -> bool noalloc {
+    float.is_finite(x)
+}
+
+fn finite32(x: f32) -> bool noalloc {
+    float.is_finite_f32(x)
+}
+
+fn minimum32(x: f32, y: f32) -> f32 noalloc {
+    float.min_f32(x, y)
+}
+
+fn clamp32(x: f32, lo: f32, hi: f32) -> f32 noalloc {
+    float.clamp_f32(x, lo, hi)
+}
+
+fn ordered_tree(child: u64) -> OrderedTree {
+    let mut kids: List[OrderedTree] = list.new()
+    list.push(mut kids, OrderedTree(kids: list.new(), tag: 0))
+    list.push(mut kids, OrderedTree(kids: list.new(), tag: child))
+    OrderedTree(kids: take kids, tag: 0)
+}
+
+// expect: run noalloc_order_and_float() = true
+fn noalloc_order_and_float() -> bool {
+    let a = ordered_tree(1)
+    let b = ordered_tree(2)
+    let got = bound bytes 0 {
+        signed_order(-1i64, 0i64) == Less && unsigned_order(0xffff_ffff_ffff_ffffu64, 0u64) ==
+            Greater && generic_order(("same", 7u64), ("same", 6u64)) == Greater && generic_order(a,
+            b) == Less && finite64(float.from_bits64(1)) && !finite64(float.from_bits64(
+            0x7ff0000000000000)) && !finite32(float.from_bits32(0x7fc00000)) && finite32(0.0f32) &&
+            float.to_bits32(minimum32(0.0f32, -0.0f32)) == 0x80000000 && float.eq(clamp32(3.0f32,
+            -1.0f32, 2.0f32), 2.0f32)
+    }
+    if let Ok(true) = got {
+        true
+    } else {
+        false
+    }
+}
+
+fn address_and_digits(endpoint: String, letter: u8, digit: u8) -> bool noalloc {
+    let Ok(a) = net.parse_addr(endpoint) else {
+        return false
+    }
+    a == Addr(ip: V6(0, 0, 0, 0, 0, 0, 0, 1), port: 65535) && int.is_ascii_alpha(letter) &&
+        !int.is_ascii_alpha(digit) && int.is_ascii_digit(digit) && !int.is_ascii_digit(letter) &&
+        order.min(letter, digit) == digit && order.max(letter, digit) == letter
+}
+
+fn empty_columns() -> Columns[u64] noalloc {
+    columns.new()
+}
+
+fn remove_in_order(mut xs: List[u64]) -> bool noalloc {
+    let removed = list.remove(mut xs, 1)
+    removed == 20 && list.len(xs) == 3 && xs[0] == 10 && xs[1] == 30 && xs[2] == 40
+}
+
+// expect: run noalloc_address_and_list() = true
+fn noalloc_address_and_list() -> bool {
+    let mut xs: List[u64] = list.with_capacity(4)
+    for x in[10u64, 20u64, 30u64, 40u64] {
+        list.push(mut xs, x)
+    }
+    let got = bound bytes 0 {
+        let empty = empty_columns()
+        columns.len(empty) == 0 && columns.capacity(empty) == 0 && address_and_digits("[::1]:65535",
+            b'Z', b'0') && remove_in_order(mut xs)
+    }
+    if let Ok(true) = got {
+        true
+    } else {
+        false
+    }
+}
+
+fn next_value(n: u64) -> u64 noalloc {
+    n + 1
+}
+
+fn execute_descriptor(s: StaticFn[fn(u64) -> u64]) -> u64 {
+    (code.callable(s))(20)
+}
+
+// expect: run noalloc_descriptor_fits_weaker_signature() = 21
+fn noalloc_descriptor_fits_weaker_signature() -> u64 {
+    execute_descriptor(code.describe(next_value))
+}

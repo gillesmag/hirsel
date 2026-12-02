@@ -133,23 +133,23 @@ pub opaque type ResponseHead: send {
     persistent: bool
 }
 
-pub fn status(h: ResponseHead) -> u16 {
+pub fn status(h: ResponseHead) -> u16 noalloc {
     h.parsed.status
 }
 
-pub fn version(h: ResponseHead) -> u8 {
+pub fn version(h: ResponseHead) -> u8 noalloc {
     h.parsed.version
 }
 
-pub fn reason(h: ResponseHead) -> View[Bytes] in h {
+pub fn reason(h: ResponseHead) -> View[Bytes] in h noalloc {
     list.slice(h.raw, h.parsed.reason.start, h.parsed.reason.end)
 }
 
-pub fn field_count(h: ResponseHead) -> u64 {
+pub fn field_count(h: ResponseHead) -> u64 noalloc {
     h.parsed.count
 }
 
-pub fn field_at(h: ResponseHead, index: u64) -> Option[(View[Bytes], View[Bytes])] in h {
+pub fn field_at(h: ResponseHead, index: u64) -> Option[(View[Bytes], View[Bytes])] in h noalloc {
     if index >= h.parsed.count {
         return None
     }
@@ -201,15 +201,15 @@ pub fn feed(mut r: Reader, input: Bytes) -> u64 {
     n
 }
 
-pub fn end_input(mut r: Reader) {
+pub fn end_input(mut r: Reader) noalloc {
     r.eof = true
 }
 
-pub fn response_head(r: Reader) -> View[ResponseHead] in r {
+pub fn response_head(r: Reader) -> View[ResponseHead] in r noalloc {
     view r.head
 }
 
-fn framing_error(e: http.BodyError) -> Error {
+fn framing_error(e: http.BodyError) -> Error noalloc {
     if e.status == 413 || e.status == 431 {
         TooLarge
     } else {
@@ -217,7 +217,7 @@ fn framing_error(e: http.BodyError) -> Error {
     }
 }
 
-fn persistent(wire: Bytes, h: View[http1.Head]) -> bool {
+fn persistent(wire: Bytes, h: View[http1.Head]) -> bool noalloc {
     let mut keep = h.version == 1
     for i in 0u64 .. h.count {
         let f = h.fields[i]
@@ -350,7 +350,7 @@ type Phase: key = Idle | Upload | Download | Closed
 
 /// What the request's body still takes: plain bytes, chunks, or nothing
 /// because `start` sent it whole.
-fn request_upload(req: Request) -> http_request.Upload {
+fn request_upload(req: Request) -> http_request.Upload noalloc {
     match req.body {
         Fixed(n) => Remaining(n),
         Chunked => Chunks,
@@ -358,7 +358,7 @@ fn request_upload(req: Request) -> http_request.Upload {
     }
 }
 
-fn request_segments(req: Request) -> Option[View[List[Segment]]] in req {
+fn request_segments(req: Request) -> Option[View[List[Segment]]] in req noalloc {
     if let Segments(segments) = req.body {
         return Some(segments)
     }
@@ -382,7 +382,7 @@ pub opaque type Connection: send {
     close_after: bool
 }
 
-fn connect_error(e: NetError) -> Error {
+fn connect_error(e: NetError) -> Error noalloc {
     match e {
         TimedOut => Deadline,
         Aborted => Cancelled,
@@ -390,7 +390,7 @@ fn connect_error(e: NetError) -> Error {
     }
 }
 
-fn write_result(result: Result[(), NetError]) -> Result[(), Error] {
+fn write_result(result: Result[(), NetError]) -> Result[(), Error] noalloc {
     match result {
         Ok(()) => Ok(()),
         Error(TimedOut) => Error(Deadline),
@@ -443,7 +443,7 @@ fn send_head(mut c: Connection, headers: List[Header], body: Option[View[List[Se
     Ok(())
 }
 
-fn check_deadline(mut c: Connection) -> Result[(), Error] {
+fn check_deadline(mut c: Connection) -> Result[(), Error] noalloc {
     if host.mono_ns(c.clock) >= c.deadline {
         c.phase = Closed
         Error(Deadline)
@@ -645,7 +645,7 @@ fn start_parts(mut c: Connection, authority: Option[View[String]], method: Strin
 
 /// Whether the last start committed request bytes, or may have when a
 /// send carrying a Secret, in a header or the body, failed.
-pub fn request_started(c: Connection) -> bool {
+pub fn request_started(c: Connection) -> bool noalloc {
     c.head_committed
 }
 
@@ -799,7 +799,7 @@ pub fn finish_request(mut c: Connection, body_max: u64) -> Result[(), Error] wai
 }
 
 /// Borrows the response head through the connection's next mutation.
-pub fn head(c: Connection) -> View[ResponseHead] in c {
+pub fn head(c: Connection) -> View[ResponseHead] in c noalloc {
     response_head(c.wire)
 }
 
@@ -871,13 +871,13 @@ pub fn read(mut c: Connection, mut into: Bytes) -> Result[u64, Error] waits {
     }
 }
 
-pub fn reusable(c: Connection) -> bool {
+pub fn reusable(c: Connection) -> bool noalloc {
     c.phase == Idle
 }
 
 /// Whether the connection is reusable and holds no received byte past its last
 /// response: the boundary at which a pool may park it (HTTP-18).
-pub fn drained(c: Connection) -> bool {
+pub fn drained(c: Connection) -> bool noalloc {
     c.phase == Idle && c.wire.at == list.len(c.wire.input)
 }
 
@@ -893,7 +893,7 @@ pub fn quiet(mut c: Connection) -> bool waits {
 
 /// Ends a response whose body has no byte left to receive, as a read of its end
 /// would, and returns true. A body with bytes to come is left as it was.
-pub fn end_empty(mut c: Connection) -> bool {
+pub fn end_empty(mut c: Connection) -> bool noalloc {
     if c.phase != Download {
         return false
     }
@@ -922,14 +922,14 @@ pub fn copy_head(c: Connection) -> ResponseHead {
         persistent: c.wire.head.persistent)
 }
 
-pub fn close(take c: Connection) {}
+pub fn close(take c: Connection) noalloc {}
 
-pub fn response_started(c: Connection) -> bool {
+pub fn response_started(c: Connection) -> bool noalloc {
     c.response_committed
 }
 
 /// Narrow the response body bound before its first read.
-pub fn limit_response(mut c: Connection, max: u64) -> Result[http.Framing, Error] {
+pub fn limit_response(mut c: Connection, max: u64) -> Result[http.Framing, Error] noalloc {
     if c.phase != Download || !c.response_fresh {
         return Error(State)
     }
@@ -943,7 +943,7 @@ pub fn limit_response(mut c: Connection, max: u64) -> Result[http.Framing, Error
 }
 
 /// Closes the socket, retaining its response head.
-pub fn close_response(take c: Connection) -> ResponseHead {
+pub fn close_response(take c: Connection) -> ResponseHead noalloc {
     let mut owned = take c
     replace(mut owned.wire.head, ResponseHead(raw: list.new(), parsed: http1.head(),
         persistent: false))
@@ -951,13 +951,13 @@ pub fn close_response(take c: Connection) -> ResponseHead {
 
 /// Whether the connection holds a final response head and none of its body
 /// has been read: what `stream.spec_relay` takes.
-pub fn fresh_response(c: Connection) -> bool {
+pub fn fresh_response(c: Connection) -> bool noalloc {
     c.phase == Download && c.response_fresh
 }
 
 /// The status a gateway answers when upstream fails before its head (HTTP-10):
 /// 504 for the deadline, otherwise 502 (RFC 9110 §15.6.3, §15.6.5).
-pub fn gateway_status(e: Error) -> u16 {
+pub fn gateway_status(e: Error) -> u16 noalloc {
     match e {
         Deadline => 504,
         _ => 502,
@@ -1054,19 +1054,20 @@ pub type Identity {
     key: Secret
 }
 
-pub fn read_pool_settings(input: Bytes, budget: data.Limits) -> Result[PoolSettings, data.Report] {
+pub fn read_pool_settings(input: Bytes, budget: data.Limits) -> Result[PoolSettings,
+    data.Report] noalloc {
     let witness: data.Witness[PoolSettings] = data.witness("host_http_client")
     data.decode(witness, input, budget)
 }
 
-fn setting[T: plain](choice: Option[T], otherwise: T) -> T {
+fn setting[T: plain](choice: Option[T], otherwise: T) -> T noalloc {
     match choice {
         Some(value) => value,
         None => otherwise,
     }
 }
 
-pub fn bind_limits(author: Limits, cfg: PoolSettings) -> Result[Limits, LimitError] {
+pub fn bind_limits(author: Limits, cfg: PoolSettings) -> Result[Limits, LimitError] noalloc {
     let body_max = setting(cfg.body_max, author.body_max)
     if body_max > author.body_max {
         return Error(BodyMax)
@@ -1091,12 +1092,12 @@ pub type Limits: send {
     continue_ns: u64
 }
 
-pub fn limits(body_max: u64) -> Limits {
+pub fn limits(body_max: u64) -> Limits noalloc {
     Limits(redirects: Follow(10), body_max, max_window: 8388608, conns_max: 100, waiters_max: 256,
         idle_ns: 90000000000, decode: true, continue_ns: 1000000000)
 }
 
-pub fn check_limits(cfg: Limits) -> Result[(), LimitError] {
+pub fn check_limits(cfg: Limits) -> Result[(), LimitError] noalloc {
     if cfg.max_window == 0 || cfg.max_window > 4123168604160 {
         return Error(Window)
     }
@@ -1125,7 +1126,7 @@ pub fn pool_presenting(n: Net, c: Clock, tasks: Tasks, take trust: Trust, take i
 
 pub type Client = http_fetch.Client
 
-pub fn handle(p: Pool) -> Client {
+pub fn handle(p: Pool) -> Client noalloc {
     http_fetch.handle(p)
 }
 
@@ -1221,15 +1222,15 @@ pub fn get(cl: Client, mut out: Bytes, url: String, deadline_ns: u64) -> Result[
     http_fetch.get(cl, mut out, url, deadline_ns)
 }
 
-pub fn fetch_head(r: Response) -> View[ResponseHead] in r {
+pub fn fetch_head(r: Response) -> View[ResponseHead] in r noalloc {
     http_fetch.head(r)
 }
 
-pub fn fetch_url(r: Response) -> View[String] in r {
+pub fn fetch_url(r: Response) -> View[String] in r noalloc {
     http_fetch.response_url(r)
 }
 
-pub fn fetch_coding(r: Response) -> Option[ContentCoding] {
+pub fn fetch_coding(r: Response) -> Option[ContentCoding] noalloc {
     http_fetch.response_coding(r)
 }
 

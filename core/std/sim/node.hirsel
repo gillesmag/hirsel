@@ -7,7 +7,7 @@ pub opaque type Node {
 
 type Way = Bucket(Net, Addr) | Datagrams(Net, Ip, Ip) | Stream(Net, Ip, Ip)
 
-pub fn node() -> Node {
+pub fn node() -> Node noalloc {
     Node(links: list.new(), tasks: list.new())
 }
 

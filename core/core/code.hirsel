@@ -1,15 +1,15 @@
 // Module `code` (PROG-9).
-pub fn describe[F](f: F) -> StaticFn[F]
+pub fn describe[F](f: F) -> StaticFn[F] noalloc
 
-pub fn identity[F](s: StaticFn[F]) -> View[Bytes] in s
+pub fn identity[F](s: StaticFn[F]) -> View[Bytes] in s noalloc
 
-pub fn revision[F](s: StaticFn[F]) -> Option[View[Bytes]] in s
+pub fn revision[F](s: StaticFn[F]) -> Option[View[Bytes]] in s noalloc
 
-pub fn callable[F](s: StaticFn[F]) -> F
+pub fn callable[F](s: StaticFn[F]) -> F noalloc
 
 // The PROG-9 text of x's type, as an identity writes a type argument: the SEM-10 type
 // text of a storage fingerprint. Only std@1/codec calls it.
-fn type_text[T](x: T) -> View[Bytes] in x
+fn type_text[T](x: T) -> View[Bytes] in x noalloc
 
 pub type LoadError =
     NotAdmitted

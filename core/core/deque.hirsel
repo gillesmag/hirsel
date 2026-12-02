@@ -181,11 +181,11 @@ fn check_index[T](d: Deque[T], i: u64) noalloc {
     }
 }
 
-fn prepare_push[T](d: Deque[T], i: u64) {
+fn prepare_push[T](d: Deque[T], i: u64) noalloc {
     slots_unmark_spare(d.ring, i)
 }
 
-fn finish_prepared_push[T](mut d: Deque[T], i: u64, at_front: bool) {
+fn finish_prepared_push[T](mut d: Deque[T], i: u64, at_front: bool) noalloc {
     if at_front {
         d.head = i
     }
@@ -253,9 +253,9 @@ fn slots_empty[T]() -> Slots[T] noalloc
 
 fn slots_new[T](n: u64) -> Slots[T]
 
-fn slots_unmark_spare[T](s: Slots[T], i: u64)
+fn slots_unmark_spare[T](s: Slots[T], i: u64) noalloc
 
-fn slots_publish_spare[T](mut s: Slots[T], i: u64)
+fn slots_publish_spare[T](mut s: Slots[T], i: u64) noalloc
 
 fn slots_put[T](mut s: Slots[T], i: u64, take x: T) noalloc
 
@@ -265,7 +265,7 @@ fn slots_move[T](mut src: Slots[T], i: u64, mut dst: Slots[T], j: u64, n: u64) n
 
 fn slots_shift[T](mut s: Slots[T], i: u64, j: u64) noalloc
 
-fn slots_free[T](take s: Slots[T])
+fn slots_free[T](take s: Slots[T]) noalloc
 
 // Copy the logical live range, independent of the source's holes and head.
 // A valid MEM-17 call guarantees the element's resource/scoped/opaque-free holds.
@@ -294,9 +294,9 @@ clone[T](d: Deque[T]) {
 
 fn slots_view[T](s: Slots[T], i: u64) -> View[T] in s noalloc
 
-fn slots_needs_drop[T](s: Slots[T]) -> bool
+fn slots_needs_drop[T](s: Slots[T]) -> bool noalloc
 
-fn slots_forget_ring[T](mut s: Slots[T], head: u64)
+fn slots_forget_ring[T](mut s: Slots[T], head: u64) noalloc
 
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,

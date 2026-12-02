@@ -41,7 +41,7 @@ pub fn send[T](mut q: Queue[T], take message: Message[T]) {
     list.push(mut q.pending, take message)
 }
 
-fn held[T](q: Queue[T], m: Message[T]) -> bool {
+fn held[T](q: Queue[T], m: Message[T]) -> bool noalloc {
     for h in q.holds {
         if h.from == m.from && h.to == m.to && h.name == m.name && !set.contains(q.fired, h.until) {
             return true
@@ -52,7 +52,7 @@ fn held[T](q: Queue[T], m: Message[T]) -> bool {
 
 /// Takes the first eligible message for `to`. Held messages keep their place
 /// and do not prevent later eligible messages from passing them.
-pub fn receive[T](mut q: Queue[T], to: u64) -> Option[Message[T]] {
+pub fn receive[T](mut q: Queue[T], to: u64) -> Option[Message[T]] noalloc {
     for i in 0u64 .. list.len(q.pending) {
         let eligible = q.pending[i].to == to && !held(q, q.pending[i])
         if eligible {

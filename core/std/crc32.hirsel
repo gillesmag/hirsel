@@ -65,6 +65,6 @@ pub fn update(crc: u32, input: Bytes, lo: u64, hi: u64) -> u32 noalloc {
 
 /// IEEE CRC-32 over the entire input. Alloc: none. Cost: O(n).
 /// Ex: `crc32.hash(string.as_bytes("123456789"))`.
-pub fn hash(input: Bytes) -> u32 {
+pub fn hash(input: Bytes) -> u32 noalloc {
     update(0, input, 0, list.len(input))
 }

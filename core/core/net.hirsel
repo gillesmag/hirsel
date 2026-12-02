@@ -1,25 +1,25 @@
 // Socket ownership and Net authority (NET-6, NET-7).
 /// The local IP address and port of a connected TCP socket.
-pub fn local_addr(s: Socket) -> Result[Addr, NetError] waits
+pub fn local_addr(s: Socket) -> Result[Addr, NetError] waits noalloc
 
 /// The remote IP address and port of a connected TCP socket.
-pub fn peer_addr(s: Socket) -> Result[Addr, NetError] waits
+pub fn peer_addr(s: Socket) -> Result[Addr, NetError] waits noalloc
 
 /// The bound local IP address and port of a TCP listener.
-pub fn listener_addr(l: Listener) -> Result[Addr, NetError] waits
+pub fn listener_addr(l: Listener) -> Result[Addr, NetError] waits noalloc
 
 /// NET-6: `n` limited to the union of `rules`. Each rule of `n` is kept as its
 /// intersection with every listed rule of its kind; a kind the list lacks is dropped.
 pub fn narrow(n: Net, rules: List[Rule]) -> Result[Net, RuleError]
 
 /// The class of an address under NET-18's table, which the `Public` reach reads.
-pub fn class(ip: Ip) -> AddressClass
+pub fn class(ip: Ip) -> AddressClass noalloc
 
 /// The provider's run counters and the endpoint of its most recent missing address rule.
-pub fn denials(n: Net) -> NetDenials
+pub fn denials(n: Net) -> NetDenials noalloc
 
-pub fn split(take s: Socket) -> (ReadHalf, WriteHalf)
+pub fn split(take s: Socket) -> (ReadHalf, WriteHalf) noalloc
 
 pub type Unjoined = Unjoined(ReadHalf, WriteHalf)
 
-pub fn join(take r: ReadHalf, take w: WriteHalf) -> Result[Socket, Unjoined]
+pub fn join(take r: ReadHalf, take w: WriteHalf) -> Result[Socket, Unjoined] noalloc

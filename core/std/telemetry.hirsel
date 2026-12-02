@@ -151,7 +151,7 @@ pub fn disclose(s: View[String]) -> Disclosed {
 }
 
 /// An empty registry. Alloc: nothing.
-pub fn names() -> Names {
+pub fn names() -> Names noalloc {
     Names(texts: list.new(), blocks: list.new(), cells: 0)
 }
 
@@ -185,17 +185,17 @@ pub fn counter[D: key](mut r: Names, s: String) -> telemetry.Counter[D] {
 }
 
 /// The registered texts: the text of telemetry.Name(id) is at index id. Alloc: nothing.
-pub fn texts(r: Names) -> View[List[String]] in r {
+pub fn texts(r: Names) -> View[List[String]] in r noalloc {
     view r.texts
 }
 
 /// The registered counters in registration order. Alloc: nothing.
-pub fn blocks(r: Names) -> View[List[Block]] in r {
+pub fn blocks(r: Names) -> View[List[Block]] in r noalloc {
     view r.blocks
 }
 
 /// The number of cells given out. Alloc: nothing.
-pub fn cells(r: Names) -> u32 {
+pub fn cells(r: Names) -> u32 noalloc {
     r.cells
 }
 

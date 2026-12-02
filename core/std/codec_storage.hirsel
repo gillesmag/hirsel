@@ -19,11 +19,11 @@ type Edge {
     target: u64
 }
 
-pub fn new(key: bool) -> Graph {
+pub fn new(key: bool) -> Graph noalloc {
     Graph(nodes: list.new(), current: None, available: true, key)
 }
 
-pub fn is_key(g: Graph) -> bool {
+pub fn is_key(g: Graph) -> bool noalloc {
     g.key
 }
 
@@ -54,16 +54,16 @@ pub fn enter(mut g: Graph, framed: Bytes, offset: u64) -> Option[(u64, Option[u6
     Some((at, parent))
 }
 
-pub fn leave(mut g: Graph, at: u64, parent: Option[u64], take descriptor: Bytes) {
+pub fn leave(mut g: Graph, at: u64, parent: Option[u64], take descriptor: Bytes) noalloc {
     let _ = replace(mut g.nodes[at].descriptor, take descriptor)
     g.current = parent
 }
 
-pub fn nominal(mut g: Graph) {
+pub fn nominal(mut g: Graph) noalloc {
     g.nodes[option.unwrap(g.current)].nominal = true
 }
 
-pub fn path(g: Graph) -> View[Bytes] in g {
+pub fn path(g: Graph) -> View[Bytes] in g noalloc {
     let key = view g.nodes[option.unwrap(g.current)].identity
     let mut end: u64 = 0
     while end < list.len(key) && key[end] != 91 {
@@ -72,7 +72,7 @@ pub fn path(g: Graph) -> View[Bytes] in g {
     list.slice(key, 0, end)
 }
 
-pub fn unavailable(mut g: Graph) {
+pub fn unavailable(mut g: Graph) noalloc {
     g.available = false
 }
 
@@ -159,7 +159,8 @@ fn components(nodes: List[Node]) -> List[List[u64]] {
     take groups
 }
 
-fn append_node(mut data: Bytes, node: Node, local: List[Option[u64]], hashes: List[Inline[u8, 32]]) {
+fn append_node(mut data: Bytes, node: Node, local: List[Option[u64]], hashes: List[Inline[u8,
+    32]]) {
     let mut at: u64 = 0
     for edge in node.edges {
         list.append(mut data, list.slice(node.descriptor, at, edge.offset))
@@ -237,7 +238,7 @@ pub fn finish(g: Graph) -> Option[Inline[u8, 32]] {
     Some(hashes[0])
 }
 
-fn has_self_edge(edges: List[Edge], i: u64) -> bool {
+fn has_self_edge(edges: List[Edge], i: u64) -> bool noalloc {
     for edge in edges {
         if edge.target == i {
             return true
@@ -246,8 +247,8 @@ fn has_self_edge(edges: List[Edge], i: u64) -> bool {
     false
 }
 
-pub fn opaque_fingerprint(rev: Option[Inline[u8, 96]], smallest: u64, empty: bool) -> Option[
-    Inline[u8, 32]] {
+pub fn opaque_fingerprint(rev: Option[Inline[u8, 96]], smallest: u64, empty: bool) -> Option[Inline[
+    u8, 32]] {
     let Some(raw) = rev else {
         return None
     }
@@ -277,7 +278,7 @@ pub fn opaque_key_fingerprint(rev: Option[Inline[u8, 96]]) -> Option[Inline[u8, 
 
 /// The three 32-byte code revisions in order, or None when any is unavailable.
 pub fn revisions(encoder: Option[View[Bytes]], decoder: Option[View[Bytes]], describer: Option[View[
-    Bytes]]) -> Option[Inline[u8, 96]] {
+    Bytes]]) -> Option[Inline[u8, 96]] noalloc {
     let (Some(e), Some(d), Some(w)) = (encoder, decoder, describer) else {
         return None
     }

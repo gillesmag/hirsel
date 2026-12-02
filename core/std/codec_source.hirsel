@@ -429,7 +429,7 @@ pub type Token {
     value: codec.Schema
 }
 
-fn plain(text: String) -> bool {
+fn plain(text: String) -> bool noalloc {
     let b = string.as_bytes(text)
     if list.len(b) == 0 || (b[0] >= b'0' && b[0] <= b'9') || text == "_" || text == "bytes" {
         return false

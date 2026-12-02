@@ -37,7 +37,7 @@ const FLAG_VALUE: u8 = 5
 
 const CONSUMED: u8 = 6
 
-fn argument(a: Args, i: u64) -> View[String] in a {
+fn argument(a: Args, i: u64) -> View[String] in a noalloc {
     option.unwrap(args.get(a, i))
 }
 
@@ -92,7 +92,7 @@ fn flag_name(key: String) -> Result[String, ConfigProblem] {
     Ok(result.unwrap(string.from_utf8(take name)))
 }
 
-fn has_error_room(mut r: Reader) -> bool {
+fn has_error_room(mut r: Reader) -> bool noalloc {
     if list.len(r.errors) == r.max_errors {
         r.omitted += 1
         false
@@ -137,14 +137,14 @@ fn declare_flag(mut r: Reader, key: String, switch: bool, suffix: scoped fn(mut 
     Ok(take name)
 }
 
-fn flag_end(token: String) -> u64 {
+fn flag_end(token: String) -> u64 noalloc {
     match string.find(token, 0, "=") {
         Some(i) => i,
         None => string.byte_len(token),
     }
 }
 
-fn claim_flag(mut r: Reader, name: String, switch: bool, mut next: u64) -> Option[u64] {
+fn claim_flag(mut r: Reader, name: String, switch: bool, mut next: u64) -> Option[u64] noalloc {
     while next < list.len(r.claims) {
         let i = next
         next += 1
@@ -238,21 +238,21 @@ fn parse_string(s: String) -> Result[String, ConfigProblem] {
     Ok(string.from(s))
 }
 
-fn parse_u64(s: String) -> Result[u64, ConfigProblem] {
+fn parse_u64(s: String) -> Result[u64, ConfigProblem] noalloc {
     match (int.parse(s) : Result[u64, ParseError]) {
         Ok(n) => Ok(n),
         Error(_) => Error(Invalid("expected an unsigned 64-bit decimal integer")),
     }
 }
 
-fn parse_i64(s: String) -> Result[i64, ConfigProblem] {
+fn parse_i64(s: String) -> Result[i64, ConfigProblem] noalloc {
     match (int.parse(s) : Result[i64, ParseError]) {
         Ok(n) => Ok(n),
         Error(_) => Error(Invalid("expected a signed 64-bit decimal integer")),
     }
 }
 
-fn parse_bool(s: String) -> Result[bool, ConfigProblem] {
+fn parse_bool(s: String) -> Result[bool, ConfigProblem] noalloc {
     if s == "true" {
         Ok(true)
     } else if s == "false" {
@@ -262,7 +262,7 @@ fn parse_bool(s: String) -> Result[bool, ConfigProblem] {
     }
 }
 
-fn parse_port(s: String) -> Result[u16, ConfigProblem] {
+fn parse_port(s: String) -> Result[u16, ConfigProblem] noalloc {
     if let Ok(n) = (int.parse(s) : Result[u16, ParseError]) {
         if n != 0 {
             return Ok(n)
@@ -271,7 +271,7 @@ fn parse_port(s: String) -> Result[u16, ConfigProblem] {
     Error(Invalid("expected a decimal port in 1..65535"))
 }
 
-fn parse_duration_ms(s: String) -> Result[u64, ConfigProblem] {
+fn parse_duration_ms(s: String) -> Result[u64, ConfigProblem] noalloc {
     match (int.parse(s) : Result[u64, ParseError]) {
         Ok(n) => Ok(n),
         Error(_) => Error(Invalid("expected a decimal millisecond count")),
@@ -350,7 +350,7 @@ fn push_port(mut text: String, n: u16) {
     string.push_u64(mut text, int.widen(n))
 }
 
-fn parse_level(s: String) -> Result[telemetry.Level, ConfigProblem] {
+fn parse_level(s: String) -> Result[telemetry.Level, ConfigProblem] noalloc {
     if s == "debug" {
         Ok(Debug)
     } else if s == "info" {
@@ -440,7 +440,7 @@ pub fn positionals(mut r: Reader, min: u64, max: u64) -> List[String] {
     take values
 }
 
-fn unclaimed_help(r: Reader) -> bool {
+fn unclaimed_help(r: Reader) -> bool noalloc {
     if !r.help {
         return false
     }

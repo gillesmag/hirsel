@@ -29,7 +29,7 @@ pub type Version: send {
     names: Map[String, u64]
 }
 
-pub fn empty() -> Version {
+pub fn empty() -> Version noalloc {
     Version(sequence: 0, modified: 0, data: list.new(), overlay: None, names: map.new())
 }
 
@@ -40,7 +40,7 @@ pub fn revised(v: Version, seq: u64, modified: i64) -> Version {
 }
 
 /// The bytes reads and stats see.
-pub fn visible(v: Version) -> View[Bytes] in v {
+pub fn visible(v: Version) -> View[Bytes] in v noalloc {
     match v.overlay {
         Some(data) => view data,
         None => view v.data,

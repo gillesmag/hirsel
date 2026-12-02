@@ -27,7 +27,7 @@ pub opaque type Manifest: shareable + send {
     entries: List[Entry]
 }
 
-pub fn manifest(take entries: List[Entry]) -> Manifest {
+pub fn manifest(take entries: List[Entry]) -> Manifest noalloc {
     Manifest(mount: list.new(), entries: take entries)
 }
 
@@ -256,7 +256,7 @@ pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, Bu
     Ok(Manifest(mount: take mount, entries: take entries))
 }
 
-fn name_kind(item: Entry, requested: List[String]) -> u8 {
+fn name_kind(item: Entry, requested: List[String]) -> u8 noalloc {
     let n = list.len(requested)
     if n == 0 || n != list.len(item.path) {
         return 0
@@ -275,11 +275,11 @@ fn name_kind(item: Entry, requested: List[String]) -> u8 {
     }
 }
 
-fn ows(c: u8) -> bool {
+fn ows(c: u8) -> bool noalloc {
     c == b' ' || c == b'\t'
 }
 
-fn qualities(req: http.Request) -> http1.EncodingWeights {
+fn qualities(req: http.Request) -> http1.EncodingWeights noalloc {
     let mut q = http1.encoding_weights()
     let name = string.as_bytes("Accept-Encoding")
     let mut i: u64 = 0
@@ -290,14 +290,14 @@ fn qualities(req: http.Request) -> http1.EncodingWeights {
     q
 }
 
-fn assigned(q: Option[u16], fallback: u16) -> u16 {
+fn assigned(q: Option[u16], fallback: u16) -> u16 noalloc {
     match q {
         Some(value) => value,
         None => fallback,
     }
 }
 
-fn quality(q: http1.EncodingWeights, coding: Coding) -> (u16, u8) {
+fn quality(q: http1.EncodingWeights, coding: Coding) -> (u16, u8) noalloc {
     let any = assigned(q.wildcard, 0)
     match coding {
         Identity => (assigned(q.identity, if q.wildcard == Some(0u16) {
@@ -310,7 +310,7 @@ fn quality(q: http1.EncodingWeights, coding: Coding) -> (u16, u8) {
     }
 }
 
-fn choose(item: Entry, q: http1.EncodingWeights) -> Option[View[Representation]] in item {
+fn choose(item: Entry, q: http1.EncodingWeights) -> Option[View[Representation]] in item noalloc {
     let n = list.len(item.formats)
     let mut best = n
     let mut highest: u16 = 0
@@ -326,7 +326,7 @@ fn choose(item: Entry, q: http1.EncodingWeights) -> Option[View[Representation]]
     list.get(item.formats, best)
 }
 
-fn matches_tag(raw: Bytes, expected: Bytes) -> bool {
+fn matches_tag(raw: Bytes, expected: Bytes) -> bool noalloc {
     let input = http1.trim_ows(raw)
     if input == string.as_bytes("*") {
         return true
@@ -367,7 +367,7 @@ fn matches_tag(raw: Bytes, expected: Bytes) -> bool {
     false
 }
 
-fn unchanged(req: http.Request, etag: String) -> bool {
+fn unchanged(req: http.Request, etag: String) -> bool noalloc {
     let name = string.as_bytes("If-None-Match")
     let expected = string.as_bytes(etag)
     let mut i: u64 = 0
@@ -388,17 +388,17 @@ fn field(mut reply: http.Response, name: String, value: String) -> Result[(), ht
     http.header(mut reply, owned(name)?, owned(value)?)
 }
 
-fn range_request(req: http.Request, selected: Representation) -> Option[object.Want] {
-    if http.method(req) != b"GET" || http.field_at(req, b"range", 1) != None || http.field_at(req,
-        b"if-range", 1) != None {
+fn range_request(req: http.Request, selected: Representation) -> Option[object.Want] noalloc {
+    if http.method(req) != string.as_bytes("GET") || http.field_at(req, string.as_bytes("range"),
+        1) != None || http.field_at(req, string.as_bytes("if-range"), 1) != None {
         return None
     }
-    if let Some(condition) = http.field(req, b"if-range") {
+    if let Some(condition) = http.field(req, string.as_bytes("if-range")) {
         if !string.starts_with(selected.etag, "\"") || condition != string.as_bytes(selected.etag) {
             return None
         }
     }
-    let value = http.field(req, b"range")?
+    let value = http.field(req, string.as_bytes("range"))?
     let want = http_object.parse_range(value)?
     // A nonzero suffix is satisfiable even for an empty file (§14.1.2). Ignore it
     // under §14.2 because there is no last byte for a 206 Content-Range.

@@ -6,21 +6,21 @@ pub type Error = Invalid(u64) | Range
 
 pub const DATE_BYTES: u64 = 29
 
-fn byte(data: Bytes, i: u64) -> Result[u8, Error] {
+fn byte(data: Bytes, i: u64) -> Result[u8, Error] noalloc {
     if i >= list.len(data) {
         return Error(Invalid(i))
     }
     Ok(data[i])
 }
 
-fn expect(data: Bytes, i: u64, c: u8) -> Result[(), Error] {
+fn expect(data: Bytes, i: u64, c: u8) -> Result[(), Error] noalloc {
     if byte(data, i)? != c {
         return Error(Invalid(i))
     }
     Ok(())
 }
 
-fn matches(data: Bytes, at: u64, text: Bytes) -> bool {
+fn matches(data: Bytes, at: u64, text: Bytes) -> bool noalloc {
     if at > list.len(data) || list.len(data) - at < list.len(text) {
         return false
     }
@@ -32,7 +32,7 @@ fn matches(data: Bytes, at: u64, text: Bytes) -> bool {
     true
 }
 
-fn digit(data: Bytes, i: u64) -> Result[u8, Error] {
+fn digit(data: Bytes, i: u64) -> Result[u8, Error] noalloc {
     let b = byte(data, i)?
     if !int.is_ascii_digit(b) {
         return Error(Invalid(i))
@@ -40,13 +40,13 @@ fn digit(data: Bytes, i: u64) -> Result[u8, Error] {
     Ok(b - b'0')
 }
 
-fn two(data: Bytes, i: u64) -> Result[u16, Error] {
+fn two(data: Bytes, i: u64) -> Result[u16, Error] noalloc {
     let hi: u16 = int.widen(digit(data, i)?)
     let lo: u16 = int.widen(digit(data, i + 1)?)
     Ok(hi * 10 + lo)
 }
 
-fn four(data: Bytes, i: u64) -> Result[u16, Error] {
+fn four(data: Bytes, i: u64) -> Result[u16, Error] noalloc {
     let a: u16 = int.widen(digit(data, i)?)
     let b: u16 = int.widen(digit(data, i + 1)?)
     let c: u16 = int.widen(digit(data, i + 2)?)
@@ -54,7 +54,7 @@ fn four(data: Bytes, i: u64) -> Result[u16, Error] {
     Ok(a * 1000 + b * 100 + c * 10 + d)
 }
 
-fn month(data: Bytes, i: u64) -> Result[u8, Error] {
+fn month(data: Bytes, i: u64) -> Result[u8, Error] noalloc {
     if matches(data, i, string.as_bytes("Jan")) {
         Ok(1)
     } else if matches(data, i, string.as_bytes("Feb")) {
@@ -84,14 +84,14 @@ fn month(data: Bytes, i: u64) -> Result[u8, Error] {
     }
 }
 
-fn short_day(data: Bytes) -> bool {
+fn short_day(data: Bytes) -> bool noalloc {
     matches(data, 0, string.as_bytes("Mon")) || matches(data, 0, string.as_bytes("Tue")) || matches(
         data, 0, string.as_bytes("Wed")) || matches(data, 0, string.as_bytes("Thu")) || matches(
         data, 0, string.as_bytes("Fri")) || matches(data, 0, string.as_bytes("Sat")) || matches(
         data, 0, string.as_bytes("Sun"))
 }
 
-fn full_day(data: Bytes, comma: u64) -> bool {
+fn full_day(data: Bytes, comma: u64) -> bool noalloc {
     match comma {
         6 => matches(data, 0, string.as_bytes("Monday")) || matches(data, 0, string.as_bytes(
             "Friday")) || matches(data, 0, string.as_bytes("Sunday")),
@@ -103,7 +103,7 @@ fn full_day(data: Bytes, comma: u64) -> bool {
     }
 }
 
-fn clock(data: Bytes, i: u64) -> Result[(u8, u8, u8), Error] {
+fn clock(data: Bytes, i: u64) -> Result[(u8, u8, u8), Error] noalloc {
     let h = two(data, i)?
     expect(data, i + 2, b':')?
     let m = two(data, i + 3)?
@@ -112,7 +112,8 @@ fn clock(data: Bytes, i: u64) -> Result[(u8, u8, u8), Error] {
     Ok((int.narrow(h), int.narrow(m), int.narrow(s)))
 }
 
-fn make_time(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8) -> Result[time.Timestamp, Error] {
+fn make_time(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8) -> Result[time.Timestamp,
+    Error] noalloc {
     if h > 23 || m > 59 || s > 60 {
         return Error(Range)
     }
@@ -135,7 +136,7 @@ fn make_time(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8) -> Result[time.Times
     Ok(stamp)
 }
 
-fn after_fifty(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8, now: time.Civil) -> bool {
+fn after_fifty(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8, now: time.Civil) -> bool noalloc {
     let nd = time.date_of(now)
     let yy: i64 = int.widen(y)
     let now_year: i64 = int.widen(time.year(nd))
@@ -169,7 +170,7 @@ fn after_fifty(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8, now: time.Civil) -
 }
 
 fn rfc850_year(yy: u16, mon: u8, day: u8, h: u8, m: u8, s: u8, now: time.Timestamp) -> Result[u16,
-    Error] {
+    Error] noalloc {
     let Some(nc) = time.civil(now, 0) else {
         return Error(Range)
     }
@@ -186,7 +187,7 @@ fn rfc850_year(yy: u16, mon: u8, day: u8, h: u8, m: u8, s: u8, now: time.Timesta
     }
 }
 
-fn parse_imf(data: Bytes) -> Result[time.Timestamp, Error] {
+fn parse_imf(data: Bytes) -> Result[time.Timestamp, Error] noalloc {
     if list.len(data) != DATE_BYTES {
         return Error(Invalid(list.len(data)))
     }
@@ -209,7 +210,7 @@ fn parse_imf(data: Bytes) -> Result[time.Timestamp, Error] {
     make_time(year, mon, int.narrow(day), h, m, s)
 }
 
-fn parse_asctime(data: Bytes) -> Result[time.Timestamp, Error] {
+fn parse_asctime(data: Bytes) -> Result[time.Timestamp, Error] noalloc {
     if list.len(data) != 24 {
         return Error(Invalid(list.len(data)))
     }
@@ -232,7 +233,7 @@ fn parse_asctime(data: Bytes) -> Result[time.Timestamp, Error] {
     make_time(year, mon, int.narrow(day), h, m, s)
 }
 
-fn rfc850_comma(data: Bytes) -> Result[u64, Error] {
+fn rfc850_comma(data: Bytes) -> Result[u64, Error] noalloc {
     let mut at: u64 = 6
     while at <= 9 {
         if at < list.len(data) && data[at] == b',' {
@@ -243,7 +244,7 @@ fn rfc850_comma(data: Bytes) -> Result[u64, Error] {
     Error(Invalid(0))
 }
 
-fn parse_rfc850(data: Bytes, now: time.Timestamp) -> Result[time.Timestamp, Error] {
+fn parse_rfc850(data: Bytes, now: time.Timestamp) -> Result[time.Timestamp, Error] noalloc {
     let comma = rfc850_comma(data)?
     if list.len(data) != comma + 24 {
         return Error(Invalid(list.len(data)))
@@ -271,7 +272,7 @@ fn parse_rfc850(data: Bytes, now: time.Timestamp) -> Result[time.Timestamp, Erro
 /// used only for RFC 850's rolling two-digit-year rule. Case is significant.
 /// Fails: Invalid(i) for malformed input, Range for nonexistent/out-of-range dates
 /// or an out-of-range now_ms. Alloc: nothing. Cost: O(len).
-pub fn parse(data: Bytes, now_ms: u64) -> Result[time.Timestamp, Error] {
+pub fn parse(data: Bytes, now_ms: u64) -> Result[time.Timestamp, Error] noalloc {
     let Some(now) = time.from_unix_ms(now_ms) else {
         return Error(Range)
     }
@@ -284,7 +285,7 @@ pub fn parse(data: Bytes, now_ms: u64) -> Result[time.Timestamp, Error] {
     }
 }
 
-fn digit_byte(n: u16) -> u8 {
+fn digit_byte(n: u16) -> u8 noalloc {
     let zero: u16 = int.widen(b'0')
     int.narrow(zero + n)
 }
@@ -355,7 +356,7 @@ pub fn push(mut out: Bytes, t: time.Timestamp) {
 /// now_ms. Delay-seconds are decimal digits; HTTP-dates in the past or present
 /// produce zero. Fails Invalid(i), Range for decimal/date/receiver-clock overflow.
 /// Alloc: nothing. Cost: O(len).
-pub fn retry_after_ms(data: Bytes, now_ms: u64) -> Result[u64, Error] {
+pub fn retry_after_ms(data: Bytes, now_ms: u64) -> Result[u64, Error] noalloc {
     if list.len(data) == 0 {
         return Error(Invalid(0))
     }

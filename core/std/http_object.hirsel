@@ -17,13 +17,13 @@ pub type Limits: send {
     idle_ms: u64
 }
 
-fn blank(b: u8) -> bool {
+fn blank(b: u8) -> bool noalloc {
     b == b' ' || b == b'\t'
 }
 
 // Decimal digits in b[start .. end], at least one, saturating at MAX_U64: a
 // position past any object is still a position (RFC 9110 §14.1.1).
-fn position(b: Bytes, start: u64, end: u64) -> Option[u64] {
+fn position(b: Bytes, start: u64, end: u64) -> Option[u64] noalloc {
     if start == end {
         return None
     }
@@ -42,15 +42,15 @@ fn position(b: Bytes, start: u64, end: u64) -> Option[u64] {
 /// case, with optional blanks around the range. Anything else is None and the
 /// field is ignored: another unit, more than one range, last < first, or a
 /// malformed spec.
-pub fn parse_range(value: Bytes) -> Option[object.Want] {
+pub fn parse_range(value: Bytes) -> Option[object.Want] noalloc {
     let n = list.len(value)
-    if n < 6 || !http1.equal_ascii(list.slice(value, 0, 6), b"bytes=") {
+    if n < 6 || !http1.equal_ascii(list.slice(value, 0, 6), string.as_bytes("bytes=")) {
         return None
     }
     range_member(value, 6, n)
 }
 
-fn range_member(value: Bytes, begin: u64, limit: u64) -> Option[object.Want] {
+fn range_member(value: Bytes, begin: u64, limit: u64) -> Option[object.Want] noalloc {
     let mut start = begin
     let mut end = limit
     while start < end && blank(value[start]) {
@@ -88,31 +88,32 @@ fn range_member(value: Bytes, begin: u64, limit: u64) -> Option[object.Want] {
 // (RFC 9110 §13.1.5) holds anything but a strong entity tag, which this
 // helper treats as a false condition, serving the whole object. A strong tag
 // is compared once the object's tag is known.
-fn wanted(req: http.Request) -> object.Want {
-    if http.method(req) != b"GET" || http.field_at(req, b"range", 1) != None {
+fn wanted(req: http.Request) -> object.Want noalloc {
+    if http.method(req) != string.as_bytes("GET") || http.field_at(req, string.as_bytes("range"),
+        1) != None {
         return Whole
     }
-    let Some(value) = http.field(req, b"range") else {
+    let Some(value) = http.field(req, string.as_bytes("range")) else {
         return Whole
     }
     let Some(want) = parse_range(value) else {
         return Whole
     }
-    match http.field(req, b"if-range") {
+    match http.field(req, string.as_bytes("if-range")) {
         Some(tag) if list.len(tag) == 0 || tag[0] != b'"' => Whole,
         _ => want,
     }
 }
 
 // False when If-Range names a tag other than the object's.
-fn current(req: http.Request, tag: object.ETag) -> bool {
-    match http.field(req, b"if-range") {
+fn current(req: http.Request, tag: object.ETag) -> bool noalloc {
+    match http.field(req, string.as_bytes("if-range")) {
         Some(value) => object.strong_match(tag, value),
         None => true,
     }
 }
 
-fn failure(e: object.Error) -> u16 {
+fn failure(e: object.Error) -> u16 noalloc {
     let reason = match e {
         NotFound => return 404,
         Fatal(r) => r,
@@ -260,7 +261,7 @@ type SourceBody: send {
     prefix: bool,
 }
 
-fn tag_end(value: Bytes, start: u64) -> Option[u64] {
+fn tag_end(value: Bytes, start: u64) -> Option[u64] noalloc {
     let end = list.len(value)
     if start >= end || value[start] != b'"' {
         return None
@@ -279,7 +280,7 @@ fn tag_end(value: Bytes, start: u64) -> Option[u64] {
     None
 }
 
-fn blanks(value: Bytes, start: u64) -> u64 {
+fn blanks(value: Bytes, start: u64) -> u64 noalloc {
     let mut at = start
     while at < list.len(value) && blank(value[at]) {
         at += 1
@@ -288,7 +289,7 @@ fn blanks(value: Bytes, start: u64) -> u64 {
 }
 
 // A comma inside an opaque tag is data, not a list delimiter.
-fn match_tags(value: Bytes, tag: Bytes, strong: bool) -> Option[bool] {
+fn match_tags(value: Bytes, tag: Bytes, strong: bool) -> Option[bool] noalloc {
     let n = list.len(value)
     let mut at = blanks(value, 0)
     if at < n && value[at] == b'*' {
@@ -322,7 +323,8 @@ fn match_tags(value: Bytes, tag: Bytes, strong: bool) -> Option[bool] {
     }
 }
 
-fn tag_conditions(req: http.Request, name: Bytes, tag: Bytes, strong: bool) -> Option[bool] {
+fn tag_conditions(req: http.Request, name: Bytes, tag: Bytes, strong: bool) -> Option[
+    bool] noalloc {
     let mut found = false
     let mut matched = false
     let mut i = 0u64
@@ -514,7 +516,7 @@ fn metadata(tag: Bytes, filename: Option[Bytes]) -> List[(Bytes, Bytes)] {
     take fields
 }
 
-fn no_body(mut _out: Bytes, _write: scoped fn(Bytes) -> bool waits) -> bool {
+fn no_body(mut _out: Bytes, _write: scoped fn(Bytes) -> bool waits) -> bool noalloc {
     true
 }
 

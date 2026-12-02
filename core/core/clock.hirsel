@@ -1,8 +1,8 @@
 // The hand of a `provide.clock` Clock (core.md, Provide).
-pub fn advance_to(mut h: ClockHand, mono_ns: u64)
+pub fn advance_to(mut h: ClockHand, mono_ns: u64) noalloc
 
-pub fn advance_to_with_boot(mut h: ClockHand, mono_ns: u64, boot_ns: u64)
+pub fn advance_to_with_boot(mut h: ClockHand, mono_ns: u64, boot_ns: u64) noalloc
 
-pub fn set_wall(mut h: ClockHand, wall_ms: u64)
+pub fn set_wall(mut h: ClockHand, wall_ms: u64) noalloc
 
-pub fn idle(mut h: ClockHand) -> Option[u64] waits
+pub fn idle(mut h: ClockHand) -> Option[u64] waits noalloc

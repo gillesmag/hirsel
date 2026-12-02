@@ -74,7 +74,7 @@ pub fn accept(take s: Socket, peer: Addr, c: Config, time: Clock, accepted_ns: u
 
 /// Decodes the PROXY v2 header at the start of b. Need gives the total bytes
 /// to supply next, and Done gives the header length. Alloc: nothing.
-pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal] {
+pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal] noalloc {
     let size = list.len(b)
     if size >= 12 {
         // The signature is \r\n\r\n\x00\r\nQUIT\n.

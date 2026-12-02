@@ -1,2 +1,2 @@
 // Module `unique` (MEM-18).
-pub fn new() -> Unique
+pub fn new() -> Unique noalloc
