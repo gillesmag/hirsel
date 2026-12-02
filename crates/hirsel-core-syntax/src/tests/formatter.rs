@@ -48,6 +48,35 @@ fn formatter_wraps_at_syntax_boundaries() {
 }
 
 #[test]
+fn formatter_wraps_the_enclosing_argument_before_a_nested_call() {
+    let first = "a".repeat(75);
+    let second = "b".repeat(20);
+    let input = format!("fn f(){{outer({first}, inner({second}), done())}}");
+    assert_eq!(
+        formatted(&input, ParseMode::Source),
+        format!("fn f() {{\n    outer({first},\n        inner({second}), done())\n}}\n")
+    );
+
+    let long = "x".repeat(94);
+    let input = format!("fn f(){{outer(a, inner({long}))}}");
+    assert_eq!(
+        formatted(&input, ParseMode::Source),
+        format!("fn f() {{\n    outer(a, inner(\n        {long}))\n}}\n")
+    );
+}
+
+#[test]
+fn formatter_spaces_list_literals_and_attaches_postfix_brackets() {
+    assert_eq!(
+        formatted(
+            "fn f(a: List[u8]) { g(a,[a[0]], x:[1]); let b=[2]; g(b) }",
+            ParseMode::Source
+        ),
+        "fn f(a: List[u8]) {\n    g(a, [a[0]], x: [1]);\n    let b = [2];\n    g(b)\n}\n"
+    );
+}
+
+#[test]
 fn formatter_trailing_commas_break_lists() {
     for (input, expected, mode) in [
         (

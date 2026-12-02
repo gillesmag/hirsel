@@ -112,9 +112,9 @@ pub fn fleet_bucket(net: Net, take settings: BucketSettings) -> Result[Option[Fl
 
 /// Place `place`'s Store in the Fleet bucket `at`, opened as `at` is.
 pub fn place_at(at: PlaceBucket, place: u64) -> PlaceBucket {
-    PlaceBucket(net: at.net, bucket: platform.fleet_place_bucket(at.bucket, place), access: clone(
-        at.access), key: secret.share(at.key), lanes: at.lanes, op_ms: at.op_ms, share: at.share,
-        sizes: clone(at.sizes))
+    PlaceBucket(net: at.net, bucket: platform.fleet_place_bucket(at.bucket, place),
+        access: clone(at.access), key: secret.share(at.key), lanes: at.lanes, op_ms: at.op_ms,
+        share: at.share, sizes: clone(at.sizes))
 }
 
 // A Place this host serves: the writer it opened and the head pair that open installed.
@@ -167,9 +167,9 @@ pub fn decode(data: Bytes) -> Option[Wire] {
 pub fn place_client(at: PlaceBucket, tasks: Tasks, clock: Clock, random: Random) -> Result[
     s3.Client, store.Error] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), at.op_ms)
-    Ok(s3.start(at.net, tasks, clone(at.bucket), std.cred.from_secret(clone(at.access),
-        secret.share(at.key), ""), None, System, clock, random, at.lanes,
-        deadline) ?=> |take problem| Remote(take problem))
+    Ok(s3.start(at.net, tasks, clone(at.bucket),
+        std.cred.from_secret(clone(at.access), secret.share(at.key), ""), None, System, clock,
+        random, at.lanes, deadline) ?=> |take problem| Remote(take problem))
 }
 
 /// A worker that holds no Place. `fleet` is the Fleet's bucket, in which Place P's Store is
@@ -451,8 +451,8 @@ pub fn worker_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, 
         if let Granted(_) = reply {
             w.progress += 1
         }
-        let _ = host_links.place_send_to(mut hub, from, incarnation, nonce, PlaceReply(place, epoch,
-            take reply))
+        let _ = host_links.place_send_to(mut hub, from, incarnation, nonce,
+            PlaceReply(place, epoch, take reply))
     }
     Ok(())
 }

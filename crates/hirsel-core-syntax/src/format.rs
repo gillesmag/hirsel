@@ -128,6 +128,7 @@ struct Role {
     line_before: bool,
     line_after: bool,
     wrap_before: bool,
+    call_argument_tokens: usize,
     /// First and last token of an all-or-nothing separator chain, and its separators.
     chain_start: bool,
     chain_last: bool,
@@ -137,7 +138,7 @@ struct Role {
     unary: bool,
     attach: bool,
     spaced_colon: bool,
-    labelled_list: bool,
+    list_literal: bool,
     inline_semicolon: bool,
 }
 
@@ -182,10 +183,12 @@ fn item_text(item: &Item, roles: &mut [Role]) -> String {
             }
             NodeKind::Attribute => roles[range.end - 1].line_after = true,
             NodeKind::Parameters => roles[range.start].attach = true,
+            NodeKind::Array => roles[range.start].list_literal = true,
             NodeKind::LabelledArgument => {
                 let value = tree.node(children[0]);
-                roles[value.origin.tokens.start as usize].labelled_list =
-                    matches!(value.kind, NodeKind::Array | NodeKind::RepeatArray);
+                if value.kind == NodeKind::RepeatArray {
+                    roles[value.origin.tokens.start as usize].list_literal = true;
+                }
             }
             NodeKind::Ascription => roles[node.token.unwrap().0 as usize].spaced_colon = true,
             NodeKind::BytesOf => {
@@ -288,7 +291,14 @@ fn item_text(item: &Item, roles: &mut [Role]) -> String {
         } else {
             range.end - 1
         };
-        layout_list(tree, roles, range.start, close, &entries[..payloads]);
+        layout_list(
+            tree,
+            roles,
+            range.start,
+            close,
+            &entries[..payloads],
+            node.kind == NodeKind::Call,
+        );
     }
     print(
         item.text,
@@ -297,7 +307,14 @@ fn item_text(item: &Item, roles: &mut [Role]) -> String {
     )
 }
 
-fn layout_list(tree: &Tree, roles: &mut [Role], start: usize, close: usize, entries: &[NodeId]) {
+fn layout_list(
+    tree: &Tree,
+    roles: &mut [Role],
+    start: usize,
+    close: usize,
+    entries: &[NodeId],
+    call: bool,
+) {
     let (Some(&first), Some(&last)) = (entries.first(), entries.last()) else {
         return;
     };
@@ -307,7 +324,17 @@ fn layout_list(tree: &Tree, roles: &mut [Role], start: usize, close: usize, entr
         .find(|token| !token.kind.is_trivia());
     if !trailing.is_some_and(|token| token.kind == TokenKind::Comma) {
         for &entry in entries {
-            roles[tree.node(entry).origin.tokens.start as usize].wrap_before = true;
+            let range = &tree.node(entry).origin.tokens;
+            let role = &mut roles[range.start as usize];
+            role.wrap_before = true;
+            if call {
+                let end = if entry == last {
+                    close + 1
+                } else {
+                    range.end as usize
+                };
+                role.call_argument_tokens = end - range.start as usize;
+            }
         }
         return;
     }
@@ -330,11 +357,20 @@ fn indent_between(roles: &mut [Role], open: usize, close: usize) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Wrap {
+    offset: usize,
+    spaced: bool,
+    column: usize,
+    token: usize,
+}
+
 fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
     let mut out = String::new();
     let mut indent = 0;
     let mut column = 0;
     let mut wrap = None;
+    let mut outer_arguments: Vec<Wrap> = Vec::new();
     // Inside a variant chain that did not fit on its line. Chains never nest.
     let mut broken_chain = false;
     let mut line = false;
@@ -381,8 +417,14 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
             } else {
                 column + 1
             };
-            broken_chain = flat_width(text, &tokens[index..], &roles[index..])
-                .is_none_or(|width| start + width > LINE_WIDTH);
+            broken_chain = flat_width(
+                text,
+                &tokens[index..],
+                &roles[index..],
+                LINE_WIDTH.saturating_sub(start),
+                true,
+            )
+            .is_none();
             indent += usize::from(broken_chain);
         }
         let line_before =
@@ -413,13 +455,28 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
             out.push_str(&INDENT.repeat(depth));
             column = INDENT.len() * depth;
             wrap = None;
+            outer_arguments.clear();
         } else {
             let spaced = previous.is_some_and(|(kind, before)| {
                 comment || kind.is_trivia() || space(kind, before, token.kind, role)
             });
             let prefix = column + usize::from(spaced);
             if role.wrap_before && prefix > INDENT.len() * (indent + 1) {
-                wrap = Some((out.len()..out.len() + usize::from(spaced), prefix));
+                let point = Wrap {
+                    offset: out.len(),
+                    spaced,
+                    column: prefix,
+                    token: index,
+                };
+                if role.call_argument_tokens != 0 {
+                    while outer_arguments.last().is_some_and(|outer| {
+                        outer.token + roles[outer.token].call_argument_tokens <= index
+                    }) {
+                        outer_arguments.pop();
+                    }
+                    outer_arguments.push(point);
+                }
+                wrap = Some(point);
             }
             if spaced {
                 out.push(' ');
@@ -430,11 +487,35 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
         column += raw.chars().count();
         if column > LINE_WIDTH
             && !comment
-            && let Some((separator, prefix)) = wrap.take()
+            && let Some(point) = wrap.take()
         {
             let padding = INDENT.repeat(indent + 1);
-            column = padding.len() + column - prefix;
-            out.replace_range(separator, &format!("\n{padding}"));
+            // Prefer a complete enclosing argument when it fits on the continuation line.
+            let available = LINE_WIDTH.saturating_sub(padding.len());
+            let point = if roles[point.token].call_argument_tokens == 0 {
+                &point
+            } else {
+                outer_arguments
+                    .iter()
+                    .find(|outer| {
+                        let end = outer.token + roles[outer.token].call_argument_tokens;
+                        outer.token < point.token
+                            && index < end
+                            && flat_width(
+                                text,
+                                &tokens[outer.token..end],
+                                &roles[outer.token..end],
+                                available,
+                                false,
+                            )
+                            .is_some()
+                    })
+                    .unwrap_or(&point)
+            };
+            column = padding.len() + column - point.column;
+            let end = point.offset + usize::from(point.spaced);
+            out.replace_range(point.offset..end, &format!("\n{padding}"));
+            outer_arguments.clear();
         }
         if role.open {
             indent += 1;
@@ -457,8 +538,14 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
     out
 }
 
-/// Width of a chain printed on one line, or `None` when something in it forces a break.
-fn flat_width(text: &str, tokens: &[Token], roles: &[Role]) -> Option<usize> {
+/// Width on one line, if the tokens fit without a forced break.
+fn flat_width(
+    text: &str,
+    tokens: &[Token],
+    roles: &[Role],
+    available: usize,
+    chain: bool,
+) -> Option<usize> {
     let mut width = 0;
     let mut previous: Option<(TokenKind, Role)> = None;
     for (token, &role) in tokens.iter().zip(roles) {
@@ -468,6 +555,7 @@ fn flat_width(text: &str, tokens: &[Token], roles: &[Role]) -> Option<usize> {
             || (previous.is_some() && role.line_before)
             || role.line_after
             || role.open
+            || (token.kind == TokenKind::Semicolon && !role.inline_semicolon)
         {
             return None;
         }
@@ -477,12 +565,15 @@ fn flat_width(text: &str, tokens: &[Token], roles: &[Role]) -> Option<usize> {
         width += text[token.span.start as usize..token.span.end as usize]
             .chars()
             .count();
-        if role.chain_last {
-            return Some(width);
+        if width > available {
+            return None;
+        }
+        if chain && role.chain_last {
+            break;
         }
         previous = Some((token.kind, role));
     }
-    None
+    Some(width)
 }
 
 fn space(a: TokenKind, before: Role, b: TokenKind, role: Role) -> bool {
@@ -506,11 +597,11 @@ fn space(a: TokenKind, before: Role, b: TokenKind, role: Role) -> bool {
     if a == LBrace && b == RBrace {
         return false;
     }
-    if b == LBracket {
-        return role.labelled_list;
-    }
     if before.unary && a.is_punctuation() {
         return false;
+    }
+    if b == LBracket {
+        return role.list_literal;
     }
     if b == LParen {
         return !matches!(a, TokenKind::Ident | KwFn);

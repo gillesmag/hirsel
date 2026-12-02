@@ -218,7 +218,7 @@ pub fn u64_in(lo: u64, hi: u64) -> Gen[u64] {
     assert(lo <= hi)
     let distance = hi - lo
     make(fn(mut s: Source) -> u64 {
-        lo + edge_or_inclusive(mut s, distance,[0, distance, 0, distance])
+        lo + edge_or_inclusive(mut s, distance, [0, distance, 0, distance])
     }, show_unsigned)
 }
 
@@ -294,8 +294,8 @@ pub fn i64_in(lo: i64, hi: i64) -> Gen[i64] {
     } else {
         0
     }
-    let edges: Inline[u64, 4] =[zigzag_index(first, origin, left, right), zigzag_index(last, origin,
-        left, right), 0, minus_one]
+    let edges: Inline[u64, 4] = [zigzag_index(first, origin, left, right), zigzag_index(last,
+        origin, left, right), 0, minus_one]
     make(fn(mut s: Source) -> i64 {
         let index = edge_or_inclusive(mut s, last - first, edges)
         signed_value(zigzag(index, origin, left, right))
@@ -304,7 +304,7 @@ pub fn i64_in(lo: i64, hi: i64) -> Gen[i64] {
 
 pub fn u8_any() -> Gen[u8] noalloc {
     make(fn(mut s: Source) -> u8 {
-        int.narrow(edge_or_inclusive(mut s, 255,[0, 255, 0, 255]))
+        int.narrow(edge_or_inclusive(mut s, 255, [0, 255, 0, 255]))
     }, fn(value: u8, mut out: String) {
         string.push_u64(mut out, int.widen(value))
     })
@@ -1394,8 +1394,8 @@ fn search_labeled[T](c: Config, g: Gen[T], law: own fn(T) -> Result[(), String],
         } else {
             cases += 1
             if let Some(take info) = case_failure(c, value, law) {
-                let (take smallest, n) = shrink_case(c, g, law, index, counterexample(take s,
-                    take info, label), label)
+                let (take smallest, n) = shrink_case(c, g, law, index,
+                    counterexample(take s, take info, label), label)
                 return Falsified(found(c, g, index, cases, n, take smallest))
             }
         }
@@ -1481,8 +1481,8 @@ pub fn all[T](c: Config, g: Gen[T], law: own fn(T) -> Result[(), String]) -> All
                 } else {
                     run += 1
                     if let Some(take info) = case_failure(c, value, law) {
-                        return Falsified(found(c, g, index, run, 0, counterexample(take s,
-                            take info, None)))
+                        return Falsified(
+                            found(c, g, index, run, 0, counterexample(take s, take info, None)))
                     }
                 }
                 let Some(take next) = next_prefix(s.tape) else {
@@ -1595,8 +1595,8 @@ pub fn shrink_tasks_from[T: send](tasks: Tasks, cfg: Config, g: Gen[T], law: fn(
     let Some(take info) = task_failure(tasks, cfg, take value, index, law) else {
         fail("prop: starting tape does not fail")
     }
-    let (take smallest, n) = shrink_tasks_case(tasks, cfg, g, law, index, counterexample(take s,
-        take info, None), None)
+    let (take smallest, n) = shrink_tasks_case(tasks, cfg, g, law, index,
+        counterexample(take s, take info, None), None)
     found(cfg, g, index, 1, n, take smallest)
 }
 
@@ -1641,8 +1641,8 @@ fn search_tasks_labeled[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(tak
         } else {
             cases += 1
             if let Some(take info) = task_failure(tasks, c, take value, index, law) {
-                let (take smallest, n) = shrink_tasks_case(tasks, c, g, law, index, counterexample(
-                    take s, take info, label), label)
+                let (take smallest, n) = shrink_tasks_case(tasks, c, g, law, index,
+                    counterexample(take s, take info, label), label)
                 return Falsified(found(c, g, index, cases, n, take smallest))
             }
         }
@@ -1828,8 +1828,8 @@ pub fn check_corpus[T](e: Env, key: Corpus, c: Config, g: Gen[T], law: own fn(T)
     let Some(take info) = case_failure(cfg, value, law) else {
         corpus_stale()
     }
-    corpus_report(cfg, key, found(cfg, g, saved.index, 1, 0, counterexample(take s, take info,
-        key.label)))
+    corpus_report(cfg, key,
+        found(cfg, g, saved.index, 1, 0, counterexample(take s, take info, key.label)))
 }
 
 pub fn check_tasks_corpus[T: send](e: Env, tasks: Tasks, key: Corpus, c: Config, g: Gen[T], law: fn(
@@ -1848,6 +1848,6 @@ pub fn check_tasks_corpus[T: send](e: Env, tasks: Tasks, key: Corpus, c: Config,
     let Some(take info) = task_failure(tasks, cfg, take value, saved.index, law) else {
         corpus_stale()
     }
-    corpus_report(cfg, key, found(cfg, g, saved.index, 1, 0, counterexample(take s, take info,
-        key.label)))
+    corpus_report(cfg, key,
+        found(cfg, g, saved.index, 1, 0, counterexample(take s, take info, key.label)))
 }

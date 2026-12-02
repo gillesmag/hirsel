@@ -649,8 +649,8 @@ fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut o
     }
     if let Some(i) = find_key(f, old, a) {
         if f.cutovers[i].command != sent {
-            push_event(mut out, Placed(take old, PlaceRefused(
-                "a different cutover for this attempt")))
+            push_event(mut out,
+                Placed(take old, PlaceRefused("a different cutover for this attempt")))
         } else if let Some(r) = f.cutovers[i].reply {
             push_event(mut out, CutoverResult(take old, a, clone(r)))
         }
@@ -665,8 +665,8 @@ fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut o
         return
     }
     f.forwards += 1u64
-    list.push(mut f.cutovers, Held(key: CutoverKey(old: take old, attempt: a), command: take sent,
-        reply: None))
+    list.push(mut f.cutovers,
+        Held(key: CutoverKey(old: take old, attempt: a), command: take sent, reply: None))
 }
 
 // OLD answers the cutover it holds.

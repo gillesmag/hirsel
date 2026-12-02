@@ -106,7 +106,7 @@ fn formatter_editor_readiness() {
             ParseMode::Source,
         ),
         concat!(
-            "fn f() {\n    let a =[1, 2];\n    a[0]\n}\n\n",
+            "fn f() {\n    let a = [1, 2];\n    a[0]\n}\n\n",
             "/// g\nfn g() {\n    f(\n        [\n            // open\n",
             "            3, // entry\n        ], // close\n    )\n}\n// tail\n",
         ),
