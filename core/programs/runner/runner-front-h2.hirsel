@@ -114,12 +114,13 @@ pub type H2FrontConfig: key + send {
 
 const H2_DEFAULT_STREAMS_MAX: u64 = 32u64
 
-const H2_STREAM_OUT_MAX: u64 = 65536u64
+const H2_COMMIT_MAX: u64 = 16384u64 + 9u64
 
-// Keep the driver's active-stream allowance separate from its nested I/O reservations.
-const H2_DRIVER_WORK_BYTES: u64 = 409600u64
+const H2_PUMP_ROUND: u64 = 32u64
 
-const H2_READ_PERMITS: u64 = 2u64
+const H2_SHARED_KEY_BIT: u64 = 0x8000000000000000u64
+
+const H2_STOP_POLL_NS: u64 = 50000000u64
 
 const H2_TICK_NS: u64 = 1000000000u64
 
@@ -140,18 +141,12 @@ pub fn h2_front_defaults(max_concurrent_streams: u64) -> H2FrontConfig noalloc {
         read_chunk: 8192u64, out_max: 65536u64, inbox_cap: 64u64, grace_ms: 1000u64)
 }
 
-fn h2_reader_bytes(cfg: H2FrontConfig) -> u64 noalloc {
-    // The driver drops a chunk before returning its permit to the reader.
-    H2_READ_PERMITS * cfg.read_chunk
-}
-
-fn h2_driver_bytes(cfg: H2FrontConfig) -> u64 noalloc {
-    H2_DRIVER_WORK_BYTES + h2_reader_bytes(cfg)
-}
-
-/// The `h2.engine` limits for `cfg`: server-only (`local_streams_max = 0`).
+/// The `h2.engine` limits for `cfg`: server-only (`local_streams_max = 0`), negotiating
+/// 128-byte HPACK dynamic tables in each direction.
 pub fn h2_front_limits(cfg: H2FrontConfig) -> h2.Limits {
     let mut t = h2.tuning()
+    t.header_table_size = 128u64
+    t.encoder_table_max = 128u64
     t.initial_window_size = cfg.initial_window_size
     t.connection_window = cfg.connection_window
     t.max_header_list_size = cfg.max_header_list_size
@@ -160,19 +155,27 @@ pub fn h2_front_limits(cfg: H2FrontConfig) -> h2.Limits {
     h2.Limits(tuning: t, max_concurrent_streams: cfg.max_concurrent_streams)
 }
 
-/// Exact charge of `h2.engine.new(Server, h2_front_limits(cfg))` for an idle connection.
+/// Exact charge of `h2.engine.new(Server, h2_front_limits(cfg), pool)` for an idle connection.
 pub fn h2_idle_engine_bytes(cfg: H2FrontConfig) -> u64 {
     h2.engine.reservation(h2_front_limits(cfg))
 }
 
+fn h2_shared_key(id: u64) -> u64 noalloc {
+    id | H2_SHARED_KEY_BIT
+}
+
+fn h2_is_shared_key(key: u64) -> bool noalloc {
+    (key & H2_SHARED_KEY_BIT) != 0u64
+}
+
+fn h2_conn_id_from_key(key: u64) -> u64 noalloc {
+    key & (H2_SHARED_KEY_BIT - 1u64)
+}
+
 // ---------------------------------------------------------------------------------------
-// Front <-> HTTP/2 connection messages.
-type H2FrontInbox: send =
-    H2Chunk(Bytes)
-    | H2ReadEof
-    | H2ReadFailed(NetError)
-    | H2Written(Result[(), NetError])
-    | H2ReadOrder(u32, ClientReadOrder)
+// Front <-> HTTP/2 connection commands delivered through the owning FrontGroup's inbox.
+type H2FrontCmd: send =
+    H2ReadOrder(u32, ClientReadOrder)
     | H2WriteOrder(u32, ClientWriteOrder)
     | H2LegClosed(u32)
     | H2WorkDone(u32)
@@ -181,106 +184,10 @@ type H2FrontInbox: send =
 
 type H2RouteLeg: send {
     id: LegId,
+    conn: u64,
     stream: u32,
     opening: FrontHead,
-    inbox: Sender[H2FrontInbox],
-}
-
-type H2ConnectionJob: send {
-    binding: Option[EdgeBinding],
-    id: u64,
-    reader: ReadHalf,
-    writer: WriteHalf,
-    peer: Addr,
-    accepted: u64,
-    cfg: H2FrontConfig,
-    group_events: Option[Sender[FrontEvent]],
-    routing: Option[FrontRouting],
-    clock: Clock,
-    tasks: Tasks,
-    stop: Option[Receiver[u64]],
-    alt_svc: Option[EdgeAltSvc],
-}
-
-// ---------------------------------------------------------------------------------------
-// Slim reader and writer tasks for one HTTP/2 connection.
-type H2ReadJob: send {
-    reader: ReadHalf,
-    chunk: u64,
-    inbox: Sender[H2FrontInbox],
-    permits: Receiver[()],
-}
-
-type H2WritePacket: send {
-    data: Bytes,
-    until: Until,
-}
-
-type H2WriteJob: send {
-    writer: WriteHalf,
-    inbox: Sender[H2FrontInbox],
-    packets: Receiver[H2WritePacket],
-}
-
-fn h2_read_loop(take job: H2ReadJob) waits {
-    let H2ReadJob(reader: take source, chunk, inbox: take inbox, permits: take permits) = take job
-    let mut input = take source
-    while let Ok(()) = channel.receive(permits) {
-        match host.recv_ready(mut input, Never) {
-            Ok(()) => (),
-            Error(Aborted) => return,
-            Error(e) => {
-                let _ = channel.send(inbox, H2ReadFailed(e))
-                return
-            },
-        }
-        let mut data: Bytes = list.with_capacity(chunk)
-        match host.recv_bounded(mut input, mut data, chunk, Never) {
-            Ok(0u64) => {
-                let _ = channel.send(inbox, H2ReadEof)
-                return
-            },
-            Ok(_) => if let Error(_) = channel.send(inbox, H2Chunk(take data)) {
-                return
-            },
-            Error(Aborted) => return,
-            Error(e) => {
-                let _ = channel.send(inbox, H2ReadFailed(e))
-                return
-            },
-        }
-    }
-}
-
-fn h2_write_all(mut output: WriteHalf, data: Bytes, until: Until) -> Result[(), NetError] waits {
-    let end = list.len(data)
-    let mut at = 0u64
-    while at < end {
-        match host.send_pair(mut output, list.slice(data, at, end), b"", until) {
-            Ok(n) if n > 0u64 => {
-                at += n
-            },
-            Ok(_) => return Error(Reset),
-            Error(e) => return Error(e),
-        }
-    }
-    Ok(())
-}
-
-fn h2_write_loop(take job: H2WriteJob) waits {
-    let H2WriteJob(writer: take sink, inbox: take inbox, packets: take packets) = take job
-    let mut output = take sink
-    while let Ok(H2WritePacket(data: take b, until)) = channel.receive(packets) {
-        match h2_write_all(mut output, b, until) {
-            Ok(()) => {
-                let _ = channel.try_send(inbox, H2Written(Ok(())))
-            },
-            Error(e) => {
-                let _ = channel.try_send(inbox, H2Written(Error(e)))
-                return
-            },
-        }
-    }
+    owner: Sender[FrontEvent],
 }
 
 // ---------------------------------------------------------------------------------------
@@ -510,8 +417,27 @@ fn h2_status_fields(status: u16, content_type: Option[Bytes], body_len: u64, ret
 }
 
 // ---------------------------------------------------------------------------------------
-// Per-stream state inside one HTTP/2 connection driver.
+// Per-stream state inside one HTTP/2 connection (runs inside the owning FrontGroup).
 type H2StreamState: key = StreamResolving | StreamActive | StreamAborted | StreamDirect
+
+type H2RespHead {
+    head: std.http1.Head,
+    cursor: std.http1.Cursor,
+}
+
+type H2StreamReceipt {
+    body_end: u64,
+    session: u64,
+    count: u64,
+    port: Sender[FrontEvent],
+}
+
+type H2WriteReceipt {
+    out_end: u64,
+    session: u64,
+    count: u64,
+    port: Sender[FrontEvent],
+}
 
 type H2Stream {
     policy: Option[EdgeRequestPolicy],
@@ -535,43 +461,43 @@ type H2Stream {
     // Prefix stripped for `/place/<key>/...` routes; saved while StreamResolving.
     place_prefix: u64,
     opening: Option[FrontHead],
-    // HTTP/1.1 response parser from Place.
+    // HTTP/1.1 response parser from Place; boxed head/cursor freed as soon as resp_head_done.
     resp_head_done: bool,
     resp_headers_sent: bool,
     resp_buf: Bytes,
-    resp_head: std.http1.Head,
-    resp_cursor: std.http1.Cursor,
+    resp_head: Option[Box[H2RespHead]],
     resp_decoder: std.http.Decoder,
     resp_body_done: bool,
     gzip_wanted: bool,
     gzip: Option[Box[FrontGzip]],
     // Decoded response body bytes waiting for H2 send window / out buffer.
     send_buf: Bytes,
-    // Held Written(session, count) when send_buf exceeded H2_STREAM_OUT_MAX.
-    pending_written: Option[(u64, u64)],
+    body_queued: u64,
+    body_sent: u64,
+    receipts: Deque[H2StreamReceipt],
     // Place signaled LegDone or LegClosed.
     place_done: bool,
 }
 
 type H2StopPhase: key = NotStopping | DrainingPhase1(u64, u64) | DrainingPhase2(u64)
 
-type H2FrontMachine {
+type H2FrontConn {
     binding: Option[EdgeBinding],
+    lease: Option[EdgeLease],
     cfg: H2FrontConfig,
     c: h2.engine.Connection,
     out: Bytes,
-    flight: bool,
+    out_written: u64,
+    plain_writer: bool,
+    write_blocked: bool,
+    queued: bool,
+    receipts: Deque[H2WriteReceipt],
     streams: Map[u32, H2Stream],
     stream_order: List[u32],
     next_serial: u64,
     connection_id: u64,
     peer: Addr,
-    group_events: Option[Sender[FrontEvent]],
-    routing: Option[FrontRouting],
-    inbox: Sender[H2FrontInbox],
-    read_permits: Sender[()],
-    clock: Clock,
-    tasks: Tasks,
+    stop: Option[Receiver[u64]],
     tick_at: u64,
     settings_at: u64,
     stop_phase: H2StopPhase,
@@ -579,62 +505,109 @@ type H2FrontMachine {
     eof: bool,
 }
 
-const H2_STOP_PING_BYTES: Inline[u8, 8] = [0x68u8, 0x32u8, 0x73u8, 0x74u8, 0x6fu8, 0x70u8, 0x00u8,
+type H2FrontPool {
+    cfg: H2FrontConfig,
+    pool: h2.engine.StreamPool,
+    scratch: h2.engine.Scratch,
+    conns: Map[u64, H2FrontConn],
+    ready: Deque[u64],
+    next_deadline: u64,
+}
+
+const H2_STOP_PING_BYTES: Inline[u8, 8] =[0x68u8, 0x32u8, 0x73u8, 0x74u8, 0x6fu8, 0x70u8, 0x00u8,
     0x01u8]
 
-fn h2_remove_stream_order(mut m: H2FrontMachine, stream_id: u32) {
-    h2.engine.unschedule_stream(mut m.c, stream_id)
-    let n = list.len(m.stream_order)
+fn h2_front_pool_new(sockets_max: u64) -> Result[H2FrontPool, NetError] {
+    let cap = order.min(order.max(sockets_max, 1u64), H2_DEFAULT_STREAMS_MAX)
+    let cfg = h2_front_defaults(cap)
+    let limits = h2_front_limits(cfg)
+    let pool_slots = order.max(sockets_max, cap)
+    let Ok(take pool) = h2.engine.stream_pool(pool_slots, pool_slots) else {
+        return Error(Reset)
+    }
+    let Ok(take scratch) = h2.engine.scratch(limits) else {
+        return Error(Reset)
+    }
+    Ok(H2FrontPool(cfg, pool: take pool, scratch: take scratch, conns: map.new(),
+        ready: deque.new(), next_deadline: H2_NEVER_NS))
+}
+
+fn h2_enqueue_ready(mut h2p: H2FrontPool, id: u64) {
+    let queued = map.update(mut h2p.conns, id, scoped fn(mut conn: H2FrontConn) -> bool {
+        if conn.queued {
+            return false
+        }
+        conn.queued = true
+        true
+    })
+    if queued == Some(true) {
+        deque.push_back(mut h2p.ready, id)
+    }
+}
+
+fn h2_remove_stream_order(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, stream_id: u32) {
+    h2.engine.unschedule_stream(mut conn.c, mut pool, stream_id)
+    let n = list.len(conn.stream_order)
     for i in 0u64 .. n {
-        if m.stream_order[i] == stream_id {
-            let _ = list.swap_remove(mut m.stream_order, i)
+        if conn.stream_order[i] == stream_id {
+            let _ = list.swap_remove(mut conn.stream_order, i)
             return
         }
     }
 }
 
-fn h2_release_work(mut m: H2FrontMachine, sid: u32) {
-    h2_stop_upload(mut m, sid)
-    h2_remove_stream_order(mut m, sid)
-    let _ = h2.engine.release_stream(mut m.c, sid)
+// A final response may precede the end of the upload (RFC 9113 §8.1).
+fn h2_stop_upload(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, sid: u32) {
+    if h2.engine.state(conn.c, pool, sid) == HalfClosedLocal {
+        let _ = h2.engine.reset(mut conn.c, mut pool, sid, NoError, mut conn.out)
+    }
 }
 
-fn h2_retire_stream(mut m: H2FrontMachine, stream_id: u32) {
-    let _ = map.remove(mut m.streams, stream_id)
-    h2_release_work(mut m, stream_id)
+fn h2_release_work(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, sid: u32) {
+    h2_stop_upload(mut conn, mut pool, sid)
+    h2_remove_stream_order(mut conn, mut pool, sid)
+    let _ = h2.engine.release_stream(mut conn.c, mut pool, sid)
 }
 
-fn h2_send_direct_reply(mut m: H2FrontMachine, stream_id: u32, status: u16, content_type: Option[
-    Bytes], body: Bytes, retry_after: Option[Bytes]) {
+fn h2_retire_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, stream_id: u32) {
+    let _ = map.remove(mut conn.streams, stream_id)
+    h2_release_work(mut conn, mut pool, stream_id)
+}
+
+fn h2_send_direct_reply(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
+    mut scratch: h2.engine.Scratch, stream_id: u32, status: u16, content_type: Option[Bytes],
+    body: Bytes, retry_after: Option[Bytes]) {
     let end_stream = list.len(body) == 0u64
     let Ok(fields) = h2_status_fields(status, content_type, list.len(body), retry_after) else {
-        let _ = h2.engine.reset(mut m.c, stream_id, Internal, mut m.out)
-        h2_retire_stream(mut m, stream_id)
+        let _ = h2.engine.reset(mut conn.c, mut pool, stream_id, Internal, mut conn.out)
+        h2_retire_stream(mut conn, mut pool, stream_id)
         return
     }
-    if let Error(_) = h2.engine.send_headers(mut m.c, stream_id, fields, end_stream, mut m.out) {
-        h2_retire_stream(mut m, stream_id)
+    if let Error(_) = h2.engine.send_headers(mut conn.c, mut pool, stream_id, fields, end_stream,
+        mut scratch, mut conn.out) {
+        h2_retire_stream(mut conn, mut pool, stream_id)
         return
     }
     if end_stream {
-        h2_retire_stream(mut m, stream_id)
+        h2_retire_stream(mut conn, mut pool, stream_id)
         return
     }
-    if let Some(take held) = map.remove(mut m.streams, stream_id) {
+    if let Some(take held) = map.remove(mut conn.streams, stream_id) {
         let mut s = take held
         s.state = StreamDirect
         s.resp_headers_sent = true
         s.resp_head_done = true
+        s.resp_head = None
         s.resp_body_done = true
         s.place_done = true
         s.send_buf = clone(body)
-        map.insert(mut m.streams, stream_id, take s)
+        map.insert(mut conn.streams, stream_id, take s)
     }
 }
 
 // Forward queued HTTP/1.1 request head and body bytes to the serving FrontGroup as
 // `ReadCredit` allows, crediting H2 receive windows only as body bytes are forwarded.
-fn h2_flush_req_bytes(mut m: H2FrontMachine, mut s: H2Stream) waits {
+fn h2_flush_req_bytes(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, mut s: H2Stream) {
     let Some(session) = s.session else {
         return
     }
@@ -649,7 +622,7 @@ fn h2_flush_req_bytes(mut m: H2FrontMachine, mut s: H2Stream) waits {
             let part: Bytes = clone(list.slice(s.req_head, 0u64, take_n))
             list.drop_prefix(mut s.req_head, take_n)
             s.read_credit -= take_n
-            let _ = channel.send(to, ReadPart(session, take part))
+            let _ = channel.try_send(to, ReadPart(session, take part))
             continue
         }
         let body_len = list.len(s.req_body)
@@ -662,14 +635,14 @@ fn h2_flush_req_bytes(mut m: H2FrontMachine, mut s: H2Stream) waits {
                 let credit = order.min(take_n, s.req_unconsumed)
                 if credit > 0u64 {
                     s.req_unconsumed -= credit
-                    h2.engine.consumed(mut m.c, s.id, credit, mut m.out)
+                    h2.engine.consumed(mut conn.c, mut pool, s.id, credit)
                 }
             } else if list.len(s.req_body) == 0u64 && s.req_unconsumed > 0u64 {
                 let credit = s.req_unconsumed
                 s.req_unconsumed = 0u64
-                h2.engine.consumed(mut m.c, s.id, credit, mut m.out)
+                h2.engine.consumed(mut conn.c, mut pool, s.id, credit)
             }
-            let _ = channel.send(to, ReadPart(session, take part))
+            let _ = channel.try_send(to, ReadPart(session, take part))
             continue
         }
         break
@@ -677,50 +650,68 @@ fn h2_flush_req_bytes(mut m: H2FrontMachine, mut s: H2Stream) waits {
 }
 
 type H2ResolveJob: send {
+    conn_id: u64,
     stream_id: u32,
     key: Bytes,
     routing: Option[FrontRouting],
     clock: Clock,
     timeout_ms: u64,
-    inbox: Sender[H2FrontInbox],
+    owner: Sender[FrontEvent],
 }
 
 fn h2_resolve_place_task(take job: H2ResolveJob) waits {
-    let H2ResolveJob(stream_id, key: take key, routing: take routing, clock, timeout_ms,
-        inbox: take inbox) = take job
+    let H2ResolveJob(conn_id, stream_id, key: take key, routing: take routing, clock, timeout_ms,
+        owner: take owner) = take job
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), timeout_ms))
     let (origin, take answer) = resolve_front_place(routing, take key, None, until)
-    let _ = channel.send(inbox, H2PlaceFound(stream_id, origin, take answer))
+    let _ = channel.send(owner, H2Cmd(conn_id, H2PlaceFound(stream_id, origin, take answer)))
 }
 
-fn h2_select_request(m: H2FrontMachine, mut req: H2ParsedRequest) -> Result[Option[
-    EdgeRequestPolicy], u16] waits {
-    let Some(b) = view m.binding else {
+fn h2_select_request(conn: H2FrontConn, clock: Clock, routing: Option[FrontRouting],
+    mut req: H2ParsedRequest) -> Result[Option[EdgeRequestPolicy], u16] waits {
+    let Some(b) = view conn.binding else {
         return Ok(None)
     }
     let mut head = std.http1.head()
     if std.http1.request(req.http1_head, mut head) != Complete {
         return Error(400u16)
     }
-    let selected = edge_request_policy(b, req.http1_head, head, m.peer, m.clock, m.routing)?
+    let selected = edge_request_policy(b, req.http1_head, head, conn.peer, clock, routing)?
     if !edge_request_headers(mut req.http1_head, mut head, selected) {
         return Error(400u16)
     }
     Ok(Some(take selected))
 }
 
-fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits {
-    let decoded = h2_build_http1_request(h2.engine.fields(m.c), end_stream)
+fn h2_new_stream(take policy: Option[EdgeRequestPolicy], id: u32, state: H2StreamState,
+    is_head: bool, chunked_req: bool, req_ended: bool, take req_head: Bytes, leg_id: LegId,
+    take port: Option[Sender[FrontEvent]], place_prefix: u64, take opening: Option[FrontHead],
+    gzip_wanted: bool, place_done: bool) -> H2Stream {
+    let empty_head = std.http1.head()
+    H2Stream(policy: take policy, received: 0u64, id, state, is_head, chunked_req, req_ended,
+        req_head: take req_head, req_body: list.new(), req_unconsumed: 0u64, leg_id, session: None,
+        read_credit: 0u64, port: take port, place_prefix, opening: take opening,
+        resp_head_done: false, resp_headers_sent: false, resp_buf: list.new(), resp_head: None,
+        resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
+        resp_body_done: false, gzip_wanted, gzip: None, send_buf: list.new(), body_queued: 0u64,
+        body_sent: 0u64, receipts: deque.new(), place_done)
+}
+
+fn h2_open_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
+    mut scratch: h2.engine.Scratch, group_events: Sender[FrontEvent], routing: Option[FrontRouting],
+    clock: Clock, tasks: Tasks, stream_id: u32, end_stream: bool) waits {
+    let decoded = h2_build_http1_request(h2.engine.scratch_fields(scratch), end_stream)
     let mut req = match take decoded {
         Ok(take req) => take req,
         Error(status) => {
-            h2_send_direct_reply(mut m, stream_id, status, None, b"", None)
+            h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, status, None, b"",
+                None)
             return
         },
     }
-    let mut source_peer = m.peer
+    let mut source_peer = conn.peer
     let mut policy: Option[EdgeRequestPolicy] = None
-    let selected = h2_select_request(m, mut req)
+    let selected = h2_select_request(conn, clock, routing, mut req)
     match take selected {
         Ok(Some(take accepted_policy)) => {
             source_peer = accepted_policy.peer
@@ -733,96 +724,64 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
             } else {
                 None
             }
-            h2_send_direct_reply(mut m, stream_id, status, None, b"", retry)
+            h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, status, None, b"",
+                retry)
             return
         },
     }
     let H2ParsedRequest(trace, method: take method, path: take path, authority: _, accept_events,
         priority_header: take priority_header, has_content_length, gzip,
         http1_head: take http1_head) = take req
-    // The engine took the stream's priority from its Priority header onto the RFC 9218
-    // default, or from a PRIORITY_UPDATE sent before HEADERS (RFC 9218 §7.1), which wins.
-    // Only the former is replaced by the route default overridden by the header.
     let from_header = match priority_header {
         Some(hdr) => h2.absprio.parse_onto(hdr, h2.absprio.default()),
         None => h2.absprio.default(),
     }
-    if h2.engine.stream_priority(m.c, stream_id) == from_header {
-        h2.engine.set_priority(mut m.c, stream_id,
-            front_route_priority(method, path, accept_events, priority_header))
+    if h2.engine.stream_priority(conn.c, pool, stream_id) == from_header {
+        h2.engine.set_priority(mut conn.c, mut pool, stream_id, front_route_priority(method, path,
+            accept_events, priority_header))
     }
     let is_head = method == b"HEAD"
     let chunked_req = !end_stream && !has_content_length
-    let accepted = host.mono_ns(m.clock)
-    m.next_serial += 1u64
-    let serial = m.next_serial
-    let empty_head = std.http1.head()
+    let accepted = host.mono_ns(clock)
+    conn.next_serial += 1u64
+    let serial = conn.next_serial
     match edge_front_target(policy, path) {
         ChallengeTarget(take token) => {
-            let dummy = H2Stream(policy: take policy, received: 0u64, id: stream_id,
-                state: StreamDirect, is_head, chunked_req, req_ended: end_stream,
-                req_head: list.new(), req_body: list.new(), req_unconsumed: 0u64, leg_id: (0u64,
-                m.connection_id, serial), session: None, read_credit: 0u64, port: None,
-                place_prefix: 0u64, opening: None, resp_head_done: false, resp_headers_sent: false,
-                resp_buf: list.new(), resp_head: empty_head,
-                resp_cursor: std.http1.response_cursor(),
-                resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
-                resp_body_done: false, gzip_wanted: false, gzip: None, send_buf: list.new(),
-                pending_written: None, place_done: true)
-            map.insert(mut m.streams, stream_id, take dummy)
-            list.push(mut m.stream_order, stream_id)
-            match resolve_challenge(m.routing, take token) {
-                Some(take answer) => h2_send_direct_reply(mut m, stream_id, 200u16,
-                    Some(b"application/octet-stream"), answer, None),
-                None => h2_send_direct_reply(mut m, stream_id, 404u16, None, b"", None),
+            let dummy = h2_new_stream(take policy, stream_id, StreamDirect, is_head, chunked_req,
+                end_stream, list.new(), (0u64, conn.connection_id, serial), None, 0u64, None, false,
+                true)
+            map.insert(mut conn.streams, stream_id, take dummy)
+            list.push(mut conn.stream_order, stream_id)
+            match resolve_challenge(routing, take token) {
+                Some(take answer) => h2_send_direct_reply(mut conn, mut pool, mut scratch,
+                    stream_id, 200u16, Some(b"application/octet-stream"), answer, None),
+                None => h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, 404u16,
+                    None, b"", None),
             }
         },
         NoPlaceTarget => {
-            let dummy = H2Stream(policy: take policy, received: 0u64, id: stream_id,
-                state: StreamDirect, is_head, chunked_req, req_ended: end_stream,
-                req_head: list.new(), req_body: list.new(), req_unconsumed: 0u64, leg_id: (0u64,
-                m.connection_id, serial), session: None, read_credit: 0u64, port: None,
-                place_prefix: 0u64, opening: None, resp_head_done: false, resp_headers_sent: false,
-                resp_buf: list.new(), resp_head: empty_head,
-                resp_cursor: std.http1.response_cursor(),
-                resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
-                resp_body_done: false, gzip_wanted: false, gzip: None, send_buf: list.new(),
-                pending_written: None, place_done: true)
-            map.insert(mut m.streams, stream_id, take dummy)
-            list.push(mut m.stream_order, stream_id)
-            h2_send_direct_reply(mut m, stream_id, 404u16, Some(b"application/json"),
-                b"{\"refused\":\"place_unknown\"}", None)
+            let dummy = h2_new_stream(take policy, stream_id, StreamDirect, is_head, chunked_req,
+                end_stream, list.new(), (0u64, conn.connection_id, serial), None, 0u64, None, false,
+                true)
+            map.insert(mut conn.streams, stream_id, take dummy)
+            list.push(mut conn.stream_order, stream_id)
+            h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, 404u16, Some(
+                b"application/json"), b"{\"refused\":\"place_unknown\"}", None)
         },
         OwnTarget => {
-            let group_port: Option[Sender[FrontEvent]] = match view m.group_events {
-                Some(held) => Some(channel.sender(held)),
-                None => None,
-            }
-            let Some(take to_group) = take group_port else {
-                h2_send_direct_reply(mut m, stream_id, 503u16, Some(b"application/json"),
-                    b"{\"refused\":\"place_stopped\"}", Some(b"1"))
-                return
-            }
-            let leg_id: LegId = (0u64, m.connection_id, serial)
+            let leg_id: LegId = (0u64, conn.connection_id, serial)
             let opening = FrontHead(peer: host_front_peer(source_peer), method: take method,
                 uri: take path, route_key: None, accepted, trace, caller: None)
-            let s = H2Stream(policy: take policy, received: 0u64, id: stream_id,
-                state: StreamActive, is_head, chunked_req, req_ended: end_stream,
-                req_head: take http1_head, req_body: list.new(), req_unconsumed: 0u64, leg_id,
-                session: None, read_credit: 0u64, port: Some(channel.sender(to_group)),
-                place_prefix: 0u64, opening: None, resp_head_done: false, resp_headers_sent: false,
-                resp_buf: list.new(), resp_head: empty_head,
-                resp_cursor: std.http1.response_cursor(),
-                resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
-                resp_body_done: false, gzip_wanted: gzip, gzip: None, send_buf: list.new(),
-                pending_written: None, place_done: false)
-            map.insert(mut m.streams, stream_id, take s)
-            list.push(mut m.stream_order, stream_id)
-            let leg = H2RouteLeg(id: leg_id, stream: stream_id, opening: take opening,
-                inbox: channel.sender(m.inbox))
-            if let Error(_) = channel.send(to_group, H2LegOpen(take leg)) {
-                h2_send_direct_reply(mut m, stream_id, 503u16, Some(b"application/json"),
-                    b"{\"refused\":\"place_stopped\"}", Some(b"1"))
+            let s = h2_new_stream(take policy, stream_id, StreamActive, is_head, chunked_req,
+                end_stream, take http1_head, leg_id, Some(channel.sender(group_events)), 0u64, None,
+                gzip, false)
+            map.insert(mut conn.streams, stream_id, take s)
+            list.push(mut conn.stream_order, stream_id)
+            let leg = H2RouteLeg(id: leg_id, conn: conn.connection_id, stream: stream_id,
+                opening: take opening, owner: channel.sender(group_events))
+            if let Error(_) = channel.try_send(group_events, H2LegOpen(take leg)) {
+                h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, 503u16, None, b"",
+                    Some(b"1"))
             }
         },
         PlaceTarget(take key, prefix) => {
@@ -832,57 +791,53 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
                 let at = list.len(method) + 1u64
                 let mut rewritten: Bytes = list.with_capacity(list.len(stripped_head) - prefix)
                 list.append(mut rewritten, list.slice(stripped_head, 0u64, at))
-                list.append(mut rewritten,
-                    list.slice(stripped_head, at + prefix, list.len(stripped_head)))
+                list.append(mut rewritten, list.slice(stripped_head, at + prefix, list.len(
+                    stripped_head)))
                 stripped_head = take rewritten
             }
             let opening = FrontHead(peer: host_front_peer(source_peer), method: take method,
                 uri: take stripped_uri, route_key: None, accepted, trace, caller: None)
-            let leg_id: LegId = (0u64, m.connection_id, serial)
-            let s = H2Stream(policy: take policy, received: 0u64, id: stream_id,
-                state: StreamResolving, is_head, chunked_req, req_ended: end_stream,
-                req_head: take stripped_head, req_body: list.new(), req_unconsumed: 0u64, leg_id,
-                session: None, read_credit: 0u64, port: None, place_prefix: prefix,
-                opening: Some(take opening), resp_head_done: false, resp_headers_sent: false,
-                resp_buf: list.new(), resp_head: empty_head,
-                resp_cursor: std.http1.response_cursor(),
-                resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
-                resp_body_done: false, gzip_wanted: gzip, gzip: None, send_buf: list.new(),
-                pending_written: None, place_done: false)
-            map.insert(mut m.streams, stream_id, take s)
-            list.push(mut m.stream_order, stream_id)
-            let job = H2ResolveJob(stream_id, key: take key, routing: share_front_routing(
-                m.routing), clock: m.clock, timeout_ms: 5000u64, inbox: channel.sender(m.inbox))
-            if let Error(_) = task.try_spawn(m.tasks, bytes 65536u64, take job,
+            let leg_id: LegId = (0u64, conn.connection_id, serial)
+            let s = h2_new_stream(take policy, stream_id, StreamResolving, is_head, chunked_req,
+                end_stream, take stripped_head, leg_id, None, prefix, Some(take opening), gzip,
+                false)
+            map.insert(mut conn.streams, stream_id, take s)
+            list.push(mut conn.stream_order, stream_id)
+            let job = H2ResolveJob(conn_id: conn.connection_id, stream_id, key: take key,
+                routing: share_front_routing(routing), clock, timeout_ms: 5000u64,
+                owner: channel.sender(group_events))
+            if let Error(_) = task.try_spawn(tasks, bytes 65536u64, take job,
                 h2_resolve_place_task) {
-                h2_send_direct_reply(mut m, stream_id, 503u16, Some(b"application/json"),
-                    b"{\"refused\":\"place_stopped\"}", Some(b"1"))
+                h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, 503u16, None, b"",
+                    Some(b"1"))
             }
         },
     }
 }
 
-fn h2_on_wire_reset(mut m: H2FrontMachine, stream_id: u32) waits {
-    let Some(take held) = map.remove(mut m.streams, stream_id) else {
+fn h2_on_wire_reset(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, group_events: Sender[
+    FrontEvent], stream_id: u32) {
+    let Some(take held) = map.remove(mut conn.streams, stream_id) else {
         return
     }
     let mut s = take held
     if s.req_unconsumed > 0u64 {
-        h2.engine.consumed(mut m.c, stream_id, s.req_unconsumed, mut m.out)
+        h2.engine.consumed(mut conn.c, mut pool, stream_id, s.req_unconsumed)
         s.req_unconsumed = 0u64
     }
     if s.state == StreamDirect {
-        h2_release_work(mut m, stream_id)
+        h2_release_work(mut conn, mut pool, stream_id)
         return
     }
     if s.state == StreamAborted {
-        map.insert(mut m.streams, stream_id, take s)
+        map.insert(mut conn.streams, stream_id, take s)
         return
     }
     // A4: the wire reset keeps the stream's credit until its work is released.
     let was_active = s.state == StreamActive
     s.state = StreamAborted
     s.gzip = None
+    s.resp_head = None
     list.clear(mut s.req_head)
     list.clear(mut s.req_body)
     list.clear(mut s.resp_buf)
@@ -894,34 +849,53 @@ fn h2_on_wire_reset(mut m: H2FrontMachine, stream_id: u32) waits {
     }
     if was_active {
         if let Some(take port) = take target_port {
-            map.insert(mut m.streams, stream_id, take s)
-            if let Error(_) = channel.send(port,
-                H2LegAbort(leg_id, stream_id, channel.sender(m.inbox))) {
-                h2_retire_stream(mut m, stream_id)
+            map.insert(mut conn.streams, stream_id, take s)
+            if let Error(_) = channel.try_send(port, H2LegAbort(leg_id, conn.connection_id,
+                stream_id, channel.sender(group_events))) {
+                h2_retire_stream(mut conn, mut pool, stream_id)
             }
             return
         }
     }
     // StreamResolving (not yet dispatched to any Place): no handler started, release now.
-    h2_retire_stream(mut m, stream_id)
+    h2_retire_stream(mut conn, mut pool, stream_id)
 }
 
-fn h2_on_engine_event(mut m: H2FrontMachine, ev: h2.engine.Event, chunk: Bytes) waits {
+fn h2_refuse_body(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
+    mut scratch: h2.engine.Scratch, group_events: Sender[FrontEvent], sid: u32, status: u16) {
+    let started = match map.get(conn.streams, sid) {
+        Some(s) => s.resp_headers_sent,
+        None => return,
+    }
+    if started {
+        let _ = h2.engine.reset(mut conn.c, mut pool, sid, Cancel, mut conn.out)
+    } else if let Ok(fields) = h2_status_fields(status, None, 0u64, None) {
+        let _ = h2.engine.send_headers(mut conn.c, mut pool, sid, fields, true, mut scratch,
+            mut conn.out)
+        h2_stop_upload(mut conn, mut pool, sid)
+    }
+    h2_on_wire_reset(mut conn, mut pool, group_events, sid)
+}
+
+fn h2_on_engine_event(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
+    mut scratch: h2.engine.Scratch, group_events: Sender[FrontEvent], routing: Option[FrontRouting],
+    clock: Clock, tasks: Tasks, ev: h2.engine.Event, chunk: Bytes) waits {
     match ev {
-        Head(stream, end_stream) => h2_open_stream(mut m, stream, end_stream),
+        Head(stream, end_stream) => h2_open_stream(mut conn, mut pool, mut scratch, group_events,
+            routing, clock, tasks, stream, end_stream),
         Data(stream, lo, hi, end_stream) => {
-            let Some(take held) = map.remove(mut m.streams, stream) else {
+            let Some(take held) = map.remove(mut conn.streams, stream) else {
                 if hi > lo {
-                    h2.engine.consumed(mut m.c, stream, hi - lo, mut m.out)
+                    h2.engine.consumed(mut conn.c, mut pool, stream, hi - lo)
                 }
                 return
             }
             let mut s = take held
             if s.state == StreamAborted || s.state == StreamDirect {
                 if hi > lo {
-                    h2.engine.consumed(mut m.c, stream, hi - lo, mut m.out)
+                    h2.engine.consumed(mut conn.c, mut pool, stream, hi - lo)
                 }
-                map.insert(mut m.streams, stream, take s)
+                map.insert(mut conn.streams, stream, take s)
                 return
             }
             let maximum = match s.policy {
@@ -929,9 +903,9 @@ fn h2_on_engine_event(mut m: H2FrontMachine, ev: h2.engine.Event, chunk: Bytes) 
                 _ => 0xffffffffffffffffu64,
             }
             if hi - lo > maximum - s.received {
-                h2.engine.consumed(mut m.c, stream, hi - lo, mut m.out)
-                map.insert(mut m.streams, stream, take s)
-                h2_refuse_body(mut m, stream, 413u16)
+                h2.engine.consumed(mut conn.c, mut pool, stream, hi - lo)
+                map.insert(mut conn.streams, stream, take s)
+                h2_refuse_body(mut conn, mut pool, mut scratch, group_events, stream, 413u16)
                 return
             }
             s.received += hi - lo
@@ -950,11 +924,11 @@ fn h2_on_engine_event(mut m: H2FrontMachine, ev: h2.engine.Event, chunk: Bytes) 
                 }
                 s.req_ended = true
             }
-            h2_flush_req_bytes(mut m, mut s)
-            map.insert(mut m.streams, stream, take s)
+            h2_flush_req_bytes(mut conn, mut pool, mut s)
+            map.insert(mut conn.streams, stream, take s)
         },
         Trailers(stream) => {
-            let Some(take held) = map.remove(mut m.streams, stream) else {
+            let Some(take held) = map.remove(mut conn.streams, stream) else {
                 return
             }
             let mut s = take held
@@ -963,17 +937,17 @@ fn h2_on_engine_event(mut m: H2FrontMachine, ev: h2.engine.Event, chunk: Bytes) 
                     list.append(mut s.req_body, b"0\r\n\r\n")
                 }
                 s.req_ended = true
-                h2_flush_req_bytes(mut m, mut s)
+                h2_flush_req_bytes(mut conn, mut pool, mut s)
             }
-            map.insert(mut m.streams, stream, take s)
+            map.insert(mut conn.streams, stream, take s)
         },
-        PeerReset(stream, ..) => h2_on_wire_reset(mut m, stream),
-        StreamError(stream, ..) => h2_on_wire_reset(mut m, stream),
+        PeerReset(stream, ..) => h2_on_wire_reset(mut conn, mut pool, group_events, stream),
+        StreamError(stream, ..) => h2_on_wire_reset(mut conn, mut pool, group_events, stream),
         Pong(ping_data) => {
             // The engine ran finish_goaway on this ACK; phase 2 holds until D.
-            if let DrainingPhase1(_, hard) = m.stop_phase {
+            if let DrainingPhase1(_, hard) = conn.stop_phase {
                 if ping_data == H2_STOP_PING_BYTES {
-                    m.stop_phase = DrainingPhase2(hard)
+                    conn.stop_phase = DrainingPhase2(hard)
                 }
             }
         },
@@ -981,22 +955,23 @@ fn h2_on_engine_event(mut m: H2FrontMachine, ev: h2.engine.Event, chunk: Bytes) 
     }
 }
 
-fn h2_feed_chunk(mut m: H2FrontMachine, chunk: Bytes) -> bool waits {
+fn h2_feed_chunk(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
+    mut scratch: h2.engine.Scratch, group_events: Sender[FrontEvent], routing: Option[FrontRouting],
+    clock: Clock, tasks: Tasks, chunk: Bytes) -> bool waits {
     let mut at = 0u64
     loop {
-        match h2.engine.receive(mut m.c, chunk, mut at, mut m.out) {
+        match h2.engine.receive(mut conn.c, mut pool, chunk, mut at, mut scratch, mut conn.out) {
             Ok(NeedMore) => return true,
-            Ok(ev) => h2_on_engine_event(mut m, ev, chunk),
+            Ok(ev) => h2_on_engine_event(mut conn, mut pool, mut scratch, group_events, routing,
+                clock, tasks, ev, chunk),
             Error(_) => return false,
         }
     }
 }
 
-// Feed HTTP/1.1 response bytes from the Place into `s`'s response head/body decoder and
-// emit H2 HEADERS + queued DATA payload. Returns false when the stream must be reset.
-fn h2_has_gzip(m: H2FrontMachine) -> bool noalloc {
-    for sid in m.stream_order {
-        if let Some(stream) = map.get(m.streams, sid) {
+fn h2_has_gzip(conn: H2FrontConn) -> bool noalloc {
+    for sid in conn.stream_order {
+        if let Some(stream) = map.get(conn.streams, sid) {
             if !none(stream.gzip) {
                 return true
             }
@@ -1013,38 +988,48 @@ fn h2_finish_gzip(mut s: H2Stream) -> bool waits {
     true
 }
 
-fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes) -> bool waits {
+fn h2_consume_place_response(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
+    mut scratch: h2.engine.Scratch, mut s: H2Stream, data: Bytes) -> bool waits {
     list.append(mut s.resp_buf, data)
     while !s.resp_head_done {
-        match std.http1.resume(s.resp_buf, mut s.resp_head, mut s.resp_cursor) {
-            Partial => return true,
+        let H2RespHead(head: take h0, cursor: take c0) = match replace(mut s.resp_head, None) {
+            Some(take boxed) => box.unbox(take boxed),
+            None => H2RespHead(head: std.http1.head(), cursor: std.http1.response_cursor()),
+        }
+        let mut resp_head = take h0
+        let mut resp_cursor = take c0
+        let parsed = std.http1.resume(s.resp_buf, mut resp_head, mut resp_cursor)
+        match parsed {
+            Partial => {
+                s.resp_head = Some(box.new(H2RespHead(head: take resp_head,
+                    cursor: take resp_cursor)))
+                return true
+            },
             Bad => return false,
             TooLarge => return false,
             Complete => {
-                let status = s.resp_head.status
+                let status = resp_head.status
                 if status == 101u16 {
                     return false
                 }
                 if status < 200u16 {
-                    let Ok(fields) = h2_response_fields(s.resp_buf, s.resp_head, Unchanged,
+                    let Ok(fields) = h2_response_fields(s.resp_buf, resp_head, Unchanged,
                         None) else {
                         return false
                     }
-                    if let Error(_) = h2.engine.send_headers(mut m.c, s.id, fields, false,
-                        mut m.out) {
+                    if let Error(_) = h2.engine.send_headers(mut conn.c, mut pool, s.id, fields,
+                        false, mut scratch, mut conn.out) {
                         return false
                     }
-                    list.drop_prefix(mut s.resp_buf, s.resp_head.end)
-                    s.resp_head = std.http1.head()
-                    s.resp_cursor = std.http1.response_cursor()
+                    list.drop_prefix(mut s.resp_buf, resp_head.end)
                     continue
                 }
                 if let Some(p) = s.policy {
-                    if !edge_response_headers(mut s.resp_buf, mut s.resp_head, p.response) {
+                    if !edge_response_headers(mut s.resp_buf, mut resp_head, p.response) {
                         return false
                     }
                 }
-                let Ok(framing) = std.http.response_framing(s.resp_buf, view s.resp_head, s.is_head,
+                let Ok(framing) = std.http.response_framing(s.resp_buf, view resp_head, s.is_head,
                     0xffffffffffffffffu64) else {
                     return false
                 }
@@ -1053,10 +1038,10 @@ fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes
                     ContentLength(0u64) => true,
                     _ => false,
                 }
-                let wanted = front_encoding(s.resp_buf, s.resp_head, framing, s.gzip_wanted)
+                let wanted = front_encoding(s.resp_buf, resp_head, framing, s.gzip_wanted)
                 let mut mode = wanted
                 if wanted == GzipEncoding {
-                    if !h2_has_gzip(m) {
+                    if !h2_has_gzip(conn) {
                         if let Some(take encoder) = front_gzip() {
                             s.gzip = Some(box.new(take encoder))
                         }
@@ -1065,19 +1050,19 @@ fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes
                         mode = VaryEncoding
                     }
                 }
-                let alt = edge_alt_svc_value(m.alt_svc)
-                let Ok(fields) = h2_response_fields(s.resp_buf, s.resp_head, mode, alt) else {
+                let alt = edge_alt_svc_value(conn.alt_svc)
+                let Ok(fields) = h2_response_fields(s.resp_buf, resp_head, mode, alt) else {
                     return false
                 }
-                if let Error(_) = h2.engine.send_headers(mut m.c, s.id, fields, empty_body,
-                    mut m.out) {
+                if let Error(_) = h2.engine.send_headers(mut conn.c, mut pool, s.id, fields,
+                    empty_body, mut scratch, mut conn.out) {
                     return false
                 }
                 s.resp_headers_sent = true
                 s.resp_head_done = true
-                s.resp_decoder = std.http.decoder(framing, s.resp_head, 0xffffffffffffffffu64,
+                s.resp_decoder = std.http.decoder(framing, resp_head, 0xffffffffffffffffu64,
                     std.http1.HEAD_MAX)
-                list.drop_prefix(mut s.resp_buf, s.resp_head.end)
+                list.drop_prefix(mut s.resp_buf, resp_head.end)
                 if empty_body {
                     s.resp_body_done = true
                     return true
@@ -1115,141 +1100,155 @@ fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes
     true
 }
 
-fn h2_out_room(m: H2FrontMachine) -> u64 noalloc {
-    let used = list.len(m.out)
-    if used >= m.cfg.out_max {
+fn h2_out_room(conn: H2FrontConn) -> u64 noalloc {
+    let used = list.len(conn.out)
+    if used >= conn.cfg.out_max {
         0u64
     } else {
-        m.cfg.out_max - used
+        conn.cfg.out_max - used
     }
 }
 
-fn h2_stream_wants_send(m: H2FrontMachine, stream_id: u32) -> bool {
-    let Some(s) = map.get(m.streams, stream_id) else {
+fn h2_stream_wants_send(conn: H2FrontConn, pool: h2.engine.StreamPool, stream_id: u32) -> bool {
+    let Some(s) = map.get(conn.streams, stream_id) else {
         return false
     }
     if s.state == StreamAborted || !s.resp_headers_sent {
         return false
     }
-    let st = h2.engine.state(m.c, stream_id)
+    let st = h2.engine.state(conn.c, pool, stream_id)
     if st != Open && st != HalfClosedRemote {
         return false
     }
     if list.len(s.send_buf) > 0u64 {
-        return h2.engine.send_room(m.c, stream_id) > 0u64
+        return h2.engine.send_room(conn.c, pool, stream_id) > 0u64
     }
     s.resp_body_done
 }
 
 // RFC 9218 scheduling is the engine's: each stream with runnable DATA is scheduled, the
 // rest are unscheduled, and `next_scheduled` picks the next one.
-fn h2_pick_next_stream(mut m: H2FrontMachine) -> Option[u32] {
-    let order: List[u32] = clone(m.stream_order)
+fn h2_pick_next_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool) -> Option[u32] {
+    let order: List[u32] = clone(conn.stream_order)
     for sid in order {
-        if h2_stream_wants_send(m, sid) {
-            h2.engine.schedule_stream(mut m.c, sid)
+        if h2_stream_wants_send(conn, pool, sid) {
+            h2.engine.schedule_stream(mut conn.c, mut pool, sid)
         } else {
-            h2.engine.unschedule_stream(mut m.c, sid)
+            h2.engine.unschedule_stream(mut conn.c, mut pool, sid)
         }
     }
-    h2.engine.next_scheduled(mut m.c)
+    h2.engine.next_scheduled(mut conn.c, mut pool)
 }
 
-// Pump queued DATA frames into `m.out` in RFC 9218 priority order and release any held
-// `Written` receipts once a stream's buffer drops back below `H2_STREAM_OUT_MAX`.
-fn h2_pump(mut m: H2FrontMachine) waits {
+fn h2_transfer_stream_receipts(mut conn: H2FrontConn, mut s: H2Stream) {
+    let out_end = int.saturating_add(conn.out_written, list.len(conn.out))
     loop {
-        let avail = h2_out_room(m)
-        if avail < h2.frame.HEADER_LEN {
+        let ready = match deque.front(s.receipts) {
+            Some(r) => r.body_end <= s.body_sent,
+            None => false,
+        }
+        if !ready {
             break
         }
-        let Some(sid) = h2_pick_next_stream(mut m) else {
-            break
-        }
-        let Some(take held) = map.remove(mut m.streams, sid) else {
-            continue
-        }
-        let mut s = take held
-        // Incremental streams write at most one frame quantum per turn so peers interleave.
-        let quantum = if h2.engine.stream_priority(m.c, sid).incremental {
-            order.min(avail, 16384u64 + h2.frame.HEADER_LEN)
-        } else {
-            avail
-        }
-        let end = list.len(s.send_buf)
-        let mut made_progress = false
-        match h2.engine.send_data(mut m.c, sid, s.send_buf, 0u64, end, s.resp_body_done, quantum,
-            mut m.out) {
-            Ok(n) => {
-                if n > 0u64 {
-                    list.drop_prefix(mut s.send_buf, n)
-                    made_progress = true
-                }
-                let st = h2.engine.state(m.c, sid)
-                let ended_local = st == HalfClosedLocal || st == Closed
-                if end == 0u64 && s.resp_body_done && ended_local {
-                    made_progress = true
-                }
-                if list.len(s.send_buf) <= H2_STREAM_OUT_MAX {
-                    if let Some((session, count)) = replace(mut s.pending_written, None) {
-                        if let Some(port) = view s.port {
-                            let _ = channel.send(port, ToPlace(Written(session, count)))
-                        }
-                    }
-                }
-                if s.place_done && list.len(s.send_buf) == 0u64 && ended_local {
-                    h2_release_work(mut m, sid)
-                } else {
-                    map.insert(mut m.streams, sid, take s)
-                }
-            },
-            Error(_) => {
-                if s.place_done {
-                    h2_release_work(mut m, sid)
-                } else {
-                    map.insert(mut m.streams, sid, take s)
-                }
-                break
-            },
-        }
-        if !made_progress {
-            break
+        if let Some(take r) = deque.pop_front(mut s.receipts) {
+            let H2StreamReceipt(body_end: _, session, count, port: take port) = take r
+            deque.push_back(mut conn.receipts, H2WriteReceipt(out_end, session, count,
+                port: take port))
         }
     }
 }
 
-fn h2_flush_writer(mut m: H2FrontMachine, writer_tx: Sender[H2WritePacket], until: Until) -> bool {
-    if m.flight || list.len(m.out) == 0u64 {
-        return true
+fn h2_emit_committed_receipts(mut conn: H2FrontConn) {
+    loop {
+        let ready = match deque.front(conn.receipts) {
+            Some(r) => r.out_end <= conn.out_written,
+            None => false,
+        }
+        if !ready {
+            break
+        }
+        if let Some(take r) = deque.pop_front(mut conn.receipts) {
+            let _ = channel.try_send(r.port, ToPlace(Written(r.session, r.count)))
+        }
     }
-    let body = replace(mut m.out, list.new())
-    match channel.try_send(writer_tx, H2WritePacket(data: take body, until)) {
-        Ok(()) => {
-            m.flight = true
-            true
+}
+
+// Pump control credit and one RFC 9218 scheduled DATA turn into `conn.out`.
+// Returns true if another pump turn may still have work.
+fn h2_pump_conn(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool) -> bool {
+    let credit_room = h2_out_room(conn)
+    if credit_room >= h2.frame.HEADER_LEN + 4u64 {
+        let _ = h2.engine.write_credit(mut conn.c, mut pool, credit_room, mut conn.out)
+    }
+    let avail = h2_out_room(conn)
+    if avail < h2.frame.HEADER_LEN {
+        return false
+    }
+    let Some(sid) = h2_pick_next_stream(mut conn, mut pool) else {
+        return false
+    }
+    let Some(take held) = map.remove(mut conn.streams, sid) else {
+        return false
+    }
+    let mut s = take held
+    // Incremental streams write at most one frame quantum per turn so peers interleave.
+    let quantum = if h2.engine.stream_priority(conn.c, pool, sid).incremental {
+        order.min(avail, 16384u64 + h2.frame.HEADER_LEN)
+    } else {
+        avail
+    }
+    let end = list.len(s.send_buf)
+    let mut made_progress = false
+    match h2.engine.send_data(mut conn.c, mut pool, sid, s.send_buf, 0u64, end, s.resp_body_done,
+        quantum, mut conn.out) {
+        Ok(n) => {
+            if n > 0u64 {
+                list.drop_prefix(mut s.send_buf, n)
+                s.body_sent += n
+                h2_transfer_stream_receipts(mut conn, mut s)
+                made_progress = true
+            }
+            let st = h2.engine.state(conn.c, pool, sid)
+            let ended_local = st == HalfClosedLocal || st == Closed
+            if end == 0u64 && s.resp_body_done && ended_local {
+                h2_transfer_stream_receipts(mut conn, mut s)
+                made_progress = true
+            }
+            if s.place_done && list.len(s.send_buf) == 0u64 && ended_local {
+                h2_release_work(mut conn, mut pool, sid)
+            } else {
+                map.insert(mut conn.streams, sid, take s)
+            }
         },
-        Error(_) => false,
+        Error(_) => {
+            if s.place_done {
+                h2_release_work(mut conn, mut pool, sid)
+            } else {
+                map.insert(mut conn.streams, sid, take s)
+            }
+        },
     }
+    made_progress
 }
 
-fn h2_finish_place_stream(mut m: H2FrontMachine, sid: u32, clean_reuse: bool) waits {
-    let Some(take held) = map.remove(mut m.streams, sid) else {
+fn h2_finish_place_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
+    mut scratch: h2.engine.Scratch, sid: u32, clean_reuse: bool) waits {
+    let Some(take held) = map.remove(mut conn.streams, sid) else {
         return
     }
     let mut s = take held
     s.place_done = true
     if s.state == StreamAborted {
-        h2_release_work(mut m, sid)
+        h2_release_work(mut conn, mut pool, sid)
         return
     }
     if !s.resp_headers_sent {
         if clean_reuse {
-            h2_release_work(mut m, sid)
+            h2_release_work(mut conn, mut pool, sid)
             return
         }
-        map.insert(mut m.streams, sid, take s)
-        h2_send_direct_reply(mut m, sid, 503u16, Some(b"application/json"),
-            b"{\"refused\":\"place_stopped\"}", Some(b"1"))
+        map.insert(mut conn.streams, sid, take s)
+        h2_send_direct_reply(mut conn, mut pool, mut scratch, sid, 503u16, None, b"", Some(b"1"))
         return
     }
     if !s.resp_body_done {
@@ -1258,163 +1257,17 @@ fn h2_finish_place_stream(mut m: H2FrontMachine, sid: u32, clean_reuse: bool) wa
             s.resp_body_done = finished
         }
         if !s.resp_body_done {
-            let _ = h2.engine.reset(mut m.c, sid, Internal, mut m.out)
-            h2_release_work(mut m, sid)
+            let _ = h2.engine.reset(mut conn.c, mut pool, sid, Internal, mut conn.out)
+            h2_release_work(mut conn, mut pool, sid)
             return
         }
     }
-    let st = h2.engine.state(m.c, sid)
+    let st = h2.engine.state(conn.c, pool, sid)
     if list.len(s.send_buf) == 0u64 && (st == HalfClosedLocal || st == Closed) {
-        h2_release_work(mut m, sid)
+        h2_release_work(mut conn, mut pool, sid)
         return
     }
-    map.insert(mut m.streams, sid, take s)
-}
-
-fn h2_on_command(mut m: H2FrontMachine, take cmd: H2FrontInbox) -> bool waits {
-    match take cmd {
-        H2Chunk(take data) => {
-            let ok = h2_feed_chunk(mut m, data)
-            let _ = take data
-            if ok {
-                let _ = channel.try_send(m.read_permits, ())
-            }
-            ok
-        },
-        H2ReadEof => {
-            m.eof = true
-            false
-        },
-        H2ReadFailed(_) => false,
-        H2Written(Ok(())) => {
-            m.flight = false
-            h2.engine.drained(mut m.c)
-            true
-        },
-        H2Written(Error(_)) => false,
-        H2PlaceFound(sid, origin, take answer) => {
-            let Some(take held) = map.remove(mut m.streams, sid) else {
-                return true
-            }
-            let mut s = take held
-            if s.state == StreamAborted {
-                h2_release_work(mut m, sid)
-                return true
-            }
-            match take answer {
-                PlaceLive(take port, _) => {
-                    let Some(take opening) = replace(mut s.opening, None) else {
-                        h2_release_work(mut m, sid)
-                        return true
-                    }
-                    let leg_id: LegId = (origin, m.connection_id, s.leg_id.2)
-                    s.leg_id = leg_id
-                    s.state = StreamActive
-                    s.port = Some(channel.sender(port))
-                    map.insert(mut m.streams, sid, take s)
-                    let leg = H2RouteLeg(id: leg_id, stream: sid, opening: take opening,
-                        inbox: channel.sender(m.inbox))
-                    if let Error(_) = channel.send(port, H2LegOpen(take leg)) {
-                        h2_send_direct_reply(mut m, sid, 503u16, Some(b"application/json"),
-                            b"{\"refused\":\"place_stopped\"}", Some(b"1"))
-                    }
-                },
-                PlaceStopped => {
-                    map.insert(mut m.streams, sid, take s)
-                    h2_send_direct_reply(mut m, sid, 503u16, Some(b"application/json"),
-                        b"{\"refused\":\"place_stopped\"}", Some(b"1"))
-                },
-                PlaceUnknown => {
-                    map.insert(mut m.streams, sid, take s)
-                    h2_send_direct_reply(mut m, sid, 404u16, Some(b"application/json"),
-                        b"{\"refused\":\"place_unknown\"}", None)
-                },
-            }
-            true
-        },
-        H2ReadOrder(sid, take ord) => {
-            let Some(take held) = map.remove(mut m.streams, sid) else {
-                return true
-            }
-            let mut s = take held
-            if s.state == StreamActive {
-                match take ord {
-                    Assigned(session) => {
-                        s.session = Some(session)
-                    },
-                    ReadCredit(grant) => {
-                        s.read_credit = int.saturating_add(s.read_credit, grant)
-                        h2_flush_req_bytes(mut m, mut s)
-                    },
-                    _ => {},
-                }
-            }
-            map.insert(mut m.streams, sid, take s)
-            true
-        },
-        H2WriteOrder(sid, take ord) => {
-            match take ord {
-                WriteFrame(session, take data) => {
-                    let Some(take held) = map.remove(mut m.streams, sid) else {
-                        return true
-                    }
-                    let mut s = take held
-                    if s.state != StreamActive {
-                        map.insert(mut m.streams, sid, take s)
-                        return true
-                    }
-                    let count = list.len(data)
-                    let ok = h2_consume_place_response(mut m, mut s, data)
-                    if !ok {
-                        let _ = h2.engine.reset(mut m.c, sid, Internal, mut m.out)
-                        let leg_id = s.leg_id
-                        let target_port = match view s.port {
-                            Some(p) => Some(channel.sender(p)),
-                            None => None,
-                        }
-                        s.state = StreamAborted
-                        s.gzip = None
-                        map.insert(mut m.streams, sid, take s)
-                        if let Some(take port) = take target_port {
-                            let _ = channel.send(port,
-                                H2LegAbort(leg_id, sid, channel.sender(m.inbox)))
-                        } else {
-                            h2_retire_stream(mut m, sid)
-                        }
-                        return true
-                    }
-                    if list.len(s.send_buf) <= H2_STREAM_OUT_MAX {
-                        if let Some(port) = view s.port {
-                            let _ = channel.send(port, ToPlace(Written(session, count)))
-                        }
-                    } else {
-                        s.pending_written = Some((session, count))
-                    }
-                    map.insert(mut m.streams, sid, take s)
-                },
-                LegDone => h2_finish_place_stream(mut m, sid, true),
-                _ => h2_finish_place_stream(mut m, sid, false),
-            }
-            true
-        },
-        H2LegClosed(sid) => {
-            h2_finish_place_stream(mut m, sid, false)
-            true
-        },
-        H2WorkDone(sid) => {
-            h2_retire_stream(mut m, sid)
-            true
-        },
-        H2Stop(deadline) => {
-            if m.stop_phase == NotStopping {
-                let now = host.mono_ns(m.clock)
-                let ping_limit = order.min(int.saturating_add(now, H2_STOP_PING_MAX_NS), deadline)
-                h2.engine.begin_goaway(mut m.c, H2_STOP_PING_BYTES, mut m.out)
-                m.stop_phase = DrainingPhase1(ping_limit, deadline)
-            }
-            true
-        },
-    }
+    map.insert(mut conn.streams, sid, take s)
 }
 
 fn h2_body_deadline(s: H2Stream) -> u64 noalloc {
@@ -1428,206 +1281,73 @@ fn h2_body_deadline(s: H2Stream) -> u64 noalloc {
     H2_NEVER_NS
 }
 
-// A final response may precede the end of the upload (RFC 9113 §8.1).
-fn h2_stop_upload(mut m: H2FrontMachine, sid: u32) {
-    if h2.engine.state(m.c, sid) == HalfClosedLocal {
-        let _ = h2.engine.reset(mut m.c, sid, NoError, mut m.out)
+fn h2_settled(conn: H2FrontConn) -> bool {
+    let draining = match conn.stop_phase {
+        DrainingPhase2(_) => true,
+        _ => false,
+    }
+    draining && h2.engine.quiescent(conn.c) && map.len(conn.streams) == 0u64 && h2.engine.live_work(
+        conn.c) == 0u64
+}
+
+fn h2_check_stop(mut conn: H2FrontConn, clock: Clock) {
+    if conn.stop_phase != NotStopping {
+        return
+    }
+    let received: Option[u64] = match view conn.stop {
+        Some(rx) => match channel.try_receive(rx) {
+            Ok(d) => Some(d),
+            Error(_) => None,
+        },
+        None => None,
+    }
+    if let Some(deadline) = received {
+        let now = host.mono_ns(clock)
+        let ping_limit = order.min(int.saturating_add(now, H2_STOP_PING_MAX_NS - H2_STOP_POLL_NS),
+            deadline)
+        h2.engine.begin_goaway(mut conn.c, H2_STOP_PING_BYTES, mut conn.out)
+        conn.stop_phase = DrainingPhase1(ping_limit, deadline)
     }
 }
 
-fn h2_refuse_body(mut m: H2FrontMachine, sid: u32, status: u16) waits {
-    let started = match map.get(m.streams, sid) {
-        Some(s) => s.resp_headers_sent,
-        None => return,
-    }
-    if started {
-        let _ = h2.engine.reset(mut m.c, sid, Cancel, mut m.out)
-    } else if let Ok(fields) = h2_status_fields(status, None, 0u64, None) {
-        let _ = h2.engine.send_headers(mut m.c, sid, fields, true, mut m.out)
-        h2_stop_upload(mut m, sid)
-    }
-    h2_on_wire_reset(mut m, sid)
-}
-
-fn h2_next_wake(m: H2FrontMachine) -> u64 noalloc {
-    let mut w = m.tick_at
-    for (_, s) in m.streams {
+fn h2_conn_next_wake(conn: H2FrontConn, now: u64) -> u64 noalloc {
+    let mut w = conn.tick_at
+    for (_, s) in conn.streams {
         w = order.min(w, h2_body_deadline(s))
     }
-    if m.settings_at < w {
-        w = m.settings_at
+    if conn.settings_at < w {
+        w = conn.settings_at
     }
-    match m.stop_phase {
+    if !none(conn.stop) && conn.stop_phase == NotStopping {
+        w = order.min(w, int.saturating_add(now, H2_STOP_POLL_NS))
+    }
+    match conn.stop_phase {
         DrainingPhase1(ping_at, hard) => {
             w = order.min(w, order.min(ping_at, hard))
         },
         DrainingPhase2(hard) => {
-            w = order.min(w, hard)
+            if now >= hard {
+                w = order.min(w, int.saturating_add(hard, 100000000u64))
+            } else {
+                w = order.min(w, hard)
+            }
         },
         NotStopping => {},
     }
     w
 }
 
-fn h2_on_time(mut m: H2FrontMachine) -> bool waits {
-    let now = host.mono_ns(m.clock)
-    let mut expired: List[u32] = list.new()
-    for (sid, s) in m.streams {
-        if h2_body_deadline(s) <= now {
-            list.push(mut expired, sid)
-        }
-    }
-    for sid in expired {
-        h2_refuse_body(mut m, sid, 408u16)
-    }
-    if now >= m.tick_at {
-        h2.engine.tick(mut m.c)
-        m.tick_at = int.saturating_add(now, H2_TICK_NS)
-    }
-    if now >= m.settings_at {
-        m.settings_at = H2_NEVER_NS
-        if !none(h2.engine.settings_overdue(mut m.c, mut m.out)) {
-            return false
-        }
-    }
-    match m.stop_phase {
-        DrainingPhase1(ping_at, hard) => {
-            if now >= hard {
-                h2.engine.finish_goaway(mut m.c, mut m.out)
-                m.stop_phase = DrainingPhase2(hard)
-                return false
-            }
-            if now >= ping_at {
-                h2.engine.finish_goaway(mut m.c, mut m.out)
-                m.stop_phase = DrainingPhase2(hard)
-            }
-        },
-        DrainingPhase2(hard) => {
-            if now >= hard {
-                return false
-            }
-        },
-        NotStopping => {},
-    }
-    true
-}
-
-fn h2_settled(m: H2FrontMachine) -> bool {
-    let draining = match m.stop_phase {
-        DrainingPhase2(_) => true,
-        _ => false,
-    }
-    draining && h2.engine.quiescent(m.c) && map.len(m.streams) == 0u64 && h2.engine.live_work(
-        m.c) == 0u64
-}
-
-fn h2_forward_stop(take job: (Receiver[u64], Sender[H2FrontInbox])) waits {
-    let (take stop_rx, take inbox) = take job
-    if let Ok(deadline) = channel.receive(stop_rx) {
-        let _ = channel.send(inbox, H2Stop(deadline))
-    }
-}
-
-/// Drive one HTTP/2 server connection on `(reader, writer)` into `group_events` (and
-/// `routing` for `/place/<key>/...` and ACME challenges). Holds A4 stream credit until work is released,
-/// RFC 9218 DATA scheduling, and two-phase graceful GOAWAY on `stop`.
-fn serve_h2_front_connection(take job: H2ConnectionJob) waits {
-    let H2ConnectionJob(binding: take binding, id: conn_id, reader: take r, writer: take w, peer,
-        accepted: _, cfg, group_events: take group_events, routing: take routing, clock, tasks,
-        stop: take stop, alt_svc: take alt_svc) = take job
-    let limits = h2_front_limits(cfg)
-    let Ok(take conn_engine) = h2.engine.new(Server, limits) else {
+fn h2_close_conn(mut group: FrontGroup, id: u64) {
+    let Some(take held) = map.remove(mut group.h2.conns, id) else {
         return
     }
-    let (inbox_tx, inbox_rx): (Sender[H2FrontInbox], Receiver[H2FrontInbox]) = channel.new(
-        cfg.inbox_cap)
-    let (read_permit_tx, read_permit_rx): (Sender[()], Receiver[()]) = channel.new(H2_READ_PERMITS)
-    for _ in 0u64 .. H2_READ_PERMITS {
-        let _ = channel.try_send(read_permit_tx, ())
-    }
-    let (writer_tx, writer_rx): (Sender[H2WritePacket], Receiver[H2WritePacket]) = channel.new(1u64)
-    let Ok(take reader_task) = task.try_spawn(tasks, bytes h2_reader_bytes(cfg), H2ReadJob(
-        reader: take r, chunk: cfg.read_chunk, inbox: channel.sender(inbox_tx),
-        permits: take read_permit_rx), h2_read_loop) else {
-        return
-    }
-    // Outbound packets retain the driver's charge. The stop forwarder only moves a deadline.
-    let Ok(take writer_task) = task.try_spawn(tasks, bytes 0u64,
-        H2WriteJob(writer: take w, inbox: channel.sender(inbox_tx), packets: take writer_rx),
-        h2_write_loop) else {
-        let _ = task.cancel_join(take reader_task)
-        return
-    }
-    let stop_task: Option[Task[()]] = match take stop {
-        Some(take rx) => match task.try_spawn(tasks, bytes 0u64, (take rx, channel.sender(
-            inbox_tx)), h2_forward_stop) {
-            Ok(take t) => Some(take t),
-            Error(_) => None,
-        },
-        None => None,
-    }
-    let start_ns = host.mono_ns(clock)
-    let mut m = H2FrontMachine(binding: take binding, cfg, c: take conn_engine, out: list.new(),
-        flight: false, streams: map.new(), stream_order: list.new(), next_serial: 0u64,
-        connection_id: conn_id, peer, group_events: take group_events, routing: take routing,
-        inbox: channel.sender(inbox_tx), read_permits: take read_permit_tx, clock, tasks,
-        tick_at: int.saturating_add(start_ns, H2_TICK_NS),
-        settings_at: int.saturating_add(start_ns, H2_SETTINGS_TIMEOUT_NS), stop_phase: NotStopping,
-        alt_svc: take alt_svc, eof: false)
-    h2.engine.start(mut m.c, mut m.out)
-    loop {
-        h2_pump(mut m)
-        if !h2_flush_writer(mut m, writer_tx, Never) {
-            break
-        }
-        if h2_settled(m) && !m.flight {
-            break
-        }
-        let wake = h2_next_wake(m)
-        let until = if wake == H2_NEVER_NS {
-            Never
-        } else {
-            At(clock, wake)
-        }
-        match channel.receive_until(inbox_rx, until) {
-            Ok(take cmd) => if !h2_on_command(mut m, take cmd) {
-                break
-            },
-            Error(Empty) => {},
-            Error(Closed) => break,
-        }
-        if !h2_on_time(mut m) {
-            break
-        }
-    }
-    // Flush any final GOAWAY/RST_STREAM frames within a bounded grace window.
-    let grace_deadline = std.clock.deadline_after_ms(host.mono_ns(clock), cfg.grace_ms)
-    loop {
-        if !m.flight {
-            if list.len(m.out) == 0u64 {
-                break
-            }
-            if !h2_flush_writer(mut m, writer_tx, At(clock, grace_deadline)) {
-                break
-            }
-        }
-        match channel.receive_until(inbox_rx, At(clock, grace_deadline)) {
-            Ok(H2Written(Ok(()))) => {
-                m.flight = false
-            },
-            Ok(H2Written(Error(_))) => {
-                m.flight = false
-                list.clear(mut m.out)
-                break
-            },
-            Ok(_) => {},
-            Error(_) => break,
-        }
-    }
-    // Abort any legs still open in their serving FrontGroups so Places release them.
-    let remaining: List[u32] = clone(m.stream_order)
+    let mut conn = take held
+    let key = h2_shared_key(id)
+    let _ = host.shared_remove(mut group.shared, key)
+    let _ = host.shared_remove_writer(mut group.shared, key)
+    let remaining: List[u32] = clone(conn.stream_order)
     for sid in remaining {
-        if let Some(take s) = map.remove(mut m.streams, sid) {
+        if let Some(take s) = map.remove(mut conn.streams, sid) {
             let H2Stream(state, leg_id, port: take port, ..) = take s
             if state == StreamActive {
                 if let Some(take p) = take port {
@@ -1636,13 +1356,420 @@ fn serve_h2_front_connection(take job: H2ConnectionJob) waits {
             }
         }
     }
-    let _ = take writer_tx
-    let _ = task.cancel_join(take reader_task)
-    let _ = task.cancel_join(take writer_task)
-    if let Some(take st) = take stop_task {
-        let _ = task.cancel_join(take st)
+    h2.engine.discard_streams(mut conn.c, mut group.h2.pool)
+}
+
+fn h2_flush_conn(mut group: FrontGroup, id: u64) -> bool {
+    let Some(take held) = map.remove(mut group.h2.conns, id) else {
+        return true
     }
-    if let Some(to_group) = view m.group_events {
-        let _ = channel.try_send(to_group, H2ConnectionFinished(conn_id))
+    let mut conn = take held
+    let mut alive = true
+    if !conn.write_blocked && list.len(conn.out) > 0u64 {
+        let key = h2_shared_key(id)
+        let n = order.min(list.len(conn.out), H2_COMMIT_MAX)
+        let mut use_send = conn.plain_writer
+        if !use_send {
+            let committed = host.shared_commit(mut group.shared, key, list.slice(conn.out, 0u64, n),
+                b"")
+            match committed {
+                Ok(()) => {
+                    list.drop_prefix(mut conn.out, n)
+                    conn.out_written += n
+                    h2_emit_committed_receipts(mut conn)
+                    if list.len(conn.out) == 0u64 {
+                        h2.engine.drained(mut conn.c)
+                    }
+                },
+                Error(TimedOut) => {
+                    conn.write_blocked = true
+                },
+                Error(Other(_)) => {
+                    conn.plain_writer = true
+                    use_send = true
+                },
+                Error(_) => {
+                    alive = false
+                },
+            }
+        }
+        if use_send {
+            let sent = host.shared_send(mut group.shared, key, list.slice(conn.out, 0u64, n), b"")
+            match sent {
+                Ok(wrote) => {
+                    if wrote > 0u64 {
+                        list.drop_prefix(mut conn.out, wrote)
+                        conn.out_written += wrote
+                        h2_emit_committed_receipts(mut conn)
+                        if list.len(conn.out) == 0u64 {
+                            h2.engine.drained(mut conn.c)
+                        }
+                    } else {
+                        conn.write_blocked = true
+                    }
+                },
+                Error(TimedOut) => {
+                    conn.write_blocked = true
+                },
+                Error(_) => {
+                    alive = false
+                },
+            }
+        }
+    }
+    map.insert(mut group.h2.conns, id, take conn)
+    if !alive {
+        h2_close_conn(mut group, id)
+    }
+    alive
+}
+
+fn h2_group_pump(mut group: FrontGroup) {
+    let mut turns = 0u64
+    while turns < H2_PUMP_ROUND {
+        let Some(id) = deque.pop_front(mut group.h2.ready) else {
+            return
+        }
+        turns += 1u64
+        let Some(take held) = map.remove(mut group.h2.conns, id) else {
+            continue
+        }
+        let mut conn = take held
+        conn.queued = false
+        h2_check_stop(mut conn, group.clock)
+        let more_data = h2_pump_conn(mut conn, mut group.h2.pool)
+        map.insert(mut group.h2.conns, id, take conn)
+        if !h2_flush_conn(mut group, id) {
+            continue
+        }
+        let should_close = match map.get(group.h2.conns, id) {
+            Some(c) => list.len(c.out) == 0u64 && (h2_settled(c) || match c.stop_phase {
+                DrainingPhase2(hard) => host.mono_ns(group.clock) >= hard,
+                _ => false,
+            }),
+            None => false,
+        }
+        if should_close {
+            h2_close_conn(mut group, id)
+            continue
+        }
+        let more = match map.get(group.h2.conns, id) {
+            Some(c) => !c.write_blocked && (list.len(c.out) > 0u64 || more_data),
+            None => false,
+        }
+        if more {
+            h2_enqueue_ready(mut group.h2, id)
+        }
+    }
+    if deque.len(group.h2.ready) > 0u64 {
+        let _ = channel.try_send(group.events, SharedReady)
+    }
+}
+
+fn h2_shared_writable(mut group: FrontGroup, id: u64, committed: u64) {
+    let woke = map.update(mut group.h2.conns, id, scoped fn(mut conn: H2FrontConn) -> bool {
+        if committed > 0u64 {
+            let drop_n = order.min(committed, list.len(conn.out))
+            list.drop_prefix(mut conn.out, drop_n)
+            conn.out_written += drop_n
+            h2_emit_committed_receipts(mut conn)
+            if list.len(conn.out) == 0u64 {
+                h2.engine.drained(mut conn.c)
+            }
+        }
+        conn.write_blocked = false
+        true
+    })
+    if woke == Some(true) {
+        h2_enqueue_ready(mut group.h2, id)
+    }
+}
+
+fn h2_shared_read(mut group: FrontGroup, id: u64, chunk: Bytes, eof: bool) waits {
+    if eof {
+        h2_close_conn(mut group, id)
+        return
+    }
+    let Some(take held) = map.remove(mut group.h2.conns, id) else {
+        return
+    }
+    let mut conn = take held
+    let events = channel.sender(group.events)
+    let routing = share_front_routing(group.routing)
+    let ok = h2_feed_chunk(mut conn, mut group.h2.pool, mut group.h2.scratch, take events,
+        take routing, group.clock, group.tasks, chunk)
+    let draining = conn.stop_phase != NotStopping
+    map.insert(mut group.h2.conns, id, take conn)
+    if draining {
+        group.h2.next_deadline = 0u64
+    }
+    if !ok {
+        let _ = h2_flush_conn(mut group, id)
+        h2_close_conn(mut group, id)
+        return
+    }
+    h2_enqueue_ready(mut group.h2, id)
+}
+
+fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) waits {
+    let Some(take held) = map.remove(mut group.h2.conns, id) else {
+        return
+    }
+    let mut conn = take held
+    let events = channel.sender(group.events)
+    let mut alive = true
+    match take cmd {
+        H2PlaceFound(sid, origin, take answer) => {
+            if let Some(take s_held) = map.remove(mut conn.streams, sid) {
+                let mut s = take s_held
+                if s.state == StreamAborted {
+                    h2_release_work(mut conn, mut group.h2.pool, sid)
+                } else {
+                    match take answer {
+                        PlaceLive(take port, _) => {
+                            if let Some(take opening) = replace(mut s.opening, None) {
+                                let leg_id: LegId = (origin, conn.connection_id, s.leg_id.2)
+                                s.leg_id = leg_id
+                                s.state = StreamActive
+                                s.port = Some(channel.sender(port))
+                                map.insert(mut conn.streams, sid, take s)
+                                let leg = H2RouteLeg(id: leg_id, conn: conn.connection_id,
+                                    stream: sid, opening: take opening, owner: channel.sender(
+                                    events))
+                                if let Error(_) = channel.try_send(port, H2LegOpen(take leg)) {
+                                    h2_send_direct_reply(mut conn, mut group.h2.pool,
+                                        mut group.h2.scratch, sid, 503u16, None, b"", Some(b"1"))
+                                }
+                            } else {
+                                h2_release_work(mut conn, mut group.h2.pool, sid)
+                            }
+                        },
+                        PlaceStopped => {
+                            map.insert(mut conn.streams, sid, take s)
+                            h2_send_direct_reply(mut conn, mut group.h2.pool, mut group.h2.scratch,
+                                sid, 503u16, None, b"", Some(b"1"))
+                        },
+                        PlaceUnknown => {
+                            map.insert(mut conn.streams, sid, take s)
+                            h2_send_direct_reply(mut conn, mut group.h2.pool, mut group.h2.scratch,
+                                sid, 404u16, Some(b"application/json"),
+                                b"{\"refused\":\"place_unknown\"}", None)
+                        },
+                    }
+                }
+            }
+        },
+        H2ReadOrder(sid, take ord) => {
+            if let Some(take s_held) = map.remove(mut conn.streams, sid) {
+                let mut s = take s_held
+                if s.state == StreamActive {
+                    match take ord {
+                        Assigned(session) => {
+                            s.session = Some(session)
+                        },
+                        ReadCredit(grant) => {
+                            s.read_credit = int.saturating_add(s.read_credit, grant)
+                            h2_flush_req_bytes(mut conn, mut group.h2.pool, mut s)
+                        },
+                        _ => {},
+                    }
+                }
+                map.insert(mut conn.streams, sid, take s)
+            }
+        },
+        H2WriteOrder(sid, take ord) => {
+            match take ord {
+                WriteFrame(session, take data) => {
+                    if let Some(take s_held) = map.remove(mut conn.streams, sid) {
+                        let mut s = take s_held
+                        if s.state != StreamActive {
+                            map.insert(mut conn.streams, sid, take s)
+                        } else {
+                            let count = list.len(data)
+                            let before_buf = list.len(s.send_buf)
+                            let ok = h2_consume_place_response(mut conn, mut group.h2.pool,
+                                mut group.h2.scratch, mut s, data)
+                            if !ok {
+                                let _ = h2.engine.reset(mut conn.c, mut group.h2.pool, sid,
+                                    Internal, mut conn.out)
+                                let leg_id = s.leg_id
+                                let target_port = match view s.port {
+                                    Some(p) => Some(channel.sender(p)),
+                                    None => None,
+                                }
+                                s.state = StreamAborted
+                                s.gzip = None
+                                s.resp_head = None
+                                map.insert(mut conn.streams, sid, take s)
+                                if let Some(take port) = take target_port {
+                                    let _ = channel.try_send(port, H2LegAbort(leg_id,
+                                        conn.connection_id, sid, channel.sender(events)))
+                                } else {
+                                    h2_retire_stream(mut conn, mut group.h2.pool, sid)
+                                }
+                            } else {
+                                let after_buf = list.len(s.send_buf)
+                                let added = if after_buf > before_buf {
+                                    after_buf - before_buf
+                                } else {
+                                    0u64
+                                }
+                                s.body_queued += added
+                                if let Some(port) = view s.port {
+                                    if added == 0u64 {
+                                        let out_end = int.saturating_add(conn.out_written, list.len(
+                                            conn.out))
+                                        deque.push_back(mut conn.receipts, H2WriteReceipt(out_end,
+                                            session, count, port: channel.sender(port)))
+                                    } else {
+                                        deque.push_back(mut s.receipts, H2StreamReceipt(
+                                            body_end: s.body_queued, session, count,
+                                            port: channel.sender(port)))
+                                    }
+                                }
+                                map.insert(mut conn.streams, sid, take s)
+                            }
+                        }
+                    }
+                },
+                LegDone => h2_finish_place_stream(mut conn, mut group.h2.pool, mut group.h2.scratch,
+                    sid, true),
+                _ => h2_finish_place_stream(mut conn, mut group.h2.pool, mut group.h2.scratch, sid,
+                    false),
+            }
+        },
+        H2LegClosed(sid) => {
+            h2_finish_place_stream(mut conn, mut group.h2.pool, mut group.h2.scratch, sid, false)
+        },
+        H2WorkDone(sid) => {
+            h2_retire_stream(mut conn, mut group.h2.pool, sid)
+        },
+        H2Stop(deadline) => {
+            if conn.stop_phase == NotStopping {
+                let now = host.mono_ns(group.clock)
+                let ping_limit = order.min(int.saturating_add(now, H2_STOP_PING_MAX_NS -
+                    H2_STOP_POLL_NS), deadline)
+                h2.engine.begin_goaway(mut conn.c, H2_STOP_PING_BYTES, mut conn.out)
+                conn.stop_phase = DrainingPhase1(ping_limit, deadline)
+            }
+        },
+    }
+    map.insert(mut group.h2.conns, id, take conn)
+    if alive {
+        h2_enqueue_ready(mut group.h2, id)
+    } else {
+        h2_close_conn(mut group, id)
+    }
+}
+
+fn h2_deadlines(mut group: FrontGroup) -> u64 {
+    if map.len(group.h2.conns) == 0u64 {
+        group.h2.next_deadline = H2_NEVER_NS
+        return H2_NEVER_NS
+    }
+    let now = host.mono_ns(group.clock)
+    if now < group.h2.next_deadline {
+        return group.h2.next_deadline
+    }
+    let mut earliest = H2_NEVER_NS
+    let mut due: List[(u64, Option[u64])] = list.new()
+    for (id, conn) in group.h2.conns {
+        let mut stop_deadline: Option[u64] = None
+        if conn.stop_phase == NotStopping {
+            if let Some(rx) = view conn.stop {
+                if let Ok(d) = channel.try_receive(rx) {
+                    stop_deadline = Some(d)
+                }
+            }
+        }
+        let needs_work = !none(stop_deadline) || now >= conn.tick_at || now >= conn.settings_at ||
+            conn.stop_phase != NotStopping || map.len(conn.streams) > 0u64
+        if needs_work {
+            list.push(mut due, (id, stop_deadline))
+        } else {
+            earliest = order.min(earliest, h2_conn_next_wake(conn, now))
+        }
+    }
+    let events = channel.sender(group.events)
+    for (id, stop_deadline) in due {
+        let Some(take held) = map.remove(mut group.h2.conns, id) else {
+            continue
+        }
+        let mut conn = take held
+        let mut keep = true
+        if let Some(deadline) = stop_deadline {
+            if conn.stop_phase == NotStopping {
+                let ping_limit = order.min(int.saturating_add(now, H2_STOP_PING_MAX_NS -
+                    H2_STOP_POLL_NS), deadline)
+                h2.engine.begin_goaway(mut conn.c, H2_STOP_PING_BYTES, mut conn.out)
+                conn.stop_phase = DrainingPhase1(ping_limit, deadline)
+            }
+        } else {
+            h2_check_stop(mut conn, group.clock)
+        }
+        let mut expired: List[u32] = list.new()
+        for (sid, s) in conn.streams {
+            if h2_body_deadline(s) <= now {
+                list.push(mut expired, sid)
+            }
+        }
+        for sid in expired {
+            h2_refuse_body(mut conn, mut group.h2.pool, mut group.h2.scratch, events, sid, 408u16)
+        }
+        if now >= conn.tick_at {
+            h2.engine.tick(mut conn.c)
+            conn.tick_at = int.saturating_add(now, H2_TICK_NS)
+        }
+        if now >= conn.settings_at {
+            conn.settings_at = H2_NEVER_NS
+            if !none(h2.engine.settings_overdue(mut conn.c, mut conn.out)) {
+                keep = false
+            }
+        }
+        match conn.stop_phase {
+            DrainingPhase1(ping_at, hard) => {
+                if now >= hard {
+                    h2.engine.finish_goaway(mut conn.c, mut conn.out)
+                    conn.stop_phase = DrainingPhase2(hard)
+                    if list.len(conn.out) == 0u64 {
+                        keep = false
+                    }
+                } else if now >= ping_at {
+                    h2.engine.finish_goaway(mut conn.c, mut conn.out)
+                    conn.stop_phase = DrainingPhase2(hard)
+                }
+            },
+            DrainingPhase2(hard) => {
+                if now >= hard && (list.len(conn.out) == 0u64 || now >= int.saturating_add(hard,
+                    100000000u64)) {
+                    keep = false
+                }
+            },
+            NotStopping => {},
+        }
+        let has_out = list.len(conn.out) > 0u64
+        if keep {
+            earliest = order.min(earliest, h2_conn_next_wake(conn, now))
+        }
+        map.insert(mut group.h2.conns, id, take conn)
+        if !keep {
+            let _ = h2_flush_conn(mut group, id)
+            h2_close_conn(mut group, id)
+        } else if has_out {
+            let _ = h2_flush_conn(mut group, id)
+            h2_enqueue_ready(mut group.h2, id)
+        }
+    }
+    group.h2.next_deadline = earliest
+    earliest
+}
+
+fn h2_close_all(mut group: FrontGroup) {
+    let mut ids: List[u64] = list.with_capacity(map.len(group.h2.conns))
+    for (id, _) in group.h2.conns {
+        list.push(mut ids, id)
+    }
+    for id in ids {
+        h2_close_conn(mut group, id)
     }
 }

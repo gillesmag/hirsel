@@ -334,6 +334,15 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
 // Take every piece the shared receive has. The note is not sent again until a
 // take finds nothing, so a round that stops early asks itself to continue.
 fn front_shared_ready(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits {
+    loop {
+        match host.shared_writable(mut group.shared) {
+            Ok((key, committed)) if h2_is_shared_key(key) => {
+                h2_shared_writable(mut group, h2_conn_id_from_key(key), committed)
+            },
+            Ok(_) => {},
+            Error(_) => break,
+        }
+    }
     let mut taken = 0u64
     loop {
         if taken == FRONT_TAKE_ROUND {
@@ -357,6 +366,10 @@ fn front_shared_ready(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits
         list.clear(mut piece)
         let got = host.shared_take(mut group.shared, mut piece)
         let healthy = match got {
+            Ok((key, n)) if h2_is_shared_key(key) => {
+                h2_shared_read(mut group, h2_conn_id_from_key(key), piece, n == 0u64)
+                true
+            },
             Ok((session, 0u64)) => front_row_end(mut group, session, out),
             Ok((session, _)) => front_row_bytes(mut group, session, piece, out),
             Error(_) => {
@@ -662,5 +675,6 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
     if let Some(entry) = deque.front(group.slow) {
         earliest = order.min(earliest, entry.0)
     }
+    earliest = order.min(earliest, h2_deadlines(mut group))
     Some(earliest)
 }

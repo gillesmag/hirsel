@@ -258,7 +258,7 @@ fn wire_front_funding(sockets_max: u64, max_frame: u64, edge: bool) -> Result[Fr
     }
     let h2_task = if edge {
         let streams = order.min(sockets_max, H2_DEFAULT_STREAMS_MAX)
-        charged_task(h2_driver_bytes(h2_front_defaults(streams)))
+        h2_idle_engine_bytes(h2_front_defaults(streams))
     } else {
         0u64
     }

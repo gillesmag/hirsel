@@ -172,6 +172,15 @@ followed by `net.finish`, all by accept + `refuse_ms`. With no free slot the sup
 closes immediately without a response. Refusals occupy their own population and never wait
 on a client in the supervisor.
 
+For a Runner Front, intake reserves refusal capacity before it takes ownership of an
+arrival. When this capacity is occupied, the upstream owner retains the arrival. If the
+opening or session window refuses an accepted eligible request, the Front sends an empty
+503 with the transport refusal retry delay by the refusal deadline. On H1 it sends
+`Connection: close` and finishes the connection. On h2 it ends the refused stream with
+final HEADERS, including when that stream has no DATA credit. A local dial reports
+`Http(503)`. A committed response follows its transport's terminal rule.
+[Runner Front admission](../../core/programs/runner/RUNNER-SPEC.md#3-sessions-principals-and-frames)
+
 | Population | Admission | Release |
 |---|---|---|
 | Accepted but awaiting the supervisor | At most `inbox_cap` plus one held per listener | Supervisor takes socket |

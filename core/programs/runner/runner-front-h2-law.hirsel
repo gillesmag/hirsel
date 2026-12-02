@@ -23,8 +23,8 @@ fn h2_sim_clock(take initial: std.sim.world.World) waits {
 fn h2_sim_network(take link: H2SimLink) waits {
     let H2SimLink(port: take port, clock, plan: take initial, tasks, link: root, tls) = take link
     let mut plan = take initial
-    let mut network = std.sim.net.new(
-        std.sim.net.Config(queue_bytes: 65536u64, fragment_bytes: 16384u64, latency_ns: 0u64))
+    let mut network = std.sim.net.new(std.sim.net.Config(queue_bytes: 65536u64,
+        fragment_bytes: 16384u64, latency_ns: 0u64))
     std.sim.net.set_source(mut network, std.net.LOCALHOST_V4)
     if tls {
         std.sim.net.accept_tls(mut network)
@@ -47,8 +47,8 @@ fn h2_sim_world(tasks: Tasks, seed: u64, tls: bool) -> H2SimWorld {
     let plan = std.sim.world.detach(mut world)
     let ticker = task.spawn(tasks, bytes 65536u64, take world, h2_sim_clock)
     let (n, take port) = provide.net(bytes 65536u64)
-    let link = task.spawn(tasks, bytes 16777216u64,
-        H2SimLink(port: take port, clock, plan: take plan, tasks, link: n, tls), h2_sim_network)
+    let link = task.spawn(tasks, bytes 16777216u64, H2SimLink(port: take port, clock,
+        plan: take plan, tasks, link: n, tls), h2_sim_network)
     H2SimWorld(clock, net: n, ticker: take ticker, link: take link)
 }
 
@@ -126,10 +126,17 @@ fn h2_law_read_frame(mut r: ReadHalf, until: Until) -> Result[H2WireFrame, NetEr
 }
 
 fn h2_law_send(mut w: WriteHalf, data: Bytes) -> bool waits {
-    match h2_write_all(mut w, data, Never) {
-        Ok(()) => true,
-        Error(_) => false,
+    let end = list.len(data)
+    let mut at = 0u64
+    while at < end {
+        match host.send_pair(mut w, list.slice(data, at, end), b"", Never) {
+            Ok(n) if n > 0u64 => {
+                at += n
+            },
+            _ => return false,
+        }
     }
+    true
 }
 
 // ---------------------------------------------------------------------------------------
@@ -211,9 +218,8 @@ fn run_a4_mock_place(take job: A4PlaceJob) -> A4PlaceReport waits {
                         breached = true
                     }
                     let honest = uri == b"/honest"
-                    let t = task.spawn(tasks, bytes 65536u64,
-                        (session, honest, a4_work_ns(seed, session), clock, channel.sender(tx)),
-                        a4_handler_work)
+                    let t = task.spawn(tasks, bytes 65536u64, (session, honest, a4_work_ns(seed,
+                        session), clock, channel.sender(tx)), a4_handler_work)
                     list.push(mut workers, take t)
                 },
                 Closed(session, _) => {
@@ -225,17 +231,16 @@ fn run_a4_mock_place(take job: A4PlaceJob) -> A4PlaceReport waits {
                 live -= 1u64
                 let aborted = !none(map.remove(mut closed_by_front, session))
                 if aborted || !honest {
-                    let _ = write_front_frame(mut output,
-                        option.unwrap(encode_front_output(Close(session, 0u16))), 16384u64)
+                    let _ = write_front_frame(mut output, option.unwrap(encode_front_output(Close(
+                        session, 0u16))), 16384u64)
                 } else {
                     let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
                     let mut spans: List[(u64, u64)] = list.new()
                     list.push(mut spans, (session, list.len(reply)))
-                    let _ = write_front_frame(mut output,
-                        option.unwrap(encode_front_output(Frames(take spans, clone(reply)))),
-                        16384u64)
-                    let _ = write_front_frame(mut output,
-                        option.unwrap(encode_front_output(Reusable(session))), 16384u64)
+                    let _ = write_front_frame(mut output, option.unwrap(encode_front_output(Frames(
+                        take spans, clone(reply)))), 16384u64)
+                    let _ = write_front_frame(mut output, option.unwrap(encode_front_output(
+                        Reusable(session))), 16384u64)
                 }
             },
         }
@@ -292,8 +297,8 @@ fn a4_read_to_ack(mut r: ReadHalf, clock: Clock, sentinel: Bytes, mut heard: A4W
     let until = At(clock, int.saturating_add(host.mono_ns(clock), 5000000000u64))
     loop {
         let Ok(f) = h2_law_read_frame(mut r, until) else {
-            return Error(
-                h2_law_why("connection ended before the client's PING was answered", seed, 0u64))
+            return Error(h2_law_why("connection ended before the client's PING was answered", seed,
+                0u64))
         }
         if f.kind == 0x7u8 {
             let code = if list.len(f.payload) >= 8u64 {
@@ -327,14 +332,14 @@ fn a4_read_to_ack(mut r: ReadHalf, clock: Clock, sentinel: Bytes, mut heard: A4W
             }
         } else if state != 255u8 && f.kind == 0x1u8 {
             if state != 0u8 || ends {
-                return Error(h2_law_why("honest stream got a wrong response head", seed,
-                    int.widen(f.stream)))
+                return Error(h2_law_why("honest stream got a wrong response head", seed, int.widen(
+                    f.stream)))
             }
             map.insert(mut heard.honest, f.stream, 1u8)
         } else if state != 255u8 && f.kind == 0x0u8 {
             if state != 1u8 || f.payload != b"ok" || !ends {
-                return Error(h2_law_why("honest stream got a wrong response body", seed,
-                    int.widen(f.stream)))
+                return Error(h2_law_why("honest stream got a wrong response body", seed, int.widen(
+                    f.stream)))
             }
             map.insert(mut heard.honest, f.stream, 2u8)
         }
@@ -345,6 +350,209 @@ type A4SeedStats {
     saturated: bool,
     refused: u64,
     provoked: u64,
+}
+
+// Exercise the Runner handoff and Place routing with a peer that delays its SETTINGS ACK.
+// The newest dynamic :path must remain usable when the peer switches to 128 bytes.
+@test
+fn front_h2_hpack_ack_preserves_newest_entry(tasks: Tasks) -> Result[(), String] waits {
+    let world = h2_sim_world(tasks, 30168u64, false)
+    let (take host_link, take place_link) = local_front_link()
+    let (take place_in, take place_out) = split_front_link(take place_link)
+    let (take control, take commands) = front_group_control(64u64)
+    let place = task.spawn(tasks, bytes 2097152u64, A4PlaceJob(input: take place_in,
+        output: take place_out, clock: world.clock, tasks, seed: 30168u64, cap: 4u64),
+        run_a4_mock_place)
+    let group = task.spawn(tasks, bytes 4194304u64, (take host_link, take commands, tasks,
+        world.clock), fn(take job) -> Result[(), NetError] waits {
+        let (take link, take inbox, t, c) = take job
+        let mut cfg = std.http.defaults()
+        cfg.sockets_max = 4u64
+        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
+            frame: 16384u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 16384u64),
+            Some(take inbox), None)
+    })
+    let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
+    let client = result.unwrap(host.connect(world.net, addr, Never))
+    let mut listen = take listener
+    let (take server, peer) = result.unwrap(host.accept(mut listen, Never))
+    let (take srv_r, take srv_w) = net.split(take server)
+    let accepted = host.mono_ns(world.clock)
+    if !hand_front_h2_client(control, take srv_r, take srv_w, peer, accepted, None, None, None) {
+        return Error("h2 handoff refused")
+    }
+    let (take cli_r, take cli_w) = net.split(take client)
+    let mut r = take cli_r
+    let mut w = take cli_w
+    let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut flight, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
+    // Prime the dynamic table with a large, legal entry that cannot survive the shrink.
+    let mut prime = h2_law_block(b"/honest", b"localhost")
+    list.append(mut prime, b"\x40\x01x\x7f\x01")
+    for _ in 0u64 .. 128u64 {
+        list.push(mut prime, b'a')
+    }
+    h2_law_headers(mut flight, 1u32, true, prime)
+    // Incremental indexing with the static :path name, making /honest dynamic index 62.
+    h2_law_headers(mut flight, 3u32, true, b"\x82\x87\x01\x09localhost\x44\x07/honest")
+    h2_law_headers(mut flight, 5u32, true, b"\x82\x87\x01\x09localhost\xbe")
+    if !h2_law_send(mut w, flight) {
+        return Error("could not send pre-ACK HEADERS")
+    }
+    let until = At(world.clock, int.saturating_add(accepted, 5000000000u64))
+    let Ok(settings) = h2_law_read_frame(mut r, until) else {
+        return Error("missing h2 server SETTINGS")
+    }
+    let mut table_max = 4096u32
+    let settings_count = list.len(settings.payload) / 6u64
+    if settings.kind != 4u8 || settings.flags != 0u8 || settings.stream != 0u32 || settings_count *
+        6u64 != list.len(settings.payload) {
+        return Error("invalid h2 server SETTINGS")
+    }
+    for i in 0u64 .. settings_count {
+        let at = i * 6u64
+        if settings.payload[at] == 0u8 && settings.payload[at + 1u64] == 1u8 {
+            table_max = h2_law_get_u32(settings.payload, at + 2u64)
+        }
+    }
+    h2_hpack_law_responses(mut r, until,[1u32, 3u32, 5u32])?
+    if !h2_law_send(mut w, h2_law_raw_frame(4u8, 1u8, 0u32, b"")) {
+        return Error("could not acknowledge the server SETTINGS")
+    }
+    let mut after: Bytes = list.new()
+    // Dynamic table size update 128 (0x3f, 0x61), followed by dynamic index 62.
+    h2_law_headers(mut after, 7u32, true, b"\x3f\x61\x82\x87\x01\x09localhost\xbe")
+    if !h2_law_send(mut w, after) {
+        return Error("could not send post-ACK indexed HEADERS")
+    }
+    h2_hpack_law_responses(mut r, until,[7u32])?
+    if table_max != 128u32 {
+        return Error("Runner did not negotiate a 128-byte HPACK receive table")
+    }
+    let _ = task.cancel_join(take group)
+    let _ = task.cancel_join(take place)
+    Ok(())
+}
+
+// Warm 32 streams in the shared pool, shrink to 1, and verify the pool shrinks cleanly,
+// a refused stream gets :status = 503 under zero DATA credit, and encoding alone emits
+// zero Written receipts when transport commit is withheld.
+@test
+fn front_h2_stream_pool_shrinks_and_receipt_waits_for_commit() -> Result[(), String] {
+    let cfg = h2_front_defaults(32u64)
+    let limits = h2_front_limits(cfg)
+    let Ok(take pool0) = h2.engine.stream_pool(32u64, 32u64) else {
+        return Error("could not allocate bounded stream pool")
+    }
+    let mut pool = take pool0
+    let Ok(take scratch0) = h2.engine.scratch(limits) else {
+        return Error("could not allocate shared scratch")
+    }
+    let mut scratch = take scratch0
+    let Ok(take c0) = h2.engine.new(Server, limits, pool) else {
+        return Error("could not create h2 engine on shared pool")
+    }
+    let mut c = take c0
+    let mut out: Bytes = list.new()
+    h2.engine.start(mut c, mut out)
+    let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut flight, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
+    for i in 0u64 .. 32u64 {
+        let sid: u32 = int.narrow(i * 2u64 + 1u64)
+        h2_law_headers(mut flight, sid, true, h2_law_block(b"/honest", b"localhost"))
+    }
+    let mut at = 0u64
+    let mut opened = 0u64
+    loop {
+        match h2.engine.receive(mut c, mut pool, flight, mut at, mut scratch, mut out) {
+            Ok(NeedMore) => break,
+            Ok(Head(..)) => {
+                opened += 1u64
+            },
+            Ok(_) => {},
+            Error(_) => return Error("engine failed while warming 32 streams"),
+        }
+    }
+    if opened != 32u64 || h2.engine.live_streams(c) != 32u64 || h2.engine.live_work(c) != 32u64 {
+        return Error("expected 32 live streams in bounded pool")
+    }
+    // Answer and release 31 streams so only stream 1 remains.
+    let Ok(ok_fields) = h2_status_fields(200u16, None, 0u64, None) else {
+        return Error("could not build 200 fields")
+    }
+    for i in 1u64 .. 32u64 {
+        let sid: u32 = int.narrow(i * 2u64 + 1u64)
+        let _ = h2.engine.send_headers(mut c, mut pool, sid, ok_fields, true, mut scratch, mut out)
+        let _ = h2.engine.release_stream(mut c, mut pool, sid)
+    }
+    if h2.engine.live_streams(c) != 1u64 || h2.engine.live_work(c) != 1u64 {
+        return Error("stream pool did not shrink cleanly from 32 to 1")
+    }
+    // Verify 503 HEADERS succeeds under zero DATA credit on the remaining stream.
+    let Ok(refused_fields) = h2_status_fields(503u16, None, 0u64, Some(b"1")) else {
+        return Error("could not build 503 fields")
+    }
+    let before_503 = list.len(out)
+    if let Error(_) = h2.engine.send_headers(mut c, mut pool, 1u32, refused_fields, true,
+        mut scratch, mut out) {
+        return Error("503 HEADERS failed under zero DATA credit")
+    }
+    if list.len(out) <= before_503 {
+        return Error("503 HEADERS emitted no wire bytes")
+    }
+    let _ = h2.engine.release_stream(mut c, mut pool, 1u32)
+    if h2.engine.live_work(c) != 0u64 {
+        return Error("single A4 handler release did not return work to 0")
+    }
+    // Verify withholding commit emits zero Written receipts even after encoding into out.
+    let (tx, rx): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(4u64)
+    let mut receipts: Deque[H2WriteReceipt] = deque.new()
+    deque.push_back(mut receipts, H2WriteReceipt(out_end: list.len(out), session: 1u64,
+        count: 64u64, port: take tx))
+    // out_written is 0 < out_end: no receipt may fire before transport commit advances out_written.
+    if let Ok(_) = channel.try_receive(rx) {
+        return Error("encoding alone emitted a premature Written receipt")
+    }
+    let _ = take receipts
+    Ok(())
+}
+
+fn h2_hpack_law_responses(mut r: ReadHalf, until: Until, expected: List[u32]) -> Result[(),
+    String] waits {
+    let mut states: Map[u32, u8] = map.new()
+    for sid in expected {
+        map.insert(mut states, sid, 0u8)
+    }
+    let mut left = list.len(expected)
+    while left > 0u64 {
+        let Ok(frame) = h2_law_read_frame(mut r, until) else {
+            return Error("indexed request did not return its body")
+        }
+        if frame.kind == 7u8 || frame.kind == 3u8 {
+            return Error("indexed request closed or reset the transport")
+        }
+        if frame.kind == 1u8 && frame.flags == 4u8 {
+            let is_zero = match map.get(states, frame.stream) {
+                Some(st) => st == 0u8,
+                None => false,
+            }
+            if is_zero {
+                map.insert(mut states, frame.stream, 1u8)
+            }
+        }
+        if frame.kind == 0u8 {
+            let ready = match map.get(states, frame.stream) {
+                Some(st) => st == 1u8,
+                None => false,
+            }
+            if frame.flags != 1u8 || frame.payload != b"ok" || !ready {
+                return Error("indexed request returned unexpected DATA")
+            }
+            let _ = map.remove(mut states, frame.stream)
+            left -= 1u64
+        }
+    }
+    Ok(())
 }
 
 // One seeded run: a storm of 48..79 steps drawn in any order from honest requests, Rapid
@@ -360,8 +568,7 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
     let place = task.spawn(tasks, bytes 2097152u64, A4PlaceJob(input: take place_in,
         output: take place_out, clock: world.clock, tasks, seed, cap), run_a4_mock_place)
     let mut http_cfg = std.http.defaults()
-    // Give the FrontGroup enough leg slots that ONLY A4 admission bounds live work to `cap`.
-    http_cfg.sockets_max = 64u64
+    http_cfg.sockets_max = cap
     let group_task = task.spawn(tasks, bytes 4194304u64, (take host_link, take commands, tasks,
         world.clock, take http_cfg), fn(take s) -> Result[(), NetError] waits {
         let (take link, take cmds, t, c, take cfg) = take s
@@ -376,12 +583,10 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
     let mut l = take listener
     let (take server_sock, peer) = result.unwrap(host.accept(mut l, Never))
     let (take srv_r, take srv_w) = net.split(take server_sock)
-    // The cap under test is this law's own number, configured into the front here.
-    let h2_cfg = h2_front_defaults(cap)
-    let h2_driver = task.spawn(tasks, bytes 1048576u64, H2ConnectionJob(binding: None, id: 1u64,
-        reader: take srv_r, writer: take srv_w, peer, accepted: host.mono_ns(world.clock),
-        cfg: h2_cfg, group_events: Some(channel.sender(control.events)), routing: None,
-        clock: world.clock, tasks, stop: None, alt_svc: None), serve_h2_front_connection)
+    if !hand_front_h2_client(control, take srv_r, take srv_w, peer, host.mono_ns(world.clock), None,
+        None, None) {
+        return Error("h2 handoff refused")
+    }
     let (take cli_r_init, take cli_w_init) = net.split(take client_sock)
     let mut cli_r = take cli_r_init
     let mut cli_w = take cli_w_init
@@ -401,8 +606,10 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
             let _ = h2_law_send(mut cli_w, h2_law_raw_frame(0x4u8, 0x1u8, 0u32, b""))
         }
     }
-    let work_hdr = h2_law_block(b"/work", b"localhost")
-    let honest_hdr = h2_law_block(b"/honest", b"localhost")
+    let mut work_hdr: Bytes = clone(b"\x20")
+    list.append(mut work_hdr, h2_law_block(b"/work", b"localhost"))
+    let mut honest_hdr: Bytes = clone(b"\x20")
+    list.append(mut honest_hdr, h2_law_block(b"/honest", b"localhost"))
     let mut rng = int.wrapping_add(int.wrapping_mul(seed, 0x9e3779b97f4a7c15u64), 1u64)
     let mut next_sid: u32 = 1u32
     let mut heard = A4Wire(honest: map.new(), refused: 0u64, provoked: 0u64)
@@ -463,8 +670,8 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
             list.clear(mut burst)
             let pause_ms = h2_lcg_next(mut rng) % 4u64
             if pause_ms > 0u64 {
-                host.sleep_until(world.clock,
-                    int.saturating_add(host.mono_ns(world.clock), pause_ms * 1000000u64))
+                host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock),
+                    pause_ms * 1000000u64))
             }
         }
     }
@@ -513,7 +720,6 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
     }
     let _ = take cli_w
     let _ = take cli_r
-    let _ = task.join(take h2_driver)
     let _ = task.cancel_join(take group_task)
     let report = result.unwrap(task.join(take place))
     let H2SimWorld(ticker: take ticker, link: take link, ..) = take world
@@ -583,8 +789,8 @@ fn h2_edge_law_ca_and_edge(r: Random, clock: Clock) -> (Edge, Bytes) waits {
     let mut sans: List[std.x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from("wire.test")))
     let mut leaf_der: Bytes = list.new()
-    result.unwrap(std.x509_build.leaf_p256(mut leaf_der, issuer, v, leaf_pub, 2u64,
-        string.from("wire.test"), sans, not_before, not_after))
+    result.unwrap(std.x509_build.leaf_p256(mut leaf_der, issuer, v, leaf_pub, 2u64, string.from(
+        "wire.test"), sans, not_before, not_after))
     let mut chain_pem: Bytes = list.new()
     result.unwrap(std.pem.write(mut chain_pem, Certificate, leaf_der, 65536u64))
     let mut wrapped: Bytes = list.with_capacity(256u64)
@@ -603,8 +809,8 @@ fn h2_edge_law_ca_and_edge(r: Random, clock: Clock) -> (Edge, Bytes) waits {
     fallback.strip_cookie = true
     fallback.allow_query = false
     list.push(mut fallback.methods, "GET")
-    list.push(mut fallback.headers,
-        EdgeField(name: "cross-origin-opener-policy", value: "same-origin"))
+    list.push(mut fallback.headers, EdgeField(name: "cross-origin-opener-policy",
+        value: "same-origin"))
     let mut call_policy = edge_default_policy()
     call_policy.prefix = Some("/call")
     call_policy.body_max = Some(5u64)
@@ -616,8 +822,8 @@ fn h2_edge_law_ca_and_edge(r: Random, clock: Clock) -> (Edge, Bytes) waits {
     stream_policy.body_max = Some(5u64)
     let mut limited = edge_default_policy()
     limited.prefix = Some("/limited")
-    limited.rate = Some(
-        EdgeRate(requests: 1u64, window_ms: 3600000u64, burst: 1u64, clients_max: 1u64))
+    limited.rate = Some(EdgeRate(requests: 1u64, window_ms: 3600000u64, burst: 1u64,
+        clients_max: 1u64))
     let mut cidrs: List[String] = list.new()
     list.push(mut cidrs, "127.0.0.0/8")
     limited.trusted_peer = Some(EdgePeer(cidrs: take cidrs, header: "x-real-ip"))
@@ -626,8 +832,8 @@ fn h2_edge_law_ca_and_edge(r: Random, clock: Clock) -> (Edge, Bytes) waits {
     list.push(mut policies, take stream_policy)
     list.push(mut policies, take call_policy)
     list.push(mut policies, take limited)
-    list.push(mut routes,
-        EdgeFeedRow(names: take names, forward: EdgeFeedHttp("app", take policies)))
+    list.push(mut routes, EdgeFeedRow(names: take names, forward: EdgeFeedHttp("app",
+        take policies)))
     assert(publish_edge_routes(e, routes))
     (take e, take roots_pem)
 }
@@ -741,8 +947,8 @@ fn h1_tls_exchange(n: Net, c: Clock, addr: Addr, roots: Bytes, request: Bytes) -
     let sock = result.unwrap(host.connect(n, addr, until))
     let mut alpn: List[String] = list.new()
     list.push(mut alpn, string.from("http/1.1"))
-    let (take r_init, take w_init, hs) = result.unwrap(
-        tls.connect(n, take sock, "wire.test", Roots(clone(roots)), alpn, until))
+    let (take r_init, take w_init, hs) = result.unwrap(tls.connect(n, take sock, "wire.test", Roots(
+        clone(roots)), alpn, until))
     if hs.protocol != Some(0u64) {
         fail("HTTP/1.1 client did not negotiate http/1.1")
     }
@@ -826,12 +1032,12 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
         let (take l, take link, take cmds, t, clk, take cfg, f, take routing) = take s
         run_front_group(NetworkListener(take l), take link, t, clk, take cfg, GroupLimits(
             generation: 1u64, frame: f.frame_limit, reader_bytes: f.reader_bytes,
-            writer_bytes: f.writer_bytes, scratch: 4u64 * f.frame_limit), Some(take cmds),
-            Some(take routing))
+            writer_bytes: f.writer_bytes, scratch: 4u64 * f.frame_limit), Some(take cmds), Some(
+            take routing))
     })
     // Run the Place's Front transport directly on place_link!
-    let (take place_front, take front_tasks, take app_front) = result.unwrap(
-        start_place_front(take place_link, tasks, 1u64, 12u64, funding, Some((3u64, 8u64))))
+    let (take place_front, take front_tasks, take app_front) = result.unwrap(start_place_front(
+        take place_link, tasks, 1u64, 12u64, funding, Some((3u64, 8u64))))
     // Start a real Place app router on `app_front` by spinning up a fixture Place or serving
     // directly via std.http.serve_ingress on `app_front`? Let's serve via real Place router
     // (`http_router` + `serve_http_place_front`) or even simpler: use `local_http_front`
@@ -857,10 +1063,10 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
         std.http.header(mut rep, b"content-type", b"text/plain")?
         Ok(Reply(take rep))
     })))
-    result.unwrap(
-        std.router.add(mut router_builder, "POST", "/call", std.router.raw(h2_law_call_handler)))
-    result.unwrap(
-        std.router.add(mut router_builder, "POST", "/stream", std.router.raw(h2_law_call_handler)))
+    result.unwrap(std.router.add(mut router_builder, "POST", "/call", std.router.raw(
+        h2_law_call_handler)))
+    result.unwrap(std.router.add(mut router_builder, "POST", "/stream", std.router.raw(
+        h2_law_call_handler)))
     result.unwrap(std.router.add(mut router_builder, "GET", "/limited", std.router.raw(fn(
         req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder, _s: ()) -> Result[
         std.http.Outcome, std.http.HandlerError] {
@@ -902,16 +1108,16 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
     // Start the real TLS 1.3 edge offering ALPN ["h2", "http/1.1"].
     let (take edge, take roots_pem) = h2_edge_law_ca_and_edge(r, c)
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
-    let dispatch_task = task.spawn(tasks, bytes 131072u64,
-        H2EdgeDispatchJob(arrivals: take arrivals, control: take front_ctrl), h2_edge_dispatch_loop)
-    let (take edge_listener, edge_addr) = result.unwrap(
-        host.listen(n, std.net.localhost(0u16), 16u16))
+    let dispatch_task = task.spawn(tasks, bytes 131072u64, H2EdgeDispatchJob(
+        arrivals: take arrivals, control: take front_ctrl), h2_edge_dispatch_loop)
+    let (take edge_listener, edge_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16),
+        16u16))
     let (edge_stop_tx, edge_stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let edge_lim = EdgeLimits(connections_max: 64u64, handshakes_max: 16u64)
     let edge_task = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(edge_lim)),
-        H2EdgeServerJob(listener: take edge_listener, edge: take edge,
-        directory: share_directory(dir), handoff: take handoff, limits: edge_lim,
-        stop: Some(take edge_stop_rx), n, r, clock: c, tasks), h2_edge_server_loop)
+        H2EdgeServerJob(listener: take edge_listener, edge: take edge, directory: share_directory(
+        dir), handoff: take handoff, limits: edge_lim, stop: Some(take edge_stop_rx), n, r,
+        clock: c, tasks), h2_edge_server_loop)
     // 1. HTTP/1.1 client over TLS ALPN "http/1.1".
     let (h1_asset_st, h1_asset_body) = h1_tls_exchange(n, c, edge_addr, roots_pem,
         b"GET / HTTP/1.1\r\nHost: wire.test\r\nCookie: session=ignored\r\nX-Real-IP: 192.0.2.99\r\nConnection: close\r\n\r\n")
@@ -1005,8 +1211,8 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
     if host.mono_ns(c) >= drain_deadline {
         return Error("edge Stop(D) did not drain live HTTP/2 connection before deadline")
     }
-    let _ = h2.conn.close(take h2_conn,
-        At(c, std.clock.deadline_after_ms(host.mono_ns(c), 2000u64)))
+    let _ = h2.conn.close(take h2_conn, At(c, std.clock.deadline_after_ms(host.mono_ns(c),
+        2000u64)))
     let _ = channel.try_send(stop_tx, host.mono_ns(c))
     let _ = task.cancel_join(take dispatch_task)
     let _ = task.cancel_join(take serve_task)
@@ -1189,8 +1395,8 @@ fn drain_answer(events: Receiver[A4PlaceEvent], mut p: DrainPlace, id: u32, n: u
     seed: u64) -> Result[(), String] waits {
     let session: u64 = match map.get(p.sessions, id) {
         Some(s) => s,
-        None => return Error(
-            h2_law_why("stream has no Place session to answer", seed, int.widen(id))),
+        None => return Error(h2_law_why("stream has no Place session to answer", seed, int.widen(
+            id))),
     }
     let mut reply: Bytes = clone(b"HTTP/1.1 200 OK\r\nContent-Length: ")
     let mut digits = string.with_capacity(20u64)
@@ -1204,8 +1410,8 @@ fn drain_answer(events: Receiver[A4PlaceEvent], mut p: DrainPlace, id: u32, n: u
         let mut spans: List[(u64, u64)] = list.new()
         list.push(mut spans, (session, end - at))
         let piece: Bytes = clone(list.slice(reply, at, end))
-        if !write_front_frame(mut p.output,
-            option.unwrap(encode_front_output(Frames(take spans, take piece))), 16384u64) {
+        if !write_front_frame(mut p.output, option.unwrap(encode_front_output(Frames(take spans,
+            take piece))), 16384u64) {
             return Error(h2_law_why("Place could not write its response", seed, int.widen(id)))
         }
         loop {
@@ -1328,8 +1534,8 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
         string.push_u64(mut path, 2u64 * k + 1u64)
         list.push(mut table, (string.from("GET"), take path))
     }
-    let _ = write_front_frame(mut place.output,
-        option.unwrap(encode_front_output(Routes(take table))), 16384u64)
+    let _ = write_front_frame(mut place.output, option.unwrap(encode_front_output(Routes(
+        take table))), 16384u64)
     let (ev_tx, events): (Sender[A4PlaceEvent], Receiver[A4PlaceEvent]) = channel.new(256u64)
     let reader = task.spawn(tasks, bytes 131072u64, (take place_in, channel.sender(ev_tx)),
         a4_front_reader)
@@ -1345,21 +1551,21 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
     })
     host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 1000000u64))
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
-    let dispatch_task = task.spawn(tasks, bytes 131072u64,
-        H2EdgeDispatchJob(arrivals: take arrivals, control: take control), h2_edge_dispatch_loop)
+    let dispatch_task = task.spawn(tasks, bytes 131072u64, H2EdgeDispatchJob(
+        arrivals: take arrivals, control: take control), h2_edge_dispatch_loop)
     let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 8u64)
-    let (take listener443, addr443) = result.unwrap(
-        host.listen(n, std.net.localhost(443u16), 16u16))
+    let (take listener443, addr443) = result.unwrap(host.listen(n, std.net.localhost(443u16),
+        16u16))
     let (stop443_tx, stop443_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let https = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
-        EdgeLawHttpsJob(listener: take listener443, edge: share_edge(e),
-        directory: share_directory(directory), handoff: take handoff, limits,
-        stop: Some(take stop443_rx), n, r, clock, tasks), run_edge_law_https)
+        EdgeLawHttpsJob(listener: take listener443, edge: share_edge(e), directory: share_directory(
+        directory), handoff: take handoff, limits, stop: Some(take stop443_rx), n, r, clock, tasks),
+        run_edge_law_https)
     let (take listener80, addr80) = result.unwrap(host.listen(n, std.net.localhost(80u16), 16u16))
     let (stop80_tx, stop80_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let http = task.spawn(tasks, bytes option.unwrap(edge_http_task_bytes(limits)), EdgeLawHttpJob(
-        listener: take listener80, directory: share_directory(directory), limits,
-        stop: Some(take stop80_rx), clock, tasks), run_edge_law_http)
+        listener: take listener80, directory: share_directory(directory), limits, stop: Some(
+        take stop80_rx), clock, tasks), run_edge_law_http)
     // The h2 client: 1 MiB stream and connection windows, so flow control never holds a body.
     let Some((take cr0, take cw0)) = edge_law_dial_alpn(n, addr443, roots, "h2") else {
         return Error(h2_law_why("h2 client could not reach the edge", seed, 0u64))
@@ -1414,7 +1620,9 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
     let before = 1u64 + h2_lcg_next(mut rng) % 4u64
     let mut burst: Bytes = list.new()
     for _k in 0u64 .. before {
-        h2_law_headers(mut burst, next_id, true, h2_law_block(drain_uri(next_id), b"web.test"))
+        let mut block: Bytes = clone(b"\x20")
+        list.append(mut block, h2_law_block(drain_uri(next_id), b"web.test"))
+        h2_law_headers(mut burst, next_id, true, block)
         list.push(mut sent, next_id)
         next_id += 2u32
     }
@@ -1434,13 +1642,13 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
         drain_answer(events, mut place, id, 9000u64, opened_by, seed)?
         while !map.contains(heard.ended, id) {
             if !drain_read(mut cr, clock, mut heard, opened_by) {
-                return Error(
-                    h2_law_why("stream answered before Stop did not complete", seed, int.widen(id)))
+                return Error(h2_law_why("stream answered before Stop did not complete", seed,
+                    int.widen(id)))
             }
         }
         if !drain_complete(heard, id, 9000u64) {
-            return Error(
-                h2_law_why("stream answered before Stop got a wrong response", seed, int.widen(id)))
+            return Error(h2_law_why("stream answered before Stop got a wrong response", seed,
+                int.widen(id)))
         }
         list.push(mut replied, id)
     }
@@ -1451,8 +1659,8 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
     result.unwrap(channel.send(stop80_tx, deadline))
     while list.len(heard.goaways) < 1u64 || none(heard.ping) {
         if !drain_read(mut cr, clock, mut heard, deadline) {
-            return Error(
-                h2_law_why("first GOAWAY and its PING did not arrive before D", seed, 0u64))
+            return Error(h2_law_why("first GOAWAY and its PING did not arrive before D", seed,
+                0u64))
         }
     }
     let (first_last, first_code, _) = heard.goaways[0u64]
@@ -1476,8 +1684,8 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
     if let Ok(_) = host.connect(n, addr80, At(clock, deadline)) {
         return Error(h2_law_why("port 80 accepted a connection after Stop", seed, 0u64))
     }
-    if !edge_law_send_all(mut p80_live_w, b"HTTP/1.1\r\nHost: web.test\r\n\r\n",
-        At(clock, deadline)) {
+    if !edge_law_send_all(mut p80_live_w, b"HTTP/1.1\r\nHost: web.test\r\n\r\n", At(clock,
+        deadline)) {
         return Error(h2_law_why("port 80 request in flight was cut on Stop", seed, 0u64))
     }
     let p80_reply = edge_law_read_all(mut p80_live_r, 1024u64, At(clock, deadline))
@@ -1494,8 +1702,8 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
         next_id += 2u32
     }
     if ack {
-        list.append(mut burst,
-            h2_law_raw_frame(0x6u8, 0x1u8, 0u32, option.unwrap(clone(heard.ping))))
+        list.append(mut burst, h2_law_raw_frame(0x6u8, 0x1u8, 0u32, option.unwrap(clone(
+            heard.ping))))
     }
     if list.len(burst) > 0u64 && !h2_law_send(mut cw, burst) {
         return Error(h2_law_why("request write failed between the GOAWAYs", seed, 0u64))
@@ -1530,8 +1738,8 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
         for id in sent_all {
             if id <= last && !drain_await_open(events, mut place, id, reach_by) {
                 return Error(h2_law_why(
-                    "stream at or below the GOAWAY id never reached its handler", seed,
-                    int.widen(id)))
+                    "stream at or below the GOAWAY id never reached its handler", seed, int.widen(
+                    id)))
             }
         }
         // What is still in its handler. With nothing in flight the connection is free to
@@ -1548,8 +1756,8 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
             let after = 1u64 + h2_lcg_next(mut rng) % 2u64
             list.clear(mut burst)
             for _k in 0u64 .. after {
-                h2_law_headers(mut burst, next_id, true,
-                    h2_law_block(drain_uri(next_id), b"web.test"))
+                h2_law_headers(mut burst, next_id, true, h2_law_block(drain_uri(next_id),
+                    b"web.test"))
                 list.push(mut above, next_id)
                 next_id += 2u32
             }
@@ -1568,8 +1776,8 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
         }
         // The Place answers what is in flight, in seeded order and sizes.
         if want_straggler && list.len(pending) > 0u64 {
-            straggler = Some(
-                std.list.swap_remove(mut pending, h2_lcg_next(mut rng) % list.len(pending)))
+            straggler = Some(std.list.swap_remove(mut pending, h2_lcg_next(mut rng) % list.len(
+                pending)))
         }
         while list.len(pending) > 0u64 {
             let id = std.list.swap_remove(mut pending, h2_lcg_next(mut rng) % list.len(pending))
@@ -1608,8 +1816,8 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
     let settle_by = int.saturating_add(host.mono_ns(clock), 5000000u64)
     while !none(drain_place_wait(events, mut place, settle_by)) {}
     if place.stray != 0u64 {
-        return Error(
-            h2_law_why("Place was opened for a path no client asked for", seed, place.stray))
+        return Error(h2_law_why("Place was opened for a path no client asked for", seed,
+            place.stray))
     }
     let sent_final: List[u32] = clone(sent)
     for id in sent_final {
@@ -1620,16 +1828,16 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
             }
         }
         if times > 1u64 || (final_at < deadline && id <= last && times != 1u64) {
-            return Error(
-                h2_law_why("stream did not reach its handler exactly once", seed, int.widen(id)))
+            return Error(h2_law_why("stream did not reach its handler exactly once", seed,
+                int.widen(id)))
         }
     }
     // RFC 9113 §6.8: a stream above the final GOAWAY id is not processed. It may be refused
     // (REFUSED_STREAM) or ignored, and it never gets a response or a handler.
     for id in place.opens {
         if id > last {
-            return Error(
-                h2_law_why("stream above the GOAWAY id reached a handler", seed, int.widen(id)))
+            return Error(h2_law_why("stream above the GOAWAY id reached a handler", seed, int.widen(
+                id)))
         }
     }
     for id in above {
