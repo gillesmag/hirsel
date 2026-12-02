@@ -155,6 +155,11 @@ class ComparisonReceipts(unittest.TestCase):
                 "max_rss_kib": rss, "instructions": 1, "cycles": 1, "seconds": 1,
                 "pmu_times_ns": {"instructions:u": [[10, 10]], "cycles:u": [[10, 10]]}}
 
+    def cases(self):
+        from comparison import RUNTIME_SUITES
+
+        return sum(len(awfy_measure.EXPECTED[suite]) for suite in RUNTIME_SUITES)
+
     def runtime_evidence(self):
         from comparison import RUNTIME_SUITES, VERSION
 
@@ -177,7 +182,8 @@ class ComparisonReceipts(unittest.TestCase):
         self.assertFalse(report["complete"])
         self.assertEqual(report["rows"][0]["coverage"]["rust"], (14, 14))
         aggregate = report["rows"][-1]
-        self.assertEqual(aggregate["coverage"], {"rust": (72, 72), "goose": (72, 72)})
+        n = self.cases()
+        self.assertEqual(aggregate["coverage"], {"rust": (n, n), "goose": (n, n)})
         self.assertEqual(aggregate["ratios"], {"rust": {"geomean_peak_rss": 1},
                                                 "goose": {"geomean_peak_rss": 1}})
 
@@ -203,7 +209,8 @@ class ComparisonReceipts(unittest.TestCase):
                 self.assertEqual(original["issues"]["AWFY original/Bounce/rust"], reason)
                 self.assertEqual(pools["status"], "ok")
                 self.assertEqual(arena["status"], "ok")
-                self.assertEqual(aggregate["coverage"], {"rust": (71, 72), "goose": (72, 72)})
+                n = self.cases()
+                self.assertEqual(aggregate["coverage"], {"rust": (n - 1, n), "goose": (n, n)})
                 self.assertEqual(aggregate["ratios"], {"rust": {}, "goose": {"geomean_peak_rss": 1}})
                 self.assertFalse(report["selection_complete"])
 
