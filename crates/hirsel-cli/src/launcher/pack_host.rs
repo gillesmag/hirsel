@@ -691,6 +691,7 @@ pub(crate) fn run_worker() -> i32 {
 
 /// The pool's own root allowance, apart from each Place's.
 const POOL_BYTES: u64 = 256 << 20;
-/// Address space for installed Place code, and the bytes it may hold.
-const BAND_BYTES: usize = 4 << 30;
-const INSTALLED_BYTES: u64 = 4 << 30;
+/// Address space for installed Place code, and the bytes it may hold: the code slab's
+/// largest band (`hirsel_code::Loader::new` refuses more than 1 GiB).
+const BAND_BYTES: usize = 1 << 30;
+const INSTALLED_BYTES: u64 = 1 << 30;
