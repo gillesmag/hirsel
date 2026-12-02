@@ -24,10 +24,10 @@ fn truncation_marker_requires_empty_payload_and_no_end_flag() {
     assert_eq!(stops, [Stop::Truncated, Stop::Damaged(1), Stop::Damaged(1)]);
 }
 
-/// Bug caught: `TlsClient` tape snapshot tag colliding with `AddressDirection::UdpBind` (6).
 #[test]
-fn net_snapshot_round_trips_udp_bind_and_tls_client_together() {
+fn net_snapshot_distinguishes_public_udp_and_tls_client_rules() {
     let rules = vec![
+        hirsel_core_net::GrantRule::parse("Connect 0.0.0.0/0 1-65535 public").unwrap(),
         hirsel_core_net::GrantRule::parse("UdpBind 127.0.0.0/8 1-65535").unwrap(),
         hirsel_core_net::GrantRule::parse("UdpSend 127.0.0.0/8 1-65535").unwrap(),
         hirsel_core_net::GrantRule::parse(&format!(
@@ -37,5 +37,9 @@ fn net_snapshot_round_trips_udp_bind_and_tls_client_together() {
         .unwrap(),
     ];
     let bytes = super::net_snapshot(&rules).unwrap();
+    assert_eq!(bytes[0], 4, "rule count");
+    assert_eq!(bytes[1], 9, "public address tag");
+    assert_eq!(bytes[25], 6, "UDP bind direction");
+    assert_eq!(bytes[71], 8, "TLS client tag");
     assert_eq!(super::read_net_snapshot(&bytes).unwrap(), rules);
 }

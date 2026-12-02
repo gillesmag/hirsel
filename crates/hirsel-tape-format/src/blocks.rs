@@ -42,7 +42,7 @@ const ENV_KIND: u8 = 7;
 const NET_RULE_LEN: usize = 23;
 /// NET-18: an address rule with the `Public` reach is its 23-byte row after
 /// this tag. An untagged row is an `Any` rule.
-const PUBLIC_RULE: u8 = 8;
+const PUBLIC_RULE: u8 = 9;
 
 fn read_net_rule(bytes: &[u8], public: bool) -> Result<Rule, Corrupt> {
     RuleRow {
