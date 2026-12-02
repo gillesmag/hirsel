@@ -125,8 +125,106 @@ pub(super) fn cache_budget() {
     }
 }
 
+const PAUSED_SOCKET_BUFFER: i32 = 4096;
+const DRAIN_SOCKET_BUFFER: i32 = 128 * 1024;
+
+fn set_socket_option(fd: i32, level: i32, option: i32, value: i32) {
+    let result = unsafe {
+        libc::setsockopt(
+            fd,
+            level,
+            option,
+            (&raw const value).cast(),
+            size_of::<i32>() as libc::socklen_t,
+        )
+    };
+    assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
+}
+
+fn resume_peer(fd: i32, resume: &mpsc::Sender<()>) {
+    // The client has observed backpressure. Let the peer drain with room for
+    // several records in the send buffer.
+    set_socket_option(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, DRAIN_SOCKET_BUFFER);
+    resume.send(()).unwrap();
+}
+
+pub(super) fn committed_prefix(run: &mut Run) {
+    const LEN: usize = 1 << 20;
+    let mut config = certificate_config(&[]);
+    // The client only writes. Unread tickets can turn its final close into a TCP reset.
+    config.send_tls13_tickets = 0;
+    let (read, start) = mpsc::channel();
+    let (port, peer) = serve(listener(), config, move |mut server| {
+        server_handshake(&mut server).unwrap();
+        start.recv().unwrap();
+        let mut all = Vec::with_capacity(LEN);
+        if let Err(error) = server.read_to_end(&mut all) {
+            assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof, "{error}");
+        }
+        all
+    });
+    let key = run.connect(port);
+    let fd = run.files.sockets.fd(key);
+    set_socket_option(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, PAUSED_SOCKET_BUFFER);
+    let result = run.upgrade(key, b"alpha.test", Some(CA), &[]);
+    assert_eq!(result.outcome.error, IoError::OK);
+    let pattern: Vec<_> = (0..LEN).map(|i| (i % 251) as u8).collect();
+    let mut start = Some(read);
+    let mut offset = 0;
+    while offset < LEN {
+        let at = if start.is_some() {
+            run.now()
+        } else {
+            run.now() + 2_000_000
+        };
+        let rest = &pattern[offset..];
+        let (prefix, tail) = rest.split_at(rest.len().min(8192));
+        let out = unsafe {
+            hirsel_core_host_send_pair(
+                &raw mut *run.context,
+                key | 2,
+                &input(prefix),
+                &input(tail),
+                1,
+                run.clock,
+                at,
+                4,
+            )
+        };
+        if out.error.tag == 6 {
+            assert_eq!(out.value, 0);
+            assert!(offset > 0 && offset < LEN);
+            if let Some(start) = start.take() {
+                resume_peer(fd, &start);
+            }
+        } else {
+            assert_eq!(out.error, IoError::OK);
+            assert!(out.value > 0);
+            offset += out.value as usize;
+        }
+    }
+    assert!(start.is_none(), "peer paused until a send deadline passed");
+    // An empty send flushes the final committed record before one-shot drop.
+    let out = unsafe {
+        hirsel_core_host_send_pair(
+            &raw mut *run.context,
+            key | 2,
+            &input(&[]),
+            &input(&[]),
+            0,
+            0,
+            0,
+            4,
+        )
+    };
+    assert_eq!(out.error, IoError::OK);
+    run.release_halves(key);
+    assert_eq!(peer.join().unwrap(), pattern);
+}
+
 struct SlotSend<'a> {
     key: u64,
+    fd: i32,
     bytes: &'a [u8],
     resume_peer: mpsc::Sender<()>,
     cancel: bool,
@@ -174,12 +272,12 @@ unsafe extern "C" fn drain_slot(context: *mut Context, _: *mut u8, input: *mut u
                 hirsel_core_cancel(context, child.task);
             }
         } else {
-            (*case).resume_peer.send(()).unwrap();
+            resume_peer((*case).fd, &(*case).resume_peer);
         }
         let joined = hirsel_core_join(context, child.task, std::ptr::null_mut(), 5);
         assert_eq!((joined.kind, joined.status), (0, 0));
         if (*case).cancel {
-            (*case).resume_peer.send(()).unwrap();
+            resume_peer((*case).fd, &(*case).resume_peer);
             // Cancellation returns the committed count, so the next send
             // resumes the queued ciphertext without replaying the plaintext.
             assert_eq!(
@@ -208,27 +306,30 @@ unsafe extern "C" fn drain_slot(context: *mut Context, _: *mut u8, input: *mut u
 }
 
 pub(super) fn committed_final_slot(run: &mut Run, first_slot: usize) {
-    let set_buffer = |fd, option| unsafe {
-        let size = 4096i32;
-        assert_eq!(
-            libc::setsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                option,
-                (&raw const size).cast(),
-                size_of::<i32>() as u32
-            ),
-            0
-        );
-    };
     for (cancel, slots) in [(false, 1), (true, 1), (true, 2)] {
         let size = first_slot * slots;
         let listener = listener();
-        set_buffer(listener.as_raw_fd(), libc::SO_RCVBUF);
+        set_socket_option(
+            listener.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_RCVBUF,
+            PAUSED_SOCKET_BUFFER,
+        );
         let (resume_peer, paused) = mpsc::channel();
         let (port, peer) = serve(listener, certificate_config(&[]), move |mut server| {
             server_handshake(&mut server).unwrap();
             paused.recv().unwrap();
+            let fd = server.sock.as_raw_fd();
+            set_socket_option(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, DRAIN_SOCKET_BUFFER);
+            // Linux retains the receive-window clamp set at connection setup.
+            // Enlarge it now so a full TLS record fits in the receive window.
+            #[cfg(target_os = "linux")]
+            set_socket_option(
+                fd,
+                libc::IPPROTO_TCP,
+                libc::TCP_WINDOW_CLAMP,
+                i32::from(u16::MAX),
+            );
             let mut bytes = vec![0; size];
             server.read_exact(&mut bytes).unwrap();
             assert!(bytes.iter().enumerate().all(|(i, &b)| b == (i % 251) as u8));
@@ -237,7 +338,8 @@ pub(super) fn committed_final_slot(run: &mut Run, first_slot: usize) {
             server.flush().unwrap();
         });
         let key = run.connect(port);
-        set_buffer(run.files.sockets.fd(key), libc::SO_SNDBUF);
+        let fd = run.files.sockets.fd(key);
+        set_socket_option(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, PAUSED_SOCKET_BUFFER);
         assert_eq!(
             run.upgrade(key, b"alpha.test", Some(CA), &[]).outcome.error,
             IoError::OK
@@ -245,6 +347,7 @@ pub(super) fn committed_final_slot(run: &mut Run, first_slot: usize) {
         let bytes: Vec<_> = (0..size).map(|i| (i % 251) as u8).collect();
         let mut case = SlotSend {
             key,
+            fd,
             bytes: &bytes,
             resume_peer,
             cancel,

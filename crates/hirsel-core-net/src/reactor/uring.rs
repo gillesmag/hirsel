@@ -9,7 +9,7 @@ use crate::ready::{Event, Ready};
 use std::{
     collections::VecDeque,
     io,
-    os::fd::{AsRawFd, BorrowedFd, OwnedFd},
+    os::fd::{AsRawFd, OwnedFd},
     sync::{Arc, Mutex},
 };
 mod completion;
@@ -213,9 +213,11 @@ impl Uring {
         }
         let zc = ring.supports(&[opcode::SendZc::CODE])?;
         let completion = Completion::open(plan, zc)?;
-        // SAFETY: the completion ring owns this fd and pins it through the clone.
-        let completion_fd = unsafe { BorrowedFd::borrow_raw(completion.ring.as_raw_fd()) };
-        let completion_fd = Arc::new(completion_fd.try_clone_to_owned()?);
+        // A send notification can arrive while the owner waits on the
+        // readiness ring. Signal an eventfd when the CQ advances so a pending
+        // notification remains visible until the readiness ring takes it.
+        let completion_event = super::sys::eventfd()?;
+        completion.ring.notify_via(completion_event.as_raw_fd())?;
         let uring = Uring {
             plan,
             ring,
@@ -236,7 +238,7 @@ impl Uring {
         if !woken {
             return Err(unsupported());
         }
-        uring.add(COMPLETION_READY, completion_fd)?;
+        uring.add(COMPLETION_READY, Arc::new(completion_event))?;
         Ok(uring)
     }
 

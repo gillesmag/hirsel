@@ -10,6 +10,10 @@ use std::{
 
 pub(super) const REMOVE: u64 = 1 << 62;
 
+fn is_ring_event(tag: u64) -> bool {
+    matches!(tag, COMPLETION_READY | FILE_READY)
+}
+
 pub(in crate::reactor) struct Watch {
     pub(in crate::reactor) fd: Arc<OwnedFd>,
     interest: u32,
@@ -96,7 +100,7 @@ impl Watches {
         let Some(&tag) = self.ids.get(&id) else {
             return Ok(None);
         };
-        if tag == FILE_READY && cqe.result() > 0 && self.is_current(tag, id) {
+        if is_ring_event(tag) && cqe.result() > 0 && self.is_current(tag, id) {
             super::super::sys::reset(&self.live[&tag].fd);
         }
         if !cqueue::more(cqe.flags()) {
@@ -127,7 +131,7 @@ impl Watches {
             let Some(tag) = self.rechecks.pop_front() else {
                 break;
             };
-            if !matches!(tag, COMPLETION_READY | FILE_READY) && self.live.contains_key(&tag) {
+            if !is_ring_event(tag) && self.live.contains_key(&tag) {
                 out[n] = Event::new(tag, Ready::READABLE | Ready::WRITABLE);
                 n += 1;
             }
@@ -196,7 +200,7 @@ impl Uring {
         // Linux removes a poll from an io_uring-signalled eventfd's wait queue.
         // A one-shot CQE makes the owner rearm after draining the eventfd.
         let entry = opcode::PollAdd::new(types::Fd(watch.fd.as_raw_fd()), watch.interest)
-            .multi(tag != FILE_READY)
+            .multi(!is_ring_event(tag))
             .build()
             .user_data(watch.id);
         self.push(entry, Some(watch.fd.clone()));
@@ -210,7 +214,7 @@ impl Uring {
     pub(in crate::reactor) fn add(&self, tag: u64, fd: Arc<OwnedFd>) -> io::Result<()> {
         let mut watches = self.watches();
         let id = watches.id(tag)?;
-        let interest = if matches!(tag, COMPLETION_READY | FILE_READY) {
+        let interest = if is_ring_event(tag) {
             Ready::READABLE.poll_mask()
         } else {
             INTEREST

@@ -432,96 +432,6 @@ fn truncated(run: &mut Run) {
     }
 }
 
-fn committed_prefix(run: &mut Run) {
-    const LEN: usize = 1 << 20;
-    let (read, start) = mpsc::channel();
-    let (port, peer) = serve(listener(), certificate_config(&[]), move |mut server| {
-        server_handshake(&mut server).unwrap();
-        start.recv().unwrap();
-        let mut all = Vec::with_capacity(LEN);
-        let mut chunk = [0; 4096];
-        loop {
-            let n = match server.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(error) => panic!("{error}"),
-            };
-            all.extend_from_slice(&chunk[..n]);
-            thread::sleep(std::time::Duration::from_micros(100));
-        }
-        all
-    });
-    let key = run.connect(port);
-    let send_buffer = 4096i32;
-    unsafe {
-        assert_eq!(
-            libc::setsockopt(
-                run.files.sockets.fd(key),
-                libc::SOL_SOCKET,
-                libc::SO_SNDBUF,
-                (&raw const send_buffer).cast(),
-                size_of::<i32>() as libc::socklen_t
-            ),
-            0
-        );
-    }
-    let result = run.upgrade(key, b"alpha.test", Some(CA), &[]);
-    assert_eq!(result.outcome.error, IoError::OK);
-    let pattern: Vec<_> = (0..LEN).map(|i| (i % 251) as u8).collect();
-    let mut start = Some(read);
-    let mut offset = 0;
-    while offset < LEN {
-        let at = if start.is_some() {
-            run.now()
-        } else {
-            run.now() + 2_000_000
-        };
-        let rest = &pattern[offset..];
-        let (prefix, tail) = rest.split_at(rest.len().min(8192));
-        let out = unsafe {
-            hirsel_core_host_send_pair(
-                &raw mut *run.context,
-                key | 2,
-                &input(prefix),
-                &input(tail),
-                1,
-                run.clock,
-                at,
-                4,
-            )
-        };
-        if out.error.tag == 6 {
-            assert_eq!(out.value, 0);
-            assert!(offset > 0 && offset < LEN);
-            if let Some(start) = start.take() {
-                start.send(()).unwrap();
-            }
-        } else {
-            assert_eq!(out.error, IoError::OK);
-            assert!(out.value > 0);
-            offset += out.value as usize;
-        }
-    }
-    assert!(start.is_none(), "peer paused until a send deadline passed");
-    // An empty send flushes the final committed record before one-shot drop.
-    let out = unsafe {
-        hirsel_core_host_send_pair(
-            &raw mut *run.context,
-            key | 2,
-            &input(&[]),
-            &input(&[]),
-            0,
-            0,
-            0,
-            4,
-        )
-    };
-    assert_eq!(out.error, IoError::OK);
-    run.release_halves(key);
-    assert_eq!(peer.join().unwrap(), pattern);
-}
-
 struct Cancel {
     net: u64,
     key: u64,
@@ -925,7 +835,7 @@ fn os_tls_loopback_laws() {
     authority::before_issue(&mut run);
     alpn(&mut run);
     truncated(&mut run);
-    committed_prefix(&mut run);
+    settings::committed_prefix(&mut run);
     release_on_exit(&mut run);
     assert_eq!(fds(), baseline);
 }
