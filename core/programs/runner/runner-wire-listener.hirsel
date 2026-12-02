@@ -912,6 +912,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 Sent(session) => if let Some(id) = map.get(seats, session) {
                     deque.push_back(mut effects, RowEvent(id, wire_event(Sent)))
                 },
+                // The peer closed and its connection went before the row's Close: the
+                // row stops waiting for a Sent that cannot come.
+                Gone(session) => if let Some(id) = map.get(seats, session) {
+                    deque.push_back(mut effects, RowEvent(id, wire_event(FrontGone(PeerLost))))
+                },
                 Closed(session, take cause) => {
                     // The cause is latched here, before the row's own end can be read as
                     // a drain. A peer's Close reaches the row as its read side's end: it

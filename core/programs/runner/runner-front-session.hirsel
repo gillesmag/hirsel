@@ -85,8 +85,10 @@ type FrontCause: codec + send = Lost | PeerClose(u16) | Violation(u16) | Slow
 // Chunk carries connection bytes of an exchange or a raw upgrade. Messages carries
 // whole binary messages of framed sessions, one per span, and Control a Ping (9)
 // or Pong (10) in its place among them. Sent reports that the transport accepted
-// the whole of a framed session's one Unit. Hint is the holder's `Advanced` for a reader
-// registered under its key (RUNNER-SPEC §16.5).
+// the whole of a framed session's one Unit. Gone follows a `Closed(session, PeerClose)`
+// whose connection ended before the Place's Close for that session: its Unit is not
+// written and no Sent comes. Hint is the holder's `Advanced` for a reader registered
+// under its key (RUNNER-SPEC §16.5).
 type FrontIn: codec + send =
     Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64)
     | Chunk(List[(u64, u64)], Bytes)
@@ -97,6 +99,7 @@ type FrontIn: codec + send =
     | AcceptParked(u64, u64, u64)
     | Sent(u64)
     | Hint(store.Position)
+    | Gone(u64)
 
 // Credit counts bytes for an exchange or a raw upgrade and messages for a framed
 // session. Bound is a framed session's cumulative call grant (calls, bytes). Framed
@@ -346,6 +349,14 @@ fn receive_front(take job: FrontReceiver) waits {
                     break
                 }
             },
+            Gone(id) => {
+                let Some(to) = front_admissions(incoming) else {
+                    break
+                }
+                if let Error(_) = channel.send(to, Traffic(Gone(id))) {
+                    break
+                }
+            },
             Closed(id, take cause) => {
                 if !deliver_front_frame(mut service_input, raw_frame) {
                     break
@@ -540,6 +551,7 @@ fn front_incoming(mut sessions: FrontSessions, take frame: FrontIn, output: Send
         AcceptParked(..) => false,
         Hint(_) => false,
         Sent(_) => false,
+        Gone(_) => false,
         Messages(..) => false,
         Control(..) => false,
         Chunk(take spans, take data) => front_chunks(mut sessions, spans, data, output, mut port),

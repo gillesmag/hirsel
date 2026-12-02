@@ -878,9 +878,9 @@ fn abort_front_h2_leg(mut group: FrontGroup, leg: LegId, stream: u32, take inbox
         return true
     }
     match stop_front_client_notify(mut group, id, false) {
-        Some((session, Some(take cause))) => {
+        Some((session, Some(take report))) => {
             map.insert(mut group.draining_work, session, (stream, take inbox))
-            front_send(mut group, out, Closed(session, take cause))
+            front_send(mut group, out, take report)
         },
         _ => {
             let _ = channel.try_send(inbox, H2WorkDone(stream))

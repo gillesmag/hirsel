@@ -726,18 +726,55 @@ fn reclaim_law_calls(mut b: ReclaimLawPeer, clock: Clock, initial: CallCredit) -
     }
 }
 
+// How A gives the window up: it returns it, it lets the reclaim deadline pass, or it
+// closes and its transport breaks with the reclaim Credit still unwritten.
+type ReclaimLawEnd: key + send = Forfeits | Expires | Leaves
+
+// A sends its Close while its session's one unit, the reclaim Credit, is stuck in the
+// Front's writer, and then the writer's direction breaks. A peer that closed and is gone
+// holds nothing (RUNNER-SPEC §3): B's grant follows with no deadline run, so the clock
+// that never advanced still reads zero.
+fn reclaim_law_leave(mut a: ReclaimLawPeer, mut b: ReclaimLawPeer, law: ReclaimLaw,
+    mut timer: ClockHand, tasks: Tasks) -> () waits {
+    let (to_b, from_b): (Sender[ReclaimLawEvent], Receiver[ReclaimLawEvent]) = channel.new(1u64)
+    let b_reader = option.unwrap(replace(mut b.reader, None))
+    let b_read = task.spawn(tasks, bytes 65536u64, (take b_reader, take to_b), reclaim_law_event)
+    result.unwrap(wire_client.send(mut a.writer, mut a.outgoing, 8u8, b"\x03\xe8", law.clock))
+    let _ = clock.idle(mut timer)
+    if !reclaim_law_empty(from_b) {
+        fail("B received credit while A's transport still held its unit")
+    }
+    result.unwrap(std.sim.net.cut(law.link, RECLAIM_LAW_SERVER, a.source, Break))
+    let _ = clock.idle(mut timer)
+    if host.mono_ns(law.clock) != 0u64 {
+        fail("the law's clock moved without an advance")
+    }
+    let Ok(Ok(Message(take payload))) = channel.try_receive(from_b) else {
+        fail("A closed and its transport broke, yet its session held the window")
+    }
+    let codec: std.codec.Codec[Frame] = std.codec.of()
+    let Credit(epoch, grant) = result.unwrap(std.codec.decode(codec, payload)) else {
+        fail("B expected Credit for its oldest legal head")
+    }
+    if epoch != b.epoch || !reclaim_law_grant(grant, 1u64) {
+        fail("B's epoch, call balance or byte balance did not match its head")
+    }
+    b.reader = Some(result.unwrap(task.join(take b_read)))
+    reclaim_law_calls(mut b, law.clock, grant)
+}
+
 type ReclaimLawDrive: send {
     tasks: Tasks,
     clock: Clock,
     hand: ClockHand,
     head: Sender[HeadInput],
     publisher: PublisherPost,
-    expires: bool,
+    end: ReclaimLawEnd,
 }
 
 fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     let ReclaimLawDrive(tasks, clock: time, hand: take clock_hand, head: take head,
-        publisher: take pub_to, expires) = take job
+        publisher: take pub_to, end: ending) = take job
     let mut timer = take clock_hand
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     config.socket.max_frame = 65536u64
@@ -768,6 +805,14 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     if clock.idle(mut timer) != Some(std.wsock.MESSAGE_NS) {
         fail("a staged reclaim armed an alarm before the writer completed")
     }
+    if ending == Leaves {
+        reclaim_law_leave(mut a, mut b, law, mut timer, tasks)
+        let _ = take a
+        let _ = take b
+        let _ = std.task.cancel_join(take serving)
+        let _ = std.task.cancel_join(take network)
+        return
+    }
     clock.advance_to(mut timer, RECLAIM_LAW_SENT)
     result.unwrap(std.sim.net.restore(link, RECLAIM_LAW_SERVER, a.source))
     let Credit(a_epoch, a_grant) = reclaim_law_receive(mut a, time) else {
@@ -787,7 +832,7 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     if !reclaim_law_empty(from_b) {
         fail("B received traffic before A forfeited or left")
     }
-    if expires {
+    if ending == Expires {
         let (to_a, from_a): (Sender[ReclaimLawEvent], Receiver[ReclaimLawEvent]) = channel.new(1u64)
         let a_reader = option.unwrap(replace(mut a.reader, None))
         let a_read = task.spawn(tasks, bytes 65536u64, (take a_reader, take to_a),
@@ -836,14 +881,14 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
 @test
 fn test_credit_recovery_two_caller(tasks: Tasks, trace_sink: Telemetry) -> Result[(),
     String] waits {
-    for expires in[false, true] {
+    for end in[Forfeits, Expires, Leaves] {
         let (clock, take control) = provide.clock(0u64, 1369353600000u64)
         let db = result.unwrap(store.memory(clock, provide.random(21u64), store.writer_opening(
             Memory, 33554432u64, store.default_settings())))
         let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
         let mail = result.unwrap(mailbox(16u64, RowsOnly))
         let drive = task.spawn(tasks, bytes 16777216u64, ReclaimLawDrive(tasks, clock,
-            hand: take control, head: take head, publisher: post(mail), expires), reclaim_law_drive)
+            hand: take control, head: take head, publisher: post(mail), end), reclaim_law_drive)
         result.unwrap(place_head(take db, code.describe(reclaim_law_place), 1048576u64,
             code.describe(reclaim_law_table), take inbox, take mail, tasks, 1048576u64,
             HeadTelemetry(t: trace_sink, ids: trace_ids(1, 1, 1000000))))

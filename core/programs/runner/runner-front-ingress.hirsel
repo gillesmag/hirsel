@@ -669,7 +669,8 @@ type RowState: key = Live | Echoing | Dismissed
 // credits them. An Echoing row has the peer's Close: it still writes the units the
 // Place owes, and the Place's Close is the echo. A Dismissed row is ending and only
 // waits for the peer or its writer. Each row reports exactly one Closed: `told` when
-// it already has, else when it goes, with `cause` if the wait learned one.
+// it already has, else when it goes, with `cause` if the wait learned one. An Echoing
+// row that goes before the Place's Close reports Gone as well.
 type FrontRow {
     connection: u64,
     decoder: std.websocket.Decoder,
@@ -893,14 +894,15 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
     true
 }
 
-// The session this connection carried and the cause to report, unless the Place
-// has been told already.
-fn stop_front_client(mut group: FrontGroup, id: u64) -> Option[(u64, Option[FrontCause])] waits {
+// The session this connection carried and what the Place has yet to learn of its end:
+// its Closed, or Gone for a row that told the peer's Close and goes before the Place's
+// own, so a session with a unit here does not wait for a Sent that cannot come.
+fn stop_front_client(mut group: FrontGroup, id: u64) -> Option[(u64, Option[FrontIn])] waits {
     stop_front_client_notify(mut group, id, true)
 }
 
 fn stop_front_client_notify(mut group: FrontGroup, id: u64, notify_h2: bool) -> Option[(u64, Option[
-    FrontCause])] waits {
+    FrontIn])] waits {
     let Some(take held) = map.remove(mut group.connections, id) else {
         return None
     }
@@ -910,8 +912,9 @@ fn stop_front_client_notify(mut group: FrontGroup, id: u64, notify_h2: bool) -> 
             let _ = channel.try_send(tx, H2LegClosed(stream))
         }
     }
-    let mut cause: Option[FrontCause] = Some(Lost)
+    let mut report: Option[FrontIn] = None
     if let Some(s) = session {
+        report = Some(Closed(s, Lost))
         let _ = map.remove(mut group.sessions, s)
         if let Some(take row) = map.remove(mut group.rows, s) {
             if row.shared {
@@ -920,11 +923,15 @@ fn stop_front_client_notify(mut group: FrontGroup, id: u64, notify_h2: bool) -> 
             if row.scratch {
                 group.scratch_left += row.maximum
             }
-            let FrontRow(told, cause: take learned, ..) = take row
+            let FrontRow(state, told, cause: take learned, ..) = take row
             if told {
-                cause = None
+                report = if state == Echoing {
+                    Some(Gone(s))
+                } else {
+                    None
+                }
             } else if let Some(take known) = take learned {
-                cause = Some(take known)
+                report = Some(Closed(s, take known))
             }
         }
     }
@@ -937,7 +944,7 @@ fn stop_front_client_notify(mut group: FrontGroup, id: u64, notify_h2: bool) -> 
         let _ = task.cancel_join(take writing)
     }
     match session {
-        Some(s) => Some((s, take cause)),
+        Some(s) => Some((s, take report)),
         None => None,
     }
 }
@@ -966,8 +973,7 @@ fn front_send(mut group: FrontGroup, out: Sender[FrontIn], take item: FrontIn) -
 
 fn finish_front_client(mut group: FrontGroup, id: u64, out: Sender[FrontIn]) -> bool waits {
     match stop_front_client(mut group, id) {
-        Some((session, Some(take cause))) => front_send(mut group, out, Closed(session,
-            take cause)),
+        Some((_, Some(take report))) => front_send(mut group, out, take report),
         _ => true,
     }
 }
