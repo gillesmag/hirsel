@@ -39,11 +39,8 @@ pub const SEAT_ENDPOINT: u32 = 0;
 pub const SEAT_REGION: u32 = 1;
 pub const SEAT_BUCKET: u32 = 2;
 pub const SEAT_PREFIX: u32 = 3;
-pub const SEAT_ACCESS: u32 = 4;
 pub const SEAT_NET: u32 = 5;
-pub const SEAT_KEY: u32 = 6;
 pub const SEAT_CRED: u32 = 7;
-pub const SEAT_KEY_FILE: u32 = 8;
 pub const SEAT_CRED_MATERIAL: u32 = 9;
 /// Entry grant indices, counted separately for each grant kind.
 pub const ENTRY_SECRET: u32 = 4;

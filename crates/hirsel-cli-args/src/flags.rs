@@ -194,6 +194,8 @@ flags! {
     SecretGeneration ["--generation"] "N" => "The generation the recipient must be ready to install.";
     Encrypted ["--encrypted"] => "Read a ciphertext envelope produced for this host and generation.";
     FleetState ["--state"] "DIR" => "Controller state directory: store, identity/key.der and cert.der (link identity), identity/assign.der and assign.pub (the Fleet's Ed25519 assignment key) and the operator socket fleet.sock.";
+    Joined ["--joined"] => "Start the installed host using its signed Fleet enrollment.";
+    Join ["--join"] "TOKEN" => "Join the Fleet named by this single-use invitation.";
     FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";
     FleetExpiry ["--expires-at"] "UNIX_MS" => "Expire the join token at this Unix timestamp in milliseconds.";
     FleetHosts ["--hosts"] "N" => "Number of simulated hosts (e.g. 50 or 1000).";

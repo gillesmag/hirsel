@@ -23,6 +23,37 @@ mod laws;
 
 type Error = Box<dyn std::error::Error>;
 
+fn write_keys(dir: &Path, files: &[(&str, &[u8])]) -> io::Result<()> {
+    for &(name, bytes) in files {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.join(name))?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    Ok(())
+}
+
+pub(super) fn link_identity(dir: &Path) -> Result<(), Error> {
+    let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    const CERT_SECONDS: u64 = 3650 * 24 * 60 * 60;
+    let end = start
+        .checked_add(CERT_SECONDS)
+        .ok_or("Fleet certificate validity overflow")?;
+    let p256 = p256_key::generate_host(&mut [0; p256_key::PUBLIC_LEN])
+        .map_err(|error| format!("generating Fleet P-256 key failed: {error:?}"))?;
+    let tls_key = HostSigner::load(&p256[..])
+        .map_err(|error| format!("loading new Fleet P-256 key failed: {error:?}"))?;
+    let cert = tls_key
+        .self_signed_certificate("hirsel", start, end)
+        .map_err(|error| format!("issuing Fleet certificate failed: {error:?}"))?;
+    write_keys(dir, &[("key.der", &p256[..]), ("cert.der", &cert)])?;
+    Ok(())
+}
+
 fn identity(state: &Path) -> Result<(), Error> {
     let path = state.join("identity");
     let keys = ["key.der", "cert.der", "assign.der", "assign.pub"];
@@ -42,38 +73,18 @@ fn identity(state: &Path) -> Result<(), Error> {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(state)?;
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
-    let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    const CERT_SECONDS: u64 = 3650 * 24 * 60 * 60;
-    let end = start
-        .checked_add(CERT_SECONDS)
-        .ok_or("Fleet certificate validity overflow")?;
-    let p256 = p256_key::generate_host(&mut [0; p256_key::PUBLIC_LEN])
-        .map_err(|error| format!("generating Fleet P-256 key failed: {error:?}"))?;
-    let tls_key = HostSigner::load(&p256[..])
-        .map_err(|error| format!("loading new Fleet P-256 key failed: {error:?}"))?;
-    let cert = tls_key
-        .self_signed_certificate("hirsel", start, end)
-        .map_err(|error| format!("issuing Fleet certificate failed: {error:?}"))?;
+    link_identity(tmp.path())?;
     let document = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
         .map_err(|_| "generating Fleet assignment key failed")?;
     let pair =
         Ed25519KeyPair::from_pkcs8(document.as_ref()).map_err(|_| "cannot load new Fleet key")?;
-    let data = [
-        &p256[..],
-        cert.as_slice(),
-        document.as_ref(),
-        pair.public_key().as_ref(),
-    ];
-    for (name, bytes) in keys.into_iter().zip(data) {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(tmp.path().join(name))?;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
+    write_keys(
+        tmp.path(),
+        &[
+            ("assign.der", document.as_ref()),
+            ("assign.pub", pair.public_key().as_ref()),
+        ],
+    )?;
     File::open(tmp.path())?.sync_all()?;
     fs::rename(tmp.path(), path)?;
     File::open(state)?.sync_all()?;
@@ -102,6 +113,8 @@ pub(super) struct Controller {
     watch: Watch,
     process: spawn::Spawned,
     dns_right: Option<SecretDelivery>,
+    seal: super::control_session::Conn,
+    vault: crate::sealed_store::Vault,
 }
 impl Controller {
     pub(super) fn start(poll: &Readiness, state: &Path, listen: &str) -> Result<Self, Error> {
@@ -111,13 +124,25 @@ impl Controller {
         let helper = installed("fleet_control")?;
         let mut cmd = Command::new(&helper);
         cmd.arg(listen);
+        let vault = crate::sealed_store::Vault::at(state);
+        cmd.env_remove("HIRSEL_FLEET_WORKER_RECOVERY");
+        if state.join("sealed/host").try_exists()? {
+            cmd.env(
+                "HIRSEL_FLEET_WORKER_RECOVERY",
+                hirsel_core_ids::hex::encode(&vault.recovery_recipient()?),
+            );
+        }
         let services = hirsel_launch::services(&helper)?;
         services.designate(&mut cmd)?;
         spawn::clear_activation(&mut cmd);
-        let null = File::open("/dev/null")?;
+        // This pair is private to the controller process. Its only request is a
+        // recipient for the worker credential. Standby authority is separate.
+        let (ours, theirs) = UnixStream::pair()?;
+        let mut seal = super::control_session::Conn::new(poll, ours)?;
+        seal.watch()?;
         let mut slots = vec![
-            (above_launch_slots(null.as_raw_fd())?, 0),
-            (above_launch_slots(1)?, 1),
+            (above_launch_slots(theirs.as_raw_fd())?, 0),
+            (above_launch_slots(theirs.as_raw_fd())?, 1),
             (above_launch_slots(2)?, 2),
         ];
         if services.resolver.needed() {
@@ -154,6 +179,8 @@ impl Controller {
             watch,
             process,
             dns_right,
+            seal,
+            vault,
         })
     }
 
@@ -169,6 +196,23 @@ impl Controller {
         {
             self.dns_right = None;
         }
+        if self.seal.watch.fired(events) {
+            self.seal.fill();
+            if let Some(frame) = self.seal.frame() {
+                let envelope = frame
+                    .as_slice()
+                    .try_into()
+                    .ok()
+                    .and_then(|recipient| self.vault.fleet_worker_envelope(recipient).ok())
+                    .unwrap_or_default();
+                self.seal.output.extend_from_slice(
+                    &(u32::try_from(envelope.len()).map_err(io::Error::other)?).to_le_bytes(),
+                );
+                self.seal.output.extend_from_slice(&envelope);
+            }
+            self.seal.flush();
+            self.seal.watch()?;
+        }
         Ok(())
     }
 }
@@ -176,5 +220,15 @@ impl Drop for Controller {
     fn drop(&mut self) {
         let _ = self.process.signal(libc::SIGKILL);
         let _ = wait_pid(self.process.pid());
+    }
+}
+
+pub(crate) fn serve(state: &Path, listen: &str) -> Result<(), Error> {
+    let poll = Readiness::new()?;
+    let mut controller = Controller::start(&poll, state, listen)?;
+    let mut events = [super::ready::ReadyEvent::EMPTY; 8];
+    loop {
+        let count = poll.wait(None, &mut events)?;
+        controller.turn(&events[..count])?;
     }
 }

@@ -223,14 +223,10 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     }
 }
 
-// Activation gives this one-shot helper the bearer on stdin and the host's public
-// listen address. Only the public seed and controller-assigned ID enter the catalog.
+// The installer stages the signed enrollment before starting the service. This
+// exchange has no local operator grant and does not change the local catalog.
 pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args, input: Stdin,
-    err: Stderr) -> Result[(), Exit] waits {
-    let Some(address) = args.get(argv, 0) else {
-        return Error(refuse(err, "expected the host listen address", 64))
-    }
-    let listen = std.net.parse_addr(address) ?=> |_| Exit(status: 64)
+    out: Stdout, err: Stderr) -> Result[(), Exit] waits {
     let mut raw: Bytes = list.new()
     loop {
         let mut chunk: Bytes = list.with_capacity(4096)
@@ -247,8 +243,25 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
     }
     let codec: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let controller = std.codec.decode(codec, token.seed.controller) ?=> |_| Exit(status: 64)
+    if args.get(argv, 0) == Some("controller-ip") {
+        let address = fleet_kernel.roster.socket_addr(controller.listen)
+        let mut ip = string.new()
+        std.net.push_ip(mut ip, address.ip)
+        stdout.write(out, ip) ?=> |_| Exit(status: 74)
+        return Ok(())
+    }
+    let Some(address) = args.get(argv, 0) else {
+        return Error(refuse(err, "expected the host listen address", 64))
+    }
+    let listen = std.net.parse_addr(address) ?=> |_| Exit(status: 64)
     let Some(take identity) = read_identity(keys) else {
         return Error(refuse(err, "host link identity unavailable", 66))
+    }
+    let mut recipient: Bytes = list.new()
+    if let Some(value) = args.get(argv, 1) {
+        if !std.hex.decode(mut recipient, string.as_bytes(value)) || list.len(recipient) != 32 {
+            return Error(refuse(err, "invalid host sealing recipient", 64))
+        }
     }
     let Some(CatalogAttestationAnswer(take catalog)) = platform.operator.exchange(network, "host",
         "operator.sock", CatalogAttestationAsk, 1048576u64,
@@ -256,7 +269,7 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
         return Error(refuse(err, "catalog attestation key unavailable", 75))
     }
     let Some(take proof) = live.join_request(bearer, identity,
-        fleet_kernel.roster.listen_addr(listen), catalog, random) else {
+        fleet_kernel.roster.listen_addr(listen), catalog, recipient, random) else {
         return Error(refuse(err, "could not sign the enrollment request", 65))
     }
     let requests: std.codec.Codec[live.JoinProof] = std.codec.of()
@@ -276,19 +289,29 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
     }
     let verdicts: std.codec.Codec[live.JoinVerdict] = std.codec.of()
     let verdict = std.codec.decode(verdicts, answer) ?=> |_| Exit(status: 75)
-    let (node, take signature) = match take verdict {
-        Joined(id, take sig) => (id, take sig),
+    let (node, take signature, take recovery, take envelope) = match take verdict {
+        Joined(id, take sig, take recovery_key, take ciphertext) => (id, take sig,
+            take recovery_key, take ciphertext),
         JoinDenied(Spent) => return Error(refuse(err, "invitation already spent", 1)),
         JoinDenied(Expired) => return Error(refuse(err, "invitation expired", 1)),
         JoinDenied(_) => return Error(refuse(err, "enrollment refused", 1)),
     }
     let pin = host_links.identity_pin(identity) ?=> |_| Exit(status: 65)
     let digest = fleet_kernel.roster.pin_digest(pin)
-    match platform.operator.exchange(network, "host", "operator.sock", EnrollAsk(node,
-        clone(token.seed), clone(bytebuf.view_inline(digest, 0, 32)), take signature), 1048576u64,
-        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HOST_MS))) {
-        Some(NodeAnswer(viewed)) if viewed.enrolled == Some(node) => Ok(()),
-        _ => Error(refuse(err,
-            "controller allocated the node but catalog enrollment was not confirmed", 75)),
+    let pin_bytes: Bytes = clone(bytebuf.view_inline(digest, 0, 32))
+    let authorized = platform.operator.enrollment_message(node, pin_bytes,
+        platform.operator.seed_digest(token.seed), catalog)
+    if !ed25519.verify(token.seed.fleet_key, authorized, signature) {
+        return Error(refuse(err, "invalid Fleet enrollment signature", 65))
     }
+    let request: platform.operator.Ask = EnrollAsk(node, clone(token.seed), take pin_bytes,
+        take signature)
+    let enrollment = platform.operator.ask_bytes(request)
+    let mut reply: Bytes = list.new()
+    std.codec.put_u32(mut reply, int.narrow(list.len(enrollment)))
+    list.append(mut reply, enrollment)
+    list.append(mut reply, recovery)
+    list.append(mut reply, envelope)
+    stdout.write_bytes(out, reply) ?=> |_| Exit(status: 74)
+    Ok(())
 }

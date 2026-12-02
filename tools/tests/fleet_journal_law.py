@@ -13,7 +13,7 @@ from urllib.request import urlopen
 
 from fleet_deploy_delivery import (
     address, assignment_key, controlling_host, descendants, enroll_host, place_host, deploy_fixture, link_identity, pin_host,
-    process, serving, submit_fixture, until,
+    process, redeem_host, seal_writer, serving, submit_fixture, until,
 )
 from store_archive_server import ArchiveHandler, ArchiveServer, KEYS
 
@@ -86,10 +86,9 @@ def run_case(hirsel, work, interrupt_close):
     link_identity(state / "fleet", "host")
     (identity / "bucket.key").write_bytes(KEYS["reader"])
     (identity / "bucket.key").chmod(0o600)
-    bucket_key = state / "bucket.key"
-    bucket_key.write_bytes(KEYS["expiry"])
-    bucket_key.chmod(0o600)
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), TMPDIR=str(work))
+    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"),
+               XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
+    seal_writer(hirsel, control, env)
     host_addr, controller_addr = address(), address()
     pin = work / "context.hcfg"
     fixture = work / "objects.json"
@@ -108,20 +107,22 @@ def run_case(hirsel, work, interrupt_close):
         for setting in ("host.max_places=4", "host.idle_ms=8000",
                         "host.journal=" + PLAN, "host.journal.op_ms=5000",
                         "host.journal.lanes=1,1048576", "host.journal.janitor_share=2147483648",
-                        "host.bucket.access=expiry", "host.bucket.key=file:" + str(bucket_key),
+                        "host.bucket.cred=sealed:fleet_bucket",
                         "host.fleet.listen=" + host_addr):
             command.extend(["--set", setting])
-        with log.open("wb") as err:
-            try:
-                host = stack.enter_context(process(command, env, state / "operator.sock", stderr=err))
-            except AssertionError as e:
-                raise AssertionError(log.read_text()) from e
         control_env = dict(env, HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{bucket.server_port}",
                            HIRSEL_FLEET_BUCKET_REGION="us-east-1", HIRSEL_FLEET_BUCKET_NAME="drill",
                            HIRSEL_FLEET_BUCKET_PREFIX="fleet/", HIRSEL_FLEET_BUCKET_ACCESS="reader")
         catalog = stack.enter_context(controlling_host(hirsel, control, env))
         stack.enter_context(process([hirsel, "fleet", "control", "--state", control,
                                      "--listen", controller_addr], control_env, control / "fleet.sock"))
+        receipt = redeem_host(hirsel, state, control, host_addr, env, bucket=True,
+                              settings=("--set", "host.max_places=4", "--set", "host.idle_ms=8000"))
+        with log.open("wb") as err:
+            try:
+                host = stack.enter_context(process(command, env, state / "operator.sock", stderr=err))
+            except AssertionError as e:
+                raise AssertionError(log.read_text()) from e
         stack.callback(bucket.release_claim.set)
         stack.callback(bucket.pause_poll.clear)
         pin_host(state, pin)
@@ -129,7 +130,7 @@ def run_case(hirsel, work, interrupt_close):
         def run(*args):
             return json.loads(subprocess.check_output([hirsel, *args], env=env, text=True))
 
-        enroll_host(hirsel, state, control, host_addr, env)
+        enroll_host(state, receipt)
 
         def helper():
             pids = [pid for pid, argv in descendants(host.pid) if argv[0].endswith("/fleet_janitor")]

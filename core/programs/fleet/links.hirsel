@@ -449,10 +449,29 @@ pub fn wall_clock(h: HostLinks) -> Clock {
     h.clock
 }
 
+// Holds the largest base64-encoded BB-6 value, plus its enrollment attestation.
+pub const JOIN_REPLY_MAX: u64 = 131072u64
+
+pub fn join_reply_stream(mut h: HostLinks, conn: quic.ConnectionHandle, take reply: Bytes) ->
+    Result[(), LinkError] {
+    if !map.contains(h.joining, conn) {
+        return Error(NotConnected)
+    }
+    let stream = quic.open(mut h.ep, conn, false) ?=> |e| Transport(e)
+    let data = quic.payload_whole(shared.new(take reply))
+    if !(quic.write_shared(mut h.ep, conn, stream, take data, true) ?=> |e| Transport(e)) {
+        return Error(Transport(Limit))
+    }
+    Ok(())
+}
+
 fn join_transport(policy: LinkPolicy) -> quic.TransportConfig {
     let mut t = transport(policy, None)
     list.clear(mut t.alpn)
     list.push(mut t.alpn, JOIN_ALPN)
+    t.initial_max_data = JOIN_REPLY_MAX
+    t.initial_max_stream_data = JOIN_REPLY_MAX
+    t.max_streams_uni = 1
     take t
 }
 
@@ -502,6 +521,7 @@ pub fn exchange_join(clock: Clock, random: Random, mut socket: UdpSocket,
         return None
     }
     let mut events: List[quic.Event] = list.new()
+    let mut reply: Bytes = list.with_capacity(JOIN_REPLY_MAX)
     while host.mono_ns(clock) < until {
         list.clear(mut events)
         if let Error(_) = quic.drive(mut ep, clock, mut socket, mut events, until) {
@@ -512,6 +532,13 @@ pub fn exchange_join(clock: Clock, random: Random, mut socket: UdpSocket,
                 Connected(c: id, alpn: protocol) if id == conn && protocol == JOIN_ALPN => {
                     if let Error(_) = send_join(mut ep, conn, clone(proof)) {
                         return None
+                    }
+                },
+                Readable(id, stream) if id == conn => {
+                    match quic.read(mut ep, conn, stream, mut reply) {
+                        Ok(true) => return Some(take reply),
+                        Ok(false) if list.len(reply) < JOIN_REPLY_MAX => (),
+                        _ => return None,
                     }
                 },
                 Datagram(id, payload) if id == conn => return Some(

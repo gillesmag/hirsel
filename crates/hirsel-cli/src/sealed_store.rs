@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 mod host_key;
 use host_key::Credential;
 
+pub(crate) const FLEET_WORKER: &str = "fleet_bucket";
+
 const RECOVERY: &str = "hirsel host recovery v1";
 
 #[derive(Debug)]
@@ -61,8 +63,8 @@ fn publish<T: Serialize>(
 }
 
 impl Host {
-    fn open(&self) -> io::Result<PrivateBytes> {
-        let root = self.credential.open()?;
+    fn open(&self, config: Option<&Path>) -> io::Result<PrivateBytes> {
+        let root = self.credential.open(config)?;
         if public(&root)? != self.recipient {
             return Err(refused());
         }
@@ -70,18 +72,30 @@ impl Host {
     }
 }
 
-fn public(root: &[u8]) -> io::Result<Key> {
+pub(crate) fn public(root: &[u8]) -> io::Result<Key> {
     envelope::public(&envelope::derive(root, b"secret recipient")).map_err(|_| refused())
 }
 
 pub(crate) struct Vault {
     dir: PathBuf,
+    config: Option<PathBuf>,
 }
 
 impl Vault {
     pub(crate) fn at(state: &Path) -> Self {
         Self {
             dir: state.join("sealed"),
+            config: state
+                .canonicalize()
+                .ok()
+                .filter(|path| path == Path::new(crate::launcher::up::STATE))
+                .map(|_| PathBuf::from(crate::launcher::up::KEY_CONFIG)),
+        }
+    }
+    pub(crate) fn staging(state: &Path, config: &Path) -> Self {
+        Self {
+            config: Some(config.to_owned()),
+            ..Self::at(state)
         }
     }
     fn host(&self) -> io::Result<Host> {
@@ -93,6 +107,10 @@ impl Vault {
         Ok(dir)
     }
     pub(crate) fn init(&self, recipient: Key) -> io::Result<()> {
+        self.init_root(recipient, &envelope::fresh()[..])
+    }
+
+    pub(crate) fn init_root(&self, recipient: Key, root: &[u8]) -> io::Result<()> {
         crate::launcher::private_dir(self.dir.clone())?;
         let _lock = self.lock()?;
         crate::launcher::private_dir(self.dir.join("values"))?;
@@ -100,14 +118,15 @@ impl Vault {
         if path.try_exists()? {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        let root = envelope::fresh();
         let host = Host {
-            recipient: public(&root[..])?,
+            recipient: public(root)?,
             recovery: recipient,
-            escrow: envelope::encrypt(&recipient, RECOVERY, &root[..]).map_err(|_| refused())?,
-            credential: Credential::seal(&root[..])?,
+            escrow: envelope::encrypt(&recipient, RECOVERY, root).map_err(|_| refused())?,
+            credential: Credential::seal(root, self.config.as_deref())?,
         };
-        publish(&path, &host, |at| read::<Host>(at)?.open().map(drop))?;
+        publish(&path, &host, |at| {
+            read::<Host>(at)?.open(self.config.as_deref()).map(drop)
+        })?;
         File::open(self.dir.parent().unwrap())?.sync_all()
     }
 
@@ -121,14 +140,14 @@ impl Vault {
         if public(&root)? != host.recipient {
             return Err(refused());
         }
-        host.credential = Credential::seal(&root)?;
+        host.credential = Credential::seal(&root, self.config.as_deref())?;
         publish(&self.dir.join("host"), &host, |at| {
-            read::<Host>(at)?.open().map(drop)
+            read::<Host>(at)?.open(self.config.as_deref()).map(drop)
         })
     }
     pub(crate) fn status(&self) -> io::Result<String> {
         let host = self.host()?;
-        host.open()?;
+        host.open(self.config.as_deref())?;
         Ok(format!(
             "seal={} recipient={} recovery={}",
             host.credential.mode(),
@@ -152,19 +171,34 @@ impl Vault {
     }
     pub(crate) fn resolve(&self, name: &str) -> io::Result<PrivateBytes> {
         let path = self.path(name)?;
-        Self::open_value(&self.host()?.open()?, name, &read(&path)?)
+        Self::open_value(
+            &self.host()?.open(self.config.as_deref())?,
+            name,
+            &read(&path)?,
+        )
     }
     pub(crate) fn edge_export(&self, generation: u32, recipient: &Key) -> io::Result<Vec<u8>> {
         let name = format!("edge.{generation}");
         let key = envelope::derive(
-            &self.host()?.open()?,
+            &self.host()?.open(self.config.as_deref())?,
             format!("certs@1 edge kek generation {generation}").as_bytes(),
         );
         encrypt(&name, 1, recipient, &key)
     }
+    pub(crate) fn recovery_recipient(&self) -> io::Result<Key> {
+        let host = self.host()?;
+        host.open(self.config.as_deref())?;
+        Ok(host.recovery)
+    }
+
+    pub(crate) fn fleet_worker_envelope(&self, recipient: &Key) -> io::Result<Vec<u8>> {
+        let bytes = self.resolve(FLEET_WORKER)?;
+        encrypt(FLEET_WORKER, 1, recipient, &bytes)
+    }
+
     pub(crate) fn recipient(&self) -> io::Result<Key> {
         let host = self.host()?;
-        host.open()?;
+        host.open(self.config.as_deref())?;
         Ok(host.recipient)
     }
 
@@ -189,7 +223,7 @@ impl Vault {
         if self.next(name, rotate)? != value.generation {
             return Err(refused());
         }
-        let root = self.host()?.open()?;
+        let root = self.host()?.open(self.config.as_deref())?;
         if rotate {
             Self::open_value(&root, name, &read(&path)?)?;
         }

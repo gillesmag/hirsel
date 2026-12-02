@@ -71,8 +71,8 @@ class ArchiveHandler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Length", str(len(data)))
         if getattr(self, "role", None):
-            proof_key = digest(b"hirsel.sim.s3.proof" + KEYS[self.role], b"", "sha256")
-            message = b"hirsel.sim.s3.v1\n" + self.headers["Authorization"].encode()
+            proof_key = digest(b"hirsel.sim.proof" + KEYS[self.role], b"", "sha256")
+            message = b"hirsel.sim.v1\n" + self.headers["Authorization"].encode()
             self.send_header("x-hirsel-sim-proof", digest(proof_key, message, "sha256").hex())
         if span:
             self.send_header("Content-Range", span)

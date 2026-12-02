@@ -251,7 +251,7 @@ fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] {
 }
 
 pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, err: Stderr,
-    vars: Env) -> Result[(), Exit] waits {
+    vars: Env, input: Stdin, sealer_out: Stdout) -> Result[(), Exit] waits {
     let node = 1u64
     let Some(listen_text) = args.get(argv, 0u64) else {
         return Error(refuse(err, "control", "expected LISTEN", 64u8))
@@ -370,6 +370,14 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries
+    if let Some(text) = setting(vars, "HIRSEL_FLEET_WORKER_RECOVERY") {
+        let mut recovery: Bytes = list.new()
+        if !std.hex.decode(mut recovery, string.as_bytes(text)) || list.len(recovery) != 32 {
+            return Error(refuse(err, "control", "invalid recovery recipient", 64))
+        }
+        deliveries.worker_seal = Some(
+            live.WorkerSeal(recovery: take recovery, input, output: sealer_out))
+    }
     let Ok((take udp, _)) = host.udp_bind(n, listen,
         UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)) else {
         return Error(refuse(err, "control", "cannot bind --listen", 75u8))

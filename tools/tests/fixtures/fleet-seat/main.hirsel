@@ -30,44 +30,56 @@ pub fn main(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, proc
         code.describe(serve))? else {
         return Ok(())
     }
-    serve_with(n, proof, c, r, tasks, a, process, errors, telemetry, false)
+    assert(list.len(runner.secret_rights()) == 0u64)
+    runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+        runner.Ended, runner.MainError] waits {
+        let config = configuration(n, c, r, tasks, a, telemetry)?
+        let served: runner.PlaceConfig[(), (), (), ()] = runner.place_config(take config, None,
+            None)
+        Ok(runner.operate_report(take served, take stop, result.unwrap(runner.status_root()), None,
+            errors) ?=> Start)
+    })
 }
 
-fn serve(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process: Process,
-    errors: Stderr, telemetry: Telemetry) -> Result[(), Exit] waits {
-    serve_with(n, proof, c, r, tasks, a, process, errors, telemetry, true)
-}
-
-fn serve_with(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process: Process,
-    errors: Stderr, telemetry: Telemetry, hosted: bool) -> Result[(), Exit] waits {
-    let word = if args.len(a) == 0u64 {
+fn last_word(a: Args) -> Option[View[String]] in a {
+    if args.len(a) == 0u64 {
         None
     } else {
         args.get(a, args.len(a) - 1u64)
     }
+}
+
+fn configuration(n: Net, c: Clock, r: Random, tasks: Tasks, a: Args, telemetry: Telemetry) ->
+    Result[runner.PlaceSetup[(), (), ()], runner.MainError] {
+    let selection = runner.launch_selection(a) ?=> Usage
+    let word = last_word(a)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let backing = if word == Some("wrong-backing") {
+        let key = result.unwrap(
+            secret.seal(clone(string.as_bytes("application-owned fixture key")), "kdf"))
+        let other = s3.Bucket(endpoint: "http://127.0.0.1:1", aws_region: "us-east-1",
+            bucket: "other", prefix: "application/", style: Path)
+        runner.bucket_backing(runner.BucketBacking(net: n, place: take other,
+            credentials: std.cred.from_secret("application", take key, ""), lanes: lanes,
+            level: "bucket", op_ms: 5000, cache: None, claim_auth: None))
+    } else {
+        runner.seat(runner.SeatTuning(lanes: lanes, level: "bucket", op_ms: 5000, cache: None))
+    }
+    Ok(runner.PlaceSetup(startup: None, backing: take backing, sizes: store.default_settings(),
+        selection: take selection, place: code.describe(place), n_place: 1048576,
+        schema: code.describe(schema),
+        session: runner.wire_defaults(65536, std.http_origin.native_origin()), max_sessions: 4,
+        proxies: list.new(), publisher_bytes: Some(67108864),
+        listen: Network(std.net.localhost(0u16)), net: n, tasks, clock: c, random: r, telemetry,
+        stop: runner.Stop(lag_ms: 0, grace_ms: 5000), triggers: None, idle: None, http: None,
+        members: None))
+}
+
+fn serve(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process: Process,
+    errors: Stderr, telemetry: Telemetry) -> Result[(), Exit] waits {
     runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
-        let selection = runner.launch_selection(a) ?=> Usage
-        assert(list.len(runner.secret_rights()) == 0u64)
-        let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-        let backing = if word == Some("wrong-backing") {
-            let key = result.unwrap(secret.seal(clone(string.as_bytes(
-                "application-owned fixture key")), "kdf"))
-            let other = s3.Bucket(endpoint: "http://127.0.0.1:1", aws_region: "us-east-1",
-                bucket: "other", prefix: "application/", style: Path)
-            runner.bucket_backing(runner.BucketBacking(net: n, place: take other,
-                credentials: std.cred.from_secret("application", take key, ""), lanes: lanes,
-                level: "bucket", op_ms: 5000, cache: None, claim_auth: None))
-        } else {
-            runner.seat(runner.SeatTuning(lanes: lanes, level: "bucket", op_ms: 5000, cache: None))
-        }
-        let config: runner.PlaceSetup[(), (), ()] = runner.PlaceSetup(startup: None,
-            backing: take backing, sizes: store.default_settings(), selection: take selection,
-            place: code.describe(place), n_place: 1048576, schema: code.describe(schema),
-            session: runner.wire_defaults(65536, std.http_origin.native_origin()), max_sessions: 4,
-            proxies: list.new(), publisher_bytes: Some(67108864), listen: Network(std.net.localhost(
-            0u16)), net: n, tasks, clock: c, random: r, telemetry, stop: runner.Stop(lag_ms: 0,
-            grace_ms: 5000), triggers: None, idle: None, http: None, members: None)
+        let word = last_word(a)
         if let Some(text) = word {
             if let Ok(at) = std.net.parse_addr(text) {
                 let Error(Denied) = host.connect(n, at, At(c, host.mono_ns(c) +
@@ -78,14 +90,11 @@ fn serve_with(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, pr
                 }
             }
         }
+        let config = configuration(n, c, r, tasks, a, telemetry)?
         let served: runner.PlaceConfig[(), (), (), ()] = runner.place_config(take config, None,
             None)
-        let status = result.unwrap(runner.status_root())
-        let ended = if hosted {
-            runner.serve_installed(a, take served, take stop, status, errors)
-        } else {
-            runner.operate_report(take served, take stop, status, None, errors)
-        }
+        let ended = runner.serve_installed(a, take served, take stop,
+            result.unwrap(runner.status_root()), errors)
         if let Error(problem) = ended {
             let mut first: Bytes = list.new()
             if let Error(_) = std.file.read(proof, mut first, "refusal") {

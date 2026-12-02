@@ -725,8 +725,6 @@ pub const NUMERIC: &[Number] = &[
 pub const RECORDING: &str = "build.recording";
 pub const OPERATOR_LISTEN: &str = "host.operator_listen";
 pub const FLEET_LISTEN: &str = "host.fleet.listen";
-pub const BUCKET_ACCESS: &str = "host.bucket.access";
-pub const BUCKET_KEY: &str = "host.bucket.key";
 pub const BUCKET_CRED: &str = "host.bucket.cred";
 
 pub enum RootLimit {
@@ -791,6 +789,6 @@ pub fn reference() -> String {
     writeln!(out, "\n<a id=\"host-control-listen\"></a>\n\n## `host.control_listen`\n\nThe UDP address of the local Fleet controller. Defaults to `127.0.0.1:7443`.").unwrap();
     writeln!(out, "\n<a id=\"host-operator-listen\"></a>\n\n## `{OPERATOR_LISTEN}`\n\nAccepts an `IP:PORT` at launcher startup and has no default. With an operator socket, the launcher binds QUIC on UDP and pairing on TCP at this address.").unwrap();
     writeln!(out, "\n<a id=\"host-fleet-listen\"></a>\n\n## `{FLEET_LISTEN}`\n\nAccepts an `IP:PORT` at launcher startup and has no default. Binds only with an operator socket. On an enrolled host the launcher runs the Fleet link helper `fleet_link` on this UDP address; without it the host runs no link endpoint.").unwrap();
-    writeln!(out, "\n<a id=\"host-bucket-credentials\"></a>\n\n## `host.bucket` credentials\n\n`{BUCKET_ACCESS}` and `{BUCKET_KEY}` name the static access key ID and Secret source for a Fleet seat. `{BUCKET_CRED}` names a refreshable Cred source. Neither form has a default, and host startup refuses a partial pair or both forms together. The catalog refuses a bucket-backed order with `NoCredentials` before recording its generation.").unwrap();
+    writeln!(out, "\n<a id=\"host-bucket-credentials\"></a>\n\n## `host.bucket` credentials\n\n`{BUCKET_CRED}` names a host-sealed Fleet seat credential as `sealed:NAME`. It has no default. Host startup opens the envelope, and each seat launch reads its current generation. The catalog refuses a bucket-backed order with `NoCredentials` before recording its generation.").unwrap();
     out
 }

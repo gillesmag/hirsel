@@ -437,7 +437,8 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
 @test
 fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(3u64), Some(1000u64))
-    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file:bucket.key")))
+    config.fleet = Some(
+        FleetSettings(listen: None, bucket_credential: Some("Fleet seat Cred sealed:bucket kdf")))
     let mut r = rig_on(result.unwrap(
         store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
         store.default_settings()))), rnd, launcher.fake(), config,

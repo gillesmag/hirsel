@@ -15,7 +15,7 @@ After the host process restarts, no order is taken at the earlier incarnation an
 second group is taken at the new one with no operator action. The host and the controller share
 no state directory: the orders travel only on the Fleet link.
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 import hashlib
 import io
 import json
@@ -31,6 +31,7 @@ import sys
 import tempfile
 import time
 from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.request import urlopen
 from uuid import uuid4
 from xml.etree import ElementTree as xml
 
@@ -150,13 +151,43 @@ def controlling_host(hirsel, state, env):
         yield struct.pack("<QQ", int(identity[:16], 16), int(identity[16:], 16))
 
 
-def enroll_host(hirsel, worker, control, listen, env):
+def staging_catalog(hirsel, state, env, settings=()):
+    return process([hirsel, "dev", "launcher", "--state", state, "--control", state / "launcher.sock",
+                    "--operator-listen", state / "operator.sock", *settings], env, state / "operator.sock")
+
+
+def redeem_host(hirsel, worker, control, listen, env, bucket=False, settings=()):
     invite = subprocess.check_output([hirsel, "fleet", "invite", "--state", control, "--json"],
                                      text=True, env=env)
     token = json.loads(invite)["token"]
     assert token.startswith("hj1_")
     helper = hirsel.parent / "libexec/hirsel/fleet_redeem"
-    subprocess.run([helper, listen], input=token, text=True, cwd=worker, env=env, check=True)
+    args = [helper, listen]
+    if bucket:
+        recovery = subprocess.check_output([hirsel, "secret", "recovery-public"], input=os.urandom(32), env=env)
+        info = subprocess.check_output([hirsel, "secret", "init", "--state", worker,
+                                        "--recovery-recipient", recovery.decode().strip()], text=True, env=env)
+        recipient = dict(word.split("=") for word in info.split())["recipient"]
+        args.append(recipient)
+    with staging_catalog(hirsel, worker, env, settings) if bucket else nullcontext():
+        reply = subprocess.check_output(args, input=token.encode(), cwd=worker, env=env)
+    request_size, = struct.unpack_from("<I", reply)
+    signed = reply[4:4 + request_size]
+    delivery = reply[4 + request_size:]
+    if bucket:
+        assert len(delivery) > 1152, "the session credential must exercise multi-packet delivery"
+        assert KEYS["expiry"] not in reply
+        envelope = delivery[32:]
+        subprocess.run([hirsel, "secret", "set", "fleet_bucket", "--encrypted", "--state", worker],
+                       env=env, input=envelope, check=True, capture_output=True)
+    else:
+        assert not delivery
+    return signed
+
+
+def enroll_host(worker, receipt):
+    answer = exchange(worker / "operator.sock", receipt)
+    assert answer[:4] == struct.pack("<I", 16), "Fleet enrollment failed"
 
 
 def place_host(control, catalog, group, place, expected="taken"):
@@ -297,7 +328,38 @@ class SeatHandler(ArchiveHandler):
     do_POST = multipart
 
 
+def seal_writer(hirsel, state, env):
+    def secret(*args, data=None, check=True):
+        return subprocess.run([hirsel, "secret", *args], input=data, capture_output=True,
+                              env=env, check=check)
+
+    recovery = secret("recovery-public", data=os.urandom(32)).stdout.decode().strip()
+    secret("init", "--state", state, "--recovery-recipient", recovery)
+    # An envelope addressed to a different recipient must never become launchable.
+    credential = json.dumps(dict(AccessKeyId="expiry", SecretAccessKey=KEYS["expiry"].decode(),
+                                 Token="session" * 250, Expiration="2099-01-01T00:00:00Z")).encode()
+    foreign = secret("encrypt", "fleet_bucket", "--recipient", recovery, "--generation", "1",
+                     data=credential).stdout
+    refused = secret("set", "fleet_bucket", "--state", state, "--encrypted", data=foreign, check=False)
+    assert refused.returncode and b"HostSealRefused" in refused.stderr
+    assert not (state / "sealed/values/fleet_bucket").exists()
+    secret("set", "fleet_bucket", "--state", state, data=credential)
+    assert KEYS["expiry"] not in (state / "sealed/values/fleet_bucket").read_bytes()
+
+
+def refuse_legacy_seat(hirsel, work):
+    state = work / "refused-host"
+    for setting in ("host.bucket.access=expiry", "host.bucket.key=file:unused"):
+        result = subprocess.run([hirsel, "dev", "launcher", "--state", state,
+                                 "--control", state / "launcher.sock", "--set", setting],
+                                capture_output=True, text=True)
+        key = setting.split("=")[0]
+        assert result.returncode and f"unknown setting for this command: {key}" in result.stderr, result.stderr
+        assert not state.exists()
+
+
 def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code):
+    refuse_legacy_seat(hirsel, work)
     fixture = work / "objects.json"
     fixture.write_text("{}")
     with ArchiveServer(fixture) as objects:
@@ -326,7 +388,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
     control.mkdir(mode=0o700)
     (control / "identity").mkdir(mode=0o700, parents=True)
     pin = work / "context.hcfg"
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), TMPDIR=str(work))
+    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
 
     def run(*args, code=0):
         p = subprocess.run([hirsel, *args], env=env, text=True, capture_output=True)
@@ -344,27 +406,36 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
         reader_key = control / "identity" / "bucket.key"
         reader_key.write_bytes(KEYS["reader"])
         reader_key.chmod(0o600)
+        seal_writer(hirsel, control, env)
         if credentials:
-            writer_key = state / "bucket.key"
-            writer_key.write_bytes(KEYS["expiry"])
-            writer_key.chmod(0o600)
-            launcher.extend(["--set", "host.bucket.access=expiry",
-                             "--set", f"host.bucket.key=file:{writer_key}"])
+            launcher.extend(["--set", "host.bucket.cred=sealed:fleet_bucket"])
         control_env.update(HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{objects.server_port}",
                            HIRSEL_FLEET_BUCKET_REGION="us-east-1", HIRSEL_FLEET_BUCKET_NAME="drill",
                            HIRSEL_FLEET_BUCKET_PREFIX="fleet/", HIRSEL_FLEET_BUCKET_ACCESS="reader")
-    with controlling_host(hirsel, control, env) as catalog, process(launcher, env, state / "operator.sock") as host, \
-            process([hirsel, "fleet", "control", "--state", control, "--listen", control_addr],
-                    control_env, control / "fleet.sock"):
+    with ExitStack() as stack:
+        catalog = stack.enter_context(controlling_host(hirsel, control, env))
+        stack.enter_context(process([hirsel, "fleet", "control", "--state", control, "--listen", control_addr],
+                                    control_env, control / "fleet.sock"))
+        receipt = None
+        if objects is not None:
+            receipt = redeem_host(hirsel, state, control, host_addr, env, bucket=True,
+                                  settings=("--set", "host.max_places=4", "--set", "host.idle_ms=2000"))
+        host = stack.enter_context(process(launcher, env, state / "operator.sock"))
         pin_host(state, pin)
 
         def enroll():
-            enroll_host(hirsel, state, control, host_addr, env)
+            enroll_host(state, receipt if receipt is not None else redeem_host(hirsel, state, control, host_addr, env))
             enrolled = run("host", "show", "--context", pin, "--json")
             assert enrolled["result"]["node"] == "2" and enrolled["result"]["fleet_key"] == fleet_key, enrolled
             assert (enrolled["result"]["bucket"] is None) == (objects is None), enrolled
             assert enrolled["result"]["assignments"] == [], enrolled
             return enrolled["result"]["incarnation"]
+
+        def group_states(web, api):
+            rows = {name: run("status", "--group", name, "--context", pin, "--json")["result"]
+                    for name in ("web", "api")}
+            if rows["web"]["health"] == web and rows["api"]["health"] == api:
+                return rows
 
         def register(name, listen, words=()):
             store = work / name / "live"
@@ -389,11 +460,14 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
         else:
             register("web", group_addr)
             register("api", api_addr)
-            first = until("the registered groups never started", lambda: len(serving(host)) == 2 and serving(host))
-            # A connection would wake a group, so read cold from the process table.
-            until("the groups did not idle out", lambda: not serving(host), 120)
-            cold = run("status", "--group", "web", "--context", pin, "--json")["result"]
-            assert cold["health"] in ("Cold", "Installed") and not serving(host), cold
+            def ready_groups():
+                for endpoint in (group_addr, api_addr):
+                    with urlopen(f"http://{endpoint}/hirsel/status", timeout=30) as reply:
+                        assert json.load(reply)["phase"] == "ready", endpoint
+                return group_states("Serving", "Serving")
+
+            first = until("the registered groups never served", ready_groups)
+            cold = until("the groups did not idle out", lambda: group_states("Cold", "Cold"), 120)
             assert not link_helpers(host), "an unenrolled host started its link helper"
             incarnation = enroll()
         # No operator command runs beside the host: enrolling it starts the link helper.
@@ -457,10 +531,9 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
         assert (order["place"], order["group"], order["host"]) == (1, "web", 2), order
         assert str(order["incarnation"]) == incarnation, (order, incarnation)
         # The host answers once the assignment row is durable; the launch follows it.
-        woken = until("the assigned group never started", lambda: serving(host))
-        assert len(woken) == 1 and not set(woken) & set(first), (first, woken)
-        after = run("status", "--group", "web", "--context", pin, "--json")["result"]
-        assert after["health"] == "Serving", (cold, after)
+        after = until("the assigned group never served", lambda: group_states("Serving", "Cold"))
+        assert int(after["web"]["generation"]) > int(first["web"]["generation"]), (first, after)
+        assert after["api"]["generation"] == cold["api"]["generation"], (cold, after)
         ledger = run("host", "show", "--context", pin, "--json")["result"]
         assert ledger["assignments"] == [dict(group="web", incarnation=incarnation,
                                               generation=str(order["generation"]), current=True)], ledger
@@ -486,6 +559,12 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
         later = until("the host did not restart", restarted)
         until("the restarted host did not replace its link helper",
               lambda: list(link_helpers(host).values()) == [later])
+        def controller_sees_restart():
+            nodes = run("fleet", "status", "--state", control, "--json")["nodes"]
+            return any(row["node"] == 2 and row["incarnation"] == int(later) and row["state"] == "serving"
+                       for row in nodes)
+
+        until("the controller did not observe the restarted host", controller_sees_restart)
         # No order is taken at the earlier incarnation, and the new one's link needs no operator.
         order = deploy("api", 2, host)
         assert (order["group"], str(order["incarnation"])) == ("api", later), (order, incarnation, later)

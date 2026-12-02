@@ -425,11 +425,7 @@ pub(super) fn spawn_child(
             }
             let (ours, theirs) = UnixStream::pair()?;
             let mut resolver = image.services.resolver.clone();
-            let seat = super::seat::rights(launch, bucket, &mut resolver, state)?;
-            if let Some(bucket) = bucket.filter(|_| !seat.is_empty()) {
-                bucket.remove_environment(&mut command);
-            }
-            rights.extend(seat);
+            rights.extend(super::seat::rights(launch, bucket, &mut resolver, state)?);
             let control = if resolver.needed() {
                 resolver.start(&mut command, Some(&theirs))?
             } else {

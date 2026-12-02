@@ -91,6 +91,7 @@ pub enum Invocation {
     Lean(Request<LeanOption>),
     Adopt(Request<AdoptOption>),
     Retire(Request<RetireOption>),
+    Up(Request<UpOption>),
     Host(Request<HostOption>),
     Login(Request<LoginOption>),
     HostPair(Request<HostPairOption>),

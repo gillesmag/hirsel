@@ -48,7 +48,14 @@ pub type DeliveryTables {
 }
 
 /// Delivery rows keyed by Place number, as the controller's Place table is.
+pub type WorkerSeal {
+    recovery: Bytes,
+    input: Stdin,
+    output: Stdout
+}
+
 pub type Deliveries {
+    worker_seal: Option[WorkerSeal],
     signer: Signer,
     tables: DeliveryTables,
     rows: Map[u64, Delivery],
@@ -131,8 +138,8 @@ pub fn delivery_open(db: store.Db, removals: store.Table[u64, Removal], take tab
         }
         map.insert(mut rows, place, clone(row))
     }
-    Ok(Deliveries(signer: take signs, tables: take tables, rows: take rows, sent_at: map.new(),
-        moved_at: map.new()))
+    Ok(Deliveries(worker_seal: None, signer: take signs, tables: take tables, rows: take rows,
+        sent_at: map.new(), moved_at: map.new()))
 }
 
 /// The delivery of `place`, if it was ever deployed.

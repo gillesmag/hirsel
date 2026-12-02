@@ -598,4 +598,4 @@ Accepts an `IP:PORT` at launcher startup and has no default. Binds only with an 
 
 ## `host.bucket` credentials
 
-`host.bucket.access` and `host.bucket.key` name the static access key ID and Secret source for a Fleet seat. `host.bucket.cred` names a refreshable Cred source. Neither form has a default, and host startup refuses a partial pair or both forms together. The catalog refuses a bucket-backed order with `NoCredentials` before recording its generation.
+`host.bucket.cred` names a host-sealed Fleet seat credential as `sealed:NAME`. It has no default. Host startup opens the envelope, and each seat launch reads its current generation. The catalog refuses a bucket-backed order with `NoCredentials` before recording its generation.

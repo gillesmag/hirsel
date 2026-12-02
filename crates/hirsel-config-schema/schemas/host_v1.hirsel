@@ -27,9 +27,7 @@ pub type Host {
 }
 
 pub type BucketCredentials {
-    access: Option[String],
-    key: Option[String],
-    cred: Option[String],
+    cred: String,
 }
 
 /// The Telemetry Unit (launch.md "The Telemetry Unit"). Every default is policy.

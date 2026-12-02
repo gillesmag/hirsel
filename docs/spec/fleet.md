@@ -1086,11 +1086,9 @@ The bucket's coordinates are public and have one source, the Fleet.
   `platform.node` for the life of the catalog. The same node and seed is idempotent.
   A conflicting enrollment is denied.
 - **A host sets no coordinate.** The settings it adds are `host.fleet.listen` (the link
-  endpoint's IP:PORT), and the bucket credentials: either `host.bucket.access` with
-  `host.bucket.key`, the access key id and the `Secret` source of the secret key, or
-  `host.bucket.cred`, a `Cred` source ([TLS-7](tls.md#tls-7-credential-grants)). None has
-  a default. Setting both credential forms refuses the host's start. The launcher reads
-  them as it reads `host.edge.*`.
+  endpoint's IP:PORT), and the bucket credential `host.bucket.cred`, a BB-6
+  `sealed:NAME` Cred source ([TLS-7](tls.md#tls-7-credential-grants)). Neither has a
+  default. Host startup refuses a configured credential it cannot open.
 
 Rejected: `host.bucket.endpoint`, `.name` and `.prefix` as host settings mirroring
 `fleet.bucket.*`. A host whose prefix differed from the controller's would open a Store
@@ -1137,9 +1135,8 @@ coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the grou
   it `NoSeat`. A host that holds no credential source refuses the order `NoCredentials`
   in the catalog transaction and consumes no generation, so the controller places the
   group elsewhere.
-- **Rotation.** A static key is an entry grant: the child takes a new one at its next
-  start ([TLS-10](tls.md#tls-10-rotation)). A `Cred` refreshes inside the run as TLS-7
-  describes.
+- **Rotation.** Each serving launch receives the current generation of the host-sealed
+  credential. Its expiration still applies to that launch (TLS-7).
 
 Rejected: the seat's `Secret` and `Net` as grants of the group's own entry (the group's
 code would hold a credential for every Place of the Fleet, and confining it would need a

@@ -4134,8 +4134,7 @@ operator's settings decide. A secret right can.
   a DNS provider credential: each public grant carries the label of the right it names
   ([CERT-9](certs.md#cert-9-the-host-starts-certs1)).
   Set 3 belongs to a Fleet seat. Its records carry the endpoint, region, bucket and prefix,
-  the Net ceiling, and the static access key ID and Secret or Cred source. A static key's
-  source path is checked against the entry's directory grants as in TLS-5.
+  the Net ceiling, and the sealed Cred source and material for this launch.
   Runner's private getters read those records from the current Execution. The public
   `runner.secret_rights()` getter cannot see set 3. A packed Start passes the read end
   on its order stream. The launcher streams the descriptor while the pack host reads it,

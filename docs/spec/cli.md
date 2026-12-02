@@ -9,7 +9,14 @@ the options accepted by a command.
 a successful install or an interrupted start. It returns success after systemd starts and
 enables the host. The host reads `/etc/hirsel/host.hcfg` if present.
 The service account owns the local operator socket in `/var/lib/hirsel`.
-See [Starting the host](launch.md#starting-the-host).
+To join an existing Fleet, run `sudo hirsel up --join <hj1_…>` on a fresh host.
+Use the single-use token printed by `hirsel fleet invite` on the controller. The
+host generates its link key locally, pins the controller from the token, and
+installs the assigned node identity before starting the service. When the Fleet
+uses a Bucket, the controller encrypts the worker credential to the joining
+host. Repeating the command with the same token on the installed host preserves
+the running service and its keys. An expired or previously spent token cannot
+install another host. See [Starting the host](launch.md#starting-the-host).
 
 ## Calling Place entries
 

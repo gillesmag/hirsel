@@ -246,13 +246,13 @@ fn open_remote(take authority: store.Authority, options: store.Opening, tasks: T
 }
 
 fn bucket_authority(take bucket: BucketBacking, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random, managed_auth: bool, refresh: Option[std.cred.RefreshSource]) -> Result[(
-    store.Authority, store.Opening), BackingOpenError] waits {
+    random: Random, managed_auth: bool) -> Result[(store.Authority, store.Opening),
+    BackingOpenError] waits {
     let BucketBacking(net, place: take place, credentials: take credentials, lanes,
         level: take level, op_ms, cache, claim_auth: take auth) = take bucket
     let opening = backing_open_options(options, take auth, managed_auth)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
-    let client = s3.start(net, tasks, take place, take credentials, refresh, System, clock, random,
+    let client = s3.start(net, tasks, take place, take credentials, None, System, clock, random,
         lanes, deadline) ?=> |problem| Start(Open(Store(Remote(take problem))))
     let authority = store.object_authority(take client, level, op_ms)
     let configured = match cache {
@@ -267,7 +267,7 @@ fn open_bucket(take bucket: BucketBacking, options: store.Opening, tasks: Tasks,
     random: Random, managed_auth: bool) -> OpenStore waits {
     let op_ms = bucket.op_ms
     let (take authority, take opening) = bucket_authority(take bucket, options, tasks, clock,
-        random, managed_auth, None)?
+        random, managed_auth)?
     open_remote(take authority, opening, tasks, clock, random, op_ms)
 }
 
@@ -280,27 +280,14 @@ fn open_seat(take tuning: SeatTuning, options: store.Opening, tasks: Tasks, cloc
     let place = s3.Bucket(endpoint: seat_text(0), aws_region: seat_text(1), bucket: seat_text(2),
         prefix: seat_text(3), style: Path)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
-    let (credentials, refresh) = match seat_cred() {
-        Some(cred) => {
-            let settings = std.cred.RefreshSettings(refresh_lead_s: None, retry_initial_ms: None)
-            let refresh = std.cred.refresh_source(cred, settings) ?=> |_| Start(
-                Missing("host.bucket.cred"))
-            let credentials = std.cred.credentials(cred, At(clock, deadline)) ?=> |_| Start(
-                Missing("host.bucket.cred"))
-            (take credentials, Some(refresh))
-        },
-        None => {
-            let Some(take key) = seat_key() else {
-                return Error(Start(Missing("host.bucket.key")))
-            }
-            (std.cred.from_secret(seat_text(4), take key, string.new()), None)
-        },
+    let Some(cred) = seat_cred() else {
+        return Error(Start(Missing("host.bucket.cred")))
     }
+    let credentials = std.cred.credentials(cred, At(clock, deadline)) ?=> |_| Start(
+        Missing("host.bucket.cred"))
     let bucket = BucketBacking(net, place: take place, credentials: take credentials, lanes,
         level: take level, op_ms, cache, claim_auth: None)
-    let (take authority, take opening) = bucket_authority(take bucket, options, tasks, clock,
-        random, true, refresh)?
-    open_remote(take authority, opening, tasks, clock, random, op_ms)
+    open_bucket(take bucket, options, tasks, clock, random, true)
 }
 
 fn open_streamed_bucket(take source: (BucketBacking, store.JournalSlot), options: store.Opening,
@@ -308,7 +295,7 @@ fn open_streamed_bucket(take source: (BucketBacking, store.JournalSlot), options
     let (take bucket, take journal_slot) = take source
     let op_ms = bucket.op_ms
     let (take authority, take opening) = bucket_authority(take bucket, options, tasks, clock,
-        random, managed_auth, None)?
+        random, managed_auth)?
     let attached = store.streamed(take authority, take journal_slot) ?=> backing_store_error
     open_remote(take attached, opening, tasks, clock, random, op_ms)
 }

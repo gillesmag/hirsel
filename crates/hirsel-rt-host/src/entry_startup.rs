@@ -452,7 +452,7 @@ pub(crate) unsafe fn open_slots(
     let isolated_handle = isolated
         .map(|path| os.grant(path).map_err(|error| directory_error(path, error)))
         .transpose()?;
-    let mut secret_sources = (0..input.secret_grants_len)
+    let secret_sources = (0..input.secret_grants_len)
         .filter_map(|i| {
             // SAFETY: the launcher pins every Secret grant record through startup.
             let source = std::str::from_utf8(unsafe { bytes((*input.secret_grants.add(i))[1]) });
@@ -466,13 +466,6 @@ pub(crate) unsafe fn open_slots(
             }
         })
         .collect::<Vec<_>>();
-    let seat_secret_file = os.seat.as_deref().and_then(|seat| seat.secret_file.clone());
-    if let Some(path) = seat_secret_file.as_deref() {
-        let chain = directory_grant::secret_source_chain(Path::new(path)).ok_or_else(|| {
-            directory_error(Path::new(path), io::ErrorKind::PermissionDenied.into())
-        })?;
-        secret_sources.push((path, chain));
-    }
     let (secret_paths, secret_sources): (Vec<_>, Vec<_>) = secret_sources.into_iter().unzip();
     // A Dir root that is a Secret's source file or above it would hand the
     // program the Secret's bytes.

@@ -24,9 +24,11 @@ pub(crate) fn run(
     let development = invocation.command.name == "dev launcher";
     let (mut control, mut state, mut settings_file) = (None, None, None);
     let (mut operator, mut platform_host) = (None, None);
+    let mut joined = false;
     let mut settings = settings::Assignments::default();
     for option in invocation.options {
         match option {
+            Opt::Joined => joined = true,
             Opt::Control(value) => control = Some(PathBuf::from(value)),
             Opt::SettingsFile(value) => settings_file = Some(PathBuf::from(value)),
             Opt::HostState(value) => state = Some(PathBuf::from(value)),
@@ -93,6 +95,21 @@ pub(crate) fn run(
             .and_then(|host| host.fleet.as_mut())
             .and_then(|fleet| fleet.listen.take()),
     )?;
+    let enrollment = joined
+        .then(|| super::joining::Enrollment::read(&state_arg))
+        .transpose()?;
+    let fleet_listen = if let Some(enrollment) = &enrollment {
+        let pinned = enrollment.listen.to_string();
+        if fleet_listen
+            .as_ref()
+            .is_some_and(|listen| listen != &pinned)
+        {
+            return Err("host.fleet.listen differs from the enrolled address".into());
+        }
+        Some(pinned)
+    } else {
+        fleet_listen
+    };
     if let Some(listen) = &fleet_listen {
         if bootstrap_spec.is_none() {
             return Err(format!("{} requires --operator-listen", settings::FLEET_LISTEN).into());
@@ -101,9 +118,16 @@ pub(crate) fn run(
             .parse::<std::net::SocketAddr>()
             .map_err(|_| format!("{}: expects IP:PORT", settings::FLEET_LISTEN))?;
     }
+    if enrollment.is_some_and(|e| e.bucket) {
+        settings.insert(&format!(
+            "host.bucket.cred=sealed:{}",
+            crate::sealed_store::FLEET_WORKER
+        ))?;
+    }
     let bucket = super::seat::Credentials::resolve(
         &mut settings,
         file.as_mut().and_then(|host| host.bucket.take()),
+        &state_arg,
     )?;
     if bucket.is_some() && bootstrap_spec.is_none() {
         return Err("host.bucket requires --operator-listen".into());
@@ -309,7 +333,7 @@ pub(crate) fn run(
             launcher.sinks(),
         ));
     }
-    if service {
+    if service && !joined {
         let listen = controller_listen.as_deref().unwrap_or("127.0.0.1:7443");
         launcher.controller = Some(super::found::Controller::start(
             &launcher.poll,

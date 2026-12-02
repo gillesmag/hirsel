@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 
 type Error = Box<dyn std::error::Error>;
 pub(crate) const STATE: &str = "/var/lib/hirsel";
+pub(crate) const KEY_CONFIG: &str = "/var/lib/hirsel-credentials";
 const UNITS: &str = "/etc/systemd/system";
 const SOCKETS: &[(&str, &str, u16)] = &[
     ("http", "Stream", 80),
@@ -47,7 +48,7 @@ fn install_file(dir: &Path, name: &str, contents: &str) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
 }
 
-fn units(exe: &Path) -> Result<Vec<(String, String)>, Error> {
+fn units(exe: &Path, joined: bool) -> Result<Vec<(String, String)>, Error> {
     let exe = exe.to_str().ok_or("installation path must be UTF-8")?;
     if !exe.starts_with('/') || exe.chars().any(|c| c.is_control()) {
         return Err(
@@ -70,6 +71,7 @@ fn units(exe: &Path) -> Result<Vec<(String, String)>, Error> {
         result.push((unit, body));
     }
     let sockets = required.join(" ");
+    let role = if joined { " --joined" } else { "" };
     let body = format!(
         r#"[Unit]
 Description=Hirsel host
@@ -80,7 +82,8 @@ After={sockets}
 Type=exec
 User=hirsel
 Group=hirsel
-StateDirectory=hirsel
+StateDirectory=hirsel hirsel-credentials
+Environment=XDG_CONFIG_HOME={KEY_CONFIG}
 StateDirectoryMode=0700
 WorkingDirectory={STATE}
 UMask=0077
@@ -97,7 +100,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectClock=yes
-ExecStart="{exe}" host run
+ExecStart="{exe}" host run{role}
 ExecStartPost="{exe}" host ready
 
 [Install]
@@ -133,7 +136,7 @@ fn check_ports() -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn install() -> Result<(), Error> {
+pub(crate) fn install(join: Option<&str>) -> Result<(), Error> {
     if !Path::new("/run/systemd/system").is_dir() {
         return Err(
             "hirsel up requires a systemd system manager; boot Linux with systemd as PID 1".into(),
@@ -155,7 +158,24 @@ pub(crate) fn install() -> Result<(), Error> {
     let lock = fs::File::open(dir)?;
     lock.lock()?;
     check_ports()?;
-    for (name, body) in units(&exe)? {
+    let units = units(
+        &exe,
+        join.is_some() || Path::new(STATE).join("fleet/enrollment").try_exists()?,
+    )?;
+    for (name, body) in &units {
+        match fs::read(dir.join(name)) {
+            Ok(existing) if existing != body.as_bytes() => {
+                return Err(format!("{name} contains a different unit").into());
+            }
+            Ok(_) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if let Some(token) = join {
+        super::joining::install(Path::new(STATE), token)?;
+    }
+    for (name, body) in units {
         install_file(dir, &name, &body)?;
     }
     let mut add = Command::new("/usr/bin/systemd-sysusers")
@@ -186,9 +206,17 @@ pub(crate) fn install() -> Result<(), Error> {
 pub(crate) fn ready() -> Result<(), Error> {
     use crate::operator::{self, Answer, Ask};
     let state = Path::new(STATE);
+    let enrollment = state
+        .join("fleet/enrollment")
+        .try_exists()?
+        .then(|| super::joining::Enrollment::read(state))
+        .transpose()?;
     let helper = crate::operator_cli::installed("fleet_ask")?;
     loop {
         if let Ok(mut conn) = operator::connect(state) {
+            if let Some(enrollment) = &enrollment {
+                return enrollment.apply(&mut conn);
+            }
             conn.send(&Ask::Identify)?;
             if matches!(conn.recv()?, Some(Answer::Catalog(..)))
                 && state.join("fleet.sock").exists()

@@ -7,7 +7,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -47,9 +47,10 @@ impl Mode {
     }
 }
 
-fn directory(create: bool) -> io::Result<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
+fn directory(create: bool, config: Option<&Path>) -> io::Result<PathBuf> {
+    let base = config
+        .map(Path::to_owned)
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .filter(|p| p.is_absolute())
@@ -69,8 +70,8 @@ fn directory(create: bool) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn host_key(create: bool) -> io::Result<PrivateBytes> {
-    let dir = directory(create).map_err(|_| refused())?;
+fn host_key(create: bool, config: Option<&Path>) -> io::Result<PrivateBytes> {
+    let dir = directory(create, config).map_err(|_| refused())?;
     let path = dir.join("host.key");
     if create && !path.try_exists()? {
         let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
@@ -134,18 +135,19 @@ impl Credential {
     pub(super) fn mode(&self) -> &'static str {
         self.mode.name()
     }
-    pub(super) fn seal(root: &[u8]) -> io::Result<Self> {
+    pub(super) fn seal(root: &[u8], config: Option<&Path>) -> io::Result<Self> {
         let mode = Mode::detect()?;
         let policy = format!("hirsel host sealing root v1 {}", mode.name());
-        let wrapped = key_wrap::wrap_with_salt(&host_key(true)?, &policy, root, key_wrap::salt())
-            .map_err(|_| refused())?;
+        let wrapped =
+            key_wrap::wrap_with_salt(&host_key(true, config)?, &policy, root, key_wrap::salt())
+                .map_err(|_| refused())?;
         let blob = match mode {
             Mode::Host => wrapped,
             Mode::HostTpm2 => tpm(&wrapped, true)?,
         };
         Ok(Self { mode, blob })
     }
-    pub(super) fn open(&self) -> io::Result<PrivateBytes> {
+    pub(super) fn open(&self, config: Option<&Path>) -> io::Result<PrivateBytes> {
         let unsealed;
         let wrapped = match self.mode {
             Mode::Host => self.blob.as_slice(),
@@ -155,8 +157,8 @@ impl Credential {
             }
         };
         let mut root = PrivateBytes::default();
-        let policy =
-            key_wrap::unwrap_into(&host_key(false)?, wrapped, &mut root).map_err(|_| refused())?;
+        let policy = key_wrap::unwrap_into(&host_key(false, config)?, wrapped, &mut root)
+            .map_err(|_| refused())?;
         if policy != format!("hirsel host sealing root v1 {}", self.mode()) || root.len() != 32 {
             return Err(refused());
         }

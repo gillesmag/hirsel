@@ -236,13 +236,20 @@ pub enum HostPairOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpOption {
+    Join(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostOption {
+    Joined,
     Setting(String),
     SettingsFile(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LauncherOption {
+    Joined,
     Setting(String),
     SettingsFile(String),
     Control(String),

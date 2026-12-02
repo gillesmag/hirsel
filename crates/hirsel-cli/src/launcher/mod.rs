@@ -23,6 +23,7 @@ mod grants;
 #[cfg(test)]
 mod incident_law;
 mod ingress;
+mod joining;
 #[cfg(test)]
 mod laws;
 mod lifecycle;

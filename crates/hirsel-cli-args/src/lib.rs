@@ -306,12 +306,12 @@ commands! {
         Secret(SecretOption), None: HELP;
     "secret encrypt", "secret encrypt NAME --generation N --recipient HEX", "Encrypt standard input to a pinned host public key.";
         Secret(SecretOption), One: HELP, SecretGeneration as Once, Recipient as Once;
-    "up", "up", "Install and start the system host and its local Fleet controller.";
-        Simple(NoOption), None: HELP;
+    "up", "up [--join TOKEN]", "Install the system host and join an invited Fleet or found a local Fleet.";
+        Up(UpOption), None: Join as Once, HELP;
     "host", "host <command>", "Manage a Hirsel host.";
         Simple(NoOption), Namespace: HELP;
-    "host run", "host run [--settings FILE] [--set KEY=VALUE]", "Run the installed system service with its activated sockets.";
-        Host(HostOption), None: Setting as Repeatable, SettingsFile as Once, HELP;
+    "host run", "host run [--joined] [--settings FILE] [--set KEY=VALUE]", "Run the installed system service with its activated sockets.";
+        Host(HostOption), None: Joined as Once, Setting as Repeatable, SettingsFile as Once, HELP;
     "host pair", "host pair [--context NAME]", "Mint a single-use pairing code on the local host.";
         HostPair(HostPairOption), None: HELP, Context as Once;
     "host ready", "host ready", "Wait for the system service's catalog and Fleet controller.";

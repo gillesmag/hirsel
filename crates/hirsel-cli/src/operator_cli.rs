@@ -98,6 +98,7 @@ pub(crate) fn host(
     let mut explicit_settings = false;
     for option in invocation.options {
         options.push(match option {
+            HostOption::Joined => LauncherOption::Joined,
             HostOption::Setting(value) => LauncherOption::Setting(value),
             HostOption::SettingsFile(value) => {
                 explicit_settings = true;

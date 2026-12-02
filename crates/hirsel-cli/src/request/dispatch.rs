@@ -353,8 +353,12 @@ pub(super) fn run(
         Invocation::Tape(request) => {
             conclude(Outcome::Exit(operator_cli::finite::tape_export(request)))
         }
-        Invocation::Simple(request) if request.command.name == "up" => {
-            crate::launcher::up::install()?;
+        Invocation::Up(request) => {
+            let token = request
+                .options
+                .first()
+                .map(|hirsel_cli_args::UpOption::Join(token)| token.as_str());
+            crate::launcher::up::install(token)?;
             conclude(Outcome::Exit(0))
         }
         Invocation::Simple(request) if request.command.name == "host ready" => {

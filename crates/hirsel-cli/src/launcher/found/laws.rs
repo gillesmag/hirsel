@@ -17,7 +17,10 @@ fn first_boot_publishes_and_preserves_a_matching_fleet_identity() {
         };
         assert_eq!(
             error.to_string(),
-            "another controller already owns fleet.sock"
+            format!(
+                "another controller owns {}",
+                state.path().join("fleet.sock").display()
+            )
         );
     };
     start();

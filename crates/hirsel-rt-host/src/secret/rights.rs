@@ -20,7 +20,6 @@ use zeroize::Zeroizing;
 
 /// Grant ordinals of secret rights start above every entry grant's.
 const FIRST_ORDINAL: u64 = 1 << 32;
-const SEAT_ORDINAL: u64 = 1 << 33;
 
 static RIGHTS: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
 static ENTRIES: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
@@ -29,11 +28,9 @@ pub(crate) type Receive = unsafe fn() -> io::Result<Option<SeatRights>>;
 
 /// Runner-private launch rights pinned by one Execution's OS provider.
 pub struct SeatRights {
-    text: [String; 5],
-    pub(crate) secret_file: Option<String>,
+    text: [String; 4],
     net: crate::net::RulesStorage,
-    key: Option<Secret>,
-    cred: Option<crate::cred::Granted>,
+    cred: crate::cred::Granted,
 }
 
 impl SeatRights {
@@ -56,8 +53,6 @@ impl SeatRights {
         let region = text(SEAT_REGION).ok_or_else(refusal)?;
         let bucket = text(SEAT_BUCKET).ok_or_else(refusal)?;
         let prefix = text(SEAT_PREFIX).ok_or_else(refusal)?;
-        let access = text(SEAT_ACCESS);
-        let secret_file = text(SEAT_KEY_FILE);
         let net = get(SEAT_NET).ok_or_else(refusal)?;
         if net.policy != "net" {
             return Err(refusal());
@@ -68,35 +63,29 @@ impl SeatRights {
             .map(GrantRule::parse)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| refusal())?;
-        let (access, key, cred) = match (access, get(SEAT_KEY), get(SEAT_CRED)) {
-            (Some(access), Some(key), None) => (access, Some(secret(key, SEAT_ORDINAL)?), None),
-            (None, None, Some(cred)) => {
-                let source = std::str::from_utf8(&cred.material).map_err(|_| refusal())?;
-                let record =
-                    CredGrant::new("fleet_seat", source, &cred.policy).map_err(|_| refusal())?;
-                let ttl = hirsel_core_net::imds_ttl_s()?;
-                let mut grant = crate::cred::Granted::bound(record, 0, ttl).ok_or_else(refusal)?;
-                if matches!(
-                    hirsel_core_net::CredSource::parse(source),
-                    Ok(hirsel_core_net::CredSource::Sealed(_))
-                ) {
-                    let material = get(SEAT_CRED_MATERIAL)
-                        .filter(|right| right.policy == cred.policy)
-                        .ok_or_else(refusal)?;
-                    grant.sealed = Some(Arc::new(SecretBytes::new(material.material)));
-                }
-                (String::new(), None, Some(grant))
-            }
-            _ => return Err(refusal()),
-        };
+        let source = get(SEAT_CRED).ok_or_else(refusal)?;
+        let name = std::str::from_utf8(&source.material).map_err(|_| refusal())?;
+        if source.policy != "kdf"
+            || !matches!(
+                hirsel_core_net::CredSource::parse(name),
+                Ok(hirsel_core_net::CredSource::Sealed(_))
+            )
+        {
+            return Err(refusal());
+        }
+        let record = CredGrant::new("fleet_seat", name, &source.policy).map_err(|_| refusal())?;
+        let mut cred = crate::cred::Granted::bound(record, 0, hirsel_core_net::imds_ttl_s()?)
+            .ok_or_else(refusal)?;
+        let material = get(SEAT_CRED_MATERIAL)
+            .filter(|r| r.policy == source.policy)
+            .ok_or_else(refusal)?;
+        cred.sealed = Some(Arc::new(SecretBytes::new(material.material)));
         if !records.is_empty() {
             return Err(refusal());
         }
         Ok(Self {
-            text: [endpoint, region, bucket, prefix, access],
-            secret_file,
+            text: [endpoint, region, bucket, prefix],
             net: crate::net::RulesStorage::new(rules),
-            key,
             cred,
         })
     }
@@ -247,22 +236,13 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
                 .registry
                 .grant(*provider, seat.net.handle())
         },
-        1 => seat.cred.as_ref().map_or(0, |cred| unsafe {
+        1 => unsafe {
             (*crate::host_file::files(context)).registry.host_grant(
                 *provider,
-                std::ptr::from_ref(cred) as u64,
+                std::ptr::from_ref(&seat.cred) as u64,
                 crate::entry::CRED,
             )
-        }),
-        2 => seat.key.as_ref().map_or(0, |key| unsafe {
-            (*crate::host_file::files(context))
-                .registry
-                .run_grants()
-                .secrets()
-                .lock()
-                .unwrap()
-                .push(key.clone(), None)
-        }),
+        },
         3 => seat
             .text
             .get(index as usize)
