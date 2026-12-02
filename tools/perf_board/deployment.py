@@ -24,7 +24,7 @@ def language_plan(settings):
     sys.path.insert(0, str(ROOT / "bench/awfy"))
     from perf_suites import shard_rows
 
-    suites = {"awfy": ("main",), "langarena": ("main",), "structures": ("main",),
+    suites = {"awfy": ("main",), "langarena": ("main",), "structures": ("main",), "frames": ("main",),
               "compile": ("main", "registry")}
     for suite, shards in suites.items():
         owner = "compiler" if suite == "compile" else "verification"
@@ -33,11 +33,14 @@ def language_plan(settings):
             name = f"compile-{shard}" if suite == "compile" else suite
             target = f"//bench/perf-canary:board-{name}"
             interval, offset, seconds, freshness = PROFILE[suite]
+            source = LANGUAGE_SOURCE
+            if suite == "frames":
+                source += ("core/vendor", "crates/hirsel-client/src")
             yield suite, shard, owner, shard_rows(suite, shard), {
                 **settings["placements"][placement], "targets": (*CANONICAL_TARGETS, target),
                 "interval": interval, "offset": offset, "seconds": seconds, "freshness": freshness,
                 "command": ["python3", "source/bench/awfy/perf_suites.py", "measure"],
-                "kit": [{"tree": LANGUAGE_SOURCE, "destination": "source"},
+                "kit": [{"tree": source, "destination": "source"},
                         {"target": target, "destination": "prepared"}],
             }
 

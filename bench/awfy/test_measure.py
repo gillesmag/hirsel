@@ -436,6 +436,55 @@ class StoreRunnerPerfContract(unittest.TestCase):
 
 
 class PerfProducerLaw(unittest.TestCase):
+    def test_frame_budget_is_absolute_and_keeps_all_latencies(self):
+        from perf_frames import frame_rows, publish_frames
+        from perf_board.catalog import Catalog
+        from perf_board.store import Store
+        from perf_producer import Producer
+
+        commit = "a" * 40
+        host = {"class": "fixture", "id": "vm", "cpu_model": "EPYC fixture", "core_kind": "virtual",
+                "kernel": "fixture", "cpus": {"measure": [2]}, "environment": "c" * 64}
+        rows = frame_rows()
+        catalog = Catalog({"hosts": {"fixture": {}}, "suites": {"frames": {"owner": "fixture", "shards": {
+            "main": {"kind": "perf", "hosts": ["fixture"], "rows": rows}}}}})
+        reports = {
+            60: (16666, 130, 205),
+            120: (8333, 110, 211),
+            240: (4166, 90, 129),
+        }
+        at = "2026-11-30T08:00:00Z"
+        for missed in reports:
+            with self.subTest(missed=missed), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                store = Store(root / "receiver")
+                store.schedule(catalog, "frames", "main", commit, "fixture", 1, "slot")
+                ticket = store.claim(catalog, "fixture", "frames", "main", commit)
+                producer = Producer(ticket, rows, root / "producer", host, "attempts/fixture",
+                                    submit=lambda payload: store.submit("fixture", payload))
+                # The driver reports whole microseconds, so a frame above the
+                # nanosecond deadline can have the same displayed max as the budget.
+                report = "\n".join(
+                    f"frames hz={hz} frames={hz} calls_settled={hz} pages={hz * 2} frame_work_us "
+                    f"p50={p50} p99={p99} max={budget} budget_us={budget} over_budget={int(hz == missed)}"
+                    for hz, (budget, p50, p99) in reports.items())
+                pins = {"engine": commit}
+                incomplete = report.replace("calls_settled=120", "calls_settled=119")
+                with self.assertRaisesRegex(ValueError, "120 Hz"):
+                    publish_frames(producer, pins, at, at, incomplete)
+                reason = publish_frames(producer, pins, at, at, report)
+                self.assertEqual(reason, f"{missed} Hz: 1 frame(s) over budget")
+                producer.finish(at, reason=reason)
+                scope, = store.board_snapshot(catalog)["scopes"]
+                for hz, (budget, p50, p99) in reports.items():
+                    arm = scope["rows"][f"frames/{hz}hz"]["arms"]["hirsel"]
+                    expected = {"p50": p50, "p99": p99, "max": budget, "over_budget": int(hz == missed)}
+                    for metric, value in expected.items():
+                        current = arm["metrics"][metric]["current"]
+                        self.assertEqual(current["sample"]["metrics"][metric]["value"], value)
+                        verdict = "regression" if hz == missed and metric == "over_budget" else "seed"
+                        self.assertEqual(current["comparisons"][metric]["verdict"], verdict)
+
     def test_partial_runtime_keeps_valid_arms_and_rejects_multiplexing_and_wrong_work(self):
         from perf_language import runtime_metrics
 

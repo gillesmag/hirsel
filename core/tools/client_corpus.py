@@ -83,7 +83,7 @@ def generate(root, compiler, runtime, node=None, controls=(), playout_only=False
         return corpus, digests
 
 
-def remote_bindings(root, compiler, runtime, work, command, names):
+def remote_bindings(root, compiler, runtime, work, command, names, *, release=False):
     tests = root / 'core/programs/runner/tests'
     fixture = inputs(root, package='runner', compiler=compiler)
     fixture['packages'][-1]['sources'].extend([
@@ -96,6 +96,8 @@ def remote_bindings(root, compiler, runtime, work, command, names):
     allowance = ['--set', 'place.n_place=1048576']
     build = [compiler, 'build', *package, '--source-core', '--source-std', '--store', work / 'store',
              '--set', 'build.root_limit=268435456', *allowance, '--dir', work, '-o', executable]
+    if release:
+        build.append('--release')
     if runtime:
         build.extend(['--runtime', runtime])
     for capability in ('Clock', 'Random', 'Telemetry', 'Tasks', 'Stdin', 'Stdout', 'Net=Listen 127.0.0.1/32 0-65535'):
@@ -198,14 +200,14 @@ let package = Package(
 RUST_TAP = ('hirsel.tap.v1', 'hirsel.repro.v1', 'TapRecorder', 'install_tap')
 
 
-def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10):
+def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10, *, frames_only=False):
     """Compiles what `hirsel sdk rust-remote` published with plain rustc and runs the corpus driver."""
     import client_erasure
     with tempfile.TemporaryDirectory(prefix='hirsel-rust-corpus-') as directory:
         work = Path(directory).resolve()
         tests = root / 'core/programs/runner/tests'
         executable, consumer, schema = remote_bindings(root, compiler, runtime, work, 'rust-remote',
-                                                       ('remote_place', 'second_place'))
+                                                       ('remote_place', 'second_place'), release=frames_only)
         kernel, = consumer.glob('hirsel-client-*')
         # The CLI links crates/hirsel-client. A consumer must compile the same kernel.
         shipped = root / 'crates/hirsel-client/src'
@@ -215,14 +217,17 @@ def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10):
                                  'hirsel sdk rust-protocol.')
         if sorted(path.name for path in shipped.iterdir()) != sorted(path.name for path in (kernel / 'src').iterdir()):
             raise SystemExit('hirsel sdk rust-remote did not publish every kernel source')
-        expected = contract_digest(root, schema, corpus.read_bytes())
+        expected = None if frames_only else contract_digest(root, schema, corpus.read_bytes())
         prefix = Path(os.environ.get('LLVM_SYS_231_PREFIX', root / 'tools/buck2/toolchains/llvm-files'))
         linker = next((tool for tool in (prefix / 'bin/hirsel-clang', prefix / 'bin/clang') if tool.is_file()), 'cc')
         subprocess.run([rustc, '--version'], check=True)
         # The plain build runs the corpus unobserved. The Tap build reruns it with the Tap laws, so both
         # products meet the same delivery assertions, and gives the erasure scan a real recorder to find.
         products = []
-        for name, flags in (('plain', []), ('Tap', ['--cfg', 'hirsel_tap'])):
+        variants = [('plain', [])]
+        if not frames_only:
+            variants.append(('Tap', ['--cfg', 'hirsel_tap']))
+        for name, flags in variants:
             out = work / ('rust-' + name.lower())
             out.mkdir()
             base = [rustc, '--edition=2024', '-Copt-level=3', '-Dwarnings', f'-Clinker={linker}',
@@ -244,7 +249,8 @@ def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10):
                                   text=True) as place:
                 try:
                     url = f'ws://127.0.0.1:{int(place.stdout.readline())}/hirsel'
-                    subprocess.run([out / 'corpus', corpus, expected, url], check=True, cwd=work)
+                    if not frames_only:
+                        subprocess.run([out / 'corpus', corpus, expected, url], check=True, cwd=work)
                     for hz in (frames or ()) if name == 'plain' else ():
                         subprocess.run([out / 'corpus', '--frames', str(hz), str(seconds), url], check=True, cwd=work)
                 finally:
@@ -252,6 +258,8 @@ def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10):
             if place.returncode != 0:
                 raise SystemExit(f'Rust corpus Runner exited with {place.returncode} for the {name} build')
             products.append([path for path in out.iterdir() if path.is_file()])
+        if frames_only:
+            return
         try:
             client_erasure.check_artifacts(*products, needles=RUST_TAP, what='Rust build products')
         except client_erasure.Erasure as error:
@@ -271,15 +279,23 @@ def main():
     parser.add_argument('--frames', type=int, action='append',
                         help='with --rust: also run the frame workload at this rate')
     parser.add_argument('--frame-seconds', type=int, default=10, help='how long each --frames rate runs')
+    parser.add_argument('--frames-only', action='store_true',
+                        help='run only the specified Rust frame workloads against a release Runner')
     parser.add_argument('--control', action='append', default=[],
                         help='a mutation control the replay must reject; "all" runs each')
     parser.add_argument('--room-playout', action='store_true', help='replay only the shared native Room playout traces')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
+    if (args.frames or args.frames_only) and not args.rust:
+        parser.error('frame workloads require --rust')
+    if args.frames_only and not args.frames:
+        parser.error('--frames-only requires at least one --frames rate')
+    if args.frames and (min(args.frames) <= 0 or args.frame_seconds <= 0):
+        parser.error('frame rates and duration must be positive')
     path = ROOT / 'core/programs/runner/tests/client-corpus.json'
     if args.rust:
         rust_check(ROOT, args.compiler.resolve(), args.runtime.resolve() if args.runtime else None,
-                   args.rust.resolve(), path, args.frames, args.frame_seconds)
+                   args.rust.resolve(), path, args.frames, args.frame_seconds, frames_only=args.frames_only)
         return
     if args.swift:
         swift_check(ROOT, args.compiler.resolve(), args.runtime.resolve() if args.runtime else None,
