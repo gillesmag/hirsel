@@ -26,6 +26,7 @@ pub(super) fn check_tree(tree: &Tree) -> Result<(), Failure> {
 }
 
 pub(super) struct Hub<'a> {
+    pub(super) compiler: hirsel_core_ids::CompilerIdentity,
     pub(super) requested: Vec<String>,
     pub(super) roots: Vec<[u8; 32]>,
     pub(super) image_bytes: u64,
@@ -60,7 +61,7 @@ impl Hub<'_> {
             }
         }
         let options = NativeOptions::development(
-            hirsel_compiler_id::IDENTITY,
+            self.compiler,
             recipe.launch.target.clone(),
             PathBuf::new(),
             Link::Driver(PathBuf::new()),

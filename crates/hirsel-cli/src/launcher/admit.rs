@@ -310,6 +310,7 @@ impl Worker {
                         };
                         if let Some(image_bytes) = image_bytes {
                             hub = Some(open_publish::Hub {
+                                compiler: admission.identity,
                                 requested: tree.grants.clone(),
                                 roots,
                                 image_bytes,
@@ -460,21 +461,18 @@ fn exchange_failure(error: AdmissionError) -> Failure {
 #[path = "tree.rs"]
 mod submitted;
 pub(crate) use submitted::Tree;
-pub(super) use submitted::TreeLimits;
-pub(super) use submitted::lock_roots_allowed;
 #[cfg(test)]
 pub(super) use submitted::tree;
-
-#[path = "protocol.rs"]
-pub(crate) mod protocol;
+pub(super) use submitted::{TreeLimits, lock_roots_allowed};
 
 #[path = "bounded.rs"]
 pub(super) mod bounded;
-
 #[path = "gate.rs"]
 pub(crate) mod gate;
 #[path = "open_publish.rs"]
 mod open_publish;
+#[path = "protocol.rs"]
+pub(crate) mod protocol;
 pub(super) use open_publish::source;
 
 #[path = "envelope.rs"]
