@@ -182,9 +182,8 @@ environment or none.
 | `gitlab` | `project_id`; a token whose `pipeline_source` is `merge_request_event` refuses, because there `project_id` names the source project | `ci_config_ref_uri` with the prefix `<issuer host>/<project_path>//` and the suffix from its last `@` removed; a token without the claim, or whose claim names another project, refuses | `environment` | Fixed |
 | `forgejo` | `repository_id` (with `repository_owner_id`, per [Forgejo Actions OIDC](https://forgejo.org/docs/latest/user/actions/security-openid-connect/#custom-claims)) | `workflow_ref`, as for `github` | None: only a subject whose `environment` is null matches | Fixed |
 
-A reusable workflow claim alone cannot identify the calling repository. An issuer with no
-forge profile row, a row whose `oidc` is null, and a row of kind `sourcehut` or `bitbucket`
-accept no token. For example, the GitHub workflow
+A reusable workflow claim alone cannot identify the calling repository. The registry refuses
+tokens from an issuer without a configured `oidc` profile. The GitHub workflow
 `acme/build/.github/workflows/publish.yml@refs/tags/release-12` in repository 123, run in
 environment `release`, matches
 `["oidc","https://token.actions.githubusercontent.com","123",".github/workflows/publish.yml","release"]`
@@ -251,23 +250,25 @@ The scope's spelling selects its channels. There is no reserved list.
   evidence**, and the client reports the warning `login-key-proof`.
 
 **Forge profiles are data.** A forge profile row is operator configuration with the fields
-`host`, `kind`, `api_base`, an `oidc` that is null or `{issuer, max_token_s}`, an optional read
-credential, and, for `sourcehut` and `bitbucket` only, `description_field`. `kind` is one of
-`github`, `gitlab`, `forgejo` (which also covers Gitea), `sourcehut` or `bitbucket`, and fixes
+`host`, `kind`, `api_base`, an `oidc` that is null or `{issuer, max_token_s}`, and an optional read
+credential. `kind` is one of `github`, `gitlab` or `forgejo` (which also covers Gitea), and fixes
 the URL shapes and JSON field names in one exhaustive match. The account record classifies
 TENANT as a user or an organization or group and supplies its numeric ID.
 
 | Kind | Signing list | Login list | Profile field |
 |---|---|---|---|
 | `github` | `api.github.com/users/<u>/ssh_signing_keys` | `github.com/<u>.keys` | `bio`; organization `description` |
-| `gitlab` | `/api/v4/users/<u>/keys` with `usage_type` `signing` or `auth_and_signing` | `<host>/<u>.keys` | `bio`; group `description` |
+| `gitlab` | `/api/v4/users/<id>/keys` with `usage_type` `signing` or `auth_and_signing` | `<host>/<u>.keys` | `bio`; group `description` |
 | `forgejo` | None | `<host>/<u>.keys` | `description`; organization `description` |
-| `sourcehut` | None | `meta.sr.ht/~<u>.keys` | The row's `description_field` |
-| `bitbucket` | None | None | The row's `description_field` |
 
-The public registry ships rows for `github.com`, `gitlab.com`, `codeberg.org`, `gitea.com`,
-`git.sr.ht` and `bitbucket.org`. A self-hosted forge opts in through its own domain: when HOST
-has no row and its DNS or HTTPS channel holds the line `hirsel-forge=<kind>`, a
+The GitLab lookup reads the array returned by `/api/v4/users?username=<u>`. Exactly one row
+must match the requested `username` without regard to case. Its numeric `id` selects the signing
+key list and goes into the evidence. [GitLab Users API](https://docs.gitlab.com/api/users/#list-users)
+and [User SSH Keys API](https://docs.gitlab.com/api/user_keys/).
+
+The supported public forge hosts are `github.com`, `gitlab.com`, `codeberg.org` and `gitea.com`.
+A self-hosted forge opts in through its own domain. When HOST has no row and its DNS or HTTPS
+channel holds the line `hirsel-forge=<kind>`, a
 `HOST/TENANT` genesis treats HOST as a forge of that kind with `api_base` `https://HOST` and no
 `oidc` issuer, and archives the declaration with the evidence. A HOST without a row or a
 declaration is a plain domain. A forge declaration affects genesis proofs only. It never
@@ -276,9 +277,9 @@ selects a route, a trust pin or content.
 **Fetches.** Every genesis fetch uses the public-only `Net` narrow with system-trust TLS, port
 443 only, no redirects, a 5 second deadline, at most one concurrent fetch per host, and a body
 cap of 64 KiB (16 KiB for key lists). A forge row with a read credential sends it; the
-credential is never archived. After a channel finds no line for a scope, the registry answers
-the same (channel, scope) from a negative cache for 10 minutes. These numbers are operator
-configuration with the defaults given.
+credential is never archived. After a lookup finishes without a proof for a scope, the registry
+answers subsequent lookups for that scope from a negative cache for 10 minutes. These numbers
+are operator configuration with the defaults given.
 
 **Evidence.** The scope-bind entry's `enrollment_digest` is the SHA-256 of the canonical
 evidence array `[channel,list,account,enrollment,fetches]`, stored at `e/<digest>`:
