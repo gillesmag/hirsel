@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut paths = vec![];
         for (i, obj) in objects.iter().enumerate() {
             let path = out.join(format!("{name}-{i}.o"));
-            fs::copy(&obj.path, &path)?;
+            fs::write(&path, obj.read())?;
             paths.push(path);
             if obj.instance.definition == entry {
                 names.insert(

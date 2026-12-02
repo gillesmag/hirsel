@@ -103,9 +103,10 @@ impl ObjectProduct {
         self.definitions = definitions;
         self
     }
-    /// The object's bytes: held, or read and checked from its store.
-    #[cfg(test)]
-    pub(crate) fn read(&self) -> Vec<u8> {
+    /// The object's bytes: held, or read and checked from its store. For
+    /// tests and the examples, which cannot reach the store.
+    #[doc(hidden)]
+    pub fn read(&self) -> Vec<u8> {
         match &self.bytes {
             Some(bytes) => bytes.to_vec(),
             None => self
