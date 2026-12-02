@@ -1,0 +1,26 @@
+// CAP-11: both writers admit a closed 240-byte record and refuse a larger
+// record or one whose type leaves its size open.
+// expect: refuse CAP-11 at 13:5
+// expect: refuse CAP-11 at 17:5
+// expect: refuse CAP-11 at 21:5
+// expect: refuse CAP-11 at 25:5
+fn fits(t: Telemetry, s: telemetry.SpanId, n: telemetry.Name, e: Inline[u8, 240]) {
+    telemetry.emit(t, n, e)
+    telemetry.close(t, s, n, e)
+}
+
+fn exceeds_emit(t: Telemetry, n: telemetry.Name, e: Inline[u8, 241]) {
+    telemetry.emit(t, n, e)
+}
+
+fn exceeds_close(t: Telemetry, s: telemetry.SpanId, n: telemetry.Name, e: Inline[u8, 241]) {
+    telemetry.close(t, s, n, e)
+}
+
+fn open_emit[E: plain](t: Telemetry, n: telemetry.Name, e: E) {
+    telemetry.emit(t, n, e)
+}
+
+fn open_close[E: plain](t: Telemetry, s: telemetry.SpanId, n: telemetry.Name, e: E) {
+    telemetry.close(t, s, n, e)
+}

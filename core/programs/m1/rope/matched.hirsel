@@ -191,8 +191,8 @@ fn program(out: Stdout, d: Dir, argv: Args) -> Result[(), m1.support.Error] wait
         mut history, mut edits)
     let mut checksum: u64 = 0
     for p in current {
-        checksum += list.sum_bytes(list.slice(string.as_bytes(chunk(s, p.id).value), int.widen(
-            p.lo), int.widen(p.hi)))
+        checksum += list.sum_bytes(
+            list.slice(string.as_bytes(chunk(s, p.id).value), int.widen(p.lo), int.widen(p.hi)))
     }
     let mut rendered = m1.support.name("edits=", edits, " undo=")
     string.push(mut rendered,

@@ -163,8 +163,9 @@ fn transform(take t: Transform) -> Result[TransformResult, m1.support.Error] wai
         }
         let Transform(variant: _, input: rx, output: _, start: _, ready: _, forwarded: _,
             cancel_gate: _) = take t
-        return Ok(TransformResult(completed: 0, error: Some(m1.support.Error(exit: Exit(status: 4),
-            label: "Cancelled@source.send", capacity: None)), retained: Some(take rx)))
+        return Ok(TransformResult(completed: 0, error: Some(
+            m1.support.Error(exit: Exit(status: 4), label: "Cancelled@source.send",
+            capacity: None)), retained: Some(take rx)))
     }
     let mut completed: u64 = 0
     while let Ok(take b) = channel.receive(t.input) {
@@ -224,8 +225,8 @@ fn joined_source(take h: Task[Result[SourceResult, m1.support.Error]]) -> Result
     m1.support.Error] waits {
     match task.join(take h) {
         Ok(take r) => r,
-        Error(_) => Error(m1.support.Error(exit: Exit(status: 4), label: "Cancelled@source.send",
-            capacity: None))
+        Error(_) => Error(
+            m1.support.Error(exit: Exit(status: 4), label: "Cancelled@source.send", capacity: None))
     }
 }
 

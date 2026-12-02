@@ -18,9 +18,10 @@ fn compiler_and_bootstrap_descriptors_agree() {
         ),
         (
             "user_v1",
-            &[include_str!(
-                "../../hirsel-config-schema/schemas/user_v1.hirsel"
-            )],
+            &[
+                include_str!("../../hirsel-config-schema/schemas/user_v1.hirsel"),
+                GRANTS,
+            ],
         ),
         (
             "host_v1",

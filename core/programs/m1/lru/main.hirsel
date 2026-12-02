@@ -105,8 +105,8 @@ fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut c
                 return Error(m1.support.error("Parse@cache-op"))
             }
             puts += 1
-            m1.support.admission(variant, m1.support.name("put", puts, ".payload"), string.byte_len(
-                value))?
+            m1.support.admission(variant, m1.support.name("put", puts, ".payload"),
+                string.byte_len(value))?
             if put(mut c, key, value)? {
                 evictions += 1
             }
