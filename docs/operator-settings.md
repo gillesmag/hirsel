@@ -560,7 +560,7 @@ Registry binds this `u64` at registry startup. Seconds. Cache lifetime for immut
 
 ## `host.registry.purge`
 
-Registry binds this `Purge` at registry startup. Set `purge: Some(Purge(endpoint: "...", credential: "..."))` in `settings.hcfg`. The endpoint is an HTTPS purge-by-URL service. The credential names a bearer-token file in the registry configuration directory. A JSON POST with a `files` array of absolute URLs requires HTTP 200 with JSON `"success": true` confirming eviction of all variants. Unset means no CDN in front. Frames then omit `s-maxage`.
+Registry binds this `Purge` at registry startup. Set `purge: Some(Purge(endpoint: "...", credential: "..."))` in `settings.hcfg`. The endpoint is an HTTPS purge-by-URL service. The credential names a bearer-token file in the registry configuration directory. A JSON POST with a `files` array of absolute URLs requires HTTP 200 with JSON `"success": true` confirming eviction of all variants. Frames advertise the year-long Cloudflare TTL only when purge is set.
 
 <a id="host-registry-checkpoint-cache-s"></a>
 

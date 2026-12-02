@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Acknowledge a registry deny policy on every supplied writer origin."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
+
+
+class DirectWriter(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("policy", type=Path, help="exact bytes written to policy/deny.json")
+    parser.add_argument("writers", nargs="+", help="direct origin URL of every serving writer")
+    args = parser.parse_args()
+    try:
+        raw = args.policy.read_bytes()
+        version, rows = json.loads(raw)
+        if (type(version) is not str or not version.isascii() or not version.isdecimal()
+                or version[0] == "0" or len(version) > 20 or int(version) >= 1 << 64
+                or type(rows) is not list):
+            raise ValueError("expected [positive version string, rows]")
+    except (OSError, ValueError, TypeError) as error:
+        parser.error(str(error))
+
+    if len(set(args.writers)) != len(args.writers):
+        parser.error("each writer must have its own direct origin URL")
+    expected = [version, hashlib.sha256(raw).hexdigest()]
+    http = build_opener(ProxyHandler({}), DirectWriter())
+    for writer in args.writers:
+        origin = urlsplit(writer)
+        if (origin.scheme not in ("http", "https") or not origin.hostname or origin.username
+                is not None or origin.path or origin.query or origin.fragment):
+            parser.error(f"expected a direct writer origin URL: {writer}")
+        try:
+            with http.open(f"{writer}/v1/deny-version/{version}", timeout=30) as reply:
+                if reply.status != 200 or json.loads(reply.read(256)) != expected:
+                    raise ValueError("writer did not enforce the requested policy bytes")
+        except (URLError, OSError, ValueError) as error:
+            parser.exit(1, f"{writer}: {error}\n")
+    print(f"Deny policy {version} acknowledged by {len(args.writers)} writers")
+
+
+if __name__ == "__main__":
+    main()

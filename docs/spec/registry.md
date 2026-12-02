@@ -325,12 +325,30 @@ Only scoped names publish, so toolchain names and `local/` names never do. No sc
 reserved in code or configuration: a scope under `hirsel.ai` needs a proof from `hirsel.ai`'s
 DNS or HTTPS, and `github.com/hirsel-lang` needs that organization's description line. The
 admission configuration's `namespaces` list restricts which scopes a registry accepts; a
-private registry uses it, and the public registry sets `["*"]`. Its `deny` rows refuse
-publish and enroll requests from named scopes or subjects with `denied`. At startup the writer
-loads the policy from the bucket object `policy/deny.json`. Its rows are
-`["scope",scope,reason]` or `["subject",subject,reason]`. An absent object means empty policy.
-Denials change no history and leave existing releases verifiable. Clients and the
-Directory handle names that look alike.
+private registry uses it, and the public registry sets `["*"]`. Its deny rows refuse
+publishes and enrollments from named scopes or subjects with `denied`. The bucket object
+`policy/deny.json` is a canonical JSON array `["<version>", [<rows>]]`. The version is a
+positive decimal u64 string and increases on every replacement. Rows are
+`["scope",scope,reason]` or `["subject",subject,reason]`. Publish a higher version with
+an empty row array to lift all suspensions. Clients and the Directory handle names that
+look alike.
+
+Each writer reads the object at startup and refreshes it during service. A missing object
+means empty policy at startup. A writer atomically replaces the whole policy used by upload
+admission and the sequencer. Before it creates a
+publish or enrollment proposal, it refreshes and checks the policy again, including after a
+compile or a wait in the queue. An unreadable, missing or invalid update leaves the last
+accepted version in force. A writer refuses older versions and different bytes at the same
+version. Denials leave existing releases verifiable and preserve public reads and status
+operations.
+
+For an operator acknowledgement, run `tools/registry-deny-ack POLICY_FILE WRITER_ORIGIN...`
+with the exact bytes written to the bucket and the direct loopback origin of every serving
+writer, using individual tunnels if needed. Keep the writer roster and policy fixed during
+the check. Each `GET /v1/deny-version/<version>` is uncached. A writer returns its version
+and policy SHA-256 only after activation, settlement of any outstanding release proposal
+and publication of its per-scope snapshots. The command acknowledges the update after every
+listed writer confirms the exact bytes.
 
 ### Admission order and quotas
 
@@ -639,12 +657,13 @@ of a historical partial. Release checkpoints, historical heads and version hints
 [`host.registry.checkpoint_cache_s`](../operator-settings.md#host-registry-checkpoint-cache-s)
 with revalidation. Status checkpoints are not cacheable. Tiles, entry bundles and
 content-addressed evidence use [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s).
-The origin checks takedown status on every frame read. Frames carry `public, max-age=0,
-must-revalidate, s-maxage=` [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s):
-shared caches may hold a frame that long, and the takedown purge bounds it; downstream caches
+The origin checks takedown status on every frame read. Frames carry
+`Cache-Control: public, max-age=0, must-revalidate`, so clients and downstream shared caches
 revalidate every request. With [`host.registry.purge`](../operator-settings.md#host-registry-purge)
-unset, the origin omits `s-maxage`. Verified use requires the complete status suffix described
-below. Requests carrying Authorization, POST responses and errors are not cacheable.
+set, the origin adds `Cloudflare-CDN-Cache-Control: public, max-age=31536000, must-revalidate`
+for the purgeable edge. The origin omits that header when purge is unset. Verified use requires
+the complete status suffix described below. Requests carrying Authorization, POST responses
+and errors are not cacheable.
 [Tiles](https://c2sp.org/tlog-tiles) · [Checkpoints](https://c2sp.org/tlog-checkpoint) ·
 [Witness protocol](https://c2sp.org/tlog-witness)
 
@@ -693,7 +712,7 @@ are insufficient to acknowledge it.
 | `e/<digest>` | Immutable public evidence or compiler facts. Expired tokens here are raw compact JWS, other evidence has the canonical encoding in §§1–3. |
 | `log/pending/<N>`, `status/pending/<N>` | Private, immutable winning proposal at parent size N (ungrouped decimal). |
 | `log/tile/…`, `status/tile/…` | Immutable C2SP hash tiles and entry bundles. |
-| `deny/<scope>.json` | Public deny snapshot. A JSON array of `["scope",scope,reason]` and `["subject",subject,reason]` rows. The writer publishes the scope's own row and subject rows matching its grants at startup, after it replays the release log and loads `policy/deny.json`. It removes snapshots for scopes with no remaining rows. |
+| `deny/<scope>.json` | Public deny snapshot. A JSON array of `["scope",scope,reason]` and `["subject",subject,reason]` rows. The writer publishes the scope's own row and subject rows matching its grants at startup and after accepting a new deny version. It removes snapshots for scopes with no remaining rows. |
 | `log/checkpoint`, `status/checkpoint` | Current signed checkpoint, including required cosignatures. Initialize a signed empty head by conditional creation. |
 | `log/heads/<size>`, `status/heads/<size>` | First quorum envelope for a batch ending at size, immutable. It becomes a publication-time receipt only after inclusion in the committed history. |
 
@@ -801,15 +820,17 @@ A heartbeat races on the current checkpoint's ETag by the same rules, so cannot 
 | Terminal takedown versus delayed frame PUT; interruption before cleanup | The committed denial and deletion marker survive retries. A fresh fetch gets the logged reason. |
 | Crash after terminal status commit, before CDN purge | The edge can still hold the frame. Reconciliation withdraws it and purges its URL before the takedown completes. |
 | CDN refuses the purge or its reply is lost | Cleanup remains incomplete. Reconciliation repeats the purge until the CDN confirms removal. A fresh edge fetch then returns HTTP 410. |
-| No CDN configured | Frame responses omit `s-maxage`. Cleanup completes at the origin. |
+| No CDN configured | Frame responses omit `Cloudflare-CDN-Cache-Control`. Cleanup completes at the origin. |
 
 A takedown first commits its terminal status. From that commit the origin serves the logged
 removal reason (HTTP 410) for the frame. Cleanup then withdraws the stored frame and, when
 [`host.registry.purge`](../operator-settings.md#host-registry-purge) is set, purges the frame's
 public URL `<origin>/c/<root>.zst` at the CDN. No other public URL serves the removed bytes:
 the origin refuses a frame request that carries a query, so the frame has one cache key.
-The takedown is complete only when the CDN confirms the purge. Reconciliation repeats cleanup
-from committed status after a crash or a failed or unconfirmed purge, until it completes.
+The takedown is complete only when the CDN confirms the purge. A repeat of the committed
+submission also waits for confirmed eviction before returning the original receipt.
+Reconciliation retries outstanding cleanup on its own timer, independent of the log
+heartbeat. The committed status log restores the outstanding work on restart.
 To prevent a delayed step-2 PUT resurrecting a deleted key, replace its frame by a
 permanent zero-byte deletion marker using its strong ETag (or create the marker if absent).
 The marker is private, never served as a package and never erased by an uploader. Delete
