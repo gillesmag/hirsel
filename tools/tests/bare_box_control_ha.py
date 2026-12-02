@@ -104,6 +104,7 @@ def exercise(hirsel):
             # Redeem over the public QUIC path. The sealed response can only be opened by this worker.
             invitation = json.loads(owner('fleet', 'invite', '--state', STATE, '--json'))['token']
             worker = work / 'worker'
+            worker.mkdir(mode=0o700)
             link_identity(worker / 'fleet', 'worker')
             wenv = dict(os.environ, XDG_CONFIG_HOME=str(work / 'worker-config'))
             info = run(hirsel, 'secret', 'init', '--state', worker, '--recovery-recipient', recovery, env=wenv)

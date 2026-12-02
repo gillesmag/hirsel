@@ -813,7 +813,8 @@ fn hold_worker_roster(tasks: Tasks, d: Dir, clock: Clock, random: Random, me: u6
     op.settings.create = Some(false)
     let mut db = store.open(tasks, d, clock, random, op) ?=> |_| refuse(err, "bucket",
         "cannot lock the controller Store", 75)
-    let (roster, _, take delivery, _, _, _) = controller_schema(mut db, Open) ?=> |_| Exit(status: 74)
+    let (roster, _, take delivery, _, _, _) = controller_schema(mut db, Open) ?=> |_| Exit(
+        status: 74)
     let rows = host_links.load(db, roster) ?=> |_| Exit(status: 74)
     write_recipients(Some(live.worker_recipients(db, rows, me, delivery.worker_recipients)), out,
         err)?

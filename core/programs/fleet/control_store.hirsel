@@ -72,7 +72,15 @@ fn open_shared_control(cfg: SharedControl, n: Net, tasks: Tasks, c: Clock, r: Ra
     let mut next_healthy = 0u64
     loop {
         let start = host.mono_ns(c)
-        let seen = store.head_view(mut observer, Some(cfg.expected), 5000)?
+        let seen = match store.head_view(mut observer, Some(cfg.expected), 5000) {
+            Ok(take current) => take current,
+            Error(Remote(Retriable(_))) => {
+                prior = None
+                std.clock.sleep_ns(c, int.saturating_mul(cfg.beat_ms, 1000000))
+                continue
+            },
+            Error(take reason) => return Error(take reason),
+        }
         let now = host.mono_ns(c)
         let reset = prior != Some((clone(seen.claim), seen.progress)) || now > next_healthy
         if reset {
@@ -150,8 +158,8 @@ pub fn publish_main(source: Dir, work: Dir, credential: Cred, n: Net, tasks: Tas
         Latest, id, 30000, store.plain_restore_release) ?=> |_| refuse(err, "bucket",
         "control backup publication failed", 74)
     let _ = store.verify_restored_bucket(mut dst, receipt, 30000) ?=> |_| Exit(status: 74)
-    if receipt.child == store.identity(parent) || receipt.point.token.parent != store.identity(parent) ||
-        receipt.point.main_version != stamp.stamp.head {
+    if receipt.child == store.identity(parent) || receipt.point.token.parent != store.identity(
+        parent) || receipt.point.main_version != stamp.stamp.head {
         return Error(refuse(err, "bucket", "control backup boundary mismatch", 74))
     }
     let _ = host.remove_tree(work, name)
