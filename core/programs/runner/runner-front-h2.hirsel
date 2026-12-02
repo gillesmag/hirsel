@@ -284,6 +284,7 @@ fn h2_write_loop(take job: H2WriteJob) waits {
 // ---------------------------------------------------------------------------------------
 // HTTP/2 <-> HTTP/1.1 Front exchange translation helpers.
 type H2ParsedRequest {
+    trace: Option[std.telemetry.Context],
     method: Bytes,
     path: Bytes,
     authority: Option[Bytes],
@@ -329,6 +330,8 @@ fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool, strip_prefix: u6
     let mut authority: Option[Bytes] = None
     let mut has_host = false
     let mut has_content_length = false
+    let mut trace: Option[std.telemetry.Context] = None
+    let mut seen_trace = false
     let mut accept_events = false
     let mut priority_header: Option[Bytes] = None
     let mut weights = std.http1.encoding_weights()
@@ -358,6 +361,13 @@ fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool, strip_prefix: u6
             }
         } else if nm == b"accept-encoding" {
             std.http1.accept_encoding(mut weights, val)
+        } else if nm == b"traceparent" {
+            trace = if seen_trace {
+                None
+            } else {
+                parse_traceparent(val)
+            }
+            seen_trace = true
         } else if nm == b"priority" {
             priority_header = Some(clone(val))
         } else if nm == b"cookie" {
@@ -406,7 +416,7 @@ fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool, strip_prefix: u6
         list.append(mut head, b"transfer-encoding: chunked\r\n")
     }
     list.append(mut head, b"\r\n")
-    Ok(H2ParsedRequest(method: take method, path: take path, authority: take authority,
+    Ok(H2ParsedRequest(trace, method: take method, path: take path, authority: take authority,
         accept_events, priority_header: take priority_header, has_content_length,
         gzip: front_wants_gzip(weights), http1_head: take head))
 }
@@ -678,7 +688,7 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
             return
         },
     }
-    let H2ParsedRequest(method: take method, path: take path, authority: _, accept_events,
+    let H2ParsedRequest(trace, method: take method, path: take path, authority: _, accept_events,
         priority_header: take priority_header, has_content_length, gzip,
         http1_head: take http1_head) = take parsed
     // The engine took the stream's priority from its Priority header onto the RFC 9218
@@ -735,7 +745,7 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
         OwnTarget => {
             let leg_id: LegId = (0u64, m.connection_id, serial)
             let opening = FrontHead(peer: host_front_peer(m.peer), method: take method,
-                uri: take path, route_key: None, accepted)
+                uri: take path, route_key: None, accepted, trace)
             let s = H2Stream(id: stream_id, state: StreamActive, is_head, chunked_req,
                 req_ended: end_stream, req_head: take http1_head, req_body: list.new(),
                 req_unconsumed: 0u64, leg_id, session: None, read_credit: 0u64, port: Some(
@@ -763,7 +773,7 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
             }
             let stripped_uri: Bytes = clone(list.slice(path, prefix, list.len(path)))
             let opening = FrontHead(peer: host_front_peer(m.peer), method: take method,
-                uri: take stripped_uri, route_key: None, accepted)
+                uri: take stripped_uri, route_key: None, accepted, trace)
             let leg_id: LegId = (0u64, m.connection_id, serial)
             let s = H2Stream(id: stream_id, state: StreamResolving, is_head, chunked_req,
                 req_ended: end_stream, req_head: take stripped_head, req_body: list.new(),

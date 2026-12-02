@@ -89,7 +89,7 @@ fn test_site_request_target_and_head(d: Dir, tasks: Tasks, clock: Clock, network
     let raw = request_site(dir, tasks, clock, network,
         "HEAD /raw HTTP/1.1\r\nHost: localhost\r\n\r\n", 1024u64)
     let upgraded = request_site(dir, tasks, clock, network,
-        "GET /hirsel?q=1 HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n",
+        "GET /hirsel?q=1 HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.10\r\n\r\n",
         1024u64)
     result.unwrap(std.dir.remove_all(d, temp))
     let expected = string.as_bytes(
@@ -107,7 +107,7 @@ fn test_site_request_target_and_head(d: Dir, tasks: Tasks, clock: Clock, network
         return Error("HEAD must also suppress raw handler bodies")
     }
     let switching = string.as_bytes(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n")
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.10\r\n\r\n")
     if upgraded != switching {
         return Error("Upgrade must match /hirsel with a query")
     }

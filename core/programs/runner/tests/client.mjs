@@ -26,7 +26,7 @@ const streamKey = id => typeof id === 'object'
 const savedStream = (state, position=0) => state.streams[state.directory[position]];
 const returned = n => ({tag:'Returned',value:bytes(n)});
 const refused = tag => ({tag:'Refused',value:{tag}});
-const call = (stream,p,arg,slot=0,deadline=30000) => ({stream,p,slot,deadline_ms:deadline,arg:bytes(arg)});
+const call = (stream,p,arg,slot=0,deadline=30000) => ({stream,p,slot,deadline_ms:deadline,arg:bytes(arg),trace:{tag:"None"}});
 const equalBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const settle = async () => { for (let i=0;i<40;i++) await new Promise(resolve => setImmediate(resolve)); };
 const row = (slot, key, value) => ({slot,key:bytes(key),value:value === undefined
@@ -109,7 +109,7 @@ class Server {
           try {
             for (const item of stored) {
               const key=streamKey(item.stream)+':'+item.p;
-              this.spend(s,key,36+item.arg.byteLength);
+              this.spend(s,key,40+item.arg.byteLength+(item.trace.tag==='Some'?25:0));
               this.calls.push({frame:item,socket:s});
               const pending=this.storage.raw?.streams[streamKey(item.stream)]?.pending;
               assert(pending,'a send requires a durable pending request');
@@ -118,7 +118,7 @@ class Server {
               this.onCall?.(item,s);
             }
             for (const item of local) {
-              this.spend(s,'local:'+item.id,20+item.arg.byteLength);
+              this.spend(s,'local:'+item.id,24+item.arg.byteLength+(item.trace.tag==='Some'?25:0));
               this.onLocal?.(item,s);
             }
           }catch(e){this.errors.push(e);}
@@ -307,9 +307,9 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   // Bug: the client sizes an item differently from Runner's charge (the encoded Call less its
   // 12-byte header), so it sends over its grant and earns 1008, or strands a grant that fits.
   // Oracle: RUNNER-SPEC 3.1 and frame-vectors.json. With a 2-byte argument call_streamid is
-  // 50 bytes and call_local is 34, so the charges are 38 and 22.
+  // 54 bytes and call_local is 38, so the charges are 42 and 26.
   tests.credit_exact_item_bytes=async()=>{
-    for(const [entry,charge] of [[want,38],[{...want,recovery:unrecovered},22]]){
+    for(const [entry,charge] of [[want,42],[{...want,recovery:unrecovered},26]]){
       const h=await setup(new Memory(),{wants:[entry]});
       await ready(h);
       const socket=h.server.sockets[0];
@@ -1354,7 +1354,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(h.server.calls.length,1,'must wait for every Placed');
     h.server.emit(h.server.sockets[1],{tag:'Placed',value:{tag:'Ready',value:0}});await settle();
     assert.deepEqual(h.server.calls[1].frame,call(savedStream(h.storage.raw).id,0n,7));
-    assert.deepEqual(h.server.sent.filter(f=>f.tag!=='Window').slice(-2),[{tag:'Call',values:[[call(savedStream(h.storage.raw).id,0n,7)],[]]},{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}, {tag:'None'}]}]);
+    assert.deepEqual(h.server.sent.filter(f=>f.tag!=='Window').slice(-2),[{tag:'Call',values:[[call(savedStream(h.storage.raw).id,0n,7)],[]]},{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}, {tag:'None'}, {tag:'None'}]}]);
     h.server.answer(h.server.sockets[1],0,0n,refused('Deadline'));await settle();await h.time.advance(100);
     assert.deepEqual(h.server.calls[2].frame,call(savedStream(h.storage.raw).id,0n,7));
     h.server.answer(h.server.sockets[1],0,0n,returned(7));await settle();await a;h.server.check();
@@ -1647,7 +1647,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const socket=h.server.sockets[0];
     h.server.emit(socket,{tag:'Reset',values:[2n, {tag:'Holder'}, 0n,[],[]]});await settle();
     assert.deepEqual(reasons,[],'Reset only resubscribes');
-    assert.deepEqual(h.server.sent.at(-1),{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}, {tag:'None'}]});
+    assert.deepEqual(h.server.sent.at(-1),{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}, {tag:'None'}, {tag:'None'}]});
     const reason={tag:'Refused',value:{tag:'Budget',value:{requested:9007199254740993n,available:4n}}};
     h.server.emit(socket,{tag:'Ended',values:[1,reason]});await settle();
     assert.deepEqual(reasons,[reason],'Ended delivers the decoded refusal');

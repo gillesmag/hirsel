@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Runner's hirsel.9 byte oracle directly from the wire widths."""
+"""Generate the Runner's hirsel.10 byte oracle directly from the wire widths."""
 import argparse
 import json
 from pathlib import Path
@@ -105,22 +105,32 @@ def vectors():
           'Hello with credential, entry key, demand and bookmark')
     stream = pack('<QQ', V, NONCE)
     frame('call_streamid', f'runner.single_call({HS}, 0x{POSITION:016x}u64, 0x11121314u32, 0x21222324u32, b("aabb"))',
-          u32(1) + seq([stream + pack('<QII', POSITION, 0x11121314, 0x21222324) + blob(identity)]) + seq([]),
+          u32(1) + seq([stream + pack('<QII', POSITION, 0x11121314, 0x21222324) + blob(identity) + optional(None)]) + seq([]),
           'Call tag, one recovered item and no local items')
-    local = 'runner.LocalItem(id: 7u64, slot: 3u32, deadline_ms: 10u32, arg: b("aabb"))'
+    local = 'runner.LocalItem(id: 7u64, slot: 3u32, deadline_ms: 10u32, arg: b("aabb"), trace: None)'
     frame('call_local', f'Call(list.new(), one({local}))',
-          u32(1) + seq([]) + seq([pack('<QII', 7, 3, 10) + blob(identity)]),
+          u32(1) + seq([]) + seq([pack('<QII', 7, 3, 10) + blob(identity) + optional(None)]),
           'Call tag, no recovered items and one local item')
     subscribe = pack('<III', 2, N, 7) + blob(identity)
-    frame('subscribe_none', f'Subscribe({HN}, 7u32, b("aabb"), None, None)',
-          subscribe + u32(0) + u32(0), 'Subscribe tag, sub, slot, argument blob and two None tags')
-    frame('subscribe_some', f'Subscribe({HN}, 7u32, b("aabb"), Some(b("cafe")), Some(AtLeast({HPOSITION})))',
-          subscribe + optional(blob(bytes.fromhex('cafe'))) + optional(u32(1) + APPLIED),
+    frame('subscribe_none', f'Subscribe({HN}, 7u32, b("aabb"), None, None, None)',
+          subscribe + u32(0) * 3, 'Subscribe tag, sub, slot, argument blob and three None tags')
+    frame('subscribe_some', f'Subscribe({HN}, 7u32, b("aabb"), Some(b("cafe")), Some(AtLeast({HPOSITION})), None)',
+          subscribe + optional(blob(bytes.fromhex('cafe'))) + optional(u32(1) + APPLIED) + optional(None),
           'Subscribe fields with a resume blob and an AtLeast position')
     for name, value, payload in [('primary', 'Primary', u32(0)),
                                  ('stale', f'BoundedStale({HV})', pack('<IQ', 2, V))]:
-        frame('subscribe_' + name, f'Subscribe({HN}, 7u32, b("aabb"), None, Some({value}))',
-              subscribe + optional(None) + optional(payload), 'Subscribe with a freshness bound')
+        frame('subscribe_' + name, f'Subscribe({HN}, 7u32, b("aabb"), None, Some({value}), None)',
+              subscribe + optional(None) + optional(payload) + optional(None), 'Subscribe with a freshness bound')
+    parent = bytes.fromhex('4bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701')
+    ctx = 'Some(result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64, 0x00f067aa0ba902b7u64, 1u8)))'
+    traced = f'runner.CallItem(stream: {HS}, p: {HV}, slot: 2u32, deadline_ms: 10u32, arg: b("cafe"), trace: {ctx})'
+    traced_local = local.replace('trace: None', 'trace: ' + ctx)
+    frame('call_trace', f'Call(one({traced}), one({traced_local}))',
+          u32(1) + seq([stream + pack('<QII', V, 2, 10) + blob(bytes.fromhex('cafe')) + optional(parent)])
+          + seq([pack('<QII', 7, 3, 10) + blob(identity) + optional(parent)]),
+          'Recovered and local calls with a W3C context per item')
+    frame('subscribe_trace', f'Subscribe({HN}, 7u32, b("aabb"), None, None, {ctx})',
+          subscribe + optional(None) * 2 + optional(parent), 'W3C trace id, parent id and sampled flag')
     frame('unsubscribe', f'Unsubscribe({HN})', pack('<II', 3, N), 'Unsubscribe tag and sub u32')
     subject = bytes(range(16))
     digest = bytes(range(32))
@@ -247,7 +257,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', required=True, type=Path)
     args = parser.parse_args()
-    document = dict(contract='RUNNER-SPEC sections 3 and 16.3, hirsel.9',
+    document = dict(contract='RUNNER-SPEC sections 3 and 16.3, hirsel.10',
                     oracle='Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.',
                     vectors=vectors())
     (RUNNER / 'frame-vectors.json').write_text(json.dumps(document, indent=2) + '\n')

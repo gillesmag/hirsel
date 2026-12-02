@@ -30,12 +30,31 @@ type FrontHead: send {
     uri: Bytes,
     route_key: Option[u64],
     accepted: u64,
+    trace: Option[std.telemetry.Context],
+}
+
+// A traceparent is usable only when the request contains exactly one such field.
+fn front_traceparent(raw: Bytes, head: std.http1.Head) -> Option[std.telemetry.Context] {
+    let mut trace: Option[std.telemetry.Context] = None
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), b"traceparent") {
+            if let Some(_) = trace {
+                return None
+            }
+            let Some(at) = parse_traceparent(list.slice(raw, f.value.start, f.value.end)) else {
+                return None
+            }
+            trace = Some(at)
+        }
+    }
+    trace
 }
 
 fn announce_front(take opening: FrontHead, session: u64) -> FrontIn {
-    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted) =
+    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace) =
         take opening
-    Open(session, take peer, take method, take uri, route_key, accepted)
+    Open(session, take peer, take method, take uri, route_key, accepted, trace)
 }
 
 fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
@@ -77,7 +96,7 @@ fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
     let std.http.FrontRequest(method: take method, target: take uri, route_key, body: take body,
         can_upgrade, close: close_after) = take req
     let envelope = FrontHead(peer: host_front_peer(peer), method: take method, uri: take uri,
-        route_key, accepted)
+        route_key, accepted, trace: front_traceparent(data, head))
     let gzip = head.version == 1u8 && front_accepts_gzip(data, head)
     Ok((take envelope, FrontClient(reader: take input, buffered: take data, head_left: head.end,
         target_at: head.target.start, body: take body, body_done: false, can_upgrade, close_after,
@@ -185,7 +204,8 @@ fn dial_front_head(index: std.router.RouteIndex, accepted: u64) -> Option[FrontH
         return None
     }
     let key = std.router.route_key(index, b"GET", path)?
-    Some(FrontHead(peer: Local, method: b"GET", uri: b"/hirsel", route_key: Some(key), accepted))
+    Some(FrontHead(peer: Local, method: b"GET", uri: b"/hirsel", route_key: Some(key), accepted,
+        trace: None))
 }
 
 resource type PendingFrontDial: send {

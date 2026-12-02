@@ -175,71 +175,107 @@ pub fn law_frame_vectors() -> bool {
     if !vector(c_call_streamid, runner.single_call(store.StreamId(t: 0x0102030405060708u64,
         n: 0x2122232425262728u64), 0x3132333435363738u64, 0x11121314u32, 0x21222324u32, b("aabb")),
         b(
-        "0100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb00000000")) {
+        "0100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb0000000000000000")) {
         return false
     }
     if !wire(out, runner.single_call(store.StreamId(t: 0x0102030405060708u64,
         n: 0x2122232425262728u64), 0x3132333435363738u64, 0x11121314u32, 0x21222324u32, b("aabb")),
         b(
-        "82320100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb00000000")) {
+        "82360100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb0000000000000000")) {
         return false
     }
     // call_local: Call tag, no recovered items and one local item
     let c_call_local: std.codec.Codec[runner.Frame] = std.codec.of()
     if !vector(c_call_local, Call(list.new(), one(runner.LocalItem(id: 7u64, slot: 3u32,
-        deadline_ms: 10u32, arg: b("aabb")))), b(
-        "0100000000000000010000000700000000000000030000000a00000002000000aabb")) {
+        deadline_ms: 10u32, arg: b("aabb"), trace: None))), b(
+        "0100000000000000010000000700000000000000030000000a00000002000000aabb00000000")) {
         return false
     }
     if !wire(out, Call(list.new(), one(runner.LocalItem(id: 7u64, slot: 3u32, deadline_ms: 10u32,
-        arg: b("aabb")))), b(
-        "82220100000000000000010000000700000000000000030000000a00000002000000aabb")) {
+        arg: b("aabb"), trace: None))), b(
+        "82260100000000000000010000000700000000000000030000000a00000002000000aabb00000000")) {
         return false
     }
-    // subscribe_none: Subscribe tag, sub, slot, argument blob and two None tags
+    // subscribe_none: Subscribe tag, sub, slot, argument blob and three None tags
     let c_subscribe_none: std.codec.Codec[runner.Frame] = std.codec.of()
-    if !vector(c_subscribe_none, Subscribe(0x01020304u32, 7u32, b("aabb"), None, None), b(
-        "02000000040302010700000002000000aabb0000000000000000")) {
+    if !vector(c_subscribe_none, Subscribe(0x01020304u32, 7u32, b("aabb"), None, None, None), b(
+        "02000000040302010700000002000000aabb000000000000000000000000")) {
         return false
     }
-    if !wire(out, Subscribe(0x01020304u32, 7u32, b("aabb"), None, None), b(
-        "821a02000000040302010700000002000000aabb0000000000000000")) {
+    if !wire(out, Subscribe(0x01020304u32, 7u32, b("aabb"), None, None, None), b(
+        "821e02000000040302010700000002000000aabb000000000000000000000000")) {
         return false
     }
     // subscribe_some: Subscribe fields with a resume blob and an AtLeast position
     let c_subscribe_some: std.codec.Codec[runner.Frame] = std.codec.of()
     if !vector(c_subscribe_some, Subscribe(0x01020304u32, 7u32, b("aabb"), Some(b("cafe")), Some(
         AtLeast(store.Position(store: store.StoreId(hi: 0x0102030405060708u64,
-        lo: 0x1112131415161718u64), branch: 7u32, version: 0x2122232425262728u64)))), b(
-        "02000000040302010700000002000000aabb0100000002000000cafe010000000100000008070605040302011817161514131211070000002827262524232221")) {
+        lo: 0x1112131415161718u64), branch: 7u32, version: 0x2122232425262728u64))), None), b(
+        "02000000040302010700000002000000aabb0100000002000000cafe01000000010000000807060504030201181716151413121107000000282726252423222100000000")) {
         return false
     }
     if !wire(out, Subscribe(0x01020304u32, 7u32, b("aabb"), Some(b("cafe")), Some(AtLeast(
         store.Position(store: store.StoreId(hi: 0x0102030405060708u64, lo: 0x1112131415161718u64),
-        branch: 7u32, version: 0x2122232425262728u64)))), b(
-        "824002000000040302010700000002000000aabb0100000002000000cafe010000000100000008070605040302011817161514131211070000002827262524232221")) {
+        branch: 7u32, version: 0x2122232425262728u64))), None), b(
+        "824402000000040302010700000002000000aabb0100000002000000cafe01000000010000000807060504030201181716151413121107000000282726252423222100000000")) {
         return false
     }
     // subscribe_primary: Subscribe with a freshness bound
     let c_subscribe_primary: std.codec.Codec[runner.Frame] = std.codec.of()
-    if !vector(c_subscribe_primary, Subscribe(0x01020304u32, 7u32, b("aabb"), None, Some(Primary)),
-        b("02000000040302010700000002000000aabb000000000100000000000000")) {
+    if !vector(c_subscribe_primary, Subscribe(0x01020304u32, 7u32, b("aabb"), None, Some(Primary),
+        None), b("02000000040302010700000002000000aabb00000000010000000000000000000000")) {
         return false
     }
-    if !wire(out, Subscribe(0x01020304u32, 7u32, b("aabb"), None, Some(Primary)), b(
-        "821e02000000040302010700000002000000aabb000000000100000000000000")) {
+    if !wire(out, Subscribe(0x01020304u32, 7u32, b("aabb"), None, Some(Primary), None), b(
+        "822202000000040302010700000002000000aabb00000000010000000000000000000000")) {
         return false
     }
     // subscribe_stale: Subscribe with a freshness bound
     let c_subscribe_stale: std.codec.Codec[runner.Frame] = std.codec.of()
     if !vector(c_subscribe_stale, Subscribe(0x01020304u32, 7u32, b("aabb"), None, Some(BoundedStale(
-        0x0102030405060708u64))), b(
-        "02000000040302010700000002000000aabb0000000001000000020000000807060504030201")) {
+        0x0102030405060708u64)), None), b(
+        "02000000040302010700000002000000aabb000000000100000002000000080706050403020100000000")) {
         return false
     }
     if !wire(out, Subscribe(0x01020304u32, 7u32, b("aabb"), None, Some(BoundedStale(
-        0x0102030405060708u64))), b(
-        "822602000000040302010700000002000000aabb0000000001000000020000000807060504030201")) {
+        0x0102030405060708u64)), None), b(
+        "822a02000000040302010700000002000000aabb000000000100000002000000080706050403020100000000")) {
+        return false
+    }
+    // call_trace: Recovered and local calls with a W3C context per item
+    let c_call_trace: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_call_trace, Call(one(runner.CallItem(stream: store.StreamId(
+        t: 0x0102030405060708u64, n: 0x2122232425262728u64), p: 0x0102030405060708u64, slot: 2u32,
+        deadline_ms: 10u32, arg: b("cafe"), trace: Some(result.unwrap(std.telemetry.context(
+        0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64, 0x00f067aa0ba902b7u64, 1u8))))), one(
+        runner.LocalItem(id: 7u64, slot: 3u32, deadline_ms: 10u32, arg: b("aabb"), trace: Some(
+        result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64,
+        0x00f067aa0ba902b7u64, 1u8)))))), b(
+        "0100000001000000080706050403020128272625242322210807060504030201020000000a00000002000000cafe010000004bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701010000000700000000000000030000000a00000002000000aabb010000004bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701")) {
+        return false
+    }
+    if !wire(out, Call(one(runner.CallItem(stream: store.StreamId(t: 0x0102030405060708u64,
+        n: 0x2122232425262728u64), p: 0x0102030405060708u64, slot: 2u32, deadline_ms: 10u32, arg: b(
+        "cafe"), trace: Some(result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64,
+        0xa3ce929d0e0e4736u64, 0x00f067aa0ba902b7u64, 1u8))))), one(runner.LocalItem(id: 7u64,
+        slot: 3u32, deadline_ms: 10u32, arg: b("aabb"), trace: Some(result.unwrap(
+        std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64, 0x00f067aa0ba902b7u64,
+        1u8)))))), b(
+        "827e00820100000001000000080706050403020128272625242322210807060504030201020000000a00000002000000cafe010000004bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701010000000700000000000000030000000a00000002000000aabb010000004bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701")) {
+        return false
+    }
+    // subscribe_trace: W3C trace id, parent id and sampled flag
+    let c_subscribe_trace: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_subscribe_trace, Subscribe(0x01020304u32, 7u32, b("aabb"), None, None, Some(
+        result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64,
+        0x00f067aa0ba902b7u64, 1u8)))), b(
+        "02000000040302010700000002000000aabb0000000000000000010000004bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701")) {
+        return false
+    }
+    if !wire(out, Subscribe(0x01020304u32, 7u32, b("aabb"), None, None, Some(result.unwrap(
+        std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64, 0x00f067aa0ba902b7u64,
+        1u8)))), b(
+        "823702000000040302010700000002000000aabb0000000000000000010000004bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701")) {
         return false
     }
     // unsubscribe: Unsubscribe tag and sub u32

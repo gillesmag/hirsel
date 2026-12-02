@@ -1,6 +1,7 @@
 # Hirsel decisions
 
 - **2026-12-02, lane 30134.** Restart the watched bind reader after a failed `live` call and validate each subsequent probe against the latest committed Store snapshot. Reversible by reverting the worker and its budget accounting.
+- 2026-12-02 (30129). `hirsel.10` adds optional trace context with the standard four-byte option tag. Reversing the layout requires another Wire revision.
 
 ## 2026-11-30 AWFY cap after the 3890 cuts
 

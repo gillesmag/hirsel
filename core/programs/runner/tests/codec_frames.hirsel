@@ -165,7 +165,7 @@ pub fn ts_frame_vectors() -> bool {
         "0000000000000000000000000000000000000000000000000000000000000000") && encoded(
         runner.single_call(store.StreamId(t: 0u64, n: 7u64), 9007199254740993u64, 2u32, 3u32, raw(
         "ff"))) == raw(
-        "0100000001000000000000000000000007000000000000000100000000002000020000000300000001000000ff00000000") &&
+        "0100000001000000000000000000000007000000000000000100000000002000020000000300000001000000ff0000000000000000") &&
         encoded(Batch(2u64, Holder, 0u64, list.new(), list.new(), list.new())) == raw(
         "060000000200000000000000000000000000000000000000000000000000000000000000") && encoded(
         Welcome(store.Caller(issuer: 2u8, subject: raw("aa")), 2u64, SAMPLE_GRANT, 256u32, 3u64,
@@ -196,7 +196,7 @@ fn sample(i: u64, state: u64) -> runner.Frame {
             None
         } else {
             Some(raw("08"))
-        }, None),
+        }, None, None),
         3 => Unsubscribe(id),
         4 => Welcome(store.Caller(issuer: 2u8, subject: raw("0102")), 4u64, SAMPLE_GRANT, 262144u32,
             state, raw("03"), "t", 16777216u64, p, 5184000000u64, store.StoreId(hi: 0u64, lo: 0u64),

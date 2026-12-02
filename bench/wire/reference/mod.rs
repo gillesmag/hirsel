@@ -470,7 +470,7 @@ impl Head {
                                     .push(Done { stream, p, outcome });
                             }
                         }
-                        Frame::Subscribe(sub, slot, arg, resume, freshness) => {
+                        Frame::Subscribe(sub, slot, arg, resume, freshness, _) => {
                             let misses = matches!(freshness, Some(Freshness::AtLeast(p))
                                 if p.store != self.wal.store || p.branch != 0 || p.version > self.wal.version);
                             if resume.is_some() || misses {
@@ -739,13 +739,13 @@ fn handshake(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .split(',')
-        .any(|token| token.trim() == "hirsel.9");
+        .any(|token| token.trim() == "hirsel.10");
     if !current {
         return Err(Response::builder().status(400).body(None).unwrap());
     }
     response
         .headers_mut()
-        .insert("Sec-WebSocket-Protocol", "hirsel.9".parse().unwrap());
+        .insert("Sec-WebSocket-Protocol", "hirsel.10".parse().unwrap());
     Ok(response)
 }
 

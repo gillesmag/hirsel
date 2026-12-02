@@ -643,7 +643,7 @@ export class Client extends Session implements EventTransport {
       if (!current(this.phase, {epoch})) continue;
       if (pending.http) this.startHttp(lane, pending.http, id, pending.p, record.caller!, epoch);
       else calls.push({stream: id, p: pending.p, slot: pending.slot,
-        deadline_ms: Math.max(1, Math.min(wire, left)), arg: pending.args});
+        deadline_ms: Math.max(1, Math.min(wire, left)), arg: pending.args, trace: {tag: 'None'}});
     }
     this.sendCallFrame(epoch, calls, local, updates);
   }
@@ -668,7 +668,7 @@ export class Client extends Session implements EventTransport {
       this.local.set(id, call);
       if (item) item.local = id;
       updates.push({intent: call.intent, phase: {tag: 'Sent', value: 0n}});
-      local.push({id, slot: call.binding!.slot, deadline_ms: Math.min(defaultDeadline, remaining), arg: call.args});
+      local.push({id, slot: call.binding!.slot, deadline_ms: Math.min(defaultDeadline, remaining), arg: call.args, trace: {tag: 'None'}});
     }
     if (updates.length) this.reduce({tag: 'IntentPhases', updates});
     const frame = buildCallFrame(this.window, calls, local);

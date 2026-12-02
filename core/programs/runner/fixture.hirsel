@@ -746,7 +746,8 @@ pub fn subscribe[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, with
     let id = c.next_sub
     c.next_sub += 1u32
     list.push(mut c.subs, Sub(id: id, ready: false, ended: None, rows: list.new()))
-    if let Error(_) = channel.send(c.conn.to, Send(Subscribe(id, slot, take arg, None, None))) {
+    if let Error(_) = channel.send(c.conn.to, Send(Subscribe(id, slot, take arg, None, None,
+        None))) {
         return Error(Closed)
     }
     let at = list.len(c.subs) - 1u64

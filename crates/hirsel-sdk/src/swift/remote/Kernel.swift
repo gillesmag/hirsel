@@ -479,7 +479,7 @@ public struct ClientState: Sendable {
             }
             nextWire += 1
             subscriptions[index].wire = wire
-            send(.subscribe(wire, slot, sub.arguments, nil, nil), &effects)
+            send(.subscribe(wire, slot, sub.arguments, nil, nil, nil), &effects)
         }
         if let asked = latest, !asked.sent {
             latest?.sent = true
@@ -502,7 +502,7 @@ public struct ClientState: Sendable {
                 fates.append(refuse(index, "NoEntry"))
                 continue
             }
-            let cost = UInt64((usesStream ? 36 : 20) + intent.argument.count)
+            let cost = UInt64((usesStream ? 40 : 24) + intent.argument.count)
             guard cost + UInt64(frameHeader) <= UInt64(frameLimit) else {
                 fates.append(refuse(index, "FrameTooLarge"))
                 continue
@@ -537,9 +537,9 @@ public struct ClientState: Sendable {
                 intents[index].lane = id
                 intents[index].position = position
                 frame = .call([CallItem(stream: lane.stream, p: position, slot: slot,
-                                        deadline_ms: intent.deadline, arg: intent.argument)], [])
+                                        deadline_ms: intent.deadline, arg: intent.argument, trace: nil)], [])
             } else {
-                frame = .call([], [LocalItem(id: intent.order, slot: slot, deadline_ms: intent.deadline, arg: intent.argument)])
+                frame = .call([], [LocalItem(id: intent.order, slot: slot, deadline_ms: intent.deadline, arg: intent.argument, trace: nil)])
             }
             intents[index].sent = true
             spentCalls += 1

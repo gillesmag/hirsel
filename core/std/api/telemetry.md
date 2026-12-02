@@ -16,7 +16,7 @@ or a present sink from an absent one.
 pub type Level: key = Debug | Info | Warn | Error
 pub type SpanKind: key = Internal | Server | Client | Producer | Consumer
 pub type Status: key = Unset | Succeeded | Failed
-pub opaque type Context: key        // trace id 16, span id 8, flags 1: 25 plain bytes
+pub opaque type Context: codec + key + send        // trace id 16, span id 8, flags 1: 25 plain bytes
 pub type ContextError: key = ZeroTrace | ZeroSpan
 pub opaque type Scope               // the Telemetry capability and an Option[Context]
 pub opaque type Disclosed           // run-time text, made only by `disclose`

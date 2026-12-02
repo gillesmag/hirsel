@@ -2,13 +2,13 @@ import type {CallCredit, CallItem, Frame, LocalItem, WindowWant} from './protoco
 
 export const callsMax = 256;
 export const callHeader = 12;
-export const callItemBytes = (arg: Uint8Array) => 36 + arg.byteLength;
-export const localItemBytes = (arg: Uint8Array) => 20 + arg.byteLength;
+export const callItemBytes = (arg: Uint8Array) => 40 + arg.byteLength;
+export const localItemBytes = (arg: Uint8Array) => 24 + arg.byteLength;
 
 export function callBytes(calls: readonly CallItem[], local: readonly LocalItem[]): number {
   let bytes = 0;
-  for (const item of calls) bytes += callItemBytes(item.arg);
-  for (const item of local) bytes += localItemBytes(item.arg);
+  for (const item of calls) bytes += callItemBytes(item.arg) + (item.trace.tag === 'Some' ? 25 : 0);
+  for (const item of local) bytes += localItemBytes(item.arg) + (item.trace.tag === 'Some' ? 25 : 0);
   return bytes;
 }
 
@@ -17,8 +17,14 @@ export function encodeCall(calls: readonly CallItem[], local: readonly LocalItem
   const bytes = new Uint8Array(callHeader + callBytes(calls, local)), view = new DataView(bytes.buffer);
   view.setUint32(0, 1, true);
   view.setUint32(4, calls.length, true);
+  function putTrace(at: number, trace: CallItem['trace']): number {
+    if (trace.tag === 'None') return at + 4;
+    view.setUint32(at, 1, true);
+    bytes.set(trace.value, at + 4);
+    return at + 29;
+  }
   let at = 8;
-  for (const {stream, p, slot, deadline_ms, arg} of calls) {
+  for (const {stream, p, slot, deadline_ms, arg, trace} of calls) {
     view.setBigUint64(at, stream.t, true);
     view.setBigUint64(at + 8, stream.n, true);
     view.setBigUint64(at + 16, p, true);
@@ -26,17 +32,17 @@ export function encodeCall(calls: readonly CallItem[], local: readonly LocalItem
     view.setUint32(at + 28, deadline_ms, true);
     view.setUint32(at + 32, arg.byteLength, true);
     bytes.set(arg, at + 36);
-    at += callItemBytes(arg);
+    at = putTrace(at + 36 + arg.byteLength, trace);
   }
   view.setUint32(at, local.length, true);
   at += 4;
-  for (const {id, slot, deadline_ms, arg} of local) {
+  for (const {id, slot, deadline_ms, arg, trace} of local) {
     view.setBigUint64(at, id, true);
     view.setUint32(at + 8, slot, true);
     view.setUint32(at + 12, deadline_ms, true);
     view.setUint32(at + 16, arg.byteLength, true);
     bytes.set(arg, at + 20);
-    at += localItemBytes(arg);
+    at = putTrace(at + 20 + arg.byteLength, trace);
   }
   return bytes;
 }

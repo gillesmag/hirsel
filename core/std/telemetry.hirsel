@@ -14,10 +14,17 @@ pub type Status: key = Unset | Succeeded | Failed
 /// A span's place in a trace, as W3C Trace Context carries it: the 16-byte trace id, the
 /// 8-byte span id and the trace flags, 25 plain bytes in network order. Neither id is all
 /// zeros.
-pub opaque type Context: key {
-    trace: Inline[u8, 16],
-    span: Inline[u8, 8],
-    flags: u8
+pub opaque type Context: codec + key + send via Inline[u8,
+    25] (to: context_wire, from: checked_context) {
+    octets: Inline[u8, 25]
+}
+
+fn context_wire(x: Context) -> View[Inline[u8, 25]] in x {
+    view x.octets
+}
+
+fn checked_context(take b: Inline[u8, 25]) -> Result[Context, ContextError] {
+    from_w3c(b)
 }
 
 /// ZeroTrace and ZeroSpan: an all-zero id, which W3C and OTLP call invalid.
@@ -70,18 +77,12 @@ const EVENT_HEAD: u64 = 28
 /// Alloc: nothing. Ex: `let parent = telemetry.context(hi, lo, span, 1)?`
 pub fn context(trace_hi: u64, trace_lo: u64, span: u64, bits: u8) -> Result[Context,
     ContextError] noalloc {
-    if trace_hi == 0 && trace_lo == 0 {
-        return Error(ZeroTrace)
-    }
-    if span == 0 {
-        return Error(ZeroSpan)
-    }
-    let mut trace: Inline[u8, 16] =[0; 16]
-    inline.set_word_be(mut trace, 0, trace_hi)
-    inline.set_word_be(mut trace, 8, trace_lo)
-    let mut id: Inline[u8, 8] =[0; 8]
-    inline.set_word_be(mut id, 0, span)
-    Ok(Context(trace, span: id, flags: bits))
+    let mut b: Inline[u8, 25] =[0; 25]
+    inline.set_word_be(mut b, 0, trace_hi)
+    inline.set_word_be(mut b, 8, trace_lo)
+    inline.set_word_be(mut b, 16, span)
+    b[24] = bits
+    from_w3c(b)
 }
 
 /// The context whose W3C bytes are b: trace id, span id, flags.
@@ -90,38 +91,36 @@ pub fn from_w3c(b: Inline[u8, 25]) -> Result[Context, ContextError] noalloc {
     let hi: u64 = inline.word_be(b, 0)
     let lo: u64 = inline.word_be(b, 8)
     let span: u64 = inline.word_be(b, 16)
-    context(hi, lo, span, b[24])
+    if hi == 0 && lo == 0 {
+        return Error(ZeroTrace)
+    }
+    if span == 0 {
+        return Error(ZeroSpan)
+    }
+    Ok(Context(octets: b))
 }
 
 /// The 25 bytes W3C Trace Context orders: trace id, span id, flags. Alloc: nothing.
 pub fn w3c(x: Context) -> Inline[u8, 25] noalloc {
-    let mut b: Inline[u8, 25] =[0; 25]
-    for i in 0u64 .. 16u64 {
-        b[i] = x.trace[i]
-    }
-    for i in 0u64 .. 8u64 {
-        b[16 + i] = x.span[i]
-    }
-    b[24] = x.flags
-    b
+    x.octets
 }
 
 /// The trace id as (hi, lo), each word read in network order. Alloc: nothing.
 pub fn trace_id(x: Context) -> (u64, u64) noalloc {
-    let hi: u64 = inline.word_be(x.trace, 0)
-    let lo: u64 = inline.word_be(x.trace, 8)
+    let hi: u64 = inline.word_be(x.octets, 0)
+    let lo: u64 = inline.word_be(x.octets, 8)
     (hi, lo)
 }
 
 /// The span id as the sink takes it: the 8 bytes read in network order. Alloc: nothing.
 pub fn span_id(x: Context) -> telemetry.SpanId noalloc {
-    let id: u64 = inline.word_be(x.span, 0)
+    let id: u64 = inline.word_be(x.octets, 16)
     telemetry.SpanId(id)
 }
 
 /// The trace flags. Bit 0 is W3C's sampled flag. Alloc: nothing.
 pub fn flags(x: Context) -> u8 noalloc {
-    x.flags
+    x.octets[24]
 }
 
 /// n marked as reporting a failed status: the sink admits its records into the part of

@@ -118,16 +118,16 @@ fn call_window_codec_range() -> Result[(), String] {
     match window_range(input, 0u64) {
         Some(operator.OutOfRange(key, value: 4294967296u64, max: 4294967295u64, ..)) if key ==
             "place.call_window.calls" => Ok(()),
-        _ => Error("a share count wider than the hirsel.9 field must refuse"),
+        _ => Error("a share count wider than the hirsel.10 field must refuse"),
     }
 }
 
 @test
 fn call_window_byte_floor() -> Result[(), String] {
     let input =
-        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(1), item_bytes: Some(31))))))"
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(1), item_bytes: Some(35))))))"
     match window_range(input, 0u64) {
-        Some(operator.OutOfRange(key, value: 31u64, min: 32u64, ..)) if key ==
+        Some(operator.OutOfRange(key, value: 35u64, min: 36u64, ..)) if key ==
             "place.call_window.item_bytes" => Ok(()),
         _ => Error("a window smaller than a minimum Call frame must refuse"),
     }
@@ -185,7 +185,7 @@ fn call_window_reclaim_deadline() -> Result[(), String] {
 @test
 fn call_window_names_every_invalid_sibling() -> Result[(), String] {
     let input =
-        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(0), reclaim_delay_ms: Some(0))))), places: Some([(\"wire\", Place(call_window: Some(CallWindow(item_bytes: Some(31)))))]))"
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(0), reclaim_delay_ms: Some(0))))), places: Some([(\"wire\", Place(call_window: Some(CallWindow(item_bytes: Some(35)))))]))"
     let mut ranges = match window_settings(input, 0u64) {
         Error(Range(ranges, ..)) => ranges,
         _ => return Error("an invalid window must refuse with its ranges"),
@@ -199,7 +199,7 @@ fn call_window_names_every_invalid_sibling() -> Result[(), String] {
         _ => return Error("the reclaim delay must come last, from the host template"),
     }
     match list.pop(mut ranges) {
-        Some(operator.OutOfRange(source: PlaceInstance, key, value: 31u64, min: 32u64,
+        Some(operator.OutOfRange(source: PlaceInstance, key, value: 35u64, min: 36u64,
             ..)) if key == "place.call_window.item_bytes" => (),
         _ => return Error("the byte share must come second, from the Place instance"),
     }
@@ -226,7 +226,7 @@ fn call_window_checks_only_the_active_effective_values() -> Result[(), String] {
         _ => return Error("the active instance's count must override the invalid template"),
     }
     let inactive =
-        b"operator.Settings(places: Some([(\"spare\", Place(call_window: Some(CallWindow(calls: Some(0), item_bytes: Some(31)))))]))"
+        b"operator.Settings(places: Some([(\"spare\", Place(call_window: Some(CallWindow(calls: Some(0), item_bytes: Some(35)))))]))"
     match operator.read(inactive, recovery_settings_limits(), "wire.hcfg", "wire", clone(declared),
         0u64) {
         Ok(settings) if operator.call_window(settings).calls == 4096u64 => (),
@@ -554,6 +554,7 @@ fn fragmented_credit_at_floor() -> bool {
     for _ in 0u64 .. arg_len {
         list.push(mut payload, 42u8)
     }
+    std.codec.put_u32(mut payload, 0u32)
     std.codec.put_u32(mut payload, 0u32)
     let mut encoder = std.websocket.encoder(Client, max)
     let mut input: Bytes = list.new()

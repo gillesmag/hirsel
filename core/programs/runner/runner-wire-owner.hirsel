@@ -1368,7 +1368,7 @@ fn wire_owner_input[C: send](mut st: WireRow[C], shared: WireShared[C], take giv
     }
     let handled: Result[Option[Frame], u16] = match checked {
         Some(code) => Error(code),
-        None => if let Subscribe(sub, wire_slot, take arg, take resume, freshness) = f {
+        None => if let Subscribe(sub, wire_slot, take arg, take resume, freshness, _) = f {
             match wire_owner_allocate(mut st, shared, ValidateSubscribe(sub, wire_slot, take arg,
                 take resume, freshness)) {
                 Some(Ok(take plan)) => wire_owner_step(mut st, WPrepared(take plan)),

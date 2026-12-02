@@ -90,7 +90,7 @@ type FrontCause: codec + send = Lost | PeerClose(u16) | Violation(u16) | Slow
 // written and no Sent comes. Hint is the holder's `Advanced` for a reader registered
 // under its key (RUNNER-SPEC §16.5).
 type FrontIn: codec + send =
-    Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64)
+    Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64, Option[std.telemetry.Context])
     | Chunk(List[(u64, u64)], Bytes)
     | Messages(List[(u64, u64)], Bytes)
     | Control(u64, u8, Bytes)
@@ -260,7 +260,7 @@ fn receive_front(take job: FrontReceiver) waits {
             break
         }
         match take message {
-            Open(id, remote, take method, take uri, route_key, at) => {
+            Open(id, remote, take method, take uri, route_key, at, _) => {
                 if !deliver_front_frame(mut service_input, raw_frame) {
                     break
                 }

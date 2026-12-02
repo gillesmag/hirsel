@@ -417,7 +417,7 @@ impl Session<'_> {
     /// position, and a recorded reply moves the lane to the next.
     pub fn call(&mut self, intent: &[u8], argument: &[u8]) -> Result<Value, Error> {
         u32::try_from(argument.len())?
-            .checked_add(if self.request.local() { 20 } else { 36 })
+            .checked_add(if self.request.local() { 24 } else { 40 })
             .ok_or("argument exceeds the Call item limit")?;
         let deadline_ms = u32::try_from(self.request.timeout.as_millis()).unwrap_or(u32::MAX);
         self.submit(HostCommand::Call(

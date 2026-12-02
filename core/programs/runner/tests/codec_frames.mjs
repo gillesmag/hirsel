@@ -26,7 +26,7 @@ export async function vectors(c,frame,entries,http) {
   const refusal = {tag:'RefusedOpen',value:{tag:'Behind',value:applied}};
   assert.deepEqual(frame.Frame.decode(behind),refusal);
   assert.deepEqual(frame.Frame.encode(refusal),behind);
-  assert.equal(frame.subprotocol,'hirsel.9');
+  assert.equal(frame.subprotocol,'hirsel.10');
   assert.deepEqual(frame.Raised,{Overflow:1,Bounds:2,Division:3,Unwrap:4,Fail:5,Cancelled:6,Capacity:7,OutOfTime:8,Stack:10});
   assert.deepEqual(frame.BadKind,{Truncated:0,Invalid:1,Utf8:2,Duplicate:3,Trailing:4,Schema:5,Value:6});
   assert.deepEqual(entries.identity,{digest:bytes('0102'),target:'t',n_place:16777216n});
@@ -81,9 +81,9 @@ export async function vectors(c,frame,entries,http) {
   }
   vector({tag:'Hello',values:[{tag:'None'},[],noDemand, {tag:'None'}]},'00000000 00000000 00000000 00000000 0000000000000000 00000000 00000000');
   vector({tag:'Hello',values:[{tag:'Some',value:bytes('aa')},[{identity:bytes('bb'),args_fp:1n,result_fp:2n,recovery:recovered}],want, {tag:'None'}]},'00000000 01000000 01000000 aa 01000000 01000000 bb 0100000000000000 0200000000000000 01000000 00000000 '+wantHex+' 00000000');
-  vector({tag:'Call',values:[[{stream:{t:0n,n:7n},p:9007199254740993n,slot:2,deadline_ms:3,arg:bytes('ff')}],[]]},'01000000 01000000 0000000000000000 0700000000000000 0100000000002000 02000000 03000000 01000000 ff 00000000');
-  vector({tag:'Subscribe',values:[1,2,bytes(''),{tag:'None'}, {tag:'None'}]},'02000000 01000000 02000000 00000000 00000000 00000000');
-  vector({tag:'Subscribe',values:[1,2,bytes(''),{tag:'Some',value:bytes('aa')}, {tag:'None'}]},'02000000 01000000 02000000 00000000 01000000 01000000 aa 00000000');
+  vector({tag:'Call',values:[[{stream:{t:0n,n:7n},p:9007199254740993n,slot:2,deadline_ms:3,arg:bytes('ff'),trace:{tag:'None'}}],[]]},'01000000 01000000 0000000000000000 0700000000000000 0100000000002000 02000000 03000000 01000000 ff 00000000 00000000');
+  vector({tag:'Subscribe',values:[1,2,bytes(''),{tag:'None'}, {tag:'None'},{tag:'None'}]},'02000000 01000000 02000000 00000000 00000000 00000000 00000000');
+  vector({tag:'Subscribe',values:[1,2,bytes(''),{tag:'Some',value:bytes('aa')}, {tag:'None'},{tag:'None'}]},'02000000 01000000 02000000 00000000 01000000 01000000 aa 00000000 00000000');
   vector({tag:'Unsubscribe',value:7},'03000000 07000000');
   vector({tag:'Welcome',values:[{issuer:2,subject:bytes('aa')},2n,windowGrant,256,3n,bytes(''),'t',4n,5n,6n, {hi:0n, lo:0n}, 0]},'04000000 02 01000000 aa 0200000000000000 '+creditHex+' 00010000 0300000000000000 00000000 01000000 74 0400000000000000 0500000000000000 0600000000000000 '+ '00'.repeat(20));
   vector({tag:'Placed',value:{tag:'Ready',value:3}},'05000000 00000000 03000000');
@@ -147,8 +147,8 @@ export function differential(c,frame) {
     let value;
     switch (i%12) {
       case 0: value={tag:'Hello',values:[i%2 === 0 ? {tag:'None'} : {tag:'Some',value:bytes('0102')},[{identity:bytes('03'),args_fp:n,result_fp:p,recovery:recovered}],want, {tag:'None'}]}; break;
-      case 1: value={tag:'Call',values:[[{stream,p,slot:state%4,deadline_ms:123,arg:Uint8Array.of(state&255)}],[]]}; break;
-      case 2: value={tag:'Subscribe',values:[i,2,bytes('07'),i%2 === 0 ? {tag:'None'} : {tag:'Some',value:bytes('08')}, {tag:'None'}]}; break;
+      case 1: value={tag:'Call',values:[[{stream,p,slot:state%4,deadline_ms:123,arg:Uint8Array.of(state&255),trace:{tag:'None'}}],[]]}; break;
+      case 2: value={tag:'Subscribe',values:[i,2,bytes('07'),i%2 === 0 ? {tag:'None'} : {tag:'Some',value:bytes('08')}, {tag:'None'},{tag:'None'}]}; break;
       case 3: value={tag:'Unsubscribe',value:i}; break;
       case 4: value={tag:'Welcome',values:[{issuer:2,subject:bytes('0102')},4n,windowGrant,262144,n,bytes('03'),'t',16777216n,p,5184000000n, {hi:0n, lo:0n}, 0]}; break;
       case 5: value={tag:'Placed',value:state%3 === 0 ? {tag:'Ready',value:i} : state%3 === 1 ? {tag:'Resolve',values:[i,bytes('09')]} : {tag:'Gone'}}; break;

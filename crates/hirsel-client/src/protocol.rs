@@ -1,8 +1,8 @@
 //! The client contract's types. `hirsel sdk rust-protocol` writes this file.
 
 pub const CLIENT_CONTRACT_DIGEST: Option<&str> =
-    Some("f81fae8f1f44448b7b58c2dc49734ac4e4999865da0a6de4654e17d52b43a339");
-pub const SUBPROTOCOL: &str = "hirsel.9";
+    Some("ba8010ef18e58af7b99154f843a3bc7c81b148df82e26e42c9e441c6c3cff0aa");
+pub const SUBPROTOCOL: &str = "hirsel.10";
 
 crate::wire! {
     type RowKeyTable = u32;
@@ -12,7 +12,7 @@ crate::wire! {
     enum Frame {
         0 => Hello(f0: Option<Vec<u8>>, f1: Vec<Want>, f2: WindowWant, f3: Option<StorePosition>),
         1 => Call(f0: Vec<CallItem>, f1: Vec<LocalItem>),
-        2 => Subscribe(f0: u32, f1: u32, f2: Vec<u8>, f3: Option<Vec<u8>>, f4: Option<Freshness>),
+        2 => Subscribe(f0: u32, f1: u32, f2: Vec<u8>, f3: Option<Vec<u8>>, f4: Option<Freshness>, f5: Option<Context>),
         3 => Unsubscribe(f0: u32),
         4 => Welcome(f0: Caller, f1: u64, f2: CallCredit, f3: u32, f4: u64, f5: Vec<u8>, f6: String, f7: u64, f8: u64, f9: u64, f10: StoreId, f11: u32),
         5 => Placed(f0: Entry),
@@ -82,6 +82,7 @@ crate::wire! {
         slot: u32,
         deadline_ms: u32,
         arg: Vec<u8>,
+        trace: Option<Context>,
     }
 }
 
@@ -93,11 +94,46 @@ crate::wire! {
 }
 
 crate::wire! {
+    struct ProtocolTuple0 {
+        item0: u8,
+        item1: u8,
+        item2: u8,
+        item3: u8,
+        item4: u8,
+        item5: u8,
+        item6: u8,
+        item7: u8,
+        item8: u8,
+        item9: u8,
+        item10: u8,
+        item11: u8,
+        item12: u8,
+        item13: u8,
+        item14: u8,
+        item15: u8,
+        item16: u8,
+        item17: u8,
+        item18: u8,
+        item19: u8,
+        item20: u8,
+        item21: u8,
+        item22: u8,
+        item23: u8,
+        item24: u8,
+    }
+}
+
+crate::wire! {
+    type Context = ProtocolTuple0;
+}
+
+crate::wire! {
     struct LocalItem {
         id: u64,
         slot: u32,
         deadline_ms: u32,
         arg: Vec<u8>,
+        trace: Option<Context>,
     }
 }
 

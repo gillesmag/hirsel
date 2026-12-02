@@ -365,13 +365,13 @@ position joins a pending answer when its digest matches. A mismatch closes
 the session with 1008. Each send has its own deadline. An unrecovered item
 uses a session-local identifier. `hang_up()` closes the session.
 
-`Frame` is the wire envelope of subprotocol `hirsel.9`. Its declared variants fix tags
+`Frame` is the wire envelope of subprotocol `hirsel.10`. Its declared variants fix tags
 0 through 21 in order. Hello reports the entry Wants, call demand and optional bookmark.
 Welcome carries the Caller, epoch, initial credit, frame maximum, budget, executable
 digest, target, `n_place`, keyed time, stream retention, Store ID and branch. `Window`
 reports demand and cumulative spend. `Credit` reports the current share and cumulative
 grant. `WindowRefused` ends a demand that exceeds the maximum grant. Subscribe carries an
-optional freshness bound. Batch carries the version, serving endpoint, age in
+optional freshness bound. CallItem, LocalItem and Subscribe each end with an optional 25-byte W3C trace context. Batch carries the version, serving endpoint, age in
 milliseconds, groups, recovered outcomes and local outcomes in that order. Reset
 carries the same metadata and outcomes without groups. A Group is
 `{sub, value, rows}`: `value` is the query's R bytes, empty when unchanged, and each
@@ -387,7 +387,7 @@ a Reset with empty outcomes.
 Fault tags are Raised 0, OutOfBytes 1, OutOfTime 2, Gone 3, Conflict 4 and ReplyMax 5.
 ReplyMax carries ReplyOver { reply_max: u64, size: u64 }: the entry's bound and the
 encoded Returned row the reply would have taken.
-An offer containing neither `hirsel.9` nor `hirsel` receives HTTP 400. An offer containing
+An offer containing neither `hirsel.10` nor `hirsel` receives HTTP 400. An offer containing
 only the neutral `hirsel` receives HTTP 101 followed by Close 4405.
 
 The head's stream state is the store's own (`store.admit` and `store.serve`). The gate waits on `store.durable` for the group's last ticket.

@@ -91,9 +91,9 @@ fn drive(take d: D) -> () waits {
     let (cn, session) = result.unwrap(wire_client.pair_config(d.tasks, d.net, HostSockets, d.clock,
         d.random, take unbound, None, d.head, d.post, code.describe(place), keys, None, config,
         8388608u64))
-    wire_client.send_frame(cn, Subscribe(1u32, 0u32, arg(d.covered), None, None))
+    wire_client.send_frame(cn, Subscribe(1u32, 0u32, arg(d.covered), None, None, None))
     initial(cn, 1u32, d.covered)
-    wire_client.send_frame(cn, Subscribe(2u32, 0u32, arg(0u64), None, None))
+    wire_client.send_frame(cn, Subscribe(2u32, 0u32, arg(0u64), None, None, None))
     initial(cn, 2u32, 0u64)
     task.check_cancel()
     let _ = wire_client.close(take cn)

@@ -338,11 +338,11 @@ fn corpus_subscribe_as(mut t: Tape, mut p: CorpusPeer, id: u32, take key: Bytes,
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(ca, mut arg, 0u32))
     let slot = wire_client.slot(client_keys(), key)
-    corpus_up(mut t, p, Subscribe(id, slot, clone(arg), None, None))
+    corpus_up(mut t, p, Subscribe(id, slot, clone(arg), None, None, None))
     if let Some(from) = low {
         list.push(mut p.subs, CorpusSub(id: id, low: from, image: list.new()))
     }
-    corpus_send(p, Subscribe(id, slot, take arg, None, None))
+    corpus_send(p, Subscribe(id, slot, take arg, None, None, None))
 }
 
 fn corpus_unsubscribe_as(mut t: Tape, mut p: CorpusPeer, id: u32) -> () waits {

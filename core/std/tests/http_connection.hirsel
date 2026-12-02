@@ -2191,7 +2191,7 @@ fn ws_echo(take handover: upgrade.Taken) waits {
 
 fn single_listener_ws_route(req: http.Request, scratch: Region, mut out: http.Responder,
     state: EchoState) -> Result[http.Outcome, http.HandlerError] {
-    http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.9"), 4096, Encoded(
+    http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.10"), 4096, Encoded(
         list.new(), ws_echo))
 }
 
@@ -2246,7 +2246,7 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
     let deadline = after_ms(host.mono_ns(c), 90)
     let until = At(c, deadline)
     let upgrade_request = string.as_bytes(
-        "GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n")
+        "GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.10\r\n\r\n")
     if !client_send(mut output, upgrade_request, until) {
         return false
     }
@@ -2257,7 +2257,7 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
     assert(asset_field(received, head, "Upgrade", "websocket"))
     assert(asset_field(received, head, "Connection", "Upgrade"))
     assert(asset_field(received, head, "Sec-WebSocket-Accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
-    assert(asset_field(received, head, "Sec-WebSocket-Protocol", "hirsel.9"))
+    assert(asset_field(received, head, "Sec-WebSocket-Protocol", "hirsel.10"))
     let masked = b"\x82\x82\x01\x02\x03\x04ik"
     if !client_send(mut output, masked, until) {
         return false

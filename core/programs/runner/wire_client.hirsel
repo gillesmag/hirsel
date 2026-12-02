@@ -665,7 +665,7 @@ pub type SendError: send = Gone | WindowRefused(u32, u32)
 
 pub fn try_send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, take arg: Bytes) ->
     Result[(), SendError] waits {
-    let amount = 36u64 + list.len(arg)
+    let amount = runner.CALL_ITEM_HEADER_BYTES + list.len(arg)
     try_send_item(c, amount, runner.single_call(name, p, index, ms, take arg))
 }
 
@@ -675,7 +675,8 @@ pub fn try_send_local(c: Conn, id: u64, index: u32, ms: u32, take arg: Bytes) ->
     SendError] waits {
     let amount = runner.LOCAL_ITEM_HEADER_BYTES + list.len(arg)
     let mut items: List[runner.LocalItem] = list.with_capacity(1u64)
-    list.push(mut items, runner.LocalItem(id: id, slot: index, deadline_ms: ms, arg: take arg))
+    list.push(mut items, runner.LocalItem(id: id, slot: index, deadline_ms: ms, arg: take arg,
+        trace: None))
     try_send_item(c, amount, Call(list.new(), take items))
 }
 

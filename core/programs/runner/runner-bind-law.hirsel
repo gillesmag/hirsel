@@ -574,9 +574,9 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
         calls: 1u32, byte_count: 28u64, head_bytes: 28u32), None))
     let mut items: List[runner.LocalItem] = list.new()
     list.push(mut items, runner.LocalItem(id: 1u64, slot: 0u32, deadline_ms: 1000u32, arg: u64_arg(
-        13u64)))
+        13u64), trace: None))
     list.push(mut frames, Call(list.new(), take items))
-    list.push(mut frames, Subscribe(1u32, 1u32, b"\x00\x00\x00\x00", None, None))
+    list.push(mut frames, Subscribe(1u32, 1u32, b"\x00\x00\x00\x00", None, None, None))
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     for packet in frames {
         let mut raw: Bytes = list.new()
@@ -706,7 +706,7 @@ fn observe_peer_loss(tasks: Tasks, net: Net, address: Addr, time: Clock, random:
     socket: std.wsock.Config, entry_keys: List[Bytes]) -> Result[(), String] waits {
     let observer = result.unwrap(wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
         address, time, random, entry_keys, Some(b"\x0b\0\0\0\0\0\0\0\0"), socket))
-    wire_client.send_frame(observer, Subscribe(1u32, 1u32, u64_arg(2u64), None, None))
+    wire_client.send_frame(observer, Subscribe(1u32, 1u32, u64_arg(2u64), None, None, None))
     loop {
         match wire_client.next(observer) {
             Ok(Batch(_, _, _, take groups, _, _)) => {

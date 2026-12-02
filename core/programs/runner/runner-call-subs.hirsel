@@ -73,7 +73,7 @@ fn subscribe(cn: Conn, sub: u32, take key: Bytes) -> () waits {
     result.unwrap(std.codec.encode(ca, mut arg, 0u32))
     match cn {
         Socket(wire, _, _) => wire_client.send_frame(wire, Subscribe(sub, wire_client.slot(
-            client_keys(), key), take arg, None, None)),
+            client_keys(), key), take arg, None, None, None)),
         Held(owner) => runner.fixture_subscribe(owner, sub, take key, take arg),
     }
 }

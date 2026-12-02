@@ -348,7 +348,7 @@ type WireServiceSeat[G: send]: send {
 
 fn wire_plan_local[G: send, H: shareable + inert + send](s: WireSession[G], r: Registry[G, H],
     take item: LocalItem, at: u64) -> Result[ServicePlan, u16] {
-    let LocalItem(id, slot: wire_slot, deadline_ms, arg: take arg) = take item
+    let LocalItem(id, slot: wire_slot, deadline_ms, arg: take arg, ..) = take item
     let Open(caller, entries) = view s.seat.handshake else {
         return Error(1008u16)
     }
@@ -1314,7 +1314,8 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
                     return Error(1008u16)
                 }
                 for take item in calls {
-                    let CallItem(stream, p, slot: wire_slot, deadline_ms, arg: take arg) = take item
+                    let CallItem(stream, p, slot: wire_slot, deadline_ms, arg: take arg, ..) =
+                        take item
                     list.push(mut s.seat.pending, StreamCall(WirePending(stream, p, wire_slot,
                         deadline: deadline_ms, arg: take arg, at, grows: true)))
                 }
@@ -1325,7 +1326,7 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
             },
             // The owner plans each Subscribe against the shared Registry (ValidateSubscribe)
             // and steps the plan as WPrepared; a Subscribe never reaches the step.
-            Subscribe(_, _, _, _, _) => return Error(1008u16),
+            Subscribe(_, _, _, _, _, _) => return Error(1008u16),
             Unsubscribe(sub) => {
                 if let Open(..) = s.seat.handshake {} else {
                     return Error(1008u16)

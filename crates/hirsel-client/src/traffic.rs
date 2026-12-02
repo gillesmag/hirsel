@@ -272,7 +272,10 @@ impl ClientState {
             self.next_wire += 1;
             let arguments = sub.arguments.clone();
             self.subscriptions[index].wire = Some(wire);
-            self.send(Frame::Subscribe(wire, slot, arguments, None, None), effects);
+            self.send(
+                Frame::Subscribe(wire, slot, arguments, None, None, None),
+                effects,
+            );
         }
 
         // A read of a stream's latest position costs no call credit.
@@ -304,7 +307,7 @@ impl ClientState {
                     continue;
                 }
             };
-            let cost = (if uses_stream { 36 } else { 20 }) + intent.argument.len() as u64;
+            let cost = (if uses_stream { 40 } else { 24 }) + intent.argument.len() as u64;
             if cost + FRAME_HEADER > self.frame_limit as u64 {
                 fates.push(self.refuse(index, "FrameTooLarge"));
                 continue;
@@ -360,6 +363,7 @@ impl ClientState {
                         slot,
                         deadline_ms: intent.deadline,
                         arg: intent.argument.clone(),
+                        trace: None,
                     }],
                     Vec::new(),
                 )
@@ -369,6 +373,7 @@ impl ClientState {
                     slot,
                     deadline_ms: intent.deadline,
                     arg: intent.argument.clone(),
+                    trace: None,
                 };
                 Frame::Call(Vec::new(), vec![item])
             };

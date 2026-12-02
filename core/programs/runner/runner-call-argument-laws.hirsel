@@ -47,7 +47,7 @@ fn argument_law_slot(n: u64) -> u32 {
 }
 
 fn argument_law_local(mut rig: W3cRig, wire_slot: u32, take raw: Bytes) -> Frame waits {
-    let item = LocalItem(id: 7, slot: wire_slot, deadline_ms: 10000, arg: take raw)
+    let item = LocalItem(id: 7, slot: wire_slot, deadline_ms: 10000, arg: take raw, trace: None)
     let plan = result.unwrap(wire_plan_local(rig.owner, rig.head.r, take item, host.mono_ns(
         rig.owner.origin.clock)))
     result.unwrap(wire_apply_plan(mut rig.owner, mut rig.work, take plan))
@@ -78,7 +78,8 @@ fn argument_law_credit(raw: Bytes, local: bool) {
     let max_frame = max_item + CALL_FRAME_HEADER_BYTES
     let mut locals: List[LocalItem] = list.new()
     let frame: Frame = if local {
-        list.push(mut locals, LocalItem(id: 0, slot: 0, deadline_ms: 10, arg: clone(raw)))
+        list.push(mut locals, LocalItem(id: 0, slot: 0, deadline_ms: 10, arg: clone(raw),
+            trace: None))
         Call(list.new(), take locals)
     } else {
         single_call(store.StreamId(t: 0, n: 1), 0, 0, 10, clone(raw))

@@ -100,13 +100,13 @@ async function welcome(credential, entries = want, demand = oneCall) {
 
 async function call(client, p, bit) {
   const arg = values.u32.encode(bit);
-  await client.spendCall(36 + arg.byteLength);
+  await client.spendCall(40 + arg.byteLength);
   client.send({tag: 'Call', values: [[{stream: client.stream, p, slot: client.slots[0],
-    deadline_ms: 30000, arg}], []]});
+    deadline_ms: 30000, arg, trace: none}], []]});
 }
 
 async function image(client, sub) {
-  client.send({tag: 'Subscribe', values: [sub, client.slots[1], values.unit.encode(undefined), none, none]});
+  client.send({tag: 'Subscribe', values: [sub, client.slots[1], values.unit.encode(undefined), none, none, none]});
   for (;;) {
     const update = await client.next();
     assert.equal(update.tag, 'Batch');
@@ -200,7 +200,7 @@ async function toggle_no_rerun() {
   const callPeer = await welcome();
   const sub = 1;
   const initialRuns = await Promise.all(subscribers.map(async (peer) => {
-    peer.send({tag: 'Subscribe', values: [sub, peer.slots[1], values.unit.encode(undefined), none, none]});
+    peer.send({tag: 'Subscribe', values: [sub, peer.slots[1], values.unit.encode(undefined), none, none, none]});
     const initial = await peer.next();
     assert.equal(initial.tag, 'Batch');
     const rows = initial.values[3][0].values[2];

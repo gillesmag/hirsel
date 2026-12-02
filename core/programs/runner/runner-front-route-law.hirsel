@@ -61,7 +61,7 @@ fn route_law_place(n: Net, c: Clock, tasks: Tasks, directory: FrontDirectory, or
     take key: Option[Bytes], role: RouteRole) -> RouteLawPlace waits {
     let mut place = route_law_start(n, c, tasks, directory, origin, take key, role)
     let probe = swap_law_request(n, place.address, b"/hirsel/status")
-    let Open(id, _, _, _, Some(1u64), _) = swap_law_receive(mut place.input) else {
+    let Open(id, _, _, _, Some(1u64), ..) = swap_law_receive(mut place.input) else {
         fail("a Place's own route did not open")
     }
     swap_law_reply(mut place.input, mut place.output, id, route_law_ok(), take probe)
@@ -124,7 +124,7 @@ fn route_law_read(mut place: RouteLawPlace, session: u64, count: u64) -> Bytes w
 
 // The Place receives the exchange and reads exactly `head`.
 fn route_law_opened(mut place: RouteLawPlace, head: Bytes) -> u64 waits {
-    let Open(session, _, _, _, _, _) = swap_law_receive(mut place.input) else {
+    let Open(session, _, _, _, _, ..) = swap_law_receive(mut place.input) else {
         fail("the Place missed the exchange")
     }
     if route_law_read(mut place, session, list.len(head)) != head {
@@ -159,7 +159,7 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     let mut to = take sink
     // Plain HTTP reaches the first Place, which sees the request without the prefix.
     route_law_send(mut to, b"GET /place/left/hirsel/status?since=4 HTTP/1.1\r\nHost: test\r\n\r\n")
-    let Open(first, _, method, target, Some(1u64), _) = swap_law_receive(mut left.input) else {
+    let Open(first, _, method, target, Some(1u64), ..) = swap_law_receive(mut left.input) else {
         return Error(1u64)
     }
     let seen = b"GET /hirsel/status?since=4 HTTP/1.1\r\nHost: test\r\n\r\n"
@@ -175,7 +175,7 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     // The same connection then upgrades to the second Place.
     route_law_send(mut to,
         b"GET /place/right.2/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
-    let Open(second, _, _, upgraded, Some(0u64), _) = swap_law_receive(mut right.input) else {
+    let Open(second, _, _, upgraded, Some(0u64), ..) = swap_law_receive(mut right.input) else {
         return Error(4u64)
     }
     let upgrade =
@@ -204,7 +204,7 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     let mut stream_to = take events_sink
     route_law_send(mut stream_to,
         b"GET /place/left/events?topic=a HTTP/1.1\r\nHost: test\r\nAccept: text/event-stream\r\n\r\n")
-    let Open(sse, _, _, sse_target, Some(2u64), _) = swap_law_receive(mut left.input) else {
+    let Open(sse, _, _, sse_target, Some(2u64), ..) = swap_law_receive(mut left.input) else {
         return Error(12u64)
     }
     let sse_head =
@@ -228,7 +228,7 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     let mut op_to = take keyed_sink
     route_law_send(mut op_to,
         b"POST /place/left/ops/k1 HTTP/1.1\r\nHost: test\r\nContent-Length: 2\r\n\r\n{}")
-    let Open(op, _, op_method, op_target, Some(3u64), _) = swap_law_receive(mut left.input) else {
+    let Open(op, _, op_method, op_target, Some(3u64), ..) = swap_law_receive(mut left.input) else {
         return Error(15u64)
     }
     let op_request = b"POST /ops/k1 HTTP/1.1\r\nHost: test\r\nContent-Length: 2\r\n\r\n{}"
@@ -249,7 +249,7 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     }
     // The origin's own Place received none of these exchanges.
     let _probe = swap_law_request(n, lobby.address, b"/hirsel/status")
-    let Open(_, _, _, own, Some(1u64), _) = swap_law_receive(mut lobby.input) else {
+    let Open(_, _, _, own, Some(1u64), ..) = swap_law_receive(mut lobby.input) else {
         return Error(10u64)
     }
     if own != b"/hirsel/status" {
@@ -284,7 +284,7 @@ fn route_law_outcome(change: u64, point: u64) -> u64 {
 // A later session exchange reaches `place`, which has seen no other exchange under the key.
 fn route_law_later(n: Net, lobby: Addr, mut place: RouteLawPlace) -> bool waits {
     let _later = swap_law_request(n, lobby, b"/place/room/hirsel/status")
-    let Open(_, _, _, target, Some(1u64), _) = swap_law_receive(mut place.input) else {
+    let Open(_, _, _, target, Some(1u64), ..) = swap_law_receive(mut place.input) else {
         return false
     }
     target == b"/hirsel/status"
@@ -453,7 +453,7 @@ fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Re
         let _leg = swap_law_request(n, leg_from.address, b"/place/room/hirsel/status")
         let leg_reached = match holder {
             Some(mut place) => match swap_law_receive(mut place.input) {
-                Open(_, _, _, target, Some(1u64), _) => target == b"/hirsel/status",
+                Open(_, _, _, target, Some(1u64), ..) => target == b"/hirsel/status",
                 _ => false,
             },
             None => false,
@@ -566,7 +566,7 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(n: Net, c: Clock
         return Error(1u64)
     }
     let mut cold = route_law_start(n, c, tasks, directory, 2u64, Some(clone(b"cold")), HolderRoute)
-    let Open(woke, _, _, target, Some(2u64), _) = swap_law_receive(mut cold.input) else {
+    let Open(woke, _, _, target, Some(2u64), ..) = swap_law_receive(mut cold.input) else {
         return Error(2u64)
     }
     let woken = b"GET /events?topic=a HTTP/1.1\r\nHost: test\r\n\r\n"
@@ -579,7 +579,7 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(n: Net, c: Clock
     }
     // While it serves, the key resolves without the host.
     let _live = swap_law_request(n, lobby.address, b"/place/cold/hirsel/status")
-    let Open(_, _, _, _, Some(1u64), _) = swap_law_receive(mut cold.input) else {
+    let Open(_, _, _, _, Some(1u64), ..) = swap_law_receive(mut cold.input) else {
         return Error(5u64)
     }
     // Retiring, then gone: the Place's group ends and the directory forgets the key, so
@@ -1011,5 +1011,63 @@ fn front_dynamic_gzip_preserves_identity(n: Net, c: Clock, tasks: Tasks) -> Resu
     swap_law_send(mut place.output, Close(s, 0u16))
     route_law_crash(take place)
     let _ = task.cancel_join(take serving)
+    Ok(())
+}
+
+@test
+fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock) -> Result[(), u64] waits {
+    let (take held, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 1u16))
+    let mut listener = take held
+    let downstream = result.unwrap(host.connect(n, addr, Never))
+    let (take client, peer) = result.unwrap(host.accept(mut listener, Never))
+    let (take source, _) = net.split(take client)
+    let (_, take sink) = net.split(take downstream)
+    let mut writer = take sink
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("GET", "/other"))
+    list.push(mut table, ("GET", "/wire/{room_id}"))
+    let index = result.unwrap(std.router.published_index(table))
+    let head =
+        b"GET /wire/one?q=1 HTTP/1.1\r\nHost: host.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n\r\n"
+    let mut buffered: Bytes = clone(head)
+    list.append(mut buffered, b"early")
+    let (take envelope, take owned) = result.unwrap(open_front_client(take source, take buffered,
+        peer, index, std.http.defaults(), c, host.mono_ns(c), None))
+    let Open(19u64, remote, take method, take uri, Some(1u64), _, trace) = announce_front(
+        take envelope, 19u64) else {
+        return Error(1u64)
+    }
+    let expected = result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64,
+        0x00f067aa0ba902b7u64, 1u8))
+    if trace != Some(expected) || front_address(remote) != Some(peer) || method != b"GET" || uri !=
+        b"/wire/one?q=1" {
+        return Error(2u64)
+    }
+    let mut session = take owned
+    let Part(take forwarded) = front_client_read(mut session, 4096u64, Never) else {
+        return Error(3u64)
+    }
+    if forwarded != head {
+        return Error(4u64)
+    }
+    let ack = acknowledge_front_decision(19u64, Switched)
+    let Some(Upgraded(19u64)) = decode_front_output(option.unwrap(take ack)) else {
+        return Error(5u64)
+    }
+    let Some((take original, take tail)) = take_front_upgrade(take session) else {
+        return Error(6u64)
+    }
+    if tail != b"early" {
+        return Error(7u64)
+    }
+    let mut input = take original
+    let mut arriving: Bytes = list.with_capacity(8u64)
+    if result.unwrap(host.send_pair(mut writer, b"x", b"", Never)) != 1u64 {
+        return Error(8u64)
+    }
+    if result.unwrap(host.recv_bounded(mut input, mut arriving, 1u64, Never)) != 1u64 || arriving !=
+        b"x" {
+        return Error(9u64)
+    }
     Ok(())
 }

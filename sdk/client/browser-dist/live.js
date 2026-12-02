@@ -1089,7 +1089,7 @@ export class Client extends Session {
                 (record.caller)), epoch);
             else
                 calls.push({ stream: id, p: pending.p, slot: pending.slot,
-                    deadline_ms: Math.max(1, Math.min(wire, left)), arg: pending.args });
+                    deadline_ms: Math.max(1, Math.min(wire, left)), arg: pending.args, trace: { tag: 'None' } });
         }
         this.sendCallFrame(epoch, calls, local, updates);
     }
@@ -1129,7 +1129,7 @@ export class Client extends Session {
             local.push({ id, slot: (/**
                  * @type {Binding}
                  */
-                (call.binding)).slot, deadline_ms: Math.min(defaultDeadline, remaining), arg: call.args });
+                (call.binding)).slot, deadline_ms: Math.min(defaultDeadline, remaining), arg: call.args, trace: { tag: 'None' } });
         }
         if (updates.length)
             this.reduce({ tag: 'IntentPhases', updates });

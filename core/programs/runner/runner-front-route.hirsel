@@ -687,7 +687,7 @@ type RelayJob {
 // and in the request line of the head bytes.
 fn strip_place_prefix(take opening: FrontHead, take owned: FrontClient, prefix: u64) -> (FrontHead,
     FrontClient) {
-    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted) =
+    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace) =
         take opening
     let rest: Bytes = clone(list.slice(uri, prefix, list.len(uri)))
     let mut client = take owned
@@ -698,7 +698,7 @@ fn strip_place_prefix(take opening: FrontHead, take owned: FrontClient, prefix: 
     list.append(mut data, list.slice(client.buffered, from + prefix, total))
     client.buffered = take data
     client.head_left -= prefix
-    (FrontHead(peer: take peer, method: take method, uri: take rest, route_key, accepted),
+    (FrontHead(peer: take peer, method: take method, uri: take rest, route_key, accepted, trace),
         take client)
 }
 
@@ -824,7 +824,8 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
     let Some(route_key) = leg_route_key(group.index, opening.method, opening.uri) else {
         return true
     }
-    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, ..) = take opening
+    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace, ..) =
+        take opening
     group.last_connection += 1u64
     let connection = group.last_connection
     group.last_session += 1u64
@@ -839,7 +840,7 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
         return finish_front_client(mut group, connection, out)
     }
     send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
-        uri: take uri, route_key, accepted), session))
+        uri: take uri, route_key, accepted, trace), session))
 }
 
 // Admit one HTTP/2 stream leg into this group's Front loop. Refusal reports H2LegClosed
@@ -857,7 +858,8 @@ fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[F
         let _ = channel.try_send(inbox, H2LegClosed(stream))
         return true
     }
-    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, ..) = take opening
+    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace, ..) =
+        take opening
     group.last_connection += 1u64
     let connection = group.last_connection
     group.last_session += 1u64
@@ -872,7 +874,7 @@ fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[F
         return finish_front_client(mut group, connection, out)
     }
     send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
-        uri: take uri, route_key, accepted), session))
+        uri: take uri, route_key, accepted, trace), session))
 }
 
 // Abort an active HTTP/2 stream leg (client RST_STREAM or server StreamError): tell the

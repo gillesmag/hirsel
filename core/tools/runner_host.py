@@ -733,7 +733,7 @@ def welcome_n_place(address):
         with peer.makefile('rb') as stream:
             peer.sendall((f'GET /hirsel HTTP/1.1\r\nHost: {address}\r\n'
                           'Upgrade: websocket\r\nConnection: Upgrade\r\n'
-                          'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.9\r\n'
+                          'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.10\r\n'
                           'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n').encode())
             assert stream.readline().startswith(b'HTTP/1.1 101 '), 'place refused the test session'
             for line in stream:

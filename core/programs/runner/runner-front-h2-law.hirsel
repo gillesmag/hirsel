@@ -201,7 +201,7 @@ fn run_a4_mock_place(take job: A4PlaceJob) -> A4PlaceReport waits {
         match take ev {
             A4FrontGone => break,
             A4FromFront(take msg) => match take msg {
-                Open(session, _, _, uri, _, _) => {
+                Open(session, _, _, uri, _, _, _) => {
                     live += 1u64
                     opened += 1u64
                     if live > peak {
@@ -1006,7 +1006,7 @@ fn drain_stream_of(uri: Bytes) -> Option[u32] {
 fn drain_place_note(mut p: DrainPlace, take ev: A4PlaceEvent) -> Option[u64] {
     match take ev {
         A4FromFront(take msg) => match take msg {
-            Open(session, _, _, uri, _, _) => {
+            Open(session, _, _, uri, _, _, _) => {
                 match drain_stream_of(uri) {
                     Some(id) => {
                         map.insert(mut p.sessions, id, session)

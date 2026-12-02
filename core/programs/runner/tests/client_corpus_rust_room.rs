@@ -108,7 +108,7 @@ pub fn room_grant_transitions(file: &Path) -> Law {
         }
         assert_roster(test.get("after"), peer.state.room_roster(90), &seat_changes, &format!("{name} after Live"))?;
         require(
-            peer.sends == [Frame::Subscribe(wire, 0, Vec::new(), None, None)],
+            peer.sends == [Frame::Subscribe(wire, 0, Vec::new(), None, None, None)],
             &format!("{name} changed its room subscription"),
         )?;
     }

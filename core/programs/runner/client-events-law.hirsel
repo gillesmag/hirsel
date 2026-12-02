@@ -38,7 +38,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         event_client_send(mut outgoing, mut output, seed.clock, Placed(Ready(int.narrow(i))))
     }
     for i in 0u64 .. 2u64 {
-        let Subscribe(id, slot, _, _, _) = result.unwrap(wire_client.receive(mut incoming,
+        let Subscribe(id, slot, _, _, _, _) = result.unwrap(wire_client.receive(mut incoming,
             mut outgoing, mut output, seed.clock, Never)) else {
             fail("E6 expected Subscribe")
         }
@@ -51,8 +51,8 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         event_client_send(mut outgoing, mut output, seed.clock, Batch(1u64, Holder, 0u64,
             take groups, list.new(), list.new()))
     }
-    let Subscribe(query, 3u32, argument, None, _) = result.unwrap(wire_client.receive(mut incoming,
-        mut outgoing, mut output, seed.clock, Never)) else {
+    let Subscribe(query, 3u32, argument, None, _, _) = result.unwrap(wire_client.receive(
+        mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
         fail("expected snapshot query")
     }
     if argument != b"Q" {
@@ -107,7 +107,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     list.push(mut repair, Complete(query, b"\x03", list.new()))
     event_client_send(mut outgoing, mut output, seed.clock, Batch(2u64, Holder, 0u64, take repair,
         take replies, list.new()))
-    let Subscribe(once, 3u32, once_argument, None, _) = result.unwrap(wire_client.receive(
+    let Subscribe(once, 3u32, once_argument, None, _, _) = result.unwrap(wire_client.receive(
         mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
         fail("expected the one-shot read's Subscribe")
     }
@@ -391,7 +391,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
     event_client_send(mut outgoing, mut output, seed.clock, Placed(Ready(0u32)))
     let mut ids: List[u32] = list.new()
     for _ in 0u64 .. 2u64 {
-        let Subscribe(id, 0u32, _, None, _) = result.unwrap(wire_client.receive(mut incoming,
+        let Subscribe(id, 0u32, _, None, _, _) = result.unwrap(wire_client.receive(mut incoming,
             mut outgoing, mut output, seed.clock, Never)) else {
             fail("expected a query Subscribe")
         }
@@ -410,7 +410,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
     list.push(mut only_a, Delta(ids[0u64], None, changed_rows(b"K", b"a3"), list.new()))
     event_client_send(mut outgoing, mut output, seed.clock, Batch(3u64, Holder, 0u64, take only_a,
         list.new(), list.new()))
-    let Subscribe(over, 0u32, _, None, _) = result.unwrap(wire_client.receive(mut incoming,
+    let Subscribe(over, 0u32, _, None, _, _) = result.unwrap(wire_client.receive(mut incoming,
         mut outgoing, mut output, seed.clock, Never)) else {
         fail("expected the third Subscribe")
     }
@@ -970,7 +970,7 @@ type TlsPeer: send {
     roots: Sender[Bytes],
 }
 
-// A TLS server for wire.test in front of a hirsel.9 peer. Its CA draws from
+// A TLS server for wire.test in front of a hirsel.10 peer. Its CA draws from
 // provide.random(6455) exactly as std's websocket_over_tls does, so its PEM is that law's,
 // whose SHA-256 the runner test grant's Tls rule pins. The roots go back on `roots`. A
 // connection whose handshake or upgrade fails is dropped; the first that upgrades gets a
@@ -1077,7 +1077,7 @@ fn tls_until(c: Clock, ms: u64) -> Until {
 }
 
 /// bug: a client cannot reach a Place behind TLS (`wss://`), or accepts a certificate that does not name the server it asked for.
-/// oracle: TLS-9 and RFC 6455 §4.1: a Tls route is `tls.connect` then the hirsel.9 upgrade on its halves. Against a TLS server whose leaf names only wire.test, the route under other.test is refused `Tls(Certificate(NameMismatch))` (the test's Tls rule admits both names, so the refusal is the certificate's); under wire.test the client completes Hello and one call, which returns its own argument 5.
+/// oracle: TLS-9 and RFC 6455 §4.1: a Tls route is `tls.connect` then the hirsel.10 upgrade on its halves. Against a TLS server whose leaf names only wire.test, the route under other.test is refused `Tls(Certificate(NameMismatch))` (the test's Tls rule admits both names, so the refusal is the certificate's); under wire.test the client completes Hello and one call, which returns its own argument 5.
 @test
 fn client_calls_over_tls_route(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
     ()] waits {

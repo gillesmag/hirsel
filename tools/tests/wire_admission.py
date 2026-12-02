@@ -132,7 +132,7 @@ def stand_in_welcome(caller, now):
 
 def call(stream, p, slot=0, arg=b'', deadline=10000):
     """A Call frame holding one recovered item and no local items."""
-    item = u64(TEST_BIRTH) + u64(stream) + u64(p) + u32(slot) + u32(deadline) + blob(arg)
+    item = u64(TEST_BIRTH) + u64(stream) + u64(p) + u32(slot) + u32(deadline) + blob(arg) + u32(0)
     return u32(1) + u32(1) + item + u32(0)
 
 
@@ -349,9 +349,9 @@ def resume_unknown():
     s, _ = welcomed(('read',))
     with s:
         for sub in (1, 2):
-            s.sendall(frame(2, u32(2) + u32(sub) + u32(0) + blob(u32(0)) + u32(1) + blob(b'unknown') + u32(0)))
+            s.sendall(frame(2, u32(2) + u32(sub) + u32(0) + blob(u32(0)) + u32(1) + blob(b'unknown') + u32(0) + u32(0)))
             assert receive(s) == ('reset', 0, [])
-        s.sendall(frame(2, u32(2) + u32(3) + u32(0) + blob(u32(0)) + u32(0) + u32(0)))
+        s.sendall(frame(2, u32(2) + u32(3) + u32(0) + blob(u32(0)) + u32(0) + u32(0) + u32(0)))
         assert receive(s) == ('batch', BASE, [('complete', 3, b'', [])], [])
 
 
@@ -362,7 +362,7 @@ def request_mismatch_wire():
         done(s, (0, 0, ('returned', u32(0) + u64(BASE + COMMIT))), BASE + COMMIT)
         s.sendall(frame(2, call(0, 0, arg=u32(8))))
         done(s, (0, 0, ('refused', 6)), BASE + COMMIT)
-        s.sendall(frame(2, u32(2) + u32(1) + u32(1) + blob(u32(0)) + u32(0) + u32(0)))
+        s.sendall(frame(2, u32(2) + u32(1) + u32(1) + blob(u32(0)) + u32(0) + u32(0) + u32(0)))
         answer = receive(s)
         assert answer == ('batch', BASE + COMMIT, [('complete', 1, b'', [(0, data_key(0), u32(7))])], []), answer
 
@@ -371,7 +371,7 @@ def resend_same_p():
     def snapshot():
         reader, _ = welcomed(('read',), calls=False)
         with reader:
-            reader.sendall(frame(2, u32(2) + u32(1) + u32(0) + blob(u32(0)) + u32(0) + u32(0)))
+            reader.sendall(frame(2, u32(2) + u32(1) + u32(0) + blob(u32(0)) + u32(0) + u32(0) + u32(0)))
             value = receive(reader)
             assert value[0] == 'batch' and [g[:2] for g in value[2]] == [('complete', 1)] and value[3] == [], value
             return value[1], [row[2] for row in value[2][0][3]]
@@ -421,7 +421,7 @@ def reply_over_done_max():
         # The compute reply records nothing and carries the session's last version.
         s.sendall(frame(2, call(2, 0, 1, u32(8157))))
         done(s, (2, 0, ('reply_max', 8192, 8193)), BASE + COMMIT)
-        s.sendall(frame(2, u32(2) + u32(1) + u32(2) + blob(u32(0)) + u32(0) + u32(0)))
+        s.sendall(frame(2, u32(2) + u32(1) + u32(2) + blob(u32(0)) + u32(0) + u32(0) + u32(0)))
         assert receive(s) == ('batch', BASE + COMMIT, [('complete', 1, b'', [])], [])
 
 
@@ -916,7 +916,7 @@ def cli_dev_restores_subscription():
                     assert receive(client)[0] == 'welcome'
                     placed = receive(client)
                     assert placed == ('placed', 0, 0), placed
-                    client.sendall(frame(2, u32(2) + u32(7) + u32(0) + blob(b'') + u32(0) + u32(0)))
+                    client.sendall(frame(2, u32(2) + u32(7) + u32(0) + blob(b'') + u32(0) + u32(0) + u32(0)))
                     before = receive(client)
                     assert before[0] == 'batch' and before[2:] == ([('complete', 7, u64(41), [])], []), before
                     source.write_text(source.read_text().replace('Answer[u64]', 'Answer[u32]').replace('41u64', '42u32'))

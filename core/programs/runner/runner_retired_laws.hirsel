@@ -419,7 +419,7 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
         let WireEvent(e: take input_event) = take message
         let input = match take input_event {
             // As the real owner does, a Subscribe is planned against the Registry and stepped prepared.
-            Input(Subscribe(sub, wire_slot, take arg, take resume, _), _, _, _) => WPrepared(
+            Input(Subscribe(sub, wire_slot, take arg, take resume, _, _), _, _, _) => WPrepared(
                 box.new(result.unwrap(wire_service_allocate(mut service.context, places,
                 ValidateSubscribe(sub, wire_slot, take arg, take resume, None))))),
             Input(take frame, at, _, _) => WClient(take frame, at),
@@ -467,7 +467,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         output: take down_to, publisher: share_post(to))
     let mut running = task.spawn(tasks, bytes 4194304u64, take seed, retired_owner)
     if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(1u32, 0u32, no_arg(), None,
-        None), 0u64, deque.new(), None))) {
+        None, None), 0u64, deque.new(), None))) {
         return false
     }
     let joining = match channel.receive(plain_messages(from)) {
@@ -504,7 +504,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
     }
     if end == 1u64 {
         if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(3u32, 0u32, no_arg(), None,
-            None), 0u64, deque.new(), None))) {
+            None, None), 0u64, deque.new(), None))) {
             return false
         }
         let generation = match channel.receive(plain_messages(from)) {
@@ -532,7 +532,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
             generations: fixture_generations(generation), rows: take rows, groups: take groups,
             ended: list.new(), group_bytes: 0u64, frame_limit: 18446744073709551615u64)))
         if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(4u32, 0u32, no_arg(), None,
-            None), 0u64, deque.new(), None))) {
+            None, None), 0u64, deque.new(), None))) {
             return false
         }
         if let Error(_) = channel.send(inbox, wire_event(Input(Unsubscribe(1u32), 0u64, deque.new(),

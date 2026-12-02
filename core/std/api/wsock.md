@@ -23,7 +23,7 @@ write halves. A plain TCP client passes `net.split` of its socket. A `wss://`
 client ([RFC 6455 §3](https://www.rfc-editor.org/rfc/rfc6455#section-3)) passes
 the halves that `tls.connect` returns. `client` runs
 [`websocket.open`](websocket.md#client) for `GET` of its `target` (a Place's
-`/hirsel`, or `/place/<key>/hirsel` through a Front) offering hirsel.9 and
+`/hirsel`, or `/place/<key>/hirsel` through a Front) offering hirsel.10 and
 the revision-neutral hirsel, with sixteen bytes from host.random for its challenge,
 and requires the server to select one of them. A server on another wire revision
 selects hirsel and closes 4405, which the session's first read reports. A 4xx or 5xx answer is `Http(status)`, a head over

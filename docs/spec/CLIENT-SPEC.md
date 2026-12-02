@@ -1,6 +1,6 @@
 # Hirsel client kernel
 
-The client kernel is the part of a Hirsel client that turns Runner's `hirsel.9` frames into ordered, validated updates for an application. This document states what every implementation of it must do, in any language. Each requirement names the party that carries it.
+The client kernel is the part of a Hirsel client that turns Runner's `hirsel.10` frames into ordered, validated updates for an application. This document states what every implementation of it must do, in any language. Each requirement names the party that carries it.
 
 The kernel remembers the position of its last admitted Batch or Reset and sends it in the next Hello. The position uses the Store ID and branch from Welcome and the frame’s version. A Reset or RefusedOpen(Behind) before Welcome ends the open and preserves the previous bookmark.
 

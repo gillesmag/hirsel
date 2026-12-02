@@ -823,7 +823,7 @@ pub type Connected: send {
 
 /// Client handshake on a connected stream's halves through `websocket.open`: GET
 /// `target` (a Place's `/hirsel`, or `/place/<key>/hirsel` through a Front) offering
-/// hirsel.9 and the revision-neutral hirsel, with a host.random challenge. The server
+/// hirsel.10 and the revision-neutral hirsel, with a host.random challenge. The server
 /// must select one of them; a server on another revision selects hirsel and closes 4405,
 /// which the first read reports. Plain TCP passes `net.split` of its socket; `wss://` passes the
 /// halves `tls.connect` returns. A bounded response's tail becomes the first frame input.
@@ -841,7 +841,7 @@ pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Byte
         return Error(Http(400))
     }
     let mut protocols: List[String] = list.with_capacity(2)
-    list.push(mut protocols, "hirsel.9")
+    list.push(mut protocols, "hirsel.10")
     list.push(mut protocols, "hirsel")
     let opening = websocket.offer(authority, target, take protocols, list.new(),
         nonce) ?=> opening_error

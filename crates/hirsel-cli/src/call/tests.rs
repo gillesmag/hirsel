@@ -222,7 +222,7 @@ fn serve_stream_place(place: std::sync::Arc<std::sync::Mutex<StreamPlace>>) -> U
             let accept = BASE64.encode(hirsel_client::live::sha1(
                 format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
             ));
-            write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n").unwrap();
+            write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.10\r\n\r\n").unwrap();
             message(&mut stream).unwrap();
             let credit = wire::CallCredit {
                 calls: 1 << 20,

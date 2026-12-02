@@ -272,7 +272,7 @@ impl Peer {
                     self.call(item)?;
                 }
             }
-            Frame::Subscribe(wire, slot, arg, cursor, _) => {
+            Frame::Subscribe(wire, slot, arg, cursor, _, _) => {
                 let mut waiting: Vec<u32> = self.handles.keys().copied().collect();
                 waiting.sort_unstable();
                 let known = waiting.into_iter().find(|id| {
@@ -284,7 +284,7 @@ impl Peer {
                     let want = entry.want.clone();
                     self.host(HostCommand::Subscribe(handle, want, arg.clone()))?;
                 }
-                let Some(Frame::Subscribe(actual, placed, bytes, sent_cursor, _)) = self.sends.last()
+                let Some(Frame::Subscribe(actual, placed, bytes, sent_cursor, _, _)) = self.sends.last()
                 else {
                     return Err("Subscribe missing".into());
                 };
@@ -519,6 +519,7 @@ fn malformed_and_budget() -> Law {
         p: 0,
         slot: 0,
         deadline_ms: 1000,
+        trace: None,
         arg: Vec::new(),
     };
     let (sent, id) = peer.call(&original)?;
@@ -671,6 +672,7 @@ fn five() -> Law<CallItem> {
         p: 0,
         slot: 0,
         deadline_ms: 1000,
+        trace: None,
         arg: codec(encode(&5u64))?,
     })
 }

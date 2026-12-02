@@ -670,7 +670,7 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
         let frame = option.unwrap(map.update(mut c.subs, id, scoped fn(mut sub: Sub) ->
             runner.Frame {
             sub.wire_id = wire_id
-            Subscribe(wire_id, sub.slot, clone(sub.argument), None, None)
+            Subscribe(wire_id, sub.slot, clone(sub.argument), None, None, None)
         }))
         map.insert(mut c.handles, wire_id, id)
         if let Error(_) = channel.send(live.to, Send(take frame)) {
@@ -978,9 +978,9 @@ fn unresolved(mut c: Client, f: Flight) -> CallError {
 
 fn item_bytes(f: Flight) -> u64 {
     (if f.local {
-        20u64
+        runner.LOCAL_ITEM_HEADER_BYTES
     } else {
-        36u64
+        runner.CALL_ITEM_HEADER_BYTES
     }) + list.len(f.arg)
 }
 
@@ -1082,7 +1082,7 @@ fn advance(mut c: Client) -> bool waits {
             let id = c.next_local
             let mut items: List[runner.LocalItem] = list.with_capacity(1u64)
             list.push(mut items, runner.LocalItem(id: id, slot: slot, deadline_ms: deadline_ms,
-                arg: clone(f.arg)))
+                arg: clone(f.arg), trace: None))
             if let Error(_) = write(mut c, Call(list.new(), take items)) {
                 c.head = Some(take f)
                 return false
@@ -1347,7 +1347,7 @@ fn begin_subscription[A: codec, R](mut c: Client, e: Callee[A, R], take a: A) ->
     let arg = encoded(e.args, a)?
     let id = c.next_sub
     c.next_sub += 1u32
-    write(mut c, Subscribe(id, slot, clone(arg), None, None))?
+    write(mut c, Subscribe(id, slot, clone(arg), None, None, None))?
     let event = e.kind == Event
     let codec = e.reply
     let validate = fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {

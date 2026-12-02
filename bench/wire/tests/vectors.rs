@@ -102,6 +102,30 @@ fn frame(name: &str) -> Frame {
             Frame::Hello(Some(bytes("aabb")), vec![want()], DEMAND, Some(APPLIED))
         }
         "call_streamid" => Frame::call(STREAM, P, 0x11121314, 0x21222324, bytes("aabb")),
+        "call_trace" => {
+            let trace = Some(
+                bytes("4bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701")
+                    .try_into()
+                    .unwrap(),
+            );
+            Frame::Call(
+                vec![codec::CallItem {
+                    stream: STREAM,
+                    p: V,
+                    slot: 2,
+                    deadline_ms: 10,
+                    arg: bytes("cafe"),
+                    trace,
+                }],
+                vec![LocalItem {
+                    id: 7,
+                    slot: 3,
+                    deadline_ms: 10,
+                    arg: bytes("aabb"),
+                    trace,
+                }],
+            )
+        }
         "call_local" => Frame::Call(
             vec![],
             vec![LocalItem {
@@ -109,6 +133,7 @@ fn frame(name: &str) -> Frame {
                 slot: 3,
                 deadline_ms: 10,
                 arg: bytes("aabb"),
+                trace: None,
             }],
         ),
         "window" => Frame::Window(9, DEMAND, 3, 66),
@@ -132,20 +157,38 @@ fn frame(name: &str) -> Frame {
                 outcome: Outcome::Returned(bytes("aabb")),
             }],
         ),
-        "subscribe_none" => Frame::Subscribe(N, 7, bytes("aabb"), None, None),
+        "subscribe_trace" => Frame::Subscribe(
+            N,
+            7,
+            bytes("aabb"),
+            None,
+            None,
+            Some(
+                bytes("4bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701")
+                    .try_into()
+                    .unwrap(),
+            ),
+        ),
+        "subscribe_none" => Frame::Subscribe(N, 7, bytes("aabb"), None, None, None),
         "subscribe_some" => Frame::Subscribe(
             N,
             7,
             bytes("aabb"),
             Some(bytes("cafe")),
             Some(Freshness::AtLeast(APPLIED)),
+            None,
         ),
         "subscribe_primary" => {
-            Frame::Subscribe(N, 7, bytes("aabb"), None, Some(Freshness::Primary))
+            Frame::Subscribe(N, 7, bytes("aabb"), None, Some(Freshness::Primary), None)
         }
-        "subscribe_stale" => {
-            Frame::Subscribe(N, 7, bytes("aabb"), None, Some(Freshness::BoundedStale(V)))
-        }
+        "subscribe_stale" => Frame::Subscribe(
+            N,
+            7,
+            bytes("aabb"),
+            None,
+            Some(Freshness::BoundedStale(V)),
+            None,
+        ),
         "unsubscribe" => Frame::Unsubscribe(N),
         "welcome_times" => Frame::Welcome(
             caller(),
@@ -449,7 +492,7 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
             );
         }
     }
-    println!("matched {} canonical hirsel.9 vectors", vectors.len());
+    println!("matched {} canonical hirsel.10 vectors", vectors.len());
     assert!(codec::decode(&[255; 16]).is_err());
     assert!(codec::decode(&bytes("0000000000000000ffffffff")).is_err());
     Ok(())

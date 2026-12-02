@@ -509,14 +509,14 @@ fn wire_message(payload: Bytes, at: u64, clock: Clock, epoch: u64, return_to: Se
                 }
                 for item in calls {
                     deque.push_back(mut parts, credit_parts(return_to, epoch, sequence,
-                        CALL_ITEM_HEADER_BYTES + list.len(item.arg), credit_price_slot(mut ledger,
-                        epoch, item.slot)))
+                        CALL_ITEM_HEADER_BYTES + list.len(item.arg) + trace_payload(item.trace),
+                        credit_price_slot(mut ledger, epoch, item.slot)))
                     sequence += 1u64
                 }
                 for item in local {
                     deque.push_back(mut parts, credit_parts(return_to, epoch, sequence,
-                        LOCAL_ITEM_HEADER_BYTES + list.len(item.arg), credit_price_slot(mut ledger,
-                        epoch, item.slot)))
+                        LOCAL_ITEM_HEADER_BYTES + list.len(item.arg) + trace_payload(item.trace),
+                        credit_price_slot(mut ledger, epoch, item.slot)))
                     sequence += 1u64
                 }
             }

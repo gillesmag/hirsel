@@ -1,5 +1,33 @@
 // Module runner: the Runner's telemetry ids and the scope an entry's handle gives.
 // RUNNER-SPEC §Telemetry. Nothing here reads the sink.
+// W3C Trace Context version 00. The header has fixed length, lower-case hex and nonzero ids.
+fn parse_traceparent(value: Bytes) -> Option[std.telemetry.Context] {
+    if list.len(value) != 55 || list.slice(value, 0, 3) != b"00-" || value[35] != b'-' ||
+        value[52] != b'-' {
+        return None
+    }
+    let mut raw: Inline[u8, 25] =[0; 25]
+    let mut offset = 3u64
+    for i in 0u64 .. 25u64 {
+        if i == 16 || i == 24 {
+            offset += 1
+        }
+        let hi = value[offset]
+        let lo = value[offset + 1]
+        let a = std.hex.digit(hi)
+        let b = std.hex.digit(lo)
+        if a > 15 || b > 15 || (hi >= b'A' && hi <= b'F') || (lo >= b'A' && lo <= b'F') {
+            return None
+        }
+        raw[i] = a << 4 | b
+        offset += 2
+    }
+    match std.telemetry.from_w3c(raw) {
+        Ok(at) => Some(at),
+        Error(_) => None,
+    }
+}
+
 /// Trace and span ids for one serving start. The head draws the seed from `Random` once at
 /// open, so every id is a run value: a replay draws the same seed and makes the same ids.
 pub type Ids: send {

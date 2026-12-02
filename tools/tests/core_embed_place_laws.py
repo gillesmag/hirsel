@@ -69,7 +69,7 @@ def ws_connect(port: int, timeout: float = 10.0) -> socket.socket:
         f"Connection: Upgrade\r\n"
         f"Sec-WebSocket-Key: {key}\r\n"
         f"Sec-WebSocket-Version: 13\r\n"
-        f"Sec-WebSocket-Protocol: hirsel.9\r\n\r\n"
+        f"Sec-WebSocket-Protocol: hirsel.10\r\n\r\n"
     )
     sock.sendall(req.encode("ascii"))
     buf = b""
@@ -148,7 +148,7 @@ def enc_hello(manifest: dict, item_sizes: list[int]) -> bytes:
 def enc_call(stream_t: int, stream_n: int, p: int, want: int, deadline_ms: int, args: bytes) -> bytes:
     return (
         struct.pack("<IIQQQIII", 1, 1, stream_t, stream_n, p, want, deadline_ms, len(args))
-        + args + struct.pack("<I", 0)
+        + args + struct.pack("<II", 0, 0)
     )
 
 
@@ -543,7 +543,7 @@ class EmbedRealPlaceLaws(unittest.TestCase):
                 args_put = struct.pack("<QI", 100, 10) + b"diff-hello"
                 args_get100 = struct.pack("<Q", 100)
                 args_get999 = struct.pack("<Q", 999)
-                item_sizes = [36 + len(arg) for arg in (args_put, args_get100, args_get999)]
+                item_sizes = [40 + len(arg) for arg in (args_put, args_get100, args_get999)]
                 ws_send_binary(sock, enc_hello(self.manifest, item_sizes))
                 welcome = ws_recv_binary(sock)
                 now_ms = parse_welcome_now_ms(welcome)

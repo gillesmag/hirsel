@@ -492,7 +492,7 @@ function subscribe(state, handle, want, args) {
     if (state.nextWire > 0xffffffff)
         return result(state, [], [], none, some({ tag: 'Malformed' }));
     const wire = state.nextWire;
-    return issue({ ...state, handles: handles.set(handle, { ...record, id: wire }), nextWire: wire + 1 }, { tag: 'Send', value: { tag: 'Subscribe', values: [wire, slot, record.args, none, none] } });
+    return issue({ ...state, handles: handles.set(handle, { ...record, id: wire }), nextWire: wire + 1 }, { tag: 'Send', value: { tag: 'Subscribe', values: [wire, slot, record.args, none, none, none] } });
 }
 /** Pure transition. Operations and held pages belong to one session. */
 /**

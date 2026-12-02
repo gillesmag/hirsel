@@ -41,12 +41,13 @@ pub struct CallItem {
     pub slot: u32,
     pub deadline_ms: u32,
     pub arg: Vec<u8>,
+    pub trace: Option<[u8; 25]>,
 }
 
 impl CallItem {
     /// The bytes this item spends from the call credit (RUNNER-SPEC §3): its encoded size.
     pub fn credit_bytes(&self) -> u64 {
-        36 + self.arg.len() as u64
+        40 + self.arg.len() as u64 + if self.trace.is_some() { 25 } else { 0 }
     }
 }
 
@@ -57,6 +58,7 @@ pub struct LocalItem {
     pub slot: u32,
     pub deadline_ms: u32,
     pub arg: Vec<u8>,
+    pub trace: Option<[u8; 25]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,7 +241,14 @@ pub struct Part {
 pub enum Frame {
     Hello(Option<Vec<u8>>, Vec<Want>, WindowWant, Option<Position>),
     Call(Vec<CallItem>, Vec<LocalItem>),
-    Subscribe(u32, u32, Vec<u8>, Option<Vec<u8>>, Option<Freshness>),
+    Subscribe(
+        u32,
+        u32,
+        Vec<u8>,
+        Option<Vec<u8>>,
+        Option<Freshness>,
+        Option<[u8; 25]>,
+    ),
     Unsubscribe(u32),
     /// Caller, epoch, initial credit, frame limit, budget, executable, target, n_place,
     /// keyed time, retention, store and branch.
@@ -290,6 +299,7 @@ impl Frame {
                 slot,
                 deadline_ms,
                 arg,
+                trace: None,
             }],
             vec![],
         )
@@ -346,6 +356,14 @@ impl<T: Wire> Wire for Vec<T> {
             return Err("invalid codec count".into());
         }
         (0..n).map(|_| T::get(r)).collect()
+    }
+}
+impl Wire for [u8; 25] {
+    fn put(&self, b: &mut Vec<u8>) {
+        b.extend_from_slice(self);
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self> {
+        Ok(r.take(25)?.try_into()?)
     }
 }
 impl<T: Wire> Wire for Option<T> {
@@ -436,13 +454,15 @@ record!(CallItem {
     p,
     slot,
     deadline_ms,
-    arg
+    arg,
+    trace
 });
 record!(LocalItem {
     id,
     slot,
     deadline_ms,
-    arg
+    arg,
+    trace
 });
 record!(LocalDone { id, outcome });
 record!(Room {
@@ -493,7 +513,7 @@ sum!(Fault { 0 => Raised(kind), 1 => OutOfBytes(room), 2 => OutOfTime(ticks), 3 
 sum!(Outcome { 0 => Returned(bytes), 1 => Failed(fault), 2 => Refused(refusal), 3 => Abandoned, 4 => InDoubt });
 sum!(Frame {
     0 => Hello(credential, wants, demand, bookmark), 1 => Call(calls, local),
-    2 => Subscribe(sub, slot, arg, resume, freshness), 3 => Unsubscribe(sub),
+    2 => Subscribe(sub, slot, arg, resume, freshness, trace), 3 => Unsubscribe(sub),
     4 => Welcome(caller, epoch, credit, frame_max, budget, executable, target, n_place, keyed_at, retention, store, branch),
     5 => Placed(entry),
     6 => Batch(version, by, age_ms, groups, done, local), 7 => Ended(sub, outcome),

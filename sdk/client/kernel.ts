@@ -348,7 +348,7 @@ function subscribe(state: KernelState, handle: number, want: Want, args: Uint8Ar
   if (state.nextWire > 0xffffffff) return result(state, [], [], none, some({tag: 'Malformed'}));
   const wire = state.nextWire;
   return issue({...state, handles: handles.set(handle, {...record, id: wire}), nextWire: wire + 1},
-    {tag: 'Send', value: {tag: 'Subscribe', values: [wire, slot, record.args, none, none]}});
+    {tag: 'Send', value: {tag: 'Subscribe', values: [wire, slot, record.args, none, none, none]}});
 }
 /** Pure transition. Operations and held pages belong to one session. */
 export function step(state: KernelState, input: KernelEvent): Transition {

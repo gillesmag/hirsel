@@ -81,14 +81,14 @@ extension Peer {
         case let .call(items, local):
             try require(local.isEmpty, "the recorded case expected stored calls")
             for item in items { _ = try call(item) }
-        case let .subscribe(wire, slot, arg, cursor, _):
+        case let .subscribe(wire, slot, arg, cursor, _, _):
             let known = handles.keys.sorted().first { subscriptions[$0] == nil && arguments[$0] == arg }
             let handle = known ?? wire
             if known == nil {
                 let entry = memoryPlace.entries[slot == 0 ? 11 : Int(slot)]
                 _ = try input(.host(.subscribe(handle, entry.want, arg)))
             }
-            guard case let .subscribe(actual, placed, bytes, sentCursor, _)? = sends.last else {
+            guard case let .subscribe(actual, placed, bytes, sentCursor, _, _)? = sends.last else {
                 throw LawFailure("Subscribe missing")
             }
             try require(placed == slot && bytes == arg && sentCursor == cursor, "Subscribe changed its binding")
@@ -201,7 +201,7 @@ func roomFull(_ cases: [RoomFullCase]) throws {
         var peer = Peer(place: place)
         try peer.open()
         _ = try peer.input(.host(.subscribe(90, want, Data())))
-        guard case let .subscribe(wire, _, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+        guard case let .subscribe(wire, _, _, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
         let part = Part(sub: wire, kind: try PartKindCodec.decode(Data(hex: test.kind)), incarnation: .init(item0: 0, item1: 0),
                         revision: 0, snapshot: false, joined: [], states: [], msgs: [], left: [], gap: 0, lost: 0)
         _ = try peer.input(.received(peer.attempt, .live([part])))
@@ -219,7 +219,7 @@ func roomSendCredit() throws {
     var peer = Peer(place: place)
     try peer.open()
     _ = try peer.input(.host(.subscribe(90, want, Data())))
-    guard case let .subscribe(wire, _, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+    guard case let .subscribe(wire, _, _, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
     _ = try peer.input(.received(peer.attempt, RoomGrantCase.Image(seat: 1, peers: [1], revision: 1).live(wire)))
     _ = try peer.page()
     func written() -> [Data] {
@@ -261,7 +261,7 @@ func roomGrantTransitions(_ cases: [RoomGrantCase]) throws {
         try peer.open()
         let handle: UInt32 = 90
         _ = try peer.input(.host(.subscribe(handle, want, Data())))
-        guard case let .subscribe(wire, _, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+        guard case let .subscribe(wire, _, _, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
         _ = try peer.input(.received(peer.attempt, .batch(1, .holder, 0, [.complete(wire, test.from.bytes, [])], [], [])))
         _ = try peer.page()
         if let initial = test.initial {
@@ -283,7 +283,7 @@ func roomGrantTransitions(_ cases: [RoomGrantCase]) throws {
         let after = peer.state.roomRoster(handle)
         if atBatch?.seat != after?.seat { seatChanges.append([after?.seat, atBatch?.seat]) }
         try test.after.assertRoster(after, seatChanges, "\(name) after Live")
-        try require(peer.sends == [.subscribe(wire, 0, Data(), nil, nil)], "\(name) changed its room subscription")
+        try require(peer.sends == [.subscribe(wire, 0, Data(), nil, nil, nil)], "\(name) changed its room subscription")
     }
 }
 
@@ -416,7 +416,7 @@ func malformedAndBudget() throws {
     try require(try peer.page() == .batch(PublishedBatch(version: 1, groups: [.complete(101, Data(), [row])], fates: [])),
                 "sufficient budget changed the held unit or exposed a wire ID")
     let invalid = Group.delta(2, nil, [], [])
-    let original = CallItem(stream: StreamId(t: 0, n: 0), p: 0, slot: 0, deadline_ms: 1000, arg: Data())
+    let original = CallItem(stream: StreamId(t: 0, n: 0), p: 0, slot: 0, deadline_ms: 1000, arg: Data(), trace: nil)
     let (sent, id) = try peer.call(original)
     let owed = [Fate(intent: id, outcome: .locallyUnknown)]
     let done = Done(stream: sent.stream, p: sent.p, outcome: .returned(Data()))
@@ -440,7 +440,7 @@ func malformedAndBudget() throws {
 func crashAtSend() throws {
     var peer = Peer()
     try peer.open()
-    let item = CallItem(stream: StreamId(t: 0, n: 0), p: 0, slot: 0, deadline_ms: 1000, arg: try u64.encode(5))
+    let item = CallItem(stream: StreamId(t: 0, n: 0), p: 0, slot: 0, deadline_ms: 1000, arg: try u64.encode(5), trace: nil)
     let (original, id) = try peer.call(item)
     _ = try peer.input(.lost(peer.attempt, 1006))
     _ = try peer.page()
@@ -497,7 +497,7 @@ func exitAtSend() throws -> Never {
     var peer = Peer()
     try peer.open()
     _ = try peer.call(CallItem(stream: StreamId(t: 0, n: 0), p: 0, slot: 0,
-                               deadline_ms: 1000, arg: try u64.encode(5)))
+                               deadline_ms: 1000, arg: try u64.encode(5), trace: nil))
     try require(peer.state.pendingIDs.count == 1, "the child retired the unsatisfied intent")
     try FileHandle.standardOutput.write(contentsOf: Data("sent".utf8))
     _exit(86)

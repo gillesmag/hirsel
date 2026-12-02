@@ -77,7 +77,7 @@ impl Client {
         let mut request = url.into_client_request()?;
         request
             .headers_mut()
-            .insert("Sec-WebSocket-Protocol", "hirsel.9".parse()?);
+            .insert("Sec-WebSocket-Protocol", "hirsel.10".parse()?);
         let (mut socket, _) = tokio_tungstenite::connect_async_with_config(
             request,
             Some(crate::websocket_config()),
@@ -177,6 +177,7 @@ impl Client {
             self.sub,
             self.board_slot,
             vec![],
+            None,
             None,
             None,
         ))
@@ -301,6 +302,7 @@ impl Client {
             slot: self.toggle_slot,
             deadline_ms: 30_000,
             arg: bit.to_le_bytes().to_vec(),
+            trace: None,
         };
         self.spend(item.credit_bytes()).await?;
         self.send_timed(Frame::Call(vec![item], vec![])).await

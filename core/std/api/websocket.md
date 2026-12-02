@@ -12,8 +12,8 @@ It is the one WebSocket client in `std`.
 
 `accept_head` checks a parsed opening head and returns the key span. A route
 can pass a required subprotocol. `server` parses a bounded upgrade and returns
-the response and consumed byte offset. It selects `hirsel.9` wherever it appears in the offer.
-An offer that names the revision-neutral `hirsel` without `hirsel.9` is `Revision(end,
+the response and consumed byte offset. It selects `hirsel.10` wherever it appears in the offer.
+An offer that names the revision-neutral `hirsel` without `hirsel.10` is `Revision(end,
 response)`: the response selects `hirsel`, and its owner follows it with Close 4405
 `WireRevision` and no other frame. A missing header or an offer with neither gives HTTP 400. Preserve `input[end..]` as the
 initial frame input. `accept(mut out, key)` appends the 28-byte
@@ -136,7 +136,7 @@ End of stream before the head completes is `UnexpectedEof`.
 On success, `read_ahead[cursor..]` holds frame bytes that arrived with the response.
 A TCP caller passes `net.split` of its socket.
 A `wss://` caller passes the halves `tls.connect` returns.
-[`wsock.client`](wsock.md), the Runner's `hirsel.9` client, is built on `open`.
+[`wsock.client`](wsock.md), the Runner's `hirsel.10` client, is built on `open`.
 
 `connect` reads the URI with `endpoint`.
 It draws a 16-byte nonce from `random`.

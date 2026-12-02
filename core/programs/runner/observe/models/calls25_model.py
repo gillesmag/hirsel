@@ -493,8 +493,8 @@ def model_fragmented_call():
 
     frame_max = 256 * 1024
     header = 12
-    body = bytes(frame_max - header - 36)
-    payload = pack("<IIQQQIII", 1, 1, 1, 2, 0, 0, 10, len(body)) + body + bytes(4)
+    body = bytes(frame_max - header - 40)
+    payload = pack("<IIQQQIII", 1, 1, 1, 2, 0, 0, 10, len(body)) + body + bytes(8)
     assert len(payload) == frame_max
 
     def assemble(split, byte_credit, call_credit, message_size=frame_max):
@@ -536,7 +536,7 @@ def model_fragmented_call():
                 cases += 3
     # The first count is split around a control frame. Two minimum recovered
     # items fit the byte grant, but the second needs its own call grant.
-    two = pack("<II", 1, 2) + bytes(2 * 36 + 4)
+    two = pack("<II", 1, 2) + bytes(2 * 40 + 4)
     parts = (two[:3], two[3:6], two[6:])
     assert assemble(parts, 4096, 2, len(two))[0]
     accepted, peak = assemble(parts, 4096, 1, len(two))

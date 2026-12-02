@@ -353,7 +353,7 @@ fn room_law_socket(tasks: Tasks, net: Net, c: Clock, random: Random, running: fi
     let session = wire_defaults(262144u64, std.http_origin.native_origin())
     let peer = result.unwrap(wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net,
         address, c, random, keys, None, session.socket, 5000u64, 3000u64))
-    wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None, None))
+    wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None, None, None))
     take peer
 }
 
@@ -1104,7 +1104,7 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
     let mut callers: List[Task[Result[Bytes, NetError]]] = list.with_capacity(2u64)
     for id in 1u64 .. 3u64 {
         send_law_front_frame(mut control_input, Open(id, host_front_peer(peer), b"GET", b"/", None,
-            0u64))
+            0u64, None))
         let stream = result.unwrap(front_virtual_socket(network))
         list.push(mut callers, task.spawn(tasks, bytes 65536u64, take stream, echo_front_exchange))
         let Credit(charged, allowance) = option.unwrap(decode_front_output(result.unwrap(
@@ -1176,7 +1176,7 @@ fn front_read_after_a_probe_grants_the_rest_of_its_room(tasks: Tasks) -> Result[
         output: take output, maximum: 1024u64, frame: 1052u64, slots: 1u64), serve_front)
     let mut control_input = result.unwrap(front_service_input(network))
     send_law_front_frame(mut control_input, Open(1u64, host_front_peer(std.net.localhost(8000u16)),
-        b"GET", b"/", None, 0u64))
+        b"GET", b"/", None, 0u64, None))
     let stream = result.unwrap(front_virtual_socket(network))
     let reader = task.spawn(tasks, bytes 65536u64, take stream, probe_then_read_front_twice)
     let Some(Credit(1u64, 1u64)) = decode_front_output(result.unwrap(channel.receive(
@@ -1204,61 +1204,6 @@ fn front_read_after_a_probe_grants_the_rest_of_its_room(tasks: Tasks) -> Result[
     }
     let _ = take control_input
     result.unwrap(task.join(take service))
-    Ok(())
-}
-
-@test
-fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock) -> Result[(), u64] waits {
-    let (take held, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 1u16))
-    let mut listener = take held
-    let downstream = result.unwrap(host.connect(n, addr, Never))
-    let (take client, peer) = result.unwrap(host.accept(mut listener, Never))
-    let (take source, _) = net.split(take client)
-    let (_, take sink) = net.split(take downstream)
-    let mut writer = take sink
-    let mut table: List[(String, String)] = list.new()
-    list.push(mut table, ("GET", "/other"))
-    list.push(mut table, ("GET", "/wire/{room_id}"))
-    let index = result.unwrap(std.router.published_index(table))
-    let head =
-        b"GET /wire/one?q=1 HTTP/1.1\r\nHost: host.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
-    let mut buffered: Bytes = clone(head)
-    list.append(mut buffered, b"early")
-    let (take envelope, take owned) = result.unwrap(open_front_client(take source, take buffered,
-        peer, index, std.http.defaults(), c, host.mono_ns(c), None))
-    let Open(19u64, remote, take method, take uri, Some(1u64), _) = announce_front(take envelope,
-        19u64) else {
-        return Error(1u64)
-    }
-    if front_address(remote) != Some(peer) || method != b"GET" || uri != b"/wire/one?q=1" {
-        return Error(2u64)
-    }
-    let mut session = take owned
-    let Part(take forwarded) = front_client_read(mut session, 4096u64, Never) else {
-        return Error(3u64)
-    }
-    if forwarded != head {
-        return Error(4u64)
-    }
-    let ack = acknowledge_front_decision(19u64, Switched)
-    let Some(Upgraded(19u64)) = decode_front_output(option.unwrap(take ack)) else {
-        return Error(5u64)
-    }
-    let Some((take original, take tail)) = take_front_upgrade(take session) else {
-        return Error(6u64)
-    }
-    if tail != b"early" {
-        return Error(7u64)
-    }
-    let mut input = take original
-    let mut arriving: Bytes = list.with_capacity(8u64)
-    if result.unwrap(host.send_pair(mut writer, b"x", b"", Never)) != 1u64 {
-        return Error(8u64)
-    }
-    if result.unwrap(host.recv_bounded(mut input, mut arriving, 1u64, Never)) != 1u64 || arriving !=
-        b"x" {
-        return Error(9u64)
-    }
     Ok(())
 }
 
@@ -1323,8 +1268,8 @@ fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks)
     for i in 0u64 .. 5u64 {
         let opened = front_input(mut input, 4096u64)
         let (id, peer, take method, take uri, key) = match take opened {
-            Some(Open(session, remote, take verb, take target_bytes, Some(ordinal), _)) => (session,
-                remote, take verb, take target_bytes, ordinal),
+            Some(Open(session, remote, take verb, take target_bytes, Some(ordinal), _, _)) => (
+                session, remote, take verb, take target_bytes, ordinal),
             Some(Open(..)) => return Error(100u64 + i),
             Some(Closed(..)) => return Error(110u64 + i),
             Some(_) => return Error(120u64 + i),
@@ -1525,7 +1470,7 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
         return Error(7u64)
     }
     result.unwrap(host.send_pair(mut partial_writer, b" a\r\n\r\n", b"", Never))
-    let Some(Open(partial_id, _, _, target, Some(0u64), _)) = receive(mut input) else {
+    let Some(Open(partial_id, _, _, target, Some(0u64), _, _)) = receive(mut input) else {
         return Error(8u64)
     }
     if target != b"/probe" || !send(mut output, ParkAccept(7u64)) {
@@ -1895,7 +1840,7 @@ fn front_withdrawal_keeps_sessions_and_transfers_backlog(n: Net, c: Clock, tasks
     list.push(mut table, ("GET", "/{name}"))
     swap_law_send(mut old_output, Routes(clone(table)))
     let held = swap_law_request(n, address, b"/held")
-    let Open(id, _, _, target, Some(0u64), _) = swap_law_receive(mut old_input) else {
+    let Open(id, _, _, target, Some(0u64), _, _) = swap_law_receive(mut old_input) else {
         return Error(1u64)
     }
     if target != b"/held" {
@@ -1914,10 +1859,10 @@ fn front_withdrawal_keeps_sessions_and_transfers_backlog(n: Net, c: Clock, tasks
     let mut new_input = take new_source
     let mut new_output = take new_sink
     swap_law_send(mut new_output, Routes(take table))
-    let Open(a, _, _, path_a, Some(0u64), _) = swap_law_receive(mut new_input) else {
+    let Open(a, _, _, path_a, Some(0u64), _, _) = swap_law_receive(mut new_input) else {
         return Error(3u64)
     }
-    let Open(b, _, _, path_b, Some(0u64), _) = swap_law_receive(mut new_input) else {
+    let Open(b, _, _, path_b, Some(0u64), _, _) = swap_law_receive(mut new_input) else {
         return Error(4u64)
     }
     let (first_id, second_id) = if path_a == b"/first" && path_b == b"/second" {

@@ -1,5 +1,5 @@
 {
-  "contract": "RUNNER-SPEC sections 3 and 16.3, hirsel.9",
+  "contract": "RUNNER-SPEC sections 3 and 16.3, hirsel.10",
   "oracle": "Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.",
   "vectors": [
     {
@@ -48,43 +48,57 @@
       "name": "call_streamid",
       "type": "Frame",
       "value": "runner.single_call(store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64), 0x3132333435363738u64, 0x11121314u32, 0x21222324u32, b(\"aabb\"))",
-      "hex": "0100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb00000000",
+      "hex": "0100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb0000000000000000",
       "derivation": "Call tag, one recovered item and no local items"
     },
     {
       "name": "call_local",
       "type": "Frame",
-      "value": "Call(list.new(), one(runner.LocalItem(id: 7u64, slot: 3u32, deadline_ms: 10u32, arg: b(\"aabb\"))))",
-      "hex": "0100000000000000010000000700000000000000030000000a00000002000000aabb",
+      "value": "Call(list.new(), one(runner.LocalItem(id: 7u64, slot: 3u32, deadline_ms: 10u32, arg: b(\"aabb\"), trace: None)))",
+      "hex": "0100000000000000010000000700000000000000030000000a00000002000000aabb00000000",
       "derivation": "Call tag, no recovered items and one local item"
     },
     {
       "name": "subscribe_none",
       "type": "Frame",
-      "value": "Subscribe(0x01020304u32, 7u32, b(\"aabb\"), None, None)",
-      "hex": "02000000040302010700000002000000aabb0000000000000000",
-      "derivation": "Subscribe tag, sub, slot, argument blob and two None tags"
+      "value": "Subscribe(0x01020304u32, 7u32, b(\"aabb\"), None, None, None)",
+      "hex": "02000000040302010700000002000000aabb000000000000000000000000",
+      "derivation": "Subscribe tag, sub, slot, argument blob and three None tags"
     },
     {
       "name": "subscribe_some",
       "type": "Frame",
-      "value": "Subscribe(0x01020304u32, 7u32, b(\"aabb\"), Some(b(\"cafe\")), Some(AtLeast(store.Position(store: store.StoreId(hi: 0x0102030405060708u64, lo: 0x1112131415161718u64), branch: 7u32, version: 0x2122232425262728u64))))",
-      "hex": "02000000040302010700000002000000aabb0100000002000000cafe010000000100000008070605040302011817161514131211070000002827262524232221",
+      "value": "Subscribe(0x01020304u32, 7u32, b(\"aabb\"), Some(b(\"cafe\")), Some(AtLeast(store.Position(store: store.StoreId(hi: 0x0102030405060708u64, lo: 0x1112131415161718u64), branch: 7u32, version: 0x2122232425262728u64))), None)",
+      "hex": "02000000040302010700000002000000aabb0100000002000000cafe01000000010000000807060504030201181716151413121107000000282726252423222100000000",
       "derivation": "Subscribe fields with a resume blob and an AtLeast position"
     },
     {
       "name": "subscribe_primary",
       "type": "Frame",
-      "value": "Subscribe(0x01020304u32, 7u32, b(\"aabb\"), None, Some(Primary))",
-      "hex": "02000000040302010700000002000000aabb000000000100000000000000",
+      "value": "Subscribe(0x01020304u32, 7u32, b(\"aabb\"), None, Some(Primary), None)",
+      "hex": "02000000040302010700000002000000aabb00000000010000000000000000000000",
       "derivation": "Subscribe with a freshness bound"
     },
     {
       "name": "subscribe_stale",
       "type": "Frame",
-      "value": "Subscribe(0x01020304u32, 7u32, b(\"aabb\"), None, Some(BoundedStale(0x0102030405060708u64)))",
-      "hex": "02000000040302010700000002000000aabb0000000001000000020000000807060504030201",
+      "value": "Subscribe(0x01020304u32, 7u32, b(\"aabb\"), None, Some(BoundedStale(0x0102030405060708u64)), None)",
+      "hex": "02000000040302010700000002000000aabb000000000100000002000000080706050403020100000000",
       "derivation": "Subscribe with a freshness bound"
+    },
+    {
+      "name": "call_trace",
+      "type": "Frame",
+      "value": "Call(one(runner.CallItem(stream: store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64), p: 0x0102030405060708u64, slot: 2u32, deadline_ms: 10u32, arg: b(\"cafe\"), trace: Some(result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64, 0x00f067aa0ba902b7u64, 1u8))))), one(runner.LocalItem(id: 7u64, slot: 3u32, deadline_ms: 10u32, arg: b(\"aabb\"), trace: Some(result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64, 0x00f067aa0ba902b7u64, 1u8))))))",
+      "hex": "0100000001000000080706050403020128272625242322210807060504030201020000000a00000002000000cafe010000004bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701010000000700000000000000030000000a00000002000000aabb010000004bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701",
+      "derivation": "Recovered and local calls with a W3C context per item"
+    },
+    {
+      "name": "subscribe_trace",
+      "type": "Frame",
+      "value": "Subscribe(0x01020304u32, 7u32, b(\"aabb\"), None, None, Some(result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64, 0x00f067aa0ba902b7u64, 1u8))))",
+      "hex": "02000000040302010700000002000000aabb0000000000000000010000004bf92f3577b34da6a3ce929d0e0e473600f067aa0ba902b701",
+      "derivation": "W3C trace id, parent id and sampled flag"
     },
     {
       "name": "unsubscribe",
