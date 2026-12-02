@@ -16,6 +16,14 @@ pub type Term: shareable + send = Corpus | Posting(String, u64, u64)
 /// `(Posting(term, tf, length), 1)` part per distinct term.
 pub type Terms = List[(Term, u64)]
 
+// One term's ceiling in one generation: the Pareto frontier of its blocks'
+// frontiers, in increasing tf and increasing length, so no pair holds both a
+// tf at most another's and a length at least its. Every posting of the term
+// in the generation has a tf at most some pair's and a length at least it.
+type Ceiling: codec + send {
+    frontier: List[(u64, u64)]
+}
+
 // A row as a generation holds it: its token count and its distinct terms
 // with their frequencies, or a mask over every older generation's row.
 type Mention: codec + send = Present(u64, List[(String, u64)]) | Masked
@@ -259,7 +267,8 @@ fn key_head(raw: Bytes) -> u64 {
 }
 
 type Derived[K, V]: shareable + send {
-    blocks: store.Table[(u32, String, Bytes), Block],
+    headers: store.Table[(u32, String, Bytes), Block],
+    ceilings: store.Table[(u32, String), Ceiling],
     postings: store.Postings[(u32, String), K],
     scores: store.Table[(u32, String, Bytes), Scores],
     mentions: store.Table[(u32, Bytes), Mention],
@@ -368,7 +377,7 @@ fn sub_table[J, W](mut d: store.Declare, name: String, suffix: String, take key:
 
 /// Declares search on `t`: an aggregate `name.stats` of its corpus and term
 /// statistics, a projector `name` that folds the table into generations of
-/// block postings, and the projector's tables `name.blocks`,
+/// block postings, the projector's tables `name.headers`, `name.ceilings`,
 /// `name.scores` and `name.mentions`, and the shared posting index `name.postings`. `terms` gives a row's analysis,
 /// normally `Ok(search.analyze(analyzer, text))`. Its analyzer must use
 /// `stop_words`, which `query` applies to query text.
@@ -380,7 +389,10 @@ pub fn declare[K, V](mut d: store.Declare, mut t: store.TableDecl[K, V], name: S
     let projection = store.projection(mut d, name)?
     let block_key: std.codec.Key[(u32, String, Bytes)] = std.codec.key_of()
     let block_value: std.codec.Codec[Block] = std.codec.of()
-    let blocks = sub_table(mut d, name, ".blocks", block_key, take block_value)?
+    let headers = sub_table(mut d, name, ".headers", block_key, take block_value)?
+    let ceiling_key: std.codec.Key[(u32, String)] = std.codec.key_of()
+    let ceiling_value: std.codec.Codec[Ceiling] = std.codec.of()
+    let ceilings = sub_table(mut d, name, ".ceilings", ceiling_key, take ceiling_value)?
     let score_value: std.codec.Codec[Scores] = std.codec.of()
     let scores = sub_table(mut d, name, ".scores", block_key, take score_value)?
     let mention_key: std.codec.Key[(u32, Bytes)] = std.codec.key_of()
@@ -390,8 +402,8 @@ pub fn declare[K, V](mut d: store.Declare, mut t: store.TableDecl[K, V], name: S
     let postings = store.generation_postings(mut d, mut mentioned, suffixed(name, ".postings"),
         store.key_codec(docs), code.describe(mention_terms))?
     let mentions = store.finish(mut d, take mentioned)?
-    let derived = Derived(blocks: take blocks, postings: take postings, scores: take scores,
-        mentions: take mentions, primary: store.key_codec(docs), terms: terms)
+    let derived = Derived(headers: take headers, ceilings: take ceilings, postings: take postings,
+        scores: take scores, mentions: take mentions, primary: store.key_codec(docs), terms: terms)
     let applier: StaticFn[fn(mut store.Tx, Derived[K, V], store.Delta[K, V]) -> Result[(),
         store.Error]] = code.describe(fold_apply)
     let merger: StaticFn[fn(mut store.Tx, Derived[K, V], store.Merge, store.Limits) -> Result[
@@ -469,6 +481,38 @@ fn with_pair(take frontier: List[(u64, u64)], tf: u64, length: u64) -> List[(u64
     take out
 }
 
+// Whether `frontier` holds a pair with tf at least `tf` and length at most
+// `length`, so it bounds (tf, length) already.
+fn dominated(frontier: List[(u64, u64)], tf: u64, length: u64) -> bool {
+    for (held_tf, held_length) in frontier {
+        if held_tf >= tf && held_length <= length {
+            return true
+        }
+    }
+    false
+}
+
+// The Pareto frontier `frontier` with (tf, length) added, which no pair of it
+// dominates: the pairs it dominates leave, and the order stays by tf.
+fn with_ceiling(frontier: List[(u64, u64)], tf: u64, length: u64) -> List[(u64, u64)] {
+    let mut out: List[(u64, u64)] = list.with_capacity(list.len(frontier) + 1)
+    let mut placed = false
+    for (held_tf, held_length) in frontier {
+        if held_tf <= tf && held_length >= length {
+            continue
+        }
+        if !placed && held_tf > tf {
+            list.push(mut out, (tf, length))
+            placed = true
+        }
+        list.push(mut out, (held_tf, held_length))
+    }
+    if !placed {
+        list.push(mut out, (tf, length))
+    }
+    take out
+}
+
 fn mention_terms(m: Mention) -> List[String] {
     let mut terms: List[String] = list.new()
     if let Present(_, pairs) = m {
@@ -485,7 +529,7 @@ fn mention_terms(m: Mention) -> List[String] {
 fn append_score[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, term: String, raw: Bytes,
     tf: u64, length: u64) -> Result[(), store.Error] {
     let key = (g, string.from(term), store.posting_base(env.postings, raw)?)
-    let (count, frontier) = match store.fetch(tx, env.blocks, key)? {
+    let (count, frontier) = match store.fetch(tx, env.headers, key)? {
         Some(Block(count: n, frontier: take pairs, ..)) => (n, take pairs),
         None => (0u64, list.new()),
     }
@@ -503,7 +547,19 @@ fn append_score[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, term: String
     tfs[count] = tf
     lengths[count] = length
     store.put(mut tx, env.scores, key, encode_scores(count + 1, tfs, lengths))?
-    store.put(mut tx, env.blocks, key, Block(last: clone(raw), count: count + 1,
+    // A pair the block's frontier bounds is bounded by the ceiling, which
+    // bounds every block's frontier.
+    if !dominated(frontier, tf, length) {
+        let at = (g, string.from(term))
+        let held = match store.fetch(tx, env.ceilings, at)? {
+            Some(Ceiling(frontier: take pairs)) => take pairs,
+            None => list.new(),
+        }
+        if !dominated(held, tf, length) {
+            store.put(mut tx, env.ceilings, at, Ceiling(frontier: with_ceiling(held, tf, length)))?
+        }
+    }
+    store.put(mut tx, env.headers, key, Block(last: clone(raw), count: count + 1,
         frontier: with_pair(take frontier, tf, length)))
 }
 
@@ -584,7 +640,11 @@ fn fold_drop[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, limits: store.L
         limits.rows)? {
         return Ok(true)
     }
-    if drop_rows(mut tx, env.blocks, (g, string.from(""), b""), (next, string.from(""), b""),
+    if drop_rows(mut tx, env.headers, (g, string.from(""), b""), (next, string.from(""), b""),
+        limits.rows)? {
+        return Ok(true)
+    }
+    if drop_rows(mut tx, env.ceilings, (g, string.from("")), (next, string.from("")),
         limits.rows)? {
         return Ok(true)
     }
@@ -770,6 +830,20 @@ fn scalars_to(text: String, mut byte_at: u64, mut scalar_at: u64, to: u64) -> u6
 /// A qualifying row can rank by itself or represent a group with one retained hit.
 pub type Membership = Excluded | Individual | Group(String)
 
+/// A prefilter, as vector@1's: Every row, or Only the rows whose ordinal is
+/// a set bit.
+pub type Filter = Every | Only(std.bitset.BitSet)
+
+fn admits[K](filter: Filter, ordinal: scoped fn(K) -> u64, key: K) -> bool {
+    match filter {
+        Every => true,
+        Only(bits) => {
+            let at = ordinal(key)
+            at < std.bitset.len(bits) && std.bitset.get(bits, at)
+        },
+    }
+}
+
 type RankedHit[K] {
     raw: Bytes,
     hit: Hit[K],
@@ -897,8 +971,11 @@ fn enters[K](best: List[RankedHit[K]], k: u64, raw: Bytes, score: f64) -> bool {
 // Scores a row read from the source: the tail's rows, or every row when the
 // transaction has no published base.
 fn score_row[K, V](mut best: List[RankedHit[K]], k: u64, s: Text[K, V], scoring: Scoring,
-    take key: K, value: V, qualify: scoped fn(K) -> Result[Membership, store.Error]) -> Result[(),
-    store.Error] {
+    take key: K, value: V, filter: Filter, ordinal: scoped fn(K) -> u64, qualify: scoped fn(K) ->
+    Result[Membership, store.Error]) -> Result[(), store.Error] {
+    if !admits(filter, ordinal, key) {
+        return Ok(())
+    }
     let mention = mention_of((code.callable(s.derived.terms))(key, value))?
     if let Some(score) = row_score(scoring, mention) {
         let raw = key_bytes(s.derived.primary, key)
@@ -924,7 +1001,26 @@ const TAIL_PAGE: store.Limits = store.Limits(rows: 256, byte_limit: 1048576)
 /// statistics build the query answers `NotReady` with their name.
 pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm25,
     allows: scoped fn(K) -> bool) -> Result[List[Hit[K]], store.Error] {
-    query_groups(tx, s, text, k, params, scoped fn(key: K) -> Result[Membership, store.Error] {
+    query_filtered(tx, s, text, k, params, Every, scoped fn(_key: K) -> u64 {
+        0
+    }, allows)
+}
+
+/// `query` over only the rows `filter` holds. A row's ordinal is `ordinal(key)`,
+/// and an ordinal at or past the bitset's length is not in the filter. A row
+/// outside the filter is never scored or asked about, and a posting block
+/// with no row in it is passed without reading its scores.
+pub fn query_filtered[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm25,
+    filter: Filter, ordinal: scoped fn(K) -> u64, allows: scoped fn(K) -> bool) -> Result[List[Hit[
+    K]], store.Error] {
+    if k == 0 {
+        return Ok(list.new())
+    }
+    let Some(take scoring) = scoring_of(tx, s, text, params)? else {
+        return Ok(list.new())
+    }
+    query_ranked(tx, s, k, scoring, filter, ordinal, scoped fn(key: K) -> Result[Membership,
+        store.Error] {
         if allows(key) {
             Ok(Individual)
         } else {
@@ -937,9 +1033,24 @@ pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm
 /// distinct representatives, so its worst hit also bounds unseen groups.
 pub fn query_groups[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm25,
     qualify: scoped fn(K) -> Result[Membership, store.Error]) -> Result[List[Hit[K]], store.Error] {
-    let corpus = store.totals(tx, s.stats, Corpus)?
-    if k == 0 || corpus.sum == 0 {
+    if k == 0 {
         return Ok(list.new())
+    }
+    let Some(take scoring) = scoring_of(tx, s, text, params)? else {
+        return Ok(list.new())
+    }
+    query_ranked(tx, s, k, scoring, Every, scoped fn(_key: K) -> u64 {
+        0
+    }, qualify)
+}
+
+// The query's terms with a nonzero document frequency and their weights,
+// None when the corpus or the query has no term.
+fn scoring_of[K, V](tx: store.Tx, s: Text[K, V], text: String, params: Bm25) -> Result[Option[
+    Scoring], store.Error] {
+    let corpus = store.totals(tx, s.stats, Corpus)?
+    if corpus.sum == 0 {
+        return Ok(None)
     }
     let n: f64 = float.from_int(corpus.count)
     let tokens: f64 = float.from_int(corpus.sum)
@@ -956,10 +1067,9 @@ pub fn query_groups[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, par
         }
     }
     if list.len(terms) == 0 {
-        return Ok(list.new())
+        return Ok(None)
     }
-    let scoring = Scoring(terms: take terms, params: params, mean: tokens / n)
-    query_ranked(tx, s, k, scoring, qualify)
+    Ok(Some(Scoring(terms: take terms, params: params, mean: tokens / n)))
 }
 
 /// Rank candidates by the least frequent term in `text`, for a predicate that
@@ -992,11 +1102,66 @@ pub fn query_rarest[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, par
     let n: f64 = float.from_int(corpus.count)
     let tokens: f64 = float.from_int(corpus.sum)
     let scoring = Scoring(terms: take terms, params: params, mean: tokens / n)
-    query_ranked(tx, s, k, scoring, qualify)
+    query_ranked(tx, s, k, scoring, Every, scoped fn(_key: K) -> u64 {
+        0
+    }, qualify)
 }
 
-fn query_ranked[K, V](tx: store.Tx, s: Text[K, V], k: u64, scoring: Scoring, qualify: scoped fn(
-    K) -> Result[Membership, store.Error]) -> Result[List[Hit[K]], store.Error] {
+// A generation's ceiling stands above every score a row of it can take. Each
+// term's greatest contribution over a Pareto frontier is within a few
+// roundings of the greatest over the pairs it dominates (each of the
+// contribution's five correctly rounded operations errs by at most 2^-53
+// relatively, and the exact contribution grows with tf), so it is raised by
+// 2^-48 before the terms are summed in query order as a row's score is.
+const CEILING_SLACK: f64 = 1.0000000000000036
+
+// The ceiling of generation `g` under `scoring`, None when it holds no query
+// term.
+fn generation_ceiling[K, V](tx: store.Tx, s: Text[K, V], scoring: Scoring, g: u32) -> Result[Option[
+    f64], store.Error] {
+    let mut sum: f64 = 0.0
+    let mut held = false
+    for weighted in scoring.terms {
+        let Some(Ceiling(frontier: take pairs)) = store.fetch(tx, s.derived.ceilings, (g, clone(
+            weighted.term)))? else {
+            continue
+        }
+        let mut most: f64 = 0.0
+        for (tf, length) in pairs {
+            let value = contribution(scoring.params, length_norm(scoring, length), weighted.weight,
+                tf)
+            if float.gt(value, most) {
+                most = value
+            }
+        }
+        sum += most * CEILING_SLACK
+        held = true
+    }
+    Ok(if held {
+        Some(sum)
+    } else {
+        None
+    })
+}
+
+// Ceiling descending, then oldest first.
+fn by_ceiling(left: (f64, u64), right: (f64, u64)) -> Order {
+    if float.gt(left.0, right.0) {
+        Less
+    } else if float.lt(left.0, right.0) {
+        Greater
+    } else if left.1 < right.1 {
+        Less
+    } else if left.1 > right.1 {
+        Greater
+    } else {
+        Equal
+    }
+}
+
+fn query_ranked[K, V](tx: store.Tx, s: Text[K, V], k: u64, scoring: Scoring, filter: Filter,
+    ordinal: scoped fn(K) -> u64, qualify: scoped fn(K) -> Result[Membership, store.Error]) ->
+    Result[List[Hit[K]], store.Error] {
     let mut best: List[RankedHit[K]] = list.new()
     let mut tail: std.set.Set[Bytes] = std.set.new()
     let mut resume: Option[Bytes] = None
@@ -1006,7 +1171,7 @@ fn query_ranked[K, V](tx: store.Tx, s: Text[K, V], k: u64, scoring: Scoring, qua
             // No published base for this transaction: score every row.
             let mut rows = store.range(tx, s.docs, Unbounded, Unbounded)?
             while let Some((take key, take value)) = store.next_in(tx, mut rows)? {
-                score_row(mut best, k, s, scoring, take key, value, qualify)?
+                score_row(mut best, k, s, scoring, take key, value, filter, ordinal, qualify)?
             }
             return Ok(ranked_hits(take best))
         }
@@ -1014,7 +1179,7 @@ fn query_ranked[K, V](tx: store.Tx, s: Text[K, V], k: u64, scoring: Scoring, qua
         for take (take key, take value) in take rows {
             let _ = std.set.insert(mut tail, key_bytes(s.derived.primary, key))
             if let Some(row) = value {
-                score_row(mut best, k, s, scoring, take key, row, qualify)?
+                score_row(mut best, k, s, scoring, take key, row, filter, ordinal, qualify)?
             }
         }
         let Some(take at) = take after else {
@@ -1022,9 +1187,24 @@ fn query_ranked[K, V](tx: store.Tx, s: Text[K, V], k: u64, scoring: Scoring, qua
         }
         resume = Some(take at)
     }
+    // Generations in ceiling order raise the heap's floor soonest. Once the
+    // heap is full, a generation whose ceiling is below its worst score holds
+    // no row that can enter, and neither does any after it in this order, so
+    // their headers, postings and scores are never read.
     let generations = store.projection_row(tx, s.projection)?.generations
+    let mut order: List[(f64, u64)] = list.with_capacity(list.len(generations))
     for at in 0u64 .. list.len(generations) {
-        block_max_generation(mut best, k, tx, s, scoring, generations, at, tail, qualify)?
+        if let Some(ceiling) = generation_ceiling(tx, s, scoring, generations[at].id)? {
+            list.push(mut order, (ceiling, at))
+        }
+    }
+    std.list.sort(mut order, by_ceiling)
+    for (ceiling, at) in order {
+        if list.len(best) == k && float.lt(ceiling, best[0].hit.score) {
+            break
+        }
+        block_max_generation(mut best, k, tx, s, scoring, generations, at, tail, filter, ordinal,
+            qualify)?
     }
     Ok(ranked_hits(take best))
 }

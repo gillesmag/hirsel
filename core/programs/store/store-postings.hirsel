@@ -11,6 +11,12 @@ pub fn posting_primary[J, K](p: Postings[J, K]) -> std.codec.Key[K] {
     p.primary
 }
 
+// The store and catalog id that prefix every group key `posting_keys` reads,
+// as `table_identity` names a table's.
+pub fn posting_identity[J, K](p: Postings[J, K]) -> (StoreId, u32) {
+    (p.groups.store, p.groups.id)
+}
+
 fn dense_posting_key[K](key: std.codec.Key[K]) -> bool {
     let Some(shape) = std.codec.key_fingerprint(key) else {
         return false

@@ -1219,3 +1219,173 @@ fn packed_scores_size(clock: Clock, random: Random) -> Result[(), ()] waits {
     result.unwrap(store.close(take db))
     Ok(())
 }
+
+// Commits `rows` at keys from `first` on, then folds the tail into one new
+// generation without merging.
+fn fold_batch(mut db: store.Db, docs: store.Table[u64, Analyzed], first: u64, rows: List[
+    Analyzed]) waits {
+    let held: List[Analyzed] = clone(rows)
+    let wrote = result.unwrap(store.run(mut db, None, (store.copy_env(docs), take held, first), fn(
+        mut tx, input) -> Result[(), store.Error] {
+        for i in 0u64 .. list.len(input.1) {
+            store.put(mut tx, input.0, input.2 + i, clone(input.1[i]))?
+        }
+        Ok(())
+    }))
+    if let Committed(_) = wrote {} else {
+        fail("search law: a batch did not commit")
+    }
+    loop {
+        match store.project_fold_step(mut db, "body", store.Limits(rows: 4096,
+            byte_limit: 16777216)) {
+            Ok(Idle) => break,
+            Ok(_) => {},
+            Error(_) => fail("search law: a fold step failed"),
+        }
+    }
+}
+
+fn one_term(take term: String, tf: u64, length: u64) -> Analyzed {
+    let mut terms: List[(String, u64)] = list.new()
+    list.push(mut terms, (take term, tf))
+    Analyzed(length: length, terms: take terms)
+}
+
+/// bug: a query that opens every generation's headers, postings and scores
+/// even when the heap is full and the generation's ceiling cannot reach its
+/// floor, or a ceiling that stands below a posting it bounds, so a skipped
+/// generation loses a row of the top k.
+/// oracle: brute-force BM25 over the rows' own analyses; the low
+/// generations' rows score below every row of the high one by construction.
+@test
+fn ceiling_skips_generations(clock: Clock, random: Random) -> Result[(), ()] waits {
+    let (take opened, docs, text) = open_analyzed(clock, random)
+    let mut db = take opened
+    let mut rows: List[Analyzed] = list.new()
+    for batch in 0u64 .. 16 {
+        let mut low: List[Analyzed] = list.new()
+        for i in 0u64 .. 70 {
+            let row = one_term(string.from("zeta"), 1 + (batch + i) % 2, 880 + (batch * 70 + i) %
+                41)
+            list.push(mut rows, clone(row))
+            list.push(mut low, take row)
+        }
+        fold_batch(mut db, docs, batch * 70, low)
+    }
+    let mut high: List[Analyzed] = list.new()
+    for i in 0u64 .. 8 {
+        let row = one_term(string.from("zeta"), 40 + i % 3, 12 + i)
+        list.push(mut rows, clone(row))
+        list.push(mut high, take row)
+    }
+    fold_batch(mut db, docs, 16 * 70, high)
+    let mut query: List[String] = list.new()
+    list.push(mut query, string.from("zeta"))
+    let ranking = analyzed_ranking(rows, query)
+    let ran = result.unwrap(store.run(mut db, None, store.copy_env(text), fn(mut tx, t) -> Result[(
+        List[search.Hit[u64]], List[u32]), store.Error] {
+        let hits = search.query(tx, t, "zeta", 5, search.defaults(), scoped fn(_id: u64) -> bool {
+            true
+        })?
+        Ok((take hits, search.generation_ids(tx, t)?))
+    }))
+    let Committed(take done) = take ran else {
+        fail("search ceilings: the query did not commit")
+    }
+    let (hits, ids) = view done.value
+    if list.len(ids) != 17 {
+        fail("search ceilings: the law needs seventeen live generations")
+    }
+    if !exact(hits, ranking, 5) {
+        fail("search ceilings: the top five differ from brute-force BM25")
+    }
+    for at in 0u64 .. 16 {
+        let (headers, postings, scores) = search.block_reads(text, done.reads, ids[at])
+        if headers + postings + scores != 0 {
+            fail(
+                "search ceilings: a generation below the floor read its headers, postings or scores")
+        }
+    }
+    result.unwrap(store.close(take db))
+    Ok(())
+}
+
+/// bug: a filtered query that reads a posting block's scores although no
+/// row of the block is in the filter, or scores a row outside the filter,
+/// in a generation or in the tail.
+/// oracle: brute-force BM25 over every row (statistics stay whole-corpus),
+/// restricted to the filter's keys; the blocks holding a filtered key are
+/// the keys' distinct 64-key bases, counted by the law.
+@test
+fn sparse_filter_skips_scores(clock: Clock, random: Random) -> Result[(), ()] waits {
+    let (take opened, docs, text) = open_analyzed(clock, random)
+    let mut db = take opened
+    let mut rows: List[Analyzed] = list.new()
+    let mut folded: List[Analyzed] = list.new()
+    for key in 0u64 .. 2048 {
+        let row = one_term(string.from("zeta"), 1 + key % 5, 20 + key % 13)
+        list.push(mut rows, clone(row))
+        list.push(mut folded, take row)
+    }
+    fold_batch(mut db, docs, 0, folded)
+    // Four tail rows the projector has not folded.
+    let mut tail: List[Analyzed] = list.new()
+    for key in 2048u64 .. 2052 {
+        let row = one_term(string.from("zeta"), 1 + key % 5, 20 + key % 13)
+        list.push(mut rows, clone(row))
+        list.push(mut tail, take row)
+    }
+    let wrote = result.unwrap(store.run(mut db, None, (store.copy_env(docs), take tail), fn(mut tx,
+        input) -> Result[(), store.Error] {
+        for i in 0u64 .. list.len(input.1) {
+            store.put(mut tx, input.0, 2048 + i, clone(input.1[i]))?
+        }
+        Ok(())
+    }))
+    if let Committed(_) = wrote {} else {
+        fail("search filter: the tail did not commit")
+    }
+    // 10 of 2,048 folded keys (0.5%) and one tail key.
+    let chosen: Inline[u64, 11] =[5u64, 300u64, 301u64, 777u64, 1024u64, 1500u64, 1501u64, 1502u64,
+        1999u64, 2047u64, 2049u64]
+    let mut bits = std.bitset.new(2052)
+    let mut bases: std.set.Set[u64] = std.set.new()
+    for key in chosen {
+        std.bitset.set(mut bits, key)
+        if key < 2048 {
+            let _ = std.set.insert(mut bases, key / 64)
+        }
+    }
+    let mut query: List[String] = list.new()
+    list.push(mut query, string.from("zeta"))
+    let mut restricted: List[(u64, f64)] = list.new()
+    for (key, score) in analyzed_ranking(rows, query) {
+        if std.bitset.get(bits, key) {
+            list.push(mut restricted, (key, score))
+        }
+    }
+    let held: std.bitset.BitSet = clone(bits)
+    let ran = result.unwrap(store.run(mut db, None, (store.copy_env(text), take held), fn(mut tx,
+        input) -> Result[(List[search.Hit[u64]], List[u32]), store.Error] {
+        let hits = search.query_filtered(tx, input.0, "zeta", 20, search.defaults(), Only(clone(
+            input.1)), scoped fn(key: u64) -> u64 {
+            key
+        }, scoped fn(_id: u64) -> bool {
+            true
+        })?
+        Ok((take hits, search.generation_ids(tx, input.0)?))
+    }))
+    let Committed(take done) = take ran else {
+        fail("search filter: the query did not commit")
+    }
+    let (hits, ids) = view done.value
+    if !exact(hits, restricted, 20) {
+        fail("search filter: hits differ from brute-force BM25 over the filter's rows")
+    }
+    let (_, _, scores) = search.block_reads(text, done.reads, ids[0])
+    if scores != std.set.len(bases) {
+        fail("search filter: scores were read for a block with no row in the filter")
+    }
+    result.unwrap(store.close(take db))
+    Ok(())
+}

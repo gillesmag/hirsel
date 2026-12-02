@@ -37,7 +37,7 @@ Its analyzer must use the same `stop_words` that `declare` receives, because
   changes in the same transaction as the row. The store records the
   revision of `terms`, so a changed analyzer, row codec or default rebuilds
   it at the next `Migrate`.
-- `name`, a projector over the table, with `name.mentions` recording each generation's row analyses and delete masks. Its Store posting index `name.postings` groups member keys by generation and term. For integer keys it packs up to 64 keys under one base. `name.blocks` stores the last key, count and scoring frontier at each base. `name.scores` stores each member's term frequency and token count in key order, one bitpacked entry per block (about 1.7 bytes a posting on prose, against 16 for raw words). A query reads the header before deciding whether it needs that block's keys and scores.
+- `name`, a projector over the table, with `name.mentions` recording each generation's row analyses and delete masks. Its Store posting index `name.postings` groups member keys by generation and term. For integer keys it packs up to 64 keys under one base. `name.headers` stores the last key, count and scoring frontier at each base. `name.ceilings` stores, per generation and term, the Pareto frontier of its blocks' frontiers: the few (tf, least token count) pairs that no other pair beats on both. `name.scores` stores each member's term frequency and token count in key order, one bitpacked entry per block (about 1.7 bytes a posting on prose, against 16 for raw words). A query reads the header before deciding whether it needs that block's keys and scores.
 
 The application or the runner's head steps the projector with
 `store.project_step(mut db, name, limits)` (STORE-SPEC §1.14 "Driving").
@@ -78,6 +78,14 @@ same `tx`. `allows` is asked only for rows that would enter the top `k`, so
 it may be asked fewer times than there are matches. The query returns at
 most `k` hits, best first. Missing query terms
 contribute nothing, and repeated query terms score once.
+
+`search.query_filtered(tx, s, text, k, params, filter, ordinal, allows)` ranks
+only the rows a `search.Filter` holds: `Every` row, or `Only(bits)`, the rows
+whose `ordinal(key)` is a set bit, as vector@1's prefilter. An ordinal at or
+past the bitset's length is not in the filter. Statistics stay those of the
+whole corpus. A row outside the filter is never scored or passed to `allows`,
+and a posting block with no row in the filter is passed after its keys are
+read, without reading its scores.
 
 Each term contributes
 
@@ -143,7 +151,14 @@ recording each row's membership and appending its scores at the block base.
 A merge writes the newest mention of each key into one generation.
 
 A query reads one group per distinct query term and scores the tail's rows.
-Then, over each generation oldest first, it reads the query terms'
+Then it reads each live generation's ceiling row for each query term, and
+takes the generation's ceiling: per term the greatest contribution over its
+frontier, raised by 2^-48 to cover the rounding between a frontier pair and
+the pairs it dominates, summed in query order. It visits the generations by
+ceiling, highest first, so the `k`-th score rises early; once the heap is
+full, a generation whose ceiling is below the `k`-th score, and every one
+after it, is passed without reading its headers, postings or scores. In each
+generation it visits, it reads the query terms'
 postings in windows, each ending at the least last key of the blocks the
 terms stand in (block-max, as Lucene's MaxScoreBulkScorer reads it). A
 window whose blocks' bounds, summed in query order, cannot reach the `k`-th
@@ -188,5 +203,13 @@ Each query scores every row in the unprojected tail. Projector steps move those 
   analyses, with term frequencies 1 to 10^6, token counts 1 to 10^9, ties
   and a partial last block for every term, and checks each query against a
   brute-force BM25 over those analyses, scores and key order exactly.
+- `ceiling_skips_generations` folds sixteen low-scoring generations and
+  then one high-scoring generation, and requires the top five to equal
+  brute-force BM25 with zero header, posting and score reads in the
+  sixteen low generations.
+- `sparse_filter_skips_scores` filters 2,048 projected rows and four tail
+  rows to 0.5% of their keys, requires the hits to equal brute-force BM25
+  over the filter's rows, and counts exactly one score read per 64-key
+  block holding a filtered key.
 - `packed_scores_size` projects 4,096 prose rows and requires `name.scores`
   to take at most a quarter of the raw layout's 16 bytes per posting.

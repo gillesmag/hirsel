@@ -54,3 +54,48 @@ pub fn score_bytes[K, V](tx: store.Tx, s: Text[K, V]) -> Result[u64, store.Error
     }
     Ok(total)
 }
+
+// The live generations' ids, oldest first.
+pub fn generation_ids[K, V](tx: store.Tx, s: Text[K, V]) -> Result[List[u32], store.Error] {
+    let mut ids: List[u32] = list.new()
+    for generation in store.projection_row(tx, s.projection)?.generations {
+        list.push(mut ids, generation.id)
+    }
+    Ok(take ids)
+}
+
+// Whether a read event names a key of collection `id` in generation `g`:
+// every derived key starts with the collection's 4-byte id, then the
+// generation as a big-endian u32.
+fn reads_generation(event: store.Read, id: u32, g: u32) -> bool {
+    let key = match event {
+        Point(key) => key,
+        Span(low, _) => low,
+    }
+    if list.len(key) < 8 {
+        return false
+    }
+    let table_id: u32 = list.word_be(key, 0)
+    let generation: u32 = list.word_be(key, 4)
+    table_id == id && generation == g
+}
+
+// The reads of generation `g`'s headers, postings and scores among `reads`.
+pub fn block_reads[K, V](s: Text[K, V], reads: List[store.Read], g: u32) -> (u64, u64, u64) {
+    let (_, headers) = store.table_identity(s.derived.headers)
+    let (_, postings) = store.posting_identity(s.derived.postings)
+    let (_, scores) = store.table_identity(s.derived.scores)
+    let mut counts = (0u64, 0u64, 0u64)
+    for event in reads {
+        if reads_generation(event, headers, g) {
+            counts.0 += 1
+        }
+        if reads_generation(event, postings, g) {
+            counts.1 += 1
+        }
+        if reads_generation(event, scores, g) {
+            counts.2 += 1
+        }
+    }
+    counts
+}
