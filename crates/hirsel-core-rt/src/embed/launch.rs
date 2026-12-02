@@ -879,7 +879,6 @@ fn a_place_captures_only_the_dialer_its_own_execution_opens() {
 }
 
 #[test]
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
     use hirsel_rt_kernel::units::{self, HostCall};
     use std::sync::atomic::AtomicUsize;
@@ -890,6 +889,8 @@ fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
         return;
     }
     static COMPLETED: AtomicUsize = AtomicUsize::new(0);
+    static STACK: AtomicUsize = AtomicUsize::new(0);
+    static POLLER: Mutex<Option<std::sync::Weak<hirsel_core_net::Poller>>> = Mutex::new(None);
     unsafe extern "C" fn entry(
         _: *mut hirsel_rt_kernel::Context,
         config: *const Config,
@@ -897,6 +898,10 @@ fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
     ) -> u8 {
         let (ready, parked) = std::sync::mpsc::channel();
         units::spawn_language_job(units::one_turn(move || {
+            let stack_byte = 0u8;
+            STACK.store((&raw const stack_byte).addr(), Ordering::Release);
+            let mut sockets = hirsel_core_net::Sockets::default();
+            *POLLER.lock().unwrap() = Some(Arc::downgrade(&sockets.poller().unwrap()));
             let name = units::off_slot(HostCall::PeerWait, || {
                 std::thread::current().name().unwrap().to_owned()
             });
@@ -925,7 +930,7 @@ fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
 
     let program = EmbedProgram {
         manifest: b"",
-        target: "x86_64-unknown-linux-gnu",
+        target: hirsel_rt_host::host::HOST_TARGET.triple(),
         root_limit: 64 << 20,
         parameters: &[],
         parameter_names: &[],
@@ -961,7 +966,22 @@ fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
         let pool_owner = Arc::downgrade(&pool);
         let memory_owner = Arc::downgrade(&pool.memory);
         drop((parked, pool, client));
+        let page_bytes = hirsel_rt_kernel::extent::page_bytes();
+        let stack_page = STACK.load(Ordering::Acquire) / page_bytes * page_bytes;
+        let mapped = || {
+            // SAFETY: mincore queries this page address without dereferencing it.
+            unsafe { libc::mincore(stack_page as *mut _, page_bytes, &mut 0) }
+        };
+        assert_eq!(mapped(), 0);
+        let poller = POLLER.lock().unwrap().take().unwrap();
+        assert!(poller.upgrade().is_some());
         place.force_stop_and_join();
+        assert!(poller.upgrade().is_none());
+        assert_eq!(mapped(), -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ENOMEM)
+        );
         assert_eq!(COMPLETED.load(Ordering::Acquire), generation);
         assert!(pool_owner.upgrade().is_none());
         assert!(memory_owner.upgrade().is_none());
