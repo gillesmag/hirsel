@@ -17,6 +17,8 @@ use ring::{
 use sec1::{EcParameters, EcPrivateKey};
 use zeroize::Zeroizing;
 
+mod certificate;
+
 pub const PUBLIC_LEN: usize = 65;
 pub const DOCUMENT_LEN: usize = 138;
 const CURVE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");

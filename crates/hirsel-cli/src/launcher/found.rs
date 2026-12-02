@@ -1,19 +1,24 @@
 //! First start publishes a complete identity before opening the controller Store.
 use crate::operator_cli::installed;
+use hirsel_core_net::p256_key::{self, HostSigner};
 use ring::signature::{Ed25519KeyPair, KeyPair};
-use std::fs::{self, File};
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     above_launch_slots,
     ready::{Readiness, Watch},
     spawn, wait_pid,
 };
+
+#[cfg(test)]
+mod laws;
 
 type Error = Box<dyn std::error::Error>;
 
@@ -33,54 +38,39 @@ fn identity(state: &Path) -> Result<(), Error> {
     }
     let tmp = tempfile::Builder::new()
         .prefix(".identity-")
+        .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(state)?;
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
-    let run = |args: &[&str]| -> Result<(), Error> {
-        let output = Command::new("/usr/bin/openssl")
-            .args(args)
-            .current_dir(tmp.path())
-            .output()?;
-        if !output.status.success() {
-            return Err(format!(
-                "cannot generate the Fleet identity: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .into());
-        }
-        Ok(())
-    };
-    run(&[
-        "req",
-        "-x509",
-        "-newkey",
-        "ec",
-        "-pkeyopt",
-        "ec_paramgen_curve:P-256",
-        "-noenc",
-        "-keyout",
-        "key.pem",
-        "-outform",
-        "DER",
-        "-out",
-        "cert.der",
-        "-days",
-        "3650",
-        "-subj",
-        "/CN=hirsel",
-    ])?;
-    run(&[
-        "pkcs8", "-topk8", "-nocrypt", "-in", "key.pem", "-outform", "DER", "-out", "key.der",
-    ])?;
-    fs::remove_file(tmp.path().join("key.pem"))?;
+    let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    const CERT_SECONDS: u64 = 3650 * 24 * 60 * 60;
+    let end = start
+        .checked_add(CERT_SECONDS)
+        .ok_or("Fleet certificate validity overflow")?;
+    let p256 = p256_key::generate_host(&mut [0; p256_key::PUBLIC_LEN])
+        .map_err(|error| format!("generating Fleet P-256 key failed: {error:?}"))?;
+    let tls_key = HostSigner::load(&p256[..])
+        .map_err(|error| format!("loading new Fleet P-256 key failed: {error:?}"))?;
+    let cert = tls_key
+        .self_signed_certificate("hirsel", start, end)
+        .map_err(|error| format!("issuing Fleet certificate failed: {error:?}"))?;
     let document = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
         .map_err(|_| "generating Fleet assignment key failed")?;
     let pair =
         Ed25519KeyPair::from_pkcs8(document.as_ref()).map_err(|_| "cannot load new Fleet key")?;
-    fs::write(tmp.path().join("assign.der"), document.as_ref())?;
-    fs::write(tmp.path().join("assign.pub"), pair.public_key().as_ref())?;
-    for key in keys {
-        let file = File::open(tmp.path().join(key))?;
+    let data = [
+        &p256[..],
+        cert.as_slice(),
+        document.as_ref(),
+        pair.public_key().as_ref(),
+    ];
+    for (name, bytes) in keys.into_iter().zip(data) {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(tmp.path().join(name))?;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.write_all(bytes)?;
         file.sync_all()?;
     }
     File::open(tmp.path())?.sync_all()?;
