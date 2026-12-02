@@ -167,7 +167,7 @@ pub type Error: shareable + cross =
     | ExportDirectory
     | Fenced(u64)                  // another holder's bytes are in the head; the value is this holder's epoch. Whether an outstanding group applied is unknown until the next claim (§12.3)
     | Lost                         // open's claim lost: another claimant won, a genesis race was lost, or [`store.claim_ms`](../../../docs/operator-settings.md#store-claim-ms) ran out (§12.3)
-    | Superseded(Claim, Option[Origin])   // the head's pair and the ORIGIN of that same head; None only at a genesis head (§12.3)
+    | Superseded(Claim, Option[Shared[Origin]])   // the head's pair and the ORIGIN of that same head; None only at a genesis head (§12.3). Shared: a rare refusal must not widen every Store Result
     | Undecided                    // a head write's outcome stayed unknown after the Q5 rule; the claim is dead and only a later claim decides (§12.3)
     | Declared(String)             // the grant's level declaration differs from the store's at this level name; nothing written (§12.1, §12.4)
     | NotCurrent(u64)              // `opening.activation` differs from the head's; the value is the head's (§12.1)

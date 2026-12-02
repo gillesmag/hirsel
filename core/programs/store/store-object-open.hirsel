@@ -68,7 +68,7 @@ fn history_check_claim_auth(options: BucketChoice, head: history.HistoryHead) ->
 fn history_superseded_head(head: history.HistoryHead) -> Result[Error, Error] {
     let actual = claim_from_pair(head.pair)?
     let origin = match head.origin {
-        Some(o) => Some(origin_from_history(o)?),
+        Some(o) => Some(shared.new(origin_from_history(o)?)),
         None => None,
     }
     Ok(Superseded(take actual, take origin))

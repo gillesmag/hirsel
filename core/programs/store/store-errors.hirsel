@@ -47,7 +47,7 @@ pub type Error: shareable + cross =
     | ExportDirectory
     | Fenced(u64)
     | Lost
-    | Superseded(Claim, Option[Origin])
+    | Superseded(Claim, Option[Shared[Origin]])
     | Undecided
     | Declared(String)
     | NotCurrent(u64)

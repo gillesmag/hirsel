@@ -68,7 +68,7 @@ pub type Failure: shareable + cross =
     | ExportDirectory
     | Fenced(u64)
     | Lost
-    | Superseded(ClaimRep, Option[OriginRep])
+    | Superseded(ClaimRep, Option[Shared[OriginRep]])
     | Undecided
     | Declared(String)
     | NotCurrent(u64)

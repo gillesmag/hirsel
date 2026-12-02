@@ -1,6 +1,14 @@
 // Laws for universal ClaimAuth, 49-byte ORIGIN head frame (0x00E0),
 // Superseded refusal, attempt-vs-holder safety, and 1-GET HeadView settlement
 // (STORE-SPEC §12.3, §12.11.5, §12.11.6).
+// The ORIGIN a Superseded refusal carries, read out for comparison with origin_of.
+fn superseded_origin(origin: Option[Shared[Origin]]) -> Option[Origin] {
+    match origin {
+        Some(o) => Some(clone(o)),
+        None => None,
+    }
+}
+
 fn claim_law_attempt(tag: u8) -> Bytes {
     let mut out: Bytes = list.with_capacity(16)
     for i in 0u64 .. 16 {
@@ -134,7 +142,7 @@ fn race_a_delayed_move_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) ->
             if actual != pair_c {
                 fail("race (a): Superseded did not name C's pair")
             }
-            if origin != origin_of(c_db)? {
+            if superseded_origin(origin) != origin_of(c_db)? {
                 fail("race (a): Superseded did not carry the ORIGIN of C's head")
             }
         },
@@ -198,7 +206,7 @@ fn race_b_local_restart_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -
             if actual != pair_b {
                 fail("race (b): local restart Superseded did not name B's pair")
             }
-            if origin != origin_of(b)? {
+            if superseded_origin(origin) != origin_of(b)? {
                 fail("race (b): local restart Superseded did not carry the ORIGIN of B's head")
             }
         },

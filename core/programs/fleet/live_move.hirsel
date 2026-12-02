@@ -283,7 +283,10 @@ fn take_over(mut w: Worker, clock: Clock, random: Random, place: u64,
     auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[Takeover, MoveError] waits {
     let mut db = match open_place(w, place, clock, random, false, Some(head_auth(auth))) {
         Ok(take opened) => take opened,
-        Error(Superseded(take actual, take origin)) => return Ok(Refused(take actual, take origin)),
+        Error(Superseded(take actual, take origin)) => return Ok(Refused(take actual, match origin {
+            Some(o) => Some(clone(o)),
+            None => None,
+        })),
         Error(_) => return Ok(Unopened),
     }
     let part = place_schema(mut db)?

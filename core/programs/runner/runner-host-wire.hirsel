@@ -21,7 +21,10 @@ pub type InstallRefusal: codec + send =
 
 fn open_deposed(problem: StartError) -> Option[(store.Claim, Option[store.Origin])] {
     match problem {
-        Open(Store(Superseded(actual, origin))) => Some((clone(actual), clone(origin))),
+        Open(Store(Superseded(actual, origin))) => Some((clone(actual), match origin {
+            Some(o) => Some(clone(o)),
+            None => None,
+        })),
         _ => None,
     }
 }

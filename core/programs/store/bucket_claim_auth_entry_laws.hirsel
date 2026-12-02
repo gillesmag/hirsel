@@ -148,7 +148,7 @@ fn deposed_attached_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Re
             if actual != pair_b {
                 fail("race (b): A's retry did not name B's pair")
             }
-            if origin != origin_of(b)? {
+            if superseded_origin(origin) != origin_of(b)? {
                 fail("race (b): A's retry did not carry the ORIGIN of B's head")
             }
         },

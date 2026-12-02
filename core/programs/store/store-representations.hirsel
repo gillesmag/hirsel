@@ -121,7 +121,7 @@ fn failure_to_rep(take value: Error) -> types.Failure {
         Lost => Lost,
         Superseded(take item, take origin) => Superseded(claim_to_rep(take item),
             match take origin {
-            Some(take o) => Some(origin_to_rep(take o)),
+            Some(o) => Some(shared.new(origin_to_rep(clone(o)))),
             None => None,
         }),
         Undecided => Undecided,
@@ -182,7 +182,7 @@ fn failure_from_rep(take value: types.Failure) -> Error {
         Lost => Lost,
         Superseded(take item, take origin) => Superseded(claim_from_rep(take item),
             match take origin {
-            Some(take o) => Some(origin_from_rep(take o)),
+            Some(o) => Some(shared.new(origin_from_rep(clone(o)))),
             None => None,
         }),
         Undecided => Undecided,

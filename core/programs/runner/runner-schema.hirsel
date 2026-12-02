@@ -446,14 +446,18 @@ fn operate_install[G: send, H: shareable + inert + send, S: send](take head: Res
 fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartError] {
     // A failed durability barrier or close can leave the activation on disk.
     // Let a recovery open decide it if we reached the cut without proof.
-    if let Error(Open(Store(Superseded(actual, origin)))) = result {
+    if let Error(Open(Store(Superseded(actual, held)))) = result {
+        let origin: Option[store.Origin] = match held {
+            Some(o) => Some(clone(o)),
+            None => None,
+        }
         let codec: std.codec.Codec[HostReply] = std.codec.of()
         let mut out: Bytes = list.new()
         if let Ok(()) = std.codec.encode(codec, mut out, PlaceDeposed(actual.epoch, clone(
             actual.holder), clone(origin))) {
             let _ = launch_emit(out)
         }
-        return Ok(Deposed(clone(actual), clone(origin)))
+        return Ok(Deposed(clone(actual), take origin))
     }
     let reply: Option[HostReply] = match result {
         Error(Open(InstallUncertain(_))) => None,
