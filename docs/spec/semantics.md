@@ -443,6 +443,9 @@ value's bytes are its `R`'s bytes. The body of `to` consists of one expression,
 `view x.field`, where `x` is its argument. A field path may include nested record
 fields and tuple components. SEM-10 refuses other bodies when checking the projection.
 This check reads the projection's own body and the type declaration that names it.
+A checked encoder may apply this projection to a field or borrowed input and pass the
+result to a fragment writer. The encoder reads the declaration that names the projection
+and the function's signature. The projection's own check establishes its body restriction.
 Decoding decodes an `R` under R's contract (below), then
 calls `from` once; on an `Error` it drops the error and returns `Value(i)`, `i` being where
 the `R` began. The schema is the type's definition path ([PROG-1](programs.md#prog-1-packages))

@@ -5,10 +5,11 @@ mod walk;
 
 impl Cx<'_, '_, '_> {
     pub(in crate::body) fn is_codec_projection(&self, f: usize) -> bool {
-        let [parameter] = self.fd.params.as_slice() else {
+        let function = &self.p.fns[f];
+        let [parameter] = function.params.as_slice() else {
             return false;
         };
-        if self.fd.anchors != [0] || parameter.mode != Mode::View {
+        if function.anchors != [0] || parameter.mode != Mode::View {
             return false;
         }
         let TyKind::Adt(d, _) = self.t.kind(parameter.ty) else {
@@ -18,7 +19,7 @@ impl Cx<'_, '_, '_> {
         let Some(via) = owner.codec().and_then(|c| c.via.as_ref()) else {
             return false;
         };
-        if owner.path.0.package != self.fd.path.0.package || owner.at.module != self.at.module {
+        if owner.at.module != function.at.module {
             return false;
         }
         let to = self.p.item(owner.at).tree.children(via.node)[1];

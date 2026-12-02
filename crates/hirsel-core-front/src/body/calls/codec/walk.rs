@@ -170,7 +170,7 @@ impl Cx<'_, '_, '_> {
             let c = self.kids(n);
             if let Some(f) = self.named_callee(c[0]) {
                 let p = &self.p.fns[f].path;
-                if self.p.fns[f].codec_value {
+                if self.p.fns[f].codec_value || self.is_codec_projection(f) {
                     for &arg in &c[1..] {
                         self.walk_argument(arg)?;
                     }
