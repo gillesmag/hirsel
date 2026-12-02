@@ -1,0 +1,189 @@
+// A hot client's stream: one 1024-byte message in nine fragments, then batches of
+// small messages until the law stops it or the socket fails.
+fn cold_law_flood(take job: (WriteHalf, Receiver[()])) waits {
+    let (take sink, take stop) = take job
+    let mut writer = take sink
+    let mut large: Bytes = list.new()
+    let mut first: Bytes = list.with_capacity(124u64)
+    list.append(mut first, b"\x02\x00\x00\x00")
+    for _ in 0u64 .. 120u64 {
+        list.push(mut first, 7u8)
+    }
+    list.append(mut large, framed_law_frame(2u8, first))
+    let mut middle: Bytes = list.with_capacity(125u64)
+    for _ in 0u64 .. 125u64 {
+        list.push(mut middle, 7u8)
+    }
+    for _ in 0u64 .. 7u64 {
+        list.append(mut large, framed_law_frame(0u8, middle))
+    }
+    list.append(mut large, framed_law_frame(128u8, list.slice(middle, 0u64, 25u64)))
+    if let Error(_) = host.send_pair(mut writer, large, b"", Never) {
+        return
+    }
+    let mut batch: Bytes = list.new()
+    for _ in 0u64 .. 64u64 {
+        list.append(mut batch, framed_law_frame(130u8, b"\x02\x00\x00\x00good"))
+    }
+    loop {
+        match channel.try_receive(stop) {
+            Error(Empty) => {},
+            _ => return,
+        }
+        if let Error(_) = host.send_pair(mut writer, batch, b"", Never) {
+            return
+        }
+    }
+}
+
+const COLD_LAW_LEAD: u64 = 4096u64
+
+// A hot message is 14 bytes on the wire. The reactor's receive ring holds 256
+// buffers of 4096 bytes and hands a starved socket the next buffer given back,
+// so a cold message waits behind at most two rings of hot bytes and the Front's
+// queues toward the Place: a bound in hot publications, however long the hot
+// stream runs.
+const COLD_LAW_BOUND: u64 = 2u64 * 256u64 * 4096u64 / 14u64 + 16384u64
+
+// The Place's reader: what the Front sends, with the hot session's messages counted.
+type ColdLawSeen: send = HotMessages(u64) | ColdMessage | FrontEnded
+
+fn cold_law_place(take job: (FrontInput, u64, u64, Sender[ColdLawSeen])) waits {
+    let (take source, hot, cold, take seen) = take job
+    let mut input = take source
+    while let Some(take frame) = next_front_frame(mut input, 4096u64) {
+        let Some(Messages(take spans, _)) = decode_front_input(frame) else {
+            continue
+        }
+        let mut hot_count = 0u64
+        let mut cold_count = 0u64
+        for (session, _) in spans {
+            if session == hot {
+                hot_count += 1u64
+            } else if session == cold {
+                cold_count += 1u64
+            }
+        }
+        if hot_count > 0u64 {
+            if let Error(_) = channel.send(seen, HotMessages(hot_count)) {
+                return
+            }
+        }
+        if cold_count > 0u64 {
+            if let Error(_) = channel.send(seen, ColdMessage) {
+                return
+            }
+        }
+    }
+    let _ = channel.send(seen, FrontEnded)
+}
+
+// The closed client never answers the Place's Close: the ms from the Close to the
+// Front ending its connection, or None when it is still open after five seconds.
+fn cold_law_closed(take job: (ReadHalf, Clock, u64, Sender[Option[u64]])) waits {
+    let (take source, clock, from, take done) = take job
+    let mut reader = take source
+    let mut close: Bytes = list.with_capacity(4u64)
+    let until = At(clock, from + 5000000000u64)
+    if !read_exact(mut reader, mut close, 4u64, until) || close != b"\x88\x02\x0f\xa0" {
+        let _ = channel.send(done, None)
+        return
+    }
+    let mut rest: Bytes = list.with_capacity(16u64)
+    let ended = match host.recv_bounded(mut reader, mut rest, 16u64, until) {
+        Ok(0u64) => Some((host.mono_ns(clock) - from) / 1000000u64),
+        Error(TimedOut) => None,
+        _ => Some((host.mono_ns(clock) - from) / 1000000u64),
+    }
+    let _ = channel.send(done, ended)
+}
+
+// Law 7 at the Front (rider 01.4): beside a hot session streaming small messages
+// and one maximum-size fragmented message, a cold session's message and a due
+// close deadline both make progress. The cold message reaches the Place within a
+// bound fixed by the Front's queues, not by the hot backlog, and the close wait
+// of a client that never answers ends on time.
+@test
+fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(n: Net, c: Clock, tasks: Tasks) ->
+    Result[(), u64] waits {
+    let mut law = framed_law(n, c, tasks)
+    let (hot, _, take hot_sink) = framed_law_client(mut law, n)
+    let (cold, _, take cold_sink) = framed_law_client(mut law, n)
+    let (closed, take closed_source, take closed_sink) = framed_law_client(mut law, n)
+    let FramedLaw(input: take input, output: take output, group: take group, ..) = take law
+    let mut sink = take output
+    let place_send = fn(mut to: FrontOutput, take msg: FrontOut) waits {
+        let data = option.unwrap(encode_front_output(msg))
+        if !write_front_frame(mut to, data, 4096u64) {
+            fail("the Front left")
+        }
+    }
+    let (seen_to, seen): (Sender[ColdLawSeen], Receiver[ColdLawSeen]) = channel.new(64u64)
+    let place = task.spawn(tasks, bytes 131072u64, (take input, hot, cold, take seen_to),
+        cold_law_place)
+    place_send(mut sink, Credit(hot, 1099511627776u64))
+    let (stop_to, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let flood = task.spawn(tasks, bytes 65536u64, (take hot_sink, take stop), cold_law_flood)
+    // The flood is under way: the Front has published thousands of hot messages.
+    let mut hot_seen = 0u64
+    while hot_seen < COLD_LAW_LEAD {
+        match channel.receive(seen) {
+            Ok(HotMessages(count)) => {
+                hot_seen += count
+            },
+            _ => return Error(1u64),
+        }
+    }
+    let (done_to, done): (Sender[Option[u64]], Receiver[Option[u64]]) = channel.new(1u64)
+    let watch = task.spawn(tasks, bytes 65536u64, (take closed_source, c, host.mono_ns(c),
+        take done_to), cold_law_closed)
+    place_send(mut sink, Close(closed, 4000u16))
+    place_send(mut sink, Credit(cold, 1u64))
+    let mut cold_writer = take cold_sink
+    result.unwrap(host.send_pair(mut cold_writer, framed_law_frame(130u8, b"\x02\x00\x00\x00cold"),
+        b"", Never))
+    let sent_at = hot_seen
+    let mut cold_at: Option[u64] = None
+    let mut closed_after: Option[Option[u64]] = None
+    while none(cold_at) || none(closed_after) {
+        match channel.receive_until(seen, At(c, host.mono_ns(c) + 10000000u64)) {
+            Ok(HotMessages(count)) => {
+                hot_seen += count
+            },
+            Ok(ColdMessage) => {
+                cold_at = Some(hot_seen)
+            },
+            Ok(FrontEnded) => return Error(2u64),
+            Error(Empty) => {},
+            Error(_) => return Error(3u64),
+        }
+        if none(cold_at) && hot_seen - sent_at > COLD_LAW_BOUND {
+            break
+        }
+        if none(closed_after) {
+            if let Ok(ended) = channel.try_receive(done) {
+                closed_after = Some(ended)
+            }
+        }
+    }
+    let _ = channel.send(stop_to, ())
+    let _ = task.cancel_join(take flood)
+    let _ = task.cancel_join(take watch)
+    let _ = task.cancel_join(take place)
+    let _ = task.cancel_join(take group)
+    let _ = take closed_sink
+    // A Front that took only from the busy socket would never publish the cold
+    // message while the flood runs.
+    let Some(arrived) = cold_at else {
+        return Error(4u64)
+    }
+    if arrived - sent_at > COLD_LAW_BOUND {
+        return Error(5u64)
+    }
+    // The close wait is 1000 ms; the deadline is late by less than one more second.
+    match closed_after {
+        Some(Some(ms)) if ms >= 1000u64 && ms < 2000u64 => Ok(()),
+        Some(Some(_)) => Error(6u64),
+        _ => Error(7u64),
+    }
+}
