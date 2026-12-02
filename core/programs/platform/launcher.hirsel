@@ -484,6 +484,8 @@ pub type Event: codec + send =
     | JournalEnded(u64, End)
     | PublishAdmitted(Attempt, Bytes, Summary, List[Bytes])
     | PublishAssembled(Attempt, Bytes, u64, u64, Bytes)
+    // The Telemetry Unit exited 64. Hello replays the incident after Inventory.
+    | TelemetryRefusedSettings
 
 pub fn role_of(m: Mode) -> Role noalloc {
     match m {

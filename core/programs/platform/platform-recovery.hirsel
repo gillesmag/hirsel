@@ -30,6 +30,24 @@ fn activation_key() -> std.codec.Key[(u64, u64)] {
         activation_schema))
 }
 
+fn launched(mut h: Host, c: launcher.Child) {
+    let Serving(gen) = c.role else {
+        return
+    }
+    let name = string.from(c.group.name)
+    let v = vol_read(h, name)
+    let Vol(run: take running, ..) = take v
+    let Some(r) = take running else {
+        return
+    }
+    if r.gen != gen {
+        return
+    }
+    if let Requested = r.phase {
+        set_run(mut h, name, Some(Run(gen: gen, phase: Started, selected: clone(r.selected))))
+    }
+}
+
 fn status_text(s: launcher.Status) -> String {
     let mut out = string.new()
     match s {

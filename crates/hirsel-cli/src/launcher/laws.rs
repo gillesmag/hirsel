@@ -658,6 +658,7 @@ include!("collection_laws.rs");
 
 include!("child_mode_law.rs");
 include!("front_law.rs");
+include!("telemetry_law.rs");
 
 include!("../host/linux/cgroup_law.rs");
 

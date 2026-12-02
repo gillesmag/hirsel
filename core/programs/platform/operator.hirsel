@@ -301,6 +301,7 @@ pub type Ask: codec + send =
     | StackStatusAsk(Bytes)
     | StackDecideAsk(Bytes, List[StackApproval])
     | StackJobResultAsk(Bytes, Bytes, StackSelection, StackJobResult)
+    | LauncherIncidentAsk
 
 // Place slots a move of `group` holds on this node at `generation` (§14.12.3).
 pub type NodeReservation: codec + send {
@@ -622,6 +623,9 @@ pub type Phase: codec + send =
     | RetiredPhase
     | AwaitStorePhase(Report)
 
+// The launcher retains this report for its lifetime.
+pub type LauncherIncident: codec + send = TelemetryRefusedSettings()
+
 // One host reply. Tags: 0 State, 1 Need, 2 Display, 3 Pin, 4 Error, 5 GroupInfo, 6 Part,
 // 7 Backup, 8 BackupOffline, …, 17 Snapshot.
 pub type Answer: codec + send =
@@ -657,6 +661,7 @@ pub type Answer: codec + send =
     | DeskAnswer(launcher.Group, u64, Bytes)
     | StackSavedAnswer(Bytes)
     | StackStatusAnswer(Bytes, bool, List[StackReceipt])
+    | LauncherIncidentAnswer(Option[LauncherIncident])
 
 pub fn terminal(p: Phase) -> bool {
     match p {

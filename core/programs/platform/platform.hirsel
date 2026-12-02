@@ -372,6 +372,7 @@ pub opaque type Host {
     observed_ms: u64,
     observed_mono_ns: u64,
     event_sequence: u64,
+    launcher_incident: Option[operator.LauncherIncident],
     events: List[operator.LifecycleEvent],
     collecting: Collecting,
     // The operator connection that owns each attached request, the phase last sent to it,
@@ -485,11 +486,12 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
     let mut h = Host(db: take db, random: random, policy: clone(first), t: take t, vol: map.new(),
         queue: list.new(), probes: 0u64, due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false,
         clock_s: 0u64, observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64,
-        events: take events, collecting: Unfenced, owners: map.new(), shown: map.new(),
-        outbox: list.new(), later: list.new(), unsynced: None, failed: false, next_backup: 1u64,
-        desks: map.new(), next_desk: 1u64, publishes: list.new(), upgrades: map.new(),
-        next_publish: 1u64, toolchain: list.new(), node: NodeRow(enrolled: None, incarnation: 0u64),
-        link: link_idle(), routes_sent: None, journal: journal_idle())
+        launcher_incident: None, events: take events, collecting: Unfenced, owners: map.new(),
+        shown: map.new(), outbox: list.new(), later: list.new(), unsynced: None, failed: false,
+        next_backup: 1u64, desks: map.new(), next_desk: 1u64, publishes: list.new(),
+        upgrades: map.new(), next_publish: 1u64, toolchain: list.new(), node: NodeRow(
+        enrolled: None, incarnation: 0u64), link: link_idle(), routes_sent: None,
+        journal: journal_idle())
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?
@@ -1531,24 +1533,6 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
     }
 }
 
-fn launched(mut h: Host, c: launcher.Child) {
-    let Serving(gen) = c.role else {
-        return
-    }
-    let name = string.from(c.group.name)
-    let v = vol_read(h, name)
-    let Vol(run: take running, ..) = take v
-    let Some(r) = take running else {
-        return
-    }
-    if r.gen != gen {
-        return
-    }
-    if let Requested = r.phase {
-        set_run(mut h, name, Some(Run(gen: gen, phase: Started, selected: clone(r.selected))))
-    }
-}
-
 // Applies one launcher event in stream order, and returns the requests it decided.
 pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
@@ -1604,6 +1588,9 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             take child)),
         JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),
+        TelemetryRefusedSettings => {
+            h.launcher_incident = Some(TelemetryRefusedSettings)
+        },
     }
     notify(mut h)
     notify_upgrades(mut h, mut out)

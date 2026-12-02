@@ -1795,6 +1795,7 @@ answered `Error(Protocol)` and closes only that exchange.
 | 22 Snapshot(group) | Take the catalog snapshot of the group's store at its Ready serving place's head (STORE-SPEC §1.2 "The catalog snapshot"). It holds the group's backup slot: a deploy or backup in flight is `Error(Busy)`, and a cold group is `Error(Conflict)` naming its store directory. |
 | 24 Desk(group, incarnation, pin, frame) | One Store desk read frame for the group's served store ([RUNNER-SPEC §14.13](../../core/programs/runner/RUNNER-SPEC.md#1413-the-host-desk-service)). `incarnation` is optional, `pin` is 0 to pin the head or a pin an earlier answer gave, and `frame` is a `std.desk_frame` request body. It takes no slot: a deploy or backup in flight is `Error(Busy)`, a cold group `Error(Conflict)` naming its store directory, another incarnation `Error(UnknownGroup)`. |
 | 25 TapeCapture(group, incarnation, durationMs) | Checks the selected group and optional incarnation. Zero duration returns `Error(Invalid)`. The current Runner answers `Error(CaptureUnsupported)` (class 15) because a recording starts with the serving process. The request creates no pin, starts no generation and changes no recording setting. |
+| 30 LauncherIncident | Returns the launcher incident known to the host. Does no work. |
 
 | Host → operator | Payload and rule |
 |---|---|
@@ -1807,6 +1808,7 @@ answered `Error(Protocol)` and closes only that exchange.
 | 6 Part(total, offset, bytes) | One in-order chunk of an encoded reply larger than one frame, from offset zero, contiguous, ending exactly at total. |
 | 17 Snapshot(G, bytes) | The codec bytes of the group's `store.CatalogSnapshot`, taken by its serving place: the host sends it `HostSnapshot` (runner `HostCommand` tag 8) and relays its `PlaceSnapshot(bytes)` (`HostReply` tag 15). |
 | 18 Desk(G, pin, reply) | The pin the frame was answered at (0 when it was refused without one) and the `std.desk_frame` reply body, from the group's serving place: the host sends it `HostDesk(ask, asker, pin, frame)` (runner `HostCommand` tag 9) with asker `DeskOperator` and relays its `PlaceDesk(ask, pin, reply, note)` (`HostReply` tag 16). |
+| 21 LauncherIncident(incident) | An `Option[LauncherIncident]`. Incident tag 0 is `TelemetryRefusedSettings`, a Telemetry Unit exit with status 64. |
 
 A report is (fetchNs, assembleNs, pause, preview): two `Option[u64]`, a pause (0 NotStarted,
 1 AwaitWrite, 2 Measured(ns), 3 MeasurementLost, 4 StartFailed(detail)) and the deploy's
@@ -3397,9 +3399,6 @@ apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux
 
 ### The Telemetry Unit
 
-**Status.** Ruled on 2026-12-01 and built. Still open: the launcher writes a Unit that
-ended 64 to its standard error, not yet to the operator socket.
-
 A host whose `host.telemetry.endpoint` is assigned runs one Telemetry Unit: the
 toolchain's `telemetry` package, run by the launcher as a dedicated process and
 supervised apart from the catalog host, like the ingress. It is no group and no Place, it
@@ -3524,9 +3523,12 @@ carries the attribute `process`, the region's transfer.
 **Restart.** The launcher watches the Unit's pidfd and starts it again as it does the
 ingress. Regions, with their rings and cumulative cells, stay as they are across the
 restart, and the launcher transfers every live region again under new transfer numbers.
-A Unit that ends 64 (refused settings) is not started again; the launcher reports it on
-the operator socket and the host keeps serving. While no Unit runs, the rings fill and
-drop, and each drop is counted.
+A Unit that exits 64 has refused its settings. The launcher stops restarting it and
+sends `TelemetryRefusedSettings` (launcher event tag 28) to the catalog host on the
+control session. The launcher retains the incident and sends it again after `Inventory`
+on each `Hello`. The host keeps serving and reports the incident in its reply to
+`LauncherIncident` on the operator socket. While no Unit runs, the rings fill and drop,
+and each drop is counted.
 
 **Settings.** All are `host.telemetry` fields of `host_v1.Host`, bound by the launcher at
 host start. Every default is policy.

@@ -161,6 +161,10 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             let observed = lifecycle_page(h, group, after)
             answer_observation(mut h, conn, take observed)
         },
+        LauncherIncidentAsk => {
+            let incident = h.launcher_incident
+            say(mut h, conn, LauncherIncidentAnswer(incident), true)
+        },
         HistoricalAsk(name, incarnation, activation) => {
             let observed = historical(h, name, incarnation, activation)
             answer_observation(mut h, conn, take observed)

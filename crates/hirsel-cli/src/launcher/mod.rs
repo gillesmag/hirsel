@@ -645,6 +645,13 @@ impl<I: Images> Launcher<I> {
         let (children, cold, replayed) = self.supervisor.inventory_for_hello();
         let cutovers = self.cutovers.held();
         self.emit(Event::Inventory(children, cold, cutovers));
+        if self
+            .telemetry
+            .as_ref()
+            .is_some_and(telemetry::Unit::refused_settings)
+        {
+            self.emit(Event::TelemetryRefusedSettings);
+        }
         for (child, reply) in replayed {
             self.session.emit(Event::Placed(child, reply));
         }
@@ -812,8 +819,10 @@ impl<I: Images> Launcher<I> {
         let mut notices = Vec::new();
         self.supervisor.step(&self.poll, events, &mut notices)?;
         self.apply_notices(notices);
-        if let Some(unit) = &mut self.telemetry {
-            unit.turn(&self.poll, events)?;
+        if let Some(unit) = &mut self.telemetry
+            && let Some(event) = unit.turn(&self.poll, events)?
+        {
+            self.session.emit(event);
         }
         let ended = self.link.turn(events);
         self.session.extend(ended);

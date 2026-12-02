@@ -222,6 +222,20 @@ def build_driver(destination, inputs):
          checked / "store-retain-work", destination / "store-retain"],
         check=True, env=dict(env, HIRSEL_JOBS="1"),
     )
+    with tempfile.TemporaryDirectory(prefix="hirsel-ci-platform-host-") as scratch:
+        work = Path(scratch)
+        install = work / "install"
+        runtime = inputs / f"{DRIVER_RUNTIMES['HIRSEL_CORE_RT_ARCHIVE']}.a"
+        helper_env = dict(env, HIRSEL_JOBS="1", HIRSEL_CORE_RT_ARCHIVE=str(runtime),
+                          HIRSEL_LINK_KIT=str(kit))
+        place_test_install(compiler, inputs, install, helper_env)
+        subprocess.run(
+            ["python3", ROOT / "tools/toolchain-dist/toolchain_programs.py", "helper",
+             ROOT / "tools/toolchain-dist/product.hcfg", install,
+             ROOT / "core/programs/platform", work / "build", "platform_main",
+             destination / "platform-host"],
+            check=True, env=helper_env,
+        )
 
 
 def seed_dev_cache(compiler, cache, env):
@@ -329,6 +343,7 @@ def run_driver(source, inputs, shard=0, shards=1):
                HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE=str(scripted_record),
                HIRSEL_STORE_RETAIN=str((source / "store-retain").resolve(strict=True)),
                HIRSEL_PLACE_TEST_NODE=node,
+               HIRSEL_PLACE_TEST_HOST=str((source / "platform-host").resolve(strict=True)),
                HIRSEL_PLACE_TEST_PACKAGES=str((inputs / "place-packages").resolve(strict=True)))
     for variable, name in DRIVER_RUNTIMES.items():
         env[variable] = str((inputs / f"{name}.a").resolve(strict=True))

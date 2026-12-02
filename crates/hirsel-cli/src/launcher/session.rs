@@ -333,6 +333,8 @@ pub(crate) enum Event {
     LinkEnded(u64, End),
     PublishAdmitted(Attempt, Vec<u8>, Summary, Vec<[u8; 32]>),
     PublishAssembled(Attempt, Vec<u8>, u64, u64, Vec<u8>),
+    /// The Telemetry Unit exited 64 and will not be restarted.
+    TelemetryRefusedSettings,
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -975,6 +977,7 @@ session_wire!(Event, "event tag", w, r;
     27 => PublishAssembled(a, key, image_bytes, recipe_bytes, describe) {
         a.put(w); w.bytes(key); w.u64(*image_bytes); w.u64(*recipe_bytes); w.bytes(describe);
     } => Self::PublishAssembled(Attempt::get(r)?, r.bytes()?, r.u64()?, r.u64()?, r.bytes()?),
+    28 => TelemetryRefusedSettings => Self::TelemetryRefusedSettings,
 );
 
 #[path = "session_mode.rs"]

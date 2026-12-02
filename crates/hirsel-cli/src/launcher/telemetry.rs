@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use super::control_session::Conn;
 use super::ready::{NONE, READ, Readiness, ReadyEvent, Watch};
+use super::session::Event;
 use super::{above_launch_slots, spawn, wait_pid};
 use hirsel_config_schema::host_v1::TelemetrySettings;
 use hirsel_core_ids::launch::{INGRESS_TELEMETRY_SINK_FD, TELEMETRY_SINK_ENV, TELEMETRY_SINK_FD};
@@ -376,9 +377,13 @@ pub(super) struct Unit {
     running: Option<Running>,
     due: Option<Instant>,
     delay: Duration,
-    /// The build failed or the Unit refused its settings: it is not started again.
-    stopped: bool,
+    stopped: Option<StopReason>,
     next_transfer: u64,
+}
+
+enum StopReason {
+    BuildFailed,
+    RefusedSettings,
 }
 
 impl Unit {
@@ -408,13 +413,17 @@ impl Unit {
             running: None,
             due: Some(Instant::now()),
             delay: Duration::ZERO,
-            stopped: false,
+            stopped: None,
             next_transfer: 1,
         }
     }
 
     pub(super) fn sinks(&self) -> Sinks {
         self.sinks.clone()
+    }
+
+    pub(super) fn refused_settings(&self) -> bool {
+        matches!(self.stopped, Some(StopReason::RefusedSettings))
     }
 
     pub(super) fn timeout(&self) -> Option<Duration> {
@@ -487,9 +496,10 @@ impl Unit {
             (theirs.as_raw_fd(), CONTROL_FD),
         ])?;
         let process = spawn::start(&command, &self.cwd, slots, None, false)?;
+        let challenge = start.challenge(process.pid() as u32);
         drop((rights, theirs));
         let prepared = (|| {
-            start.challenge(process.pid() as u32)?;
+            challenge?;
             let exit = poll.watch_exit(&process)?;
             let mut rights = poll.watch(start.as_raw_fd());
             rights.set(READ)?;
@@ -525,7 +535,11 @@ impl Unit {
 
     /// One launcher turn: finish a build, read the Unit's answers, transfer every live
     /// region it does not hold, detach every ended one, and start what is due.
-    pub(super) fn turn(&mut self, poll: &Readiness, events: &[ReadyEvent]) -> io::Result<()> {
+    pub(super) fn turn(
+        &mut self,
+        poll: &Readiness,
+        events: &[ReadyEvent],
+    ) -> io::Result<Option<Event>> {
         if let Some(building) = self.building.as_ref()
             && building.exit.fired(events)
         {
@@ -544,7 +558,7 @@ impl Unit {
                     "hirsel launcher: the Telemetry Unit did not build ({status}); \
                      the host serves without it"
                 );
-                self.stopped = true;
+                self.stopped = Some(StopReason::BuildFailed);
             }
         }
         let mut lost = false;
@@ -675,19 +689,15 @@ impl Unit {
                 }
             }
             if status.code() == Some(REFUSED_SETTINGS) {
-                eprintln!(
-                    "hirsel launcher: the Telemetry Unit refused its settings; \
-                     the host serves without it"
-                );
-                self.stopped = true;
-            } else {
-                if let Some(signal) = status.signal().filter(|&s| s != libc::SIGKILL) {
-                    eprintln!("hirsel launcher: the Telemetry Unit ended by signal {signal}");
-                }
-                self.retry();
+                self.stopped = Some(StopReason::RefusedSettings);
+                return Ok(Some(Event::TelemetryRefusedSettings));
             }
+            if let Some(signal) = status.signal().filter(|&s| s != libc::SIGKILL) {
+                eprintln!("hirsel launcher: the Telemetry Unit ended by signal {signal}");
+            }
+            self.retry();
         }
-        if !self.stopped
+        if self.stopped.is_none()
             && self.running.is_none()
             && self.building.is_none()
             && self.due.is_some_and(|at| at <= Instant::now())
@@ -703,7 +713,7 @@ impl Unit {
                 self.retry();
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 
