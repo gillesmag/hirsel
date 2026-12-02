@@ -39,7 +39,7 @@ pub(crate) fn llvm_vectorization_case() {
     for partition in [false, true] {
         let mut input = input.to_owned();
         if partition {
-            input = input.replace("app@1/$debug/", "app@1/$debug/p0/");
+            input = input.replace("app@1/$debug/", "app@1/$debug/p0000000000000000/");
             input.push_str("\n!hirsel.partition = !{}\n");
         }
         let release = [
