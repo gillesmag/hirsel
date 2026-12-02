@@ -731,12 +731,12 @@ A connection error after any request byte left and before any response byte, whe
 retried, is `Uncertain(e)`: the server may have acted on the request. Every other connection
 error is `Http(e)`.
 
-**Client identity (specified, not built).**
+**Client identity.**
 
-```text
+```hirsel
 pub type Identity { names: String, chain: List[Bytes], key: Secret }
 pub fn pool_presenting(n: Net, c: Clock, tasks: Tasks, take trust: Trust, take identities: List[Identity], cfg: Limits) -> Result[Pool, PoolError]
-PoolError gains Identity(u64)
+pub type PoolError = Settings(LimitError) | Budget(Capacity) | PoolSize | Identity(u64)
 ```
 
 `pool_presenting` is `pool` with a table of client identities, and `pool` is
@@ -786,8 +786,10 @@ belongs to the pool, as its Net and Trust do. `Fetch`, `Call`, `upload`, `Client
   alert sent after the server read the request, so the retry rule above classes it. The
   connection closes. A parked connection has carried a response, so its certificate was
   accepted.
-- **Charge.** The construction charge includes each entry's names, chain and narrowed
-  key.
+- **Charge.** Construction builds the table under the limit current at the call, before
+  the pool's reservation: each entry's patterns, its narrowed key and its chain, which
+  moves into the table and is shared with each presenting dial. A refused allocation is
+  `Budget(c)` and makes nothing.
 - **Recording.** A presenting dial is TLS-1's `TLS_CONNECT` issue, which carries the chain
   and the key's designation and policy. The pool adds no replay point and no frame field.
   Selection is computed from the URL and the table, so a replay selects the same entries
@@ -797,8 +799,10 @@ belongs to the pool, as its Net and Trust do. `Fetch`, `Call`, `upload`, `Client
 [`http_fetch.hirsel`](../../core/std/tests/http_fetch.hirsel). A loopback
 `tls.accept_verified` server under a `TlsClient` rule answers with its
 `tls.verified_name`, and a loopback `tls.accept` server answers with a fixed body. The
-fixture CA of the [TLS laws](tls.md#laws) signs the client leaf, and the pool holds one
-entry for the verifying server's name.
+pool resolves URL hosts, so the servers listen on `127.0.0.1` and `127.0.0.2` under one
+leaf naming both addresses, and URLs name the IP literals. The fixture CA of the [TLS
+laws](tls.md#laws) signs the client leaf `alpha.test`, and the pool holds one entry,
+`127.0.0.1`, so that address is covered and `127.0.0.2` is not.
 
 - **FE17.** It catches a pool that ignores its table, presents another entry's chain, or
   never reuses an identified connection. Two fetches to the verifying server are both
@@ -826,7 +830,6 @@ entry for the verifying server's name.
 2. **The table.** `Identity`, `pool_presenting`, `PoolError.Identity`, construction
    narrowing, selection, the idle key and the construction charge, with `pool` as the
    empty-table case, and the [API](../../core/std/api/http_client.md#fetch) text. The
-   `text` fence above becomes a declaration fence and "(specified, not built)" goes.
    Depends on slice 1. Laws: FE17, FE18 and FE19. Medium.
 
 ## 2. Stream ownership
@@ -1709,7 +1712,7 @@ after jittered backoff, as after a Reset.
 | L-route, L-asset | HTTP-11 and HTTP-14 |
 | L7, L7r, L7o, L8, L9 | HTTP-10, HTTP-13 and §2 |
 | FE1–FE16 | HTTP-18 |
-| FE17–FE19 | HTTP-18 client identity (specified, not built) |
+| FE17–FE19 | HTTP-18 client identity |
 | L10, L10j, L11–L14, L-op | B-2–7, B-12 and B-13 |
 | L15, L16, L9p | B-8, B-9, B-11, B-13 and §2 |
 | L17–L20, L19r, L20t, L21k, L21r, L-retire, L-claim | K-1–9 |

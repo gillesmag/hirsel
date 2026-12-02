@@ -61,10 +61,29 @@ type Dial {
     reply: Sender[Grant]
 }
 
+/// A TLS-3 pattern of a client identity, normalised as TLS-1's verification name: an
+/// exact name, or a wildcard's suffix from its dot on.
+type Pattern: send = Exact(String) | Below(String)
+
+/// One row of a pool's identity table. The chain is shared with every dial that
+/// presents it; the key holds `mtls_client_id` for the row's patterns alone.
+type Entry: send {
+    patterns: List[Pattern],
+    chain: Arc[List[Bytes]],
+    key: Secret
+}
+
+/// What a dial presents: the selected entry's chain and a share of its key.
+type Presenting: send {
+    chain: Arc[List[Bytes]],
+    key: Secret
+}
+
 type DialJob: send {
     net: Net,
     clock: Clock,
     trust: Trust,
+    presenting: Option[Presenting],
     site: Arc[Site],
     deadline: u64,
     id: u64,
@@ -83,6 +102,7 @@ type Coordinator: send {
     clock: Clock,
     tasks: Tasks,
     trust: Trust,
+    identities: List[Entry],
     conns_max: u64,
     waiters_max: u64,
     idle_ns: u64,
@@ -172,10 +192,148 @@ fn pool_charge(conns: u64, waiting: u64, roots: u64) -> Option[(u64, u64)] {
     Some((worker, total))
 }
 
+// A name as TLS-1 verifies it: ASCII lower case, without a trailing dot.
+fn normal(text: String) -> String {
+    let mut end = string.byte_len(text)
+    if string.ends_with(text, ".") {
+        end -= 1
+    }
+    let mut out = string.with_capacity(end)
+    string.push_lower(mut out, string.slice(text, 0, end))
+    take out
+}
+
+fn pattern_of(text: String) -> Pattern {
+    if string.starts_with(text, "*.") {
+        Below(normal(string.slice(text, 1, string.byte_len(text))))
+    } else {
+        Exact(normal(text))
+    }
+}
+
+fn same_pattern(a: Pattern, b: Pattern) -> bool {
+    match a {
+        Exact(x) => if let Exact(y) = b {
+            x == y
+        } else {
+            false
+        },
+        Below(x) => if let Below(y) = b {
+            x == y
+        } else {
+            false
+        },
+    }
+}
+
+// The comma-separated patterns of `names`, which `secret.narrow` has accepted.
+fn patterns_of(names: String) -> List[Pattern] {
+    let mut out: List[Pattern] = list.new()
+    let text = string.as_bytes(names)
+    let mut start: u64 = 0
+    for at in 0u64 .. list.len(text) + 1 {
+        if at == list.len(text) || text[at] == b',' {
+            list.push(mut out, pattern_of(string.slice(names, start, at)))
+            start = at + 1
+        }
+    }
+    take out
+}
+
+// Narrows each identity's key to `mtls_client_id` for its names and drops the
+// caller's holder. Identity(i): the first entry whose narrowing is Invalid or which
+// holds a pattern an earlier entry holds.
+fn identity_table(take identities: List[http_client.Identity]) -> Result[List[Entry],
+    http_client.PoolError] {
+    let mut table: List[Entry] = list.with_capacity(list.len(identities))
+    let mut index: u64 = 0
+    for take id in take identities {
+        let http_client.Identity(names: take names, chain: take chain, key: take held) = take id
+        let mut use_text = string.with_capacity(string.byte_len(names) + 16)
+        string.push(mut use_text, "mtls_client_id(")
+        string.push(mut use_text, names)
+        string.push(mut use_text, ")")
+        let key = match secret.narrow(held, use_text) {
+            Ok(take k) => take k,
+            Error(Invalid) => return Error(Identity(index)),
+            Error(Capacity(c)) => return Error(Budget(c)),
+        }
+        let _ = take held
+        let patterns = patterns_of(names)
+        for earlier in table {
+            for p in patterns {
+                for q in earlier.patterns {
+                    if same_pattern(p, q) {
+                        return Error(Identity(index))
+                    }
+                }
+            }
+        }
+        list.push(mut table, Entry(patterns: take patterns, chain: arc.new(take chain),
+            key: take key))
+        index += 1
+    }
+    Ok(take table)
+}
+
+fn same_name(a: String, b: String) -> bool {
+    if a == b {
+        return true
+    }
+    match (net.parse_ip(a), net.parse_ip(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
+// How specific the most specific pattern of `e` covering `host` is: an exact name
+// above every wildcard, a longer wildcard above a shorter one, and 0 for none.
+fn coverage(e: Entry, host: String) -> u64 {
+    let mut best: u64 = 0
+    for p in e.patterns {
+        let rank = match p {
+            Exact(name) => if same_name(name, host) {
+                0xffffffffffffffffu64
+            } else {
+                0
+            },
+            Below(suffix) => if string.byte_len(host) > string.byte_len(suffix) && string.ends_with(
+                host, suffix) {
+                string.byte_len(suffix)
+            } else {
+                0
+            },
+        }
+        best = order.max(best, rank)
+    }
+    best
+}
+
+// The entry an `https` hop to `host` presents, or None for a plain handshake. Patterns
+// are distinct across entries, so no two entries tie on a covered host.
+fn select(table: List[Entry], host: String) -> Option[Presenting] {
+    let name = normal(host)
+    let mut best: u64 = 0
+    let mut chosen: Option[u64] = None
+    for i in 0u64 .. list.len(table) {
+        let rank = coverage(table[i], name)
+        if rank > best {
+            best = rank
+            chosen = Some(i)
+        }
+    }
+    let Some(at) = chosen else {
+        return None
+    }
+    Some(Presenting(chain: arc.share(table[at].chain), key: secret.share(table[at].key)))
+}
+
 /// Starts a pool's coordinator and admits its whole reservation (HTTP-18 Charging).
-pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: http_client.Limits) -> Result[
-    Pool, http_client.PoolError] {
+/// The identity table is built under the current limit first.
+pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, take identities: List[
+    http_client.Identity], cfg: http_client.Limits) -> Result[Pool, http_client.PoolError] {
     http_client.check_limits(cfg) ?=> Settings
+    let table = identity_table(take identities)?
     let conns: u64 = int.widen(cfg.conns_max)
     let waiting: u64 = int.widen(cfg.waiters_max)
     let Some(roots) = roots_bytes(trust) else {
@@ -187,10 +345,10 @@ pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: http_client.
     let opened = bound bytes total {
         let (wake, asks): (Sender[Ask], Receiver[Ask]) = channel.new(order.max(waiting, 1))
         let (back, returns): (Sender[Back], Receiver[Back]) = channel.new(conns)
-        let setup = Coordinator(net: n, clock: c, tasks, trust: take trust, conns_max: conns,
-            waiters_max: waiting, idle_ns: cfg.idle_ns, dial_bytes: DIAL_BYTES + roots,
-            asks: take asks, wake: channel.sender(wake), returns: take returns, back: take back,
-            idle: list.new(), waiters: list.new(), live: 0, next_id: 0)
+        let setup = Coordinator(net: n, clock: c, tasks, trust: take trust, identities: take table,
+            conns_max: conns, waiters_max: waiting, idle_ns: cfg.idle_ns, dial_bytes: DIAL_BYTES +
+            roots, asks: take asks, wake: channel.sender(wake), returns: take returns,
+            back: take back, idle: list.new(), waiters: list.new(), live: 0, next_id: 0)
         let t = task.try_spawn(tasks, bytes worker, take setup, coordinate) ?=> |(refused,
             _)| Budget(refused)
         Pool(coordinator: take t, ask: take wake, clock: c, limits: cfg)
@@ -364,11 +522,18 @@ fn start_dial(mut co: Coordinator, mut dials: List[Dial], take c: Checkout) {
     // The coordinator's own copy, so no caller block outlives its fetch here.
     let site = arc.new(Site(tls: asked.tls, host: string.from(asked.host), port: asked.port,
         authority: string.from(asked.authority)))
+    // HTTP-18 client identity: an https hop presents the entry its host selects.
+    let presenting = if site.tls {
+        select(co.identities, site.host)
+    } else {
+        None
+    }
     let id = co.next_id
     co.next_id += 1
     co.live += 1
-    let job = DialJob(net: co.net, clock: co.clock, trust: clone(co.trust), site: arc.share(site),
-        deadline, id, back: channel.sender(co.back), wake: channel.sender(co.wake))
+    let job = DialJob(net: co.net, clock: co.clock, trust: clone(co.trust),
+        presenting: take presenting, site: arc.share(site), deadline, id, back: channel.sender(
+        co.back), wake: channel.sender(co.wake))
     match task.try_spawn(co.tasks, bytes co.dial_bytes, take job, dial_task) {
         Ok(take t) => list.push(mut dials, Dial(id, job: take t, site: take site,
             reply: take reply)),
@@ -490,23 +655,26 @@ fn resolve_peers(n: Net, c: Clock, name: String, deadline: u64) -> Result[List[I
     Ok(take peers)
 }
 
-fn connect_ip(n: Net, c: Clock, trust: Trust, site: Arc[Site], ip: Ip, deadline: u64) -> Result[
-    http_client.Connection, http_client.Error] waits {
+fn connect_ip(n: Net, c: Clock, trust: Trust, presenting: Option[Presenting], site: Arc[Site],
+    ip: Ip, deadline: u64) -> Result[http_client.Connection, http_client.Error] waits {
     let address = Addr(ip, port: site.port)
-    if site.tls {
-        http_client.open_tls(n, address, site.authority, site.host, trust, c, deadline)
-    } else {
-        http_client.open(n, address, site.authority, c, deadline)
+    if !site.tls {
+        return http_client.open(n, address, site.authority, c, deadline)
+    }
+    match presenting {
+        Some(p) => http_client.open_presenting(n, address, site.authority, site.host, trust,
+            p.chain, p.key, c, deadline),
+        None => http_client.open_tls(n, address, site.authority, site.host, trust, c, deadline),
     }
 }
 
-fn open(n: Net, c: Clock, trust: Trust, site: Arc[Site], deadline: u64) -> Result[
-    http_client.Connection, http_client.FetchError] waits {
+fn open(n: Net, c: Clock, trust: Trust, presenting: Option[Presenting], site: Arc[Site],
+    deadline: u64) -> Result[http_client.Connection, http_client.FetchError] waits {
     if host.mono_ns(c) >= deadline {
         return Error(Http(Deadline))
     }
     if let Ok(ip) = net.parse_ip(site.host) {
-        return result.map_err(connect_ip(n, c, trust, site, ip, deadline), http_error)
+        return result.map_err(connect_ip(n, c, trust, presenting, site, ip, deadline), http_error)
     }
     let peers = resolve_peers(n, c, site.host, deadline)?
     // HTTP-18 and NET-18: a dial skips an address the pool's Net denies. The ask
@@ -514,7 +682,7 @@ fn open(n: Net, c: Clock, trust: Trust, site: Arc[Site], deadline: u64) -> Resul
     // last other address's error.
     let mut failure: Option[http_client.FetchError] = None
     for ip in peers {
-        match connect_ip(n, c, trust, site, ip, deadline) {
+        match connect_ip(n, c, trust, presenting, site, ip, deadline) {
             Ok(take conn) => return Ok(take conn),
             Error(Deadline) => return Error(Http(Deadline)),
             Error(Cancelled) => return Error(Http(Cancelled)),
@@ -531,7 +699,7 @@ fn open(n: Net, c: Clock, trust: Trust, site: Arc[Site], deadline: u64) -> Resul
 }
 
 fn dial_task(take job: DialJob) -> Result[http_client.Connection, http_client.FetchError] waits {
-    let opened = open(job.net, job.clock, job.trust, job.site, job.deadline)
+    let opened = open(job.net, job.clock, job.trust, job.presenting, job.site, job.deadline)
     let _ = channel.try_send(job.back, Dialed(job.id))
     let _ = channel.try_send(job.wake, Wake)
     opened

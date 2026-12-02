@@ -30,9 +30,11 @@ head. `attach` takes an already connected socket and writes the same head.
 also verifies the TLS peer for `name` under the supplied `trust` policy and
 offers HTTP/1.1 through ALPN. The address, Host authority and TLS verification
 name are explicit. Both transports return the same `Connection`.
-`open(net, address, authority, clock, deadline_ns)` and
-`open_tls(net, address, authority, name, trust, clock, deadline_ns)`
-return an idle connection before sending a request.
+`open(net, address, authority, clock, deadline_ns)`,
+`open_tls(net, address, authority, name, trust, clock, deadline_ns)` and
+`open_presenting(net, address, authority, name, trust, chain, key, clock, deadline_ns)`
+return an idle connection before sending a request. `open_presenting` is `open_tls`
+that presents `chain` and proves `key` (`tls.connect_presenting`).
 `start(mut connection, request, deadline_ns)` writes another request on a
 reusable connection. `start_continue` writes the same head with
 `Expect: 100-continue` for a `Fixed(n)` body with n > 0 or a `Chunked` one, and
@@ -151,7 +153,10 @@ pub type Limits: send {
 }
 pub fn limits(body_max: u64) -> Limits
 pub opaque type Pool
+pub type PoolError = Settings(LimitError) | Budget(Capacity) | PoolSize | Identity(u64)
 pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: Limits) -> Result[Pool, PoolError]
+pub type Identity { names: String, chain: List[Bytes], key: Secret }
+pub fn pool_presenting(n: Net, c: Clock, tasks: Tasks, take trust: Trust, take identities: List[Identity], cfg: Limits) -> Result[Pool, PoolError]
 pub opaque type Client: send
 pub fn handle(p: Pool) -> Client
 pub opaque type Endpoint: send
@@ -195,6 +200,18 @@ while std.http_client.fetch_read(mut r, mut buf)? != 0 {
 A server makes one `Pool` at startup and gives each connection handler its own `Client`
 from `handle`, for example through `serve_with_factory`. A `Client` holds no `Net` and no
 `Trust`. Its fetches share the pool's connections and limits.
+
+`pool_presenting` is `pool` with a table of client identities. Each `Identity` names
+comma-separated TLS-3 patterns (`api.example.com`, `*.example.com`, an IP literal), a
+leaf-first chain and its key. Construction narrows each key to
+`mtls_client_id(<names>)` and drops the caller's holder; `Identity(i)` is the first entry
+whose narrowing is refused or which repeats an earlier entry's pattern. Every `https` hop,
+redirects included, presents the entry with the most specific pattern covering its host
+(exact, then the longest wildcard), or nothing when none covers it. An idle connection is
+reused only by a hop that selects the same entry. A server that asks for no certificate
+gives `Http(Connect(Tls(Unrequested)))`; one that refuses the certificate gives
+`Uncertain(Receive(Tls(Protocol(d))))` at the first receive. See [client
+identity](../../../docs/spec/http.md#http-18-client-fetch-redirects-decoding-and-reuse).
 
 `get(cl, mut out, url, deadline_ns)` and `fetch_all(cl, mut out, req, deadline_ns)`
 append the whole decoded body to `out`, growing it up to `body_max` bytes, and return

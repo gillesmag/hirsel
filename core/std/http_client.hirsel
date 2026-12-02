@@ -487,15 +487,35 @@ pub fn open(n: Net, address: Addr, authority: String, clock: Clock, deadline_ns:
     idle_connection(take input, take output, authority, clock, deadline_ns)
 }
 
+fn http11() -> List[String] {
+    let mut alpn: List[String] = list.new()
+    let protocol = string.from("http/1.1")
+    list.push(mut alpn, take protocol)
+    take alpn
+}
+
 /// Opens and verifies a TLS stream without writing an HTTP request.
 pub fn open_tls(n: Net, address: Addr, authority: String, name: String, trust: Trust, clock: Clock,
     deadline_ns: u64) -> Result[Connection, Error] waits {
     let socket = connect_socket(n, address, clock, deadline_ns)?
-    let mut alpn: List[String] = list.new()
-    let protocol = string.from("http/1.1")
-    list.push(mut alpn, take protocol)
+    let alpn = http11()
     let (take input, take output, _) = match tls.connect(n, take socket, name, trust, alpn, At(
         clock, deadline_ns)) {
+        Ok(take stream) => take stream,
+        Error(e) => return Error(connect_error(e)),
+    }
+    idle_connection(take input, take output, authority, clock, deadline_ns)
+}
+
+/// `open_tls` presenting `chain` and proving `key` (`tls.connect_presenting`). A server
+/// that asks for no certificate gives `Connect(Tls(Unrequested))`.
+pub fn open_presenting(n: Net, address: Addr, authority: String, name: String, trust: Trust,
+    chain: List[Bytes], key: Secret, clock: Clock, deadline_ns: u64) -> Result[Connection,
+    Error] waits {
+    let socket = connect_socket(n, address, clock, deadline_ns)?
+    let alpn = http11()
+    let (take input, take output, _) = match tls.connect_presenting(n, take socket, name, trust,
+        chain, key, alpn, At(clock, deadline_ns)) {
         Ok(take stream) => take stream,
         Error(e) => return Error(connect_error(e)),
     }
@@ -1050,7 +1070,16 @@ pub type PoolSettings {
 
 pub type LimitError: key = BodyMax | Window | Connections
 
-pub type PoolError = Settings(LimitError) | Budget(Capacity) | PoolSize
+pub type PoolError = Settings(LimitError) | Budget(Capacity) | PoolSize | Identity(u64)
+
+/// A client certificate the pool presents to the `https` hosts that `names`, a
+/// comma-separated TLS-3 pattern list, covers (HTTP-18, client identity). `chain` and
+/// `key` are `tls.connect_presenting`'s.
+pub type Identity {
+    names: String,
+    chain: List[Bytes],
+    key: Secret
+}
 
 pub fn read_pool_settings(input: Bytes, budget: data.Limits) -> Result[PoolSettings, data.Report] {
     let witness: data.Witness[PoolSettings] = data.witness("host_http_client")
@@ -1106,9 +1135,19 @@ pub fn check_limits(cfg: Limits) -> Result[(), LimitError] {
 
 pub type Pool = http_fetch.Pool
 
+/// `pool_presenting` with an empty identity table.
 pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: Limits) -> Result[Pool,
     PoolError] {
-    http_fetch.pool(n, c, tasks, take trust, cfg)
+    http_fetch.pool(n, c, tasks, take trust, list.new(), cfg)
+}
+
+/// A pool whose `https` dials present the identity whose most specific pattern covers
+/// the host, and present nothing to a host no pattern covers. `Identity(i)` names the
+/// first entry whose `mtls_client_id` narrowing is Invalid or which repeats an earlier
+/// entry's pattern.
+pub fn pool_presenting(n: Net, c: Clock, tasks: Tasks, take trust: Trust, take identities: List[
+    Identity], cfg: Limits) -> Result[Pool, PoolError] {
+    http_fetch.pool(n, c, tasks, take trust, take identities, cfg)
 }
 
 pub type Client = http_fetch.Client
