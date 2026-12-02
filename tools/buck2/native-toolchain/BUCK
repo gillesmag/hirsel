@@ -1,4 +1,4 @@
-load("//tools/native-toolchain:pins.bzl", "BOOTSTRAP_LLVM", "LINK_KIT", "LLVM_SOURCE", "NATIVE", "STATIC_LLD", "VALGRIND_DEBS", "WASM_LLD")
+load("//tools/native-toolchain:pins.bzl", "BOOTSTRAP_LLVM", "DIST_SYSROOT", "LINK_KIT", "LLVM_SOURCE", "NATIVE", "STATIC_LLD", "VALGRIND_DEBS", "WASM_LLD")
 load(":defs.bzl", "link_kit", "toolchain_proof", "unpack_toolchain")
 
 http_file(name = "llvm-bootstrap", urls = [BOOTSTRAP_LLVM["url"]], sha256 = BOOTSTRAP_LLVM["sha256"], size_bytes = BOOTSTRAP_LLVM["size"])
@@ -60,6 +60,21 @@ unpack_toolchain(
     ],
     visibility = ["PUBLIC"],
 )
+
+[http_file(name = "dist-sysroot-" + name, urls = [pin["url"]], sha256 = pin["sha256"], size_bytes = pin["size"])
+ for name, pin in DIST_SYSROOT.items()]
+
+[
+    unpack_toolchain(
+        name = "dist-sysroot-" + arch,
+        kind = "glibc-sysroot",
+        archives = [":link-kit-{}-{}".format(package, arch) for package in ["glibc", "glibc-dev", "linux-headers"]] +
+                   ([":link-kit-libgcc-arm64"] if arch == "arm64" else [":dist-sysroot-libgcc1-amd64"]) +
+                   [":dist-sysroot-{}-{}".format(package, arch) for package in ["libgcc-8-dev", "libstdc++6", "libstdc++-8-dev"]],
+        visibility = ["PUBLIC"],
+    )
+    for arch in ["amd64", "arm64"]
+]
 
 export_file(name = "deb_unpack.py", mode = "reference", visibility = ["root//:test-deb-unpack", "root//bench/perf-canary:"])
 export_file(name = "unpack.py")

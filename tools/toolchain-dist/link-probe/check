@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Link a small std::process program for aarch64 Linux as the release compiler is
+"""Link a small std::process program for Linux as the release compiler is
 linked, and run the release's ARM64 link gates on it, in about a minute on any host.
 
     tools/toolchain-dist/link-probe/check
+    tools/toolchain-dist/link-probe/check --floor
+
+The second command checks the pinned glibc 2.28 toolchain on x86_64 and
+aarch64. The default checks the profiled ARM64 release link.
 
 The release finds an ARM64 link failure only after about 50 minutes on a remote
 runner, yet these failures are properties of the linker, the link flags and
@@ -23,6 +27,7 @@ sysroot and bfd. Then:
 tools/ci-dispatch runs it before any release or nightly dispatch. Exit 0 when
 every gate passes, 1 when one refuses.
 """
+import argparse
 import importlib.machinery
 import importlib.util
 import json
@@ -43,8 +48,8 @@ TARGET = 'aarch64-unknown-linux-gnu'
 PROBE = '//tools/toolchain-dist/link-probe:probe'
 
 
-def link(bolted):
-    command = [str(ROOT / '.buck2/bin/buck2'), 'build', '--target-platforms', '//tools/buck2:dist-aarch64',
+def link(build_platform, bolted):
+    command = [str(ROOT / '.buck2/bin/buck2'), 'build', '--target-platforms', build_platform,
                '-c', 'hirsel.dist_bolt=' + ('link' if bolted else 'off'), PROBE, '--show-full-json-output']
     print('link-probe: ' + ' '.join(command[1:]), flush=True)
     done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
@@ -53,14 +58,14 @@ def link(bolted):
     return Path(json.loads(done.stdout)['root' + PROBE])
 
 
-def check_glibc(probe):
+def check_glibc(probe, target):
     loader = importlib.machinery.SourceFileLoader('dist_build', str(DIST / 'build'))
     build = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(build)
     try:
         build.check_glibc_elfs([('hirsel', probe)], {'hirsel'})
     except SystemExit as refused:
-        print(f'link-probe: glibc gate refused the {TARGET} link:\n{refused}', file=sys.stderr, flush=True)
+        print(f'link-probe: glibc gate refused the {target} link:\n{refused}', file=sys.stderr, flush=True)
         return False
     return True
 
@@ -96,15 +101,26 @@ def bolt_instrument(probe, work):
     return True
 
 
+def check_floor_links():
+    passed = True
+    for arch in ('x86_64', 'aarch64'):
+        target = arch + '-unknown-linux-gnu'
+        probe = link('//tools/buck2:dist-floor-' + arch, False)
+        passed &= probe is not None and check_glibc(probe, target)
+    return 0 if passed else 1
+
+
 def main(argv):
-    if argv:
-        raise SystemExit(__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--floor', action='store_true', help='check the two pinned Linux sysroots')
+    if parser.parse_args(argv).floor:
+        return check_floor_links()
     bolted = compiler_bolted(TARGET)
-    probe = link(bolted)
+    probe = link('//tools/buck2:dist-aarch64', bolted)
     if probe is None:
         print(f'link-probe: the {TARGET} dist link failed', file=sys.stderr, flush=True)
         return 1
-    passed = check_glibc(probe)
+    passed = check_glibc(probe, TARGET)
     if bolted:
         with tempfile.TemporaryDirectory(prefix='hirsel-link-probe-') as work:
             passed = bolt_instrument(probe, Path(work)) and passed

@@ -89,9 +89,14 @@ def unpack(kind, output, archives, linker=None):
         if kind == "glibc-sysroot":
             for unwind in (tree / "lib").glob("*-linux-gnu/libgcc_s.so.1"):
                 unwind.with_suffix("").symlink_to(unwind.name)
-            copy_tree(tree / "lib", output / "lib")
-            for name in ("include", "lib"):
-                copy_tree(tree / "usr" / name, output / "usr" / name)
+            # GCC also installs development symlinks for separately packaged
+            # libraries such as libasan. Those runtimes are outside this sysroot.
+            for path in (tree / "usr/lib/gcc").glob("*/*/*.so"):
+                if path.is_symlink() and not path.exists():
+                    path.unlink()
+            for name in ("lib", "lib64", "usr/include", "usr/lib"):
+                if (tree / name).is_dir():
+                    copy_tree(tree / name, output / name)
         elif kind == "qemu":
             output.mkdir()
             for name in ("qemu-aarch64", "qemu-x86_64"):

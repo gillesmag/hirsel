@@ -106,6 +106,13 @@ gate, and, when the ARM64 compiler is BOLTed, the pinned ARM64 llvm-bolt in the
 release image under qemu. The probe carries one Cortex-A53 erratum 843419 site,
 so a link that applies the workaround always shows the veneer BOLT refuses.
 
+After Buck preparation, run `tools/toolchain-dist/link-probe/check --floor` to
+link the probe on Kiln with the `dist-floor-x86_64` and `dist-floor-aarch64`
+platforms. They use the pinned Debian glibc 2.28 sysroots, GCC startup and
+runtime objects, libstdc++ 8 libraries, and the pinned LLD. The LLVM bridge uses
+the existing pinned libstdc++ 13 headers against those sysroots. The ARM64 link
+also takes the outlined atomic routines from the pinned Arm GNU toolchain.
+
 The release workflow starts with a fast `plan` job that resolves the version and
 host targets. `build-darwin` takes the Darwin runtime archives from `build-linux`.
 `build-linux` runs `--train-profile` once, then immediately runs `--pgo` and

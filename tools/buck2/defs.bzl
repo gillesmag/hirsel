@@ -109,11 +109,14 @@ LLVM_RPATH = linux_llvm_for_target(_llvm_rpath)
 # A resident compiler is named by its linker build ID (reuse.rs
 # executable_identity); without the note it hashes the whole executable on
 # every load. The bootstrap clang does not pass --build-id by default.
-# The ARM64 bootstrap lld is built without zlib. An ARM64 host builds only
-# releases, without the remote cache, so its executables keep plain sections.
-EXECUTABLE_LINK_FLAGS = ([] if BUCK_HOST == "aarch64-unknown-linux-gnu" else [
-    "-Clink-arg=-Wl,--compress-debug-sections=zlib",
-]) + [
+# The pinned static LLD has no zlib. Keep plain sections in the floor links
+# and on native ARM64 hosts.
+EXECUTABLE_LINK_FLAGS = select({
+    "root//tools/buck2:dist_glibc_floor": [],
+    "DEFAULT": [] if BUCK_HOST == "aarch64-unknown-linux-gnu" else [
+        "-Clink-arg=-Wl,--compress-debug-sections=zlib",
+    ],
+}) + [
     "-Clink-arg=-Wl,--build-id=sha1",
 ]
 
@@ -289,10 +292,10 @@ def hirsel_library(name, crate, crate_root, srcs, features, deps, manifest_dir, 
 # The distribution compiler's link. dist_link_probe links a small program the
 # same way, so tools/ci-dispatch checks an ARM64 link in minutes.
 DIST_COMPILER_LINK_FLAGS = select({
-    "root//tools/buck2:profile_dist": [
-        "-Clinker-features=-lld",
-        "-Clink-arg=-fuse-ld=bfd",
-    ] + (["-Clink-arg=-Wl,--emit-relocs"] if DIST_BOLT != "off" else []),
+    "root//tools/buck2:profile_dist": ["-Clinker-features=-lld"] + select({
+        "root//tools/buck2:dist_glibc_floor": [],
+        "DEFAULT": ["-Clink-arg=-fuse-ld=bfd"],
+    }) + (["-Clink-arg=-Wl,--emit-relocs"] if DIST_BOLT != "off" else []),
     "DEFAULT": [],
 })
 

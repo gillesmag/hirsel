@@ -190,6 +190,18 @@ llvm_cxx_tools(
     arm_sysroot = "root//tools/buck2/native-toolchain:glibc-aarch64-sysroot",
 )
 
+[
+    llvm_cxx_tools(
+        name = "cxx_tools_floor_" + arch,
+        tree = ":clang",
+        fixed_build_date = "fixed-build-date",
+        floor_arch = arch,
+        floor_sysroot = "root//tools/buck2/native-toolchain:dist-sysroot-" + debian_arch,
+        arm = "root//tools/buck2/native-toolchain:arm" if arch == "aarch64" else None,
+    )
+    for arch, debian_arch in [("x86_64", "amd64"), ("aarch64", "arm64")]
+]
+
 # Darwin C: the pinned clang for the floor, with no SDK. Its only system header
 # is darwin-include's TargetConditionals.h; libSystem's names come from the link
 # kit's stubs at link time.
@@ -219,6 +231,10 @@ cxx_tools_info_toolchain(
         "root//tools/buck2:ios_device": ":cxx_tools_ios",
         "root//tools/buck2:ios_simulator": ":cxx_tools_ios-simulator",
         "prelude//os:macos": ":cxx_tools_darwin",
+        "root//tools/buck2:dist_glibc_floor": select({
+            "prelude//cpu:arm64": ":cxx_tools_floor_aarch64",
+            "DEFAULT": ":cxx_tools_floor_x86_64",
+        }),
         "DEFAULT": select({
             # An ARM64 host runs its own build scripts and proc macros inside the
             # glibc 2.28 release container, so every ARM64 link there uses the floor.
@@ -250,7 +266,10 @@ prebuilt_cxx_library(
     name = "libllvm",
     shared_lib = linux_llvm_for_target(lambda tree, host: tree + "/" + host["llvm_library"]),
     soname = linux_llvm_for_target(lambda tree, host: host["llvm_library"].split("/")[-1]),
-    header_dirs = linux_llvm_for_target(lambda tree, host: [tree + "/include"] + ([tree + "/sysroot"] if host["platform"] == "Linux-x86_64" else [])),
+    header_dirs = select({
+        "root//tools/buck2:dist_glibc_floor": linux_llvm_for_target(lambda tree, _host: [tree + "/include", tree + "/sysroot"]),
+        "DEFAULT": linux_llvm_for_target(lambda tree, host: [tree + "/include"] + ([tree + "/sysroot"] if host["platform"] == "Linux-x86_64" else [])),
+    }),
     preferred_linkage = "shared",
     visibility = ["PUBLIC"],
 )

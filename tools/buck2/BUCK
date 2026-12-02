@@ -115,6 +115,23 @@ constraint_value(name = "profile_profiling", constraint_setting = ":profile", vi
 # Distribution builds trade build time for compiler throughput. Dev/release stay unchanged.
 constraint_value(name = "profile_dist", constraint_setting = ":profile", visibility = ["PUBLIC"])
 
+constraint_setting(name = "dist_libc")
+constraint_value(name = "dist_glibc_floor", constraint_setting = ":dist_libc", visibility = ["PUBLIC"])
+
+[
+    platform(
+        name = "dist-floor-" + arch,
+        constraint_values = [
+            "prelude//os/constraints:linux",
+            "prelude//cpu/constraints:" + cpu,
+            ":profile_dist",
+            ":dist_glibc_floor",
+        ],
+        visibility = ["PUBLIC"],
+    )
+    for arch, cpu in [("x86_64", "x86_64"), ("aarch64", "arm64")]
+]
+
 platform(
     name = "dist",
     constraint_values = [

@@ -202,12 +202,14 @@ def native_toolchain_pins(reads, header) -> str:
         pins["arm"] = native_arm_gcc
     valgrind_runtime = pins.pop("valgrind_runtime")
     link_kit = pins.pop("link_kit")
+    dist_sysroot = json.loads(reads.text(directory / "dist-sysroot.lock.json"))
     return (header + "BOOTSTRAP_LLVM = " + json.dumps(llvm_asset("bootstrap_llvm_aarch64" if arm else "bootstrap_llvm"), indent=4)
             + "\nSTATIC_LLD = " + json.dumps(llvm_asset("static_lld_aarch64" if arm else "static_lld"), indent=4)
             + "\nWASM_LLD = " + json.dumps(llvm_asset("static_lld_aarch64" if arm else "wasm_lld"), indent=4)
             + "\nLLVM_SOURCE = " + json.dumps({"url": records["source_url"][0], "sha256": records["source_sha256"][0]}, indent=4)
             + "\nVALGRIND_DEBS = " + json.dumps(valgrind_runtime, indent=4)
             + "\nLINK_KIT = " + json.dumps(link_kit, indent=4)
+            + "\nDIST_SYSROOT = " + json.dumps(dist_sysroot, indent=4)
             + "\nNATIVE = " + json.dumps({k: v for k, v in pins.items() if k != "schema"}, indent=4) + "\n")
 
 

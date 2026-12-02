@@ -1,0 +1,37 @@
+{
+  "libgcc-8-dev-amd64": {
+    "url": "https://archive.debian.org/debian/pool/main/g/gcc-8/libgcc-8-dev_8.3.0-6_amd64.deb",
+    "sha256": "a52d5216858c7185bc245e52ad95a6ad515d087bc25e8556df06c5626b41a837",
+    "size": 2298300
+  },
+  "libgcc1-amd64": {
+    "url": "https://archive.debian.org/debian/pool/main/g/gcc-8/libgcc1_8.3.0-6_amd64.deb",
+    "sha256": "b1bb7611f3372732889d502cb1d09fe572b5fbb5288a4a8b1ed0363fecc3555a",
+    "size": 40640
+  },
+  "libstdc++-8-dev-amd64": {
+    "url": "https://archive.debian.org/debian/pool/main/g/gcc-8/libstdc++-8-dev_8.3.0-6_amd64.deb",
+    "sha256": "79965b74e6c839e7b90d24ac5b61840f57872ecb1e4ac1007937036c85364f82",
+    "size": 1531852
+  },
+  "libstdc++6-amd64": {
+    "url": "https://archive.debian.org/debian/pool/main/g/gcc-8/libstdc++6_8.3.0-6_amd64.deb",
+    "sha256": "5cc70625329655ff9382580971d4616db8aa39af958b7c995ee84598f142a4ee",
+    "size": 394664
+  },
+  "libgcc-8-dev-arm64": {
+    "url": "https://archive.debian.org/debian/pool/main/g/gcc-8/libgcc-8-dev_8.3.0-6_arm64.deb",
+    "sha256": "d8385c0106d4ac559ada75b162aecb9d507a67da3ac8742eb32258f501d07c7e",
+    "size": 834544
+  },
+  "libstdc++-8-dev-arm64": {
+    "url": "https://archive.debian.org/debian/pool/main/g/gcc-8/libstdc++-8-dev_8.3.0-6_arm64.deb",
+    "sha256": "bb30dd9591c956a7cfed8f5449d82756dbafa91cee644c7309cbe4fa0b9ddaa7",
+    "size": 1501884
+  },
+  "libstdc++6-arm64": {
+    "url": "https://archive.debian.org/debian/pool/main/g/gcc-8/libstdc++6_8.3.0-6_arm64.deb",
+    "sha256": "52cf36333a405867a079a695f6a37cb63558859d7d19cef40fc7d112c39fefd6",
+    "size": 362944
+  }
+}
