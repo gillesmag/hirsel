@@ -16,6 +16,7 @@ use hirsel_pkg::package_lock::{self, Lock, Mode};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::{Member, Workspace, identity};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -102,6 +103,17 @@ impl Project<'_> {
 }
 
 impl EditorSnapshot {
+    fn seed_workspaces(&mut self, obsolete: impl Fn() -> bool) -> BTreeMap<PathBuf, Workspace> {
+        let (sources, discovered) = workspace_sources(
+            &self.inputs,
+            &mut self.origins,
+            &self.manifest_overlays,
+            obsolete,
+        );
+        self.member_sources = sources;
+        discovered
+    }
+
     fn syntax(&mut self, path: &Path) {
         let mode = self.modes.get(path).copied().unwrap_or(ParseMode::Source);
         self.diagnostics
@@ -138,11 +150,77 @@ impl EditorSnapshot {
     }
 }
 
+// Seed one check per workspace member that has no open file. This lets a
+// definition query see reverse dependencies whose documents are still closed.
+fn workspace_sources(
+    inputs: &EditorInputs,
+    origins: &mut BTreeMap<PathBuf, Text>,
+    manifest_overlays: &BTreeMap<FileId, Captured>,
+    obsolete: impl Fn() -> bool,
+) -> (
+    BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    BTreeMap<PathBuf, Workspace>,
+) {
+    let directories = origins
+        .keys()
+        .filter(|path| {
+            !super::config::is_config(path)
+                || path.file_name().is_some_and(|name| name == MANIFEST)
+                    && !inputs.detached.contains(*path)
+        })
+        .filter_map(|path| inputs.manifest_directory(path))
+        .collect::<BTreeSet<_>>();
+    let mut roots = BTreeMap::new();
+    let mut discovered = BTreeMap::new();
+    for directory in directories {
+        if obsolete() {
+            break;
+        }
+        if roots
+            .keys()
+            .any(|root: &PathBuf| directory.starts_with(root))
+        {
+            continue;
+        }
+        let Ok(Some(workspace)) = Workspace::discover_for_editor(&directory, manifest_overlays)
+        else {
+            continue;
+        };
+        let mut members = BTreeSet::new();
+        for member in workspace.members.values() {
+            if obsolete() {
+                return (roots, discovered);
+            }
+            let directory = member.manifest_path.parent().unwrap();
+            let sources = member
+                .content
+                .files
+                .iter()
+                .chain(&member.tests)
+                .collect::<Vec<_>>();
+            let open = sources
+                .iter()
+                .any(|(name, _)| origins.contains_key(&directory.join(name)));
+            if !open && let Some((name, source)) = sources.first() {
+                let path = directory.join(name);
+                if inputs.owns(&path) {
+                    origins.insert(path, Text::new(source.bytes.clone()));
+                }
+            }
+            members.extend(sources.into_iter().map(|(name, _)| directory.join(name)));
+        }
+        roots.insert(workspace.directory.clone(), members);
+        discovered.insert(directory, workspace);
+    }
+    (roots, discovered)
+}
+
 pub(super) struct EditorSession {
     driver: Driver,
     cache: Cache,
     std_image: Option<Arc<CoreImage>>,
     scratch: BTreeMap<PathBuf, tempfile::TempDir>,
+    resolutions: BTreeMap<PathBuf, (Captured, Arc<Resolution>)>,
     /// The shipped built-in schema sources, placed read-only for hover and
     /// definition, by module.
     built_in: Option<tempfile::TempDir>,
@@ -164,6 +242,7 @@ impl EditorSession {
             cache: Cache::default(),
             std_image: None,
             scratch: BTreeMap::new(),
+            resolutions: BTreeMap::new(),
             built_in: None,
             built_in_sites: BTreeMap::new(),
         }
@@ -174,7 +253,22 @@ impl EditorSession {
         inputs: EditorInputs,
         obsolete: impl Fn() -> bool,
     ) -> EditorSnapshot {
-        let mut snapshot = EditorSnapshot::new(inputs);
+        self.check_with_resolver(inputs, obsolete, Resolution::resolve)
+    }
+
+    pub(super) fn check_with_resolver(
+        &mut self,
+        inputs: EditorInputs,
+        obsolete: impl Fn() -> bool,
+        mut resolve: impl FnMut(
+            Workspace,
+            PackageStore,
+            bool,
+        ) -> Result<Resolution, Box<dyn std::error::Error>>,
+    ) -> EditorSnapshot {
+        let mut snapshot = EditorSnapshot::open_documents(inputs);
+        let mut discovered = snapshot.seed_workspaces(&obsolete);
+        let mut active_roots = BTreeSet::new();
         let mut groups = BTreeMap::<Option<PathBuf>, BTreeSet<PathBuf>>::new();
         let mut registered = BTreeMap::<PathBuf, Vec<Registered>>::new();
         let configs: Vec<(PathBuf, Text)> = snapshot
@@ -230,6 +324,9 @@ impl EditorSession {
             }
         }
         for (path, _) in snapshot.origins.clone() {
+            if obsolete() {
+                return snapshot;
+            }
             if !config::is_config(&path) {
                 groups
                     .entry(snapshot.inputs.manifest_directory(&path))
@@ -255,30 +352,39 @@ impl EditorSession {
             let directory = directory.expect("standalone paths were handled");
             let manifest = directory.join(MANIFEST);
             let pending = registered.remove(&directory).unwrap_or_default();
-            let workspace =
-                match Workspace::discover_for_editor(&directory, &snapshot.manifest_overlays) {
-                    Ok(Some(workspace)) => workspace,
-                    Ok(None) => {
-                        for path in &paths {
-                            snapshot.syntax(path);
-                        }
-                        for config in &pending {
-                            snapshot.diagnostics.push(config::unresolved(
-                                &config.path,
-                                &config.root,
-                                &Unresolved::NoWorkspace(config.root.to_string()),
-                            ));
-                        }
-                        continue;
+            let discovery = match discovered.remove(&directory) {
+                Some(workspace) => Ok(Some(workspace)),
+                None => Workspace::discover_for_editor(&directory, &snapshot.manifest_overlays),
+            };
+            if obsolete() {
+                return snapshot;
+            }
+            let workspace = match discovery {
+                Ok(Some(workspace)) => workspace,
+                Ok(None) => {
+                    for path in &paths {
+                        snapshot.syntax(path);
                     }
-                    Err(error) => {
-                        snapshot.unavailable(&pending, &error.to_string());
-                        snapshot.project_problem(&manifest, error, &paths);
-                        continue;
+                    for config in &pending {
+                        snapshot.diagnostics.push(config::unresolved(
+                            &config.path,
+                            &config.root,
+                            &Unresolved::NoWorkspace(config.root.to_string()),
+                        ));
                     }
-                };
+                    continue;
+                }
+                Err(error) => {
+                    snapshot.unavailable(&pending, &error.to_string());
+                    snapshot.project_problem(&manifest, error, &paths);
+                    continue;
+                }
+            };
             let mut by_member = BTreeMap::new();
             for (id, member) in &workspace.members {
+                if obsolete() {
+                    return snapshot;
+                }
                 let owned: BTreeSet<_> = paths
                     .extract_if(.., |path| {
                         let Some(relative) = path
@@ -316,6 +422,7 @@ impl EditorSession {
                 continue;
             }
             let root = workspace.directory.clone();
+            active_roots.insert(root.clone());
             // Frozen resolution checks the lock against the effective manifest
             // graph before checking any source buffers.
             let mode = Mode::FROZEN;
@@ -324,9 +431,13 @@ impl EditorSession {
                 "Run hirsel lock in {} to refresh package analysis.",
                 root.display()
             );
+            if obsolete() {
+                return snapshot;
+            }
             let lock = match Lock::capture(&workspace) {
                 Ok(Some(lock)) => lock,
                 Ok(None) => {
+                    self.resolutions.remove(&root);
                     let message = format!("hirsel.lock is missing. {remedy}");
                     snapshot.unavailable(&pending, &message);
                     snapshot.project_problem(&lock_path, message, by_member.values().flatten());
@@ -339,9 +450,13 @@ impl EditorSession {
                     continue;
                 }
             };
-            let resolved = PackageStore::with_transport(None, mode.transport())
-                .map_err(Box::<dyn std::error::Error>::from)
-                .and_then(|store| Resolution::resolve(workspace, store, mode.offline));
+            if obsolete() {
+                return snapshot;
+            }
+            let resolved = self.resolve_workspace(workspace, &lock, mode, &mut resolve);
+            if obsolete() {
+                return snapshot;
+            }
             let resolved = match resolved {
                 Ok(resolved) => resolved,
                 Err(error) => {
@@ -366,6 +481,9 @@ impl EditorSession {
             }
             let mut bound = BTreeMap::<Id, Vec<(Registered, DefPath)>>::new();
             for config in pending {
+                if obsolete() {
+                    return snapshot;
+                }
                 match registered_binding(&resolved.workspace, &snapshot, &config) {
                     Ok(binding) => {
                         by_member.entry(binding.member.clone()).or_default();
@@ -389,6 +507,9 @@ impl EditorSession {
                 match self.check_member(&resolved, &member, &paths, &mut snapshot) {
                     Ok(product) => {
                         for (config, function) in configs {
+                            if obsolete() {
+                                return snapshot;
+                            }
                             snapshot
                                 .read_registered(&resolved, &member, &product, config, &function);
                         }
@@ -406,7 +527,43 @@ impl EditorSession {
                 }
             }
         }
+        if !obsolete() {
+            self.resolutions
+                .retain(|root, _| active_roots.contains(root));
+        }
         snapshot
+    }
+
+    fn resolve_workspace(
+        &mut self,
+        workspace: Workspace,
+        lock: &Captured,
+        mode: Mode,
+        resolve: impl FnOnce(
+            Workspace,
+            PackageStore,
+            bool,
+        ) -> Result<Resolution, Box<dyn std::error::Error>>,
+    ) -> Result<Arc<Resolution>, Box<dyn std::error::Error>> {
+        let root = workspace.directory.clone();
+        let entry = self.resolutions.entry(root);
+        let (_, resolution) = match entry {
+            Entry::Occupied(mut entry)
+                if entry.get().0 == *lock && entry.get().1.workspace.same_manifests(&workspace) =>
+            {
+                let (_, resolution) = entry.get_mut();
+                Arc::get_mut(resolution)
+                    .expect("only this editor session retains the resolution between checks")
+                    .refresh_editor_sources(workspace)?;
+                entry.into_mut()
+            }
+            entry => {
+                let store = PackageStore::with_transport(None, mode.transport())?;
+                let resolution = Arc::new(resolve(workspace, store, mode.offline)?);
+                entry.insert_entry((lock.clone(), resolution)).into_mut()
+            }
+        };
+        Ok(Arc::clone(resolution))
     }
 
     fn check_detached(&mut self, path: &Path, snapshot: &mut EditorSnapshot) -> io::Result<()> {

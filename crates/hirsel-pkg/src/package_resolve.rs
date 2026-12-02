@@ -863,6 +863,43 @@ impl Resolution {
         })
     }
 
+    /// Refresh the files for an editor check after the caller has compared the
+    /// effective manifests and lock. Published libraries have already passed
+    /// their pin checks. Local packed roots still depend on the files captured
+    /// from disk and must be checked again against the resolved libraries.
+    pub fn refresh_editor_sources(&mut self, mut workspace: Workspace) -> Result<(), Failure> {
+        if self.encoded.is_empty() {
+            for (id, member) in &mut workspace.members {
+                for module in member.package.guest_archives.keys() {
+                    let path = format!("{module}.hirsel");
+                    let generated = self.workspace.members[id].content.files[&path].clone();
+                    member.content.files.insert(path, generated);
+                }
+            }
+        } else {
+            let mut encoded = BTreeMap::new();
+            let pins = guest_archives::expand(
+                &mut workspace.members,
+                &workspace.selections,
+                &self.libraries,
+                &mut encoded,
+            )?;
+            let manifest = workspace.directory.join(crate::package_dir::MANIFEST);
+            let graph = Graph {
+                manifest: &manifest,
+                members: &workspace.members,
+                selections: &workspace.selections,
+            };
+            let (toolchain, published) = settle(&graph, &self.libraries, &mut encoded, None)?;
+            guest_archives::check(pins, &published)?;
+            self.toolchain = toolchain;
+            self.published = published;
+            self.encoded = encoded;
+        }
+        self.workspace = workspace;
+        Ok(())
+    }
+
     pub fn source(&self, root: Root) -> String {
         source(&self.declarations, &self.libraries, &self.toolchain, root)
     }

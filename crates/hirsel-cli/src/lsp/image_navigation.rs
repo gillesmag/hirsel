@@ -97,7 +97,7 @@ fn image_definition_requires_available_source() {
         assert!(product.accepted(), "{:?}", product.diagnostics);
 
         let document = Document::open(file_uri(&path), 1, text.to_owned());
-        let mut snapshot = EditorSnapshot::new(EditorInputs {
+        let mut snapshot = EditorSnapshot::open_documents(EditorInputs {
             generation: 1,
             folders: None,
             overlay: BTreeMap::from([(path.clone(), document)]),

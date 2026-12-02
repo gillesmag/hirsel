@@ -222,6 +222,77 @@ fn stdio_editor_queries() {
 }
 
 #[test]
+fn body_edits_reuse_workspace_resolution() {
+    // Dependency selection reads manifests and the lock. Editing this call
+    // exercises the compiler while preserving those inputs.
+    use super::documents::Document;
+    use super::workspace::{EditorInputs, EditorSession};
+    use hirsel_pkg::package_resolve::Resolution;
+
+    let driver = driver();
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let app = root.join("app/main.hirsel");
+    let base = "pub fn main() -> Result[(), Exit] { let _ = dep.value(); Ok(()) }";
+    let app_manifest = root.join("app/hirsel.hcfg");
+    let initial_manifest = manifest("local/app", "main").replace(
+        "dependencies: []",
+        r#"dependencies: [("dep", Path(package: "fixture.test/lib", major: 1, path: "../lib", authority: []))]"#,
+    );
+    write(
+        &root.join("hirsel.hcfg"),
+        r#"pkg_v1.Workspace(members: ["app", "lib"])"#,
+    );
+    write(&app_manifest, &initial_manifest);
+    write(
+        &root.join("lib/hirsel.hcfg"),
+        &source_manifest("fixture.test/lib", "main", "lib"),
+    );
+    write(&root.join("lib/main.hirsel"), LIB_GOOD);
+    write(&app, base);
+    cli(&driver, &root, &root, &["lock"], 0);
+
+    let mut session = EditorSession::default();
+    let mut resolutions = 0;
+    let mut opened_resolutions = 0;
+    for (generation, body) in [
+        (1, base.to_owned()),
+        (2, base.replace("dep.value()", "dep.value() + 1u64")),
+        (3, base.replace("dep.value()", "dep.value(true)")),
+    ] {
+        let inputs = EditorInputs {
+            generation,
+            overlay: BTreeMap::from([(
+                app.clone(),
+                Document::open(file_uri(&app), generation as i64, body),
+            )]),
+            ..EditorInputs::default()
+        };
+        let snapshot = session.check_with_resolver(
+            inputs,
+            || false,
+            |workspace, store, offline| {
+                resolutions += 1;
+                Resolution::resolve(workspace, store, offline)
+            },
+        );
+        assert_eq!(snapshot.diagnostics.is_empty(), generation != 3);
+        if generation == 1 {
+            assert!(
+                resolutions > 0,
+                "opening the workspace must resolve dependencies"
+            );
+            opened_resolutions = resolutions;
+        } else {
+            assert_eq!(
+                resolutions, opened_resolutions,
+                "resolve ran again for body edit {generation}"
+            );
+        }
+    }
+}
+
+#[test]
 fn revision_cache_rechecks_owners_and_rebinds_sites() {
     use super::documents::{Document, Encoding};
     use super::workspace::{EditorInputs, EditorSession};

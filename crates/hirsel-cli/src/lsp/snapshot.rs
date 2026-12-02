@@ -17,7 +17,6 @@ use hirsel_core_resolve::{
     Definition, DefinitionId, DefinitionKind, ResolvedUse, SourceId, Target,
 };
 use hirsel_core_syntax::{Item, NodeKind, ParseMode, Span, TokenId, TokenKind};
-use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, FileId};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,7 +40,7 @@ pub(super) struct EditorSnapshot {
     pub(super) fixes: BTreeMap<PathBuf, Vec<Offer>>,
     /// The schema each config document was read with in this generation.
     pub(super) configs: BTreeMap<PathBuf, super::config::ConfigSchema>,
-    member_sources: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    pub(super) member_sources: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
 }
 
 struct SourceFacts {
@@ -66,15 +65,14 @@ pub(super) struct Declaration {
 }
 
 impl EditorSnapshot {
-    pub(super) fn new(inputs: EditorInputs) -> Self {
-        let mut origins: BTreeMap<_, _> = inputs
+    pub(super) fn open_documents(inputs: EditorInputs) -> Self {
+        let origins: BTreeMap<_, _> = inputs
             .overlay
             .iter()
             .filter(|(path, _)| inputs.owns(path))
             .map(|(path, document)| (path.clone(), document.text.clone()))
             .collect();
         let manifest_overlays = inputs.manifest_overlays();
-        let member_sources = workspace_sources(&inputs, &mut origins, &manifest_overlays);
         Self {
             inputs,
             manifest_overlays,
@@ -91,7 +89,7 @@ impl EditorSnapshot {
             hints: BTreeMap::new(),
             fixes: BTreeMap::new(),
             configs: BTreeMap::new(),
-            member_sources,
+            member_sources: BTreeMap::new(),
         }
     }
 
@@ -901,61 +899,6 @@ impl Invalid {
             .iter()
             .any(|other| other.start <= span.end && other.end >= span.start)
     }
-}
-
-// Seed one check per workspace member that has no open file. This lets a
-// definition query see reverse dependencies whose documents are still closed.
-fn workspace_sources(
-    inputs: &EditorInputs,
-    origins: &mut BTreeMap<PathBuf, Text>,
-    manifest_overlays: &BTreeMap<FileId, Captured>,
-) -> BTreeMap<PathBuf, BTreeSet<PathBuf>> {
-    let directories = origins
-        .keys()
-        .filter(|path| {
-            !super::config::is_config(path)
-                || path.file_name().is_some_and(|name| name == MANIFEST)
-                    && !inputs.detached.contains(*path)
-        })
-        .filter_map(|path| inputs.manifest_directory(path))
-        .collect::<BTreeSet<_>>();
-    let mut roots = BTreeMap::new();
-    for directory in directories {
-        if roots
-            .keys()
-            .any(|root: &PathBuf| directory.starts_with(root))
-        {
-            continue;
-        }
-        let Ok(Some(workspace)) = hirsel_pkg::package_workspace::Workspace::discover_for_editor(
-            &directory,
-            manifest_overlays,
-        ) else {
-            continue;
-        };
-        let mut members = BTreeSet::new();
-        for member in workspace.members.values() {
-            let directory = member.manifest_path.parent().unwrap();
-            let sources = member
-                .content
-                .files
-                .iter()
-                .chain(&member.tests)
-                .collect::<Vec<_>>();
-            let open = sources
-                .iter()
-                .any(|(name, _)| origins.contains_key(&directory.join(name)));
-            if !open && let Some((name, source)) = sources.first() {
-                let path = directory.join(name);
-                if inputs.owns(&path) {
-                    origins.insert(path, Text::new(source.bytes.clone()));
-                }
-            }
-            members.extend(sources.into_iter().map(|(name, _)| directory.join(name)));
-        }
-        roots.insert(workspace.directory, members);
-    }
-    roots
 }
 
 pub(super) fn immutable_path(
