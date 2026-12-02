@@ -704,42 +704,48 @@ fn damaged_objects_build_a_fresh_stores_executable_llvm() {
     damaged_objects_build_a_fresh_stores_executable(Backend::Llvm);
 }
 
-/// Law: a reused executable is the content store's checked blob, so a damaged
-/// one is linked again on a no-change request and the result is the first
-/// build's executable. Guards the blob's check on reuse. The blob is the
-/// target's executable format.
+/// A damaged link slot is a miss. The relink restores its complete executable
+/// and detached debug file, and the next build reuses the repaired slot.
 fn damaged_executable_links_again(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
-    let core = core_sources();
-    let options = native_options(backend, dir.path());
-    let product = record_check(DAMAGE_APP, &core, dir.path(), "store");
+    let options = standalone_options(backend, dir.path());
+    let product = record_check(DAMAGE_APP, &core_sources(), dir.path(), "store");
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let built = product.build(&entry, &options).unwrap();
-    let status = Command::new(&built.executable).status().unwrap().code();
-    let first = (std::fs::read(&built.executable).unwrap(), status);
-    // The executable is a blob named by its bytes.
-    let store = Store::cas(&options.cas).unwrap();
-    let blob = crate::store::Bare::of(&first.0).address;
+    let first = std::fs::read(&built.executable).unwrap();
+    assert_eq!(
+        Command::new(&built.executable).status().unwrap().code(),
+        Some(6)
+    );
     let magic: &[u8] = if options.target.contains("apple") {
         b"\xcf\xfa\xed\xfe"
     } else {
         b"\x7fELF"
     };
-    assert!(
-        store
-            .get_entry(crate::store::kind::BLOB, blob)
-            .is_some_and(|b| b.starts_with(magic)),
-        "the executable blob"
-    );
-    damage(&store, blob, Damage::Middle);
-    let again = product.build(&entry, &options).unwrap();
-    assert!(again.linked, "the damaged executable is not reused");
-    let status = Command::new(&again.executable).status().unwrap().code();
-    assert!((std::fs::read(&again.executable).unwrap(), status) == first);
-    assert!(
-        !product.build(&entry, &options).unwrap().linked,
-        "then a plain hit"
-    );
+    assert!(first.starts_with(magic));
+    let slot = crate::native_debug::detached::slots::root(&options.cas)
+        .join(options.slot_key(built.identity).unwrap().to_string());
+    assert!(std::fs::read(slot.join("image")).unwrap() == first);
+    for file in ["image", "debug", "record"] {
+        let path = slot.join(file);
+        let original = std::fs::read(&path).unwrap();
+        let mut damaged = original.clone();
+        let middle = damaged.len() / 2;
+        damaged[middle] ^= 1;
+        std::fs::write(&path, damaged).unwrap();
+        let again = product.build(&entry, &options).unwrap();
+        assert!(again.linked, "{file} damage must miss");
+        assert!(std::fs::read(&again.executable).unwrap() == first);
+        assert!(std::fs::read(&path).unwrap() == original);
+        assert_eq!(
+            Command::new(&again.executable).status().unwrap().code(),
+            Some(6)
+        );
+        assert!(
+            !product.build(&entry, &options).unwrap().linked,
+            "{file} repair must hit"
+        );
+    }
 }
 #[test]
 #[ignore = "explicit native integration target"]

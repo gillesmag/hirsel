@@ -77,8 +77,8 @@ pub(crate) struct NativeImage {
 /// A slot is the directory `links/<link key>` beside the store's `keys/` and
 /// `o/`, holding `record` (the private variant count and each file's
 /// xxh3-64), `image` and `debug`. Its name is the key its bytes are a function
-/// of, so a slot is written once, whole, by renaming a filled temporary
-/// directory into place, and never changes. A read checks both files against
+/// of, so each write publishes a complete temporary
+/// directory. A relink replaces a damaged slot as a whole. A read checks both files against
 /// the record: a damaged, short or missing file is a miss, and the build links
 /// again. A hit or a write sets the slot's modification time; after a write,
 /// every slot past the newest [`slots::CAPACITY`] is removed. The collector
@@ -175,6 +175,8 @@ pub(crate) mod slots {
         let staged = tempfile::Builder::new()
             .prefix(TEMPORARY)
             .tempdir_in(&links)?;
+        let replacement = staged.path().join("new");
+        fs::create_dir(&replacement)?;
         let record = (
             image.private_variants,
             crate::store::checksum(&image.bytes),
@@ -185,20 +187,27 @@ pub(crate) mod slots {
             (IMAGE, &image.bytes[..]),
             (DEBUG, &image.debug[..]),
         ] {
-            let mut file = File::create(staged.path().join(name))?;
+            let mut file = File::create(replacement.join(name))?;
             crate::store::write_bounded(&mut file, &[bytes])?;
         }
         let blobs = [
-            File::open(staged.path().join(IMAGE))?,
-            File::open(staged.path().join(DEBUG))?,
+            File::open(replacement.join(IMAGE))?,
+            File::open(replacement.join(DEBUG))?,
         ];
         let target = links.join(key.to_string());
-        // Another request that linked the same key kept the same bytes.
-        match fs::rename(staged.path(), &target) {
-            Ok(()) => {
-                let _ = staged.keep();
+        // A miss may leave a damaged directory at the key. Move the old slot
+        // aside whole. Readers with open descriptors keep their snapshot.
+        present(fs::rename(&target, staged.path().join("old")))?;
+        match fs::rename(&replacement, &target) {
+            Ok(()) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists
+                ) =>
+            {
+                // A concurrent link published a complete slot for this key.
             }
-            Err(_) if target.is_dir() => {}
             Err(e) => return Err(e),
         }
         touch(&target);
