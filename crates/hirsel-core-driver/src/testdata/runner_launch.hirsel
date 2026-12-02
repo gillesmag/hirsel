@@ -105,8 +105,8 @@ fn schema_room(_tx: store.Tx, _table: SchemaTable, _caller: runner.Caller, take 
 }
 
 fn projection_place(mut r: runner.Registry[(), SchemaTable]) -> Result[(), runner.RegisterError] {
-    runner.query(mut r, code.describe(schema_query), runner.table_slot("query_rows", code.describe(
-        schema_select))?, 65536u64, runner.DEFAULT_STEPS)?
+    runner.query_with_reads(mut r, code.describe(schema_query), runner.table_slot("query_rows", code.describe(
+        schema_select))?, Follower(250u64), 65536u64, runner.DEFAULT_STEPS)?
     runner.event(mut r, runner.feed(code.describe(schema_event), std.codec.of_u64()),
         runner.table_slot("event_rows", code.describe(schema_select))?, 65536u64,
         runner.DEFAULT_STEPS)?

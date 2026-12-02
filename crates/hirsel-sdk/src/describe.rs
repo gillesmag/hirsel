@@ -1,6 +1,6 @@
 use super::{
     CollectionKind, DeclaredCollection, Describe, EntryKind, Error, Exported, ExportedSlot, Hook,
-    HookRole, HttpBinding, Reader, Recovery, SlotKind,
+    HookRole, HttpBinding, Reader, Reads, Recovery, SlotKind,
 };
 use sha2::{Digest, Sha256};
 
@@ -119,13 +119,26 @@ impl Describe {
                 }
                 (_, 0) => None,
             };
+            let reply_max = r.word()?;
+            let reads = match (kind, r.count()?) {
+                (EntryKind::Query, 1) => Some(match r.count()? {
+                    0 => Reads::Primary,
+                    1 => Reads::Follower(r.word()?),
+                    _ => return Err("Malformed: query reads".into()),
+                }),
+                (EntryKind::Query, _) | (_, 1..) => {
+                    return Err("Malformed: entry reads option".into());
+                }
+                (_, 0) => None,
+            };
             let mut entry = Exported {
                 kind,
                 identity: identity_bytes,
                 args,
                 result,
                 recovery,
-                reply_max: r.word()?,
+                reply_max,
+                reads,
                 args_fp: r.word()?,
                 result_fp: r.word()?,
                 revision: r.bytes()?,

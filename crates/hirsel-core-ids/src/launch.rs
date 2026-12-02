@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock};
 
 pub const DEFAULT_N_PLACE: u64 = 16 * 1024 * 1024;
 /// The one Runner description layout. Its session hook list may be empty.
-pub const DESCRIBE_VERSION: u32 = 6;
+pub const DESCRIBE_VERSION: u32 = 7;
 
 /// The head, follower, restore and host manifest readers use the same version check.
 #[derive(Debug)]

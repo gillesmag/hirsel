@@ -81,7 +81,9 @@ fn fixture_entry[A](kind: runner.Kind, take identity: Bytes, args: std.codec.Cod
     list.fill(mut revision, 32u64, 0u8)
     runner.Exported(described: runner.Described(kind: kind, identity: take identity,
         args: schema_of(args), result: take returned, recovery: recovery,
-        reply_max: runner.DEFAULT_REPLY_MAX), args_fp: args_fp, result_fp: result_fp,
+        reply_max: runner.DEFAULT_REPLY_MAX, reads: if let Query = kind { Some(Primary) } else {
+        None
+    }), args_fp: args_fp, result_fp: result_fp,
         revision: take revision)
 }
 

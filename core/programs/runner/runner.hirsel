@@ -34,15 +34,6 @@ pub type Outcome: codec + send =
     | Abandoned
     | InDoubt
 
-pub type Described: codec + shareable + send {
-    kind: Kind,
-    identity: Bytes,
-    args: Bytes,
-    result: Bytes,
-    recovery: Option[Recovery],
-    reply_max: u64,
-}
-
 // RUNNER-SPEC §3. Declared variant order fixes the u32 wire tags, Hello 0 to Live 11.
 pub type Want: codec + send {
     identity: Bytes,
@@ -1007,7 +998,7 @@ fn described_result[A](identity: View[Bytes], revision: Option[View[Bytes]], kin
         list.append(mut rev, digest)
     }
     let d = Described(kind: kind, identity: take id, args: take args, result: take result,
-        recovery: recovery, reply_max: DEFAULT_REPLY_MAX)
+        recovery: recovery, reply_max: DEFAULT_REPLY_MAX, reads: None)
     Ok((take key, Exported(described: take d, args_fp: args_fp, result_fp: result_fp,
         revision: take rev)))
 }

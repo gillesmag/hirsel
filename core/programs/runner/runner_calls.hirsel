@@ -37,17 +37,17 @@ pub fn law_release_digest() -> bool {
     }
     let left = runner.Exported(described: runner.Described(kind: Compute, identity: digest_bytes(
         "a"), args: digest_bytes("ab"), result: digest_bytes("c"), recovery: None,
-        reply_max: runner.DEFAULT_REPLY_MAX), args_fp: 4u64, result_fp: 5u64,
+        reply_max: runner.DEFAULT_REPLY_MAX, reads: None), args_fp: 4u64, result_fp: 5u64,
         revision: digest_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
     let right = runner.Exported(described: runner.Described(kind: Query, identity: digest_bytes(
         "b"), args: list.new(), result: digest_bytes("d"), recovery: None,
-        reply_max: runner.DEFAULT_REPLY_MAX), args_fp: 7u64, result_fp: 8u64,
+        reply_max: runner.DEFAULT_REPLY_MAX, reads: Some(Primary)), args_fp: 7u64, result_fp: 8u64,
         revision: digest_bytes("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"))
     let mut exported: List[runner.Exported] = list.with_capacity(2u64)
     list.push(mut exported, take left)
     list.push(mut exported, take right)
     if !digest_matches(exported,
-        "46c7de2b36e213be7ad4ff58af306e0034c7c16835b9e41ec0c0190cdb1c1deb") {
+        "a6d25a6e4d9aa11edd21a8027e5f553f7d69395324ca0ffdd44a9f355051c520") {
         return false
     }
     let second = list.remove(mut exported, 1u64)
@@ -55,11 +55,11 @@ pub fn law_release_digest() -> bool {
     list.push(mut exported, take second)
     list.push(mut exported, take first)
     if !digest_matches(exported,
-        "edec73f3215dbfd12c172f1082227da847bfcc43be8634b1bae34c36ffd91028") {
+        "c4e2182807fa796ee0a624b5eec262db0b663e77472c62e796b7eda65a975606") {
         return false
     }
     exported[1u64].revision = digest_bytes("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC")
-    digest_matches(exported, "688c95051ce63cc83907a64855bb6fbd9a92cd5e9ae9feaf0f7a745f9d9ca7a8")
+    digest_matches(exported, "38280728fdb77cb4cdbe8cf5a28b60267d348e0f7cf9c87cd36e46ba9b95c5a9")
 }
 
 @test
@@ -69,6 +69,32 @@ fn test_release_digest() -> Result[(), ()] {
     } else {
         Error(())
     }
+}
+
+@test
+fn test_query_reads_contract() -> Result[(), String] {
+    let mut registry: Calls = runner.registry()
+    result.unwrap(runner.query(mut registry, code.describe(everything), result.unwrap(
+        query_slots()), 65536u64, runner.DEFAULT_STEPS))
+    let mut description: Bytes = list.new()
+    result.unwrap(runner.describe(registry, mut description))
+    // The exported query ends with Some(Primary): a present option and variant zero.
+    let end = list.len(description)
+    if end < 8u64 || list.slice(description, end - 8u64, end) !=
+        b"\x01\x00\x00\x00\x00\x00\x00\x00" {
+        return Error("a default query must export Reads::Primary")
+    }
+    let mut scoped_registry: Calls = runner.registry()
+    result.unwrap(runner.query_as_with_reads(mut scoped_registry, code.describe(mine),
+        result.unwrap(query_slots()), Follower(250u64), 65536u64, runner.DEFAULT_STEPS))
+    list.clear(mut description)
+    result.unwrap(runner.describe(scoped_registry, mut description))
+    let scoped_end = list.len(description)
+    if scoped_end < 16u64 || list.slice(description, scoped_end - 16u64, scoped_end) !=
+        b"\x01\x00\x00\x00\x01\x00\x00\x00\xfa\x00\x00\x00\x00\x00\x00\x00" {
+        return Error("a Caller-scoped query must export its exact follower bound")
+    }
+    Ok(())
 }
 
 fn schema(mut d: store.Declare) -> Result[Hd, store.Error] {

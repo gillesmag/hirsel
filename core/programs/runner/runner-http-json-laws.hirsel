@@ -267,7 +267,8 @@ fn http_law_key_projection(c: Clock) waits {
     let schema = result.unwrap(encode_query_schema(clone(value), clone(declared)))
     let mut exports: List[Exported] = list.with_capacity(1u64)
     list.push(mut exports, Exported(described: Described(kind: Query, identity: b"key-schema",
-        args: list.new(), result: clone(schema), recovery: None, reply_max: DEFAULT_REPLY_MAX),
+        args: list.new(), result: clone(schema), recovery: None, reply_max: DEFAULT_REPLY_MAX,
+        reads: Some(Primary)),
         args_fp: 0u64, result_fp: std.codec.fingerprint_of(schema), revision: list.new()))
     let mut description = Describe(digest: list.new(), target: "", n_place: 65536u64,
         revision: b"11111111111111111111111111111111", exported: take exports, tables: list.new(),

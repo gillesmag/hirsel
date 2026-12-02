@@ -17,7 +17,7 @@ fn dev_vector_description(which: u64) -> Describe {
     let result_schema = result.unwrap(encode_query_schema(b"value schema", take schemas))
     let result_fp = std.codec.fingerprint_of(result_schema)
     let entry_shape = Described(kind: Query, identity: b"example/query", args: b"request",
-        result: take result_schema, recovery: None, reply_max: DEFAULT_REPLY_MAX)
+        result: take result_schema, recovery: None, reply_max: DEFAULT_REPLY_MAX, reads: Some(Primary))
     let mut exported: List[Exported] = list.new()
     list.push(mut exported, Exported(described: take entry_shape, args_fp: 11u64,
         result_fp: result_fp, revision: dev_vector_bytes(3u8)))
@@ -85,11 +85,11 @@ fn describe_law_version(raw: Bytes, version: u32) -> Bytes {
 fn describe_version_refuses() -> bool {
     let description = dev_vector_description(0u64)
     let empty_payload = result.unwrap(encode_describe(description))
-    let supported = 6u32
+    let supported = 7u32
     let mut at = 4u64
     let wire_version = result.unwrap(std.codec.take_u32(empty_payload, mut at))
     if wire_version != supported {
-        fail("Describe did not write layout 6")
+        fail("Describe did not write layout 7")
     }
     let Ok(empty) = decode_description(empty_payload) else {
         return false
@@ -109,7 +109,7 @@ fn describe_version_refuses() -> bool {
         identity_digest(decoded)) == result.unwrap(identity_digest(empty)) {
         return false
     }
-    for found in[3u32, 4u32, 5u32, supported + 1u32] {
+    for found in[3u32, 4u32, 5u32, 6u32, supported + 1u32] {
         match decode_description(describe_law_version(hooked_payload, found)) {
             Error(UnsupportedDescribeVersion(actual, expected)) if actual == found && expected ==
                 supported => (),

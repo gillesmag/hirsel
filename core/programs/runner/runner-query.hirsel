@@ -204,13 +204,27 @@ type QueryEntry[H: send]: send {
 pub fn query[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
     f: StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]], take declarations: Slots[
     H], n: u64, s: u64) -> Result[(), RegisterError] {
-    register_query(mut r, f, f, plain_query, false, take declarations, store.copy_env, n, s, None)
+    query_with_reads(mut r, f, take declarations, Primary, n, s)
+}
+
+pub fn query_with_reads[G: send, H: shareable + inert + send, A: codec, R: codec](
+    mut r: Registry[G, H], f: StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]],
+    take declarations: Slots[H], reads: Reads, n: u64, s: u64) -> Result[(), RegisterError] {
+    register_query(mut r, f, f, plain_query, false, take declarations, store.copy_env, n, s,
+        reads, None)
 }
 
 pub fn query_as[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
     f: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]],
     take declarations: Slots[H], n: u64, s: u64) -> Result[(), RegisterError] {
-    register_query(mut r, f, f, as_query, true, take declarations, store.copy_env, n, s, None)
+    query_as_with_reads(mut r, f, take declarations, Primary, n, s)
+}
+
+pub fn query_as_with_reads[G: send, H: shareable + inert + send, A: codec, R: codec](
+    mut r: Registry[G, H], f: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]],
+    take declarations: Slots[H], reads: Reads, n: u64, s: u64) -> Result[(), RegisterError] {
+    register_query(mut r, f, f, as_query, true, take declarations, store.copy_env, n, s, reads,
+        None)
 }
 
 /// A Caller-scoped query whose body the registration reaches through `run` and `descriptor`,
@@ -220,7 +234,7 @@ pub fn query_as_via[G: send, H: shareable + inert + send, F, Env: inert + send, 
     take A, Env) -> Result[Answer[R], Capacity], take declarations: Slots[H], n: u64, s: u64) ->
     Result[(), RegisterError] {
     register_query(mut r, definition, descriptor, run, true, take declarations, store.copy_env, n,
-        s, None)
+        s, Primary, None)
 }
 
 pub fn query_as_with[G: send, Outer: shareable + inert + send, H: shareable + inert + send,
@@ -228,14 +242,14 @@ pub fn query_as_with[G: send, Outer: shareable + inert + send, H: shareable + in
     Result[Answer[R], Capacity]], take declarations: Slots[H], select: fn(Outer) -> H, n: u64,
     s: u64) -> Result[(), RegisterError] {
     let projected = map_slots(take declarations, select)
-    register_query(mut r, f, f, as_query, true, take projected, select, n, s, None)
+    register_query(mut r, f, f, as_query, true, take projected, select, n, s, Primary, None)
 }
 
 fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert + send, F,
     Env: inert + send, A: codec, R: codec](mut r: Registry[G, Outer], definition: StaticFn[F],
     descriptor: Env, run: fn(store.Tx, H, Caller, take A, Env) -> Result[Answer[R], Capacity],
     by_caller: bool, take registered_slots: Slots[Outer], select: fn(Outer) -> H, n: u64, s: u64,
-    take ephemeral: Option[RoomEntry]) -> Result[(), RegisterError] {
+    reads: Reads, take ephemeral: Option[RoomEntry]) -> Result[(), RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
     let body = QueryBody(run: run, env: store.copy_env(descriptor))
@@ -249,8 +263,13 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
                 declared_room)?),
             None => (Query, encode_query_schema(take value, take schemas) ?=> |_| Bounds),
         }
-        Ok(described_result(code.identity(definition), code.revision(definition), kind, None, ca,
-            take result) ?=> |_| Bounds)
+        let (take key, take exported) = described_result(code.identity(definition),
+            code.revision(definition), kind, None, ca, take result) ?=> |_| Bounds
+        let mut entry = take exported
+        if let Query = kind {
+            entry.described.reads = Some(reads)
+        }
+        Ok((take key, take entry))
     })?
     let kept = store.copy_env(body)
     let go = fn(h: Outer, caller: Caller, arg: Bytes, steps: u64, look: QueryLook) ->

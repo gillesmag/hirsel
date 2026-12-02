@@ -325,7 +325,8 @@ pub fn law_p15_types_roundtrip() -> bool {
     list.push(mut id, 1u8)
     let mut out: Bytes = list.new()
     let d = runner.Described(kind: Transact, identity: take id, args: u32_arg(1u32),
-        result: u32_arg(2u32), recovery: Some(Recovered), reply_max: runner.DEFAULT_REPLY_MAX)
+        result: u32_arg(2u32), recovery: Some(Recovered), reply_max: runner.DEFAULT_REPLY_MAX,
+        reads: None)
     result.unwrap(std.codec.encode(dc, mut out, d))
     let back = match std.codec.decode(dc, out) {
         Ok(take x) => take x,

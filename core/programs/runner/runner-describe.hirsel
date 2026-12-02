@@ -1,3 +1,13 @@
+pub type Described: codec + shareable + send {
+    kind: Kind,
+    identity: Bytes,
+    args: Bytes,
+    result: Bytes,
+    recovery: Option[Recovery],
+    reply_max: u64,
+    reads: Option[Reads],
+}
+
 // The export list in registration order: the codec of List[Described].
 pub fn describe[G: send, H: shareable + inert + send](r: Registry[G, H], mut out: Bytes) -> Result[
     (), std.codec.EncodeError] {

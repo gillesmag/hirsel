@@ -302,6 +302,7 @@ pub struct Exported {
     pub result: Vec<u8>,
     pub recovery: Option<Recovery>,
     pub reply_max: u64,
+    pub reads: Option<Reads>,
     pub args_fp: u64,
     pub result_fp: u64,
     pub revision: Vec<u8>,
@@ -325,6 +326,13 @@ impl Recovery {
             Self::Participating => "Participating",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reads {
+    Primary,
+    Follower(u64),
 }
 
 #[derive(serde::Serialize)]
