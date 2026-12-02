@@ -167,9 +167,9 @@ edges = []
 
 [[package]]
 id = "hirsel.ai/ssh@1"
-version = "1.0.0"
-root = "sha256:7396ab47c086292d4f26b194341213e92e2c119cc3aebd2cedf05e0f5a95e5b2"
-source = "git:https://github.com/hirsel-lang/ssh#e60f03ff927421761bc9e528dda0a989f7e6bc2b"
+version = "1.0.1"
+root = "sha256:1c150efb8aeeb0767c7b3f02d028b1860da29575ae48e9cf5ae12c346e46d21f"
+source = "git:https://github.com/hirsel-lang/ssh#406e118b81fae75783e9f80228009e69e450afcc"
 edges = ["std@1"]
 
 [[package]]
