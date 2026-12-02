@@ -54,8 +54,12 @@ if sys.argv[1] == 'uquery' and os.environ['FIXTURE_TEST'] == '//:gate-distributi
     def affected(self, target=''):
         log = self.root / '.buck2/commands'
         log.unlink(missing_ok=True)
-        subprocess.run([self.root / 'tools/affected'], cwd=self.root, check=True,
-                       env=os.environ | {'FIXTURE_TEST': target}, capture_output=True)
+        env = os.environ | {'FIXTURE_TEST': target}
+        if exporter := env.get('HIRSEL_CONFIG_EXPORTER'):
+            env['HIRSEL_CONFIG_EXPORTER'] = str(Path(exporter).resolve())
+        result = subprocess.run([self.root / 'tools/affected'], cwd=self.root, env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
         return [json.loads(line) for line in log.read_text().splitlines()]
 
     def test_packer_manifests_and_install_load_inputs_build_packages(self):

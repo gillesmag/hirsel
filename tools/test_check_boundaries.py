@@ -37,7 +37,7 @@ class ProductionBoundaries(unittest.TestCase):
             root = Path(directory)
             repo = Path(__file__).resolve().parents[1]
             for name in ('.githooks/pre-commit', 'tools/check_file_lengths.py',
-                         'tools/check_boundaries.py', 'tools/toolchain-dist/hcfg.py'):
+                         'tools/check_workflows.py', 'tools/check_boundaries.py', 'tools/toolchain-dist/hcfg.py'):
                 destination = root / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(repo / name, destination)

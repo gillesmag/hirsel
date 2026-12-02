@@ -118,8 +118,11 @@ class HotFiles(unittest.TestCase):
                         check_file_lengths=lambda root: True,
                         check_spec_narration=lambda root, blocking: True,
                         check_target=lambda root: True,
+                        check_workflows=lambda root: True,
+                        check_notices=lambda: True,
                         check_pool_budgets=lambda root: True,
-                        check_compiler_metadata=lambda changed_only, deadline: (0, 'no laws'),
+                        check_compiler_metadata=lambda change: 0,
+                        check_settings_reference=lambda change: 0,
                         check_runners=lambda root: True,
                         changed_cases=lambda: []), \
                 patch.object(fmt.__globals__['apple_check'], 'rust_changed', return_value=False), \
