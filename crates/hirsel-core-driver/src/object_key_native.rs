@@ -373,7 +373,7 @@ fn a_body_record_with_another_module_part_misses_its_object() {
         let variant = variant.definitions[&path].ir().unwrap();
         let other = encode(variant).unwrap();
         let rows = encode(&hirsel_core_ir::debug_bundle::DebugRows::of(variant)).unwrap();
-        let store = Store::new(&dir.path().join("store")).unwrap();
+        let store = Store::cas(&dir.path().join("store")).unwrap();
         let (key, record) = check_index::ProgramIndex::open(&store)
             .unwrap()
             .live(&path)
@@ -403,16 +403,21 @@ fn a_body_record_with_another_module_part_misses_its_object() {
         let compiled = compiled_names(&names);
         assert_eq!(compiled.len(), 1, "{backend:?}: {compiled:?}");
         assert!(compiled[0].contains("name: \"get\""), "{compiled:?}");
-        let empty = native_options(backend, dir.path());
+        let empty = NativeOptions {
+            cas: dir.path().join("fresh-cas"),
+            ..native_options(backend, dir.path())
+        };
+        let fresh = objects_of(&served, &empty);
+        assert!(fresh.values().all(|(compiled, _, _)| *compiled));
         assert_eq!(
             without_compiled(&names),
-            without_compiled(&objects_of(&served, &empty)),
+            without_compiled(&fresh),
             "{backend:?}"
         );
     }
 }
 
-/// Key glue (`$key_place`, `$key_class`, `$key_equal`) is an instance of its own,
+/// Key glue (`$key_place`, `$key_class`, `$candidate_equal`) is an instance of its own,
 /// so a newly reached instance that sorts first and calls the same glue
 /// (`map.get` beside `map.insert`) changes no existing object: every object
 /// the first build made, `map.insert`'s and the glue's among them, hits, on
@@ -449,10 +454,14 @@ fn a_new_caller_of_shared_glue_leaves_every_existing_object_a_hit() {
         let cold = check(&base);
         run_clean(&cold.build(&entry, &options).unwrap().executable, 0);
         let first = objects_of(&cold, &options);
-        assert!(
-            first.keys().any(|i| i.contains("name: \"$key_equal\"")),
-            "{backend:?}: {first:?}"
-        );
+        for name in ["$key_place", "$key_class", "$candidate_equal"] {
+            assert!(
+                first
+                    .keys()
+                    .any(|id| id.contains(&format!("name: \"{name}\""))),
+                "{backend:?}: missing shared glue {name}"
+            );
+        }
         let product = check(&both);
         let edited = objects_of(&product, &options);
         // `b`'s source is unchanged, but `main`, which calls `a`, is edited.

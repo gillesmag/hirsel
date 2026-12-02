@@ -71,7 +71,7 @@ fn exit_layout_misses_the_entry_record(backend: Backend) {
     copy_tree(&core_sources(), &core);
     let prelude = std::fs::read_to_string(core.join("core.hirsel")).unwrap();
     std::fs::write(core.join("core.hirsel"), format!("{prelude}{HELPER}")).unwrap();
-    let options = native_options(backend, dir.path());
+    let options = standalone_options(backend, dir.path());
     let primed = executable_bytes(&record_check(APP, &core, dir.path(), "store"), &options);
     assert_eq!(primed.1, Some(7), "{backend:?}: primed");
     let before = entry_records(&options.cas);
@@ -100,7 +100,7 @@ fn exit_layout_misses_the_entry_record(backend: Backend) {
         &record_check(APP, &core, dir.path(), "fresh"),
         &NativeOptions {
             cas: dir.path().join("fresh-cas"),
-            ..native_options(backend, dir.path())
+            ..standalone_options(backend, dir.path())
         },
     );
     assert_eq!(rebuilt.1, Some(7), "{backend:?}: moved status");
@@ -133,13 +133,13 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
     let core = core_sources();
     let lines = |debug_lines| NativeOptions {
         debug_lines,
-        ..native_options(Backend::Cranelift, dir.path())
+        ..standalone_options(Backend::Cranelift, dir.path())
     };
     executable_bytes(
         &record_check(APP, &core, dir.path(), "store"),
         &lines(false),
     );
-    let store = Store::new(&dir.path().join("store")).unwrap();
+    let store = Store::cas(&dir.path().join("store")).unwrap();
     let get = DefPath::from_full("app@1/main/get").unwrap();
     let (_, record) = check_index::ProgramIndex::open(&store)
         .unwrap()
@@ -156,7 +156,7 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
     let error = first
         .build(
             &DefPath::from_full("app@1/main/main").unwrap(),
-            &native_options(Backend::Llvm, dir.path()),
+            &standalone_options(Backend::Llvm, dir.path()),
         )
         .err()
         .unwrap()
@@ -164,14 +164,14 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
     assert!(
         error.contains(&format!(
             "the body record {} of `{get}` is damaged behind its head",
-            Store::new(&dir.path().join("store"))
+            Store::cas(&dir.path().join("store"))
                 .unwrap()
                 .describe(record)
         )),
         "{error}"
     );
     assert!(
-        Store::new(&dir.path().join("store"))
+        Store::cas(&dir.path().join("store"))
             .unwrap()
             .get_body_head(record)
             .unwrap()
@@ -354,7 +354,7 @@ fn a_forged_closure_misses_its_parent() {
     const APP: &str = "type P { a: u8, b: u64 }\ntype Q { a: u8, b: u32 }\nfn echo[T: plain](take x: T) -> T { x }\nfn get() -> u8 { echo(P(a: 7u8, b: 1u64)).a + echo(Q(a: 0u8, b: 2u32)).a }\npub fn main() -> Result[(), Exit] { Error(Exit(status: get())) }\n";
     let dir = tempfile::tempdir().unwrap();
     let core = core_sources();
-    let options = native_options(Backend::Cranelift, dir.path());
+    let options = standalone_options(Backend::Cranelift, dir.path());
     let primed = record_check(APP, &core, dir.path(), "store");
     assert_eq!(executable_bytes(&primed, &options).1, Some(7));
     let store = Store::cas(&options.cas).unwrap();
@@ -417,7 +417,7 @@ fn a_forged_closure_misses_its_parent() {
         &record_check(APP, &core, dir.path(), "fresh"),
         &NativeOptions {
             cas: dir.path().join("fresh-cas"),
-            ..native_options(Backend::Cranelift, dir.path())
+            ..standalone_options(Backend::Cranelift, dir.path())
         },
     );
     assert_eq!(rebuilt.1, Some(7));
