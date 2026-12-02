@@ -611,10 +611,11 @@ fn h2_edge_dispatch_loop(take job: H2EdgeDispatchJob) waits {
     let H2EdgeDispatchJob(arrivals: take arrivals, control: take control) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
         let EdgeArrival(protocol, reader: take reader, writer: take writer, peer, accepted,
-            stop: take stop, h2_stop: take h2_stop, lease: take lease, ..) = take arrival
+            stop: take stop, h2_stop: take h2_stop, lease: take lease, prior: take prior, ..) =
+            take arrival
         let _ = match protocol {
             EdgeHttp1 => hand_front_client(control, take reader, take writer, peer, accepted,
-                take stop, take lease),
+                take stop, take lease, take prior),
             EdgeHttp2 => hand_front_h2_client(control, take reader, take writer, peer, accepted,
                 take h2_stop, take lease),
         }

@@ -55,8 +55,9 @@ struct Running {
 }
 
 /// The host's shared public listeners: 443 for TLS and 80 for HTTP.
+/// The shared listeners: 80 always, and 443 unless TLS ends upstream.
 pub(crate) struct Edge {
-    pub(crate) https: TcpListener,
+    pub(crate) https: Option<TcpListener>,
     pub(crate) http: TcpListener,
 }
 
@@ -115,7 +116,7 @@ impl Ingress {
         let parent = unsafe { libc::getpid() };
         command.env(
             INGRESS_ENV,
-            ingress_designation(parent, self.edge.is_some()),
+            ingress_designation(parent, self.edge.as_ref().map(|edge| edge.https.is_some())),
         );
         command.env_remove(super::bootstrap::OPERATOR_ENV);
         spawn::clear_activation(&mut command);
@@ -128,7 +129,9 @@ impl Ingress {
             (above_launch_slots(theirs.as_raw_fd())?, CONTROL_FD),
         ];
         if let Some(edge) = &self.edge {
-            slots.push((above_launch_slots(edge.https.as_raw_fd())?, EDGE_HTTPS_FD));
+            if let Some(https) = &edge.https {
+                slots.push((above_launch_slots(https.as_raw_fd())?, EDGE_HTTPS_FD));
+            }
             slots.push((above_launch_slots(edge.http.as_raw_fd())?, EDGE_HTTP_FD));
         }
         let lease = telemetry::inherit(

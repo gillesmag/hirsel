@@ -1,5 +1,6 @@
 // Laws for E0 (slim edge connections & admission caps) and Stop(D) graceful drain
-// on `serve_edge_https` and `serve_edge_http` under `std.sim.net`.
+// on `serve_edge_https` and `serve_edge_http`, and for plain routing on
+// `serve_edge_plain`, under `std.sim.net`.
 const EDGE_LAW_BUDGET_180M: u64 = 188743680u64
 
 const EDGE_LAW_IDLE_LIMIT: u64 = 16384u64
@@ -146,6 +147,86 @@ fn run_edge_law_http(take job: EdgeLawHttpJob) waits {
     let EdgeLawHttpJob(listener: take l, directory: take d, limits, stop: take s, clock, tasks) =
         take job
     serve_edge_http(take l, d, limits, take s, clock, tasks)
+}
+
+type EdgeLawPlainJob: send {
+    listener: Listener,
+    edge: Edge,
+    handoff: Sender[EdgeArrival],
+    limits: EdgeLimits,
+    clock: Clock,
+    tasks: Tasks,
+}
+
+fn run_edge_law_plain(take job: EdgeLawPlainJob) waits {
+    let EdgeLawPlainJob(listener: take l, edge: take e, handoff: take h, limits, clock, tasks) =
+        take job
+    serve_edge_plain(take l, e, h, limits, None, clock, tasks)
+}
+
+// Send `request` on a fresh plain connection: Some(key) when it must be handed to the group
+// under `key` as HTTP/1.1 with exactly the bytes sent, None when it must get 404 instead.
+fn edge_law_plain_case(n: Net, addr: Addr, arrivals: Receiver[EdgeArrival], request: Bytes,
+    want: Option[Bytes]) -> bool waits {
+    let Ok(take socket) = host.connect(n, addr, Never) else {
+        return false
+    }
+    let (take r, take w) = net.split(take socket)
+    let mut reader = take r
+    let mut writer = take w
+    if !edge_law_send_all(mut writer, request, Never) {
+        return false
+    }
+    match want {
+        Some(key) => {
+            let Ok(take arrival) = channel.receive(arrivals) else {
+                return false
+            }
+            let EdgeArrival(key: take got, protocol, prior: take prior, lease: take _lease, ..) =
+                take arrival
+            got == key && protocol == EdgeHttp1 && prior == request
+        },
+        None => {
+            let reply = edge_law_read_all(mut reader, 4096u64, Never)
+            match channel.try_receive(arrivals) {
+                Ok(_) => false,
+                Error(_) => edge_law_has(reply, b"HTTP/1.1 404 "),
+            }
+        },
+    }
+}
+
+// Plain port 80 (TLS ends upstream): a request head goes, with exactly the bytes the edge
+// read, to the group of the Http route its Host names without the port, else to the Place
+// key of its `/place/<key>/` target; a head with neither gets 404 and is handed nowhere.
+// Oracle: the route table `edge_law_setup` publishes (web.test -> web) and the bytes sent.
+@test
+fn edge_plain_routes_by_host_then_place(r: Random, tasks: Tasks) -> Result[(), u64] waits {
+    let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    let (take e, _roots) = edge_law_setup(r)
+    let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(8u64)
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(80u16), 16u16))
+    let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 4u64)
+    let server = task.spawn(tasks, bytes option.unwrap(edge_http_task_bytes(limits)),
+        EdgeLawPlainJob(listener: take listener, edge: take e, handoff: take handoff, limits, clock,
+        tasks), run_edge_law_plain)
+    if !edge_law_plain_case(n, addr, arrivals, b"GET /a HTTP/1.1\r\nHost: web.test:80\r\n\r\n",
+        Some(clone(b"web"))) {
+        return Error(1u64)
+    }
+    if !edge_law_plain_case(n, addr, arrivals,
+        b"POST /place/abc/x HTTP/1.1\r\nHost: other.test\r\nContent-Length: 0\r\n\r\n", Some(clone(
+        b"abc"))) {
+        return Error(2u64)
+    }
+    if !edge_law_plain_case(n, addr, arrivals, b"GET /a HTTP/1.1\r\nHost: other.test\r\n\r\n",
+        None) {
+        return Error(3u64)
+    }
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take sim_driver)
+    Ok(())
 }
 
 fn edge_law_dial_tls(n: Net, addr: Addr, roots: Bytes) -> Option[(ReadHalf, WriteHalf)] waits {

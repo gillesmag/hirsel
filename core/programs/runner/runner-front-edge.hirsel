@@ -8,7 +8,9 @@
 // header. A name with no route, or with no certificate, is declined by dropping the hello.
 // Port 80 parks idle connections with no head buffer, grows the request head buffer on
 // demand once bytes arrive, answers HTTP-01 from the directory and redirects everything
-// else to https.
+// else to https. A host whose TLS ends upstream serves port 80 alone and plain: each
+// request head is routed the way 443 routes a name, by its Host without the port or else
+// by a `/place/<key>/` target, and handed to that group with the bytes already read.
 /// The largest encoded edge routes table (docs/spec/launch.md "The edge feed").
 pub const EDGE_ROUTES_MAX: u64 = 262144u64
 
@@ -137,17 +139,29 @@ pub fn clamp_edge_deadline(s: Option[EdgeStop], own: u64) -> u64 {
     }
 }
 
+// The acceptor a lease wakes when it closes, so its loop counts the slot free.
+type EdgeWake: send = HttpsWake(Sender[EdgeEvent]) | PlainWake(Sender[HttpEdgeEvent])
+
 /// Holds one admitted edge connection slot until the handed-off HTTP connection closes.
 pub opaque resource type EdgeLease: send {
     id: u64,
     closed: Sender[u64],
-    wake: Sender[EdgeEvent],
+    wake: EdgeWake,
 } drop(lease) {
     let _ = channel.try_send(lease.closed, lease.id)
-    let _ = channel.try_send(lease.wake, EdgeReleased)
+    match lease.wake {
+        HttpsWake(wake) => {
+            let _ = channel.try_send(wake, EdgeReleased)
+        },
+        PlainWake(wake) => {
+            let _ = channel.try_send(wake, HttpReleased)
+        },
+    }
 }
 
-/// An Http connection the edge accepted and decrypted, for the group serving `key`.
+/// An Http connection the edge accepted and decrypted, for the group serving `key`. `prior`
+/// is what the edge already read from `reader`: empty on 443, the routed request head on a
+/// plain port 80.
 pub type EdgeArrival: send {
     key: Bytes,
     protocol: EdgeProtocol,
@@ -158,6 +172,7 @@ pub type EdgeArrival: send {
     stop: Option[EdgeStop],
     h2_stop: Option[Receiver[u64]],
     lease: Option[EdgeLease],
+    prior: Bytes,
 }
 
 /// An edge serving `certs` (a `std.https.edge` set) with no routes yet.
@@ -284,7 +299,7 @@ pub fn edge_https_task_bytes(limits: EdgeLimits) -> Option[u64] {
     Some(total)
 }
 
-/// Byte budget needed by a `serve_edge_http` task for `limits`.
+/// Byte budget needed by a `serve_edge_http` or `serve_edge_plain` task for `limits`.
 pub fn edge_http_task_bytes(limits: EdgeLimits) -> Option[u64] {
     if limits.connections_max == 0u64 || limits.handshakes_max == 0u64 {
         return None
@@ -297,10 +312,11 @@ pub fn edge_http_task_bytes(limits: EdgeLimits) -> Option[u64] {
     let map_idle = charge.map(bytes[u64], bytes[Task[()]], limits.connections_max)?
     let map_work = charge.map(bytes[u64], bytes[Task[()]], active)?
     let events = charge.channel(bytes[HttpEdgeEvent], edge_event_cap(limits))?
+    let closed = charge.channel(bytes[u64], limits.connections_max)?
     let helpers = int.checked_add(charge.task(bytes[()], EDGE_ACCEPT_BYTES)?, charge.task(bytes[()],
         EDGE_STOP_WATCH_BYTES)?)?
     let mut total = 262144u64
-    for term in[idle_total, work_total, map_idle, map_work, events, helpers] {
+    for term in[idle_total, work_total, map_idle, map_work, events, closed, helpers] {
         total = int.checked_add(total, term)?
     }
     Some(total)
@@ -613,7 +629,7 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
                     let _ = take reader
                     let _ = take writer
                 } else if let Ok(take lease) = EdgeLease(id, closed: channel.sender(lease_closed),
-                    wake: channel.sender(to)) {
+                    wake: HttpsWake(channel.sender(to))) {
                     let h2_stop: Option[Receiver[u64]] = match (protocol, view stop_signal) {
                         (EdgeHttp2, Some(_)) => {
                             let (h2_tx, h2_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
@@ -625,7 +641,7 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
                     handed_count += 1u64
                     let arrival = EdgeArrival(key: take key, protocol, reader: take reader,
                         writer: take writer, peer, accepted, stop: share_opt_edge_stop(stop_signal),
-                        h2_stop: take h2_stop, lease: Some(take lease))
+                        h2_stop: take h2_stop, lease: Some(take lease), prior: list.new())
                     let _ = channel.try_send(handoff, take arrival)
                     drain_closed_leases(closed_rx, mut handed_count, mut h2_stops)
                 }
@@ -832,13 +848,19 @@ fn relay_edge_stream(take reader: ReadHalf, take writer: WriteHalf, peer: Addr, 
 }
 
 type HttpEdgeEvent: send =
-    HttpAccepted(Socket, u64)
+    HttpAccepted(Socket, Addr, u64)
     | HttpListenerEnded
-    | HttpIdleReady(u64, ReadHalf, WriteHalf, u64)
+    | HttpIdleReady(u64, ReadHalf, WriteHalf, Addr, u64)
     | HttpIdleEnded(u64)
     | HttpWorkEnded(u64)
+    | HttpRouted(u64, ReadHalf, WriteHalf, Bytes, Bytes, Addr, u64)
+    | HttpReleased
     | HttpStopSignal(u64)
     | HttpStopExpired
+
+// What port 80 does with a request head: answer HTTP-01 and redirect to https, or route it
+// in plain HTTP through the edge's routes to the group serving its key.
+type HttpEdgeMode: send = HttpRedirect(FrontDirectory) | HttpPlain(Edge, Sender[EdgeArrival])
 
 type HttpAcceptJob: send {
     listener: Listener,
@@ -851,9 +873,9 @@ fn accept_edge_http(take job: HttpAcceptJob) waits {
     let mut listening = take listener
     loop {
         match host.accept(mut listening, Never) {
-            Ok((take socket, _)) => {
+            Ok((take socket, peer)) => {
                 let accepted = host.mono_ns(clock)
-                if let Error(_) = channel.send(events, HttpAccepted(take socket, accepted)) {
+                if let Error(_) = channel.send(events, HttpAccepted(take socket, peer, accepted)) {
                     return
                 }
             },
@@ -884,6 +906,7 @@ fn watch_edge_http_stop(take job: HttpStopWatch) waits {
 type EdgeHttpIdle: send {
     id: u64,
     socket: Socket,
+    peer: Addr,
     accepted: u64,
     stop: Option[EdgeStop],
     clock: Clock,
@@ -891,14 +914,14 @@ type EdgeHttpIdle: send {
 }
 
 fn wait_http_idle(take job: EdgeHttpIdle) waits {
-    let EdgeHttpIdle(id, socket: take socket, accepted, stop: take stop, clock,
+    let EdgeHttpIdle(id, socket: take socket, peer, accepted, stop: take stop, clock,
         events: take events) = take job
     let (take source, take sink) = net.split(take socket)
     let mut input = take source
     let until = At(clock, clamp_edge_deadline(stop, accepted + EDGE_HANDSHAKE_NS))
     match host.recv_ready(mut input, until) {
         Ok(()) => {
-            let _ = channel.send(events, HttpIdleReady(id, take input, take sink, accepted))
+            let _ = channel.send(events, HttpIdleReady(id, take input, take sink, peer, accepted))
         },
         Error(_) => {
             let _ = channel.send(events, HttpIdleEnded(id))
@@ -910,8 +933,10 @@ type EdgeHttpWork: send {
     id: u64,
     input: ReadHalf,
     output: WriteHalf,
+    peer: Addr,
     accepted: u64,
     routing: Option[FrontRouting],
+    plain: Option[Edge],
     stop: Option[EdgeStop],
     clock: Clock,
     events: Sender[HttpEdgeEvent],
@@ -923,9 +948,30 @@ type EdgeHttpWork: send {
 /// on demand up to `HEAD_MAX`.
 pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, limits: EdgeLimits,
     take stop: Option[Receiver[u64]], clock: Clock, tasks: Tasks) waits {
+    serve_edge_port80(take listener, HttpRedirect(share_directory(directory)), limits, take stop,
+        clock, tasks)
+}
+
+/// Accept on the shared port 80 listener of a host whose TLS ends upstream, under `limits`
+/// until it fails or `stop` drains it. Each request head is routed by its Host without the
+/// port through `e`'s Http routes, or else by a `/place/<key>/` target, and sent on
+/// `handoff` with the bytes read so far; a head with neither gets `404`. A handed
+/// connection holds its slot until it closes, as on 443.
+pub fn serve_edge_plain(take listener: Listener, e: Edge, handoff: Sender[EdgeArrival],
+    limits: EdgeLimits, take stop: Option[Receiver[u64]], clock: Clock, tasks: Tasks) waits {
+    serve_edge_port80(take listener, HttpPlain(share_edge(e), channel.sender(handoff)), limits,
+        take stop, clock, tasks)
+}
+
+fn serve_edge_port80(take listener: Listener, take mode: HttpEdgeMode, limits: EdgeLimits,
+    take stop: Option[Receiver[u64]], clock: Clock, tasks: Tasks) waits {
     if limits.connections_max == 0u64 || limits.handshakes_max == 0u64 {
         return
     }
+    let (lease_closed, closed_rx): (Sender[u64], Receiver[u64]) = channel.new(
+        limits.connections_max)
+    let mut no_h2: Map[u64, Sender[u64]] = map.new()
+    let mut handed_count = 0u64
     let work_cap = edge_effective_handshakes(limits)
     let (to, events): (Sender[HttpEdgeEvent], Receiver[HttpEdgeEvent]) = channel.new(edge_event_cap(
         limits))
@@ -948,14 +994,16 @@ pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, limit
     let mut next_id = 0u64
     let mut stopping = false
     while let Ok(take incoming_ev) = channel.receive(events) {
+        drain_closed_leases(closed_rx, mut handed_count, mut no_h2)
         match take incoming_ev {
-            HttpAccepted(take socket, accepted) => {
-                if stopping || map.len(idle) + map.len(active) >= limits.connections_max {
+            HttpAccepted(take socket, peer, accepted) => {
+                if stopping || map.len(idle) + map.len(active) + handed_count >=
+                    limits.connections_max {
                     let _ = take socket
                 } else {
                     let id = next_id
                     next_id += 1u64
-                    let job = EdgeHttpIdle(id, socket: take socket, accepted,
+                    let job = EdgeHttpIdle(id, socket: take socket, peer, accepted,
                         stop: share_opt_edge_stop(stop_signal), clock, events: channel.sender(to))
                     if let Ok(take parked) = task.try_spawn(tasks, bytes EDGE_IDLE_BYTES, take job,
                         wait_http_idle) {
@@ -968,7 +1016,7 @@ pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, limit
                     let _ = task.join(take ended)
                 }
             },
-            HttpIdleReady(id, take input, take output, accepted) => {
+            HttpIdleReady(id, take input, take output, peer, accepted) => {
                 if let Some(take ended) = map.remove(mut idle, id) {
                     let _ = task.join(take ended)
                 }
@@ -976,8 +1024,13 @@ pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, limit
                     let _ = take input
                     let _ = take output
                 } else {
-                    let job = EdgeHttpWork(id, input: take input, output: take output, accepted,
-                        routing: front_routing(directory, 0u64, None, HolderRoute),
+                    let (routing, plain): (Option[FrontRouting], Option[Edge]) = match mode {
+                        HttpRedirect(directory) => (front_routing(directory, 0u64, None,
+                            HolderRoute), None),
+                        HttpPlain(e, _) => (None, Some(share_edge(e))),
+                    }
+                    let job = EdgeHttpWork(id, input: take input, output: take output, peer,
+                        accepted, routing: take routing, plain: take plain,
                         stop: share_opt_edge_stop(stop_signal), clock, events: channel.sender(to))
                     if let Ok(take running) = task.try_spawn(tasks, bytes EDGE_HTTP_WORK_BYTES,
                         take job, serve_http_request) {
@@ -990,6 +1043,27 @@ pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, limit
                     let _ = task.join(take ended)
                 }
             },
+            HttpRouted(id, take input, take output, take key, take prior, peer, accepted) => {
+                if let Some(take ended) = map.remove(mut active, id) {
+                    let _ = task.join(take ended)
+                }
+                if let HttpPlain(_, handoff) = mode {
+                    if stopping {
+                        let _ = take input
+                        let _ = take output
+                    } else if let Ok(take lease) = EdgeLease(id, closed: channel.sender(
+                        lease_closed), wake: PlainWake(channel.sender(to))) {
+                        handed_count += 1u64
+                        let arrival = EdgeArrival(key: take key, protocol: EdgeHttp1,
+                            reader: take input, writer: take output, peer, accepted,
+                            stop: share_opt_edge_stop(stop_signal), h2_stop: None, lease: Some(
+                            take lease), prior: take prior)
+                        let _ = channel.try_send(handoff, take arrival)
+                        drain_closed_leases(closed_rx, mut handed_count, mut no_h2)
+                    }
+                }
+            },
+            HttpReleased => {},
             HttpStopSignal(deadline) => {
                 if !stopping {
                     stopping = true
@@ -1005,7 +1079,8 @@ pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, limit
             HttpStopExpired => break,
             HttpListenerEnded => break,
         }
-        if stopping && map.len(idle) == 0u64 && map.len(active) == 0u64 {
+        drain_closed_leases(closed_rx, mut handed_count, mut no_h2)
+        if stopping && map.len(idle) == 0u64 && map.len(active) == 0u64 && handed_count == 0u64 {
             break
         }
     }
@@ -1020,8 +1095,9 @@ pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, limit
 }
 
 fn serve_http_request(take job: EdgeHttpWork) waits {
-    let EdgeHttpWork(id, input: take source, output: take sink, accepted, routing: take routing,
-        stop: take stop, clock, events: take events) = take job
+    let EdgeHttpWork(id, input: take source, output: take sink, peer, accepted,
+        routing: take routing, plain: take plain, stop: take stop, clock, events: take events) =
+        take job
     let mut input = take source
     let mut output = take sink
     // Size the head buffer on demand: start at 4 KiB and grow only when a larger head arrives.
@@ -1062,10 +1138,44 @@ fn serve_http_request(take job: EdgeHttpWork) waits {
             },
         }
     }
-    let reply = http_edge_reply(buffer, head, routing)
     let until = At(clock, clamp_edge_deadline(stop, accepted + EDGE_HANDSHAKE_NS))
+    let reply = match plain {
+        Some(e) => {
+            if let Some(take key) = plain_edge_key(buffer, head, latest.read(e.routes)) {
+                let _ = channel.send(events, HttpRouted(id, take input, take output, take key,
+                    take buffer, peer, accepted))
+                return
+            }
+            clone(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+        },
+        None => http_edge_reply(buffer, head, routing),
+    }
     let _ = send_edge_bytes(mut output, reply, until)
     let _ = channel.send(events, HttpWorkEnded(id))
+}
+
+// The group a plain request goes to: the Http route of its Host without the port, else
+// the Place key of a `/place/<key>/` target.
+fn plain_edge_key(buffer: Bytes, head: std.http1.Head, routes: List[EdgeRoute]) -> Option[Bytes] {
+    for i in 0u64 .. head.count {
+        let field = head.fields[i]
+        if std.http1.equal_ascii(list.slice(buffer, field.name.start, field.name.end), b"host") {
+            let value = list.slice(buffer, field.value.start, field.value.end)
+            let end = match list.find_byte(value, 0u64, list.len(value), b':') {
+                Some(at) => at,
+                None => list.len(value),
+            }
+            if let Ok(name) = string.from_utf8(clone(list.slice(value, 0u64, end))) {
+                if let Some(EdgeHttp(key)) = edge_route(routes, name) {
+                    return Some(clone(key))
+                }
+            }
+        }
+    }
+    match place_target(clone(list.slice(buffer, head.target.start, head.target.end))) {
+        PlaceTarget(take key, _) => Some(take key),
+        _ => None,
+    }
 }
 
 fn http_edge_reply(buffer: Bytes, head: std.http1.Head, routing: Option[FrontRouting]) ->

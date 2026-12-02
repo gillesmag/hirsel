@@ -3626,7 +3626,12 @@ every non-HTTP stream, and the ingress Execution is where public TLS ends.
 
 Port 80 serves two things and routes nothing: an HTTP-01 validation
 ([CERT-4](certs.md#cert-4-challenges)), and for every other request a `308` to the same
-host and target under `https`.
+host and target under `https`. A host whose TLS ends upstream, such as behind a
+Kubernetes Ingress, binds port 80 alone (`--edge-http` without `--edge-https`). Then port
+80 routes each plain request the way 443 routes a name: an `Http` route chosen by its
+`Host` without the port, or else by a `/place/<key>/` target, enters the Front route
+table. A request with neither gets `404`. `--edge-https` without `--edge-http` is refused,
+because port 80 answers HTTP-01 for 443's certificates.
 
 Why the ingress terminates, and neither each group nor a separate product does:
 

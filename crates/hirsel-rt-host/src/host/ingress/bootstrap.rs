@@ -134,12 +134,18 @@ pub unsafe fn bootstrap() -> io::Result<()> {
     };
     // SAFETY: getppid has no failure.
     let parent = unsafe { libc::getppid() };
-    // The Unit's designation has the ingress's form without the edge listeners.
-    let edge = if !unit && value.to_str() == Some(&ingress_designation(parent, true)) {
-        true
-    } else if value.to_str() == Some(&ingress_designation(parent, false)) {
-        false
+    // The Unit's designation has the ingress's form without the edge listeners. An edge
+    // has port 80, and 443 too unless TLS ends upstream.
+    let edges: &[Option<bool>] = if unit {
+        &[None]
     } else {
+        &[Some(true), Some(false), None]
+    };
+    let Some(edge) = edges
+        .iter()
+        .copied()
+        .find(|edge| value.to_str() == Some(&ingress_designation(parent, *edge)))
+    else {
         return Err(refusal());
     };
     let slot = crate::entry::take_inherited(RIGHTS_FD)?;
@@ -155,9 +161,11 @@ pub unsafe fn bootstrap() -> io::Result<()> {
     }
     UnixStream::from(control.try_clone()?).set_nonblocking(true)?;
     receiver.control = Some(control);
-    if edge {
+    if let Some(https) = edge {
         for (slot, fd) in [EDGE_HTTPS_FD, EDGE_HTTP_FD].into_iter().enumerate() {
-            receiver.edge[slot] = Some(shared_listener(crate::entry::take_inherited(fd)?)?);
+            if slot == 1 || https {
+                receiver.edge[slot] = Some(shared_listener(crate::entry::take_inherited(fd)?)?);
+            }
         }
     }
     *RECEIVER.lock().unwrap() = Some(receiver);

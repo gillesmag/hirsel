@@ -81,18 +81,27 @@ pub(crate) fn run(
         _ => return Err("--platform-host requires --operator-listen".into()),
     };
     // Bound once per host, before any child exists; the ingress gets a duplicate of each.
+    // `--edge-http` alone serves the routes in plain HTTP behind a TLS-terminating upstream;
+    // with `--edge-https` it answers HTTP-01 and redirects, so 443 never runs without it.
     let edge = match (edge_https, edge_http) {
         (None, None) => None,
+        (Some(_), None) => {
+            return Err("--edge-https requires --edge-http, which answers HTTP-01".into());
+        }
         (Some(_), Some(_)) if bootstrap_spec.is_none() => {
             return Err("--edge-https requires --operator-listen".into());
         }
-        (Some(https), Some(http)) => Some(super::ingress::Edge {
-            https: std::net::TcpListener::bind(&https)
-                .map_err(|e| format!("--edge-https {https}: {e}"))?,
+        (https, Some(http)) => Some(super::ingress::Edge {
+            https: match https {
+                Some(https) => Some(
+                    std::net::TcpListener::bind(&https)
+                        .map_err(|e| format!("--edge-https {https}: {e}"))?,
+                ),
+                None => None,
+            },
             http: std::net::TcpListener::bind(&http)
                 .map_err(|e| format!("--edge-http {http}: {e}"))?,
         }),
-        _ => return Err("--edge-https and --edge-http go together".into()),
     };
     // The Fleet link helper's UDP address (fleet.md FLT-10); the host runs the helper.
     let fleet_listen = settings::merge(

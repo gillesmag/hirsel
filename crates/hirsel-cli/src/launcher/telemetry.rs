@@ -502,7 +502,7 @@ impl Unit {
         Self::clean(&mut command);
         command.env(
             TELEMETRY_ENV,
-            ingress_designation(std::process::id() as i32, false),
+            ingress_designation(std::process::id() as i32, None),
         );
         let slots = Self::slots(&[
             (rights.as_raw_fd(), RIGHTS_FD),

@@ -224,12 +224,13 @@ type ClientWriteOrder: send =
 
 // NetworkClient's flag is false for a socket of a provided Net, which no shared receive
 // takes (NET-20): its connection's reader feeds the framed session instead. An EdgeClient
-// is a connection the edge accepted on 443 and decrypted: its halves are TLS halves, which
-// no shared receive takes either. EdgeH2Client is an edge connection that negotiated h2.
+// is a connection the edge accepted on 443 and decrypted, or a plain one it routed on 80:
+// no shared receive takes its halves either, and its bytes are the ones the edge already
+// read from it. EdgeH2Client is an edge connection that negotiated h2.
 type FrontArrival: send =
     NetworkClient(Socket, Addr, bool)
     | LocalClient(std.wsock.Dial, std.wsock.Config)
-    | EdgeClient(ReadHalf, WriteHalf, Addr, Option[EdgeStop], Option[EdgeLease])
+    | EdgeClient(ReadHalf, WriteHalf, Addr, Option[EdgeStop], Option[EdgeLease], Bytes)
     | EdgeH2Client(ReadHalf, WriteHalf, Addr, Option[Receiver[u64]], Option[EdgeLease])
 
 // A group with no listener (a class child) accepts nothing of its own: its connections
@@ -273,13 +274,14 @@ pub opaque type FrontMailbox: send {
     inbox: Receiver[FrontEvent],
 }
 
-/// Hand the group a connection the edge accepted and decrypted, as if its own listener had
-/// accepted it at `accepted`. False when the group is gone or its command queue is full;
-/// the connection then closes.
+/// Hand the group a connection the edge accepted, as if its own listener had accepted it at
+/// `accepted` and already read `prior` from it. False when the group is gone or its command
+/// queue is full; the connection then closes.
 pub fn hand_front_client(control: FrontControl, take reader: ReadHalf, take writer: WriteHalf,
-    peer: Addr, accepted: u64, take stop: Option[EdgeStop], take lease: Option[EdgeLease]) -> bool {
+    peer: Addr, accepted: u64, take stop: Option[EdgeStop], take lease: Option[EdgeLease],
+    take prior: Bytes) -> bool {
     match channel.try_send(control.events, HandedClient(EdgeClient(take reader, take writer, peer,
-        take stop, take lease), accepted)) {
+        take stop, take lease, take prior), accepted)) {
         Ok(()) => true,
         Error(_) => false,
     }
@@ -342,6 +344,7 @@ type FrontReadJob: send {
     shared: bool,
     routing: Option[FrontRouting],
     stop: Option[EdgeStop],
+    prior: Bytes,
 }
 
 fn front_deliver_part(events: Sender[FrontEvent], session: u64, take data: Bytes) -> bool waits {
@@ -493,8 +496,8 @@ fn read_front_exchange(take owned: FrontClient, orders: Receiver[ClientReadOrder
 fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
     let FrontReadJob(connection, source: take source, peer, first, index: take index, cfg: take cfg,
         clock, mails: take orders, writes: take writes, events: take events, shared,
-        routing: take routing, stop: take stop) = take job
-    let mut next = Some((take source, (list.new() : Bytes)))
+        routing: take routing, stop: take stop, prior: take read_ahead) = take job
+    let mut next = Some((take source, take read_ahead))
     let mut at = first
     let mut legs = 0u64
     while let Some((take input, take prior)) = replace(mut next, None) {
@@ -891,20 +894,21 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
             let job = FrontReadJob(connection: id, source: take reader, peer, first: accepted,
                 index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
                 mails: take inbox, writes: channel.sender(writes), events: channel.sender(
-                group.events), shared, routing: share_front_routing(group.routing), stop: None)
+                group.events), shared, routing: share_front_routing(group.routing), stop: None,
+                prior: list.new())
             let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
                 take job, front_read_until_close) else {
                 return true
             }
             (Stream(take writer), take reader_task, None, None)
         },
-        EdgeClient(take reader, take writer, peer, take stop, take lease) => {
+        EdgeClient(take reader, take writer, peer, take stop, take lease, take prior) => {
             let write_stop = share_opt_edge_stop(stop)
             let job = FrontReadJob(connection: id, source: take reader, peer, first: accepted,
                 index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
                 mails: take inbox, writes: channel.sender(writes), events: channel.sender(
                 group.events), shared: false, routing: share_front_routing(group.routing),
-                stop: take stop)
+                stop: take stop, prior: take prior)
             let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
                 take job, front_read_until_close) else {
                 return true

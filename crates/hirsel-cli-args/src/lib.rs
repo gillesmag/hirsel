@@ -219,7 +219,7 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "manifest show", "manifest show PATH", "Print a release manifest.";
         Simple(NoOption), One: HELP;
-    "host", "host --state DIR --admission FILE --set host.max_places=N --set host.lifecycle=MODE [--edge-https ADDRESS:PORT --edge-http ADDRESS:PORT]", "Run the launcher and the installed platform host on STATE.";
+    "host", "host --state DIR --admission FILE --set host.max_places=N --set host.lifecycle=MODE [--edge-http ADDRESS:PORT [--edge-https ADDRESS:PORT]]", "Run the launcher and the installed platform host on STATE.";
         Host(HostOption), One: Setting as Repeatable, HostState, HELP, Admission, EdgeHttps, EdgeHttp;
     "host adopt", "host adopt @RESTORE.json --as GROUP.hcfg [--assembly HEX] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";
         [Deploy] Adopt(AdoptOption), One: HELP, AdoptSpec as Once, AdoptAssembly as Once, Plan as Once, Wait as Once, Context as Once, RequestId as Once, Json as Once;
@@ -229,7 +229,7 @@ commands! {
         [Node] Observe(ObserveOption), None: HELP, Context as Once, Json as Once;
     "host enroll", "host enroll NODE --seed SEED [--context NAME|/FILE] [--json]", "Record the node ID the Fleet enrolled this host as and pin its join seed: the Fleet's assignment key and bucket coordinates.";
         [NodeEnroll] Observe(ObserveOption), One: HELP, FleetSeed as Once, Context as Once, Json as Once;
-    "launcher", "launcher --control SOCKET --state DIR --set host.lifecycle=MODE [--operator-listen SOCKET --admission FILE --set host.max_places=N [--platform-host FILE] [--edge-https ADDRESS:PORT --edge-http ADDRESS:PORT]]", "Hold the groups' listeners and start their children for the platform host.";
+    "launcher", "launcher --control SOCKET --state DIR --set host.lifecycle=MODE [--operator-listen SOCKET --admission FILE --set host.max_places=N [--platform-host FILE] [--edge-http ADDRESS:PORT [--edge-https ADDRESS:PORT]]]", "Hold the groups' listeners and start their children for the platform host.";
         Launcher(LauncherOption), One: Setting as Repeatable,
             Control, HostState, OperatorListen, PlatformHost, HELP, Admission, EdgeHttps, EdgeHttp;
     "launcher run", "launcher run IMAGE [-- arguments...]", "Run a built Hirsel executable with its declared host services.";
