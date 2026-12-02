@@ -144,6 +144,7 @@ pub(in crate::tape) fn check_launch_replay() {
                 &[9; 32],
                 None,
                 None,
+                false,
             )
         };
         assert_eq!(status, u8::from(previous_format));

@@ -1,5 +1,93 @@
 use super::*;
 
+thread_local! {
+    /// Active single-unit static capability table (`!run.units`), updated in
+    /// place if a static capability crosses a same-unit connection.
+    static STATIC_CAPS: std::cell::Cell<(*mut Grant, usize)> =
+        const { std::cell::Cell::new((ptr::null_mut(), 0)) };
+}
+
+pub(in crate::tape) unsafe fn update_static_grant(
+    word: u64,
+    provider: *const Provider,
+    handle: u64,
+) -> bool {
+    let Some(idx) = word.checked_sub(1).and_then(|i| usize::try_from(i).ok()) else {
+        return false;
+    };
+    STATIC_CAPS.with(|cell| {
+        let (ptr, len) = cell.get();
+        if ptr.is_null() || idx >= len {
+            return false;
+        }
+        // SAFETY: `!run.units` runs on this single thread while RestoreRun pins the table.
+        let grant = unsafe { &mut *ptr.add(idx) };
+        grant.provider = provider;
+        grant.handle = if grant.kind == entry::DIR {
+            handle | (grant.handle & hirsel_core_ids::host_op::DIR_READ_ONLY)
+        } else {
+            handle
+        };
+        true
+    })
+}
+
+pub(super) struct RestoreRun {
+    context: *mut Context,
+    saved_run: *const Config,
+    saved_caps: (*mut Grant, usize),
+}
+
+impl RestoreRun {
+    pub(super) unsafe fn enter(
+        context: *mut Context,
+        substituted: *const Config,
+        caps: &mut [Grant],
+    ) -> Self {
+        // SAFETY: the caller pins context, substituted, and caps for the guard's lifetime.
+        let saved_run = unsafe {
+            let prev = (*context).run;
+            (*context).run = substituted;
+            prev
+        };
+        let saved_caps = STATIC_CAPS.with(|cell| cell.replace((caps.as_mut_ptr(), caps.len())));
+        Self {
+            context,
+            saved_run,
+            saved_caps,
+        }
+    }
+}
+
+impl Drop for RestoreRun {
+    fn drop(&mut self) {
+        STATIC_CAPS.with(|cell| cell.set(self.saved_caps));
+        // SAFETY: the context stays pinned through invoke; the original config outlives invoke.
+        unsafe { (*self.context).run = self.saved_run };
+    }
+}
+
+pub(super) fn push_capability(
+    providers: &mut Vec<Box<Provider>>,
+    capabilities: &mut Vec<Grant>,
+    kind: u8,
+    provider: Provider,
+    handle: u64,
+    terminal: bool,
+) -> u64 {
+    let boxed = Box::new(provider);
+    let ptr: *const Provider = &*boxed;
+    providers.push(boxed);
+    let idx = capabilities.len();
+    capabilities.push(Grant {
+        kind,
+        provider: ptr,
+        handle,
+        terminal,
+    });
+    (idx + 1) as u64
+}
+
 unsafe fn record_header(
     context: *mut Context,
     config: *const Config,

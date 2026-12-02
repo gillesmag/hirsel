@@ -31,7 +31,8 @@ use std::{
 };
 
 mod startup;
-use startup::Prepared;
+pub(in crate::tape) use startup::update_static_grant;
+use startup::{Prepared, RestoreRun, push_capability};
 
 type DescribeOutput = unsafe extern "C" fn(*mut u8, *const u8, usize) -> bool;
 
@@ -52,7 +53,12 @@ struct Run {
     diagnostic: Vec<u8>,
     stop: Option<u8>,
     record_truncated: Option<(u64, IoError)>,
+    units: bool,
     grants: Vec<u64>,
+    /// Static capability table for single-unit taped runs (`!units`), avoiding
+    /// dynamic grant lookup on every root capability call.
+    providers: Vec<Box<Provider>>,
+    capabilities: Vec<Grant>,
     /// The Cred grants the run's capabilities designate, at stable addresses.
     creds: Vec<Box<hirsel_rt_host::cred::Granted>>,
     replay: Option<ReplayInput>,
@@ -315,6 +321,25 @@ fn tape_directory<'a>(
     ))
 }
 
+impl Run {
+    fn push_capability(
+        &mut self,
+        kind: u8,
+        provider: Provider,
+        handle: u64,
+        terminal: bool,
+    ) -> u64 {
+        push_capability(
+            &mut self.providers,
+            &mut self.capabilities,
+            kind,
+            provider,
+            handle,
+            terminal,
+        )
+    }
+}
+
 unsafe extern "C" fn invoke(
     context: *mut Context,
     config: *const Config,
@@ -376,6 +401,13 @@ unsafe extern "C" fn invoke(
         (*files).secret_mac_tape = Some(tape.secret_mac());
         let mut secret_grants = startup.secret_grants.into_iter();
         let mut cred_grants = startup.cred_grants.into_iter();
+        if !run.units && (*config).capabilities_len != 0 {
+            run.capabilities
+                .extend_from_slice(std::slice::from_raw_parts(
+                    (*config).capabilities,
+                    (*config).capabilities_len,
+                ));
+        }
         for i in 0..run.requirements_len {
             let req = &*run.requirements.add(i);
             if req.kind == entry::LOADER {
@@ -518,7 +550,11 @@ unsafe extern "C" fn invoke(
                             let granted = Box::new(granted);
                             let pointer = &*granted as *const hirsel_rt_host::cred::Granted as u64;
                             run.creds.push(granted);
-                            (*files).registry.host_grant(p, pointer, entry::CRED)
+                            if !run.units {
+                                run.push_capability(entry::CRED, p, pointer, false)
+                            } else {
+                                (*files).registry.host_grant(p, pointer, entry::CRED)
+                            }
                         } else if req.kind == entry::ENV {
                             let handle = if run.launch.is_describe() || run.mode == 0 {
                                 handle
@@ -528,9 +564,20 @@ unsafe extern "C" fn invoke(
                                 };
                                 env.handle()
                             };
-                            (*files).registry.host_grant(p, handle, entry::ENV)
+                            if !run.units {
+                                run.push_capability(entry::ENV, p, handle, false)
+                            } else {
+                                (*files).registry.host_grant(p, handle, entry::ENV)
+                            }
                         } else if req.kind == entry::DIR {
-                            (*files).registry.grant(p, h) | if flag { dir_right } else { 0 }
+                            let right = if flag { dir_right } else { 0 };
+                            if !run.units {
+                                run.push_capability(entry::DIR, p, h | right, false) | right
+                            } else {
+                                (*files).registry.grant(p, h) | right
+                            }
+                        } else if !run.units {
+                            run.push_capability(req.kind, p, h, flag)
                         } else {
                             (*files).registry.grant_with_terminal(
                                 p,
@@ -548,17 +595,41 @@ unsafe extern "C" fn invoke(
             return stopped(run, Fault::Corrupt);
         }
         let tape = std::sync::Arc::new(tape);
-        if managed
-            && let Err(fault) =
-                super::managed::install(context, config, run.host.as_ref(), &run.launch, &tape)
-        {
-            return stopped(run, fault);
+        if managed {
+            let units = run.units;
+            let providers = &mut run.providers;
+            let capabilities = &mut run.capabilities;
+            let mut register_dir = |p: Provider, h: u64| {
+                if !units {
+                    push_capability(providers, capabilities, entry::DIR, p, h, false)
+                } else {
+                    (*files).registry.grant(p, h)
+                }
+            };
+            if let Err(fault) = super::managed::install(
+                context,
+                config,
+                run.host.as_ref(),
+                &run.launch,
+                &tape,
+                &mut register_dir,
+            ) {
+                return stopped(run, fault);
+            }
         }
         let mut substituted = *config;
         substituted.grants = run.grants.as_ptr();
         substituted.grants_len = run.grants.len();
         substituted.launch = &*run.launch;
-        let failed = (run.entry)(context, &substituted, result);
+        if !run.units {
+            substituted.capabilities = run.capabilities.as_ptr();
+            substituted.capabilities_len = run.capabilities.len();
+        }
+        let failed = {
+            let _restore = (!run.units)
+                .then(|| RestoreRun::enter(context, &substituted, &mut run.capabilities));
+            (run.entry)(context, &substituted, result)
+        };
         (*files).managed_front = None;
         let tape = std::sync::Arc::into_inner(tape).expect("guest returned its tape");
         run.ending = Some((tape, ending(context, failed, &*result)));
@@ -642,6 +713,7 @@ unsafe fn run_recording<const UNITS: bool>(
                     build,
                     None,
                     unit.clone(),
+                    UNITS,
                 )
             });
         }
@@ -680,6 +752,7 @@ unsafe fn run_recording<const UNITS: bool>(
                 build,
                 record_id,
                 None,
+                UNITS,
             )
         });
         super::writer::flush();
@@ -718,7 +791,8 @@ pub unsafe extern "C" fn hirsel_core_os_replay(
         identities::install(descriptors);
         identities::install_spawns(spawns);
         let path = CStr::from_ptr(path).to_bytes().to_vec();
-        on_pool(!spawns.is_null(), input, &|input| {
+        let units = !spawns.is_null();
+        on_pool(units, input, &|input| {
             run_taped(
                 input,
                 names,
@@ -731,6 +805,7 @@ pub unsafe extern "C" fn hirsel_core_os_replay(
                 build,
                 None,
                 None,
+                units,
             )
         })
     }
@@ -749,6 +824,7 @@ unsafe fn run_taped(
     build: *const [u8; 32],
     record_id: Option<[u8; 16]>,
     unit: Option<Vec<u8>>,
+    units: bool,
 ) -> u8 {
     // SAFETY: every pointer is a borrowed generated startup operand.
     unsafe {
@@ -777,7 +853,10 @@ unsafe fn run_taped(
             diagnostic: vec![],
             stop: None,
             record_truncated: None,
+            units,
             grants: vec![],
+            providers: vec![],
+            capabilities: vec![],
             creds: vec![],
             sink,
             launch: Box::new(Metadata::source(

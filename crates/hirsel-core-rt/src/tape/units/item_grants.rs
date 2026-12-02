@@ -85,6 +85,16 @@ impl Designation {
                 pointer
             }
         };
+        if self.word & DYNAMIC_GRANT == 0 {
+            // SAFETY: same-unit arrival runs on the root unit's single thread.
+            let updated =
+                unsafe { crate::tape::run::update_static_grant(self.word, provider, handle) };
+            debug_assert!(
+                updated,
+                "static capability word must be in the active table"
+            );
+            return;
+        }
         registry.designate_in_unit(self.word, provider, handle);
     }
 }
@@ -117,7 +127,8 @@ pub(crate) unsafe fn resolve(
                 // SAFETY: by the contract.
                 Ok(Held::Secret(unsafe { secret(context, word) }))
             } else {
-                grant(registry, word).map(Held::Capability)
+                // SAFETY: by the contract, context pins the active run config.
+                unsafe { grant(context, registry, word) }.map(Held::Capability)
             },
         })
         .collect()
@@ -136,22 +147,57 @@ unsafe fn secret(context: *const hirsel_rt_kernel::Context, word: u64) -> Vec<u8
     body
 }
 
-fn grant(registry: &Registry, word: u64) -> Result<Grant, &'static str> {
+unsafe fn grant(
+    context: *const hirsel_rt_kernel::Context,
+    registry: &Registry,
+    word: u64,
+) -> Result<Grant, &'static str> {
     let read_only = word & DIR_READ_ONLY != 0;
     let word = word & !DIR_READ_ONLY;
-    if word & DYNAMIC_GRANT == 0 {
-        return Err(UNGRANTED);
-    }
-    let grant = registry.resolve_grant(word);
-    // SAFETY: a registry's grant provider is pinned for the run.
-    let provider = unsafe { &*grant.provider };
-    if !dispatch::owns(provider) {
-        return Err(VIRTUAL);
-    }
-    if let Some(&kind) = registry.run_grants().host_grants.lock().unwrap().get(&word) {
-        return host(provider, grant.handle, kind);
-    }
-    let h = grant.handle;
+    let (provider, h) = if word & DYNAMIC_GRANT == 0 {
+        let idx = word
+            .checked_sub(1)
+            .and_then(|i| usize::try_from(i).ok())
+            .ok_or(UNGRANTED)?;
+        // SAFETY: context and its run config stay pinned for the call.
+        let run = unsafe { (*context).run.as_ref() }.ok_or(UNGRANTED)?;
+        if idx >= run.capabilities_len || run.capabilities.is_null() {
+            return Err(UNGRANTED);
+        }
+        // SAFETY: idx < run.capabilities_len.
+        let entry = unsafe { &*run.capabilities.add(idx) };
+        if entry.provider.is_null() {
+            return Err(UNGRANTED);
+        }
+        // SAFETY: pinned for the run.
+        let provider = unsafe { &*entry.provider };
+        if !dispatch::owns(provider) {
+            return Err(UNGRANTED);
+        }
+        if matches!(
+            entry.kind,
+            hirsel_rt_host::entry::ENV | hirsel_rt_host::entry::CRED
+        ) {
+            return host(provider, entry.handle, entry.kind);
+        }
+        let h = if entry.kind == hirsel_rt_host::entry::DIR {
+            entry.handle & !DIR_READ_ONLY
+        } else {
+            entry.handle
+        };
+        (provider, h)
+    } else {
+        let grant = registry.resolve_grant(word);
+        // SAFETY: a registry's grant provider is pinned for the run.
+        let provider = unsafe { &*grant.provider };
+        if !dispatch::owns(provider) {
+            return Err(VIRTUAL);
+        }
+        if let Some(&kind) = registry.run_grants().host_grants.lock().unwrap().get(&word) {
+            return host(provider, grant.handle, kind);
+        }
+        (provider, grant.handle)
+    };
     let state = cell_of(provider.state).lock();
     let live = state
         .live

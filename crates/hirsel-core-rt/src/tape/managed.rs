@@ -13,6 +13,7 @@ pub(super) unsafe fn install(
     host: Option<&std::sync::Arc<ServingStartup>>,
     launch: &hirsel_core_ids::launch::Metadata,
     tape: &std::sync::Arc<Tape>,
+    register_dir: &mut dyn FnMut(hirsel_rt_kernel::provider::Provider, u64) -> u64,
 ) -> Result<(), Fault> {
     // SAFETY: the caller pins the run's context, provider and launch handles.
     unsafe {
@@ -45,7 +46,7 @@ pub(super) unsafe fn install(
             None => (provider, 0),
         };
         let (p, h) = tape.on_tape(entry::DIR, scratch)?;
-        let scratch = (*files).registry.grant(p, h);
+        let scratch = register_dir(p, h);
         let control = match host {
             Some(host) => {
                 let fd = host.control.lock().unwrap().take().ok_or(Fault::Corrupt)?;
