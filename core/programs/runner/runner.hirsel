@@ -127,7 +127,7 @@ pub type Stop: codec + send {
 
 // A serving objects@1 place (RUNNER-SPEC v2.50): its setup and the serving-only
 // arguments, the binding and the mints, which `serve` supplies through `place_config`.
-pub type PlaceConfig[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
+pub type PlaceConfig[G: send, H: shareable + inert + send, S: send, A: send]: send {
     startup: Option[ServingStartup],
     backing: Backing,
     sizes: store.Settings,
@@ -240,30 +240,7 @@ fn start_drain(stop: Stop, started: u64, clock: Clock, tasks: Tasks, events: Sen
     Ok(task.spawn(tasks, bytes 4096u64, take alarm, drain_timer))
 }
 
-pub fn operate[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take p: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
-    take watching: Option[Sender[Receiver[Phase]]]) -> Result[Ended, StartError] waits {
-    let mut made = activate(p)
-    let held = launch_n_place(p)
-    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, None, held, operator.defaults())
-    release_activation(take made)
-    take ended
-}
-
-// A local shard gets its stop from the owning unit and reports every status publication.
-// Its host made the activation (`activate`) and holds the registration's bytes.
-pub fn operate_sharded[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take made: Activation[G, H], take p: PlaceConfig[G, H, S, A], take stop: Inbox[()],
-    status: Latest[Status], take observer: StatusObserver) -> Result[Ended, StartError] waits {
-    let mut owned = take made
-    let ended = operate_with_report(mut owned, take p, FromUnit(take stop), status, None, Some(
-        take observer), None, 0u64, operator.defaults())
-    release_activation(take owned)
-    take ended
-}
-
-fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send](
     take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceConfig[G,
     H, S, A], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[
     Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
@@ -303,8 +280,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
     } else {
         Some(fields.idle_ms)
     }
-    let credit_window = place_wire_window(wire_config, limit, list.len(string.as_bytes(
-        fields.target)), settings)?
+    let credit_window = place_wire_window(wire_config, limit,
+        list.len(string.as_bytes(fields.target)), settings)?
     let watch = status_watch(take watching)?
     let mut current = copy_status(latest.read(status))
     current.digest = clone(fields.digest)
@@ -333,8 +310,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
     let serving_total = add_place_bytes(wire_total, app_bytes) ?=> hosting_shortage
     let serve_slots = session_inbox_capacity(limit, rooms.session_hooks)
     // The supervisor allocates this channel before the serving task starts.
-    let serving_reserve = serving_total - option.unwrap(charge.channel(bytes[ServeInput],
-        serve_slots))
+    let serving_reserve = serving_total - option.unwrap(
+        charge.channel(bytes[ServeInput], serve_slots))
     let (serve_to, inbox_serve): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
         serve_slots)
     let initial: Option[DrainWindow] = None
@@ -384,8 +361,9 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
         finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain),
         head_to: channel.sender(head_to), cut: take activity, triggering: take trigger_config,
         granting: take granting, idle: idle, fields: take fields, hosted: !none(hosting),
-        generations: Some(Generations(staged: take staged_from, publisher: take reads_to,
-        serving: session_handle)), publishing: Some(take reads_from), http: take head_http)
+        generations: Some(
+        Generations(staged: take staged_from, publisher: take reads_to, serving: session_handle)),
+        publishing: Some(take reads_from), http: take head_http)
     let head_run: fn(take ManagedHead[G, H, S, A]) -> () waits = head_ended
     // The head is the place's largest task; a root limit too small for it is a resource
     // failure that names the bytes, not a fault at this line.
@@ -421,8 +399,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
             if let Some(ms) = idle {
                 if let IdleWaiting = idle_state {
                     let at = std.clock.deadline_after_ms(host.mono_ns(clock), ms)
-                    idle_state = IdleArmed(at, std.clock.alarm(tasks, clock, at, to, IdleDeadline(
-                        at)))
+                    idle_state = IdleArmed(at,
+                        std.clock.alarm(tasks, clock, at, to, IdleDeadline(at)))
                 }
             }
         }
@@ -498,18 +476,19 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                         hint_front = Some(channel.sender(listener.fence.responses))
                     }
                     let (take addresses, take session_wire, take serve_grants, take from_serve,
-                        take for_sessions, take session_pool) = option.unwrap(replace(
-                        mut unused_listener_inputs, None))
+                        take for_sessions, take session_pool) = option.unwrap(
+                        replace(mut unused_listener_inputs, None))
                     let target = string.from(current.target)
-                    let serving_config = ServePlace(listener: take listener, config: clone(
-                        wire_config), window: credit_window, tasks, clock, random, telemetry,
-                        wire: take session_wire, grants: take serve_grants, max_sessions: limit,
-                        proxies: take addresses, target: take target, publisher: take pub_to,
-                        registration: take for_sessions, handle: session_handle, digest: arc.new(
-                        clone(current.digest)), n_place, rooms, head: channel.sender(head_to),
-                        inbox: take from_serve, to: channel.sender(serve_to),
-                        events: channel.sender(to), drain: latest.handle(drain),
-                        status: latest.handle(status), idle: if none(serve_http) {
+                    let serving_config = ServePlace(listener: take listener,
+                        config: clone(wire_config), window: credit_window, tasks, clock, random,
+                        telemetry, wire: take session_wire, grants: take serve_grants,
+                        max_sessions: limit, proxies: take addresses, target: take target,
+                        publisher: take pub_to, registration: take for_sessions,
+                        handle: session_handle, digest: arc.new(clone(current.digest)), n_place,
+                        rooms, head: channel.sender(head_to), inbox: take from_serve,
+                        to: channel.sender(serve_to), events: channel.sender(to),
+                        drain: latest.handle(drain), status: latest.handle(status), idle: if none(
+                        serve_http) {
                         idle
                     } else {
                         None
@@ -519,8 +498,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                     }, report, pool: Some(take session_pool), http: replace(mut serve_http, None),
                         members: replace(mut local_handles, None))
                     let run: fn(take ServePlace[G, H, A]) -> () waits = run_serve_place
-                    serving = Some(task.spawn(tasks, bytes serving_reserve, take serving_config,
-                        run))
+                    serving = Some(
+                        task.spawn(tasks, bytes serving_reserve, take serving_config, run))
                 }
                 match channel.receive(inbox) {
                     Ok(take incoming_event) => take incoming_event,
@@ -559,8 +538,9 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                 }
                 drain_waiter = Some(start_drain(bounds, started, clock, tasks, to, drain)?)
                 if let Some(app_to) = app_stop {
-                    let _ = channel.try_send(app_to, order.min(std.clock.deadline_after_ms(started,
-                        bounds.grace_ms), std.clock.deadline_after_ms(started, app_drain_ms)))
+                    let _ = channel.try_send(app_to, order.min(
+                        std.clock.deadline_after_ms(started, bounds.grace_ms),
+                        std.clock.deadline_after_ms(started, app_drain_ms)))
                 }
                 publish_phase(status, watch, observer, mut current, Draining)?
                 idle_state = IdleWaiting
@@ -651,8 +631,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                             match conn.receive(addressed) {
                                 Ok(Ok(address)) => {
                                     current.addr = Some(address)
-                                    publish_phase(status, watch, observer, mut current, Starting(
-                                        Listening(address)))?
+                                    publish_phase(status, watch, observer, mut current,
+                                        Starting(Listening(address)))?
                                 },
                                 take refused => {
                                     start_failure = Some(match take refused {
@@ -711,15 +691,15 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                     },
                     Error(_) => None,
                 }
-                let job = StageJob(request: take asked, ports: StagePorts(staged: channel.sender(
-                    stage_to), head: channel.sender(head_to), pool: take pool, schema: schema,
-                    clock: clock, n_place: n_place))
+                let job = StageJob(request: take asked, ports: StagePorts(
+                    staged: channel.sender(stage_to), head: channel.sender(head_to),
+                    pool: take pool, schema: schema, clock: clock, n_place: n_place))
                 let run: fn(take StageJob[G, H]) -> () waits = stage_installed
                 staging = match task.try_spawn(tasks, bytes n_place, take job, run) {
                     Ok(take running) => Some(take running),
                     Error((_, take unfunded)) => {
-                        let _ = channel.try_send(unfunded.request.answer, PlaceInstallRefused(
-                            InstallCapacity))
+                        let _ = channel.try_send(unfunded.request.answer,
+                            PlaceInstallRefused(InstallCapacity))
                         None
                     },
                 }
@@ -985,10 +965,10 @@ pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
         adapt_compute(f, ca, cr, arg, n, s, reply_max)
     }
     let adapter: StaticFn[fn(BoundCompute[A, R], Bytes) -> Outcome] = bound_adapter(bound_compute)
-    let row = packed_row(key, ComputeAdapter(descriptor_word(adapter)), BoundCompute(f: f, ca: ca,
-        cr: cr, reply_max, n: n, s: s), n, s)
-    insert(mut r, take key, code.identity(f), take d, Compute(made), Some(checked_argument(ca, n,
-        s)), take row)
+    let row = packed_row(key, ComputeAdapter(descriptor_word(adapter)),
+        BoundCompute(f: f, ca: ca, cr: cr, reply_max, n: n, s: s), n, s)
+    insert(mut r, take key, code.identity(f), take d, Compute(made),
+        Some(checked_argument(ca, n, s)), take row)
 }
 
 fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] waits {
@@ -1713,8 +1693,9 @@ fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, cont
         }
         let CutoverWork(request: take request, result_to: take host_result) = take work
         let store.Cutover(attempt: take id, digest: digest, ..) = take request
-        active.work = Some(CutoverWork(request: store.Cutover(attempt: take id, digest: digest,
-            deadline: active.deadline), result_to: take host_result))
+        active.work = Some(CutoverWork(
+            request: store.Cutover(attempt: take id, digest: digest, deadline: active.deadline),
+            result_to: take host_result))
         pause = Some(take active)
         return Ok(())
     }
@@ -1791,8 +1772,8 @@ fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mu
     }
     if !store.cutover_settled(mut head.db)? {
         let now = host.mono_ns(control.clock)
-        host.sleep_until(control.clock, std.order.min(deadline, int.saturating_add(now,
-            1000000u64)))
+        host.sleep_until(control.clock,
+            std.order.min(deadline, int.saturating_add(now, 1000000u64)))
         return Ok(false)
     }
     if unreleased(head) {
@@ -2175,8 +2156,9 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                         end_session(mut subs, who)
                         joined[i].progressed = false
                         joined[i].due = false
-                        joined[i].pending = Some(box.new(JoinPending(ended: list.new(), reset: Some(
-                            reset_reasons(true, false)))))
+                        joined[i].pending = Some(box.new(
+                            JoinPending(ended: list.new(), reset: Some(reset_reasons(true,
+                            false)))))
                     } else {
                         overloaded(mut subs, mut joined[i], take o)
                     }
@@ -2213,8 +2195,8 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
     match take body {
         Reset(reset) => {
             let failed = reset_failed(reset) || joiner_read_failed(j)
-            j.pending = Some(box.new(JoinPending(ended: list.new(), reset: Some(bounced_reset(reset,
-                j, failed)))))
+            j.pending = Some(box.new(
+                JoinPending(ended: list.new(), reset: Some(bounced_reset(reset, j, failed)))))
         },
         Content(take content) => {
             if joiner_is_reset(j) {
@@ -2353,8 +2335,8 @@ fn update(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow]) 
 
 fn update_delivery(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow],
     exact: bool) -> Notice {
-    Notice(e: Updated(Update(version: at, content: take content, outcomes: take outcomes, exact,
-        slot: None)))
+    Notice(e: Updated(
+        Update(version: at, content: take content, outcomes: take outcomes, exact, slot: None)))
 }
 
 pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: Bytes,

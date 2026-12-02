@@ -49,8 +49,8 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
             _ => store.version(store.snapshot(db)) == 0u64,
         }
         check_live_session_contract(db, reg) ?=> Store
-        let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
-            reg.t.exported)) ?=> Store)?
+        let expiry = allowed_reply_expiry(
+            store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store)?
         let h = if installing {
             migrated = true
             let mut declaration = store.declare(db, Migrate) ?=> Migrate
@@ -136,8 +136,8 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
     }
     let reg = (take registration) ?=> Place
     check_live_session_contract(db, reg) ?=> Store
-    let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
-        reg.t.exported)) ?=> Store)?
+    let expiry = allowed_reply_expiry(
+        store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store)?
     let (take description, take record) = match take prepared {
         Some(take pair) => take pair,
         None => activation_of(reg, n_place, list.new(), release_image(fields)) ?=> Place,
@@ -219,8 +219,8 @@ fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg:
         return Error(PredecessorChanged(clone(prior.binding)))
     }
     check_live_session_contract(db, reg) ?=> Store
-    let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
-        reg.t.exported)) ?=> Store)?
+    let expiry = allowed_reply_expiry(
+        store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store)?
     let stage = store.stage_current_layout(db) ?=> Store
     commit_registered(mut db, take stage, InstallFrom(clone(fates)), reg, h, Some(take current),
         description, record, expiry)
@@ -240,8 +240,8 @@ fn install_class[G: send, H: shareable + inert + send](mut db: store.Db, take re
         return Error(PredecessorChanged(clone(prior.binding)))
     }
     let reg = (take registration) ?=> Place
-    let (take description, take record) = activation_of(reg, n_place, list.new(), release_image(
-        fields)) ?=> Place
+    let (take description, take record) = activation_of(reg, n_place, list.new(),
+        release_image(fields)) ?=> Place
     let release: Bytes = clone(record.release)
     let latest = activation_result(activation_version(db))?
     if latest != expected {
@@ -262,8 +262,8 @@ fn install_class[G: send, H: shareable + inert + send](mut db: store.Db, take re
     let h = open_place_schema(mut db, schema) ?=> Migrate
     if latest == expected {
         check_live_session_contract(db, reg) ?=> Store
-        let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
-            reg.t.exported)) ?=> Store)?
+        let expiry = allowed_reply_expiry(
+            store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store)?
         let stage = store.stage_current_layout(db) ?=> Store
         let current = activation_result(current_description(db))?
         let _ = commit_registered(mut db, take stage, InstallFrom(fate.none()), reg, h, current,
@@ -282,8 +282,8 @@ fn commit_registered[G: send, H: shareable + inert + send](mut db: store.Db,
     settle_held(db, mut stage, selection, reg, h, current, record.binding)?
     let version = store.version(store.snapshot(db)) + 1u64
     let release_codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
-    activation_result(store.stage_activation(mut stage, version, current, description,
-        release_codec, record))?
+    activation_result(
+        store.stage_activation(mut stage, version, current, description, release_codec, record))?
     if let Error(take problem) = store.install_bound_activation(mut db, take stage, version,
         record.binding) {
         if let InstallAt(_, _) = selection {
@@ -464,10 +464,9 @@ pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
 
 // Installation shares the serving head's open and activation, then closes the store
 // before it sends proof. No publisher, triggers, or listener start for this launch.
-fn operate_install[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take head: Result[Registry[G, H], RegisterError], take p: PlaceConfig[G, H, S, A],
-    take options: store.Opening, selection: Selection, n_place: u64) -> Result[u64,
-    StartError] waits {
+fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take head: Result[
+    Registry[G, H], RegisterError], take p: PlaceConfig[G, H, S, A], take options: store.Opening,
+    selection: Selection, n_place: u64) -> Result[u64, StartError] waits {
     let PlaceConfig(backing: take backing, tasks: tasks, clock: clock, random: random,
         schema: schema, ..) = take p
     let persistent = persistent_backing(backing)
@@ -526,8 +525,8 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
         }
         let codec: std.codec.Codec[HostReply] = std.codec.of()
         let mut out: Bytes = list.new()
-        if let Ok(()) = std.codec.encode(codec, mut out, PlaceDeposed(actual.epoch, clone(
-            actual.holder), clone(origin))) {
+        if let Ok(()) = std.codec.encode(codec, mut out,
+            PlaceDeposed(actual.epoch, clone(actual.holder), clone(origin))) {
             let _ = launch_emit(out)
         }
         return Ok(Deposed(clone(actual), take origin))

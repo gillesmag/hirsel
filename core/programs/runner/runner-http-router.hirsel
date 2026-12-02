@@ -20,10 +20,11 @@ pub opaque type HttpRoutes: shareable + send {
     gone: List[(Bytes, u64)],
 }
 
-pub opaque type HttpConnection[G: send, H: shareable + inert + send, A: shareable + send]: send {
+pub opaque type HttpConnection[G: send, H: shareable + inert + send, A: send]: send {
     registered: Registry[G, H],
     routes: Arc[HttpRoutes],
-    app: Arc[A],
+    app: A,
+    producer: Option[Sender[A]],
     wire: Option[BindGrant[G]],
     grants: Option[Sender[MintRequest[(), G]]],
     relay: Relay,
@@ -36,34 +37,43 @@ pub opaque type HttpConnection[G: send, H: shareable + inert + send, A: shareabl
     sessions: Option[Box[HttpSessions]],
 }
 
-pub fn http_connection[G: send, H: shareable + inert + send, A: shareable + send](
-    take registered: Registry[G, H], take routes: Arc[HttpRoutes], take app: Arc[A],
-    take supplied: Option[BindGrant[G]], take relay: Relay, random: Random, clock: Clock,
-    tasks: Tasks, budget: u64) -> HttpConnection[G, H, A] {
+pub fn http_connection[G: send, H: shareable + inert + send, A: send](take registered: Registry[G,
+    H], take routes: Arc[HttpRoutes], take app: A, take supplied: Option[BindGrant[G]],
+    take relay: Relay, random: Random, clock: Clock, tasks: Tasks, budget: u64) -> HttpConnection[G,
+    H, A] {
     let mut registry_copy = take registered
     for (key, maximum) in routes.gone {
         result.unwrap(retain_gone_bound(mut registry_copy, std.http.copy_bytes(key), maximum))
     }
     HttpConnection(registered: take registry_copy, routes: take routes, app: take app,
-        wire: take supplied, grants: None, relay: take relay, random: random, clock: clock,
-        tasks: tasks, budget: budget, reads: None, retire: latest.new(arc.new(None)),
+        producer: None, wire: take supplied, grants: None, relay: take relay, random: random,
+        clock: clock, tasks: tasks, budget: budget, reads: None, retire: latest.new(arc.new(None)),
         sessions: None)
 }
 
-/// The Place's app state from `PlaceHttp.app`, read by a raw route handler. Every connection
-/// of the Place shares the one value.
-pub fn http_app[G: send, H: shareable + inert + send, A: shareable + send](
-    connection: HttpConnection[G, H, A]) -> View[A] in connection {
+/// The app state `PlaceHttp.app` made for this connection, read by a raw route handler.
+pub fn http_app[G: send, H: shareable + inert + send, A: send](connection: HttpConnection[G, H,
+    A]) -> View[A] in connection {
     view connection.app
 }
 
+/// Hands the raw route's stream state to its app driver once the Front admits it.
+pub fn http_offer[G: send, H: shareable + inert + send, A: send](connection: HttpConnection[G, H,
+    A], take state: A) -> Result[(), std.http.HandlerError] {
+    let Some(to) = view connection.producer else {
+        return Error(InvalidStream)
+    }
+    channel.try_send(to, take state) ?=> |_| InvalidStream
+    Ok(())
+}
+
 // A keyed claim runs with a G from the place's claim mint (http.md K-2, RUNNER-SPEC v2.69).
-pub fn http_grant_claims[G: send, H: shareable + inert + send, A: shareable + send](
+pub fn http_grant_claims[G: send, H: shareable + inert + send, A: send](
     mut connection: HttpConnection[G, H, A], take to: Sender[MintRequest[(), G]]) {
     connection.grants = Some(take to)
 }
 
-pub fn http_enable_reads[G: send, H: shareable + inert + send, A: shareable + send](
+pub fn http_enable_reads[G: send, H: shareable + inert + send, A: send](
     mut connection: HttpConnection[G, H, A], take access: HttpReadAccess) {
     connection.reads = Some(take access)
 }
@@ -104,8 +114,8 @@ fn compile_http_operation(saved: HttpDescribe, entry: Exported, alias: bool, que
     u64], queries: List[HttpQueryPlan]) -> Result[HttpOperation, BindCheck] {
     let mut defaults: List[std.codec.SchemaDefault] = list.with_capacity(list.len(saved.defaults))
     for item in saved.defaults {
-        list.push(mut defaults, std.codec.SchemaDefault(def: item.definition, field: string.from(
-            item.field), value: std.http.copy_bytes(item.payload)))
+        list.push(mut defaults, std.codec.SchemaDefault(def: item.definition,
+            field: string.from(item.field), value: std.http.copy_bytes(item.payload)))
     }
     let restored = std.codec.restore_schema(entry.described.args, take defaults) ?=> |_| Shape(0u8,
         0u8)
@@ -125,8 +135,8 @@ fn compile_keyed_operation(name: Bytes, route: String, policy: store.KeyedPolicy
     let record = std.codec.decode(codec, policy.record) ?=> |_| Shape(0u8, 0u8)
     let mut defaults: List[std.codec.SchemaDefault] = list.with_capacity(list.len(record.defaults))
     for item in record.defaults {
-        list.push(mut defaults, std.codec.SchemaDefault(def: item.definition, field: string.from(
-            item.field), value: std.http.copy_bytes(item.payload)))
+        list.push(mut defaults, std.codec.SchemaDefault(def: item.definition,
+            field: string.from(item.field), value: std.http.copy_bytes(item.payload)))
     }
     let restored = std.codec.restore_schema(record.args, take defaults) ?=> |_| Shape(0u8, 0u8)
     let args = std.json.prepare_schema(take restored, Strict) ?=> binding_shape
@@ -142,7 +152,7 @@ fn compile_keyed_operation(name: Bytes, route: String, policy: store.KeyedPolicy
         record.headers)))
 }
 
-fn add_http_operation[G: send, H: shareable + inert + send, A: shareable + send](
+fn add_http_operation[G: send, H: shareable + inert + send, A: send](
     mut builder: std.router.Builder[HttpConnection[G, H, A]], mut plan: HttpRoutes, entry: Exported,
     saved: HttpDescribe, alias: bool) -> Result[(), BindError] {
     let failed = scoped fn(take check: BindCheck) -> BindError {
@@ -158,7 +168,7 @@ fn add_http_operation[G: send, H: shareable + inert + send, A: shareable + send]
     add_compiled_http_operation(mut builder, mut plan, take operation)
 }
 
-fn add_compiled_http_operation[G: send, H: shareable + inert + send, A: shareable + send](
+fn add_compiled_http_operation[G: send, H: shareable + inert + send, A: send](
     mut builder: std.router.Builder[HttpConnection[G, H, A]], mut plan: HttpRoutes,
     take operation: HttpOperation) -> Result[(), BindError] {
     {
@@ -189,9 +199,9 @@ fn add_compiled_http_operation[G: send, H: shareable + inert + send, A: shareabl
 
 /// Builds one router for raw routes, current generated bindings and the
 /// previous activation's gone-entry aliases.
-pub fn http_router[G: send, H: shareable + inert + send, A: shareable + send](registered: Registry[
-    G, H], previous: Option[Describe], take routes: std.router.Builder[HttpConnection[G, H, A]]) ->
-    Result[(std.router.Router[HttpConnection[G, H, A]], Arc[HttpRoutes]), BindError] {
+pub fn http_router[G: send, H: shareable + inert + send, A: send](registered: Registry[G, H],
+    previous: Option[Describe], take routes: std.router.Builder[HttpConnection[G, H, A]]) -> Result[
+    (std.router.Router[HttpConnection[G, H, A]], Arc[HttpRoutes]), BindError] {
     let empty = HttpRetirements(policies: map.new())
     http_router_with_retirements(registered, previous, empty, take routes)
 }
@@ -207,8 +217,8 @@ pub fn http_retirements[G: send, H: shareable + inert + send](db: store.Db, regi
     let mut policies: Map[Bytes, store.KeyedPolicy] = map.new()
     for (name, keyed) in registered.t.keyed {
         if none(keyed.policy) {
-            if let Some(take saved) = store.keyed_policy(db, claim_operation(claim_origin(db),
-                name)) ?=> Store {
+            if let Some(take saved) = store.keyed_policy(db,
+                claim_operation(claim_origin(db), name)) ?=> Store {
                 map.insert(mut policies, clone(name), take saved)
             }
         }
@@ -233,7 +243,7 @@ fn openapi_path() -> String {
     pattern
 }
 
-pub fn http_router_with_retirements[G: send, H: shareable + inert + send, A: shareable + send](
+pub fn http_router_with_retirements[G: send, H: shareable + inert + send, A: send](
     registered: Registry[G, H], previous: Option[Describe], retired: HttpRetirements,
     take routes: std.router.Builder[HttpConnection[G, H, A]]) -> Result[(std.router.Router[
     HttpConnection[G, H, A]], Arc[HttpRoutes]), BindError] {
@@ -241,9 +251,9 @@ pub fn http_router_with_retirements[G: send, H: shareable + inert + send, A: sha
         operator.http_defaults(), 0xffffffffffffffffu64)
 }
 
-fn http_router_with_policy[G: send, H: shareable + inert + send, A: shareable + send](
-    registered: Registry[G, H], previous: Option[Describe], retired: HttpRetirements,
-    take routes: std.router.Builder[HttpConnection[G, H, A]], take handlers: List[HttpHandlerRoute],
+fn http_router_with_policy[G: send, H: shareable + inert + send, A: send](registered: Registry[G,
+    H], previous: Option[Describe], retired: HttpRetirements, take routes: std.router.Builder[
+    HttpConnection[G, H, A]], take handlers: List[HttpHandlerRoute],
     http_policy: operator.HttpPolicy, managed_stream_bytes: u64) -> Result[(std.router.Router[
     HttpConnection[G, H, A]], Arc[HttpRoutes]), BindError] {
     let mut builder = take routes
@@ -267,7 +277,7 @@ fn http_router_with_policy[G: send, H: shareable + inert + send, A: shareable + 
             None => map.get(retired.policies, name),
         }
         if let Some(saved) = policy {
-            for alias in[false, true] {
+            for alias in [false, true] {
                 let operation = compile_keyed_operation(name, keyed.route, saved,
                     alias) ?=> |take check| {
                     BindError(op: result.unwrap(string.from_utf8(clone(name))), check: take check)
@@ -281,12 +291,12 @@ fn http_router_with_policy[G: send, H: shareable + inert + send, A: shareable + 
         for saved in prior.bindings {
             let key = view saved.binding.entry
             if saved.binding.mode != Stream || http_has_op(registered.t.bindings,
-                saved.binding.op) || map.contains(registered.t.keyed, string.as_bytes(
-                saved.binding.op)) || !none(registered_ordinal(registered, key)) {
+                saved.binding.op) || map.contains(registered.t.keyed,
+                string.as_bytes(saved.binding.op)) || !none(registered_ordinal(registered, key)) {
                 continue
             }
-            let index = find_binding_entry(prior.exported, key) ?=> |_| BindError(op: string.from(
-                saved.binding.op), check: NoEntry)
+            let index = find_binding_entry(prior.exported, key) ?=> |_| BindError(
+                op: string.from(saved.binding.op), check: NoEntry)
             add_http_operation(mut builder, mut plan, prior.exported[index], saved, true)?
         }
     }
@@ -302,16 +312,16 @@ fn http_router_with_policy[G: send, H: shareable + inert + send, A: shareable + 
     Ok((take router, arc.new(take plan)))
 }
 
-fn http_read_finished[G: send, H: shareable + inert + send, A: shareable + send](
-    state: HttpConnection[G, H, A]) {
+fn http_read_finished[G: send, H: shareable + inert + send, A: send](state: HttpConnection[G, H,
+    A]) {
     if let Some(access) = view state.reads {
         let _ = try_input(access.publisher, Drained)
     }
 }
 
-fn http_openapi_handler[G: send, H: shareable + inert + send, A: shareable + send](
-    _req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder, state: HttpConnection[
-    G, H, A]) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn http_openapi_handler[G: send, H: shareable + inert + send, A: send](_req: std.http.Request,
+    _scratch: Region, mut _resp: std.http.Responder, state: HttpConnection[G, H, A]) -> Result[
+    std.http.Outcome, std.http.HandlerError] {
     let mut reply = std.http.response_shared(200u16, arc.share(state.routes.openapi), false)?
     std.http.content_type(mut reply, ApplicationJson)?
     Ok(Reply(take reply))
@@ -431,6 +441,23 @@ fn http_credential(req: std.http.Request) -> Option[Bytes] {
     }
 }
 
+/// Bind the request's Authorization value with the Place's binder. Raw routes
+/// that require a stable caller refuse anonymous bindings.
+pub fn http_named_binding[G: send, H: shareable + inert + send, A: send](req: std.http.Request,
+    state: HttpConnection[G, H, A]) -> Result[LiveBinding, HttpBindError] waits {
+    let take credential = http_credential(req)
+    if none(credential) || none(state.wire) {
+        return Error(BindingRefused(Rejected))
+    }
+    let identity = bind_http(state.wire, take credential, list.new(), state.random, state.clock,
+        state.tasks, std.http.handler_deadline(req), state.budget, 0u64)?
+    let Admitted(caller: take caller, expires_at_ms, guard: take guard, ..) = take identity
+    if caller.issuer == 1u8 {
+        return Error(BindingRefused(Rejected))
+    }
+    Ok(LiveBinding(binding: BoundCaller(caller: take caller, expires_at_ms), guard: take guard))
+}
+
 fn http_binding_error(req: std.http.Request, stream: bool, take problem: HttpBindError,
     policy: operator.HttpPolicy) -> Result[std.http.Response, std.http.HandlerError] {
     match take problem {
@@ -441,21 +468,20 @@ fn http_binding_error(req: std.http.Request, stream: bool, take problem: HttpBin
     }
 }
 
-fn http_relay_send[G: send, H: shareable + inert + send, A: shareable + send](state: HttpConnection[
-    G, H, A], take sent: Send, deadline: u64, work: Option[SessionWork]) -> RelayDelivery waits {
+fn http_relay_send[G: send, H: shareable + inert + send, A: send](state: HttpConnection[G, H, A],
+    take sent: Send, deadline: u64, work: Option[SessionWork]) -> RelayDelivery waits {
     if sent.stream.caller.issuer == 1u8 {
         latest.publish(state.retire, arc.new(Some(clone(sent.stream.caller.subject))))
     }
     relay_call_with_work(state.relay, take sent, state.clock, state.tasks, deadline, work)
 }
 
-fn http_relay_send_local[G: send, H: shareable + inert + send, A: shareable + send](
-    state: HttpConnection[G, H, A], take sent: LocalSend, deadline: u64, work: Option[
-    SessionWork]) -> RelayDelivery waits {
+fn http_relay_send_local[G: send, H: shareable + inert + send, A: send](state: HttpConnection[G, H,
+    A], take sent: LocalSend, deadline: u64, work: Option[SessionWork]) -> RelayDelivery waits {
     relay_call_local_with_work(state.relay, take sent, state.clock, state.tasks, deadline, work)
 }
 
-fn http_bound_read[G: send, H: shareable + inert + send, A: shareable + send](req: std.http.Request,
+fn http_bound_read[G: send, H: shareable + inert + send, A: send](req: std.http.Request,
     resp: std.http.Responder, state: HttpConnection[G, H, A], plan: HttpQueryPlan,
     context: Admitted, take key: Bytes, take arg: Bytes, at_least: u64) -> Result[std.http.Response,
     std.http.HandlerError] waits {
@@ -473,15 +499,15 @@ fn http_bound_read[G: send, H: shareable + inert + send, A: shareable + send](re
 fn http_bound_query_stream(req: std.http.Request, context: Admitted, route: u64, render_bytes: u64,
     take key: Bytes, take arg: Bytes, at_least: u64) -> Result[std.stream.Spec,
     std.http.HandlerError] {
-    let seed = HttpStreamSeed(route, path: clone(std.http.path(req)), binding: std.http.route_tag(
-        req), caller: clone(context.caller), key: take key, arg: take arg, budget: context.budget,
-        expires_at_ms: context.expires_at_ms, at_least)
+    let seed = HttpStreamSeed(route, path: clone(std.http.path(req)),
+        binding: std.http.route_tag(req), caller: clone(context.caller), key: take key,
+        arg: take arg, budget: context.budget, expires_at_ms: context.expires_at_ms, at_least)
     http_stream_offer(req, take seed, render_bytes, std.stream_watch.copy_guard(context.guard))
 }
 
-fn http_generated_handler[G: send, H: shareable + inert + send, A: shareable + send](
-    req: std.http.Request, _scratch: Region, mut resp: std.http.Responder, state: HttpConnection[G,
-    H, A]) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn http_generated_handler[G: send, H: shareable + inert + send, A: send](req: std.http.Request,
+    _scratch: Region, mut resp: std.http.Responder, state: HttpConnection[G, H, A]) -> Result[
+    std.http.Outcome, std.http.HandlerError] waits {
     let retry_s = state.routes.policy.refusal_retry_s
     let operation = view state.routes.operations[std.http.route_tag(req) - 1u64]
     let binding = view operation.binding
@@ -521,8 +547,8 @@ fn http_generated_handler[G: send, H: shareable + inert + send, A: shareable + s
     let context = match bind_http(state.wire, http_credential(req), take entries, state.random,
         state.clock, state.tasks, deadline, state.budget, binding.arg_max) {
         Ok(take admit) => take admit,
-        Error(take problem) => return Ok(Reply(http_binding_error(req, binding.mode == Stream,
-            take problem, state.routes.policy)?)),
+        Error(take problem) => return Ok(Reply(
+            http_binding_error(req, binding.mode == Stream, take problem, state.routes.policy)?)),
     }
     let work = match open_http_session(state.sessions, context.caller, state.clock, deadline) {
         Ok(take tag) => take tag,
@@ -539,10 +565,10 @@ fn http_generated_handler[G: send, H: shareable + inert + send, A: shareable + s
         match http_check_caller(req, context.caller) {
             MatchCaller => (),
             BadCaller => return Ok(Reply(http_reply(400u16, "", false, None, false)?)),
-            CallerRefused(why) => return Ok(Reply(http_binding_reply(req, true, why,
-                state.routes.policy)?)),
-            FencedCaller => return Ok(Reply(http_reply(403u16, "{\"refused\":\"fenced\"}", false,
-                None, false)?)),
+            CallerRefused(why) => return Ok(
+                Reply(http_binding_reply(req, true, why, state.routes.policy)?)),
+            FencedCaller => return Ok(
+                Reply(http_reply(403u16, "{\"refused\":\"fenced\"}", false, None, false)?)),
         }
     }
     let call_deadline = match validate_call(state.registered, context, binding.entry, payload,
@@ -580,8 +606,8 @@ fn http_generated_handler[G: send, H: shareable + inert + send, A: shareable + s
                     context, take key, take payload, at_least)?))
             }
             let resumed = http_last_event(req, http_reads_store(state.reads))
-            http_generated_subscription(req, context, operation, take payload, std.order.max(
-                at_least, resumed))
+            http_generated_subscription(req, context, operation, take payload,
+                std.order.max(at_least, resumed))
         },
         Event => http_generated_subscription(req, context, operation, take payload, 0u64),
         Granted => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
@@ -593,8 +619,8 @@ fn http_generated_subscription(req: std.http.Request, context: Admitted, operati
     take arg: Bytes, at_least: u64) -> Result[std.http.Outcome, std.http.HandlerError] {
     let index = option.unwrap(operation.query)
     let key = std.http.copy_bytes(operation.binding.entry)
-    Ok(Stream(http_bound_query_stream(req, context, index + 1u64, 0u64, take key, take arg,
-        at_least)?))
+    Ok(Stream(
+        http_bound_query_stream(req, context, index + 1u64, 0u64, take key, take arg, at_least)?))
 }
 
 fn http_accepts_events(req: std.http.Request) -> bool {
@@ -695,14 +721,14 @@ fn derive_http_claim[G: send](req: std.http.Request, body: Bytes, mint: Sender[M
     }
 }
 
-fn http_keyed_handler[G: send, H: shareable + inert + send, A: shareable + send](
-    req: std.http.Request, mut resp: std.http.Responder, state: HttpConnection[G, H, A],
-    operation: HttpOperation) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn http_keyed_handler[G: send, H: shareable + inert + send, A: send](req: std.http.Request,
+    mut resp: std.http.Responder, state: HttpConnection[G, H, A], operation: HttpOperation) ->
+    Result[std.http.Outcome, std.http.HandlerError] waits {
     let retry_s = state.routes.policy.refusal_retry_s
     let arrived = host.mono_ns(state.clock)
     let binding = view operation.binding
-    let horizon = std.order.min(std.http.handler_deadline(req), std.clock.deadline_after_ms(arrived,
-        binding.deadline_ms))
+    let horizon = std.order.min(std.http.handler_deadline(req),
+        std.clock.deadline_after_ms(arrived, binding.deadline_ms))
     let name = string.as_bytes(binding.op)
     let Some(registered) = map.get(state.registered.t.keyed, name) else {
         return Ok(Reply(http_refusal(NoEntry, retry_s)?))
@@ -721,8 +747,9 @@ fn http_keyed_handler[G: send, H: shareable + inert + send, A: shareable + send]
     let classified = match derive_http_claim(req, body, mint, registered.claim, state.tasks,
         state.clock, horizon) {
         Ok(take derived) => take derived,
-        Error(OutOfBytes(_)) => return Ok(Reply(http_reply(503u16, "", false, Some(
-            state.routes.policy.binding_retry_s), false)?)),
+        Error(OutOfBytes(_)) => return Ok(
+            Reply(http_reply(503u16, "", false, Some(state.routes.policy.binding_retry_s),
+            false)?)),
         Error(take fault) => return Ok(Reply(http_fault(fault, false)?)),
     }
     if host.mono_ns(state.clock) >= horizon {
@@ -758,8 +785,9 @@ fn http_keyed_handler[G: send, H: shareable + inert + send, A: shareable + send]
         Error(take problem) => return Ok(Reply(http_assembly_error(take problem, retry_s)?)),
     }
     if list.len(raw) > state.budget {
-        return Ok(Reply(http_refusal(Budget(Room(requested: list.len(raw),
-            available: state.budget)), retry_s)?))
+        return Ok(Reply(
+            http_refusal(Budget(Room(requested: list.len(raw), available: state.budget)),
+            retry_s)?))
     }
     if let Some(policy) = registered.policy {
         if let Some(check) = argument_check(state.registered, binding.entry) {
@@ -782,8 +810,8 @@ fn http_keyed_handler[G: send, H: shareable + inert + send, A: shareable + send]
         reply_max: operation.reply_max)
     let delivered = relay_call_with_work(state.relay, take sent, state.clock, state.tasks,
         std.http.handler_deadline(req), work)
-    Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered, http_reads_store(
-        state.reads), retry_s)?))
+    Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered,
+        http_reads_store(state.reads), retry_s)?))
 }
 
 fn http_retire_subject(subject: Option[Bytes]) -> Option[Bytes] {
@@ -800,8 +828,8 @@ fn http_retire_request(relay: Relay, register: Latest[Option[Bytes]]) waits {
     }
 }
 
-fn http_request_finished[G: send, H: shareable + inert + send, A: shareable + send](
-    state: HttpConnection[G, H, A], end: std.http.RequestEnd) waits {
+fn http_request_finished[G: send, H: shareable + inert + send, A: send](state: HttpConnection[G, H,
+    A], end: std.http.RequestEnd) waits {
     if let Some(link) = view state.sessions {
         match end {
             Transferred => if let Active(id) = current_http_phase(latest.read(link.phase)) {
@@ -817,13 +845,14 @@ fn http_request_finished[G: send, H: shareable + inert + send, A: shareable + se
     http_retire_request(state.relay, state.retire)
 }
 
-type HttpConnectionRetirement: send {
+type HttpConnectionRetirement[A: send]: send {
     relay: Relay,
     register: Latest[Option[Bytes]],
-    sessions: Option[Box[HttpSessions]]
+    sessions: Option[Box[HttpSessions]],
+    producer: Option[Receiver[A]],
 }
 
-fn http_needs_retirement(ended: HttpConnectionRetirement) -> bool {
+fn http_needs_retirement[A: send](ended: HttpConnectionRetirement[A]) -> bool {
     if let Some(link) = view ended.sessions {
         match current_http_phase(latest.read(link.phase)) {
             Active(_) => return true,
@@ -838,7 +867,7 @@ fn http_needs_retirement(ended: HttpConnectionRetirement) -> bool {
     }
 }
 
-fn http_retire_connection(take ended: HttpConnectionRetirement) waits {
+fn http_retire_connection[A: send](take ended: HttpConnectionRetirement[A]) waits {
     if let Some(link) = view ended.sessions {
         match current_http_phase(latest.read(link.phase)) {
             Promoted(_) => (),
@@ -848,29 +877,37 @@ fn http_retire_connection(take ended: HttpConnectionRetirement) waits {
     http_retire_request(ended.relay, ended.register)
 }
 
-fn http_connection_plan[G: send, H: shareable + inert + send, A: shareable + send](
-    take state: HttpConnection[G, H, A]) -> std.http.ConnectionPlan[HttpConnection[G, H, A],
-    HttpConnectionRetirement] {
-    let register = latest.handle(state.retire)
-    let relay = relay_endpoint(state.relay)
-    let sessions = match state.sessions {
+fn http_connection_plan[G: send, H: shareable + inert + send, A: send](take state: HttpConnection[G,
+    H, A], contextual: bool) -> std.http.ConnectionPlan[HttpConnection[G, H, A],
+    HttpConnectionRetirement[A]] {
+    let mut conn = take state
+    let producer = if contextual {
+        let (take to, take from): (Sender[A], Receiver[A]) = channel.new(1u64)
+        conn.producer = Some(take to)
+        Some(take from)
+    } else {
+        None
+    }
+    let register = latest.handle(conn.retire)
+    let relay = relay_endpoint(conn.relay)
+    let sessions = match conn.sessions {
         Some(link) => Some(box.new(copy_http_sessions(link))),
         None => None,
     }
     let cleanup = HttpConnectionRetirement(relay: take relay, register: take register,
-        sessions: take sessions)
-    std.http.ConnectionPlan(state: take state, retire: Some(take cleanup))
+        sessions: take sessions, producer: take producer)
+    std.http.ConnectionPlan(state: take conn, retire: Some(take cleanup))
 }
 
-pub fn http_serve_connections[G: send, H: shareable + inert + send, A: shareable + send](
+pub fn http_serve_connections[G: send, H: shareable + inert + send, A: send](
     take front: std.http_front.Front, clock: Clock, tasks: Tasks, err: Stderr,
     take cfg: std.http.Config, take routes: std.router.Router[HttpConnection[G, H, A]],
     state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H, A], take stop: Option[
     Receiver[u64]]) -> Result[(), std.http.ServeError] waits {
     let plan: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
-        HttpConnectionRetirement] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
-        HttpConnectionRetirement] {
-        http_connection_plan(make_state())
+        HttpConnectionRetirement[A]] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
+        HttpConnectionRetirement[A]] {
+        http_connection_plan(make_state(), false)
     }
     let request_done: fn(HttpConnection[G, H, A], std.http.RequestEnd) waits = http_request_finished
     std.http.serve_connection_ingress(Sessions(take front), clock, tasks, err, take cfg,

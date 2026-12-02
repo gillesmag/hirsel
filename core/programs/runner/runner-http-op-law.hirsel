@@ -72,8 +72,8 @@ fn http_op_bind_original(_seed: (), credential: Bytes) -> Result[BindAnswer[Boun
 fn http_op_bind_changed(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller],
     BindRefusal] {
     if credential == b"original-token" {
-        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 7u8, subject: b"A"),
-            expires_at_ms: None)))
+        return Ok(Named(
+            BoundCaller(caller: store.Caller(issuer: 7u8, subject: b"A"), expires_at_ms: None)))
     }
     http_op_bind_value(credential, b"B")
 }
@@ -120,23 +120,23 @@ fn http_op_serve(take job: HttpOpListener) waits {
     // bind mint, and each keyed request's claim function one from the claim
     // mint (http.md K-2, RUNNER-SPEC v2.69). Without the claim mint every keyed
     // request is 401 before its key is read.
-    let given: Grants[(), (), ()] = Grants(attempt: None, call: None, claim: Some(
-        ingress_fixture.bind_mint()), bind: Some(ingress_fixture.bind_mint()))
+    let given: Grants[(), (), ()] = Grants(attempt: None, call: None,
+        claim: Some(ingress_fixture.bind_mint()), bind: Some(ingress_fixture.bind_mint()))
     let binds = grant_task(tasks, (), take given)
     let builder: std.router.Builder[HttpConnection[(), HttpLawHandles, ()]] = std.router.builder()
     let (take generated_routes, take plans) = match take retired {
-        Some(take rules) => result.unwrap(http_router_with_retirements(reg, previous, rules,
-            take builder)),
+        Some(take rules) => result.unwrap(
+            http_router_with_retirements(reg, previous, rules, take builder)),
         None => result.unwrap(http_router(reg, previous, take builder)),
     }
     // Stage 4 is the L15 retire law's listener (fault routes, no binding); 0-2 are L-op's deploys.
     let routes = if stage == HTTP_OP_FAULT_STAGE {
         let mut fault_routes: std.router.Builder[HttpConnection[(), HttpLawHandles, ()]] =
             std.router.builder()
-        result.unwrap(std.router.add_tagged(mut fault_routes, "POST", "/old", 1u64, std.router.raw(
-            http_generated_handler)))
-        result.unwrap(std.router.add_tagged(mut fault_routes, "POST", "/fail", 1u64, std.router.raw(
-            l15_fail_after_call)))
+        result.unwrap(std.router.add_tagged(mut fault_routes, "POST", "/old", 1u64,
+            std.router.raw(http_generated_handler)))
+        result.unwrap(std.router.add_tagged(mut fault_routes, "POST", "/fail", 1u64,
+            std.router.raw(l15_fail_after_call)))
         result.unwrap(std.router.build(take fault_routes))
     } else {
         take generated_routes
@@ -147,13 +147,13 @@ fn http_op_serve(take job: HttpOpListener) waits {
         (), HttpLawHandles, ()] {
         let registry_copy = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
         let supplied: Option[BindGrant[()]] = match stage {
-            1u8 => grant_binds_of(binds, wire(code.describe(http_op_bind_changed), 8192u64,
-                DEFAULT_STEPS)),
+            1u8 => grant_binds_of(binds,
+                wire(code.describe(http_op_bind_changed), 8192u64, DEFAULT_STEPS)),
             4u8 => None, // HTTP_OP_FAULT_STAGE
-            _ => grant_binds_of(binds, wire(code.describe(http_op_bind_original), 8192u64,
-                DEFAULT_STEPS)),
+            _ => grant_binds_of(binds,
+                wire(code.describe(http_op_bind_original), 8192u64, DEFAULT_STEPS)),
         }
-        let mut client_state = http_connection(take registry_copy, arc.share(plans), arc.new(()),
+        let mut client_state = http_connection(take registry_copy, arc.share(plans), (),
             take supplied, relay_endpoint(endpoint), random, clock, tasks, 65536u64)
         if let Some(take claims) = grant_claims_of(binds) {
             http_grant_claims(mut client_state, take claims)
@@ -188,8 +188,8 @@ fn http_op_drive(take d: HttpOpDrive) waits {
         result.unwrap(retain_http_previous(mut registry_copy, prior))
     }
     let (take relay, take relay_task) = result.unwrap(start_relay(registry_copy, d.actions,
-        d.publisher, d.clock, d.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64,
-        positions_max: 1u64, arg_max: 1024u64)))
+        d.publisher, d.clock, d.tasks,
+        RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64, arg_max: 1024u64)))
     let (take listener, address) = result.unwrap(host.listen(d.net, std.net.localhost(0u16), 8u16))
     let HttpOpDrive(actions: take actions, publisher: take pub_to, net, clock, random, tasks,
         place: definition, previous: take prior, stage, birth) = take d
@@ -216,7 +216,7 @@ fn http_op_drive(take d: HttpOpDrive) waits {
             }
             // B-13: every malformed Freshness is 400 before the read. The truncated value is
             // v1 short of its last byte; the padded one is v1 with base64 padding.
-            let malformed =[b"Hirsel-Freshness: latest\r\n", b"Hirsel-Freshness: stale=\r\n",
+            let malformed = [b"Hirsel-Freshness: latest\r\n", b"Hirsel-Freshness: stale=\r\n",
                 b"Hirsel-Freshness: stale=1x\r\n",
                 b"Hirsel-Freshness: stale=18446744073709551616\r\n",
                 b"Hirsel-Freshness: at-least=\r\n", b"Hirsel-Freshness: at-least=!!\r\n",
@@ -231,7 +231,7 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                     fail("L-op B-13 a malformed Freshness reached the read")
                 }
             }
-            let valid =[b"Hirsel-Freshness: primary\r\n",
+            let valid = [b"Hirsel-Freshness: primary\r\n",
                 b"Hirsel-Freshness: stale=18446744073709551615\r\n",
                 b"Hirsel-Freshness: at-least=AQAAAAAAAAADAAAAAAAAAAAAAAABAAAAAAAAAA,AQAAAAAAAAACAAAAAAAAAAAAAAABAAAAAAAAAA\r\n"]
             for fields in valid {
@@ -331,8 +331,8 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
     stage: u8, birth: u64, trace_sink: Telemetry) waits {
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, directory, c, r, options))
-    let prepared = head_prepare(mut db, Install(fate.none()), false, place, code.describe(
-        http_law_schema), HTTP_LAW_PLACE_BYTES, tasks)
+    let prepared = head_prepare(mut db, Install(fate.none()), false, place,
+        code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks)
     let (take registered, take handles, _) = match take prepared {
         Ok(take ready) => take ready,
         Error(take issue) => fail(start_text(Open(take issue))),
@@ -347,9 +347,10 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
     let drive = HttpOpDrive(actions: take to, publisher: post(mail), net: n, clock: c, random: r,
         tasks: tasks, place: place, previous: take previous, stage: stage, birth: birth)
     let work = task.spawn(tasks, bytes 16777216u64, take drive, http_op_drive)
-    result.unwrap(run_head(take db, take registry_copy, take handles, result.unwrap(placed(place,
-        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take inbox, take mail,
-        tasks, 1048576u64, None, None, head_telemetry(trace_sink, r, 1000000)))
+    result.unwrap(run_head(take db, take registry_copy, take handles,
+        result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
+        HTTP_LAW_PLACE_BYTES, take inbox, take mail, tasks, 1048576u64, None, None,
+        head_telemetry(trace_sink, r, 1000000)))
     match task.join(take work) {
         Ok(()) => (),
         Error(Failed(causes)) => fail(http_law_cause(causes)),
@@ -370,7 +371,7 @@ fn test_l_op(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink:
     }
     let mut with_query = result.unwrap(placed(code.describe(http_op_moved), HTTP_LAW_PLACE_BYTES))
     let subscribe_mode: Mode = Subscribe
-    for mode in[Read, subscribe_mode] {
+    for mode in [Read, subscribe_mode] {
         let mut invalid: HttpBinding = clone(with_query.t.bindings[1u64].binding)
         invalid.op = "created-query"
         invalid.path = "/created-query"

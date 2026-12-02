@@ -38,7 +38,7 @@ type PlaceEvent: send =
     | Finished(Result[runner.Ended, runner.StartError])
     | Expired
 
-type PlaceJob[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
+type PlaceJob[G: send, H: shareable + inert + send, S: send, A: send]: send {
     config: runner.PlaceConfig[G, H, S, A],
     stop: Receiver[()],
     status: Latest[runner.Status],
@@ -47,7 +47,7 @@ type PlaceJob[G: send, H: shareable + inert + send, S: send, A: shareable + send
     settings: Option[runner.operator.BoundPlace],
 }
 
-type Operated[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
+type Operated[G: send, H: shareable + inert + send, S: send, A: send]: send {
     config: runner.PlaceConfig[G, H, S, A],
     stop: Receiver[()],
     status: Latest[runner.Status],
@@ -225,8 +225,8 @@ fn loopback_any(a: Addr) -> bool {
     }
 }
 
-fn run_place[G: send, H: shareable + inert + send, S: send, A: shareable + send](take job: PlaceJob[
-    G, H, S, A]) -> () waits {
+fn run_place[G: send, H: shareable + inert + send, S: send, A: send](take job: PlaceJob[G, H, S,
+    A]) -> () waits {
     let PlaceJob(config: take config, stop: take halt, status: take root, to: take to, need: need,
         settings: take settings) = take job
     let tasks = config.tasks
@@ -251,8 +251,8 @@ fn run_place[G: send, H: shareable + inert + send, S: send, A: shareable + send]
     let _ = channel.send(to, Finished(take ended))
 }
 
-fn run_operate[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take request: Operated[G, H, S, A]) -> Result[runner.Ended, runner.StartError] waits {
+fn run_operate[G: send, H: shareable + inert + send, S: send, A: send](take request: Operated[G, H,
+    S, A]) -> Result[runner.Ended, runner.StartError] waits {
     let Operated(config: take config, stop: take halt, status: take root, watch: take phases,
         settings: take settings) = take request
     match take settings {
@@ -262,8 +262,8 @@ fn run_operate[G: send, H: shareable + inert + send, S: send, A: shareable + sen
     }
 }
 
-pub fn start[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take p: runner.PlaceConfig[G, H, S, A], within_ms: u64) -> Result[Fixture, FixtureError] waits {
+pub fn start[G: send, H: shareable + inert + send, S: send, A: send](take p: runner.PlaceConfig[G,
+    H, S, A], within_ms: u64) -> Result[Fixture, FixtureError] waits {
     match p.listen {
         Network(at) => if !loopback_any(at) {
             return Error(Start(Missing("listen")))
@@ -274,7 +274,7 @@ pub fn start[G: send, H: shareable + inert + send, S: send, A: shareable + send]
 }
 
 // `start` with the operator settings resolved for this Place.
-pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: send](
     take p: runner.PlaceConfig[G, H, S, A], settings: runner.operator.BoundPlace, within_ms: u64) ->
     Result[Fixture, FixtureError] waits {
     match p.listen {
@@ -288,7 +288,7 @@ pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: shareable
 
 // `start` for a place reached in process (RUNNER-SPEC §14.11): the fixture makes the
 // place's dial connection, replaces `listen` with it, and its clients dial.
-pub fn start_dialed[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+pub fn start_dialed[G: send, H: shareable + inert + send, S: send, A: send](
     take p: runner.PlaceConfig[G, H, S, A], within_ms: u64) -> Result[Fixture, FixtureError] waits {
     let (take listen, take dialing) = match runner.local_listen() {
         Ok(take pair) => take pair,
@@ -299,10 +299,9 @@ pub fn start_dialed[G: send, H: shareable + inert + send, S: send, A: shareable 
     started(take placed, Some(take dialing), None, within_ms)
 }
 
-fn started[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take p: runner.PlaceConfig[G, H, S, A], take dialing: Option[Inbox[std.wsock.Dialer]],
-    take settings: Option[runner.operator.BoundPlace], within_ms: u64) -> Result[Fixture,
-    FixtureError] waits {
+fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runner.PlaceConfig[G, H,
+    S, A], take dialing: Option[Inbox[std.wsock.Dialer]], take settings: Option[
+    runner.operator.BoundPlace], within_ms: u64) -> Result[Fixture, FixtureError] waits {
     if runner.persistent_backing(p.backing) {
         return Error(Start(Missing("backing")))
     }
@@ -314,8 +313,8 @@ fn started[G: send, H: shareable + inert + send, S: send, A: shareable + send](
     // declares `sizes.resident_limit`, which raises the minimum (RUNNER-SPEC §12.3).
     let minimum = runner.operate_task_bytes(p) ?=> |take problem| Start(take problem)
     let Some(need) = int.checked_add(minimum, WORKING_BYTES) else {
-        return Error(Start(runner.hosting_shortage(Capacity(requested: 18446744073709551615u64,
-            available: 0u64))))
+        return Error(Start(
+            runner.hosting_shortage(Capacity(requested: 18446744073709551615u64, available: 0u64))))
     }
     let root = match runner.status_root() {
         Ok(take made) => take made,
@@ -553,8 +552,8 @@ fn apply(mut c: Client, version: u64, groups: List[runner.Group]) {
                 }
             }
             if let Some(_) = row.value {
-                list.push(mut kept, runner.SubRow(sub: sub, key: clone(row.key), value: clone(
-                    row.value)))
+                list.push(mut kept,
+                    runner.SubRow(sub: sub, key: clone(row.key), value: clone(row.value)))
             }
             c.subs[at].rows = take kept
         }

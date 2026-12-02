@@ -1,12 +1,12 @@
-type ManagedRun[G: send, S: send, A: shareable + send]: send {
+type ManagedRun[G: send, S: send, A: send]: send {
     settings: runner.PlaceConfig[G, Hd, S, A],
     stop: Receiver[()],
     status: Latest[runner.Status],
     watch: Sender[Receiver[runner.Phase]],
 }
 
-fn run_managed[G: send, S: send, A: shareable + send](take job: ManagedRun[G, S, A]) -> Result[
-    runner.Ended, runner.StartError] waits {
+fn run_managed[G: send, S: send, A: send](take job: ManagedRun[G, S, A]) -> Result[runner.Ended,
+    runner.StartError] waits {
     let ManagedRun(settings: take settings, stop: take stop, status: take status,
         watch: take watch) = take job
     runner.operate(take settings, take stop, status, Some(take watch))
@@ -40,10 +40,10 @@ fn managed_setup(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
         http: None, members: None)
 }
 
-fn try_start_managed[G: send, S: send, A: shareable + send](tasks: Tasks,
-    take settings: runner.PlaceConfig[G, Hd, S, A], stop_pending: bool, allowance: u64) -> Result[(
-    Task[Result[runner.Ended, runner.StartError]], Sender[()], Receiver[runner.Phase], Latest[
-    runner.Status]), runner.StartError] waits {
+fn try_start_managed[G: send, S: send, A: send](tasks: Tasks, take settings: runner.PlaceConfig[G,
+    Hd, S, A], stop_pending: bool, allowance: u64) -> Result[(Task[Result[runner.Ended,
+    runner.StartError]], Sender[()], Receiver[runner.Phase], Latest[runner.Status]),
+    runner.StartError] waits {
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     if stop_pending {
         result.unwrap(channel.send(stop_to, ()))
@@ -51,8 +51,8 @@ fn try_start_managed[G: send, S: send, A: shareable + send](tasks: Tasks,
     let (handoff, phase_rx): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
     let status = result.unwrap(runner.status_root())
-    let request = ManagedRun(settings: take settings, stop: take stop_from, status: latest.handle(
-        status), watch: take handoff)
+    let request = ManagedRun(settings: take settings, stop: take stop_from,
+        status: latest.handle(status), watch: take handoff)
     let run: fn(take ManagedRun[G, S, A]) -> Result[runner.Ended, runner.StartError] waits =
         run_managed
     let running = task.try_spawn(tasks, bytes allowance, take request, run) ?=> |(cap,
@@ -66,8 +66,8 @@ fn try_start_managed[G: send, S: send, A: shareable + send](tasks: Tasks,
     }
 }
 
-fn managed_budget[G: send, S: send, A: shareable + send](settings: runner.PlaceConfig[G, Hd, S,
-    A]) -> (u64, u64) {
+fn managed_budget[G: send, S: send, A: send](settings: runner.PlaceConfig[G, Hd, S, A]) -> (u64,
+    u64) {
     let plan = result.unwrap(store.planned(Directory, 18446744073709551615u64, settings.sizes))
     // Operate includes the head, serving and supervisor, and starts the Front from its own
     // task. Its keep is PLACE_KEEP and the Template operate registers in its own task,
@@ -77,10 +77,9 @@ fn managed_budget[G: send, S: send, A: shareable + send](settings: runner.PlaceC
         runner.PLACE_KEEP + settings.n_place + share, share)
 }
 
-fn start_managed[G: send, S: send, A: shareable + send](tasks: Tasks,
-    take settings: runner.PlaceConfig[G, Hd, S, A], stop_pending: bool) -> (Task[Result[
-    runner.Ended, runner.StartError]], Sender[()], Receiver[runner.Phase], Latest[
-    runner.Status]) waits {
+fn start_managed[G: send, S: send, A: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd,
+    S, A], stop_pending: bool) -> (Task[Result[runner.Ended, runner.StartError]], Sender[()],
+    Receiver[runner.Phase], Latest[runner.Status]) waits {
     let (allowance, _) = managed_budget(settings)
     match try_start_managed(tasks, take settings, stop_pending, allowance) {
         Ok(take started) => take started,

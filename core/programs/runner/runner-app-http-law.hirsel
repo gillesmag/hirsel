@@ -35,11 +35,12 @@ fn http_law_front(take listener: Listener, tasks: Tasks, clock: Clock, cfg: std.
 fn app_http_law_app(cfg: std.http.Config) -> PlaceHttp[(), SseLawTables, ()] {
     let mut raw: std.router.Builder[HttpConnection[(), SseLawTables, ()]] = std.router.builder()
     result.unwrap(std.router.add(mut raw, "GET", "/", std.router.raw(app_http_law_asset)))
-    PlaceHttp(raw: take raw, app: (), managed: list.new(), http: clone(cfg), err: http_law_log(),
+    PlaceHttp(raw: take raw, app: no_http_app(), managed: list.new(), http: clone(cfg),
+        err: http_law_log(),
         relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
-        server_bytes: Some(16777216u64), state_bytes: Some(2097152u64), request_bytes: Some(
-        65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64), stream_queue: Some(
-        4u64))
+        server_bytes: Some(16777216u64), state_bytes: Some(2097152u64),
+        request_bytes: Some(65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64),
+        stream_queue: Some(4u64))
 }
 
 // A Place that serves `app` on its own listener, next to its Wire.
@@ -51,9 +52,10 @@ fn app_http_law_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: Plac
         selection: Current(0u64), place: code.describe(app_http_law_place),
         n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(sse_law_schema),
         session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
-        proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(std.net.localhost(
-        0u16)), net: n, tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(lag_ms: 1u64,
-        grace_ms: 2000u64), wire: Some(wire(code.describe(sse_law_bind), 8192u64, DEFAULT_STEPS)),
+        proxies: list.new(), publisher_bytes: Some(8388608u64),
+        listen: Network(std.net.localhost(0u16)), net: n, tasks, clock: c, random: r,
+        telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 2000u64),
+        wire: Some(wire(code.describe(sse_law_bind), 8192u64, DEFAULT_STEPS)),
         grants: Some(Grants(attempt: None, call: None, claim: None, bind: Some(take mint))),
         triggers: None, idle: None, http: Some(take app), members: None)
 }
@@ -88,9 +90,16 @@ fn app_http_law_http() -> std.http.Config {
 @test
 fn app_http_serves_routes_and_stops(c: Clock, r: Random, tasks: Tasks, n: Net,
     trace_sink: Telemetry) -> Result[(), ()] waits {
-    let served = result.unwrap(fixture.start(app_http_law_config(c, r, tasks, n, app_http_law_app(
-        app_http_law_http()), trace_sink), 5000u64))
+    let served = result.unwrap(fixture.start(
+        app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()), trace_sink),
+        5000u64))
     let addr = app_http_law_addr(served)
+    let HttpLawReply(status, body: take body, ..) = http_law_exchange(n, c, addr,
+        b"GET /hirsel/status?probe=1 HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    if status != 200u16 || !string.contains(result.unwrap(string.from_utf8(take body)),
+        "\"phase\":\"ready\"") {
+        fail("the status route did not report the ready Place for a target with a query")
+    }
     let asset = http_law_exchange(n, c, addr,
         b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
     if asset.status != 200u16 || asset.body != b"runner asset" {
@@ -134,7 +143,7 @@ fn app_http_serves_routes_and_stops(c: Clock, r: Random, tasks: Tasks, n: Net,
 fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n: Net, parent: Dir,
     trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut funds = publisher_allowance(None)
-    let fields =["place.publisher_bytes", "place.server_bytes", "place.state_bytes",
+    let fields = ["place.publisher_bytes", "place.server_bytes", "place.state_bytes",
         "place.request_bytes", "place.frame_bytes", "place.stream_queue"]
     let mut i = 0u64
     for key in fields {
@@ -183,8 +192,8 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     list.push(mut names, "web")
     let input =
         b"operator.Settings(place_template: Some(Place(server_bytes: Some(11), state_bytes: Some(5))), places: Some([(\"web\", Place(server_bytes: Some(7)))]))"
-    let selected = result.unwrap(operator.read(input, recovery_settings_limits(), "host.hcfg",
-        "web", names, 0u64))
+    let selected = result.unwrap(
+        operator.read(input, recovery_settings_limits(), "host.hcfg", "web", names, 0u64))
     let mut supplied = publisher_allowance(Some(1u64))
     let resolved = result.unwrap(operator.place_allowances(selected, supplied))
     if resolved.server_bytes != Some(7u64) || resolved.state_bytes != Some(5u64) {
@@ -199,10 +208,10 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     }
     let room_input =
         b"operator.Settings(places: Some([(\"web\", Place(room_msg_blocks: Some(4)))]))"
-    let room_settings = result.unwrap(operator.read(room_input, recovery_settings_limits(),
-        "host.hcfg", "web", names, 0u64))
-    let direct = result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(4u64),
-        room_ring_bytes: None)))
+    let room_settings = result.unwrap(
+        operator.read(room_input, recovery_settings_limits(), "host.hcfg", "web", names, 0u64))
+    let direct = result.unwrap(
+        room_policy(RoomRelaySettings(room_msg_blocks: Some(4u64), room_ring_bytes: None)))
     if let Error(DuplicateSetting(k)) = operator.room_at_open(room_settings, direct) {
         if k != "place.room_msg_blocks" {
             fail("wrong duplicate room assignment")
@@ -218,7 +227,7 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     } else {
         fail("equal duplicate assignments must refuse")
     }
-    for removed in[b"operator.Settings(place_template: Some(Place(n_server: Some(7))))",
+    for removed in [b"operator.Settings(place_template: Some(Place(n_server: Some(7))))",
         b"operator.Settings(place_template: Some(Place(n_server: Some(7), server_bytes: Some(7))))"] {
         if let Ok(_) = operator.read(removed, recovery_settings_limits(), "host.hcfg", "web", names,
             0u64) {
@@ -229,8 +238,8 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     cfg.out_cap = 8192u64
     cfg.state_max = 2097152u64
     cfg.handler_bytes = 262144u64
-    let Error(Start(Exceeds(over))) = fixture.start(app_http_law_config(c, r, tasks, n,
-        app_http_law_app(cfg), trace_sink), 5000u64) else {
+    let Error(Start(Exceeds(over))) = fixture.start(
+        app_http_law_config(c, r, tasks, n, app_http_law_app(cfg), trace_sink), 5000u64) else {
         fail("the Place must refuse an oversized SSE handoff before serving")
     }
     // 8192 + 2097152 is already a multiple of eight.
@@ -240,8 +249,8 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     // The Place's own PlaceHttp.server_bytes funds the reserve here, so the refusal names it.
     let mut starved = app_http_law_app(app_http_law_http())
     starved.server_bytes = Some(1u64)
-    let Error(Start(ServerReserve(short))) = fixture.start(app_http_law_config(c, r, tasks, n,
-        take starved, trace_sink), 5000u64) else {
+    let Error(Start(ServerReserve(short))) = fixture.start(
+        app_http_law_config(c, r, tasks, n, take starved, trace_sink), 5000u64) else {
         fail("a server grant below its reserve must refuse before serving")
     }
     if short.name != "PlaceHttp.server_bytes" || short.funded != 1u64 || short.needed <= 1u64 {
@@ -464,8 +473,8 @@ fn app_http_starts_on_a_host_made_activation(c: Clock, r: Random, tasks: Tasks, 
     config.listen = take listen
     let need = result.unwrap(operate_task_bytes(config)) - launch_n_place(config)
     let made = activate(config)
-    let (events, inbox): (core.Client[PlaceEvent], Inbox[PlaceEvent]) = result.unwrap(conn.new(8u64,
-        bytes 65536u64))
+    let (events, inbox): (core.Client[PlaceEvent], Inbox[PlaceEvent]) = result.unwrap(
+        conn.new(8u64, bytes 65536u64))
     let (stopping, halt): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1u64, bytes 0u64))
     let job = ShardedLawRun(made: take made, config: take config, stop: take halt,
         observer: StatusObserver(job: 1u64, to: take events, dialing: take dialing, writer: None))
@@ -554,8 +563,8 @@ fn unrec_http_watch_bind(_h: SseLawTables, credential: Bytes) -> Result[BindAnsw
         return Ok(Anonymous)
     }
     if credential == b"token" || credential == b"Bearer token" {
-        return Ok(Named(WatchedCaller(binding: BoundCaller(caller: store.Caller(issuer: 7u8,
-            subject: b"A"), expires_at_ms: None), key: b"A")))
+        return Ok(Named(WatchedCaller(binding: BoundCaller(
+            caller: store.Caller(issuer: 7u8, subject: b"A"), expires_at_ms: None), key: b"A")))
     }
     Error(Rejected)
 }
@@ -686,8 +695,8 @@ fn unrec_http_recovered_post(req: std.http.Request, _scratch: Region, mut _resp:
 fn unrec_http_recovered_wrong_mode(_req: std.http.Request, _scratch: Region,
     mut _resp: std.http.Responder, context: Ctx) -> Result[std.http.Outcome,
     std.http.HandlerError] waits {
-    let status = match ctx.call_unrecovered(context, unrec_http_recovered_key(), unrec_encode_u32(
-        100u32), 1000u32) {
+    let status = match ctx.call_unrecovered(context, unrec_http_recovered_key(),
+        unrec_encode_u32(100u32), 1000u32) {
         Refused(NotAllowed) => 403u16,
         _ => 500u16,
     }
@@ -735,11 +744,12 @@ fn unrec_http_revoke_then_call(_req: std.http.Request, _scratch: Region,
 fn unrec_http_app(cfg: std.http.Config) -> PlaceHttp[SseLawTables, SseLawTables, ()] {
     let raw: std.router.Builder[HttpConnection[SseLawTables, SseLawTables, ()]] =
         std.router.builder()
-    PlaceHttp(raw: take raw, app: (), managed: list.new(), http: clone(cfg), err: http_law_log(),
+    PlaceHttp(raw: take raw, app: no_http_app(), managed: list.new(), http: clone(cfg),
+        err: http_law_log(),
         relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
-        server_bytes: Some(16777216u64), state_bytes: Some(2097152u64), request_bytes: Some(
-        65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64), stream_queue: Some(
-        4u64))
+        server_bytes: Some(16777216u64), state_bytes: Some(2097152u64),
+        request_bytes: Some(65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64),
+        stream_queue: Some(4u64))
 }
 
 fn unrec_http_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: PlaceHttp[SseLawTables,
@@ -750,12 +760,13 @@ fn unrec_http_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: PlaceH
         selection: Current(0u64), place: code.describe(unrec_http_place),
         n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(sse_law_schema),
         session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
-        proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(std.net.localhost(
-        0u16)), net: n, tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(lag_ms: 1u64,
-        grace_ms: 2000u64), wire: Some(watched_wire(code.describe(unrec_http_watch_bind),
-        code.describe(unrec_http_watch_live), 65536u64, DEFAULT_STEPS)), grants: Some(Grants(
-        attempt: None, call: None, claim: None, bind: Some(take mint))), triggers: None, idle: None,
-        http: Some(take app), members: None)
+        proxies: list.new(), publisher_bytes: Some(8388608u64),
+        listen: Network(std.net.localhost(0u16)), net: n, tasks, clock: c, random: r,
+        telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 2000u64), wire: Some(watched_wire(
+        code.describe(unrec_http_watch_bind), code.describe(unrec_http_watch_live), 65536u64,
+        DEFAULT_STEPS)),
+        grants: Some(Grants(attempt: None, call: None, claim: None, bind: Some(take mint))),
+        triggers: None, idle: None, http: Some(take app), members: None)
 }
 
 fn unrec_http_route(method: String, path: String, handler: fn(std.http.Request, Region,
@@ -793,8 +804,8 @@ fn app_http_managed_unrecovered_calls(c: Clock, r: Random, tasks: Tasks, n: Net,
     let mut bad_app = unrec_http_app(app_http_law_http())
     let mut bad_calls: List[Bytes] = list.new()
     list.push(mut bad_calls, app_http_law_query_key())
-    list.push(mut bad_app.managed, unrec_http_route("GET", "/bad-query", unrec_http_session_get,
-        take bad_calls, Some(0u64)))
+    list.push(mut bad_app.managed,
+        unrec_http_route("GET", "/bad-query", unrec_http_session_get, take bad_calls, Some(0u64)))
     if let Error(Start(Route(BindError(op: "/bad-query", check: Mode)))) = fixture.start(
         unrec_http_config(c, r, tasks, n, take bad_app, trace_sink), 5000u64) {} else {
         fail("HttpHandlerRoute.calls did not refuse a Query entry with Mode")
@@ -803,33 +814,33 @@ fn app_http_managed_unrecovered_calls(c: Clock, r: Random, tasks: Tasks, n: Net,
     let mut app = unrec_http_app(app_http_law_http())
     let mut read_calls: List[Bytes] = list.new()
     list.push(mut read_calls, unrec_http_read_key())
-    list.push(mut app.managed, unrec_http_route("GET", "/session", unrec_http_session_get,
-        take read_calls, Some(0u64)))
+    list.push(mut app.managed,
+        unrec_http_route("GET", "/session", unrec_http_session_get, take read_calls, Some(0u64)))
     let mut add_calls: List[Bytes] = list.new()
     list.push(mut add_calls, unrec_http_add_key())
-    list.push(mut app.managed, unrec_http_route("POST", "/form", unrec_http_form_post, clone(
-        add_calls), Some(64u64)))
+    list.push(mut app.managed,
+        unrec_http_route("POST", "/form", unrec_http_form_post, clone(add_calls), Some(64u64)))
     list.push(mut app.managed, unrec_http_route("POST", "/unrecovered-via-recovered",
         unrec_http_unrecovered_wrong_mode, take add_calls, Some(0u64)))
     let mut compute_calls: List[Bytes] = list.new()
     list.push(mut compute_calls, unrec_http_compute_key())
-    list.push(mut app.managed, unrec_http_route("GET", "/compute", unrec_http_compute_get,
-        take compute_calls, Some(0u64)))
+    list.push(mut app.managed,
+        unrec_http_route("GET", "/compute", unrec_http_compute_get, take compute_calls, Some(0u64)))
     let mut rec_calls: List[Bytes] = list.new()
     list.push(mut rec_calls, unrec_http_recovered_key())
     list.push(mut app.managed, unrec_http_route("POST", "/recovered", unrec_http_recovered_post,
         clone(rec_calls), Some(0u64)))
     list.push(mut app.managed, unrec_http_route("POST", "/recovered-via-unrecovered",
         unrec_http_recovered_wrong_mode, take rec_calls, Some(0u64)))
-    list.push(mut app.managed, unrec_http_route("GET", "/undeclared", unrec_http_undeclared,
-        list.new(), Some(0u64)))
+    list.push(mut app.managed,
+        unrec_http_route("GET", "/undeclared", unrec_http_undeclared, list.new(), Some(0u64)))
     let mut revoke_calls: List[Bytes] = list.new()
     list.push(mut revoke_calls, unrec_http_revoke_key())
     list.push(mut revoke_calls, unrec_http_add_key())
     list.push(mut app.managed, unrec_http_route("POST", "/revoke-then-call",
         unrec_http_revoke_then_call, take revoke_calls, Some(0u64)))
-    let served = result.unwrap(fixture.start(unrec_http_config(c, r, tasks, n, take app,
-        trace_sink), 5000u64))
+    let served = result.unwrap(
+        fixture.start(unrec_http_config(c, r, tasks, n, take app, trace_sink), 5000u64))
     let addr = app_http_law_addr(served)
     // 1. Headerless GET SSR/session route (named + anonymous) without Idempotency-Key.
     let initial = http_law_exchange(n, c, addr,

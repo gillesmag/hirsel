@@ -88,15 +88,16 @@ fn invoke_binding[B](bind_app: Binder[B], probes: Option[Sender[std.stream_watch
     let result = bound steps steps {
         match bind_app {
             DeadlineOnly(f) => match (code.callable(f))(seed, credential) {
-                Ok(Named(take identity)) => (Ok(Named(LiveBinding(binding: take identity,
-                    guard: None))) : Result[BindAnswer[LiveBinding], BindRefusal]),
+                Ok(Named(take identity)) => (Ok(
+                    Named(LiveBinding(binding: take identity, guard: None))) : Result[BindAnswer[
+                    LiveBinding], BindRefusal]),
                 Ok(Anonymous) => Ok(Anonymous),
                 Error(why) => Error(why),
             },
             Watched(f, _) => match (code.callable(f))(seed, credential) {
                 Ok(Named(WatchedCaller(binding: take identity, key: take key))) => match probes {
-                    Some(to) => Ok(Named(LiveBinding(binding: take identity, guard: Some(
-                        std.stream_watch.release_guard(to, take key))))),
+                    Some(to) => Ok(Named(LiveBinding(binding: take identity,
+                        guard: Some(std.stream_watch.release_guard(to, take key))))),
                     None => Error(Unavailable),
                 },
                 Ok(Anonymous) => Ok(Anonymous),
@@ -360,9 +361,9 @@ fn launch_env() -> LaunchEnv {
         revision: LaunchBytes(field: 18u64, size: launch_word(17u64, 0u64)), digest: launch_image(),
         target: launch_target_bytes(), describe: launch_word(5u64, 0u64) != 0u64, preview: preview,
         prepare: prepare_mode, wake: launch_word(12u64, 0u64) != 0u64, idle: idle,
-        store_id: store_id, install: install_at, predecessor: predecessor, witness: launch_word(
-        19u64, 0u64), store_op: store_op(launch_word(20u64, 0u64)), move_envelope: move_envelope,
-        embedded: launch_word(28u64, 0u64) != 0u64)
+        store_id: store_id, install: install_at, predecessor: predecessor,
+        witness: launch_word(19u64, 0u64), store_op: store_op(launch_word(20u64, 0u64)),
+        move_envelope: move_envelope, embedded: launch_word(28u64, 0u64) != 0u64)
 }
 
 // RUNNER-SPEC §14.6: the one source of a Bucket open's ClaimAuth. A managed
@@ -488,10 +489,9 @@ fn embed_on_result(launch: LaunchEnv, take result: Result[Ended, StartError]) ->
 }
 
 /// `operate` with the operator settings `operator.read` resolved for this Place.
-pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take p: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
-    take watching: Option[Sender[Receiver[Phase]]], settings: operator.BoundPlace) -> Result[Ended,
-    StartError] waits {
+pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceConfig[
+    G, H, S, A], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[
+    Receiver[Phase]]], settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
     let mut made = activate(p)
     let held = launch_n_place(p)
     let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
@@ -503,11 +503,11 @@ pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: shareab
 // Starts one Place on the activation its caller made in place. `held` is what this task
 // holds of that activation: n_place when it registered here, nothing when its host did.
 // The caller releases the activation after this returns, when every task has ended.
-fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    mut made: Activation[G, H], take p: PlaceConfig[G, H, S, A], take stop: StopInput,
-    status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[
-    StatusObserver], report: Option[Stderr], held: u64, settings: operator.BoundPlace) -> Result[
-    Ended, StartError] waits {
+fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](mut made: Activation[
+    G, H], take p: PlaceConfig[G, H, S, A], take stop: StopInput, status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
+    report: Option[Stderr], held: u64, settings: operator.BoundPlace) -> Result[Ended,
+    StartError] waits {
     let launch = launch_env()
     let mut cfg = take p
     if launch.embedded {
@@ -522,7 +522,7 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: shareab
     embed_on_result(launch, take funded)
 }
 
-fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: send](
     launch: LaunchEnv, mut made: Activation[G, H], take p: PlaceConfig[G, H, S, A],
     take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]],
     take observer: Option[StatusObserver], report: Option[Stderr], kept: u64,
@@ -584,10 +584,10 @@ fn stores_only(launch: LaunchEnv, selection: Selection) -> bool {
 
 // `head` is the registration's head owner; only an install reads it. It opens no listener
 // and takes no Front, so a factory that reaches it stays inside the serving mask (PACK-7).
-fn store_launch[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    launch: LaunchEnv, shape: Shape[G], take head: Result[Registry[G, H], RegisterError],
-    take p: PlaceConfig[G, H, S, A], report: Option[Stderr], kept: u64,
-    settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
+fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](launch: LaunchEnv,
+    shape: Shape[G], take head: Result[Registry[G, H], RegisterError], take p: PlaceConfig[G, H, S,
+    A], report: Option[Stderr], kept: u64, settings: operator.BoundPlace) -> Result[Ended,
+    StartError] waits {
     let n_place = if launch.n_place_explicit {
         launch.n_place
     } else {
@@ -1128,8 +1128,8 @@ fn wire_hand_unit[C: send](mut st: WireRow[C], take data: Bytes, starts_frame: b
         st.turn.binding.auth_watch = None
     }
     let release = FrontRelease(auth_end: st.transport.auth_end, guarded, starts_frame)
-    if !queue_front_output(st.transport.front.output, Unit(st.transport.front.session, release,
-        take data)) {
+    if !queue_front_output(st.transport.front.output,
+        Unit(st.transport.front.session, release, take data)) {
         st.turn.output.done = Some(box.new(wire_event(Ended(1001u16))))
     }
 }
@@ -1168,8 +1168,8 @@ fn wire_front_probe[C: send](mut row: ParkedWireRow[C]) {
         }
         let job = WireFrontProbe(port: FrontPort(session: row.transport.front.session,
             output: channel.sender(row.transport.front.output)), clock: row.transport.clock,
-            auth_end: row.transport.auth_end, auth_close: binding.auth_close, guard: Some(
-            take guard))
+            auth_end: row.transport.auth_end, auth_close: binding.auth_close,
+            guard: Some(take guard))
         if let Ok(take checking) = task.try_spawn(row.transport.tasks,
             bytes std.stream_watch.PROBE_BYTES, take job, answer_wire_front_probe) {
             binding.front_probe = Some(take checking)

@@ -1,12 +1,12 @@
 // The prepare child of a hot deploy (docs/spec/launch.md "Preparing the pending
 // trigger report"; RUNNER-SPEC §14.6 "The activation fate").
-pub fn prepare_place[G: send, H: shareable + inert + send, A: shareable + send](
-    take setup: PlaceSetup[G, H, A], take attempt: Bytes, take image: Bytes,
-    take fates: places.Fates, errors: Stderr) -> Result[Ended, StartError] waits {
+pub fn prepare_place[G: send, H: shareable + inert + send, A: send](take setup: PlaceSetup[G, H, A],
+    take attempt: Bytes, take image: Bytes, take fates: places.Fates, errors: Stderr) -> Result[
+    Ended, StartError] waits {
     let p = store_config(take setup)
-    let (take options, _, _, _, _) = reserve_place_store(shape_of(placed(p.place, launch_n_place(
-        p))), operator.defaults(), p, launch_n_place(p), launch_n_place(p), true, scoped fn(
-        short: store.Shortage, cap: Capacity) -> () waits {
+    let (take options, _, _, _, _) = reserve_place_store(
+        shape_of(placed(p.place, launch_n_place(p))), operator.defaults(), p, launch_n_place(p),
+        launch_n_place(p), true, scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
         report_store_shortage(Some(errors), short, cap)
     })?
     let n_place = p.n_place
@@ -15,10 +15,9 @@ pub fn prepare_place[G: send, H: shareable + inert + send, A: shareable + send](
 
 // The fates arrive as the launch's value-codec bytes; ones that do not decode,
 // or whose entries are unsorted or repeated, refuse the launch.
-fn operate_prepare[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64,
-    attempt: LaunchBytes, image: LaunchBytes, held: LaunchBytes) -> Result[Ended,
-    StartError] waits {
+fn operate_prepare[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceConfig[G, H,
+    S, A], take options: store.Opening, n_place: u64, attempt: LaunchBytes, image: LaunchBytes,
+    held: LaunchBytes) -> Result[Ended, StartError] waits {
     let Some(take fates) = fate.decode(launch_bytes(held)) else {
         return Error(Missing("prepare fates"))
     }
@@ -26,9 +25,9 @@ fn operate_prepare[G: send, H: shareable + inert + send, S: send, A: shareable +
         take fates)
 }
 
-fn prepare_placed[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take p: PlaceConfig[G, H, S, A], take options: store.Opening, n_place: u64, take attempt: Bytes,
-    take image: Bytes, take fates: places.Fates) -> Result[Ended, StartError] waits {
+fn prepare_placed[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceConfig[G, H,
+    S, A], take options: store.Opening, n_place: u64, take attempt: Bytes, take image: Bytes,
+    take fates: places.Fates) -> Result[Ended, StartError] waits {
     let PlaceConfig(backing: take backing, place: place, schema: schema, clock: clock, tasks: tasks,
         triggers: take config, ..) = take p
     let Disk(scratch, ..) = backing else {
@@ -139,8 +138,8 @@ pub fn launch_prepare_args(a: Args) -> Result[Option[PrepareArgs], Exit] {
         None => None,
     }
     match (take attempt, take digest, take fates) {
-        (Some(take ticket), Some(take image), Some(take held)) => Ok(Some(PrepareArgs(
-            attempt: take ticket, digest: take image, fates: take held))),
+        (Some(take ticket), Some(take image), Some(take held)) => Ok(
+            Some(PrepareArgs(attempt: take ticket, digest: take image, fates: take held))),
         _ => Error(invalid),
     }
 }
@@ -203,8 +202,9 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         Ok(take reg) => take reg,
         Error(take error) => return Error(Open(Place(take error))),
     }
-    let _ = allowed_reply_expiry(prepare_open_result(store.assess_export_replies(source,
-        reply_declarations(registered.t.exported)))?) ?=> |take problem| Open(take problem)
+    let _ = allowed_reply_expiry(prepare_open_result(
+        store.assess_export_replies(source, reply_declarations(
+        registered.t.exported)))?) ?=> |take problem| Open(take problem)
     let owed = prepare_open_result(store.exported_owed_session_contract(source,
         (std.codec.key_of() : std.codec.Key[SessionId]), (std.codec.of() : std.codec.Codec[
         SessionDebt]), (std.codec.of_list() : std.codec.Codec[List[HookContract]])))?
@@ -228,8 +228,8 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         take record
     let mut opening: store.Opening = clone(p.options)
     opening.settings.limits = Some(store.preparation_limits(source))
-    let sizes = store.writer_sizes(opening) ?=> |short| Open(Store(Full(Allocation(Capacity(
-        requested: short.need, available: short.have)))))
+    let sizes = store.writer_sizes(opening) ?=> |short| Open(
+        Store(Full(Allocation(Capacity(requested: short.need, available: short.have)))))
     let target = store.PreparedTarget(describe: take description, release: take release,
         digest: take image, resident_limit: sizes.resident_limit, pack_bytes: sizes.pack_bytes,
         checkpoint_bytes: sizes.checkpoint_bytes, journal_limit: sizes.journal_limit,
@@ -293,8 +293,8 @@ fn prepare_trigger_scan[G: send, H: shareable + inert + send](source: store.Prep
     for entry in old {
         list.push(mut registered, triggers.identity_path(entry.described.identity))
     }
-    let unmatched = match prepare_open_result(fate.settle_read(read_handle, snapshot, mut staged,
-        table, digest, registered, f))? {
+    let unmatched = match prepare_open_result(
+        fate.settle_read(read_handle, snapshot, mut staged, table, digest, registered, f))? {
         Some(take report) => {
             let fate.HeldReport(unmatched: take unmatched, ..) = take report
             take unmatched
@@ -310,8 +310,8 @@ fn collect_trigger_scan[G: send, H: shareable + inert + send](read_handle: store
     let mut remaining = take cursor
     let mut grouped: Map[(TriggerScanClass, Kind, Bytes, Bytes, Option[fate.HeldBy]), (u64, u64)] =
         map.new()
-    while let Some(take pending) = prepare_open_result(triggers.next_scanned(read_handle,
-        mut remaining))? {
+    while let Some(take pending) = prepare_open_result(
+        triggers.next_scanned(read_handle, mut remaining))? {
         let class = prepare_open_result(trigger_scan_class(reg, choices, old, pending, digest))?
         let due = triggers.due_time(pending)
         let path: Bytes = clone(triggers.entry_path(pending))

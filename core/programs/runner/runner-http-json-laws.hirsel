@@ -86,7 +86,7 @@ fn test_l12(c: Clock) -> Result[(), ()] waits {
     http_law_round_trip(c, f32_plan, "\"Infinity\"", b"\x00\x00\x80\x7f", b"\"Infinity\"")
     http_law_round_trip(c, f32_plan, "\"-Infinity\"", b"\x00\x00\x80\xff", b"\"-Infinity\"")
     http_law_round_trip(c, f32_plan, "\"NaN\"", b"\x00\x00\xc0\x7f", b"\"NaN\"")
-    for text in["NaN", "Infinity", "-Infinity", "1e39", "-1e39"] {
+    for text in ["NaN", "Infinity", "-Infinity", "1e39", "-1e39"] {
         let mut refused: Bytes = list.new()
         if let Ok(()) = std.json.wire_bytes(mut refused, f32_plan, text) {
             fail("L12 wrote invalid float JSON")
@@ -268,8 +268,8 @@ fn http_law_key_projection(c: Clock) waits {
     let mut exports: List[Exported] = list.with_capacity(1u64)
     list.push(mut exports, Exported(described: Described(kind: Query, identity: b"key-schema",
         args: list.new(), result: clone(schema), recovery: None, reply_max: DEFAULT_REPLY_MAX,
-        reads: Some(Primary)),
-        args_fp: 0u64, result_fp: std.codec.fingerprint_of(schema), revision: list.new()))
+        reads: Some(Primary)), args_fp: 0u64, result_fp: std.codec.fingerprint_of(schema),
+        revision: list.new()))
     let mut description = Describe(digest: list.new(), target: "", n_place: 65536u64,
         revision: b"11111111111111111111111111111111", exported: take exports, tables: list.new(),
         bindings: list.new(), hooks: list.new())
@@ -285,8 +285,8 @@ fn http_law_key_projection(c: Clock) waits {
     let display_key: std.codec.Key[HttpDisplayKey] = std.codec.key_of()
     let display_codec: std.codec.Codec[HttpDisplayKey] = std.codec.of()
     let mut ordered: Bytes = list.new()
-    std.codec.encode_key(display_key, mut ordered, HttpDisplayKey(sort: "ignored",
-        label: "displayed"))
+    std.codec.encode_key(display_key, mut ordered,
+        HttpDisplayKey(sort: "ignored", label: "displayed"))
     list.clear(mut canonical)
     result.unwrap(canonical_http_key(display_key, display_codec, ordered, mut canonical))
     if http_law_emit(c, http_law_json_plan(display_codec), canonical).payload != b"\"displayed\"" {
@@ -415,18 +415,20 @@ fn http_renderer_rows_carry_ordered_store_keys(c: Clock, r: Random, tasks: Tasks
     let mint = Mint(seed: (), mint: key_wire_mint, mint_bytes: 8192u64, mint_steps: DEFAULT_STEPS)
     let config: PlaceConfig[(), KeyWireTables, (), ()] = PlaceConfig(startup: None,
         backing: memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
-        place: code.describe(key_wire_place), n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(
-        key_wire_schema), session: wire_defaults(262144u64, std.http_origin.native_origin()),
-        max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(
-        std.net.localhost(0u16)), net: n, tasks, clock: c, random: r, telemetry: trace_sink,
-        stop: Stop(lag_ms: 1u64, grace_ms: 2000u64), wire: Some(wire(code.describe(
-        http_op_bind_original), 8192u64, DEFAULT_STEPS)), grants: Some(Grants(attempt: None,
-        call: None, claim: None, bind: Some(take mint))), triggers: None, idle: None, http: Some(
-        PlaceHttp(raw: std.router.builder(), app: (), managed: take managed,
-        http: app_http_law_http(), err: http_law_log(), relay: RelayConfig(http_max: 4u64,
-        sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64), server_bytes: Some(16777216u64),
-        state_bytes: Some(2097152u64), request_bytes: Some(65536u64), subscription_read_bytes: None,
-        frame_bytes: Some(65536u64), stream_queue: Some(4u64))), members: None)
+        place: code.describe(key_wire_place), n_place: HTTP_LAW_PLACE_BYTES,
+        schema: code.describe(key_wire_schema),
+        session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
+        proxies: list.new(), publisher_bytes: Some(8388608u64),
+        listen: Network(std.net.localhost(0u16)), net: n, tasks, clock: c, random: r,
+        telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 2000u64),
+        wire: Some(wire(code.describe(http_op_bind_original), 8192u64, DEFAULT_STEPS)),
+        grants: Some(Grants(attempt: None, call: None, claim: None, bind: Some(take mint))),
+        triggers: None, idle: None, http: Some(PlaceHttp(raw: std.router.builder(),
+        app: no_http_app(), managed: take managed, http: app_http_law_http(), err: http_law_log(),
+        relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
+        server_bytes: Some(16777216u64), state_bytes: Some(2097152u64),
+        request_bytes: Some(65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64),
+        stream_queue: Some(4u64))), members: None)
     let served = result.unwrap(fixture.start(take config, 5000u64))
     let addr = option.unwrap(fixture.status(served).addr)
     let mut events = key_wire_events(n, c, addr, "/keys", key_wire_token())
@@ -466,15 +468,15 @@ fn key_wire_dial(n: Net, c: Clock, addr: Addr, method: String, target: String, t
     std.http_client.Header]) -> std.http_client.Connection waits {
     let req = std.http_client.Request(method: clone(method), target: clone(target),
         headers: take headers, body: Fixed(0u64))
-    result.unwrap(std.http_client.dial(n, addr, "law", c, req, std.clock.deadline_after_ms(
-        host.mono_ns(c), 4000u64)))
+    result.unwrap(std.http_client.dial(n, addr, "law", c, req,
+        std.clock.deadline_after_ms(host.mono_ns(c), 4000u64)))
 }
 
 fn key_wire_events(n: Net, c: Clock, addr: Addr, target: String, take headers: List[
     std.http_client.Header]) -> KeyWireEvents waits {
     let mut asked = take headers
-    list.push(mut asked, std.http_client.Header(name: "Accept", value: Public(
-        b"text/event-stream")))
+    list.push(mut asked,
+        std.http_client.Header(name: "Accept", value: Public(b"text/event-stream")))
     let mut conn = key_wire_dial(n, c, addr, "GET", target, take asked)
     result.unwrap(std.http_client.finish_request(mut conn, 65536u64))
     if std.http_client.status(std.http_client.head(conn)) != 200u16 {

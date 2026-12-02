@@ -83,12 +83,13 @@ fn recovery_unit_call(_seed: (), _handles: (), _call: ()) -> Result[(), Capacity
 // session call the granted entry.
 fn recovery_ws_grants(tasks: Tasks) -> PlaceGrants[()] {
     let mut entries = triggers.empty_entries()
-    result.unwrap(triggers.allow(mut entries, result.unwrap(triggers.granted(code.describe(
-        recovery_echo)))))
+    result.unwrap(
+        triggers.allow(mut entries, result.unwrap(triggers.granted(code.describe(recovery_echo)))))
     let calls = Mint(seed: (), mint: recovery_unit_call, mint_bytes: 65536u64,
         mint_steps: DEFAULT_STEPS)
-    let given: Grants[(), (), ()] = Grants(attempt: None, call: Some(CallMint(mint: take calls,
-        entries: take entries)), claim: None, bind: Some(ingress_fixture.bind_mint()))
+    let given: Grants[(), (), ()] = Grants(attempt: None,
+        call: Some(CallMint(mint: take calls, entries: take entries)), claim: None,
+        bind: Some(ingress_fixture.bind_mint()))
     grant_task(tasks, (), take given)
 }
 
@@ -114,8 +115,8 @@ fn recovery_ws(take job: RecoveryWs) waits {
             config, owned_launch_target(launch_env().target))
     }
     let allocate: own[send] fn(mut WireSession[()], take ServiceAllocation) -> Result[ServicePlan,
-        u16] = result.unwrap(wire_place_allocator(code.describe(recovery_place),
-        RECOVERY_PLACE_BYTES))
+        u16] = result.unwrap(
+        wire_place_allocator(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
     result.unwrap(serve_wire(take listener, tasks, clock, post_to, config, 4u64, list.new(),
         bind_owner_bytes(recovery_wire(binds)), make, take allocate))
     stop_grants(Some(take binds))
@@ -139,7 +140,7 @@ fn recovery_http(take job: RecoveryHttp) waits {
     let make: scoped[view] fn() -> HttpConnection[(), RecoveryTables, ()] = fn() -> HttpConnection[
         (), RecoveryTables, ()] {
         let reg = result.unwrap(placed(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
-        http_connection(take reg, arc.share(plans), arc.new(()), recovery_wire(binds),
+        http_connection(take reg, arc.share(plans), (), recovery_wire(binds),
             relay_endpoint(endpoint), random, clock, tasks, 65536u64)
     }
     let mut config = std.http.defaults()
@@ -180,15 +181,16 @@ fn recovery_servers(take job: RecoveryServers) waits {
     let registered = result.unwrap(placed(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
     let relay_config = RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64,
         arg_max: 1024u64)
-    let (take relay, take relay_task) = result.unwrap(start_relay(registered, head, post_to, clock,
-        tasks, relay_config))
+    let (take relay, take relay_task) = result.unwrap(
+        start_relay(registered, head, post_to, clock, tasks, relay_config))
     let address = std.net.localhost(0u16)
     let (take ws_listener, ws_address) = result.unwrap(host.listen(net, address, 8u16))
     let (take http_listener, http_address) = result.unwrap(host.listen(net, address, 8u16))
     let ws = task.spawn(tasks, bytes 33554432u64, RecoveryWs(listener: take ws_listener,
         head: channel.sender(head), publisher: take post_to, clock, random, tasks), recovery_ws)
-    let http = task.spawn(tasks, bytes 8388608u64, RecoveryHttp(listener: take http_listener,
-        relay: take relay, clock, random, tasks), recovery_http)
+    let http = task.spawn(tasks, bytes 8388608u64,
+        RecoveryHttp(listener: take http_listener, relay: take relay, clock, random, tasks),
+        recovery_http)
     let mut ports = string.with_capacity(24u64)
     recovery_port(mut ports, ws_address)
     recovery_port(mut ports, http_address)

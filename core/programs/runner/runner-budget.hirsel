@@ -78,8 +78,8 @@ fn head_own_bytes(rooms: RoomPlan, attempting: bool) -> Result[u64, Capacity] {
     if attempting {
         if let Some(n) = rooms.head_granted {
             let watcher = add_place_bytes(n, GRANTED_WATCH_BYTES)?
-            own = add_place_bytes(own, add_place_bytes(watcher, option.unwrap(charge.task(
-                bytes[Outcome], 0u64)))?)?
+            own = add_place_bytes(own,
+                add_place_bytes(watcher, option.unwrap(charge.task(bytes[Outcome], 0u64)))?)?
         }
         own = order.max(own, HEAD_ATTEMPT_FLOOR)
     }
@@ -176,12 +176,12 @@ fn session_rows_bytes(owners: u64, parked: u64, service: u64) -> Result[u64, Cap
     let tables = ownership + seats + rows + ready + 2u64 * (indices + heap)
     // A seat can have opening, request and output work pending at the same time.
     let pending = option.unwrap(charge.boxed(bytes[WireOpeningProgress])) + option.unwrap(
-        charge.boxed(bytes[WireParkedRequest])) + option.unwrap(charge.boxed(
-        bytes[WireWriteProgress]))
+        charge.boxed(bytes[WireParkedRequest])) + option.unwrap(
+        charge.boxed(bytes[WireWriteProgress]))
     let transport = option.unwrap(charge.boxed(bytes[WireOpeningTurn])) + option.unwrap(
         charge.boxed(bytes[WireRequestTurn])) + option.unwrap(charge.boxed(bytes[WireOutputTurn])) +
-        option.unwrap(charge.boxed(bytes[WireDeferredTurn])) + option.unwrap(charge.boxed(
-        bytes[WireBindingTurn]))
+        option.unwrap(charge.boxed(bytes[WireDeferredTurn])) + option.unwrap(
+        charge.boxed(bytes[WireBindingTurn]))
     add_place_bytes(seated, tables + owners * (pending + transport))
 }
 
@@ -216,21 +216,21 @@ fn room_serving_bytes(c: WireConfig, service_bytes: u64, parked_service: Option[
         Some(width) => (width, 0u64, service),
         None => (0u64, service, 0u64),
     }
-    let rows = add_place_bytes(session_rows_bytes(owners, parked, seated)?, opening_bytes(c, owners,
-        active))?
+    let rows = add_place_bytes(session_rows_bytes(owners, parked, seated)?,
+        opening_bytes(c, owners, active))?
     let floors = add_place_bytes(owners * (c.n_granted + bind_term + rooms.owner_bytes), rows)?
     let supervisor = add_place_bytes(serve_supervisor_bytes(c, owners, sockets)?, active)?
     let overhead = order.min(supervisor, WIRE_OVERHEAD)
     let pooled = add_place_bytes(overhead + floors, c.n_pool)?
     let wires = add_place_bytes(pooled, rooms.relay_bytes)?
     if rooms.session_hooks {
-        let requests = option.unwrap(charge.channel(bytes[AdmissionAsk], order.min(SESSION_BURST,
-            owners)))
+        let requests = option.unwrap(
+            charge.channel(bytes[AdmissionAsk], order.min(SESSION_BURST, owners)))
         let owner = charged_task(admission_task_bytes(owners))
-        let inbox = option.unwrap(charge.channel(bytes[ServeInput], session_inbox_capacity(owners,
-            true)))
-        let plain_inbox = option.unwrap(charge.channel(bytes[ServeInput], serve_inbox_capacity(
-            owners)))
+        let inbox = option.unwrap(
+            charge.channel(bytes[ServeInput], session_inbox_capacity(owners, true)))
+        let plain_inbox = option.unwrap(
+            charge.channel(bytes[ServeInput], serve_inbox_capacity(owners)))
         return add_place_bytes(wires, inbox - plain_inbox + owner + requests + owners *
             (bytes[SessionCapacity] + bytes[OwnerAdmission] + bytes[CloseCause] + charged_task(
             512u64) + 256u64))
@@ -241,8 +241,8 @@ fn room_serving_bytes(c: WireConfig, service_bytes: u64, parked_service: Option[
 /// The grant of `p`'s Front: the Unit that serves its sockets and its Wire and app routes,
 /// and the Place's end of their one link. Operate starts the Front from the task that runs
 /// it, so that task's limit funds this beside operate_bytes and the keep.
-pub fn front_bytes[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    p: PlaceConfig[G, H, S, A]) -> Result[u64, StartError] {
+pub fn front_bytes[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G, H, S,
+    A]) -> Result[u64, StartError] {
     let app_sockets = match p.http {
         Some(part) => part.http.sockets_max,
         None => 0u64,
@@ -260,18 +260,18 @@ pub fn front_grant_bytes(sessions: u64, app_sockets: u64, max_frame: u64) -> Res
 /// What operate's tasks take from the task that runs it, beside that task's keep and
 /// the Front's grant (front_bytes). It registers `p`'s place to read the sizes and keeps
 /// nothing of it.
-pub fn operate_bytes[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    p: PlaceConfig[G, H, S, A]) -> Result[u64, StartError] {
+pub fn operate_bytes[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G, H, S,
+    A]) -> Result[u64, StartError] {
     shaped_bytes(shape_of(placed(p.place, launch_n_place(p))), operator.defaults(), p)
 }
 
 /// operate_bytes read from an activation already made for this start of `p`.
-pub fn activation_bytes[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    made: Activation[G, H], p: PlaceConfig[G, H, S, A]) -> Result[u64, StartError] {
+pub fn activation_bytes[G: send, H: shareable + inert + send, S: send, A: send](made: Activation[G,
+    H], p: PlaceConfig[G, H, S, A]) -> Result[u64, StartError] {
     shaped_bytes(activation_shape(made), operator.defaults(), p)
 }
 
-fn shaped_bytes[G: send, H: shareable + inert + send, S: send, A: shareable + send](made: Shape[G],
+fn shaped_bytes[G: send, H: shareable + inert + send, S: send, A: send](made: Shape[G],
     settings: operator.BoundPlace, p: PlaceConfig[G, H, S, A]) -> Result[u64, StartError] {
     let n_place = launch_n_place(p)
     let n_publisher = place_publisher_allowance(settings, p)?
@@ -302,7 +302,7 @@ fn wire_publisher_allowance(settings: operator.BoundPlace, supplied: Option[u64]
     StartError] {
     let funds = operator.place_allowances(settings, publisher_allowance(
         supplied)) ?=> DuplicateSetting
-    for (value, field) in[(funds.server_bytes, "place.server_bytes"), (funds.state_bytes,
+    for (value, field) in [(funds.server_bytes, "place.server_bytes"), (funds.state_bytes,
         "place.state_bytes"), (funds.request_bytes, "place.request_bytes"), (
         funds.subscription_read_bytes, "place.subscription_read_bytes"), (funds.frame_bytes,
         "place.frame_bytes"), (funds.stream_queue, "place.stream_queue")] {
@@ -310,13 +310,13 @@ fn wire_publisher_allowance(settings: operator.BoundPlace, supplied: Option[u64]
             return Error(InapplicableSetting(string.from(field)))
         }
     }
-    place_allowance(funds.publisher_bytes, allowance_field(supplied, "PlaceConfig.",
-        "publisher_bytes"), 1u64)
+    place_allowance(funds.publisher_bytes,
+        allowance_field(supplied, "PlaceConfig.", "publisher_bytes"), 1u64)
 }
 
-fn operate_reservation[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    p: PlaceConfig[G, H, S, A], n_place: u64, claims: u64, rooms: RoomPlan, wire_config: WireConfig,
-    n_publisher: u64) -> Result[u64, Capacity] {
+fn operate_reservation[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G, H,
+    S, A], n_place: u64, claims: u64, rooms: RoomPlan, wire_config: WireConfig, n_publisher: u64) ->
+    Result[u64, Capacity] {
     let head = head_bytes(n_publisher, p.grants, rooms, p.wire)?
     let funded_head = add_place_bytes(head, claims)?
     let serving = place_wire_serving_bytes(wire_config, p.max_sessions, rooms, p.wire, p.listen)?
@@ -351,8 +351,8 @@ fn minimum_store_share(backing: Backing, clock: Clock, kind: store.Kind, sizes: 
     if let Disk(d, _, quote) = backing {
         return Ok(quote(d, clock, sizes) ?=> |take problem| Open(Store(take problem)))
     }
-    Ok(store.place_need(kind, sizes) ?=> |short| hosting_shortage(Capacity(requested: short.need,
-        available: short.have)))
+    Ok(store.place_need(kind, sizes) ?=> |short| hosting_shortage(
+        Capacity(requested: short.need, available: short.have)))
 }
 
 fn minimum_head_store(backing: Backing, floor: u64, weak: u64) -> u64 {
@@ -364,9 +364,9 @@ fn minimum_head_store(backing: Backing, floor: u64, weak: u64) -> u64 {
     floor
 }
 
-fn minimum_host_grant[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    p: PlaceConfig[G, H, S, A], kind: store.Kind, weak: u64, reserved: u64, overhead: u64,
-    used: u64) -> Result[u64, StartError] waits {
+fn minimum_host_grant[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G, H,
+    S, A], kind: store.Kind, weak: u64, reserved: u64, overhead: u64, used: u64) -> Result[u64,
+    StartError] waits {
     let floor = minimum_store_share(p.backing, p.clock, kind, p.sizes)?
     let nominal = add_place_bytes(reserved, floor) ?=> hosting_shortage
     let head = add_place_bytes(overhead, minimum_head_store(p.backing, floor,
@@ -376,8 +376,8 @@ fn minimum_host_grant[G: send, H: shareable + inert + send, S: send, A: shareabl
 
 /// The hosting task's grant for operate, including its registration, the Front's grant and
 /// the Store's minimum writer share. The spawner pays the task record separately under MEM-19.
-pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    p: PlaceConfig[G, H, S, A]) -> Result[u64, StartError] waits {
+pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G,
+    H, S, A]) -> Result[u64, StartError] waits {
     let keep = add_place_bytes(PLACE_KEEP, launch_n_place(p)) ?=> hosting_shortage
     let operating = add_place_bytes(operate_bytes(p)?, front_bytes(p)?) ?=> hosting_shortage
     let reserved = add_place_bytes(operating, keep) ?=> hosting_shortage
@@ -390,9 +390,9 @@ pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send, A: shar
 // `held` is what the calling task holds of the Place's activation: n_place when it made
 // the activation itself, nothing when its host or another task did (RUNNER-SPEC §12.1
 // "Store sizes").
-fn reserve_place_store[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    made: Shape[G], settings: operator.BoundPlace, p: PlaceConfig[G, H, S, A], n_place: u64,
-    held: u64, opening: bool, report: scoped fn(store.Shortage, Capacity) -> () waits) -> Result[(
+fn reserve_place_store[G: send, H: shareable + inert + send, S: send, A: send](made: Shape[G],
+    settings: operator.BoundPlace, p: PlaceConfig[G, H, S, A], n_place: u64, held: u64,
+    opening: bool, report: scoped fn(store.Shortage, Capacity) -> () waits) -> Result[(
     store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
     let n_publisher = place_publisher_allowance(settings, p)?
     let mut wire_config: WireConfig = clone(p.session)

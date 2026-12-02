@@ -57,8 +57,8 @@ fn serving_startup(a: Args) -> Result[Option[ServingStartup], StartError] {
     let Some(scratch) = startup_scratch() else {
         return Error(Missing("scratch"))
     }
-    Ok(Some(ServingStartup(front: take front, lifecycle: LifecycleStartup(stream: take control,
-        scratch), fields: take fields)))
+    Ok(Some(ServingStartup(front: take front,
+        lifecycle: LifecycleStartup(stream: take control, scratch), fields: take fields)))
 }
 
 // A Place configured without a startup record still answers its host when a launcher
@@ -101,8 +101,8 @@ fn predecessor_bytes(launch: LaunchEnv) -> Option[Bytes] {
     }
 }
 
-fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    made: Shape[G], cfg: PlaceConfig[G, H, S, A]) -> Option[OpenError] {
+fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send, A: send](made: Shape[G],
+    cfg: PlaceConfig[G, H, S, A]) -> Option[OpenError] {
     if let Some(take problem) = check_keyed_grants(made, cfg.grants) {
         return Some(take problem)
     }
@@ -138,7 +138,7 @@ fn installed_activation[G: send, H: shareable + inert + send]() -> ServingActiva
     installed_bindings(transfer)
 }
 
-pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: shareable + send](a: Args,
+pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
     take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
     errors: Stderr) -> Result[Ended, StartError] waits {
     let Some(take startup) = serving_startup(a)? else {
@@ -158,8 +158,8 @@ pub opaque type Activation[G: send, H: shareable + inert + send]: send {
 }
 
 /// Register `p`'s place once, in this task, for one start of it.
-pub fn activate[G: send, H: shareable + inert + send, S: send, A: shareable + send](p: PlaceConfig[
-    G, H, S, A]) -> Activation[G, H] {
+pub fn activate[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G, H, S,
+    A]) -> Activation[G, H] {
     activate_place(p.place, launch_n_place(p))
 }
 
@@ -288,7 +288,7 @@ fn installed_fenced_attempt[H: shareable + inert + send](handle: u64, ordinal: u
     fail("NoEntry")
 }
 
-fn serve_registration[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
     take activation: ServingActivation[G, H], take startup: ServingStartup, take cfg: PlaceConfig[G,
     H, S, A], take stop: Receiver[()], status: Latest[Status], errors: Stderr) -> Result[Ended,
     StartError] waits {
@@ -470,8 +470,8 @@ fn installed_writes[H: shareable + inert + send](handle: u64, ordinal: u64, unre
         SessionId], Bytes) -> Result[Outcome, Outcome] = fn(mut draft: store.BodyDraft,
         indexes: store.WriteIndexes, h: H, author: Caller, sent_by: Option[SessionId],
         raw: Bytes) -> Result[Outcome, Outcome] {
-        installed_transact_local(handle, ordinal, mut draft, indexes, PackedWrite(handles: view h,
-            author: view author, sent_by: view sent_by, raw: view raw))
+        installed_transact_local(handle, ordinal, mut draft, indexes,
+            PackedWrite(handles: view h, author: view author, sent_by: view sent_by, raw: view raw))
     }
     let local = if unrecovered {
         Some(take local_run)
@@ -480,13 +480,13 @@ fn installed_writes[H: shareable + inert + send](handle: u64, ordinal: u64, unre
     }
     let serve_entry = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H,
         author: Caller, sent_by: Option[SessionId], raw: Bytes) -> Result[Bytes, Bytes] {
-        installed_transact_serve(handle, ordinal, mut draft, indexes, PackedWrite(handles: view h,
-            author: view author, sent_by: view sent_by, raw: view raw))
+        installed_transact_serve(handle, ordinal, mut draft, indexes,
+            PackedWrite(handles: view h, author: view author, sent_by: view sent_by, raw: view raw))
     }
     let resume_entry = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H,
         author: Caller, sent_by: Option[SessionId], raw: Bytes) -> Result[Bytes, Bytes] {
-        installed_transact_resume(handle, ordinal, mut draft, indexes, PackedWrite(handles: view h,
-            author: view author, sent_by: view sent_by, raw: view raw))
+        installed_transact_resume(handle, ordinal, mut draft, indexes,
+            PackedWrite(handles: view h, author: view author, sent_by: view sent_by, raw: view raw))
     }
     let trigger = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H, author: Caller,
         tables: triggers.Tables, pending: triggers.Pending) -> Result[TriggerSettlement,
@@ -503,4 +503,27 @@ fn installed_writes[H: shareable + inert + send](handle: u64, ordinal: u64, unre
     }
     TransactAdapters(local: take local, serve: take serve_entry, resume: take resume_entry,
         trigger: take trigger, attempt: take attempt)
+}
+
+pub fn operate[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceConfig[G, H, S,
+    A], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[
+    Phase]]]) -> Result[Ended, StartError] waits {
+    let mut made = activate(p)
+    let held = launch_n_place(p)
+    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
+        None, None, held, operator.defaults())
+    release_activation(take made)
+    take ended
+}
+
+// A local shard gets its stop from the owning unit and reports every status publication.
+// Its host made the activation (`activate`) and holds the registration's bytes.
+pub fn operate_sharded[G: send, H: shareable + inert + send, S: send, A: send](
+    take made: Activation[G, H], take p: PlaceConfig[G, H, S, A], take stop: Inbox[()],
+    status: Latest[Status], take observer: StatusObserver) -> Result[Ended, StartError] waits {
+    let mut owned = take made
+    let ended = operate_with_report(mut owned, take p, FromUnit(take stop), status, None,
+        Some(take observer), None, 0u64, operator.defaults())
+    release_activation(take owned)
+    take ended
 }

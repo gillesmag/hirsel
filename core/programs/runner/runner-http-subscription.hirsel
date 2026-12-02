@@ -132,8 +132,8 @@ fn http_freshness(req: std.http.Request, held: Option[store.StoreId]) -> Result[
             if i == item {
                 return Error(())
             }
-            let version = http_position_version(held, std.http.copy_bytes(list.slice(value, item,
-                i)))?
+            let version = http_position_version(held,
+                std.http.copy_bytes(list.slice(value, item, i)))?
             limit = std.order.max(limit, version)
             item = i + 1u64
         }
@@ -176,9 +176,9 @@ fn http_read_labels(to: PublisherPost, take tables: Map[u32, String], frame_limi
 }
 
 pub fn http_read_endpoint(original: HttpReadAccess) -> HttpReadAccess {
-    result.unwrap(HttpReadAccess(publisher: share_post(original.publisher), tables: arc.share(
-        original.tables), frame_limit: original.frame_limit, read_bytes: original.read_bytes,
-        err: original.err, held: original.held))
+    result.unwrap(HttpReadAccess(publisher: share_post(original.publisher),
+        tables: arc.share(original.tables), frame_limit: original.frame_limit,
+        read_bytes: original.read_bytes, err: original.err, held: original.held))
 }
 
 resource type HttpRetirement: send {
@@ -278,9 +278,10 @@ fn http_join(owner: HttpOwner, take ports: HttpJoinPorts, take input: Subscripti
         None => None,
     }
     let join = Join(to: copy_port(wire_port(channel.sender(owner.to))), told: take telling,
-        mark: Some(take marked), closed: Some(take closed), identity: None, fence: Some(
-        latest.handle(owner.fence)), progress: Some(take progress), taken: None, first: Some(
-        JoinSubscribe(sub: 0u32, generation: 1u64, input: take input)), http_credit: take boxed)
+        mark: Some(take marked), closed: Some(take closed), identity: None,
+        fence: Some(latest.handle(owner.fence)), progress: Some(take progress), taken: None,
+        first: Some(JoinSubscribe(sub: 0u32, generation: 1u64, input: take input)),
+        http_credit: take boxed)
     try_input(owner.publisher, Joined(take join)) ?=> |_| Overloaded
     Ok(())
 }
@@ -363,8 +364,8 @@ fn http_next_frame(mut owner: HttpOwner) -> Result[HttpFrame, Refusal] waits {
 
 fn http_initial_frame(mut owner: HttpOwner, clock: Clock, tasks: Tasks, deadline: u64) -> Result[
     HttpFrame, Refusal] waits {
-    let expired = wire_event(FromRunner(Notice(e: Expired(Tick(stream: list.new(), p: 0u64,
-        generation: 0u64)))))
+    let expired = wire_event(
+        FromRunner(Notice(e: Expired(Tick(stream: list.new(), p: 0u64, generation: 0u64)))))
     let alarm = std.clock.alarm(tasks, clock, deadline, owner.to, take expired)
     let frame = http_next_frame(mut owner)
     let _ = std.task.cancel_join(take alarm)
@@ -545,15 +546,25 @@ fn check_http_config(cfg: std.http.Config, has_subscriptions: bool, q: u64) -> R
 
 const HTTP_STREAM_CONTEXT: u64 = 256
 
+type HttpPromotion[A: send]: send =
+    RawProducer(A, fn(take std.stream.Work, take A) waits)
+    | SubscriptionProducer(HttpStreamSite)
+
+fn drive_promotion[A: send](take work: std.stream.Work, take context: HttpPromotion[A]) waits {
+    match take context {
+        RawProducer(take state, run) => run(take work, take state),
+        SubscriptionProducer(take site) => http_stream_drive(take work, take site),
+    }
+}
+
 /// Serves the generated routes and promotes subscriptions into the configured stream slots.
-pub fn http_serve[G: send, H: shareable + inert + send, A: shareable + send](
-    take front: std.http_front.Front, clock: Clock, tasks: Tasks, err: Stderr,
-    take cfg: std.http.Config, take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[
-    HttpRoutes], reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() ->
-    HttpConnection[G, H, A], q: u64, take stop: Option[Receiver[u64]]) -> Result[(),
-    HttpServeError] waits {
+pub fn http_serve[G: send, H: shareable + inert + send, A: send](take front: std.http_front.Front,
+    clock: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
+    take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[HttpRoutes],
+    reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H,
+    A], q: u64, take stop: Option[Receiver[u64]]) -> Result[(), HttpServeError] waits {
     serve_http_planned(take front, clock, tasks, err, take cfg, take routes, plans, reads,
-        state_bytes, make_state, q, take stop, http_outcome_plan())
+        state_bytes, make_state, q, take stop, http_outcome_plan(), None)
 }
 
 fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
@@ -562,12 +573,13 @@ fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
     arc.new(result.unwrap(std.json.prepare_schema(take shape, Strict)))
 }
 
-fn serve_http_planned[G: send, H: shareable + inert + send, A: shareable + send](
+fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
     take front: std.http_front.Front, clock: Clock, tasks: Tasks, err: Stderr,
     take cfg: std.http.Config, take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[
     HttpRoutes], reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() ->
     HttpConnection[G, H, A], q: u64, take stop: Option[Receiver[u64]], outcome: Arc[
-    std.json.JsonPlan]) -> Result[(), HttpServeError] waits {
+    std.json.JsonPlan], raw: Option[fn(take std.stream.Work, take A) waits]) -> Result[(),
+    HttpServeError] waits {
     let mut has_subscriptions = false
     for operation in plans.operations {
         if operation.binding.mode == Subscribe {
@@ -580,41 +592,51 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: shareable + send]
     }
     check_http_config(cfg, has_subscriptions, q)?
     let inbox_size = 1u64 + q
-    let make: scoped[view] fn(Option[HttpConnectionRetirement]) -> Option[HttpStreamSite] = fn(
-        remaining: Option[HttpConnectionRetirement]) -> Option[HttpStreamSite] {
+    let make: scoped[view] fn(Option[HttpConnectionRetirement[A]]) -> Option[HttpPromotion[A]] = fn(
+        remaining: Option[HttpConnectionRetirement[A]]) -> Option[HttpPromotion[A]] {
+        // A Front connection serves one exchange. A raw handler hands off at most one
+        // producer for that exchange. Managed subscriptions leave the inbox empty.
         let mut session: Option[SessionStreamOwner] = None
         if let Some(held) = view remaining {
+            if let Some(run) = raw {
+                if let Some(from) = view held.producer {
+                    if let Ok(take state) = channel.try_receive(from) {
+                        return Some(RawProducer(take state, run))
+                    }
+                }
+            }
             if let Some(link) = view held.sessions {
                 if let Offering(id) = current_http_phase(latest.read(link.phase)) {
-                    session = Some(result.unwrap(SessionStreamOwner(to: channel.sender(link.to), id,
-                        armed: true)))
+                    session = Some(result.unwrap(
+                        SessionStreamOwner(to: channel.sender(link.to), id, armed: true)))
                     latest.publish(link.phase, arc.new(Promoted(id)))
                 }
             }
         }
-        Some(HttpStreamSite(session: take session, publisher: share_post(reads.publisher),
-            tables: arc.share(reads.tables), frame_limit: reads.frame_limit,
-            read_bytes: reads.read_bytes, err: reads.err, outcome: arc.share(outcome),
-            inbox_size: inbox_size, routes: arc.share(plans), held: reads.held))
+        Some(SubscriptionProducer(HttpStreamSite(session: take session,
+            publisher: share_post(reads.publisher), tables: arc.share(reads.tables),
+            frame_limit: reads.frame_limit, read_bytes: reads.read_bytes, err: reads.err,
+            outcome: arc.share(outcome), inbox_size: inbox_size, routes: arc.share(plans),
+            held: reads.held)))
     }
     let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
-        HttpConnectionRetirement] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
-        HttpConnectionRetirement] {
+        HttpConnectionRetirement[A]] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
+        HttpConnectionRetirement[A]] {
         let mut state = make_state()
         http_enable_reads(mut state, http_read_endpoint(reads))
-        http_connection_plan(take state)
+        http_connection_plan(take state, !none(raw))
     }
     let retire: scoped[view] fn() = fn() {
         let _ = try_input(reads.publisher, Drained)
     }
-    let lifecycle: std.http.ConnectionLifecycle[HttpConnection[G, H, A], HttpConnectionRetirement] =
-        std.http.ConnectionLifecycle(state_bytes, stream_bytes: HTTP_STREAM_CONTEXT,
+    let lifecycle: std.http.ConnectionLifecycle[HttpConnection[G, H, A], HttpConnectionRetirement[
+        A]] = std.http.ConnectionLifecycle(state_bytes, stream_bytes: HTTP_STREAM_CONTEXT,
         request_done: http_request_finished, needs_retirement: http_needs_retirement,
         retire: http_retire_connection)
-    let promotion: std.http.PromotionConfig[HttpConnection[G, H, A], HttpStreamSite,
-        HttpConnectionRetirement, ()] = std.http.PromotionConfig(lifecycle,
-        make_state: make_connection, make_stream: make, drive: http_stream_drive, retired: Some(
-        retire), make_session: None)
+    let promotion: std.http.PromotionConfig[HttpConnection[G, H, A], HttpPromotion[A],
+        HttpConnectionRetirement[A], ()] = std.http.PromotionConfig(lifecycle,
+        make_state: make_connection, make_stream: make, drive: drive_promotion,
+        retired: Some(retire), make_session: None)
     Ok(std.http.serve_ingress(Sessions(take front), clock, tasks, err, take cfg, take routes,
         promotion, take stop) ?=> Transport)
 }
@@ -680,8 +702,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
     let _ = channel.try_send(refund, ())
     let _ = channel.try_send(refund, ())
     let mut join_ports = Some(take ports)
-    let mut credit = Some(HttpBatchCredit(take_from: take available, refund: channel.sender(
-        refund)))
+    let mut credit = Some(
+        HttpBatchCredit(take_from: take available, refund: channel.sender(refund)))
     let mut binding = 0u64
     let mut image: Bytes = list.new()
     let mut output = 0u64
@@ -818,8 +840,9 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                                 charge = int.saturating_add(charge, http_group_charge(group))
                             }
                             let rendered = match http_render_limit(site.routes, binding) {
-                                Some(allowance) => int.saturating_add(int.saturating_add(held,
-                                    charge), wire_round(list.capacity(image)) + output) > allowance,
+                                Some(allowance) => int.saturating_add(
+                                    int.saturating_add(held, charge),
+                                    wire_round(list.capacity(image)) + output) > allowance,
                                 None => false,
                             }
                             if rendered || int.saturating_add(held, charge) > budget {
@@ -900,16 +923,16 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 match take reason {
                     EndNormally => return stream_close_cause(cause, PeerLost),
                     EndWithExpiry => std.stream.managed_auth_refusal(writer),
-                    EndWithRefusal(take why) => std.stream.managed_failure(writer, result.unwrap(
-                        http_refusal(take why, retry_s)), None),
+                    EndWithRefusal(take why) => std.stream.managed_failure(writer,
+                        result.unwrap(http_refusal(take why, retry_s)), None),
                     EndWithFrame(take terminal) => match take terminal {
                         HttpEnded(at, take outcome) => std.stream.managed_failure(writer,
                             result.unwrap(http_ended_reply(take outcome, retry_s)),
                             http_stream_gate(owner, at, retry_s)),
-                        HttpOver(_, over) => std.stream.managed_failure(writer, result.unwrap(
-                            http_over_reply(over)), None),
-                        _ => std.stream.managed_failure(writer, result.unwrap(http_reset_reply(
-                            retry_s)), None),
+                        HttpOver(_, over) => std.stream.managed_failure(writer,
+                            result.unwrap(http_over_reply(over)), None),
+                        _ => std.stream.managed_failure(writer,
+                            result.unwrap(http_reset_reply(retry_s)), None),
                     },
                 }
                 ending = Some((until, EndNormally))
@@ -918,8 +941,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             }
             match take reason {
                 EndWithExpiry => {
-                    std.stream.managed_expired(writer, http_render_terminal(site.routes, binding,
-                        http_sse_expired()), until)
+                    std.stream.managed_expired(writer,
+                        http_render_terminal(site.routes, binding, http_sse_expired()), until)
                     ending = Some((until, EndNormally))
                 },
                 EndWithFrame(take terminal) => {
@@ -928,8 +951,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                         Ok(take unit) => take unit,
                         Error(_) => http_sse_reset(version),
                     }
-                    if !std.stream.managed_offer(writer, http_render_terminal(site.routes, binding,
-                        take control), until, false) {
+                    if !std.stream.managed_offer(writer,
+                        http_render_terminal(site.routes, binding, take control), until, false) {
                         return stream_close_cause(cause, PeerLost)
                     }
                     // After the final event, close the chunked message under the same deadline.

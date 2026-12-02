@@ -319,9 +319,10 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
         bindings: list.new(), keyed: map.new(), gone: map.new())
     Registry(t: arc.new(take empty), reply_max: DEFAULT_REPLY_MAX, slots: CapturedRows(list.new()),
-        writers: list.new(), arguments: list.new(), emission_limits: EventLimits(count: 0u32,
-        byte_count: 0u64), event_width: 0u64, event_bytes: 0u64, trigger_tables: None,
-        settle_alarm: None, trigger_retry_ms: 1000, takeover: None, lifecycle: None)
+        writers: list.new(), arguments: list.new(),
+        emission_limits: EventLimits(count: 0u32, byte_count: 0u64), event_width: 0u64,
+        event_bytes: 0u64, trigger_tables: None, settle_alarm: None, trigger_retry_ms: 1000,
+        takeover: None, lifecycle: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
@@ -477,8 +478,8 @@ fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], t
     } else {
         Some(list.len(r.t.exported))
     }
-    let mut row = Some(SlotRow(key: take key, mark: clone(mark), reply_max: maximum, index,
-        exported))
+    let mut row = Some(
+        SlotRow(key: take key, mark: clone(mark), reply_max: maximum, index, exported))
     edit_template(mut r, scoped fn(mut t: Template[G]) {
         if let Some(take e) = replace(mut carried, None) {
             list.push(mut t.exported, take e)
@@ -498,8 +499,8 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
     if is_view(s) {
         let available = view_group_allowance(r.reply_max)
         if available < COMPLETE_HEADER_BYTES {
-            return Error(Unservable(UnservableBound(entry: clone(mark),
-                requested: COMPLETE_HEADER_BYTES, available)))
+            return Error(Unservable(
+                UnservableBound(entry: clone(mark), requested: COMPLETE_HEADER_BYTES, available)))
         }
     }
     let index: EntryIndex = CheckedSlot(list.len(captured_rows(r)))
@@ -576,8 +577,8 @@ fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[
         }
     })
     match take ran {
-        Ok(Ok(Ok(Error(Full(c))))) => Error(GrantFull(grant_shortage(PlaceRegistration, n_place,
-            c))),
+        Ok(Ok(Ok(Error(Full(c))))) => Error(
+            GrantFull(grant_shortage(PlaceRegistration, n_place, c))),
         Ok(Ok(Ok(take x))) => take x,
         Ok(Ok(Error(c))) => Error(GrantFull(hosting_grant(c))),
         Ok(Error(causes)) => {
@@ -595,8 +596,8 @@ fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[
 
 // The n_place a launch runs `p` under: the launch's explicit one (launch words 16 and 0, as
 // launch_env reads them), else p's. It reads only those words, not the whole launch_env.
-fn launch_n_place[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    p: PlaceConfig[G, H, S, A]) -> u64 {
+fn launch_n_place[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G, H, S,
+    A]) -> u64 {
     if launch_word(16u64, 0u64) != 0u64 {
         launch_word(0u64, 0u64)
     } else {
@@ -692,8 +693,8 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
     }
     let adapter: StaticFn[fn(BoundGranted[G, A, R], take PackedGrant[G]) -> Outcome waits] =
         bound_adapter(bound_granted)
-    let row = packed_row(key, GrantedAdapter(descriptor_word(adapter)), BoundGranted(f: f, ca: ca,
-        cr: cr, reply_max, s: s), n, s)
-    insert(mut r, take key, code.identity(f), take d, Granted(made), Some(checked_argument(ca, n,
-        s)), take row)
+    let row = packed_row(key, GrantedAdapter(descriptor_word(adapter)),
+        BoundGranted(f: f, ca: ca, cr: cr, reply_max, s: s), n, s)
+    insert(mut r, take key, code.identity(f), take d, Granted(made),
+        Some(checked_argument(ca, n, s)), take row)
 }

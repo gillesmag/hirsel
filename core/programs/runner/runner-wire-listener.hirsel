@@ -34,8 +34,8 @@ fn accept_session(take x: WireAccept) -> () waits {
             None => true
         }
     }
-    let raw = scoped fn(path: Bytes) -> Result[Option[(bool, String)], Capacity] {
-        if path != string.as_bytes("/hirsel/status") {
+    let raw = scoped fn(target: Bytes) -> Result[Option[(bool, String)], Capacity] {
+        if list.slice(target, 0u64, uri_path_end(target)) != b"/hirsel/status" {
             return Ok(None)
         }
         match control {
@@ -53,8 +53,8 @@ fn accept_session(take x: WireAccept) -> () waits {
             let result = std.wsock.server_with_site_report(take socket, take wire_slot, peer.ip,
                 proxies, c.socket, clock, accepted, c.site, raw, admission, report)
             if let Ok(Some(_)) = result {
-                if !queue_front_output(target.notice.responses, Framed(target.notice.session,
-                    c.socket.max_frame, c.socket.close_ms)) {
+                if !queue_front_output(target.notice.responses,
+                    Framed(target.notice.session, c.socket.max_frame, c.socket.close_ms)) {
                     return
                 }
                 link = Some((target.notice.session, channel.sender(target.notice.responses)))
@@ -64,8 +64,8 @@ fn accept_session(take x: WireAccept) -> () waits {
         FrontDial(take exchange) => if admission(std.net.LOCALHOST_V4) {
             let FrontLocalExchange(stream: take stream, target: take target, ..) = take exchange
             link = Some((target.notice.session, channel.sender(target.notice.responses)))
-            if !queue_front_output(target.notice.responses, Framed(target.notice.session,
-                c.socket.max_frame, c.socket.close_ms)) {
+            if !queue_front_output(target.notice.responses,
+                Framed(target.notice.session, c.socket.max_frame, c.socket.close_ms)) {
                 Error(Eof)
             } else {
                 let (take input, take output) = net.split(take stream)
@@ -78,8 +78,8 @@ fn accept_session(take x: WireAccept) -> () waits {
     }
     let _ = take proxies
     if let (Ok(Some(take up)), Some((session, take output))) = (take received, take link) {
-        let reply = Seated(completion.id, box.new(SeatedSocket(session, upgraded: take up,
-            output: channel.sender(output))))
+        let reply = Seated(completion.id,
+            box.new(SeatedSocket(session, upgraded: take up, output: channel.sender(output))))
         if let Error(_) = channel.send(completion.to, take reply) {
             let _ = queue_front_output(output, Close(session, 0u16))
         }
@@ -423,7 +423,7 @@ fn serve_closing(lifecycle: Option[ServeDrain], clock: Clock) -> bool {
     }
 }
 
-type ServePlace[G: send, H: shareable + inert + send, A: shareable + send]: send {
+type ServePlace[G: send, H: shareable + inert + send, A: send]: send {
     listener: PlaceFront,
     config: WireConfig,
     window: operator.Window,
@@ -458,15 +458,15 @@ type ServePlace[G: send, H: shareable + inert + send, A: shareable + send]: send
     members: Option[LocalMembers[G, H]],
 }
 
-fn run_serve_place[G: send, H: shareable + inert + send, A: shareable + send](take seed: ServePlace[
-    G, H, A]) -> () waits {
+fn run_serve_place[G: send, H: shareable + inert + send, A: send](take seed: ServePlace[G, H, A]) ->
+    () waits {
     let events = channel.sender(seed.events)
     let serving = supervise_serve(take seed)
     let _ = channel.send(events, ServeEnded(take serving))
 }
 
-fn supervise_serve[G: send, H: shareable + inert + send, A: shareable + send](take seed: ServePlace[
-    G, H, A]) -> Result[u64, StartError] waits {
+fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: ServePlace[G, H, A]) ->
+    Result[u64, StartError] waits {
     let ServePlace(listener: take listener, config: config, window, tasks: tasks, clock: clock,
         random: random, telemetry: telemetry, wire: take session_wire, grants: take session_grants,
         max_sessions: limit, proxies: take proxies, target: take target, publisher: take pub_to,
@@ -527,10 +527,11 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: shareable + send](ta
             None => None,
         }
         let context: WireSession[G] = WireSession(room_link: take configured_room_link,
-            wire: copy_bind_grant(session_wire), grants: take grants, head: LifecycleHead(
-            channel.sender(head_to)), origin: arc.share(origin), budget: config.budget, me: Some(
-            copy_port(row.transport.to)), publisher: Some(share_post(row.transport.pub_to)),
-            seat: take wire_seat, calls: resume_wire_calls(take calls))
+            wire: copy_bind_grant(session_wire), grants: take grants,
+            head: LifecycleHead(channel.sender(head_to)), origin: arc.share(origin),
+            budget: config.budget, me: Some(copy_port(row.transport.to)),
+            publisher: Some(share_post(row.transport.pub_to)), seat: take wire_seat,
+            calls: resume_wire_calls(take calls))
         row.service = Some(box.new(wire_service_callbacks(take context, events_enabled, None)))
     }
     let served = serve_rows(take transport, Some(ServeDrain(events: take events, window: take drain,
@@ -602,8 +603,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
     let (regenerate_to, regenerated): (Sender[SessionAllocator[C]], Receiver[SessionAllocator[C]]) =
         channel.new(1u64)
     if let Some(take leave) = take announce {
-        let _ = channel.try_send(leave, SessionPool(to: take regenerate_to, wake: channel.sender(
-            to)))
+        let _ = channel.try_send(leave,
+            SessionPool(to: take regenerate_to, wake: channel.sender(to)))
     }
     if let Some(control) = lifecycle {
         if let Error(_) = channel.send(control.events, ServePrepared) {
@@ -814,8 +815,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             RowRenewed(id) => renew_settle(mut renewing, Some(id)),
             CheckServeIdle => if let Some(control) = lifecycle {
                 if idle && none(drain_window(latest.read(control.window))) {
-                    if !queue_front_output(front_fence.responses, ParkAccept(
-                        front_fence.generation)) {
+                    if !queue_front_output(front_fence.responses,
+                        ParkAccept(front_fence.generation)) {
                         return Error(Network(Reset))
                     }
                     checking_idle = true
@@ -886,14 +887,15 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 let opened = wire_row_open(WireOwner(upgraded: take up, service: take held,
                     publisher: share_post(pub_to), config: clone(config),
                     reclaim_ns: window.reclaim_ns, clock: time, tasks: tasks, managed: take managed,
-                    front: FrontPort(session: front, output: channel.sender(output)), to: row_port(
-                    id, to), read_window), id, hooked, mut shared)
+                    front: FrontPort(session: front, output: channel.sender(output)),
+                    to: row_port(id, to), read_window), id, hooked, mut shared)
                 match take opened {
                     Ok(take opened_row) => {
                         let mut row = take opened_row
                         let parked_service = park_service(mut row)
-                        let at_row = std.pool.insert(mut rows, RowSlot(row: Some((park_wire_row(
-                            take row), take parked_service)), in_message_batch: false))
+                        let at_row = std.pool.insert(mut rows, RowSlot(
+                            row: Some((park_wire_row(take row), take parked_service)),
+                            in_message_batch: false))
                         if let Some(take joined) = map.remove(mut owners, id) {
                             let mut seated_task = take joined
                             seated_task.row = Some(at_row)
@@ -1042,8 +1044,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                                     PeerClose(code) => ReadClosed(why, wire_close_control(code)),
                                     _ => FrontGone(why),
                                 }
-                                deque.push_back(mut effects, RowEvent(id, box.new(wire_event(
-                                    take ended))))
+                                deque.push_back(mut effects,
+                                    RowEvent(id, box.new(wire_event(take ended))))
                             }
                             map.insert(mut owners, id, take closed_task)
                         }
@@ -1205,8 +1207,9 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 }
                 let brief = passing_exchange(arrival)
                 let job = WireAccept(arrival: take arrival, accepted: at, wire_slot: take wire_slot,
-                    proxies: take prefixes, c: clone(config), clock: time, control: owner_control(
-                    lifecycle, id, to), completion: take completion, report: match lifecycle {
+                    proxies: take prefixes, c: clone(config), clock: time,
+                    control: owner_control(lifecycle, id, to), completion: take completion,
+                    report: match lifecycle {
                     Some(life) => life.report,
                     None => None
                 })
@@ -1229,9 +1232,9 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
 fn owner_control(lifecycle: Option[ServeDrain], id: u64, to: Sender[ServeInput]) -> Option[
     OwnerControl] {
     match lifecycle {
-        Some(life) => Some(OwnerControl(id: id, to: channel.sender(to), drain: latest.handle(
-            life.window), status: latest.handle(life.status), first_write: copy_write_notice(
-            life.first_write))),
+        Some(life) => Some(OwnerControl(id: id, to: channel.sender(to),
+            drain: latest.handle(life.window), status: latest.handle(life.status),
+            first_write: copy_write_notice(life.first_write))),
         _ => None,
     }
 }
@@ -1251,8 +1254,8 @@ fn start_socket_refusal(tasks: Tasks, take arrival: Arrival, clock: Clock, at: u
         let job = ManagedRefusal(socket: take socket, clock: clock,
             until: std.clock.deadline_after_ms(at, config.socket.upgrade_ms),
             completion: take completion)
-        let _ = map.insert(mut refusing, id, task.spawn(tasks, bytes 16384u64, take job,
-            refuse_managed_socket))
+        let _ = map.insert(mut refusing, id,
+            task.spawn(tasks, bytes 16384u64, take job, refuse_managed_socket))
     }
 }
 

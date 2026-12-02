@@ -94,7 +94,7 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
     }
 }
 
-type ManagedHead[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
+type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
     backing: Backing,
     options: store.Opening,
     follower_plan: Option[store.FollowerPlan],
@@ -137,8 +137,8 @@ fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress
     }
 }
 
-fn head_ended[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take job: ManagedHead[G, H, S, A]) -> () waits {
+fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](take job: ManagedHead[G, H, S,
+    A]) -> () waits {
     let to = channel.sender(job.to)
     let mut owned = take job
     let generations = replace(mut owned.generations, None)
@@ -162,7 +162,7 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: shareable + send
 }
 
 // Serves the Place, then writes its `place.end` record.
-fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
     take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceConfig[G,
     H, S, A], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[
     Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
@@ -282,10 +282,10 @@ fn open_seat(take tuning: SeatTuning, options: store.Opening, tasks: Tasks, cloc
     let (credentials, refresh) = match seat_cred() {
         Some(cred) => {
             let settings = std.cred.RefreshSettings(refresh_lead_s: None, retry_initial_ms: None)
-            let refresh = std.cred.refresh_source(cred, settings) ?=> |_| Start(Missing(
-                "host.bucket.cred"))
-            let credentials = std.cred.credentials(cred, At(clock, deadline)) ?=> |_| Start(Missing(
-                "host.bucket.cred"))
+            let refresh = std.cred.refresh_source(cred, settings) ?=> |_| Start(
+                Missing("host.bucket.cred"))
+            let credentials = std.cred.credentials(cred, At(clock, deadline)) ?=> |_| Start(
+                Missing("host.bucket.cred"))
             (take credentials, Some(refresh))
         },
         None => {
@@ -342,8 +342,8 @@ fn managed_head_error(take problem: OpenError) -> StartError {
     }
 }
 
-fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take job: ManagedHead[G, H, S, A]) -> Result[Option[ServingHead[G, H]], StartError] waits {
+fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](take job: ManagedHead[
+    G, H, S, A]) -> Result[Option[ServingHead[G, H]], StartError] waits {
     let ManagedHead(backing: take backing, options: take options, follower_plan: take follower_plan,
         selection: requested, tasks: tasks, clock: clock, random: random, telemetry: telemetry,
         head_registry: take head_registry, publisher_registry: take publisher_registry,
@@ -385,8 +385,8 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: shareable
         if seated {
             opening.settings.create = Some(list.len(fields.move_envelope) == 0u64)
         }
-        opening.claim_auth = decode_claim_auth(fields.move_envelope) ?=> |problem| Open(Store(
-            take problem))
+        opening.claim_auth = decode_claim_auth(fields.move_envelope) ?=> |problem| Open(
+            Store(take problem))
     }
     if !fields.wake {
         if let Some((hi, lo)) = expected_store {
@@ -404,8 +404,8 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: shareable
             return Error(Open(IdentityUnknown))
         }
         let reg = option.unwrap(replace(mut head_source, None))
-        let (take description, take record) = activation_of(reg, n_place, list.new(), release_image(
-            fields)) ?=> |problem| Open(Place(take problem))
+        let (take description, take record) = activation_of(reg, n_place, list.new(),
+            release_image(fields)) ?=> |problem| Open(Place(take problem))
         opening.binding = Some(clone(record.binding))
         registration = Some((take reg, take description, take record))
     }
@@ -420,8 +420,8 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: shareable
                 Some(take fixed) => take fixed,
                 None => match store.selected_follower_plan(mut returned, opening) {
                     Ok(take selected) => take selected,
-                    Error(_) => return Error(Open(NotCurrent(Active(version, list.new(),
-                        list.new())))),
+                    Error(_) => return Error(
+                        Open(NotCurrent(Active(version, list.new(), list.new())))),
                 },
             }
             return Error(Open(bucket_not_current(take returned, plan, tasks, clock, opening.expect,
@@ -495,8 +495,8 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: shareable
     } else {
         list.new()
     }
-    if !head_advance(to, inbox, Activated(clone(release), version, store.identity_words(db),
-        take read, take reported)) {
+    if !head_advance(to, inbox,
+        Activated(clone(release), version, store.identity_words(db), take read, take reported)) {
         close_store(take db) ?=> Open
         end_wake(take wake, migrated, false)
         return Ok(None)
@@ -530,8 +530,8 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: shareable
         Some(running) => grant_attempts_of(running),
         None => None
     }
-    let trigger_drive = match open_trigger_drive(db, local, reg, clock, tasks, channel.sender(
-        head_to), n_place, fields.revision, take triggering, take attempt_grants) {
+    let trigger_drive = match open_trigger_drive(db, local, reg, clock, tasks,
+        channel.sender(head_to), n_place, fields.revision, take triggering, take attempt_grants) {
         Ok(take drive) => take drive,
         Error(take problem) => {
             stop_grants(take running_grants);
@@ -725,8 +725,8 @@ fn finish_started_head[G: send, H: shareable + inert + send](take hd: Head[G, H]
         take exit
     let finished = finish_head(take hd, take publisher_task, take served, take tables)
     match (failed_cleanup, take finished) {
-        (Some((id, cause)), Error(Store(take problem))) => Error(SessionCleanup(id, cause,
-            take problem)),
+        (Some((id, cause)), Error(Store(take problem))) => Error(
+            SessionCleanup(id, cause, take problem)),
         (_, take result) => take result,
     }
 }
@@ -903,8 +903,8 @@ fn control_ready(db: store.Db, selected: StoreControl, clock: Clock) -> Result[H
     store.Error] waits {
     let identity = store.identity_words(db)
     if identity != selected.store_id {
-        return Ok(PlaceStoreMismatch(selected.store_id.0, selected.store_id.1, identity.0,
-            identity.1))
+        return Ok(
+            PlaceStoreMismatch(selected.store_id.0, selected.store_id.1, identity.0, identity.1))
     }
     let version = activation_version(db)?
     let witness = match selected.witness {
@@ -1019,8 +1019,8 @@ pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, ran
         let _ = send(opened)
         return Ok(())
     }
-    let mut head = ControlHead(db: take db, activation: selected.activation, binding: clone(
-        selected.binding), exported: None, pause: None)
+    let mut head = ControlHead(db: take db, activation: selected.activation,
+        binding: clone(selected.binding), exported: None, pause: None)
     if send(opened) {
         while let Some(take command) = read() {
             let reply: HostReply = match take command {
@@ -1040,8 +1040,8 @@ pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, ran
                     Error(why) => PlaceRefused(host_refusal(why)),
                 },
                 HostCutover(attempt, digest, max_pause_ms, retry) => cutover_reply(Some(control_cut(
-                    mut head, attempt, digest, std.clock.deadline_after_ms(host.mono_ns(clock),
-                    max_pause_ms), retry))),
+                    mut head, attempt, digest,
+                    std.clock.deadline_after_ms(host.mono_ns(clock), max_pause_ms), retry))),
                 HostAbort(attempt, prior) => {
                     let matched = match view head.exported {
                         Some(held) => abort_matches(held.stamp.attempt, attempt, prior),

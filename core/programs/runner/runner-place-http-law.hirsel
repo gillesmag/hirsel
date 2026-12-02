@@ -20,11 +20,11 @@ fn shared_http(method: String, path: String) -> runner.PlaceHttp[Probe, Hd, ()] 
         body_ms: 1000u64, handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
         drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
         lease: std.stream.DEFAULT_LEASE)
-    runner.PlaceHttp(raw: take raw, app: (), managed: list.new(), http: take limits, err: err,
-        relay: runner.RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64,
-        arg_max: 4096u64), server_bytes: Some(16777216u64), state_bytes: Some(2097152u64),
-        request_bytes: Some(65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64),
-        stream_queue: Some(4u64))
+    runner.PlaceHttp(raw: take raw, app: runner.no_http_app(), managed: list.new(),
+        http: take limits, err: err, relay: runner.RelayConfig(http_max: 4u64, sends_max: 4u64,
+        positions_max: 4u64, arg_max: 4096u64), server_bytes: Some(16777216u64),
+        state_bytes: Some(2097152u64), request_bytes: Some(65536u64), subscription_read_bytes: None,
+        frame_bytes: Some(65536u64), stream_queue: Some(4u64))
 }
 
 fn shared_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
@@ -74,12 +74,13 @@ fn shared_refused(clock: Clock, random: Random, tasks: Tasks, net: Net, report: 
 fn one_origin_serves_app_route_and_wire(clock: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> Result[(), ()] waits {
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
-    let wired = result.unwrap(fixture.start(shared_settings(clock, random, tasks, net, report,
-        "POST", "/auth/session", trace_sink), 5000u64))
+    let wired = result.unwrap(fixture.start(
+        shared_settings(clock, random, tasks, net, report, "POST", "/auth/session", trace_sink),
+        5000u64))
     let address = option.unwrap(fixture.status(wired).addr)
     // The Wire upgrade binds a session on the listener.
-    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
-        b"\x02"), 5000u64))
+    let mut c = result.unwrap(
+        fixture.client(wired, client.worker_cost(SocketWorkers), Some(b"\x02"), 5000u64))
     if fixture.bound_caller(c).subject != b"\x02" {
         fail("the Wire upgrade did not bind the session")
     }
@@ -114,7 +115,7 @@ type RawAppState: shareable + send {
 }
 
 fn raw_app_route(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
-    state: runner.HttpConnection[Probe, Hd, RawAppState]) -> Result[std.http.Outcome,
+    state: runner.HttpConnection[Probe, Hd, Arc[RawAppState]]) -> Result[std.http.Outcome,
     std.http.HandlerError] {
     let app = runner.http_app(state)
     Ok(Reply(std.http.response(200u16, std.http.copy_bytes(app.page), false)?))
@@ -137,15 +138,17 @@ fn loaded_page(d: Dir) -> Bytes waits {
 fn raw_route_reads_place_http_app_state(d: Dir, clock: Clock, random: Random, tasks: Tasks,
     net: Net, trace_sink: Telemetry) -> Result[(), ()] waits {
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
-    let mut raw: std.router.Builder[runner.HttpConnection[Probe, Hd, RawAppState]] =
+    let mut raw: std.router.Builder[runner.HttpConnection[Probe, Hd, Arc[RawAppState]]] =
         std.router.builder()
     result.unwrap(std.router.add(mut raw, "GET", "/page", std.router.raw(raw_app_route)))
     let runner.PlaceHttp(app: _, raw: _, managed: take managed, http: take limits, err, relay,
         server_bytes, state_bytes, request_bytes, subscription_read_bytes, frame_bytes,
         stream_queue) = shared_http("GET", "/unused")
-    let app_http = runner.PlaceHttp(raw: take raw, app: RawAppState(page: loaded_page(d)),
-        managed: take managed, http: take limits, err, relay, server_bytes, state_bytes,
-        request_bytes, subscription_read_bytes, frame_bytes, stream_queue)
+    let state = arc.new(RawAppState(page: loaded_page(d)))
+    let app = runner.HttpApp(seed: take state, connect: arc.share, drive: None)
+    let app_http = runner.PlaceHttp(raw: take raw, app: take app, managed: take managed,
+        http: take limits, err, relay, server_bytes, state_bytes, request_bytes,
+        subscription_read_bytes, frame_bytes, stream_queue)
     let runner.PlaceConfig(startup: take startup, backing: take backing, sizes: take sizes,
         selection: take selection, place: registered, n_place, schema: declared,
         session: take session, max_sessions, proxies: take proxies, listen: take listen,
@@ -155,10 +158,11 @@ fn raw_route_reads_place_http_app_state(d: Dir, clock: Clock, random: Random, ta
         tasks, net, report, true, trace_sink)
     let settings = runner.PlaceConfig(startup: take startup, backing: take backing,
         sizes: take sizes, selection: take selection, place: registered, n_place, schema: declared,
-        session: take session, max_sessions, proxies: take proxies, publisher_bytes: Some(
-        8388608u64), listen: take listen, net: base_net, tasks: base_tasks, clock: base_clock,
-        random: base_random, telemetry: base_telemetry, stop, wire: take wire, grants: take grants,
-        triggers: take triggers, idle, http: Some(take app_http), members: take members)
+        session: take session, max_sessions, proxies: take proxies,
+        publisher_bytes: Some(8388608u64), listen: take listen, net: base_net, tasks: base_tasks,
+        clock: base_clock, random: base_random, telemetry: base_telemetry, stop, wire: take wire,
+        grants: take grants, triggers: take triggers, idle, http: Some(take app_http),
+        members: take members)
     let wired = result.unwrap(fixture.start(take settings, 5000u64))
     let address = option.unwrap(fixture.status(wired).addr)
     for _ in 0u64 .. 2u64 {
