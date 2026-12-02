@@ -347,3 +347,218 @@ fn ap21_bucket_attached_slice_cursors(c: Clock, tasks: Tasks) -> Result[(), Erro
     }
     Ok(())
 }
+
+type ReaderHoldLawMark {
+    head: history.HistoryHead,
+    mark: history.HistoryMark,
+    packs: List[pages.HistoryRef]
+}
+
+fn reader_hold_law_mark(mut observer: std.object.Client) -> Result[ReaderHoldLawMark, Error] waits {
+    let deadline = std.object.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let _ = failure_result_from_rep(history.history_fetch(mut observer, "head", mut raw, deadline))?
+    let captured = failure_result_from_rep(history.history_decode_head(raw))?
+    let head = captured.head
+    let (take mark, take packet) = failure_result_from_rep(history.history_checkpoint(mut observer,
+        head, deadline))?
+    let locator = failure_result_from_rep(history.history_locator(mut observer, head, mark, packet,
+        deadline))?
+    if list.len(history.locator_chunks(locator)) != 0 {
+        fail("B-L6: the fixture no longer has inline locators")
+    }
+    let mut packs: List[pages.HistoryRef] = list.new()
+    for (_, pack) in history.locator_rows(locator) {
+        list.push(mut packs, pack)
+    }
+    Ok(ReaderHoldLawMark(head, mark: take mark, packs: take packs))
+}
+
+fn reader_hold_law_open(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket, seed: u64,
+    create: bool, budget: u64) -> Result[Db, Error] waits {
+    let mut settings = default_settings()
+    settings.retained_checkpoints = Some(1u8)
+    settings.reader_hold_bytes = Some(budget)
+    settings.compact_permille = Some(0u64)
+    settings.create = Some(create)
+    let mut opening = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648u64, take settings)
+    opening.claim_auth = Some(bucket_law_adopt_auth())
+    let authority = bucket_law_authority(sim, tasks, "s3.test", seed)?
+    Ok(open_authority(tasks, take authority, sim.time, r, opening) ?=> |Refusal(error: take problem,
+        ..)| take problem)
+}
+
+fn reader_hold_law_request(scope: ReaderHoldScope, older: CheckpointTuple) -> ReaderHoldRequest {
+    let mut captures: List[CheckpointTuple] = list.new()
+    list.push(mut captures, older)
+    list.push(mut captures, scope.checkpoint)
+    list.push(mut captures, older)
+    ReaderHoldRequest(scope, captures: take captures)
+}
+
+fn reader_hold_law_cold(mut observer: std.object.Client, name: String, item: pages.HistoryRef,
+    expected_live: bool) waits {
+    let deadline = std.object.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let key = history.history_key(name, item)
+    match history.history_read_object(mut observer, key, item, deadline) {
+        Ok(data) if expected_live && list.len(data) == item.len => (),
+        Error(HistoryMissing(..)) if !expected_live => (),
+        _ => fail("B-L6: a cold GET disagrees with the retained MARK"),
+    }
+}
+
+fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short: bool) -> Result[
+    u64, Error] waits {
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(30117))
+    let mut observer = bucket_law_client_lanes(sim, tasks, "s3.test", 901u64, true, 1u64)?
+    let mut writer = reader_hold_law_open(tasks, r, sim, 902u64, true, history.size_or(budget,
+        1048576u64))?
+    let rows = bucket_law_rows_table(mut writer)?
+    let original = l96_blob_value(11u8, 32768u64)
+    let replacement = l96_blob_value(22u8, 32768u64)
+    l96_put_bytes(mut writer, rows, 1u64, original)?
+    bucket_law_checkpoint(mut writer)?
+    let a = reader_hold_law_mark(mut observer)?
+    let first_version = main_commit_version(writer)
+    let plan = seq_follower_plan(Bucket(bucket_law_lanes(1)))?
+    let service = follower_law_service(tasks, plan, 2u64)?
+    let owner = follower_owner(service)?
+    let mut ids = followers()
+    let mut replica = follower_steps_open(mut ids, owner, plan, tasks, sim, 903u64)?
+    let first = option.unwrap(follower_hold_scope(replica))
+    l96_put_bytes(mut writer, rows, 1u64, replacement)?
+    if !request_reader_hold(mut writer, reader_hold_law_request(first, first.checkpoint))? {
+        fail("B-L6: holder refused the reader's current checkpoint")
+    }
+    bucket_law_checkpoint(mut writer)?
+    reclaim_barrier(writer)?
+    let b = reader_hold_law_mark(mut observer)?
+    if list.len(b.mark.retained) != 1 || b.mark.retained[0] != a.head.checkpoint || b.head.floor !=
+        a.head.checkpoint.seq {
+        fail("B-L6: the first successor omitted the live old capture")
+    }
+    let tip_version = main_commit_version(writer)
+    let _ = follow_next(mut replica, sim)?
+    let second = option.unwrap(follower_hold_scope(replica))
+    if second.checkpoint != checkpoint_tuple(b.head.checkpoint) || tip_version <= first_version {
+        fail("B-L6: replica did not apply the replacement capture")
+    }
+    // The test wrote one replacement between A and B. The suffix contains its GROUP and B.
+    // B's locator shares the replacement packs with the next cut. The old pack is unique to A.
+    let deadline = std.object.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let chain = failure_result_from_rep(history.history_suffix(mut observer, b.head,
+        a.head.checkpoint, deadline))?
+    let mut exact = a.head.checkpoint.len + a.mark.manifest.len + b.mark.manifest.len
+    for entry in chain {
+        exact += entry.len
+    }
+    let mut unique: List[pages.HistoryRef] = list.new()
+    for pack in a.packs {
+        if !list.contains(b.packs, pack) && !list.contains(unique, pack) {
+            exact += pack.len
+            list.push(mut unique, pack)
+        }
+    }
+    if list.len(unique) == 0 {
+        fail("B-L6: no cold pack was unique to the old capture")
+    }
+    if let Some(allowed) = budget {
+        if allowed != exact - (if short {
+            1u64
+        } else {
+            0u64
+        }) {
+            fail("B-L6: the fixture's checkpoint charge changed between runs")
+        }
+    }
+    let ask = reader_hold_law_request(second, first.checkpoint)
+    if !request_reader_hold(mut writer, ask)? || !request_reader_hold(mut writer, ask)? {
+        fail("B-L6: holder refused duplicate requests for the current checkpoint")
+    }
+    bucket_law_checkpoint(mut writer)?
+    reclaim_barrier(writer)?
+    let granted = reader_hold_law_mark(mut observer)?
+    for pack in b.packs {
+        if !list.contains(granted.packs, pack) {
+            fail("B-L6: the idle cut did not share the replacement pack used by the byte oracle")
+        }
+    }
+    let expected_rows = if short {
+        1u64
+    } else {
+        2u64
+    }
+    let actual_version = main_commit_version(writer)
+    let selected_count = list.len(granted.mark.retained)
+    let expected_floor = if short {
+        b.head.checkpoint.seq
+    } else {
+        a.head.checkpoint.seq
+    }
+    if actual_version != tip_version || granted.head.checkpoint.seq <= b.head.checkpoint.seq ||
+        selected_count != expected_rows || granted.mark.retained[expected_rows - 1] !=
+        b.head.checkpoint || granted.head.floor != expected_floor {
+        fail(
+            "B-L6: budget \(exact), MARK rows \(selected_count) expected \(expected_rows), floor \(granted.head.floor) expected \(expected_floor), branch version \(actual_version) expected \(tip_version)")
+    }
+    if !short && granted.mark.retained[0] != a.head.checkpoint {
+        fail("B-L6: exact budget omitted the older capture")
+    }
+    if request_reader_hold(mut writer, ask)? {
+        fail("B-L6: renewal against the preceding checkpoint was accepted")
+    }
+    let _ = follow_next(mut replica, sim)?
+    let old_claim = option.unwrap(follower_hold_scope(replica))
+    drop(take replica)
+    close(take writer)?
+    writer = reader_hold_law_open(tasks, r, sim, 905u64, false, 1048576u64)?
+    let recovered = reader_hold_law_mark(mut observer)?
+    if recovered.mark.retained != granted.mark.retained || recovered.head.floor !=
+        granted.head.floor || recovered.head.pair.epoch == granted.head.pair.epoch {
+        fail("B-L6: a new holder lost the active grant before a cut")
+    }
+    if request_reader_hold(mut writer, reader_hold_law_request(old_claim, first.checkpoint))? {
+        fail("B-L6: a request for the right checkpoint under a superseded claim was accepted")
+    }
+    for pack in unique {
+        reader_hold_law_cold(mut observer, "p-", pack, !short)
+    }
+    let mut cold = follower_steps_open(mut ids, owner, plan, tasks, sim, 906u64)?
+    match follower_floor(mut cold, first_version)? {
+        Some(take historical) if !short => {
+            let reading = follower_reader(cold, READER_PIN_MIN)?
+            if get(reading, historical, rows, 1u64)? != Some(clone(original)) {
+                fail("B-L6: an independent follower could not read the granted old row")
+            }
+        },
+        None if short => (),
+        _ => fail("B-L6: a cold follower found the wrong historical capture"),
+    }
+    bucket_law_checkpoint(mut writer)?
+    reclaim_barrier(writer)?
+    let expired = reader_hold_law_mark(mut observer)?
+    if main_commit_version(writer) != tip_version || expired.head.checkpoint.seq <=
+        granted.head.checkpoint.seq || expired.head.floor != expired.head.checkpoint.seq ||
+        list.len(expired.mark.retained) != 0 {
+        fail("B-L6: a dead reader's last request survived a second successor")
+    }
+    for pack in unique {
+        reader_hold_law_cold(mut observer, "p-", pack, false)
+    }
+    reader_hold_law_cold(mut observer, "e-", a.head.checkpoint, false)
+    reader_hold_law_cold(mut observer, "m-", b.mark.manifest, false)
+    drop(take cold)
+    close_follower_service(take service)?
+    close(take writer)?
+    drop(take observer)
+    let _ = bucket_law_finish(take sim)
+    Ok(exact)
+}
+
+@test
+fn test_reader_capture_hold(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let exact = reader_hold_law(c, r, tasks, None, false)?
+    let _ = reader_hold_law(c, r, tasks, Some(exact), false)?
+    let _ = reader_hold_law(c, r, tasks, Some(exact - 1u64), true)?
+    Ok(())
+}

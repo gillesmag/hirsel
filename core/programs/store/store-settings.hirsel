@@ -48,6 +48,8 @@ pub type Settings: cross {
     checkpoint_entries: Option[u64],
     /// Bucket writers. Defaults to DEFAULT_BUCKET_RETAIN checkpoints. Accepts 1 through 255. Leases and pins still protect their roots.
     retained_checkpoints: Option[u8],
+    /// Bucket writers. Defaults to zero additional bytes for one-cut serving reader holds.
+    reader_hold_bytes: Option[u64],
     snapshot: Option[SnapshotSettings],
     archive: Option[ArchiveSettings],
     /// All writers. Defaults to 60 days in milliseconds. The writer ages eligible stream rows against its clock and preserves busy rows and recorded floors.
@@ -176,8 +178,9 @@ pub fn default_settings() -> Settings {
         writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
         limits: None, create: None, head_directory_bytes: None, free_budget: None,
         probe_budget: None, compact_permille: None, claim_ms: None, head_poll_ms: None,
-        checkpoint_entries: None, retained_checkpoints: None, snapshot: None, archive: None,
-        stream_retention_ms: None, streams_per_caller_max: None, streams_max: None)
+        checkpoint_entries: None, retained_checkpoints: None, reader_hold_bytes: None,
+        snapshot: None, archive: None, stream_retention_ms: None, streams_per_caller_max: None,
+        streams_max: None)
 }
 
 // The floor-sized Place funds one head with one slot per KiB of resident allowance.
@@ -492,6 +495,9 @@ fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
         if o.retained_checkpoints != None {
             return Some("store.retained_checkpoints")
         }
+        if o.reader_hold_bytes != None {
+            return Some("store.reader_hold_bytes")
+        }
     }
     None
 }
@@ -583,6 +589,7 @@ pub fn overlay_settings(instance: Settings, template: Settings) -> Result[Settin
         checkpoint_entries: overlay_field(instance.checkpoint_entries, template.checkpoint_entries),
         retained_checkpoints: overlay_field(instance.retained_checkpoints,
             template.retained_checkpoints),
+        reader_hold_bytes: overlay_field(instance.reader_hold_bytes, template.reader_hold_bytes),
         snapshot: overlay_snapshot(instance.snapshot, template.snapshot),
         archive: overlay_archive(instance.archive, template.archive)?,
         stream_retention_ms: overlay_field(instance.stream_retention_ms,

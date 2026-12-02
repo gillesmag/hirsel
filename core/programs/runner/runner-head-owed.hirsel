@@ -41,11 +41,12 @@ type HeadPorts: send {
     seen: u64,
     // The size at which the ports of ended leases are swept.
     mark: u64,
-    known: Map[u64, Port]
+    known: Map[u64, Port],
+    front: Option[Sender[Bytes]]
 }
 
 fn head_ports() -> HeadPorts {
-    HeadPorts(seen: 0u64, mark: 64u64, known: map.new())
+    HeadPorts(seen: 0u64, mark: 64u64, known: map.new(), front: None)
 }
 
 // A lease's OwnerLeft can be lost to a full inbox, so its port is also swept here.

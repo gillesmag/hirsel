@@ -1,3 +1,82 @@
+/// A checkpoint's immutable identity within its store. Branch versions do not identify cuts.
+pub type CheckpointTuple: codec + key {
+    seq: u64,
+    epoch: u64,
+    digest: u64
+}
+
+/// The exact holder and checkpoint to which a reader addresses a one-cut request.
+pub type ReaderHoldScope: codec + key {
+    store: StoreId,
+    epoch: u64,
+    holder: StoreId,
+    checkpoint: CheckpointTuple
+}
+
+pub type ReaderHoldRequest: codec + send {
+    scope: ReaderHoldScope,
+    captures: List[CheckpointTuple]
+}
+
+type ReaderHolds {
+    retained: List[pages.HistoryRef],
+    requested: List[pages.HistoryRef]
+}
+
+fn checkpoint_tuple(item: pages.HistoryRef) -> CheckpointTuple {
+    CheckpointTuple(seq: item.seq, epoch: item.epoch, digest: item.digest)
+}
+
+fn reader_hold_scope(id: StoreId, claim: history.HistoryPair, item: pages.HistoryRef) ->
+    ReaderHoldScope {
+    ReaderHoldScope(store: id, epoch: claim.epoch, holder: store_key_from_rep(claim.holder),
+        checkpoint: checkpoint_tuple(item))
+}
+
+/// The scope observed by the follower at its last successful Bucket capture.
+pub fn follower_hold_scope(f: Follower) -> Option[ReaderHoldScope] {
+    match view f.capture.remote {
+        Some(remote) => Some(reader_hold_scope(store_key_from_rep(remote.current.store),
+            remote.current.pair, remote.current.checkpoint)),
+        None => None,
+    }
+}
+
+/// Queue distinct, currently retained captures for the next cut. False means the request
+/// named a different store, claim or checkpoint. The holder authenticates the reader before
+/// calling this function. Only the next Advanced MARK grants retention.
+pub fn request_reader_hold(mut db: Db, request: ReaderHoldRequest) -> Result[bool, Error] {
+    if !object_writer_open(db) {
+        return Error(Unsupported(1))
+    }
+    object_writer_healthy(db)?
+    let current = object_writer.installed_checkpoint(object_state(db))
+    let claim = object_writer.claim_pair(object_state(db))
+    let scope = reader_hold_scope(db.store, claim, current)
+    if request.scope != scope {
+        return Ok(false)
+    }
+    if disk_state(db).options.reader_hold_bytes == 0 {
+        return Ok(true)
+    }
+    edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> Result[bool, Error] {
+        for item in state.reader_holds.retained {
+            request_retained(mut state.reader_holds.requested, item, request.captures)?
+        }
+        request_retained(mut state.reader_holds.requested, current, request.captures)?
+        Ok(true)
+    })
+}
+
+fn request_retained(mut pending: List[pages.HistoryRef], item: pages.HistoryRef, captures: List[
+    CheckpointTuple]) -> Result[(), Error] {
+    if !list.contains(pending, item) && list.contains(captures, checkpoint_tuple(item)) {
+        failure_result_from_rep(types.capacity(list.try_reserve(mut pending, 1)))?
+        list.push(mut pending, item)
+    }
+    Ok(())
+}
+
 type DiskState {
     leases: Option[HolderLeases],
     scrub_reader: Option[(std.object.Opener, u64)],
@@ -12,6 +91,7 @@ type DiskState {
     packs: manifest.PackDiskState,
     archive_hold: manifest.DirArchiveHold,
     pending_binding: Option[u64],
+    reader_holds: ReaderHolds,
     archiver: Option[ArchiveLane],
     backend: Backend,
     tasks: Tasks,
@@ -460,7 +540,7 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         None => take blank,
     }
     let binding_id = history.open_base_binding_id(chosen_base)
-    let (generation, fence, sweep, take checkpoint_packs) = history.open_base_parts(
+    let (generation, fence, sweep, take checkpoint_packs, take retained) = history.open_base_parts(
         take chosen_base)
     let mut pages = take checkpoint_packs
     if let Some(take won) = take claim {
@@ -481,7 +561,8 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         retention: journal.record_retention(head.checkpoint.seq), packs: take pages,
         archive_hold: manifest.recovered_archive_hold(binding_id, archive_fields(
         archive_settings).hold_bytes, head.checkpoint.seq, list.new()), pending_binding: None,
-        archiver: None, backend: ObjectBackend(take object), tasks, tiered: take tiered))
+        reader_holds: ReaderHolds(retained: take retained, requested: list.new()), archiver: None,
+        backend: ObjectBackend(take object), tasks, tiered: take tiered))
     let prepared_start = if binding_id == 0 {
         if let Some(configured) = policy {
             bind_initial_archive(mut db, take initial, configured)
@@ -800,7 +881,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     let plan = prepare_page_cut(base.locations, damaged, mut next_stamp, scoped fn(marks: Map[u64,
         ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[(
         manifest.PackDiskState, pager.TieredCompaction, object_writer.PublishedCut, u64, u64,
-        pages.TailBases, CutBanks, Option[CutPublication]), Error] waits {
+        pages.TailBases, CutBanks, Option[CutPublication], List[pages.HistoryRef]), Error] waits {
         let cut_plan = {
             let installed = disk_state(db).packs
             plan_page_cut(base, holders, manifest.pack_lists(installed), staged.queue, lineage_rows,
@@ -832,27 +913,39 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
             mut workspace, now))?
         let ordinary_keys = failure_result_from_rep(object_writer.ordinary_cut_names(mut lane,
             locator, read_packs, cut_binding != 0, now))?
-        let retained = failure_result_from_rep(object_writer.archive_retain_for_cut_with_live(
+        let ordinary = failure_result_from_rep(object_writer.archive_retain_for_cut_with_live(
             mut lane, previous, old.checkpoint, seq, disk_state(db).options.retain, cut_binding,
             disk_state(db).archive_hold.hold_bytes, archive_witnessed_through(db), ordinary_keys,
             now))?
+        let disk = disk_state(db)
+        let proposed = object_writer.reader_retain_for_cut(mut lane, previous, take ordinary,
+            locator, disk.reader_holds.requested, disk.options.reader_hold_bytes, now)
+        let retention = match take proposed {
+            Error(HistoryMissing(take name, _)) => {
+                failure_result_from_rep(object_writer.probe_paused_writer(mut lane, now))?
+                return Error(failure_from_rep(format.disk_fault(name, 0, Absent)))
+            },
+            take result => failure_result_from_rep(take result)?,
+        }
         let candidate = failure_result_from_rep(history.history_checkpoint_candidate(old, installed,
-            retained, locate_root, activation, mut workspace))?
+            retention, locate_root, activation, mut workspace))?
+        let history.HistoryRetention(earlier: take retained, ..) = take retention
         let event = prepare_cut_publication(db, delta, staged, tails, generation,
             candidate.checkpoint, stamp)?
         let published = failure_result_from_rep(object_writer.publish_cut(mut lane, candidate,
             take locator, object_writer.drops_attach(object_state(db)), mut workspace, now,
             mut observed, mut completion))?
         Ok((take pages, take compaction, take published, generation, settled, take tails,
-            take banks, take event))
+            take banks, take event, take retained))
     })
     pages.set_next_node(mut db.holders, next_stamp - 1)
     let (take candidate_pages, take compaction, take published, generation, settled, take tails,
-        take banks, take event) = plan?
+        take banks, take event, take retained) = plan?
     let resident_pages = manifest.resident_location_charge(manifest.pack_locations(candidate_pages))
-    write_disk(mut db.disk, (take candidate_pages, take published), scoped fn(mut state: DiskState,
-        take installation: (manifest.PackDiskState, object_writer.PublishedCut)) {
-        let (take installed, take installed_cut) = take installation
+    write_disk(mut db.disk, (take candidate_pages, take published, take retained), scoped fn(
+        mut state: DiskState, take installation: (manifest.PackDiskState,
+        object_writer.PublishedCut, List[pages.HistoryRef])) {
+        let (take installed, take installed_cut, take captures) = take installation
         manifest.install_pack_cut(mut state.packs, take installed)
         state.retention = journal.record_retention(seq)
         if let Some(next_binding) = replace(mut state.pending_binding, None) {
@@ -861,6 +954,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
         if let ObjectBackend(mut writer) = state.backend {
             object_writer.install_cut(mut writer, take installed_cut, schema_drift)
         }
+        state.reader_holds = ReaderHolds(retained: take captures, requested: list.new())
     })
     write_disk(mut db.disk, take compaction, scoped fn(mut state: DiskState,
         take candidate: pager.TieredCompaction) {

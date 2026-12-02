@@ -1,11 +1,12 @@
 fn history_paged_capture(mut source: history.ObjectPackRead, head: history.HistoryHead,
     ceiling: u64) -> Result[pager.JournalReplay, Error] waits {
-    let (take replay, _) = history_paged_load(mut source, head, Some(ceiling))?
+    let (take replay, _, _) = history_paged_load(mut source, head, Some(ceiling))?
     Ok(take replay)
 }
 
 fn history_paged_load(mut source: history.ObjectPackRead, head: history.HistoryHead,
-    ceiling: Option[u64]) -> Result[(pager.JournalReplay, manifest.LoadedPageStore), Error] waits {
+    ceiling: Option[u64]) -> Result[(pager.JournalReplay, manifest.LoadedPageStore, List[
+    pages.HistoryRef]), Error] waits {
     let (take mark, take checkpoint_data) = failure_result_from_rep(history.history_checkpoint(
         mut source.client, head, source.deadline))?
     failure_result_from_rep(history.observe_checkpoint(mut source, head, mark))?
@@ -18,5 +19,6 @@ fn history_paged_load(mut source: history.ObjectPackRead, head: history.HistoryH
     let mut recovered = take replay
     history_apply_suffix(source.direct_floor, mut source.client, head, head.checkpoint.seq, chain,
         mut recovered, ceiling, source.deadline)?
-    Ok((take recovered, take loaded))
+    let history.HistoryMark(retained: take retained, ..) = take mark
+    Ok((take recovered, take loaded, take retained))
 }

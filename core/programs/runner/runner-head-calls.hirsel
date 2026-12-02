@@ -372,8 +372,22 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
 
 fn publish_release[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     take release: Release) waits {
+    let version = release.version
     if let Error(_) = send_input(hd.out, Released(take release)) {
         hd.cut = true
+    } else if let Some(at) = version {
+        hint_released(hd, at)
+    }
+}
+
+fn hint_released[G: send, H: shareable + inert + send](hd: Head[G, H], version: u64) {
+    if let Some(front) = view hd.ports.front {
+        let at = store.Position(store: store.identity(hd.db), branch: 0u32, version)
+        if let Ok(Some(take frame)) = bound bytes 512u64 {
+            encode_front_output(Advanced(at))
+        } {
+            let _ = channel.try_send(front, take frame)
+        }
     }
 }
 

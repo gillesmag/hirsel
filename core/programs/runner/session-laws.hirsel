@@ -1423,3 +1423,157 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
     let _ = std.sim.bucket.finish(take s)
     Ok(())
 }
+
+fn hint_law_link(s: std.sim.bucket.Bucket, tasks: Tasks, directory: FrontDirectory, origin: u64,
+    role: RouteRole) -> (FrontLink, Task[Result[(), NetError]]) {
+    let routing = option.unwrap(front_routing(directory, origin, Some(clone(b"hint-law")), role))
+    let (take host_side, take place_side) = local_front_link()
+    let running = task.spawn(tasks, bytes 4194304u64, (take host_side, tasks, s.time, take routing),
+        fn(take job) -> Result[(), NetError] waits {
+        let (take link, workers, time, take routes) = take job
+        run_front_group(RoutedOnly, take link, workers, time, std.http.defaults(), GroupLimits(
+            generation: 1u64, frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
+            scratch: 4096u64), None, Some(take routes))
+    })
+    (take place_side, take running)
+}
+
+fn hint_law_ready(front: PlaceFront, time: Clock) waits {
+    let mut routes: List[(String, String)] = list.new()
+    list.push(mut routes, ("GET", "/hirsel"))
+    result.unwrap(channel.send(front.routes, take routes))
+    if !queue_front_output(front.fence.responses, ParkAccept(1u64)) {
+        fail("B3: the Front did not accept its registration barrier")
+    }
+    let due = clock.deadline_after_ms(host.mono_ns(time), 5000u64)
+    let Ok(Parked(1u64, 0u64, 0u64)) = channel.receive_until(front.incoming, At(time, due)) else {
+        fail("B3: the Front did not register under its Place key")
+    }
+}
+
+fn hint_law_registry(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+    transact_recovered(mut r, code.describe(sim_release_tx), 65536u64, DEFAULT_STEPS)
+}
+
+fn hint_law_call(head: Sender[HeadInput], time: Clock, p: u64, reply: Sender[WireEvent]) waits {
+    let codec: std.codec.Codec[Result[u64, u64]] = std.codec.of()
+    let key = result.unwrap(transact_key(code.describe(sim_release_tx), Recovered,
+        std.codec.of_u64(), codec))
+    let request = head_request(law_caller(1u64), store.StreamId(t: host.wall_ms(time), n: p + 1u64),
+        0u64, take key, word(int.narrow(p + 1u64)), wire_port(channel.sender(reply)))
+    result.unwrap(channel.send(head, RunRequests(take request)))
+}
+
+fn hint_law_ack(from: Receiver[WireEvent], time: Clock, due: u64) -> u64 waits {
+    let Ok(WireEvent(e: FromRunner(Notice(e: Updated(released))))) = channel.receive_until(from, At(
+        time, due)) else {
+        fail("B3: the holder never released the call to its owner")
+    }
+    if list.len(released.outcomes) != 1u64 {
+        fail("B3: the release did not contain exactly one outcome")
+    }
+    let DeliveryRow(outcome: reply, ..) = view released.outcomes[0u64] else {
+        fail("B3: the release did not contain the call outcome")
+    }
+    let Returned(_) = unpack_outcome(clone(reply)) else {
+        fail("B3: the holder did not commit the fixture call")
+    }
+    released.version
+}
+
+fn hint_law_position(reader: ReaderLawReader, c: Clock) -> store.Position waits {
+    let Serve(served) = reader_law_ask(reader, c, None, None, 30000u64) else {
+        fail("B3: the reader did not report its applied position")
+    }
+    served.at
+}
+
+@test
+fn test_reader_hint(real: Clock, rnd: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    let mut spec = std.sim.bucket.spec(30117u64)
+    spec.cut = Some(std.sim.s3.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(
+        127, 0, 0, 2), port: 8080u16)))
+    let s = std.sim.bucket.start(tasks, real, take spec)
+    let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
+    let (ready, opened): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let serving = task.spawn(tasks, bytes 134217728u64, (s.endpoint, s.time, rnd, take inbox, tasks,
+        trace_sink, take ready), fn(take job) -> bool waits {
+        let (endpoint, time, random, take from, workers, trace, take initialized) = take job
+        let holder_client = result.unwrap(fate_bucket_client(endpoint, time, workers, random,
+            "spare.test"))
+        let authority = store.object_authority(take holder_client, "bucket", 30000u64)
+        let mut options = fate_bucket_options(true)
+        options.settings.resident_limit = Some(1048576u64)
+        options.settings.checkpoint_bytes = Some(65536u64)
+        options.settings.pack_bytes = Some(65536u64)
+        options.settings.group_bytes = Some(65536u64)
+        let mut writer = result.unwrap(store.open_authority(workers, take authority, time, random,
+            options))
+        let _ = result.unwrap(install_subs_data(mut writer))
+        result.unwrap(channel.send(initialized, ()))
+        match place_head(take writer, code.describe(hint_law_registry), 1048576u64, code.describe(
+            subs_data), take from, result.unwrap(mailbox(8u64, RowsOnly)), workers, 4194304u64,
+            HeadTelemetry(t: trace, ids: trace_ids(1u64, 1u64, 1000000u64))) {
+            Ok(()) => true,
+            Error(_) => false,
+        }
+    })
+    result.unwrap(channel.receive(opened))
+    let (take directory, take routing) = result.unwrap(front_directory(tasks, None))
+    let cfg = FrontFunding(frame_limit: 4096u64, row_bytes: 4068u64, group_bytes: 0u64,
+        reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64)
+    let (take holder_link, take holder_group) = hint_law_link(s, tasks, directory, 1u64,
+        HolderRoute)
+    let (take holder, take holder_tasks) = result.unwrap(start_front_sessions(take holder_link,
+        tasks, 1u64, 8u64, cfg))
+    hint_law_ready(holder, s.time)
+    result.unwrap(channel.send(head, HintFront(channel.sender(holder.fence.responses))))
+    let _ = option.unwrap(stream_time(head))
+    let read = reader_law_start(s, rnd, tasks, 60000u64)
+    let (take reader_link, take reader_group) = hint_law_link(s, tasks, directory, 2u64,
+        ReaderRoute)
+    let (take reader, take reader_tasks) = result.unwrap(start_reader_front(take reader_link, tasks,
+        1u64, 8u64, cfg, channel.sender(read.to)))
+    hint_law_ready(reader, s.time)
+    let before = hint_law_position(read, s.time)
+    let (reply, replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
+    let before_call = host.mono_ns(s.time)
+    hint_law_call(head, s.time, 0u64, reply)
+    let first_durable = hint_law_ack(replies, s.time, clock.deadline_after_ms(before_call, 5000u64))
+    host.sleep_until(s.time, clock.deadline_after_ms(before_call, 5000u64))
+    let delivered = hint_law_position(read, s.time)
+    if delivered.version != first_durable || first_durable <= before.version || host.mono_ns(
+        s.time) >= clock.deadline_after_ms(before_call, 60000u64) {
+        fail(
+            "B3: reader version \(delivered.version) after hint, \(before.version) before, holder release \(first_durable)")
+    }
+    // The holder still emits the next hint. With the reader's Front withdrawn it has no recipient.
+    drop(take reader)
+    finish_front_sessions(take reader_tasks)
+    let _ = result.unwrap(task.join(take reader_group))
+    let lost = host.mono_ns(s.time)
+    hint_law_call(head, s.time, 1u64, reply)
+    let second_durable = hint_law_ack(replies, s.time, clock.deadline_after_ms(lost, 5000u64))
+    host.sleep_until(s.time, clock.deadline_after_ms(lost, 5000u64))
+    if hint_law_position(read, s.time).version != delivered.version {
+        fail("B3: the reader advanced before polling for its lost hint")
+    }
+    host.sleep_until(s.time, clock.deadline_after_ms(lost, 65000u64))
+    if hint_law_position(read, s.time).version != second_durable || second_durable <=
+        first_durable {
+        fail("B3: the poll did not recover the lost holder hint")
+    }
+    result.unwrap(channel.send(head, HeadFinish))
+    if !result.unwrap(task.join(take serving)) {
+        fail("B3: the holder stopped with an error")
+    }
+    reader_law_stop(take read)
+    drop(take holder)
+    finish_front_sessions(take holder_tasks)
+    let _ = result.unwrap(task.join(take holder_group))
+    drop(take directory)
+    let _ = task.join(take routing)
+    let _ = std.sim.bucket.finish(take s)
+    Ok(())
+}

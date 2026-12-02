@@ -406,6 +406,12 @@ Store binds this `u64` at open. Bucket writers. Defaults to 4096 entries. Requir
 
 Store binds this `u8` at open. Bucket writers. Defaults to 2 checkpoints. Accepts 1 through 255. Leases and pins still protect their roots.
 
+<a id="store-reader-hold-bytes"></a>
+
+## `store.reader_hold_bytes`
+
+Store binds this `u64` at open. Bucket writers. Defaults to zero additional bytes for one-cut serving reader holds.
+
 <a id="store-snapshot-lease-ms"></a>
 
 ## `store.snapshot.lease_ms`

@@ -640,7 +640,8 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
     db.disk = Some(DiskState(leases: None, scrub_reader: None, preview: take preview, random: r,
         open: seq, options: take held_options, transfer: transfer.new_state(),
         retention: journal.record_retention(cut_first), packs: take page_disk,
-        archive_hold: take archive_hold, pending_binding: None, archiver: None, backend: DirBackend(
+        archive_hold: take archive_hold, pending_binding: None, reader_holds: ReaderHolds(
+        retained: list.new(), requested: list.new()), archiver: None, backend: DirBackend(
         take directory), tasks, tiered: take reader_state))
     repair_on_open(mut db)?
     Ok(take db)

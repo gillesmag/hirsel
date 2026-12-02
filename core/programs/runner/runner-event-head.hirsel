@@ -264,10 +264,13 @@ fn handoff_first[G: send, H: shareable + inert + send](mut hd: Head[G, H]) waits
         EventSealed(take retained) => {
             let PendingEvent(image: take image, tail: take tail, group: take group, ..) = box.unbox(
                 take retained)
+            let version = store.version(image)
             let boundary = EventBoundary(image: take image, tail: take tail, owed: group_answers(
                 mut hd.busy, hd.ports, take group))
             if let Error(_) = send_boundary(hd.out, box.new(take boundary)) {
                 hd.cut = true
+            } else {
+                hint_released(hd, version)
             }
         },
     }

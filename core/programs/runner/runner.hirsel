@@ -360,6 +360,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
             Some(take control)),
         None => (None, execution_lifecycle()?),
     }
+    let routes_to_readers = !none(stream)
     let mut connected = take stream
     let (stage_to, staged_from): (Sender[Box[StagedGeneration[G, H]]], Receiver[Box[
         StagedGeneration[G, H]]]) = channel.new(1u64)
@@ -437,6 +438,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     let mut serving: Option[Task[()]] = None
     let mut drain_waiter: Option[Task[()]] = None
     let mut ready: Option[(PlaceFront, PublisherPost)] = None
+    let mut hint_front: Option[Sender[Bytes]] = None
     let mut _front_owner: Option[LocalHttpFront] = None
     let mut _attached_sessions: Option[FrontTasks] = None
     let mut listening: Option[Listen] = Some(take listen)
@@ -531,6 +533,9 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
             Some(take received_event) => take received_event,
             None => {
                 if let Some((take listener, take pub_to)) = replace(mut ready, None) {
+                    if routes_to_readers {
+                        hint_front = Some(channel.sender(listener.fence.responses))
+                    }
                     let (take addresses, take session_wire, take serve_grants, take from_serve,
                         take for_sessions, take session_pool) = option.unwrap(replace(
                         mut unused_listener_inputs, None))
@@ -570,7 +575,11 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         }
         let accepted_input = match take life_input {
             ServePrepared if !place_stopping(phase) => {
-                let _ = channel.try_send(head_to, HeadContinue)
+                let start_message = match replace(mut hint_front, None) {
+                    Some(take front) => HintFront(take front),
+                    None => HeadContinue,
+                }
+                let _ = channel.send(head_to, take start_message)
                 if let Some(control) = hosting {
                     let ready_ns = host.mono_ns(clock)
                     let release: Bytes = clone(current.release)
@@ -1495,39 +1504,6 @@ type LifeEvent: send =
     | HeadIdleChecked(Option[Sender[()]])
     | ServeIdleChecked(Option[Sender[()]])
     | StageRequested(Box[StageRequest])
-
-pub type HeadInput: send =
-    RunRequests(Requests)
-    | OwnerLeft(u64)
-    | RetireCaller(Caller)
-    | HeadContinue
-    | HeadClose
-    | HeadFinish
-    | TriggerWake(u64)
-    | TriggerMessage(Box[TriggerInput])
-    | TriggerDone(triggers.Attempt, Option[Outcome])
-    | StartCutover(Box[CutoverWork])
-    | AbortCutover(Bytes, Option[Bytes], Sender[()])
-    | PauseDeadline(u64)
-    | ExportCommand(Box[ExportCommand])
-    | ReserveImport(Box[ReserveImport])
-    | KeepImport(Box[KeepImport])
-    | CheckHeadIdle
-    | SyncWake
-    | ParkWake
-    | RecoveryTick
-    | StoreUnhealthy
-    | InboxEnded
-    | ReadStreamTime(Sender[StreamTime])
-    | ReadStreamLatest(LatestAsk)
-    | BackupCommand(Box[BackupCommand])
-    | ReleaseExport(Bytes, Sender[()])
-    | OpenSession(Box[SessionOpen])
-    | CloseSession(Box[SessionClose])
-    | StageGeneration
-    | ClockWake(u64)
-    | SnapshotCommand(Sender[Result[Bytes, store.Error]])
-    | DeskCommand(u64, Sender[Result[DeskGrant, std.desk_frame.Refusal]])
 
 pub type CutoverWork: send {
     request: store.Cutover,

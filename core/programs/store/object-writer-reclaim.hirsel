@@ -366,19 +366,25 @@ fn add_lease_names(mut lane: ObjectJournalSession, read_packs: ReadPackMaps, mut
     Ok(())
 }
 
+fn cut_locator_names(locator: history.HistoryLocator) -> Result[Map[String, ()], types.Failure] {
+    let mut names: Map[String, ()] = map.new()
+    for (_, item) in history.locator_rows(locator) {
+        live_reclaim_name(mut names, "p-", item)?
+    }
+    for item in history.locator_chunks(locator) {
+        live_reclaim_name(mut names, "l-", item)?
+    }
+    Ok(take names)
+}
+
 pub fn ordinary_cut_names(mut lane: ObjectJournalSession, locator: history.HistoryLocator,
     read_packs: ReadPackMaps, archive_bound: bool, deadline: u64) -> Result[Map[String, ()],
     types.Failure] waits {
-    let mut names: Map[String, ()] = map.new()
-    if archive_bound {
-        for (_, item) in history.locator_rows(locator) {
-            live_reclaim_name(mut names, "p-", item)?
-        }
-        for item in history.locator_chunks(locator) {
-            live_reclaim_name(mut names, "l-", item)?
-        }
-        add_lease_names(mut lane, read_packs, mut names, true, deadline)?
+    if !archive_bound {
+        return Ok(map.new())
     }
+    let mut names = cut_locator_names(locator)?
+    add_lease_names(mut lane, read_packs, mut names, true, deadline)?
     Ok(take names)
 }
 

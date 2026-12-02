@@ -1,6 +1,7 @@
 fn history_load_admitted(mut read_source: history.ObjectPackRead, head: history.HistoryHead,
     ceiling: Option[u64]) -> Result[pager.JournalReplay, Error] waits {
-    let (take replay, take checkpoint_state) = history_paged_load(mut read_source, head, ceiling)?
+    let (take replay, take checkpoint_state, take retained) = history_paged_load(mut read_source,
+        head, ceiling)?
     let owners = disk_allocation(scoped fn() -> Result[Map[manifest.IncomingEdge, u64], Error] {
         Ok(manifest.located_owners(checkpoint_state.manifest))
     })?
@@ -8,7 +9,8 @@ fn history_load_admitted(mut read_source: history.ObjectPackRead, head: history.
         locations: take locations, ..) = take checkpoint_state
     let pages = manifest.recovered_pack_disk(page_record, take locations, take lists, take owners,
         list.new())
-    read_source.admitted_base = Some(history.recovered_open_base(page_record, take pages))
+    read_source.admitted_base = Some(history.recovered_open_base(page_record, take pages,
+        take retained))
     Ok(take replay)
 }
 

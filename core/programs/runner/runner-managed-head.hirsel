@@ -481,11 +481,25 @@ fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r:
         Some(control) => Some(channel.sender(control.head_to)),
         None => None,
     }
-    let (take hd, take publisher_task) = start_head(take db, take r, take h,
+    let (take started, take publisher_task) = start_head(take db, take r, take h,
         take publisher_registry, settings, n_place, take mail, tasks, n_publisher,
         take trigger_drive, take generations, take wake_to, take tel)?
+    let mut hd = take started
     if let Some(control) = drain {
-        if !head_advance(control.events, inbox, Published(share_post(hd.out))) {
+        let continuing = if let Ok(()) = channel.send(control.events, Published(share_post(
+            hd.out))) {
+            match channel.receive(inbox) {
+                Ok(HintFront(take front)) => {
+                    hd.ports.front = Some(take front)
+                    true
+                },
+                Ok(HeadContinue) => true,
+                _ => false,
+            }
+        } else {
+            false
+        }
+        if !continuing {
             let _ = task.cancel_join(take publisher_task)
             let Head(db: take owned, ..) = take hd
             close_store(take owned)?

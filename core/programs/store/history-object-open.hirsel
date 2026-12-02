@@ -3,18 +3,20 @@ pub opaque type HistoryOpenBase: send {
     fence: u32,
     binding_id: u64,
     sweep: manifest.SweepCursor,
+    retained: List[pages.HistoryRef],
     pages: manifest.PackDiskState
 }
 
 pub fn genesis_open_base() -> HistoryOpenBase {
     HistoryOpenBase(generation: 1, fence: 0, binding_id: 0, sweep: manifest.SweepCursor(position: 0,
-        epoch: 0, digest: 0), pages: manifest.genesis_pack_disk())
+        epoch: 0, digest: 0), retained: list.new(), pages: manifest.genesis_pack_disk())
 }
 
-pub fn recovered_open_base(loaded: manifest.PageManifest, take packs: manifest.PackDiskState) ->
-    HistoryOpenBase {
+pub fn recovered_open_base(loaded: manifest.PageManifest, take packs: manifest.PackDiskState,
+    take retained: List[pages.HistoryRef]) -> HistoryOpenBase {
     HistoryOpenBase(generation: loaded.generation, fence: loaded.fence,
-        binding_id: loaded.binding_id, sweep: loaded.sweep, pages: take packs)
+        binding_id: loaded.binding_id, sweep: loaded.sweep, retained: take retained,
+        pages: take packs)
 }
 
 pub fn set_open_base_forks(mut base: HistoryOpenBase, take forks: List[manifest.LineageFork]) {
@@ -22,9 +24,10 @@ pub fn set_open_base_forks(mut base: HistoryOpenBase, take forks: List[manifest.
 }
 
 pub fn open_base_parts(take base: HistoryOpenBase) -> (u64, u32, manifest.SweepCursor,
-    manifest.PackDiskState) {
-    let HistoryOpenBase(generation, fence, sweep, pages: take packs, ..) = take base
-    (generation, fence, sweep, take packs)
+    manifest.PackDiskState, List[pages.HistoryRef]) {
+    let HistoryOpenBase(generation, fence, sweep, pages: take packs, retained: take retained, ..) =
+        take base
+    (generation, fence, sweep, take packs, take retained)
 }
 
 pub fn open_base_binding_id(base: HistoryOpenBase) -> u64 {
@@ -33,7 +36,8 @@ pub fn open_base_binding_id(base: HistoryOpenBase) -> u64 {
 
 pub fn has_deferred_pages(base: Option[HistoryOpenBase]) -> bool {
     match base {
-        Some(b) => page_layout.count(page_layout.image_of(manifest.pack_lists(b.pages).deferred)) != 0,
+        Some(b) => page_layout.count(page_layout.image_of(manifest.pack_lists(b.pages).deferred)) !=
+            0,
         None => false,
     }
 }

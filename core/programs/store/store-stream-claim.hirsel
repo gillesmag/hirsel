@@ -443,7 +443,9 @@ fn stream_load_settled(mut read_source: history.ObjectPackRead, head: history.Hi
         locations: take locations, ..) = take checkpoint_state
     let pages = manifest.recovered_pack_disk(loaded_manifest, take locations, take lists,
         take owners, list.new())
-    read_source.admitted_base = Some(history.recovered_open_base(loaded_manifest, take pages))
+    let history.HistoryMark(retained: take retained, ..) = take mark
+    read_source.admitted_base = Some(history.recovered_open_base(loaded_manifest, take pages,
+        take retained))
     let mut recovered = take replay
     let base_seq = head.checkpoint.seq
     let mut done_seq = base_seq

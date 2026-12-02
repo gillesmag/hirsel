@@ -179,6 +179,80 @@ pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession,
     Ok(history.HistoryRetention(floor, earlier: take merged))
 }
 
+// Grant only complete dependency sets over the ordinary and archive MARK rows. The
+// suffix price includes direct GROUP packs, and advances only on a successful grant.
+pub fn reader_retain_for_cut(mut lane: ObjectJournalSession, previous: history.HistoryMark,
+    take ordinary_and_archive: history.HistoryRetention, locator: history.HistoryLocator,
+    requested: List[pages.HistoryRef], budget: u64, deadline: u64) -> Result[
+    history.HistoryRetention, types.Failure] waits {
+    let mut retention = take ordinary_and_archive
+    if list.len(requested) == 0 || list.len(retention.earlier) == 254 {
+        return Ok(take retention)
+    }
+    let head = history.register_head(lane.register)
+    let mut live = cut_locator_names(locator)?
+    for item in retention.earlier {
+        let _ = checkpoint_additional_closure(mut lane.client, head, item, map.new(), mut live,
+            deadline)?
+    }
+    let mut oldest = head.entry
+    if list.len(retention.earlier) != 0 {
+        oldest = retention.earlier[0]
+        let _ = history.retained_entry_names(mut lane.client, head.store, head.entry, oldest,
+            map.new(), mut live, deadline)?
+    }
+    let mut used = 0u64
+    let mut index = list.len(previous.retained) + 1u64
+    while index != 0 && list.len(retention.earlier) < 254 limit index {
+        index -= 1u64
+        let item = if index == list.len(previous.retained) {
+            head.checkpoint
+        } else {
+            previous.retained[index]
+        }
+        if !list.contains(requested, item) || list.contains(retention.earlier, item) {
+            continue
+        }
+        let mut added: Map[String, ()] = map.new()
+        let Some(checkpoint_bytes) = checkpoint_additional_closure(mut lane.client, head, item,
+            live, mut added, deadline)? else {
+            continue
+        }
+        if checkpoint_bytes > budget - used {
+            continue
+        }
+        let suffix_bytes = if item.seq < oldest.seq {
+            history.retained_entry_names(mut lane.client, head.store, oldest, item, live, mut added,
+                deadline)?
+        } else {
+            Some(0u64)
+        }
+        let Some(suffix) = suffix_bytes else {
+            continue
+        }
+        if suffix > budget - used - checkpoint_bytes {
+            continue
+        }
+        used += checkpoint_bytes + suffix
+        for take (take key, _) in take added {
+            types.capacity(map.try_reserve(mut live, 1))?
+            map.insert(mut live, take key, ())
+        }
+        if item.seq < oldest.seq {
+            oldest = item
+        }
+        let mut at = 0u64
+        while at < list.len(retention.earlier) && retention.earlier[at].seq <
+            item.seq limit list.len(retention.earlier) {
+            at += 1u64
+        }
+        types.capacity(list.try_reserve(mut retention.earlier, 1))?
+        list.insert(mut retention.earlier, at, item)
+        retention.floor = order.min(retention.floor, item.seq)
+    }
+    Ok(take retention)
+}
+
 // Bucket source-side reclaim hold (§15.7): before erasing any object on a bound
 // Bucket store, exact-GET `<store_hex>/archive-head` via `sink_control`. Protect
 // unarchived source units (`e-`, `m-`, `l-`, `p-`) within `hold_bytes`, treating

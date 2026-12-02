@@ -224,12 +224,14 @@ pub opaque type FrontFence: send {
 type FrontRecipient: send =
     Router(Sender[std.http_front.Exchange])
     | Place(Sender[FrontAdmission])
+    | ReaderPlace(Sender[FrontAdmission], Sender[TailInput])
     | Shared(u64, Sender[std.http_front.Exchange], Sender[FrontAdmission])
 
 fn front_admissions(recipient: FrontRecipient) -> Option[View[Sender[
     FrontAdmission]]] in recipient {
     match recipient {
         Place(to) => Some(to),
+        ReaderPlace(to, _) => Some(to),
         Shared(_, _, to) => Some(to),
         Router(_) => None,
     }
@@ -277,6 +279,10 @@ fn receive_front(take job: FrontReceiver) waits {
                                 return
                             },
                             Place(to) => if let Error(_) = channel.send(to, HttpOpen(
+                                take exchange)) {
+                                return
+                            },
+                            ReaderPlace(to, _) => if let Error(_) = channel.send(to, HttpOpen(
                                 take exchange)) {
                                 return
                             },
@@ -339,8 +345,11 @@ fn receive_front(take job: FrontReceiver) waits {
                     break
                 }
             },
-            // A hint carries no authority; a Place that serves no reader has nothing to observe.
-            Hint(_) => {},
+            Hint(_) => {
+                if let ReaderPlace(_, tail) = view incoming {
+                    let _ = channel.try_send(tail, Observe)
+                }
+            },
             Sent(id) => {
                 let Some(to) = front_admissions(incoming) else {
                     break
@@ -361,10 +370,16 @@ fn receive_front(take job: FrontReceiver) waits {
                 if !deliver_front_frame(mut service_input, raw_frame) {
                     break
                 }
-                if let Place(to) = view incoming {
-                    if let Error(_) = channel.send(to, Traffic(Closed(id, take cause))) {
+                match view incoming {
+                    Place(to) => if let Error(_) = channel.send(to, Traffic(Closed(id,
+                        take cause))) {
                         break
-                    }
+                    },
+                    ReaderPlace(to, _) => if let Error(_) = channel.send(to, Traffic(Closed(id,
+                        take cause))) {
+                        break
+                    },
+                    _ => (),
                 }
             },
             _ => if !deliver_front_frame(mut service_input, raw_frame) {
@@ -809,6 +824,16 @@ fn start_place_front(take stream: FrontLink, tasks: Tasks, generation: u64, limi
         fence: take fence), take handles, take app_front))
 }
 
+fn start_reader_front(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
+    funding: FrontFunding, take tail: Sender[TailInput]) -> Result[(PlaceFront, FrontTasks),
+    StartError] {
+    let (to, incoming): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(limit)
+    let (take routes, take fence, take handles) = start_front_transport(take stream, tasks,
+        generation, limit, funding, ReaderPlace(take to, take tail))?
+    Ok((PlaceFront(routes: take routes, app: None, incoming: take incoming, fence: take fence),
+        take handles))
+}
+
 fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
     funding: FrontFunding, take recipient: FrontRecipient) -> Result[(Sender[List[(String,
     String)]], FrontFence, FrontTasks), StartError] {
@@ -852,4 +877,13 @@ pub fn serving_front(tasks: Tasks, generation: u64, limit: u64, funding: FrontFu
         return Error(Missing("Front stream"))
     }
     start_front_sessions(Connected(take socket), tasks, generation, limit, funding)
+}
+
+/// Attach the reader's connected Front and wake its tail on received hints.
+pub fn serving_reader_front(tasks: Tasks, generation: u64, limit: u64, funding: FrontFunding,
+    take tail: Sender[TailInput]) -> Result[(PlaceFront, FrontTasks), StartError] {
+    let Some(take socket) = front_session() else {
+        return Error(Missing("Front stream"))
+    }
+    start_reader_front(Connected(take socket), tasks, generation, limit, funding, take tail)
 }

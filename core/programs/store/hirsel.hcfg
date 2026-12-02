@@ -530,6 +530,7 @@ pkg_v1.Package(
             ("store@1/store/tx_pop_and_range_oracle", TestRun(root_limit: Some(167772160))),
             ("store@1/store/test_ld3_ld4_timeline_desk", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la7_timeline_reader_races_expiry", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/test_reader_capture_hold", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_memory_no_frame_limit", TestRun(root_limit: Some(134217728))),
             ("store@1/store/directory_grant_covers_journal_worker", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_place_plan_at_floor", TestRun(root_limit: Some(134217728))),
