@@ -1,5 +1,5 @@
 //! Test backend for core/tools/std_native.py. Selection and oracles live in the walker.
-use hirsel_core_driver::{CheckProduct, CheckRequest, Driver, LibraryInput, Meter};
+use hirsel_core_driver::{CheckRequest, Driver, LibraryInput, Meter};
 use hirsel_core_eval as eval;
 use hirsel_core_ids::{
     DefPath,
@@ -12,6 +12,14 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::Path;
 hirsel_guard::install!();
+
+unsafe extern "C" {
+    /// mimalloc's public API, linked through `hirsel-core-driver`.
+    fn mi_option_set(option: core::ffi::c_int, value: core::ffi::c_long);
+}
+
+/// `mi_option_page_commit_on_demand` (mimalloc v3 `mimalloc.h`).
+const PAGE_COMMIT_ON_DEMAND: core::ffi::c_int = 40;
 
 // This is an explicit test-run budget, shared by every task of one law. It bounds
 // user loops independently of process scheduling or the host's current load.
@@ -72,6 +80,7 @@ fn evaluate(
     // A law entry need not be described by any other reached function.
     revisions.insert(root.digest(), revision);
     let joined = hirsel_core_materialize::join(&units.modules().map_err(|e| e.to_string())?, &root);
+    drop(units);
     let (module, function) = match joined {
         Ok(joined) => joined,
         Err(error) => return Ok(json!({"error":error, "revision":revision})),
@@ -79,8 +88,15 @@ fn evaluate(
     if let Err(error) = hirsel_core_ir::wf::module(&module) {
         return Ok(json!({"error":format!("not well formed: {error}"), "revision":revision}));
     }
+    // Sites as a native link binds them to this request's sources; drop the
+    // checked product before starting task threads so its heap does not sit
+    // beside the evaluator's stacks under RLIMIT_DATA.
+    let anchored = hirsel_core_ir::source::anchored_items(&module);
+    let sources = product.native_sources(&anchored).ok();
+    drop(product);
+    hirsel_core_driver::working_sets::release_unused_pages();
     let mut result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run(&module, function, &revisions, setting, &product)
+        run(&module, function, &revisions, setting, sources.as_ref())
     })) {
         Ok(result) => result?,
         Err(fault) => fault_report(fault),
@@ -94,7 +110,7 @@ fn run(
     function: hirsel_core_ir::FuncId,
     revisions: &eval::Revisions,
     setting: Setting,
-    product: &CheckProduct,
+    sources: Option<&hirsel_core_ir::source::SourceMap>,
 ) -> Result<Value, String> {
     let signature = &module.signatures[module.functions[function.index()].signature.index()];
     let recipes = compute(&module.types).map_err(|e| format!("layouts: {e:?}"))?;
@@ -109,10 +125,7 @@ fn run(
     // A capability parameter gets handle 0 of a fresh model world. A Result's
     // leading destination is supplied separately by its caller, never a wrapper.
     let handles = vec![0; signature.params.len()];
-    // Sites as a native link binds them to this request's sources.
-    let anchored = hirsel_core_ir::source::anchored_items(module);
-    let sources = product.native_sources(&anchored).ok();
-    let sites = match &sources {
+    let sites = match sources {
         Some(sources) => sources.item_sites(&module.items)?,
         None => Vec::new(),
     };
@@ -190,7 +203,7 @@ fn run(
     let positions = std::cell::OnceCell::new();
     let position = |site: Option<hirsel_core_ir::Anchor>| {
         let site = site?;
-        let sources = sources.as_ref()?;
+        let sources = sources?;
         let (file, line, column) = positions
             .get_or_init(|| sources.positions())
             .position(&module.items[site.item.index()], site.start)?;
@@ -296,6 +309,10 @@ fn request(driver: &mut Driver, store: &Path, input: &Value) -> Value {
     }
 }
 fn main() {
+    // Match `hirsel-cli-bin`: keep mimalloc's uncommitted pages out of Linux
+    // RLIMIT_DATA so multi-task evaluator runs fit under the 4 GiB guard.
+    // SAFETY: no other thread exists yet; setting an option does not allocate.
+    unsafe { mi_option_set(PAGE_COMMIT_ON_DEMAND, 1) };
     let compiler = hirsel_compiler_id::IDENTITY;
     let args: Vec<_> = std::env::args().skip(1).collect();
     if let [arg] = args.as_slice()

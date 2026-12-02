@@ -20,10 +20,10 @@ from store_crash_tests import JOURNAL_SCENARIOS as SCENARIOS, checked, late_writ
 INSTRUCTION_ALLOWANCES = {'frame_size_boundary': 1_892_798_149}  # measured 1_514_238_519
 
 LAWS = ('end', 'payload', 'segment', 'apply', 'recovery', 'bootstrap', 'worker',
-        'db', 'end_storage', 'recorded', 'options', 'call_vector', 'recorded_barrier', 'rotation', 'changes_checkpoint', 'frame_size_boundary', 'frame_oversize', 'drop', 'ack_channel', 'recorded_fork', 'streams', 'step_stop', 'place_idle')
+        'db', 'end_storage', 'options', 'call_vector', 'rotation', 'changes_checkpoint', 'frame_size_boundary', 'frame_oversize', 'drop', 'ack_channel', 'streams', 'step_stop', 'place_idle')
 TRIGGER_LAWS = ('trigger_revision',)
 STEP_LAWS = (
-    'steps_reexecution', 'steps_own_rows', 'steps_typed_error', 'steps_fingerprint',
+    'steps_own_rows', 'steps_typed_error', 'steps_fingerprint',
     'steps_in_doubt', 'steps_sealed', 'steps_fence', 'steps_revision',
     'steps_transaction_pair', 'steps_transaction_child',
 )

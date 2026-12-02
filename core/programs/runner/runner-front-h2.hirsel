@@ -1350,8 +1350,10 @@ fn h2_close_conn(mut group: FrontGroup, id: u64) {
     }
     let mut conn = take held
     let key = h2_shared_key(id)
-    let _ = host.shared_remove(mut group.shared, key)
-    let _ = host.shared_remove_writer(mut group.shared, key)
+    if let Some(mut shared) = group.shared {
+        let _ = host.shared_remove(mut shared, key)
+        let _ = host.shared_remove_writer(mut shared, key)
+    }
     let remaining: List[u32] = clone(conn.stream_order)
     for sid in remaining {
         if let Some(take s) = map.remove(mut conn.streams, sid) {
@@ -1377,8 +1379,11 @@ fn h2_flush_conn(mut group: FrontGroup, id: u64) -> bool {
         let n = order.min(list.len(conn.out), H2_COMMIT_MAX)
         let mut use_send = conn.plain_writer
         if !use_send {
-            let committed = host.shared_commit(mut group.shared, key, list.slice(conn.out, 0u64, n),
-                b"")
+            let committed = match group.shared {
+                Some(mut shared) => host.shared_commit(mut shared, key,
+                    list.slice(conn.out, 0u64, n), b""),
+                None => Error(Denied),
+            }
             match committed {
                 Ok(()) => {
                     list.drop_prefix(mut conn.out, n)
@@ -1401,7 +1406,11 @@ fn h2_flush_conn(mut group: FrontGroup, id: u64) -> bool {
             }
         }
         if use_send {
-            let sent = host.shared_send(mut group.shared, key, list.slice(conn.out, 0u64, n), b"")
+            let sent = match group.shared {
+                Some(mut shared) => host.shared_send(mut shared, key, list.slice(conn.out, 0u64, n),
+                    b""),
+                None => Error(Denied),
+            }
             match sent {
                 Ok(wrote) => {
                     if wrote > 0u64 {

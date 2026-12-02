@@ -5,12 +5,14 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 
 from case_progress import Case
 from runner_tests import CALLS, NATIVE_ONLY_CALLS, c_compiler, dir_for, evaluate, manifest
 from std_native import ROOT
+from store_tests import place_fixture
 
 
 # OBSERVERS-SPEC §6 requires a client log. R1 also exercises startup,
@@ -61,7 +63,7 @@ def traced_calls(files, work):
     text = replace(text, 'type Drive: send {', 'type Drive: send { out: Stdout, err: Stderr,')
     text = text.replace('let d = Drive(', 'let d = Drive(out: out, err: err, ')
     text = re.sub(r'(pub fn law_\w+\()', r'\1out: Stdout, err: Stderr, ', text)
-    for name in ('served', 'served_in', 'served_on', 'served_on_with_place', 'served_expiring'):
+    for name in ('served', 'served_on', 'served_on_with_place', 'served_expiring'):
         text = replace(text, f'fn {name}(', f'fn {name}(out: Stdout, err: Stderr, ')
         text = re.sub(rf'(?<!fn )\b{name}\(', f'{name}(out, err, ', text)
     text = replace(text, 'Some(Socket(take cn, take h, d.birth))',
@@ -83,7 +85,7 @@ def traced_calls(files, work):
     text = replace(text, '''    let stream: u32 = int.narrow(s)
     let ms: u32 = int.narrow(after / 1000000u64)
     match cn.link {
-        Socket(wire, _, birth) => wire_client.send_frame(wire, runner.single_call(store.StreamId(t: birth, n: int.widen(stream)), p, wire_client.slot(client_keys(), key), ms, take arg)),
+        Socket(wire, _, birth) => wire_client.send_call(wire, store.StreamId(t: birth, n: int.widen(stream)), p, wire_client.slot(client_keys(), key), ms, take arg),
         _ => fail("calls: synthetic owner cannot call")
     }''', '''    let stream: u32 = int.narrow(s)
     let ms: u32 = int.narrow(after / 1000000u64)
@@ -96,12 +98,12 @@ def traced_calls(files, work):
     text = replace(text, '    let bad = string_arg(4096u64, true)', '    let mut cn = take available\n    let bad = string_arg(4096u64, true)')
     # Record all decoded batches, including malformed-frame probes and try_down.
     text = replace(text, '        Ok(take d) => take d,',
-                   '        Ok(take d) => { replies(cn, d); take d },')
+                   '        Ok(take d) => { trace_replies(cn, d); take d },')
     text = replace(text, 'fn try_down(cn: Conn) -> Result[runner.Down, ReceiveError] waits {\n    match cn.link {',
                    'fn try_down(cn: Conn) -> Result[runner.Down, ReceiveError] waits {\n    let got: Result[runner.Down, ReceiveError] = match cn.link {')
     text = replace(text, '        Held(owner) => runner.fixture_try_receive(owner),\n    }',
                    '        Held(owner) => runner.fixture_try_receive(owner),\n    }\n'
-                   '    if let Ok(d) = got { replies(cn, d) }\n    take got')
+                   '    if let Ok(d) = got { trace_replies(cn, d) }\n    take got')
     text = replace(text, '    match take cn {\n        Socket(take wire, take s, _) => { let _ = wire_client.close(take wire); let _ = task.join(take s) },\n        Held(take owner) => runner.fixture_close(take owner),\n    }',
                    '    let _ = finish(take cn, 1000u64)')
     text = replace(text, '    match take cn {\n        Socket(take wire, take s, _) => { let _ = wire_client.close(take wire); match task.join(take s) { Ok(Ok(())) => all, _ => false } },\n        _ => false,\n    }',
@@ -119,9 +121,9 @@ def traced_calls(files, work):
     }
     want(shut == Some(1008u16), "session_mismatch: expected Close 1008")
     want(finish(take s0, 1008u64), "session_mismatch: the session did not end")''')
-    text = replace(text, '''    wire_client.send_frame(wire, runner.single_call(store.StreamId(t: birth, n: 7u64), 0u64, wire_client.slot(requested, k_write()), 10000u32, u64_arg(5u64)))
+    text = replace(text, '''    wire_client.send_call(wire, store.StreamId(t: birth, n: 7u64), 0u64, wire_client.slot(requested, k_write()), 10000u32, u64_arg(5u64))
     let observed = match wire_client.next(wire) {
-        Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream == store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {''', '''
+        Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream == store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {''', '''
     let mut cn = trace_conn(d, Socket(take wire, Some(take session), birth))
     ask(mut cn, d.clock, 7u64, 0u64, k_write(), u64_arg(5u64), LATER)
     let got = match cn.link {
@@ -129,18 +131,18 @@ def traced_calls(files, work):
         _ => fail("anonymous call needs a socket"),
     }
     let observed = match got {
-        Ok(Batch(v, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream == store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {
+        Ok(Batch(v, _, _, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream == store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {
             trace_event(cn, Got(observe.Reply(conn: cn.id, stream: sid(7u64), p: 0u64,
                 version: v, outcome: observe.from_runner(done[0u64].outcome), at: host.mono_ns(cn.clock))))''')
     text = replace(text, '''    let _ = wire_client.close(take wire)
     let _ = task.join(take session)
-    observed''', '''    let _ = finish(take cn, 1000u64)
-    observed''')
+    (observed, take caller)''', '''    let _ = finish(take cn, 1000u64)
+    (observed, take caller)''')
     text = replace(text, '''    // The minted offset is 40. Each call independently returns offset + input.
     for p in 0u64 .. 2u64 {
-        wire_client.send_frame(wire, runner.single_call(wire.stream, p, 0u32, 10000u32, u64_arg(p + 1u64)))
+        wire_client.send_call(wire, wire.stream, p, 0u32, 10000u32, u64_arg(p + 1u64))
         let returned = match wire_client.next(wire) {
-            Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == p => match done[0u64].outcome {
+            Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == p => match done[0u64].outcome {
                 Returned(raw) => match std.codec.decode(std.codec.of_u64(), raw) {
                     Ok(value) => value == 41u64 + p,
                     _ => false,
@@ -173,8 +175,8 @@ def traced_calls(files, work):
     let arm_key = key_of(code.identity(code.describe(arm_probe)), std.codec.of_u64(), reply(), Some(Recovered))
     let probe_codec: std.codec.Codec[ProbeReply] = std.codec.of()
     let probe_key = key_of(code.identity(code.describe(probed)), std.codec.of_u64(), probe_codec, None)''')
-    text = replace(text, '''let mut c = result.unwrap(fixture.client(wired, Some(b"\\x02"), 5000u64))
-    let welcome = fixture.bound_caller(c)''', '''let wire = result.unwrap(fixture.connect(wired, Some(b"\\x02"), 5000u64))
+    text = replace(text, '''let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(b"\\x02"), 5000u64))
+    let welcome = fixture.bound_caller(c)''', '''let wire = result.unwrap(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(b"\\x02"), 5000u64))
     let welcome: runner.Caller = clone(wire.caller)
     let mut c = trace_fixture(out, err, clock, take wire)''')
     text = replace(text, '''let pure = match result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32)).answer {
@@ -205,8 +207,8 @@ def traced_calls(files, work):
     let address''', 'let address')
     text = replace(text, 'fixture.close(take c)\n    let stopped = match fixture.end(take wired',
                    'want(finish(take c, 1000u64), "bind granted: wired session closes")\n    let stopped = match fixture.end(take wired')
-    text = replace(text, 'let mut d = result.unwrap(fixture.client(bare, Some(b"\\x02"), 5000u64))',
-                   'let mut d = trace_fixture(out, err, clock, result.unwrap(fixture.connect(bare, Some(b"\\x02"), 5000u64)))')
+    text = replace(text, 'let mut d = result.unwrap(fixture.client(bare, client.worker_cost(SocketWorkers), Some(b"\\x02"), 5000u64))',
+                   'let mut d = trace_fixture(out, err, clock, result.unwrap(fixture.connect(bare, client.worker_cost(SocketWorkers), Some(b"\\x02"), 5000u64)))')
     text = replace(text, '''let refused = match result.unwrap(fixture.call(mut d, probe_entry, 0u64, 2000u32)).answer {
         Refused(NotAllowed) => quiet(reports),
         _ => false
@@ -238,7 +240,7 @@ fn open_trace(out: Stdout, err: Stderr, clock: Clock, take link: Transport) -> C
         log: take entries, digests: map.new(), link: take link)
 }
 
-fn replies(cn: Conn, d: runner.Down) -> () waits {
+fn trace_replies(cn: Conn, d: runner.Down) -> () waits {
     if let Batched(b) = d {
         if b.version != NEVER {
             for t in b.outcomes {
@@ -275,7 +277,7 @@ pub fn law_observe_early_then_late(out: Stdout, err: Stderr, c: Clock, tasks: Ta
     let mut holder = task.spawn(tasks, bytes 65536u64, Holding(from: take from, hold: take held, clock: c), holding)
     let mail = result.unwrap(runner.mailbox(64u64, RowsOnly))
     let d = Drive(out: out, err: err, head: take head, post: runner.post(mail), clock: c,
-        tasks: tasks, net: n, random: r,
+        tasks: tasks, net: n, sockets: HostSockets, random: r,
         token: ingress_fixture.credential(r), accepted: None, birth: host.wall_ms(c))
     let mut cn = conn(d, 1u64)
     ask(mut cn, d.clock, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
@@ -326,7 +328,7 @@ fn trace_send(mut cn: Conn, stream: store.StreamId, p: u64, key: Bytes, slot: u3
     let at = host.mono_ns(cn.clock)
     trace_event(cn, Sent(observe.Send(conn: cn.id, stream: sid(stream.n), p: p, digest: take digest, deadline: at + after, at: at)))
     match cn.link {
-        Socket(wire, _, _) => wire_client.send_frame(wire, runner.single_call(stream, p, slot, ms, take arg)),
+        Socket(wire, _, _) => wire_client.send_call(wire, stream, p, slot, ms, take arg),
         _ => fail("calls: synthetic owner cannot call"),
     }
 }
@@ -370,9 +372,9 @@ class CallEvaluator:
             m = json.loads(inputs_path.read_text())
             sources = m['packages'][-1]['sources']
             source = Path(next(s['file'] for s in sources if s['modules'] == ['runner_calls']))
-            dispatch = ['pub fn main(out: Stdout, err: Stderr, c: Clock, r: Random, tasks: Tasks, n: Net, d: Dir, argv: Args) -> Result[(), Exit] waits {',
+            dispatch = ['pub fn main(out: Stdout, err: Stderr, c: Clock, r: Random, tasks: Tasks, n: Net, d: Dir, t: Telemetry, argv: Args) -> Result[(), Exit] waits {',
                         '    let name = option.unwrap(args.get(argv, 0))', '    let good = false']
-            names = dict(Stdout='out', Stderr='err', Clock='c', Random='r', Tasks='tasks', Net='n', Dir='d')
+            names = dict(Stdout='out', Stderr='err', Clock='c', Random='r', Tasks='tasks', Net='n', Dir='d', Telemetry='t')
             selected_cases = {f'law_{case}' for case in (self.args.case or LIVE_CASES)}
             for name, parameters in re.findall(r'pub fn (law_\w+)\(([^)]*)\)', source.read_text()):
                 if name not in selected_cases or (name == 'law_bind_granted') != binding:
@@ -384,16 +386,19 @@ class CallEvaluator:
             entry = self.work / (inputs_path.stem + suffix)
             entry.write_text('\n'.join(dispatch) + '\n')
             sources.append(dict(file=str(entry), modules=['observe_entry'], signatures=False))
-            selected = entry.with_suffix('.json')
-            selected.write_text(json.dumps(m))
+            pkg_dir = entry.with_suffix('.pkg')
+            if pkg_dir.exists():
+                shutil.rmtree(pkg_dir)
+            package = place_fixture(pkg_dir, m, 'runner@1/observe_entry/main', exports=[])
             binary = entry.with_suffix('')
             store = self.work / 'native-store'
-            command = [str(self.args.compiler.resolve()), 'build', '--inputs', str(selected),
+            command = [str(self.args.compiler.resolve()), 'build', *package,
                        '--source-core', '--source-std', '--backend', 'cranelift',
                        '--runtime', str(self.args.runtime.resolve()), '--cc', str(self.cc),
                        '--store', str(store), '--set', f'build.root_limit={root_limit}',
-                       '--entry', 'runner@1/observe_entry/main', '-o', str(binary),
+                       '-o', str(binary),
                        '--grant', 'Stdout', '--grant', 'Stderr', '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
+                       '--grant', 'Telemetry',
                        '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
                        '--dir', str(dir_for(store))]
             built = progress.run(command, capture_output=True, text=True)
@@ -550,7 +555,7 @@ def observed_manifest(root, work):
     m = json.loads(path.read_text())
     sources = m['packages'][-1]['sources']
     calls = [s for s in sources if s['modules'] == ['runner_calls']]
-    calls[0]['file'] = str(traced_calls([s['file'] for s in calls], work))
+    calls[0]['file'] = str(traced_calls([s['file'] for s in calls if Path(s['file']).name != 'client-corpus.hirsel'], work))
     sources[:] = [s for s in sources if s['modules'] != ['runner_calls'] or s is calls[0]]
     http = next(s for s in sources if Path(s['file']).name == 'runner-http-laws.hirsel')
     traced_http = without_tests(Path(http['file']).read_text())
@@ -571,8 +576,8 @@ JOIN_CASES = ('CrossSession', 'AfterAbandoned', 'AfterAbandonedSame')
 def join_manifest(root, work, name):
     source = work / (name + '-joins.hirsel')
     source.write_text('\n'.join(
-        f'pub fn law_{case}(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net) -> bool waits {{\n'
-        f'    observe_drive.run_join(out, err, clock, random, tasks, net, {case})\n}}\n'
+        f'pub fn law_{case}(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) -> bool waits {{\n'
+        f'    observe_drive.run_join(out, err, clock, random, tasks, net, {case}, trace_sink)\n}}\n'
         for case in JOIN_CASES))
     return manifest(root, work, name, extra=[(source, 'observe_joins')])
 

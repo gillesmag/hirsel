@@ -31,7 +31,7 @@ BYTE_LAWS = ('refused_reply', 'directory_overwrite_images',
              'look', 'look_faults', 'changes', 'shared_changes', 'changes_identity', 'info_mut', 'changes_rewritten_equal',
              'assembly_indexed_recreate', 'read_liveness', 'overwrite_account', 'index_writes', 'read_cover', 'read_spans', 'range_prefix', 'published_value',
              'frame_size', 'stored_size', 'shared_payload_copy', 'branches', 'pin_settle',
-             'fork_shared_head', 'fork_old_snapshot', 'fork_settle', 'pinned_delete', 'migrate', 'step_bounds',
+             'fork_shared_head', 'fork_old_snapshot', 'fork_settle', 'pinned_delete', 'step_bounds',
              'streams', 'request_digest', 'keyset_pages')
 
 

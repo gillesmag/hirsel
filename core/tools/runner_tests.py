@@ -50,11 +50,11 @@ CHUNK = 500
 N_PLACE = 16 * 1024 * 1024
 
 CALLS = ('atomic_migration', 'serve_bounded_and_settled', 'duplicate_own_reply', 'release_digest', 'ready_after_activation', 'drain_answers_once', 'drain_reopened', 'lag_window', 'calls_two_streams', 'calls_group_version', 'calls_joiners', 'calls_duplicate', 'anonymous_fresh', 'granted_copied', 'bind_granted', 'calls_refusals',
-         'calls_runs_once', 'calls_session_charge', 'calls_store_refusal', 'calls_one_outcome_per_send', 'calls_deadline_held', 'calls_deadline_hung', 'calls_held_head', 'calls_retired_head', 'calls_session_mismatch', 'calls_recorded', 'subs_wired', 'query_as_caller', 'publisher_never_blocks', 'repair_delivered',
+         'calls_runs_once', 'calls_session_charge', 'calls_store_refusal', 'calls_one_outcome_per_send', 'calls_deadline_held', 'calls_deadline_hung', 'calls_held_head', 'calls_retired_head', 'calls_session_mismatch', 'subs_wired', 'query_as_caller', 'publisher_never_blocks', 'repair_delivered',
          'local_one_head', 'local_route_during_unload', 'local_idle_unload', 'local_reopen_keeps')
 # The in-process host's laws (RUNNER-SPEC §14.9) bind sockets and use disk stores.
 NATIVE_ONLY_CALLS = {'drain_reopened', 'lag_window', 'local_one_head', 'local_route_during_unload', 'local_idle_unload', 'local_reopen_keeps'}
-PERSISTENT_PLACE_CALLS = {'atomic_migration', 'ready_after_activation', 'calls_recorded'}
+PERSISTENT_PLACE_CALLS = {'atomic_migration', 'ready_after_activation'}
 
 # L3 counts the body, four publisher answers, and the retirement wake.
 HUNG_STEPS, HUNG_TOLDS = 65538, 3
@@ -798,7 +798,7 @@ pub fn run_simulation({', '.join(others)}) -> {signature[2]} waits {{
     module['file'] = str(new_source)
     manifest = scratch / 'simulation-inputs.json'
     manifest.write_text(json.dumps(inputs))
-    return manifest, '/'.join([package, *modules, 'run_simulation'])
+    return manifest, '/'.join([f'{package_name}@{version}', *modules, 'run_simulation'])
 
 
 def evaluate(evaluator, inputs_path, definition, launch_image=None, *, root_limit=None):

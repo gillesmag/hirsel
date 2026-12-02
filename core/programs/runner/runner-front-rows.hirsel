@@ -335,7 +335,11 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
 // take finds nothing, so a round that stops early asks itself to continue.
 fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bool waits {
     loop {
-        match host.shared_writable(mut group.shared) {
+        let ready = match group.shared {
+            Some(mut shared) => host.shared_writable(mut shared),
+            None => return true,
+        }
+        match ready {
             Ok((key, committed)) if h2_is_shared_key(key) => {
                 h2_shared_writable(mut group, h2_conn_id_from_key(key), committed)
             },
@@ -355,7 +359,10 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
         let local = if map.len(group.local_inputs) == 0u64 {
             Error(TimedOut)
         } else {
-            host.shared_writable(mut group.shared)
+            match group.shared {
+                Some(mut shared) => host.shared_writable(mut shared),
+                None => Error(TimedOut),
+            }
         }
         if let (Ok((session, _)), Some(place)) = (local, view out) {
             if !front_local_ready(mut group, session, place) {
@@ -364,7 +371,13 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
         }
         let mut piece = replace(mut group.piece, list.new())
         list.clear(mut piece)
-        let got = host.shared_take(mut group.shared, mut piece)
+        let got = match group.shared {
+            Some(mut shared) => host.shared_take(mut shared, mut piece),
+            None => {
+                group.piece = take piece
+                return true
+            },
+        }
         let healthy = match got {
             Ok((key, n)) if h2_is_shared_key(key) => {
                 h2_shared_read(mut group, h2_conn_id_from_key(key), piece, n == 0u64)
@@ -395,7 +408,11 @@ fn front_local_handed(mut group: FrontGroup, session: u64, take input: Inbox[Byt
     if !map.contains(group.rows, session) {
         return true
     }
-    if let Error(_) = host.shared_watch(mut group.shared, input, session) {
+    let watched = match group.shared {
+        Some(mut shared) => host.shared_watch(mut shared, input, session),
+        None => Error(Denied),
+    }
+    if let Error(_) = watched {
         return front_row_end(mut group, session, out)
     }
     map.insert(mut group.local_inputs, session, take input)
@@ -425,9 +442,12 @@ fn front_local_ready(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) 
         Error(Empty) => {},
     }
     let armed = match map.get(group.local_inputs, session) {
-        Some(input) => match host.shared_watch(mut group.shared, input, session) {
-            Ok(()) => true,
-            Error(_) => false,
+        Some(input) => match group.shared {
+            Some(mut shared) => match host.shared_watch(mut shared, input, session) {
+                Ok(()) => true,
+                Error(_) => false,
+            },
+            None => false,
         },
         None => true,
     }
@@ -440,9 +460,12 @@ fn front_handed(mut group: FrontGroup, session: u64, take half: ReadHalf, take t
         return true
     }
     let mut row = take held
-    row.shared = match host.shared_add(mut group.shared, take half, session) {
-        Ok(()) => true,
-        Error(_) => false,
+    row.shared = match group.shared {
+        Some(mut shared) => match host.shared_add(mut shared, take half, session) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => false,
     }
     let added = row.shared
     map.insert(mut group.rows, session, take row)
@@ -680,4 +703,26 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
     }
     earliest = order.min(earliest, h2_deadlines(mut group))
     Some(earliest)
+}
+
+fn new_front_group(tasks: Tasks, clock: Clock, take cfg: std.http.Config, limits: GroupLimits,
+    take index: std.router.RouteIndex, take routing: Option[FrontRouting], take shared: Option[
+    SharedReceive], take events: Sender[FrontEvent]) -> Result[FrontGroup, NetError] {
+    let h2_pool = h2_front_pool_new(cfg.sockets_max)?
+    Ok(FrontGroup(connections: map.new(), sessions: map.new(), rows: map.new(),
+        local_inputs: map.new(), shared: take shared,
+        piece: list.with_capacity(std.wsock.RECEIVE_LOAN_BYTES), scratch_left: limits.scratch,
+        spans: list.new(), batch: list.new(), closing: deque.new(), slow: deque.new(),
+        last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits, index: arc.new(
+        take index), clock, tasks, events: take events, legs: map.new(), routing: take routing,
+        h2: take h2_pool, draining_work: map.new()))
+}
+
+fn relay_front_readiness(take job: (Receiver[u64], Sender[FrontEvent])) waits {
+    let (take wakes, take events) = take job
+    while let Ok(_) = channel.receive(wakes) {
+        if let Error(_) = channel.send(events, SharedReady) {
+            return
+        }
+    }
 }

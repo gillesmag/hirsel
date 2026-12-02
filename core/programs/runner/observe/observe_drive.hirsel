@@ -98,9 +98,9 @@ fn connect(d: Drive, id: u64) -> Conn waits {
 }
 
 fn connect_in(d: Drive, id: u64, q: u64) -> Conn waits {
-    let (take wire, take session) = result.unwrap(ingress_fixture.pair(d.tasks, d.net, HostSockets,
-        d.clock, d.random, d.head, d.post, code.describe(place), keys(), Some(clone(d.token)), q,
-        2097152u64))
+    let (take wire, take session) = result.unwrap(ingress_fixture.pair(d.tasks, d.net,
+        ProvidedSockets, d.clock, d.random, d.head, d.post, code.describe(place), keys(),
+        Some(clone(d.token)), q, 2097152u64))
     Conn(id: id, clock: d.clock, out: d.out, wire: take wire, task: take session)
 }
 
@@ -251,8 +251,8 @@ fn drive(take d: Drive) -> () waits {
 
 pub fn run(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net,
     seed: u64, mix: Mix, trace_sink: Telemetry) -> bool waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        1074790400u64, store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(observe_fixture.schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
@@ -262,9 +262,9 @@ pub fn run(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks,
         mix)
     let body = task.spawn(tasks, bytes 33554432u64, take input, drive)
     host.sleep_until(clock, host.mono_ns(clock) + 20000000u64)
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(
-        observe_fixture.schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(
-        trace_sink, random, 1000000))
+    let opened = runner.place_head(take db, code.describe(place), N_PLACE,
+        code.describe(observe_fixture.schema), take inbox, take mail, tasks, 1048576u64,
+        runner.head_telemetry(trace_sink, random, 1000000))
     let driven = task.join(take body)
     match opened {
         Ok(()) => (),
@@ -296,8 +296,8 @@ fn answer_head_time(take seed: HeadTime) -> () waits {
             ReadStreamTime(take to, _) => {
                 let _ = channel.try_send(to, runner.StreamTime(now_ms: host.wall_ms(seed.clock),
                     retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
-                    caller_max: 256u64, position: store.Position(store: store.StoreId(hi: 0u64,
-                    lo: 0u64), branch: 0u32, version: 0u64)))
+                    caller_max: 256u64, position: store.Position(
+                    store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32, version: 0u64)))
             },
             take request => {
                 let _ = channel.send(seed.forward, take request)
@@ -313,8 +313,8 @@ pub fn deadline_join(out: Stdout, err: Stderr, clock: Clock, random: Random, tas
     let (head, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let (forward, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
         64u64)
-    let mut holder = task.spawn(tasks, bytes 65536u64, HeadTime(from: take from,
-        forward: take forward, clock: clock), answer_head_time)
+    let mut holder = task.spawn(tasks, bytes 65536u64,
+        HeadTime(from: take from, forward: take forward, clock: clock), answer_head_time)
     let mail = result.unwrap(runner.mailbox(64u64, RowsOnly))
     let d = drive_input(take head, runner.post(mail), clock, random, tasks, net, out, err, 0u64,
         Correct)
@@ -359,8 +359,8 @@ fn mismatch_result(take c: Conn, trace: Log[observe.Obs]) -> () waits {
                 Ok(Ok(())) => (),
                 _ => fail("observe join: session did not end cleanly")
             }
-            emit(out, trace, Closed(observe.Close(conn: id, code: 1008u64, at: host.mono_ns(
-                clock))))
+            emit(out, trace,
+                Closed(observe.Close(conn: id, code: 1008u64, at: host.mono_ns(clock))))
         },
     }
 }
@@ -405,25 +405,25 @@ fn drive_join(take input: JoinDrive) -> () waits {
 
 pub fn run_join(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net,
     scenario: JoinCase, trace_sink: Telemetry) -> bool waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        1074790400u64, store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(observe_fixture.schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
     let (head, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let (forward, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
         64u64)
-    let mut holder = task.spawn(tasks, bytes 65536u64, HeadTime(from: take from,
-        forward: take forward, clock: clock), answer_head_time)
+    let mut holder = task.spawn(tasks, bytes 65536u64,
+        HeadTime(from: take from, forward: take forward, clock: clock), answer_head_time)
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let d = drive_input(take head, runner.post(mail), clock, random, tasks, net, out, err, 0u64,
         Correct)
     let input = JoinDrive(drive: take d, scenario: scenario)
     let body = task.spawn(tasks, bytes 33554432u64, take input, drive_join)
     host.sleep_until(clock, host.mono_ns(clock) + 20000000u64)
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(
-        observe_fixture.schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(
-        trace_sink, random, 1000000))
+    let opened = runner.place_head(take db, code.describe(place), N_PLACE,
+        code.describe(observe_fixture.schema), take inbox, take mail, tasks, 1048576u64,
+        runner.head_telemetry(trace_sink, random, 1000000))
     let driven = task.join(take body)
     task.cancel(mut holder)
     let _ = task.join(take holder)

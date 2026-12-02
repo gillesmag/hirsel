@@ -19,6 +19,7 @@ BACKINGS = {
     'sim_backing': LOCAL,
     'bucket_backing': BUCKET,
     'streamed_bucket_backing': BUCKET,
+    'seat': BUCKET,
 }
 
 

@@ -323,7 +323,7 @@ fn start_ingress_h2(directory: FrontDirectory, tasks: Tasks, clock: Clock, conne
         reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes, scratch: 0u64)
     let index = result.unwrap(std.router.published_index(list.new()))
     let mut group = new_front_group(tasks, clock, take cfg, limits, take index,
-        front_routing(directory, 0u64, None, HolderRoute), take shared, channel.sender(
+        front_routing(directory, 0u64, None, HolderRoute), Some(take shared), channel.sender(
         to)) ?=> |e| Listen(e)
     group.last_connection = INGRESS_H2_ID_BASE
     let forwarding = task.try_spawn(tasks, bytes 65536u64, (take from, channel.sender(events)),

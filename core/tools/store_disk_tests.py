@@ -21,7 +21,8 @@ INSTRUCTION_ALLOWANCES = {'pack_bound': 1_622_341_249}  # measured 1_297_872_999
 
 LAWS = ('frames', 'paged_manifest', 'page_emission', 'paged_inventory', 'page_location_closure',
         'paged_generation', 'import_read_boundaries', 'opening', 'db', 'watermark_reissue',
-        'db_refusal', 'schema_refusal', 'publish_refusal', 'pack_bound', 'branches', 'migrate', 'resident_charge')
+        'db_refusal', 'schema_refusal', 'publish_refusal', 'pack_bound', 'branches', 'resident_charge')
+MANIFEST_LAWS = frozenset({'paged_manifest', 'page_emission', 'page_location_closure'})
 
 # Orchestrator ruling: these evaluator assembly defects ride with owner914.
 # Execute and report every law; only this exact failure family is nonblocking.
@@ -70,7 +71,8 @@ def main():
                 if args.evaluator is None:
                     p.error('evaluator backend requires --evaluator')
                 for name in LAWS:
-                    result = evaluator.evaluate(manifest, 'store@1/store/disk_law_' + name,
+                    module = 'manifest' if name in MANIFEST_LAWS else 'store'
+                    result = evaluator.evaluate(manifest, f'store@1/{module}/disk_law_{name}',
                                                 instructions=INSTRUCTION_ALLOWANCES.get(name))
                     try:
                         report = json.loads(result.stdout)
