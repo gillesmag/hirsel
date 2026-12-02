@@ -7,6 +7,7 @@ type Script: key + send =
     | SelectAnswer
     | ParameterDiagnostics
     | FlightFusion
+    | BulkRows
 
 type Link: send {
     port: Served[NetOp],
@@ -89,6 +90,21 @@ fn expect_frame(mut reader: ReadHalf, tag: u8, body: Bytes) waits {
     expect_bytes(mut reader, header)
     expect_bytes(mut reader, body)
 }
+
+// §53.7 Execute for the hirsel_rows portal: its max_rows word.
+fn receive_execute(mut reader: ReadHalf) -> u32 waits {
+    expect_bytes(mut reader, b"E\x00\x00\x00\x14hirsel_rows\0")
+    let mut limit: Bytes = list.with_capacity(4)
+    while list.len(limit) < 4 {
+        let remaining = 4 - list.len(limit)
+        if result.unwrap(host.recv_bounded(mut reader, mut limit, remaining, Never)) == 0 {
+            fail("client closed inside Execute")
+        }
+    }
+    list.word_be(limit, 0)
+}
+
+const BULK_ROWS: u32 = 1000
 
 fn expect_eof(mut reader: ReadHalf) waits {
     let mut data: Bytes = list.with_capacity(1)
@@ -178,7 +194,7 @@ fn peer(take input: Peer) waits {
             send_frame(mut writer, b'T',
                 b"\0\x01answer\0\0\0\0\0\0\0\0\0\0\x17\0\x04\xff\xff\xff\xff\0\0")
             expect_frame(mut reader, b'B', b"hirsel_rows\0\0\0\0\0\0\0\x01\0\x01")
-            expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
+            expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\0")
             expect_frame(mut reader, b'H', b"")
             send_frame(mut writer, b'2', b"")
             send_frame(mut writer, b'D', b"\0\x01\0\0\0\x04\0\0\0\x2a")
@@ -203,7 +219,7 @@ fn peer(take input: Peer) waits {
             // Two input formats: 1 for binary int4, 0 for text uuid. No result formats.
             expect_frame(mut reader, b'B',
                 b"hirsel_rows\0\0\0\x02\0\x01\0\0\0\x02\0\0\0\x04\0\0\0\x2a\0\0\0\x2412345678-1234-5678-abcd-1234567890ab\0\0")
-            expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
+            expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\0")
             expect_frame(mut reader, b'C', b"Phirsel_rows\0")
             expect_frame(mut reader, b'S', b"")
             send_frame(mut writer, b'2', b"")
@@ -225,7 +241,7 @@ fn peer(take input: Peer) waits {
                 b"\0\x01uuid\0\0\0\0\0\0\0\0\0\x0b\x86\0\x10\xff\xff\xff\xff\0\0")
             expect_frame(mut reader, b'B',
                 b"hirsel_rows\0\0\0\x01\0\0\0\x01\0\0\0\x03bad\0\x01\0\0")
-            expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
+            expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\0")
             expect_frame(mut reader, b'H', b"")
             send_frame(mut writer, b'E', b"VERROR\0C22P02\0Minvalid input syntax for type uuid\0\0")
             expect_frame(mut reader, b'S', b"")
@@ -238,15 +254,19 @@ fn peer(take input: Peer) waits {
             send_frame(mut writer, b't', b"\0\0")
             send_frame(mut writer, b'n', b"")
             expect_frame(mut reader, b'B', b"hirsel_rows\0\0\0\0\0\0\0\0")
-            expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
+            expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\0")
             expect_frame(mut reader, b'C', b"Phirsel_rows\0")
             expect_frame(mut reader, b'S', b"")
             send_frame(mut writer, b'2', b"")
             send_frame(mut writer, b'C', b"UPDATE 1\0")
             send_frame(mut writer, b'3', b"")
             send_frame(mut writer, b'Z', b"I")
-            // A full batch suspends, and a second Execute fetches the final row.
-            expect_frame(mut reader, b'P', b"\0SELECT generate_series(1, 17) AS n\0\0\0")
+            expect_frame(mut reader, b'X', b"")
+        },
+        BulkRows => {
+            authenticate(mut reader, mut writer)
+            send_frame(mut writer, b'Z', b"I")
+            expect_frame(mut reader, b'P', b"\0SELECT generate_series(1, 1000) AS n\0\0\0")
             expect_frame(mut reader, b'D', b"S\0")
             expect_frame(mut reader, b'H', b"")
             send_frame(mut writer, b'1', b"")
@@ -254,22 +274,35 @@ fn peer(take input: Peer) waits {
             send_frame(mut writer, b'T',
                 b"\0\x01n\0\0\0\0\0\0\0\0\0\0\x17\0\x04\xff\xff\xff\xff\0\0")
             expect_frame(mut reader, b'B', b"hirsel_rows\0\0\0\0\0\0\0\x01\0\x01")
-            expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
+            // §53.2.3: Execute returns at most max_rows rows (0: all), then
+            // PortalSuspended while rows remain; each Execute is one round trip.
+            let mut executes = 0u32
+            let mut limit = receive_execute(mut reader)
             expect_frame(mut reader, b'H', b"")
+            executes += 1
             send_frame(mut writer, b'2', b"")
             let mut data: Bytes = list.with_capacity(10)
-            for value in 1u32 .. 18 {
-                if value == 17 {
+            let mut sent = 0u32
+            for value in 1u32 .. BULK_ROWS + 1 {
+                if limit != 0 && sent == limit {
                     send_frame(mut writer, b's', b"")
-                    expect_frame(mut reader, b'E', b"hirsel_rows\0\0\0\0\x10")
+                    limit = receive_execute(mut reader)
                     expect_frame(mut reader, b'H', b"")
+                    executes += 1
+                    sent = 0
                 }
                 list.clear(mut data)
                 list.append(mut data, b"\0\x01\0\0\0\x04")
                 list.put_word_be(mut data, value)
                 send_frame(mut writer, b'D', data)
+                sent += 1
             }
-            send_frame(mut writer, b'C', b"SELECT 1\0")
+            // The caller sets no row or byte budget, so the bound is
+            // ceil(BULK_ROWS / BULK_ROWS) = 1 Execute round trip.
+            if executes > 1 {
+                fail("bulk rows law: the client paid more than one Execute round trip")
+            }
+            send_frame(mut writer, b'C', b"SELECT 1000\0")
             expect_frame(mut reader, b'C', b"Phirsel_rows\0")
             expect_frame(mut reader, b'S', b"")
             send_frame(mut writer, b'3', b"")
@@ -398,22 +431,27 @@ fn client(net: Net, address: Addr, clock: Clock, script: Script, own_deadline: b
                 clock, deadline)) != 1 {
                 fail("NoData exchange must recover the update count")
             }
+            result.unwrap(postgres.close(take conn, clock, deadline))
+        },
+        BulkRows => {
+            let mut conn = result.unwrap(take opened)
+            let deadline = DEADLINE + 10
             let mut rows = result.unwrap(postgres.query(mut conn,
-                "SELECT generate_series(1, 17) AS n", list.new(), clock, deadline))
-            for value in 1i32 .. 18 {
+                "SELECT generate_series(1, 1000) AS n", list.new(), clock, deadline))
+            for value in 1i32 .. 1001 {
                 if !result.unwrap(postgres.next(mut rows)) {
-                    fail("batch ended before all 17 rows")
+                    fail("bulk rows ended early")
                 }
                 let row = option.unwrap(postgres.row(rows))
                 let Some(postgres.Field(value: Int4(actual), ..)) = postgres.field(row, 0) else {
-                    fail("expected an int4 column in the batch")
+                    fail("expected an int4 column")
                 }
                 if actual != value {
-                    fail("batched fetch changed row order or value")
+                    fail("bulk rows changed row order or value")
                 }
             }
             if result.unwrap(postgres.next(mut rows)) {
-                fail("batch returned more than 17 rows")
+                fail("bulk rows returned more than 1000 rows")
             }
             conn = postgres.finish(take rows)
             result.unwrap(postgres.close(take conn, clock, deadline))
@@ -507,5 +545,14 @@ fn parameters_and_diagnostics(tasks: Tasks, e: Env) -> Result[(), ()] waits {
 @test
 fn fused_flights(tasks: Tasks, e: Env) -> Result[(), ()] waits {
     simulate(tasks, test_seed(e), FlightFusion, false)
+    Ok(())
+}
+
+/// bug: Execute with a fixed max_rows of 16 stops the stream at every
+/// PortalSuspended and pays ceil(N / 16) round trips.
+/// oracle: PostgreSQL 17 §53.2.3 Execute semantics, played by the peer.
+@test
+fn bulk_rows_one_execute(tasks: Tasks, e: Env) -> Result[(), ()] waits {
+    simulate(tasks, test_seed(e), BulkRows, false)
     Ok(())
 }

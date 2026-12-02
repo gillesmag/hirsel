@@ -154,7 +154,6 @@ pub opaque type Rows {
     types: List[u32],
     columns: List[u32],
     returns_rows: bool,
-    fetched: u32,
     row: Row,
     affected: i64
 }
@@ -733,8 +732,6 @@ pub fn transaction(c: Conn) -> Option[Transaction] {
 
 const PORTAL: String = "hirsel_rows"
 
-const FETCH_LIMIT: u32 = 16
-
 fn parameter_oid(p: Param) -> u32 {
     match p {
         Null => 0,
@@ -906,8 +903,8 @@ pub fn query(mut conn: Conn, sql: String, params: List[Param], clock: Clock, dea
     let p = parse_packet(sql, types, close_first)
     let live = replace(mut conn.live, None)
     Ok(Rows(live: take live, until: At(clock, deadline), phase: Unstarted, parse: take p,
-        bind: take b, types: take types, columns: list.new(), returns_rows: false, fetched: 0,
-        row: Row(body: list.new(), cells: list.new()), affected: 0))
+        bind: take b, types: take types, columns: list.new(), returns_rows: false, row: Row(
+        body: list.new(), cells: list.new()), affected: 0))
 }
 
 fn parameter_description(b: Bytes, types: List[u32]) -> Result[(), Error] {

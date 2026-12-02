@@ -1,7 +1,11 @@
+// Execute with max_rows 0 runs the portal to completion in one round trip.
+// The cursor still decodes one DataRow at a time from the stream, so the
+// row body limit and the transport's flow control bound its memory, and a
+// cursor finished early retires the connection rather than resuming it.
 fn append_execute(mut b: Bytes) {
     start_frame(mut b, b'E', string.byte_len(PORTAL) + 5)
     put_string(mut b, PORTAL)
-    list.put_word_be(mut b, FETCH_LIMIT)
+    list.put_word_be(mut b, 0u32)
 }
 
 fn append_close(mut b: Bytes) {
@@ -104,24 +108,14 @@ fn advance(mut rows: Rows, mut s: Session) -> Result[bool, Error] waits {
     loop {
         let expected: Bytes = if synced {
             b"CIE"
-        } else if rows.fetched == FETCH_LIMIT {
-            b"sCE"
         } else {
             b"DCE"
         }
         match receive(mut s, mut rows.row.body, expected, until)? {
             b'D' => {
                 decode_row(mut rows.row, rows.columns)?
-                rows.fetched += 1
                 rows.phase = AfterRow
                 return Ok(true)
-            },
-            b's' => {
-                let mut packet: Bytes = list.with_capacity(15 + string.byte_len(PORTAL))
-                append_execute(mut packet)
-                list.append(mut packet, b"H\x00\x00\x00\x04")
-                send(mut s.writer, packet, until)?
-                rows.fetched = 0
             },
             b'E' => return drain_error(mut rows, mut s, synced),
             b'C' => {
