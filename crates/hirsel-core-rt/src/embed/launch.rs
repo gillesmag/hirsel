@@ -14,7 +14,7 @@ use hirsel_rt_host::{
     os::{OsProvider, hirsel_core_os_directory_ops},
     provider::deliver,
 };
-use hirsel_rt_kernel::run_stop::{Execution, ExecutionScope};
+use hirsel_rt_kernel::run_stop::Execution;
 use hirsel_rt_kernel::{
     cause,
     entry::Grant,
@@ -268,6 +268,73 @@ impl LifecycleBridge {
         }
     }
 
+    fn finish(&self, res: Result<u8, EndReason>) {
+        let host_stopping = self.host_stopping.load(Ordering::Acquire);
+        let (code, reason) = match res {
+            Ok(0) => {
+                if host_stopping {
+                    (super::abi::HIRSEL_END_STOPPED, String::new())
+                } else {
+                    let diag = self.diag_string();
+                    let msg = if diag.is_empty() {
+                        "place exited unexpectedly".to_owned()
+                    } else {
+                        diag
+                    };
+                    (super::abi::HIRSEL_END_PLACE_FAILED, msg)
+                }
+            }
+            Ok(_) => {
+                let diag = self.diag_string();
+                let msg = if diag.is_empty() {
+                    "place failed".to_owned()
+                } else {
+                    diag
+                };
+                (super::abi::HIRSEL_END_PLACE_FAILED, msg)
+            }
+            Err(EndReason::RunStop(stop)) => {
+                (super::abi::HIRSEL_END_RUN_STOP, stop.name().to_owned())
+            }
+            Err(EndReason::HostStop) => (super::abi::HIRSEL_END_STOPPED, String::new()),
+        };
+
+        let hook = {
+            let mut g = self.state.lock().unwrap();
+            match *g {
+                LaunchStatus::Starting => {
+                    *g = LaunchStatus::Refused(if reason.is_empty() {
+                        "place stopped before Ready".to_owned()
+                    } else {
+                        reason.clone()
+                    });
+                    self.cv.notify_all();
+                    None
+                }
+                LaunchStatus::Refused(_) => {
+                    self.cv.notify_all();
+                    None
+                }
+                LaunchStatus::Ready(_) => {
+                    *g = LaunchStatus::Ended {
+                        code,
+                        reason: reason.clone(),
+                    };
+                    self.cv.notify_all();
+                    if !host_stopping {
+                        self.on_spontaneous_end.lock().unwrap().take()
+                    } else {
+                        None
+                    }
+                }
+                LaunchStatus::Ended { .. } => None,
+            }
+        };
+        if let Some(cb) = hook {
+            cb(code, reason.into_bytes());
+        }
+    }
+
     fn append_diag(&self, bytes: &[u8]) {
         let mut g = self.diag.lock().unwrap();
         if g.len() < super::account::TERMINAL_TEXT_BYTES {
@@ -288,16 +355,16 @@ impl LifecycleBridge {
 
 struct EmbedProcessState {
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    os: Option<Box<OsProvider>>,
+    _os: Box<OsProvider>,
     _provider: Box<Provider>,
     _compiler: Option<hirsel_rt_host::entry::CompilerBinding>,
     _stop: Box<EmbedStopProvider>,
     _metadata: Box<[Grant]>,
     _net_rules: Option<hirsel_rt_host::net::RulesStorage>,
-    secrets: Vec<hirsel_rt_host::secret::Granted>,
+    _secrets: Vec<hirsel_rt_host::secret::Granted>,
     /// The Exec grants, whose children the embedder's helper holds. Closing
     /// them ends the helper, which kills and reaps every child first.
-    exec: Box<[hirsel_rt_host::exec::Grant]>,
+    _exec: Box<[hirsel_rt_host::exec::Grant]>,
     grants: Vec<u64>,
     _launch: Box<Metadata>,
     diagnostic_buf: Vec<u8>,
@@ -307,16 +374,6 @@ struct EmbedProcessState {
 
 // SAFETY: `EmbedProcessState` is constructed on the start thread and moved once to the worker thread.
 unsafe impl Send for EmbedProcessState {}
-
-unsafe extern "C" fn embed_close_grants(state: *mut u8) {
-    // SAFETY: worker run has ended; closes descriptors and zeroes secrets.
-    unsafe {
-        let proc = &mut *state.cast::<EmbedProcessState>();
-        proc.secrets.clear();
-        drop(std::mem::take(&mut proc.exec));
-        drop(proc.os.take());
-    }
-}
 
 unsafe extern "C" fn embed_diagnostic(state: *mut u8, data: *const u8, len: usize) {
     // SAFETY: borrowed bytes live through this callback.
@@ -517,21 +574,21 @@ fn build_embed_process(
         stop_fd: -1,
         capabilities: metadata.as_ptr(),
         capabilities_len: metadata.len(),
-        close_grants: Some(embed_close_grants),
+        close_grants: None,
         launch: &*launch,
         describe_output: Some(embed_emit),
     };
 
     let mut state = Box::new(EmbedProcessState {
         sources: program.sources,
-        os: Some(os),
+        _os: os,
         _provider: provider,
         _compiler: compiler,
         _stop: stop_provider,
         _metadata: metadata,
         _net_rules: net_rules,
-        secrets,
-        exec,
+        _secrets: secrets,
+        _exec: exec,
         grants: Vec::with_capacity(program.parameters.len()),
         _launch: launch,
         diagnostic_buf: Vec::new(),
@@ -623,101 +680,58 @@ impl LaunchedPlace {
         let worker = thread::Builder::new()
             .name("hirsel-embed-place".into())
             .spawn(move || {
-                // Install a per-worker alternate signal stack so fiber faults never
-                // touch any host thread's signal stack (EMB-3).
-                let _alt = match hirsel_rt_kernel::fiber::Alternate::install() {
-                    Ok(a) => a,
-                    Err(stop) => {
-                        let hook = {
-                            let mut g = bridge_for_worker.state.lock().unwrap();
-                            *g = LaunchStatus::Refused(stop.name().to_owned());
-                            bridge_for_worker.cv.notify_all();
-                            None::<Box<dyn FnOnce(u32, Vec<u8>) + Send>>
-                        };
-                        drop(hook);
-                        drop(proc_state);
-                        return;
-                    }
-                };
-                // SAFETY: `gen_for_worker` and `proc_state` live for the entire worker thread.
-                let res = unsafe {
-                    let _scope = ExecutionScope::enter(&gen_for_worker);
-                    if foreign_waits || !foreign_pins.is_empty() {
-                        crate::process::run_config_contained_with_foreign(
-                            &proc_state.config,
-                            entry,
-                            foreign_waits,
-                            foreign_pins,
-                        )
-                    } else {
-                        hirsel_rt_kernel::process::run_contained(&proc_state.config, entry)
-                    }
-                };
-                drop(proc_state);
-                let host_stopping = bridge_for_worker.host_stopping.load(Ordering::Acquire);
-                let (code, reason) = match res {
-                    Ok(0) => {
-                        if host_stopping {
-                            (super::abi::HIRSEL_END_STOPPED, String::new())
-                        } else {
-                            let diag = bridge_for_worker.diag_string();
-                            let msg = if diag.is_empty() {
-                                "place exited unexpectedly".to_owned()
-                            } else {
-                                diag
-                            };
-                            (super::abi::HIRSEL_END_PLACE_FAILED, msg)
-                        }
-                    }
-                    Ok(_) => {
-                        let diag = bridge_for_worker.diag_string();
-                        let msg = if diag.is_empty() {
-                            "place failed".to_owned()
-                        } else {
-                            diag
-                        };
-                        (super::abi::HIRSEL_END_PLACE_FAILED, msg)
-                    }
-                    Err(EndReason::RunStop(stop)) => {
-                        (super::abi::HIRSEL_END_RUN_STOP, stop.name().to_owned())
-                    }
-                    Err(EndReason::HostStop) => (super::abi::HIRSEL_END_STOPPED, String::new()),
-                };
-
-                let hook = {
-                    let mut g = bridge_for_worker.state.lock().unwrap();
-                    match *g {
-                        LaunchStatus::Starting => {
-                            *g = LaunchStatus::Refused(if reason.is_empty() {
-                                "place stopped before Ready".to_owned()
-                            } else {
-                                reason.clone()
-                            });
-                            bridge_for_worker.cv.notify_all();
-                            None
-                        }
-                        LaunchStatus::Refused(_) => {
-                            bridge_for_worker.cv.notify_all();
-                            None
-                        }
-                        LaunchStatus::Ready(_) => {
-                            *g = LaunchStatus::Ended {
-                                code,
-                                reason: reason.clone(),
-                            };
-                            bridge_for_worker.cv.notify_all();
-                            if !host_stopping {
-                                bridge_for_worker.on_spontaneous_end.lock().unwrap().take()
-                            } else {
-                                None
+                let run = || -> Result<(), String> {
+                    let foreign = (foreign_waits || !foreign_pins.is_empty())
+                        .then(|| {
+                            hirsel_rt_kernel::foreign::Plan::new(
+                                foreign_waits,
+                                foreign_pins,
+                                proc_state._launch.foreign,
+                            )
+                        })
+                        .transpose()
+                        .map_err(|e| format!("foreign helpers: {e}"))?;
+                    hirsel_rt_kernel::units::HostPool::embedded(
+                        proc_state.config.root_limit,
+                        foreign.as_ref(),
+                        |pool, native| {
+                            let (done, ended) = std::sync::mpsc::channel();
+                            let run_native = native.clone();
+                            let mut config = proc_state.config;
+                            if let Some(scheduler) = super::measure::provider() {
+                                config.scheduler = scheduler;
                             }
-                        }
-                        LaunchStatus::Ended { .. } => None,
-                    }
+                            // SAFETY: the coordinator owns the config operands and native lanes
+                            // until the last Unit retires and this pool joins its workers.
+                            unsafe {
+                                pool.admit_entry_with(
+                                    gen_for_worker,
+                                    config,
+                                    move |config| {
+                                        crate::process::run_embedded_root(
+                                            config,
+                                            entry,
+                                            run_native.as_deref(),
+                                        )
+                                    },
+                                    move |_, outcome| {
+                                        done.send(outcome).unwrap();
+                                    },
+                                )
+                            }
+                            .map_err(|e| format!("Unit admission: {e}"))?;
+                            bridge_for_worker.finish(ended.recv().unwrap());
+                            drop(native);
+                            Ok(())
+                        },
+                    )?
                 };
-                if let Some(cb) = hook {
-                    cb(code, reason.into_bytes());
+                if let Err(reason) = run() {
+                    let mut state = bridge_for_worker.state.lock().unwrap();
+                    *state = LaunchStatus::Refused(reason);
+                    bridge_for_worker.cv.notify_all();
                 }
+                drop(proc_state);
             })
             .map_err(|e| format!("WorkerSpawn({e})"))?;
 
@@ -861,5 +875,95 @@ fn a_place_captures_only_the_dialer_its_own_execution_opens() {
     drop(captured);
     for (_inbox, client) in opened {
         let _ = unit.drop_client(client);
+    }
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
+    use hirsel_rt_kernel::units::{self, HostCall};
+    use std::sync::atomic::AtomicUsize;
+
+    if hirsel_test_platform::process::run_isolated(
+        "embed::launch::embedded_place_retires_parked_units_and_idle_peer_before_restart",
+    ) {
+        return;
+    }
+    static COMPLETED: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn entry(
+        _: *mut hirsel_rt_kernel::Context,
+        config: *const Config,
+        _: *mut hirsel_rt_kernel::process::MainResult,
+    ) -> u8 {
+        let (ready, parked) = std::sync::mpsc::channel();
+        units::spawn_language_job(units::one_turn(move || {
+            let name = units::off_slot(HostCall::PeerWait, || {
+                std::thread::current().name().unwrap().to_owned()
+            });
+            assert_eq!(name, "hirsel-peer");
+            ready.send(()).unwrap();
+            while !hirsel_rt_kernel::run_stop::is_ended() {
+                units::park(None);
+            }
+            COMPLETED.fetch_add(1, Ordering::Release);
+        }));
+        units::off_slot(HostCall::Bounded, move || parked.recv().unwrap());
+        // SAFETY: the compiled entry contract pins the configuration and its callbacks.
+        let config = unsafe { &*config };
+        let emit = |bytes: &[u8]| unsafe {
+            (config.describe_output.unwrap())(config.state, bytes.as_ptr(), bytes.len())
+        };
+        emit(&[1]);
+        let server = super::dial::server::DialServer::bind_and_capture();
+        emit(&[2, 64, 0, 0, 0, 0, 0, 0, 0]);
+        while !hirsel_rt_kernel::run_stop::is_ended() {
+            std::thread::yield_now();
+        }
+        drop(server);
+        0
+    }
+
+    let program = EmbedProgram {
+        manifest: b"",
+        target: "x86_64-unknown-linux-gnu",
+        root_limit: 64 << 20,
+        parameters: &[],
+        parameter_names: &[],
+        revision: None,
+        place: true,
+        foreign_waits: false,
+        foreign_pins: &[],
+        sources: ptr::null(),
+        entry,
+        probe_dir: None,
+    };
+    let store = tempfile::tempdir().unwrap();
+    let mut previous_key = None;
+    for generation in 1..=2 {
+        let (place, client, frame) = LaunchedPlace::start(
+            &program,
+            &[],
+            None,
+            1 << 20,
+            10_000,
+            b"",
+            b"",
+            store.path().as_os_str().as_encoded_bytes(),
+            b"",
+        )
+        .unwrap();
+        assert_eq!(frame, 64);
+        let pool = units::pool();
+        let parked = pool.units.get(1).unwrap();
+        assert_eq!(parked.phase(), units::PARKED);
+        assert_ne!(previous_key, Some(parked.port().key()));
+        previous_key = Some(parked.port().key());
+        let pool_owner = Arc::downgrade(&pool);
+        let memory_owner = Arc::downgrade(&pool.memory);
+        drop((parked, pool, client));
+        place.force_stop_and_join();
+        assert_eq!(COMPLETED.load(Ordering::Acquire), generation);
+        assert!(pool_owner.upgrade().is_none());
+        assert!(memory_owner.upgrade().is_none());
     }
 }

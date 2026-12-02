@@ -426,15 +426,20 @@ mod reactor;
 pub mod ready;
 pub use reactor::{
     FileEntry, FileRequest, Here, Poller, RESERVED_UNIT, Reactor, ReactorPlan, SEND_ZC_ENV,
-    SHARED_UNIT_SHIFT, SharedSent, SharedTaken, SocketSend, SocketTransfer, Sockets,
+    SHARED_UNIT_SHIFT, SharedSent, SharedTaken, SlotPollers, SocketSend, SocketTransfer, Sockets,
     TerminalMaster, TxSlot, TxState, UdpBackend, UdpMember, UdpSettings, file_ring, imds_ttl_s,
     reactor, slot_pollers, slot_readiness_pollers, udp_backend, udp_settings,
 };
+static XSTATS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+pub fn set_embedded_diagnostics() {
+    let _ = XSTATS.set(false);
+}
+
 /// Whether the process opted into collecting reactor and scheduler diagnostics.
 #[inline]
 pub fn xstats_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("HIRSEL_XSTATS").is_some())
+    *XSTATS.get_or_init(|| std::env::var_os("HIRSEL_XSTATS").is_some())
 }
 
 /// Kernel waits made by run reactors with `HIRSEL_XSTATS` set.

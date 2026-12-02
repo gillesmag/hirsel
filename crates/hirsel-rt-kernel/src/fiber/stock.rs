@@ -8,14 +8,14 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Stack storage owned by the installed unit pool.
 pub trait StackStock {
-    fn take_task_stack(&self) -> Stack;
+    fn take_task_stack(&self) -> Result<Stack, Stop>;
     fn put_task_stack(&self, stack: Stack);
 }
 
 /// The unit pool that shares stacks with a dispatcher's stock, named
 /// statically by the scheduler that owns the stock.
 pub trait PoolStacks {
-    fn memory() -> Option<&'static dyn StackStock>;
+    fn memory() -> Option<std::sync::Arc<dyn StackStock>>;
 }
 
 /// Idle stacks a worker's or run's spawns reuse.
@@ -67,7 +67,7 @@ impl<P: PoolStacks> Stock<P> {
     #[inline]
     pub fn try_take(&mut self) -> Result<Stack, Stop> {
         if let Some(memory) = P::memory() {
-            return Ok(memory.take_task_stack());
+            return memory.take_task_stack();
         }
         let Some(local) = &mut self.local else {
             return Stack::try_new();

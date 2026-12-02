@@ -44,6 +44,8 @@ struct Claims {
     hosted: std::collections::HashMap<usize, RootOwner>,
     /// Each execution's live Unit slots, so its stop wakes only its own.
     members: std::collections::HashMap<usize, std::collections::HashSet<u32>>,
+    first_generation: u32,
+    highest_generation: u32,
     admitting: bool,
     next: u32,
     spare: Vec<UnitKey>,
@@ -65,7 +67,12 @@ impl Claims {
 }
 
 impl UnitDirectory {
-    pub(super) fn new(initial: usize, capacity: u32, logical_units_hint: u64) -> Self {
+    pub(super) fn new(
+        initial: usize,
+        capacity: u32,
+        logical_units_hint: u64,
+        first_generation: u32,
+    ) -> Self {
         let hinted_units = logical_units_hint.min(u64::from(capacity)) as usize;
         let first_group_len = hinted_units.div_ceil(CHUNK).min(CHUNKS_PER_GROUP);
         let remaining_chunks = (capacity as usize).div_ceil(CHUNK) - first_group_len;
@@ -78,6 +85,8 @@ impl UnitDirectory {
             claims: Mutex::new(Claims {
                 hosted: Default::default(),
                 members: Default::default(),
+                first_generation,
+                highest_generation: first_generation,
                 admitting: false,
                 next: initial as u32,
                 spare: Vec::new(),
@@ -134,6 +143,10 @@ impl UnitDirectory {
         debug_assert!(previous.is_none());
     }
 
+    pub(super) fn next_generation(&self) -> u64 {
+        u64::from(self.claims.lock().unwrap().highest_generation) + 1
+    }
+
     pub(super) fn open_admission(&self) {
         self.claims.lock().unwrap().admitting = true;
     }
@@ -153,7 +166,7 @@ impl UnitDirectory {
             owner.request_host_stop();
         }
         if LIVE.load(Ordering::SeqCst) == 0 {
-            host_calls::stop_pool(pool());
+            host_calls::stop_pool(&pool());
         }
     }
 
@@ -164,10 +177,11 @@ impl UnitDirectory {
         } else if claims.next < self.capacity {
             let id = claims.next;
             claims.next += 1;
-            UnitKey::new(id, 0)
+            UnitKey::new(id, claims.first_generation)
         } else {
             return Err(live);
         };
+        claims.highest_generation = claims.highest_generation.max(claim.generation());
         LIVE.fetch_add(1, Ordering::SeqCst);
         claims.join(execution, claim.slot());
         Ok(claim)
@@ -380,7 +394,7 @@ pub fn spawn_job(job: Job) -> Result<(), SpawnErr> {
             }
         }
     };
-    publish_job(p, claim, execution, job, || spawner.view());
+    publish_job(&p, claim, execution, job, || spawner.view());
     Ok(())
 }
 
@@ -414,14 +428,14 @@ pub fn admit_root(
         );
         claim
     };
-    publish_job(p, claim, &execution, job, RunView::new);
+    publish_job(&p, claim, &execution, job, RunView::new);
     Ok(())
 }
 
 /// A language helper runs in the view its spawner made it a member of. Any
 /// other job takes `beside`.
 fn publish_job(
-    p: &'static Pool,
+    p: &Pool,
     key: UnitKey,
     execution: &crate::run_stop::Execution,
     job: Job,
@@ -462,19 +476,29 @@ pub fn spawn_language_job(job: Job) {
 
 pub fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
     let p = pool();
-    p.units
-        .claims
-        .lock()
-        .unwrap()
-        .join(ptr::from_ref(execution).addr(), id);
+    let generation = {
+        let mut claims = p.units.claims.lock().unwrap();
+        claims.join(ptr::from_ref(execution).addr(), id);
+        claims.first_generation
+    };
     publish_unit(
-        p,
+        &p,
         UnitPin::dormant(Unit::unpublished()),
-        UnitKey::new(id, 0),
+        UnitKey::new(id, generation),
         RunView::new(),
         execution,
         Dispatch::Root,
     );
+}
+
+impl Dispatch {
+    pub(super) fn into_job(self) -> Option<Job> {
+        match self {
+            Self::Root => None,
+            Self::Job(job) => Some(job),
+            Self::Suspended(_) => unreachable!("a suspended Unit already owns its stack"),
+        }
+    }
 }
 
 impl Unit {
@@ -494,7 +518,7 @@ impl Unit {
 }
 
 fn publish_unit(
-    p: &'static Pool,
+    p: &Pool,
     unit: UnitPin,
     key: UnitKey,
     view: Arc<RunView>,

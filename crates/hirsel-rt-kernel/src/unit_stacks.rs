@@ -32,6 +32,10 @@ impl UnitStack {
     }
 
     pub fn new(usable_bytes: usize) -> Self {
+        Self::try_new(usable_bytes).unwrap_or_else(|stop| crate::run_stop::raise(stop))
+    }
+
+    pub(super) fn try_new(usable_bytes: usize) -> Result<Self, crate::run_stop::Stop> {
         let guard = crate::extent::page_bytes();
         let len = usable_bytes + guard;
         // SAFETY: allocate a private stack and make its lowest page inaccessible.
@@ -48,14 +52,14 @@ impl UnitStack {
                 if raw != libc::MAP_FAILED {
                     libc::munmap(raw, len);
                 }
-                crate::run_stop::stop_static(b"UnitStack");
+                return Err(crate::run_stop::Stop::from_static(b"HostMemory"));
             }
             let header = raw.cast::<u8>().add(len - HEADER_BYTES).cast::<Header>();
             header.write(Header {
                 len,
                 sp: UnsafeCell::new(std::ptr::null_mut()),
             });
-            Self(NonNull::new_unchecked(header))
+            Ok(Self(NonNull::new_unchecked(header)))
         }
     }
 

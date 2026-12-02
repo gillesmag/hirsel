@@ -190,7 +190,8 @@ fn exercise_pool() {
     *gate.0.lock().unwrap() = true;
     gate.1.notify_all();
     until(|| drained.load(Ordering::Acquire) == 20);
-    let state = pool().helpers.state.lock().unwrap();
+    let pool = pool();
+    let state = pool.helpers.state.lock().unwrap();
     assert_eq!(state.queued(), 0);
     assert_eq!(state.peers, 0);
     assert!(
@@ -218,7 +219,7 @@ fn replay_verdicts() -> ! {
 
 // Each fresh process runs both roots on one slot. Once a helper returns,
 // retirement finishes on that same slot before another root can spawn.
-fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>, reuse: bool) {
+fn exercise_place_stop(plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPollers>, reuse: bool) {
     use hirsel_rt_kernel::funding::{Funding, charge::Charge};
     use hirsel_rt_kernel::run_stop::EndReason;
     use hirsel_rt_kernel::run_stop::{Execution, current_execution};
@@ -358,7 +359,7 @@ fn check_host_case(case: &str) {
 // PACK-18: with the budget of Units that wait on a stack full, the next such
 // wait stops its own Place by name. A sibling Place's root, already counted,
 // keeps waiting on its stack, and its Units that wait without one still wake.
-fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>) {
+fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPollers>) {
     use hirsel_rt_kernel::run_stop::EndReason;
     use hirsel_rt_kernel::run_stop::{Execution, current_execution};
     use std::sync::{
@@ -577,7 +578,7 @@ fn exercise_live_admission() {
 // A stackful connection wait normally returns to its guest-side retry loop.
 // When the stack budget stops its Place, the dispatcher must take control
 // before that loop can commit a second park.
-fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>) {
+fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPollers>) {
     use hirsel_rt_kernel::Context;
     use hirsel_rt_kernel::{run_stop::Execution, tasks};
     static ENTERED: AtomicUsize = AtomicUsize::new(0);

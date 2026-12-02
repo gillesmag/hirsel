@@ -381,10 +381,10 @@ impl Fixture {
     }
 
     fn link_host(&self, archive: &Path, adjacent: &Path) -> PathBuf {
-        self.link(HOST, archive, adjacent)
+        self.link(HOST, archive, adjacent, &["-Wl,--wrap=pthread_create"])
     }
 
-    fn link(&self, text: &str, archive: &Path, adjacent: &Path) -> PathBuf {
+    fn link(&self, text: &str, archive: &Path, adjacent: &Path, flags: &[&str]) -> PathBuf {
         let directory = archive.parent().unwrap();
         let source = directory.join("host.c");
         fs::write(&source, text).unwrap();
@@ -405,6 +405,7 @@ impl Fixture {
                     "-pthread",
                     "-Wl,--gc-sections,--wrap=exit,--wrap=_exit",
                 ])
+                .args(flags)
                 .arg(format!("-DREQUIRE_ANCHOR={}", anchor(archive)))
                 .arg(source)
                 .arg(archive)
@@ -817,7 +818,7 @@ fn embedded_exec_laws() {
         .unwrap();
     let archive = work.join("lib/libplace.a");
     fixture.build("staticlib", &archive, &fixture.store, 1 << 30, false);
-    let host = fixture.link(EXEC_HOST, &archive, &fixture.adjacent());
+    let host = fixture.link(EXEC_HOST, &archive, &fixture.adjacent(), &[]);
     let manifest = passed(Command::new(&host).current_dir(work));
     let fp = work.join("fingerprint");
     write_peer_input(&fp, &manifest);

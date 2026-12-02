@@ -572,7 +572,7 @@ pub struct Here {
 /// polls and hands each edge to its unit, which dispatches it as one of its
 /// own events wherever it runs. A shared tag is the unit in the top 24 bits,
 /// the low 16 bits of the slot generation, then the slot index.
-struct SlotPollers {
+pub struct SlotPollers {
     pollers: Vec<Arc<Poller>>,
     here: fn() -> Option<Here>,
 }
@@ -583,17 +583,34 @@ const FILE_READY: u64 = u64::MAX - 3;
 /// Epoll's per-poller one-shot deadline timerfd token.
 #[cfg(target_os = "linux")]
 pub(super) const TIMER: u64 = u64::MAX - 4;
-static SHARED: Mutex<Option<Arc<SlotPollers>>> = Mutex::new(None);
+static SHARED: Mutex<std::sync::Weak<SlotPollers>> = Mutex::new(std::sync::Weak::new());
+
+impl SlotPollers {
+    /// Called by the launcher after it has reserved the sole pool.
+    pub fn publish(self: &Arc<Self>) {
+        *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(self);
+    }
+
+    pub fn unpublish(&self) {
+        let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        if std::ptr::eq(shared.as_ptr(), self) {
+            *shared = std::sync::Weak::new();
+        }
+    }
+}
+
+impl std::ops::Deref for SlotPollers {
+    type Target = [Arc<Poller>];
+    fn deref(&self) -> &Self::Target {
+        &self.pollers
+    }
+}
 /// Bits of a shared tag below the unit.
 pub const SHARED_UNIT_SHIFT: u32 = 40;
 /// Unit field reserved for poller-owned events.
 pub const RESERVED_UNIT: u32 = (1 << (64 - SHARED_UNIT_SHIFT)) - 1;
-fn share(pollers: Vec<Arc<Poller>>, here: fn() -> Option<Here>) -> io::Result<Vec<Arc<Poller>>> {
-    *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(SlotPollers {
-        pollers: pollers.clone(),
-        here,
-    }));
-    Ok(pollers)
+fn share(pollers: Vec<Arc<Poller>>, here: fn() -> Option<Here>) -> io::Result<Arc<SlotPollers>> {
+    Ok(Arc::new(SlotPollers { pollers, here }))
 }
 fn shared_tag(unit: u32, index: usize, generation: u32) -> u64 {
     assert!(unit < RESERVED_UNIT, "unit {unit} is reserved");
@@ -662,7 +679,7 @@ impl Sockets {
     /// Lazily created once per run, at its first real socket operation.
     pub fn poller(&mut self) -> io::Result<Arc<Poller>> {
         if self.poller.is_none() {
-            let slots = SHARED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let slots = SHARED.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
             if let Some(slots) = slots
                 && let Some(here) = (slots.here)()
             {

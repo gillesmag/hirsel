@@ -9,7 +9,7 @@ use hirsel_core_ids::launch::Metadata;
 use std::{
     collections::VecDeque,
     sync::{
-        Condvar, Mutex, OnceLock,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
@@ -104,15 +104,19 @@ pub trait SharedMemory: crate::extent::HeapStock + crate::fiber::stock::StackSto
 
 impl Memory {
     pub fn new(plan: super::UntiedPlan) -> Self {
+        Self::try_new(plan).unwrap_or_else(|stop| crate::run_stop::raise(stop))
+    }
+
+    pub(super) fn try_new(plan: super::UntiedPlan) -> Result<Self, crate::run_stop::Stop> {
         let stats = super::xstats_enabled();
-        Self {
+        Ok(Self {
             plan,
             stats,
             launch: OnceLock::new(),
             retention: Mutex::new(Retention::new(stats)),
             spares: (0..plan.workers)
-                .map(|_| Mutex::new(Some(UnitStack::new(plan.unit_stack_bytes))))
-                .collect(),
+                .map(|_| Ok(Mutex::new(Some(UnitStack::try_new(plan.unit_stack_bytes)?))))
+                .collect::<Result<_, crate::run_stop::Stop>>()?,
             turn_stacks: AtomicUsize::new(0),
             stackful: AtomicUsize::new(0),
             retained_used: AtomicUsize::new(0),
@@ -131,16 +135,17 @@ impl Memory {
                 trace: MemoryTrace::default(),
             }),
             ready: Condvar::new(),
-        }
+        })
     }
 
-    pub fn start(&'static self, stack_bytes: usize) -> std::io::Result<MemoryThread> {
+    pub fn start(self: &Arc<Self>, stack_bytes: usize) -> std::io::Result<MemoryThread> {
+        let memory = self.clone();
         let thread = thread::Builder::new()
             .name("hirsel-memory".into())
             .stack_size(stack_bytes)
-            .spawn(|| self.run())?;
+            .spawn(move || memory.run())?;
         Ok(MemoryThread {
-            memory: self,
+            memory: self.clone(),
             thread: Some(thread),
         })
     }
@@ -254,18 +259,20 @@ impl Memory {
     }
 
     /// A guarded stack for one turn of a Unit on worker `ix`.
-    pub(super) fn take_turn_stack(&self, ix: usize) -> UnitStack {
+    pub(super) fn take_turn_stack(&self, ix: usize) -> Result<UnitStack, crate::run_stop::Stop> {
+        let stack = self
+            .spares
+            .get(ix)
+            .and_then(|s| s.lock().unwrap().take())
+            .or_else(|| self.take(|stock| &mut stock.unit_stacks, |_| true))
+            .map_or_else(|| UnitStack::try_new(self.plan.unit_stack_bytes), Ok)?;
         self.turn_stacks.fetch_add(1, Ordering::Relaxed);
-        if let Some(stack) = self.spares.get(ix).and_then(|s| s.lock().unwrap().take()) {
-            return stack;
-        }
-        self.take(|stock| &mut stock.unit_stacks, |_| true)
-            .unwrap_or_else(|| UnitStack::new(self.plan.unit_stack_bytes))
+        Ok(stack)
     }
 
     /// A turn kept worker `ix`'s spare across its park. Map the replacement
     /// on the memory thread so the worker's next turn maps nothing.
-    pub(super) fn refill_spare(&'static self, ix: usize) {
+    pub(super) fn refill_spare(self: &Arc<Self>, ix: usize) {
         if !self
             .spares
             .get(ix)
@@ -273,14 +280,17 @@ impl Memory {
         {
             return;
         }
+        let memory = self.clone();
         self.post(move || {
-            let stack = UnitStack::new(self.plan.unit_stack_bytes);
-            let mut spare = self.spares[ix].lock().unwrap();
+            let Ok(stack) = UnitStack::try_new(memory.plan.unit_stack_bytes) else {
+                return;
+            };
+            let mut spare = memory.spares[ix].lock().unwrap();
             if spare.is_none() {
                 *spare = Some(stack);
             } else {
                 drop(spare);
-                self.put_unit_stack(stack);
+                memory.put_unit_stack(stack);
             }
         });
     }
@@ -317,7 +327,8 @@ impl Memory {
     /// The pending bounds include the disposal currently in flight.
     pub fn release(&self, bytes: usize, release: Reclaim) {
         let mut work = self.work.lock().unwrap();
-        if bytes > self.plan.reclaim_bytes - work.pending_bytes
+        if work.closing
+            || bytes > self.plan.reclaim_bytes - work.pending_bytes
             || work.pending_slots == self.plan.reclaim_slots
         {
             if self.stats || cfg!(feature = "unit-check") {
@@ -464,6 +475,7 @@ impl Memory {
             }
         }
         self.purge_stocks(false);
+        crate::task_heap::purge();
     }
 
     #[cfg(feature = "unit-check")]
@@ -501,6 +513,16 @@ impl Memory {
             work.sync_dispose_count,
             work.sync_dispose_bytes
         );
+    }
+}
+
+impl Drop for Memory {
+    fn drop(&mut self) {
+        // An external refund can finish after the reclamation thread's last purge.
+        self.purge_stocks(false);
+        for (_, release) in self.work.get_mut().unwrap().releases.drain(..) {
+            release.dispose();
+        }
     }
 }
 
@@ -553,9 +575,9 @@ impl SharedMemory for Memory {
 }
 
 impl StackStock for Memory {
-    fn take_task_stack(&self) -> Stack {
+    fn take_task_stack(&self) -> Result<Stack, crate::run_stop::Stop> {
         self.take(|stock| &mut stock.task_stacks, |_| true)
-            .unwrap_or_else(|| self.map(Stack::new))
+            .map_or_else(|| self.map(Stack::try_new), Ok)
     }
 
     fn put_task_stack(&self, stack: Stack) {
@@ -619,7 +641,7 @@ unsafe impl crate::extent::HeapStock for Memory {
 }
 
 pub struct MemoryThread {
-    memory: &'static Memory,
+    memory: Arc<Memory>,
     thread: Option<JoinHandle<()>>,
 }
 

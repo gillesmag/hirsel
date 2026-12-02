@@ -30,6 +30,10 @@ pub unsafe fn enable_pool() {
     UNTIED.store(true, Ordering::SeqCst);
 }
 
+pub(crate) fn disable_pool() {
+    UNTIED.store(false, Ordering::SeqCst);
+}
+
 /// The schedule checker excludes the pool-mode word from its memory comparisons.
 pub fn mode_address() -> usize {
     ptr::from_ref(&UNTIED).addr()

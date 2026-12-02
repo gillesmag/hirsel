@@ -652,6 +652,34 @@ impl crate::units::HostPool {
         ) + Send
         + 'static,
     ) -> std::io::Result<()> {
+        unsafe {
+            self.admit_entry_with(
+                execution,
+                config,
+                move |config| crate::process::run_pinned_root(config, entry),
+                ended,
+            )
+        }
+    }
+
+    /// Admit a contained root whose launcher supplies its runner and owns any foreign lanes.
+    ///
+    /// # Safety
+    /// The caller pins the runner's configuration operands and code until retirement, as for
+    /// `admit_entry`. The retiring callback must not wait on a worker of this pool.
+    pub unsafe fn admit_entry_with(
+        &self,
+        execution: Arc<crate::run_stop::Execution>,
+        config: crate::process::Config,
+        run: impl FnOnce(&crate::process::Config) -> Result<u8, crate::run_stop::EndReason>
+        + Send
+        + 'static,
+        ended: impl FnOnce(
+            &mut crate::run_stop::ContainedWorker,
+            Result<u8, crate::run_stop::EndReason>,
+        ) + Send
+        + 'static,
+    ) -> std::io::Result<()> {
         use crate::run_stop::EndReason;
         // The child context of a helper borrows the root's configuration. Keep the
         // configuration and the callback that closes its grants until they all retire.
@@ -688,7 +716,7 @@ impl crate::units::HostPool {
                     crate::run_stop::current_execution().expect("dispatched Unit execution");
                 let status = match domain.end_reason() {
                     Some(reason) => Err(reason),
-                    None => unsafe { crate::process::run_pinned_root(&root.config, entry) },
+                    None => run(&root.config),
                 };
                 let _ = root.result.set(status);
             }),

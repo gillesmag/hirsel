@@ -53,7 +53,7 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
     assert_eq!(plan.retained_bytes, 4 * MIB);
     run(plan, || {
         let memory = &super::super::pool().memory;
-        let stack = memory.take_task_stack();
+        let stack = memory.take_task_stack().unwrap();
         #[inline(never)]
         fn grow(frames: usize) {
             let mut frame = [0u8; 16 * 1024];
@@ -279,7 +279,7 @@ fn reclamation_budget_prioritizes_maps_without_starvation() {
     let mut plan = plan();
     plan.reclaim_bytes = 4 * MIB;
     plan.reclaim_slots = 4;
-    let memory: &'static Memory = Box::leak(Box::new(Memory::new(plan)));
+    let memory = std::sync::Arc::new(Memory::new(plan));
     let order = std::sync::Arc::new(Mutex::new(Vec::<u8>::new()));
     // Pre-fill reclamation queue to full budget BEFORE starting memory thread.
     for _ in 0..4 {

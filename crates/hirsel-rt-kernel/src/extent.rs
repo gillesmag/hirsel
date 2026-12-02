@@ -19,12 +19,12 @@ pub unsafe trait HeapStock: Sync {
     fn map_range(&self, granules: usize, align: usize, prefix: usize) -> Option<Mapping>;
 }
 
-static STOCK: std::sync::OnceLock<fn() -> Option<&'static dyn HeapStock>> =
+static STOCK: std::sync::OnceLock<fn() -> Option<std::sync::Arc<dyn HeapStock>>> =
     std::sync::OnceLock::new();
-pub fn install_stock(lookup: fn() -> Option<&'static dyn HeapStock>) {
+pub fn install_stock(lookup: fn() -> Option<std::sync::Arc<dyn HeapStock>>) {
     let _ = STOCK.set(lookup);
 }
-pub fn stock() -> Option<&'static dyn HeapStock> {
+pub fn stock() -> Option<std::sync::Arc<dyn HeapStock>> {
     crate::unit::untied()
         .then(|| STOCK.get().unwrap()())
         .flatten()
@@ -61,13 +61,13 @@ pub fn allocate_slab(shard: usize) -> (Slab, NonNull<u8>) {
     if let Err(stop) = crate::worker_fault::room(crate::worker_fault::RUNTIME_ROOM) {
         crate::run_stop::raise(stop);
     }
-    let memory = stock();
+    let stock = stock();
+    let memory = stock.as_deref();
     let slab = memory
         .and_then(|memory| memory.take_slab())
-        .unwrap_or_else(|| {
-            Slab::claim(shard, |count| map_for_unit(memory, count, SLAB, 0))
-                .unwrap_or_else(|_| host_memory())
-        });
+        .or_else(|| Slab::claim(shard, |count| map_for_unit(memory, count, SLAB, 0)).ok());
+    drop(stock);
+    let slab = slab.unwrap_or_else(host_memory);
     let start = slab.start();
     (slab, start)
 }
@@ -117,7 +117,8 @@ impl Extent {
         let total = bytes.checked_add(prefix).unwrap_or_else(host_memory);
         let granules = total.div_ceil(SLAB);
         let align = align.max(SLAB);
-        let memory = stock();
+        let stock = stock();
+        let memory = stock.as_deref();
         if let Some(extent) = memory.and_then(|memory| memory.take_page(granules, align, prefix)) {
             extent.born.set(0);
             extent.grown.set(false);
@@ -127,8 +128,9 @@ impl Extent {
         }
         let span = Span::claim(shard, granules, align, prefix, |count| {
             map_for_unit(memory, count, align, prefix)
-        })
-        .unwrap_or_else(|_| host_memory());
+        });
+        drop(stock);
+        let span = span.unwrap_or_else(|_| host_memory());
         // SAFETY: the returned extent covers the requested payload and its prefix.
         let payload = unsafe { span.base().add(prefix) };
         let extent = Self {

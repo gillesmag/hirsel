@@ -5,6 +5,18 @@ use super::{
 
 /// How long an idle worker spins before it parks.
 const IDLE_SPIN_NS: u64 = 5_000;
+static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct Installation;
+
+impl Drop for Installation {
+    fn drop(&mut self) {
+        crate::unit::disable_pool();
+        let pool = POOL.lock().unwrap().take().unwrap();
+        pool.pollers.unpublish();
+        NEXT_GENERATION.store(pool.units.next_generation(), Ordering::Release);
+    }
+}
 
 /// Resolve the worker pool count: an explicit `build.workers` count is used
 /// as given; zero (omitted) derives `max(1, C - P)` from the CPUs this
@@ -37,14 +49,13 @@ pub fn launch(
     }
 }
 
-// Creating slot pollers publishes the process's network registry. Reserve the
-// one pool before that step so a refused second host cannot replace a live one.
+// Serialize startup, foreign reservations, and retirement of the current pool.
 fn reserve_pool() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let reservation = START
         .try_lock()
         .map_err(|_| "untied pool already starting or installed")?;
-    if POOL.get().is_some() {
+    if installed_pool().is_some() {
         return Err("untied pool already installed".into());
     }
     Ok(reservation)
@@ -61,7 +72,7 @@ fn try_launch(
     }
     let _reservation = reserve_pool()?;
     let (plan, pollers) = prepare_pool(k, w, root_limit, None)?;
-    launch_planned(plan, pollers, run, IDLE_SPIN_NS)
+    launch_with_initial_lane(plan, pollers, run, IDLE_SPIN_NS, None)
 }
 
 pub fn launch_foreign(
@@ -103,7 +114,7 @@ fn prepare_pool(
     w: usize,
     root_limit: u64,
     foreign: Option<&crate::foreign::Plan<'_>>,
-) -> Result<(UntiedPlan, Vec<Arc<hirsel_core_net::Poller>>), String> {
+) -> Result<(UntiedPlan, Arc<hirsel_core_net::SlotPollers>), String> {
     let host = HostEnvelope::observe().map_err(|e| format!("untied host envelope: {e}"))?;
     let choice = ReactorChoice::configured().map_err(|e| e.to_string())?;
     let reservation = foreign
@@ -133,16 +144,17 @@ fn prepare_pool(
 
 pub fn launch_planned(
     plan: UntiedPlan,
-    pollers: Vec<Arc<hirsel_core_net::Poller>>,
+    pollers: Arc<hirsel_core_net::SlotPollers>,
     run: &(dyn Fn() -> u8 + Sync),
     spin_ns: u64,
 ) -> Result<u8, String> {
+    let _reservation = reserve_pool()?;
     launch_with_initial_lane(plan, pollers, run, spin_ns, None)
 }
 
 fn launch_with_initial_lane(
     plan: UntiedPlan,
-    pollers: Vec<Arc<hirsel_core_net::Poller>>,
+    pollers: Arc<hirsel_core_net::SlotPollers>,
     run: &(dyn Fn() -> u8 + Sync),
     spin_ns: u64,
     foreign: Option<&Arc<crate::foreign::Run>>,
@@ -168,23 +180,26 @@ fn launch_with_initial_lane(
 
 pub fn launch_executions(
     plan: UntiedPlan,
-    pollers: Vec<Arc<hirsel_core_net::Poller>>,
+    pollers: Arc<hirsel_core_net::SlotPollers>,
     roots: &[&crate::run_stop::Execution],
     spin_ns: u64,
 ) -> Result<(), String> {
+    let _reservation = reserve_pool()?;
     with_workers(plan, pollers, roots, spin_ns, || ())
 }
 
 fn with_workers<R>(
     plan: UntiedPlan,
-    pollers: Vec<Arc<hirsel_core_net::Poller>>,
+    pollers: Arc<hirsel_core_net::SlotPollers>,
     roots: &[&crate::run_stop::Execution],
     spin_ns: u64,
     body: impl FnOnce() -> R,
 ) -> Result<R, String> {
+    crate::fiber::arm_embedded().map_err(|e| crate::run_stop::Stop::from(e).name().to_owned())?;
     let (k, w) = (plan.initial_units, plan.workers);
     assert_eq!(roots.len(), k);
-    install_pool(new_pool(plan, pollers, spin_ns))?;
+    install_pool(new_pool(plan, pollers, spin_ns)?)?;
+    let _installation = Installation;
     LIVE.store(k, Ordering::SeqCst);
     let p = pool();
     let memory_thread = p
@@ -192,23 +207,37 @@ fn with_workers<R>(
         .start(p.plan.memory_stack_bytes)
         .map_err(|error| format!("untied memory thread: {error}"))?;
     let start = (std::sync::Mutex::new(None), std::sync::Condvar::new());
+    let p = &*p;
     let output = std::thread::scope(|scope| {
         let (ready, changed) = &start;
+        let (started, workers) = std::sync::mpsc::channel();
         let result = (0..w).try_for_each(|ix| {
+            let started = started.clone();
             std::thread::Builder::new()
                 .name(format!("hirsel-w{ix}"))
                 .stack_size(p.plan.worker_stack_bytes)
                 .spawn_scoped(scope, move || {
+                    let alternate = crate::fiber::Alternate::install();
+                    let _ = started.send(
+                        alternate
+                            .as_ref()
+                            .map(|_| ())
+                            .map_err(|s| s.name().to_owned()),
+                    );
                     let go = changed
                         .wait_while(ready.lock().unwrap(), |go| go.is_none())
                         .unwrap()
                         .unwrap();
                     if go {
+                        let _alternate = alternate.unwrap();
                         worker_main(p, ix);
                     }
                 })
                 .map(drop)
+                .map_err(|error| error.to_string())
         });
+        drop(started);
+        let result = result.and_then(|()| workers.into_iter().take(w).collect::<Result<(), _>>());
         // Start no program work until every worker exists.
         if result.is_ok() {
             // SAFETY: every required worker and the memory thread have started.
@@ -222,6 +251,7 @@ fn with_workers<R>(
         result.map(|()| body())
     })
     .map_err(|error| format!("workers ({w} requested): {error}"))?;
+    p.helpers.shutdown();
     drop(memory_thread);
     // Every recording block is in its file before the run reports.
     #[cfg(feature = "record")]
@@ -246,6 +276,44 @@ impl HostPool {
     ) -> Result<R, String> {
         let _reservation = reserve_pool()?;
         let (plan, pollers) = prepare_pool(0, workers, root_limit, None)?;
+        Self::serve(plan, pollers, serve)
+    }
+
+    pub fn embedded<R>(
+        root_limit: u64,
+        foreign: Option<&crate::foreign::Plan<'_>>,
+        serve: impl FnOnce(&Self, Option<Arc<crate::foreign::Run>>) -> R,
+    ) -> Result<R, String> {
+        let _reservation = reserve_pool()?;
+        hirsel_core_net::set_embedded_diagnostics();
+        let host = HostEnvelope::observe().map_err(|e| e.to_string())?;
+        let reservation = foreign
+            .map(|plan| plan.reservation(host))
+            .transpose()
+            .map_err(|e| format!("foreign helpers: {e}"))?
+            .unwrap_or_default();
+        let plan = UntiedPlan::with_foreign(
+            0,
+            1,
+            root_limit,
+            host,
+            ReactorChoice::Readiness,
+            reservation,
+        )?;
+        let pollers = hirsel_core_net::slot_readiness_pollers(plan.workers, here)
+            .map_err(|e| e.to_string())?;
+        let native = foreign
+            .map(|plan| plan.start_reserved().map(Arc::new))
+            .transpose()
+            .map_err(|e| format!("foreign helpers: {e}"))?;
+        Self::serve(plan, pollers, |pool| serve(pool, native))
+    }
+
+    fn serve<R>(
+        plan: UntiedPlan,
+        pollers: Arc<hirsel_core_net::SlotPollers>,
+        serve: impl FnOnce(&Self) -> R,
+    ) -> Result<R, String> {
         with_workers(plan, pollers, &[], IDLE_SPIN_NS, || {
             pool().units.open_admission();
             let host = Self { _private: () };
@@ -262,26 +330,47 @@ impl Drop for HostPool {
 
 pub(super) fn new_pool(
     plan: UntiedPlan,
-    pollers: Vec<Arc<hirsel_core_net::Poller>>,
+    pollers: Arc<hirsel_core_net::SlotPollers>,
     spin_ns: u64,
-) -> Pool {
+) -> Result<Pool, String> {
     let w = plan.workers;
     let uring = pollers[0].reactor().completes_files();
-    Pool {
+    let generation =
+        u32::try_from(NEXT_GENERATION.load(Ordering::Acquire)).map_err(|_| "UnitIdSpace")?;
+    Ok(Pool {
         w,
         work: WorkQueues::new(w),
         plan,
-        units: UnitDirectory::new(plan.initial_units, plan.max_units, plan.logical_units_hint),
+        units: UnitDirectory::new(
+            plan.initial_units,
+            plan.max_units,
+            plan.logical_units_hint,
+            generation,
+        ),
         helpers: Helpers::default(),
-        memory: Memory::new(plan),
+        memory: Arc::new(Memory::try_new(plan).map_err(|s| s.name().to_owned())?),
         searching: AtomicUsize::new(0),
         idle: Mutex::new(Vec::with_capacity(w)),
         nsleep: AtomicUsize::new(0),
         handed: (0..w).map(|_| AtomicBool::new(false)).collect(),
         uring,
-        slots: pollers.into_iter().map(Slot::new).collect(),
+        slots: pollers.iter().cloned().map(Slot::new).collect(),
+        pollers,
         net_used: AtomicBool::new(false),
         stop: AtomicBool::new(false),
         spin_ns,
+    })
+}
+
+pub(super) fn worker_main(p: &Pool, ix: usize) {
+    #[cfg(feature = "prof")]
+    let _worker_profile = crate::prof::Worker::enter();
+    memory::warm_arena();
+    run_slot(p, ix);
+    if p.slots[ix].poller.drain_files().is_err() {
+        std::process::abort();
     }
+    report::flush_worker();
+    #[cfg(feature = "testing")]
+    observe::flush();
 }

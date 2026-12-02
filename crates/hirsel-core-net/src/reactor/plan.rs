@@ -322,7 +322,7 @@ pub fn slot_pollers(
     workers: usize,
     plan: ReactorPlan,
     here: fn() -> Option<Here>,
-) -> io::Result<Vec<Arc<Poller>>> {
+) -> io::Result<Arc<super::SlotPollers>> {
     let plan = configured_plan(plan)?;
     let reactor = reactor_with(plan)?;
     share(
@@ -341,8 +341,8 @@ pub fn slot_pollers(
 pub fn slot_readiness_pollers(
     workers: usize,
     here: fn() -> Option<Here>,
-) -> io::Result<Vec<Arc<Poller>>> {
-    let plan = configured_plan(ReactorPlan::readiness())?;
+) -> io::Result<Arc<super::SlotPollers>> {
+    let plan = ReactorPlan::readiness();
     share(
         (0..workers)
             .map(|_| Poller::new_readiness_with(plan))

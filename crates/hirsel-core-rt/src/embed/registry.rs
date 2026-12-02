@@ -25,7 +25,7 @@ impl AdmissionBarrier {
         AdmissionGuard(self.clone())
     }
 
-    fn drain(&self) {
+    pub(super) fn drain(&self) {
         drop(
             self.drained
                 .wait_while(self.active.lock().unwrap(), |count| *count != 0)

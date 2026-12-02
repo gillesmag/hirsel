@@ -5,11 +5,11 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub(super) fn current_file_poller() -> Option<&'static hirsel_core_net::Poller> {
-    (in_unit() && pool().uring).then(|| pool().slots[worker_ix()].poller.as_ref())
+pub(super) fn current_file_poller() -> Option<std::sync::Arc<hirsel_core_net::Poller>> {
+    (in_unit() && pool().uring).then(|| pool().slots[worker_ix()].poller.clone())
 }
 
-pub fn file_poller() -> Option<&'static hirsel_core_net::Poller> {
+pub fn file_poller() -> Option<std::sync::Arc<hirsel_core_net::Poller>> {
     if untied() {
         (pool_hooks().file_poller)()
     } else {

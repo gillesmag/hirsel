@@ -255,7 +255,7 @@ impl Page {
                 _ => unreachable!("only slabs are disposed here"),
             }
         } else if let Some(memory) = crate::extent::stock() {
-            page.backing.return_to(memory);
+            page.backing.return_to(memory.as_ref());
         } else {
             drop(page.backing);
         }

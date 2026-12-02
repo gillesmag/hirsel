@@ -38,11 +38,13 @@ pub use host_calls::{HostCall, off_slot};
 pub mod launch;
 #[path = "units_ledger.rs"]
 pub mod ledger;
+use launch::worker_main;
 pub use launch::{HostPool, launch, resolve_workers};
 #[path = "units_plan.rs"]
 pub mod plan;
 pub use crate::unit::untied;
-pub use hooks::{Stock, install_pool, pool_hooks};
+use hooks::{POOL, installed_pool};
+pub use hooks::{Stock, install_pool, memory, pool, pool_hooks};
 use plan::UntiedPlan;
 #[path = "units_reply.rs"]
 pub mod reply;
@@ -312,7 +314,7 @@ impl crate::unit::ledger::PortHeader for Unit {
 }
 
 fn unit_ref(id: u32) -> Option<UnitPin> {
-    POOL.get()?.units.get(id)
+    installed_pool()?.units.get(id)
 }
 
 thread_local! {
@@ -336,7 +338,8 @@ pub struct Pool {
     plan: UntiedPlan,
     pub units: UnitDirectory,
     pub helpers: Helpers,
-    pub memory: Memory,
+    pub memory: Arc<Memory>,
+    pollers: Arc<hirsel_core_net::SlotPollers>,
     searching: AtomicUsize,
     /// Parked workers, most recent last, and their count for a lock-free check.
     idle: Mutex<Vec<usize>>,
@@ -392,23 +395,10 @@ impl Slot {
         }
     }
 }
-pub static POOL: OnceLock<Pool> = OnceLock::new();
 /// Units admitted and not yet ended. The initial units count from the
 /// start; any later unit is admitted with `admit`. Reaching zero is the
 /// decision to stop and is final: `admit` refuses from zero.
 pub static LIVE: AtomicUsize = AtomicUsize::new(0);
-pub fn pool() -> &'static Pool {
-    POOL.get().unwrap()
-}
-pub fn memory() -> Option<&'static dyn SharedMemory> {
-    untied().then(|| (pool_hooks().memory)()).flatten()
-}
-
-fn pool_memory() -> Option<&'static dyn SharedMemory> {
-    let p = pool();
-    (!p.stop.load(Ordering::Acquire)).then_some(&p.memory as &dyn SharedMemory)
-}
-
 pub fn now() -> u64 {
     sync::monotonic_ns()
 }
@@ -416,13 +406,13 @@ pub fn now() -> u64 {
 /// Start a turn of `u` on a stock stack.
 /// # Safety
 /// `u` is dequeued by worker `ix` and no turn of it is on a stack.
-unsafe fn start_turn(p: &'static Pool, ix: usize, u: &Unit) -> UnitStack {
-    let stack = p.memory.take_turn_stack(ix);
+unsafe fn start_turn(p: &Pool, ix: usize, u: &Unit) -> Result<UnitStack, crate::run_stop::Stop> {
+    let stack = p.memory.take_turn_stack(ix)?;
     // SAFETY: by the contract; the stock stack is idle and this worker's.
     unsafe {
         *stack.saved_sp() = stack.prepare_frame(unit_entry, (u as *const Unit).cast_mut().cast());
         u.sanitizer.reset();
-        stack
+        Ok(stack)
     }
 }
 
@@ -559,11 +549,13 @@ fn work_waiting(p: &Pool, ix: usize) -> bool {
 /// Spin only while a peer can make progress on another worker. Check work
 /// on every iteration, including the private slot that queued excludes.
 pub(crate) fn spin_connection(key: UnitKey, mut ready: impl FnMut() -> bool) -> bool {
-    let Some(peer) = unit_ref(key.slot()) else {
+    let Some(p) = installed_pool() else {
+        return false;
+    };
+    let Some(peer) = p.units.get(key.slot()) else {
         return false;
     };
     let running = || matches!(peer.state().load(Ordering::Relaxed), RUNNING | NOTIFIED);
-    let p = pool();
     if p.w == 1 || peer.key() != key || !running() || ptr::eq(&*peer, cur()) {
         return false;
     }
@@ -572,7 +564,7 @@ pub(crate) fn spin_connection(key: UnitKey, mut ready: impl FnMut() -> bool) -> 
         return false;
     }
     for _ in 0..CONNECTION_SPINS {
-        if work_waiting(p, ix) || !running() {
+        if work_waiting(&p, ix) || !running() {
             break;
         }
         if ready() {
@@ -615,7 +607,7 @@ fn yield_unit_if_needed() {
             // This sender cannot leave its stack. A private helper would be
             // inaccessible to another worker until the sender next parks.
             p.work.share_private(ix);
-            notify_worker(p, 0);
+            notify_worker(&p, 0);
             return;
         }
         u.active_turn().stackful.set(true);
@@ -651,17 +643,18 @@ fn mark_ready(u: &Unit) -> bool {
 // The caller holds the current occupant live, e.g. under timer or directory custody.
 pub fn wake(u: &Unit) {
     if mark_ready(u) {
-        enqueue(pool(), u);
+        enqueue(&pool(), u);
     }
 }
 
 fn wake_unit(key: UnitKey) {
     // A reused slot holds a later generation, which a stale key must not wake.
-    if let Some(u) = unit_ref(key.slot())
+    if let Some(p) = installed_pool()
+        && let Some(u) = p.units.get(key.slot())
         && u.key() == key
         && mark_ready(&u)
     {
-        enqueue(pool(), &u);
+        enqueue(&p, &u);
     }
 }
 
@@ -790,7 +783,7 @@ fn has_poll_sources(p: &Pool, ix: usize) -> bool {
 }
 
 /// Run one queued unit until it parks, yields or ends.
-unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u8) {
+unsafe fn run_unit(p: &Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u8) {
     // SAFETY: the dequeued record is live; this worker alone dequeued it.
     unsafe {
         let u = &*up.0;
@@ -815,9 +808,18 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
             std::process::abort();
         }
         let (stack, job, stackful) = match u.take_dispatch() {
-            Dispatch::Root => (start_turn(p, ix, u), None, false),
-            Dispatch::Job(job) => (start_turn(p, ix, u), Some(job), false),
             Dispatch::Suspended(stack) => (stack, None, true),
+            dispatch => match start_turn(p, ix, u) {
+                Ok(stack) => (stack, dispatch.into_job(), false),
+                Err(stop) => {
+                    crate::run_stop::record(stop);
+                    drop(dispatch);
+                    u.wake().inside.store(false, Ordering::Release);
+                    drop(_execution);
+                    retire(p, up);
+                    return;
+                }
+            },
         };
         bump_host(S_RESUMES);
         #[cfg(feature = "testing")]
@@ -883,10 +885,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                     // foreign publisher still pins the retired inbox.
                     drop(std::mem::take(&mut *ext.local.get()));
                 }
-                u.state().store(DONE, Ordering::SeqCst);
-                if p.units.retire(up) {
-                    host_calls::stop_pool(p);
-                }
+                retire(p, up);
             }
             After::Yield => {
                 #[cfg(feature = "testing")]
@@ -918,13 +917,20 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
     }
 }
 
+unsafe fn retire(p: &Pool, up: UnitPointer<Unit>) {
+    unsafe { &*up.0 }.state().store(DONE, Ordering::SeqCst);
+    if p.units.retire(up) {
+        host_calls::stop_pool(p);
+    }
+}
+
 fn pool_done(p: &Pool) -> bool {
     crate::run_stop::is_ended()
         || (p.stop.load(Ordering::SeqCst) && p.work.queued(Ordering::SeqCst) == 0)
 }
 
 /// Run slot `ix` on this thread until the pool stops.
-fn run_slot(p: &'static Pool, ix: usize) {
+fn run_slot(p: &Pool, ix: usize) {
     WORKER_IX.set(ix);
     let mut host: *mut u8 = std::ptr::null_mut();
     // A wake handed this worker the search role (already counted).
@@ -982,19 +988,4 @@ fn run_slot(p: &'static Pool, ix: usize) {
         crate::code::worker_park();
         handed = park_slot(p, ix);
     }
-}
-
-fn worker_main(p: &'static Pool, ix: usize) {
-    #[cfg(feature = "prof")]
-    let _worker_profile = crate::prof::Worker::enter();
-    crate::fiber::arm();
-    let _alt = crate::fiber::Alternate::install().unwrap_or_else(|s| crate::run_stop::raise(s));
-    memory::warm_arena();
-    run_slot(p, ix);
-    if p.slots[ix].poller.drain_files().is_err() {
-        std::process::abort();
-    }
-    report::flush_worker();
-    #[cfg(feature = "testing")]
-    observe::flush();
 }

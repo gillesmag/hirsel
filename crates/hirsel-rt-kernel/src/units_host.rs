@@ -1,5 +1,5 @@
 //! Blocking calls leave their unit on a Reply while the call runs on a host thread.
-use super::{POOL, Pool, Reply, in_unit, pool, pool_hooks, untied, wake_slot, xstats_enabled};
+use super::{Pool, Reply, in_unit, pool, pool_hooks, untied, wake_slot, xstats_enabled};
 use std::{
     collections::VecDeque,
     io,
@@ -53,9 +53,16 @@ pub struct State {
     pub peak_live: usize,
     pub peak_queued: usize,
     spawn_deferred: u64,
+    closing: bool,
+    threads: Vec<thread::JoinHandle<()>>,
 }
 
 impl State {
+    fn keep(&mut self, thread: thread::JoinHandle<()>) {
+        self.threads.retain(|handle| !handle.is_finished());
+        self.threads.push(thread);
+    }
+
     fn live(&self) -> usize {
         self.lanes[0].live + self.lanes[1].live + self.peers + self.idle_peers
     }
@@ -85,7 +92,7 @@ pub struct Helpers {
 
 impl Helpers {
     fn try_enqueue(
-        p: &'static Pool,
+        p: &std::sync::Arc<Pool>,
         class: HostCall,
         job: HostJob,
     ) -> Result<(), crate::run_stop::Stop> {
@@ -110,14 +117,16 @@ impl Helpers {
             }
             s.peers += 1;
             s.update_peaks();
-            thread::Builder::new()
+            let owner = p.clone();
+            let handle = thread::Builder::new()
                 .name("hirsel-peer".into())
                 .stack_size(stack)
-                .spawn(move || Self::peer(p, job))
+                .spawn(move || Self::peer(&owner, job))
                 .map_err(|_| {
                     s.peers -= 1;
                     crate::run_stop::Stop::from_static(b"HostThreads")
                 })?;
+            s.keep(handle);
             return Ok(());
         }
 
@@ -141,13 +150,15 @@ impl Helpers {
             return Err(crate::run_stop::Stop::from_static(b"HostThreads"));
         }
         if lane.jobs.len() > lane.idle && lane.live < lane_cap && headroom {
+            let owner = p.clone();
             match thread::Builder::new()
                 .name("hirsel-host".into())
                 .stack_size(stack)
-                .spawn(move || Self::run(p, which))
+                .spawn(move || Self::run(&owner, which))
             {
-                Ok(_) => {
+                Ok(handle) => {
                     lane.live += 1;
+                    s.keep(handle);
                     s.update_peaks();
                 }
                 Err(error) if lane.live > 0 && transient(&error) => {
@@ -163,12 +174,6 @@ impl Helpers {
         }
         pool.ready[which].notify_one();
         Ok(())
-    }
-
-    fn enqueue(p: &'static Pool, class: HostCall, job: HostJob) {
-        if let Err(stop) = Self::try_enqueue(p, class, job) {
-            crate::run_stop::raise(stop);
-        }
     }
 
     /// A peer serves calls until it idles out. The only idle peer stays, so
@@ -188,7 +193,7 @@ impl Helpers {
             };
             let (mut s, _) = pool
                 .peer_ready
-                .wait_timeout_while(s, wait, |s| s.peer_jobs.is_empty())
+                .wait_timeout_while(s, wait, |s| !s.closing && s.peer_jobs.is_empty())
                 .unwrap();
             // The caller that handed over a call already counted this peer busy.
             match s.peer_jobs.pop_front() {
@@ -212,13 +217,15 @@ impl Helpers {
                 s = pool.state.lock().unwrap();
                 continue;
             }
-            if s.lanes.iter().map(|lane| lane.idle).sum::<usize>() >= p.plan.kept_host_threads {
+            if s.closing
+                || s.lanes.iter().map(|lane| lane.idle).sum::<usize>() >= p.plan.kept_host_threads
+            {
                 break;
             }
             s.lanes[which].idle += 1;
             let (next, waited) = pool.ready[which]
                 .wait_timeout_while(s, Duration::from_millis(p.plan.host_idle_ms), |s| {
-                    s.lanes[which].jobs.is_empty()
+                    !s.closing && s.lanes[which].jobs.is_empty()
                 })
                 .unwrap();
             s = next;
@@ -228,6 +235,21 @@ impl Helpers {
             }
         }
         s.lanes[which].live -= 1;
+    }
+
+    pub(super) fn shutdown(&self) {
+        let threads = {
+            let mut state = self.state.lock().unwrap();
+            state.closing = true;
+            for lane in &self.ready {
+                lane.notify_all();
+            }
+            self.peer_ready.notify_all();
+            std::mem::take(&mut state.threads)
+        };
+        for thread in threads {
+            thread.join().unwrap();
+        }
     }
 
     pub fn report(&self) -> (usize, usize, u64) {
@@ -259,19 +281,22 @@ pub(super) fn run_off_slot(class: HostCall, call: &mut (dyn FnMut() + Send)) -> 
     // while it waits, and the host thread never touches them after completion.
     let call: *mut (dyn FnMut() + Send + 'static) =
         unsafe { std::mem::transmute(call as *mut (dyn FnMut() + Send + '_)) };
-    Helpers::enqueue(
-        pool(),
+    let issued = Helpers::try_enqueue(
+        &pool(),
         class,
         HostJob {
             call,
             reply: &reply,
         },
     );
+    if let Err(stop) = issued {
+        crate::run_stop::raise(stop);
+    }
     reply.wait();
     true
 }
 
-pub(super) fn stop_pool(p: &'static Pool) {
+pub(super) fn stop_pool(p: &Pool) {
     if !p.stop.swap(true, Ordering::SeqCst) {
         for w in std::mem::take(&mut *p.idle.lock().unwrap()) {
             p.nsleep.fetch_sub(1, Ordering::SeqCst);
@@ -281,7 +306,7 @@ pub(super) fn stop_pool(p: &'static Pool) {
 }
 
 pub(super) fn wake_execution(end: &crate::run_stop::RunEnd) {
-    if let Some(p) = POOL.get() {
+    if let Some(p) = super::installed_pool() {
         p.units.wake_execution(end);
     }
 }

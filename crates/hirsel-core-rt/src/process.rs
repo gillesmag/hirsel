@@ -467,21 +467,17 @@ unsafe fn run_config_contained(
     unsafe { run_config_inner(config, entry, run_plain) }
 }
 
-/// Contained (embedded) entry with checked foreign support (`waits` helper pool).
-///
-/// # Safety
-/// Caller pinned `config`, `entry`, and entered `ExecutionScope`.
+/// The supervisor pins the foreign lanes and the root configuration through last-Unit retirement.
 #[cfg(not(feature = "standalone"))]
-pub(crate) unsafe fn run_config_contained_with_foreign(
+pub(crate) unsafe fn run_embedded_root(
     config: &Config,
     entry: Entry,
-    waits: bool,
-    pins: &[u8],
+    foreign: Option<&hirsel_rt_kernel::foreign::Run>,
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
-    // SAFETY: caller pinned config, entry, and entered ExecutionScope.
     unsafe {
-        run_config_inner(config, entry, |context, main| {
-            with_foreign(context, main, waits, pins)
+        run_prepared_config(config, entry, |context, main| match foreign {
+            Some(foreign) => Ok(enter_foreign(context, main, foreign)),
+            None => run_plain(context, main),
         })
     }
 }

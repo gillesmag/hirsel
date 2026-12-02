@@ -1100,7 +1100,7 @@ pub fn run_one(case: &Case, seed: u64, out: &str, exiting: fn(i32)) -> ! {
         super::plan::ReactorChoice::Readiness,
     )
     .unwrap();
-    install_pool(super::launch::new_pool(plan, pollers, 5_000)).unwrap();
+    install_pool(super::launch::new_pool(plan, pollers, 5_000).unwrap()).unwrap();
     pool().net_used.store(true, Ordering::Relaxed);
     static BODY: std::sync::OnceLock<fn(u32) -> u8> = std::sync::OnceLock::new();
     let _ = BODY.set(case.body);
@@ -1155,8 +1155,7 @@ pub fn run_one(case: &Case, seed: u64, out: &str, exiting: fn(i32)) -> ! {
         .push((addr(&USTATS), addr(&USTATS) + size_of_val(&USTATS)));
     let mode = crate::unit::mode_address();
     st.quiet.push((mode, mode + 1));
-    let base_threads = w + case.producers.len();
-    let nthreads = base_threads;
+    let nthreads = w + case.producers.len();
     for i in 0..nthreads {
         let (name, producer) = if i < w {
             (format!("w{i}"), false)
@@ -1201,9 +1200,7 @@ pub fn run_one(case: &Case, seed: u64, out: &str, exiting: fn(i32)) -> ! {
     seam::SCHED_ON.store(true, Ordering::SeqCst);
     let mut handles = Vec::new();
     for i in 0..nthreads {
-        let producer = (w..base_threads)
-            .contains(&i)
-            .then(|| case.producers[i - w].1);
+        let producer = i.checked_sub(w).map(|index| case.producers[index].1);
         let h = std::thread::Builder::new()
             .name(format!("check-{i}"))
             .stack_size(1 << 20)
@@ -1215,7 +1212,9 @@ pub fn run_one(case: &Case, seed: u64, out: &str, exiting: fn(i32)) -> ! {
                 if let Some(f) = producer {
                     f();
                 } else {
-                    worker_main(pool(), i);
+                    crate::fiber::arm();
+                    let _alternate = crate::fiber::Alternate::install().unwrap();
+                    worker_main(&pool(), i);
                 }
                 let mut st = lock();
                 st.threads[i].wait = Wait::Done;

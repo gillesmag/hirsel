@@ -155,7 +155,7 @@ pub fn push_arrival(u: &Unit, id: u64, flags: Ready) {
 pub(super) fn take_ready(each: &mut dyn FnMut(u64, Ready)) {
     let (p, ix) = (pool(), worker_ix());
     if ix < p.w {
-        check_slot(p, ix);
+        check_slot(&p, ix);
     }
     // SAFETY: called by the running unit's scheduler.
     let u = unsafe { &*cur() };

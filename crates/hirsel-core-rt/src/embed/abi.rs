@@ -376,6 +376,7 @@ unsafe fn start(
                         reason: Some(reason.into()),
                     });
                     g.transport.shutdown_and_join();
+                    g.barrier.drain();
                 }
             }));
         Ok(generation)

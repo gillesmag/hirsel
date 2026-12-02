@@ -3,6 +3,9 @@
 #include "pipe_peer.h"
 
 #include <assert.h>
+#include <dirent.h>
+#include <errno.h>
+#include <stdatomic.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -29,6 +32,35 @@ _Noreturn void __wrap__exit(int status) {
     if (host_pid && getpid() != host_pid) __real__exit(status);
     fprintf(stderr, "archive called _exit(%d)\n", status);
     abort();
+}
+
+/* Refuse the slot worker after the coordinator and memory thread have started. */
+static _Atomic unsigned creations;
+static _Atomic unsigned refuse_creation;
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                          void *(*entry)(void *), void *arg) {
+    unsigned number = atomic_fetch_add(&creations, 1) + 1;
+    if (number == atomic_load(&refuse_creation)) return EAGAIN;
+    return __real_pthread_create(thread, attr, entry, arg);
+}
+
+static unsigned entries(const char *path) {
+    DIR *dir = opendir(path);
+    assert(dir);
+    unsigned count = 0;
+    for (struct dirent *entry; (entry = readdir(dir));)
+        if (entry->d_name[0] != '.') ++count;
+    assert(closedir(dir) == 0);
+    return count;
+}
+
+static void check_retired(unsigned threads, unsigned descriptors) {
+    /* Linux may still list the exiting task briefly after pthread_join. */
+    for (unsigned i = 0; i < 1000 && entries("/proc/self/task") != threads; ++i)
+        nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
+    assert(entries("/proc/self/task") == threads);
+    assert(entries("/proc/self/fd") == descriptors);
 }
 
 extern uint64_t adjacent_value(void);
@@ -78,6 +110,14 @@ int main(int argc, char **argv) {
         .store_dir = text(argv[2]),
     };
     hirsel_runtime rt;
+    unsigned threads = entries("/proc/self/task");
+    unsigned descriptors = entries("/proc/self/fd");
+    if (!strcmp(argv[4], "call")) {
+        atomic_store(&refuse_creation, atomic_load(&creations) + 3);
+        assert(hirsel_embed_v3_start(&config, &rt, &report) == HIRSEL_REFUSED);
+        assert(rt.generation == 0 && strstr(end_reason, "workers (1 requested)"));
+        check_retired(threads, descriptors);
+    }
     hirsel_status status = hirsel_embed_v3_start(&config, &rt, &report);
     if (!strcmp(argv[4], "refused")) {
         assert(status == HIRSEL_REFUSED && rt.generation == 0);
@@ -93,11 +133,17 @@ int main(int argc, char **argv) {
     }
     pipe_peer peer;
     peer_open(&peer,rt,fp);
-    assert(fclose(fp)==0);
     const uint8_t put[] = {7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     peer_call(&peer,0,1,(hirsel_bytes){put,sizeof put},5000);
     hirsel_bytes answer=peer_outcome(&peer);
     assert(hirsel_embed_v3_stop(rt,&report)==HIRSEL_OK);
+    check_retired(threads, descriptors);
+    uint64_t first = rt.generation;
+    assert(hirsel_embed_v3_start(&config, &rt, &report) == HIRSEL_OK);
+    assert(rt.generation != first);
+    assert(hirsel_embed_v3_stop(rt, &report) == HIRSEL_OK);
+    check_retired(threads, descriptors);
+    assert(fclose(fp) == 0);
     assert(report.len==8 && word32(report.ptr)==HIRSEL_END_STOPPED);
     struct sigaction action;
     assert(sigaction(SIGPIPE, NULL, &action) == 0 && action.sa_handler == SIG_DFL);

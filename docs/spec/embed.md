@@ -147,6 +147,11 @@ The runtime runs within the host process and observes these boundaries:
   startup.
 - Its Rust code is built with `panic = "abort"`, so no unwind ever crosses the C boundary.
 
+The generation starts its Unit pool before entering the program. A startup refusal releases
+any workers and pollers already created. On stop, the runtime drains admitted host calls,
+joins its workers and helpers, and releases their pollers and cached stack mappings before
+a subsequent generation starts. An issued foreign `waits` call still has to return.
+
 **Exec in an embedded launch.** On Linux and macOS an embedded launch may hold `Exec` grants
 ([exec](exec.md)); on iOS EMB-7 refuses them. A standalone Linux run supervises its children in its
 own process (EXEC-6, EXEC-7), and to do so it changes that process's state: it becomes a child

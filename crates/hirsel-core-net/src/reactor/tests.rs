@@ -209,6 +209,7 @@ fn cross_home_release(make: fn() -> io::Result<Arc<Poller>>) -> (bool, bool, boo
     }
     let at = |slot| HERE.set(Some(Here { unit: 1, slot }));
     let pollers = share(vec![make().unwrap(), make().unwrap()], here).unwrap();
+    pollers.publish();
     let mut sockets = Sockets::default();
     let mut woken = Vec::new();
     let turn = |sockets: &mut Sockets, woken: &mut Vec<u64>| {
@@ -250,7 +251,6 @@ fn cross_home_release(make: fn() -> io::Result<Arc<Poller>>) -> (bool, bool, boo
     }
     drop(sockets);
     HERE.set(None);
-    *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     (reused, quiet, ended, woken)
 }
 

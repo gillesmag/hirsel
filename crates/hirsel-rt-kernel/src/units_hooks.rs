@@ -1,20 +1,37 @@
 //! Pool callbacks: the tied scheduler reaches the unit pool only through
 //! these, so an executable that never enables the pool keeps none of it.
 use super::host_calls::{HostCall, run_off_slot};
-use super::{
-    POOL, Pool, Ready, SharedMemory, park_unit, pool_memory, reply, wake_unit, yield_unit_if_needed,
-};
-use std::sync::OnceLock;
+use super::{Pool, Ready, SharedMemory, park_unit, reply, wake_unit, yield_unit_if_needed};
+use std::sync::{Arc, OnceLock};
+
+pub(super) static POOL: std::sync::Mutex<Option<Arc<Pool>>> = std::sync::Mutex::new(None);
+
+pub(super) fn installed_pool() -> Option<Arc<Pool>> {
+    POOL.lock().unwrap().clone()
+}
+
+pub fn pool() -> Arc<Pool> {
+    installed_pool().expect("running Unit pool")
+}
+pub fn memory() -> Option<Arc<dyn SharedMemory>> {
+    super::untied().then(|| (pool_hooks().memory)()).flatten()
+}
+
+fn pool_memory() -> Option<Arc<dyn SharedMemory>> {
+    let p = installed_pool()?;
+    (!p.stop.load(std::sync::atomic::Ordering::Acquire))
+        .then(|| p.memory.clone() as Arc<dyn SharedMemory>)
+}
 
 pub(super) struct PoolHooks {
-    pub(super) memory: fn() -> Option<&'static dyn SharedMemory>,
+    pub(super) memory: fn() -> Option<Arc<dyn SharedMemory>>,
     pub(super) heap: fn() -> std::sync::Arc<crate::task_heap::Heap>,
     pub(super) alone: fn() -> *const crate::tasks::Alone,
     pub(super) park: fn(Option<u64>),
     pub(super) maybe_yield: fn(),
     pub(super) off_slot: fn(HostCall, &mut (dyn FnMut() + Send)) -> bool,
     pub(super) take_ready: fn(&mut dyn FnMut(u64, Ready)),
-    pub(super) file_poller: fn() -> Option<&'static hirsel_core_net::Poller>,
+    pub(super) file_poller: fn() -> Option<Arc<hirsel_core_net::Poller>>,
     pub(super) file_request: unsafe fn(hirsel_core_net::FileEntry) -> std::io::Result<i32>,
 }
 
@@ -44,7 +61,7 @@ pub fn install_pool(pool: Pool) -> Result<(), String> {
         file_request: reply::file_request_pool,
     });
     crate::extent::install_stock(|| {
-        pool_memory().map(|memory| memory as &dyn crate::extent::HeapStock)
+        pool_memory().map(|memory| memory as Arc<dyn crate::extent::HeapStock>)
     });
     crate::unit::install_wake(crate::unit::Wake {
         unit: wake_unit,
@@ -53,8 +70,13 @@ pub fn install_pool(pool: Pool) -> Result<(), String> {
         stop: super::host_calls::wake_execution,
     });
     // Publish the stop callback before the pool can be observed by another thread.
-    POOL.set(pool)
-        .map_err(|_| "untied pool already installed".to_owned())
+    let mut slot = POOL.lock().unwrap();
+    if slot.is_some() {
+        return Err("untied pool already installed".into());
+    }
+    pool.pollers.publish();
+    *slot = Some(Arc::new(pool));
+    Ok(())
 }
 
 // A launcher installs these callbacks before any worker starts. A tied
@@ -73,7 +95,7 @@ pub type Stock = crate::fiber::stock::Stock<PoolStacks>;
 
 impl crate::fiber::stock::PoolStacks for PoolStacks {
     #[inline]
-    fn memory() -> Option<&'static dyn crate::fiber::stock::StackStock> {
+    fn memory() -> Option<Arc<dyn crate::fiber::stock::StackStock>> {
         super::memory().map(|memory| memory as _)
     }
 }
