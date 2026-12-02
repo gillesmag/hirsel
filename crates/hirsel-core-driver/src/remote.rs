@@ -47,6 +47,8 @@ pub use export::export;
 mod image;
 #[path = "remote_upload.rs"]
 mod upload;
+#[path = "remote_verdict.rs"]
+pub mod verdict;
 use depot::{Depot, Endpoint};
 use upload::Uploads;
 
@@ -155,6 +157,7 @@ pub(crate) enum Kind {
     /// A package image (PKG §10), under its image key (`image`). Only a key
     /// in `trusted_checkers` admits one.
     Image,
+    TestVerdict,
 }
 
 impl Kind {
@@ -162,7 +165,7 @@ impl Kind {
     fn blobs(self, store: &Store, builder: &Builder) -> Store {
         match self {
             Self::Image => store.clone().origin(builder.id),
-            Self::Object | Self::Instance => store.clone(),
+            Self::Object | Self::Instance | Self::TestVerdict => store.clone(),
         }
     }
 }
@@ -175,6 +178,7 @@ fn blob_names(remote: &Remote, kind: Kind, payload: &[u8]) -> Option<Vec<Content
             .into_iter()
             .map(|bare| bare.address)
             .collect(),
+        Kind::TestVerdict => verdict::Record::parse(payload)?.evidence.names(),
         Kind::Image => image::pages(remote, payload)?
             .into_iter()
             .map(|(_, address)| address)
@@ -211,9 +215,9 @@ struct Signer {
 /// What a depot's catalogs are scoped by: the store's format, the compiler
 /// and the host. A catalog of another scope lists nothing this build could
 /// use; the scope is no trust boundary.
-fn scope(compiler: CompilerIdentity) -> ContentHash {
+fn scope(compiler: CompilerIdentity, domain: &str) -> ContentHash {
     ContentHash::of_parts(
-        "hirsel.depot-scope.v1",
+        domain,
         [
             &super::VERSION.to_le_bytes()[..],
             &compiler.0.0[..],
@@ -228,6 +232,8 @@ pub struct Remote {
     trusted: Vec<Builder>,
     /// The builders whose package images this host uses (`trusted_checkers`).
     checkers: Vec<Builder>,
+    testers: Vec<Builder>,
+    verdict_scope: ContentHash,
     signer: Option<Signer>,
     policy: Policy,
     scope: ContentHash,
@@ -236,9 +242,10 @@ pub struct Remote {
     /// The builders and checkers whose records this session used.
     used: Mutex<Basis>,
     /// The depot, once a lookup missed locally.
-    depot: Mutex<Option<Arc<Depot>>>,
+    depot: Arc<Mutex<Option<Arc<Depot>>>>,
     /// The session's uploads, when it has a signing key.
     uploads: Option<Arc<Uploads>>,
+    owns_uploads: bool,
 }
 
 /// Open this request's remote cache when it has transport permission.
@@ -349,7 +356,7 @@ impl Basis {
 /// `trusted` and each checker in `trusted_checkers`. With no session (none
 /// configured, or an `--offline` request skipping an HTTP endpoint) nothing
 /// remote is trusted.
-pub(crate) fn trusts(session: Option<&Remote>, basis: &Basis) -> bool {
+pub fn trusts(session: Option<&Remote>, basis: &Basis) -> bool {
     if basis.is_empty() {
         return true;
     }
@@ -378,7 +385,9 @@ fn public_key(hex: &str) -> Result<[u8; 32], String> {
 /// `hirsel serve` it also waits for the upload up to `host.remote.drain_s`.
 impl Drop for Remote {
     fn drop(&mut self) {
-        if let Some(uploads) = &self.uploads {
+        if self.owns_uploads
+            && let Some(uploads) = &self.uploads
+        {
             match crate::working_sets::serving() {
                 true => uploads.release(),
                 false => uploads.drain(self.policy.drain),
@@ -388,8 +397,36 @@ impl Drop for Remote {
 }
 
 impl Remote {
+    fn catalog_scope(&self, signer: &Builder) -> ContentHash {
+        if self.testers.iter().any(|key| key.id == signer.id) {
+            self.verdict_scope
+        } else {
+            self.scope
+        }
+    }
+
+    /// Start a test build with the basis of its checked inputs. Sibling
+    /// builds share downloads and offers but collect their own builder IDs.
+    pub fn test_build(&self) -> Self {
+        Self {
+            endpoint: self.endpoint.clone(),
+            trusted: self.trusted.clone(),
+            checkers: self.checkers.clone(),
+            testers: self.testers.clone(),
+            signer: self.signer.clone(),
+            policy: self.policy,
+            scope: self.scope,
+            verdict_scope: self.verdict_scope,
+            cache: self.cache.clone(),
+            used: Mutex::new(self.basis()),
+            depot: self.depot.clone(),
+            uploads: self.uploads.clone(),
+            owns_uploads: false,
+        }
+    }
+
     /// The keys this session's results rest on so far.
-    pub(crate) fn basis(&self) -> Basis {
+    pub fn basis(&self) -> Basis {
         self.used.lock().unwrap().clone()
     }
 
@@ -404,11 +441,6 @@ impl Remote {
         cache: &Path,
     ) -> Result<Option<Self>, String> {
         let url = config.url.trim_end_matches('/').to_owned();
-        // An offline request opens a `file://` endpoint, which makes no connection, and skips an
-        // HTTP one as if none were configured.
-        if transport.is_offline() && depot::directory(&url).is_none() {
-            return Ok(None);
-        }
         let policy = Policy::resolve(&config, cli)?;
         let keys = |list: &[String]| {
             list.iter()
@@ -417,6 +449,21 @@ impl Remote {
         };
         let trusted = keys(&config.trusted)?;
         let checkers = keys(&config.trusted_checkers)?;
+        let testers = keys(&config.trusted_testers)?;
+        let overlaps = |left: &[Builder], right: &[Builder]| {
+            left.iter().any(|a| right.iter().any(|b| a.id == b.id))
+        };
+        if overlaps(&trusted, &checkers)
+            || overlaps(&trusted, &testers)
+            || overlaps(&checkers, &testers)
+        {
+            return Err("a signing key may have only one role in trusted, trusted_checkers and trusted_testers".into());
+        }
+        // An offline request opens a `file://` endpoint, which makes no connection, and skips an
+        // HTTP one as if none were configured.
+        if transport.is_offline() && depot::directory(&url).is_none() {
+            return Ok(None);
+        }
         let signer = match &config.signing_key {
             Some(path) => {
                 let pkcs8 =
@@ -431,7 +478,7 @@ impl Remote {
             }
             None => None,
         };
-        if trusted.is_empty() && checkers.is_empty() && signer.is_none() {
+        if trusted.is_empty() && checkers.is_empty() && testers.is_empty() && signer.is_none() {
             return Ok(None);
         }
         let endpoint = Endpoint::new(url, transport.agent().cloned(), policy, &config)?;
@@ -441,11 +488,14 @@ impl Remote {
             checkers,
             signer: signer.clone(),
             policy,
-            scope: scope(compiler),
+            testers: testers.clone(),
+            scope: scope(compiler, "hirsel.depot-scope.v1"),
+            verdict_scope: scope(compiler, "hirsel.depot-verdict-scope.v1"),
             cache: cache.to_owned(),
             used: Mutex::new(Basis::default()),
-            depot: Mutex::new(None),
+            depot: Arc::default(),
             uploads,
+            owns_uploads: true,
         };
         let uploads = (signer.is_some())
             .then(|| Arc::new(Uploads::new(session(Vec::new(), Vec::new(), None))));
@@ -492,6 +542,7 @@ impl Remote {
                 builders.push(*checker);
             }
         }
+        builders.extend_from_slice(&self.testers);
         let opened = Arc::new(Depot::open(self, &builders)?);
         *depot = Some(Arc::clone(&opened));
         Ok(opened)
@@ -523,6 +574,7 @@ impl Remote {
         key: ContentHash,
     ) -> io::Result<Option<(Builder, Vec<u8>)>> {
         let listed = match kind {
+            Kind::TestVerdict => &self.testers,
             Kind::Image => &self.checkers,
             Kind::Object | Kind::Instance => &self.trusted,
         };
@@ -546,7 +598,7 @@ impl Remote {
             }
         }
         if let Some((builder, _)) = &found
-            && kind != Kind::Image
+            && matches!(kind, Kind::Instance | Kind::Object)
         {
             self.used.lock().unwrap().builders.insert(builder.id);
         }
@@ -639,6 +691,7 @@ pub struct Capabilities {
     depot: Option<String>,
     pub trusted_builders: BTreeSet<String>,
     pub trusted_checkers: BTreeSet<String>,
+    pub trusted_testers: BTreeSet<String>,
     pub signer: Option<String>,
     limits: Option<serde_json::Value>,
     packages: &'static str,
@@ -682,6 +735,9 @@ pub fn info(compiler: CompilerIdentity, config: Option<Config>) -> Result<Capabi
         trusted_checkers: session
             .as_ref()
             .map_or_else(BTreeSet::new, |r| ids(&r.checkers)),
+        trusted_testers: session
+            .as_ref()
+            .map_or_else(BTreeSet::new, |r| ids(&r.testers)),
         signer: (session.as_ref())
             .and_then(|r| r.signer.as_ref())
             .map(|s| s.builder.id.to_string()),

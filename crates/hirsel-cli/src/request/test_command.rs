@@ -177,6 +177,24 @@ impl Request<'_> {
             .filter(|_| !test_explain)
             .map(hirsel_test_runner::property_corpus::Corpus::open)
             .transpose()?;
+        let cache = if test_explain {
+            TestCache::read_only(&test_cache)
+        } else if test_sweep.is_none()
+            && corpus.is_none()
+            && !test_replay
+            && matches!(runner, hirsel_test_runner::test_run::Runner::Native)
+        {
+            TestCache::open(&test_cache).map(|cache| {
+                if remote.is_some() {
+                    cache.for_attempt()
+                } else {
+                    cache
+                }
+            })
+        } else {
+            None
+        }
+        .map(|cache| cache.for_request(&options, test_debug));
         let session = hirsel_test_runner::test_run::TestSession::prepare(
             hirsel_test_runner::test_run::Prepare {
                 reporter: &crate::test_output::Output,
@@ -196,24 +214,7 @@ impl Request<'_> {
                 owner,
                 narrowed,
                 explain: test_explain,
-                // The server reads the pass cache; the process that runs a test writes it.
-                cache: if test_explain {
-                    hirsel_test_runner::test_run::TestCache::read_only(&test_cache)
-                } else if test_sweep.is_none()
-                    && corpus.is_none()
-                    && !test_replay
-                    && matches!(runner, hirsel_test_runner::test_run::Runner::Native)
-                {
-                    hirsel_test_runner::test_run::TestCache::open(&test_cache).map(|cache| {
-                        if remote.is_some() {
-                            cache.for_attempt()
-                        } else {
-                            cache
-                        }
-                    })
-                } else {
-                    None
-                },
+                cache,
                 corpus,
                 corpus_requested: corpus_path.is_some(),
                 sim: test_sim,

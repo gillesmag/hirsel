@@ -39,6 +39,7 @@ impl Offer {
             Self::Record(Kind::Instance, _, key) => (1, *key),
             Self::Record(Kind::Image, _, key) | Self::Image(_, key, _) => (2, *key),
             Self::Side(_, key) => (3, *key),
+            Self::Record(Kind::TestVerdict, _, key) => (4, *key),
         }
     }
 }
@@ -175,7 +176,11 @@ impl Remote {
     }
 
     pub(super) fn send(&self, offer: Offer) {
-        if let Some(uploads) = &self.uploads {
+        if let Some(uploads) = &self.uploads
+            && let Some(signer) = &self.signer
+            && (self.catalog_scope(&signer.builder) == self.verdict_scope)
+                == matches!(offer, Offer::Record(Kind::TestVerdict, _, _))
+        {
             uploads.send(offer);
         }
     }
@@ -252,7 +257,7 @@ impl Remote {
     /// catalog read, which, when another writer moved it first, is read again
     /// and retried.
     fn list(&self, signer: &Signer, mut catalog: Catalog, packs: &[Listing]) {
-        let path = depot::catalog_path(&signer.builder, self.scope);
+        let path = depot::catalog_path(&signer.builder, self.catalog_scope(&signer.builder));
         for _ in 0..CATALOG_TRIES {
             let mut rows = catalog.packs.clone();
             rows.extend_from_slice(packs);

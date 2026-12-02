@@ -18,6 +18,7 @@ pub(crate) struct CacheKey<'a> {
     pub store_version: u32,
     pub builders: BTreeSet<String>,
     pub checkers: BTreeSet<String>,
+    pub testers: BTreeSet<String>,
     pub compiler: &'a str,
     pub host: &'a str,
     pub archive: Option<Digest>,
@@ -72,10 +73,17 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
         .map(|(_, receipt)| receipt.archive_sha256);
     let workspace = Workspace::discover_for(&directory, false)?;
     let mut builders = cap.trusted_builders.clone();
-    builders.extend(cap.signer.iter().cloned());
+    if let Some(signer) = &cap.signer
+        && !cap.trusted_testers.contains(signer)
+        && !cap.trusted_checkers.contains(signer)
+    {
+        builders.insert(signer.clone());
+    }
     let mut key = None;
     if let Some(workspace) = workspace
-        && !builders.is_empty()
+        && !(builders.is_empty()
+            && cap.trusted_checkers.is_empty()
+            && cap.trusted_testers.is_empty())
         && let Some(lock) = Lock::capture(&workspace)?
     {
         let members: BTreeMap<_, _> = workspace
@@ -101,6 +109,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
                 store_version: cap.store_version,
                 builders,
                 checkers: cap.trusted_checkers.clone(),
+                testers: cap.trusted_testers.clone(),
                 compiler: &cap.compiler,
                 host: cap.host,
                 archive,

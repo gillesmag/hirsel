@@ -60,6 +60,9 @@ pub(super) fn of_outcome(outcome: &TestOutcome) -> Value {
         "stdout": text(&recorded.stdout),
         "stderr": text(&recorded.stderr),
     });
+    if let Some(tester) = recorded.tester {
+        failure["recorded"]["tester"] = tester.to_string().into();
+    }
     failure["run"] = run;
     failure
 }
@@ -80,10 +83,11 @@ pub(super) fn contradiction(outcome: &TestOutcome) -> Option<String> {
     if differs.is_empty() {
         differs.push("observations");
     }
-    Some(format!(
-        "differs from the recorded pass in {}",
-        differs.join(", ")
-    ))
+    let detail = format!("differs from the recorded pass in {}", differs.join(", "));
+    Some(match recorded.tester {
+        Some(id) => format!("{detail} (tester {id})"),
+        None => detail,
+    })
 }
 
 /// The failure of a run's own outcome.

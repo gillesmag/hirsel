@@ -304,7 +304,12 @@ fn resolve_operands(
             )
         })
         .collect::<Vec<_>>();
-    let identity = installed_key(target, &linker.name, operands, &placed, &closure.absent)?;
+    let absent = closure
+        .absent
+        .iter()
+        .map(|path| path.strip_prefix(root).unwrap_or(path).to_owned())
+        .collect::<Vec<_>>();
+    let identity = installed_key(target, &linker.name, operands, &placed, &absent)?;
     Ok(LinkRecipe {
         native_foreign: None,
         schema: LINK_RECIPE_SCHEMA,

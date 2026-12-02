@@ -59,9 +59,6 @@ fn bearer(
         Binding::File(path) => {
             fs::read_to_string(path).map_err(|_| "depot token file unavailable")?
         }
-        Binding::Sealed(_) => {
-            return Err("sealed depot tokens are unsupported".into());
-        }
     };
     let token = token
         .strip_suffix("\r\n")
@@ -633,7 +630,12 @@ impl Depot {
             let check = checksum(&bytes);
             blobs_store.write_blob(Bare { address, check }, &bytes)?;
         }
-        store.clone().origin(builder.id).put_keyed(key, &payload)?;
+        let origin = if kind == Kind::TestVerdict {
+            super::verdict::origin(builder.id)
+        } else {
+            builder.id
+        };
+        store.clone().origin(origin).put_keyed(key, &payload)?;
         Ok(Some(payload))
     }
 
@@ -743,14 +745,14 @@ fn fetch(remote: &Remote, wanted: &[Want<'_>]) -> Option<Vec<Vec<u8>>> {
 /// one kept; the kept one when the remote fails; none when it has none.
 pub(super) fn catalog(remote: &Remote, keep: &Store, builder: &Builder) -> io::Result<Catalog> {
     let store = keep.clone().origin(builder.id);
-    let name = kept_catalog(remote.scope);
+    let name = kept_catalog(remote.catalog_scope(builder));
     let kept = store.entry(kind::DEPOT, name)?.and_then(|entry| {
         let len = usize::from(u16::from_le_bytes(entry.get(..2)?.try_into().ok()?));
         let etag = std::str::from_utf8(entry.get(2..2 + len)?).ok()?.to_owned();
         let packs = read_catalog(entry.get(2 + len..)?.to_vec(), builder)?;
         Some((etag, packs))
     });
-    let path = catalog_path(builder, remote.scope);
+    let path = catalog_path(builder, remote.catalog_scope(builder));
     let tag = kept.as_ref().map(|(etag, _)| etag.as_str());
     let response = remote.endpoint.get(&path, remote.policy.work_bytes, tag);
     match response {

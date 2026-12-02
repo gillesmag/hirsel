@@ -339,10 +339,16 @@ enum TestLaunch {
     Cached(TestOutcome),
     /// The launch, the executable it runs, and the plan its pass key came
     /// from when it has one.
-    Run(LaunchSpec, PathBuf, Option<identity::InstancePlan>),
+    Run(
+        LaunchSpec,
+        PathBuf,
+        Option<identity::InstancePlan>,
+        Option<cache::Execution>,
+    ),
 }
 
 struct CheckedLaunch<'a> {
+    isa: Option<u8>,
     decl: &'a EntryDecl,
     options: NativeOptions,
     reached: hirsel_core_driver::Reachable<'a>,
@@ -453,18 +459,26 @@ impl<'product> TestProduct<'product> {
             None
         };
         let key = plan.as_ref().and_then(|plan| plan.key(seed));
-        let pass = cache.zip(key).filter(|(cache, key)| !cache.disputed(*key));
+        let portable = checked.portable(recorded.is_some(), laws);
+        let cache = cache.map(|cache| cache.configured(checked.options.remote.clone(), portable));
+        let execution = cache
+            .as_ref()
+            .zip(key)
+            .and_then(|(cache, key)| cache.begin(key).ok());
+
         let recipe = checked.recipe();
         let CheckedLaunch {
             mut options,
             reached,
+            isa,
             foreign_laws: foreign,
             ..
         } = checked;
         let slots = InheritedSlots::take(&mut options);
         let options = &options;
         if !rerun
-            && let Some((cache, key)) = pass
+            && execution.is_some()
+            && let Some((cache, key)) = cache.as_ref().zip(key)
             && let Some((output, laws, coverage)) = cache.get(key, laws, options.coverage.is_some())
         {
             return Ok(TestLaunch::Cached(TestOutcome {
@@ -490,6 +504,12 @@ impl<'product> TestProduct<'product> {
         }
         let executable = std::fs::canonicalize(&built.executable)?;
         let mut command = runner.test_command(&executable);
+        if key.is_some()
+            && matches!(runner, Runner::Native)
+            && let Some(level) = isa
+        {
+            command.env("HIRSEL_ISA_CAP", level.to_string());
+        }
         for grant in options.exec_grants() {
             grant.approve(&mut command);
         }
@@ -508,7 +528,7 @@ impl<'product> TestProduct<'product> {
                 .coverage
                 .is_some()
                 .then(|| built.coverage().cloned()),
-            pass: pass.map(|(cache, key)| (cache.root().to_owned(), key, seed)),
+
             foreign,
         };
         if options.test_sweep.is_some() {
@@ -520,7 +540,15 @@ impl<'product> TestProduct<'product> {
         let mut spec =
             LaunchSpec::new(&command, slots, observe, timeout).with_image(executable.clone());
         spec.test_sweep = options.test_sweep;
-        Ok(TestLaunch::Run(spec, executable, plan))
+        let execution = execution.map(|mut execution| {
+            execution.basis = options
+                .remote
+                .as_ref()
+                .map(|r| r.basis())
+                .unwrap_or_default();
+            execution
+        });
+        Ok(TestLaunch::Run(spec, executable, plan, execution))
     }
 
     /// `recorded` holds the plain runtime a foreign test of a recording
@@ -540,6 +568,9 @@ impl<'product> TestProduct<'product> {
             .as_ref()
             .map_err(|error| NativeStop::Entry(error.clone()))?;
         let mut options = self.granted(test, options);
+        if let Some(remote) = &options.remote {
+            options.remote = Some(std::sync::Arc::new(remote.test_build()));
+        }
         if let Some(sweep) = options.test_sweep
             && !options.foreign_grants.is_empty()
         {
@@ -571,6 +602,7 @@ impl<'product> TestProduct<'product> {
         }
         reached.require()?;
         Ok(CheckedLaunch {
+            isa: hirsel_core_layout::isa::standalone_level(),
             decl,
             options,
             reached,

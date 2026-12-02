@@ -27,7 +27,7 @@ pub fn stage(
             .publish_link_only(test, &options)
             .map(|release| Staged(Artifact::Release(release)));
     }
-    let TestLaunch::Run(_, executable, _) = TestProduct(product).test_launch(
+    let TestLaunch::Run(_, executable, _, _) = TestProduct(product).test_launch(
         test,
         &options,
         &Runner::Native,

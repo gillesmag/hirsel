@@ -166,6 +166,22 @@ impl Registers {
     }
 }
 
+/// The dispatch level of a standalone executable under this environment.
+#[cfg(target_arch = "x86_64")]
+pub fn standalone_level() -> Option<u8> {
+    let cap = std::env::var("HIRSEL_ISA_CAP")
+        .ok()
+        .and_then(|text| text.parse::<u8>().ok())
+        .unwrap_or(u8::MAX);
+    detect_x86_64(cap)
+}
+
+/// Native targets without a runtime ISA dispatcher have one execution level.
+#[cfg(not(target_arch = "x86_64"))]
+pub fn standalone_level() -> Option<u8> {
+    Some(0)
+}
+
 #[cfg(target_arch = "x86_64")]
 pub fn detect_x86_64(cap: u8) -> Option<u8> {
     use std::arch::x86_64::{__cpuid, __cpuid_count, _xgetbv};

@@ -6,6 +6,7 @@
 //! print in unit order as units end; coverage folds
 //! at [`TestSession::finish`]. A one-shot request drives its
 //! own session; a resident compiler's client drives the server's.
+use super::cache::Execution;
 pub use super::failure::Summary;
 mod finish;
 
@@ -14,7 +15,7 @@ pub fn summarize(rows: &[serde_json::Value]) -> Summary {
     Summary::from_rows(rows)
 }
 use super::failure::{self, Repro};
-use super::launch::{LaunchSpec, Plan, Ran, Steps};
+use super::launch::{LaunchSpec, Plan, Ran};
 use super::replay::{self, Recording};
 pub use super::selection::{instances, select_tests};
 use super::snapshot::{Snapshot, TestPlan};
@@ -88,7 +89,7 @@ pub(super) struct Unit {
 
 enum Phase {
     Start(Result<NativeOptions, NativeStop>),
-    Run(Option<Result<Pending, Tape>>),
+    Run(Option<Result<Pending, Tape>>, Option<Execution>),
     Record(Recording),
     Replay(Recording, TestOutcome),
     Saved {
@@ -180,7 +181,7 @@ impl Unit {
                 if let Some(tape) = cx.replay_tape {
                     let spec = super::TestProduct(product)
                         .replay_kept(test, &options, tape, cx.runner, cx.timeout)?;
-                    self.phase = Phase::Run(None);
+                    self.phase = Phase::Run(None, None);
                     return Ok(Ok(spec));
                 }
                 if cx.replay {
@@ -241,19 +242,22 @@ impl Unit {
                     true,
                 )? {
                     TestLaunch::Cached(outcome) => cached(outcome),
-                    TestLaunch::Run(mut spec, _, plan) => {
+                    TestLaunch::Run(mut spec, _, plan, execution) => {
                         let tape = cx
                             .debug
                             .then(|| tapes::start(cx.cache, test, seed, plan.as_ref()));
                         if let Some(Ok(pending)) = &tape {
                             pending.record(&mut spec)?;
                         }
-                        self.phase = Phase::Run(tape);
+                        self.phase = Phase::Run(tape, execution);
                         Ok(Ok(spec))
                     }
                 }
             }
-            (Phase::Run(tape), Some(mut outcome)) => {
+            (Phase::Run(tape, execution), Some(mut outcome)) => {
+                if let Some(execution) = execution {
+                    execution.publish(&mut outcome, cx.laws)?;
+                }
                 // A kept tape's replay writes no law rows.
                 if cx.laws && outcome.laws == super::LawReport::Off {
                     outcome.laws =
@@ -391,7 +395,7 @@ fn corpus_launch(
     seed: Option<u64>,
     input: &str,
 ) -> Result<(LaunchSpec, PathBuf), NativeStop> {
-    let TestLaunch::Run(mut spec, executable, _) = super::TestProduct(product).test_launch(
+    let TestLaunch::Run(mut spec, executable, _, _) = super::TestProduct(product).test_launch(
         test,
         options,
         cx.runner,
@@ -640,13 +644,13 @@ impl TestSession {
         Self {
             units: Units {
                 product: prepare.product,
+                cache: prepare.cache,
                 options: prepare.options,
                 runner: prepare.runner,
                 timeout: prepare.timeout,
                 replay: prepare.replay,
                 replay_tape: prepare.replay_tape,
                 expect_verdict: prepare.expect_verdict,
-                cache: prepare.cache,
                 rerun: prepare.rerun,
                 laws: prepare.laws,
                 debug: prepare.debug,
@@ -730,8 +734,15 @@ impl Units {
         let result = if ran.is_none() && self.fail_fast && self.failed.load(Ordering::Acquire) {
             None
         } else {
-            let _building = self.building.get(&state.test).map(lock);
-            match super::build_grant::compile(|| state.step(&self.product, &cx, ran)) {
+            let finishing = matches!(state.phase, Phase::Run(..)) && ran.is_some();
+            let step = || state.step(&self.product, &cx, ran);
+            let result = if finishing {
+                step()
+            } else {
+                let _building = self.building.get(&self.instances[unit].0).map(lock);
+                super::build_grant::compile(step)
+            };
+            match result {
                 Ok(spec) => return Some(spec),
                 Err(result) => {
                     if !matches!(&result, Ok((outcome, _)) if outcome.passed()) {
@@ -881,16 +892,6 @@ impl Units {
             row["engine"] = engine.name().into();
         }
         report.rows.push(row);
-    }
-}
-
-impl Steps for Units {
-    fn step(
-        &self,
-        unit: usize,
-        ran: Option<Result<Ran, String>>,
-    ) -> io::Result<Option<LaunchSpec>> {
-        Ok(Units::step(self, unit, ran))
     }
 }
 

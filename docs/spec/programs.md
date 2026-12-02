@@ -237,17 +237,22 @@ keeps its configured scheduling and executes.
 
 The pass key covers the test identity and entry ABI, retained code and site annexes,
 constant slots and foreign bindings, effective grant bindings and limits, native
-toolchain and run profile, seed, requested observations and execution timeout. An absent
+toolchain and run profile, effective dispatch ISA (including `HIRSEL_ISA_CAP` on x86-64),
+seed, requested observations and exact optional execution timeout. An absent
 seed and seed zero have distinct keys. An edit outside the retained closure preserves a
 matching key. A reused pass reproduces the result, output and requested observations.
 The report marks the pass cached and omits child execution time. A reused pass certifies
 a completed run, and carries no claim about current host capacity or speed.
 
-The shared pass store belongs to the account that ran the tests. Each pass record binds
-its key to the complete, verified stdout, stderr and observation payloads. Missing or
-damaged evidence requires execution. An executed failure or contradictory evidence for
-a recorded pass makes its key ineligible for reuse until the run profile changes or the
-store is rebuilt. A test function can be named, called or taken as a value only by
+The account's pass store binds each execution key to the complete stdout, stderr
+and observations by their SHA-256 and length. A reader can opt into signed passes
+for determined installed native runs through `trusted_testers`. Each pass records the
+builders and checkers used through the completed link. The reader checks those roles
+on local and received passes, including warm reads. A received pass also requires
+the signing tester to remain trusted. Missing or damaged evidence requires execution.
+A complete independent execution that contradicts a verified pass records both
+observations and their origins locally. The key stays disputed across pack eviction
+and re-download. A test function can be named, called or taken as a value only by
 another test function, and a value so taken may be passed on and called anywhere, as any function value;
 otherwise it is an ordinary function of its module (PROG-2), so it may call that module's
 private functions.

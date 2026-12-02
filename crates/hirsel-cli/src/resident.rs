@@ -32,7 +32,7 @@
 //! until that client hangs up. A `test` request is a session on its
 //! connection: the server answers with the session's plan, the client steps
 //! each unit and runs every launch the server hands back (under the client's
-//! directory and environment, which write the pass cache), and the server
+//! directory and environment), and the server
 //! folds coverage when the client finishes. Hanging up drops
 //! the session.
 //!

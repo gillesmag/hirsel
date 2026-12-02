@@ -13,6 +13,7 @@ pub type Remote {
     url: String,
     trusted: List[String],
     trusted_checkers: List[String],
+    trusted_testers: List[String],
     signing_key: Option[String],
     read_auth: Option[DepotAuth],
     write_auth: Option[DepotAuth],

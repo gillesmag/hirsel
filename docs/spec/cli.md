@@ -809,7 +809,8 @@ A build or test request can also read a remote cache, configured in
 user_v1.Config(
     routes: [],
     cache: Some(Remote(url: "https://cache.example.test", trusted: ["<64 hex digits>"],
-        trusted_checkers: ["<64 hex digits>"],
+        trusted_checkers: ["<checker public key, 64 hex digits>"],
+        trusted_testers: ["<tester public key, 64 hex digits>"],
         signing_key: Some("/path/to/builder.pk8"),
         settings: Some(RemoteSettings(record_bytes: Some(268435456),
             blob_bytes: Some(1073741824), work_bytes: Some(2147483648))))),
@@ -835,8 +836,8 @@ with an `ETag` and answers `If-None-Match` (304), and refuses with 412 a `PUT`
 whose `If-None-Match: *` or `If-Match` does not hold. The trust rules:
 
 - A catalog or pack index is used only when a key in `trusted` (or, for
-  package images, `trusted_checkers`) signed it, and a pack only when its
-  every entry is a record, or a blob named by its own SHA-256. `trusted` is
+  package images, `trusted_checkers`, or for test passes, `trusted_testers`) signed it.
+  A pack is used only when its every entry is a record, or a blob named by its own SHA-256. `trusted` is
   empty by default, so a remote with no listed key is never read. Every entry
   is checked against its signed SHA-256 before it is kept. A received record is
   kept in the local store under the builder's key id and checked again on every
@@ -847,13 +848,25 @@ whose `If-None-Match: *` or `If-Match` does not hold. The trust rules:
   request, and a request whose catalogs are unchanged asks only for them. A hit
   fetches its entries by ranged `GET`s, those of one pack close together in one
   range.
-- Only four kinds travel: release std sides (the side's records and blobs, in
+- The Depot carries release std sides (the side's records and blobs, in
   one pack), object records (release program parts and the unit objects of a
-  development build), Cranelift development instances, and package images. No
-  kind exists for an executable, a test verdict, coverage or a `.hirsel-mod`
+  development build), Cranelift development instances, package images and signed test
+  passes. No kind exists for an executable, coverage or a `.hirsel-mod`
   ([PACK-1](packing.md#pack-1-trust));
   a coverage build and a program with foreign grants (FFI-8) neither read nor
   write the remote.
+- A key may appear in only one of `trusted` (builders), `trusted_checkers` and
+  `trusted_testers`. To publish test passes, list the public key for `signing_key`
+  in `trusted_testers`. Its catalog scope hashes the store version, compiler
+  identity and target triple under `hirsel.depot-verdict-scope.v1`.
+- An installed native recipe may share a determined test pass or a complete
+  `--laws` observation. The reader derives the execution key from its own plan.
+  It checks the original tester, every contributing builder and checker in its
+  original role, and each evidence blob's SHA-256, byte length and decoded
+  observation mode. It can try another listed tester if one pass is inadmissible.
+  A received pass stays under its tester's key ID. Reusing it publishes nothing.
+  Driver links use host-local pass records. Coverage, diagnostic recording,
+  sweeps, corpus runs and replay do not share passes through the Depot.
 - A package image record ([packages §10](packages.md#package-images)) is keyed
   by the image key. Its payload is the image root and the list of
   **contributors**: the builder of every received image the signer's own check
@@ -1018,8 +1031,8 @@ client process, under the client's terminal and signals.
 A `test` request is a session on its connection. The compiler checks and plans the
 request under [PROG-4](programs.md#prog-4-tests), reads recorded passes, and hands
 the client the launches to execute. The client runs those tests under its environment
-and execution deadlines. It collects their output and observations and publishes passes.
-The compiler reports rows in request order and folds the observations when the session
+and execution deadlines. It returns their output and observations.
+The compiler publishes complete passes under the execution lock, reports rows in request order and folds the observations when the session
 ends. A one-shot `test` uses the same planner and runner. Closing the connection drops
 the session.
 
@@ -1499,7 +1512,8 @@ Every unsuccessful run carries the same two facts on both outputs:
   `differs from the recorded pass in PARTS`, PARTS the differing ones of `status`,
   `stdout` and `stderr`, or `observations` when only those differ. The failure adds
   `recorded: {status, stdout, stderr}` and `run: {status, stdout, stderr[, failure]}`,
-  `failure` being the run's own failure in the shape above. The terminal row prints
+  `failure` being the run's own failure in the shape above. For a received pass,
+  `recorded.tester` gives the original signer’s key ID and `detail` includes it. The terminal row prints
   `nondeterministic, DETAIL` and both runs' outputs. The contradiction makes the key
   ineligible for reuse, so a later run of it reports its own result. A timed-out run is
   reported as `timed_out`, since a deadline is no evidence that the result changed.

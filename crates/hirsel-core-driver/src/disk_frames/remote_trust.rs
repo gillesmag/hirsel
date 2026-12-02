@@ -29,6 +29,7 @@ fn write_remote_config(
     url: &str,
     trusted: &[&str],
     checkers: &[&str],
+    testers: &[&str],
     signer: Option<&Path>,
 ) {
     let list = |keys: &[&str]| {
@@ -43,9 +44,10 @@ fn write_remote_config(
     std::fs::write(
         dir.join("config.hcfg"),
         format!(
-            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{}], trusted_checkers: [{}], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))",
+            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{}], trusted_checkers: [{}], trusted_testers: [{}], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))",
             list(trusted),
             list(checkers),
+            list(testers),
         ),
     )
     .unwrap();
@@ -163,7 +165,14 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
         let b_slot = root.join(format!("builder-{label}"));
         let b_args = kept(&b_slot);
         let b_args: Vec<&str> = b_args.iter().map(String::as_str).collect();
-        write_remote_config(&b_slot.join("config"), &url, &[], &[], Some(&key_b_path));
+        write_remote_config(
+            &b_slot.join("config"),
+            &url,
+            &[],
+            &[],
+            &[],
+            Some(&key_b_path),
+        );
         run_json(&hirsel, root, &b_slot, &b_args);
 
         // Compute the local oracle at the reader's exact cache path (slab keys include it),
@@ -176,7 +185,7 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
 
         // The spec's oracle: an executable linked over received content is
         // keyed apart from one linked over none.
-        write_remote_config(&r_slot.join("config"), &url, &[&b_hex], &[], None);
+        write_remote_config(&r_slot.join("config"), &url, &[&b_hex], &[], &[], None);
         let (hit_id, compiled, _) = run_json(&hirsel, root, &r_slot, extra);
         assert_eq!(
             compiled, 0,
@@ -202,7 +211,7 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
         );
 
         // Withdraw B by replacing `trusted` with C, then also test empty `trusted = []`.
-        write_remote_config(&r_slot.join("config"), &url, &[&c_hex], &[], None);
+        write_remote_config(&r_slot.join("config"), &url, &[&c_hex], &[], &[], None);
         let (rev_id, _, rev_linked) = run_json(&hirsel, root, &r_slot, extra);
         assert_eq!(
             rev_id, local_id,
@@ -216,9 +225,9 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
         let r2_slot = root.join(format!("reader2-{label}"));
         let (local_id2, _, _) = run_json(&hirsel, root, &r2_slot, extra);
         let _ = std::fs::remove_dir_all(r2_slot.join("cache"));
-        write_remote_config(&r2_slot.join("config"), &url, &[&b_hex], &[], None);
+        write_remote_config(&r2_slot.join("config"), &url, &[&b_hex], &[], &[], None);
         assert_ne!(run_json(&hirsel, root, &r2_slot, extra).0, local_id2);
-        write_remote_config(&r2_slot.join("config"), &url, &[], &[], None);
+        write_remote_config(&r2_slot.join("config"), &url, &[], &[], &[], None);
         let (empty_id, _, empty_linked) = run_json(&hirsel, root, &r2_slot, extra);
         assert_eq!(
             empty_id, local_id2,
@@ -264,7 +273,7 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
         let signer = signer.map_or_else(|| "None".into(), |p| format!("Some({p:?})"));
         let config = hirsel_pkg::user_config::decode(
             format!(
-                "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576))))))"
+                "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], trusted_testers: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576))))))"
             )
             .as_bytes(),
         )
@@ -387,6 +396,7 @@ fn remote_frozen_request_never_serves_remote_request_record() {
             &http_url,
             &[],
             &[],
+            &[],
             Some(&key_b_path),
         );
         run_json(&hirsel, root, &b_slot, extra);
@@ -399,7 +409,7 @@ fn remote_frozen_request_never_serves_remote_request_record() {
             [&local_id.0[..], &builder_b.id.0[..]],
         );
 
-        write_remote_config(&r_slot.join("config"), &http_url, &[&b_hex], &[], None);
+        write_remote_config(&r_slot.join("config"), &http_url, &[&b_hex], &[], &[], None);
         let (online_id, online_compiled, _) = run_json(&hirsel, root, &r_slot, extra);
         assert_eq!(
             online_compiled, 0,
@@ -429,4 +439,435 @@ fn remote_frozen_request_never_serves_remote_request_record() {
             (local_id, 0, false)
         );
     }
+}
+
+/// A cold, relocated reader accepts only complete observations under today's
+/// three role assignments, even after materializing the records or going offline.
+#[test]
+fn signed_test_verdicts_require_the_original_tester() {
+    use crate::store::hpack::Pack;
+    use crate::store::kind;
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let writer = installed_test_hirsel(root);
+    let reader = root.join("reader-install");
+    std::fs::create_dir(&reader).unwrap();
+    let relocated = installed_test_hirsel(&reader);
+    let tool = |args: &[&str]| {
+        let out = std::process::Command::new(&writer)
+            .args(args)
+            .current_dir(root)
+            .env("XDG_CONFIG_HOME", root.join("lock/config"))
+            .env("XDG_CACHE_HOME", root.join("lock/cache"))
+            .env("XDG_STATE_HOME", root.join("lock/state"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    write_locked_app(&writer, root);
+    std::fs::create_dir(root.join("lib")).unwrap();
+    std::fs::write(root.join("lib/hirsel.hcfg"), r#"pkg_v1.Package(name: "fixture.test/number", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("number.hirsel", "number")], dependencies: [])"#).unwrap();
+    std::fs::write(
+        root.join("lib/number.hirsel"),
+        "pub fn value() -> u64 { 3u64 }\n",
+    )
+    .unwrap();
+    let packed = tool(&["pack", "lib", "--output", "app/number.hpkg"]);
+    let digest = packed.split_whitespace().last().unwrap();
+    let manifest = root.join("app/hirsel.hcfg");
+    let text = std::fs::read_to_string(&manifest).unwrap().replace("dependencies: [", &format!(r#"tests: Some(Tests(sources: [], root_limit: Some(16777216), grants: [], runs: [])), dependencies: [("number", Published(package: "fixture.test/number", major: 1, root: "{digest}", locator: Archive("number.hpkg"), authority: [])), "#));
+    std::fs::write(manifest, text).unwrap();
+    std::fs::write(
+        root.join("app/main.hirsel"),
+        "@test fn passes() -> Result[(), ()] { assert(number.value() == 3u64)\n Ok(()) }\n",
+    )
+    .unwrap();
+    tool(&["lock", "app"]);
+
+    let (_, signer, tester_key) = builder_key(root, "tester");
+    let (_, second_signer, second_key) = builder_key(root, "second");
+    let (_, build_signer, build_key) = builder_key(root, "builder");
+    let (_, check_signer, check_key) = builder_key(root, "checker");
+    let hex = |key: crate::store::remote::Builder| hirsel_core_ids::hex::encode(&key.public);
+    let (tester, second, builder, checker) = (
+        hex(tester_key),
+        hex(second_key),
+        hex(build_key),
+        hex(check_key),
+    );
+    let url = format!("file://{}", root.join("depot").display());
+    let run = |hirsel: &Path,
+               slot: &str,
+               signing: Option<&Path>,
+               testers: &[&str],
+               builders: &[&str],
+               checkers: &[&str],
+               extra: &[&str],
+               cap: &str| {
+        let slot = root.join(slot);
+        let config = slot.join("config");
+        write_remote_config(&config, &url, builders, checkers, testers, signing);
+        let mut command = std::process::Command::new(hirsel);
+        command.args(["test", "app", "--json"]);
+        if !extra.contains(&"--test-cache") {
+            command.arg("--test-cache").arg(slot.join("passes"));
+        }
+        command.args(extra);
+        if extra.contains(&"--laws") {
+            command
+                .arg("--runtime")
+                .arg(hirsel_driver_fixtures::record_runtime(
+                    &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+                ));
+        }
+        let out = command
+            .current_dir(root)
+            .env("XDG_CONFIG_HOME", config)
+            .env("XDG_CACHE_HOME", slot.join("cache"))
+            .env("XDG_STATE_HOME", slot.join("state"))
+            .env("HIRSEL_ISA_CAP", cap)
+            .env_remove("LD_LIBRARY_PATH")
+            .output()
+            .unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        if slot.ends_with("audit") && extra.contains(&"--rerun") {
+            assert_eq!(out.status.code(), Some(1), "{doc}");
+            let failure = &doc["tests"][0]["failure"];
+            assert_eq!(failure["kind"], "nondeterministic", "{doc}");
+            assert_eq!(failure["recorded"]["stdout"], "independent output", "{doc}");
+            assert!(failure["recorded"]["tester"].is_string(), "{doc}");
+            return false;
+        }
+        assert!(
+            out.status.success(),
+            "{slot:?} {doc} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let row = &doc["tests"][0];
+        assert_eq!(row["passed"], true, "{doc}");
+        if extra.contains(&"--laws") {
+            assert_eq!(row["reach"], 1, "{doc}");
+        }
+        let cached = row["source"] == "cached";
+        assert_eq!(row["wall_ms"].is_null(), cached, "{doc}");
+        assert_eq!(doc["summary"]["passed"], u64::from(!cached), "{doc}");
+        assert_eq!(doc["summary"]["cached"], u64::from(cached), "{doc}");
+        cached
+    };
+    for extra in [&[][..], &["--laws"][..]] {
+        assert!(!run(
+            &writer,
+            "checker",
+            Some(&check_signer),
+            &[],
+            &[],
+            &[],
+            extra,
+            "2"
+        ));
+        assert!(!run(
+            &writer,
+            "builder",
+            Some(&build_signer),
+            &[],
+            &[],
+            &[],
+            extra,
+            "2"
+        ));
+        assert!(!run(
+            &writer,
+            "writer",
+            Some(&signer),
+            &[&tester],
+            &[&builder],
+            &[&checker],
+            extra,
+            "2"
+        ));
+        assert!(run(
+            &relocated,
+            "reader",
+            None,
+            &[&tester],
+            &[&builder],
+            &[&checker],
+            extra,
+            "2"
+        ));
+        assert!(!run(
+            &relocated,
+            "reader",
+            None,
+            &[],
+            &[&builder, &tester],
+            &[&checker],
+            extra,
+            "2"
+        ));
+        assert!(!run(
+            &relocated,
+            "wrong-checker-role",
+            None,
+            &[&tester],
+            &[&builder, &checker],
+            &[],
+            extra,
+            "2"
+        ));
+        assert!(!run(
+            &relocated,
+            "independent",
+            Some(&second_signer),
+            &[&second],
+            &[],
+            &[],
+            extra,
+            "2"
+        ));
+        assert!(run(
+            &relocated,
+            "fallback",
+            None,
+            &[&tester, &second],
+            &[],
+            &[&checker],
+            extra,
+            "2"
+        ));
+        assert!(!run(
+            &writer,
+            "writer",
+            None,
+            &[&tester],
+            &[],
+            &[&checker],
+            extra,
+            "2"
+        ));
+    }
+    // Fetch the locked source online, using a separate pass store so the
+    // frozen request still has to admit the signed verdict.
+    let warmup = root.join("source-warmup");
+    assert!(run(
+        &relocated,
+        "frozen",
+        None,
+        &[&second],
+        &[],
+        &[],
+        &["--test-cache", warmup.to_str().unwrap()],
+        "2"
+    ));
+    assert!(run(
+        &relocated,
+        "frozen",
+        None,
+        &[&second],
+        &[],
+        &[],
+        &["--frozen"],
+        "2"
+    ));
+    assert!(!run(
+        &relocated,
+        "frozen",
+        None,
+        &[&second],
+        &[],
+        &[],
+        &["--rerun"],
+        "2"
+    ));
+    #[cfg(target_arch = "x86_64")]
+    if hirsel_core_layout::isa::detect_x86_64(3) == Some(3) {
+        assert!(!run(
+            &relocated,
+            "frozen",
+            None,
+            &[&second],
+            &[],
+            &[],
+            &[],
+            "3"
+        ));
+    }
+    // Damage every nonempty evidence row in the independent tester's signed
+    // packs. The payload must be named by its raw SHA-256, with a matching
+    // signed length. A cold client cannot claim either pass.
+    let mut damaged = Vec::new();
+    for file in std::fs::read_dir(root.join("depot/p")).unwrap() {
+        let path = file.unwrap().path();
+        let original = std::fs::read(&path).unwrap();
+        let Some(pack) = Pack::signed(original.clone(), &second_key.public) else {
+            continue;
+        };
+        let mut bytes = original.clone();
+        for at in 0..pack.rows() {
+            let row = pack.row(at);
+            if row.kind == kind::BLOB && row.stored > 0 {
+                assert_eq!(
+                    row.name,
+                    <[u8; 32]>::from(Sha256::digest(pack.entry(at).unwrap().as_ref()))
+                );
+                bytes[row.offset as usize] ^= 1;
+            }
+        }
+        std::fs::write(&path, bytes).unwrap();
+        damaged.push((path, original));
+    }
+    assert!(!damaged.is_empty());
+    assert!(!run(
+        &relocated,
+        "corrupt",
+        None,
+        &[&second],
+        &[],
+        &[],
+        &["--laws"],
+        "2"
+    ));
+    for (path, _) in &damaged {
+        std::fs::remove_file(path).unwrap();
+    }
+    assert!(!run(
+        &relocated,
+        "missing",
+        None,
+        &[&second],
+        &[],
+        &[],
+        &[],
+        "2"
+    ));
+    for (path, original) in damaged {
+        std::fs::write(path, original).unwrap();
+    }
+    assert!(run(
+        &relocated,
+        "restored",
+        None,
+        &[&second],
+        &[],
+        &[],
+        &["--laws"],
+        "2"
+    ));
+    let (_, alternate_key, alternate) = builder_key(root, "alternate");
+    let alternate = hex(alternate);
+    let config = root.join("attestation/config");
+    write_remote_config(&config, &url, &[], &[], &[&alternate], Some(&alternate_key));
+    let remote = crate::store::remote::Remote::new(
+        hirsel_pkg::user_config::decode(
+            std::fs::read(config.join("hirsel/config.hcfg"))
+                .unwrap()
+                .as_slice(),
+        )
+        .unwrap()
+        .cache
+        .unwrap(),
+        &hirsel_pkg::package_store::Transport::online(),
+        Default::default(),
+        hirsel_compiler_id::IDENTITY,
+        &root.join("attestation/cache"),
+    )
+    .unwrap()
+    .unwrap();
+    // A second authenticated tester attests a different stdout on the same
+    // execution key. Its seal covers the new bytes and the original basis.
+    let store = Store::flat_reader(&root.join("attestation/store"));
+    let mut records = Vec::new();
+    for file in std::fs::read_dir(root.join("depot/p")).unwrap() {
+        let bytes = std::fs::read(file.unwrap().path()).unwrap();
+        let Some(pack) = Pack::signed(bytes, &second_key.public) else {
+            continue;
+        };
+        for at in 0..pack.rows() {
+            let bytes = pack.entry(at).unwrap();
+            match pack.row(at).kind {
+                kind::BLOB => {
+                    store.put_blob(bytes.as_ref()).unwrap();
+                }
+                kind::RECORD => records
+                    .push(crate::store::remote::verdict::Record::parse(bytes.as_ref()).unwrap()),
+                _ => panic!("unexpected tester entry"),
+            }
+        }
+    }
+    for mut record in records {
+        record.evidence.stdout =
+            crate::store::remote::verdict::Blob::save(b"independent output", &store).unwrap();
+        store
+            .put_keyed(record.key, &crate::encode(&record).unwrap())
+            .unwrap();
+        remote.offer_verdict(&store, record.key);
+    }
+    remote.finish_uploads();
+    assert!(run(
+        &relocated,
+        "audit",
+        None,
+        &[&alternate],
+        &[],
+        &[],
+        &[],
+        "2"
+    ));
+    assert!(!run(
+        &relocated,
+        "audit",
+        None,
+        &[&alternate],
+        &[],
+        &[],
+        &["--rerun"],
+        "2"
+    ));
+    std::fs::remove_dir_all(root.join("audit/passes/packs")).unwrap();
+    assert!(!run(
+        &relocated,
+        "audit",
+        None,
+        &[&alternate],
+        &[],
+        &[],
+        &[],
+        "2"
+    ));
+    // Materialize the same signed records afresh under this reader's MAC
+    // and restore their packs into the disputed store.
+    let download = root.join("download");
+    assert!(run(
+        &relocated,
+        "audit",
+        None,
+        &[&alternate],
+        &[],
+        &[],
+        &["--test-cache", download.to_str().unwrap()],
+        "2"
+    ));
+    let packs = root.join("audit/passes/packs");
+    if packs.exists() {
+        std::fs::remove_dir_all(&packs).unwrap();
+    }
+    std::fs::rename(download.join("packs"), packs).unwrap();
+    assert!(!run(
+        &relocated,
+        "audit",
+        None,
+        &[&alternate],
+        &[],
+        &[],
+        &[],
+        "2"
+    ));
 }

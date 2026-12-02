@@ -468,9 +468,9 @@ fn prog4_pass_cache(backend: Backend) {
 
 fn prog4_cache_damage(product: &CheckProduct, options: &NativeOptions, dir: &Path) {
     use crate::test_run::{Runner, Source, TestCache};
+    use hirsel_core_driver::store::remote::verdict::{Blob, Record};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-
     let run = |name, cache: &TestCache, expected| {
         let test = DefPath::from_full(&format!("app@1/main/{name}")).unwrap();
         let (outcome, source) = TestProduct(product)
@@ -535,7 +535,20 @@ fn prog4_cache_damage(product: &CheckProduct, options: &NativeOptions, dir: &Pat
         .unwrap()
         .key(None)
         .unwrap();
+    let reference = dir.join("reference");
+    prime(&reference);
+    let payload = Store::flat_reader(&reference).get(key).unwrap().unwrap();
+    let mut missing = Record::parse(&payload).unwrap();
+    missing.evidence.stdout = Blob::of(b"never stored");
+    let mut short = Record::parse(&payload).unwrap();
+    short.evidence.stderr.len += 1;
+    let mut wrong_key = Record::parse(&payload).unwrap();
+    wrong_key.key = ContentHash::of_bytes(b"other test");
     for (name, payload) in [
+        ("damage-missing-blob", encode(&missing).unwrap()),
+        ("damage-length", encode(&short).unwrap()),
+        ("damage-wrong-key", encode(&wrong_key).unwrap()),
+        ("damage-partial", payload[..payload.len() / 2].to_vec()),
         ("damage-garbage", b"garbage".to_vec()),
         ("damage-schema", encode(&(0u32, key, 1u32)).unwrap()),
     ] {

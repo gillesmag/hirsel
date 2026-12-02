@@ -61,6 +61,9 @@ pub(super) fn live_reason(
     if !matches!(runner, Runner::Native) {
         return Some("external runner");
     }
+    if options.test_sweep.is_some() {
+        return Some("refusal sweep");
+    }
     if options.replay.is_some()
         || options.logical_charge_report.is_some()
         || options.recording && !recorded
@@ -172,7 +175,7 @@ impl InstancePlan {
         let inputs = self.inputs?;
         let seed = seed.map(u64::to_le_bytes);
         Some(ContentHash::of_parts(
-            "hirsel.test-pass.v2",
+            "hirsel.test-pass.v3",
             [
                 inputs.0.as_slice(),
                 seed.as_ref().map_or(&[][..], |bytes| bytes.as_slice()),
@@ -182,6 +185,15 @@ impl InstancePlan {
 }
 
 impl CheckedLaunch<'_> {
+    pub(super) fn portable(&self, recorded: bool, laws: bool) -> bool {
+        matches!(
+            self.options.link,
+            hirsel_core_driver::native::Link::Installed(_)
+        ) && (!recorded || laws)
+            && self.options.coverage.is_none()
+            && self.options.test_sweep.is_none()
+    }
+
     pub(super) fn plan(
         &self,
         product: &CheckProduct,
@@ -202,6 +214,9 @@ impl CheckedLaunch<'_> {
             (Vec::new(), None)
         };
         live = live.or(outside);
+        if live.is_none() && self.isa.is_none() {
+            live = Some("unsupported native CPU".into());
+        }
         let bindings = hirsel_core_driver::native::key(
             "hirsel.test-bindings.v1",
             &hirsel_core_driver::native_entry::policy(options),
@@ -211,7 +226,7 @@ impl CheckedLaunch<'_> {
             if !hirsel_launcher && live.is_none() {
                 live = Some("unverified executable startup".into());
             }
-            launch
+            hirsel_core_driver::native::key("hirsel.test-dispatch.v1", &(launch, self.isa))?
         } else {
             ContentHash::default()
         };

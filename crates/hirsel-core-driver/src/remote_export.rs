@@ -48,12 +48,13 @@ pub fn export(
         .trusted
         .iter()
         .chain(&remote.checkers)
+        .chain(&remote.testers)
         .chain(remote.signer.iter().map(|s| &s.builder))
     {
         if catalogs.contains_key(&builder.id) {
             continue;
         }
-        let path = source.join(depot::catalog_path(builder, remote.scope));
+        let path = source.join(depot::catalog_path(builder, remote.catalog_scope(builder)));
         let mut file = match depot::open_file(&path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -145,9 +146,10 @@ pub fn export(
             }
             _ => catalog.bytes,
         };
-        let path = stage
-            .path()
-            .join(depot::catalog_path(&catalog.builder, remote.scope));
+        let path = stage.path().join(depot::catalog_path(
+            &catalog.builder,
+            remote.catalog_scope(&catalog.builder),
+        ));
         fs::create_dir_all(path.parent().unwrap())?;
         fs::write(path, bytes)?;
     }

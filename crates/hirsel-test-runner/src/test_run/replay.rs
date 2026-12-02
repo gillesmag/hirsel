@@ -51,7 +51,6 @@ impl TestProduct<'_> {
                 .coverage
                 .is_some()
                 .then(|| built.coverage().cloned()),
-            pass: None,
             foreign: false,
         };
         let spec = LaunchSpec::new(&cmd, slots, observe, timeout)
@@ -133,7 +132,6 @@ impl TestProduct<'_> {
         let observe = Observe {
             laws: None,
             coverage: None,
-            pass: None,
             foreign: false,
         };
         Ok(LaunchSpec::new(

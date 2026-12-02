@@ -2,11 +2,10 @@
 //! process that runs it (`docs/spec/cli.md`, "The resident compiler"). The
 //! runner starts the executable in a private working directory under its own
 //! environment, captures and limits it, reads its law and coverage files and
-//! writes the pass cache; the driver only reads the run that comes back.
-use super::cache::Recorded;
+//! returns the observations to the driver, which holds the execution lock.
 use super::laws::{LawCapture, Sites};
-use super::{CoverageCapture, InheritedSlots, LawReport, RunCoverage, TestCache, TestOutcome};
-use hirsel_core_ids::{ContentHash, DefPath, launch::TestSweep};
+use super::{CoverageCapture, InheritedSlots, LawReport, RunCoverage, TestOutcome};
+use hirsel_core_ids::{DefPath, launch::TestSweep};
 use hirsel_core_ir::coverage::Fragment;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
@@ -34,8 +33,6 @@ pub struct LaunchSpec {
     laws: Option<Sites>,
     /// The site map of a coverage build (the inner None: the build has none).
     coverage: Option<Option<Fragment>>,
-    /// The pass cache's root and this run's key: a pass is stored there.
-    pass: Option<(PathBuf, ContentHash, Option<u64>)>,
     /// A run reaching foreign code reports no law rows (FFI-8).
     foreign: bool,
     timeout: Option<Duration>,
@@ -52,8 +49,6 @@ pub struct Ran {
     wall_time: Duration,
     laws: LawReport,
     coverage: RunCoverage,
-    /// The recorded pass under this run's key that the run contradicted.
-    recorded: Option<Recorded>,
     sweep_failure: Option<sweep::Failure>,
 }
 
@@ -72,7 +67,7 @@ impl Ran {
             corpus: None,
             laws: self.laws,
             coverage: self.coverage,
-            recorded: self.recorded,
+            recorded: None,
             tape: None,
             sweep_failure: self.sweep_failure,
         }
@@ -82,7 +77,6 @@ impl Ran {
 pub(super) struct Observe {
     pub laws: Option<Sites>,
     pub coverage: Option<Option<Fragment>>,
-    pub pass: Option<(PathBuf, ContentHash, Option<u64>)>,
     pub foreign: bool,
 }
 
@@ -109,7 +103,6 @@ impl LaunchSpec {
             slots,
             laws: observe.laws,
             coverage: observe.coverage,
-            pass: observe.pass,
             foreign: observe.foreign,
             timeout,
         }
@@ -183,7 +176,6 @@ impl LaunchSpec {
         }
         self.slots.pass(&mut command)?;
         let directory = private_directory(&mut command)?;
-        let observed = self.laws.is_some();
         let laws = self
             .laws
             .as_ref()
@@ -193,13 +185,6 @@ impl LaunchSpec {
             .coverage
             .as_ref()
             .map(|map| CoverageCapture::attach(&mut command, map.as_ref()));
-        let cache = self
-            .pass
-            .as_ref()
-            .and_then(|(root, _, _)| TestCache::open(root));
-        let execution = cache
-            .as_ref()
-            .and_then(|cache| cache.begin(self.pass.as_ref()?.1).ok());
         drop(setup);
         let process = hirsel_core_driver::meter::law_report::span("worker_process");
         if let Some(process) = &process {
@@ -218,29 +203,6 @@ impl LaunchSpec {
             .as_ref()
             .map_or_else(RunCoverage::default, CoverageCapture::report);
         drop(directory);
-        let complete = (!observed || matches!(laws, LawReport::Observed(_)))
-            && (coverage.is_none() || matches!(coverage_report, RunCoverage::Observed(_)));
-        let mut recorded = None;
-        if let (Some(execution), Some(cache), Some((_, key, seed))) =
-            (&execution, &cache, &self.pass)
-        {
-            match execution.finish(&output, timed_out, &laws, &coverage_report, complete) {
-                Ok(Some(prior)) => {
-                    // A deadline measures the host, not the run: a timeout is
-                    // no evidence that the run's result changed (PROG-4).
-                    recorded = (!timed_out).then(|| cache.recorded(prior)).flatten();
-                    if recorded.is_none() {
-                        eprintln!(
-                            "hirsel: disputed test pass {key} at seed {seed:?}, status {}{}",
-                            output.status,
-                            if timed_out { " (timeout)" } else { "" },
-                        );
-                    }
-                }
-                Err(error) => eprintln!("hirsel: test pass store {key}: {error}"),
-                Ok(None) => (),
-            }
-        }
         use std::os::unix::process::ExitStatusExt;
         Ok(Ran {
             status: output.status.into_raw(),
@@ -250,7 +212,6 @@ impl LaunchSpec {
             wall_time,
             laws,
             coverage: coverage_report,
-            recorded,
             sweep_failure: None,
         })
     }
@@ -275,6 +236,16 @@ pub const UNIT_STACK: usize = 16 << 20;
 pub trait Steps: Sync {
     fn step(&self, unit: usize, ran: Option<Result<Ran, String>>)
     -> io::Result<Option<LaunchSpec>>;
+}
+
+impl Steps for super::session::Units {
+    fn step(
+        &self,
+        unit: usize,
+        ran: Option<Result<Ran, String>>,
+    ) -> io::Result<Option<LaunchSpec>> {
+        Ok(Self::step(self, unit, ran))
+    }
 }
 
 /// Run every unit of `plan` to its end, handing each launch `steps` asks for
@@ -546,7 +517,6 @@ exit 101
                     Observe {
                         laws: None,
                         coverage: None,
-                        pass: None,
                         foreign: false,
                     },
                     Some(Duration::from_secs(5)),
@@ -608,6 +578,8 @@ exit 101
 
     #[test]
     fn a_delayed_success_cannot_replace_a_disputed_pass() {
+        use super::super::TestCache;
+        use hirsel_core_ids::ContentHash;
         let directory = tempfile::tempdir().unwrap();
         let cache = TestCache::open(&directory.path().join("passes")).unwrap();
         let key = ContentHash::of_bytes(b"same configured execution");
@@ -672,7 +644,6 @@ exit 101
         let observe = Observe {
             laws: Some(Sites::default()),
             coverage: None,
-            pass: None,
             foreign: false,
         };
         let test = DefPath::from_full("app@1/main/unparseable").unwrap();
