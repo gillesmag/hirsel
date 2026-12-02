@@ -34,12 +34,24 @@ def edited_registry(out):
     scratch = out / "edit-source"
     closure = registry_closure(ROOT)
     for name in closure:
-        shutil.copytree(ROOT / "core/programs" / name, scratch / "core/programs" / name)
+        shutil.copytree(ROOT / "core/programs" / name, scratch / "core/programs" / name,
+                        ignore=shutil.ignore_patterns(".hirsel-*"))
+    for name in ("core", "std"):
+        (scratch / "core" / name).symlink_to(ROOT / "core" / name, target_is_directory=True)
     members = "".join(f'        "{name}",\n' for name in closure)
     (scratch / "core/programs/hirsel.hcfg").write_text(f"pkg_v1.Workspace(\n    members: [\n{members}    ],\n)\n")
     name, old, new = EDIT
     edit_checksum(scratch / REGISTRY / name, old, new)
     return scratch
+
+
+def std_image(toolchain):
+    """The installed toolchain's prebuilt std image (keeps release_std_lowered == 0 with --libraries)."""
+    registration = receipt.read(toolchain / "hirsel-core-toolchain.json")
+    product = registration.get("products", {}).get("std")
+    if not product:
+        raise ValueError(f"installed toolchain lacks a registered std product: {toolchain}")
+    return toolchain / product
 
 
 def registry_phase(out, env, toolchain, profile, mode, source, target):
@@ -49,10 +61,14 @@ def registry_phase(out, env, toolchain, profile, mode, source, target):
     keys = out / "keys"
     image.unlink(missing_ok=True)
     # Match the shipping writer entry and grants with local key paths.
-    command = [toolchain / "hirsel", "build", source / REGISTRY, *(["--release"] if profile == "release" else []),
+    # Pass --libraries <source>/core so in-tree runner@1 gets PACK-17 toolchain
+    # provenance, while pinning --image to the installed prebuilt std product.
+    command = [toolchain / "hirsel", "build", source / REGISTRY,
+               "--libraries", source / "core", "--image", std_image(toolchain),
+               *(["--release"] if profile == "release" else []),
                "--json", "--entry", "hirsel.ai/registry@1/main/static_main", "--set", "build.root_limit=4294967296",
-               "--dir", out / "config", "--grant", "Compiler", "--grant", "Clock", "--grant", "Random",
-               "--grant", "Tasks", "--grant", "Net=Listen 127.0.0.1/32 8111-8111;Connect 0.0.0.0/0 1-65535 public;"
+               "--dir", out / "config", "--grant", "Compiler", "--grant", "Stderr", "--grant", "Clock",
+               "--grant", "Random", "--grant", "Tasks", "--grant", "Net=Listen 127.0.0.1/32 8111-8111;Connect 0.0.0.0/0 1-65535 public;"
                "Connect ::/0 1-65535 public;Resolve *;Tls * 1-65535 System",
                "--grant", "Env=AWS_ACCESS_KEY_ID", "--grant", "Secret:bucket_secret=env:AWS_SECRET_ACCESS_KEY kdf",
                "--grant", f"Secret:release_signer=file:{keys}/log sign(ed25519)",

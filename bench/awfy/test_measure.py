@@ -673,6 +673,9 @@ class PerfProducerLaw(unittest.TestCase):
             toolchain = Path(temp) / "toolchain"
             toolchain.mkdir()
             (toolchain / "hirsel").write_bytes(b"fixture")
+            (toolchain / "hirsel-core-toolchain.json").write_text(
+                json.dumps({"products": {"std": "core-packages/std"}})
+            )
             raw = Path(temp) / "raw"
             raw.mkdir()
             producer = Producer()
@@ -688,6 +691,86 @@ class PerfProducerLaw(unittest.TestCase):
                 self.assertIn("grant refused before building", reason)
                 self.assertTrue(path.endswith("/cold/refusal.txt"))
                 self.assertEqual((raw / path.removeprefix("raw/")).read_text(), reason + "\n")
+
+    def test_registry_passes_toolchain_provenance_and_installed_std_image(self):
+        # Perf board #1804: core/programs/registry reaches runner@1 through path
+        # dependencies (mcp -> jwtbind -> runner), so every compile/registry/*
+        # phase must pass --libraries <source>/core for PACK-17 provenance while
+        # pinning --image to the installed toolchain's prebuilt std product so
+        # release builds keep release_std_lowered == 0.
+        import perf_registry
+
+        commands = []
+
+        def run(command, target, **_):
+            commands.append(list(command))
+            target.mkdir(parents=True)
+            image = Path(command[command.index("-o") + 1])
+            image.write_bytes(b"registry-image")
+            metrics = Path(command[command.index("--metrics") + 1])
+            metrics.write_text(json.dumps({"counters": {"check": 1}}))
+            document = {
+                "v": 1, "command": "build", "contract": "execute", "exit": 0,
+                "result": {
+                    "accepted": True, "stopped": None, "diagnostics": [],
+                    "incomplete": [], "resources": [],
+                    "native": {"linked": True, "compiled": 3, "executable": str(image),
+                               "reach": {"std_lowered": 0}},
+                },
+            }
+            (target / "stdout").write_text(json.dumps(document) + "\n")
+            return {"status": "ok", "instructions": 1000, "seconds": 1.0, "max_rss_kib": 1024,
+                    "pmu_times_ns": {"instructions:u": [[100, 100]]}}
+
+        class Producer:
+            def __init__(self):
+                self.rows = []
+
+            def sample(self, key, engine, pins, start, end, path, values, reason=None):
+                self.rows.append((key, path, values, reason))
+
+        with tempfile.TemporaryDirectory() as temp:
+            toolchain = Path(temp) / "toolchain"
+            std_product = toolchain / "core-packages/std-img"
+            std_product.mkdir(parents=True)
+            (toolchain / "hirsel").write_bytes(b"fixture")
+            (toolchain / "hirsel-core-toolchain.json").write_text(
+                json.dumps({"products": {"std": "core-packages/std-img"}})
+            )
+            raw = Path(temp) / "raw"
+            raw.mkdir()
+            producer = Producer()
+            with (patch("perf_registry.os.sched_getaffinity", return_value={4, 6, 12, 14}),
+                  patch("perf_registry.sibling_cpus", return_value=[]),
+                  patch("perf_registry.sample", side_effect=run)):
+                perf_registry.registry_suite(producer, raw, lambda engine: {}, toolchain)
+            self.assertEqual([row[0] for row in producer.rows],
+                             ["compile/registry/dev/cold", "compile/registry/release/cold",
+                              "compile/registry/release/edit"])
+            for key, _path, values, reason in producer.rows:
+                self.assertIsNone(reason, f"{key} failed: {reason}")
+                self.assertIsNotNone(values)
+            self.assertEqual(len(commands), 3)
+            for (key, *_), command in zip(producer.rows, commands, strict=True):
+                self.assertIn("--libraries", command, key)
+                self.assertIn("--image", command, key)
+                self.assertIn("Stderr", command, key)
+                libraries = Path(command[command.index("--libraries") + 1])
+                package = Path(command[command.index("build") + 1])
+                image_arg = Path(command[command.index("--image") + 1])
+                self.assertEqual(image_arg, std_product, key)
+                self.assertEqual(package, libraries / "programs/registry", key)
+                self.assertTrue((libraries / "core").is_dir(), key)
+                self.assertTrue((libraries / "std").is_dir(), key)
+                self.assertTrue((libraries / "programs/runner").is_dir(), key)
+                if key.endswith("/cold"):
+                    self.assertEqual(libraries, perf_registry.ROOT / "core", key)
+                else:
+                    self.assertNotEqual(libraries, perf_registry.ROOT / "core", key)
+                    self.assertEqual((libraries / "core").resolve(), (perf_registry.ROOT / "core/core").resolve())
+                    self.assertEqual((libraries / "std").resolve(), (perf_registry.ROOT / "core/std").resolve())
+                    self.assertIn('cache_control: "no-cache"',
+                                  (libraries / "programs/registry/main.hirsel").read_text())
 
     def test_structures_rejects_repeat_checksum_and_preserves_the_metric_boundary(self):
         from perf_language import structures_metrics
