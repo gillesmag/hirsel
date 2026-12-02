@@ -51,6 +51,10 @@ both arms of every row run on the same VM.
   region prints `READY`, waits for a gate byte, runs only the operation loop,
   prints `DONE <ns>` and waits again; perf counts only between the two bytes.
   Pass `--cycles` to collect user cycles alongside instructions.
+  Most cases time one region per run. Cases that rebuild their structure
+  between timed rounds time several (`MULTI_ROUND` in `structures_bench.py`,
+  e.g. 20 for `unionfind/kruskal_small`); `check` and every consumer refuse a
+  run with any other region count.
 - `structures/<structure>/<case>/full`: summed op-loop wall time at full size,
   median of interleaved samples. A trend row, not gated.
 - `structures/<structure>/layout`: bytes per entry at full size. Hirsel counts

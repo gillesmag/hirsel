@@ -70,7 +70,9 @@ def catalog():
     structure_rows = {}
     for structure, (cases, full) in structures.STRUCTURES.items():
         for case in cases:
-            work = [structure, case, "equal independently computed RESULT", "one READY/DONE region"]
+            regions = structures.regions(structure, case)
+            work = [structure, case, "equal independently computed RESULT",
+                    "one READY/DONE region" if regions == 1 else f"{regions} READY/DONE regions"]
             structure_rows[f"structures/{structure}/{case}/100k"] = row(
                 structures.ARMS, {"instructions": COUNTERS["instructions"]},
                 work + [structures.GATED_N, "op loop user PMU"])
@@ -237,7 +239,7 @@ def arena_startup_fixture(directory, original):
 
 
 def structures_metrics(observed, arm):
-    _, structure, *_, kind = observed["row"].split("/")
+    _, structure, *case, kind = observed["row"].split("/")
     _, full = structures.STRUCTURES[structure]
     expected_n = structures.GATED_N if kind == "100k" else full
     if observed["n"] != expected_n:
@@ -256,8 +258,10 @@ def structures_metrics(observed, arm):
             or any(len(values) != repeats or any(value != reference for value in values)
                    for values in results.values())):
         raise ValueError("Structures work/checksum oracle differed across arms or repeats")
-    if any(regions != [1] * repeats for regions in observed["regions"].values()):
-        raise ValueError("Structures expected one READY/DONE op-loop region per repeat")
+    if any(len(regions) != repeats for regions in observed["regions"].values()):
+        raise ValueError("Structures READY/DONE region counts differ from the repeats")
+    for regions in observed["regions"].values():
+        structures.require_regions(structure, case[0], regions)
     if kind == "100k":
         if observed["metric"] != "instructions:u":
             raise ValueError("wrong Structures counter boundary")

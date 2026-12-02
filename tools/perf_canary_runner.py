@@ -55,7 +55,7 @@ MEASUREMENT_SLICE = 'hirsel_canary.slice'
 CGROUP = Path('/sys/fs/cgroup')
 # The driver closure: the files a contract's probes.py runs or imports. They are its identity.
 CONTRACT_FILES = ('bench/perf-canary/probes.py', 'bench/awfy/*.py', 'bench/place-density/*.py',
-                  'bench/store-transfer/*.py', 'core/tools/*.py', 'tools/loopback_peer.py',
+                  'bench/store-transfer/*.py', 'bench/structures/*.py', 'core/tools/*.py', 'tools/loopback_peer.py',
                   'tools/toolchain-dist/*.py')
 # An installed snapshot holds these trees, so every import of the closure resolves inside it.
 CONTRACT_TREES = ('bench', 'core/tools', 'tools')

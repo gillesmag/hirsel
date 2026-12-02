@@ -652,6 +652,28 @@ class PerfProducerLaw(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "oracle"):
             structures_metrics(row, "rust")
 
+    def test_structures_accepts_each_case_s_own_region_count_and_refuses_any_other(self):
+        # S24-F1: hashmap/insert times 2 rounds and unionfind/kruskal_small 20 passes
+        # (bench/structures/{hirsel,rust} sources), so a valid run reports that many
+        # READY/DONE regions; one region per run refused 14 legitimate rows.
+        from perf_language import structures_metrics
+
+        results = [[17, 991, 1]] * 5
+        full = {"row": "structures/hashmap/insert/full", "metric": "op_wall_ns", "n": 2_000_000,
+                "samples": {"hirsel": [101, 39, 79, 31, 50], "rust": [11, 33, 22, 44, 55]},
+                "results": {"hirsel": results, "rust": results}, "regions": {"hirsel": [2] * 5, "rust": [2] * 5}}
+        self.assertEqual(structures_metrics(full, "hirsel"), {"wall": 50})
+        gated = {"row": "structures/unionfind/kruskal_small/100k", "metric": "instructions:u", "n": 100_000,
+                 "hirsel": 700, "rust": 600, "results": {"hirsel": [[17, 991, 1]], "rust": [[17, 991, 1]]},
+                 "counters": {arm: {"counter_runtime_ns": 9, "counter_active_percent": 100} for arm in ("hirsel", "rust")},
+                 "pmu_times_ns": {arm: [[9, 9]] for arm in ("hirsel", "rust")},
+                 "regions": {"hirsel": [20], "rust": [20]}}
+        self.assertEqual(structures_metrics(gated, "rust"), {"instructions": 600})
+        for row, regions in ((full, [2, 2, 1, 2, 2]), (full, [2] * 4), (gated, [0]), (gated, [21])):
+            row["regions"]["hirsel"] = regions
+            with self.assertRaisesRegex(ValueError, "READY/DONE"):
+                structures_metrics(row, "rust")
+
     def test_structures_gated_counter_reports_the_pmu_times_the_board_requires(self):
         # A perf stat stand-in with perf's output contract: -o receives the CSV row, and only
         # -v adds the raw "event: value enabled running" line that pmu_times_ns is read from.

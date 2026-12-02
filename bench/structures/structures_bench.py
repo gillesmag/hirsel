@@ -34,6 +34,18 @@ STRUCTURES = {
     'radix': (['insert', 'get_hit', 'get_miss', 'longest_prefix', 'prefix_count',
                'autocomplete', 'scan', 'remove', 'mixed', 'churn'], 1_500_000),
 }
+# READY/DONE regions one run of a case prints, at every n. Most cases time one
+# op loop; these rebuild their structure between timed rounds (same round count
+# in bench/structures/hirsel and bench/structures/rust).
+MULTI_ROUND = {
+    ('hashmap', 'insert'): 2,
+    ('heap', 'push_random'): 8,
+    ('unionfind', 'find_deep'): 7,
+    ('unionfind', 'random_unions'): 4,
+    ('unionfind', 'percolation'): 6,
+    ('unionfind', 'kruskal_small'): 20,
+    ('unionfind', 'mixed_small'): 10,
+}
 GATED_N = 100_000
 CHECK_SIZES = (1, 17, GATED_N)
 ARMS = {'hirsel': 'structures-hirsel', 'rust': 'structures-rust'}
@@ -80,6 +92,17 @@ RADIX_REFERENCE = {
         'churn': [300000, 150470, 14144811049347855998],
     },
 }
+
+
+def regions(structure, case):
+    return MULTI_ROUND.get((structure, case), 1)
+
+
+def require_regions(structure, case, counts):
+    """Refuse any run in `counts` whose READY/DONE region count is not the case's own."""
+    expected = regions(structure, case)
+    if any(count != expected for count in counts):
+        raise ValueError(f'{structure}/{case} times {expected} READY/DONE region(s) per run, observed {list(counts)}')
 
 
 def run(argv, **kw):
@@ -149,10 +172,15 @@ def check(out, only=None):
             continue
         for case in cases:
             for n in CHECK_SIZES:
-                got = {arm: last(run(child(out, arm, structure, case, n, FILL), cwd=out,
-                                     capture_output=True, text=True).stdout, 'RESULT') for arm in ARMS}
+                stdout = {arm: run(child(out, arm, structure, case, n, FILL), cwd=out,
+                                   capture_output=True, text=True).stdout for arm in ARMS}
+                got = {arm: last(text, 'RESULT') for arm, text in stdout.items()}
                 expected = RADIX_REFERENCE[n][case] if structure == 'radix' else got['rust']
                 same = all(result == expected for result in got.values())
+                try:
+                    require_regions(structure, case, [text.count('READY\n') for text in stdout.values()])
+                except ValueError as error:
+                    same, got = False, f'{got} ({error})'
                 bad += not same
                 print(('ok   ' if same else 'DIFF ') + f'{structure} {case} {n}'
                       + ('' if same else f' expected={expected} actual={got}'), flush=True)

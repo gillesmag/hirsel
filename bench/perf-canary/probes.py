@@ -167,7 +167,13 @@ def structures(row, bundle, raw, env, deadline_at, expired, event):
     if code:
         raise RuntimeError(f"structures-bench exited {code}: {(raw / 'stderr').read_text()[-1000:]}")
     results = [line.split()[1:] for line in lines if line.startswith("RESULT ")]
-    if len(results) != 1 or regions == 0 or not all(value.isdecimal() for value in results[0][:3]):
+    if len(results) != 1 or not all(value.isdecimal() for value in results[0][:3]):
+        raise OracleMismatch({"regions": regions, "result": results})
+    sys.path.insert(0, str(ROOT / "bench/structures"))
+    import structures_bench
+    try:
+        structures_bench.require_regions(*row["argv"][:2], [regions])
+    except ValueError:
         raise OracleMismatch({"regions": regions, "result": results})
     ops, checksum, verify = map(int, results[0][:3])
     observed = validate_oracle(row, {"ops": ops, "checksum": checksum, "verify": verify})
