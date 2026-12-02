@@ -462,6 +462,9 @@ pub fn share(s: Secret) -> Secret
 pub fn render(s: Secret) -> View[String] in s
 pub fn send_secret(mut w: WriteHalf, wire: Bytes, secrets: List[Secret], marks: List[u64], until: Until) -> Result[(), NetError] waits
 pub type SecretError = Invalid | Capacity(Capacity)
+pub fn ticket_key(r: Random) -> Result[Secret, KeyError]
+pub fn ticket_seal(key: Secret, psk: Secret, scope: Bytes, metadata: Bytes, mut out: Bytes) -> Result[u64, KeyError]
+pub fn ticket_open(key: Secret, ticket: Bytes, scope: Bytes, mut metadata: Bytes) -> Result[Secret, KeyError]
 pub fn wrap(kek: Secret, s: Secret, mut out: Bytes) -> Result[u64, KeyError]
 pub fn unwrap(kek: Secret, blob: Bytes, uses: String) -> Result[Secret, KeyError]
 pub fn sign(key: Secret, alg: SignAlg, r: Random, msg: Bytes, mut out: Bytes) -> Result[u64, KeyError]
@@ -479,6 +482,7 @@ most once:
 | Use | Permits |
 | --- | --- |
 | `tls_send(<patterns>)` | `tls.send_secret` and `secret.scram_sha256` on a stream whose verified name one of the comma-separated TLS-3 patterns covers |
+| `tls_ticket` | Protects TLS 1.3 tickets with one opaque 32-byte fleet key. This use is exclusive. |
 | `tls_psk(sha256)`, `tls_psk(sha384)` | TLS-8 PSK extraction with the named hash, as an exclusive use |
 | `tls_serve` | `tls.accept`, `tls.accept_verified`, and `secret.sign_tls_server_verify` with the secret as the server's private key ([TLS-9](#tls-9-server-handshake)) |
 | `mac` | the MAC signing and verification sinks below |
@@ -871,6 +875,31 @@ of its unwrap among the run's unwraps; on replay it has no bytes, like a grant, 
 use of it replays from the recording. Its charge follows CONC-15 as a seal's does: it is
 paid by the limit current at the unwrap, and when that unit ends while the secret is
 held, in it or in another unit, the charge stays with the unit's owner until the release.
+
+**Fleet ticket keys.** `secret.ticket_key` draws 32 bytes with a host Random and
+returns an opaque Secret whose sole use is `tls_ticket`. A virtual Random gives
+`Denied`. A grant with this use requires exactly 32 bytes. Guest `seal` refuses
+the use with `Invalid`. Storing or retrieving a ticket key with `wrap` or
+`unwrap` requires a KEK whose original host grant authorizes only `wrap`.
+Narrowing a broader grant to `wrap` still gives `Denied`. An unwrap requesting this use requires a 32-byte wrapped payload.
+
+`ticket_seal` and `ticket_open` require an opaque ticket key. Seal requires an opaque PSK
+with the exclusive TLS-8 hash use and the corresponding 32 or 48 bytes.
+Missing authority gives `Denied` and an incorrect key length gives `Invalid`.
+The host encrypts the PSK and the caller's metadata together. Open authenticates
+the caller's scope and the whole ticket before appending metadata or issuing a
+PSK designation. The designation retains its original hash use. A changed scope,
+wrong ticket key or damaged ticket gives `Tampered`. A short output carrier gives
+`Capacity` and every refusal leaves the output untouched.
+
+A ticket starts with the first 16 bytes of SHA-256 of the fleet key, a one-byte
+kind (32 or 48 for the PSK length, 0 for a TLS-9 server session), and a fresh
+32-byte host salt. HKDF-SHA256 uses that salt, the fleet key and the ASCII info string
+“hirsel tls ticket v1” to derive a ChaCha20-Poly1305 key. The nonce is all zero.
+The associated data is SHA-256 of the fixed-length header followed by the scope.
+The tag follows the ciphertext. Replay records the minted key and opened PSK by
+designation. Seal delivers only the ciphertext and open delivers only the
+authenticated metadata and designation. The server handshake delivers neither key.
 
 **Signing keys.** `sign_key` and `sign_key_from_seed` make a key's PKCS#8 document and
 designate it, and `public_key` reads one. Each algorithm has one document form that they make
@@ -2534,6 +2563,8 @@ pub fn hello(take s: Socket, until: Until) -> Result[Hello, NetError] waits
 pub fn server_name(h: Hello) -> View[String] in h
 pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h
 pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
+pub type TicketKey: send { key: Secret, issued_at: u64 }
+pub fn accept_with_tickets(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], keys: List[TicketKey], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
 pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 pub fn verified_name(w: WriteHalf) -> View[String] in w
 ```
@@ -2624,8 +2655,16 @@ name the program chooses whether to decline or to serve a default certificate.
   result is `None`.
 - **Version and features.** Only TLS 1.3 is offered. A client that offers only TLS 1.2
   passes `hello` and then fails `accept` with `Tls(Protocol(0))`, after the
-  `protocol_version` alert. The server issues no session tickets and keeps no session
-  cache. Every handshake is full. Key logging and early data are disabled. Once both
+  `protocol_version` alert. `tls.accept_with_tickets` takes the same arguments
+  as `accept` plus a full `List[tls.TicketKey]` before the deadline. Each row
+  holds an opaque `tls_ticket` Secret and its issuance time in Unix milliseconds.
+  The server issues stateless tickets with the newest key aged less than 12 hours.
+  It accepts tickets under a supplied key aged less than 24 hours, including
+  after encryption rotates to a newer key. Future keys are ineligible. A missed
+  or expired ticket falls back to a full handshake. The server binds the ticket
+  to the leaf digest and key issuance timestamp. The TLS provider checks the SNI, suite and PSK binder. An empty
+  snapshot, ordinary `accept`, and `accept_verified` issue no tickets.
+  Key logging, stateful session storage and early data (0-RTT) are disabled. Once both
   Finished messages are through, the traffic secrets pass from the handshake to the
   provider's own TLS 1.3 records, the same records `tls.connect` uses (TLS-2): they
   seal into the session's committed-ciphertext slot and send it zero-copy where the

@@ -1,3 +1,5 @@
+#[path = "secret_ticket.rs"]
+mod ticket;
 use super::*;
 use hirsel_core_ids::work_steps::table;
 
@@ -36,7 +38,7 @@ impl Machine<'_> {
         let (policy, len) = if op == HostOp::SecretSeal {
             let len = self.load(a[0] + 8, 8);
             // The sealer knows the length, so an over-class seal is refused here.
-            if !policy.fits(len) {
+            if policy.uses().permits(SecretUse::TLS_TICKET) || !policy.fits(len) {
                 return vec![0, 1, 0, 0];
             }
             (policy, len)
@@ -285,7 +287,11 @@ impl Machine<'_> {
         let (produced, out) = match op {
             HostOp::SecretWrap => {
                 let s = self.secret(a[1]).unwrap();
-                if s.policy.import().is_some() || (s.opaque && !key.opaque) {
+                // The evaluator has no entry-granted fleet KEK.
+                if s.policy.uses().permits(SecretUse::TLS_TICKET)
+                    || s.policy.import().is_some()
+                    || (s.opaque && !key.opaque)
+                {
                     return Ok(fail(KeyFailure::Denied));
                 }
                 let len = s.bytes.len() as u64;
@@ -365,6 +371,9 @@ impl Machine<'_> {
                 else {
                     return Ok(fail(KeyFailure::Invalid));
                 };
+                if requested.uses().permits(SecretUse::TLS_TICKET) {
+                    return Ok(fail(KeyFailure::Denied));
+                }
                 self.take_work(t, table::AEAD, &[self.load(a[1] + 8, 8)])?;
                 let blob = self.carrier_bytes(a[1]).to_vec();
                 let len = key_wrap::unwrapped_len(&blob).unwrap_or(0) as u64;

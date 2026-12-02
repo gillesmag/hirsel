@@ -7,6 +7,7 @@ pub mod platform;
 pub mod records;
 mod rustls_stream;
 pub(crate) mod server;
+mod tickets;
 
 use crate::{
     net::{SecureStream, ZeroCopy, tls_failure},
@@ -30,6 +31,8 @@ use std::{
     io::{self, Read, Write},
     sync::Arc,
 };
+#[cfg(feature = "unit-check")]
+pub use tickets::TEST_TICKET_TIME_MS;
 
 const MAX_PAYLOAD: usize = MAX_WIRE - HEADER;
 /// The default transmit slot also sizes the stock receive slots.

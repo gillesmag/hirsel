@@ -22,6 +22,16 @@ pub(super) fn operand(op: HostOp, args: &[Value], null: Value) -> Value {
 }
 
 impl Function<'_, '_, '_> {
+    pub(super) fn host_io_operands(&mut self, op: HostOp, args: &[Value]) -> (Value, Value) {
+        let null = self.b.ins().iconst(types::I64, 0);
+        let mode = if op == HostOp::Open {
+            args[2]
+        } else {
+            self.b.ins().iconst(types::I8, 0)
+        };
+        (operand(op, args, null), mode)
+    }
+
     pub(super) fn host_adapter(
         &mut self,
         op: HostOp,

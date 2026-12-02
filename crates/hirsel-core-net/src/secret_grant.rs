@@ -140,7 +140,9 @@ impl SecretUse {
     pub const SEED_MLDSA65: Self = Self(1 << 23);
     pub const TLS_PSK_SHA256: Self = Self(1 << 24);
     pub const TLS_PSK_SHA384: Self = Self(1 << 25);
-    const EXCLUSIVE: Self = Self(Self::SEED.0 | Self::TLS_PSK_SHA256.0 | Self::TLS_PSK_SHA384.0);
+    pub const TLS_TICKET: Self = Self(1 << 26);
+    const EXCLUSIVE: Self =
+        Self(Self::SEED.0 | Self::TLS_PSK_SHA256.0 | Self::TLS_PSK_SHA384.0 | Self::TLS_TICKET.0);
     const SEED: Self = Self(Self::SEED_ED25519.0 | Self::SEED_MLDSA65.0);
 
     pub const fn aead(alg: AeadAlg, mode: AeadMode) -> Self {
@@ -158,8 +160,9 @@ impl SecretUse {
     );
 
     /// Each use word in canonical order, with a use ahead of any it implies.
-    const WORDS: [(&str, Self); 21] = [
+    const WORDS: [(&str, Self); 22] = [
         ("tls_serve", Self::TLS_SERVE),
+        ("tls_ticket", Self::TLS_TICKET),
         ("tls_psk(sha256)", Self::TLS_PSK_SHA256),
         ("tls_psk(sha384)", Self::TLS_PSK_SHA384),
         ("mac", Self::MAC),
@@ -343,7 +346,8 @@ impl SecretPolicy {
     /// Whether a secret of `len` bytes may take this policy: one that permits
     /// redaction holds at most its class.
     pub fn fits(&self, len: u64) -> bool {
-        self.redact().is_none_or(|max| len <= max)
+        (!self.uses().permits(SecretUse::TLS_TICKET) || len == 32)
+            && self.redact().is_none_or(|max| len <= max)
     }
 
     /// The import this policy authorises: its one import use, alone.
@@ -699,7 +703,7 @@ impl<'a> SecretSource<'a> {
 }
 
 impl SecretGrant {
-    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME|sealed:NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), tls_psk(sha256|sha384), srtp_import(<dir>), traffic_import(<dir>), quic_early_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME|sealed:NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, tls_ticket, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), tls_psk(sha256|sha384), srtp_import(<dir>), traffic_import(<dir>), quic_early_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
 
     /// `round_up_8(pattern_bytes + len + 32)` (TLS-5).
     pub fn logical_size(pattern_bytes: u64, len: u64) -> Option<u64> {

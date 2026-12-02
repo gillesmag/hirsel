@@ -8,10 +8,16 @@ macro_rules! row_name {
         #[repr(C)]
         struct Names { $($variant: [u8; $name.len()],)+ }
         const TEXT: &str = concat!($($name),+);
-        let (start, len) = match $op {
-            $(HostOp::$variant => (std::mem::offset_of!(Names, $variant), $name.len()),)+
-        };
-        TEXT.split_at(start).1.split_at(len).0
+        enum Row { $($variant,)+ }
+        const _: () = assert!(TEXT.len() <= u16::MAX as usize);
+        const OFFSETS: &[u16] = &[
+            $(std::mem::offset_of!(Names, $variant) as u16,)+
+            TEXT.len() as u16,
+        ];
+        let row = match $op { $(HostOp::$variant => Row::$variant,)+ } as usize;
+        let start = OFFSETS[row] as usize;
+        let end = OFFSETS[row + 1] as usize;
+        TEXT.split_at(end).0.split_at(start).1
     }};
 }
 
@@ -128,6 +134,10 @@ impl HostOp {
             HostOp::SecretVerifyHmacSha512 => "secret_verify_hmac_sha512",
             HostOp::SecretJwsHmacSign => "secret_jws_hmac_sign",
             HostOp::SecretJwsHmacVerify => "secret_jws_hmac_verify",
+            HostOp::SecretTicketKey => "secret_ticket_key",
+            HostOp::SecretTicketSeal => "secret_ticket_seal",
+            HostOp::SecretTicketOpen => "secret_ticket_open",
+            HostOp::TlsAcceptWithTickets => "tls_accept_with_tickets",
             HostOp::SecretWrap => "secret_wrap",
             HostOp::SecretUnwrap => "secret_unwrap",
             HostOp::SecretSign => "secret_sign",

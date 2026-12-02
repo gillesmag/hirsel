@@ -2,6 +2,22 @@ use super::HostOp;
 use hirsel_core_ids::native_import;
 
 impl HostOp {
+    /// The run time's operation code (`hirsel_core_rt_host.h`).
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::SecretTicketKey | Self::SecretTicketSeal | Self::SecretTicketOpen => {
+                hirsel_core_ids::host_op::MEDIA_CAPTURE
+            }
+            Self::TlsAcceptWithTickets => Self::TlsAccept as u8,
+            Self::TlsDerive => hirsel_core_ids::host_op::SECRET_KDF,
+            Self::TlsHandshakePsk => hirsel_core_ids::host_op::MEDIA_AGREEMENT,
+            Self::TlsResumptionMaster => hirsel_core_ids::host_op::MEDIA_CAPTURE,
+            Self::StdinTerminal | Self::StderrTerminal => Self::StdoutTerminal as u8,
+            Self::StderrSize => Self::StdoutSize as u8,
+            Self::WaitUntil => Self::SleepUntil as u8,
+            _ => self as u8,
+        }
+    }
     pub const fn adapter_symbol(self) -> native_import::Symbol {
         match self {
             Self::Connect => native_import::hirsel_core_host_connect,
@@ -76,6 +92,10 @@ impl HostOp {
             Self::SecretVerifyHmacSha512 => native_import::hirsel_core_secret_verify_hmac_sha512,
             Self::SecretJwsHmacSign => native_import::hirsel_core_secret_jws_hmac_sign,
             Self::SecretJwsHmacVerify => native_import::hirsel_core_secret_jws_hmac_verify,
+            Self::SecretTicketKey => native_import::hirsel_core_secret_ticket_key,
+            Self::SecretTicketSeal => native_import::hirsel_core_secret_ticket_seal,
+            Self::SecretTicketOpen => native_import::hirsel_core_secret_ticket_open,
+            Self::TlsAcceptWithTickets => native_import::hirsel_core_tls_accept_with_tickets,
             Self::SecretWrap => native_import::hirsel_core_secret_wrap,
             Self::SecretUnwrap => native_import::hirsel_core_secret_unwrap,
             Self::SecretSign => native_import::hirsel_core_secret_sign,

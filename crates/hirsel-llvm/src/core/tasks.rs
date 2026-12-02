@@ -141,6 +141,10 @@ impl FunctionEmitter<'_> {
             | HostOp::SecretJwsHmacSign
             | HostOp::SecretJwsHmacVerify
             | HostOp::SecretWrap
+            | HostOp::SecretTicketKey
+            | HostOp::SecretTicketSeal
+            | HostOp::SecretTicketOpen
+            | HostOp::TlsAcceptWithTickets
             | HostOp::SecretUnwrap
             | HostOp::SecretSign
             | HostOp::SecretSignTlsServerVerify

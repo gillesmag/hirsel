@@ -32,6 +32,9 @@ impl HostOp {
                     | HostOp::SecretJwsHmacSign
                     | HostOp::SecretJwsHmacVerify
                     | HostOp::SecretVerifyHmac
+                    | HostOp::SecretTicketKey
+                    | HostOp::SecretTicketSeal
+                    | HostOp::SecretTicketOpen
                     | HostOp::SecretWrap
                     | HostOp::SecretUnwrap
                     | HostOp::SecretSign

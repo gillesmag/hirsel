@@ -179,6 +179,7 @@ impl World {
             | HostOp::NetJoin
             | HostOp::TlsHello
             | HostOp::TlsAccept
+            | HostOp::TlsAcceptWithTickets
             | HostOp::TlsServerName
             | HostOp::TlsAlpnOffers
             | HostOp::TlsVerifiedName

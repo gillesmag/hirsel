@@ -62,7 +62,7 @@ impl Run {
         ];
         let config = OsConfig {
             root_limit: 1 << 20,
-            grant_mask: (1 << NET) | (1 << CLOCK),
+            grant_mask: (1 << NET) | (1 << CLOCK) | (1 << RANDOM),
             stdout_fd: 1,
             stderr_fd: 2,
             net_rules: rules.as_ptr(),

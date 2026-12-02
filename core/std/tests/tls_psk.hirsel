@@ -186,5 +186,42 @@ fn tls_psk_host_opacity(random: Random) -> bool {
     let Error(Denied) = secret.wrap(kek, psk, mut out) else {
         return false
     }
-    list.len(out) == 0
+    let key = result.unwrap(secret.ticket_key(random))
+    let Error(Denied) = secret.wrap(kek, key, mut out) else {
+        return false
+    }
+    let Error(Denied) = secret.wrap(key, psk, mut out) else {
+        return false
+    }
+    let Error(Denied) = secret.ticket_seal(kek, psk, b"scope", b"metadata", mut out) else {
+        return false
+    }
+    let raw = unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+    let Error((Invalid, _)) = secret.seal(take raw, "tls_ticket") else {
+        return false
+    }
+    let _ = result.unwrap(secret.ticket_seal(key, psk, b"scope", b"metadata", mut out))
+    let mut metadata: Bytes = list.with_capacity(32)
+    let Error(Tampered) = secret.ticket_open(key, out, b"other", mut metadata) else {
+        return false
+    }
+    let opened = result.unwrap(secret.ticket_open(key, out, b"scope", mut metadata))
+    if metadata != b"metadata" {
+        return false
+    }
+    let Error(Denied) = secret.wrap(kek, opened, mut metadata) else {
+        return false
+    }
+    let Error(Invalid) = tls.early_secret(Aes256GcmSha384, opened) else {
+        return false
+    }
+    let first = result.unwrap(tls.early_secret(Aes128GcmSha256, psk))
+    let second = result.unwrap(tls.early_secret(Aes128GcmSha256, opened))
+    let sign = result.unwrap(
+        tls.binder_finished_key(result.unwrap(tls.binder_key(first, Resumption))))
+    let verify = result.unwrap(
+        tls.binder_finished_key(result.unwrap(tls.binder_key(second, Resumption))))
+    let mut mac: Bytes = list.with_capacity(32)
+    let _ = result.unwrap(tls.binder(sign, peer, mut mac))
+    result.unwrap(tls.verify_binder(verify, peer, mac))
 }

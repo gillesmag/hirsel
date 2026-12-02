@@ -75,8 +75,8 @@ impl Machine<'_> {
             HostOp::TlsConnect => return self.tls_connect(t, a, false),
             HostOp::TlsConnectPresenting => return self.tls_connect(t, a, true),
             HostOp::TlsHello => return self.tls_hello(t, a),
-            HostOp::TlsAccept => return self.tls_accept(t, a, false),
-            HostOp::TlsAcceptVerified => return self.tls_accept(t, a, true),
+            HostOp::TlsAccept | HostOp::TlsAcceptWithTickets => return self.tls_accept(t, a, op),
+            HostOp::TlsAcceptVerified => return self.tls_accept(t, a, op),
             HostOp::TlsVerifiedName => return Ok(self.tls_verified_name(a[0])),
             HostOp::TlsServerName => {
                 let hello = self.host.world.tls_hellos.get(&a[0]).cloned();
@@ -110,6 +110,9 @@ impl Machine<'_> {
                 return self.secret_derive(t, op, a);
             }
             op if op.is_secret_mac() => return self.secret_mac(t, op, a),
+            HostOp::SecretTicketKey | HostOp::SecretTicketSeal | HostOp::SecretTicketOpen => {
+                return self.secret_ticket(t, op, a);
+            }
             HostOp::SecretSignKey => return self.secret_sign_key(t, a),
             HostOp::SecretPublicKey => return self.secret_public_key(t, a),
             HostOp::SecretSignKeyFromSeed => return self.secret_sign_key_from_seed(t, a),
@@ -214,6 +217,10 @@ impl Machine<'_> {
             | HostOp::SecretJwsHmacSign
             | HostOp::SecretJwsHmacVerify
             | HostOp::SecretWrap
+            | HostOp::SecretTicketKey
+            | HostOp::SecretTicketSeal
+            | HostOp::SecretTicketOpen
+            | HostOp::TlsAcceptWithTickets
             | HostOp::SecretUnwrap
             | HostOp::SecretSign
             | HostOp::SecretSignTlsServerVerify

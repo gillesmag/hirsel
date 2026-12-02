@@ -194,6 +194,10 @@ pub enum HostOp {
     TlsDerive = 265,
     TlsHandshakePsk = 266,
     TlsResumptionMaster = 267,
+    SecretTicketKey = 268,
+    SecretTicketSeal = 269,
+    SecretTicketOpen = 270,
+    TlsAcceptWithTickets = 271,
     /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
     StdoutSize = hirsel_core_ids::host_op::TERM_SIZE as isize,
     /// `stdin.read_secret`: an echo-off line, sealed by the host.
@@ -357,6 +361,10 @@ impl HostOp {
         HostOp::TlsDerive,
         HostOp::TlsHandshakePsk,
         HostOp::TlsResumptionMaster,
+        HostOp::SecretTicketKey,
+        HostOp::SecretTicketSeal,
+        HostOp::SecretTicketOpen,
+        HostOp::TlsAcceptWithTickets,
         HostOp::SecretDeriveArgon2id,
         HostOp::SecretWrap,
         HostOp::SecretUnwrap,
@@ -675,6 +683,13 @@ impl HostOp {
             HostOp::ScramVerify | HostOp::SecretNarrow | HostOp::SecretRedactFinish => {
                 (vec![V(u64_), V(p)], outcome)
             }
+            HostOp::SecretTicketKey => (vec![V(u64_)], outcome),
+            HostOp::SecretTicketSeal => (vec![V(u64_), V(u64_), V(p), V(p), V(p)], outcome),
+            HostOp::SecretTicketOpen => (vec![V(u64_), V(p), V(p), V(p)], outcome),
+            HostOp::TlsAcceptWithTickets => (
+                vec![V(u64_), V(p), V(u64_), V(p), V(p), V(u8_), V(u64_), V(u64_)],
+                outcome,
+            ),
             HostOp::SecretRedactor => (vec![V(u64_)], outcome),
             HostOp::SecretRedactorAdd => (vec![V(u64_), V(u64_)], outcome),
             // The caller retains the carrier, whose owned bytes are wiped on success.
@@ -908,18 +923,6 @@ impl HostOp {
             Self::StdoutTerminal | Self::StdoutSize => Some(1),
             Self::StderrTerminal | Self::StderrSize => Some(2),
             _ => None,
-        }
-    }
-    /// The run time's operation code (`hirsel_core_rt_host.h`).
-    pub const fn code(self) -> u8 {
-        match self {
-            Self::TlsDerive => hirsel_core_ids::host_op::SECRET_KDF,
-            Self::TlsHandshakePsk => hirsel_core_ids::host_op::MEDIA_AGREEMENT,
-            Self::TlsResumptionMaster => hirsel_core_ids::host_op::MEDIA_CAPTURE,
-            Self::StdinTerminal | Self::StderrTerminal => Self::StdoutTerminal as u8,
-            Self::StderrSize => Self::StdoutSize as u8,
-            Self::WaitUntil => Self::SleepUntil as u8,
-            _ => self as u8,
         }
     }
     /// C entry of a host operation that has its own adapter.

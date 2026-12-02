@@ -483,6 +483,7 @@ pub mod secret_rights;
 pub mod sign_key;
 pub mod srtp_cipher;
 pub mod tls_kdf;
+pub mod tls_ticket;
 pub use secret_grant::{
     HmacAlgorithm, ImportKind, ImportRefusal, ImportSpend, ImportUse, SecretGrant,
     SecretGrantError, SecretPolicy, SecretSource, SecretUse, SframeDirection, Spending,

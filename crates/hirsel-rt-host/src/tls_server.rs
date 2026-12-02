@@ -152,6 +152,8 @@ pub struct AcceptState {
     pub client_hello: Option<Box<[u8]>>,
     /// The key's designation: its bytes (none on replay), origin and policy.
     pub key: crate::secret::Secret,
+    /// Full replacement snapshot for this handshake, with Unix millisecond issuance times.
+    pub tickets: Vec<(u64, crate::secret::Secret)>,
     /// Unique monotonic id of `key`'s designation for host identity caching.
     pub key_designation: u64,
     /// The run's grants, pinned through delivery, for `os_tls::Cache`.
@@ -450,6 +452,7 @@ pub unsafe extern "C" fn hirsel_core_host_tls_accept(
             protocol_out,
             [until_kind as u64, clock, deadline_ns, site],
             false,
+            None,
             Client {
                 verify: (*roots).len != 0,
                 n,
@@ -539,6 +542,7 @@ unsafe fn accept(
     protocol_out: *mut u64,
     [until_kind, clock, deadline_ns, site]: [u64; 4],
     bad_alpn: bool,
+    tickets: Option<&Buffer>,
     client: Client,
 ) -> Outcome {
     unsafe {
@@ -570,6 +574,18 @@ unsafe fn accept(
             }
             Err(outcome) => return refuse(context, key, outcome),
         };
+        let mut ticket_keys = Vec::new();
+        if let Some(rows) = tickets {
+            // TicketKey's FORM fields are a Secret designation and a u64, in order.
+            for index in 0..rows.len {
+                let [handle, issued_at] = *rows.data.cast::<[u64; 2]>().add(index);
+                let key_secret = crate::secret::resolve(context, handle);
+                if !crate::secret::ticket::authorized(&key_secret) {
+                    return refuse(context, key, DENIED);
+                }
+                ticket_keys.push((issued_at, key_secret));
+            }
+        }
         let entries = chain_entries(view_bytes(&chain)).unwrap_or_default();
         if !tls::valid_chain(&entries) {
             return refuse(context, key, tls_failure(7, 0));
@@ -595,6 +611,7 @@ unsafe fn accept(
         let mut state = AcceptState {
             client_hello: record.and_then(|record| record.client_hello),
             key: key_secret,
+            tickets: ticket_keys,
             key_designation,
             run,
             chain: entries
@@ -700,6 +717,38 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
             alpn,
             [until_kind as u64, clock, deadline_ns, site],
             None,
+            None,
+        )
+        .outcome
+    }
+}
+
+/// # Safety
+/// All FORM carriers are pinned through delivery. The call consumes the Hello.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_tls_accept_with_tickets(
+    context: *mut Context,
+    hello: u64,
+    chain: *const Buffer,
+    secret: u64,
+    alpn: *const Buffer,
+    keys: *const Buffer,
+    until_kind: u8,
+    clock: u64,
+    deadline_ns: u64,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        accept_form(
+            context,
+            hello,
+            chain,
+            secret,
+            alpn,
+            [until_kind as u64, clock, deadline_ns, site],
+            Some(&*keys),
+            None,
         )
         .outcome
     }
@@ -733,6 +782,7 @@ pub unsafe extern "C" fn hirsel_core_tls_accept_verified(
             secret,
             alpn,
             [until_kind as u64, clock, deadline_ns, site],
+            None,
             Some((n, &*roots)),
         )
     }
@@ -763,6 +813,7 @@ unsafe fn accept_form(
     secret: u64,
     alpn: *const Buffer,
     until: [u64; 4],
+    tickets: Option<&Buffer>,
     verified: Option<(u64, &Buffer)>,
 ) -> crate::tls::ConnectOutcome {
     unsafe {
@@ -798,6 +849,7 @@ unsafe fn accept_form(
             &mut chosen,
             until,
             bad_alpn,
+            tickets,
             Client {
                 verify: verified.is_some(),
                 n: verified.map_or(0, |(n, _)| n),

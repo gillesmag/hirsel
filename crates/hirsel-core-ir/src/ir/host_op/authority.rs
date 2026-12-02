@@ -9,6 +9,7 @@ impl HostOp {
                 &[GrantKind::Secret, GrantKind::Random]
             }
             Self::SendSecret
+            | Self::TlsAcceptWithTickets
             | Self::TlsAccept
             | Self::TlsAcceptVerified
             | Self::TlsConnectPresenting
@@ -55,6 +56,7 @@ impl HostOp {
             Self::Random
             | Self::ProvideRandom
             | Self::ProvideRandomTape
+            | Self::SecretTicketKey
             | Self::SecretSignKey
             | Self::SecretKeyShare => &[GrantKind::Random],
             Self::Connect
@@ -133,6 +135,8 @@ impl HostOp {
             | Self::SecretHmac
             | Self::SecretVerifyHmac
             | Self::SecretDeriveHmac
+            | Self::SecretTicketSeal
+            | Self::SecretTicketOpen
             | Self::SecretWrap
             | Self::SecretPublicKey
             | Self::SecretSignKeyFromSeed

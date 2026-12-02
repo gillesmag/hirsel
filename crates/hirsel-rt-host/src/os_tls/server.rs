@@ -537,7 +537,7 @@ fn leaf_spki(leaf: &[u8]) -> Option<&[u8]> {
     }
 }
 
-/// TLS 1.3 only, no session cache, no tickets, no early data and no key log
+/// TLS 1.3 only, with stateful sessions, early data and key logging disabled
 /// (TLS-9). The traffic secrets leave rustls only for the provider's own
 /// records once the handshake is done. A client certificate is requested
 /// only with `client`, and then required.
@@ -569,7 +569,8 @@ pub(crate) fn config(
         .with_client_cert_verifier(verifier)
         .with_cert_resolver(resolver);
     config.session_storage = Arc::new(NoServerSessionStorage {});
-    config.send_tls13_tickets = 0;
+    config.send_tls13_tickets = 0; // The cached identity owns no fleet keys.
+    config.max_early_data_size = 0;
     config.enable_secret_extraction = true;
     config.alpn_protocols = alpn;
     Ok(Arc::new(config))
@@ -802,6 +803,7 @@ pub(crate) fn start(
     document: &[u8],
     alpn: Vec<Vec<u8>>,
     client: Option<ClientCheck>,
+    tickets: Vec<(u64, Arc<hirsel_core_net::secret_aead::SecretBytes>)>,
 ) -> Result<Handshake, Outcome> {
     let refuse_key = || {
         send_alert(fd, &INTERNAL_ERROR);
@@ -834,7 +836,7 @@ pub(crate) fn start(
             )
         }
     };
-    let server_config = match cached_config {
+    let mut server_config = match cached_config {
         Some(server_config) => server_config,
         None => {
             cache.record_server_config_build();
@@ -852,6 +854,14 @@ pub(crate) fn start(
             server_config
         }
     };
+    if !tickets.is_empty() {
+        let config = Arc::make_mut(&mut server_config);
+        config.ticketer = Arc::new(super::tickets::FleetTickets {
+            keys: tickets,
+            leaf: leaf_sha256,
+        });
+        config.send_tls13_tickets = 2;
+    }
     let connection = UnbufferedServerConnection::new(server_config).map_err(server_error)?;
     let mut rx = Slot::bulk();
     rx.acquire();

@@ -1546,28 +1546,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    fn tls_trust(&mut self, ty: TyId, at: AddressId, n: NodeId) -> Option<[ValueId; 2]> {
-        let k = Ty::Scalar(Scalar::U8);
-        let tag = self.net_case(at, n);
-        let system = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, 0, n)?;
-        let yes = self.new_block(&[]);
-        let no = self.new_block(&[]);
-        let join = self.new_block(&[k, Ty::Ptr]);
-        self.runtime_branch(system, yes, no, n);
-        self.start(yes);
-        let zero = self.konst(k, 0, n)?;
-        // The adapter ignores the roots carrier for System.
-        let unused = self.pointer(at, n);
-        self.jump(join, &[zero, unused], n);
-        self.start(no);
-        let one = self.konst(k, 1, n)?;
-        let roots = self.net_read_case(ty, at, 1, 0, n)?;
-        self.jump(join, &[one, roots], n);
-        self.start(join);
-        let values = self.block_params(join);
-        Some([values[0], values[1]])
-    }
-
     /// `net.narrow(n, rules)` (NET-6): a builder takes each rule of the list in
     /// order, and its end intersects every parent rule with every listed rule.
     fn runtime_narrow(
@@ -2182,6 +2160,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 | HostOp::NetJoin
                 | HostOp::TlsHello
                 | HostOp::TlsAccept
+                | HostOp::TlsAcceptWithTickets
         ) {
             self.runtime_key(vals[0]?, n)
         } else {
@@ -2232,10 +2211,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     // The Socket is consumed on every edge, as by `tls.connect`.
                     self.consume(vals[0], n);
                 }
-                HostOp::TlsAccept => {
+                HostOp::TlsAccept | HostOp::TlsAcceptWithTickets => {
                     // The chain and ALPN carriers and the key's designation.
                     operands.extend([vals[1]?, self.runtime_key(vals[2]?, n), vals[3]?]);
-                    operands.extend(self.net_until(self.p.fns[f].params[4].ty, vals[4]?, n)?);
+                    let until = if op == HostOp::TlsAcceptWithTickets {
+                        operands.push(vals[4]?);
+                        5
+                    } else {
+                        4
+                    };
+                    operands.extend(self.net_until(
+                        self.p.fns[f].params[until].ty,
+                        vals[until]?,
+                        n,
+                    )?);
                     // The Hello is consumed on every edge.
                     self.consume(vals[0], n);
                 }
@@ -2425,7 +2414,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     }
                 } else if op.handshake_outcome() {
                     cx.runtime_tls_result(to, ty, value, written, &values[4..], n);
-                } else if op == HostOp::TlsAccept {
+                } else if matches!(op, HostOp::TlsAccept | HostOp::TlsAcceptWithTickets) {
                     cx.runtime_accept_result(to, ty, value, written, n);
                 } else if matches!(op, HostOp::LocalAddr | HostOp::PeerAddr) {
                     if let Some(addr) =

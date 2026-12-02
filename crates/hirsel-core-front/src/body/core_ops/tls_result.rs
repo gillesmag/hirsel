@@ -3,6 +3,28 @@
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    pub(super) fn tls_trust(&mut self, ty: TyId, at: AddressId, n: NodeId) -> Option<[ValueId; 2]> {
+        let k = Ty::Scalar(Scalar::U8);
+        let tag = self.net_case(at, n);
+        let system = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, 0, n)?;
+        let yes = self.new_block(&[]);
+        let no = self.new_block(&[]);
+        let join = self.new_block(&[k, Ty::Ptr]);
+        self.runtime_branch(system, yes, no, n);
+        self.start(yes);
+        let zero = self.konst(k, 0, n)?;
+        // The adapter ignores the roots carrier for System.
+        let unused = self.pointer(at, n);
+        self.jump(join, &[zero, unused], n);
+        self.start(no);
+        let one = self.konst(k, 1, n)?;
+        let roots = self.net_read_case(ty, at, 1, 0, n)?;
+        self.jump(join, &[one, roots], n);
+        self.start(join);
+        let values = self.block_params(join);
+        Some([values[0], values[1]])
+    }
+
     pub(super) fn runtime_tls_result(
         &mut self,
         to: AddressId,

@@ -49,6 +49,15 @@ pub(super) unsafe fn args(request: &Request, args: &mut Vec<u8>) {
             let alpn = hirsel_rt_host::tls::view_bytes(&tls.alpn);
             put_varint(args, alpn.len() as u64);
             args.extend_from_slice(alpn);
+            let keys = &(*tls.state.cast::<hirsel_rt_host::tls_server::AcceptState>()).tickets;
+            if !keys.is_empty() {
+                args.push(2);
+                put_varint(args, keys.len() as u64);
+                for (issued_at, key) in keys {
+                    put_varint(args, *issued_at);
+                    put_key(args, key);
+                }
+            }
             // `accept_verified` adds its roots' digest (TLS-9).
             if tls.verifies() {
                 args.push(1);

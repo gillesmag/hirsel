@@ -24,7 +24,7 @@ pub fn is_key_mode(mode: u8) -> bool {
 /// `KeyError` as an outcome's error tag: the case index plus one.
 pub(crate) const KEY_DENIED: u8 = 1;
 pub(crate) const KEY_INVALID: u8 = 2;
-const KEY_TAMPERED: u8 = 3;
+pub(super) const KEY_TAMPERED: u8 = 3;
 const KEY_CAPACITY: u8 = 4;
 
 pub enum KeyOp<'a> {
@@ -101,6 +101,16 @@ pub unsafe fn key_issue(request: &mut Request) -> Outcome {
     // SAFETY: the key adapter pins KeyRequest and its carrier through delivery.
     unsafe {
         let args = &*request.path.cast::<KeyRequest<'_>>();
+        // Replay delivers this authority decision even to an isolated helper,
+        // which receives only the designation and its current policy.
+        let ticket = match &args.op {
+            KeyOp::Wrap(secret) => secret.policy.uses() == SecretUse::TLS_TICKET,
+            KeyOp::Unwrap { uses, .. } => uses.uses() == SecretUse::TLS_TICKET,
+            _ => false,
+        };
+        if ticket && !args.key.granted_wrap_only {
+            return key_error(KEY_DENIED);
+        }
         let key = args.key.bytes.as_deref().unwrap();
         let produced = match &args.op {
             KeyOp::Wrap(secret) => key_wrap::wrap_with_salt(
@@ -269,12 +279,19 @@ pub unsafe extern "C" fn hirsel_core_secret_wrap(
         // A program that holds the KEK's bytes could open the blob itself,
         // so it never wraps bytes it does not hold under that KEK.
         if !kek.policy.uses().permits(SecretUse::WRAP)
+            || (secret.policy.uses().permits(SecretUse::TLS_TICKET)
+                && (!super::ticket::authorized(&secret)
+                    || !super::ticket::fleet_kek(&kek.origin, &kek.policy)))
             || secret.policy.import().is_some()
             || (secret.origin.opaque() && !kek.origin.opaque())
         {
             return key_error(KEY_DENIED);
         }
-        let len = secret.bytes.as_deref().map_or(0, |bytes| bytes.len()) as u64;
+        let len = if secret.policy.uses().permits(SecretUse::TLS_TICKET) {
+            32
+        } else {
+            secret.bytes.as_deref().map_or(0, |bytes| bytes.len()) as u64
+        };
         if !hirsel_rt_kernel::steps::take_work(context, table::AEAD, &[len], site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
@@ -307,11 +324,18 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
         let Some(requested) = policy(uses).filter(|policy| policy.import().is_none()) else {
             return key_error(KEY_INVALID);
         };
+        let ticket = requested.uses().permits(SecretUse::TLS_TICKET);
+        if ticket && !super::ticket::fleet_kek(&kek.origin, &kek.policy) {
+            return key_error(KEY_DENIED);
+        }
         let blob = crate::tls::bytes(&*blob);
         if !hirsel_rt_kernel::steps::take_work(context, table::AEAD, &[blob.len() as u64], site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let len = hirsel_core_net::key_wrap::unwrapped_len(blob).unwrap_or(0);
+        if ticket && len != 32 {
+            return key_error(KEY_INVALID);
+        }
         let charge = match admit(
             (*context).current.payer(),
             requested.pattern_bytes(),

@@ -43,6 +43,7 @@ mod functions {
     pub(super) use hirsel_rt_host::secret::key_share::*;
     pub(super) use hirsel_rt_host::secret::redact::*;
     pub(super) use hirsel_rt_host::secret::sign_generation::*;
+    pub(super) use hirsel_rt_host::secret::ticket::*;
     pub(super) use hirsel_rt_host::secret::*;
     pub(super) use hirsel_rt_host::sha1::*;
     pub(super) use hirsel_rt_host::sha256::*;

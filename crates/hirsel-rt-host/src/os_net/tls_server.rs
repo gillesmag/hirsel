@@ -128,6 +128,14 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
             let chain = std::mem::take(&mut state.chain);
             let alpn = std::mem::take(&mut state.alpn);
             let client = state.client.take();
+            let mut tickets = Vec::with_capacity(state.tickets.len());
+            for (at, secret) in &state.tickets {
+                let Some(bytes) = secret.bytes.as_ref().filter(|bytes| bytes.len() == 32) else {
+                    server::send_alert(fd, &server::INTERNAL_ERROR);
+                    return accept_finish(tls, key, crate::net::tls_failure(8, 0));
+                };
+                tickets.push((*at, bytes.clone()));
+            }
             let designation = state.key_designation;
             let cache = crate::os_tls::Cache::run(&*state.run);
             let started = hirsel_rt_kernel::units::off_slot(
@@ -142,6 +150,7 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
                         &document[..],
                         alpn,
                         client,
+                        tickets,
                     )
                 },
             );

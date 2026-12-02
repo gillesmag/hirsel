@@ -22,6 +22,7 @@ impl Secret {
             (bytes, None)
         };
         Self {
+            granted_wrap_only: ticket::fleet_kek(&origin, &policy),
             origin,
             policy,
             bytes,

@@ -19,6 +19,16 @@ pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h noalloc
 pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) ->
     Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
 
+pub type TicketKey: send {
+    key: Secret,
+    issued_at: u64
+}
+
+/// Uses the fleet's complete ticket key snapshot. Issuance times are Unix milliseconds.
+pub fn accept_with_tickets(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String],
+    keys: List[TicketKey], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]),
+    NetError] waits
+
 pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes,
     alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 

@@ -126,6 +126,9 @@ fn read_descriptor(pipe: OwnedFd) -> io::Result<Vec<SecretRight>> {
 
 fn secret(right: SecretRight, ordinal: u64) -> io::Result<Secret> {
     let policy = SecretPolicy::parse(&right.policy).ok_or_else(refusal)?;
+    if !policy.fits(right.material.len() as u64) {
+        return Err(refusal());
+    }
     Ok(Secret::new(
         Origin::root(Made::Granted(ordinal)),
         policy,

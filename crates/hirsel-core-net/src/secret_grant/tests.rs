@@ -284,3 +284,22 @@ fn import_zeroes_the_bytes_it_spends() {
         Some(ImportRefusal::Spent)
     );
 }
+
+#[test]
+fn ticket_authority_is_exclusive() {
+    let policy = SecretPolicy::parse("tls_ticket").expect("ticket policy");
+    assert_eq!(policy.text(), "tls_ticket");
+    for other in [
+        "wrap",
+        "tls_serve",
+        "tls_send(example.com)",
+        "tls_psk(sha256)",
+    ] {
+        assert!(SecretPolicy::parse(&format!("tls_ticket {other}")).is_none());
+        assert!(
+            policy
+                .intersect(&SecretPolicy::parse(other).unwrap())
+                .is_none()
+        );
+    }
+}

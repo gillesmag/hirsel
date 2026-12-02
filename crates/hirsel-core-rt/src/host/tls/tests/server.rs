@@ -17,6 +17,7 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, pki_types::ServerNam
 use std::ptr;
 
 mod presenting;
+mod tickets;
 use presenting::{presenting_client, presenting_hellos};
 
 macro_rules! fixtures {
@@ -979,6 +980,7 @@ fn tls_server_loopback_child() {
     hello_authority(&mut run);
     handshakes(&mut run, &server);
     identity_cache_laws(&mut run, &server);
+    tickets::fleet_resumption(&mut run, &server);
     zero_copy_sends(&mut run, &server);
     paced_records(&mut run, &server);
     tl21(&mut run, &server);

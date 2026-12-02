@@ -45,7 +45,7 @@ impl Cx<'_, '_, '_> {
             HostOp::SecretSignKey | HostOp::SecretSignKeyFromSeed => {
                 vec![self.runtime_alg(f, 0, vals[0], n)?]
             }
-            HostOp::SecretKeyShare => vec![first],
+            HostOp::SecretKeyShare | HostOp::SecretTicketKey => vec![first],
             // The share is consumed whatever the result (TLS-8).
             HostOp::SecretAgree => {
                 let share = self.runtime_key(first, n);
@@ -55,6 +55,11 @@ impl Cx<'_, '_, '_> {
             _ => vec![self.runtime_key(first, n)],
         };
         match op {
+            HostOp::SecretTicketKey => {}
+            HostOp::SecretTicketSeal => {
+                operands.extend([self.runtime_key(vals[1]?, n), vals[2]?, vals[3]?, vals[4]?])
+            }
+            HostOp::SecretTicketOpen => operands.extend([vals[1]?, vals[2]?, vals[3]?]),
             HostOp::SecretWrap => operands.extend([self.runtime_key(vals[1]?, n), vals[2]?]),
             HostOp::SecretUnwrap | HostOp::SecretRedact => operands.extend([vals[1]?, vals[2]?]),
             HostOp::SecretRedactor => {}

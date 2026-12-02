@@ -1,3 +1,5 @@
+#[path = "ticket_tests.rs"]
+mod tickets;
 use super::*;
 use hirsel_core_net::{SecretGrant, SecretPolicy};
 use hirsel_rt_host::{

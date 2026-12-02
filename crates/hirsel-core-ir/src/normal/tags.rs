@@ -723,6 +723,10 @@ tags!(HostOp {
     232 => SharedAddCredit,
     233 => SharedCredit,
     234 => ExecResize,
+    235 => SecretTicketKey,
+    236 => SecretTicketSeal,
+    237 => SecretTicketOpen,
+    238 => TlsAcceptWithTickets,
 });
 
 tags!(RaiseCause {

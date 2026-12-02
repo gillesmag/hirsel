@@ -409,11 +409,17 @@ impl Machine<'_> {
     /// the roots after the key; its server stages the client's name, which
     /// the virtual Net's TlsClient rules must cover. The Hello's socket is
     /// consumed on every return.
-    pub(super) fn tls_accept(&mut self, t: &Task, a: &[u64], verified: bool) -> X<Vec<u64>> {
+    pub(super) fn tls_accept(&mut self, t: &Task, a: &[u64], op: HostOp) -> X<Vec<u64>> {
         use hirsel_core_net::{GrantRule, SecretUse, tls};
+        let verified = op == HostOp::TlsAcceptVerified;
+        let tickets = op == HostOp::TlsAcceptWithTickets;
         let at = usize::from(verified);
         let (key, chain, secret) = (a[at], a[at + 1], a[at + 2]);
-        let (alpn, until) = if verified { (a[5], 6) } else { (a[3], 4) };
+        let (alpn, until) = if verified {
+            (a[5], 6)
+        } else {
+            (a[3], 4 + usize::from(tickets))
+        };
         let words = if verified { 8 } else { 4 };
         let failed = |s: &mut Self, tag: u64, code: u64| {
             s.socket_drop(key);
@@ -430,6 +436,18 @@ impl Machine<'_> {
             .is_some_and(|key| key.policy.uses().permits(SecretUse::TLS_SERVE))
         {
             return failed(self, 1, 0);
+        }
+        if tickets {
+            let data = self.load(a[4], 8);
+            for i in 0..self.load(a[4] + 8, 8) {
+                let key = self.secret(self.load(data + i * 16, 8)).unwrap();
+                if !key.opaque || !key.policy.uses().permits(SecretUse::TLS_TICKET) {
+                    return failed(self, 1, 0);
+                }
+                if key.bytes.len() != 32 {
+                    return failed(self, 9, 8);
+                }
+            }
         }
         let mut check = None;
         if verified {

@@ -8,6 +8,10 @@ use hirsel_tape_format::{Args, ERROR, OK, Out, put_varint};
 
 #[derive(Clone, Copy)]
 pub enum Delivery {
+    Ticket {
+        bytes: usize,
+        open: bool,
+    },
     Child {
         // The refusals, as (tag, code), that are deliveries: a length `Invalid`, and for a
         // send SFrame import the registry's `Spent`. Each consumes the secret.
@@ -109,7 +113,7 @@ pub unsafe fn creates_child(request: &Request) -> bool {
     let call = unsafe { &*request.path.cast::<Capture<'_>>() };
     matches!(
         call.delivery,
-        Delivery::Child { .. } | Delivery::Import { .. }
+        Delivery::Child { .. } | Delivery::Import { .. } | Delivery::Ticket { open: true, .. }
     )
 }
 
@@ -119,6 +123,15 @@ pub unsafe fn creates_child(request: &Request) -> bool {
 pub unsafe fn valid(request: &Request, answer: &Out, event: u64) -> bool {
     let call = unsafe { &*request.path.cast::<Capture<'_>>() };
     match (call.delivery, answer.status) {
+        (Delivery::Ticket { open, bytes }, OK) => {
+            answer.value == if open { event } else { bytes as u64 } && answer.payload.len() == bytes
+        }
+        (Delivery::Ticket { open, .. }, ERROR) => {
+            answer.value == 0
+                && answer.payload.is_empty()
+                && (answer.error == (2, 0) || (open && answer.error == (3, 0)))
+        }
+
         (Delivery::Child { .. } | Delivery::Import { .. }, OK) => {
             answer.value == event && answer.payload.is_empty()
         }

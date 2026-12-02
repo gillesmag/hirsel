@@ -191,10 +191,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::Host(op) => {
                 let code = self.b.ins().iconst(types::I8, i64::from(op.code()));
-                let null = self.b.ins().iconst(types::I64, 0);
-                let no_mode = self.b.ins().iconst(types::I8, 0);
-                let operand = host::operand(op, &args, null);
-                let mode = if op == HostOp::Open { args[2] } else { no_mode };
+                let (operand, mode) = self.host_io_operands(op, &args);
                 // C outcome fields: value at 0, error at 8, written at 16, status at 24.
                 let values = match op {
                     HostOp::Connect
@@ -271,6 +268,10 @@ impl Function<'_, '_, '_> {
                     | HostOp::SecretJwsHmacSign
                     | HostOp::SecretJwsHmacVerify
                     | HostOp::SecretWrap
+                    | HostOp::SecretTicketKey
+                    | HostOp::SecretTicketSeal
+                    | HostOp::SecretTicketOpen
+                    | HostOp::TlsAcceptWithTickets
                     | HostOp::SecretUnwrap
                     | HostOp::SecretSign
                     | HostOp::SecretSignTlsServerVerify

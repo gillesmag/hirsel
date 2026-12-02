@@ -28,6 +28,7 @@ pub use mac::*;
 pub mod redact;
 pub mod rights;
 pub mod sign_generation;
+pub mod ticket;
 use hirsel_core_net::{
     Name, Pattern, SecretGrant, SecretGrantError, SecretPolicy, SecretSource, SecretUse,
     secret_aead::SecretBytes,
@@ -159,6 +160,8 @@ fn next_in_unit(unwrap: bool) -> (u32, u64) {
 pub struct Secret {
     pub origin: Origin,
     pub policy: SecretPolicy,
+    /// Whether the original host grant authorized only wrapping, before any narrowing.
+    pub granted_wrap_only: bool,
     pub bytes: Option<Arc<SecretBytes>>,
     /// A sealed secret's charge, shared by every designation of its bytes.
     pub seal: Option<Arc<ChargeCell>>,
@@ -263,6 +266,12 @@ impl Granted {
         if let Some(max) = policy.redact().filter(|max| bytes.len() as u64 > *max) {
             return Err(format!(
                 "[secret] source `{}` holds more than the {max} bytes of its policy's redact({max})",
+                record.source
+            ));
+        }
+        if !policy.fits(bytes.len() as u64) {
+            return Err(format!(
+                "ticket key source `{}` must hold 32 bytes",
                 record.source
             ));
         }
@@ -411,6 +420,7 @@ impl Secrets {
             bytes: None,
             seal: None,
             import: None,
+            granted_wrap_only: false,
         };
         self.push(secret, None)
     }
@@ -742,7 +752,7 @@ pub unsafe extern "C" fn hirsel_core_secret_seal(
         };
         let bytes = crate::tls::bytes(&*source);
         // The sealer knows the length, so an over-class seal is refused here.
-        if !policy.fits(bytes.len() as u64) {
+        if policy.uses().permits(SecretUse::TLS_TICKET) || !policy.fits(bytes.len() as u64) {
             return INVALID;
         }
         let charge = match admit(
