@@ -1,5 +1,5 @@
 //! Map carrier/kernel sequences. Probing belongs to core/map.hirsel.
-use super::*;
+use super::{key_glue::KeyOp, *};
 use hirsel_core_layout::map_index as idx;
 
 /// The entry tuple uses exactly map_entry's meta/key/value layout. Keeping
@@ -340,11 +340,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     Some(self.map_kill(vals[0]?, entry, value_at, types, n))
                 }
             }
-            "hash" | "place" | "strong" | "fast_class" => {
-                use key_glue::KeyOp;
+            "hash" | "place" | "strong" | "fast_class" | "candidate_equal" => {
                 let (op, args) = match name {
                     "place" => (KeyOp::Place, vals),
                     "strong" => (KeyOp::Strong, vals),
+                    "candidate_equal" => (KeyOp::CandidateEqual, vals),
                     "fast_class" => (KeyOp::Class, &[][..]),
                     _ => (KeyOp::Hash, vals),
                 };

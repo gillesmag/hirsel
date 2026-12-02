@@ -223,6 +223,7 @@ impl Source<'_> {
                 KeyOp::Clone => self.hook(ty, Hook::Clone, links, types),
                 KeyOp::Hash
                 | KeyOp::Fold
+                | KeyOp::CandidateEqual
                 | KeyOp::Equal
                 | KeyOp::Order
                 | KeyOp::Ordered(_)

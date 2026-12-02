@@ -3,6 +3,82 @@ pub fn new[K: key, V]() -> Map[K, V] noalloc
 
 pub fn len[K: key, V](m: Map[K, V]) -> u64 noalloc
 
+type OrdinalKey[K] = SourceKey(u64) | OwnedKey(K)
+
+pub opaque scoped type IndexSet[K: key] {
+    source: View[List[K]],
+    keys: List[OrdinalKey[K]],
+    ordinals: Map[(u64, u64), u64]
+}
+
+pub fn index_set[K: key](source: List[K]) -> IndexSet[K] in source {
+    IndexSet(source: view source, keys: list.new(), ordinals: map.new())
+}
+
+pub fn index_len[K: key](s: IndexSet[K]) -> u64 noalloc {
+    list.len(s.keys)
+}
+
+fn ordinal_key[K: key](s: IndexSet[K], i: u64) -> View[K] in s noalloc {
+    match s.keys[i] {
+        SourceKey(at) => view s.source[at],
+        OwnedKey(key) => view key,
+    }
+}
+
+pub fn key_at[K: key](s: IndexSet[K], i: u64) -> Option[View[K]] in s noalloc {
+    if i < list.len(s.keys) {
+        Some(ordinal_key(s, i))
+    } else {
+        None
+    }
+}
+
+// One row per distinct key, even when two distinct keys have the same word.
+// A miss returns the unused pair that will name the new ordinal.
+fn ordinal_probe[K: key](s: IndexSet[K], key: K) -> Result[u64, (u64, u64)] noalloc {
+    let word = strong(key)
+    let mut collision: u64 = 0
+    while let Some(i) = map.get(s.ordinals, (word, collision)) {
+        if candidate_equal(ordinal_key(s, i), key) {
+            return Ok(i)
+        }
+        collision += 1
+    }
+    Error((word, collision))
+}
+
+pub fn index_of[K: key](s: IndexSet[K], key: K) -> Option[u64] noalloc {
+    match ordinal_probe(s, key) {
+        Ok(i) => Some(i),
+        Error(_) => None,
+    }
+}
+
+fn append_ordinal[K: key](mut s: IndexSet[K], pair: (u64, u64), take key: OrdinalKey[K]) -> u64 {
+    let i = list.len(s.keys)
+    list.reserve(mut s.keys, 1)
+    map.insert(mut s.ordinals, pair, i)
+    list.push(mut s.keys, take key)
+    i
+}
+
+pub fn include_source[K: key](mut s: IndexSet[K], i: u64) -> u64 {
+    match ordinal_probe(s, s.source[i]) {
+        Ok(ordinal) => ordinal,
+        Error(pair) => append_ordinal(mut s, pair, SourceKey(i)),
+    }
+}
+
+pub fn include_owned[K: key](mut s: IndexSet[K], take key: K) -> u64 {
+    match ordinal_probe(s, key) {
+        Ok(ordinal) => ordinal,
+        Error(pair) => append_ordinal(mut s, pair, OwnedKey(take key)),
+    }
+}
+
+fn candidate_equal[K: key](stored: K, query: K) -> bool noalloc
+
 type Probe = Found(u64, u64) | Vacant(u64) | Crowded
 
 fn placement[K: key, V](m: Map[K, V], k: K) -> u64 noalloc {

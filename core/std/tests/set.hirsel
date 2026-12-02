@@ -106,3 +106,44 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
         _ => None,
     }
 }
+
+// Both insertion paths share first-occurrence ordinals, including after growth.
+// expect: run mixed_key_ordinals() = true
+fn mixed_key_ordinals() -> bool {
+    let mut source: List[String] = list.new()
+    let input: Inline[String, 4] =["red", "blue", "red", "gold"]
+    for value in input {
+        list.push(mut source, string.from(value))
+    }
+    let mut keys = map.index_set(source)
+    if map.include_source(mut keys, 1) != 0 || map.include_owned(mut keys, string.from("red")) !=
+        1 || map.include_source(mut keys, 2) != 1 || map.include_owned(mut keys, string.from(
+        "blue")) != 0 || map.include_source(mut keys, 0) != 1 || map.include_owned(mut keys,
+        string.from("cyan")) != 2 || map.include_source(mut keys, 3) != 3 {
+        return false
+    }
+    for i in 0u64 .. 65 {
+        let mut word = string.from("extra")
+        string.push_u64(mut word, i)
+        if map.include_owned(mut keys, take word) != i + 4 {
+            return false
+        }
+    }
+    let mut i: u64 = 0
+    let order: Inline[String, 4] =["blue", "red", "cyan", "gold"]
+    for expected in order {
+        let Some(key) = map.key_at(keys, i) else {
+            return false
+        }
+        if key != expected || map.index_of(keys, expected) != Some(i) {
+            return false
+        }
+        i += 1
+    }
+    map.index_len(keys) == 69 && map.index_of(keys, "missing") == None && if let None = map.key_at(
+        keys, 69) {
+        true
+    } else {
+        false
+    }
+}

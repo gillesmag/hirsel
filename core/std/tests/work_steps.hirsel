@@ -745,6 +745,26 @@ fn depth_steps() -> bool {
     }
 }
 
+// A lookup of Some(chain(100)) pays one core call and 101 recursive visits.
+// A second debit while comparing the stored candidate would exhaust this bound.
+// expect: run index_candidate_depth_steps() = true
+fn index_candidate_depth_steps() -> bool {
+    let source: List[Option[Chain]] = list.new()
+    let mut keys = map.index_set(source)
+    let _ = map.include_owned(mut keys, Some(chain(100)))
+    let query = Some(chain(100))
+    let enough = bound steps 102 {
+        map.index_of(keys, query)
+    }
+    let short = bound steps 101 {
+        map.index_of(keys, query)
+    }
+    match (enough, short) {
+        (Ok(Some(0)), Error(OutOfTime(steps: 101))) => true,
+        _ => false,
+    }
+}
+
 // FAIL-15/16: a million links, far past any engine's stack, inside isolate and a bound
 // of 1,000. Each walk takes a step per level, so the bound stops it at about level
 // 1,000 and its scope catches OutOfTime; the stack never runs out (the 3202 pdeep

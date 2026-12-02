@@ -357,6 +357,7 @@ operations! {
     ("map", "slot_value", Lane::Value, "A", "core-check-callables-913", true),
     ("map", "with_value", Lane::Value, "A", "core-check-callables-913", true),
     ("map", "place", Lane::Value, "A", "map-nf3-impl-1702", true),
+    ("map", "candidate_equal", Lane::Value, "A", "index-set-6426", true),
     ("map", "strong", Lane::Value, "A", "map-nf3-impl-1702", true),
     ("map", "fast_class", Lane::Value, "A", "map-nf3-impl-1702", true),
     ("map", "mode", Lane::Value, "A", "map-nf3-impl-1702", true),

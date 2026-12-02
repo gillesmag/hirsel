@@ -43,6 +43,7 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("bytebuf", "try_reserve_hint") => (0, 3),
         ("map", "new") => (2, 0),
         ("map", "hash" | "place" | "strong") => (1, 1),
+        ("map", "candidate_equal") => (1, 2),
         (
             "map",
             "len" | "compact" | "advance" | "strong_empty" | "set_strong_empty" | "mode"

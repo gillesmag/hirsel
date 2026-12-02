@@ -270,6 +270,7 @@ const BUILTIN_SEMANTICS: &[(&str, &str, u32)] = &[
     ("list", "work_steps", 1),
     ("map", "advance", 1),
     ("map", "bucket_entry", 1),
+    ("map", "candidate_equal", 1),
     ("map", "capacity", 1),
     ("map", "clear_index", 1),
     ("map", "compact", 2),

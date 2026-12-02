@@ -16,7 +16,7 @@ use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Walk {
-    Equal,
+    Equal(KeyOp),
     Order,
     Fold,
 }
@@ -99,7 +99,7 @@ impl Derive<'_> {
         ps: [ValueId; 2],
     ) -> Result<Option<ValueId>, &'static str> {
         let walk = match op {
-            KeyOp::Equal => Walk::Equal,
+            KeyOp::Equal | KeyOp::CandidateEqual => Walk::Equal(op),
             KeyOp::Order => Walk::Order,
             KeyOp::Fold => Walk::Fold,
             _ => unreachable!("only Equal, Order and Fold walk"),
@@ -107,7 +107,7 @@ impl Derive<'_> {
         let members = component(self.module, ty);
         let mark = self.runtime(c, RtOp::GlueMark, &[]).unwrap();
         let fail = match walk {
-            Walk::Equal => Some(c.block(&[])),
+            Walk::Equal(_) => Some(c.block(&[])),
             Walk::Order => Some(c.block(&[Ty::Scalar(Scalar::I8)])),
             Walk::Fold => None,
         };
@@ -138,8 +138,10 @@ impl Derive<'_> {
         for i in 0..m.members.len() {
             c.start(m.starts[i]);
             let [a, b] = c.params(m.starts[i]);
-            // MEM-30 depth steps: one step per node the walk visits.
-            c.inst(Inst::Step { fail: Some(stop) });
+            // An index probe already paid for the full query walk in strong().
+            if op != KeyOp::CandidateEqual {
+                c.inst(Inst::Step { fail: Some(stop) });
+            }
             let u = m.members[i];
             self.walk_type(c, &mut m, u, a, b)?;
         }
@@ -189,7 +191,7 @@ impl Derive<'_> {
         c.start(finish);
         Ok(match walk {
             Walk::Fold => None,
-            Walk::Equal => {
+            Walk::Equal(_) => {
                 let yes = c.boolean(true);
                 let returns = PoolRange::push(&mut c.body.pools.values, [yes]);
                 c.end(Terminator::Return(returns));
@@ -257,7 +259,7 @@ impl Derive<'_> {
                     });
                 }
                 match m.walk {
-                    Walk::Equal => {
+                    Walk::Equal(_) => {
                         let on = c.compare(CompareOp::Eq, tags[0], tags[1]);
                         c.require(on, m.fail.unwrap());
                     }
@@ -350,7 +352,7 @@ impl Derive<'_> {
         y: ValueId,
     ) -> Result<(), &'static str> {
         match m.walk {
-            Walk::Equal => self.equal_field(c, field, x, y, m.fail.unwrap()),
+            Walk::Equal(op) => self.equal_field(c, op, field, x, y, m.fail.unwrap()),
             Walk::Order => self.order_field(c, field, x, y, m.fail.unwrap()),
             Walk::Fold => self.fold_field(c, field, x, m.state),
         }
@@ -456,7 +458,7 @@ impl Derive<'_> {
             }
         };
         match m.walk {
-            Walk::Equal if array.is_none() => {
+            Walk::Equal(_) if array.is_none() => {
                 let la = length(c, x);
                 let lb = length(c, y);
                 let on = c.compare(CompareOp::Eq, la, lb);

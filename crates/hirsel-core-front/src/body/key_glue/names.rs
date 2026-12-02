@@ -3,13 +3,14 @@ use super::*;
 
 /// The core path (module, name) of every glue operation [`KeyOp::named`] reads:
 /// the core operations a body reaches without a declaration (W5's inventory).
-pub const GLUE_OPERATIONS: [(&str, &str); 16] = [
+pub const GLUE_OPERATIONS: [(&str, &str); 17] = [
     ("map", "$key_hash"),
     ("map", "$key_place"),
     ("map", "$key_strong"),
     ("map", "$key_class"),
     ("map", "$key_fold"),
     ("map", "$key_equal"),
+    ("map", "$candidate_equal"),
     ("order", "$compare"),
     ("order", "$lt"),
     ("order", "$le"),
@@ -42,6 +43,7 @@ impl KeyOp {
             ([m], "$key_class") if m == "map" => Self::Class,
             ([m], "$key_fold") if m == "map" => Self::Fold,
             ([m], "$key_equal") if m == "map" => Self::Equal,
+            ([m], "$candidate_equal") if m == "map" => Self::CandidateEqual,
             ([m], "$compare") if m == "order" => Self::Order,
             ([m], "$lt") if m == "order" => Self::Ordered(CompareOp::Lt),
             ([m], "$le") if m == "order" => Self::Ordered(CompareOp::Le),

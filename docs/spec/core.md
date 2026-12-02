@@ -519,6 +519,18 @@ Outcome: success.
   the same and returns a refusal as `Error(c)`. A `Map` is cleaned entry by entry in insertion order, each key
   before its value, and `for take (k, v) in m` consumes one entry by entry
   ([SEM-6](semantics.md#sem-6-iteration)).
+- **Index sets.** `map.index_set(source)` creates an empty `map.IndexSet[K]` that borrows
+  the list `source`. `map.include_source(mut s, i)` includes the source element at `i` and
+  fails with `Bounds` if `i` is outside the list. `map.include_owned(mut s, take k)` takes
+  a key. Both return its ordinal. First occurrences receive dense ordinals in insertion
+  order, starting at zero. An equal key retains its first ordinal for the lifetime of the
+  set. The set borrows each included source element and owns each distinct key first
+  included by value. It drops a duplicate passed by value.
+  `map.index_len(s)` returns the number of distinct keys. `map.index_of(s, k)` returns
+  the ordinal when present. `map.key_at(s, i)` returns a view anchored to `s` for ordinals
+  in `0 .. map.index_len(s)`. Both lookups return `None` on a miss. Reading by ordinal
+  takes constant time. Lookup by key and insertion take expected amortised constant time
+  apart from the cost of reading and comparing keys and cleaning a duplicate.
 - **Order.** `order.compare(a, b)` returns the `Order` that `<` decides for every
   `ordered` type: `Less` when `a < b`, `Greater` when `b < a`, and `Equal` otherwise. It
   orders the two values once, leaving at the first component that differs, so a `String`,
