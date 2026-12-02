@@ -592,27 +592,31 @@ fn http_connect_tunnel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     cfg.conns_max = 1
     cfg.http_max = 1
     cfg.state_max = 64
+    let linger_ms = cfg.linger_ms
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "CONNECT", "*", router.Route(handler: connect_route,
         body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
     result.unwrap(router.add(mut routes, "GET", "/plain", router.raw(static_reply)))
     let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
         result.unwrap(router.build(take routes)))
-    if !route_wire(n, c, addr, string.as_bytes(
-        "CONNECT /path HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\n"),
-        400, "0", "", string.as_bytes("")) || !route_wire(n, c, addr, string.as_bytes(
-        "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\nContent-Length: 5\r\n\r\nhello"),
-        400, "0", "", string.as_bytes("")) || !route_wire(n, c, addr,
-        string.as_bytes("CONNECT bad.test:443 HTTP/1.1\r\nHost: bad.test:443\r\n\r\n"), 500, "0",
-        "", string.as_bytes("")) {
-        return false
+    // Response EOF arrives before the single connection slot retires.
+    for (wire, status) in [
+        (b"CONNECT /path HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\n",
+            400u16),
+        (b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\nContent-Length: 5\r\n\r\nhello",
+            400u16),
+        (b"CONNECT bad.test:443 HTTP/1.1\r\nHost: bad.test:443\r\n\r\n", 500u16),
+    ] {
+        if !route_wire(n, c, addr, wire, status, "0", "", b"") {
+            return false
+        }
+        host.sleep_until(c, after_ms(host.mono_ns(c), linger_ms + 1))
     }
-    host.sleep_until(c, after_ms(host.mono_ns(c), 6))
     let (r0, w0) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut refused_in = take r0
     let refused_until = At(c, after_ms(host.mono_ns(c), 90))
-    let refusal = string.as_bytes(
-        "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\nGET /plain HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    let refusal =
+        b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\nGET /plain HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
     let refusing = task.spawn(tasks, bytes 1024,
         ClientJob(w: take w0, raw: http.copy_bytes(refusal), until: refused_until), client_write)
     let mut refused: Bytes = list.with_capacity(512)
@@ -627,34 +631,29 @@ fn http_connect_tunnel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let rest = list.slice(refused, first.end, list.len(refused))
     let mut second = http1.head()
     if http1.response(rest, mut second) != Complete || second.status != 201 || list.slice(rest,
-        second.end, list.len(rest)) != string.as_bytes("fixed") {
+        second.end, list.len(rest)) != b"fixed" {
         return false
     }
-    host.sleep_until(c, after_ms(host.mono_ns(c), 6))
+    host.sleep_until(c, after_ms(host.mono_ns(c), linger_ms + 1))
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
     let mut output = take w
     let until = after_ms(host.mono_ns(c), 90)
-    let request = string.as_bytes(
-        "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\nX")
-    if !client_send(mut output, request, At(c, until)) {
-        return false
-    }
+    let request =
+        b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\nX"
     let mut received: Bytes = list.with_capacity(512)
-    if client_head(mut input, mut received, c, until) != 200 {
+    if !client_send(mut output, request, At(c, until)) || client_head(mut input, mut received, c,
+        until) != 200 {
         return false
     }
-    host.sleep_until(c, after_ms(host.mono_ns(c), 6))
-    if !route_wire(n, c, addr, request, 503, "0", "", string.as_bytes("")) {
-        return false
-    }
-    if !client_send(mut output, string.as_bytes("abc"), At(c, until)) || !client_end(mut input,
-        mut received, At(c, until)) {
+    host.sleep_until(c, after_ms(host.mono_ns(c), linger_ms + 1))
+    if !route_wire(n, c, addr, request, 503, "0", "", b"") || !client_send(mut output, b"abc",
+        At(c, until)) || !client_end(mut input, mut received, At(c, until)) {
         return false
     }
     let mut h = http1.head()
     http1.response(received, mut h) == Complete && h.status == 200 && framing_free(received, h) &&
-        list.slice(received, h.end, list.len(received)) == string.as_bytes("Xabc")
+        list.slice(received, h.end, list.len(received)) == b"Xabc"
 }
 
 // HTTP-4(8). Without a CONNECT route a well-formed CONNECT still gives 501, and
