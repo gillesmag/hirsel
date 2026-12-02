@@ -197,7 +197,7 @@ uint64_t hirsel_core_capability_handle(const HirselCoreContext *, uint64_t);
 /* NET-6 configuration. dir: 0 Connect, 1 Listen, 2 Tls, 3 Resolve. Address
    rules use family (0 V4, 1 V6), hi, lo and bits. Tls and Resolve use
    comma-separated patterns. Tls also uses trust (0 System, 1 Roots) and
-   roots for the SHA-256 pin; dir 6 is TlsClient, a Tls row whose trust is
+   roots for the SHA-256 pin; dir 8 is TlsClient, a Tls row whose trust is
    always 1 (TLS-9). Resolve uses only patterns and patterns_len.
    NET-12 extends dir with 4 Unix and 5 UnixRoot (launch input only). For
    those rows, patterns contains the concatenated label and path, and hi

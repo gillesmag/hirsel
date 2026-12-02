@@ -1734,7 +1734,7 @@ prefix through the launch arguments to find and verify the pin.
   roots digest when the trust is `Roots`; the port interval; and a `u16` count of patterns,
   each a length byte followed by its bytes. A `TlsClient` rule
   ([TLS-9](spec/tls.md#tls-9-server-handshake)) is the same record with the direction
-  byte 6; its trust byte is always 1 (`Roots`).
+  byte 8; its trust byte is always 1 (`Roots`).
 - A `Secret` grant record holds the parameter name, the source label and the canonical
   policy text ([secrets](spec/tls.md#tls-5-secrets)), all length-prefixed.
 - A `Cred` grant record, after the `Secret` grant records, holds the parameter name, the

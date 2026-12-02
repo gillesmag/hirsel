@@ -96,7 +96,7 @@ fn read_net_rules(c: &mut Cursor<'_>) -> Result<Vec<GrantRule>, Corrupt> {
                 c.u8()?;
                 rules.push(GrantRule::Tls(read_tls_rule(c)?));
             }
-            Some(6) => {
+            Some(8) => {
                 c.u8()?;
                 let rule = read_tls_rule(c)?;
                 if !matches!(rule.trust(), TlsTrust::Roots(_)) {
@@ -187,7 +187,7 @@ pub fn net_snapshot(rules: &[GrantRule]) -> Result<Vec<u8>, HeaderTooLarge> {
                 out.push(if matches!(rule_kind, GrantRule::Tls(_)) {
                     2
                 } else {
-                    6
+                    8
                 });
                 match rule.trust() {
                     TlsTrust::System => out.push(0),
