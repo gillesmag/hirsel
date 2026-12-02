@@ -1,6 +1,6 @@
 fn front_with(name: String, forward: operator.Forward) -> operator.Front {
-    let mut names: List[String] = list.new()
-    list.push(mut names, string.from(name))
+    let mut names: List[operator.FrontName] = list.new()
+    list.push(mut names, operator.FrontName(name: string.from(name), challenge: None))
     operator.Front(names: take names, forward: clone(forward))
 }
 
@@ -213,12 +213,12 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(saw_web_key && saw_turn_ns, "A8a: decoded routes did not preserve Http key and Turn ns")
     // A front write that would pass 262,144 bytes is refused TableFull.
-    let mut huge_names: List[String] = list.new()
+    let mut huge_names: List[operator.FrontName] = list.new()
     for i in 0u64 .. 4500u64 {
         let mut s = string.from("name-")
         string.push_u64(mut s, i)
         string.push(mut s, ".aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example")
-        list.push(mut huge_names, take s)
+        list.push(mut huge_names, operator.FrontName(name: take s, challenge: None))
     }
     let huge = group_with_front("huge", "127.0.0.1:8089",
         operator.Front(names: take huge_names, forward: Http(runner.edge_default_routes())))
@@ -346,5 +346,74 @@ fn edge_handshake_never_gaps(n: Net, r: Random, tasks: Tasks) -> Result[(), u64]
             return Error(10 + round)
         }
     }
+    Ok(())
+}
+
+// CERT-5: a row installed from the feed answers TLS, a failed renewal keeps the
+// last proven identity, and a snapshot without the name removes it.
+@test
+fn edge_rows_reach_set(n: Net, r: Random, tasks: Tasks, c: Clock) -> Result[(), ()] waits {
+    let v = provide.random(9049u64)
+    let (time, _hand) = provide.clock(1000u64, 0u64)
+    let mut raw: Bytes = list.with_capacity(32u64)
+    host.random(r, mut raw)
+    let kek = result.unwrap(secret.seal(take raw, "wrap"))
+    let mut public: Bytes = list.with_capacity(65u64)
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut public))
+    let issuer = std.x509_build.Issuer(key: take ca_key, public: take public,
+        common_name: "edge law CA")
+    let mut ca: Bytes = list.new()
+    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1u64,
+        option.unwrap(std.time.from_unix_ms(0u64)),
+        option.unwrap(std.time.from_unix_ms(4102444800000u64))))
+    let mut renewal_public: Bytes = list.with_capacity(65u64)
+    let renewal_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut renewal_public))
+    let renewal_issuer = std.x509_build.Issuer(key: take renewal_key, public: take renewal_public,
+        common_name: "edge law renewal CA")
+    let mut roots: Bytes = list.new()
+    result.unwrap(std.pem.write(mut roots, Certificate, ca, 65536u64))
+    let mut rights: List[runner.SecretRight] = list.new()
+    list.push(mut rights,
+        runner.SecretRight(set: runner.EDGE_KEK_RIGHTS, number: 1u64, secret: secret.share(kek)))
+    let edge = runner.front_edge(runner.edge_certificates_from_rights(rights))
+    let (take directory, take routing) = result.unwrap(runner.front_directory(tasks, None))
+    let mut proven = runner.edge_proven()
+    let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let mut listening = take listener
+    for phase in 0u64 .. 3u64 {
+        let mut rows: List[runner.EdgeCertificate] = list.new()
+        if phase != 2u64 {
+            let candidate = if phase == 0u64 {
+                edge_law_row(kek, issuer, v, 2u64)
+            } else {
+                edge_law_row(kek, renewal_issuer, v, 3u64)
+            }
+            let std.https.Row(name: take name, chain: take chain, key_wrap: take key_wrap, ..) =
+                take candidate
+            list.push(mut rows, runner.EdgeCertificate(name: take name, chain: take chain,
+                key_wrap: take key_wrap, kek_gen: if phase == 0u64 {
+                1u32
+            } else {
+                2u32
+            }, not_after_ms: 4102444800000u64))
+        }
+        let snapshot = runner.EdgeSnapshot(certificates: take rows, challenges: list.new())
+        runner.apply_edge_rows(edge, directory, mut proven, take snapshot, time, v)
+        let client = task.spawn(tasks, bytes 262144u64,
+            EdgeLawClient(n, address, name: "edge.test", roots: clone(roots)), edge_law_client)
+        let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+        let (take socket, _) = result.unwrap(host.accept(mut listening, until))
+        let hello = result.unwrap(tls.hello(take socket, until))
+        let offered: List[String] = list.new()
+        let served = match std.https.accept(take hello, runner.edge_certificates(edge), offered,
+            until) {
+            Ok(_) => true,
+            Error(Tls(Name)) => false,
+            Error(_) => fail("CERT-5: unexpected TLS refusal"),
+        }
+        expect(result.unwrap(task.join(take client)) == (phase != 2u64) && served == (phase !=
+            2u64), "CERT-5: the presented identity did not follow the rows")
+    }
+    let _ = task.cancel_join(take routing)
     Ok(())
 }

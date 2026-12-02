@@ -10,6 +10,6 @@ host_v1.Group(
     package_roots: [],
     args: [],
     places: [],
-    front: Some(Http(["orders.example"], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])),
+    front: Some(Http([FrontName(name: "orders.example", challenge: None)], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])),
     tape: Some(Tape(dir: "/srv/orders/recordings")), recording_policy: Some(RecordingPolicy(retention_days: 30)),
 )

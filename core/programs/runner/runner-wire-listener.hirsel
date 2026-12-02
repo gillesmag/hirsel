@@ -487,13 +487,15 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
     }
     let events_enabled = has_event_entries(registered)
     let origin = wire_service_generation(config, clock, tasks, take target, take digest)
-    let make: scoped[view] fn() -> Service[WireSession[G]] = fn() -> Service[WireSession[G]] {
+    let make: scoped[view] fn(bool) -> Service[WireSession[G]] = fn(ingress: bool) -> Service[
+        WireSession[G]] {
         let grants = match session_grants {
             Some(grant) => Some(copy_call_grant(grant)),
             None => None
         }
         let mut service = wire_service_in_generation(random, copy_bind_grant(session_wire),
             take grants, LifecycleHead(channel.sender(head_to)), config.budget, arc.share(origin))
+        service.context.seat.ingress = ingress
         if events_enabled {
             enable_event_wire(mut service)
         }
@@ -576,7 +578,7 @@ fn renew_settle(mut renewing: Option[(u64, Map[u64, ()])], row: Option[u64]) {
 }
 
 fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain],
-    make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
+    make: scoped[view] fn(bool) -> Service[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
     take announce: Option[Sender[SessionPool[C]]]) -> Result[u64, std.wsock.Error] waits {
     serve_rows(take seed, take lifecycle, make, take allocate, take sessions, take announce, fn(
@@ -584,7 +586,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
 }
 
 fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain],
-    make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
+    make: scoped[view] fn(bool) -> Service[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
     take announce: Option[Sender[SessionPool[C]]], park_service: scoped[view] fn(mut WireRow[C]) ->
     S, resume_service: scoped[view] fn(mut WireRow[C], take S)) -> Result[u64,
@@ -1196,8 +1198,12 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 }
                 let copied: List[std.net.Prefix] = clone(proxies)
                 let prefixes = take copied
+                let ingress = match arrival {
+                    FrontDial(exchange) => exchange.ingress,
+                    Web(_) => false,
+                }
                 let made = bound bytes config.n_service {
-                    make()
+                    make(ingress)
                 }
                 let service = match take made {
                     Ok(take instance) => take instance,
@@ -1333,7 +1339,10 @@ fn serve_wire_until[C: send](take listener: Listener, sockets: WireSockets, task
             tasks: tasks, clock: clock, limit: max_sessions, room_owner_bytes: 0u64,
             bind_owner_bytes: bind_term, proxies: take proxies, publisher: share_post(to_publisher),
             inbox: take inbox, to: take to, only: only)
-        match serve_sockets(take transport, None, make, take allocate, None, None) {
+        let build: scoped[view] fn(bool) -> Service[C] = fn(_private_edge: bool) -> Service[C] {
+            make()
+        }
+        match serve_sockets(take transport, None, build, take allocate, None, None) {
             Ok(_) => Ok(()),
             Error(problem) => Error(problem)
         }

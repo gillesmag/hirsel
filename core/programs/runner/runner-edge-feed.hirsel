@@ -1,0 +1,123 @@
+type EdgeProjection: shareable + send {
+    table: Option[EdgeNames],
+}
+
+type EdgeRowsJob: send {
+    dialer: std.wsock.Dialer,
+    edge: Edge,
+    directory: FrontDirectory,
+    events: Sender[IngressEvent],
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+}
+
+type EdgeNamesJob: send {
+    dialer: std.wsock.Dialer,
+    declarations: Latest[EdgeProjection],
+    changed: Receiver[()],
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+}
+
+fn edge_rows_session(job: EdgeRowsJob, mut held: EdgeProven, mut connection: client.Client,
+    mut ready: bool) -> bool waits {
+    let entry = client.edge_query_entry()
+    let Ok(subscription) = client.subscribe(mut connection, entry, (), 5000u64) else {
+        return false
+    }
+    let mut next = 0u64
+    let mut observed = false
+    loop {
+        match client.current(connection, subscription, next) {
+            Ok(Some(take fresh)) => {
+                next = int.saturating_add(fresh.version, 1u64)
+                let client.Seen(value: take value, ..) = take fresh
+                if let Snapshot(take snapshot) = take value {
+                    apply_edge_rows(job.edge, job.directory, mut held, take snapshot, job.clock,
+                        job.random)
+                    observed = true
+                    if !replace(mut ready, true) {
+                        if let Error(_) = channel.send(job.events, IngressRowsReady) {
+                            return observed
+                        }
+                    }
+                }
+            },
+            Ok(None) => (),
+            Error(_) => return observed,
+        }
+        if let Error(_) = client.wait_for(mut connection, job.tasks, 18446744073709551615u64) {
+            return observed
+        }
+    }
+}
+
+fn run_edge_rows(take job: EdgeRowsJob) waits {
+    let mut held = edge_proven()
+    let mut reported = false
+    let mut delay = 0u64
+    let mut keys: List[Bytes] = list.new()
+    list.push(mut keys, client.view_entry_key(client.edge_query_entry()))
+    let config = std.wsock.defaults(std.http_origin.native_origin())
+    let budget = client.worker_cost(SocketWorkers)
+    loop {
+        if delay != 0u64 {
+            std.clock.sleep_ns(job.clock, delay)
+        }
+        let observed = match client.client_dial(job.tasks, budget, job.dialer, job.clock,
+            job.random, keys, config, Anonymous, None) {
+            Ok(take opened) => {
+                let mut connection = take opened
+                let observed = edge_rows_session(job, mut held, mut connection, mut reported)
+                client.close(take connection)
+                observed
+            },
+            Error(_) => false,
+        }
+        delay = if observed {
+            0u64
+        } else if delay == 0u64 {
+            250000000u64
+        } else {
+            order.min(delay * 2u64, 8000000000u64)
+        }
+    }
+}
+
+// Use a separate holder dial so a reader can serve snapshots while the holder is unavailable.
+fn run_edge_names(take job: EdgeNamesJob) waits {
+    let entry = client.edge_names_entry()
+    let mut keys: List[Bytes] = list.new()
+    list.push(mut keys, client.entry_key(entry))
+    let config = std.wsock.defaults(std.http_origin.native_origin())
+    let budget = client.worker_cost(SocketWorkers)
+    let mut applied: Option[(store.StoreId, u64)] = None
+    loop {
+        let published = latest.read(job.declarations)
+        if let Some(table) = view published.table {
+            let position = (table.catalog, table.position)
+            if applied != Some(position) {
+                if let Ok(take opened) = client.client_dial(job.tasks, budget, job.dialer,
+                    job.clock, job.random, keys, config, Anonymous, None) {
+                    let mut connection = take opened
+                    let reply = client.call(mut connection, entry, clone(table), 5000u32)
+                    client.close(take connection)
+                    if let Ok(client.Replied(answer: Returned(Ok(())), ..)) = reply {
+                        applied = Some(position)
+                        continue
+                    }
+                }
+                let retry = std.clock.deadline_after_ms(host.mono_ns(job.clock), 1000u64)
+                match channel.receive_until(job.changed, At(job.clock, retry)) {
+                    Error(Closed) => return,
+                    _ => continue,
+                }
+            }
+        }
+        if let Error(_) = channel.receive(job.changed) {
+            return
+        }
+    }
+}

@@ -314,8 +314,9 @@ fn front_h3_edge_cold_stream_wave(r: Random, tasks: Tasks) -> Result[(), String]
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
     let mut routes: List[EdgeFeedRow] = list.new()
-    list.push(mut routes,
-        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web", edge_default_routes())))
+    list.push(mut routes, EdgeFeedRow(group: "web", incarnation: 1u64,
+        names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("web", edge_default_routes())))
     let (take edge, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
     let (take udp, address) = result.unwrap(
         host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
@@ -573,22 +574,19 @@ fn front_h3_edge_routes_sni_and_rejects_connect(r: Random, tasks: Tasks) -> Resu
     list.push(mut cert_names, string.from("api.test"))
     list.push(mut cert_names, string.from("stream.test"))
     let mut routes: List[EdgeFeedRow] = list.new()
-    let mut n1: List[String] = list.new()
-    list.push(mut n1, string.from("web.test"))
     let mut web_policy = edge_default_policy()
     web_policy.trusted_peer = Some(EdgePeer(cidrs: ["127.0.0.0/8"], header: "x-real-ip"))
-    list.push(mut routes, EdgeFeedRow(names: take n1, forward: EdgeFeedHttp("web", [
-        take web_policy])))
-    let mut n2: List[String] = list.new()
-    list.push(mut n2, string.from("api.test"))
+    list.push(mut routes, EdgeFeedRow(group: "web", incarnation: 1u64,
+        names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("web", [take web_policy])))
     let mut api_policy = edge_default_policy()
     api_policy.trusted_peer = Some(EdgePeer(cidrs: ["192.0.2.0/24"], header: "x-real-ip"))
-    list.push(mut routes, EdgeFeedRow(names: take n2, forward: EdgeFeedHttp("api", [
-        take api_policy])))
-    let mut n3: List[String] = list.new()
-    list.push(mut n3, string.from("stream.test"))
-    list.push(mut routes,
-        EdgeFeedRow(names: take n3, forward: EdgeFeedStream("127.0.0.1:9999", 60000000000u64)))
+    list.push(mut routes, EdgeFeedRow(group: "api", incarnation: 2u64,
+        names: [EdgeFeedName(name: "api.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("api", [take api_policy])))
+    list.push(mut routes, EdgeFeedRow(group: "stream", incarnation: 3u64,
+        names: [EdgeFeedName(name: "stream.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedStream("127.0.0.1:9999", 60000000000u64)))
     let (take e, _roots, pins) = h3_law_multi_sni_setup(r, cert_names, routes)
     let (take udp_sock, server_addr) = result.unwrap(
         host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
@@ -962,8 +960,9 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
     let mut routes: List[EdgeFeedRow] = list.new()
-    list.push(mut routes,
-        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web", edge_default_routes())))
+    list.push(mut routes, EdgeFeedRow(group: "web", incarnation: 1u64,
+        names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("web", edge_default_routes())))
     let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
     let (take udp_sock, server_addr) = result.unwrap(
         host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
@@ -1319,8 +1318,9 @@ fn front_h3_priority_update_and_early_preservation(r: Random, tasks: Tasks) -> R
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
     let mut routes: List[EdgeFeedRow] = list.new()
-    list.push(mut routes,
-        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web", edge_default_routes())))
+    list.push(mut routes, EdgeFeedRow(group: "web", incarnation: 1u64,
+        names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("web", edge_default_routes())))
     let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
     let (take udp_sock, server_addr) = result.unwrap(
         host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
@@ -1531,8 +1531,9 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
     let mut routes: List[EdgeFeedRow] = list.new()
-    list.push(mut routes,
-        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web", edge_default_routes())))
+    list.push(mut routes, EdgeFeedRow(group: "web", incarnation: 1u64,
+        names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("web", edge_default_routes())))
     let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
     let (take udp_sock, server_addr) = result.unwrap(
         host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))

@@ -839,7 +839,8 @@ fn reclaim_law_serve(take job: ReclaimLawServe) -> () waits {
     let (take place, take _front_owner) = result.unwrap(
         start_wire_front(take intake, 2u64, config, tasks, time))
     let random = provide.random(1u64)
-    let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
+    let make: scoped[view] fn(bool) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[
+        WireSession[()]] {
         wire_service_seed(random, no_wire(), head, time, tasks, config, string.new())
     }
     let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(

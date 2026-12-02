@@ -171,10 +171,17 @@ pub type PlaceClass =
 /// What the approved class does with a removed child's store after it drains.
 pub type Retire = Keep | Delete
 
+pub type FrontChallenge = Http01 | TlsAlpn01 | Dns01
+
+pub type FrontName {
+    name: String,
+    challenge: Option[FrontChallenge],
+}
+
 pub type Front =
-    Http(List[String], List[EdgePolicy])
-    | Stream(List[String])
-    | Turn(List[String], u32)
+    Http(List[FrontName], List[EdgePolicy])
+    | Stream(List[FrontName])
+    | Turn(List[FrontName], u32)
 
 pub type Tape {
     dir: String,

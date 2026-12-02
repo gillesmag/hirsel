@@ -181,8 +181,8 @@ type StackRoutes {
     edge: List[runner.EdgeFeedRow]
 }
 
-fn stack_route(mut routes: StackRoutes, name: String, listen: String, front: Option[operator.Front],
-    idle_ms: u64) -> Result[(), StackError] {
+fn stack_route(mut routes: StackRoutes, name: String, incarnation: u64, listen: String,
+    front: Option[operator.Front], idle_ms: u64) -> Result[(), StackError] {
     let Ok(addr) = std.net.parse_addr(listen) else {
         return Error(StackInvalid("invalid stack listener \(listen) for \(name)"))
     }
@@ -197,7 +197,7 @@ fn stack_route(mut routes: StackRoutes, name: String, listen: String, front: Opt
         list.push(mut routes.listeners, (string.from(name), addr))
     }
     if let Some(f) = front {
-        let row = edge_feed_row(name, listen, f, idle_ms)
+        let row = edge_feed_row(name, incarnation, listen, f, idle_ms)
         check_front(mut routes.claims, listen, row) ?=> |e| StackStore(FrontConfig(take e))
         list.push(mut routes.edge, take row)
     }
@@ -214,7 +214,7 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
         take e)
     while let Some((name, g)) = st(store.next(rd, mut cursor)) ?=> |e| StackStore(take e) {
         if is_none(g.class) {
-            stack_route(mut routes, name, g.listen, g.front, h.policy.idle_ms)?
+            stack_route(mut routes, name, g.incarnation, g.listen, g.front, h.policy.idle_ms)?
         }
     }
     let mut tenants: Map[String, u64] = map.new()
@@ -234,7 +234,7 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
             return Error(StackConflict("duplicate Store directory \(spec.store)"))
         }
         map.insert(mut stores, string.from(spec.store), ())
-        stack_route(mut routes, subject.name, spec.listen, spec.front, h.policy.idle_ms)?
+        stack_route(mut routes, subject.name, 0u64, spec.listen, spec.front, h.policy.idle_ms)?
         let added = 1u64 + match map.get(tenants, spec.tenant) {
             Some(n) => n,
             None => 0u64,
@@ -252,7 +252,9 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
         }
         map.insert(mut tenants, string.from(spec.tenant), added)
     }
-    if let None = runner.encode_edge_routes(routes.edge) {
+    let StackRoutes(edge: take edge, ..) = take routes
+    if let None = runner.encode_edge_routes(runner.EdgeRoutesTable(
+        catalog: store.snapshot_identity(snap), position: store.version(snap), rows: take edge)) {
         return Error(StackStore(FrontConfig(TableFull)))
     }
     Ok(())
@@ -284,10 +286,10 @@ fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
             None
         },
     }
-    Ok(StackMember(stack: string.from(name), name: string.from(subject.name), intent_digest: clone(
-        root.intent_digest), dependencies: clone(root.dependencies), job: root.job,
-        predecessor: take predecessor, candidate: None, approval: None, job_result: None,
-        dispatch_failure: None))
+    Ok(StackMember(stack: string.from(name), name: string.from(subject.name),
+        intent_digest: clone(root.intent_digest), dependencies: clone(root.dependencies),
+        job: root.job, predecessor: take predecessor, candidate: None, approval: None,
+        job_result: None, dispatch_failure: None))
 }
 
 fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[Bytes, StackError] waits {
@@ -357,10 +359,10 @@ fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[Bytes, StackError
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(digest), store.copy_env(
             revision), store.copy_env(roots)), fn(mut tx, e) -> Result[(), Refused] {
             for i in 0u64 .. list.len(e.3) {
-                st(store.put(mut tx, e.0 .stack_members, e.2 .requests[i], clone(e.3[i])))?
+                st(store.put(mut tx, e.0.stack_members, e.2.requests[i], clone(e.3[i])))?
             }
-            st(store.put(mut tx, e.0 .stack_revisions, e.1, clone(e.2)))?
-            st(store.put(mut tx, e.0 .stack_heads, e.2 .name, clone(e.1)))
+            st(store.put(mut tx, e.0.stack_revisions, e.1, clone(e.2)))?
+            st(store.put(mut tx, e.0.stack_heads, e.2.name, clone(e.1)))
         })
     }
     decided(mut h, take made) ?=> |e| StackStore(take e)
@@ -387,8 +389,8 @@ fn stack_live(h: Host, name: String, selected: operator.StackSelection, public: 
 fn stack_selected(h: Host, name: String) -> Result[Option[operator.StackSelection],
     StackError] waits {
     match group_row(h, name) ?=> |e| StackStore(take e) {
-        Some(g) if list.len(g.assembly) != 0u64 && is_none(g.retiring) => Ok(Some(stack_selection(h,
-            name, g)?)),
+        Some(g) if list.len(g.assembly) != 0u64 && is_none(g.retiring) => Ok(
+            Some(stack_selection(h, name, g)?)),
         _ => Ok(None),
     }
 }
@@ -460,8 +462,8 @@ fn stack_allow(h: Host, id: Bytes, canonical: Option[Bytes], approval: bool) -> 
         Some(r) => match r.status {
             Done(_) => return Ok(None),
             Open => {
-                if !is_none(admission_of(h, member.name, id)) || !is_none(deploy_of(h, member.name,
-                    id)) || !is_none(owner_of(h, id)) {
+                if !is_none(admission_of(h, member.name, id)) || !is_none(
+                    deploy_of(h, member.name, id)) || !is_none(owner_of(h, id)) {
                     return Ok(None)
                 }
                 None
@@ -552,10 +554,10 @@ fn stack_status(h: Host, digest: Bytes) -> Result[operator.Answer, StackError] w
         }
         list.push(mut receipts, operator.StackReceipt(name: string.from(member.name),
             request: clone(id), intent_digest: clone(member.intent_digest), held_digest: take held,
-            approved_digest: take approved, phase: take phase, predecessor: clone(
-            member.predecessor), candidate: clone(member.candidate), selected: take actual,
-            readiness: readiness, blocked: take blocked, job: clone(member.job_result),
-            dispatch_failure: clone(member.dispatch_failure)))
+            approved_digest: take approved, phase: take phase,
+            predecessor: clone(member.predecessor), candidate: clone(member.candidate),
+            selected: take actual, readiness: readiness, blocked: take blocked,
+            job: clone(member.job_result), dispatch_failure: clone(member.dispatch_failure)))
     }
     Ok(StackStatusAnswer(clone(digest), is_current, take receipts))
 }
@@ -605,10 +607,11 @@ fn stack_decide(mut h: Host, digest: Bytes, approvals: List[operator.StackApprov
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(approvals), store.copy_env(
-            reviewed)), fn(mut tx, e) -> Result[(), Refused] {
+        store.run(mut h.db, None,
+            (store.copy_env(t), store.copy_env(approvals), store.copy_env(reviewed)), fn(mut tx,
+            e) -> Result[(), Refused] {
             for i in 0u64 .. list.len(e.1) {
-                st(store.put(mut tx, e.0 .stack_members, e.1[i].request, clone(e.2[i])))?
+                st(store.put(mut tx, e.0.stack_members, e.1[i].request, clone(e.2[i])))?
             }
             Ok(())
         })
@@ -653,7 +656,7 @@ fn stack_record_job(mut h: Host, digest: Bytes, id: Bytes, selection: operator.S
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(id), store.copy_env(member)),
             fn(mut tx, e) -> Result[(), Refused] {
-            st(store.put(mut tx, e.0 .stack_members, e.1, clone(e.2)))
+            st(store.put(mut tx, e.0.stack_members, e.1, clone(e.2)))
         })
     }
     decided(mut h, take made) ?=> |e| StackStore(take e)
@@ -744,7 +747,7 @@ fn stack_dispatch_result(mut h: Host, id: Bytes, since: u64) waits {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(id), store.copy_env(m)), fn(
             mut tx, e) -> Result[(), Refused] {
-            st(store.put(mut tx, e.0 .stack_members, e.1, e.2))
+            st(store.put(mut tx, e.0.stack_members, e.1, e.2))
         })
     }
     let _ = decided(mut h, take made)

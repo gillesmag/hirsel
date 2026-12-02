@@ -12,8 +12,12 @@ type RouteLawPlace {
 @test
 fn wildcard_default_group() -> Result[(), String] {
     let routes = option.unwrap(compile_edge_routes([
-        EdgeFeedRow(names: ["*.w.test"], forward: EdgeFeedHttp("default", edge_default_routes())),
-        EdgeFeedRow(names: ["x.w.test"], forward: EdgeFeedHttp("exact", edge_default_routes())),
+        EdgeFeedRow(group: "default", incarnation: 1u64,
+            names: [EdgeFeedName(name: "*.w.test", challenge: Dns01)],
+            forward: EdgeFeedHttp("default", edge_default_routes())),
+        EdgeFeedRow(group: "exact", incarnation: 2u64,
+            names: [EdgeFeedName(name: "x.w.test", challenge: TlsAlpn01)],
+            forward: EdgeFeedHttp("exact", edge_default_routes())),
     ]))
     let cases: List[(String, Option[Bytes])] = [
         ("A.W.Test", Some(b"default")),

@@ -131,7 +131,11 @@ impl ChildSupervisor {
             stream,
             cut,
             *sockets_max,
-            place_key(&group.name),
+            if group.name == "certs@1" {
+                Some(group.name.as_str())
+            } else {
+                place_key(&group.name)
+            },
         ) {
             Ok(transfer) => {
                 process.front = FrontEnd::Sent;

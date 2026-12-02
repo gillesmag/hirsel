@@ -618,8 +618,8 @@ fn regen_law_serve(take job: RegenLawServe) -> () waits {
     let (take place, take _front_owner) = result.unwrap(
         start_wire_front(take intake, 1u64, config, tasks, time))
     let random = provide.random(1u64)
-    let make: scoped[view] fn() -> Service[WireSession[Clock]] = fn() -> Service[WireSession[
-        Clock]] {
+    let make: scoped[view] fn(bool) -> Service[WireSession[Clock]] = fn(_ingress: bool) -> Service[
+        WireSession[Clock]] {
         let unbound: Option[BindGrant[Clock]] = None
         wire_service_with_head(random, take unbound, copy_call_grants(calls),
             LifecycleHead(channel.sender(head)), time, tasks, config, string.new(),

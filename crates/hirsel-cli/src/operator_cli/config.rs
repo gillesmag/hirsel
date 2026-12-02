@@ -1,7 +1,8 @@
 //! Host configuration projected from the toolchain-owned data schemas.
 use super::{Error, finite::Failure};
 use crate::operator::{
-    ClassLine, ClassTemplate, Disposal, Forward, Front, OpenLine, Record, Registration,
+    ClassLine, ClassTemplate, Disposal, Forward, Front, FrontChallenge, FrontName, OpenLine,
+    Record, Registration,
 };
 use hirsel_config_schema::{
     Config,
@@ -148,17 +149,30 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
                     .into(),
             ),
         };
+        let names = |names: Vec<h::FrontName>| {
+            names
+                .into_iter()
+                .map(|name| FrontName {
+                    name: name.name,
+                    challenge: name.challenge.map(|challenge| match challenge {
+                        h::FrontChallenge::Http01 => FrontChallenge::Http01,
+                        h::FrontChallenge::TlsAlpn01 => FrontChallenge::TlsAlpn01,
+                        h::FrontChallenge::Dns01 => FrontChallenge::Dns01,
+                    }),
+                })
+                .collect()
+        };
         let front = g.front.map(|f| match f {
-            h::Front::Http(names, routes) => Front {
-                names,
+            h::Front::Http(declared, routes) => Front {
+                names: names(declared),
                 forward: Forward::Http(routes),
             },
-            h::Front::Stream(names) => Front {
-                names,
+            h::Front::Stream(declared) => Front {
+                names: names(declared),
                 forward: Forward::Stream,
             },
-            h::Front::Turn(names, lifetime_max_s) => Front {
-                names,
+            h::Front::Turn(declared, lifetime_max_s) => Front {
+                names: names(declared),
                 forward: Forward::Turn(lifetime_max_s),
             },
         });

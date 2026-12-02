@@ -85,21 +85,23 @@ fn edge_from_der(r: Random, clock: Clock, hq: Dir, count: u64) -> Option[runner.
     list.push(mut candidates, string.from("server6"))
     list.push(mut candidates, string.from("server46"))
     list.push(mut candidates, string.from("localhost"))
-    let mut installed: List[String] = list.new()
+    let mut installed: List[runner.EdgeFeedName] = list.new()
     for host_name in candidates {
         let row = std.https.Row(name: string.from(host_name), chain: clone(chain),
             key_wrap: clone(wrapped), kek_gen: 1u32, not_after_ns: 4102444800000000000u64)
         if let Ok(()) = std.https.install(runner.edge_certificates(e), take row, r, now_ns) {
-            list.push(mut installed, string.from(host_name))
+            list.push(mut installed,
+                runner.EdgeFeedName(name: string.from(host_name), challenge: TlsAlpn01))
         }
     }
     if list.len(installed) == 0u64 {
         return None
     }
-    let mut routes: List[runner.EdgeFeedRow] = list.new()
-    list.push(mut routes, runner.EdgeFeedRow(names: take installed,
-        forward: EdgeFeedHttp("qns", runner.edge_default_routes())))
-    if !runner.publish_edge_routes(e, take routes) {
+    let routes: List[runner.EdgeFeedRow] = [
+        runner.EdgeFeedRow(group: "qns", incarnation: 1u64, names: take installed,
+            forward: EdgeFeedHttp("qns", runner.edge_default_routes())),
+    ]
+    if !runner.publish_edge_routes(e, routes) {
         return None
     }
     Some(take e)

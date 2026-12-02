@@ -10,6 +10,123 @@
 // demand once bytes arrive, answers HTTP-01 from the directory and redirects everything
 // else to https. A host whose TLS ends upstream serves port 80 alone and plain: each
 // request head is routed the way 443 routes a name, by its Host and path, keeping the bytes already read.
+/// Build the ingress certificate set with the launcher's granted KEK generations.
+pub fn edge_certificates_from_rights(rights: List[SecretRight]) -> std.https.Server {
+    let mut keks: List[std.https.Kek] = list.new()
+    for right in rights {
+        if right.set == EDGE_KEK_RIGHTS {
+            list.push(mut keks, std.https.Kek(generation: int.truncate(right.number),
+                key: secret.share(right.secret)))
+        }
+    }
+    std.https.edge(take keks)
+}
+
+/// A certificate row in the edge snapshot. Validity is measured in Unix milliseconds.
+pub type EdgeCertificate: codec + send {
+    name: String,
+    chain: Bytes,
+    key_wrap: Bytes,
+    kek_gen: u32,
+    not_after_ms: u64,
+}
+
+/// Both tables at the same certificate Place snapshot.
+pub type EdgeSnapshot: codec + send {
+    certificates: List[EdgeCertificate],
+    challenges: List[(String, Bytes)],
+}
+
+pub type EdgeRead: codec + send = Snapshot(EdgeSnapshot) | Unreadable | TooLarge(u64, u64)
+
+/// One complete answer must fit with the Wire batch and group headers.
+pub const EDGE_SNAPSHOT_MAX: u64 = WIRE_FRAME_MAX - SESSION_OUTPUT_C * (DEFAULT_REPLY_MAX +
+    REFUSAL_ROW_BYTES) - BATCH_HEADER_BYTES - COMPLETE_HEADER_BYTES
+
+pub opaque type EdgeProven {
+    certificates: Map[String, EdgeCertificate],
+    challenges: Map[String, ()],
+}
+
+pub fn edge_proven() -> EdgeProven {
+    EdgeProven(certificates: map.new(), challenges: map.new())
+}
+
+/// Apply a complete rows snapshot to the shared edge and its challenge directory.
+pub fn apply_edge_rows(e: Edge, directory: FrontDirectory, mut held: EdgeProven,
+    take snapshot: EdgeSnapshot, clock: Clock, random: Random) waits {
+    let certificates = edge_certificates(e)
+    let now = int.saturating_mul(host.wall_ms(clock), 1000000u64)
+    let EdgeSnapshot(certificates: take rows, challenges: take routes) = take snapshot
+    let mut previous = replace(mut held.certificates, map.new())
+    for take row in take rows {
+        let old = map.remove(mut previous, row.name)
+        let unchanged = match old {
+            Some(proven) => proven.kek_gen == row.kek_gen && proven.not_after_ms ==
+                row.not_after_ms && proven.chain == row.chain && proven.key_wrap == row.key_wrap,
+            None => false,
+        }
+        let installed = if unchanged {
+            true
+        } else {
+            let candidate = std.https.Row(name: clone(row.name), chain: clone(row.chain),
+                key_wrap: clone(row.key_wrap), kek_gen: row.kek_gen,
+                not_after_ns: int.saturating_mul(row.not_after_ms, 1000000u64))
+            match std.https.install(certificates, take candidate, random, now) {
+                Ok(()) => true,
+                Error(_) => false,
+            }
+        }
+        if installed {
+            let name = string.from(row.name)
+            map.insert(mut held.certificates, take name, take row)
+        } else if let Some(take proven) = take old {
+            let name = string.from(proven.name)
+            map.insert(mut held.certificates, take name, take proven)
+        }
+    }
+    for (name, _) in previous {
+        std.https.remove(certificates, name)
+    }
+    let mut challenges = replace(mut held.challenges, map.new())
+    for take (take route, take value) in take routes {
+        if let Some(token) = std.string.strip_prefix(route, "http-01/") {
+            register_challenge(directory, clone(string.as_bytes(token)), take value)
+        } else if let Some(name) = std.string.strip_prefix(route, "tls-alpn-01/") {
+            register_alpn_challenge(directory, name, take value)
+        }
+        let _ = map.remove(mut challenges, route)
+        map.insert(mut held.challenges, take route, ())
+    }
+    for (route, _) in challenges {
+        if let Some(token) = std.string.strip_prefix(route, "http-01/") {
+            clear_challenge(directory, clone(string.as_bytes(token)))
+        } else if let Some(name) = std.string.strip_prefix(route, "tls-alpn-01/") {
+            clear_alpn_challenge(directory, name)
+        }
+    }
+}
+
+pub type EdgeChallenge: codec + key + shareable + send = Http01 | TlsAlpn01 | Dns01
+
+pub type EdgeNameGroup: codec + shareable + send {
+    group: String,
+    incarnation: u64,
+    names: List[EdgeFeedName],
+}
+
+pub type EdgeNames: codec + shareable + send {
+    catalog: store.StoreId,
+    position: u64,
+    groups: List[EdgeNameGroup],
+}
+
+pub type EdgeNamesError: codec + send =
+    CatalogChanged
+    | ConflictingName
+    | StoreRefused
+    | ChallengeForIp(String)
+
 /// The largest encoded edge routes table (docs/spec/launch.md "The edge feed").
 pub const EDGE_ROUTES_MAX: u64 = 262144u64
 
@@ -19,17 +136,53 @@ pub type EdgeFeedForward: codec + send =
     | EdgeFeedStream(String, u64)
     | EdgeFeedTurn(String, u32)
 
+fn run_edge_query[H](tx: store.Tx, h: H, _caller: Caller, take arg: (), body: StaticFn[fn(store.Tx,
+    H, take ()) -> Result[Answer[EdgeRead], Capacity]]) -> Result[Answer[EdgeRead], Capacity] {
+    code.callable(body)(tx, h, take arg)
+}
+
+pub fn register_edge_feed[G: send, H: shareable + inert + send](mut r: Registry[G, H],
+    read: StaticFn[fn(store.Tx, H, take ()) -> Result[Answer[EdgeRead], Capacity]], write: StaticFn[
+    fn(mut store.Tx, H, Caller, take EdgeNames) -> Result[(), EdgeNamesError]], budget: u64) ->
+    Result[(), RegisterError] {
+    query_as_via(mut r, code.describe(edge_protocol.edge), read, run_edge_query, slots(), budget,
+        DEFAULT_STEPS)?
+    require_ingress(mut r, client.view_entry_key(client.edge_query_entry()))?
+    transact_via_recovered(mut r, code.describe(edge_protocol.reconcile_names), write,
+        plain_transact, budget, DEFAULT_STEPS)?
+    require_ingress(mut r, client.entry_key(client.edge_names_entry()))
+}
+
+pub type EdgeFeedName: codec + shareable + send {
+    name: String,
+    challenge: EdgeChallenge,
+}
+
 /// One catalog group's `front` in the edge routes table.
 pub type EdgeFeedRow: codec + send {
-    names: List[String],
+    group: String,
+    incarnation: u64,
+    names: List[EdgeFeedName],
     forward: EdgeFeedForward,
 }
 
-/// Encode `rows` for the edge feed, or None when the encoded table exceeds `EDGE_ROUTES_MAX`.
-pub fn encode_edge_routes(rows: List[EdgeFeedRow]) -> Option[Bytes] {
-    let codec: std.codec.Codec[List[EdgeFeedRow]] = std.codec.of()
+pub type EdgeRoutesTable: codec + send {
+    catalog: store.StoreId,
+    position: u64,
+    rows: List[EdgeFeedRow],
+}
+
+/// Encode the catalog table, or None when it exceeds `EDGE_ROUTES_MAX`.
+pub fn encode_edge_routes(table: EdgeRoutesTable) -> Option[Bytes] {
+    let Ok(names_bytes) = std.codec.encoded_len(std.codec.of(), edge_names(table)) else {
+        return None
+    }
+    if names_bytes > WIRE_FRAME_MAX - CALL_FRAME_HEADER_BYTES - CALL_ITEM_HEADER_BYTES {
+        return None
+    }
     let mut out: Bytes = list.new()
-    let Ok(size) = std.codec.encoded_len(codec, rows) else {
+    let codec: std.codec.Codec[EdgeRoutesTable] = std.codec.of()
+    let Ok(size) = std.codec.encoded_len(codec, table) else {
         return None
     }
     if size > EDGE_ROUTES_MAX {
@@ -38,7 +191,7 @@ pub fn encode_edge_routes(rows: List[EdgeFeedRow]) -> Option[Bytes] {
     if let Error(_) = list.try_reserve(mut out, size) {
         return None
     }
-    if let Error(_) = std.codec.encode(codec, mut out, rows) {
+    if let Error(_) = std.codec.encode(codec, mut out, table) {
         return None
     }
     Some(take out)
@@ -51,12 +204,13 @@ pub type EdgeRouteError: send =
     | EdgeNameTaken(String)
     | EdgeInvalidListener(String)
     | EdgeInvalidPolicy
+    | EdgeChallengeForIp(String)
 
 type EdgeHostClaim = HttpPaths(Map[Option[String], ()]) | StreamName
 
 /// Accumulates route identities for the catalog groups or feed rows a caller admits.
 pub opaque type EdgeRouteClaims {
-    names: Map[String, EdgeHostClaim],
+    names: Map[String, (EdgeChallenge, EdgeHostClaim)],
 }
 
 pub fn edge_route_claims() -> EdgeRouteClaims {
@@ -94,9 +248,14 @@ pub fn claim_edge_route(mut claims: EdgeRouteClaims, row: EdgeFeedRow) -> Result
         EdgeFeedStream(..) => StreamName,
         EdgeFeedTurn(..) => StreamName,
     }
-    let mut names: Map[String, ()] = map.new()
-    for name in row.names {
-        if !edge_name_valid(name) {
+    let mut names: Map[String, EdgeChallenge] = map.new()
+    for named in row.names {
+        let name = named.name
+        if let Ok(_) = std.net.parse_ip(name) {
+            if named.challenge == Dns01 {
+                return Error(EdgeChallengeForIp(string.from(name)))
+            }
+        } else if !edge_name_valid(name) {
             return Error(EdgeInvalidName(string.from(name)))
         }
         let mut lower = string.from(name)
@@ -104,7 +263,10 @@ pub fn claim_edge_route(mut claims: EdgeRouteClaims, row: EdgeFeedRow) -> Result
         if map.contains(names, lower) {
             return Error(EdgeNameTaken(take lower))
         }
-        if let Some(previous) = map.get(claims.names, lower) {
+        if let Some((challenge, previous)) = map.get(claims.names, lower) {
+            if challenge != named.challenge {
+                return Error(EdgeNameTaken(take lower))
+            }
             let (HttpPaths(old), HttpPaths(new)) = (view previous, view claim) else {
                 return Error(EdgeNameTaken(take lower))
             }
@@ -114,11 +276,11 @@ pub fn claim_edge_route(mut claims: EdgeRouteClaims, row: EdgeFeedRow) -> Result
                 }
             }
         }
-        map.insert(mut names, take lower, ())
+        map.insert(mut names, take lower, named.challenge)
     }
-    for (name, _) in names {
+    for (name, challenge) in names {
         let combined = match map.remove(mut claims.names, name) {
-            Some(HttpPaths(take earlier)) => {
+            Some((_, HttpPaths(take earlier))) => {
                 let mut paths = take earlier
                 if let HttpPaths(new) = view claim {
                     for (prefix, _) in new {
@@ -129,7 +291,7 @@ pub fn claim_edge_route(mut claims: EdgeRouteClaims, row: EdgeFeedRow) -> Result
             },
             _ => clone(claim),
         }
-        map.insert(mut claims.names, string.from(name), take combined)
+        map.insert(mut claims.names, string.from(name), (challenge, take combined))
     }
     Ok(())
 }
@@ -182,21 +344,38 @@ fn compile_edge_routes(rows: List[EdgeFeedRow]) -> Option[List[EdgeRoute]] {
         let Ok(take forward) = compile_edge_forward(row.forward) else {
             return None
         }
-        list.push(mut routes, EdgeRoute(names: clone(row.names), forward: take forward))
+        let mut names: List[String] = list.with_capacity(list.len(row.names))
+        for named in row.names {
+            list.push(mut names, clone(named.name))
+        }
+        list.push(mut routes, EdgeRoute(names: take names, forward: take forward))
     }
     Some(take routes)
 }
 
-/// Decode and validate one edge routes table from the launcher control stream.
-pub fn decode_edge_routes(raw: Bytes) -> Option[List[EdgeRoute]] {
+fn decode_edge_table(raw: Bytes) -> Option[EdgeRoutesTable] {
     if list.len(raw) > EDGE_ROUTES_MAX {
         return None
     }
-    let codec: std.codec.Codec[List[EdgeFeedRow]] = std.codec.of()
-    let Ok(rows) = std.codec.decode(codec, raw) else {
-        return None
+    let codec: std.codec.Codec[EdgeRoutesTable] = std.codec.of()
+    match std.codec.decode(codec, raw) {
+        Ok(take table) => Some(take table),
+        Error(_) => None,
     }
-    compile_edge_routes(rows)
+}
+
+pub fn decode_edge_routes(raw: Bytes) -> Option[List[EdgeRoute]] {
+    let table = decode_edge_table(raw)?
+    compile_edge_routes(table.rows)
+}
+
+fn edge_names(table: EdgeRoutesTable) -> EdgeNames {
+    let mut groups: List[EdgeNameGroup] = list.with_capacity(list.len(table.rows))
+    for row in table.rows {
+        list.push(mut groups, EdgeNameGroup(group: clone(row.group), incarnation: row.incarnation,
+            names: clone(row.names)))
+    }
+    EdgeNames(catalog: table.catalog, position: table.position, groups: take groups)
 }
 
 /// How the edge forwards a name: into the Front of the group whose Place key is the
@@ -285,16 +464,15 @@ pub opaque type EdgeStop: send {
 }
 
 // A rejected table never consumes its serial. The next valid candidate can still replace it.
-fn install_edge_candidate(e: Edge, mut serial: u64, proposed: u64, table: Bytes) -> bool {
+fn accept_edge_candidate(mut serial: u64, proposed: u64, raw: Bytes) -> Option[(EdgeRoutesTable,
+    List[EdgeRoute])] {
     if proposed <= serial {
-        return false
+        return None
     }
-    let Some(take routes) = decode_edge_routes(table) else {
-        return false
-    }
-    install_edge_routes(e, take routes)
+    let table = decode_edge_table(raw)?
+    let routes = compile_edge_routes(table.rows)?
     serial = proposed
-    true
+    Some((take table, take routes))
 }
 
 /// Another holder of the same edge stop signal.

@@ -75,7 +75,7 @@ fn write_front_frame(mut output: FrontOutput, body: Bytes, maximum: u64) -> bool
     }
 }
 
-type FrontPeer: codec + send = Peer4(u32, u16) | Peer6(u64, u64, u16) | Local
+type FrontPeer: codec + send = Peer4(u32, u16) | Peer6(u64, u64, u16) | Local | Ingress
 
 // Why the Front ended a session: the transport was lost, the peer sent a Close
 // frame with this code (1005 for none), the Front refused the peer with this code,
@@ -150,6 +150,7 @@ fn front_address(p: FrontPeer) -> Option[Addr] noalloc {
         Peer4(ip, port) => Some(Addr(ip: std.net.from_v4_bits(ip), port)),
         Peer6(hi, lo, port) => Some(Addr(ip: std.net.from_v6_bits(hi, lo), port)),
         Local => None,
+        Ingress => None,
     }
 }
 
@@ -221,6 +222,7 @@ pub type FrontLocalExchange: send {
     target: std.http_front.ExchangeTarget,
     accepted_ns: u64,
     caller: Option[PlaceCaller],
+    ingress: bool,
 }
 
 fn deliver_front_frame(mut input: WriteHalf, data: Bytes) -> bool waits {
@@ -335,7 +337,10 @@ fn receive_front(take job: FrontReceiver) waits {
                         if let Error(_) = channel.send(to, LocalOpen(FrontLocalExchange(
                             stream: take stream, target: std.http_front.ExchangeTarget(
                             method: take method, target: take uri, route_key, notice: take notice),
-                            accepted_ns: at, caller: take caller))) {
+                            accepted_ns: at, caller: take caller, ingress: match remote {
+                            Ingress => true,
+                            _ => false,
+                        }))) {
                             break
                         }
                     },

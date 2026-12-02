@@ -41,8 +41,15 @@ pub type Record: codec + send {
 
 pub type Forward: codec + send = Http(List[runner.EdgePolicy]) | Stream | Turn(u32)
 
+pub type FrontChallenge: codec + key + send = Http01 | TlsAlpn01 | Dns01
+
+pub type FrontName: codec + send {
+    name: String,
+    challenge: Option[FrontChallenge]
+}
+
 pub type Front: codec + send {
-    names: List[String],
+    names: List[FrontName],
     forward: Forward
 }
 

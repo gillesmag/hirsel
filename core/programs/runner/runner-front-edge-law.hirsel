@@ -44,10 +44,9 @@ fn edge_law_setup(r: Random) -> (Edge, Bytes) waits {
     result.unwrap(std.https.install(certs, take row, v, 1000u64))
     let e = front_edge(take certs)
     let mut routes: List[EdgeFeedRow] = list.new()
-    let mut names: List[String] = list.new()
-    list.push(mut names, string.from("web.test"))
-    list.push(mut routes,
-        EdgeFeedRow(names: take names, forward: EdgeFeedHttp("web", edge_default_routes())))
+    list.push(mut routes, EdgeFeedRow(group: "web", incarnation: 1u64,
+        names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("web", edge_default_routes())))
     assert(publish_edge_routes(e, routes))
     (take e, take roots)
 }
@@ -206,33 +205,49 @@ fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
     let (take e, _roots) = edge_law_setup(r)
     let mut serial = 1u64
-    let mut names: List[String] = list.new()
-    list.push(mut names, "web.test")
+    let mut names: List[EdgeFeedName] = list.new()
+    list.push(mut names, EdgeFeedName(name: "web.test", challenge: TlsAlpn01))
+    let catalog = store.StoreId(hi: 1u64, lo: 1u64)
     let mut candidate_rows: List[EdgeFeedRow] = list.new()
     let mut prefix = edge_default_policy()
     prefix.prefix = Some("/preview")
     let mut paths: List[EdgePolicy] = list.new()
     list.push(mut paths, take prefix)
-    list.push(mut candidate_rows,
-        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("preview", take paths)))
-    list.push(mut candidate_rows,
-        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web", edge_default_routes())))
-    if !install_edge_candidate(e, mut serial, 2u64,
-        option.unwrap(encode_edge_routes(candidate_rows))) {
+    list.push(mut candidate_rows, EdgeFeedRow(group: "preview", incarnation: 1u64,
+        names: clone(names), forward: EdgeFeedHttp("preview", take paths)))
+    list.push(mut candidate_rows, EdgeFeedRow(group: "web", incarnation: 2u64, names: clone(names),
+        forward: EdgeFeedHttp("web", edge_default_routes())))
+    let Some((_, take routes)) = accept_edge_candidate(mut serial, 2u64, option.unwrap(
+        encode_edge_routes(EdgeRoutesTable(catalog, position: 2u64, rows: clone(
+        candidate_rows))))) else {
         return Error(4u64)
     }
+    install_edge_routes(e, take routes)
     let mut invalid_peer = edge_default_policy()
     invalid_peer.trusted_peer = Some(
         EdgePeer(cidrs: ["127.0.0.0/8", "127.0.0.1/33"], header: "x-real-ip"))
-    let rejected: List[EdgeFeedRow] = [EdgeFeedRow(names: ["WEB.test"],
-        forward: EdgeFeedHttp("ambiguous", edge_default_routes())), EdgeFeedRow(names: ["WEB.test"],
-        forward: EdgeFeedStream("127.0.0.1:8081", 60000000000u64)), EdgeFeedRow(names: [
-        "other.test"], forward: EdgeFeedHttp("invalid", [take invalid_peer]))]
+    let mut mixed_challenge = edge_default_policy()
+    mixed_challenge.prefix = Some("/other")
+    let rejected: List[EdgeFeedRow] = [
+        EdgeFeedRow(group: "ambiguous", incarnation: 3u64,
+            names: [EdgeFeedName(name: "WEB.test", challenge: TlsAlpn01)],
+            forward: EdgeFeedHttp("ambiguous", edge_default_routes())),
+        EdgeFeedRow(group: "stream", incarnation: 4u64,
+            names: [EdgeFeedName(name: "WEB.test", challenge: TlsAlpn01)],
+            forward: EdgeFeedStream("127.0.0.1:8081", 60000000000u64)),
+        EdgeFeedRow(group: "invalid", incarnation: 5u64,
+            names: [EdgeFeedName(name: "other.test", challenge: TlsAlpn01)],
+            forward: EdgeFeedHttp("invalid", [take invalid_peer])),
+        EdgeFeedRow(group: "challenge", incarnation: 6u64,
+            names: [EdgeFeedName(name: "web.test", challenge: Http01)],
+            forward: EdgeFeedHttp("challenge", [take mixed_challenge])),
+    ]
     for extra in rejected {
         let mut invalid_rows: List[EdgeFeedRow] = clone(candidate_rows)
         list.push(mut invalid_rows, clone(extra))
-        if install_edge_candidate(e, mut serial, 3u64,
-            option.unwrap(encode_edge_routes(invalid_rows))) || serial != 2u64 {
+        if !none(accept_edge_candidate(mut serial, 3u64, option.unwrap(
+            encode_edge_routes(EdgeRoutesTable(catalog, position: 3u64,
+            rows: take invalid_rows))))) || serial != 2u64 {
             return Error(5u64)
         }
     }
@@ -790,7 +805,8 @@ fn front_h2_ingress_edge_default_route(c: Clock, n: Net, tasks: Tasks) -> Result
     let take client_stream = result.unwrap(result.unwrap(task.join(take client_task)))
     let (take srv_r, take srv_w) = net.split(take server_stream)
     let (take cli_r, take cli_w) = net.split(take client_stream)
-    let routes = option.unwrap(compile_edge_routes([EdgeFeedRow(names: [string.from("*.test")],
+    let routes = option.unwrap(compile_edge_routes([EdgeFeedRow(group: "default", incarnation: 1u64,
+        names: [EdgeFeedName(name: "*.test", challenge: Dns01)],
         forward: EdgeFeedHttp("default", edge_default_routes()))]))
     let binding = EdgeBinding(routes: arc.new(take routes), sni: Some(string.from("web.test")),
         owner: clone(b"default"), attached: false)

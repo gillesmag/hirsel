@@ -641,8 +641,8 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     // Each connection's reader gets the registration before it reads a frame.
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = c.note {
-        let _ = channel.try_send(noting, wire_client.Note(to: channel.sender(note.to),
-            value: note.value))
+        let _ = channel.try_send(noting,
+            wire_client.Note(to: channel.sender(note.to), value: note.value))
     }
     c.noting = Some(take noting)
     let conn = wire_client.establish(c.tasks, c.destination, c.keys, mut c.auth, expired, within_ms,
@@ -945,8 +945,8 @@ fn land(mut c: Client, take f: Flight, take result: Result[Landed, CallError]) {
     let settled: Result[Landed, CallError] = match take result {
         Error(_) if fixed => {
             let (stream, p) = option.unwrap(at)
-            Error(Unsettled(Pending(caller: take caller, stream, p, key: clone(key),
-                arg: take arg)))
+            Error(
+                Unsettled(Pending(caller: take caller, stream, p, key: clone(key), arg: take arg)))
         },
         take other => take other,
     }
@@ -969,8 +969,8 @@ fn unresolved(mut c: Client, f: Flight) -> CallError {
     c.next_p = 0u64
     if f.kind == Transact && !f.local && f.caller.issuer != 1u8 {
         if let Some((stream, p)) = f.at {
-            return Unsettled(Pending(caller: clone(f.caller), stream, p, key: clone(f.key),
-                arg: clone(f.arg)))
+            return Unsettled(
+                Pending(caller: clone(f.caller), stream, p, key: clone(f.key), arg: clone(f.arg)))
         }
     }
     LocallyUnknown
@@ -1093,8 +1093,8 @@ fn advance(mut c: Client) -> bool waits {
                 Some(place) => place,
                 None => (c.stream, c.next_p),
             }
-            if let Error(_) = write(mut c, runner.single_call(on, p, slot, deadline_ms, clone(
-                f.arg))) {
+            if let Error(_) = write(mut c,
+                runner.single_call(on, p, slot, deadline_ms, clone(f.arg))) {
                 c.head = Some(take f)
                 return false
             }
@@ -1325,8 +1325,8 @@ fn wait_until(mut c: Client, sub: u32, after: Option[u64], within_ms: u64, visit
                 if left == 0u64 {
                     return Error(Deadline(within_ms))
                 }
-                reconnect(mut c, order.min((left + 999999u64) / 1000000u64,
-                    c.destination.within_ms))?
+                reconnect(mut c,
+                    order.min((left + 999999u64) / 1000000u64, c.destination.within_ms))?
             },
             Error(take why) => return Error(take why),
         }
@@ -1456,4 +1456,13 @@ fn fenced[R](mut c: Client, sub: Subscription[R], until: u64, within_ms: u64, mu
         let next = receive(c)
         pending = consume(mut c, take next, ignore_event)? || pending
     }
+}
+
+pub fn edge_query_entry() -> ViewEntry[(), runner.EdgeRead] {
+    let declarations: runner.Slots[()] = runner.slots()
+    view_entry(code.describe(edge_protocol.edge), take declarations)
+}
+
+pub fn edge_names_entry() -> Callee[runner.EdgeNames, Result[(), runner.EdgeNamesError]] {
+    callee(code.describe(edge_protocol.reconcile_names), Transact, std.codec.of(), std.codec.of())
 }

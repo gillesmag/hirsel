@@ -1,5 +1,6 @@
 pub type Route: send {
     group: String,
+    incarnation: u64,
     listen: String,
     front: Option[operator.Front]
 }
@@ -10,12 +11,16 @@ pub type FrontError: send =
     | NameTaken(String)
     | InvalidListener(String)
     | InvalidPolicy
+    | ChallengeForIp(String)
     | TableFull
 
 // One catalog snapshot, with the configured listener of each group still accepting routes.
 pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
+    routes_at(h, store.snapshot(h.db))
+}
+
+fn routes_at(h: Host, snap: store.Snapshot) -> Result[List[Route], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
-    let snap = store.snapshot(h.db)
     let mut rows = st(store.scan(reader, snap, h.t.groups, Unbounded, Unbounded))?
     let mut routes: List[Route] = list.new()
     while let Some((take name, take row)) = st(store.next(reader, mut rows))? {
@@ -32,9 +37,11 @@ pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
         if let Some(_) = row.class {
             continue
         }
-        let GroupRow(listen: take listen, front: take front, retiring: retiring, ..) = take row
+        let GroupRow(listen: take listen, front: take front, retiring: retiring, incarnation, ..) =
+            take row
         if let None = retiring {
-            list.push(mut routes, Route(group: take name, listen: take listen, front: take front))
+            list.push(mut routes,
+                Route(group: take name, incarnation, listen: take listen, front: take front))
         }
     }
     Ok(take routes)
@@ -47,6 +54,7 @@ fn front_route_error(take e: runner.EdgeRouteError) -> FrontError {
         EdgeNameTaken(take name) => NameTaken(take name),
         EdgeInvalidListener(take listen) => InvalidListener(take listen),
         EdgeInvalidPolicy => InvalidPolicy,
+        EdgeChallengeForIp(take name) => ChallengeForIp(take name),
     }
 }
 
@@ -62,14 +70,51 @@ fn check_front(mut claims: runner.EdgeRouteClaims, listen: String, row: runner.E
     Ok(())
 }
 
-fn edge_feed_row(group: String, listen: String, front: operator.Front, idle_ms: u64) ->
-    runner.EdgeFeedRow {
+fn lower_front_name(name: String) -> String {
+    let mut lower = string.from(name)
+    string.make_ascii_lower(mut lower)
+    take lower
+}
+
+fn front_challenge(named: operator.FrontName) -> operator.FrontChallenge {
+    match named.challenge {
+        Some(method) => method,
+        None if std.string.starts_with(named.name, "*.") => Dns01,
+        None => TlsAlpn01,
+    }
+}
+
+// Resolve an omitted challenge when the catalog creates the group.
+fn resolve_front(front: Option[operator.Front]) -> Option[operator.Front] {
+    let Some(selected) = view front else {
+        return None
+    }
+    let mut names: List[operator.FrontName] = list.with_capacity(list.len(selected.names))
+    for named in selected.names {
+        list.push(mut names,
+            operator.FrontName(name: clone(named.name), challenge: Some(front_challenge(named))))
+    }
+    Some(operator.Front(names: take names, forward: clone(selected.forward)))
+}
+
+fn edge_feed_row(group: String, incarnation: u64, listen: String, front: operator.Front,
+    idle_ms: u64) -> runner.EdgeFeedRow {
     let forward: runner.EdgeFeedForward = match front.forward {
         Http(routes) => EdgeFeedHttp(string.from(group), clone(routes)),
         Stream => EdgeFeedStream(string.from(listen), int.saturating_mul(idle_ms, 1000000u64)),
         Turn(lifetime_s) => EdgeFeedTurn(string.from(listen), lifetime_s),
     }
-    runner.EdgeFeedRow(names: clone(front.names), forward: take forward)
+    let mut names: List[runner.EdgeFeedName] = list.with_capacity(list.len(front.names))
+    for named in front.names {
+        let challenge: runner.EdgeChallenge = match front_challenge(named) {
+            Http01 => Http01,
+            TlsAlpn01 => TlsAlpn01,
+            Dns01 => Dns01,
+        }
+        list.push(mut names, runner.EdgeFeedName(name: lower_front_name(named.name), challenge))
+    }
+    runner.EdgeFeedRow(group: string.from(group), incarnation, names: take names,
+        forward: take forward)
 }
 
 // Check in the same transaction that claims the group's name and inserts its row.
@@ -82,14 +127,14 @@ fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: Stri
         Some(cfg) => cfg.idle_ms,
         None => 60000u64,
     }
-    let proposed = edge_feed_row(group, listen, f, idle_ms)
+    let proposed = edge_feed_row(group, 0u64, listen, f, idle_ms)
     let mut claims = runner.edge_route_claims()
     check_front(mut claims, listen, proposed) ?=> |e| FrontConfig(take e)
     let mut edge_rows: List[runner.EdgeFeedRow] = list.new()
     let mut rows = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
     while let Some((other_name, g)) = st(store.next_in(tx, mut rows))? {
         if let Some(other) = g.front {
-            let row = edge_feed_row(other_name, g.listen, other, idle_ms)
+            let row = edge_feed_row(other_name, g.incarnation, g.listen, other, idle_ms)
             runner.claim_edge_route(mut claims, row) ?=> |e| FrontConfig(front_route_error(take e))
             if is_none(g.retiring) && is_none(g.class) && other_name != group {
                 list.push(mut edge_rows, take row)
@@ -97,7 +142,8 @@ fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: Stri
         }
     }
     list.push(mut edge_rows, take proposed)
-    let Some(_) = runner.encode_edge_routes(edge_rows) else {
+    let Some(_) = runner.encode_edge_routes(runner.EdgeRoutesTable(
+        catalog: store.StoreId(hi: 0u64, lo: 0u64), position: 0u64, rows: take edge_rows)) else {
         return Error(FrontConfig(TableFull))
     }
     Ok(())
@@ -106,16 +152,19 @@ fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: Stri
 // The encoded edge routing table for the current catalog snapshot, or None if the catalog
 // cannot be read.
 fn edge_routes_bytes(h: Host) -> Option[Bytes] waits {
-    let Ok(routes) = routing_table(h) else {
+    let snap = store.snapshot(h.db)
+    let Ok(routes) = routes_at(h, snap) else {
         return None
     }
     let mut rows: List[runner.EdgeFeedRow] = list.new()
     for route in routes {
         if let Some(f) = route.front {
-            list.push(mut rows, edge_feed_row(route.group, route.listen, f, h.policy.idle_ms))
+            list.push(mut rows,
+                edge_feed_row(route.group, route.incarnation, route.listen, f, h.policy.idle_ms))
         }
     }
-    runner.encode_edge_routes(rows)
+    runner.encode_edge_routes(runner.EdgeRoutesTable(catalog: store.snapshot_identity(snap),
+        position: store.version(snap), rows: take rows))
 }
 
 // Ends a host turn (see `synced`) and, when the turn committed, sends the edge routing
@@ -144,7 +193,10 @@ fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) w
         return
     }
     let changed = match h.routes_sent {
-        Some(prev) => prev != table,
+        // The fixed-width catalog position follows the 16-byte Store identity. A
+        // commit that changes only the position does not change the routes.
+        Some(prev) => list.slice(prev, 0u64, 16u64) != list.slice(table, 0u64, 16u64) || list.slice(
+            prev, 24u64, list.len(prev)) != list.slice(table, 24u64, list.len(table)),
         None => true,
     }
     if force || changed {

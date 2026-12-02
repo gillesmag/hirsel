@@ -223,14 +223,14 @@ fn take_front_reuse(take client: FrontClient) -> Option[(ReadHalf, Bytes)] noall
 }
 
 // The same route table that selects network upgrades selects bounded local dials.
-fn dial_front_head(index: std.router.RouteIndex, accepted: u64, take caller: Option[PlaceCaller]) ->
-    Option[FrontHead] {
+fn dial_front_head(index: std.router.RouteIndex, accepted: u64, take peer: FrontPeer,
+    take caller: Option[PlaceCaller]) -> Option[FrontHead] {
     let mut path: List[String] = list.new()
     let Ok(()) = std.router.request_segments(mut path, b"/hirsel") else {
         return None
     }
     let key = std.router.route_key(index, b"GET", path)?
-    Some(FrontHead(peer: Local, method: b"GET", uri: b"/hirsel", route_key: Some(key), accepted,
+    Some(FrontHead(peer: take peer, method: b"GET", uri: b"/hirsel", route_key: Some(key), accepted,
         trace: None, caller: take caller))
 }
 
@@ -276,7 +276,7 @@ type ClientWriteOrder: send =
 // read from it. EdgeH2Client is an edge connection that negotiated h2.
 type FrontArrival: send =
     NetworkClient(Socket, Addr, bool)
-    | LocalClient(std.wsock.Dial, std.wsock.Config, Option[PlaceCaller])
+    | LocalClient(std.wsock.Dial, std.wsock.Config, FrontPeer, Option[PlaceCaller])
     | EdgeClient(ReadHalf, WriteHalf, Addr, Option[EdgeStop], Option[EdgeAltSvc], Option[EdgeLease],
         Bytes)
     | EdgeH2Client(ReadHalf, WriteHalf, Addr, Option[Receiver[u64]], Option[EdgeAltSvc], Option[
@@ -1167,7 +1167,7 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
 fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepted: u64) ->
     bool waits {
     if front_sockets_full(group) || map.len(group.connections) >= group.cfg.sockets_max {
-        if let LocalClient(take dial, _, _) = take arrival {
+        if let LocalClient(take dial, _, _, _) = take arrival {
             let _ = std.wsock.try_refuse(take dial, 503u16)
         }
         return true
@@ -1212,8 +1212,9 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
             }
             (Stream(take writer), take reader_task, take write_stop, take alt_svc, take lease)
         },
-        LocalClient(take dial, take socket_cfg, take caller) => {
-            let Some(take opening) = dial_front_head(group.index, accepted, take caller) else {
+        LocalClient(take dial, take socket_cfg, take peer, take caller) => {
+            let Some(take opening) = dial_front_head(group.index, accepted, take peer,
+                take caller) else {
                 let _ = std.wsock.try_refuse(take dial, 503u16)
                 return true
             }
@@ -1646,7 +1647,7 @@ fn front_accept(take job: FrontAcceptJob) waits {
                 Error(_) => break,
             },
             LocalDials(dials, cfg) => match conn.receive_until(dials, until) {
-                Ok(take dial) => AcceptedClient(LocalClient(take dial, clone(cfg), None),
+                Ok(take dial) => AcceptedClient(LocalClient(take dial, clone(cfg), Local, None),
                     host.mono_ns(clock)),
                 Error(Empty) => AcceptInterrupted,
                 Error(_) => break,

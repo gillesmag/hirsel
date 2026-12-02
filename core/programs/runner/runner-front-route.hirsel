@@ -73,6 +73,7 @@ type DirectoryOrder: send =
     | StopPlace(Bytes, u64, RouteRole)
     | ResolvePlace(Bytes, Option[u64], Sender[PlaceAnswer])
     | HoldPlace(Bytes, u64, store.ReaderHoldRequest)
+    | DialCertificates(bool, std.wsock.Dial, std.wsock.Config, u64)
     | FoundPlace(Bytes, PlaceFinding)
     | HintPlace(Bytes, store.Position)
     | RegisterChallenge(Bytes, Bytes)
@@ -147,6 +148,20 @@ fn live_place(key: Bytes, entry: PlaceEntry, reader: Option[u64]) -> Option[Plac
     match entry.holder {
         LiveHolder(_, _, port) => Some(PlaceLive(channel.sender(port), None)),
         NoHolder => None,
+    }
+}
+
+// Only a directly attached Place can receive the ingress origin. Remote links
+// must authenticate the origin itself before a peer can use this feed.
+fn local_certs_port(entry: PlaceEntry, holder_only: bool) -> Option[Sender[FrontEvent]] {
+    if !holder_only {
+        if let Some((_, port)) = view entry.reader {
+            return Some(channel.sender(port))
+        }
+    }
+    match entry.holder {
+        LiveHolder(LocalHolder(_), _, port) => Some(channel.sender(port)),
+        _ => None,
     }
 }
 
@@ -299,6 +314,19 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     }
                 }
             },
+            DialCertificates(holder_only, take dial, take cfg, at) => {
+                let target = match map.get(places, b"certs@1") {
+                    Some(entry) => local_certs_port(entry, holder_only),
+                    None => None,
+                }
+                if let Some(port) = view target {
+                    let _ = channel.try_send(port,
+                        HandedClient(LocalClient(take dial, take cfg, Ingress, None), at))
+                } else {
+                    let _ = ask_place_host(seek, b"certs@1")
+                    let _ = std.wsock.try_refuse(take dial, 503u16)
+                }
+            },
             ResolvePlace(take key, reader, take reply) => {
                 let live = match map.get(places, key) {
                     Some(entry) => live_place(key, entry, reader),
@@ -375,11 +403,40 @@ pub fn found_front_place(directory: FrontDirectory, take key: Bytes, finding: Pl
 pub fn front_routing(directory: FrontDirectory, origin: u64, take key: Option[Bytes],
     role: RouteRole) -> Option[FrontRouting] {
     if let Some(named) = key {
-        if !place_key(named) {
+        if named != b"certs@1" && !place_key(named) {
             return None
         }
     }
     Some(FrontRouting(orders: channel.sender(directory.orders), origin, key: take key, role))
+}
+
+type CertificateDial: send {
+    queue: Inbox[std.wsock.Dial],
+    directory: FrontDirectory,
+    config: std.wsock.Config,
+    holder: bool,
+    clock: Clock,
+}
+
+fn forward_certificate_dial(take job: CertificateDial) waits {
+    let CertificateDial(queue: take queue, directory: take directory, config: take config, holder,
+        clock) = take job
+    while let Ok(take dial) = conn.receive(queue) {
+        if let Error(_) = channel.send(directory.orders,
+            DialCertificates(holder, take dial, clone(config), host.mono_ns(clock))) {
+            return
+        }
+    }
+}
+
+// Only the supervised ingress has this dialer to its private directory.
+fn certificate_dialer(directory: FrontDirectory, holder: bool, config: std.wsock.Config,
+    tasks: Tasks, clock: Clock) -> Result[(std.wsock.Dialer, Task[()]), Capacity] {
+    let (take dialer, take queue) = std.wsock.dials(1u64)?
+    let forwarding = task.try_spawn(tasks, bytes 65536u64, CertificateDial(queue: take queue,
+        directory: share_directory(directory), config: clone(config), holder, clock),
+        forward_certificate_dial) ?=> |(cap, _)| cap
+    Ok((take dialer, take forwarding))
 }
 
 /// A token is 1 to 128 bytes of the base64url alphabet (RFC 8555 §8.3).
@@ -823,7 +880,7 @@ fn write_reader_leg(take work: WriteLegJob) waits {
     let dial = std.wsock.Dial(back: take back, accept: take accept)
     let cfg = std.wsock.defaults(std.http_origin.native_origin())
     if let Error(_) = channel.try_send(port,
-        HandedClient(LocalClient(take dial, take cfg, take caller), host.mono_ns(clock))) {
+        HandedClient(LocalClient(take dial, take cfg, Local, take caller), host.mono_ns(clock))) {
         return
     }
     let Ok(std.wsock.Accepted(code: 101u16, to: take to)) = conn.receive_until(answers,

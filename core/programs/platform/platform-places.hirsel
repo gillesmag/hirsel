@@ -344,7 +344,7 @@ fn place_listing(h: Host, class: ClassId, origin: String, take after: Option[Str
 // address when it has none.
 fn front_origin(row: GroupRow) -> String {
     match row.front {
-        Some(f) if list.len(f.names) > 0u64 => "https://\(f.names[0u64])",
+        Some(f) if list.len(f.names) > 0u64 => "https://\(f.names[0u64].name)",
         _ => "http://\(row.listen)",
     }
 }

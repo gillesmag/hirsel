@@ -1139,7 +1139,8 @@ fn storm_wire(take job: (StormFront, FrontSource, Sender[ServeInput], Receiver[S
     let config = storm_wire_config()
     let (take place, take _front_owner) = result.unwrap(
         start_wire_front(take intake, 3u64, config, front.tasks, front.clock))
-    let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
+    let make: scoped[view] fn(bool) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[
+        WireSession[()]] {
         wire_service_seed(front.random, http_law_bind(binds), front.head, front.clock, front.tasks,
             config, string.new())
     }

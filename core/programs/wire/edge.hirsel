@@ -127,8 +127,8 @@ fn row(kek: Secret, issuer: std.x509_build.Issuer, r: Random, serial: u64, name:
     let Some(end) = std.time.from_unix_ms(4102444800000) else {
         return None
     }
-    if let Error(_) = std.x509_build.leaf_p256(mut leaf, issuer, r, public, serial, string.from(
-        name), sans, start, end) {
+    if let Error(_) = std.x509_build.leaf_p256(mut leaf, issuer, r, public, serial,
+        string.from(name), sans, start, end) {
         return None
     }
     let mut chain: Bytes = list.new()
@@ -247,7 +247,7 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
     let set = runner.edge_certificates(e)
     let now_ns = host.wall_ms(clock) * 1000000u64
     let mut serial = 2u64
-    for name in["web.test", "stream.test"] {
+    for name in ["web.test", "stream.test"] {
         let Some(take made) = row(kek, issuer, v, serial, name) else {
             return Error(())
         }
@@ -257,13 +257,11 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
         serial += 1u64
     }
     let mut routes: List[runner.EdgeFeedRow] = list.new()
-    let mut web: List[String] = list.new()
-    list.push(mut web, string.from("web.test"))
-    list.push(mut routes, runner.EdgeFeedRow(names: take web, forward: EdgeFeedHttp("web",
-        runner.edge_default_routes())))
-    let mut stream: List[String] = list.new()
-    list.push(mut stream, string.from("stream.test"))
-    list.push(mut routes, runner.EdgeFeedRow(names: take stream, forward: EdgeFeedStream(
+    list.push(mut routes, runner.EdgeFeedRow(group: "web", incarnation: 1u64, names: [
+        runner.EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("web", runner.edge_default_routes())))
+    list.push(mut routes, runner.EdgeFeedRow(group: "stream", incarnation: 2u64, names: [
+        runner.EdgeFeedName(name: "stream.test", challenge: TlsAlpn01)], forward: EdgeFeedStream(
         "127.0.0.1:\(stream_port)", 60000000000u64)))
     if !runner.publish_edge_routes(e, routes) {
         return Error(())
@@ -271,8 +269,8 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
     let Ok((take directory, _directory_task)) = runner.front_directory(tasks, None) else {
         return Error(())
     }
-    runner.register_challenge(directory, clone(string.as_bytes(token)), clone(string.as_bytes(
-        authorization)))
+    runner.register_challenge(directory, clone(string.as_bytes(token)),
+        clone(string.as_bytes(authorization)))
     runner.register_alpn_challenge(directory, "acme.test", take digest)
     let Ok((take https, _)) = host.listen(n, std.net.localhost(443), 64) else {
         return Error(())
@@ -293,8 +291,8 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
     }
     let serving = task.spawn(tasks, bytes https_bytes, (take https, runner.share_edge(e),
         runner.share_directory(directory), take handoff, limits, n, r, clock, tasks), run_https)
-    let redirecting = task.spawn(tasks, bytes http_bytes, (take http, runner.share_directory(
-        directory), limits, clock, tasks), run_http)
+    let redirecting = task.spawn(tasks, bytes http_bytes,
+        (take http, runner.share_directory(directory), limits, clock, tasks), run_http)
     log(out, string.from("listening 443"))?
     let _ = task.join(take serving)
     let _ = task.join(take redirecting)
@@ -322,7 +320,7 @@ fn fixture_edge_certs(c: Clock, r: Random) -> Option[std.https.Server] waits {
     let certs = std.https.edge(take keks)
     let now_ns = host.wall_ms(c) * 1000000u64
     let mut serial = 2u64
-    for name in["web.test", "web2.test", "stream.test"] {
+    for name in ["web.test", "web2.test", "stream.test"] {
         let Some(take made) = row(kek, issuer, v, serial, name) else {
             return None
         }

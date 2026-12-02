@@ -37,8 +37,8 @@ fn group_policy(spec: operator.Registration) -> operator.Registration {
     operator.Registration(name: string.from(spec.name), tenant: string.from(spec.tenant),
         workdir: string.from(spec.workdir), trusted: spec.trusted, listen: string.from(spec.listen),
         store: string.from(spec.store), memory: spec.memory, args: clone(spec.args),
-        record: clone(spec.record), front: clone(spec.front), packages: clone(spec.packages),
-        classes: list.new())
+        record: clone(spec.record), front: resolve_front(spec.front), packages: clone(
+        spec.packages), classes: list.new())
 }
 
 fn plan_bytes[T: codec](value: T) -> Bytes {
@@ -601,12 +601,13 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         Untrusted
     }
     GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir), author: author,
-        listen: string.from(spec.listen), front: clone(spec.front), store: string.from(spec.store),
-        memory: spec.memory, assembly: list.new(), activation: 0u64, retained: list.new(),
-        recovery: None, store_id: None, store_claim: None, claim_attempt: list.new(),
-        moved: list.new(), incarnation: incarnation, retiring: None, args: clone(spec.args),
-        record: clone(spec.record), packages: clone(spec.packages), source: None, class: None,
-        class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None)
+        listen: string.from(spec.listen), front: resolve_front(spec.front),
+        store: string.from(spec.store), memory: spec.memory, assembly: list.new(), activation: 0u64,
+        retained: list.new(), recovery: None, store_id: None, store_claim: None,
+        claim_attempt: list.new(), moved: list.new(), incarnation: incarnation, retiring: None,
+        args: clone(spec.args), record: clone(spec.record), packages: clone(spec.packages),
+        source: None, class: None, class_template: None, class_root_limit: 0u64,
+        class_binding: list.new(), open_binding: None)
 }
 
 // A drop records its approval before retiring any child. The Hub's own deploy

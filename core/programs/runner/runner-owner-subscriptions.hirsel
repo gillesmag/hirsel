@@ -79,8 +79,8 @@ fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
     let generation = s.seat.sub_generation
     list.reserve(mut s.seat.subs, 1u64)
     if wire_has_leaving(s) {
-        list.push(mut s.seat.deferred_subs, DeferredSub(sub: sub, generation: generation,
-            input: take input))
+        list.push(mut s.seat.deferred_subs,
+            DeferredSub(sub: sub, generation: generation, input: take input))
     } else {
         list.reserve(mut s.seat.pub_subs, 1u64)
         let sent = try_input(wire_publisher(s), WireSubscribed(who, sub, generation, take input))
@@ -106,8 +106,8 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     s.seat.next_sub = fresh + 1u64
     let available = wire_group_allowance(s.origin.frame_max, s.seat.session_reply_max)
     if available < COMPLETE_HEADER_BYTES {
-        return Ok(SubscriptionRefusal(sub, Refused(Budget(Room(requested: COMPLETE_HEADER_BYTES,
-            available: available)))))
+        return Ok(SubscriptionRefusal(sub,
+            Refused(Budget(Room(requested: COMPLETE_HEADER_BYTES, available: available)))))
     }
     if let Some(_) = resume {
         return Ok(ResumeReset)
@@ -117,6 +117,9 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
         return Ok(SubscriptionRefusal(sub, Refused(NoEntry)))
     }
     let key: Bytes = clone(entries[index].0)
+    if !wire_origin_allows(r, key, s.seat.ingress) {
+        return Ok(SubscriptionRefusal(sub, Refused(NotAllowed)))
+    }
     if none(registered_ordinal(r, key)) {
         let outcome: Outcome = if map.contains(r.t.gone, key) {
             Failed(Gone)
@@ -139,8 +142,8 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     }
     if let Some(registered) = room_entry {
         if list.len(arg) > registered.arg_limit {
-            return Ok(SubscriptionRefusal(sub, Refused(Budget(Room(requested: list.len(arg),
-                available: registered.arg_limit)))))
+            return Ok(SubscriptionRefusal(sub,
+                Refused(Budget(Room(requested: list.len(arg), available: registered.arg_limit)))))
         }
     }
     let refused = match argument_check(r, key) {
@@ -217,9 +220,10 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
     let first = Some(JoinSubscribe(sub: sub, generation: generation, input: take input))
     let join = if s.seat.marked {
         s.seat.mark = Some(take closing)
-        Join(to: wire_me(s), told: take told, mark: Some(take closed), closed: None, identity: Some(
-            take identity), fence: Some(latest.handle(fence)), progress: Some(take progress),
-            taken: Some(latest.handle(taken)), first: take first, http_credit: None)
+        Join(to: wire_me(s), told: take told, mark: Some(take closed), closed: None,
+            identity: Some(take identity), fence: Some(latest.handle(fence)),
+            progress: Some(take progress), taken: Some(latest.handle(taken)), first: take first,
+            http_credit: None)
     } else {
         list.reserve(mut s.seat.leaving, 1u64)
         let lease = match WireJoinLease(closing: take closing, publisher: wire_publisher(s)) {
@@ -230,9 +234,10 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
             }
         }
         s.seat.join_lease = Some(take lease)
-        Join(to: wire_me(s), told: take told, mark: None, closed: Some(take closed), identity: Some(
-            take identity), fence: Some(latest.handle(fence)), progress: Some(take progress),
-            taken: Some(latest.handle(taken)), first: take first, http_credit: None)
+        Join(to: wire_me(s), told: take told, mark: None, closed: Some(take closed),
+            identity: Some(take identity), fence: Some(latest.handle(fence)),
+            progress: Some(take progress), taken: Some(latest.handle(taken)), first: take first,
+            http_credit: None)
     }
     // v2.22: the owner's loop sends the Join with a waiting send (§3); it holds no sub yet.
     work.state.writes.join = Some(box.new(take join))

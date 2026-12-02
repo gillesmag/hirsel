@@ -61,8 +61,8 @@ fn edge_for_localhost(r: Random, clock: Clock) -> Option[runner.Edge] waits {
     let start = std.time.from_unix_ms(0)?
     let end = std.time.from_unix_ms(4102444800000)?
     let mut leaf: Bytes = list.new()
-    if let Error(_) = std.x509_build.leaf_p256(mut leaf, issuer, v, leaf_public, 2, string.from(
-        "localhost"), sans, start, end) {
+    if let Error(_) = std.x509_build.leaf_p256(mut leaf, issuer, v, leaf_public, 2,
+        string.from("localhost"), sans, start, end) {
         return None
     }
     let mut chain: Bytes = list.new()
@@ -78,15 +78,14 @@ fn edge_for_localhost(r: Random, clock: Clock) -> Option[runner.Edge] waits {
     let e = runner.front_edge(std.https.edge(take keks))
     let row = std.https.Row(name: string.from("localhost"), chain: take chain,
         key_wrap: take wrapped, kek_gen: 1, not_after_ns: 4102444800000000000u64)
-    if let Error(_) = std.https.install(runner.edge_certificates(e), take row, r, host.wall_ms(
-        clock) * 1000000u64) {
+    if let Error(_) = std.https.install(runner.edge_certificates(e), take row, r,
+        host.wall_ms(clock) * 1000000u64) {
         return None
     }
     let mut routes: List[runner.EdgeFeedRow] = list.new()
-    let mut names: List[String] = list.new()
-    list.push(mut names, string.from("localhost"))
-    list.push(mut routes, runner.EdgeFeedRow(names: take names, forward: EdgeFeedHttp("h2spec",
-        runner.edge_default_routes())))
+    list.push(mut routes, runner.EdgeFeedRow(group: "h2spec", incarnation: 1u64, names: [
+        runner.EdgeFeedName(name: "localhost", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("h2spec", runner.edge_default_routes())))
     if !runner.publish_edge_routes(e, routes) {
         return None
     }
@@ -157,13 +156,14 @@ pub fn serve(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, err: St
     }
     let (handoff, arrivals): (Sender[runner.EdgeArrival], Receiver[runner.EdgeArrival]) =
         channel.new(16)
-    let dispatching = task.spawn(tasks, bytes 131072, Dispatch(arrivals: take arrivals,
-        control: take control), dispatch)
+    let dispatching = task.spawn(tasks, bytes 131072,
+        Dispatch(arrivals: take arrivals, control: take control), dispatch)
     let Some(https_bytes) = runner.edge_https_task_bytes(runner.edge_limits()) else {
         return Error(())
     }
-    let serving = task.spawn(tasks, bytes https_bytes, (take https, take e, runner.share_directory(
-        directory), take handoff, n, r, clock, tasks), run_https)
+    let serving = task.spawn(tasks, bytes https_bytes,
+        (take https, take e, runner.share_directory(directory), take handoff, n, r, clock, tasks),
+        run_https)
     let mut ready = string.from("listening ")
     string.push_u64(mut ready, int.widen(address.port))
     log(out, take ready)?

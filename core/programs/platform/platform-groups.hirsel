@@ -46,9 +46,9 @@ pub fn add_restored_bucket_group(mut h: Host, spec: NewGroup, mut backing: s3.Cl
 
 fn check_bucket_predecessor(mut tx: store.Tx, input: (Tables, store.StoreId)) -> Result[(),
     store.Error] {
-    let mut groups = store.range(tx, input.0 .groups, Unbounded, Unbounded)?
+    let mut groups = store.range(tx, input.0.groups, Unbounded, Unbounded)?
     while let Some((_, group)) = store.next_in(tx, mut groups)? {
-        if group.store_id == Some((input.1 .hi, input.1 .lo)) {
+        if group.store_id == Some((input.1.hi, input.1.lo)) {
             return Error(Conflict("the restored Bucket's parent still has a Catalog owner"))
         }
     }
@@ -92,7 +92,7 @@ fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[(store.
             store.copy_env(t), store.copy_env(restore), store.copy_env(claim)), fn(mut tx,
             call_env) -> Result[GroupRow, Refused] {
             let g = add_group_rows(mut tx, call_env.2, call_env.1, call_env.3, None, call_env.4)?
-            st((call_env.0 .0)(mut tx, call_env.0 .1))?
+            st((call_env.0.0)(mut tx, call_env.0.1))?
             Ok(g)
         })
     }
@@ -130,7 +130,7 @@ fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, en
         store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(disposition),
             store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(GroupRow,
             bool), Refused] {
-            st((call_env.0 .0)(mut tx, call_env.0 .1))?
+            st((call_env.0.0)(mut tx, call_env.0.1))?
             retire_rows(mut tx, call_env.3, call_env.2, call_env.1)
         })
     }
@@ -234,13 +234,13 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(
         None => (None, list.new()),
     }
     let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
-        author: spec.author, listen: string.from(spec.listen), front: clone(spec.front),
+        author: spec.author, listen: string.from(spec.listen), front: resolve_front(spec.front),
         store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
         activation: spec.activation, retained: list.new(), recovery: None, store_id: expected_id,
         store_claim: take store_claim, claim_attempt: take claim_attempt, moved: list.new(),
-        incarnation: meta.next_incarnation, retiring: None, args: clone(spec.args), record: clone(
-        spec.record), packages: list.new(), source: None, class: clone(class), class_template: None,
-        class_root_limit: 0u64, class_binding: list.new(), open_binding: None)
+        incarnation: meta.next_incarnation, retiring: None, args: clone(spec.args),
+        record: clone(spec.record), packages: list.new(), source: None, class: clone(class),
+        class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None)
     meta.next_incarnation += 1u64
     st(store.put(mut tx, t.meta, 0u64, meta))?
     st(store.put(mut tx, t.name_generations, spec.name, g.incarnation))?
@@ -278,7 +278,7 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         list.push(mut widest, 255u8)
     }
     let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
-        author: spec.author, listen: string.from(spec.listen), front: clone(spec.front),
+        author: spec.author, listen: string.from(spec.listen), front: resolve_front(spec.front),
         store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
         activation: max, retained: list.new(), recovery: None, store_id: Some((max, max)),
         store_claim: Some((max, (max, clone(widest)))), claim_attempt: take widest,
@@ -291,14 +291,15 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
     let dirty_wake = encoded_len(wakes, WakeRow(wake: Dirty(max), gen: max))?
     let clean_wake = encoded_len(wakes, WakeRow(wake: Clean(Some(max)), gen: max))?
     let mut total = store.resident_row_bytes(name_key, encoded_len(groups, g)?)
-    total = int.checked_add(total, store.resident_row_bytes(name_key, order.max(dirty_wake,
-        clean_wake)))?
-    total = int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(
-        std.codec.of_u64(), max)?))?
-    total = int.checked_add(total, store.resident_row_bytes(encoded_key_len(due_key(), DueKey(
-        at: max, name: string.from(spec.name))), encoded_len(std.codec.of_u8(), 0u8)?))?
-    int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(stores, string.from(
-        spec.store))?))
+    total = int.checked_add(total,
+        store.resident_row_bytes(name_key, order.max(dirty_wake, clean_wake)))?
+    total = int.checked_add(total,
+        store.resident_row_bytes(name_key, encoded_len(std.codec.of_u64(), max)?))?
+    total = int.checked_add(total, store.resident_row_bytes(
+        encoded_key_len(due_key(), DueKey(at: max, name: string.from(spec.name))),
+        encoded_len(std.codec.of_u8(), 0u8)?))?
+    int.checked_add(total,
+        store.resident_row_bytes(name_key, encoded_len(stores, string.from(spec.store))?))
 }
 
 fn st[T](take r: Result[T, store.Error]) -> Result[T, Refused] {
@@ -330,8 +331,8 @@ fn decided[R](mut h: Host, take attempted: Result[store.Outcome[R, Refused], sto
 fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option[u64], dirty: bool,
     disposition: Disposition) -> Result[(), Refused] {
     if let Some(d) = st(store.fetch(tx, t.active, name))? {
-        finish_request(mut tx, t, name, d, FailedPhase(UnknownGroupClass, "the group was removed",
-            operator.no_report()))?
+        finish_request(mut tx, t, name, d,
+            FailedPhase(UnknownGroupClass, "the group was removed", operator.no_report()))?
     }
     let _ = st(store.delete(mut tx, t.groups, name))?
     let _ = st(store.delete(mut tx, t.restored_groups, g.incarnation))?

@@ -198,15 +198,26 @@ def direct(lines, stream_port):
     print('PASS a non-edge peer was refused Untrusted and closed', flush=True)
 
 
+def put_route_string(out, text):
+    raw = text.encode()
+    out.extend(struct.pack('<I', len(raw)))
+    out.extend(raw)
+
+
+def put_route_name(out, group, incarnation, name, challenge):
+    put_route_string(out, group)
+    out.extend(struct.pack('<QI', incarnation, 1))
+    put_route_string(out, name)
+    out.extend(struct.pack('<I', challenge))
+
+
 def stream_routes_table(rows):
-    """Value-codec List[EdgeFeedRow] with one DNS name per EdgeFeedStream row."""
-    out = bytearray(struct.pack('<I', len(rows)))
-    for name, listener, idle_ns in rows:
-        out.extend(struct.pack('<I', 1))
-        name = name.encode()
-        listener = listener.encode()
-        out.extend(struct.pack('<I', len(name)) + name)
-        out.extend(struct.pack('<II', 1, len(listener)) + listener)  # EdgeFeedStream
+    """Value-codec EdgeRoutesTable at the fixture catalog's first position."""
+    out = bytearray(struct.pack('<QQQI', 0, 0, 0, len(rows)))
+    for incarnation, (name, listener, idle_ns) in enumerate(rows, 1):
+        put_route_name(out, f'group-{incarnation}', incarnation, name, 1)  # TlsAlpn01
+        out.extend(struct.pack('<I', 1))  # EdgeFeedStream
+        put_route_string(out, listener)
         out.extend(struct.pack('<Q', idle_ns))
     return bytes(out)
 
@@ -218,11 +229,12 @@ def send_routes_order(control, serial, table):
 
 def http_default_routes_table(rows):
     """Value-codec EdgeFeedHttp rows with a single unrestricted fallback policy."""
-    out = bytearray(struct.pack('<I', len(rows)))
-    for name, group in rows:
-        name, group = name.encode(), group.encode()
-        out.extend(struct.pack('<II', 1, len(name)) + name)
-        out.extend(struct.pack('<II', 0, len(group)) + group)
+    out = bytearray(struct.pack('<QQQI', 0, 0, 0, len(rows)))
+    for incarnation, (name, group) in enumerate(rows, 1):
+        challenge = 2 if name.startswith('*.') else 1  # Dns01 or TlsAlpn01
+        put_route_name(out, group, incarnation, name, challenge)
+        out.extend(struct.pack('<I', 0))  # EdgeFeedHttp
+        put_route_string(out, group)
         out.extend(struct.pack('<IIIBIIIIIIB', 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0))
     return bytes(out)
 
@@ -609,9 +621,9 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
         web2_port = free_loopback_port()
         stream_port = free_loopback_port()
         for name, port, front in [
-            ('web', web_port, 'Http(["web.test"], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])'),
-            ('web2', web2_port, 'Http(["web2.test"], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])'),
-            ('stream', stream_port, 'Stream(["stream.test"])'),
+            ('web', web_port, 'Http([FrontName(name: "web.test", challenge: None)], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])'),
+            ('web2', web2_port, 'Http([FrontName(name: "web2.test", challenge: None)], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])'),
+            ('stream', stream_port, 'Stream([FrontName(name: "stream.test", challenge: None)])'),
         ]:
             gstore = work / f'g-{name}/live'
             gstore.mkdir(parents=True)

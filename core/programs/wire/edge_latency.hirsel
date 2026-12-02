@@ -74,12 +74,12 @@ fn edge_for_localhost(r: Random, clock: Clock, meta_dir: Dir) -> Option[runner.E
         host.wall_ms(clock) * 1000000u64) {
         return None
     }
-    let mut routes: List[runner.EdgeFeedRow] = list.new()
-    let mut names: List[String] = list.new()
-    list.push(mut names, string.from("localhost"))
-    list.push(mut routes, runner.EdgeFeedRow(names: take names,
-        forward: EdgeFeedHttp("edge_latency", runner.edge_default_routes())))
-    if !runner.publish_edge_routes(e, take routes) {
+    let routes: List[runner.EdgeFeedRow] = [
+        runner.EdgeFeedRow(group: "edge_latency", incarnation: 1u64,
+            names: [runner.EdgeFeedName(name: "localhost", challenge: TlsAlpn01)],
+            forward: EdgeFeedHttp("edge_latency", runner.edge_default_routes())),
+    ]
+    if !runner.publish_edge_routes(e, routes) {
         return None
     }
     Some(take e)
