@@ -220,4 +220,30 @@ fn event_attempt[R, E](mut raw: store.Tx, declared: EventDirectory, limits: Even
     Ok((take value, take tail))
 }
 
-type EventAbort[E] = Domain(E) | EmissionFault(EmitError)
+pub type EventAbort[E] = Domain(E) | EmissionFault(EmitError)
+
+pub type EventFixtureError = InvalidEventLimits(EventLimitRange) | EventStore(store.Error)
+
+/// Runs an emitting transaction against a test-owned Store. The registry supplies
+/// the feed declarations. A commit returns its emissions in call order.
+pub fn run_event_tx_fixture[G: send, H: shareable + inert + send, X: inert, R, E](mut db: store.Db,
+    registered: Registry[G, H], limits: EventLimits, steps: Option[u64], take env: X, write: fn(
+    mut EventTx, X) -> Result[R, E]) -> Result[store.Outcome[(R, List[EmittedEvent]), EventAbort[
+    E]], EventFixtureError] waits {
+    if let Some(problem) = event_limits_range(limits, EVENT_BYTES_MAX) {
+        return Error(InvalidEventLimits(problem))
+    }
+    let input = (event_directory(registered), limits, take env, write)
+    Ok(store.run(mut db, steps, input, fn(mut raw, args) -> Result[(R, List[EmittedEvent]),
+        EventAbort[E]] {
+        let (take value, take tail) = event_attempt(mut raw, args.0, args.1, scoped fn(
+            mut tx: EventTx) -> Result[R, E] {
+            (args.3)(mut tx, args.2)
+        })?
+        let events = match take tail {
+            Some(take last) => event_sequence(take last),
+            None => list.new(),
+        }
+        Ok((take value, take events))
+    }) ?=> EventStore)
+}

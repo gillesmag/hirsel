@@ -66,28 +66,27 @@ fn event_attempt_rollback(clock: Clock, random: Random) -> Result[(), String] wa
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
         store.default_settings())))
     let before = store.main_commit_version(db)
-    let run = result.unwrap(store.run(mut db, Some(1000000u64), (), fn(mut tx, _unit) -> Result[((),
-        Option[Arc[Emission]]), EventAbort[()]] {
-        event_attempt(mut tx, event_law_directory(), EventLimits(count: 3u32, byte_count: 65536u64),
-            event_law_body)
+    let mut registered: Registry[(), ()] = registry()
+    result.unwrap(event(mut registered, event_law_feed(), slots(), 65536u64, 1000000u64))
+    let limits = EventLimits(count: 3u32, byte_count: 65536u64)
+    let run = result.unwrap(run_event_tx_fixture(mut db, registered, limits, Some(1000000u64), (),
+        fn(mut tx, _unit) -> Result[(), ()] {
+        event_law_body(mut tx)
     }))
-    let Committed(store.Done(value: (_, take tail), ticket: ticket, ..)) = take run else {
+    let Committed(store.Done(value: (_, take events), ticket: ticket, ..)) = take run else {
         return Error("event-only transaction did not commit")
     }
     result.unwrap(store.durable(mut db, ticket))
-    let mut next = take tail
-    for expected in b"EDA" {
-        let Some(take entry) = replace(mut next, None) else {
-            return Error("missing surviving emission")
-        }
-        if entry.feed_id != 0u32 || entry.topic != b"\x07" || list.len(entry.payload) != 1u64 ||
-            entry.payload[0] != expected {
-            return Error("private attempt output differs from A,D,E")
-        }
-        next = clone(entry.prior)
+    if list.len(events) != 3u64 || store.main_commit_version(db) != before + 1u64 {
+        return Error("wrong event count or commit version")
     }
-    if !none(next) || store.main_commit_version(db) != before + 1u64 {
-        return Error("extra emission or wrong version")
+    let expected = b"ADE"
+    for i in 0u64 .. list.len(events) {
+        let entry = view events[i]
+        if entry.feed_id != 0u32 || entry.topic != b"\x07" || list.len(entry.payload) != 1u64 ||
+            entry.payload[0u64] != expected[i] {
+            return Error("committed attempt output differs from A,D,E")
+        }
     }
     result.unwrap(store.close(take db))
     Ok(())

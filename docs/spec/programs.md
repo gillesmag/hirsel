@@ -252,6 +252,13 @@ another test function, and a value so taken may be passed on and called anywhere
 otherwise it is an ordinary function of its module (PROG-2), so it may call that module's
 private functions.
 
+For an emitting Runner transaction, a test can call `runner.run_event_tx_fixture` with its
+Store, registered feeds, event limits and transaction body. The fixture commits through
+Store and returns the body result and surviving emissions in emission order. Each
+emission carries its feed's registration ordinal and the encoded topic and payload.
+An abort or stop returns no emissions.
+[Runner EventTx fixture](../../core/programs/runner/runner-event-tx.hirsel)
+
 With `--property-corpus DIR`, the runner uses the
 [runner-owned property failure corpus](../../core/std/api/prop.md#runner-owned-failure-corpus)
 for opted-in properties. It verifies a saved minimized case in a fresh run

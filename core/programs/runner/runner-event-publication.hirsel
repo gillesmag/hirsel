@@ -15,8 +15,8 @@ fn event_sequence_room[G: send, H: shareable + inert + send](reg: Registry[G, H]
     let arena = reg.emission_limits.byte_count
     let count: u64 = int.widen(reg.emission_limits.count)
     arena + option.unwrap(charge.seq(bytes[Arc[Emission]], order.max(4u64, count * 2u64))) +
-        option.unwrap(charge.seq(bytes[IndexedEmission], count)) + count * option.unwrap(
-        charge.shared(bytes[Bytes])) + event_bytes_charge(EVENT_TOPIC_MAX)
+        option.unwrap(charge.seq(bytes[EmittedEvent], count)) + count * option.unwrap(charge.shared(
+        bytes[Bytes])) + event_bytes_charge(EVENT_TOPIC_MAX)
 }
 
 fn publication_topics[G: send, H: shareable + inert + send](reg: Registry[G, H], allowance: u64) ->
@@ -106,28 +106,29 @@ type EventAudience {
     groups: Map[u32, u64],
 }
 
-type IndexedEmission {
+/// One committed emission with its feed ordinal and encoded topic and payload.
+pub type EmittedEvent {
     feed_id: u32,
     topic: Bytes,
     payload: Arc[Bytes],
 }
 
-fn event_sequence(take tail: Arc[Emission]) -> List[IndexedEmission] {
+fn event_sequence(take tail: Arc[Emission]) -> List[EmittedEvent] {
     let mut reverse: List[Arc[Emission]] = list.new()
     let mut next = Some(take tail)
     while let Some(take record) = replace(mut next, None) {
         next = clone(record.prior)
         list.push(mut reverse, take record)
     }
-    let mut ordered: List[IndexedEmission] = list.with_capacity(list.len(reverse))
+    let mut ordered: List[EmittedEvent] = list.with_capacity(list.len(reverse))
     while let Some(take record) = list.pop(mut reverse) {
-        list.push(mut ordered, IndexedEmission(feed_id: record.feed_id, topic: clone(record.topic),
+        list.push(mut ordered, EmittedEvent(feed_id: record.feed_id, topic: clone(record.topic),
             payload: arc.new(clone(record.payload))))
     }
     take ordered
 }
 
-fn match_events(index: EventTopics, subs: Subscriptions, ordered: List[IndexedEmission]) -> Map[u64,
+fn match_events(index: EventTopics, subs: Subscriptions, ordered: List[EmittedEvent]) -> Map[u64,
     EventAudience] {
     let mut audience: Map[u64, EventAudience] = map.new()
     for position in 0u64 .. list.len(ordered) {
@@ -158,7 +159,7 @@ fn match_events(index: EventTopics, subs: Subscriptions, ordered: List[IndexedEm
     take audience
 }
 
-fn selected_occurrences(ordered: List[IndexedEmission], mask: u64, visible: u64) -> List[
+fn selected_occurrences(ordered: List[EmittedEvent], mask: u64, visible: u64) -> List[
     OrderedEvent] {
     let mut result: List[OrderedEvent] = list.with_capacity(int.widen(int.count_ones(mask)))
     let mut remaining = mask
