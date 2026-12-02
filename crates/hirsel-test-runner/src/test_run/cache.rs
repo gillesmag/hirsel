@@ -228,7 +228,7 @@ impl TestCache {
     fn record(&self, key: ContentHash) -> Result<Verdict, Miss> {
         let bytes = self
             .store
-            .get_bounded(key, RECORD_LIMIT)
+            .get_current_bounded(key, RECORD_LIMIT)
             .map_err(|_| Miss::Damaged)?
             .ok_or(Miss::Cold)?;
         let record: Record = hirsel_core_driver::decode(&bytes).ok_or(Miss::Damaged)?;
@@ -246,7 +246,8 @@ impl TestCache {
                 key,
                 verdict,
             })?,
-        )
+        )?;
+        self.store.commit()
     }
 
     fn blob(&self, blob: Blob) -> Option<Vec<u8>> {

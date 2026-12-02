@@ -26,7 +26,9 @@ fn debug_keeps_failing_tapes_that_replay_the_failure() {
         names.sort();
         names
     };
-    let debug = ["test", "app", "--debug", "--json", "--sim", "--seeds", "9"];
+    let debug = [
+        "test", "app", "--debug", "--json", "--sim", "--seeds", "9", "-j", "1",
+    ];
     let (status, stdout, stderr) = driver.run(&law, &debug);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
     let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();

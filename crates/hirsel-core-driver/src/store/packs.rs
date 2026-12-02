@@ -75,6 +75,13 @@ struct Listed {
     pack: Pack,
 }
 
+impl Listed {
+    fn get(&self, name: Name, origin: [u8; 32]) -> Option<hpack::Bytes> {
+        self.pack
+            .entry(self.pack.find(name.0, &name.1, |id| *id == origin)?)
+    }
+}
+
 /// One pack directory as this process has read it, and what it has put but
 /// not committed.
 pub(crate) struct Packs {
@@ -178,9 +185,13 @@ impl Packs {
         Ok(stamps)
     }
 
+    fn list(&mut self) -> io::Result<()> {
+        self.list_packs(false).map(|_| ())
+    }
+
     /// Read the packs of the two newest generations, keeping those already
     /// read. A product retains every generation.
-    fn list(&mut self) -> io::Result<()> {
+    fn list_packs(&mut self, current: bool) -> io::Result<usize> {
         self.listed = false;
         let mut previous: FxHashMap<(u64, String), Pack> = self
             .packs
@@ -195,6 +206,17 @@ impl Packs {
             generations.len()
         };
         for &generation in generations.iter().rev().take(visible) {
+            // A merge installs a new name before unlinking the inputs. A
+            // mutable read must see the whole change or none of it.
+            let _guard = if current {
+                let Some(directory) = present(File::open(self.generation(generation)))? else {
+                    continue;
+                };
+                directory.lock_shared()?;
+                Some(directory)
+            } else {
+                None
+            };
             for stamp in self.stamps(generation)?.into_iter().rev() {
                 let pack = match previous.remove(&(generation, stamp.clone())) {
                     Some(pack) => Some(pack),
@@ -217,6 +239,7 @@ impl Packs {
         // readable while this directory is open here, after every listed
         // one: what a build has begun to read is never taken from it, and
         // what it reads is copied forward at its next commit.
+        let visible = self.packs.len();
         let mut unlinked: Vec<_> = previous.into_iter().collect();
         unlinked.sort_unstable_by(|a, b| b.0.cmp(&a.0));
         self.packs.extend(
@@ -229,7 +252,7 @@ impl Packs {
                 }),
         );
         self.listed = true;
-        Ok(())
+        Ok(visible)
     }
 
     fn path(&self, generation: u64, stamp: &str) -> PathBuf {
@@ -244,9 +267,7 @@ impl Packs {
         }
         let active = self.active;
         for listed in &self.packs {
-            if let Some(at) = listed.pack.find(name.0, &name.1, |id| *id == origin)
-                && let Some(bytes) = listed.pack.entry(at)
-            {
+            if let Some(bytes) = listed.get(name, origin) {
                 if self.capacity.is_some() && Some(listed.generation) != active {
                     self.forward.insert((name, origin), bytes.clone());
                 }
@@ -268,6 +289,26 @@ impl Packs {
         }
         self.list()?;
         Ok(self.lookup(name, origin)?.map(Entry::Packed))
+    }
+
+    /// Read a mutable entry from the current inventory, including writes that
+    /// became visible while this process held an older pack open.
+    pub(crate) fn get_current(
+        &mut self,
+        name: Name,
+        origin: [u8; 32],
+    ) -> io::Result<Option<Entry>> {
+        let key = (name, origin);
+        if let Some(bytes) = self.uncached.get(&key).or_else(|| self.pending.get(&key)) {
+            return Ok(Some(Entry::Pending(bytes.clone())));
+        }
+        let count = self.list_packs(true)?;
+        // Copying a mutable entry forward at a later commit could overwrite
+        // another writer's update to that entry.
+        Ok(self.packs[..count]
+            .iter()
+            .find_map(|listed| listed.get(name, origin))
+            .map(Entry::Packed))
     }
 
     /// The names of every `kind` entry of `origin`, put or committed, each

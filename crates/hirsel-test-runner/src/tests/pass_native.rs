@@ -475,6 +475,8 @@ fn flips() -> Result[(), ()] { fail("this run") }
             true,
         )
         .unwrap();
+    let (prior, _, _) = store.get(key, false, false).unwrap();
+    assert_eq!(prior.stdout, b"recorded\n");
 
     // Bug: a contradicted pass reads as a plain test failure, or loses the
     // recorded output that shows the two runs differ.
@@ -498,6 +500,8 @@ fn flips() -> Result[(), ()] { fail("this run") }
     assert_eq!(failure["run"]["failure"]["kind"], "Fail", "{row}");
     assert_eq!(failure["run"]["failure"]["detail"], "this run", "{row}");
     assert_eq!(report["summary"]["failed"], 1, "{report}");
+    assert!(store.disputed(key));
+    assert!(store.get(key, false, false).is_none());
 
     // Bug: the verdict outlives the pass it contradicted. The key is now
     // disputed, so the next run has no recorded pass and fails plainly.

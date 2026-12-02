@@ -244,8 +244,8 @@ fn prog4_pass_cache(backend: Backend) {
     // G4: a test's linked image is a derived product with one consumer, so no
     // run above kept one. By the ELF header (e_type 2 EXEC, 3 DYN; objects
     // and prelinked units are 1 REL): no file under the content store is a
-    // linked executable, and no link slot exists. Bug: a test link that
-    // publishes its image and detached DWARF (11-58 MiB each) to the store.
+    // linked test executable, and no link slot exists. The only linked ELF
+    // allowed here is the shared slab host, which has no test code.
     let mut pending = vec![base.cas.clone()];
     while let Some(directory) = pending.pop() {
         assert_ne!(directory.file_name().unwrap(), "links", "{directory:?}");
@@ -259,7 +259,24 @@ fn prog4_pass_cache(backend: Backend) {
             let linked = bytes.starts_with(b"\x7fELF")
                 && bytes.len() > 17
                 && matches!(u16::from_le_bytes([bytes[16], bytes[17]]), 2 | 3);
-            assert!(!linked, "a linked test executable in the store: {path:?}");
+            if linked {
+                use object::{Object, ObjectSymbol};
+                assert_eq!(
+                    path.parent(),
+                    Some(base.cas.join("slab").as_path()),
+                    "a linked test executable in the store: {path:?}"
+                );
+                let file = object::File::parse(bytes.as_slice()).unwrap();
+                assert!(
+                    file.symbols()
+                        .any(|symbol| symbol.name() == Ok("hirsel_core_slab_symbols")),
+                    "not a slab host: {path:?}"
+                );
+            }
+            assert!(
+                hirsel_mod::slab::image_start(&bytes).is_none(),
+                "a linked test slab in the store: {path:?}"
+            );
         }
     }
 
@@ -462,63 +479,73 @@ fn prog4_cache_damage(product: &CheckProduct, options: &NativeOptions, dir: &Pat
         assert_eq!(source, expected, "{name}: {outcome:?}");
         assert!(outcome.passed(), "{name}: {outcome:?}");
     };
-    let index = |root: &Path| {
-        let path = root.join("passes-v6");
-        let store = Store::new(&path).unwrap();
-        fs::read_dir(&path)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|file| file.is_file())
-            .find(|file| {
-                let name = file.file_name().unwrap().to_str().unwrap();
-                let key = hirsel_core_driver::native::recipe_build::parse_root(name).unwrap();
-                let bytes = store.get(key).unwrap().unwrap();
-                // The framed index names K in its payload. Evidence blobs do not.
-                bytes.get(4..36) == Some(key.0.as_slice())
-            })
-            .unwrap()
-    };
-    let root = dir.join("damage");
-    let cache = TestCache::open(&root).unwrap();
-    run("good", &cache, Source::Executed);
-    let record = index(&root);
-    let repair = || {
+    let prime = |root: &Path| {
+        let cache = TestCache::open(root).unwrap();
         run("good", &cache, Source::Executed);
         run("good", &cache, Source::Cached);
     };
-
-    let length = fs::metadata(&record).unwrap().len();
+    let pack = |root: &Path| {
+        let packs: Vec<_> = fs::read_dir(root.join("packs/g0"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|file| file.extension().is_some_and(|ext| ext == "hpack"))
+            .collect();
+        let [pack]: [PathBuf; 1] = packs.try_into().unwrap();
+        pack
+    };
+    let root = dir.join("damage-truncated");
+    prime(&root);
+    let path = pack(&root);
     fs::OpenOptions::new()
         .write(true)
-        .open(&record)
+        .open(&path)
         .unwrap()
-        .set_len(length / 2)
+        .set_len(fs::metadata(&path).unwrap().len() / 2)
         .unwrap();
-    repair();
+    prime(&root);
 
     let other_root = dir.join("other-pass");
-    let other_cache = TestCache::open(&other_root).unwrap();
-    run("own_success", &other_cache, Source::Executed);
-    fs::copy(index(&other_root), &record).unwrap();
-    repair();
+    run(
+        "own_success",
+        &TestCache::open(&other_root).unwrap(),
+        Source::Executed,
+    );
+    let root = dir.join("damage-replaced");
+    prime(&root);
+    fs::copy(pack(&other_root), pack(&root)).unwrap();
+    prime(&root);
 
     // SAFETY: geteuid takes no arguments and reads the process identity.
     if unsafe { libc::geteuid() } != 0 {
-        fs::set_permissions(&record, fs::Permissions::from_mode(0o000)).unwrap();
-        run("good", &cache, Source::Executed);
+        let root = dir.join("damage-unreadable");
+        prime(&root);
+        let path = pack(&root);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        run("good", &TestCache::open(&root).unwrap(), Source::Executed);
+        fs::remove_file(path).unwrap();
+        run("good", &TestCache::open(&root).unwrap(), Source::Cached);
     }
 
-    let name = record.file_name().unwrap().to_str().unwrap();
-    let key = ContentHash(std::array::from_fn(|i| {
-        u8::from_str_radix(&name[2 * i..2 * i + 2], 16).unwrap()
-    }));
-    let store = Store::new(record.parent().unwrap()).unwrap();
-    for payload in [
-        b"garbage".to_vec(),
-        encode(&(0u32, Vec::<u8>::new(), Vec::<u8>::new())).unwrap(),
+    let test = DefPath::from_full("app@1/main/good").unwrap();
+    let launch = TestProduct(product)
+        .checked_test_launch(&test, options, None, false)
+        .unwrap();
+    let key = launch
+        .plan(product, &test, &Runner::Native, false, false, None, None)
+        .unwrap()
+        .key(None)
+        .unwrap();
+    for (name, payload) in [
+        ("damage-garbage", b"garbage".to_vec()),
+        ("damage-schema", encode(&(0u32, key, 1u32)).unwrap()),
     ] {
+        let root = dir.join(name);
+        prime(&root);
+        let store = Store::flat_reader(&root);
         store.put_keyed(key, &payload).unwrap();
-        repair();
+        store.commit().unwrap();
+        drop(store);
+        prime(&root);
     }
 }
 

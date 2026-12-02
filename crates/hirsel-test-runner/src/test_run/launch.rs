@@ -609,7 +609,7 @@ exit 101
     #[test]
     fn a_delayed_success_cannot_replace_a_disputed_pass() {
         let directory = tempfile::tempdir().unwrap();
-        let cache = TestCache::open(directory.path()).unwrap();
+        let cache = TestCache::open(&directory.path().join("passes")).unwrap();
         let key = ContentHash::of_bytes(b"same configured execution");
         let success = Command::new("sh")
             .args(["-c", "printf pass"])

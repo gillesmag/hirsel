@@ -588,9 +588,9 @@ impl Store {
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
-    /// Commit what this store's process put into its packs (`Shared`): a
-    /// product's writer does before it names what it wrote.
-    pub(crate) fn commit(&self) -> io::Result<()> {
+    /// Publish this process's pending entries before releasing a caller's
+    /// record lock or handing the store to another process.
+    pub fn commit(&self) -> io::Result<()> {
         match &self.own {
             Some(own) => own.with(packs::Packs::commit),
             None => Ok(()),
@@ -773,6 +773,21 @@ impl Store {
     pub fn get_bounded(&self, key: ContentHash, payload_limit: u64) -> io::Result<Option<Vec<u8>>> {
         Ok(self
             .get_shared(key)?
+            .filter(|bytes| bytes.as_ref().len() as u64 <= payload_limit)
+            .map(|bytes| bytes.as_ref().to_vec()))
+    }
+    /// Read a mutable record under the current pack inventory. A pack that
+    /// this process still maps after another writer retired it cannot answer.
+    pub fn get_current_bounded(
+        &self,
+        key: ContentHash,
+        payload_limit: u64,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let Some(own) = &self.own else {
+            return self.get_bounded(key, payload_limit);
+        };
+        Ok(own
+            .with(|packs| packs.get_current((kind::RECORD, key.0), self.origin))?
             .filter(|bytes| bytes.as_ref().len() as u64 <= payload_limit)
             .map(|bytes| bytes.as_ref().to_vec()))
     }
