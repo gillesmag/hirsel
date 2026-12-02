@@ -8,7 +8,7 @@ use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::normal::Slot;
 use hirsel_core_ir::release_recipe::{Export, ForeignFunction, GrantKind, ObjectRef, Recipe, Role};
-use hirsel_core_ir::{Callee, Identity, Param};
+use hirsel_core_ir::{Callee, Identity, Param, PlaceTy};
 use hirsel_core_layout::{Scalar, Ty};
 use hirsel_pkg::publication_closure::ExactClosure;
 use sha2::{Digest, Sha256};
@@ -762,7 +762,17 @@ fn check_launch(
         } else {
             hirsel_pkg::grant::kind_of_type(&parameter.ty) == Some(grant.kind as u8)
         };
-        if !matches || *abi != Param::Value(Ty::Scalar(Scalar::U64)) {
+        // A grant parameter is carried as its type is: a capability as its provider word,
+        // and a resource (`Secret`) by address of its own type's row.
+        let carried = match abi {
+            Param::Value(Ty::Scalar(Scalar::U64)) => true,
+            Param::Address {
+                place: PlaceTy::Declared(row),
+                ..
+            } => module.types[row.index()].name == parameter.ty,
+            _ => false,
+        };
+        if !matches || !carried {
             return Err(AdmissionError::Binding(
                 "launch grant type differs from entry parameter",
             ));
