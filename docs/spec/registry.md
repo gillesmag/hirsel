@@ -664,10 +664,22 @@ discovery reports that its projection is unavailable. The deployment probe,
 status check as a discovery query. A recovered pin must also match a prefix
 of the writer's verified release log before the dispatcher accepts it.
 
-Before sending a successful content-bearing response, discovery verifies the current
-signed status checkpoint against the prepared snapshot. If either its size or tree
-hash differs, or verification fails, the response is temporarily unavailable. The
-read-only command performs the same check. Live Directory HTML, JSON, Atom and MCP responses
+The JSON and MCP listeners share a bounded pool of readers over the same immutable
+Store pin. Each admitted request keeps its pin through the status check, including
+while it fetches and verifies a source frame. A full pool returns temporary
+unavailability. The operator's [HTTP slot setting](../operator-settings.md#host-registry-http-slots)
+bounds listener connections, MCP streams, and concurrent discovery answers. Each
+of those limits has its own hard ceiling.
+
+Before sending a successful content-bearing response, discovery compares both
+the size and tree hash of a recently verified signed status checkpoint with
+the prepared snapshot. A single worker fetches and verifies the writer's
+checkpoint with a two-second deadline. Concurrent callers share the result, and
+discovery reuses it for at most one second after verification. A mismatch or
+failed verification makes the response temporarily unavailable. Failures expire
+after the same interval, so a failed refresh replaces the previous head.
+The read-only command verifies the writer's checkpoint directly.
+Live Directory HTML, JSON, Atom and MCP responses
 (`/`, `/search`, `/p/...` other than `/p/copy.js`, `/s/<scope>`, `/s/<scope>/feed.atom`,
 `/v1/discovery/...`, `/mcp`) use `Cache-Control: no-store` with no application ETag. Both the
 writer and discovery dispatchers skip queued calls whose request deadline has already expired so
