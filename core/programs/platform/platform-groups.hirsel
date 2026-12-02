@@ -130,6 +130,11 @@ fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, en
         store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(disposition),
             store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(GroupRow,
             bool), Refused] {
+            if let Some(g) = st(store.fetch(tx, call_env.3.groups, call_env.2))? {
+                if !is_none(g.class) {
+                    return Error(Denied(CLASS_RETIREMENT))
+                }
+            }
             st((call_env.0.0)(mut tx, call_env.0.1))?
             retire_rows(mut tx, call_env.3, call_env.2, call_env.1)
         })

@@ -32,8 +32,9 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
     // the host's draw.
     let made = {
         let t = view r.h.t
-        store.run(mut r.h.db, None, (store.copy_env(line), store.copy_env(secret), store.copy_env(
-            t)), fn(mut tx, env) -> Result[(), Refused] {
+        store.run(mut r.h.db, None,
+            (store.copy_env(line), store.copy_env(secret), store.copy_env(t)), fn(mut tx, env) ->
+            Result[(), Refused] {
             class_put(mut tx, env.2, repos(), env.0, env.1, Some(harness_class_image(image())))
         })
     }
@@ -159,8 +160,8 @@ fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits
 @test
 fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 1u32)
-    let cap = must(set_quota(mut r.h, "ci", Quota(groups: 2u64, live: 2u64, template_bytes: None,
-        deploy_rate: None), r.now), "quota")
+    let cap = must(set_quota(mut r.h, "ci",
+        Quota(groups: 2u64, live: 2u64, template_bytes: None, deploy_rate: None), r.now), "quota")
     pump(mut r, take cap)
     expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1), "remove: no first child")
     let Ok(take closing) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
@@ -246,8 +247,8 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
             children: 3u32, memory: None, retire: Keep, prefix: "places")
         store.run(mut r.h.db, None, (store.copy_env(line), store.copy_env(t)), fn(mut tx, env) ->
             Result[(), Refused] {
-            class_put(mut tx, env.1, repos(), env.0, bytes_of(32u64, 0u8), Some(harness_class_image(
-                bytes_of(32u64, 32u8))))
+            class_put(mut tx, env.1, repos(), env.0, bytes_of(32u64, 0u8),
+                Some(harness_class_image(bytes_of(32u64, 32u8))))
         })
     }
     let _ = must(decided(mut r.h, take cut), "template cutover")
@@ -263,8 +264,9 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
         fail("L5: a cold child was not removed")
     }
     pump(mut r, take closing)
-    expect(asked_route(r, at_remove, PLACE_R3, true) && found_unregistered(sought_as(mut r,
-        PLACE_R3)), "L5: a removed cold child's route did not end as one never registered")
+    expect(
+        asked_route(r, at_remove, PLACE_R3, true) && found_unregistered(sought_as(mut r, PLACE_R3)),
+        "L5: a removed cold child's route did not end as one never registered")
     let at_retire = list.len(r.asked)
     let Ok(take draining) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
         fail("L5: a live child was not marked retiring")
@@ -391,16 +393,18 @@ fn class_scope_binds_every_keyed_ask(c: Clock, rnd: Random) -> Result[(), ()] wa
         "scope: ensure of a key outside the frame's scope was not Denied")
     expect(catalog_version(r) == before && list.len(r.asked) == quiet && !has_group(r, PLACE_B1),
         "scope: a Denied ensure had a host effect")
-    expect(ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 1u8,
-        PLACE_B1), "scope: the class's own grant did not create the child")
+    expect(
+        ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 1u8, PLACE_B1),
+        "scope: the class's own grant did not create the child")
     let held = catalog_version(r)
     let still = list.len(r.asked)
     expect(replied(place_served(mut r, remove_request("b/1", a)), 4u8),
         "scope: remove of a key outside the frame's scope was not Denied")
     expect(catalog_version(r) == held && list.len(r.asked) == still && has_group(r, PLACE_B1),
         "scope: a Denied remove had a host effect")
-    expect(ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 0u8,
-        PLACE_B1), "scope: a Denied remove left the key Gone")
+    expect(
+        ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 0u8, PLACE_B1),
+        "scope: a Denied remove left the key Gone")
     // Both prefixes must match: `a/1` starts with `a/` and not with `a/x`.
     let ax = within("a/", "a/x")
     expect(replied(place_served(mut r, ensure_request("a/1", "seed", ax)), 4u8) && catalog_version(
@@ -443,7 +447,7 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
         fail("describe check: an assembled template started no describe child")
     }
     let pending = class_rows(r, "ended")
-    expect(list.len(pending) == 1u64 && is_none(pending[0u64].1 .image),
+    expect(list.len(pending) == 1u64 && is_none(pending[0u64].1.image),
         "describe check: the class recorded its image before the describe answered")
     let before = admits(r)
     finish(mut r, ended_c, Code(2i32), None)
@@ -454,7 +458,7 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
     }
     expect(ended_refused && admits(r) == before && list.all(class_rows(r, "ended"), fn(row: (String,
         ClassRow)) -> bool {
-        is_none(row.1 .image)
+        is_none(row.1.image)
     }), "describe check: a describe child that ended without an answer did not refuse the class")
     let bad_t = bytes_of(32u64, 53u8)
     let bad_d = request_id(53u64)
@@ -470,7 +474,7 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
         _ => false,
     }
     expect(bad_refused && list.all(class_rows(r, "garbled"), fn(row: (String, ClassRow)) -> bool {
-        is_none(row.1 .image)
+        is_none(row.1.image)
     }), "describe check: an answer that is not a Describe did not refuse the class")
     let good_t = bytes_of(32u64, 55u8)
     let good_a = approve_hub(mut r, request_id(55u64), "good", clone(good_t))
@@ -580,11 +584,16 @@ fn harness_run_reads_default_seed(seed: places.Seed) -> Result[(), ()] {
     Ok(())
 }
 
-@test
-fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
+fn delete_class_line() -> operator.ClassLine {
     let mut line = repos_class()
     line.retire = DeleteDisposal
+    line.children = 1u64
+    take line
+}
+
+fn delete_class_rig(c: Clock, rnd: Random) -> Rig waits {
+    let mut r = rig(c, rnd, 4u64)
+    let line = delete_class_line()
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, clone(line))
     let d = request_id(61u64)
@@ -602,6 +611,12 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
     }
     template_grants(mut r, a, template, clone(line.grants))
     template_built(mut r, a, image())
+    take r
+}
+
+@test
+fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = delete_class_rig(c, rnd)
     let Ok(PlaceCreated(old)) = ensure_of(mut r, "key", "old") else {
         fail("the approved class did not create its child")
     }
@@ -623,7 +638,8 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
         scope)), 3u8), "the erased child lost its permanent tombstone")
     let closing = must(class_end(mut again.h, repos()), "end the old class")
     pump(mut again, take closing)
-    let _ = must(class_approve(mut again.h, repos(), approved_line(line, "/disk/hub")),
+    let _ = must(
+        class_approve(mut again.h, repos(), approved_line(delete_class_line(), "/disk/hub")),
         "re-create the class")
     let Ok(PlaceCreated(fresh)) = ensure_of(mut again, "key", "new") else {
         fail("the re-created class could not ensure the key")
@@ -664,8 +680,9 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(RegisteredGroup(incarnation, parent)) = take group_facts else {
         fail("the cold child was missing from registration")
     }
-    expect(name == PLACE_R1 && incarnation != 0u64 && parent == Some(operator.RegisteredParent(
-        hub: "hub", param: "repos")), "the cold child's PlaceKey or class changed")
+    expect(name == PLACE_R1 && incarnation != 0u64 && parent == Some(
+        operator.RegisteredParent(hub: "hub", param: "repos")),
+        "the cold child's PlaceKey or class changed")
     let hub = option.unwrap(link_registration(mut r, Some(clone(first.at))))
     let class = option.unwrap(link_registration(mut r, Some(clone(hub.at))))
     let class_key: operator.RegistrationKey = clone(class.at)
@@ -685,5 +702,62 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let gone = option.unwrap(link_registration(mut r, None))
     expect(gone.at == first.at && gone.facts == None && gone.version > first.version,
         "retiring a child must withdraw its registration")
+    Ok(())
+}
+
+// The class owns the child's disposition. A conflicting direct retirement must
+// preserve the child and its charge. The scoped Hub removal can then retire the
+// assigned child and owe only its local directory, with a permanent tombstone.
+@test
+fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = delete_class_rig(c, rnd)
+    let mut seed = join_seed()
+    seed.bucket = None
+    must(enroll(mut r.h, 7u64, take seed), "enroll Disk host")
+    let Ok(PlaceCreated(child)) = ensure_of(mut r, "key", "seed") else {
+        fail("could not create the class child")
+    }
+    let seating = Assignment(group: clone(child), place: 41u64, node: 7u64, incarnation: 1u64,
+        generation: 1u64)
+    let signature = fleet_signed_by_key(rnd, assignment_message(seating))
+    link_send(mut r, 31u64, AssignAsk(clone(child), 41u64, 7u64, 1u64, 1u64, signature))
+    expect(must(group_place(r.h, child), "read assignment") == Some(41u64),
+        "Fleet did not assign the child")
+    let serving = last(r, child)
+    let subject = must(subject_of(r.h, child), "child subject")
+    send(mut r, 32u64, RetireAsk(request_id(62u64), take subject, KeepDisposal))
+    expect(errored(r, 32u64, DeniedClass), "direct retirement bypassed the approved class policy")
+    let Error(Denied(_)) = remove(mut r.h, child, Keep) else {
+        fail("the group retirement transaction bypassed the approved class policy")
+    }
+    expect(is_existing(ensure_of(mut r, "key", "seed"), child) && owed(r) == "",
+        "refused retirement changed the child")
+    expect(replied(place_served(mut r, remove_request("key", within("another", ""))), 4u8),
+        "an out-of-scope removal was accepted")
+    let scope: List[String] = list.new()
+    expect(replied(place_served(mut r, remove_request("key", scope)), 0u8),
+        "the class could not remove its Fleet child")
+    expect(owed(r) == "" && replied(place_served(mut r, ensure_request("key", "seed", scope)), 3u8),
+        "the name remained usable during drain, or deletion started too soon")
+    finish(mut r, serving, Code(0i32), None)
+    expect(deleting(r) == "\(child)=/disk/hub/\(child)",
+        "class retirement did not owe just the child's local directory")
+    let mut again = restart(take r, 4u64)
+    let mut done: List[launcher.Event] = list.new()
+    list.push(mut done, StoreDeleted(clone(child)))
+    feed(mut again, take done)
+    let replay = Assignment(group: clone(child), place: 41u64, node: 7u64, incarnation: 2u64,
+        generation: 2u64)
+    let replay_sig = fleet_signed_by_key(rnd, assignment_message(replay))
+    link_send(mut again, 33u64, AssignAsk(clone(child), 41u64, 7u64, 2u64, 2u64, replay_sig))
+    expect(errored(again, 33u64, UnknownGroupClass) && owed(again) == "" && replied(
+        place_served(mut again, ensure_request("key", "seed", scope)), 3u8),
+        "the deletion or a later assignment revived the retired child")
+    expect(replied(place_served(mut again, remove_request("key", scope)), 0u8),
+        "a repeated class removal was refused")
+    let Ok(PlaceCreated(next)) = ensure_of(mut again, "new-key", "seed") else {
+        fail("the removed child kept its class slot")
+    }
+    expect(next != child, "a new key reused the retired child's identity")
     Ok(())
 }

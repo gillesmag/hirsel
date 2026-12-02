@@ -2590,6 +2590,9 @@ ordinary group of its executor.
 on from step 2. `remove` of a key that is already gone answers `Ok(())`. `remove` of a
 key that was never ensured answers `Ok(())` and changes nothing.
 
+Direct group retirement of a class child is `Denied`. The class retires its children
+under its approved disposition, with the index and charge updated in the same commit.
+
 #### Retiring the Hub or a class
 
 A class is part of the Hub's authority and ends with it. Two requests end a class: an

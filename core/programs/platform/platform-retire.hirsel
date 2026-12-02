@@ -1,3 +1,5 @@
+const CLASS_RETIREMENT: String = "remove the Place class child through its Hub"
+
 // The store's disposition the operator's retirement names, as the catalog records it.
 fn disposition_of(disposal: operator.Disposal) -> Disposition {
     match disposal {
@@ -36,11 +38,16 @@ fn propose_retirement(mut h: Host, conn: u64, principal: OperatorIdentity, ask: 
         refuse(mut h, conn, ConflictClass, "retirement subject changed")
         return
     }
-    if let Ok(Some(row)) = group_row(h, subject.name) {
-        if !is_none(row.class) {
-            refuse(mut h, conn, DeniedClass, "remove the Place class child through its Hub")
+    match group_row(h, subject.name) {
+        Ok(Some(row)) if !is_none(row.class) => {
+            refuse(mut h, conn, DeniedClass, CLASS_RETIREMENT)
             return
-        }
+        },
+        Error(e) => {
+            refuse(mut h, conn, class_of(e), refused_text(e))
+            return
+        },
+        Ok(_) => (),
     }
     let input: operator.Input = PublicationInput(clone(subject.assembly))
     let mut facts = decision_of(input, None, RetirementStage(disposal), launcher.no_grants(),
