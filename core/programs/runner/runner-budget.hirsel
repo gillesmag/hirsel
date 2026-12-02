@@ -124,10 +124,10 @@ fn listen_sockets(l: Listen) -> bool {
     }
 }
 
-fn has_listener(listen: Option[Listen]) -> bool {
+fn has_listener(listen: PlaceListen) -> bool {
     match listen {
-        Some(config) => listen_sockets(config),
-        None => false,
+        Configured(config) => listen_sockets(config),
+        _ => false,
     }
 }
 

@@ -126,10 +126,10 @@ unsafe extern "C" fn embed_stop_abort(
 // ---------------------------------------------------------------------------
 
 /// A starting place's dialer capture: armed by its `on_emit([1])`, filled by
-/// the next connection its own execution opens.
+/// the dial connection opened by that Front Unit.
 #[derive(Default)]
 struct DialCapture {
-    armed: bool,
+    armed: Option<hirsel_rt_kernel::unit::UnitKey>,
     captured: Option<OwnedClient>,
 }
 
@@ -150,8 +150,8 @@ pub fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Clien
         return;
     };
     let mut dial = bridge.dial.lock().unwrap();
-    if dial.armed {
-        dial.armed = false;
+    if dial.armed == Some(hirsel_rt_kernel::unit::current_key()) {
+        dial.armed = None;
         dial.captured = Some(OwnedClient::new(client.clone_client()));
     }
 }
@@ -170,7 +170,7 @@ impl Dialing {
     fn take(&self) -> Option<OwnedClient> {
         let bridge = dialing(|d| d.get(&self.0).cloned())?;
         let mut dial = bridge.dial.lock().unwrap();
-        dial.armed = false;
+        dial.armed = None;
         dial.captured.take()
     }
 }
@@ -233,7 +233,7 @@ impl LifecycleBridge {
         match bytes[0] {
             1 => {
                 *self.dial.lock().unwrap() = DialCapture {
-                    armed: true,
+                    armed: Some(hirsel_rt_kernel::unit::current_key()),
                     captured: None,
                 }
             }

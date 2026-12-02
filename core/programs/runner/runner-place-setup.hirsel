@@ -83,6 +83,8 @@ pub type HostedConfig[G: send, H: shareable + inert + send, S: send, A: send]: s
     members: Option[LocalMembers[G, H]],
 }
 
+type PlaceListen: send = Configured(Listen) | Embedded | Attached
+
 type PlaceRun[G: send, H: shareable + inert + send, S: send, A: send]: send {
     startup: Option[ServingStartup],
     backing: Backing,
@@ -98,7 +100,7 @@ type PlaceRun[G: send, H: shareable + inert + send, S: send, A: send]: send {
     proxies: List[std.net.Prefix],
     publisher_bytes: Option[u64],
     /// Selects the generation's Front ingress. The Front takes the TCP listener or admits local opens. Both reach the Place over one multiplexed connection.
-    listen: Option[Listen],
+    listen: PlaceListen,
     net: Option[Net],
     tasks: Tasks,
     clock: Clock,
@@ -125,7 +127,7 @@ fn local_place_run[G: send, H: shareable + inert + send, S: send, A: send](take 
         http: take http, members: take members) = take config
     PlaceRun(startup: take startup, backing: take backing, check_seat: Some(check_serving_seat),
         sizes: take sizes, selection: take selection, place, n_place, schema, session: take session,
-        max_sessions, proxies: take proxies, publisher_bytes, listen: Some(take listen),
+        max_sessions, proxies: take proxies, publisher_bytes, listen: Configured(take listen),
         net: Some(net), tasks, clock, random, telemetry: Some(telemetry), stop,
         wire: take served_wire, grants: take grants, triggers: take triggers, idle, http: take http,
         members: take members)
@@ -139,7 +141,7 @@ fn hosted_place_run[G: send, H: shareable + inert + send, S: send, A: send](
         triggers: take triggers, idle, http: take http, members: take members) = take config
     PlaceRun(startup: None, backing: disk_backing(directory), check_seat: None, sizes: take sizes,
         selection: take selection, place, n_place, schema, session: take session, max_sessions,
-        proxies: take proxies, publisher_bytes, listen: None, net: None, tasks, clock, random,
+        proxies: take proxies, publisher_bytes, listen: Attached, net: None, tasks, clock, random,
         telemetry: None, stop, wire: take served_wire, grants: take grants, triggers: take triggers,
         idle, http: take http, members: take members)
 }

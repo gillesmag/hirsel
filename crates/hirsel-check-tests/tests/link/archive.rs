@@ -495,7 +495,8 @@ fn write_peer_input(path: &Path, bytes: &[u8]) {
             data.extend(0u32.to_le_bytes());
         }
     }
-    data.extend([0u8; 16]); // Window starts empty. Each fixture requests credit for its actual call.
+    data.extend([0u8; 16]); // Empty initial window.
+    data.extend(0u32.to_le_bytes()); // No previously observed store position.
     fs::write(path, data).unwrap();
 }
 

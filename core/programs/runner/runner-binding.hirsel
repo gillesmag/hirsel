@@ -316,6 +316,10 @@ fn store_op(value: u64) -> StoreOp {
     }
 }
 
+fn launch_target(a: Args) -> String {
+    string.from(launch_text(a))
+}
+
 fn launch_env() -> LaunchEnv {
     let preview = if launch_word(6u64, 0u64) != 0u64 {
         Some(LaunchBytes(field: 8u64, size: launch_word(7u64, 0u64)))
@@ -455,17 +459,6 @@ fn emit_embed_start_error(problem: StartError) {
     let _ = launch_emit(out)
 }
 
-fn embed_dials() -> Result[Listen, StartError] {
-    emit_embed_tag(1u8)
-    match local_listen() {
-        Ok((take listen, _)) => Ok(take listen),
-        Error(cap) => {
-            emit_embed_capacity(cap)
-            Error(hosting_shortage(cap))
-        },
-    }
-}
-
 fn embed_on_ready(launch: LaunchEnv, max_frame: u64) {
     if launch.embedded {
         let mut out: Bytes = list.with_capacity(9u64)
@@ -506,12 +499,12 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](m
     report: Option[Stderr], take probe: Option[Sender[PlaceChargeProbe]], held: u64,
     settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
     let launch = launch_env()
-    let mut cfg = take p
+    let mut cfg = local_place_run(take p)
     if launch.embedded {
-        cfg.listen = embed_dials()?
+        cfg.listen = Embedded
     }
-    let result = operate_with_report_body(launch, mut made, local_place_run(take cfg), take stop,
-        status, take watching, take observer, report, take probe, held, settings)
+    let result = operate_with_report_body(launch, mut made, take cfg, take stop, status,
+        take watching, take observer, report, take probe, held, settings)
     let funded: Result[Ended, StartError] = match take result {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
         take other => take other,

@@ -181,10 +181,6 @@ fn launch_text(a: Args) -> View[String] in a {
     ""
 }
 
-fn launch_target(a: Args) -> String {
-    string.from(launch_text(a))
-}
-
 type DrainTimer: send {
     to: Sender[LifeEvent],
     clock: Clock,
@@ -383,7 +379,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let mut hint_front: Option[Sender[Bytes]] = None
     let mut _front_owner: Option[LocalHttpFront] = None
     let mut _attached_sessions: Option[FrontTasks] = None
-    let mut listening = take listen
+    let mut listening = Some(take listen)
     let mut unused_listener_inputs = Some((take proxies, take session_binds, take session_grants,
         take inbox_serve, take session_registry, channel.sender(pool_to)))
     let mut staging: Option[Task[()]] = None
@@ -627,14 +623,16 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
                     continue
                 }
                 let (source, binds): (FrontSource, bool) = match replace(mut listening, None) {
-                    Some(Network(at)) => {
+                    Some(Configured(Network(at))) => {
                         let Some(network) = net else {
                             return Error(Listen(Denied))
                         }
                         (BindAddress(network, at, take address_to), true)
                     },
-                    Some(Local(take dialing)) => (LocalOpens(limit + 1u64 + app_sockets,
-                        local_socket(wire_config.socket), take dialing), false),
+                    Some(Configured(Local(take dialing))) => (LocalOpens(limit + 1u64 + app_sockets,
+                        local_socket(wire_config.socket), Some(take dialing)), false),
+                    Some(Embedded) => (LocalOpens(limit + 1u64 + app_sockets,
+                        local_socket(wire_config.socket), None), false),
                     _ => {
                         let _ = channel.try_send(head_to, HeadClose)
                         continue

@@ -1219,7 +1219,7 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
     let ws_task = task.spawn(tasks, bytes 67108864u64, (front(), BoundListener(take ws),
         channel.sender(ws_to), take ws_in), storm_wire)
     let dial_task = task.spawn(tasks, bytes 67108864u64, (front(), LocalOpens(3u64,
-        local_socket(storm_wire_config().socket), take dialing), channel.sender(dial_to),
+        local_socket(storm_wire_config().socket), Some(take dialing)), channel.sender(dial_to),
         take dial_in), storm_wire)
     let dialer = result.unwrap(conn.receive(dialed))
     let http_task = task.spawn(tasks, bytes 33554432u64, (front(), take http, take stop),
