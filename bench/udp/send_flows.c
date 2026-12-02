@@ -75,9 +75,57 @@ static void gso_sender(int fd, uint64_t start, uint64_t count)
     }
 }
 
+/* 254 game clients each send one datagram per 120 Hz tick, all at the tick's start:
+ * the burst a game server must drain before its next tick. Every datagram carries the
+ * tick's scheduled start, so the receiver's delay is the time since the tick began. */
+static int tick_sender(const struct sockaddr_in *target, uint64_t start, uint64_t ticks)
+{
+    enum { CLIENTS = 254 };
+    static const uint64_t TICK_NS = 1000000000 / 120;
+    int clients[CLIENTS];
+    for (size_t client = 0; client < CLIENTS; client++) {
+        struct sockaddr_in source = {
+            .sin_family = AF_INET,
+            .sin_port = 0,
+            .sin_addr = { htonl(INADDR_LOOPBACK + 1 + (uint32_t)client) },
+        };
+        int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
+        if (fd < 0 || bind(fd, (struct sockaddr *)&source, sizeof(source)) != 0
+            || connect(fd, (const struct sockaddr *)target, sizeof(*target)) != 0) {
+            perror("open UDP client");
+            return 1;
+        }
+        clients[client] = fd;
+    }
+    puts("READY");
+    fflush(stdout);
+    if (monotonic_ns() >= start) {
+        fputs("client setup missed the start time\n", stderr);
+        return 1;
+    }
+    unsigned char packet[BYTES] = { 0 };
+    for (uint64_t tick = 0; tick < ticks; tick++) {
+        uint64_t at = start + tick * TICK_NS;
+        wait_until(at);
+        uint64_t stamp = htole64(at);
+        uint64_t sequence = htole64(tick);
+        memcpy(packet, &stamp, sizeof(stamp));
+        memcpy(packet + sizeof(stamp), &sequence, sizeof(sequence));
+        for (size_t client = 0; client < CLIENTS; client++) {
+            if (send(clients[client], packet, sizeof(packet), MSG_DONTWAIT) != sizeof(packet)) {
+                perror("send UDP tick");
+                return 1;
+            }
+        }
+    }
+    printf("SENT %" PRIu64 " %" PRIu64 "\n", ticks * CLIENTS, monotonic_ns() - start);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 5 || (strcmp(argv[1], "s1") != 0 && strcmp(argv[1], "s2") != 0)) {
+    if (argc != 5 || (strcmp(argv[1], "s1") != 0 && strcmp(argv[1], "s2") != 0
+                      && strcmp(argv[1], "tick") != 0)) {
         return 2;
     }
     int gso = strcmp(argv[1], "s1") == 0;
@@ -92,6 +140,9 @@ int main(int argc, char **argv)
         .sin_port = htons(port),
         .sin_addr = { htonl(INADDR_LOOPBACK) },
     };
+    if (strcmp(argv[1], "tick") == 0) {
+        return tick_sender(&target, start, count);
+    }
     int connections[FLOWS];
     for (size_t flow = 0; flow < (gso ? 1 : FLOWS); flow++) {
         struct sockaddr_in source = {

@@ -10,6 +10,10 @@ const FINE_BINS: u64 = 60000
 
 const TAIL_BIN_NS: u64 = 200000
 
+// The tick load's configured receive buffer: Linux's stock net.core.rmem_max, which the kernel
+// doubles for bookkeeping. A request above host.udp.kernel_bytes is refused, never clamped.
+const TICK_RECV_BYTES: u32 = 212992
+
 type ReceiveJob: cross {
     socket: UdpSocket,
     clock: Clock,
@@ -128,6 +132,74 @@ fn standalone(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u
     print_sample(out, sample)
 }
 
+// Receives the tick load as a game server does: one waiting receive per wake, then
+// udp_try_recv until the queue is empty. A packet's delay is the time since its tick began,
+// so the largest delay of a tick is how long the server took to drain that burst.
+fn tick(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u64) waits {
+    let options = UdpOptions(slots: 32, slot_bytes: 1536, recv_bytes: TICK_RECV_BYTES,
+        send_bytes: 0)
+    let (take listener, _) = result.unwrap(host.udp_bind(net, to, options))
+    let mut socket = take listener
+    result.unwrap(stdout.write(out, "READY\n"))
+    let mut data: Bytes = list.with_capacity(64 * S2_BYTES)
+    let mut packets: List[UdpPacket] = list.with_capacity(64)
+    let mut delays: List[u64] = list.with_capacity(BINS)
+    list.fill(mut delays, BINS, 0)
+    let mut datagrams = 0u64
+    let until = At(clock, stop)
+    let mut waiting = true
+    while host.mono_ns(clock) < stop {
+        list.clear(mut data)
+        list.clear(mut packets)
+        let received = if waiting {
+            host.udp_recv(mut socket, mut data, mut packets, until)
+        } else {
+            host.udp_try_recv(mut socket, mut data, mut packets)
+        }
+        let count = match received {
+            Ok(n) => n,
+            Error(TimedOut) => break,
+            Error(_) => fail("UDP receive failed")
+        }
+        waiting = count == 0
+        let now = host.mono_ns(clock) + epoch
+        if count != list.len(packets) || list.len(data) != count * S2_BYTES {
+            fail("UDP batch is inconsistent")
+        }
+        for packet in packets {
+            let UdpPacket(peer: _, at, len, truncated, ecn: _) = packet
+            if len != S2_BYTES || truncated {
+                fail("UDP packet is incomplete")
+            }
+            let began: u64 = list.word_le(data, at)
+            if began > now {
+                fail("UDP tick start is in the future")
+            }
+            let delay = now - began
+            let bin = if delay < FINE_BINS * BIN_NS {
+                delay / BIN_NS
+            } else {
+                FINE_BINS + (delay - FINE_BINS * BIN_NS) / TAIL_BIN_NS
+            }
+            if bin >= BINS {
+                fail("UDP tick drain exceeds histogram")
+            }
+            let hits = delays[bin] + 1
+            let _ = list.set(mut delays, bin, hits)
+        }
+        datagrams = datagrams + count
+    }
+    if datagrams == 0 {
+        fail("UDP receiver delivered no datagrams")
+    }
+    let mut line = string.from("TICK")
+    number(mut line, datagrams)
+    number(mut line, latency(delays, (datagrams * 99 + 99) / 100))
+    number(mut line, latency(delays, datagrams))
+    string.push_char(mut line, '\n')
+    result.unwrap(stdout.write(out, line))
+}
+
 fn group(net: Net, clock: Clock, tasks: Tasks, out: Stdout, to: Addr, stop: u64, epoch: u64) waits {
     let options = UdpOptions(slots: 32, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let mut members: List[UdpSocket] = list.with_capacity(8)
@@ -232,6 +304,8 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, input: Stdin, out: Stdout, arg
         }
         let packets: u64 = result.unwrap(int.parse(count_text))
         transmit(net, clock, out, to, at, epoch, packets)
+    } else if mode == "tick" {
+        tick(net, clock, out, to, at, epoch)
     } else if mode == "group" {
         group(net, clock, tasks, out, to, at, epoch)
     } else if mode == "s1" || mode == "s2" {
