@@ -728,12 +728,11 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
         if cache == "cache-c" {
             let side = crate::store::Store::cas(&options.cas)
                 .unwrap()
-                .side(sides[0].0)
-                .unwrap();
-            let blobs = crate::store::collect::blobs(side.root());
+                .side(sides[0].0);
+            let blobs = side.blob_names();
             assert!(!blobs.is_empty(), "the side holds its blobs");
-            for (path, _) in blobs {
-                std::fs::remove_file(path).unwrap();
+            for name in blobs {
+                side.forget(crate::store::kind::BLOB, name);
             }
         }
         let product = std_checked(dir.path(), name, &source, cache);

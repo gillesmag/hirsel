@@ -400,11 +400,12 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
                 keys.push(key);
                 cold.push(path);
             }
-            let warm = keys
-                .into_iter()
-                .map(|key| {
-                    let (bare, _) = crate::native_object::load(&store, key).unwrap().unwrap();
-                    crate::native_object::path(&store, bare.address)
+            let warm = (keys.into_iter().enumerate())
+                .map(|(index, key)| {
+                    let (_, object) = crate::native_object::load(&store, key).unwrap().unwrap();
+                    let path = dir.path().join(format!("warm{index}.o"));
+                    std::fs::write(&path, object.bytes).unwrap();
+                    path
                 })
                 .collect::<Vec<_>>();
             for paths in [cold, warm] {

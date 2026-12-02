@@ -31,30 +31,50 @@ fn damaged_disk_bytes_are_a_miss() {
     use crate::native_debug::detached::{NativeImage, slots};
     let mut linked = NativeImage::new(image.to_vec().into(), debug.to_vec(), 0);
     slots::keep(Some(dir.path()), link_key, &mut linked).unwrap();
-    let swaps = |kind: &str| match kind {
-        "blob" => Some(other),
-        "executable" => Some(debug),
-        _ => None,
-    };
-    let kinds: [(&str, PathBuf, &[u8], &dyn Fn() -> bool); 2] = [
-        ("blob", store.blob_path(bare.address), object, &|| {
-            store.get_blob(bare).unwrap().is_some()
-        }),
+    let blob = crate::store::kind::BLOB;
+    let slot = slots::root(dir.path())
+        .join(link_key.to_string())
+        .join("image");
+    let file = |bytes: &[u8]| std::fs::write(&slot, bytes).unwrap();
+    // Per kind: its whole bytes and another's; a write the read's own check
+    // must refuse (a blob's under its old row check, which the pack refuses),
+    // a write of another's bytes that passes every check but the reader's,
+    // a removal and a restoring write; and whether it reads.
+    type Write<'a> = &'a dyn Fn(&[u8]);
+    let kinds: [(
+        &str,
+        &[u8],
+        &[u8],
+        [Write; 2],
+        &dyn Fn(),
+        Write,
+        &dyn Fn() -> bool,
+    ); 2] = [
+        (
+            "blob",
+            object,
+            other,
+            [
+                &|b| assert!(store.damage(blob, bare.address, |e| *e = b.to_vec())),
+                &|b| assert!(store.forge(blob, bare.address, |e| *e = b.to_vec())),
+            ],
+            &|| store.forget(blob, bare.address),
+            &|b| store.write_blob(bare, b).unwrap(),
+            &|| store.get_blob(bare).unwrap().is_some(),
+        ),
         (
             "executable",
-            slots::root(dir.path())
-                .join(link_key.to_string())
-                .join("image"),
             image,
-            &|| {
-                // Any image at all is a hit: a damaged one that loads would
-                // be run. The whole read's bytes are checked below.
-                slots::load(dir.path(), link_key).unwrap().is_some()
-            },
+            debug,
+            [&file, &file],
+            &|| std::fs::remove_file(&slot).unwrap(),
+            &file,
+            // Any image at all is a hit: a damaged one that loads would be
+            // run. The whole read's bytes are checked below.
+            &|| slots::load(dir.path(), link_key).unwrap().is_some(),
         ),
     ];
-    for (kind, path, good, reads) in kinds {
-        let write = |bytes: &[u8]| std::fs::write(&path, bytes).unwrap();
+    for (kind, good, swapped, [write, forge], remove, restore, reads) in kinds {
         for at in 0..good.len() {
             let mut damaged = good.to_vec();
             damaged[at] ^= 1;
@@ -67,17 +87,15 @@ fn damaged_disk_bytes_are_a_miss() {
         }
         write(&vec![0; good.len()]);
         assert!(!reads(), "{kind}: zero-filled");
-        if let Some(swapped) = swaps(kind) {
-            write(swapped);
-            assert!(!reads(), "{kind}: another blob's bytes");
-        }
-        std::fs::remove_file(&path).unwrap();
+        forge(swapped);
+        assert!(!reads(), "{kind}: another's bytes");
+        remove();
         assert!(!reads(), "{kind}: missing");
-        write(good);
+        restore(good);
         assert!(reads(), "{kind}: whole");
     }
     assert_eq!(store.get(key).unwrap().unwrap(), payload);
-    assert_eq!(store.get_blob(bare).unwrap().unwrap(), object);
+    assert_eq!(&*store.get_blob(bare).unwrap().unwrap(), object);
     let loaded = slots::load(dir.path(), link_key).unwrap().unwrap();
     assert!(*loaded.bytes == image && loaded.debug == debug);
 }
@@ -275,7 +293,7 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
         let local = tempfile::tempdir().unwrap();
         let store = Store::cas(local.path()).unwrap();
         let read = remote.object(&store, key).unwrap();
-        let blobs = crate::store::collect::blobs(local.path()).len();
+        let kept = store.has_blob(bare.address).unwrap();
         let records = std::fs::read_dir(local.path().join("signed")).map_or(0, |d| d.count());
         assert_eq!(records, kept_record as usize, "{name}: records kept");
         match hit {
@@ -289,7 +307,7 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
                         .is_some()
                 );
             }
-            false => assert!(read.is_none() && blobs == 0, "{name}: used or kept"),
+            false => assert!(read.is_none() && !kept, "{name}: used or kept"),
         }
     };
     case("signed by the listed key", id, &good, &object, true);
@@ -451,7 +469,7 @@ fn remote_transfer_policy_bounds_both_directions() {
         .unwrap()
         .insert(blob_path.clone(), too_big(object));
     assert!(exact.object(&local, key).unwrap().is_none());
-    assert!(!local.blob_path(bare.address).exists());
+    assert!(!local.has_blob(bare.address).unwrap());
     files.lock().unwrap().insert(blob_path, object.to_vec());
     assert_eq!(exact.object(&local, key).unwrap().unwrap().1.bytes, object);
 
@@ -664,8 +682,11 @@ fn remote_request_pool_keeps_every_blob_under_its_own_name() {
         wall.push(start.elapsed());
         assert_eq!(signed.unwrap().signer, signer, "{requests} in flight");
         for (address, body) in blobs.iter().map(|b| b.0).zip(&bodies) {
-            let kept = std::fs::read(store.blob_path(address)).unwrap();
-            assert_eq!(&kept, body, "{requests} in flight: o/{address}");
+            let kept = store
+                .get_blob(crate::store::Bare::of(body))
+                .unwrap()
+                .unwrap();
+            assert_eq!(&*kept, &body[..], "{requests} in flight: o/{address}");
         }
     }
     eprintln!(

@@ -124,11 +124,6 @@ pub(crate) fn publish_with(
     Ok(object)
 }
 
-/// The file of the object blob named `address`.
-pub(crate) fn path(store: &Store, address: ContentHash) -> std::path::PathBuf {
-    store.object_path(address)
-}
-
 /// The object stored under `key` when every part checks; the link hands its
 /// checked bytes to the linker.
 pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, NativeObject)>> {
@@ -153,7 +148,7 @@ pub(crate) fn load_payload(
     Ok(Some((
         object,
         NativeObject {
-            bytes,
+            bytes: bytes.to_vec(),
             debug,
             coverage: None,
         },
@@ -197,7 +192,7 @@ pub(crate) fn shared_payload(store: &Store, bytes: &[u8]) -> io::Result<Option<S
         (
             bare,
             debug.map(std::sync::Arc::new),
-            bytes.into(),
+            std::sync::Arc::from(&*bytes),
             definitions,
         )
     }))
@@ -344,11 +339,14 @@ pub(crate) fn load_debug(store: &Store, rows: Bare) -> io::Result<Option<NativeD
 mod tests {
     use super::*;
     use hirsel_core_ir::source::*;
-    fn swap(a: &std::path::Path, b: &std::path::Path) {
-        let held = a.with_extension("swap");
-        std::fs::rename(a, &held).unwrap();
-        std::fs::rename(b, a).unwrap();
-        std::fs::rename(&held, b).unwrap();
+    /// Write each of the blobs `a` and `b` under the other's name.
+    fn swap(store: &Store, a: Bare, b: Bare) {
+        let (x, y) = (
+            store.get_blob(a).unwrap().unwrap(),
+            store.get_blob(b).unwrap().unwrap(),
+        );
+        store.write_blob(a, &y).unwrap();
+        store.write_blob(b, &x).unwrap();
     }
     /// Law: a record, object blob or debug-row blob swapped for another
     /// key's, or a blob whose bytes are damaged, is a miss: an object record
@@ -398,17 +396,16 @@ mod tests {
             let store = Store::cas(dir.path()).unwrap();
             (dir, store)
         };
-        type Part = fn(&Store, ContentHash, (Bare, Option<Bare>)) -> std::path::PathBuf;
-        // A record's bytes are bound to its key by its pack's Mac, so only
-        // blobs, named by their bytes alone, can be swapped on disk.
-        let kinds: [(&str, Part); 2] = [
-            ("object blob", |s, _, (o, _)| s.blob_path(o.address)),
-            ("debug blob", |s, _, (_, d)| s.blob_path(d.unwrap().address)),
+        // A pack's Mac binds every entry to its name, so only a write under
+        // a blob's name can put other bytes there.
+        let kinds: [(&str, fn((Bare, Option<Bare>)) -> Bare); 2] = [
+            ("object blob", |(o, _)| o),
+            ("debug blob", |(_, d)| d.unwrap()),
         ];
-        let damage = |path: &std::path::Path| {
-            let mut bytes = std::fs::read(path).unwrap();
+        let damage = |store: &Store, at: Bare| {
+            let mut bytes = store.get_blob(at).unwrap().unwrap().to_vec();
             bytes[0] ^= 1;
-            std::fs::write(path, bytes).unwrap();
+            store.write_blob(at, &bytes).unwrap();
         };
         let read_instance = |store: &Store, key| {
             load_instance(store, key).unwrap().is_some_and(|r| {
@@ -432,7 +429,7 @@ mod tests {
                 )
             };
             let (pa, pb) = (parts(a, b"a"), parts(b, b"b"));
-            swap(&part(&store, a, pa), &part(&store, b, pb));
+            swap(&store, part(pa), part(pb));
             assert!(
                 load(&store, a).unwrap().is_none(),
                 "object {kind} a swapped"
@@ -441,7 +438,8 @@ mod tests {
                 load(&store, b).unwrap().is_none(),
                 "object {kind} b swapped"
             );
-            damage(&part(&store, a, pa));
+            publish(&store, a, &object(b"a")).unwrap();
+            damage(&store, part(pa));
             assert!(
                 load(&store, a).unwrap().is_none(),
                 "object {kind} a damaged"
@@ -453,12 +451,12 @@ mod tests {
             let (_dir, store) = fresh();
             let pa = publish_instance(&store, a, &object(b"a"), instance("a")).unwrap();
             let pb = publish_instance(&store, b, &object(b"b"), instance("b")).unwrap();
-            swap(&part(&store, a, pa), &part(&store, b, pb));
+            swap(&store, part(pa), part(pb));
             for key in [a, b] {
                 assert!(!read_instance(&store, key), "instance {kind} {key:?}");
             }
             publish_instance(&store, a, &object(b"a"), instance("a")).unwrap();
-            damage(&part(&store, a, pa));
+            damage(&store, part(pa));
             assert!(!read_instance(&store, a), "instance {kind} damaged");
         }
     }
@@ -495,8 +493,10 @@ mod tests {
             let (loaded, warm) = load(&store, key).unwrap().unwrap();
             assert_eq!(identity, loaded);
             assert_eq!(object, warm);
-            let bytes = std::fs::read(path(&store, loaded.address)).unwrap();
-            assert_eq!(bytes, object.bytes);
+            assert_eq!(
+                &*store.get_blob(loaded).unwrap().unwrap(),
+                &object.bytes[..]
+            );
             publish(&store, key, &object).unwrap();
             assert_eq!(load(&store, key).unwrap().unwrap().1, object);
         }

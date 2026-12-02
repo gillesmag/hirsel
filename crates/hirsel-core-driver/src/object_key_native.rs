@@ -30,10 +30,7 @@ fn objects_of(
                 (debug, _) => (**debug.as_ref().unwrap()).clone(),
             };
             let debug = encode(&debug).unwrap();
-            (
-                format!("{:?}", o.instance),
-                (o.compiled, std::fs::read(&o.path).unwrap(), debug),
-            )
+            (format!("{:?}", o.instance), (o.compiled, o.read(), debug))
         })
         .collect()
 }
@@ -137,7 +134,7 @@ pub fn main(a: Args) -> Result[(), Exit] {
                 .iter()
                 .find(|o| o.instance.definition.0.name == name)
                 .unwrap();
-            let bytes = std::fs::read(&code.path).unwrap();
+            let bytes = code.read();
             let file = object::File::parse(bytes.as_slice()).unwrap();
             let symbol = code.instance.symbol();
             file.symbols()

@@ -45,8 +45,8 @@ use hirsel_core_ir::source::NativeObject;
 use hirsel_pkg::package_store::Transport;
 use sha2::Digest;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, Write};
+use std::fs;
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -599,7 +599,7 @@ impl Remote {
             if refused.load(Ordering::Relaxed) {
                 return Ok(false);
             }
-            if fs::metadata(store.blob_path(address)).is_ok_and(|m| m.len() == len) {
+            if store.has_blob(address)? {
                 return Ok(true);
             }
             let received = self.get_blob(store, address, len);
@@ -623,7 +623,7 @@ impl Remote {
         for builder in &self.trusted {
             let name =
                 ContentHash::of_parts("hirsel.remote-side.v1", [&builder.id.0[..], &key.0[..]]);
-            let side = cache.side(name)?.origin(builder.id);
+            let side = cache.clone().origin(builder.id).side(name);
             if side.get(key)?.is_some() {
                 self.used.lock().unwrap().builders.insert(builder.id);
                 return Ok(Some(side));
@@ -779,42 +779,27 @@ fn unpack(side: &Store, signed: &Signed) -> io::Result<bool> {
     let [(pack, len)] = signed.blobs[..] else {
         return Ok(false);
     };
-    let pack_path = side.blob_path(pack);
-    let at = |e| side.failed(&pack_path, e);
-    let mut file = File::open(&pack_path).map_err(at)?;
-    if file.metadata().map_err(at)?.len() != len
-        || digest_copy(&mut file, &mut io::sink(), len)
-            .map_err(BlobIo::into_io)
-            .map_err(at)?
-            != Some(pack)
-    {
+    let Some(bytes) = side.entry(super::kind::BLOB, pack)? else {
+        return Ok(false);
+    };
+    if bytes.len() as u64 != len || Bare::of(&bytes).address != pack {
         return Ok(false);
     }
-    file.rewind().map_err(at)?;
-    let mut remaining = len;
-    let pack_is_blob = index.iter().any(|&(address, _)| address == pack);
+    let mut at = 0;
     for (address, len) in index {
-        if len > remaining
-            || !publish_blob(side, address, len, |out| {
-                let copied = digest_copy(&mut file, out, len).map_err(|error| match error {
-                    BlobIo::Read(error) => at(error),
-                    BlobIo::Write(error) => error,
-                })?;
-                Ok(copied == Some(address))
-            })?
-        {
+        let Some(piece) = bytes.get(at..).and_then(|rest| rest.get(..len as usize)) else {
+            return Ok(false);
+        };
+        if side.put_blob(piece)?.address != address {
             return Ok(false);
         }
-        remaining -= len;
+        at += piece.len();
     }
-    if remaining != 0 {
+    if at != bytes.len() {
         return Ok(false);
     }
     for (key, payload) in records {
         side.put_keyed(key, &payload)?;
-    }
-    if !pack_is_blob {
-        let _ = fs::remove_file(&pack_path);
     }
     Ok(true)
 }
@@ -858,27 +843,14 @@ fn publish_blob(
     store: &Store,
     address: ContentHash,
     len: u64,
-    write: impl FnOnce(&mut File) -> io::Result<bool>,
+    write: impl FnOnce(&mut Vec<u8>) -> io::Result<bool>,
 ) -> io::Result<bool> {
-    let mut rejected = false;
-    let published = store.publish_to(|file| {
-        if !write(file)? {
-            rejected = true;
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "remote blob failed verification",
-            ));
-        }
-        Ok((store.blob_path(address), ()))
-    });
-    if rejected {
+    let mut bytes = Vec::with_capacity(len as usize);
+    if !write(&mut bytes)? {
         return Ok(false);
     }
-    published?;
-    if let Some(cas) = &store.cas {
-        cas.wrote(len as usize);
-    }
-    super::wrote("bare");
+    let check = super::checksum(&bytes);
+    store.write_blob(Bare { address, check }, &bytes)?;
     Ok(true)
 }
 

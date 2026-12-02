@@ -35,15 +35,6 @@ mod report_laws;
 #[cfg(test)]
 pub(crate) const RUNS_DARWIN_IMAGES: bool = false;
 
-/// The paths this process holds open, one entry per descriptor that names one.
-#[cfg(test)]
-pub(crate) fn open_paths() -> Vec<PathBuf> {
-    std::fs::read_dir("/proc/self/fd")
-        .unwrap()
-        .filter_map(|fd| std::fs::read_link(fd.unwrap().path()).ok())
-        .collect()
-}
-
 /// Process `pid`'s open descriptors, each as `<n> <what it names>`, sorted.
 #[cfg(test)]
 pub(crate) fn child_descriptors(pid: u32) -> Vec<String> {

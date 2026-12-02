@@ -304,10 +304,17 @@ fn link_recipe(
                 String::from_utf8_lossy(&compiled.stderr)
             )));
         }
-        // The link reads the object as a blob; the recipe records its bytes
-        // among the files the link reads, so a blob since evicted recaptures.
-        let blob = store.put_blob(&std::fs::read(&compiled_path)?)?;
-        compiled_objects.insert(transient_output, store.blob_path(blob.address));
+        // The link reads the object from the store's support directory, named
+        // by its SHA-256; the recipe records its bytes among the files the
+        // link reads, so an object since removed recaptures.
+        let bytes = std::fs::read(&compiled_path)?;
+        let support = store.root().join("support");
+        let kept = support.join(format!("{}.o", crate::store::Bare::of(&bytes).address));
+        if !kept.is_file() {
+            std::fs::create_dir_all(&support)?;
+            std::fs::rename(&compiled_path, &kept)?;
+        }
+        compiled_objects.insert(transient_output, kept);
         let source = PathBuf::from(source);
         source_files.push(recipe_file(&source)?);
     }

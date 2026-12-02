@@ -445,7 +445,7 @@ fn lower(
     let store = if prebuilt {
         cache.clone()
     } else {
-        cache.side(key)?
+        cache.side(key)
     };
     if let Some(record) = load_record(&store, key, kin)?
         && whole(&store, key, &record)?
@@ -973,7 +973,7 @@ impl StdSide {
                 let target = hirsel_core_layout::Target::from_triple(&options.target)
                     .expect("supported native target");
                 let generated = hirsel_llvm_lazy::generate_parts(
-                    &bitcode.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+                    &bitcode.iter().map(|code| &code[..]).collect::<Vec<_>>(),
                     target,
                     hirsel_guard::jobs() as u32,
                 )
@@ -1021,7 +1021,7 @@ impl StdSide {
         (0..parts.parts.len())
             .map(|i| {
                 let code = store.get_keyed_blob(code_name(self.key, i).unwrap());
-                code.unwrap().expect("a part's bitcode").1
+                code.unwrap().expect("a part's bitcode").1.to_vec()
             })
             .collect()
     }

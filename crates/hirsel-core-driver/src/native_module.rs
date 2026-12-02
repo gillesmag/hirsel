@@ -367,7 +367,7 @@ impl CheckProduct {
                         .unwrap()
                         .get_blob(obj.bare())?
                         .ok_or_else(|| build_error(format!("damaged cleanup definition {key}")))?;
-                    slot.insert(Some(bytes));
+                    slot.insert(Some(bytes.to_vec()));
                 }
             }
             let mut counters = crate::reach::ReachCounters::default();

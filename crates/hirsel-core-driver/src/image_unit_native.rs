@@ -24,7 +24,8 @@ const UNIT_PROGRAMS: [(&str, &str); 3] = [
 
 pub(crate) struct ImageUnitRead {
     pub(super) key: ContentHash,
-    pub(super) blob: PathBuf,
+    pub(super) store: crate::Store,
+    pub(super) unit: crate::store::Bare,
     pub(super) prelinked: bool,
 }
 
@@ -193,28 +194,27 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
     if direct_link {
         // ld64 force-loads the image members individually. Damage and misplace the
         // actual cached link inputs and verify the rebuilt image in both cases.
-        let paths = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let cache = dir.path().join("bounds/cas/sides");
-        let seen = paths.clone();
+        let members = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = members.clone();
         AFTER_CHECK.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move |members| {
+            *hook.borrow_mut() = Some(Box::new(move |objects| {
                 seen.borrow_mut().extend(
-                    members
+                    objects
                         .iter()
-                        .filter(|path| path.starts_with(&cache))
-                        .cloned(),
+                        .filter_map(|o| Some((o.store.clone()?, o.bare()))),
                 );
             }))
         });
         let (_, _, unit) = build("bounds", bounds);
         AFTER_CHECK.with(|hook| hook.borrow_mut().take());
         assert!(unit.is_none());
-        let paths = paths.borrow();
-        let target = paths.first().expect("a directly linked image member");
-        let original = std::fs::read(target).unwrap();
-        let other = paths
+        let members = members.borrow();
+        let (store, target) = members.first().expect("a directly linked image member");
+        let read = |at| store.get_blob(at).unwrap().unwrap().to_vec();
+        let original = read(*target);
+        let other = members
             .iter()
-            .map(|p| std::fs::read(p).unwrap())
+            .map(|(_, at)| read(*at))
             .find(|b| b != &original)
             .expect("a different member");
         for (case, replacement) in [
@@ -225,7 +225,7 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
             }),
             ("misplaced", other),
         ] {
-            std::fs::write(target, replacement).unwrap();
+            store.write_blob(*target, &replacement).unwrap();
             let edited = bounds.replace(
                 "mut xs, 3",
                 &format!("mut xs, {}", if case == "damaged" { 4 } else { 5 }),
@@ -237,10 +237,7 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
                 "{case}: direct link restored the executable"
             );
             assert_eq!(ran.status.code(), Some(101));
-            assert!(
-                std::fs::read(target).unwrap() == original,
-                "{case}: image member repaired"
-            );
+            assert!(read(*target) == original, "{case}: image member repaired");
         }
         return;
     }
@@ -254,9 +251,17 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
     );
 
     // One flipped byte inside the unit's text.
-    let mut bytes = std::fs::read(&first_unit.blob).unwrap();
+    let mut bytes = first_unit
+        .store
+        .get_blob(first_unit.unit)
+        .unwrap()
+        .unwrap()
+        .to_vec();
     bytes[0x50] ^= 0x01;
-    std::fs::write(&first_unit.blob, &bytes).unwrap();
+    first_unit
+        .store
+        .write_blob(first_unit.unit, &bytes)
+        .unwrap();
     let (again, ran, unit) = build("bounds-damaged", bounds);
     assert!(
         unit.is_some_and(|unit| unit.key == first_unit.key && unit.prelinked),
@@ -303,7 +308,7 @@ fn tool_environment_child() {
     std::fs::copy(&built.executable, dir.join(format!("{step}.exe"))).unwrap();
     // A reused executable reads no unit: an empty file.
     let read = UNIT.take().map_or_else(Vec::new, |unit| {
-        let mut read = std::fs::read(unit.blob).unwrap();
+        let mut read = unit.store.get_blob(unit.unit).unwrap().unwrap().to_vec();
         read.push(u8::from(unit.prelinked));
         read
     });

@@ -2,16 +2,11 @@
 //! half of `host.remote.requests` background threads, a blob hashed only
 //! when the remote lacks it, and writes stopped by a 401 or 403.
 use super::signed::{self, Kind};
-use super::{
-    Answer, Remote, STD_MANIFEST_SCHEMA, Store, blob_path, digest_copy, portable, public_key,
-    record_path,
-};
+use super::{Answer, Remote, STD_MANIFEST_SCHEMA, Store, blob_path, portable, record_path};
 use crate::native_object;
 use hirsel_core_ids::ContentHash;
 use std::collections::{HashSet, VecDeque};
-use std::fs::{self, File};
-use std::io::{self, Read, Seek};
-use std::path::Path;
+use std::io::Read;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -177,41 +172,26 @@ impl Remote {
         for bare in bares {
             let held = self.sent.lock().unwrap().contains(&bare.address)
                 || self.has(&blob_path(bare.address));
-            let Some((file, len)) =
-                store
-                    .layers(store.blob_path(bare.address))
-                    .find_map(|(path, own)| {
-                        let mut file = File::open(path).ok()?;
-                        let len = file.metadata().ok()?.len();
-                        if len > self.policy.blob_bytes.min(remaining)
-                            || !held
-                                && digest_copy(&mut file, &mut io::sink(), len)
-                                    .ok()
-                                    .flatten()?
-                                    != bare.address
-                        {
-                            return None;
-                        }
-                        file.rewind().ok()?;
-                        if own && store.cas.is_some() {
-                            super::super::collect::touch(&file);
-                        }
-                        Some((file, len))
-                    })
-            else {
+            let Ok(Some(bytes)) = store.entry(super::super::kind::BLOB, bare.address) else {
                 return;
             };
+            let len = bytes.len() as u64;
+            if len > self.policy.blob_bytes.min(remaining)
+                || !held && super::Bare::of(&bytes).address != bare.address
+            {
+                return;
+            }
             blobs.push((bare.address, len));
             remaining -= len;
             match held {
                 true => {
                     self.sent.lock().unwrap().insert(bare.address);
                 }
-                false => files.push((bare.address, file, len)),
+                false => files.push((bare.address, bytes, len)),
             }
         }
-        for (address, mut file, len) in files {
-            if !self.send_blob(address, &mut file, len) {
+        for (address, bytes, len) in files {
+            if !self.send_blob(address, &mut &bytes[..], len) {
                 return;
             }
         }
@@ -225,25 +205,25 @@ impl Remote {
         if !self.writable() || self.has(&record_path(signer.builder.id, key)) {
             return;
         }
-        let (Ok(mut pack), mut index, mut records) = (side.temporary(), Vec::new(), Vec::new())
-        else {
+        let (mut pack, mut index, mut records) = (Vec::new(), Vec::new(), Vec::new());
+        let blob = super::super::kind::BLOB;
+        let Ok(addresses) = side.own.as_ref().map_or(Ok(Vec::new()), |own| {
+            own.with(|packs| packs.names(blob, side.origin))
+        }) else {
             return;
         };
-        let mut len = 0;
-        for address in names(side.root(), super::super::collect::BLOBS) {
-            let Ok(mut source) = File::open(side.blob_path(address)) else {
+        for address in addresses.into_iter().map(ContentHash) {
+            let Ok(Some(bytes)) = side.entry(blob, address) else {
                 return;
             };
-            let Ok(bytes) = source.metadata().map(|m| m.len()) else {
-                return;
-            };
-            if bytes > self.policy.blob_bytes - len
-                || !matches!(digest_copy(&mut source, &mut pack.file, bytes), Ok(Some(hash)) if hash == address)
+            let bytes_len = bytes.len() as u64;
+            if bytes_len > self.policy.blob_bytes - pack.len() as u64
+                || super::Bare::of(&bytes).address != address
             {
                 return;
             }
-            index.push((address, bytes));
-            len += bytes;
+            index.push((address, bytes_len));
+            pack.extend_from_slice(&bytes);
         }
         let mut retained_bytes = 0;
         let Ok(keys) = side.record_keys() else {
@@ -269,13 +249,8 @@ impl Remote {
         let Ok(payload) = crate::encode(&manifest) else {
             return;
         };
-        if pack.file.rewind().is_err() {
-            return;
-        }
-        let Ok(Some(address)) = digest_copy(&mut pack.file, &mut io::sink(), len) else {
-            return;
-        };
-        if pack.file.rewind().is_ok() && self.put_blob(address, &mut pack.file, len) {
+        let (address, len) = (super::Bare::of(&pack).address, pack.len() as u64);
+        if self.put_blob(address, &mut &pack[..], len) {
             self.put_record(Kind::Std, key, &[(address, len)], &payload);
         }
     }
@@ -311,14 +286,14 @@ impl Remote {
     }
 
     /// Put the blob at `address` unless the remote holds it.
-    pub(super) fn put_blob(&self, address: ContentHash, file: &mut File, len: u64) -> bool {
+    pub(super) fn put_blob(&self, address: ContentHash, file: &mut impl Read, len: u64) -> bool {
         self.sent.lock().unwrap().contains(&address)
             || self.has(&blob_path(address))
             || self.send_blob(address, file, len)
     }
 
     /// Put the blob at `address`, the remote not holding it.
-    pub(super) fn send_blob(&self, address: ContentHash, file: &mut File, len: u64) -> bool {
+    pub(super) fn send_blob(&self, address: ContentHash, file: &mut impl Read, len: u64) -> bool {
         let path = blob_path(address);
         let sent = match portable::directory(&self.url) {
             Some(dir) => portable::write_file(&dir.join(path), file, len).is_ok(),
@@ -377,24 +352,4 @@ impl Remote {
             }
         }
     }
-}
-
-/// The names of the files under `directory` of the content store at `root`.
-fn names(root: &Path, directory: &str) -> Vec<ContentHash> {
-    let mut found = Vec::new();
-    for shard in fs::read_dir(root.join(directory))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        for file in fs::read_dir(shard.path()).into_iter().flatten().flatten() {
-            let hex = [shard.file_name(), file.file_name()]
-                .map(|n| n.to_string_lossy().into_owned())
-                .concat();
-            if let Ok(name) = public_key(&hex) {
-                found.push(ContentHash(name));
-            }
-        }
-    }
-    found
 }

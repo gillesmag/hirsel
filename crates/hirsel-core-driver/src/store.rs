@@ -129,6 +129,8 @@ pub(crate) mod kind {
     pub(crate) const IR: u8 = 3;
     /// A selection: the address selected under a name.
     pub(crate) const SELECTION: u8 = 4;
+    /// A blob: bytes under their SHA-256, checked by the record naming them.
+    pub(crate) const BLOB: u8 = 5;
 }
 /// Temporaries, beside the records on the same filesystem (`Store::new`).
 const TMP: &str = "tmp";
@@ -304,11 +306,9 @@ pub struct Store {
     /// The store's own packs (`Shared`); `None` with a spool.
     own: Option<Arc<Shared>>,
     image: bool,
-    /// A content store's collection handle (`collect`); `None` for a flat one.
-    cas: Option<collect::Cas>,
-    /// The read-only layer reads try first (`layer`): an image's shipped
-    /// objects' directory, and its packs.
-    shipped: Option<(Arc<Path>, Arc<Shared>)>,
+    /// The read-only layer reads try first (`layer`): the packs of an
+    /// image's shipped objects.
+    shipped: Option<Arc<Shared>>,
     /// The principal whose mappings this store's entries carry: `LOCAL`, or
     /// the key id of the builder a std side was received from.
     origin: [u8; 32],
@@ -481,7 +481,6 @@ impl Store {
                 .then(|| Shared::of(root.join(PACKS), trust, capacity)),
             records,
             image: false,
-            cas: None,
             shipped: None,
             origin: hpack::LOCAL,
         }
@@ -621,13 +620,13 @@ impl Store {
         let result = written.and_then(|(path, value)| {
             let path = path.as_ref();
             let at = |e| self.failed(path, e);
-            match (&self.cas, fs::rename(&temporary.path, path)) {
-                (Some(cas), Err(e)) if e.kind() == io::ErrorKind::NotFound => {
-                    let shard = path.parent().expect("a content store shard");
-                    cas.create_dir(shard).map_err(|e| self.failed(shard, e))?;
+            match fs::rename(&temporary.path, path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let parent = path.parent().expect("a file of the store");
+                    fs::create_dir_all(parent).map_err(|e| self.failed(parent, e))?;
                     fs::rename(&temporary.path, path).map_err(at)?;
                 }
-                (_, result) => result.map_err(at)?,
+                result => result.map_err(at)?,
             }
             Ok(value)
         });
@@ -639,14 +638,6 @@ impl Store {
     /// The store's directory.
     pub(crate) fn root(&self) -> &Path {
         &self.root
-    }
-    /// Whether `path` names a file of this store.
-    pub(crate) fn holds(&self, path: &Path) -> bool {
-        path.starts_with(&self.root)
-            || self
-                .shipped
-                .as_ref()
-                .is_some_and(|(shipped, _)| path.starts_with(shipped))
     }
     /// Commit what this store's process put into its packs (`Shared`): a
     /// product's writer does before it names what it wrote.
@@ -662,8 +653,7 @@ impl Store {
         if let Some(records) = &self.records {
             return Ok(records.read((kind, key.0))?.map(Entry::Pending));
         }
-        let layers = self.shipped.iter().map(|(_, shipped)| shipped);
-        for shared in layers.chain(&self.own) {
+        for shared in self.shipped.iter().chain(&self.own) {
             if let Some(entry) = shared.with(|packs| packs.get((kind, key.0), self.origin))? {
                 crate::meter::count(crate::meter::Count::FilesOpened, 1);
                 return Ok(Some(entry));
@@ -686,7 +676,7 @@ impl Store {
         // A body is one record: its head entry counts it.
         match of {
             kind::SELECTION => wrote("selection"),
-            kind::IR => {}
+            kind::IR | kind::BLOB => {}
             _ => wrote("record"),
         }
         Ok(())
@@ -712,11 +702,6 @@ impl Store {
             }
         }
         Ok(())
-    }
-    /// The blob whose bytes hash to `address`: `o/<shard>/<rest>` in a
-    /// content store.
-    pub(crate) fn blob_path(&self, address: ContentHash) -> PathBuf {
-        self.named(collect::BLOBS, address)
     }
     fn named(&self, directory: &str, name: ContentHash) -> PathBuf {
         const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -950,6 +935,12 @@ impl Store {
             .filter_map(|name| self.get_entry(kind::SELECTION, ContentHash(name)))
             .filter_map(|bytes| <[u8; 32]>::try_from(&bytes[..]).ok().map(ContentHash))
             .collect()
+    }
+    /// The names of this store's blobs.
+    pub(crate) fn blob_names(&self) -> Vec<ContentHash> {
+        let own = self.own.as_ref().expect("a store with packs");
+        let names = own.with(|packs| packs.names(kind::BLOB, self.origin));
+        names.unwrap().into_iter().map(ContentHash).collect()
     }
     /// The bytes of the `kind` entry under `key`.
     pub(crate) fn get_entry(&self, kind: u8, key: ContentHash) -> Option<Vec<u8>> {

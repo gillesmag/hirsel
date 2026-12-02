@@ -767,7 +767,6 @@ fn emitted(
             key,
             private_variants: std::mem::take(&mut private_variants),
             instance: instance.clone(),
-            path: crate::native_object::path(shared, bare.address),
             store: Some(shared.clone()),
             identity: bare.address,
             check: bare.check,

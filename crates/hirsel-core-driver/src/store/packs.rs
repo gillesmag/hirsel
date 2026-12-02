@@ -174,6 +174,21 @@ impl Packs {
                 }
             }
         }
+        // A pack another process's flip or merge unlinked stays mapped and
+        // readable while this directory is open here, after every listed
+        // one: what a build has begun to read is never taken from it, and
+        // what it reads is copied forward at its next commit.
+        let mut unlinked: Vec<_> = previous.into_iter().collect();
+        unlinked.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        self.packs.extend(
+            unlinked
+                .into_iter()
+                .map(|((generation, stamp), pack)| Listed {
+                    generation,
+                    stamp,
+                    pack,
+                }),
+        );
         Ok(())
     }
 
@@ -684,5 +699,38 @@ mod tests {
             }
         }
         assert!(flips >= 2, "the law flips at least twice: {flips}");
+    }
+
+    /// A build that has begun reading a generation keeps reading it after
+    /// another process's flips unlink it, and copies forward what it read:
+    /// a std side's later parts never vanish mid-link (the `.std-lock` pin
+    /// this replaces). Oracle: the bytes put; the second flip removes `g0`
+    /// by the module documentation's rule.
+    #[test]
+    fn a_reader_keeps_a_generation_another_process_flips_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        let key = Key::of(&[5; 32]);
+        let capacity = 64 << 10;
+        let (early, late) = (sample(0, 1, 100), sample(0, 2, 100));
+        let mut writer = Packs::new(root.clone(), key.clone(), capacity);
+        put(&mut writer, &early);
+        put(&mut writer, &late);
+        writer.commit().unwrap();
+        let mut build = Packs::new(root.clone(), key.clone(), capacity);
+        assert_eq!(read(&mut build, early.0), Some(early.1.clone()));
+        for round in 1..=2 {
+            let mut other = Packs::new(root.clone(), key.clone(), capacity);
+            put(&mut other, &sample(round, 0, 40 << 10));
+            other.commit().unwrap();
+        }
+        assert!(!root.join("g0").exists(), "two flips remove g0");
+        // A miss lists the directory again, without g0.
+        assert_eq!(read(&mut build, sample(9, 9, 1).0), None);
+        assert_eq!(read(&mut build, late.0), Some(late.1.clone()));
+        assert_eq!(read(&mut build, early.0), Some(early.1));
+        build.commit().unwrap();
+        let mut next = Packs::new(root, key, capacity);
+        assert_eq!(read(&mut next, late.0), Some(late.1));
     }
 }

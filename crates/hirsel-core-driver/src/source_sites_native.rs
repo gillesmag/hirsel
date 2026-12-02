@@ -563,8 +563,6 @@ fn failure_sites_discarded_by_linker() {
         )
         .unwrap();
     let bytes = input.write().unwrap();
-    let path = dir.path().join("dead.o");
-    std::fs::write(&path, &bytes).unwrap();
     objects.push(ObjectProduct {
         definitions: vec![],
         private_variants: 0,
@@ -573,7 +571,6 @@ fn failure_sites_discarded_by_linker() {
         identity: ContentHash::of_bytes(&bytes),
         check: crate::store::checksum(&bytes),
         bytes: Some(bytes.into()),
-        path,
         store: None,
         debug: None,
         debug_record: None,

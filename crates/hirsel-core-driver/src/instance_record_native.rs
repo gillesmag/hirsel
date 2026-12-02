@@ -600,7 +600,7 @@ fn code_section(name: &str) -> bool {
 }
 /// The objects a content store holds: its relocatable blobs with code, not
 /// the linked executables and detached debug files beside them.
-fn stored_objects(root: &Path) -> Vec<PathBuf> {
+fn stored_objects(store: &Store) -> Vec<ContentHash> {
     use object::{Object, ObjectKind, ObjectSection};
     let code = |bytes: &[u8]| {
         object::File::parse(bytes).is_ok_and(|file| {
@@ -611,34 +611,34 @@ fn stored_objects(root: &Path) -> Vec<PathBuf> {
                 })
         })
     };
-    crate::store::collect::blobs(root)
-        .into_iter()
-        .map(|(path, _)| path)
-        .filter(|p| std::fs::read(p).is_ok_and(|b| code(&b)))
+    let blob = crate::store::kind::BLOB;
+    let names = store.blob_names().into_iter();
+    names
+        .filter(|&name| store.get_entry(blob, name).is_some_and(|b| code(&b)))
         .collect()
 }
-fn damage(path: &Path, how: Damage) {
+/// Damage the blob `name` in its pack, under its old check.
+fn damage(store: &Store, name: ContentHash, how: Damage) {
     use object::{Object, ObjectSection};
-    let mut bytes = std::fs::read(path).unwrap();
-    match how {
+    store.damage(crate::store::kind::BLOB, name, |bytes| match how {
         Damage::Text => {
-            let at = object::File::parse(&*bytes)
+            let at = object::File::parse(&**bytes)
                 .unwrap()
                 .sections()
                 .filter(|s| s.name().is_ok_and(code_section))
                 .filter_map(|s| s.file_range())
                 .find(|&(_, size)| size > 0)
                 .map(|(start, size)| (start + size / 2) as usize);
-            let Some(at) = at else { return };
-            bytes[at] ^= 1;
+            if let Some(at) = at {
+                bytes[at] ^= 1;
+            }
         }
         Damage::Middle => {
             let at = bytes.len() / 2;
             bytes[at] ^= 1;
         }
         Damage::Truncate => bytes.truncate(bytes.len() / 2),
-    }
-    std::fs::write(path, bytes).unwrap();
+    });
 }
 const DAMAGE_APP: &str = "fn get(x: u8) -> u8 { x + 1u8 }\nfn base() -> u8 { 5u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: get(base()))) }\n";
 const DAMAGE_EDIT: &str = "fn get(x: u8) -> u8 { x + 1u8 }\nfn base() -> u8 { 6u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: get(base()))) }\n";
@@ -661,10 +661,11 @@ fn damaged_objects_build_a_fresh_stores_executable(backend: Backend) {
             &record_check(DAMAGE_APP, &core, dir.path(), "store"),
             &options,
         );
-        let objects = stored_objects(&options.cas);
+        let store = Store::cas(&options.cas).unwrap();
+        let objects = stored_objects(&store);
         assert!(!objects.is_empty());
-        for object in &objects {
-            damage(object, how);
+        for &object in &objects {
+            damage(&store, object, how);
         }
         let edited = record_check(DAMAGE_EDIT, &core, dir.path(), "store");
         let built = edited
@@ -706,8 +707,7 @@ fn damaged_objects_build_a_fresh_stores_executable_llvm() {
 /// Law: a reused executable is the content store's checked blob, so a damaged
 /// one is linked again on a no-change request and the result is the first
 /// build's executable. Guards the blob's check on reuse. The blob is the
-/// target's executable format, without the exec bit, which only the
-/// delivered file has.
+/// target's executable format.
 fn damaged_executable_links_again(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let core = core_sources();
@@ -717,28 +717,21 @@ fn damaged_executable_links_again(backend: Backend) {
     let built = product.build(&entry, &options).unwrap();
     let status = Command::new(&built.executable).status().unwrap().code();
     let first = (std::fs::read(&built.executable).unwrap(), status);
-    // The executable is an unframed blob named by its bytes.
-    let blob = Store::cas(&options.cas)
-        .unwrap()
-        .blob_path(crate::store::Bare::of(&first.0).address);
+    // The executable is a blob named by its bytes.
+    let store = Store::cas(&options.cas).unwrap();
+    let blob = crate::store::Bare::of(&first.0).address;
     let magic: &[u8] = if options.target.contains("apple") {
         b"\xcf\xfa\xed\xfe"
     } else {
         b"\x7fELF"
     };
     assert!(
-        std::fs::read(&blob).is_ok_and(|b| b.starts_with(magic)),
+        store
+            .get_entry(crate::store::kind::BLOB, blob)
+            .is_some_and(|b| b.starts_with(magic)),
         "the executable blob"
     );
-    use std::os::unix::fs::PermissionsExt;
-    let mode =
-        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o111;
-    assert_eq!(
-        (mode(&blob), mode(&built.executable)),
-        (0, 0o111),
-        "only the delivered file is executable"
-    );
-    damage(&blob, Damage::Middle);
+    damage(&store, blob, Damage::Middle);
     let again = product.build(&entry, &options).unwrap();
     assert!(again.linked, "the damaged executable is not reused");
     let status = Command::new(&again.executable).status().unwrap().code();

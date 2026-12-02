@@ -4,7 +4,6 @@ use crate::Store;
 use crate::store::Bare;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::Identity;
-use std::path::PathBuf;
 
 pub struct ObjectProduct {
     pub(crate) definitions: super::glue::Definitions,
@@ -13,7 +12,6 @@ pub struct ObjectProduct {
     /// The key of the object's record; its coverage fragment is named from it.
     pub(crate) key: ContentHash,
     pub identity: ContentHash,
-    pub path: PathBuf,
     /// The store that holds the object and, for a coverage object, its map
     /// fragment, which the link joins from here; none for an object held
     /// outside every store.
@@ -51,7 +49,6 @@ impl ObjectProduct {
             instance,
             key,
             identity: object.address,
-            path: crate::native_object::path(store, object.address),
             store: Some(store.clone()),
             check: object.check,
             bytes: None,
@@ -94,7 +91,6 @@ impl ObjectProduct {
             instance,
             key,
             identity: object.address,
-            path: crate::native_object::path(store, object.address),
             store: Some(store.clone()),
             check: object.check,
             bytes: Some(bytes),
@@ -107,10 +103,33 @@ impl ObjectProduct {
         self.definitions = definitions;
         self
     }
-    pub(super) fn bare(&self) -> Bare {
+    /// The object's bytes: held, or read and checked from its store.
+    #[cfg(test)]
+    pub(crate) fn read(&self) -> Vec<u8> {
+        match &self.bytes {
+            Some(bytes) => bytes.to_vec(),
+            None => self
+                .store
+                .as_ref()
+                .unwrap()
+                .get_blob(self.bare())
+                .unwrap()
+                .unwrap()
+                .to_vec(),
+        }
+    }
+    pub(crate) fn bare(&self) -> Bare {
         Bare {
             address: self.identity,
             check: self.check,
         }
+    }
+    /// Put `bytes` in its store under this object's name, as a bad disk or
+    /// another writer would, so its next read fails the record's check: for
+    /// the integration tests, which cannot reach the store.
+    #[doc(hidden)]
+    pub fn put_stored(&self, bytes: &[u8]) -> std::io::Result<()> {
+        let store = self.store.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
+        store.write_blob(self.bare(), bytes)
     }
 }

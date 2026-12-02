@@ -1092,17 +1092,13 @@ pub(crate) fn bound_entry_abi(
 
 #[cfg(test)]
 thread_local! {
-    /// Runs when the link starts, before it opens or checks any object, with
-    /// the objects' paths.
-    pub(crate) static BEFORE_OPEN: std::cell::RefCell<Option<Box<dyn FnMut(&[PathBuf])>>> =
-        const { std::cell::RefCell::new(None) };
     /// The image unit the last link on this thread read.
     pub(crate) static UNIT: std::cell::RefCell<Option<tests::ImageUnitRead>> =
         const { std::cell::RefCell::new(None) };
     /// Set: a link reads the image objects one by one, not as their unit.
     pub(crate) static SEPARATE_IMAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Runs between the objects' check and the linker's spawn, with their paths.
-    pub(crate) static AFTER_CHECK: std::cell::RefCell<Option<Box<dyn FnMut(&[PathBuf])>>> =
+    /// Runs between the objects' check and the linker's spawn, with the objects.
+    pub(crate) static AFTER_CHECK: std::cell::RefCell<Option<Box<dyn FnMut(&[&ObjectProduct])>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1323,9 +1319,10 @@ fn link_objects(
             hirsel_core_layout::ObjectFormat::MachO => false,
         };
         let image = image.filter(|_| elf);
-        let (in_image, separate): (Vec<&ObjectProduct>, Vec<&ObjectProduct>) = objects
-            .iter()
-            .partition(|o| image.is_some_and(|image| image.holds(&o.path)));
+        let (in_image, separate): (Vec<&ObjectProduct>, Vec<&ObjectProduct>) =
+            objects.iter().partition(|o| {
+                image.is_some_and(|image| o.store.as_ref().is_some_and(|s| s.same_entries(image)))
+            });
         // The objects' checked bytes, bundled only for lld (`link_input::Members`).
         let mut members: Vec<std::sync::Arc<[u8]>> = Vec::new();
         let unit = match image.filter(|_| !in_image.is_empty()) {
@@ -1354,7 +1351,8 @@ fn link_objects(
                 #[cfg(test)]
                 UNIT.set(Some(tests::ImageUnitRead {
                     key: unit_key,
-                    blob: image.object_path(_unit.address),
+                    store: image.clone(),
+                    unit: _unit,
                     prelinked: _prelinked,
                 }));
                 members.push(bytes.into());

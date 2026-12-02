@@ -126,8 +126,9 @@ pub fn main() -> Result[(), Exit] {
         let built = product.build(&entry, &options).unwrap();
         // The hooks the units call: the sites their objects leave to the link.
         let mut hooks = BTreeSet::new();
-        for path in stored_objects(&options.cas) {
-            let bytes = std::fs::read(path).unwrap();
+        let store = crate::store::Store::cas(&options.cas).unwrap();
+        for name in stored_objects(&store) {
+            let bytes = store.get_entry(crate::store::kind::BLOB, name).unwrap();
             let file = object::File::parse(&*bytes).unwrap();
             hooks.extend(
                 file.symbols()

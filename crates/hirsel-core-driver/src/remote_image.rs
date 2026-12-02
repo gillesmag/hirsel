@@ -2,7 +2,7 @@
 //! under the image key, whose payload is the root and the contributors and
 //! whose blobs are the pages. Only `trusted_checkers` admit one.
 use super::signed::{Kind, Signed};
-use super::{BlobIo, Offer, Remote, digest_copy};
+use super::{Offer, Remote, digest_copy};
 use crate::store::Store;
 use hirsel_core_ids::ContentHash;
 use std::fs::{self, File};
@@ -86,14 +86,13 @@ impl Remote {
             if let Some(dir) = target.parent() {
                 fs::create_dir_all(dir)?;
             }
-            let mut input = File::open(store.blob_path(address))?;
-            let mut output = File::create(&target)?;
-            if input.metadata()?.len() != len
-                || digest_copy(&mut input, &mut output, len).map_err(BlobIo::into_io)?
-                    != Some(address)
-            {
+            let Some(bytes) = store.entry(crate::store::kind::BLOB, address)? else {
+                return Ok(false);
+            };
+            if bytes.len() as u64 != len || crate::store::Bare::of(&bytes).address != address {
                 return Ok(false);
             }
+            fs::write(&target, &bytes)?;
         }
         match fs::rename(staging.keep(), image) {
             Ok(()) => Ok(true),

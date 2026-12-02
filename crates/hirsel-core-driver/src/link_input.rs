@@ -4,7 +4,7 @@
 //! its last executable (`incremental_link`) reads the members it changes
 //! and never makes the archive.
 #[cfg(test)]
-use crate::native::{AFTER_CHECK, BEFORE_OPEN};
+use crate::native::AFTER_CHECK;
 use crate::native::{NativeStop, ObjectProduct};
 use hirsel_core_ir::Identity;
 use hirsel_core_layout::ObjectFormat;
@@ -162,21 +162,13 @@ impl BundleWriter {
 }
 
 /// Each object's checked bytes, in order: the bytes an object this request
-/// read or emitted holds, or a stored object's, read and checked here
-/// through one descriptor closed before the next opens. Every stored object
-/// is checked; each that fails is removed, and the instances of all of them
+/// read or emitted holds, or a stored object's, read in place and checked
+/// here. Every stored object is checked; the instances of each that fails
 /// are returned.
 pub(crate) fn object_members(
     objects: &[&ObjectProduct],
     counters: &mut crate::reach::ReachCounters,
 ) -> Result<Result<Vec<Arc<[u8]>>, Vec<Identity>>, NativeStop> {
-    use std::io::Read;
-    #[cfg(test)]
-    BEFORE_OPEN.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().as_mut() {
-            hook(&objects.iter().map(|o| o.path.clone()).collect::<Vec<_>>());
-        }
-    });
     let mut refused = Vec::new();
     let mut members = Vec::with_capacity(objects.len());
     for &object in objects {
@@ -184,30 +176,16 @@ pub(crate) fn object_members(
             members.push(Arc::clone(held));
             continue;
         }
-        let mut file = match File::open(&object.path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                refused.push(object.instance.clone());
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        crate::meter::count(crate::meter::Count::FilesOpened, 1);
-        crate::meter::count(crate::meter::Count::ObjectsOpened, 1);
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        drop(file);
         counters.objects_verified += 1;
-        if crate::store::checksum(&bytes) != object.check {
-            match std::fs::remove_file(&object.path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
-            refused.push(object.instance.clone());
-            continue;
+        match object
+            .store
+            .as_ref()
+            .map(|s| s.get_blob(object.bare()))
+            .transpose()?
+        {
+            Some(Some(bytes)) => members.push(Arc::from(&*bytes)),
+            _ => refused.push(object.instance.clone()),
         }
-        members.push(bytes.into());
     }
     if !refused.is_empty() {
         return Ok(Err(refused));
@@ -215,7 +193,7 @@ pub(crate) fn object_members(
     #[cfg(test)]
     AFTER_CHECK.with(|hook| {
         if let Some(hook) = hook.borrow_mut().as_mut() {
-            hook(&objects.iter().map(|o| o.path.clone()).collect::<Vec<_>>());
+            hook(objects);
         }
     });
     Ok(Ok(members))

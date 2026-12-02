@@ -42,7 +42,9 @@ pub(crate) fn key(
 
 /// The unit stored under `key`, with its checked bytes.
 pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, Vec<u8>)>> {
-    store.get_keyed_blob(key)
+    Ok(store
+        .get_keyed_blob(key)?
+        .map(|(bare, bytes)| (bare, bytes.to_vec())))
 }
 
 /// Prelink `objects`, the bundle of the image objects' checked bytes in link

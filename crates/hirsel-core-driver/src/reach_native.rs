@@ -538,11 +538,18 @@ fn reach_replaced_objects_build_a_fresh_stores_executable() {
         &record_check(REACH_APP, &core, dir.path(), "store"),
         &options,
     );
-    let objects = stored_objects(&options.cas);
+    let store = Store::cas(&options.cas).unwrap();
+    let objects = stored_objects(&store);
     assert!(objects.len() >= 2);
-    let bytes: Vec<_> = objects.iter().map(|p| std::fs::read(p).unwrap()).collect();
-    for (i, object) in objects.iter().enumerate() {
-        std::fs::write(object, &bytes[(i + 1) % bytes.len()]).unwrap();
+    let blob = crate::store::kind::BLOB;
+    let bytes: Vec<_> = objects
+        .iter()
+        .map(|&o| store.get_entry(blob, o).unwrap())
+        .collect();
+    for (i, &object) in objects.iter().enumerate() {
+        // Another object's bytes under a valid row: only the record's check
+        // refuses them.
+        assert!(store.forge(blob, object, |b| *b = bytes[(i + 1) % bytes.len()].clone()));
     }
     let edited = REACH_APP.replace("{ 5u8 }", "{ 6u8 }");
     let (built, rebuilt, status) =
@@ -567,152 +574,6 @@ fn reach_replaced_objects_build_a_fresh_stores_executable() {
         (n, n as u64 - 1, n as u64),
         "compiled, refused and checked objects"
     );
-}
-
-/// R12b: after the link checks the objects, another valid object is renamed
-/// over each checked path; the linker reads the checked inodes, so the
-/// executable is a fresh store's.
-#[test]
-#[ignore = "explicit native integration target"]
-fn reach_inode_swap_after_the_check_links_the_checked_object() {
-    let core = core_sources();
-    let dir = tempfile::tempdir().unwrap();
-    let options = native_options(Backend::Cranelift, dir.path());
-    reach_build(
-        &record_check(REACH_APP, &core, dir.path(), "store"),
-        &options,
-    );
-    let swap = dir.path().join("swap");
-    AFTER_CHECK.with(|hook| {
-        *hook.borrow_mut() = Some(Box::new(move |paths: &[PathBuf]| {
-            let bytes: Vec<_> = paths.iter().map(|p| std::fs::read(p).unwrap()).collect();
-            for (i, path) in paths.iter().enumerate() {
-                std::fs::write(&swap, &bytes[(i + 1) % bytes.len()]).unwrap();
-                std::fs::rename(&swap, path).unwrap();
-            }
-        }));
-    });
-    let edited = REACH_APP.replace("{ 5u8 }", "{ 6u8 }");
-    let (built, swapped, status) =
-        reach_build(&record_check(&edited, &core, dir.path(), "store"), &options);
-    AFTER_CHECK.with(|hook| *hook.borrow_mut() = None);
-    assert!(
-        built.linked && built.reach.objects_verified > 0,
-        "the link checked stored objects"
-    );
-    let fresh = reach_build(
-        &record_check(&edited, &core, dir.path(), "fresh"),
-        &NativeOptions {
-            cas: dir.path().join("fresh-cas"),
-            output: dir.path().join("fresh-program"),
-            ..native_options(Backend::Cranelift, dir.path())
-        },
-    );
-    assert_eq!(status, Some(7));
-    assert!(swapped == fresh.1, "the checked inodes were linked");
-}
-
-/// R12c: between emission and the link's first open, a valid object of the
-/// same program with `leaf` returning 42 is renamed over the stored object
-/// the build will link (a cached one on a development engine, the first
-/// object a release link opens). On every engine and mode the linker reads the
-/// bytes the build checked or wrote, so the executable is a fresh store's,
-/// and so is the next request's: no wrong executable was published under the
-/// right objects. Bug caught (red at f488cd81): LLVM checked a cached object
-/// in `native_object::load` and the link opened its path again unchecked,
-/// linking the swapped inode (exit 42) and caching that executable.
-#[test]
-#[ignore = "explicit native integration target"]
-fn reach_object_swapped_before_the_link_opens_it_links_the_checked_bytes() {
-    const A: &str = "fn leaf() -> u8 { 41u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: leaf())) }\n";
-    let core = core_sources();
-    let entry = DefPath::from_full("app@1/main/main").unwrap();
-    let leaf = DefPath::from_full("app@1/main/leaf").unwrap();
-    for (backend, optimize) in [
-        (Backend::Cranelift, false),
-        (Backend::Llvm, false),
-        (Backend::Llvm, true),
-    ] {
-        let how = format!("{backend:?} optimize={optimize}");
-        let dir = tempfile::tempdir().unwrap();
-        let base = || NativeOptions {
-            optimize,
-            ..native_options(backend, dir.path())
-        };
-        let options = base();
-        let at = |name: &str| NativeOptions {
-            output: dir.path().join(format!("{name}-program")),
-            ..base()
-        };
-        assert_eq!(
-            reach_build(&record_check(A, &core, dir.path(), "store"), &options).2,
-            Some(41),
-            "{how}: prime"
-        );
-        // B forces a link; its target object is stored before the build. A
-        // release build's objects are its assembly's, so its target is the
-        // first object its link opens.
-        let source = format!("{A}\n");
-        let b = record_check(&source, &core, dir.path(), "store");
-        let donor = record_check(&A.replace("41u8", "42u8"), &core, dir.path(), "donor");
-        let (path, donor) = if optimize {
-            let first = std::rc::Rc::new(std::cell::RefCell::new(None));
-            let seen = std::rc::Rc::clone(&first);
-            BEFORE_OPEN.with(|hook| {
-                *hook.borrow_mut() = Some(Box::new(move |paths: &[PathBuf]| {
-                    seen.borrow_mut()
-                        .get_or_insert_with(|| std::fs::read(&paths[0]).unwrap());
-                }))
-            });
-            assert_eq!(
-                reach_build(&donor, &at("donor")).2,
-                Some(42),
-                "{how}: donor"
-            );
-            BEFORE_OPEN.with(|hook| *hook.borrow_mut() = None);
-            (None, first.take().unwrap())
-        } else {
-            let leaf = |objects: Vec<ObjectProduct>| {
-                objects
-                    .into_iter()
-                    .find(|o| o.instance.definition == leaf)
-                    .unwrap()
-                    .path
-            };
-            let path = leaf(b.emit_reachable(&entry, &options).unwrap());
-            (
-                Some(path),
-                std::fs::read(leaf(donor.emit_reachable(&entry, &at("donor")).unwrap())).unwrap(),
-            )
-        };
-        let swap = dir.path().join("swap");
-        let mut once = true;
-        BEFORE_OPEN.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move |paths: &[PathBuf]| {
-                let path = path.clone().unwrap_or_else(|| paths[0].clone());
-                if once && paths.contains(&path) {
-                    once = false;
-                    std::fs::write(&swap, &donor).unwrap();
-                    std::fs::rename(&swap, &path).unwrap();
-                }
-            }))
-        });
-        let (_, swapped, status) = reach_build(&b, &options);
-        BEFORE_OPEN.with(|hook| *hook.borrow_mut() = None);
-        let fresh = reach_build(
-            &record_check(&source, &core, dir.path(), "fresh"),
-            &at("fresh"),
-        );
-        assert_eq!(fresh.2, Some(41), "{how}: fresh");
-        assert_eq!(status, Some(41), "{how}: the checked bytes were linked");
-        assert!(swapped == fresh.1, "{how}: a fresh store's executable");
-        let (_, again, status) = reach_build(&b, &options);
-        assert_eq!(status, Some(41), "{how}: next request");
-        assert!(
-            again == fresh.1,
-            "{how}: the next request's executable is a fresh store's"
-        );
-    }
 }
 
 /// Review 1012: builds on parallel threads of one process, each executed at

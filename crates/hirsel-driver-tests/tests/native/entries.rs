@@ -240,7 +240,7 @@ fn exercise(backend: Backend) {
         .iter()
         .find(|o| o.instance.definition.0.name == "add")
         .unwrap();
-    std::fs::write(&callee.path, b"bad object").unwrap();
+    callee.put_stored(b"bad object").unwrap();
     // The executable's key names the object by identity. A Cranelift
     // build reads a stored object only to link it, so the executable's
     // hit reads none and the next link checks each stored object it did

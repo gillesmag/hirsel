@@ -256,10 +256,11 @@ fn capture_reaches_no_revision_or_ordinary_key() {
     let objects = product.emit_reachable(&entry, &capture).unwrap();
     // The rewrite ran: an object calls the capture runtime, which none defines.
     let entered = objects.iter().any(|o| {
-        let bytes = std::fs::read(&o.path).unwrap();
-        object::File::parse(&bytes[..]).unwrap().symbols().any(|s| {
-            s.is_undefined() && s.name() == Ok(hirsel_core_ir::capture::ENTER)
-        })
+        let bytes = o.read();
+        object::File::parse(&bytes[..])
+            .unwrap()
+            .symbols()
+            .any(|s| s.is_undefined() && s.name() == Ok(hirsel_core_ir::capture::ENTER))
     });
     assert!(entered, "the capture build's objects were rewritten");
     let address = product

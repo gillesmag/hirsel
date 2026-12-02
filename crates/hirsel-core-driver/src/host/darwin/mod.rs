@@ -50,27 +50,11 @@ pub fn process_fd_count(pid: u32) -> Option<usize> {
 }
 
 #[cfg(test)]
-use std::{io, os::fd::RawFd, path::Path};
+use std::{io, path::Path};
 
 /// A Mac runs and verifies the arm64 Darwin images a test links.
 #[cfg(test)]
 pub(crate) const RUNS_DARWIN_IMAGES: bool = true;
-
-/// The paths this process holds open, one entry per descriptor that names one.
-#[cfg(test)]
-pub(crate) fn open_paths() -> Vec<PathBuf> {
-    let fds: Vec<RawFd> = std::fs::read_dir("/dev/fd")
-        .unwrap()
-        .filter_map(|fd| fd.unwrap().file_name().to_str()?.parse().ok())
-        .collect();
-    fds.into_iter()
-        // SAFETY: F_GETPATH only reads the descriptor; one closed since the
-        // listing (the listing's own) fails with EBADF.
-        .filter_map(|fd| {
-            hirsel_host_tools::fd_path(&unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }).ok()
-        })
-        .collect()
-}
 
 /// Process `pid`'s open descriptors, each as `<n> <kind>`, sorted; a socket
 /// reads `socket:`, as Linux names it.
