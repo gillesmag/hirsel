@@ -1,6 +1,6 @@
-use super::{Inner, empty_buffer, failed, request, sink};
+use super::{Inner, empty_buffer, request, sink};
 use hirsel_rt_host::provider::{CLOSE, OPEN, READ_AT, WRITE};
-use hirsel_rt_kernel::provider::{Buffer, IoError};
+use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
 use std::ptr;
 
 /// Owns a file from successful OPEN until CLOSE. The provider must remain
@@ -72,5 +72,15 @@ impl ProviderFile {
 impl Drop for ProviderFile {
     fn drop(&mut self) {
         let _ = self.close();
+    }
+}
+
+fn failed(o: &Outcome) -> Option<IoError> {
+    if o.status != 0 {
+        Some(IoError { tag: 5, code: 0 })
+    } else if o.error != IoError::OK {
+        Some(o.error)
+    } else {
+        None
     }
 }

@@ -26,6 +26,7 @@ mod pace;
 mod panic_trace;
 pub use pace::Cell;
 pub(crate) mod helper_replay;
+pub mod post_pass;
 mod reader;
 mod record_delivery;
 mod recorder;
@@ -419,15 +420,6 @@ unsafe fn sink(p: Inner, mut r: Request) -> Outcome {
             stop_static(b"TapePending");
         }
         (p.provider.deliver)(p.provider.state, &mut r, step.outcome)
-    }
-}
-fn failed(o: &Outcome) -> Option<IoError> {
-    if o.status != 0 {
-        Some(IoError { tag: 5, code: 0 })
-    } else if o.error != IoError::OK {
-        Some(o.error)
-    } else {
-        None
     }
 }
 impl Live {
