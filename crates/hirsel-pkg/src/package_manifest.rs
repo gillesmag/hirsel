@@ -165,6 +165,20 @@ pub struct Package {
     pub schemas: BTreeMap<String, DefPath>,
 }
 
+impl Package {
+    /// How the package source `file` (relative to the manifest, `/`-separated)
+    /// parses: a foreign module's file holds bodiless `pub fn` headers (FFI-2),
+    /// every other file is ordinary source.
+    pub fn source_mode(&self, file: &str) -> hirsel_core_syntax::ParseMode {
+        match self.sources.get(file) {
+            Some(module) if self.foreign.contains_key(module) => {
+                hirsel_core_syntax::ParseMode::Foreign
+            }
+            _ => hirsel_core_syntax::ParseMode::Source,
+        }
+    }
+}
+
 pub struct Workspace {
     pub dev: Option<Vec<(String, cfg::DevPlace)>>,
     /// Dev edge name to its routes, each a path prefix and the dev member it reaches.

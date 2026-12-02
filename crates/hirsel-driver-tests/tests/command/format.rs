@@ -1,4 +1,4 @@
-use super::{capture, hirsel};
+use super::{PackageLaw, capture, hirsel};
 use hirsel_driver_fixtures::request_inputs;
 
 #[test]
@@ -123,4 +123,42 @@ fn fmt_stdin_checks_exact_bytes_and_renders_refusals() {
     );
     assert_eq!((status, stdout.as_str()), (Some(1), ""));
     assert!(stderr.contains("<stdin>:2:22-23: LANG-1: "), "{stderr}");
+}
+
+/// Bug: `hirsel fmt DIR` parsed a package's foreign module as ordinary source and
+/// refused each bodiless `pub fn` with LANG-5 while `hirsel check` accepted the
+/// package (hirsel-lang/opus and hirsel-lang/miniaudio `native.hirsel`). Fmt reads
+/// every source in the mode its package manifest gives it, and its output for the
+/// foreign module is the hand-written canonical text: no body added or dropped.
+#[test]
+fn fmt_reads_a_foreign_module_as_check_does() {
+    let law = PackageLaw::new();
+    law.manifest(
+        "ffi",
+        "fixture.test/ffi",
+        "1.0.0",
+        "sources: [(\"api.hirsel\", \"api\"), (\"native.hirsel\", \"native\")], dependencies: [], foreign: Some([(\"native\", Native(symbols: \"aa_\", archives: []))]),",
+    );
+    law.write(
+        "ffi/api.hirsel",
+        "pub opaque type Api {}\npub fn ping(f: Foreign[Api]) -> u64 { native.ping(f) }\n",
+    );
+    law.write(
+        "ffi/native.hirsel",
+        "/// Opens the codec for `channels` channels.\npub fn open(f:Foreign[api.Api],channels:i32)->i32\n\n// Raw calls follow.\npub fn ping( f: Foreign[api.Api] ) -> u64\n\n/// Closes the codec.\n/// A second doc line.\npub fn close(f: Foreign[api.Api],handle:i32)\n",
+    );
+    let canonical = "/// Opens the codec for `channels` channels.\npub fn open(f: Foreign[api.Api], channels: i32) -> i32\n\n// Raw calls follow.\npub fn ping(f: Foreign[api.Api]) -> u64\n\n/// Closes the codec.\n/// A second doc line.\npub fn close(f: Foreign[api.Api], handle: i32)\n";
+    PackageLaw::pass(law.run(&["check", "ffi"]));
+    let (status, _, stderr) = law.tool(&["fmt", "--check", "ffi"]);
+    assert_eq!((status, stderr.as_str()), (Some(1), ""));
+    PackageLaw::pass(law.tool(&["fmt", "ffi"]));
+    assert_eq!(
+        std::fs::read_to_string(law.path("ffi/native.hirsel")).unwrap(),
+        canonical
+    );
+    assert_eq!(
+        law.tool(&["fmt", "--check", "ffi"]),
+        (Some(0), String::new(), String::new())
+    );
+    PackageLaw::pass(law.run(&["check", "ffi"]));
 }

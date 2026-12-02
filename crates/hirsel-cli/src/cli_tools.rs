@@ -1,15 +1,25 @@
 //! User formatting and explanations call the canonical syntax/spec libraries.
 use hirsel_core_driver::diagnostics::DiagnosticPaths;
 use hirsel_core_syntax::{
-    Diagnostic, FormatAction, ParseMode, ResourceRefusal, Symbols, format_paths, format_verified,
-    parse_bytes,
+    Diagnostic, FormatAction, ParseMode, ResourceRefusal, Symbols, format_sources, format_verified,
+    parse_bytes, source_inputs,
 };
+use hirsel_pkg::package_dir::MANIFEST;
+use hirsel_pkg::package_manifest::{Manifest, Package};
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub fn format(paths: &[(PathBuf, ParseMode)], action: FormatAction) -> io::Result<i32> {
     let diagnostic_paths = DiagnosticPaths::from_env(false)?;
-    let report = format_paths(paths, action)?;
+    let mut packages = BTreeMap::new();
+    let mut inputs = source_inputs(paths)?;
+    for (path, mode) in &mut inputs {
+        if *mode == ParseMode::Source {
+            *mode = package_source_mode(path, &mut packages)?;
+        }
+    }
+    let report = format_sources(inputs, action)?;
     if report.files.is_empty() {
         let paths: Vec<_> = paths
             .iter()
@@ -44,6 +54,41 @@ pub fn format(paths: &[(PathBuf, ParseMode)], action: FormatAction) -> io::Resul
                 || action == FormatAction::Check && !report.differing.is_empty(),
         )
     })
+}
+
+/// A source parses as its package reads it: the nearest enclosing manifest's
+/// package decides whether the file is a foreign module (`Package::source_mode`).
+/// A source outside any package, or under a workspace without a root package,
+/// is ordinary source.
+fn package_source_mode(
+    path: &Path,
+    packages: &mut BTreeMap<PathBuf, Option<Package>>,
+) -> io::Result<ParseMode> {
+    let path = std::path::absolute(path)?;
+    for dir in path.ancestors().skip(1) {
+        let manifest = dir.join(MANIFEST);
+        if !packages.contains_key(dir) {
+            if !manifest.is_file() {
+                continue;
+            }
+            let bytes = std::fs::read(&manifest)?;
+            let package = Manifest::parse(&bytes, &manifest)
+                .map_err(io::Error::other)?
+                .package;
+            packages.insert(dir.to_owned(), package);
+        }
+        let Some(package) = &packages[dir] else {
+            return Ok(ParseMode::Source);
+        };
+        let relative = path.strip_prefix(dir).map_err(io::Error::other)?;
+        let file = relative
+            .iter()
+            .map(|part| part.to_str())
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts.join("/"));
+        return Ok(file.map_or(ParseMode::Source, |file| package.source_mode(&file)));
+    }
+    Ok(ParseMode::Source)
 }
 
 pub fn format_stdin(action: FormatAction, mode: ParseMode) -> io::Result<i32> {

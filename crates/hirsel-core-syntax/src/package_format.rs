@@ -25,20 +25,22 @@ pub struct FormatReport {
     pub refused: Vec<FormatRefusal>,
 }
 
-/// Format every input, in deterministic path order. A file input is a source in
-/// its given mode. A directory input contributes every .hirsel source below it,
-/// recursively: file symlinks are sources; directory symlinks are not followed.
-/// Diagnostic fixtures are sources too: any exemptions belong to the caller.
-///
-/// Parse and prepare every input before writing any. Check never modifies a file.
-/// A parse/resource refusal returns a report and writes nothing. A read or
-/// equivalence failure returns Err before any write. Write-time I/O errors may
-/// leave earlier successfully written files.
-/// Repeated paths are formatted once; giving two modes for one path is invalid.
+/// Format every input, in deterministic path order: `format_sources` over
+/// `source_inputs(paths)`.
 pub fn format_paths(
     paths: &[(PathBuf, ParseMode)],
     action: FormatAction,
 ) -> io::Result<FormatReport> {
+    format_sources(source_inputs(paths)?, action)
+}
+
+/// The sources `paths` name, in path order. A file input is a source in its
+/// given mode. A directory input contributes every .hirsel source below it,
+/// recursively, in the directory's mode: file symlinks are sources; directory
+/// symlinks are not followed. Diagnostic fixtures are sources too: any
+/// exemptions belong to the caller. Repeated paths are one source; giving two
+/// modes for one path is invalid.
+pub fn source_inputs(paths: &[(PathBuf, ParseMode)]) -> io::Result<Vec<(PathBuf, ParseMode)>> {
     fn discover(
         root: &Path,
         mode: ParseMode,
@@ -74,6 +76,19 @@ pub fn format_paths(
         }
     }
     inputs.dedup_by(|a, b| a.0 == b.0);
+    Ok(inputs)
+}
+
+/// Format each source in its mode, in the given order.
+///
+/// Parse and prepare every input before writing any. Check never modifies a file.
+/// A parse/resource refusal returns a report and writes nothing. A read or
+/// equivalence failure returns Err before any write. Write-time I/O errors may
+/// leave earlier successfully written files.
+pub fn format_sources(
+    inputs: Vec<(PathBuf, ParseMode)>,
+    action: FormatAction,
+) -> io::Result<FormatReport> {
     let mut report = FormatReport::default();
     let mut prepared = vec![];
     let mut symbols = Symbols::default();
