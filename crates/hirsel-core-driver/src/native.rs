@@ -1127,10 +1127,18 @@ fn link_objects(
     let objects = ObjectProduct::link_inputs(objects);
     let objects = objects.as_slice();
     let store = Store::cas(&options.cas)?;
+    let expected_link = recipe.identity;
+    let assembling = assembly.is_some();
+    let recapture = || link::recapture_checked(options, expected_link, closed_image, assembling);
     // A development slab script depends on its host. A recipe assembly
     // carries its runtime and launches from its retained executable alone.
-    let slab = match assembly.is_none() && slab::runs(options, entry_plan, link_archives) {
-        true => slab::host(&store, options, toolchain, &recipe)?,
+    let slab = match !assembling && slab::runs(options, entry_plan, link_archives) {
+        true => match slab::host(&store, options, toolchain, &recipe) {
+            Err(_) if !crate::tool_inputs::missing_recipe_inputs(&recipe).is_empty() => {
+                slab::host(&store, options, toolchain, &recapture()?)?
+            }
+            result => result?,
+        },
         false => None,
     };
     // The executable key includes the mode-specific lld options.
@@ -1272,36 +1280,6 @@ fn link_objects(
         };
         let debug_rows = || rows.iter().map(|d| &**d);
         let bind_error = |error| NativeStop::Link(format!("native debug binding: {error}"));
-        let expected_link = recipe.identity;
-        let recapture = || {
-            let recipe = crate::tool_inputs::recapture_link_recipe(&options.link, &options.target)
-                .map_err(|error| NativeStop::Link(format!("direct link refused: {error}")))?;
-            if recipe.identity != expected_link {
-                let reason = if assembly.is_some() {
-                    "link inputs changed during recipe assembly".into()
-                } else {
-                    "link inputs changed during native build".into()
-                };
-                return Err(NativeStop::Link(reason));
-            }
-            if closed_image && !recipe.uses_hirsel_launcher(&options.link) {
-                return Err(NativeStop::Link(
-                    "direct link refused: process entry inputs changed".into(),
-                ));
-            }
-            let missing = crate::tool_inputs::missing_recipe_inputs(&recipe);
-            if !missing.is_empty() {
-                return Err(NativeStop::Link(format!(
-                    "direct link refused: missing recipe inputs: {}",
-                    missing
-                        .iter()
-                        .map(|path| path.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )));
-            }
-            Ok(recipe)
-        };
         let recipe = if crate::tool_inputs::missing_recipe_inputs(&recipe).is_empty() {
             recipe
         } else {

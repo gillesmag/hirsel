@@ -848,6 +848,9 @@ fn is_c_source(path: &str) -> bool {
 
 pub(crate) fn missing_recipe_inputs(recipe: &LinkRecipe) -> Vec<PathBuf> {
     let mut missing = Vec::new();
+    if !recipe.linker.path.is_file() {
+        missing.push(recipe.linker.path.clone());
+    }
     let mut expects_path = false;
     let mut skips_path = false;
     for arg in &recipe.args {

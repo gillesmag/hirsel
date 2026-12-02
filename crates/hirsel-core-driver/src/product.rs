@@ -800,13 +800,20 @@ mod tests {
         let answer = DefPath::from_full("core@1/core/answer").unwrap();
         // A valid image from a different source revision in this cache location
         // is also a miss, even if its compiler and record digests are valid.
-        for file in std::fs::read_dir(changed.image.store_root()).unwrap() {
-            let file = file.unwrap();
-            if file.path().is_file() {
-                std::fs::copy(file.path(), first.image.store_root().join(file.file_name()))
-                    .unwrap();
-            }
-        }
+        let (original_path, original_identity) = (first.image.store_root(), first.image.identity);
+        drop((first, warm, wrong, rebuilt));
+        std::fs::remove_dir_all(&original_path).unwrap();
+        let copied = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(changed.image.store_root())
+            .arg(&original_path)
+            .status()
+            .unwrap();
+        assert!(copied.success(), "{copied}");
+        let moved = CoreImage::open(hirsel_compiler_id::IDENTITY, &original_path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(moved.identity, changed.image.identity);
         let original = library(
             "pub fn identity[T](take x: T) -> T { x }\npub fn answer() -> u64 { 7 }\n",
             dir.path(),
@@ -819,7 +826,7 @@ mod tests {
         )
         .unwrap();
         assert!(repaired.rebuilt);
-        assert_eq!(repaired.image.identity, first.image.identity);
+        assert_eq!(repaired.image.identity, original_identity);
         let body = changed.image.demand(&answer).unwrap();
         assert_eq!(
             hirsel_core_eval::run(
@@ -917,19 +924,16 @@ mod tests {
             .push(PackageProduct::bundled_manifest(
                 &source_root.join("core/core"),
             ));
-        request.inputs.packages.push(PackageManifest {
-            namespace: None,
-            package: package("std"),
-            dependencies: vec![package("core")],
-            sources: vec![ModuleSource {
-                foreign: None,
-                captured: None,
-                file: std_file,
-                modules: vec!["std_only".into()],
-                signatures: true,
-            }],
-            toolchain: false,
+        let mut std = PackageProduct::bundled_std_manifest(&source_root.join("core/std"));
+        std.toolchain = false;
+        std.sources.push(ModuleSource {
+            foreign: None,
+            captured: None,
+            file: std_file,
+            modules: vec!["std_only".into()],
+            signatures: true,
         });
+        request.inputs.packages.push(std);
         request.inputs.packages[0].dependencies = vec![package("core"), package("std")];
         let custom = Driver::new(hirsel_compiler_id::IDENTITY)
             .check_with_product(request, dir.path(), &mut Meter::new(false))
@@ -956,43 +960,7 @@ mod tests {
 mod agreement;
 
 #[cfg(test)]
-mod open_tests {
-    use super::*;
-    #[test]
-    fn open_reads_only_the_fixed_root_and_not_the_package_index() {
-        let dir = tempfile::tempdir().unwrap();
-        let product = PackageProduct::bundled(
-            hirsel_compiler_id::IDENTITY,
-            dir.path(),
-            &mut Meter::new(false),
-        )
-        .unwrap();
-        let root_path = product.image.store_root();
-        let root: crate::image::ImageRoot = decode(
-            &product
-                .image
-                .store
-                .get(product.image.identity)
-                .unwrap()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(encode(&root).unwrap().len(), 160);
-        assert!(
-            product
-                .image
-                .store
-                .damage(crate::store::kind::RECORD, root.directory, |b| *b =
-                    b"damaged unused directory".to_vec())
-        );
-        let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &root_path)
-            .unwrap()
-            .unwrap();
-        assert_eq!(opened.decoded_files(), 0);
-        assert_eq!(opened.decoded_bodies(), 0);
-        assert!(opened.directory().is_err());
-    }
-}
+mod open_tests;
 
 #[cfg(test)]
 mod indexed_tests;

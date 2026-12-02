@@ -218,7 +218,7 @@ fn refused_body_is_published_and_unreached_demand_is_explicit() {
 }
 /// The root a store publishes.
 fn published(store: &Path) -> ContentHash {
-    Store::new(store)
+    Store::cas(store)
         .unwrap()
         .selection(check_index::SELECTION)
         .unwrap()
@@ -360,7 +360,7 @@ fn damaged_disk_results_recompute() {
     let first = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
-    let store = Store::new(&dir.path().join("store")).unwrap();
+    let store = Store::cas(&dir.path().join("store")).unwrap();
     // The body record is the result; its key pointer would answer a damaged
     // index root alone.
     let index = check_index::ProgramIndex::open(&store).unwrap();
@@ -1316,10 +1316,9 @@ fn copied_indexed_image_reads_its_live_store() {
 fn prog4_source_std_excludes_contract_directory() {
     let dir = tempfile::tempdir().unwrap();
     let libraries = dir.path().join("libraries");
-    let core = libraries.join("core");
     let std = libraries.join("std");
     let app = dir.path().join("app");
-    std::fs::create_dir_all(&core).unwrap();
+    std::fs::create_dir_all(libraries.join("core")).unwrap();
     std::fs::create_dir_all(std.join("tests")).unwrap();
     std::fs::create_dir_all(app.join("tests")).unwrap();
     std::fs::write(
@@ -1327,10 +1326,11 @@ fn prog4_source_std_excludes_contract_directory() {
         "@test\nfn local() -> Result[(), ()] { Ok(()) }\n",
     )
     .unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for source in PackageProduct::bundled_manifest(&root.join("core/core")).sources {
-        std::fs::copy(&source.file, core.join(source.file.file_name().unwrap())).unwrap();
-    }
+    std::fs::write(
+        libraries.join("core/core.hirsel"),
+        "pub type Result[T, E] = Ok(T) | Error(E)\n",
+    )
+    .unwrap();
     let library = std.join("probe.hirsel");
     std::fs::write(&library, "pub fn answer() -> u64 { 7 }\n").unwrap();
     std::fs::write(
@@ -1632,7 +1632,7 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
                 &mut Meter::new(false),
             )
             .unwrap();
-        let store = Store::new(&path).unwrap();
+        let store = Store::cas(&path).unwrap();
         let index = check_index::ProgramIndex::open(&store).unwrap();
         let body = |p: &DefPath| index.live(p).unwrap().1;
         let pointer = |p: &DefPath| check_index::key_pointer(p, index.live(p).unwrap().0).unwrap();
@@ -1767,9 +1767,9 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
         );
         // Key pointers answer a damaged index, so the repair is the index
         // itself: it reads back every row of the fresh publication.
-        let repaired = check_index::ProgramIndex::open(&Store::new(&path).unwrap()).unwrap();
+        let repaired = check_index::ProgramIndex::open(&Store::cas(&path).unwrap()).unwrap();
         let fresh_index =
-            check_index::ProgramIndex::open(&Store::new(&fresh_dir.path().join("store")).unwrap())
+            check_index::ProgramIndex::open(&Store::cas(&fresh_dir.path().join("store")).unwrap())
                 .unwrap();
         let rows = |index: &check_index::ProgramIndex| {
             let mut rows: Vec<_> = index.rows().map(|(p, r)| (p.clone(), *r)).collect();
@@ -2098,99 +2098,7 @@ fn resolution_edges_rebuild_like_fresh() {
     }
 }
 
-/// Reuse keys include the codec makers selected during lowering and the implicit
-/// codec hooks on closed rows. After an edit, the cached check must match a fresh one.
-#[test]
-fn program_inputs_rebuild_bodies_like_fresh() {
-    const CODEC: &str = "fn c() -> std.codec.Codec[u64] { std.codec.of() }\n";
-    const LIST: &str = "fn l(take xs: List[u64]) -> List[u64] { xs }\n";
-    const TUPLE: &str = "fn pair() -> (u64, u64) { (1u64, 2u64) }\n";
-    let libraries = tempfile::tempdir().unwrap();
-    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
-    let without = |maker: &str| {
-        let copy = libraries.path().join(maker);
-        copy_libraries(&shipped, &copy, &|text| {
-            // Keep explicit calls bound while removing the implicit lookup name.
-            let renamed = format!("{maker}_renamed");
-            let text = text
-                .replace(&format!("fn {maker}["), &format!("fn {renamed}["))
-                .replace(&format!("{maker}("), &format!("{renamed}("));
-            if maker == "of_list" {
-                // Give the simulation trace its List[A] codec explicitly.
-                text.replace(
-                    "codec.of() : codec.Codec[List[A]]",
-                    "codec.of_list_renamed() : codec.Codec[List[A]]",
-                )
-            } else {
-                text
-            }
-        });
-        copy
-    };
-    let renamed = without("of_u64");
-    let no_list = without("of_list");
-    let no_schema = without("schema_of");
-    let cases = [
-        ("std's u64 maker leaves", CODEC, &shipped, &renamed, false),
-        ("std's u64 maker returns", CODEC, &renamed, &shipped, true),
-        ("std's List maker leaves", LIST, &shipped, &no_list, true),
-        ("std's List maker returns", LIST, &no_list, &shipped, true),
-        (
-            "a tuple's implicit schema protocol leaves",
-            TUPLE,
-            &shipped,
-            &no_schema,
-            false,
-        ),
-        (
-            "a tuple's implicit schema protocol returns",
-            TUPLE,
-            &no_schema,
-            &shipped,
-            true,
-        ),
-    ];
-    for (case, source, base, edit, accepted) in cases {
-        let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("app");
-        std::fs::create_dir(&app).unwrap();
-        let check = |root: &Path, store: &str| {
-            std::fs::write(app.join("main.hirsel"), source).unwrap();
-            let mut request = CheckRequest::program(&app, root, &dir.path().join(store)).unwrap();
-            request.entry = None;
-            Driver::new(hirsel_compiler_id::IDENTITY)
-                .check(request, &mut Meter::new(false))
-                .unwrap()
-        };
-        check(base, "incremental");
-        let built = check(edit, "incremental");
-        let fresh = check(edit, "fresh");
-        assert_eq!(
-            fresh.accepted() && fresh.incomplete.is_empty(),
-            accepted,
-            "{case}: the fresh check: {:?} {:?}",
-            fresh.diagnostics,
-            fresh.incomplete
-        );
-        assert_eq!(
-            encode(&built.diagnostics).unwrap(),
-            encode(&fresh.diagnostics).unwrap(),
-            "{case}: diagnostics"
-        );
-        assert_eq!(
-            encode(&built.incomplete).unwrap(),
-            encode(&fresh.incomplete).unwrap(),
-            "{case}: incomplete"
-        );
-        let records = |p: &CheckProduct| -> BTreeMap<DefPath, ContentHash> {
-            p.definitions
-                .iter()
-                .map(|(k, d)| (k.clone(), d.record))
-                .collect()
-        };
-        assert_eq!(records(&built), records(&fresh), "{case}: products");
-    }
-}
+include!("program_inputs_law.rs");
 
 /// Copies `shipped`'s `core` and `std` trees to `copy`, each source text through `edit`.
 fn copy_libraries(shipped: &Path, copy: &Path, edit: &dyn Fn(String) -> String) {
@@ -2597,13 +2505,13 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
         // The publication is the fresh one, root and all: a path the edit
         // took away has no row.
         let rows = |store: &Path| {
-            let index = check_index::ProgramIndex::open(&Store::new(store).unwrap()).unwrap();
+            let index = check_index::ProgramIndex::open(&Store::cas(store).unwrap()).unwrap();
             let rows: BTreeMap<DefPath, check_index::Row> =
                 index.rows().map(|(p, r)| (p.clone(), *r)).collect();
             (rows, index.root)
         };
         let files = |store: &Path| {
-            check_index::ProgramIndex::open(&Store::new(store).unwrap())
+            check_index::ProgramIndex::open(&Store::cas(store).unwrap())
                 .unwrap()
                 .files()
         };
@@ -2659,7 +2567,7 @@ fn growth_calls_are_cold_and_len_reads_ranged_in_emitted_ir() {
     let keys = reached.instances.as_ref().unwrap();
     for (definition, types) in [
         ("core@1/deque/push_back", vec!["u64"]),
-        ("std@1/io/write", vec![]),
+        ("std@1/io/write_bytes", vec![]),
     ] {
         let key = reached
             .materialized

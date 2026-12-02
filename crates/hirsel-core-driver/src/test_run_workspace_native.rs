@@ -400,12 +400,18 @@ fn package_foreign_roots_and_decoder_domain() {
     .concat();
     let std_pin = [b"\x01\x03std\x03std\x01\x01".as_slice(), x.as_slice()].concat();
     law.app("app", &format!("dependencies: [(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"jx.hpkg\"), authority: []))],"));
+    let charge = b"\x09charge-v1";
+    let start = content
+        .windows(charge.len())
+        .position(|window| window == charge)
+        .unwrap()
+        + charge.len();
+    assert_eq!(content[start], 0, "jx's no-bindings byte");
     for (bindings, refusal) in [
         (twice, "bindings of fixture.test/util@1 differ"),
         (std_pin, "bad binding std = std@1"),
     ] {
-        assert_eq!(content[33], 0, "jx's no-bindings byte");
-        let bytes = [&content[..33], &bindings, &content[34..]].concat();
+        let bytes = [&content[..start], &bindings, &content[start + 1..]].concat();
         law.write("app/jx.hpkg", package_bundle(&[&bytes]));
         PackageLaw::refuse(
             law.run(&["check", "app"]),

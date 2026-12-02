@@ -103,7 +103,7 @@ fn darwin_archive_admits_and_links_against_the_kit() {
         absent: vec![],
         directories: vec![],
         binaries: vec![stub],
-        system: Default::default(),
+        system: crate::tool_inputs::SystemInputs::for_target(target),
         system_files: Default::default(),
         identity: ContentHash::of_bytes(b"recipe"),
     };

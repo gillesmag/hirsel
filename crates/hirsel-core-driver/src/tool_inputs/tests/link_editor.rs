@@ -93,7 +93,7 @@ fn multicall_editor_links_cold_and_warm_recipes() {
             Arch::X86_64 => object::Architecture::X86_64,
             Arch::Aarch64 => object::Architecture::Aarch64,
         };
-        let link = |recipe: &LinkRecipe, output: &Path| {
+        let link = |recipe: &LinkRecipe, output: &Path, runtime: Option<&Path>| {
             let mut input = object.clone();
             if elf {
                 let member = std::fs::read(&object).unwrap().into();
@@ -108,8 +108,10 @@ fn multicall_editor_links_cold_and_warm_recipes() {
                 input = output.with_extension("o");
                 std::fs::write(&input, bytes).unwrap();
             }
-            crate::native::direct_link(recipe, &[input], None, output, false, false, false)
-                .unwrap();
+            let inputs: Vec<_> = std::iter::once(input)
+                .chain(runtime.map(Path::to_owned))
+                .collect();
+            crate::native::direct_link(recipe, &inputs, None, output, false, false, false).unwrap();
             let bytes = std::fs::read(output).unwrap();
             let image = object::File::parse(bytes.as_slice()).unwrap();
             assert_eq!(image.format(), expected_format);
@@ -178,9 +180,9 @@ fn multicall_editor_links_cold_and_warm_recipes() {
             let search = std::env::join_paths([&search_dir]).unwrap();
             let capture = || capture_link_recipe(&cc, triple, false, &search).unwrap();
             let cold = capture();
-            link(&cold, &dir.join("cold"));
+            link(&cold, &dir.join("cold"), None);
             let warm = capture();
-            link(&warm, &dir.join("warm"));
+            link(&warm, &dir.join("warm"), None);
             assert_eq!(cold.identity, warm.identity);
             assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
             if route == "path" && alias && elf {
@@ -216,17 +218,30 @@ fn multicall_editor_links_cold_and_warm_recipes() {
                 symlink(&replacement, &selected).unwrap();
                 let changed = capture();
                 assert_ne!(changed.identity, warm.identity);
-                link(&changed, &dir.join("changed"));
+                link(&changed, &dir.join("changed"), None);
                 symlink(&lld, cc.with_file_name(editor)).unwrap();
                 let adjacent = capture();
                 assert_eq!(adjacent.identity, cold.identity);
-                link(&adjacent, &dir.join("now-adjacent"));
+                link(&adjacent, &dir.join("now-adjacent"), None);
             }
         }
 
         let prefix = target_root.join("install");
         let recipe =
             install_recipe(&kit, &std::fs::read(&lld).unwrap(), &llvm, triple, &prefix).unwrap();
+        // The installed static Linux recipe gets compiler builtins from the runtime.
+        let installed_runtime = match target {
+            Target::X86_64Linux => Some("HIRSEL_CORE_RT_ARCHIVE"),
+            Target::Aarch64Linux => Some("HIRSEL_LINK_TEST_AARCH64_RUNTIME"),
+            Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => None,
+        }
+        .map(|input| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(std::env::var_os(input).unwrap())
+                .canonicalize()
+                .unwrap()
+        });
         let installed_linker = prefix.join(INSTALLED_LINKER);
         for alias in [false, true] {
             if alias {
@@ -241,8 +256,8 @@ fn multicall_editor_links_cold_and_warm_recipes() {
                 .unwrap()
                 .1;
             assert_eq!(before.identity, after.identity);
-            link(&before, &prefix.join("cold"));
-            link(&after, &prefix.join("warm"));
+            link(&before, &prefix.join("cold"), installed_runtime.as_deref());
+            link(&after, &prefix.join("warm"), installed_runtime.as_deref());
         }
         let other = match format {
             ObjectFormat::Elf => Target::Aarch64Darwin,

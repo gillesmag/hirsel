@@ -26,7 +26,7 @@ fn product_pack_paths_and_bytes_are_reproducible() {
         store.commit().unwrap();
         drop(store);
 
-        let reader = Store::flat_reader(&root);
+        let reader = Store::cas_artifact(&root).unwrap();
         assert_eq!(
             reader.get(keys[0]).unwrap().as_deref(),
             Some(&b"local value"[..])

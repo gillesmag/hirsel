@@ -96,6 +96,43 @@ pub(crate) fn command(command: &mut Command) -> Result<Vec<u8>, NativeStop> {
     Ok(result.stdout)
 }
 
+/// Recapture a vanished link input only if the resulting recipe names the
+/// same link frame and remains eligible for closed process entry.
+pub(super) fn recapture_checked(
+    options: &NativeOptions,
+    expected_link: ContentHash,
+    closed_image: bool,
+    assembling: bool,
+) -> Result<crate::tool_inputs::LinkRecipe, NativeStop> {
+    let recipe = crate::tool_inputs::recapture_link_recipe(&options.link, &options.target)
+        .map_err(|error| NativeStop::Link(format!("direct link refused: {error}")))?;
+    if recipe.identity != expected_link {
+        let reason = if assembling {
+            "link inputs changed during recipe assembly".into()
+        } else {
+            "link inputs changed during native build".into()
+        };
+        return Err(NativeStop::Link(reason));
+    }
+    if closed_image && !recipe.uses_hirsel_launcher(&options.link) {
+        return Err(NativeStop::Link(
+            "direct link refused: process entry inputs changed".into(),
+        ));
+    }
+    let missing = crate::tool_inputs::missing_recipe_inputs(&recipe);
+    if !missing.is_empty() {
+        return Err(NativeStop::Link(format!(
+            "direct link refused: missing recipe inputs: {}",
+            missing
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+    Ok(recipe)
+}
+
 /// The build a recording and its replay share: the executable key without
 /// the entry plan, whose launch policy (grants, directories, replay plan) is
 /// the only difference between the two links of one build. The image objects

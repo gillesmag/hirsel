@@ -515,6 +515,7 @@ fn development_link_recapture_preserves_the_observed_recipe() {
         for changed in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let mut options = native_options(Backend::Cranelift, dir.path());
+            options.standalone = after_check;
             let bin = dir.path().join("bin");
             std::fs::create_dir(&bin).unwrap();
             let linker = hirsel_native_link::link_closure::editor_name(
