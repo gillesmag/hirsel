@@ -918,10 +918,9 @@ fn restored_bucket_image(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: T
     deploy_result(close(take writer))?
     let (_, take manifest) = deploy_result(read_page_manifest_file(work))?
     let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 37305, "image-child/"))?
-    let due = std.object.deadline_after_ms(dst, DF_OP_MS)
     deploy_result(restore_emit_bucket(mut dst, work, child.child, option.unwrap(manifest.origin),
         RestoreRelease(activation: child.point.activation, binding: child.point.binding), "bucket",
-        r, due))?
+        r, DF_OP_MS))?
     let mut opts = exit_open_opts(false, 1)
     opts.expect = Some(child.child)
     let mut db = match open_authority_funded(tasks, object_authority(take dst, "bucket", DF_OP_MS),

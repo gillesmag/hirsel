@@ -838,6 +838,7 @@ pkg_v1.Package(
             ("store@1/store/test_restore_parallel_corrupted_last", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_restore_parallel_cancelled", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_archive_walk_outlasts_op_ms", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/test_archive_bucket_walk_outlasts_op_ms", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la5_backup_fresh_child", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la11_tiered_bucket_above_resident_limit", TestRun(root_limit: Some(1342177280))),
             ("store@1/store/test_restored_bucket_follower", TestRun(root_limit: Some(1073741824))),

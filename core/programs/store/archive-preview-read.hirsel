@@ -142,7 +142,8 @@ pub fn preview_open(reader: std.object.Opener, child: types.StoreKey,
             return Error(format.disk_fault("archive-index", 0, Order))
         }
         let key = format.archive_key(parent, inc, format.archive_index_rel(ref.ordinal, ref.digest))
-        let raw = preview_range(reader, parent, inc, hold, key, ref.len, 0, ref.len, due)?
+        let reading = std.object.opener_deadline_ms(reader, op_ms)
+        let raw = preview_range(reader, parent, inc, hold, key, ref.len, 0, ref.len, reading)?
         let page = format.decode_archive_index(key, parent, ref, raw)?
         if raw[29u64] != b.source_kind {
             return Error(format.disk_fault(key, 29, Header))

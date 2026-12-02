@@ -36,9 +36,8 @@ fn mount_preview_bucket_selected(tasks: Tasks, archive: PreviewArchive, hold: Pr
     deploy_result(restore_disjoint(target, StampedBackup(scratch), names))?
     let origin = deploy_result(preview_origin(hold, point, attempt))?
     let source = deploy_result(preview_source(archive.reader, hold.record.child, origin, op_ms))?
-    let due = std.object.deadline_after_ms(dst, op_ms)
     if let Some((found, _)) = deploy_result(restore_bucket_published(mut dst, origin, false,
-        due))? {
+        op_ms))? {
         if store_key_to_rep(found) != hold.record.child {
             return Error(Store(Foreign))
         }
@@ -49,7 +48,7 @@ fn mount_preview_bucket_selected(tasks: Tasks, archive: PreviewArchive, hold: Pr
     let work = scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch,
         mut prefix))))?
     let answer_out = preview_bucket_stage(tasks, archive.reader, source, hold, point, mut dst,
-        level_name, work, attempt, origin, c, r, options, op_ms, due)
+        level_name, work, attempt, origin, c, r, options, op_ms)
     scratch_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch, prefix))))?
     take answer_out
 }
@@ -57,7 +56,7 @@ fn mount_preview_bucket_selected(tasks: Tasks, archive: PreviewArchive, hold: Pr
 fn preview_bucket_stage(tasks: Tasks, archive: std.object.Opener, source: pager.PreviewRead,
     hold: PreviewHold, point: RestorePoint, mut dst: std.object.Client, level_name: String,
     work: Dir, attempt: Inline[u8, 16], origin: manifest.RestoreOrigin, c: Clock, r: Random,
-    options: RestoreFunding, op_ms: u64, due: u64) -> Result[Restored, DeployError] waits {
+    options: RestoreFunding, op_ms: u64) -> Result[Restored, DeployError] waits {
     scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(work, "child"))))?
     let foundation = scratch_result(failure_result_from_rep(manifest.disk_io(host.open_dir(work,
         "child"))))?
@@ -71,11 +70,12 @@ fn preview_bucket_stage(tasks: Tasks, archive: std.object.Opener, source: pager.
         Error(take e) => return Error(Store(take e)),
     }
     deploy_result(failure_result_from_rep(pager.preview_recheck(source)))?
-    let (child, _) = deploy_result(reserve_bucket_child(mut dst, origin, false, r, due, Some(
+    let (child, _) = deploy_result(reserve_bucket_child(mut dst, origin, false, r, op_ms, Some(
         hold.record.child)))?
     deploy_result(emit_bucket_foundation(mut dst, foundation, child, origin, RestoreRelease(
-        activation: point.activation, binding: point.binding), level_name, r, due, Some(
+        activation: point.activation, binding: point.binding), level_name, r, op_ms, Some(
         view source)))?
+    let due = std.object.deadline_after_ms(dst, op_ms)
     let _ = std.object.erase(mut dst, RESTORE_RESERVATION, due)
     Ok(Restored(child, point, attempt))
 }

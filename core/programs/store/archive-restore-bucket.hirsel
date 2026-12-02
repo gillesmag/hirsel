@@ -31,7 +31,7 @@ fn restore_disjoint(dest: std.object.Bucket, source: RestoreSource, names: Resto
 
 // Says whether the destination holds a warm hint, which is advice and never
 // a reason to refuse (§13.2).
-fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], due: u64) -> Result[bool,
+fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], op_ms: u64) -> Result[bool,
     Error] waits {
     let mut hinted = false
     let mut batch: List[std.object.Entry] = list.with_capacity(std.object.LIST_PAGE_MAX)
@@ -39,6 +39,7 @@ fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], due: u6
     // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut batch)
+        let due = std.object.deadline_after_ms(dst, op_ms)
         let page = std.object.list(mut dst, mut batch, "", after, due) ?=> Remote
         let mut name = string.new()
         for member in batch {
@@ -65,20 +66,22 @@ fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], due: u6
 const RESTORE_RESERVATION: String = "restore-reservation"
 
 fn restore_bucket_reservation(mut dst: std.object.Client, origin: manifest.RestoreOrigin,
-    exact_retry: bool, r: Random, due: u64) -> Result[(StoreId, manifest.RestoreOrigin),
+    exact_retry: bool, r: Random, op_ms: u64) -> Result[(StoreId, manifest.RestoreOrigin),
     Error] waits {
-    reserve_bucket_child(mut dst, origin, exact_retry, r, due, None)
+    reserve_bucket_child(mut dst, origin, exact_retry, r, op_ms, None)
 }
 
 fn reserve_bucket_child(mut dst: std.object.Client, origin: manifest.RestoreOrigin,
-    exact_retry: bool, r: Random, due: u64, expected: Option[types.StoreKey]) -> Result[(StoreId,
+    exact_retry: bool, r: Random, op_ms: u64, expected: Option[types.StoreKey]) -> Result[(StoreId,
     manifest.RestoreOrigin), Error] waits {
     let mut raw: Bytes = list.with_capacity(4096)
-    match history.history_fetch(mut dst, RESTORE_RESERVATION, mut raw, due) {
+    let fetching = std.object.deadline_after_ms(dst, op_ms)
+    match history.history_fetch(mut dst, RESTORE_RESERVATION, mut raw, fetching) {
         Ok(_) => (),
         Error(Remote(NotFound)) => {
             // A hint left by an earlier Place names packs the child never has.
-            if restore_check_keys(mut dst, map.new(), due)? {
+            if restore_check_keys(mut dst, map.new(), op_ms)? {
+                let due = std.object.deadline_after_ms(dst, op_ms)
                 let _ = std.object.erase(mut dst, pager.WARM_KEY, due)
             }
             let child = match expected {
@@ -91,15 +94,17 @@ fn reserve_bucket_child(mut dst: std.object.Client, origin: manifest.RestoreOrig
             let mut fence = manifest.page_manifest_empty(types.named_limits(None), 0)
             fence.origin = Some(origin)
             let data = failure_result_from_rep(manifest.disk_page_manifest_bytes(child, fence))?
+            let storing = std.object.deadline_after_ms(dst, op_ms)
             let (result_put, _) = std.object.store_if_retry(mut dst, RESTORE_RESERVATION, Absent,
-                take data, due)
+                take data, storing)
             match take result_put {
                 Ok(_) => (),
                 Error(Uncertain(_)) => (),
                 Error(take problem) => return Error(Remote(take problem)),
             }
+            let rereading = std.object.deadline_after_ms(dst, op_ms)
             let _ = failure_result_from_rep(history.history_fetch(mut dst, RESTORE_RESERVATION,
-                mut raw, due))?
+                mut raw, rereading))?
         },
         Error(take other) => return Error(failure_from_rep(take other)),
     }
@@ -115,9 +120,11 @@ fn reserve_bucket_child(mut dst: std.object.Client, origin: manifest.RestoreOrig
 }
 
 fn restore_bucket_published(mut dst: std.object.Client, origin: manifest.RestoreOrigin,
-    exact_retry: bool, due: u64) -> Result[Option[(StoreId, manifest.RestoreOrigin)], Error] waits {
+    exact_retry: bool, op_ms: u64) -> Result[Option[(StoreId, manifest.RestoreOrigin)],
+    Error] waits {
     let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
-    match history.history_fetch_head(mut dst, mut body, due) {
+    let fetching = std.object.deadline_after_ms(dst, op_ms)
+    match history.history_fetch_head(mut dst, mut body, fetching) {
         Ok(_) => (),
         Error(NotFound) => return Ok(None),
         Error(take e) => return Error(Remote(take e)),
@@ -125,9 +132,12 @@ fn restore_bucket_published(mut dst: std.object.Client, origin: manifest.Restore
     let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(body))?
     failure_result_from_rep(history.history_check_namespace(capture, dst))?
     let head = capture.head
-    let (take mark, _) = failure_result_from_rep(history.history_checkpoint(mut dst, head, due))?
+    let marking = std.object.deadline_after_ms(dst, op_ms)
+    let (take mark, _) = failure_result_from_rep(history.history_checkpoint(mut dst, head,
+        marking))?
+    let reading = std.object.deadline_after_ms(dst, op_ms)
     let m = failure_result_from_rep(history.history_read_manifest(mut dst, head.store, mark,
-        head.checkpoint.seq, due))?
+        head.checkpoint.seq, reading))?
     let Some(saved) = m.origin else {
         return Error(Exists("head"))
     }
@@ -139,13 +149,13 @@ fn restore_bucket_published(mut dst: std.object.Client, origin: manifest.Restore
 
 fn restore_emit_bucket(mut dst: std.object.Client, d: Dir, child: StoreId,
     origin: manifest.RestoreOrigin, release: RestoreRelease, level_name: String, r: Random,
-    due: u64) -> Result[(), Error] waits {
-    emit_bucket_foundation(mut dst, d, child, origin, release, level_name, r, due, None)
+    op_ms: u64) -> Result[(), Error] waits {
+    emit_bucket_foundation(mut dst, d, child, origin, release, level_name, r, op_ms, None)
 }
 
 fn emit_bucket_foundation(mut dst: std.object.Client, d: Dir, child: StoreId,
     origin: manifest.RestoreOrigin, release: RestoreRelease, level_name: String, r: Random,
-    due: u64, preview: Option[View[pager.PreviewRead]]) -> Result[(), Error] waits {
+    op_ms: u64, preview: Option[View[pager.PreviewRead]]) -> Result[(), Error] waits {
     let (owner, take selected) = read_page_manifest_file(d)?
     let mut m = take selected
     if owner != child || !restore_same_origin(m, origin) {
@@ -159,20 +169,22 @@ fn emit_bucket_foundation(mut dst: std.object.Client, d: Dir, child: StoreId,
     let packs = failure_result_from_rep(manifest.validate_receipt_packs(d, id, "MANIFEST", m))?
     failure_result_from_rep(types.capacity(list.try_reserve(mut refs, list.len(packs))))?
     for seq in packs {
-        let item = restore_upload_pack(mut dst, d, id, seq, due)?
+        let item = restore_upload_pack(mut dst, d, id, seq, op_ms)?
         expiry_hold(mut held, failure_result_from_rep(history.history_read_key("p-", item))?)?
         list.push(mut refs, item)
     }
+    let locating = std.object.deadline_after_ms(dst, op_ms)
     let root = failure_result_from_rep(history.history_make_locator(mut dst, id, 1, 1, 1, take refs,
-        mut workspace, due))?
+        mut workspace, locating))?
     // The staging Directory may have cut after suffix replay. The first
     // Bucket MARK owns these roots at its own checkpoint coordinates.
     m.generation = 1
     m.first_live = 1
     m.prev_first = 1
     m.main_transition = false
+    let manifesting = std.object.deadline_after_ms(dst, op_ms)
     let mref = failure_result_from_rep(history.history_create_manifest(mut dst, id, 1, 1, m,
-        mut workspace, due))?
+        mut workspace, manifesting))?
     let ctx = format.DiskContext(store: id, role: 2, seq: 1)
     let pred = pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0)
     let act = history.HistoryActivation(number: release.activation, binding: release.binding)
@@ -183,30 +195,37 @@ fn emit_bucket_foundation(mut dst: std.object.Client, d: Dir, child: StoreId,
     let base = failure_result_from_rep(history.history_checkpoint_packet(mut workspace.packet, ctx,
         1, 1, pred, mref, history.HistoryRetention(floor: 1, earlier: list.new()), root, act))?
     let ekey = failure_result_from_rep(history.history_read_key("e-", base))?
+    let creating = std.object.deadline_after_ms(dst, op_ms)
     failure_result_from_rep(history.history_create(mut dst, ekey, mut workspace.packet,
-        mut workspace.compare, due))?
+        mut workspace.compare, creating))?
+    let checking = std.object.deadline_after_ms(dst, op_ms)
     failure_result_from_rep(history.history_check_conditions(mut dst, ekey, mut workspace.packet,
-        due))?
+        checking))?
     let holder = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
     let head = history.HistoryHead(authority_kind: 1, store: id, pair: history.HistoryPair(epoch: 1,
         holder), activation: release.activation, entry: base, checkpoint: base, floor: 1,
         binding: release.binding, origin: None)
+    let marking = std.object.deadline_after_ms(dst, op_ms)
     let (take mark, take entry) = failure_result_from_rep(history.history_checkpoint(mut dst, head,
-        due))?
-    let checked = failure_result_from_rep(history.history_read_manifest(mut dst, id, mark, 1, due))?
-    let located = failure_result_from_rep(history.history_locator(mut dst, head, mark, entry, due))?
+        marking))?
+    let reading = std.object.deadline_after_ms(dst, op_ms)
+    let checked = failure_result_from_rep(history.history_read_manifest(mut dst, id, mark, 1,
+        reading))?
+    let finding = std.object.deadline_after_ms(dst, op_ms)
+    let located = failure_result_from_rep(history.history_locator(mut dst, head, mark, entry,
+        finding))?
     for chunk in history.locator_chunks(located) {
         expiry_hold(mut held, failure_result_from_rep(history.history_read_key("l-", chunk))?)?
     }
     let mname = failure_result_from_rep(history.history_read_key("m-", mref))?
     expiry_hold(mut held, mname)?
     expiry_hold(mut held, ekey)?
-    let _ = failure_result_from_rep(object_writer.validate_bucket_preview(mut dst, located, due, id,
-        mname, take checked, true, None, preview))?
-    match restore_check_keys(mut dst, held, due) {
+    let _ = failure_result_from_rep(object_writer.validate_bucket_preview(mut dst, located,
+        EachRequest(op_ms), id, mname, take checked, true, None, preview))?
+    match restore_check_keys(mut dst, held, op_ms) {
         Ok(_) => (),
         Error(Exists(_)) => {
-            if let Some((found, _)) = restore_bucket_published(mut dst, origin, false, due)? {
+            if let Some((found, _)) = restore_bucket_published(mut dst, origin, false, op_ms)? {
                 if found == child {
                     return Ok(())
                 }
@@ -223,12 +242,14 @@ fn emit_bucket_foundation(mut dst: std.object.Client, d: Dir, child: StoreId,
     if let Some(source) = preview {
         failure_result_from_rep(pager.preview_recheck(source))?
     }
-    let sent = history.history_write_head_issue(mut dst, Absent, mut workspace.body, due)
+    let issuing = std.object.deadline_after_ms(dst, op_ms)
+    let sent = history.history_write_head_issue(mut dst, Absent, mut workspace.body, issuing)
+    let finishing = std.object.deadline_after_ms(dst, op_ms)
     match history.history_write_head_finish(mut dst, take sent, mut workspace.body,
-        mut workspace.witness, due) {
+        mut workspace.witness, finishing) {
         HistoryApplied(_) => Ok(()),
         HistoryRefused(take e) => Error(Remote(take e)),
-        _ => match restore_bucket_published(mut dst, origin, false, due)? {
+        _ => match restore_bucket_published(mut dst, origin, false, op_ms)? {
             Some((found, _)) if found == child => Ok(()),
             Some(_) => Error(Exists("head")),
             None => Error(Undecided),

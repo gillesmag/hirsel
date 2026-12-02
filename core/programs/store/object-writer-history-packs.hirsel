@@ -73,21 +73,26 @@ pub fn history_validate_manifest(mut client: std.object.Client, locator: history
     deadline: u64, id: types.StoreKey, file: String, take page_record: manifest.PageManifest,
     cache: Option[pager.ObjectsCache]) -> Result[manifest.ValidatedPageManifest,
     types.Failure] waits {
-    validate_bucket_graph(mut client, locator, deadline, id, file, take page_record, true, cache)
+    validate_bucket_graph(mut client, locator, StepUntil(deadline), id, file, take page_record,
+        true, cache)
 }
 
 pub fn validate_bucket_graph(mut client: std.object.Client, locator: history.HistoryLocator,
-    deadline: u64, id: types.StoreKey, file: String, take page_record: manifest.PageManifest,
-    allow_tiered: bool, cache: Option[pager.ObjectsCache]) -> Result[manifest.ValidatedPageManifest,
-    types.Failure] waits {
-    validate_bucket_preview(mut client, locator, deadline, id, file, take page_record, allow_tiered,
+    budget: history.RequestBudget, id: types.StoreKey, file: String,
+    take page_record: manifest.PageManifest, allow_tiered: bool, cache: Option[
+    pager.ObjectsCache]) -> Result[manifest.ValidatedPageManifest, types.Failure] waits {
+    validate_bucket_preview(mut client, locator, budget, id, file, take page_record, allow_tiered,
         cache, None)
 }
 
+// A Place step bounds the whole walk by one deadline (`StepUntil`); a
+// restore or Preview mount grows with the archive and gives every list page
+// and pack read its own `op_ms` (`EachRequest`).
 pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.HistoryLocator,
-    deadline: u64, id: types.StoreKey, file: String, take page_record: manifest.PageManifest,
-    allow_tiered: bool, cache: Option[pager.ObjectsCache], preview: Option[View[
-    pager.PreviewRead]]) -> Result[manifest.ValidatedPageManifest, types.Failure] waits {
+    budget: history.RequestBudget, id: types.StoreKey, file: String,
+    take page_record: manifest.PageManifest, allow_tiered: bool, cache: Option[pager.ObjectsCache],
+    preview: Option[View[pager.PreviewRead]]) -> Result[manifest.ValidatedPageManifest,
+    types.Failure] waits {
     pager.require_preview(preview, id, page_record.origin)?
     let blank = manifest.PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
     let mut lists = manifest.empty_listed_pages(allow_tiered, take blank)
@@ -96,21 +101,24 @@ pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.H
         mut final_item, mut lists, scoped fn(mut reader_client: std.object.Client,
         store_id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image),
         types.Failure] waits {
-        history.history_list_page(mut reader_client, locator, deadline, cache, store_id, ptr)
+        let due = history.request_deadline(reader_client, budget)
+        history.history_list_page(mut reader_client, locator, due, cache, store_id, ptr)
     })?
     final_item = None
     manifest.read_page_list(mut client, id, page_record, page_record.deferred_frees, None,
         DeferredList, mut final_item, mut lists, scoped fn(mut reader_client: std.object.Client,
         store_id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image),
         types.Failure] waits {
-        history.history_list_page(mut reader_client, locator, deadline, cache, store_id, ptr)
+        let due = history.request_deadline(reader_client, budget)
+        history.history_list_page(mut reader_client, locator, due, cache, store_id, ptr)
     })?
     final_item = None
     manifest.read_page_list(mut client, id, page_record, page_record.lineage, None, LineageList,
         mut final_item, mut lists, scoped fn(mut reader_client: std.object.Client,
         store_id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image),
         types.Failure] waits {
-        history.history_list_page(mut reader_client, locator, deadline, cache, store_id, ptr)
+        let due = history.request_deadline(reader_client, budget)
+        history.history_list_page(mut reader_client, locator, due, cache, store_id, ptr)
     })?
     manifest.validate_lineage_forks(file, page_record, lists.lineage.forks)?
     for (seq, _) in lists.class_two {
@@ -152,7 +160,8 @@ pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.H
     }
     let mut index = pack_cache_open_index(cache)
     for (seq, offsets) in lists.class_two {
-        let pack = history_check_list_pack(mut client, locator, deadline, mut index, id, seq,
+        let due = history.request_deadline(client, budget)
+        let pack = history_check_list_pack(mut client, locator, due, mut index, id, seq,
             page_record.next_stamp, offsets)?
         types.capacity(map.try_reserve(mut lists.packs, 1))?
         map.insert(mut lists.packs, seq, pack)
@@ -184,7 +193,8 @@ pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.H
             (pager.preview_pack_key(source, seq, ref)?, pager.preview_memory_pack(source, seq, pack,
                 page_record.next_stamp)?)
         } else {
-            history_load_data_pack(mut client, locator, deadline, mut index, id, seq, pack,
+            let due = history.request_deadline(client, budget)
+            history_load_data_pack(mut client, locator, due, mut index, id, seq, pack,
                 page_record.next_stamp)?
         }
         let inventory = manifest.RecoveryInventory(packs: view lists.packs,
@@ -227,8 +237,8 @@ pub fn history_open_checkpoint(mut source: history.ObjectPackRead, head: history
         Some(s) => Some(view s),
         None => None,
     }
-    let validated = validate_bucket_preview(mut source.client, source.locator, source.deadline,
-        head.store, name, take page_record, true, cache, preview)?
+    let validated = validate_bucket_preview(mut source.client, source.locator, StepUntil(
+        source.deadline), head.store, name, take page_record, true, cache, preview)?
     let loaded = history.rebuild_page_store(take validated, Some(view source.locator))?
     let initial = manifest.disk_allocation(scoped fn() -> Result[pages.State, types.Failure] {
         types.capacity(manifest.manifest_state(loaded.manifest, loaded.holders))
@@ -273,7 +283,7 @@ pub fn teardown_validate_bucket_checkpoint(mut client: std.object.Client, head: 
         deadline)?
     let locator = history.history_locator(mut client, head, mark, checkpoint_data, deadline)?
     let name = history.history_read_key("m-", mark.manifest)?
-    let _ = validate_bucket_graph(mut client, locator, deadline, head.store, name, take manifest,
-        true, None)?
+    let _ = validate_bucket_graph(mut client, locator, StepUntil(deadline), head.store, name,
+        take manifest, true, None)?
     Ok(())
 }

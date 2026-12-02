@@ -913,8 +913,8 @@ fn l68_bucket_restore(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), 
     // The locator names the Tiered pack, but the test never uploads it.
     history.fixture_set_pack(mut source.locator, cold)
     let verified = failure_result_from_rep(object_writer.validate_bucket_graph(mut source.client,
-        source.locator, source.deadline, store_key_to_rep(owner), "MANIFEST", clone(page_record),
-        true, None))?
+        source.locator, StepUntil(source.deadline), store_key_to_rep(owner), "MANIFEST", clone(
+        page_record), true, None))?
     let loaded = failure_result_from_rep(history.rebuild_page_store(take verified, Some(
         view source.locator)))?
     let Some((ColdPage(ptr), _)) = page_layout.collection_slot(loaded.holders[0].collections.root,
@@ -942,8 +942,8 @@ fn l68_bucket_restore(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), 
     missing.pack = 7
     queued.deferred_frees = missing
     let Error(Corrupt(Fault(why: Dangling(stamp), ..))) = failure_result_from_rep(
-        object_writer.validate_bucket_graph(mut source.client, source.locator, source.deadline,
-        store_key_to_rep(owner), "MANIFEST", take queued, true, None)) else {
+        object_writer.validate_bucket_graph(mut source.client, source.locator, StepUntil(
+        source.deadline), store_key_to_rep(owner), "MANIFEST", take queued, true, None)) else {
         fail("Bucket verifier accepted a missing deferred-free queue")
     }
     if stamp != missing.stamp {
@@ -953,8 +953,8 @@ fn l68_bucket_restore(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), 
     truncated.len = 219
     history.fixture_set_pack(mut source.locator, truncated)
     let Error(Corrupt(Fault(why: Malformed, ..))) = failure_result_from_rep(
-        object_writer.validate_bucket_graph(mut source.client, source.locator, source.deadline,
-        store_key_to_rep(owner), "MANIFEST", take page_record, true, None)) else {
+        object_writer.validate_bucket_graph(mut source.client, source.locator, StepUntil(
+        source.deadline), store_key_to_rep(owner), "MANIFEST", take page_record, true, None)) else {
         fail("L68: a Tiered locator width differing from the pack row was accepted")
     }
     Ok(())

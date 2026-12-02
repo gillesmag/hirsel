@@ -209,7 +209,7 @@ pub fn prepare_page_publication(mut lane: ObjectJournalSession, old: history.His
             types.Failure] {
             Ok(clone(page_record))
         })?
-        match validate_bucket_graph(mut lane.client, candidate_locator, now, old.store,
+        match validate_bucket_graph(mut lane.client, candidate_locator, StepUntil(now), old.store,
             "prepared MANIFEST", take checked, true, None) {
             Ok(_) => (),
             Error(HistoryMissing(take name, _)) => {

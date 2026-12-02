@@ -9,7 +9,7 @@ fn bucket_restore_release(db: Db, selected: RestorePoint, verify: fn(Db) -> Resu
 
 fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: std.object.Client,
     work: Dir, c: Clock, r: Random, options: RestoreFunding, selected: RestorePoint,
-    attempt: Inline[u8, 16], exact_retry: bool, level_name: String, deadline: u64, verify: fn(Db) ->
+    attempt: Inline[u8, 16], exact_retry: bool, level_name: String, op_ms: u64, verify: fn(Db) ->
     Result[RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
     let mut point = selected
     let requested = restore_origin_for(point, attempt)
@@ -19,21 +19,22 @@ fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: std.o
     point = bucket_restore_release(recovered.db, point, verify)?
     let _ = take recovered
     if let Some((published, saved)) = deploy_result(restore_bucket_published(mut dst, requested,
-        exact_retry, deadline))? {
+        exact_retry, op_ms))? {
         return Ok(Restored(child: published, point: restore_saved_point(point, saved), attempt))
     }
     restore_fold(tasks, work, c, r, plan, point, stamp)?
     let (child, origin) = deploy_result(restore_bucket_reservation(mut dst, requested, exact_retry,
-        r, deadline))?
+        r, op_ms))?
     point = restore_saved_point(point, origin)
     scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(work, "foundation"))))?
     let foundation = scratch_result(failure_result_from_rep(manifest.disk_io(host.open_dir(work,
         "foundation"))))?
     deploy_result(restore_write_foundation(work, foundation, child, point, origin))?
     deploy_result(restore_emit_bucket(mut dst, foundation, child, origin, RestoreRelease(
-        activation: point.activation, binding: point.binding), level_name, r, deadline))?
+        activation: point.activation, binding: point.binding), level_name, r, op_ms))?
     // The head now carries the reservation's identity and provenance.
-    let _ = std.object.erase(mut dst, RESTORE_RESERVATION, deadline)
+    let due = std.object.deadline_after_ms(dst, op_ms)
+    let _ = std.object.erase(mut dst, RESTORE_RESERVATION, due)
     Ok(Restored(child, point, attempt))
 }
 
@@ -66,9 +67,9 @@ fn restore_to_bucket_selected(tasks: Tasks, take input: RestoreSource,
     let RestorePresent(point) = take resolution else {
         return Error(ExportMismatch)
     }
-    let deadline = std.object.deadline_after_ms(destination, op_ms)
+    let checking = std.object.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination,
-        deadline)))?
+        checking)))?
     let mut tmp = string.with_capacity(64)
     string.push(mut tmp, "restore-")
     let mut staging = RestoreStaging(dir: scratch, path: take tmp, armed: false) ?=> |(room,
@@ -77,7 +78,7 @@ fn restore_to_bucket_selected(tasks: Tasks, take input: RestoreSource,
         mut staging.path))))?
     staging.armed = true
     let answer_out = restore_bucket_staged(tasks, mut source, mut destination, work, c, r, options,
-        point, attempt, restore_is_pinned(target), level_name, deadline, verify)
+        point, attempt, restore_is_pinned(target), level_name, op_ms, verify)
     scratch_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch,
         staging.path))))?
     staging.armed = false
@@ -108,7 +109,7 @@ fn plan_bucket_restore_selected(tasks: Tasks, mut source: RestoreSource,
     deploy_result(restore_disjoint(std.object.bucket_config(destination), source, namespaces))?
     let due = std.object.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination, due)))?
-    let _ = deploy_result(restore_check_keys(mut destination, map.new(), due))?
+    let _ = deploy_result(restore_check_keys(mut destination, map.new(), op_ms))?
     let resolution = bucket_restore_selection(mut source, target)?
     let RestorePresent(point) = resolution else {
         return Ok(take resolution)
@@ -126,8 +127,7 @@ pub fn published_bucket_restore(mut dst: std.object.Client, token: RestoreToken,
         binding_id: token.binding_id, branch: branch_id, version: selected_version, at,
         boundary: token.boundary, attempt, capture_attempt: token.capture_attempt,
         intent: Successor)
-    let due = std.object.deadline_after_ms(dst, op_ms)
-    let found = restore_bucket_published(mut dst, expected, false, due)?
+    let found = restore_bucket_published(mut dst, expected, false, op_ms)?
     match found {
         Some((child, _)) if child == token.parent => Error(Foreign),
         Some((child, _)) => Ok(Some(child)),
