@@ -1,4 +1,5 @@
 use super::ready::Readiness;
+use super::secret_rights::SecretDelivery;
 use super::session::{InstallKind, Launch, Mode, Selection, Status};
 use super::{Artifact, Conn, Image, ImageFile, above_launch_slots, cgroup, wait_pid};
 use hirsel_core_ids::{hex, launch::LAUNCH_IMAGE_ENV};
@@ -203,6 +204,7 @@ pub(super) fn front_session_pair(slots: &mut Vec<(OwnedFd, RawFd)>) -> io::Resul
 
 /// Prepared resources for a child whose exec acknowledgement is pending or just completed.
 pub(super) struct PreparedChild {
+    pub(super) secret_delivery: Option<SecretDelivery>,
     pub(super) opening: Option<super::store_open::ServingOpen>,
     pub(super) selection: Option<Selection>,
     pub(super) endpoint: Option<Conn>,
@@ -247,6 +249,7 @@ pub(super) fn spawn_child(
     let mut input = None;
     let mut triggers = None;
     let mut places = None;
+    let mut secret_delivery = None;
     let host_pid = std::process::id();
     command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
     command.env_remove(hirsel_core_ids::launch::PLACES_ENV);
@@ -308,16 +311,17 @@ pub(super) fn spawn_child(
             // as secret rights, read from their sources at this start, and each
             // provider's public words as arguments (launch.md "Secret rights").
             if let Some(edge) = &image.edge {
-                use hirsel_core_net::secret_rights;
                 let (rights, words) = crate::launch_settings::edge_start(&edge.settings)?;
                 // The helper's one Dir grant takes the first inherited slot's number.
                 let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD + 1;
-                let rights = secret_rights::pipe(&rights)?;
-                slots.push((above_launch_slots(rights.as_raw_fd())?, slot));
-                command.args(words).env(
-                    secret_rights::SECRET_RIGHTS_ENV,
-                    secret_rights::designation(host_pid as i32, slot),
-                );
+                secret_delivery = Some(SecretDelivery::prepare(
+                    poll,
+                    &mut command,
+                    &mut slots,
+                    slot,
+                    &rights,
+                )?);
+                command.args(words).args(&edge.arguments);
             }
         }
         Mode::Describe(_) | Mode::Preview(_, _) => {
@@ -428,6 +432,7 @@ pub(super) fn spawn_child(
         Ok(outcome) => Ok((
             outcome,
             PreparedChild {
+                secret_delivery,
                 opening: match &launch.mode {
                     Mode::Serving(_, serve) => Some(super::store_open::ServingOpen {
                         version: (serve.activation != 0).then_some(serve.activation),

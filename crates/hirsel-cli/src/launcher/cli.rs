@@ -127,11 +127,32 @@ pub(crate) fn run(
             .parse::<std::net::SocketAddr>()
             .map_err(|_| format!("{}: expects IP:PORT", settings::FLEET_LISTEN))?;
     }
+    let mut certs_arguments = Vec::new();
+    if production {
+        if let Some(contact) = settings.take("place.certs.contact") {
+            if contact.is_empty() {
+                return Err("place.certs.contact requires a contact URI".into());
+            }
+            certs_arguments.push(format!("--certs-contact={contact}"));
+        }
+        if let Some(terms) = settings.take("place.certs.terms_agreed") {
+            if terms
+                .parse::<bool>()
+                .map_err(|_| "place.certs.terms_agreed requires true or false")?
+            {
+                certs_arguments.push("--certs-terms-agreed".into());
+            }
+        }
+    }
     settings.finish()?;
     let state = private_dir(state_arg)?;
     // A host with an edge KEK runs `certs@1` from this installation's helper, on a Store
     // in STATE/certs (certs.md CERT-9).
-    let mut certs = match file.as_mut().and_then(|host| host.edge.take()) {
+    let edge_settings = file.as_mut().and_then(|host| host.edge.take());
+    let keks = edge_settings
+        .as_ref()
+        .map_or_else(Vec::new, |edge| edge.kek.clone());
+    let mut certs = match edge_settings {
         Some(settings) if policy.edge_keks != 0 && bootstrap_spec.is_some() => {
             let program = crate::operator_cli::installed("certs_host")?;
             if !program.is_file() {
@@ -146,6 +167,7 @@ pub(crate) fn run(
                 program,
                 state: state.clone(),
                 settings,
+                arguments: certs_arguments,
             })
         }
         _ => None,
@@ -212,7 +234,7 @@ pub(crate) fn run(
             hirsel_host_tools::compiler_executable()?,
             state.clone(),
         )?;
-        launcher.supervise_ingress(program.clone(), state.clone(), edge);
+        launcher.supervise_ingress(program.clone(), state.clone(), edge, keks);
         launcher.supervise_pack_host(hirsel_host_tools::compiler_executable()?, state.clone());
         let operator = std::path::absolute(operator)?;
         let operator_name = operator

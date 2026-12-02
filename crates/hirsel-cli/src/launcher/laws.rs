@@ -19,6 +19,7 @@ pub(super) struct Scripts {
     scripts: Vec<PathBuf>,
     compiler: Option<u8>,
     objects: PathBuf,
+    edge: Option<std::sync::Arc<super::EdgeHost>>,
 }
 
 impl Images for Scripts {
@@ -43,7 +44,7 @@ impl Images for Scripts {
             n_place: 1 << 16,
             prefix: Vec::new(),
             recording: false,
-            edge: None,
+            edge: self.edge.clone(),
         })
     }
 
@@ -86,6 +87,7 @@ fn images(dir: &Path, scripts: &[&str]) -> Scripts {
         scripts,
         objects,
         compiler: None,
+        edge: None,
     }
 }
 

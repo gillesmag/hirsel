@@ -408,6 +408,7 @@ through the launcher as it does any group's serving child.
   | each generation of the edge KEK, a `Secret` with use `wrap` | `host.edge.kek` | a secret right of set 1, numbered by generation | `Seed.keks` |
   | each DNS provider credential | `host.edge.dns` | a secret right of set 2, numbered by the entry's position | `Seed.dns`, under the entry name a `dns` row names |
   | each DNS provider entry's name, zone and key id | `host.edge.dns` | arguments of the child, in the same order | the same `Seed.dns` entry |
+  | ACME account contact and terms acceptance | `place.certs.contact` and `place.certs.terms_agreed` | arguments of the child | `Seed.config` |
   | a `Net` that covers the CA directory and each provider's API, and the trust roots | the helper's Net grant | the helper's Net grant | the carrier's `Line` |
   | the Store's directory | the helper's Dir grant | the helper's Dir grant | the Place's backing |
 
@@ -450,6 +451,8 @@ through the launcher as it does any group's serving child.
 
 `certs.read_config` decodes the `place.certs` object into `certs.Config`. An absent
 field takes the default above, and a budget is `{ count, window_s }`.
+For the built-in helper, pass `--set place.certs.contact=mailto:operator@example.org`
+and `--set place.certs.terms_agreed=true` to `hirsel host`.
 
 ## Build slices
 

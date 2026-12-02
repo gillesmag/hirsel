@@ -14,13 +14,17 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::control_session::Conn;
-use super::ready::{NONE, READ, Readiness, ReadyEvent, Watch};
+use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
+use super::secret_rights::SecretDelivery;
 use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
+use crate::launch_settings::{KekSource, edge_kek_rights};
+use hirsel_core_ids::launch::FIRST_INHERITED_FD;
 use hirsel_core_net::ingress::{
     CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, EDGE_QUIC_FD, INGRESS_ENV, IngressStart, RIGHTS_FD,
     ingress_designation,
 };
+use hirsel_core_net::secret_rights;
 
 const ATTACH: u8 = 1;
 const WITHDRAW: u8 = 2;
@@ -44,6 +48,7 @@ pub(super) enum Notice {
 }
 
 struct Running {
+    secret_delivery: Option<SecretDelivery>,
     process: spawn::Spawned,
     exit: Watch,
     start: IngressStart,
@@ -67,6 +72,7 @@ pub(crate) struct Ingress {
     program: PathBuf,
     cwd: PathBuf,
     edge: Option<Edge>,
+    keks: Vec<KekSource>,
     sinks: Option<Sinks>,
     running: Option<Running>,
     due: Option<Instant>,
@@ -83,12 +89,14 @@ impl Ingress {
         program: PathBuf,
         cwd: PathBuf,
         edge: Option<Edge>,
+        keks: Vec<KekSource>,
         sinks: Option<Sinks>,
     ) -> Self {
         Self {
             program,
             cwd,
             edge,
+            keks,
             sinks,
             running: None,
             due: Some(Instant::now()),
@@ -121,6 +129,7 @@ impl Ingress {
             ingress_designation(parent, self.edge.as_ref().map(|edge| edge.https.is_some())),
         );
         command.env_remove(super::bootstrap::OPERATOR_ENV);
+        command.env_remove(secret_rights::SECRET_RIGHTS_ENV);
         spawn::clear_activation(&mut command);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
@@ -139,6 +148,17 @@ impl Ingress {
                 slots.push((above_launch_slots(quic.as_raw_fd())?, EDGE_QUIC_FD));
             }
         }
+        let mut secret_delivery = if self.keks.is_empty() {
+            None
+        } else {
+            Some(SecretDelivery::prepare(
+                poll,
+                &mut command,
+                &mut slots,
+                FIRST_INHERITED_FD,
+                &edge_kek_rights(&self.keks)?,
+            )?)
+        };
         let lease = telemetry::inherit(
             self.sinks.as_ref(),
             Kind::Ingress,
@@ -154,6 +174,9 @@ impl Ingress {
         };
         let prepared = (|| {
             start.challenge(process.pid() as u32)?;
+            if let Some(delivery) = &mut secret_delivery {
+                delivery.watch.set(WRITE)?;
+            }
             let exit = poll.watch_exit(&process)?;
             let mut rights = poll.watch(start.as_raw_fd());
             rights.set(READ)?;
@@ -164,6 +187,7 @@ impl Ingress {
         match prepared {
             Ok((exit, rights, control)) => {
                 self.running = Some(Running {
+                    secret_delivery,
                     process,
                     exit,
                     start,
@@ -249,6 +273,19 @@ impl Ingress {
     ) -> io::Result<bool> {
         let mut lost = false;
         if let Some(running) = &mut self.running {
+            if let Some(delivery) = running.secret_delivery.as_mut()
+                && delivery.watch.fired(events)
+            {
+                match delivery.send() {
+                    Ok(false) => {}
+                    Ok(true) => running.secret_delivery = None,
+                    Err(error) => {
+                        eprintln!("hirsel launcher: cannot deliver ingress secret rights: {error}");
+                        running.secret_delivery = None;
+                        lost = true;
+                    }
+                }
+            }
             if !running.confirmed && running.rights.fired(events) {
                 match running.start.confirm() {
                     Ok(()) => {

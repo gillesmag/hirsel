@@ -67,7 +67,7 @@ impl DevIngress {
         std::fs::create_dir_all(cwd.join("catalog"))?;
         Ok(Self {
             poll: Readiness::new()?,
-            ingress: Ingress::new(program, cwd, None, None),
+            ingress: Ingress::new(program, cwd, None, Vec::new(), None),
             _staged: staged,
             held: None,
         })

@@ -30,6 +30,7 @@ pub(crate) mod pack_host;
 mod places;
 mod ready;
 mod recovery;
+mod secret_rights;
 pub(crate) mod session;
 #[cfg(test)]
 mod source_laws;
@@ -170,6 +171,7 @@ pub(crate) struct EdgeHost {
     /// The host state directory: the helper's working directory, with its Store in `certs`.
     pub(crate) state: PathBuf,
     pub(crate) settings: crate::launch_settings::Edge,
+    pub(crate) arguments: Vec<String>,
 }
 
 /// The assembly name the catalog host starts `certs@1` under. It names no admitted
@@ -275,12 +277,13 @@ fn readable(fd: RawFd) -> bool {
 }
 
 pub(crate) fn above_launch_slots(fd: RawFd) -> io::Result<OwnedFd> {
-    // SAFETY: fcntl returns a fresh close-on-exec descriptor above every launch slot.
+    // SAFETY: fcntl returns a fresh close-on-exec descriptor above the
+    // reserved launch slots, including the ingress KEK and telemetry sink.
     let raw = unsafe {
         libc::fcntl(
             fd,
             libc::F_DUPFD_CLOEXEC,
-            hirsel_core_ids::launch::FRONT_SESSION_FD + 1,
+            hirsel_core_ids::launch::FIRST_INHERITED_FD + 2,
         )
     };
     if raw < 0 {
@@ -765,10 +768,11 @@ impl<I: Images> Launcher<I> {
         program: PathBuf,
         cwd: PathBuf,
         edge: Option<ingress::Edge>,
+        keks: Vec<crate::launch_settings::KekSource>,
     ) {
         let sinks = self.sinks();
         self.supervisor
-            .supervise_ingress(ingress::Ingress::new(program, cwd, edge, sinks));
+            .supervise_ingress(ingress::Ingress::new(program, cwd, edge, keks, sinks));
     }
 
     /// Run the Fleet link helper at `program` when the host asks for it.

@@ -5,6 +5,7 @@ use super::{
 use crate::launcher::{
     Images,
     lifecycle::ObjectLifecycle,
+    ready::WRITE,
     session::{HostReply, InstallKind, Launch, Phase},
 };
 use hirsel_core_ids::ContentHash;
@@ -86,6 +87,17 @@ impl ChildSupervisor {
         if let (Some(sig), Some(running)) = (pending_signal, &running) {
             let _ = running.signal(sig);
         }
+        if let Some(delivery) = &mut prepared.secret_delivery
+            && let Err(error) = delivery.watch.set(WRITE)
+        {
+            if let Some(running) = running
+                && running.signal(libc::SIGKILL).is_ok()
+            {
+                let _ = running.wait();
+            }
+            let _ = self.dec_active(&child);
+            return Err(error);
+        }
         if let Some(conn) = &mut prepared.endpoint {
             if let Err(error) = conn.watch() {
                 if let Some(running) = running
@@ -120,12 +132,19 @@ impl ChildSupervisor {
             self.tokens
                 .insert(watch.token(), WatchTarget::ChildExit(child.clone()));
         }
+        if let Some(delivery) = &prepared.secret_delivery {
+            self.tokens.insert(
+                delivery.watch.token(),
+                WatchTarget::SecretDelivery(child.clone()),
+            );
+        }
         if matches!(child.role, Role::Serving(_))
             && let Some(listener) = self.listener_mut(&child.group)
         {
             listener.reported = false;
         }
         let process = Process {
+            secret_delivery: prepared.secret_delivery.take(),
             watch,
             child: running,
             endpoint: prepared.endpoint.take(),

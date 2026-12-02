@@ -71,13 +71,19 @@ fn media_import_marks_follow_secret_aliases() {
 /// opaque under the launcher's policy and keeps its label, and no right lies past the last.
 #[test]
 fn secret_rights_reach_the_run_as_granted_secrets() {
-    use hirsel_core_net::secret_rights::{EDGE_KEK, SecretRight, label, pipe};
+    use hirsel_core_net::secret_rights::{EDGE_KEK, SecretRight, encode, label, pipe};
+    use std::{fs::File, io::Write};
     let right = SecretRight {
         label: label(EDGE_KEK, 7),
         policy: "wrap".into(),
         material: Zeroizing::new(vec![9; 32]),
     };
-    let rights = rights::receive(pipe(&[right]).unwrap()).unwrap();
+    let (read, write) = pipe().unwrap();
+    // This single fixture record fits in one atomic pipe write.
+    File::from(write)
+        .write_all(&encode(&[right]).unwrap())
+        .unwrap();
+    let rights = rights::receive(read).unwrap();
     let mut slots = Secrets::default();
     assert_eq!(rights::take(&rights, &mut slots, 0, 1), label(EDGE_KEK, 7));
     let holder = rights::take(&rights, &mut slots, 0, 0);

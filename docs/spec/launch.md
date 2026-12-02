@@ -3872,8 +3872,9 @@ grants. An entry grant binds one source to one `main` parameter
 ([CAP-4](capabilities.md), [TLS-5](tls.md)), so it cannot carry a list whose length the
 operator's settings decide. A secret right can.
 
-- **Descriptor.** The launcher reads every source, writes the rights into a pipe and
-  closes the write end before it starts the child. The child inherits only the read end.
+- **Descriptor.** The launcher reads every source and passes the read end of a pipe
+  at spawn. It writes the rights without blocking its supervision loop and closes
+  the write end after the last byte.
   `HIRSEL_SECRET_RIGHTS=PPID:FD` names it. The bytes are in no argument, environment
   value or file. The whole descriptor is at most 64 KiB: one version byte (1), then per
   right a `u64` label, the policy text under a `u16` length and the bytes under a `u32`

@@ -72,19 +72,26 @@ fn dns_secret(rights: List[runner.SecretRight], number: u64) -> Option[Secret] {
 // `--dns-cloudflare ENTRY ZONE` and `--dns-route53 ENTRY ZONE KEY_ID`, in the order of
 // `host.edge.dns`: the n-th takes DNS right n. An entry whose right is absent is left
 // out, so a `dns` row naming it is `Ungranted`.
-fn dns_of(a: Args, rights: List[runner.SecretRight], carrier: Sender[certs.DnsExchange],
-    c: Clock) -> Result[List[certs.DnsGrant], Exit] {
+fn grants_of(a: Args, rights: List[runner.SecretRight], carrier: Sender[certs.DnsExchange],
+    c: Clock, mut config: certs.Config) -> Result[List[certs.DnsGrant], Exit] {
     let usage = Exit(status: 64u8)
     let mut grants: List[certs.DnsGrant] = list.new()
     let mut number = 0u64
     let mut i = 0u64
     while i < args.len(a) {
         let name = option.unwrap(args.get(a, i))
+        let contact = "--certs-contact="
         let fields = if name == "--dns-cloudflare" {
             2u64
         } else if name == "--dns-route53" {
             3u64
         } else {
+            if std.string.starts_with(name, contact) {
+                config.contact = Some(string.from(string.slice(name, string.byte_len(contact),
+                    string.byte_len(name))))
+            } else if name == "--certs-terms-agreed" {
+                config.terms_agreed = true
+            }
             i += 1u64
             continue
         }
@@ -194,8 +201,9 @@ fn serving_config(take made: runner.PlaceSetup[certs.Grants, certs.Tables, ()], 
     random: Random, a: Args, to_ca: Sender[certs.Exchange], to_dns: Sender[certs.DnsExchange]) ->
     Result[runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed, ()], runner.MainError] {
     let rights = runner.secret_rights()
-    let dns = dns_of(a, rights, to_dns, c) ?=> Usage
+    let mut config = certs.defaults()
+    let dns = grants_of(a, rights, to_dns, c, mut config) ?=> Usage
     let seed = certs.Seed(carrier: channel.sender(to_ca), dns: take dns, keks: kek_of(rights),
-        random: random, clock: c, config: certs.defaults())
+        random: random, clock: c, config: take config)
     Ok(certs.serve_config(take made, take seed) ?=> |_| Usage(Exit(status: 78u8)))
 }

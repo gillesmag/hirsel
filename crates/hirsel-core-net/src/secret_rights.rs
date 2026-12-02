@@ -1,14 +1,14 @@
 //! The secret rights of one process (docs/spec/launch.md "Secret rights"): the record both
-//! ends agree on and the launcher's half. The launcher writes every right into a pipe
-//! before it starts the child and passes only the read end, so the bytes are in no
+//! ends agree on and the launcher's half. The launcher passes the read end of a pipe
+//! and writes the rights as the child reads, so the bytes are in no
 //! argument, environment value or file.
-use std::{io, os::fd::OwnedFd};
+use std::io;
 use zeroize::Zeroizing;
 
 pub const VERSION: u8 = 1;
 /// `PPID:FD`, set only for a child the launcher gave secret rights.
 pub const SECRET_RIGHTS_ENV: &str = "HIRSEL_SECRET_RIGHTS";
-/// One pipe buffer: the launcher writes the whole descriptor before the child exists.
+/// The maximum encoded descriptor length.
 pub const MAX_LEN: usize = 65536;
 
 /// The value of `SECRET_RIGHTS_ENV` for a child started by `parent` with the descriptor at `fd`.
@@ -34,9 +34,11 @@ pub const EDGE_KEK: u32 = 1;
 /// position in `host.edge.dns`.
 pub const EDGE_DNS: u32 = 2;
 
+pub type Encoded = Zeroizing<Vec<u8>>;
+
 /// The descriptor: the version, then per right the label, the policy text under a `u16`
 /// length and the bytes under a `u32` length, every integer little-endian.
-pub fn encode(rights: &[SecretRight]) -> io::Result<Zeroizing<Vec<u8>>> {
+pub fn encode(rights: &[SecretRight]) -> io::Result<Encoded> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "secret rights do not fit");
     let mut out = Zeroizing::new(Vec::with_capacity(MAX_LEN));
     out.push(VERSION);
@@ -84,25 +86,5 @@ pub fn decode(mut bytes: &[u8]) -> Option<Vec<SecretRight>> {
     Some(rights)
 }
 
-/// The read end of a pipe that holds the whole descriptor and has no writer left.
 #[cfg(unix)]
-pub fn pipe(rights: &[SecretRight]) -> io::Result<OwnedFd> {
-    use std::{io::Write, os::fd::FromRawFd};
-    let bytes = encode(rights)?;
-    let mut fds = [0; 2];
-    // SAFETY: pipe initializes two descriptors, owned below.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: both descriptors are fresh and owned here.
-    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-    for fd in [&read, &write] {
-        use std::os::fd::AsRawFd;
-        // SAFETY: fcntl only marks an owned descriptor.
-        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    std::fs::File::from(write).write_all(&bytes)?;
-    Ok(read)
-}
+pub use crate::host::secret_rights_pipe as pipe;

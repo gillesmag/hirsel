@@ -49,7 +49,8 @@ fn selected_accepted_child_is_served_through_the_ingress() {
     let ingress = work.join("ingress");
     fs::write(&ingress, INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
-    rig.launcher.supervise_ingress(ingress, work.clone(), None);
+    rig.launcher
+        .supervise_ingress(ingress, work.clone(), None, Vec::new());
 
     let child = serving(3);
     rig.ask(launch(0, &work, Mode::Serving(3, serve(0, None))));
@@ -132,7 +133,8 @@ fn a_group_with_no_listener_is_attached_by_its_key_alone() {
     let ingress = work.join("ingress");
     fs::write(&ingress, ROUTED_INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
-    rig.launcher.supervise_ingress(ingress, work.clone(), None);
+    rig.launcher
+        .supervise_ingress(ingress, work.clone(), None, Vec::new());
 
     let child = serving(5);
     rig.ask(launch(0, &work, Mode::Serving(5, serve(0, None))));
@@ -300,6 +302,19 @@ fn telemetry_unit_gets_derived_grants_and_each_serving_childs_region() {
 /// on its first run (writing its PID to `pids.log`).
 const ROUTES_INGRESS: &str = r#"#!/usr/bin/env python3
 import os, socket, struct
+parent, descriptor = map(int, os.environ["HIRSEL_SECRET_RIGHTS"].split(":"))
+assert parent == os.getppid()
+with os.fdopen(descriptor, "rb") as f:
+    record = f.read()
+version, label, policy_len = struct.unpack_from("<BQH", record)
+assert (version, label, policy_len) == (1, (1 << 32) | 42, 4)
+assert record[11:15] == b"wrap"
+assert struct.unpack_from("<I", record, 15) == (32,)
+material = record[19:]
+with open("pids.log", "a+") as f:
+    f.seek(0)
+    run = len(f.read().splitlines()) + 1
+assert material == bytes([run]) * 32
 _, rights, control = os.environ["HIRSEL_INGRESS"].split(":")
 rights = socket.socket(fileno=int(rights))
 control = socket.socket(fileno=int(control))
@@ -307,7 +322,6 @@ challenge = rights.recv(64)
 rights.send(b"\x01\x03" + challenge[2:])
 with open("pids.log", "a") as f:
     f.write(f"{os.getpid()}\n")
-run = len(open("pids.log").read().splitlines())
 seen = 0
 while True:
     head = control.recv(4, socket.MSG_WAITALL)
@@ -333,7 +347,8 @@ while True:
 /// The launcher keeps the latest edge routes table under a raised serial, sends
 /// `Routes(4, serial, table)` to a running ingress at each update, and on an ingress
 /// restart sends its kept table after the challenge and before any `Attach` with no
-/// request from the catalog host (docs/spec/launch.md "The edge feed").
+/// request from the catalog host. Each start reads the current KEK from its source
+/// (docs/spec/launch.md "The edge feed").
 #[test]
 fn edge_routes_reach_ingress_before_attach_and_across_restart() {
     let mut rig = rig(&["cat opened >&4\nexec sleep 60"]);
@@ -354,7 +369,17 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
     let ingress = work.join("ingress");
     fs::write(&ingress, ROUTES_INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
-    rig.launcher.supervise_ingress(ingress, work.clone(), None);
+    let kek = work.join("kek");
+    fs::write(&kek, [1u8; 32]).unwrap();
+    rig.launcher.supervise_ingress(
+        ingress,
+        work.clone(),
+        None,
+        vec![crate::launch_settings::KekSource {
+            generation: 42,
+            source: hirsel_config_schema::host_v1::Binding::File(kek.to_str().unwrap().to_owned()),
+        }],
+    );
 
     let read_orders = |work: &Path| {
         fs::read_to_string(work.join("orders.log"))
@@ -375,6 +400,7 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
         assert!(Instant::now() < end, "run 1 ingress did not start");
         rig.launcher.turn(Duration::from_millis(20)).unwrap();
     }
+    fs::write(kek, [2u8; 32]).unwrap();
     rig.ask(Request::EdgeRoutes(vec![0xaa, 0xbb]));
     rig.ask(Request::EdgeRoutes(vec![0xcc, 0xdd, 0xee]));
     while read_orders(&work).len() < 2 {
@@ -495,7 +521,7 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
     fs::write(&ingress, EDGE_INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), Some(edge));
+        .supervise_ingress(ingress, work.clone(), Some(edge), Vec::new());
 
     let child = serving(7);
     rig.ask(launch(0, &work, Mode::Serving(7, serve(0, None))));
@@ -550,4 +576,102 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
         assert!(Instant::now() < end, "Place never received edge UDP+TCP");
         rig.launcher.turn(Duration::from_millis(20)).unwrap();
     }
+}
+
+/// CERT-9 grants the entire descriptor at startup, even when it needs multiple
+/// pipe writes. The watchdog bounds a launcher blocked before spawning its reader.
+#[test]
+fn launcher_delivers_secret_rights_larger_than_one_pipe_buffer() {
+    use hirsel_config_schema::host_v1::{Binding, EdgeSettings, KekSource};
+    use std::process::Command;
+    use std::sync::Arc;
+
+    const LAW: &str = "launcher::laws::launcher_delivers_secret_rights_larger_than_one_pipe_buffer";
+    const WORK: &str = "HIRSEL_TEST_LARGE_SECRET_RIGHTS";
+    if let Some(work) = std::env::var_os(WORK) {
+        let work = PathBuf::from(work);
+        let state = super::private_dir(work.join("state")).unwrap();
+        let kek = work.join("kek");
+        fs::write(&kek, [42u8; 32]).unwrap();
+        let script = r#"exec 2>rights.stderr
+exec python3 -c '
+import os, struct
+parent, descriptor = map(int, os.environ["HIRSEL_SECRET_RIGHTS"].split(":"))
+assert parent == os.getppid()
+with os.fdopen(descriptor, "rb") as f:
+    record = f.read()
+expected = b"\x01" + b"".join(
+    struct.pack("<QH", (1 << 32) | generation, 4) + b"wrap" + struct.pack("<I", 32) + b"\x2a" * 32
+    for generation in range(700)
+)
+assert record == expected
+open("rights_received", "x").close()
+'
+"#;
+        let mut images = images(&work, &[script]);
+        images.edge = Some(Arc::new(super::EdgeHost {
+            program: images.scripts[0].clone(),
+            state: work.clone(),
+            settings: EdgeSettings {
+                kek: (0..700)
+                    .map(|generation| KekSource {
+                        generation,
+                        source: Binding::File(kek.to_str().unwrap().into()),
+                    })
+                    .collect(),
+                dns: Vec::new(),
+            },
+            arguments: Vec::new(),
+        }));
+        let mut launcher = Launcher::new(&state, Leader, || Ok(images)).unwrap();
+        assert_eq!(
+            launcher.ask_request(Request::Bind(group(), "127.0.0.1:0".into())),
+            [Event::Bound(group())],
+        );
+        let mut events = launcher.ask_request(launch(0, &work, Mode::Serving(1, serve(0, None))));
+        loop {
+            for event in events {
+                match event {
+                    Event::Ended(child, end) if child == serving(1) => {
+                        assert_eq!(
+                            end.status,
+                            Status::Code(0),
+                            "{}",
+                            fs::read_to_string(work.join("rights.stderr")).unwrap_or_default()
+                        );
+                        assert!(work.join("rights_received").is_file());
+                        return;
+                    }
+                    Event::Refused(child, why) => panic!("launch refused for {child:?}: {why:?}"),
+                    _ => {}
+                }
+            }
+            launcher.turn(Duration::from_millis(20)).unwrap();
+            events = launcher.take_events();
+        }
+    }
+
+    let work = tempfile::tempdir().unwrap();
+    let mut launcher = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", LAW, "--nocapture"])
+        .env(WORK, work.path())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = launcher.try_wait().unwrap() {
+            assert!(
+                status.success(),
+                "secret rights test launcher exited {status}"
+            );
+            break;
+        }
+        if Instant::now() >= deadline {
+            launcher.kill().unwrap();
+            launcher.wait().unwrap();
+            panic!("launcher blocked while delivering a 35,001-byte rights descriptor");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(work.path().join("rights_received").is_file());
 }

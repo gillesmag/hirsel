@@ -183,6 +183,7 @@ impl PackHost {
             .map(AsRawFd::as_raw_fd)
             .collect();
         let prepared = PreparedChild {
+            secret_delivery: None,
             opening: Some(ServingOpen {
                 version: (serve.activation != 0).then_some(serve.activation),
                 store: serve.store_id,

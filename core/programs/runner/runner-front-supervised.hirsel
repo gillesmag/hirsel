@@ -274,7 +274,13 @@ fn hand_edge_arrival(groups: IngressGroups, take arrival: EdgeArrival) {
 /// upstream and 80 routes in plain HTTP.
 pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[(),
     StartError] waits {
-    let keks: List[std.https.Kek] = list.new()
+    let mut keks: List[std.https.Kek] = list.new()
+    for right in secret_rights() {
+        if right.set == EDGE_KEK_RIGHTS {
+            list.push(mut keks, std.https.Kek(generation: int.truncate(right.number),
+                key: secret.share(right.secret)))
+        }
+    }
     serve_ingress_with(tasks, clock, n, r, std.https.edge(take keks))
 }
 

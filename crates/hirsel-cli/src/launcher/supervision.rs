@@ -3,6 +3,7 @@
 use super::control_session::ChildReport;
 use super::places::read_child_outputs;
 use super::ready::{CHANGE, NONE, READ, Readiness, ReadyEvent, Watch};
+use super::secret_rights::SecretDelivery;
 use super::session::{
     Child, ChildState, End, Event, Group, HostCommand, HostReply, Launch, Mode, Phase, Refusal,
     Role, Status,
@@ -51,12 +52,14 @@ enum WatchTarget {
     Listener(Group),
     Endpoint(Child),
     Places(Child),
+    SecretDelivery(Child),
     ChildExit(Child),
     ExecPipe(Child),
     PendingExit(Child),
 }
 
 struct Process {
+    secret_delivery: Option<SecretDelivery>,
     watch: Option<Watch>,
     child: Option<RunningChild>,
     /// A serving child's private endpoint (descriptor 4).
@@ -672,6 +675,7 @@ impl ChildSupervisor {
         let mut pending_exited = Vec::new();
         let mut endpoints = Vec::new();
         let mut places = Vec::new();
+        let mut deliveries = Vec::new();
         let mut exits = std::mem::take(&mut self.already_exited);
         let mut arrivals = Vec::new();
         self.turn_ingress(poll, events, notices)?;
@@ -683,6 +687,7 @@ impl ChildSupervisor {
                 Some(WatchTarget::PendingExit(child)) => pending_exited.push(child.clone()),
                 Some(WatchTarget::Endpoint(child)) => endpoints.push(child.clone()),
                 Some(WatchTarget::Places(child)) => places.push(child.clone()),
+                Some(WatchTarget::SecretDelivery(child)) => deliveries.push(child.clone()),
                 Some(WatchTarget::ChildExit(child)) => exits.push(child.clone()),
                 Some(WatchTarget::Listener(group)) => arrivals.push(group.clone()),
                 None => {}
@@ -702,6 +707,9 @@ impl ChildSupervisor {
             self.pump_start_queue(poll, notices);
         }
 
+        for child in deliveries {
+            self.deliver_secrets(&child);
+        }
         for child in endpoints {
             self.service_endpoint(&child, notices)?;
         }
@@ -824,6 +832,9 @@ impl ChildSupervisor {
         else {
             return Ok(());
         };
+        if let Some(delivery) = process.secret_delivery.take() {
+            self.tokens.remove(&delivery.watch.token());
+        }
         if let Some(watch) = process.watch.take() {
             self.tokens.remove(&watch.token());
             drop(watch);
@@ -901,6 +912,32 @@ impl ChildSupervisor {
         notices.push(ChildNotice::Event(Event::Ended(child.clone(), end)));
         self.check_retired(&child.group, notices);
         Ok(())
+    }
+
+    fn deliver_secrets(&mut self, child: &Child) {
+        let Some(process) = self
+            .children
+            .get_mut(child)
+            .and_then(|kept| kept.process.as_mut())
+        else {
+            return;
+        };
+        let Some(delivery) = process.secret_delivery.as_mut() else {
+            return;
+        };
+        let outcome = delivery.send();
+        if matches!(outcome, Ok(false)) {
+            return;
+        }
+        self.tokens.remove(&delivery.watch.token());
+        process.secret_delivery = None;
+        if let Err(error) = outcome {
+            eprintln!(
+                "hirsel launcher: cannot deliver secret rights to {}: {error}",
+                child.group.name
+            );
+            self.signal(child, libc::SIGKILL);
+        }
     }
 
     #[cfg(test)]

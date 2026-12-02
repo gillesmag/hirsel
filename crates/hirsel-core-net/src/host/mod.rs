@@ -11,7 +11,7 @@ use darwin as provider;
 #[cfg(target_os = "linux")]
 use linux as provider;
 
-pub(crate) use provider::{RIGHTS_FLAGS, udp};
+pub(crate) use provider::{RIGHTS_FLAGS, prepare_pipe_write, udp};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use provider::{image, unix as native_unix};
 
@@ -47,6 +47,33 @@ mod launcher;
 pub mod launcher_api {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub use super::launcher::*;
+}
+
+/// A pipe whose read end goes to the child and whose write end stays nonblocking.
+pub fn secret_rights_pipe() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::{
+        io,
+        os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    };
+    let mut fds = [0; 2];
+    // SAFETY: pipe initializes two descriptors, owned below.
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: both descriptors are fresh and owned here.
+    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    for fd in [&read, &write] {
+        // SAFETY: fcntl only marks an owned descriptor.
+        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    // SAFETY: this changes only the fresh pipe's write end.
+    if unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    prepare_pipe_write(&write)?;
+    Ok((read, write))
 }
 
 pub(crate) fn checked(result: i32) -> std::io::Result<i32> {
