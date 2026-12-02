@@ -33,6 +33,32 @@ pub(super) enum Change {
     Nothing,
 }
 
+impl SignatureAbi {
+    fn parameter_change(&self, module: &Module, i: usize, param: Param) -> Change {
+        let Param::Address {
+            place: PlaceTy::Declared(id),
+            loan,
+        } = param
+        else {
+            return Change::Keep;
+        };
+        if self.params.get(i) == Some(&true) {
+            match module.types[id.index()].carried {
+                Carried::Value(t @ Ty::Vector(_)) if self.indirect => Change::Place(t, loan),
+                Carried::Value(t) => Change::Value(t, id),
+                Carried::Nothing => Change::Nothing,
+                Carried::Address => Change::Keep,
+            }
+        } else if loan == Loan::Mut
+            && let PlaceTy::Value(t) = mut_place(&module.types, id)
+        {
+            Change::Place(t, loan)
+        } else {
+            Change::Keep
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Plan {
     pub params: Vec<Change>,
@@ -45,25 +71,7 @@ impl Plan {
         let mut remap = Vec::with_capacity(sig.params.len());
         let mut new_params = Vec::with_capacity(sig.params.len());
         for (i, &param) in sig.params.iter().enumerate() {
-            let change = match param {
-                Param::Address {
-                    place: PlaceTy::Declared(id),
-                    loan,
-                } if abi.params.get(i) == Some(&true) => match module.types[id.index()].carried {
-                    Carried::Value(t @ Ty::Vector(_)) if abi.indirect => Change::Place(t, loan),
-                    Carried::Value(t) => Change::Value(t, id),
-                    Carried::Nothing => Change::Nothing,
-                    Carried::Address => Change::Keep,
-                },
-                Param::Address {
-                    place: PlaceTy::Declared(id),
-                    loan: Loan::Mut,
-                } => match mut_place(&module.types, id) {
-                    PlaceTy::Value(t) => Change::Place(t, Loan::Mut),
-                    PlaceTy::Declared(_) => Change::Keep,
-                },
-                _ => Change::Keep,
-            };
+            let change = abi.parameter_change(module, i, param);
             params.push(change);
             let mapped = match change {
                 Change::Keep => Some(param),
@@ -275,14 +283,11 @@ pub(super) fn seal<T>(
     let by_address = |t: TypeId| matches!(module.types[t.index()].carried, Carried::Address);
     for (&id, abi) in abis {
         let sig = &module.signatures[id.index()];
-        let moves = |(i, p): (usize, &Param)| match p {
-            Param::Address {
-                place: PlaceTy::Declared(ty),
-                ..
-            } => abi.params.get(i) == Some(&true) && !by_address(*ty),
-            Param::Address { .. } | Param::Value(_) => false,
-        };
-        if !sig.params.iter().enumerate().any(moves)
+        if !sig
+            .params
+            .iter()
+            .enumerate()
+            .any(|(i, &p)| !matches!(abi.parameter_change(module, i, p), Change::Keep))
             && !sig.dest.is_some_and(|t| abi.result && !by_address(t))
         {
             continue;

@@ -772,3 +772,62 @@ fn reach_source_places_are_the_current_sources() {
 }
 
 include!("reach_code_records_native.rs");
+
+#[test]
+fn release_generic_callback_mutates_word_variants_in_place() {
+    let source = r#"
+type Flag = Off | On
+type Answer = Missing | Found(bool)
+fn update[T](mut value: T, f: scoped fn(mut T)) { f(mut value) }
+fn probe() -> u64 {
+    let mut flag: Flag = Off
+    update(mut flag, fn(mut f: Flag) { f = On })
+    let mut answer: Answer = Missing
+    update(mut answer, fn(mut a: Answer) { a = Found(true) })
+    match flag {
+        On => match answer {
+            Found(true) => 3,
+            _ => 1,
+        },
+        Off => 2,
+    }
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            crate::tests::request(source, dir.path()),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let entry = DefPath::from_full("app@1/main/probe").unwrap();
+    let reached = product.reachable(&entry, 64).unwrap();
+    let keys = reached.require().unwrap();
+    let mut modules = keys
+        .iter()
+        .map(|k| Cow::Borrowed(reached.materialized.get(k).ir().unwrap()))
+        .collect();
+    crate::callable_variants::prepare(
+        &mut modules,
+        keys,
+        &reached.materialized,
+        crate::callable_variants::Roots::Entry(&entry),
+        64,
+    )
+    .unwrap();
+    let (mut joined, root) = release::join_modules(&Identity::plain(entry), keys, modules, |k| {
+        reached.materialized.get(k).function
+    })
+    .unwrap();
+    hirsel_core_ir::residue::specialize(&mut joined, Some(&[root]));
+    assert_eq!(
+        hirsel_core_eval::run(&joined, root, &[], 1 << 20).outcome,
+        hirsel_core_eval::Outcome::Returned(vec![3])
+    );
+}
