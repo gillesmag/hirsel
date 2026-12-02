@@ -69,8 +69,8 @@ impl<'a> Gen<'a> {
             Ty::Scalar("string", _) => format!("{}write_string({v}, out$)", self.sink_module()),
             Ty::Scalar("unit", _) => format!("{}unit({v}, out$)", self.sink_module()),
             Ty::Scalar(x, _) => format!("{}write_{x}({v}, out$)", self.sink_module()),
-            Ty::List("u8", _) => format!("{}write_bytes({v}, out$)", self.sink_module()),
-            Ty::List(e, source) => format!("{c}emit_list({v}, {}, out$)", self.of_at(e, source)),
+            Ty::List("u8", ..) => format!("{}write_bytes({v}, out$)", self.sink_module()),
+            Ty::List(e, source, _) => format!("{c}emit_list({v}, {}, out$)", self.of_at(e, source)),
             Ty::Option(e) => format!("{c}emit_option({v}, {}, out$)", self.of(e)),
             Ty::Map(k, w) => format!("{c}emit_map({v}, {}, {}, out$)", self.of(k), self.of(w)),
             Ty::Result(t, e) => {
@@ -87,8 +87,10 @@ impl<'a> Gen<'a> {
         let c = self.c;
         match *ty {
             Ty::Scalar(x, _) => format!("{c}take_{x}(b$, mut at$)?"),
-            Ty::List("u8", _) => format!("{c}take_bytes(b$, mut at$)?"),
-            Ty::List(e, source) => format!("{c}take_list(b$, mut at$, {})?", self.of_at(e, source)),
+            Ty::List("u8", ..) => format!("{c}take_bytes(b$, mut at$)?"),
+            Ty::List(e, source, _) => {
+                format!("{c}take_list(b$, mut at$, {})?", self.of_at(e, source))
+            }
             Ty::Option(e) => format!("{c}take_option(b$, mut at$, {})?", self.of(e)),
             Ty::Map(k, w) => format!("{c}take_map(b$, mut at$, {}, {})?", self.of(k), self.of(w)),
             Ty::Result(t, e) => format!(

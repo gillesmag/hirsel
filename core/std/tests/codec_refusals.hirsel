@@ -178,3 +178,42 @@ fn zero_width_list_and_map() -> bool {
     map_bomb_ok && map_empty_bomb_ok && map_never_ok && map_valid_ok && map_walk_ok &&
         list_decode_ok && list_encode_ok && list_walk_ok && transcode_ok
 }
+
+type OptionalTree: codec {
+    label: u8,
+    kids: List[Option[OptionalTree]]
+}
+
+// A list with None, a child with its own None, and a final child with an empty list.
+// expect: run derived_optional_tree() = true
+fn derived_optional_tree() -> bool {
+    let c: codec.Codec[OptionalTree] = codec.of()
+    let wire = unhex("01 03000000 00000000 01000000 02 01000000 00000000 01000000 03 00000000")
+    let tree = OptionalTree(label: 1, kids: [None, Some(OptionalTree(label: 2, kids: [None])), Some(
+        OptionalTree(label: 3, kids: []))])
+    let mut encoded: Bytes = list.new()
+    let decoded = match codec.decode(c, wire) {
+        Ok(x) => {
+            if x.label != 1 || list.len(x.kids) != 3 {
+                return false
+            }
+            let first = match x.kids[0] {
+                None => true,
+                Some(_) => false
+            }
+            let second = match x.kids[1] {
+                Some(a) => a.label == 2 && list.len(a.kids) == 1,
+                None => false
+            }
+            let third = match x.kids[2] {
+                Some(b) => b.label == 3 && list.len(b.kids) == 0,
+                None => false
+            }
+            first && second && third
+        },
+        Error(_) => false
+    }
+    result.unwrap(codec.encode(c, mut encoded, tree))
+    decoded && encoded == wire && outcome(c, unhex("01 01000000 02000000")) == 2005 && outcome(c,
+        unhex("01 01000000 01000000")) == 1009
+}
