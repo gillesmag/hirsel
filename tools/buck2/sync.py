@@ -574,7 +574,7 @@ def first_party(meta: dict, fixture_deps) -> str:
                 }
                 out.append("\n" + call("hirsel_test", name=f"{target_prefix}-test-{target['name']}", deps=own + test_deps, bin_exes=binaries,
                                           **test_attrs(f"{target_prefix}-test-{target['name']}", src), **attrs))
-    core_gates(out, call, Raw, fixture_deps, json.loads(READS.text(HERE / "test-sizes.json")),
+    core_gates(out, call, Raw, READS, fixture_deps, json.loads(READS.text(HERE / "test-sizes.json")),
                json.loads(READS.text(HERE / "action-sizes.json"))["special_requests"])
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-native",
                            included=[":core-driver-record-native", ":core-driver-backend-native"],

@@ -50,17 +50,11 @@ fn installed_fleet_sim_matches_source() {
     let libraries = scratch.path().join("libraries");
     let packages = libraries.join("programs");
     fs::create_dir_all(&packages).unwrap();
-    let names = [
-        "fleet",
-        "fleet_kernel",
-        "compute",
-        "lease_directory",
-        "store",
-        "runner",
-    ];
+    let members = std::env::var("HIRSEL_FLEET_SOURCE_WORKSPACE").unwrap();
+    let names: Vec<String> = serde_json::from_str(&members).unwrap();
     fs::write(
         packages.join("hirsel.hcfg"),
-        format!("pkg_v1.Workspace(members: {names:?})\n"),
+        format!("pkg_v1.Workspace(members: {members})\n"),
     )
     .unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -70,7 +64,7 @@ fn installed_fleet_sim_matches_source() {
     for library in ["core", "std"] {
         symlink(source.join(library), libraries.join(library)).unwrap();
     }
-    for name in names {
+    for name in &names {
         copy_package(&source.join("programs").join(name), &packages.join(name));
     }
     let prefix = Fixture::input("HIRSEL_TOOLCHAIN_BUNDLE");
@@ -123,9 +117,17 @@ fn installed_fleet_sim_matches_source() {
     let bare = Fixture::input("HIRSEL_DEV_TEST_DRIVER");
     let refused = run(&bare).args(options).output().unwrap();
     assert_eq!(refused.status.code(), Some(2));
+    let registration_paths = hirsel_core_driver::installation::registration_paths(&bare)
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(" or ");
     assert_eq!(
         String::from_utf8(refused.stderr).unwrap(),
-        "hirsel: fleet sim requires an installed toolchain or an explicit package directory\n"
+        format!(
+            "hirsel: fleet sim needs the toolchain registration at {registration_paths}. \
+             Install the Hirsel toolchain with `curl -fsSL https://hirsel.ai/install.sh | sh`, \
+             or pass a package directory.\n"
+        )
     );
     let simulator_bytes = fs::metadata(prefix.join("libexec/hirsel/fleet_sim"))
         .unwrap()

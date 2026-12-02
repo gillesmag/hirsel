@@ -1,5 +1,8 @@
 """Build targets for the core script gates: M1, M2b and check cost."""
 
+import json
+
+from distribution_gates import release_product
 from test_inputs import TEST_FILES_ENV
 
 
@@ -11,7 +14,7 @@ NATIVE_RUNTIME_FIXTURES = {
 }
 
 
-def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
+def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests):
     panic_source = "crates/hirsel-driver-tests/fixtures/panic_fixture.rs"
     out.append("\n" + call(
         "rust_binary", name="panic-fixture-bin", crate_root=panic_source, srcs=[panic_source],
@@ -105,14 +108,15 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-exec-laws",
         installed_case="archive::embedded_exec_laws", selection=["--include-ignored"],
         data=archive_data, harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
+    fleet_members = release_product(reads)["helpers"]["fleet_sim"]["source_workspace"]
     fleet_paths = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]
-    fleet_paths.extend(f"core/programs/{name}/**/{file}" for name in
-                       ("fleet", "fleet_kernel", "compute", "lease_directory", "store", "runner")
+    fleet_paths.extend(f"core/programs/{name}/**/{file}" for name in fleet_members
                        for file in ("*.hirsel", "hirsel.hcfg"))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-fleet-laws",
         installed_case="archive::installed_fleet_sim_matches_source",
         selection=["--include-ignored"],
         data=Raw(f'glob({fleet_paths!r}, exclude = ["core/core/tests/**", "core/std/tests/**"]) + ["crates/hirsel-check-tests/Cargo.toml"]'),
+        extra_env={"HIRSEL_FLEET_SOURCE_WORKSPACE": json.dumps(fleet_members)},
         harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-archive-tool-laws",
         installed_case="archive::installed_archive_verify_reaches_its_bucket",

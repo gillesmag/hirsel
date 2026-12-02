@@ -1653,7 +1653,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
                labels = ["local-execution", "requires-openat2"])
     _suite(name = name, tests = [":" + name + "-shard-1"] + host_targets + included + included_pool)
 
-def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False, installed_case = None, driver_companion = None):
+def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False, installed_case = None, driver_companion = None, extra_env = {}):
     gate = name
     if driver_companion:
         name += "-embed"
@@ -1676,14 +1676,16 @@ def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False,
     }
     if ios:
         files_env["HIRSEL_IOS_RUNTIMES"] = "//:hirsel-core-rt-ios-embed-archives"
+    environment = dict(extra_env)
     if installed_case:
         files_env["HIRSEL_TOOLCHAIN_BUNDLE"] = "//:hirsel-toolchain"
+        environment["HIRSEL_TEST_DEDICATED_CASE"] = installed_case
     _rust_test(
         name = name,
         args = selection,
         data = data,
         files_env = files_env,
-        extra_env = {"HIRSEL_TEST_DEDICATED_CASE": installed_case} if installed_case else {},
+        extra_env = environment,
         labels = ["local-execution", "requires-openat2"],
         test_binary = name,
         visibility = ["PUBLIC"],
