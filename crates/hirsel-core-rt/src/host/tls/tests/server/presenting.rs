@@ -128,25 +128,24 @@ pub(super) fn presenting_client(run: &mut Run, server: &Server) {
 
     // client_presents_to_verifier: the server verifies the client's leaf and
     // the client verifies the server's.
-    let (port, client) = presenter(
-        server.port,
-        "beta.test",
-        Some(("alpha", "alpha", presenting)),
-    );
-    let key = unsafe { super::accept_from_port(&raw mut *run.context, server.listener, port, 1) };
-    let hello = run.hello(key.value);
-    assert_eq!(hello.error, IoError::OK);
-    let secret = run.serving_key("beta", b"tls_serve");
-    let accepted = run.serve_verified(n, hello.value, &[&beta], secret, &roots);
-    assert_eq!(accepted.outcome.error, IoError::OK);
-    assert_eq!(run.verified_name(accepted.outcome.value | 2), b"alpha.test");
-    assert_eq!(accepted.peer, digest_words("alpha"));
-    run.release_halves(accepted.outcome.value);
-    let (outcome, peer, received) = client.join().unwrap();
-    assert_eq!(outcome.error, IoError::OK);
-    assert_eq!(peer, digest_words("beta"));
-    let (eof, bytes) = received.unwrap();
-    assert_eq!((eof.error, bytes.len()), (IoError::OK, 0));
+    for leaf in ["alpha", "alpha-ed25519", "alpha-rsa2048"] {
+        let (port, client) = presenter(server.port, "beta.test", Some((leaf, leaf, presenting)));
+        let key =
+            unsafe { super::accept_from_port(&raw mut *run.context, server.listener, port, 1) };
+        let hello = run.hello(key.value);
+        assert_eq!(hello.error, IoError::OK);
+        let secret = run.serving_key("beta", b"tls_serve");
+        let accepted = run.serve_verified(n, hello.value, &[&beta], secret, &roots);
+        assert_eq!(accepted.outcome.error, IoError::OK, "client leaf {leaf}");
+        assert_eq!(run.verified_name(accepted.outcome.value | 2), b"alpha.test");
+        assert_eq!(accepted.peer, digest_words(leaf));
+        run.release_halves(accepted.outcome.value);
+        let (outcome, peer, received) = client.join().unwrap();
+        assert_eq!(outcome.error, IoError::OK);
+        assert_eq!(peer, digest_words("beta"));
+        let (eof, bytes) = received.unwrap();
+        assert_eq!((eof.error, bytes.len()), (IoError::OK, 0));
+    }
 
     // client_credential_never_dropped: a server that asks for nothing gives
     // Unrequested, and the server's first receive is the clean close.

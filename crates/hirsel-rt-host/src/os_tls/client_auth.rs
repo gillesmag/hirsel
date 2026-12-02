@@ -1,7 +1,8 @@
 //! `tls.connect_presenting`'s one credential (TLS-1, client certificates):
 //! the client presents it when the server asks and records whether it did.
-use super::server::{KeyLoad, ServerKey, certified};
+use super::server::{KeyLoad, TlsSigningKey, certified};
 use crate::net::tls_failure;
+use hirsel_core_net::key_wrap::TlsVerifyRole;
 use hirsel_rt_kernel::provider::Outcome;
 use rustls::{
     SignatureScheme, client::ResolvesClientCert, pki_types::CertificateDer, sign::CertifiedKey,
@@ -35,13 +36,14 @@ impl Presenting {
         chain: Vec<CertificateDer<'static>>,
         document: Option<&[u8]>,
     ) -> Result<Arc<Self>, Outcome> {
-        let key = match document.map(ServerKey::load) {
-            Some(Ok(key)) => key,
-            None | Some(Err(KeyLoad::Invalid)) => return Err(tls_failure(8, 0)),
-            Some(Err(KeyLoad::Random(reason))) => hirsel_rt_kernel::run_stop::raise(
-                hirsel_rt_kernel::run_stop::Stop::from_bytes(reason.as_bytes()),
-            ),
-        };
+        let key =
+            match document.map(|document| TlsSigningKey::load(document, TlsVerifyRole::Client)) {
+                Some(Ok(key)) => key,
+                None | Some(Err(KeyLoad::Invalid)) => return Err(tls_failure(8, 0)),
+                Some(Err(KeyLoad::Random(reason))) => hirsel_rt_kernel::run_stop::raise(
+                    hirsel_rt_kernel::run_stop::Stop::from_bytes(reason.as_bytes()),
+                ),
+            };
         let key = certified(chain, key).ok_or_else(|| tls_failure(8, 0))?;
         Ok(Arc::new(Self {
             key,

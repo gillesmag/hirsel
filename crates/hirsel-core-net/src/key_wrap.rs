@@ -265,18 +265,39 @@ pub fn sign(
     }
 }
 
-/// RFC 8446 §4.4.3 server CertificateVerify prefix: 64 spaces, context string, 0x00.
-pub const TLS_SERVER_VERIFY_PREFIX: [u8; 98] = {
+const fn tls_verify_prefix(context: &[u8; 34]) -> [u8; 98] {
     let mut prefix = [0x20; 98];
-    let context = b"TLS 1.3, server CertificateVerify";
     let mut i = 0;
     while i < context.len() {
         prefix[64 + i] = context[i];
         i += 1;
     }
-    prefix[97] = 0;
     prefix
-};
+}
+
+/// RFC 8446 §4.4.3 server CertificateVerify prefix: 64 spaces, context string, 0x00.
+pub const TLS_SERVER_VERIFY_PREFIX: [u8; 98] =
+    tls_verify_prefix(b"TLS 1.3, server CertificateVerify\0");
+
+/// The role whose TLS 1.3 CertificateVerify a credential may sign.
+#[derive(Clone, Copy)]
+pub enum TlsVerifyRole {
+    Server,
+    Client,
+}
+
+impl TlsVerifyRole {
+    /// Extract the SHA-256 or SHA-384 transcript hash for this role only.
+    pub fn transcript_hash(self, message: &[u8]) -> Option<&[u8]> {
+        const CLIENT_PREFIX: [u8; 98] = tls_verify_prefix(b"TLS 1.3, client CertificateVerify\0");
+        let prefix = match self {
+            Self::Server => &TLS_SERVER_VERIFY_PREFIX,
+            Self::Client => &CLIENT_PREFIX,
+        };
+        let hash = message.strip_prefix(prefix)?;
+        matches!(hash.len(), 32 | 48).then_some(hash)
+    }
+}
 
 /// Build RFC 8446 §4.4.3 server CertificateVerify signed content for a TLS 1.3
 /// transcript hash (32 bytes for SHA-256 suites, 48 bytes for SHA-384 suites).
@@ -289,13 +310,6 @@ pub fn tls_server_verify_content(hash: &[u8]) -> Option<([u8; 146], usize)> {
     buf[..n].copy_from_slice(&TLS_SERVER_VERIFY_PREFIX);
     buf[n..n + hash.len()].copy_from_slice(hash);
     Some((buf, n + hash.len()))
-}
-
-/// Extract the 32- or 48-byte transcript hash from an RFC 8446 §4.4.3 server
-/// CertificateVerify message, returning `None` for any other content.
-pub fn tls_server_verify_hash(message: &[u8]) -> Option<&[u8]> {
-    let hash = message.strip_prefix(&TLS_SERVER_VERIFY_PREFIX)?;
-    matches!(hash.len(), 32 | 48).then_some(hash)
 }
 
 /// Encode a 64-byte fixed `r ‖ s` P-256 signature as strict ASN.1 DER
@@ -584,7 +598,8 @@ mod tests {
             let mut expected = vec![0x20u8; 64];
             expected.extend_from_slice(b"TLS 1.3, server CertificateVerify\0");
             expected.extend_from_slice(hash);
-            assert_eq!(tls_server_verify_hash(&expected), Some(hash));
+            assert_eq!(TlsVerifyRole::Server.transcript_hash(&expected), Some(hash));
+            assert_eq!(TlsVerifyRole::Client.transcript_hash(&expected), None);
 
             let ed_sig =
                 sign_tls_server_verify(SignAlg::Ed25519, &ed_pkcs8, hash, SigningRandom::Host)
@@ -646,6 +661,23 @@ mod tests {
             sign_tls_server_verify(SignAlg::MlDsa65, &p256_pkcs8, &[0; 32], SigningRandom::Host),
             Err(KeyFailure::Invalid)
         );
-        assert_eq!(tls_server_verify_hash(b"arbitrary"), None);
+        assert_eq!(TlsVerifyRole::Server.transcript_hash(b"arbitrary"), None);
+    }
+
+    #[test]
+    fn client_certificate_verify_accepts_only_its_transcript_domain() {
+        for size in [0, 31, 32, 33, 47, 48, 49, 64] {
+            let hash = [0x35; 64];
+            let mut message = vec![b' '; 64];
+            message.extend_from_slice(b"TLS 1.3, client CertificateVerify\0");
+            message.extend_from_slice(&hash[..size]);
+            assert_eq!(
+                TlsVerifyRole::Client.transcript_hash(&message),
+                matches!(size, 32 | 48).then_some(&hash[..size]),
+            );
+            assert_eq!(TlsVerifyRole::Server.transcript_hash(&message), None);
+            message[0] = 0;
+            assert_eq!(TlsVerifyRole::Client.transcript_hash(&message), None);
+        }
     }
 }

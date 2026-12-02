@@ -4,6 +4,7 @@
 //! parsed in place by ring behind the provider's own `SigningKey`, and
 //! application records are the provider's (`records::Records`).
 use super::*;
+use hirsel_core_net::key_wrap::{self, TlsVerifyRole};
 use rustls::{
     CertificateError, DigitallySignedStruct, DistinguishedName, Error, RootCertStore, ServerConfig,
     SignatureAlgorithm, SignatureScheme,
@@ -291,9 +292,10 @@ enum Pair {
 /// `secret.sign`'s three kinds, read from the document's algorithm
 /// identifier. ring's loaders borrow the document and never copy it; any
 /// other algorithm, P-384 among them, is no key of ours.
-pub(crate) struct ServerKey {
+pub(crate) struct TlsSigningKey {
     pair: Arc<Pair>,
     spki: SubjectPublicKeyInfoDer<'static>,
+    role: TlsVerifyRole,
 }
 
 const ED25519_OID: &[u8] = b"\x2b\x65\x70";
@@ -308,8 +310,8 @@ fn pkcs8_algorithm(document: &[u8]) -> Option<&[u8]> {
     Some(oid)
 }
 
-impl ServerKey {
-    pub(crate) fn load(document: &[u8]) -> Result<Self, KeyLoad> {
+impl TlsSigningKey {
+    pub(crate) fn load(document: &[u8], role: TlsVerifyRole) -> Result<Self, KeyLoad> {
         use ring::signature::{self, KeyPair};
         let (pair, spki) = match pkcs8_algorithm(document).ok_or(KeyLoad::Invalid)? {
             ED25519_OID => {
@@ -343,13 +345,14 @@ impl ServerKey {
         Ok(Self {
             pair: Arc::new(pair),
             spki,
+            role,
         })
     }
 }
 
-impl fmt::Debug for ServerKey {
+impl fmt::Debug for TlsSigningKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ServerKey")
+        f.write_str("TlsSigningKey")
     }
 }
 
@@ -360,7 +363,7 @@ const RSA_SCHEMES: [SignatureScheme; 3] = [
     SignatureScheme::RSA_PSS_SHA256,
 ];
 
-impl SigningKey for ServerKey {
+impl SigningKey for TlsSigningKey {
     fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
         let scheme = match &*self.pair {
             Pair::Ed25519(_) => Some(SignatureScheme::ED25519),
@@ -368,9 +371,10 @@ impl SigningKey for ServerKey {
             Pair::Rsa(_) => RSA_SCHEMES.into_iter().find(|s| offered.contains(s)),
         }
         .filter(|scheme| offered.contains(scheme))?;
-        Some(Box::new(ServerSigner {
+        Some(Box::new(CertificateSigner {
             pair: self.pair.clone(),
             scheme,
+            role: self.role,
         }))
     }
 
@@ -387,29 +391,30 @@ impl SigningKey for ServerKey {
     }
 }
 
-struct ServerSigner {
+struct CertificateSigner {
     pair: Arc<Pair>,
     scheme: SignatureScheme,
+    role: TlsVerifyRole,
 }
 
-impl fmt::Debug for ServerSigner {
+impl fmt::Debug for CertificateSigner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ServerSigner")
+        f.write_str("CertificateSigner")
     }
 }
 
-impl Signer for ServerSigner {
+impl Signer for CertificateSigner {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
-        use hirsel_core_net::key_wrap;
         use ring::signature;
-        let hash = key_wrap::tls_server_verify_hash(message)
-            .ok_or_else(|| Error::General("tls.accept: invalid server CertificateVerify".into()))?;
-        let random = ring::rand::SystemRandom::new();
+        if self.role.transcript_hash(message).is_none() {
+            return Err(Error::General(
+                "TLS: invalid CertificateVerify content".into(),
+            ));
+        }
         // Signing fails only when host randomness does: terminal (TLS-8).
         Ok(match &*self.pair {
-            Pair::Ed25519(pair) => key_wrap::sign_tls_server_verify_with_ed25519(pair, hash)
-                .map_err(|_| Error::General("tls.accept: Ed25519 signing failed".into()))?,
-            Pair::P256(pair) => match key_wrap::sign_tls_server_verify_with_p256_host(pair, hash) {
+            Pair::Ed25519(pair) => pair.sign(message).as_ref().to_vec(),
+            Pair::P256(pair) => match pair.sign(message) {
                 Ok(fixed) => key_wrap::p256_fixed_to_der(&fixed),
                 Err(_) => hirsel_rt_kernel::run_stop::raise(
                     hirsel_rt_kernel::run_stop::Stop::from_static(
@@ -418,18 +423,14 @@ impl Signer for ServerSigner {
                 ),
             },
             Pair::Rsa(pair) => {
-                let (content, len) = key_wrap::tls_server_verify_content(hash)
-                    .expect("validated server CertificateVerify hash");
+                let random = ring::rand::SystemRandom::new();
                 let padding: &'static dyn signature::RsaEncoding = match self.scheme {
                     SignatureScheme::RSA_PSS_SHA512 => &signature::RSA_PSS_SHA512,
                     SignatureScheme::RSA_PSS_SHA384 => &signature::RSA_PSS_SHA384,
                     _ => &signature::RSA_PSS_SHA256,
                 };
                 let mut out = vec![0; pair.public().modulus_len()];
-                if pair
-                    .sign(padding, &random, &content[..len], &mut out)
-                    .is_err()
-                {
+                if pair.sign(padding, &random, message, &mut out).is_err() {
                     hirsel_rt_kernel::run_stop::raise(
                         hirsel_rt_kernel::run_stop::Stop::from_static(
                             b"tls.accept: RSA signing: RNG failed",
@@ -475,7 +476,7 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
 /// is the client's job (TLS-9).
 pub(crate) fn certified(
     chain: Vec<CertificateDer<'static>>,
-    key: ServerKey,
+    key: TlsSigningKey,
 ) -> Option<Arc<CertifiedKey>> {
     let spki = key.public_key()?;
     if leaf_spki(chain.first()?.as_ref())? != spki.as_ref() {
@@ -817,7 +818,7 @@ pub(crate) fn start(
         Some(hit) => hit,
         None => {
             cache.record_server_pkcs8_parse();
-            let key = match ServerKey::load(document) {
+            let key = match TlsSigningKey::load(document, TlsVerifyRole::Server) {
                 Ok(key) => key,
                 Err(KeyLoad::Invalid) => return Err(refuse_key()),
                 Err(KeyLoad::Random(reason)) => hirsel_rt_kernel::run_stop::raise(

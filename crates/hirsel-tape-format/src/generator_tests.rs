@@ -113,9 +113,36 @@ fn port_next_out(size: usize, entropy: &[u8]) -> Out {
     }
 }
 
+fn udp_receive_out(opcode: u8, size: usize, entropy: &[u8]) -> Out {
+    if opcode == op::UDP_TRY_RECV && size == 0 {
+        return Out::default();
+    }
+    // Two packet records of 36 bytes each precede the received bytes.
+    let data = &entropy[..size.saturating_sub(72)];
+    let (first, second) = data.split_at(data.len() / 2);
+    let mut payload = Vec::with_capacity(72 + data.len());
+    for packet in [first, second] {
+        let len = (packet.len() as u64).to_le_bytes();
+        payload.extend_from_slice(&address());
+        payload.extend_from_slice(&len);
+        payload.extend_from_slice(&len);
+        payload.push(0);
+    }
+    payload.extend_from_slice(data);
+    Out {
+        value: 2,
+        written: data.len() as u64,
+        payload,
+        ..Out::default()
+    }
+}
+
 fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
     if opcode == op::PORT_NEXT {
         return port_next_out(size, entropy);
+    }
+    if matches!(opcode, op::UDP_RECV | op::UDP_TRY_RECV) {
+        return udp_receive_out(opcode, size, entropy);
     }
     let mut value = 0u64;
     let mut written = 0u64;
@@ -134,9 +161,6 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
             let total = size.max(1);
             written = (total - 1) as u64;
             payload = entropy[..total].to_vec();
-        } else if opcode == op::UDP_RECV {
-            written = size as u64;
-            payload = entropy[..size].to_vec();
         } else if matches!(opcode, op::RANDOM | op::NEXT_ENTRIES) {
             written = size as u64;
             payload = entropy[..size].to_vec();
@@ -161,12 +185,7 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
             payload = entropy[..size.min(PAYLOAD_CHUNK)].to_vec();
         }
     }
-    if writes(opcode)
-        && !matches!(
-            opcode,
-            op::RANDOM | op::NEXT_ENTRIES | op::DATAGRAM_RECV | op::UDP_RECV | op::PORT_NEXT
-        )
-    {
+    if writes(opcode) && !matches!(opcode, op::RANDOM | op::NEXT_ENTRIES | op::DATAGRAM_RECV) {
         written = size as u64;
     }
     if opcode == op::UNIT_SPAWN {
