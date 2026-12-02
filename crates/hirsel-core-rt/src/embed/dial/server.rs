@@ -18,7 +18,7 @@ fn begin_seal(unit: &mut UnitCtx, inbox: Inbox, sealing: &mut HashMap<usize, Inb
     sealing.insert(key, inbox);
 }
 
-const DIAL_ROWS: [[u64; 4]; 2] = [[0, CLIENT, 0, 0], [8, CLIENT, 0, 0]];
+pub(in crate::embed) const DIAL_ROWS: [[u64; 4]; 2] = [[0, CLIENT, 0, 0], [8, CLIENT, 0, 0]];
 
 /// Events produced by [`DialServer::poll_event`].
 pub enum DialServerEvent {

@@ -53,7 +53,7 @@ impl OwnedClient {
     pub fn new(client: Client) -> Self {
         Self(Some(client))
     }
-    fn client(&self) -> &Client {
+    pub(super) fn client(&self) -> &Client {
         self.0.as_ref().unwrap()
     }
 }

@@ -23,7 +23,7 @@ use hirsel_rt_kernel::{
     run_stop::EndReason,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     os::fd::OwnedFd,
     ptr,
     sync::{
@@ -125,34 +125,61 @@ unsafe extern "C" fn embed_stop_abort(
 // Dialer capture hook (called by `units_lang.rs::hirsel_core_conn_new`)
 // ---------------------------------------------------------------------------
 
-struct DialCaptureSlot {
+/// A starting place's dialer capture: armed by its `on_emit([1])`, filled by
+/// the next connection its own execution opens.
+#[derive(Default)]
+struct DialCapture {
     armed: bool,
     captured: Option<OwnedClient>,
 }
 
-static DIAL_CAPTURE: Mutex<DialCaptureSlot> = Mutex::new(DialCaptureSlot {
-    armed: false,
-    captured: None,
-});
+/// Each starting place's bridge, by its execution's address, so a connection
+/// another place or host thread opens never takes a place's capture.
+static DIALING: Mutex<Option<HashMap<usize, Arc<LifecycleBridge>>>> = Mutex::new(None);
 
-pub(crate) fn arm_dialer_capture() {
-    let mut g = DIAL_CAPTURE.lock().unwrap();
-    g.armed = true;
-    g.captured = None;
+fn dialing<R>(f: impl FnOnce(&mut HashMap<usize, Arc<LifecycleBridge>>) -> R) -> R {
+    f(DIALING.lock().unwrap().get_or_insert_with(HashMap::new))
 }
 
 pub fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Client) {
-    let mut g = DIAL_CAPTURE.lock().unwrap();
-    if g.armed {
-        g.armed = false;
-        g.captured = Some(OwnedClient::new(client.clone_client()));
+    let Some(execution) = hirsel_rt_kernel::run_stop::current_execution() else {
+        return;
+    };
+    let key = std::ptr::from_ref(execution).addr();
+    let Some(bridge) = dialing(|d| d.get(&key).cloned()) else {
+        return;
+    };
+    let mut dial = bridge.dial.lock().unwrap();
+    if dial.armed {
+        dial.armed = false;
+        dial.captured = Some(OwnedClient::new(client.clone_client()));
     }
 }
 
-pub(crate) fn take_captured_dialer() -> Option<OwnedClient> {
-    let mut g = DIAL_CAPTURE.lock().unwrap();
-    g.armed = false;
-    g.captured.take()
+/// A place's registration for its dialer capture, from before its worker
+/// starts until its start returns.
+struct Dialing(usize);
+
+impl Dialing {
+    fn enter(execution: &Arc<Execution>, bridge: &Arc<LifecycleBridge>) -> Self {
+        let key = Arc::as_ptr(execution).addr();
+        dialing(|d| d.insert(key, bridge.clone()));
+        Self(key)
+    }
+
+    fn take(&self) -> Option<OwnedClient> {
+        let bridge = dialing(|d| d.get(&self.0).cloned())?;
+        let mut dial = bridge.dial.lock().unwrap();
+        dial.armed = false;
+        dial.captured.take()
+    }
+}
+
+impl Drop for Dialing {
+    fn drop(&mut self) {
+        let bridge = dialing(|d| d.remove(&self.0));
+        drop(bridge);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -173,6 +200,7 @@ pub(crate) struct LifecycleBridge {
     diag: Mutex<Vec<u8>>,
     on_spontaneous_end: Mutex<Option<Box<dyn FnOnce(u32, Vec<u8>) + Send>>>,
     host_stopping: AtomicBool,
+    dial: Mutex<DialCapture>,
 }
 
 impl LifecycleBridge {
@@ -183,6 +211,7 @@ impl LifecycleBridge {
             diag: Mutex::new(Vec::new()),
             on_spontaneous_end: Mutex::new(None),
             host_stopping: AtomicBool::new(false),
+            dial: Mutex::default(),
         })
     }
 
@@ -203,7 +232,10 @@ impl LifecycleBridge {
         }
         match bytes[0] {
             1 => {
-                arm_dialer_capture();
+                *self.dial.lock().unwrap() = DialCapture {
+                    armed: true,
+                    captured: None,
+                }
             }
             2 if bytes.len() == 9 => {
                 let mut g = self.state.lock().unwrap();
@@ -581,6 +613,7 @@ impl LaunchedPlace {
         let proc_state =
             build_embed_process(program, digest, n_place, resolved, exec, bridge.clone())?;
         let stop_trigger = proc_state._stop.state.clone();
+        let dialing = Dialing::enter(&generation_end, &bridge);
         let gen_for_worker = generation_end.clone();
         let bridge_for_worker = bridge.clone();
         let entry = program.entry;
@@ -717,7 +750,7 @@ impl LaunchedPlace {
 
         match status {
             Ok(max_frame) => {
-                if let Some(dialer) = take_captured_dialer() {
+                if let Some(dialer) = dialing.take() {
                     Ok((launched, dialer, max_frame))
                 } else {
                     launched.force_stop_and_join();
@@ -725,9 +758,9 @@ impl LaunchedPlace {
                 }
             }
             Err(reason) => {
-                drop(take_captured_dialer());
+                drop(dialing.take());
                 launched.force_stop_and_join();
-                drop(take_captured_dialer());
+                drop(dialing.take());
                 Err(reason)
             }
         }
@@ -794,5 +827,38 @@ fn stopping_a_place_posts_process_tokens_only_to_its_execution() {
         }
         assert!(own.take(token));
         assert!(!other.take(token), "Process stop token reached a sibling");
+    }
+}
+
+#[test]
+fn a_place_captures_only_the_dialer_its_own_execution_opens() {
+    use hirsel_rt_kernel::{run_stop::ExecutionScope, unit::ledger::UnitCtx};
+    let place = Arc::new(Execution::contained());
+    let sibling = Execution::contained();
+    let bridge = LifecycleBridge::new();
+    let dialing = Dialing::enter(&place, &bridge);
+    bridge.on_emit(&[1]);
+    let mut unit = UnitCtx::unfunded();
+    let rows = &super::dial::server::DIAL_ROWS;
+    let opened: Vec<_> = (0..3)
+        .map(|_| unit.conn_open(16, 16, 0, 16, rows))
+        .collect();
+    // A host thread and a sibling place open connections while the place is armed.
+    maybe_capture_dialer(&opened[0].1);
+    {
+        // SAFETY: `sibling` outlives this scope.
+        let _scope = unsafe { ExecutionScope::enter(&sibling) };
+        maybe_capture_dialer(&opened[1].1);
+    }
+    {
+        // SAFETY: `place` outlives this scope.
+        let _scope = unsafe { ExecutionScope::enter(&place) };
+        maybe_capture_dialer(&opened[2].1);
+    }
+    let captured = dialing.take().expect("the place's own dialer");
+    assert!(Arc::ptr_eq(&captured.client().0, &opened[2].1.0));
+    drop(captured);
+    for (_inbox, client) in opened {
+        let _ = unit.drop_client(client);
     }
 }
