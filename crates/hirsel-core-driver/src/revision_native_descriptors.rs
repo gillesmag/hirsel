@@ -156,7 +156,7 @@ fn revision_described() {
 fn revision_described_generic_instance() {
     let dir = tempfile::tempdir().unwrap();
     let std = dir.path().join("std");
-    std::fs::create_dir(&std).unwrap();
+    copy_tree(&core_sources().with_file_name("std"), &std);
     std::fs::write(
         std.join("descriptor.hirsel"),
         r#"
@@ -240,11 +240,11 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
     let Some(fingerprint) = std.codec.fingerprint(codec) else {
         return Error(Exit(status: 1))
     }
-    let mut bytes: Bytes = list.with_capacity(32)
+    let mut encoded: Bytes = list.with_capacity(32)
     for i in 0u64 .. 32u64 {
-        list.push(mut bytes, fingerprint[i])
+        list.push(mut encoded, fingerprint[i])
     }
-    result.unwrap(stdout.write_bytes(out, bytes))
+    result.unwrap(stdout.write_bytes(out, encoded))
     Ok(())
 }
 "#;
