@@ -90,6 +90,8 @@ pub type Control {
     rows: Map[u64, PlaceRow],
     fencing: Map[u64, u64],
     fences_sent_ns: u64,
+    erases: Map[u64, u64],
+    erases_sent_ns: u64,
     inventory: Map[u64, RegistrationInput],
     sent_at: Map[u64, u64],
     // One bucket client per Place for head reads, and when each last read.
@@ -129,6 +131,7 @@ pub type ControlTables {
     removals: store.Table[u64, Removal],
     fences: store.Table[GenesisRecipient, FenceEvidence],
     erasers: store.Table[u64, EraseTarget],
+    erase_orders: store.Table[u64, EraseDelivery],
     revoked_buckets: store.Table[u64, u64],
     registrations: store.Table[Bytes, RegisteredRow]
 }
@@ -155,10 +158,14 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
     let target_codec: std.codec.Codec[EraseTarget] = std.codec.of()
     let erasers = store.declare_table(mut d, "fleet.erasers", std.codec.key_u64(),
         take target_codec)?
+    let erase_codec: std.codec.Codec[EraseDelivery] = std.codec.of()
+    let dispatches = store.declare_table(mut d, "fleet.erase_orders", std.codec.key_u64(),
+        take erase_codec)?
     let revoked = store.declare_table(mut d, "fleet.revoked_buckets", std.codec.key_u64(),
         std.codec.of_u64())?
     Ok(ControlTables(places, removals: store.finish(mut d, take removals)?,
         fences: store.finish(mut d, take fences)?, erasers: store.finish(mut d, take erasers)?,
+        erase_orders: store.finish(mut d, take dispatches)?,
         revoked_buckets: store.finish(mut d, take revoked)?,
         registrations: store.finish(mut d, take reg)?))
 }
@@ -208,17 +215,21 @@ pub fn control_open(db: store.Db, me: u64, take tables: ControlTables,
         }
         map.insert(mut rows, place, take saved)
     }
+    let mut erases: Map[u64, u64] = map.new()
     let mut fencing: Map[u64, u64] = map.new()
     let mut pending = store.scan(reader, snap, tables.removals, Unbounded,
         Unbounded) ?=> |_| Storage
     while let Some((place, row)) = store.next(reader, mut pending) ?=> |_| Storage {
         if row.phase == Fencing {
             map.insert(mut fencing, place, row.generation)
+        } else if row.phase != Removed {
+            map.insert(mut erases, place, row.generation)
         }
     }
     Ok(Control(dns: None, policy, me, tables: take tables, rows: take rows, fencing: take fencing,
-        fences_sent_ns: 0, inventory: map.new(), sent_at: map.new(), heads: map.new(),
-        read_at: map.new(), source: None, witness: map.new(), bucket: None))
+        fences_sent_ns: 0, erases: take erases, erases_sent_ns: 0, inventory: map.new(),
+        sent_at: map.new(), heads: map.new(), read_at: map.new(), source: None, witness: map.new(),
+        bucket: None))
 }
 
 /// Give the controller the bucket client it reads `place`'s head with. A Place

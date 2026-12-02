@@ -48,6 +48,7 @@ pub type Wire: codec + key + send =
     | FenceGenesis(GenesisRecipient, u64, Bytes)
     | FencedGenesis(GenesisRecipient, u64, Bytes)
     | ErasedPlace(GenesisRecipient, u64, Bytes)
+    | EraseOrder(Order, Bytes, Bytes)
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
 /// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.

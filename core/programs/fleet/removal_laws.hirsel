@@ -340,3 +340,77 @@ fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, 
     }
     move_done(take cl)
 }
+
+@test
+fn unbound_erase_order_waits_for_fence(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    let recorded = result.unwrap(store.run(mut cl.db, None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), take public), fn(mut tx, e) -> Result[
+        (), store.Error] {
+        store.put(mut tx, e.0, 1u64, clone(e.1))
+    }))
+    let Committed(done) = recorded else {
+        fail("catalog enrollment fixture")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+    relay_registration(mut cl, clock, random, platform.operator.RegistrationRow(
+        at: GroupRegistration("b"), version: 1, facts: Some(RegisteredGroup(1, None))))
+    let Deployed(1u64, 6u64) = operator_ask(mut cl,
+        PlaceCommand(placement(1, 2, Some(1), "b", false))) else {
+        fail("could not deploy the Place")
+    }
+    let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("erase order skipped an outstanding genesis recipient")
+    }
+    let mut fence = law_deleted_message(who, 2, "hirsel fleet fence receipt v1", key, random)
+    fence[0] = 9u8
+    relay_deleted(mut cl, clock, random, fence)
+    let first = next_erase_order(mut cl, clock, random)
+    let Some(EraseOrder(order, raw, signature)) = live.decode(first) else {
+        fail("missing eraser permit")
+    }
+    let assignment = platform.Assignment(group: clone(order.group), place: order.place,
+        node: order.node, incarnation: order.incarnation, generation: order.generation)
+    if order.group != "b" || order.place != 2 || order.node != 1 || order.incarnation != 6 ||
+        order.generation != 2 || !ed25519.verify(live.fleet_key(cl.deliveries),
+        platform.remove_message(assignment, raw), signature) || ed25519.verify(
+        live.fleet_key(cl.deliveries), platform.move_message(assignment, raw), signature) {
+        fail("eraser received an invalid removal signature or assignment")
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let claim = result.unwrap(std.codec.decode(codec, raw))
+    if claim.step != FinishErase || claim.store != None || claim.auth.expect != None ||
+        claim.auth.expect_progress != None || claim.auth.class != Permit || list.len(
+        claim.auth.attempt) != 16 {
+        fail("absent genesis received an invalid erase claim")
+    }
+    cl.control = result.unwrap(live.control_open(cl.db, 0, clone(cl.control.tables),
+        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
+        barrier_window_ms: None)))
+    let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("received an erase order before its holder and generation were durable")
+    }
+    if next_erase_order(mut cl, clock, random) != first {
+        fail("restart changed the signed erase order")
+    }
+    move_done(take cl)
+}
+
+fn next_erase_order(mut cl: MoveCluster, clock: Clock, random: Random) -> Bytes waits {
+    let start = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        for event in cl.b.incoming {
+            if let Message(node: 0u64, data: wire, ..) = event {
+                if let Some(EraseOrder(..)) = live.decode(wire) {
+                    return clone(wire)
+                }
+            }
+        }
+        check_time(clock, start, "no erase order reached the fenced host")
+    }
+}

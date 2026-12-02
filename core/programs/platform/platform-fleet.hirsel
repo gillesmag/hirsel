@@ -318,9 +318,25 @@ const MOVE_CONTEXT: String = "hirsel platform move v2"
 // `assignment_message`, under its own context, followed by the claim's length as u64
 // little-endian and the claim's bytes.
 pub fn move_message(a: Assignment, claim: Bytes) -> Bytes {
+    fleet_claim_message(MOVE_CONTEXT, a, claim)
+}
+
+pub type EraseStep: key + codec + send = Detach | FinishErase
+
+pub type EraseClaim: codec + send {
+    step: EraseStep,
+    store: Option[store.StoreId],
+    auth: store.ClaimAuth
+}
+
+pub fn remove_message(a: Assignment, claim: Bytes) -> Bytes {
+    fleet_claim_message("hirsel platform remove v1", a, claim)
+}
+
+fn fleet_claim_message(context: String, a: Assignment, claim: Bytes) -> Bytes {
     let name = string.as_bytes(a.group)
     let mut b: Bytes = list.with_capacity(80u64 + list.len(name) + list.len(claim))
-    list.append(mut b, string.as_bytes(MOVE_CONTEXT))
+    list.append(mut b, string.as_bytes(context))
     list.push(mut b, 0u8)
     push_u64_le(mut b, a.node)
     push_u64_le(mut b, a.incarnation)
