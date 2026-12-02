@@ -55,3 +55,74 @@ b3:
         assert!(rejection.contains(expected), "{rejection}");
     }
 }
+
+/// A last-holder or erased-payload drop can unwind the activation. Its
+/// failure edge must refund bytes admitted for a live frame first.
+#[test]
+fn frame_obligations_require_refund_edges_for_nested_drop_failures() {
+    for (field, fallible) in [
+        ("rc t0", true),
+        ("arc t0", true),
+        ("shared t0", true),
+        ("ownfn", true),
+        ("held", true),
+        ("rc t2", false),
+        ("arc t2", false),
+        ("shared t2", false),
+    ] {
+        let fixture = format!(
+            r#"core v1
+type t0 = resource "Fallible" drop f1 {{ value: u64 }}
+type t1 = own "Holder" {{ inner: {field} }}
+type t2 = own "Plain" {{ value: u64 }}
+sig g0 = (&take t1) -> ()
+sig g1 = (ptr) -> ()
+inst n0 = p@0/m/drop_holder [] []
+inst n1 = core@1/frame_test/Fallible.drop [] []
+fn f0 = n0 g0 {{
+  slot s0 = u64
+  addr a0 = s0 : u64
+  addr a1 = v0 : t1
+b0(v0: ptr):
+  live s0
+  address a0
+  address a1
+  v1: u64 = const 8
+  v2: bool, v3: u64 = frame_admit a0 charge v1
+  branch v2, b1, b3
+b1:
+  drop a1 t1 fail b2
+  frame_refund a0
+  return
+b2:
+  frame_refund a0
+  propagate
+b3:
+  drop a1 t1
+  return
+}}
+fn f1 = n1 g1 {{
+b0(v0: ptr):
+  raise unwrap
+}}
+"#,
+        );
+        let explicit = parse(&fixture).unwrap();
+        wf::module(&explicit).unwrap_or_else(|error| panic!("{field}: {error}"));
+        let implicit = fixture
+            .replace("drop a1 t1 fail b2", "drop a1 t1")
+            .replace("b2:\n  frame_refund a0\n  propagate\n", "")
+            .replace("b3", "b2");
+        let implicit = parse(&implicit).unwrap();
+        let checked = wf::module(&implicit);
+        if fallible {
+            let error = checked.expect_err(field);
+            assert!(
+                error.contains("implicit failure loses a live frame obligation"),
+                "{field}: {error}"
+            );
+        } else {
+            checked.unwrap_or_else(|error| panic!("{field}: {error}"));
+        }
+    }
+}
