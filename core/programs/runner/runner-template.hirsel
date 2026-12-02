@@ -396,7 +396,12 @@ fn registered_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], k
 
 fn registered_adapter[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) ->
     Option[View[Slot[G, H]]] in r {
-    let at = registered_ordinal(r, key)?
+    adapter_at(r, registered_ordinal(r, key)?)
+}
+
+// The adapter of the entry registered at ordinal `at`.
+fn adapter_at[G: send, H: shareable + inert + send](r: Registry[G, H], at: u64) -> Option[View[Slot[
+    G, H]]] in r {
     let CheckedSlot(index) = r.t.rows[at].index else {
         return None
     }
@@ -416,9 +421,16 @@ scoped type RegisteredEntry[G: send, H: shareable + inert + send] =
 
 fn registered_entry[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
     RegisteredEntry[G, H]] in r {
-    let at = registered_ordinal(r, key)?
+    ordinal_entry(r, registered_ordinal(r, key))
+}
+
+// The entry registered at ordinal `at`, so one key lookup serves a call's entry, reply
+// bound and record.
+fn ordinal_entry[G: send, H: shareable + inert + send](r: Registry[G, H], ordinal: Option[u64]) ->
+    Option[RegisteredEntry[G, H]] in r {
+    let at = ordinal?
     match r.t.rows[at].index {
-        CheckedSlot(_) => Some(Checked(registered_adapter(r, key)?)),
+        CheckedSlot(_) => Some(Checked(adapter_at(r, at)?)),
         Writer(index) if index < list.len(r.writers) => Some(WriterOwned(view r.writers[index])),
         _ => None,
     }

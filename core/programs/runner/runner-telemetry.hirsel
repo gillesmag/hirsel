@@ -208,9 +208,10 @@ type CallFacts {
     deadline: u64
 }
 
-fn call_facts[G: send, H: shareable + inert + send](hd: Head[G, H], q: Request) -> CallFacts {
-    let entry: u32 = match registered_ordinal(hd.r, q.key) {
-        Some(at) if at < 0xFFFFFFFF => int.narrow(at),
+// `at` is the entry's registration ordinal, looked up once when the call is executed.
+fn call_facts(at: Option[u64], q: Request) -> CallFacts noalloc {
+    let entry: u32 = match at {
+        Some(i) if i < 0xFFFFFFFF => int.narrow(i),
         _ => 0xFFFFFFFF,
     }
     CallFacts(entry, arg_bytes: list.len(q.arg), deadline: q.deadline)

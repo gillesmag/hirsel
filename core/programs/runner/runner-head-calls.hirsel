@@ -3,8 +3,9 @@
 type ParkedCall {
     req: Request,
     served: store.Parked,
-    // The call's `wire.call` span, open until the call settles.
-    span: Option[CallSpan]
+    // The call's `wire.call` span, open until the call settles, and its record's facts.
+    span: Option[CallSpan],
+    facts: CallFacts
 }
 
 fn parked_stream[G: send, H: shareable + inert + send](hd: Head[G, H], stream: Bytes) -> bool {
@@ -28,10 +29,9 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
         let mut i = 0u64
         while i < list.len(hd.parked) {
             if now >= hd.parked[i].req.deadline {
-                let ParkedCall(req: take q, served: take parked_call, span: take span) =
-                    list.remove(mut hd.parked, i)
+                let ParkedCall(req: take q, served: take parked_call, span: take span,
+                    facts: facts) = list.remove(mut hd.parked, i)
                 let _ = store.cancel_parked(mut hd.db, take parked_call)
-                let facts = call_facts(hd, q)
                 refuse_admitted(mut hd, take q, Deadline)?
                 end_call(hd.tel.t, take span, facts, Refused, 3, 0)
             } else {
@@ -51,9 +51,9 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
         let Some(i) = place else {
             continue
         }
-        let ParkedCall(req: take q, served: take parked_call, span: take span) = list.remove(
-            mut hd.parked, i)
-        note_park(span, CALL_UNPARK, call_facts(hd, q))
+        let ParkedCall(req: take q, served: take parked_call, span: take span, facts: facts) =
+            list.remove(mut hd.parked, i)
+        note_park(span, CALL_UNPARK, facts)
         let run: HeadRun[store.Parked] = match registered_entry(hd.r, q.key) {
             Some(Checked(Transact(_, _, _, go))) => Ran((go.resume)(mut hd.db, take parked_call,
                 hd.h, q.caller, reply_session(hd.r, q.origin), q.arg)),
@@ -61,7 +61,7 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
             _ => fail("runner: a parked call's entry is registered"),
         }
         match take run {
-            Ran(take ran) => settle_served(mut hd, take q, take ran, take span)?,
+            Ran(take ran) => settle_served(mut hd, take q, take ran, take span, facts)?,
             Emits(take parked) => resume_event(mut hd, take q, take parked)?,
             Unlisted(_) => fail("runner: a parked call's entry is registered"),
         }
@@ -76,13 +76,16 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
     // snapshot and event result.
     let mut q = take incoming
     let mut span: Option[CallSpan] = None
-    let run: HeadRun[store.Completion] = match registered_entry(hd.r, q.key) {
+    let ordinal = registered_ordinal(hd.r, q.key)
+    let facts = call_facts(ordinal, q)
+    let run: HeadRun[store.Completion] = match ordinal_entry(hd.r, ordinal) {
         Some(Checked(Transact(n, s, _, go))) => {
             // Every root is a new root until the Wire carries a caller's context.
             let at = trace_root(mut hd.tel.ids)
             span = open_span(hd.tel.t, at, WIRE_CALL)
-            let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
-                DONE_POSITION_BYTES, trace: Some(std.telemetry.scope(hd.tel.t, Some(at))))
+            let reply_max = hd.r.t.rows[option.unwrap(ordinal)].reply_max
+            let plan = store.Plan(n_e: n, s_e: s, reply_max: reply_max - DONE_POSITION_BYTES,
+                trace: Some(std.telemetry.scope(hd.tel.t, Some(at))))
             Ran((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, reply_session(hd.r,
                 q.origin), mut q.arg))
         },
@@ -90,7 +93,7 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
         _ => Unlisted(store.untried(take complete)),
     }
     match take run {
-        Ran(take ran) => settle_served(mut hd, take q, take ran, take span),
+        Ran(take ran) => settle_served(mut hd, take q, take ran, take span, facts),
         Emits(take pending) => execute_event(mut hd, take q, take pending),
         Unlisted(take pending_run) => reply_only(mut hd, take q, take pending_run, Failed(Gone)),
     }
@@ -103,9 +106,8 @@ type HeadRun[P] = Ran(Result[store.Served, store.ServeError]) | Emits(P) | Unlis
 // Settles a served call and closes its `wire.call` span with how it ended. A parked call
 // keeps its span open; a store error drops it, which closes it Abandoned.
 fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take ran: Result[store.Served, store.ServeError], take span: Option[CallSpan]) -> Result[(),
-    store.Error] waits {
-    let facts = call_facts(hd, q)
+    take ran: Result[store.Served, store.ServeError], take span: Option[CallSpan],
+    facts: CallFacts) -> Result[(), store.Error] waits {
     match take ran {
         Ok(Committed(take receipt)) => {
             answered(mut hd, take q, take receipt)?
@@ -127,7 +129,7 @@ fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         Ok(Parked(take parked_call)) => {
             note_park(span, CALL_PARK, facts)
             list.push(mut hd.parked, ParkedCall(req: take q, served: take parked_call,
-                span: take span))
+                span: take span, facts))
         },
         Error(Before(Full(_), _)) => {
             refuse_admitted(mut hd, take q, Overloaded)?
@@ -504,9 +506,9 @@ fn gate[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(), 
 // Cancels a parked call as its head closes admission: refused Overloaded, its span closed so.
 fn refuse_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     take entry: ParkedCall) -> Result[(), store.Error] waits {
-    let ParkedCall(req: take req, served: take parked_call, span: take span) = take entry
+    let ParkedCall(req: take req, served: take parked_call, span: take span, facts: facts) =
+        take entry
     let _ = store.cancel_parked(mut hd.db, take parked_call)
-    let facts = call_facts(hd, req)
     commitless(mut hd, take req, Refused(Overloaded))?
     end_call(hd.tel.t, take span, facts, Refused, 2, 0)
     Ok(())
