@@ -13,8 +13,8 @@ fn window_body(mut tx: EventTx, h: Qh, _caller: Caller, take deny: bool) -> Resu
 
 fn window_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
     event(mut r, board_feed(), law_query_slots()?, 131072u64, 2000000u64)?
-    transact_emitting_recovered(mut r, code.describe(window_body), EventLimits(count: 1u32,
-        byte_count: 4096u64), 131072u64, 2000000u64)?
+    transact_emitting_recovered(mut r, code.describe(window_body),
+        EventLimits(count: 1u32, byte_count: 4096u64), 131072u64, 2000000u64)?
     room(mut r, code.describe(window_room), slots(), std.codec.of_u32(), std.codec.of_u32(),
         RoomBounds(peers: 2u32, spokes: 0u32, state: 4u32, message: 4u32), 65536u64, 1024u64,
         DEFAULT_STEPS)
@@ -58,9 +58,9 @@ fn window_audience(db: store.Db, h: Qh) -> WindowAudience waits {
     let key: Bytes = clone(r.t.rows[0u64].key)
     let room_key: Bytes = clone(r.t.rows[2u64].key)
     let mut topics = publication_topics(r, 1048576u64)
-    let mut b = Board(r: take r, h: arc.new(store.copy_env(h)), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
+    let mut b = Board(r: take r, h: arc.new(store.copy_env(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
     let Mailbox(rounds: take seed, ..) = result.unwrap(mailbox(8u64, WithEvents))
     let mut rounds = take seed
     let mut joined: List[Joiner] = list.new()
@@ -72,11 +72,11 @@ fn window_audience(db: store.Db, h: Qh) -> WindowAudience waits {
     }
     let _ = event_law_at_base(mut topics, mut b, 1u64, 2u32, 1u64, gap_law_input(key, 1u64, 7u8))
     let grant = latest.new(arc.new(empty_room_grants()))
-    joined[0u64].grants = Some(result.unwrap(reserve_room_grants(RoomGrants(root: latest.handle(
-        grant), hooks: room_hooks))))
-    let access = SubscriptionInput(freshness: None, grants: Some(RoomGrants(root: latest.handle(
-        grant), hooks: room_hooks)), room: None, key: take room_key, arg: no_arg(),
-        caller: law_caller(1u64))
+    joined[0u64].grants = Some(result.unwrap(
+        reserve_room_grants(RoomGrants(root: latest.handle(grant), hooks: room_hooks))))
+    let access = SubscriptionInput(required: None,
+        grants: Some(RoomGrants(root: latest.handle(grant), hooks: room_hooks)), room: None,
+        key: arc.new(take room_key), arg: no_arg(), caller: arc.new(law_caller(1u64)))
     let _ = at_base_generation(mut b, 1u64, 3u32, 1u64, take access)
     let base = store.main_commit_version(db)
     stage_room_grants(b.subs, mut joined, base)
@@ -84,10 +84,10 @@ fn window_audience(db: store.Db, h: Qh) -> WindowAudience waits {
     if let Some(RoomGrant(grant: Join, ..)) = room_grant_at(rounds.round, grant, 3u32) {} else {
         fail("missing baseline room grant")
     }
-    let registers = WindowRegisters(round: latest.handle(rounds.round), fast: latest.handle(
-        fast.fence), slow: latest.handle(slow.fence), grant: latest.handle(grant),
-        grant_seq: latest.read(grant).seq, fast_fence: latest.read(fast.fence).latest,
-        slow_fence: latest.read(slow.fence).latest)
+    let registers = WindowRegisters(round: latest.handle(rounds.round),
+        fast: latest.handle(fast.fence), slow: latest.handle(slow.fence),
+        grant: latest.handle(grant), grant_seq: latest.read(grant).seq,
+        fast_fence: latest.read(fast.fence).latest, slow_fence: latest.read(slow.fence).latest)
     WindowAudience(board: take b, topics: take topics, rounds: take rounds, joined: take joined,
         fast: take fast, slow: take slow, waiting: list.new(), relay: list.new(),
         registers: take registers)
@@ -165,8 +165,8 @@ fn window_request(mut hd: Head[(), Qh], key: Bytes, stream: StreamId, deny: bool
     WireEvent]) -> Result[(), store.Error] waits {
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of_bool(), mut arg, deny))
-    head_batch(mut hd, head_request(law_caller(1u64), stream, 0u64, clone(key), take arg, wire_port(
-        channel.sender(owner))), false, false)
+    head_batch(mut hd, head_request(law_caller(1u64), stream, 0u64, clone(key), take arg,
+        wire_port(channel.sender(owner))), false, false)
 }
 
 type WindowProbe: send {
@@ -314,8 +314,8 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
             return Error("poisoned close succeeded")
         }
         let mut reopened = result.unwrap(store.open(tasks, dir, c, r, opening))
-        let table = result.unwrap(store.table(mut reopened, "data", std.codec.key_u64(),
-            std.codec.of_u64()))
+        let table = result.unwrap(
+            store.table(mut reopened, "data", std.codec.key_u64(), std.codec.of_u64()))
         let reader = result.unwrap(store.reader(reopened, 0u64))
         if result.unwrap(store.get(reader, store.snapshot(reopened), table, 1u64)) != Some(1u64) {
             return Error("reopen did not recover exactly the submitted prefix")
@@ -387,14 +387,14 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
     let reader = result.unwrap(store.reader(hd.db, 0u64))
     let (head_in, _unused): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let config = wire_defaults(1048576u64, std.http_origin.native_origin())
-    let mut service = box.new(wire_service_seed(r, no_wire(), head_in, c, tasks, config,
-        string.new()))
+    let mut service = box.new(
+        wire_service_seed(r, no_wire(), head_in, c, tasks, config, string.new()))
     let mut work = wire_work()
     service.context.seat.joined = Some(3u64)
     list.push(mut service.context.seat.subs, (1u32, 1u64))
     let mut owed: List[WireOwed] = list.new()
-    list.push(mut owed, WireOwed(generation: 1u64, reply: list.with_capacity(DEFAULT_REPLY_MAX),
-        credit: None))
+    list.push(mut owed,
+        WireOwed(generation: 1u64, reply: list.with_capacity(DEFAULT_REPLY_MAX), credit: None))
     map.insert(mut service.context.calls.held, slot_key(wire_stream(law_caller(1u64), first), 0u64),
         WireHeld(stream: first, p: 0u64, digest: store.request_digest(key, b"\x00"),
         forwarded: true, queued: 0u64, owed: take owed))
@@ -403,9 +403,9 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
         let Ok(EventReleased(take boundary)) = channel.try_receive(event_messages(received)) else {
             return Error("event version absent from the acknowledged FIFO")
         }
-        if store.version(boundary.image) != initial + n || result.unwrap(store.get(reader,
-            boundary.image, hd.h.t, 1u64)) != Some(n) || result.unwrap(store.get(reader,
-            boundary.image, hd.h.t, 0u64)) != Some(if revoked && n == 2u64 {
+        if store.version(boundary.image) != initial + n || result.unwrap(
+            store.get(reader, boundary.image, hd.h.t, 1u64)) != Some(n) || result.unwrap(
+            store.get(reader, boundary.image, hd.h.t, 0u64)) != Some(if revoked && n == 2u64 {
             0u64
         } else {
             1u64
@@ -439,8 +439,8 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
         if revoked {
             result.unwrap(wire_update(mut service.context, mut work, take slow))
             if n == 1u64 {
-                let frame = option.unwrap(result.unwrap(wire_take_output(service.context,
-                    mut work)))
+                let frame = option.unwrap(
+                    result.unwrap(wire_take_output(service.context, mut work)))
                 let v = {
                     let Batch(at, _, _, groups, done, _) = view frame else {
                         return Error("slow writer missing first batch")

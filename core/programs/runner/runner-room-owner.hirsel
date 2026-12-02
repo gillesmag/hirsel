@@ -546,8 +546,8 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
 
 fn wire_room_sync[G: send](s: WireSession[G], mut work: WireWork) {
     if let Some(mut rooms) = work.state.retained.rooms {
-        let pending = match s.seat.subscription {
-            Some((sub, _)) => Some(sub),
+        let pending = match s.seat.joining {
+            Some(waiting) => Some(waiting.sub),
             None => None
         }
         let hooks = (rooms.link.hooks)()

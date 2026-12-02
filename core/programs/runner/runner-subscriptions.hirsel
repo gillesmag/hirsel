@@ -4,12 +4,12 @@
 // `caller` is the subscribing session's, the one a caller-dependent query runs with at
 // subscribe, at every rerun and at repair (rule 2).
 pub opaque type SubscriptionInput: send {
-    freshness: Option[Freshness],
+    required: Option[Box[store.Position]],
     grants: Option[RoomGrants],
     room: Option[SubscriptionLease],
-    key: Bytes,
+    key: Arc[Bytes],
     arg: Bytes,
-    caller: Caller
+    caller: Arc[Caller]
 }
 
 type SubscriptionLease: send {
@@ -66,11 +66,11 @@ fn subscription_refunds(mut quota: SubscriptionRoom) {
 
 fn subscription_hold(mut quota: SubscriptionRoom, take caller: Caller, take key: Bytes,
     take arg: Bytes) -> Result[SubscriptionInput, Capacity] {
-    subscription_hold_for(mut quota, take caller, take key, take arg, false)
+    subscription_hold_for(mut quota, arc.new(take caller), arc.new(take key), take arg, false)
 }
 
-fn subscription_hold_for(mut quota: SubscriptionRoom, take caller: Caller, take key: Bytes,
-    take arg: Bytes, json_keys: bool) -> Result[SubscriptionInput, Capacity] {
+fn subscription_hold_for(mut quota: SubscriptionRoom, take caller: Arc[Caller], take key: Arc[
+    Bytes], take arg: Bytes, json_keys: bool) -> Result[SubscriptionInput, Capacity] {
     subscription_refunds(mut quota)
     // The fixed input term covers the lease, the counted debit and its list entry.
     let charge = wire_round(list.capacity(key)) + wire_round(list.capacity(arg)) + wire_round(
@@ -82,10 +82,10 @@ fn subscription_hold_for(mut quota: SubscriptionRoom, take caller: Caller, take 
     let debit = arc.new(charge)
     let lease = SubscriptionLease(debit: arc.share(debit), ledger: quota.ledger,
         frame_limit: quota.frame_limit, json_keys: json_keys)
-    list.reserve(mut quota.debits, 1u64)
+    reserve_seat_entry(mut quota.debits)
     list.push(mut quota.debits, take debit)
     quota.held += charge
-    Ok(SubscriptionInput(freshness: None, grants: None, room: Some(take lease), key: take key,
+    Ok(SubscriptionInput(required: None, grants: None, room: Some(take lease), key: take key,
         arg: take arg, caller: take caller))
 }
 
@@ -134,15 +134,15 @@ type Route {
 }
 
 type Subscriptions {
-    by_session: Map[u64, Map[u32, Sub]],
-    views: Map[ViewKey, u64],
-    indexed: Map[u64, Box[SharedView]],
+    by_session: SeatTable[u64, SeatTable[u32, Sub]],
+    views: SeatTable[Arc[ViewKey], u64],
+    indexed: SeatTable[u64, Box[SharedView]],
     root: Option[Box[Route]],
     serial: u64
 }
 
 fn subscriptions() -> Subscriptions {
-    Subscriptions(by_session: map.new(), views: map.new(), indexed: map.new(), root: None,
+    Subscriptions(by_session: seat_table(), views: seat_table(), indexed: seat_table(), root: None,
         serial: 0u64)
 }
 
@@ -307,6 +307,11 @@ fn stage_route(mut nodes: List[Box[Route]], serial: u64, route_position: u64,
             (arc.new(take lo), RouteEnd(at: take upper, included: false))
         },
     }
+    add_route(mut nodes, serial, route_position, take low, take end)
+}
+
+fn add_route(mut nodes: List[Box[Route]], serial: u64, route_position: u64, take low: Arc[Bytes],
+    take end: RouteEnd) -> Result[(), Capacity] {
     let max = RouteEnd(at: arc.share(end.at), included: end.included)
     let node = Route(key: RouteKey(low: take low, serial: serial, route_position: route_position),
         end: take end, max: take max, height: 1u64, left: None, right: None)
@@ -323,7 +328,9 @@ fn stage_routes(serial: u64, c: Option[View[List[Cover]]], take reads: List[stor
     let mut nodes: List[Box[Route]] = list.with_capacity(list.len(reads) + count)
     if let Some(spans) = c {
         for i in 0u64 .. count {
-            stage_route(mut nodes, serial, i, Span(clone(spans[i].low), clone(spans[i].high)))?
+            let span = view spans[i]
+            add_route(mut nodes, serial, i, arc.share(span.low),
+                RouteEnd(at: arc.share(span.high), included: false))?
         }
     }
     let mut route_position = COVER_MAX
@@ -381,40 +388,40 @@ fn route_hit(root: Option[Box[Route]], low: Bytes, high: Option[View[Bytes]], re
 }
 
 fn sub_at(subs: Subscriptions, who: u64, sub: u32) -> Option[View[Sub]] in subs {
-    match map.get(subs.by_session, who) {
-        Some(group) => map.get(group, sub),
+    match seat_value(subs.by_session, who) {
+        Some(group) => seat_value(group, sub),
         None => None,
     }
 }
 
 fn put_sub(mut subs: Subscriptions, id: SubId, take value: Sub) -> Result[(), Capacity] {
-    if !map.contains(subs.by_session, id.who) {
-        map.insert(mut subs.by_session, id.who, map.new())
+    if none(seat_position(subs.by_session, id.who)) {
+        seat_store(mut subs.by_session, id.who, seat_table())
     }
     let mut incoming = Some(take value)
-    let inserted = option.unwrap(map.update(mut subs.by_session, id.who, scoped fn(mut group: Map[
-        u32, Sub]) -> Result[(), Capacity] {
+    let inserted = option.unwrap(seat_change(mut subs.by_session, id.who, scoped fn(
+        mut group: SeatTable[u32, Sub]) -> Result[(), Capacity] {
         let pending_sub = option.unwrap(replace(mut incoming, None))
-        Ok(map.insert(mut group, id.sub, take pending_sub))
+        Ok(seat_store(mut group, id.sub, take pending_sub))
     }))
     if let Error(_) = inserted {
-        if map.len(option.unwrap(map.get(subs.by_session, id.who))) == 0u64 {
-            let _ = map.remove(mut subs.by_session, id.who)
+        if list.len(option.unwrap(seat_value(subs.by_session, id.who)).rows) == 0u64 {
+            let _ = seat_remove(mut subs.by_session, id.who)
         }
     }
     inserted
 }
 
 fn remove_sub(mut subs: Subscriptions, who: u64, sub: u32) -> Option[Sub] {
-    let Some((take removed, empty)) = map.update(mut subs.by_session, who, scoped fn(mut group: Map[
-        u32, Sub]) -> (Option[Sub], bool) {
-        let removed = map.remove(mut group, sub)
-        (take removed, map.len(group) == 0u64)
+    let Some((take removed, empty)) = seat_change(mut subs.by_session, who, scoped fn(
+        mut group: SeatTable[u32, Sub]) -> (Option[Sub], bool) {
+        let removed = seat_remove(mut group, sub)
+        (take removed, list.len(group.rows) == 0u64)
     }) else {
         return None
     }
     if empty {
-        let _ = map.remove(mut subs.by_session, who)
+        let _ = seat_remove(mut subs.by_session, who)
     }
     if let Some(previous) = view removed {
         leave_view(mut subs, previous.routes, previous.serial, previous.live)
@@ -424,9 +431,9 @@ fn remove_sub(mut subs: Subscriptions, who: u64, sub: u32) -> Option[Sub] {
 
 // An ended entry keeps the indexed dependencies of its last run until it retires.
 fn end_entry(mut subs: Subscriptions, who: u64, sub: u32) {
-    let changed = map.update(mut subs.by_session, who, scoped fn(mut group: Map[u32, Sub]) ->
+    let changed = seat_change(mut subs.by_session, who, scoped fn(mut group: SeatTable[u32, Sub]) ->
         Option[u64] {
-        match map.update(mut group, sub, scoped fn(mut entry: Sub) -> Option[u64] {
+        match seat_change(mut group, sub, scoped fn(mut entry: Sub) -> Option[u64] {
             if !entry.live {
                 return None
             }
@@ -446,12 +453,12 @@ fn end_entry(mut subs: Subscriptions, who: u64, sub: u32) {
 // A publisher-made Reset ends every live sub of the session; each stays as an ended entry.
 fn end_session(mut subs: Subscriptions, who: u64) {
     let mut live: List[u32] = list.new()
-    if let Some(group) = map.get(subs.by_session, who) {
-        for (sub, entry) in group {
+    if let Some(group) = seat_value(subs.by_session, who) {
+        seat_walk(group, scoped fn(sub: u32, entry: Sub) {
             if entry.live {
                 list.push(mut live, sub)
             }
-        }
+        })
     }
     for sub in live {
         end_entry(mut subs, who, sub)
@@ -467,8 +474,8 @@ fn ended_entry(subs: Subscriptions, id: SubId) -> bool {
 
 // Marks a live sub for repair (§3 "Repair"); an ended entry or a removed sub is not marked.
 fn mark_due(mut subs: Subscriptions, who: u64, sub: u32) -> bool {
-    match map.update(mut subs.by_session, who, scoped fn(mut group: Map[u32, Sub]) -> bool {
-        match map.update(mut group, sub, scoped fn(mut entry: Sub) -> bool {
+    match seat_change(mut subs.by_session, who, scoped fn(mut group: SeatTable[u32, Sub]) -> bool {
+        match seat_change(mut group, sub, scoped fn(mut entry: Sub) -> bool {
             if !entry.live {
                 return false
             }
@@ -486,12 +493,12 @@ fn mark_due(mut subs: Subscriptions, who: u64, sub: u32) -> bool {
 
 fn due_subs(subs: Subscriptions, who: u64) -> List[u32] {
     let mut due: List[u32] = list.new()
-    if let Some(group) = map.get(subs.by_session, who) {
-        for (sub, entry) in group {
+    if let Some(group) = seat_value(subs.by_session, who) {
+        seat_walk(group, scoped fn(sub: u32, entry: Sub) {
             if entry.due {
                 list.push(mut due, sub)
             }
-        }
+        })
     }
     take due
 }
@@ -582,9 +589,10 @@ fn projection_error(take e: store.Error, take dependencies: List[store.Read]) ->
 }
 
 fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u64, sub: u32,
-    generation: u64, take input: SubscriptionInput) -> Owe waits {
+    generation: u64, take supplied: SubscriptionInput) -> Owe waits {
+    let mut input = take supplied
     let version = published_version(b.base)
-    if let Some(AtLeast(required)) = input.freshness {
+    if let Some(take required) = replace(mut input.required, None) {
         let store_id = store.snapshot_identity(published_rows(b.base))
         if required.store != store_id || required.branch != 0u32 || required.version > version {
             let _ = remove_sub(mut b.subs, who, sub)
@@ -625,8 +633,8 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
                             if let Content(mut content) = o.body {
                                 content.rows = wire_rows(take projected, sub)
                                 content.group_bytes = 8u64 + list.len(packed)
-                                list.push(mut content.groups, OwedGroup(sub: sub, complete: true,
-                                    payload: take packed))
+                                list.push(mut content.groups,
+                                    OwedGroup(sub: sub, complete: true, payload: take packed))
                                 content.frame_limit = limit
                                 stamp_rows(mut content.generations, sub, generation)
                             }
@@ -637,10 +645,10 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
                     }
                 },
                 (Error(problem), _) => {
-                    let over = Some(ReadOver(limit: subscription_ledger(input),
-                        actual: problem.requested))
-                    retain_initial_failure(mut b.subs, mut o, sub, generation, take input, Refused(
-                        Budget(capacity_room(problem))), clone(image.reads), over)
+                    let over = Some(
+                        ReadOver(limit: subscription_ledger(input), actual: problem.requested))
+                    retain_initial_failure(mut b.subs, mut o, sub, generation, take input,
+                        Refused(Budget(capacity_room(problem))), clone(image.reads), over)
                 },
                 (_, Error(problem)) => retain_initial_failure(mut b.subs, mut o, sub, generation,
                     take input, Refused(Budget(capacity_room(problem))), clone(image.reads), None),
@@ -692,25 +700,25 @@ fn append_terminal_over(mut out: Owe, sub: u32, generation: u64, take why: Outco
     }
 }
 
-fn initial_view[G: send, H: shareable + inert + send](b: Board[G, H], key: ViewKey,
+fn initial_view[G: send, H: shareable + inert + send](b: Board[G, H], key: Arc[ViewKey],
     input: SubscriptionInput, rows: Log[Row]) -> Result[Arc[Viewed], Queried] waits {
-    if let Some(serial) = map.get(b.subs.views, key) {
-        let existing = option.unwrap(map.get(b.subs.indexed, serial))
+    if let Some(serial) = seat_value(b.subs.views, key) {
+        let existing = option.unwrap(seat_value(b.subs.indexed, serial))
         let Some(image) = existing.image else {
             fail("runner: missing live view image")
         }
         view_image_rows(b, input.key, image, rows)?
         return Ok(arc.share(image))
     }
-    match run_query(b.r, b.h, b.reads, b.read_handle, published_rows(b.base), input, published_rows(
-        b.base), None, rows) {
+    match run_query(b.r, b.h, b.reads, b.read_handle, published_rows(b.base), input,
+        published_rows(b.base), None, rows) {
         Covered(take image) => Ok(arc.new(take image)),
         take problem => Error(take problem),
     }
 }
 
 fn add_subscription(mut subs: Subscriptions, who: u64, sub: u32, generation: u64,
-    take input: SubscriptionInput, take sharing: Option[(ViewKey, Arc[Viewed])], charge: u64,
+    take input: SubscriptionInput, take sharing: Option[(Arc[ViewKey], Arc[Viewed])], charge: u64,
     take failed_reads: List[store.Read]) -> Result[(), Capacity] {
     subs.serial += 1u64
     let id = SubId(who: who, sub: sub, serial: subs.serial)
@@ -772,10 +780,10 @@ fn reset_session(mut subs: Subscriptions, mut owes: Owes, who: u64, version: u64
 }
 
 fn reset_subscriptions(mut subs: Subscriptions, mut owes: Owes, version: u64) {
-    let mut indexed: List[u64] = list.with_capacity(map.len(subs.by_session))
-    for (who, _) in subs.by_session {
+    let mut indexed: List[u64] = list.with_capacity(list.len(subs.by_session.rows))
+    seat_walk(subs.by_session, scoped fn(who: u64, _group: SeatTable[u32, Sub]) {
         list.push(mut indexed, who)
-    }
+    })
     for who in indexed {
         reset_session(mut subs, mut owes, who, version)
     }
@@ -834,7 +842,7 @@ fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest:
                 let events = store.changed_incarnations(b.read_handle, published_rows(b.base),
                     newest)?
                 incarnation_hits(b.subs, events, mut invalid)?
-                for (serial, _) in b.subs.indexed {
+                for (serial, _) in b.subs.indexed.rows {
                     map.insert(mut hits, serial, true)
                 }
                 break
@@ -875,8 +883,8 @@ fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest:
     let mut resets: Map[u64, ()] = map.new()
     for (serial, _) in invalid {
         let _ = map.remove(mut hits, serial)
-        let shared = option.unwrap(map.get(b.subs.indexed, serial))
-        for (_, id) in shared.subscribers {
+        let shared = option.unwrap(seat_value(b.subs.indexed, serial))
+        for (_, id) in shared.subscribers.rows {
             map.insert(mut resets, id.who, ())
         }
     }
@@ -915,11 +923,11 @@ fn append_round_group(mut out: Owe, id: SubId, generation: u64, projected: List[
             return false
         }
         for row in projected {
-            list.push(mut content.rows, SubRow(sub: id.sub, key: clone(row.key), value: clone(
-                row.value)))
+            list.push(mut content.rows,
+                SubRow(sub: id.sub, key: clone(row.key), value: clone(row.value)))
         }
-        list.push(mut content.groups, OwedGroup(sub: id.sub, complete: false, payload: arc.share(
-            packed)))
+        list.push(mut content.groups,
+            OwedGroup(sub: id.sub, complete: false, payload: arc.share(packed)))
         stamp_rows(mut content.generations, id.sub, generation)
     }
     true
@@ -1044,8 +1052,8 @@ fn live_instance(subs: Subscriptions, id: SubId) -> Option[(u64, bool, u64)] {
     }
 }
 
-fn apply_view_round(mut subs: Subscriptions, mut owes: Owes, mut fenced: Fenced, take key: ViewKey,
-    members: List[SubId], version: u64, take progress: SubUpdate) {
+fn apply_view_round(mut subs: Subscriptions, mut owes: Owes, mut fenced: Fenced, take key: Arc[
+    ViewKey], members: List[SubId], version: u64, take progress: SubUpdate) {
     match take progress {
         Rows(None) => (),
         Rows(Some(take group)) => {
@@ -1080,15 +1088,15 @@ fn apply_view_round(mut subs: Subscriptions, mut owes: Owes, mut fenced: Fenced,
                     },
                     Error(f) => {
                         let k = owe(mut owes, id.who, version)
-                        end_round_sub(mut subs, mut owes.rows[k], id, generation, Refused(Budget(
-                            capacity_room(f))))
+                        end_round_sub(mut subs, mut owes.rows[k], id, generation,
+                            Refused(Budget(capacity_room(f))))
                     },
                 }
             }
             if let Ok(next) = new_routes {
                 if !drop_empty_view(mut subs, next) {
                     let has_live = {
-                        let target = option.unwrap(map.get(subs.indexed, next))
+                        let target = option.unwrap(seat_value(subs.indexed, next))
                         target.live != 0u64
                     }
                     if has_live {

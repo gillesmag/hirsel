@@ -30,15 +30,16 @@ fn board_toggle(mut tx: EventTx, h: Qh, _author: Caller, take value: u64) -> Res
 
 fn board_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
     event(mut r, board_feed(), law_query_slots()?, 131072u64, 2000000u64)?
-    transact_emitting_unrecovered(mut r, code.describe(board_toggle), EventLimits(count: 4u32,
-        byte_count: 8192u64), 131072u64, 2000000u64)
+    transact_emitting_unrecovered(mut r, code.describe(board_toggle),
+        EventLimits(count: 4u32, byte_count: 8192u64), 131072u64, 2000000u64)
 }
 
 fn board_local(mut hd: Head[(), Qh], mut peer: StagedOwner, clock: Clock, identity: Latest[
     OwnerNumber], key: Bytes, id: u64, value: u64) -> Result[(), String] waits {
     let req = LocalRequest(id, clock, deadline: 18446744073709551615u64, origin: Wire(None),
-        caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value), lease: latest.new(
-        arc.new(HeadLife(active: true))), identity: latest.handle(identity), seed: None)
+        caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value),
+        lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(identity),
+        seed: None)
     map.insert(mut peer.owner.calls.local_inflight, id, None)
     let port = Some(copy_port(peer.to))
     execute_local(mut hd, take req, port, false) ?=> |_| "head failed emitting call"
@@ -132,8 +133,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     let mut path = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut path))
     let disk_settings = store.default_settings()
-    let mut db = result.unwrap(store.open(tasks, dir, clock, random, store.writer_opening(Directory,
-        134217728u64, disk_settings)))
+    let mut db = result.unwrap(store.open(tasks, dir, clock, random,
+        store.writer_opening(Directory, 134217728u64, disk_settings)))
     let handles = result.unwrap(install_subs_data(mut db))
     let Committed(base_commit) = result.unwrap(store.run(mut db, None, handles.t, fn(mut tx,
         data) -> Result[(), store.Error] {
@@ -151,7 +152,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     }
     for row in reg.t.rows {
         match row.index {
-            CheckedSlot(index) => if captured_rows(reg)[index].binding.key != row.key {
+            CheckedSlot(index) => if list.compare_bytes(captured_rows(reg)[index].binding.key,
+                row.key) != Equal {
                 return Error("query binding has the wrong key")
             },
             Writer(_) => if let Some(Emitting(..)) = registered_writer(reg, row.key) {} else {
@@ -166,23 +168,25 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         mailbox(8u64, WithEvents))
     let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(registration: result.unwrap(placed(
-        code.describe(board_place), 1048576u64)), staging: 1048576u64, h: arc.new(store.copy_env(
-        handles)), read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(
-        db)), from: take inbox, rounds: take rounds, ready: take ready, generations: None,
-        waker: None), publish)
+    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(
+        registration: result.unwrap(placed(code.describe(board_place), 1048576u64)),
+        staging: 1048576u64, h: arc.new(store.copy_env(handles)),
+        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
+        from: take inbox, rounds: take rounds, ready: take ready, generations: None, waker: None),
+        publish)
     if let Ok(None) = channel.receive(started) {} else {
         return Error("publisher startup")
     }
     let (network, port) = provide.net(bytes 4096u64)
     let (write_to, writes): (Sender[StagedSocket], Receiver[StagedSocket]) = channel.new(4u64)
     let (commands, recording): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let recorder = task.spawn(tasks, bytes 65536u64, StagedRecorder(port: take port,
-        next: take recording, clock, writes: take write_to), staged_record)
+    let recorder = task.spawn(tasks, bytes 65536u64,
+        StagedRecorder(port: take port, next: take recording, clock, writes: take write_to),
+        staged_record)
     let mut socket = staged_open_socket(network, commands)
     let identity = latest.new(arc.new(OwnerNumber(number: 9u64)))
-    let sub = SubscriptionInput(freshness: None, grants: None, room: None, key: take watching_key,
-        arg: b"\x07", caller: law_caller(1u64))
+    let sub = SubscriptionInput(required: None, grants: None, room: None,
+        key: arc.new(take watching_key), arg: b"\x07", caller: arc.new(law_caller(1u64)))
     let mut peer = option.unwrap(staged_subscribe_to(publisher_in, tasks, clock, random, take sub,
         Some(latest.handle(identity))))
     if staged_receive(mut peer, mut socket, commands) != a {
@@ -195,8 +199,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         out: take hold, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random,
-        1000000))
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
     if poison {
         let handles_at_commit = Qh(t: clone(hd.h.t))
         let decided = result.unwrap(store.run(mut hd.db, None, handles_at_commit, crash_event_body))
@@ -259,8 +263,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         return Error("socket wrote while publisher held")
     }
     for _ in 0u64 .. 3u64 {
-        result.unwrap(channel.send(event_sender(publisher_in), result.unwrap(channel.try_receive(
-            event_messages(released)))))
+        result.unwrap(channel.send(event_sender(publisher_in),
+            result.unwrap(channel.try_receive(event_messages(released)))))
     }
     // Stage both updates at the owner before allowing its writer to take the first frame.
     for _ in 0u64 .. 2u64 {
@@ -275,10 +279,10 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     let mut transcript: List[Bytes] = list.new()
     for i in 0u64 .. 2u64 {
         let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
-        let outbound = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
-            std.http_origin.native_origin()), None))
-        let bytes_out = result.unwrap(encode_published_frame(outbound, frame,
-            peer.work.state.writes.packing))
+        let outbound = result.unwrap(
+            std.wsock.outbound(Server, std.wsock.defaults(std.http_origin.native_origin()), None))
+        let bytes_out = result.unwrap(
+            encode_published_frame(outbound, frame, peer.work.state.writes.packing))
         result.unwrap(channel.send(commands, ()))
         if result.unwrap(host.send_pair(mut socket, bytes_out, b"", Never)) != list.len(bytes_out) {
             return Error("partial socket write")
@@ -360,12 +364,13 @@ fn witness_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError]
 }
 
 fn witness_emit(mut tx: store.Tx, h: SseLawTables) -> Result[(Bytes, EventTail), Bytes] {
-    let (_, take tail) = event_attempt(mut tx, draft_law_directory(witness_feed()), EventLimits(
-        count: 2u32, byte_count: 8192u64), scoped fn(mut root: EventTx) -> Result[(), ()] {
+    let (_, take tail) = event_attempt(mut tx, draft_law_directory(witness_feed()),
+        EventLimits(count: 2u32, byte_count: 8192u64), scoped fn(mut root: EventTx) -> Result[(),
+        ()] {
         rollback_events_on_error(mut root, scoped fn(mut child: EventTx) -> Result[(), ()] {
             with_rows(mut child, scoped fn(mut rows: store.Tx) {
-                result.unwrap(store.put(mut rows, h.option_rows, 100u32, Some(int.widen(
-                    WITNESS_PAYLOAD))))
+                result.unwrap(
+                    store.put(mut rows, h.option_rows, 100u32, Some(int.widen(WITNESS_PAYLOAD))))
             })
             result.unwrap(emit(mut child, witness_feed(), (), WITNESS_PAYLOAD))
             Ok(())
@@ -415,10 +420,10 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     let r = provide.random(std.sim.world.initial_seed(world))
     let driving = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
     let (n, server_port) = provide.net(bytes 65536u64)
-    let serving_net = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take server_port,
-        clock: c, tasks, network: n), witness_network)
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let serving_net = task.spawn(tasks, bytes 4194304u64,
+        SseLawProvider(port: take server_port, clock: c, tasks, network: n), witness_network)
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 67108864u64, store.default_settings())))
     let place = code.describe(witness_place)
     let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
     let mut d = result.unwrap(store.declare(db, Migrate))
@@ -438,12 +443,12 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     }
     let caller = store.Caller(issuer: 7u8, subject: b"A")
     let mut ids: List[SessionId] = list.new()
-    for who in[b"denied", b"A", b"A", b"A"] {
-        let body = OpenSessionBody(handles: arc.share(handles), hooks: arc.share(hooks), debt: Some(
-            result.unwrap(session_table(db))), caller: store.Caller(issuer: 7u8, subject: clone(
-            who)))
-        let admission: store.Outcome[SessionId, SessionFailure] = result.unwrap(store.run(mut db,
-            Some(DEFAULT_STEPS), take body, admit_session))
+    for who in [b"denied", b"A", b"A", b"A"] {
+        let body = OpenSessionBody(handles: arc.share(handles), hooks: arc.share(hooks),
+            debt: Some(result.unwrap(session_table(db))),
+            caller: store.Caller(issuer: 7u8, subject: clone(who)))
+        let admission: store.Outcome[SessionId, SessionFailure] = result.unwrap(
+            store.run(mut db, Some(DEFAULT_STEPS), take body, admit_session))
         match take admission {
             Aborted(store.Undone(value: Denied, ..)) if who != b"A" => (),
             Committed(done) if who == b"A" => {
@@ -453,15 +458,15 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
             _ => fail("witness admission"),
         }
     }
-    let Mailbox(to: take pub_in, from: take waiting, rounds: take rounds) = result.unwrap(mailbox(
-        16u64, WithEvents))
+    let Mailbox(to: take pub_in, from: take waiting, rounds: take rounds) = result.unwrap(
+        mailbox(16u64, WithEvents))
     let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(registration: result.unwrap(placed(
-        place, HTTP_LAW_PLACE_BYTES)), staging: 1048576u64, h: arc.share(handles),
-        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
-        from: take waiting, rounds: take rounds, ready: take ready, generations: None, waker: None),
-        publish)
+    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(
+        registration: result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES)), staging: 1048576u64,
+        h: arc.share(handles), read_handle: result.unwrap(store.reader(db, 0u64)),
+        base: RowsAt(store.snapshot(db)), from: take waiting, rounds: take rounds,
+        ready: take ready, generations: None, waker: None), publish)
     if let Ok(None) = channel.receive(started) {} else {
         fail("witness publisher startup")
     }
@@ -474,21 +479,21 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     let (network, port) = provide.net(bytes 4096u64)
     let (to, writes): (Sender[StagedSocket], Receiver[StagedSocket]) = channel.new(1u64)
     let (commands, next): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let recorder = task.spawn(tasks, bytes 65536u64, StagedRecorder(port: take port,
-        next: take next, clock: c, writes: take to), staged_record)
+    let recorder = task.spawn(tasks, bytes 65536u64,
+        StagedRecorder(port: take port, next: take next, clock: c, writes: take to), staged_record)
     let mut socket = staged_open_socket(network, commands)
     let mut packets: List[Bytes] = list.new()
     let mut peer = option.unwrap(staged_subscribe_to(pub_in, tasks, c, r, SubscriptionInput(
-        freshness: None, grants: None, room: None, key: clone(reg.t.rows[0u64].key),
-        arg: list.new(), caller: clone(caller)), None))
+        required: None, grants: None, room: None, key: arc.new(clone(reg.t.rows[0u64].key)),
+        arg: list.new(), caller: arc.new(clone(caller))), None))
     let _ = staged_receive(mut peer, mut socket, commands)
     list.push(mut packets, clone(result.unwrap(channel.receive(writes)).packet))
     for _ in 0u64 .. 8u64 {
         result.unwrap(port_try(peer.to, wire_event(CreditWake)))
     }
     let stream = store.StreamKey(caller, id: store.StreamId(t: store.keyed_time(db), n: seed))
-    let Admitted(take token) = result.unwrap(store.admit(mut db, stream, 0u64, store.request_digest(
-        b"emit", b""))) else {
+    let Admitted(take token) = result.unwrap(
+        store.admit(mut db, stream, 0u64, store.request_digest(b"emit", b""))) else {
         fail("witness call admission")
     }
     let CommittedOutput(saved, Some(take tail)) = result.unwrap(store.serve_with_output(mut db,
@@ -497,8 +502,8 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         fail("witness event commit")
     }
     result.unwrap(store.durable(mut db, saved.ticket))
-    result.unwrap(send_boundary(pub_in, box.new(EventBoundary(image: store.snapshot(db),
-        tail: take tail, owed: no_owed()))))
+    result.unwrap(send_boundary(pub_in,
+        box.new(EventBoundary(image: store.snapshot(db), tail: take tail, owed: no_owed()))))
     list.push(mut events, witness_sse(mut sse))
     for _ in 0u64 .. 8u64 {
         if let Ok(WireEvent(e: CreditWake)) = channel.try_receive(peer.inbox) {} else {
@@ -515,10 +520,10 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         Reset(at, _, _, _, _) => at,
         _ => fail("witness writer missed reset")
     }
-    let outbound = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
-        std.http_origin.native_origin()), None))
-    let packet = result.unwrap(encode_published_frame(outbound, frame,
-        peer.work.state.writes.packing))
+    let outbound = result.unwrap(
+        std.wsock.outbound(Server, std.wsock.defaults(std.http_origin.native_origin()), None))
+    let packet = result.unwrap(
+        encode_published_frame(outbound, frame, peer.work.state.writes.packing))
     result.unwrap(channel.send(commands, ()))
     if result.unwrap(host.send_pair(mut socket, packet, b"", Never)) != list.len(packet) {
         fail("partial reset")
@@ -549,8 +554,8 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         1000000u64)) {} else {
         fail("witness timeout")
     }
-    let timed = result.unwrap(run_session_cleanup(mut db, handles, hook, ids[0u64],
-        WITNESS_TIMEOUT))
+    let timed = result.unwrap(
+        run_session_cleanup(mut db, handles, hook, ids[0u64], WITNESS_TIMEOUT))
     result.unwrap(store.durable(mut db, timed))
     let clean = result.unwrap(run_session_cleanup(mut db, handles, hook, ids[1u64], Clean))
     result.unwrap(store.durable(mut db, clean))
@@ -558,11 +563,11 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     let reader = result.unwrap(store.reader(db, 0u64))
     // This first output depends only on the disconnect hook's committed row.
     // Both negative controls must disagree here, before any wire transcript.
-    let timed_row = option.unwrap(option.unwrap(result.unwrap(store.get(reader, store.snapshot(db),
-        h.option_rows, int.narrow(ids[0u64].version)))))
+    let timed_row = option.unwrap(option.unwrap(result.unwrap(
+        store.get(reader, store.snapshot(db), h.option_rows, int.narrow(ids[0u64].version)))))
     result.unwrap(stdout.write_bytes(out, encoded_u64(int.widen(timed_row))))
-    let mut scan = result.unwrap(store.scan(reader, store.snapshot(db), h.option_rows, Unbounded,
-        Unbounded))
+    let mut scan = result.unwrap(
+        store.scan(reader, store.snapshot(db), h.option_rows, Unbounded, Unbounded))
     let mut rows: List[(u32, Option[u32])] = list.new()
     while let Some(take row) = result.unwrap(store.next(reader, mut scan)) {
         list.push(mut rows, take row)
@@ -593,7 +598,7 @@ pub fn runner_event_witness(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits
 // constant. The byte range ends at the lesser of 65,536 and the entry allowance n.
 @test
 fn event_limits_refusal_names_range() -> Result[(), String] {
-    let cases =[(EventLimits(count: 0u32, byte_count: 8192u64), 131072u64,
+    let cases = [(EventLimits(count: 0u32, byte_count: 8192u64), 131072u64,
         "place: Place registration: EventLimits.count is 0, allowed range is 1..=64"), (EventLimits(
         count: 65u32, byte_count: 8192u64), 131072u64,
         "place: Place registration: EventLimits.count is 65, allowed range is 1..=64"), (
@@ -611,13 +616,13 @@ fn event_limits_refusal_names_range() -> Result[(), String] {
             return Error(string.from("event limits: an out-of-range entry registered"))
         }
         if start_text(Open(Place(take problem))) != case.2 {
-            return Error(string.from(
-                "event limits: the refusal does not name field, value and range"))
+            return Error(
+                string.from("event limits: the refusal does not name field, value and range"))
         }
     }
     let mut r: Registry[(), Qh] = registry()
-    transact_emitting_unrecovered(mut r, code.describe(board_toggle), EventLimits(count: 64u32,
-        byte_count: 65536u64), 131072u64,
+    transact_emitting_unrecovered(mut r, code.describe(board_toggle),
+        EventLimits(count: 64u32, byte_count: 65536u64), 131072u64,
         2000000u64) ?=> |_| "event limits: an in-range entry was refused"
     Ok(())
 }

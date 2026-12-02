@@ -15,12 +15,6 @@ type WireTransport {
     window_lease: Option[CreditEpoch],
     credit_sent: Option[Arc[CreditUpdate]],
     credit_end: Option[u64],
-    reclaim_ns: u64,
-    c: Arc[WireLoopLimits],
-    clock: Clock,
-    tasks: Tasks,
-    pub_to: PublisherPost,
-    to: WirePort,
     mail: Deque[WireEvent],
     idle: bool,
     read_have: u64,
@@ -28,7 +22,6 @@ type WireTransport {
     probing: bool,
     heard_by: u64,
     read_over: bool,
-    encoder: std.wsock.Outbound,
     hello_seen: bool,
     auth_end: Option[u64],
     post_retry: Option[u64],
@@ -44,7 +37,18 @@ type WireTransport {
     front: FrontPort
 }
 
+type WireDispatch {
+    reclaim_ns: u64,
+    c: Arc[WireLoopLimits],
+    clock: Clock,
+    tasks: Tasks,
+    pub_to: PublisherPost,
+    to: WirePort,
+}
+
 type WireTurn[C: send] {
+    encoder: std.wsock.Outbound,
+    turn_route: WireDispatch,
     steps: Option[WireStepChannel[C]],
     opening: WireOpeningTurn,
     requests: WireRequestTurn,
@@ -54,11 +58,16 @@ type WireTurn[C: send] {
 }
 
 type WireParkedTurn {
+    activity: Option[Box[WireTurnActivity]],
+    binding: Option[Box[WireBindingTurn]]
+}
+
+type WireTurnActivity {
+    closing_encoder: Option[Box[std.wsock.Outbound]],
     opening: Option[Box[WireOpeningTurn]],
     requests: Option[Box[WireRequestTurn]],
     output: Option[Box[WireOutputTurn]],
-    deferred: Option[Box[WireDeferredTurn]],
-    binding: Option[Box[WireBindingTurn]]
+    deferred: Option[Box[WireDeferredTurn]]
 }
 
 type WireOpeningTurn {
@@ -117,15 +126,18 @@ type ParkedWireRow[C: send] = WireRowWithWork[C, WireParkedWork, WireParkedTurn]
 fn park_wire_row[C: send](take row: WireRow[C]) -> ParkedWireRow[C] {
     let WireRowWithWork(transport: take transport, service: take service, work: take work,
         turn: take turn) = take row
-    WireRowWithWork(transport: take transport, service: take service, work: park_wire_work(
-        take work), turn: park_wire_turn(take turn))
+    let closing = transport.closing
+    WireRowWithWork(transport: take transport, service: take service,
+        work: park_wire_work(take work), turn: park_wire_turn(take turn, closing))
 }
 
-fn resume_wire_row[C: send](take row: ParkedWireRow[C]) -> WireRow[C] {
+fn resume_wire_row[C: send](take row: ParkedWireRow[C], take turn_route: WireDispatch,
+    config: std.wsock.Config) -> WireRow[C] {
     let WireRowWithWork(transport: take transport, service: take service, work: take work,
         turn: take turn) = take row
-    WireRowWithWork(transport: take transport, service: take service, work: resume_wire_work(
-        take work), turn: resume_wire_turn(take turn))
+    WireRowWithWork(transport: take transport, service: take service,
+        work: resume_wire_work(take work),
+        turn: resume_wire_turn(take turn, take turn_route, config))
 }
 
 fn wire_opening_turn(take lease: Option[std.wsock.Pending], hello_at: Option[u64]) ->
@@ -154,10 +166,10 @@ fn wire_binding_turn() -> WireBindingTurn {
 }
 
 // A parked row stores only obligations that survive its last turn.
-fn park_wire_turn[C: send](take turn: WireTurn[C]) -> WireParkedTurn {
-    let WireTurn(steps: _, opening: take opening_work, requests: take requests_work,
-        output: take output_work, deferred: take deferred_work, binding: take binding_work) =
-        take turn
+fn park_wire_turn[C: send](take turn: WireTurn[C], closing: bool) -> WireParkedTurn {
+    let WireTurn(encoder: take encoder, turn_route: _, steps: _, opening: take opening_work,
+        requests: take requests_work, output: take output_work, deferred: take deferred_work,
+        binding: take binding_work) = take turn
     let opening = if !none(opening_work.opening) || !none(opening_work.lease) || !none(
         opening_work.hello_at) || !none(opening_work.hello_refusal) || opening_work.deciding {
         Some(box.new(take opening_work))
@@ -191,14 +203,32 @@ fn park_wire_turn[C: send](take turn: WireTurn[C]) -> WireParkedTurn {
     } else {
         None
     }
-    WireParkedTurn(opening: take opening, requests: take requests, output: take output,
-        deferred: take deferred, binding: take binding)
+    // Wire emits whole frames. Only a Close changes the encoder state needed on the next turn.
+    let activity = if !closing && none(opening) && none(requests) && none(output) && none(
+        deferred) {
+        None
+    } else {
+        let closing_encoder = if closing {
+            Some(box.new(take encoder))
+        } else {
+            None
+        }
+        Some(box.new(WireTurnActivity(closing_encoder: take closing_encoder, opening: take opening,
+            requests: take requests, output: take output, deferred: take deferred)))
+    }
+    WireParkedTurn(activity: take activity, binding: take binding)
 }
 
-fn resume_wire_turn[C: send](take turn: WireParkedTurn) -> WireTurn[C] {
-    let WireParkedTurn(opening: take opening_work, requests: take requests_work,
-        output: take output_work, deferred: take deferred_work, binding: take binding_work) =
-        take turn
+fn resume_wire_turn[C: send](take turn: WireParkedTurn, take turn_route: WireDispatch,
+    config: std.wsock.Config) -> WireTurn[C] {
+    let WireParkedTurn(activity: take pending, binding: take binding_work) = take turn
+    let WireTurnActivity(closing_encoder: take prior_encoder, opening: take opening_work,
+        requests: take requests_work, output: take output_work, deferred: take deferred_work) =
+        match take pending {
+        Some(take active) => box.unbox(take active),
+        None => WireTurnActivity(closing_encoder: None, opening: None, requests: None, output: None,
+            deferred: None),
+    }
     let opening = match take opening_work {
         Some(take active_opening) => box.unbox(take active_opening),
         None => wire_opening_turn(None, None),
@@ -219,8 +249,13 @@ fn resume_wire_turn[C: send](take turn: WireParkedTurn) -> WireTurn[C] {
         Some(take active_binding) => box.unbox(take active_binding),
         None => wire_binding_turn(),
     }
-    WireTurn(steps: None, opening: take opening, requests: take requests, output: take output,
-        deferred: take deferred, binding: take binding)
+    let encoder = match take prior_encoder {
+        Some(take closed) => box.unbox(take closed),
+        None => result.unwrap(std.wsock.outbound(Server, config, None)),
+    }
+    WireTurn(encoder: take encoder, turn_route: take turn_route, steps: None, opening: take opening,
+        requests: take requests, output: take output, deferred: take deferred,
+        binding: take binding)
 }
 
 // A bound Hello whose session the head is deciding (on_connect). The owner takes its

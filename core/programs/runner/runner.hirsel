@@ -243,10 +243,10 @@ fn start_drain(stop: Stop, started: u64, clock: Clock, tasks: Tasks, events: Sen
 fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send](
     take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceRun[G, H,
     S, A], take stop: Option[StopInput], status: Latest[Status], take watching: Option[Sender[
-    Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
-    take fields: ServingFields, take options: store.Opening, store_bytes: u64,
-    take follower_plan: Option[store.FollowerPlan], claims: u64, rooms: RoomPlan,
-    on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
+    Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr],
+    take probe: Option[Sender[PlaceChargeProbe]], n_place: u64, take fields: ServingFields,
+    take options: store.Opening, store_bytes: u64, take follower_plan: Option[store.FollowerPlan],
+    claims: u64, rooms: RoomPlan, on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
     let ServingRegistries(head: take head_registry, publisher: take publisher_registry,
         sessions: take session_registry, handle: session_handle) = take registries
     let report_wake = fields.wake
@@ -379,6 +379,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let mut serving: Option[Task[()]] = None
     let mut drain_waiter: Option[Task[()]] = None
     let mut ready: Option[(PlaceFront, PublisherPost)] = None
+    let mut charge_probe = take probe
     let mut hint_front: Option[Sender[Bytes]] = None
     let mut _front_owner: Option[LocalHttpFront] = None
     let mut _attached_sessions: Option[FrontTasks] = None
@@ -477,6 +478,11 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
             Some(take received_event) => take received_event,
             None => {
                 if let Some((take listener, take pub_to)) = replace(mut ready, None) {
+                    let measure_charge = !none(charge_probe)
+                    if let Some(take announce_probe) = replace(mut charge_probe, None) {
+                        let _ = channel.try_send(announce_probe, PlaceChargeProbe(
+                            serve: channel.sender(serve_to), publisher: share_post(pub_to)))
+                    }
                     if routes_to_readers {
                         hint_front = Some(channel.sender(listener.fence.responses))
                     }
@@ -501,7 +507,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
                         Some(host) => Some(channel.sender(host.ack)),
                         None => None
                     }, report, pool: Some(take session_pool), http: replace(mut serve_http, None),
-                        members: replace(mut local_handles, None))
+                        members: replace(mut local_handles, None), measure_charge)
                     let run: fn(take ServePlace[G, H, A]) -> () waits = run_serve_place
                     serving = Some(
                         task.spawn(tasks, bytes serving_reserve, take serving_config, run))
@@ -1162,48 +1168,7 @@ pub opaque type PubIn: send =
     | Drained
     | RoomRounds(Sender[Latest[RoundAt]])
     | Regenerate
-
-// A session's join, on its first Subscribe: where its content goes, and where the
-// publisher answers with the id it mints for the session.
-// v2.14: a marked session (an HTTP group or one-shot read) sends the Receiver of its
-// retirement mark, a channel it keeps the only Sender of and never sends on.
-// v2.19: a session's fence root holds a handle the publisher publishes on (§3 "The release
-// check"), and the publisher answers with the session's id and a handle to the round register.
-// v2.20: `progress` is the owner's drain token (§3 "Repair"), a capacity-1 channel the owner
-// sends on before each `Drained`; with none, a due session repairs on every pass.
-// v2.22: `taken` is the session's taken register (§3 "Repair"): the count of `complete`s the
-// owner has taken and no longer holds unsent. `first` is the Subscribe that made the owner
-// join, registered as the publisher takes the Join, so a join needs one PubIn message.
-type Join: send {
-    to: WirePort,
-    told: Sender[Admit],
-    mark: Option[Receiver[()]],
-    closed: Option[Receiver[()]],
-    identity: Option[Latest[OwnerNumber]],
-    fence: Option[Latest[Fence]],
-    progress: Option[Receiver[()]],
-    taken: Option[Latest[Taken]],
-    first: Option[JoinSubscribe],
-    http_credit: Option[Box[HttpBatchCredit]]
-}
-
-// v2.22: the owner's first Subscribe, with its instance, carried in its Join.
-type JoinSubscribe: send {
-    sub: u32,
-    generation: u64,
-    input: SubscriptionInput
-}
-
-// v2.22: how many `complete`s the owner has taken from its inbox, published only while it
-// holds none of them unsent (§3 "Repair").
-type Taken: shareable + send {
-    n: u64
-}
-
-type Admit: send {
-    who: u64,
-    round: Latest[RoundAt]
-}
+    | MeasurePublisher(Sender[(u64, u64, u64)])
 
 // v2.19 (§3 "The release check"): `latest` is the newest commit that hit a read set of the
 // session, and `prior` the value `latest` had before it.
@@ -1907,14 +1872,17 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
     let mut i = 0u64
     while i < list.len(joined) {
         let who = joined[i].who
-        let closed = match joined[i].closed {
-            Some(from) => match channel.try_receive(from) {
-                Ok(()) => true,
-                _ => false
+        let closed = match joined[i].signals {
+            JoinedChannels(boxed) => match boxed.closed {
+                Some(from) => match channel.try_receive(from) {
+                    Ok(()) => true,
+                    _ => false
+                },
+                None => false,
             },
-            _ => false
+            _ => false,
         }
-        if closed {
+        if closed || join_retired(joined[i].taken) {
             leaving(subs, who)
             forget(mut subs, mut joined, who)
             continue
@@ -1982,9 +1950,9 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                 // A one-shot writer may still hold the mark while it writes
                 // the initial frame. Its release fence remains live until
                 // the writer drops the mark.
-                let marked = match joined[i].mark {
-                    Some(_) => true,
-                    None => false
+                let marked = match joined[i].signals {
+                    JoinedChannels(boxed) => !none(boxed.mark),
+                    _ => false
                 }
                 if !marked {
                     leaving(subs, who)
@@ -2069,13 +2037,7 @@ fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: 
     let at = published_version(b.base)
     let mut i = 0u64
     while i < list.len(joined) {
-        let took = match joined[i].progress {
-            Some(from) => match channel.try_receive(from) {
-                Ok(()) => true,
-                _ => false
-            },
-            None => true,
-        }
+        let took = join_progressed(joined[i].signals)
         if took {
             joined[i].progressed = true
         }
@@ -2106,7 +2068,14 @@ fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: 
 // no taken register (the HTTP and one-shot sessions) is always caught up.
 fn caught_up(j: Joiner) -> bool {
     match j.taken {
-        Some(t) => latest.read(t).n >= j.handed,
+        Some(t) => {
+            let current: View[Taken] = latest.read(t)
+            match current {
+                Taken(n) => n >= j.handed,
+                LocalJoin => true,
+                RetiredJoin => false,
+            }
+        },
         None => true
     }
 }
@@ -2129,14 +2098,17 @@ fn sweep_retiring[T](mut subs: Subscriptions, mut joined: List[Joiner], mut mode
     mut T, Subscriptions, u64)) {
     let mut i = 0u64
     while i < list.len(joined) {
-        let ended = match joined[i].mark {
-            Some(m) => match channel.try_receive(m) {
-                Error(Closed) => true,
-                _ => false,
+        let ended = match joined[i].signals {
+            JoinedChannels(boxed) => match boxed.mark {
+                Some(m) => match channel.try_receive(m) {
+                    Error(Closed) => true,
+                    _ => false,
+                },
+                None => false,
             },
-            None => false,
+            _ => false,
         }
-        if ended {
+        if ended || join_retired(joined[i].taken) {
             let who = joined[i].who
             leaving(mut mode, subs, who)
             forget(mut subs, mut joined, who)
@@ -2147,8 +2119,8 @@ fn sweep_retiring[T](mut subs: Subscriptions, mut joined: List[Joiner], mut mode
 }
 
 fn forget_subs(mut subs: Subscriptions, who: u64) {
-    if let Some(take group) = map.remove(mut subs.by_session, who) {
-        for (_, sub) in group {
+    if let Some(take group) = seat_remove(mut subs.by_session, who) {
+        for (_, sub) in group.rows {
             leave_view(mut subs, sub.routes, sub.serial, sub.live)
         }
     }
@@ -2274,11 +2246,14 @@ resource type HeadLease: send {
 }
 
 fn head_lease(take head: WireHead) -> Result[HeadLease, Capacity] {
+    head_lease_with_identity(take head, latest.new(arc.new(OwnerNumber(number: 0u64))))
+}
+
+fn head_lease_with_identity(take head: WireHead, take identity: Latest[OwnerNumber]) -> Result[
+    HeadLease, Capacity] {
     let alive = arc.new(HeadLife(active: true))
     let dead = arc.new(HeadLife(active: false))
     let live = latest.new(take alive)
-    let blank = arc.new(OwnerNumber(number: 0u64))
-    let identity = latest.new(take blank)
     Ok(HeadLease(head: take head, live: take live, dead: take dead, identity: take identity) ?=> |(
         c, _)| c)
 }

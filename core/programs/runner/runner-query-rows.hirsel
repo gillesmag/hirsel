@@ -91,8 +91,8 @@ fn image_spans(reader: store.Reader, at: store.Snapshot, spans: List[Cover], bin
             let id = binding.collection.1
             if window.first < window.next {
                 let bounds = projection_result(isolate(scoped fn() -> Result[Cover, store.Error] {
-                    Ok(Cover(slot: span.slot, low: cover_log_key(id, window.first),
-                        high: cover_log_key(id, window.next), tail: None))
+                    Ok(Cover(slot: span.slot, low: arc.new(cover_log_key(id, window.first)),
+                        high: arc.new(cover_log_key(id, window.next)), tail: None))
                 }))?
                 list.push(mut resolved, take bounds)
             }
@@ -119,8 +119,8 @@ fn next_cover_row(access: PublisherReads, read_handle: store.Reader, at: store.S
             let changed = (access.span)(read_handle, mut active, cursor.first)?
             if let Some(take row) = take changed {
                 cursor.first = false
-                return Ok(Some(CoverRow(slot: spans[cursor.next_span - 1u64].slot,
-                    change: take row)))
+                return Ok(
+                    Some(CoverRow(slot: spans[cursor.next_span - 1u64].slot, change: take row)))
             }
         }
         if cursor.next_span == list.len(spans) {
@@ -317,8 +317,8 @@ fn covered_window_pages(access: PublisherReads, reader: store.Reader, a: store.S
     let before = image_spans(reader, a, spans, bindings) ?=> stop_projection
     let after = image_spans(reader, b, spans, bindings) ?=> stop_projection
     let edges = projection_result(isolate(scoped fn() -> Result[List[CoverEdge], store.Error] {
-        let mut ordered: List[CoverEdge] = list.with_capacity(2u64 * (list.len(before) + list.len(
-            after)))
+        let mut ordered: List[CoverEdge] = list.with_capacity(
+            2u64 * (list.len(before) + list.len(after)))
         add_cover_edges(mut ordered, before, true)
         add_cover_edges(mut ordered, after, false)
         list.sort(mut ordered, scoped fn(x: CoverEdge, y: CoverEdge) -> Order {
@@ -349,7 +349,8 @@ fn covered_window_pages(access: PublisherReads, reader: store.Reader, a: store.S
         let binding = view bindings[int.widen(edge.slot)]
         if was && now {
             let span = projection_result(isolate(scoped fn() -> Result[Cover, store.Error] {
-                Ok(Cover(slot: edge.slot, low: clone(edge.key), high: clone(next.key), tail: None))
+                Ok(Cover(slot: edge.slot, low: arc.new(clone(edge.key)),
+                    high: arc.new(clone(next.key)), tail: None))
             })) ?=> stop_projection
             covered_pages(access, reader, a, b, span, binding, rows)?
         } else {

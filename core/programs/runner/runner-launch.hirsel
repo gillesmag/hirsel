@@ -43,7 +43,7 @@ pub fn operate_report[G: send, H: shareable + inert + send, S: send, A: send](ta
     let mut made = activate(p)
     let held = launch_n_place(p.n_place)
     let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, Some(errors), held, operator.defaults())
+        None, Some(errors), None, held, operator.defaults())
     release_activation(take made)
     take ended
 }

@@ -49,15 +49,16 @@ fn grant_room_handles[G: send, H: shareable + inert + send](r: Registry[G, H], l
         }
         if let Some(rule) = entry {
             list.push(mut found, LocalRoom(key: clone(row.key), index: rule.index,
-                bounds: rule.bounds, arg_limit: rule.arg_limit, state_schema: clone(
-                rule.state_schema), message_schema: clone(rule.message_schema),
+                bounds: rule.bounds, arg_limit: rule.arg_limit,
+                state_schema: clone(rule.state_schema), message_schema: clone(rule.message_schema),
                 argument: argument_check(r, row.key)))
         }
     }
     let rooms = arc.new(take found)
     for _ in 0u64 .. c.local_members {
-        let _ = channel.try_send(to, RoomHandle(link: copy_room_link(link), publisher: share_post(
-            pub_to), config: clone(c), caller: clone(caller), rooms: arc.share(rooms)))
+        let _ = channel.try_send(to, RoomHandle(link: copy_room_link(link),
+            publisher: share_post(pub_to), config: clone(c), caller: clone(caller),
+            rooms: arc.share(rooms)))
     }
 }
 
@@ -180,8 +181,8 @@ fn local_enter[S: codec, M: codec](handle: RoomHandle, random: Random, key: Byte
         None => OwnInbox(take to),
     }
     let hooks = (handle.link.hooks)()
-    let mut owner = (hooks.open)(copy_room_link(handle.link), local_session(random), copy_port(
-        port)) ?=> |c| Short(c)
+    let mut owner = (hooks.open)(copy_room_link(handle.link), local_session(random),
+        copy_port(port)) ?=> |c| Short(c)
     let request = RoomRequest(key: RoomKey(entry: entry.index, arg: clone(arg)),
         codec: local_codecs(state, message), bounds: entry.bounds)
     let caller: Caller = clone(handle.caller)
@@ -196,16 +197,17 @@ fn local_enter[S: codec, M: codec](handle: RoomHandle, random: Random, key: Byte
         take arg) ?=> |c| Short(c)
     input.grants = Some(RoomGrants(root: latest.handle(owner.grants), hooks: owner.link.hooks))
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let closed = latest.new(arc.new(LocalJoin))
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let lease = match WireJoinLease(closing: take closing, publisher: share_post(
-        handle.publisher)) {
+    let lease = match WireJoinLease(register: latest.handle(closed), retired: arc.new(RetiredJoin),
+        publisher: share_post(handle.publisher)) {
         Ok(take held) => take held,
         Error(_) => return Error(Stopped),
     }
-    let join = Join(to: take port, told: take told, mark: None, closed: Some(take closed),
-        identity: None, fence: None, progress: Some(take progress), taken: None, first: Some(
-        JoinSubscribe(sub: LOCAL_SUB, generation: 1u64, input: take input)), http_credit: None)
+    let join = Join(to: take port, told: take told, mark: None, closed: None, identity: None,
+        fence: None, progress: Some(DrainInbox(take progress)), taken: Some(take closed),
+        first: Some(JoinSubscribe(sub: LOCAL_SUB, generation: 1u64, input: take input)),
+        http_credit: None)
     if let Error(_) = send_input(handle.publisher, Joined(take join)) {
         return Error(Stopped)
     }

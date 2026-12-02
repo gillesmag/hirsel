@@ -67,8 +67,8 @@ fn declare_slot[H: send, K, V: codec](mut s: Slots[H], take name: String, kind: 
     map.insert(mut s.numbers, clone(name), int.truncate(position))
     let description = SlotSchema(name: take name, kind: kind, key: take key,
         key_json: take key_json, value: take value)
-    list.push(mut s.declared, SlotDeclaration(description: take description,
-        bind: take bind_handle))
+    list.push(mut s.declared,
+        SlotDeclaration(description: take description, bind: take bind_handle))
     Ok(())
 }
 
@@ -192,8 +192,8 @@ fn map_slots[Outer: send, H: send](take input: Slots[H], select: fn(Outer) -> H)
         let projected = fn(handles: Outer, schema: SlotSchema) -> Result[BoundSlot, RegisterError] {
             bind_selector(select(handles), schema)
         }
-        list.push(mut declared, SlotDeclaration(description: take description,
-            bind: take projected))
+        list.push(mut declared,
+            SlotDeclaration(description: take description, bind: take projected))
     }
     Slots(declared: take declared, numbers: take numbers)
 }
@@ -286,8 +286,8 @@ pub fn cover_cell[V](mut c: CoverSet, take name: String, cell: store.Cell[V]) ->
     let identity = store.cell_identity(cell)
     let mut high = cover_prefix(identity.1, 5u64)
     list.push(mut high, 0u8)
-    list.push(mut c.spans, CoverSelection(name: take name, collection: identity, low: cover_prefix(
-        identity.1, 4u64), high: take high, tail: None))
+    list.push(mut c.spans, CoverSelection(name: take name, collection: identity,
+        low: cover_prefix(identity.1, 4u64), high: take high, tail: None))
     Ok(())
 }
 
@@ -297,8 +297,8 @@ pub fn cover_log[V](mut c: CoverSet, take name: String, log: store.Log[V], lo: u
         return Error(Limit(Key))
     }
     let identity = store.log_identity(log)
-    list.push(mut c.spans, CoverSelection(name: take name, collection: identity, low: cover_log_key(
-        identity.1, lo), high: cover_log_key(identity.1, hi), tail: None))
+    list.push(mut c.spans, CoverSelection(name: take name, collection: identity,
+        low: cover_log_key(identity.1, lo), high: cover_log_key(identity.1, hi), tail: None))
     Ok(())
 }
 
@@ -311,8 +311,9 @@ pub fn cover_tail[V](mut c: CoverSet, take name: String, log: store.Log[V], t: u
         return Error(Limit(Key))
     }
     let identity = store.log_identity(log)
-    list.push(mut c.spans, CoverSelection(name: take name, collection: identity, low: cover_prefix(
-        identity.1, 4u64), high: cover_prefix(identity.1 + 1u32, 4u64), tail: Some(t)))
+    list.push(mut c.spans, CoverSelection(name: take name, collection: identity,
+        low: cover_prefix(identity.1, 4u64), high: cover_prefix(identity.1 + 1u32, 4u64),
+        tail: Some(t)))
     Ok(())
 }
 
@@ -328,8 +329,8 @@ pub fn table_answer[K, V](take name: String, t: store.Table[K, V], lo: store.Bou
 
 type Cover: key + shareable + send {
     slot: u16,
-    low: Bytes,
-    high: Bytes,
+    low: Arc[Bytes],
+    high: Arc[Bytes],
     tail: Option[u64]
 }
 
@@ -359,8 +360,8 @@ fn matched_covers[H: send](c: CoverSet, declared: Slots[H], bindings: List[Bound
             return Error(Failed(Raised(5u32)))
         }
         if selection.low < selection.high {
-            list.push(mut ordered, Cover(slot: slot_id, low: clone(selection.low), high: clone(
-                selection.high), tail: selection.tail))
+            list.push(mut ordered, Cover(slot: slot_id, low: arc.new(clone(selection.low)),
+                high: arc.new(clone(selection.high)), tail: selection.tail))
         }
     }
     Ok(merge_covers(take ordered))

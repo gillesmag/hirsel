@@ -203,7 +203,7 @@ fn current_room_grant(subs: Subscriptions, who: u64, sub: u32) -> Option[(u64, G
     if !entry.live {
         return Some((entry.generation, Denied))
     }
-    let shared = map.get(subs.indexed, entry.routes)?
+    let shared = seat_value(subs.indexed, entry.routes)?
     let Some(image) = shared.image else {
         return Some((entry.generation, Denied))
     }
@@ -230,11 +230,11 @@ fn stage_joiner_room_grants(subs: Subscriptions, mut owner: Joiner, at: u64) {
     let mut grants = take value
     let who = owner.who
     let mut next = empty_room_grants().latest
-    if let Some(group) = map.get(subs.by_session, who) {
+    if let Some(group) = seat_value(subs.by_session, who) {
         let mut count = 0u64
-        for (sub, _) in group {
+        seat_walk(group, scoped fn(sub: u32, _entry: Sub) {
             let Some((instance, grant)) = current_room_grant(subs, who, sub) else {
-                continue
+                return
             }
             let previous = selected_room_grant(grants.current, at, sub)
             if count == ROOMS_PER_SESSION {
@@ -242,7 +242,7 @@ fn stage_joiner_room_grants(subs: Subscriptions, mut owner: Joiner, at: u64) {
             }
             next[count] = room_grant_epoch(previous, sub, instance, grant)
             count += 1u64
-        }
+        })
     }
     if publish_room_grants(mut grants, next, at) {
         grants.wake = true

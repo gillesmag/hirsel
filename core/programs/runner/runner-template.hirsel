@@ -80,7 +80,7 @@ type EntryIndex: key + shareable + send = CheckedSlot(u64) | Writer(u64)
 // One registered slot: its entry key and the code.identity of the StaticFn it was
 // registered from.
 type SlotRow: shareable + send {
-    key: Bytes,
+    key: Arc[Bytes],
     mark: Bytes,
     reply_max: u64,
     index: EntryIndex,
@@ -497,7 +497,7 @@ fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], t
         Some(list.len(r.t.exported))
     }
     let mut row = Some(
-        SlotRow(key: take key, mark: clone(mark), reply_max: maximum, index, exported))
+        SlotRow(key: arc.new(take key), mark: clone(mark), reply_max: maximum, index, exported))
     edit_template(mut r, scoped fn(mut t: Template[G]) {
         if let Some(take e) = replace(mut carried, None) {
             list.push(mut t.exported, take e)

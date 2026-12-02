@@ -17,17 +17,17 @@ fn replace_publication_for_law[G: send, H: shareable + inert + send](mut reg: Re
 }
 
 pub fn law_subs_reset_keeps_diff(c: Clock, r: Random) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
+    let mut b = Board(r: take bound_registry, h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
     let _ = at_base(mut b, 1u64, 1u32, query_key(code.describe(q1)), no_arg())
     let _ = at_base(mut b, 2u64, 1u32, query_key(code.describe(q_loss)), no_arg())
     let _ = at_base(mut b, 3u64, 1u32, query_key(code.describe(q1)), no_arg())
@@ -79,8 +79,8 @@ fn test_subs_reset_keeps_diff(c: Clock, r: Random) -> Result[(), ()] waits {
 // together, so G1 coalesces them (v2.23): c2 (row 2 = 7) follows in one round at the newest
 // version.
 pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     let empty = store.snapshot(db)
@@ -106,22 +106,22 @@ pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
     let v1 = store.version(c1)
     let v2 = store.version(c2)
     let v3 = store.version(outside)
-    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let (ev_to, ev_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let (told_to, told_from): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let mut queue: List[PubIn] = list.new()
     list.push(mut queue, Joined(Join(to: wire_port(take ev_to), told: take told_to, mark: None,
         closed: None, identity: None, fence: None, progress: None, taken: None, first: None,
         http_credit: None)))
-    list.push(mut queue, Released(Release(version: Some(v1), snapshot: Some(take c1),
-        owed: no_owed())))
-    list.push(mut queue, Subscribed(1u64, 1u32, law_caller(1u64), query_key(code.describe(q1)),
-        no_arg()))
-    list.push(mut queue, Released(Release(version: Some(v2), snapshot: Some(take c2),
-        owed: no_owed())))
-    list.push(mut queue, Released(Release(version: Some(store.version(outside)), snapshot: Some(
-        take outside), owed: no_owed())))
+    list.push(mut queue,
+        Released(Release(version: Some(v1), snapshot: Some(take c1), owed: no_owed())))
+    list.push(mut queue,
+        Subscribed(1u64, 1u32, law_caller(1u64), query_key(code.describe(q1)), no_arg()))
+    list.push(mut queue,
+        Released(Release(version: Some(v2), snapshot: Some(take c2), owed: no_owed())))
+    list.push(mut queue, Released(Release(version: Some(store.version(outside)),
+        snapshot: Some(take outside), owed: no_owed())))
     list.push(mut queue, Halt)
     for take e in queue {
         if let Error(_) = send_input(to, take e) {
@@ -130,8 +130,8 @@ pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
     }
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    publisher(take bound_registry, arc.new(take h), result.unwrap(store.reader(db, 0u64)), RowsAt(
-        take base), take from, take rounds, 1048576u64)
+    publisher(take bound_registry, arc.new(take h), result.unwrap(store.reader(db, 0u64)),
+        RowsAt(take base), take from, take rounds, 1048576u64)
     match channel.try_receive(told_from) {
         Ok(a) => if a.who != 1u64 {
             return false
@@ -184,8 +184,8 @@ fn join_as(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()]]
 // hold unread row mail, and take B's after every release to prevent coalescing.
 @test
 fn publisher_join_row_slots(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let table: store.Table[u64, u64] = clone(h.t)
     let empty = store.snapshot(db)
@@ -200,9 +200,9 @@ fn publisher_join_row_slots(c: Clock, r: Random, tasks: Tasks) -> Result[(), Str
         base)).rows {
         list.push(mut keys, clone(ch.tree_key))
     }
-    let (take outbox, take publishing) = result.unwrap(start_publisher(db, true, result.unwrap(
-        placed(code.describe(subs_place), 1048576u64)), arc.new(take h), result.unwrap(mailbox(8u64,
-        RowsOnly)), tasks, 4194304u64, None, None))
+    let (take outbox, take publishing) = result.unwrap(start_publisher(db, true,
+        result.unwrap(placed(code.describe(subs_place), 1048576u64)), arc.new(take h),
+        result.unwrap(mailbox(8u64, RowsOnly)), tasks, 4194304u64, None, None))
     let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(4u64 * churn)
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let a_port = row_port(1u64, to)
@@ -210,7 +210,7 @@ fn publisher_join_row_slots(c: Clock, r: Random, tasks: Tasks) -> Result[(), Str
     let (told, admit): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     result.unwrap(send_input(outbox, Joined(Join(to: copy_port(a_port), told: take told, mark: None,
         closed: None, identity: Some(latest.new(arc.new(OwnerNumber(number: owner)))), fence: None,
-        progress: Some(take progress), taken: None, first: None, http_credit: None))))
+        progress: Some(DrainInbox(take progress)), taken: None, first: None, http_credit: None))))
     let a = result.unwrap(channel.receive(admit)).who
     let b = join_as(outbox, row_port(2u64, to), None)
     if a == 0u64 || b == 0u64 {
@@ -273,15 +273,15 @@ fn publisher_join_row_slots(c: Clock, r: Random, tasks: Tasks) -> Result[(), Str
         let RowEvent(1u64, take arrived) = result.unwrap(channel.receive(inbox)) else {
             return Error("the repaired publication reached the wrong row")
         }
-        let Update(content: take content, outcomes: take outcomes, ..) = slot_law_update(box.unbox(
-            take arrived))?
+        let Update(content: take content, outcomes: take outcomes, ..) = slot_law_update(
+            box.unbox(take arrived))?
         for take outcome in take outcomes {
             list.push(mut replies, take outcome)
         }
         if let Some(take repaired) = take content {
-            if repaired.version != initial + churn || list.len(owe_completes(owe_content_view(
-                repaired))) != 1u64 || !apply(mut slow, take repaired) || !holds(slow, keys, a, sub,
-                Some(int.narrow(churn)), Some(0u8)) {
+            if repaired.version != initial + churn || list.len(
+                owe_completes(owe_content_view(repaired))) != 1u64 || !apply(mut slow,
+                take repaired) || !holds(slow, keys, a, sub, Some(int.narrow(churn)), Some(0u8)) {
                 return Error("draining the stalled row did not deliver an exact repair")
             }
             break
@@ -357,8 +357,8 @@ fn drain_content(from: Receiver[WireEvent], mut versions: List[u64], sub: u32, m
 // channel holds its two contents and is closed (its Joiner is gone), and sub 2 registered
 // nothing. Then c2's round reaches L.
 fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -372,8 +372,8 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
     let c2 = store.snapshot(db)
     let v1 = store.version(c1)
     let v2 = store.version(c2)
-    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let p = Publish(registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
@@ -399,8 +399,8 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
     let mut queue: List[PubIn] = list.new()
     list.push(mut queue, Subscribed(l, 1u32, law_caller(l), clone(k1), no_arg()))
     list.push(mut queue, Subscribed(m, 1u32, law_caller(m), clone(k1), no_arg()))
-    list.push(mut queue, Released(Release(version: Some(v1), snapshot: Some(take c1),
-        owed: no_owed())))
+    list.push(mut queue,
+        Released(Release(version: Some(v1), snapshot: Some(take c1), owed: no_owed())))
     for take e in queue {
         if let Error(_) = send_input(to, take e) {
             return false
@@ -430,8 +430,8 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
     if !m_closed || m2 || list.len(mv) != 2u64 || mv[0] != v0 || mv[1] != v1 {
         return false
     }
-    if let Error(_) = send_input(to, Released(Release(version: Some(v2), snapshot: Some(take c2),
-        owed: no_owed()))) {
+    if let Error(_) = send_input(to,
+        Released(Release(version: Some(v2), snapshot: Some(take c2), owed: no_owed()))) {
         return false
     }
     let (k_to, k_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
@@ -459,8 +459,8 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
 // retry pass leave session 1's sub and Joiner, and remove session 2's two subs, its Joiner
 // (with its waiting Ended and its mark) and its waiting Told.
 fn retired_state(c: Clock, r: Random) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -473,9 +473,9 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
     }
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(take base), newest: None,
-        subs: subscriptions())
+    let mut b = Board(r: take bound_registry, h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
+        base: RowsAt(take base), newest: None, subs: subscriptions())
     let k1 = query_key(code.describe(q1))
     let _ = at_base(mut b, 1u64, 1u32, clone(k1), no_arg())
     let _ = at_base(mut b, 2u64, 1u32, clone(k1), no_arg())
@@ -490,30 +490,30 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
     let mut m_inbox = Some(take m_from)
     m_inbox = None
     let mut ended: List[TerminalUpdate] = list.new()
-    list.push(mut ended, TerminalUpdate(sub: 1u32, generation: 0u64, version: at, outcome: Refused(
-        Overloaded), over: None))
+    list.push(mut ended, TerminalUpdate(sub: 1u32, generation: 0u64, version: at,
+        outcome: Refused(Overloaded), over: None))
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take l_to), closed: None, pending: None,
-        mark: Some(take l_mark), identity: None, fence: None, due: false, progress: None,
-        progressed: false, taken: None, handed: 0u64, http_credit: None))
-    list.push(mut joined, Joiner(grants: None, who: 2u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take m_to), closed: None, pending: Some(box.new(
-        JoinPending(ended: take ended, reset: None))), mark: Some(take m_mark), identity: None,
-        fence: None, due: false, progress: None, progressed: false, taken: None, handed: 0u64,
-        http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 1u64,
+        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take l_to), pending: None,
+        identity: None, fence: None, due: false, progressed: false, taken: None, handed: 0u64,
+        http_credit: None, signals: join_signals(Some(take l_mark), None, None)))
+    list.push(mut joined, Joiner(grants: None, who: 2u64,
+        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take m_to),
+        pending: Some(box.new(JoinPending(ended: take ended, reset: None))), identity: None,
+        fence: None, due: false, progressed: false, taken: None, handed: 0u64, http_credit: None,
+        signals: join_signals(Some(take m_mark), None, None)))
     let mut outcomes: List[DeliveryRow] = list.new()
-    list.push(mut outcomes, DeliveryRow(stream: no_arg(), p: 0u64, outcome: Immediate(Refused(
-        Overloaded)), credit: None))
+    list.push(mut outcomes, DeliveryRow(stream: no_arg(), p: 0u64,
+        outcome: Immediate(Refused(Overloaded)), credit: None))
     let mut waiting: List[Replies] = list.new()
-    list.push(mut waiting, Replies(recipient: Recipient(owner: 2u64, to: wire_port(take m_told)),
-        rows: take outcomes))
+    list.push(mut waiting,
+        Replies(recipient: Recipient(owner: 2u64, to: wire_port(take m_told)), rows: take outcomes))
     sweep(mut b.subs, mut joined)
     settle(mut b.subs, mut joined, mut waiting, list.new(), at)
     let _ = (l_send, l_from)
-    map.len(b.subs.by_session) == 1u64 && map.contains(b.subs.by_session, 1u64) && list.len(
-        joined) == 1u64 && joined[0].who == 1u64 && list.len(waiting) == 0u64 && none(m_keep) &&
-        none(m_inbox)
+    list.len(b.subs.by_session.rows) == 1u64 && !none(seat_position(b.subs.by_session, 1u64)) &&
+        list.len(joined) == 1u64 && joined[0].who == 1u64 && list.len(waiting) == 0u64 && none(
+        m_keep) && none(m_inbox)
 }
 
 fn is_ended(take d: Down, sub: u32) -> bool {
@@ -575,8 +575,8 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
             _ => continue,
         }
         let _ = result.unwrap((service.step)(mut service.context, mut work, take input))
-        while let Some(take frame) = result.unwrap((service.step)(mut service.context, mut work,
-            WPoll(true))) {
+        while let Some(take frame) = result.unwrap(
+            (service.step)(mut service.context, mut work, WPoll(true))) {
             let _ = result.unwrap((service.step)(mut service.context, mut work, WSent))
             let down = match take frame {
                 Batch(v, _, _, take groups, _, _) => Batched(KeyedBatch(version: v,
@@ -594,8 +594,8 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
 }
 
 fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
-    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(mailbox(2u64,
-        RowsOnly))
+    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(
+        mailbox(2u64, RowsOnly))
     let (head, heads): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let (down_to, down): (Sender[Down], Receiver[Down]) = channel.new(16u64)
     let (inbox, events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
@@ -612,8 +612,8 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
     let seed = RetiredOwner(service: take service, places: take reg, from: take events,
         output: take down_to, publisher: share_post(to))
     let mut running = task.spawn(tasks, bytes 4194304u64, take seed, retired_owner)
-    if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(1u32, 0u32, no_arg(), None,
-        None, None), 0u64, deque.new(), None))) {
+    if let Error(_) = channel.send(inbox, wire_event(
+        Input(Subscribe(1u32, 0u32, no_arg(), None, None, None), 0u64, deque.new(), None))) {
         return false
     }
     let joining = match channel.receive(plain_messages(from)) {
@@ -649,8 +649,8 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         return false
     }
     if end == 1u64 {
-        if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(3u32, 0u32, no_arg(), None,
-            None, None), 0u64, deque.new(), None))) {
+        if let Error(_) = channel.send(inbox, wire_event(
+            Input(Subscribe(3u32, 0u32, no_arg(), None, None, None), 0u64, deque.new(), None))) {
             return false
         }
         let generation = match channel.receive(plain_messages(from)) {
@@ -677,16 +677,16 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         let o = Owe(session: 7u64, version: 9u64, body: Content(OweContent(
             generations: fixture_generations(generation), rows: take rows, groups: take groups,
             ended: list.new(), group_bytes: 0u64, frame_limit: 18446744073709551615u64)))
-        if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(4u32, 0u32, no_arg(), None,
-            None, None), 0u64, deque.new(), None))) {
+        if let Error(_) = channel.send(inbox, wire_event(
+            Input(Subscribe(4u32, 0u32, no_arg(), None, None, None), 0u64, deque.new(), None))) {
             return false
         }
-        if let Error(_) = channel.send(inbox, wire_event(Input(Unsubscribe(1u32), 0u64, deque.new(),
-            None))) {
+        if let Error(_) = channel.send(inbox,
+            wire_event(Input(Unsubscribe(1u32), 0u64, deque.new(), None))) {
             return false
         }
-        if let Error(_) = channel.send(inbox, wire_event(FromRunner(update(9u64, Some(take o),
-            list.new())))) {
+        if let Error(_) = channel.send(inbox,
+            wire_event(FromRunner(update(9u64, Some(take o), list.new())))) {
             return false
         }
         let refused = match channel.receive(down) {
@@ -706,10 +706,10 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         let mut big: Bytes = list.new()
         list.fill(mut big, 8388608u64, 0u8)
         let mut answers: List[DeliveryRow] = list.new()
-        list.push(mut answers, DeliveryRow(stream: take big, p: 0u64, outcome: Immediate(Refused(
-            Overloaded)), credit: None))
-        if let Error(_) = channel.send(inbox, wire_event(FromRunner(update(0u64, None,
-            take answers)))) {
+        list.push(mut answers, DeliveryRow(stream: take big, p: 0u64,
+            outcome: Immediate(Refused(Overloaded)), credit: None))
+        if let Error(_) = channel.send(inbox,
+            wire_event(FromRunner(update(0u64, None, take answers)))) {
             return false
         }
     } else if end == 3u64 {
@@ -779,8 +779,8 @@ pub fn law_stale_never_released(c: Clock, r: Random, tasks: Tasks) -> bool waits
 // all four again because the owners still hold their ended entries. Repair waits for session
 // 4's drain token and then owes q1's full image at the base, rows 1 and 2 in one `complete`.
 fn ended_trace(c: Clock, r: Random) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -789,9 +789,9 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
+    let mut b = Board(r: take bound_registry, h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
     let _ = at_base(mut b, 1u64, 1u32, query_key(code.describe(q_fault)), no_arg())
     let _ = at_base(mut b, 2u64, 1u32, query_key(code.describe(q_loss)), no_arg())
     let _ = at_base(mut b, 3u64, 1u32, query_key(code.describe(q_late)), no_arg())
@@ -818,10 +818,11 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     let (full_to, _full_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 4u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take full_to), closed: None, pending: None,
-        mark: None, identity: None, fence: None, due: false, progress: Some(take progress),
-        progressed: false, taken: None, handed: 0u64, http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 4u64,
+        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take full_to),
+        pending: None, identity: None, fence: None, due: false, progressed: false, taken: None,
+        handed: 0u64, http_credit: None,
+        signals: join_signals(None, None, Some(DrainInbox(take progress)))))
     let mut bounced = 0u64
     let mut i = 0u64
     while i < list.len(owes_c) {
@@ -872,12 +873,13 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     let mut fixed = owes_new()
     repair(mut b, mut joined, mut fixed)
     let image = list.len(fixed.rows) == 1u64 && fixed.rows[0].session == 4u64 &&
-        fixed.rows[0].version == published_version(b.base) && list.len(owe_completes(
-        owe_content_view(fixed.rows[0]))) == 1u64 && owe_completes(owe_content_view(
-        fixed.rows[0]))[0] == 1u32 && list.len(owe_content_view(fixed.rows[0]).ended) == 0u64 &&
-        !owe_is_reset(fixed.rows[0]) && list.len(owe_content_view(fixed.rows[0]).rows) == 2u64 &&
-        owe_content_view(fixed.rows[0]).rows[0].sub == 1u32 && owe_content_view(
-        fixed.rows[0]).rows[1].sub == 1u32 && !joined[0].due
+        fixed.rows[0].version == published_version(b.base) && list.len(
+        owe_completes(owe_content_view(fixed.rows[0]))) == 1u64 && owe_completes(
+        owe_content_view(fixed.rows[0]))[0] == 1u32 && list.len(
+        owe_content_view(fixed.rows[0]).ended) == 0u64 && !owe_is_reset(fixed.rows[0]) && list.len(
+        owe_content_view(fixed.rows[0]).rows) == 2u64 && owe_content_view(
+        fixed.rows[0]).rows[0].sub == 1u32 && owe_content_view(fixed.rows[0]).rows[1].sub == 1u32 &&
+        !joined[0].due
     bounced == 1u64 && marked && ended == 3u64 && c_fences && b_fences && list.len(owes_b) ==
         0u64 && kept && list.len(idle.rows) == 0u64 && image
 }
@@ -887,15 +889,15 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
 // carries more answers for one owner than the publisher's byte limit holds, and
 // keep_answers' push unwraps the refusal.
 fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
     let base = store.snapshot(db)
     let v0 = store.version(base)
-    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let p = Publish(registration: result.unwrap(placed(code.describe(subs_place), 131072u64)),
@@ -941,8 +943,8 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
 }
 
 fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -956,8 +958,8 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let bs = store.snapshot(db)
     let vc = store.version(cs)
     let vb = store.version(bs)
-    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let p = Publish(registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
@@ -984,8 +986,8 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     }
     let mut queue: List[PubIn] = list.new()
     list.push(mut queue, Subscribed(s, 1u32, law_caller(s), query_key(code.describe(q1)), no_arg()))
-    list.push(mut queue, Released(Release(version: Some(vc), snapshot: Some(take cs),
-        owed: no_owed())))
+    list.push(mut queue,
+        Released(Release(version: Some(vc), snapshot: Some(take cs), owed: no_owed())))
     for take e in queue {
         if let Error(_) = send_input(to, take e) {
             return false
@@ -996,8 +998,8 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     // Round c named only q1's cover: no fence moved.
     let at_c = latest.read(register).at == vc && latest.read(root).latest == 0u64 && release_load(
         register, root, v0) && release_load(register, root, vc)
-    if let Error(_) = send_input(to, Released(Release(version: Some(vb), snapshot: Some(take bs),
-        owed: no_owed()))) {
+    if let Error(_) = send_input(to,
+        Released(Release(version: Some(vb), snapshot: Some(take bs), owed: no_owed()))) {
         return false
     }
     let (y_to, y_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
@@ -1046,8 +1048,8 @@ fn test_subs_main(c: Clock, r: Random) -> Result[(), ()] waits {
 }
 
 fn queued_update(version: u64) -> WireEvent {
-    wire_event(FromRunner(Notice(e: Updated(Update(version: version, content: None,
-        outcomes: list.new(), exact: false, slot: None)))))
+    wire_event(FromRunner(Notice(e: Updated(
+        Update(version: version, content: None, outcomes: list.new(), exact: false, slot: None)))))
 }
 
 // Whether `updates` holds Updates 1 to n, in order.
@@ -1065,16 +1067,16 @@ fn queued_versions(updates: List[Update], n: u64) -> bool {
 
 @test
 fn test_query_free_durable_round(c: Clock, r: Random) -> Result[(), String] waits {
-    let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let reg: Registry[(), ()] = registry()
     let base = publisher_base(db, false)
     let initial = match base {
         VersionAt(n) => n,
         RowsAt(_) => return Error("query-free publisher retained an image")
     }
-    let Mailbox(to: take outbox, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8,
-        RowsOnly))
+    let Mailbox(to: take outbox, from: take inbox, rounds: take rounds) = result.unwrap(
+        mailbox(8, RowsOnly))
     let visible = latest.handle(rounds.round)
     let (deliver, updates): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2)
     let (admit_to, joined): (Sender[Admit], Receiver[Admit]) = channel.new(1)
@@ -1082,8 +1084,8 @@ fn test_query_free_durable_round(c: Clock, r: Random) -> Result[(), String] wait
         let release = durable_release(VersionAt(initial + i), no_owed())
         result.unwrap(try_input(outbox, Released(take release)))
     }
-    result.unwrap(try_input(outbox, Released(Release(version: None, snapshot: None,
-        owed: no_owed()))))
+    result.unwrap(
+        try_input(outbox, Released(Release(version: None, snapshot: None, owed: no_owed()))))
     let first = JoinSubscribe(sub: 7u32, generation: 1, input: failed_read_sub())
     result.unwrap(try_input(outbox, Joined(Join(to: wire_port(take deliver), told: take admit_to,
         mark: None, closed: None, identity: None, fence: None, progress: None, taken: None,
@@ -1139,12 +1141,13 @@ fn retirement_passes_a_held_caller(tasks: Tasks, clock: Clock, random: Random,
     for i in 0u64 .. 8u64 {
         let caller = option.unwrap(anonymous_caller(random))
         let stream = store.StreamKey(caller: clone(caller), id: store.StreamId(t: rig.t, n: 1u64))
-        let Admitted(take seed) = result.unwrap(store.admit(mut rig.head.db, stream, 0u64,
-            store.request_digest(b"retire", b"first"))) else {
+        let Admitted(take seed) = result.unwrap(
+            store.admit(mut rig.head.db, stream, 0u64, store.request_digest(b"retire",
+            b"first"))) else {
             return Error("the first call on a fresh stream was not admitted")
         }
-        if let Ok(Committed(_)) = store.conclude(mut rig.head.db, store.untried(take seed), clone(
-            b"done"), Resident) {} else {
+        if let Ok(Committed(_)) = store.conclude(mut rig.head.db, store.untried(take seed),
+            clone(b"done"), Resident) {} else {
             return Error("the first reply was not committed")
         }
         see_anonymous(mut rig.head.anonymous, caller)

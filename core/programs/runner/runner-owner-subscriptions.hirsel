@@ -1,6 +1,6 @@
 fn hold_in_owner_quota(take previous: OwnerQuota, config: WireServiceConfig, maximum: u64,
-    take caller: Caller, take key: Bytes, take arg: Bytes) -> (OwnerQuota, Result[SubscriptionInput,
-    ()]) {
+    take caller: Arc[Caller], take key: Arc[Bytes], take arg: Bytes) -> (OwnerQuota, Result[
+    SubscriptionInput, ()]) {
     let mut quota: Option[SubscriptionRoom] = match take previous {
         NoQuota => None,
         PlainQuota(take present) => Some(take present),
@@ -20,7 +20,7 @@ fn hold_in_owner_quota(take previous: OwnerQuota, config: WireServiceConfig, max
 }
 
 fn owner_subscription_hold(mut held_quota: Option[SubscriptionRoom], config: WireServiceConfig,
-    maximum: u64, take caller: Caller, take key: Bytes, take arg: Bytes) -> Result[
+    maximum: u64, take caller: Arc[Caller], take key: Arc[Bytes], take arg: Bytes) -> Result[
     SubscriptionInput, ()] {
     if let None = held_quota {
         let limit = int.saturating_sub(WIRE_SESSION_CEILING, config.quota_fixed + config.budget)
@@ -33,7 +33,7 @@ fn owner_subscription_hold(mut held_quota: Option[SubscriptionRoom], config: Wir
         }
     }
     let mut quota = option.unwrap(replace(mut held_quota, None))
-    let held = subscription_hold(mut quota, take caller, take key, take arg)
+    let held = subscription_hold_for(mut quota, take caller, take key, take arg, false)
     held_quota = Some(take quota)
     match take held {
         Ok(take input) => Ok(take input),
@@ -77,12 +77,12 @@ fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
     let who = option.unwrap(s.seat.joined)
     s.seat.sub_generation += 1u64
     let generation = s.seat.sub_generation
-    list.reserve(mut s.seat.subs, 1u64)
+    reserve_seat_entry(mut s.seat.subs)
     if wire_has_leaving(s) {
         list.push(mut s.seat.deferred_subs,
             DeferredSub(sub: sub, generation: generation, input: take input))
     } else {
-        list.reserve(mut s.seat.pub_subs, 1u64)
+        reserve_seat_entry(mut s.seat.pub_subs)
         let sent = try_input(wire_publisher(s), WireSubscribed(who, sub, generation, take input))
         if let Error(_) = take sent {
             wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded));
@@ -116,7 +116,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     if index >= list.len(entries) {
         return Ok(SubscriptionRefusal(sub, Refused(NoEntry)))
     }
-    let key: Bytes = clone(entries[index].0)
+    let key = arc.share(entries[index].0)
     if !wire_origin_allows(r, key, s.seat.ingress) {
         return Ok(SubscriptionRefusal(sub, Refused(NotAllowed)))
     }
@@ -156,7 +156,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     if let Some(take why) = take refused {
         return Ok(SubscriptionRefusal(sub, Refused(take why)))
     }
-    let caller: Caller = clone(subject)
+    let caller = arc.share(subject)
     let room_req = match room_entry {
         Some(registered) => Some(RoomRequest(key: RoomKey(entry: registered.index, arg: clone(arg)),
             codec: (registered.codecs)(), bounds: registered.bounds)),
@@ -171,7 +171,10 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     match take held {
         Ok(take held_input) => {
             let mut input = take held_input
-            input.freshness = freshness
+            input.required = match freshness {
+                Some(AtLeast(position)) => Some(box.new(position)),
+                _ => None,
+            }
             match take room_req {
                 Some(take plan) => Ok(PlannedRoomSubscribe(sub, take plan, take input)),
                 None => Ok(PlannedSubscribe(sub, take input)),
@@ -194,39 +197,33 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     // v2.19: the session's fence root, at {0, 0}; the publisher gets a handle in the Join.
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
-    let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
-    if let None = work.state.retained.head {
-        match head_lease(copy_wire_head(s.head)) {
-            Ok(take h) => {
-                work.state.retained.head = Some(take h)
-            },
-            Error(_) => {
-                wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded));
-                return Ok(())
-            },
-        }
-    }
-    let identity = match work.state.retained.head {
-        Some(h) => latest.handle(h.identity),
-        None => fail("runner: missing head lease")
+    let token = latest.new(arc.share(s.origin.quiet))
+    let progress = DrainFlag(latest.handle(token), arc.share(s.origin.quiet))
+    let identity = match wire_join_identity(mut work.state.retained.head) {
+        Ok(take root) => take root,
+        Error(_) => {
+            wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded))
+            return Ok(())
+        },
     }
     // v2.22: the first Subscribe rides in the Join, so its room is reserved now.
-    list.reserve(mut s.seat.subs, 1u64)
-    list.reserve(mut s.seat.pub_subs, 1u64)
+    reserve_seat_entry(mut s.seat.subs)
+    reserve_seat_entry(mut s.seat.pub_subs)
     let taken = latest.new(arc.new(Taken(n: 0u64)))
     s.seat.sub_generation += 1u64
     let generation = s.seat.sub_generation
     let first = Some(JoinSubscribe(sub: sub, generation: generation, input: take input))
     let join = if s.seat.marked {
+        let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
         s.seat.mark = Some(take closing)
         Join(to: wire_me(s), told: take told, mark: Some(take closed), closed: None,
             identity: Some(take identity), fence: Some(latest.handle(fence)),
             progress: Some(take progress), taken: Some(latest.handle(taken)), first: take first,
             http_credit: None)
     } else {
-        list.reserve(mut s.seat.leaving, 1u64)
-        let lease = match WireJoinLease(closing: take closing, publisher: wire_publisher(s)) {
+        reserve_seat_entry(mut s.seat.leaving)
+        let lease = match WireJoinLease(register: latest.handle(taken),
+            retired: arc.share(s.origin.retired_join), publisher: wire_publisher(s)) {
             Ok(take l) => take l,
             Error(_) => {
                 wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded));
@@ -234,7 +231,7 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
             }
         }
         s.seat.join_lease = Some(take lease)
-        Join(to: wire_me(s), told: take told, mark: None, closed: Some(take closed),
+        Join(to: wire_me(s), told: take told, mark: None, closed: None,
             identity: Some(take identity), fence: Some(latest.handle(fence)),
             progress: Some(take progress), taken: Some(latest.handle(taken)), first: take first,
             http_credit: None)
@@ -248,8 +245,7 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
     s.seat.told_taken = 0u64
     // A fresh join can wait for its id while an old terminal frame is queued.
     wire_prune_output(mut s, mut work.state.writes.output, Some(sub))
-    s.seat.joining = Some(take hear)
-    s.seat.subscription = Some((sub, generation))
+    s.seat.joining = Some(box.new(WireJoinWait(answer: take hear, sub, generation)))
     Ok(())
 }
 
@@ -313,7 +309,7 @@ fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) 
     while list.len(s.seat.deferred_subs) != 0u64 {
         let DeferredSub(sub: sub, generation: generation, input: take input) = list.remove(
             mut s.seat.deferred_subs, 0u64)
-        list.reserve(mut s.seat.pub_subs, 1u64)
+        reserve_seat_entry(mut s.seat.pub_subs)
         list.push(mut owed, WireSubscribed(who, sub, generation, take input))
         list.push(mut s.seat.pub_subs, sub)
     }

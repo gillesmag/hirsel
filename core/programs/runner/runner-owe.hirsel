@@ -150,17 +150,15 @@ type Joiner {
     who: u64,
     slots: List[Arc[()]],
     to: WirePort,
-    closed: Option[Receiver[()]],
     pending: Option[Box[JoinPending]],
-    mark: Option[Receiver[()]],
     identity: Option[Latest[OwnerNumber]],
     fence: Option[FenceSet],
     due: bool,
-    progress: Option[Receiver[()]],
     progressed: bool,
     taken: Option[Latest[Taken]],
     handed: u64,
-    http_credit: Option[Box[HttpBatchCredit]]
+    http_credit: Option[Box[HttpBatchCredit]],
+    signals: JoinSignals
 }
 
 type JoinPending: send {
@@ -221,8 +219,8 @@ fn merge_owe(mut into: Owe, take from: Owe) {
     let prior = replace(mut into.body, Reset(reset_reasons(false, false)))
     into.body = match take prior {
         Reset(reset) => match take incoming {
-            Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons, over: first_over(
-                reset.over, add.over))),
+            Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons,
+                over: first_over(reset.over, add.over))),
             _ => Reset(take reset),
         },
         Content(content0) => match take incoming {
@@ -301,5 +299,105 @@ fn gap_waiting(j: Joiner) -> bool {
     match joiner_reset(j) {
         Some(reset) => reset_gap(reset),
         _ => false
+    }
+}
+
+// A session's join, on its first Subscribe: where its content goes, and where the
+// publisher answers with the id it mints for the session.
+// v2.14: a marked session (an HTTP group or one-shot read) sends the Receiver of its
+// retirement mark, a channel it keeps the only Sender of and never sends on.
+// v2.19: a session's fence root holds a handle the publisher publishes on (§3 "The release
+// check"), and the publisher answers with the session's id and a handle to the round register.
+// v2.20: `progress` is the owner's drain token (§3 "Repair"), a capacity-1 channel the owner
+// sends on before each `Drained`; with none, a due session repairs on every pass.
+// v2.22: `taken` is the session's taken register (§3 "Repair"): the count of `complete`s the
+// owner has taken and no longer holds unsent. `first` is the Subscribe that made the owner
+// join, registered as the publisher takes the Join, so a join needs one PubIn message.
+type Join: send {
+    to: WirePort,
+    told: Sender[Admit],
+    mark: Option[Receiver[()]],
+    closed: Option[Receiver[()]],
+    identity: Option[Latest[OwnerNumber]],
+    fence: Option[Latest[Fence]],
+    progress: Option[JoinProgress],
+    taken: Option[Latest[Taken]],
+    first: Option[JoinSubscribe],
+    http_credit: Option[Box[HttpBatchCredit]]
+}
+
+// v2.22: the owner's first Subscribe, with its instance, carried in its Join.
+type JoinSubscribe: send {
+    sub: u32,
+    generation: u64,
+    input: SubscriptionInput
+}
+
+// v2.22: how many `complete`s the owner has taken from its inbox, published only while it
+// holds none of them unsent (§3 "Repair").
+type Taken: shareable + send = Taken(n: u64) | LocalJoin | RetiredJoin
+
+type JoinProgress: send = DrainInbox(Receiver[()]) | DrainFlag(Latest[bool], Arc[bool])
+
+fn join_retired(root: Option[Latest[Taken]]) -> bool noalloc {
+    if let Some(register) = root {
+        let current: View[Taken] = latest.read(register)
+        if let RetiredJoin = current {
+            return true
+        }
+    }
+    false
+}
+
+type Admit: send {
+    who: u64,
+    round: Latest[RoundAt]
+}
+
+type JoinSignals =
+    ObserveEveryPass
+    | JoinedDrain(Latest[bool], Arc[bool])
+    | JoinedChannels(Box[JoinChannels])
+
+type JoinChannels {
+    mark: Option[Receiver[()]],
+    closed: Option[Receiver[()]],
+    progress: Option[JoinProgress]
+}
+
+fn join_signals(take mark: Option[Receiver[()]], take closed: Option[Receiver[()]],
+    take progress: Option[JoinProgress]) -> JoinSignals {
+    if none(mark) && none(closed) {
+        match take progress {
+            None => return ObserveEveryPass,
+            Some(DrainFlag(take root, take quiet)) => return JoinedDrain(take root, take quiet),
+            Some(take other) => return JoinedChannels(
+                box.new(JoinChannels(mark: None, closed: None, progress: Some(take other)))),
+        }
+    }
+    JoinedChannels(
+        box.new(JoinChannels(mark: take mark, closed: take closed, progress: take progress)))
+}
+
+fn consume_drain(pulse: Latest[bool], quiet: Arc[bool]) -> bool noalloc {
+    let ready: bool = latest.read(pulse)
+    if ready {
+        latest.publish(pulse, arc.share(quiet))
+    }
+    ready
+}
+
+fn join_progressed(signals: JoinSignals) -> bool noalloc {
+    match signals {
+        JoinedDrain(root, quiet) => consume_drain(root, quiet),
+        JoinedChannels(boxed) => match boxed.progress {
+            Some(DrainInbox(from)) => match channel.try_receive(from) {
+                Ok(()) => true,
+                _ => false
+            },
+            Some(DrainFlag(root, quiet)) => consume_drain(root, quiet),
+            None => true,
+        },
+        ObserveEveryPass => true,
     }
 }

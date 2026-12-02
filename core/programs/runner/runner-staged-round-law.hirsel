@@ -37,8 +37,8 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks, trace
     result.unwrap(bind_query_slots(mut registered, handles))
     let mut b = Board(r: take registered, h: arc.new(take handles), read_handle: take read_handle,
         reads: publisher_reads(), base: RowsAt(take at), newest: None, subs: subscriptions())
-    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let mut rounds = take reserved
     let mut joined: List[Joiner] = list.new()
     let owner = failed_read_owner(mut joined, mut rounds, 1u64)
@@ -60,11 +60,11 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks, trace
     let empty_registry: Registry[(), ()] = registry()
     let mut hd: Head[(), ()] = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take empty_registry, h: arc.new(
-        ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
-        ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random,
-        1000000))
+        ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(),
+        last: Some(ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(),
+        cut: false, trigger_drive: None, parked: list.new(), recovery: None, session: None,
+        desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
     result.unwrap(close_group(mut hd))
     let Ok(Command(Staged(take next))) = channel.try_receive(plain_messages(inbox)) else {
         return Error("head did not stage the sealed group")
@@ -170,8 +170,8 @@ fn staged_record(take input: StagedRecorder) waits {
                 if list.len(packet) != prefix + tail {
                     fail("L61 socket recorder lost payload bytes")
                 }
-                result.unwrap(channel.send(writes, StagedSocket(at: host.mono_ns(clock),
-                    packet: take packet)))
+                result.unwrap(channel.send(writes,
+                    StagedSocket(at: host.mono_ns(clock), packet: take packet)))
                 Count(prefix + tail)
             },
             _ => fail("L61 unexpected socket operation"),
@@ -204,7 +204,7 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
         wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     let Service(context: take fresh, ..) = take service
     let mut owner = take fresh
-    owner.seat.handshake = Open(caller: law_caller(1u64), entries: list.new())
+    owner.seat.handshake = Open(caller: arc.new(law_caller(1u64)), entries: list.new())
     let mut work = wire_work()
     work.state.retained.splice = true
     let (events, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
@@ -212,9 +212,9 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
     let (told, admission): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
-    let join = Join(to: wire_port(take events), told: take told, mark: None, closed: Some(
-        take closed), identity: take identity, fence: Some(latest.handle(fence)), progress: None,
-        taken: None, first: None, http_credit: None)
+    let join = Join(to: wire_port(take events), told: take told, mark: None,
+        closed: Some(take closed), identity: take identity, fence: Some(latest.handle(fence)),
+        progress: None, taken: None, first: None, http_credit: None)
     if let Error(_) = send_input(to, Joined(take join)) {
         return None
     }
@@ -239,8 +239,8 @@ fn staged_packet(mut peer: StagedOwner, take notice: Notice) -> (u64, Bytes) {
         Batch(at, _, _, _, _, _) => at,
         _ => fail("L61 expected a subscription Batch"),
     }
-    let out = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
-        std.http_origin.native_origin()), None))
+    let out = result.unwrap(
+        std.wsock.outbound(Server, std.wsock.defaults(std.http_origin.native_origin()), None))
     let packed = result.unwrap(encode_published_frame(out, frame, peer.work.state.writes.packing))
     (version, take packed)
 }
@@ -265,8 +265,8 @@ fn staged_receive(mut peer: StagedOwner, mut socket: WriteHalf, next: Sender[()]
 
 fn staged_open_socket(network: Net, next: Sender[()]) -> WriteHalf waits {
     result.unwrap(channel.send(next, ()))
-    let (_, take writer) = net.split(result.unwrap(host.connect(network, std.net.localhost(1u16),
-        Never)))
+    let (_, take writer) = net.split(
+        result.unwrap(host.connect(network, std.net.localhost(1u16), Never)))
     take writer
 }
 
@@ -325,15 +325,15 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
     result.unwrap(store.durable(mut db, base_ticket))
     let base = store.snapshot(db)
     let a = store.version(base)
-    let Mailbox(to: take out, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take out, from: take inbox, rounds: take rounds) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let to = share_post(out)
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let job = Publish(registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
-        staging: 1048576u64, h: arc.new(Qh(t: clone(data))), read_handle: result.unwrap(
-        store.reader(db, 0u64)), base: RowsAt(take base), from: take inbox, rounds: take rounds,
-        ready: take ready_to, generations: None, waker: None)
+        staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
+        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
+        from: take inbox, rounds: take rounds, ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         return Error("L61 publisher did not start")
@@ -373,11 +373,11 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
     let empty_registry: Registry[(), ()] = registry()
     let mut hd: Head[(), ()] = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take empty_registry, h: arc.new(
-        ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
-        ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random,
-        1000000))
+        ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(),
+        last: Some(ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(),
+        cut: false, trigger_drive: None, parked: list.new(), recovery: None, session: None,
+        desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
     let next = store.snapshot(hd.db)
     let v = store.version(next)
     if let Serial(_) = trial {
@@ -422,13 +422,13 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
         let marker =
             b"GET /release-l61 HTTP/1.1\r\nHost: bucket.s3.test:8080\r\nConnection: close\r\n\r\n"
         let bucket_net = s3.sim.endpoint_network(selected.endpoint)
-        let (_, take output) = net.split(result.unwrap(host.connect(bucket_net, std.net.localhost(
-            8080u16), Never)))
+        let (_, take output) = net.split(
+            result.unwrap(host.connect(bucket_net, std.net.localhost(8080u16), Never)))
         let mut marker_socket = take output
         let mut sent = 0u64
         while sent < list.len(marker) {
-            let count = result.unwrap(host.send_pair(mut marker_socket, list.slice(marker, sent,
-                list.len(marker)), b"", Never))
+            let count = result.unwrap(host.send_pair(mut marker_socket,
+                list.slice(marker, sent, list.len(marker)), b"", Never))
             if count == 0u64 {
                 return Error("L61 latch release marker was incomplete")
             }
@@ -508,8 +508,8 @@ fn staged_latched_trial(real: Clock, random: Random, tasks: Tasks, staged: bool,
     let (take virtual, time) = std.sim.world.new(seed, 0u64, 1369353600000u64)
     let (control, commands): (Sender[StagedClockCommand], Receiver[StagedClockCommand]) =
         channel.new(1u64)
-    let driver = task.spawn(tasks, bytes 65536u64, StagedClock(world: take virtual,
-        commands: take commands, real), staged_clock)
+    let driver = task.spawn(tasks, bytes 65536u64,
+        StagedClock(world: take virtual, commands: take commands, real), staged_clock)
     let (endpoint, take sim) = s3.bucket.serve(tasks, time, take spec)
     let mut world = result.unwrap(store.level_world(tasks, time, list.new(), 1048576u64))
     let authority = store.sim_authority(sim_release_client(endpoint, time, tasks, random),
@@ -571,8 +571,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let (take virtual, sim_time) = std.sim.world.new(seed, 0u64, 1369353600000u64)
     let (control, clock_cmds): (Sender[StagedClockCommand], Receiver[StagedClockCommand]) =
         channel.new(1u64)
-    let driver = task.spawn(tasks, bytes 65536u64, StagedClock(world: take virtual,
-        commands: take clock_cmds, real), staged_clock)
+    let driver = task.spawn(tasks, bytes 65536u64,
+        StagedClock(world: take virtual, commands: take clock_cmds, real), staged_clock)
     let (endpoint, take sim) = s3.bucket.serve(tasks, sim_time, take spec)
     let mut world = result.unwrap(store.level_world(tasks, sim_time, list.new(), 1048576u64))
     let authority = store.sim_authority(sim_release_client(endpoint, sim_time, tasks, random),
@@ -601,15 +601,15 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let mut history = std.sim.history.new(seed)
     std.sim.history.model(mut history, a, b"1")
     std.sim.history.model(mut history, a + 1u64, b"2")
-    let Mailbox(to: take out, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take out, from: take inbox, rounds: take rounds) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let to = share_post(out)
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let job = Publish(registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
-        staging: 1048576u64, h: arc.new(Qh(t: clone(data))), read_handle: result.unwrap(
-        store.reader(db, 0u64)), base: RowsAt(take base), from: take inbox, rounds: take rounds,
-        ready: take ready_to, generations: None, waker: None)
+        staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
+        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
+        from: take inbox, rounds: take rounds, ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         return Error("L91 E1: publisher did not start")
@@ -641,11 +641,11 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let empty_registry: Registry[(), ()] = registry()
     let mut hd: Head[(), ()] = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take empty_registry, h: arc.new(
-        ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
-        ticket_a), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random,
-        1000000))
+        ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(),
+        last: Some(ticket_a), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(),
+        cut: false, trigger_drive: None, parked: list.new(), recovery: None, session: None,
+        desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
     let v = store.version(store.snapshot(hd.db))
     result.unwrap(close_group(mut hd))
     result.unwrap(s3.sim.requested(endpoint, "PUT", "head", 7u64))
@@ -676,13 +676,13 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let marker =
         b"GET /release-l91 HTTP/1.1\r\nHost: bucket.s3.test:8080\r\nConnection: close\r\n\r\n"
     let bucket_net = s3.sim.endpoint_network(endpoint)
-    let (_, take output) = net.split(result.unwrap(host.connect(bucket_net, std.net.localhost(
-        8080u16), Never)))
+    let (_, take output) = net.split(
+        result.unwrap(host.connect(bucket_net, std.net.localhost(8080u16), Never)))
     let mut marker_socket = take output
     let mut sent = 0u64
     while sent < list.len(marker) {
-        let count = result.unwrap(host.send_pair(mut marker_socket, list.slice(marker, sent,
-            list.len(marker)), b"", Never))
+        let count = result.unwrap(host.send_pair(mut marker_socket,
+            list.slice(marker, sent, list.len(marker)), b"", Never))
         if count == 0u64 {
             return Error("L91 E1: latch release marker incomplete")
         }
@@ -725,8 +725,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let held_slot = slot_key(raw_stream, 0u64)
     let mut owed_list: List[WireOwed] = list.with_capacity(1u64)
     // The session reserves each reply's backing at admission (payload + 32).
-    list.push(mut owed_list, WireOwed(generation: 1u64, reply: list.with_capacity(33u64),
-        credit: None))
+    list.push(mut owed_list,
+        WireOwed(generation: 1u64, reply: list.with_capacity(33u64), credit: None))
     let req_digest = store.request_digest(b"f5", b"")
     let held_entry = WireHeld(stream: sid, p: 0u64, digest: req_digest, forwarded: true,
         queued: 0u64, owed: take owed_list)
@@ -735,8 +735,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let who = option.unwrap(peer.owner.seat.joined)
     law_port(mut hd, who, peer.to)
     let first = CallWaiter(owner: who, origin: Wire(None))
-    let held_worker = Worker(p: 0u64, digest: req_digest, version: v, outcome: Immediate(Returned(
-        clone(reply_payload))), first: take first, waiters: list.new())
+    let held_worker = Worker(p: 0u64, digest: req_digest, version: v,
+        outcome: Immediate(Returned(clone(reply_payload))), first: take first, waiters: list.new())
     map.insert(mut hd.busy, clone(raw_stream), take held_worker)
     list.push(mut hd.group, StreamReply(take raw_stream))
     hd.last = Some(done_b2.ticket)
@@ -756,10 +756,10 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
         return Error(
             "L91 F5: unchanged-version Release emitted a subscription frame or wrong reply count")
     }
-    let out_ws = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
-        std.http_origin.native_origin()), None))
-    let actual_bytes = result.unwrap(encode_published_frame(out_ws, out_frame,
-        peer.work.state.writes.packing))
+    let out_ws = result.unwrap(
+        std.wsock.outbound(Server, std.wsock.defaults(std.http_origin.native_origin()), None))
+    let actual_bytes = result.unwrap(
+        encode_published_frame(out_ws, out_frame, peer.work.state.writes.packing))
     result.unwrap(channel.send(rec_cmds, ()))
     if result.unwrap(host.send_pair(mut socket, actual_bytes, b"", Never)) != list.len(
         actual_bytes) {
@@ -769,10 +769,11 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let StagedSocket(packet: take recorded_bytes, ..) = result.unwrap(channel.receive(writes))
     let mut expected_rows: List[Done] = list.with_capacity(1u64)
     list.push(mut expected_rows, Done(stream: sid, p: 0u64, outcome: Returned(take reply_payload)))
-    let expected_ws = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
-        std.http_origin.native_origin()), None))
-    let expected_bytes = result.unwrap(encode_published_frame(expected_ws, Batch(v, Holder, 0u64,
-        list.new(), take expected_rows, list.new()), peer.work.state.writes.packing))
+    let expected_ws = result.unwrap(
+        std.wsock.outbound(Server, std.wsock.defaults(std.http_origin.native_origin()), None))
+    let expected_bytes = result.unwrap(encode_published_frame(expected_ws,
+        Batch(v, Holder, 0u64, list.new(), take expected_rows, list.new()),
+        peer.work.state.writes.packing))
     if recorded_bytes != expected_bytes {
         return Error("L91 F5: socket bytes did not equal the reply-only frame")
     }

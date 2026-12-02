@@ -112,7 +112,7 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     }
     let reg = result.unwrap(placed(code.describe(http_law_place), HTTP_LAW_PLACE_BYTES))
     if let Open(entries: mut entries, ..) = ctx.seat.handshake {
-        list.push(mut entries, (http_law_key(reg.t.exported[1u64]), Registered))
+        list.push(mut entries, (arc.new(http_law_key(reg.t.exported[1u64])), Registered))
     }
     let next = result.unwrap(
         wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"\x00\x00\x00\x00", None, None))
@@ -215,8 +215,8 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     let mut ctx = take initial
     wire_law_open(mut ctx, law_caller(1u64))
     if let Open(entries: mut entries, ..) = ctx.seat.handshake {
-        list.push(mut entries, (http_law_key(reg.t.exported[0u64]), Registered))
-        list.push(mut entries, (http_law_key(reg.t.exported[1u64]), Registered))
+        list.push(mut entries, (arc.new(http_law_key(reg.t.exported[0u64])), Registered))
+        list.push(mut entries, (arc.new(http_law_key(reg.t.exported[1u64])), Registered))
     }
     ctx.me = Some(wire_port(channel.sender(owner_to)))
     ctx.publisher = Some(take pub_to)
@@ -228,8 +228,8 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 1u64,
         slots: result.unwrap(reserve_publication_slots()), to: wire_port(channel.sender(owner_to)),
-        closed: None, pending: None, mark: None, identity: None, fence: None, due: false,
-        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+        pending: None, identity: None, fence: None, due: false, progressed: false, taken: None,
+        handed: 0u64, http_credit: None, signals: join_signals(None, None, None)))
     let mut owes = owes_new()
     for sub in 0u32 .. 9u32 {
         let wire_slot = if sub < 8u32 {
@@ -286,7 +286,7 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
         }
     }
     stage_room_grants(b.subs, mut joined, 3u64)
-    let Some(group) = map.get(b.subs.by_session, 1u64) else {
+    let Some(group) = seat_value(b.subs.by_session, 1u64) else {
         return Error(7u64)
     }
     let Some(grants) = view joined[0u64].grants else {
@@ -295,9 +295,10 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     let Some(ninth) = selected_room_grant(grants.current, 3u64, 9u32) else {
         return Error(9u64)
     }
-    if unsubscribed != 2u64 || !subscribed || map.len(group) != 8u64 || map.contains(group, 0u32) ||
-        map.contains(group, 8u32) || !map.contains(group, 9u32) || ninth.grant != Join ||
-        terminal_law_quota_used(mut ctx.seat.subscription_room) != 8u64 {
+    if unsubscribed != 2u64 || !subscribed || list.len(group.rows) != 8u64 || !none(
+        seat_position(group, 0u32)) || !none(seat_position(group, 8u32)) || none(
+        seat_position(group, 9u32)) || ninth.grant != Join || terminal_law_quota_used(
+        mut ctx.seat.subscription_room) != 8u64 {
         return Error(10u64)
     }
     Ok(())

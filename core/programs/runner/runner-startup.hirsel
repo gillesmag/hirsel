@@ -334,8 +334,8 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
         report_store_shortage(report, short, cap)
     })?
     let result = serve_managed_place(take registries, settings, take config, take stop, status,
-        None, None, report, n_place, take supplied, take options, store_bytes, take follower_plan,
-        claims, rooms, scoped fn(_frame_limit: u64) {})
+        None, None, report, None, n_place, take supplied, take options, store_bytes,
+        take follower_plan, claims, rooms, scoped fn(_frame_limit: u64) {})
     match take result {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
         take answer => take answer,
@@ -529,7 +529,7 @@ pub fn operate[G: send, H: shareable + inert + send, S: send, A: send](take p: P
     let mut made = activate(p)
     let held = launch_n_place(p.n_place)
     let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, None, held, operator.defaults())
+        None, None, None, held, operator.defaults())
     release_activation(take made)
     take ended
 }
@@ -541,7 +541,7 @@ pub fn operate_sharded[G: send, H: shareable + inert + send, S: send, A: send](
     status: Latest[Status], take observer: StatusObserver) -> Result[Ended, StartError] waits {
     let mut owned = take made
     let ended = operate_with_report(mut owned, take p, FromUnit(take stop), status, None,
-        Some(take observer), None, 0u64, operator.defaults())
+        Some(take observer), None, None, 0u64, operator.defaults())
     release_activation(take owned)
     take ended
 }

@@ -166,14 +166,14 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](take job: 
 fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
     take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceRun[G, H,
     S, A], take stop: Option[StopInput], status: Latest[Status], take watching: Option[Sender[
-    Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
-    take fields: ServingFields, take options: store.Opening, store_bytes: u64,
-    take follower_plan: Option[store.FollowerPlan], claims: u64, rooms: RoomPlan,
-    on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
+    Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr],
+    take probe: Option[Sender[PlaceChargeProbe]], n_place: u64, take fields: ServingFields,
+    take options: store.Opening, store_bytes: u64, take follower_plan: Option[store.FollowerPlan],
+    claims: u64, rooms: RoomPlan, on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
     let t = p.telemetry
     let ended = serve_place_until_end(take registries, settings, take p, take stop, status,
-        take watching, take observer, report, n_place, take fields, take options, store_bytes,
-        take follower_plan, claims, rooms, on_ready)
+        take watching, take observer, report, take probe, n_place, take fields, take options,
+        store_bytes, take follower_plan, claims, rooms, on_ready)
     note_place_end(t, ended)
     take ended
 }

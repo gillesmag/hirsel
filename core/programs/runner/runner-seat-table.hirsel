@@ -1,0 +1,111 @@
+// Externally visible ids never alias after a departure. The private position may move.
+// A single row needs neither a hash index nor the four-value growth allocation.
+type SeatTable[K: key + shareable, V]: send {
+    rows: List[(K, V)],
+    positions: Map[K, u32],
+    reserved: bool,
+}
+
+fn seat_table[K: key + shareable, V]() -> SeatTable[K, V] {
+    SeatTable(rows: list.new(), positions: map.new(), reserved: false)
+}
+
+fn seat_position[K: key + shareable, V](table: SeatTable[K, V], key: K) -> Option[u64] noalloc {
+    if list.len(table.rows) == 1u64 {
+        if table.rows[0u64].0 == key {
+            return Some(0u64)
+        }
+        return None
+    }
+    match map.get(table.positions, key) {
+        Some(i) => Some(int.widen(i)),
+        None => None,
+    }
+}
+
+fn seat_value[K: key + shareable, V](table: SeatTable[K, V], key: K) -> Option[View[
+    V]] in table noalloc {
+    let i = seat_position(table, key)?
+    Some(view table.rows[i].1)
+}
+
+fn seat_change[K: key + shareable, V, R](mut table: SeatTable[K, V], key: K, f: scoped fn(mut V) ->
+    R) -> Option[R] {
+    let i = seat_position(table, key)?
+    Some(f(mut table.rows[i].1))
+}
+
+// Publication, drain and renewal callbacks visit the original insertion order.
+fn seat_walk[K: key + shareable, V](table: SeatTable[K, V], visit: scoped fn(K, V)) {
+    if list.len(table.rows) == 1u64 {
+        visit(table.rows[0u64].0, table.rows[0u64].1)
+    } else {
+        for (key, position) in table.positions {
+            visit(key, table.rows[int.widen(position)].1)
+        }
+    }
+}
+
+fn reserve_seat_entry[T](mut entries: List[T]) {
+    if list.capacity(entries) == 0u64 {
+        entries = list.with_capacity(1u64)
+    } else {
+        list.reserve(mut entries, 1u64)
+    }
+}
+
+fn seat_store[K: key + shareable, V](mut table: SeatTable[K, V], take key: K, take value: V) {
+    if let Some(i) = seat_position(table, key) {
+        table.rows[i].1 = take value
+        return
+    }
+    let count = list.len(table.rows)
+    if count == 0u64 {
+        if list.capacity(table.rows) == 0u64 {
+            table.rows = list.with_capacity(1u64)
+        }
+    } else {
+        let index: u32 = option.unwrap(int.try_narrow(count))
+        list.reserve(mut table.rows, 1u64)
+        if count == 1u64 {
+            map.insert(mut table.positions, clone(table.rows[0u64].0), 0u32)
+        }
+        map.insert(mut table.positions, clone(key), index)
+    }
+    list.push(mut table.rows, (take key, take value))
+}
+
+fn seat_remove[K: key + shareable, V](mut table: SeatTable[K, V], key: K) -> Option[V] {
+    let i = seat_position(table, key)?
+    let (_, take removed) = list.swap_remove(mut table.rows, i)
+    let count = list.len(table.rows)
+    if table.reserved {
+        let _ = map.remove(mut table.positions, key)
+        if i < count {
+            let _ = map.update(mut table.positions, table.rows[i].0, scoped fn(mut pos: u32) {
+                pos = int.narrow(i)
+            })
+        }
+    } else if count == 0u64 {
+        table.rows = list.new()
+    } else if count == 1u64 {
+        table.positions = map.new()
+        let cost = option.unwrap(charge.seq(bytes[(K, V)], 1u64))
+        let smaller: Result[List[(K, V)], Capacity] = bound bytes cost {
+            list.with_capacity(1u64)
+        }
+        if let Ok(take entries) = take smaller {
+            let survivor = option.unwrap(list.pop(mut table.rows))
+            table.rows = take entries
+            list.push(mut table.rows, take survivor)
+        }
+    } else {
+        let _ = map.remove(mut table.positions, key)
+        if i < count {
+            let _ = map.update(mut table.positions, table.rows[i].0, scoped fn(mut pos: u32) {
+                pos = int.narrow(i)
+            })
+        }
+    }
+    Some(take removed)
+}

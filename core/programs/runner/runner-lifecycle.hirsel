@@ -296,12 +296,12 @@ type OwnerAdmission: send =
 
 type SessionOwners {
     head: Sender[HeadInput],
-    admissions: Map[u64, OwnerAdmission],
+    admissions: SeatTable[u64, OwnerAdmission],
     reasons: Map[u64, CloseCause],
     limits: Sender[AdmissionAsk],
     tasks: Tasks,
     retiring: Map[u64, Task[()]],
-    capacity: Map[u64, SessionCapacity]
+    capacity: SeatTable[u64, SessionCapacity]
 }
 
 // One token refills every 1/64 second. Discard time accumulated while full.
@@ -399,8 +399,8 @@ fn start_admission_owner(tasks: Tasks, time: Clock, slot_limit: u64) -> (Sender[
 
 fn new_session_owners(head: Sender[HeadInput], limits: Sender[AdmissionAsk], tasks: Tasks) ->
     SessionOwners {
-    SessionOwners(head: channel.sender(head), admissions: map.new(), reasons: map.new(),
-        limits: channel.sender(limits), tasks, retiring: map.new(), capacity: map.new())
+    SessionOwners(head: channel.sender(head), admissions: seat_table(), reasons: map.new(),
+        limits: channel.sender(limits), tasks, retiring: map.new(), capacity: seat_table())
 }
 
 fn admit_transport(limits: Sender[AdmissionAsk]) -> Option[SessionCapacity] waits {
@@ -416,7 +416,7 @@ fn admit_transport(limits: Sender[AdmissionAsk]) -> Option[SessionCapacity] wait
 }
 
 fn release_opening(mut state: SessionOwners, owner: u64) {
-    let _ = map.update(mut state.capacity, owner, scoped fn(mut credit: SessionCapacity) {
+    let _ = seat_change(mut state.capacity, owner, scoped fn(mut credit: SessionCapacity) {
         credit.opening = None
     })
 }
@@ -425,7 +425,7 @@ fn start_session_open(mut state: SessionOwners, take opening: SessionOpening, su
     ServeInput], allowed: bool) {
     let SessionOpening(owner, caller: take caller, waiting: take waiting, work: take work, ..) =
         take opening
-    if !allowed || !map.contains(state.admissions, owner) {
+    if !allowed || none(seat_position(state.admissions, owner)) {
         let _ = channel.try_send(waiting, Unavailable)
         return
     }
@@ -435,7 +435,7 @@ fn start_session_open(mut state: SessionOwners, take opening: SessionOpening, su
         let _ = channel.try_send(waiting, Unavailable)
         return
     }
-    map.insert(mut state.admissions, owner, Opening(take waiting, take work))
+    seat_store(mut state.admissions, owner, Opening(take waiting, take work))
 }
 
 fn send_session_close(state: SessionOwners, id: SessionId, reason: CloseCause, owner: u64,
@@ -446,26 +446,26 @@ fn send_session_close(state: SessionOwners, id: SessionId, reason: CloseCause, o
 
 fn finish_session_open(mut state: SessionOwners, owner: u64, decision: SessionDecision,
     supervisor: Sender[ServeInput]) waits {
-    let Some(take prior) = map.remove(mut state.admissions, owner) else {
+    let Some(take prior) = seat_remove(mut state.admissions, owner) else {
         return
     }
     match take prior {
         Opening(take waiting, take work) => {
             release_opening(mut state, owner)
             if let Accepted(id) = decision {
-                map.insert(mut state.admissions, owner, Accepted(id, take work))
+                seat_store(mut state.admissions, owner, Accepted(id, take work))
             } else {
-                let _ = map.remove(mut state.capacity, owner)
+                let _ = seat_remove(mut state.capacity, owner)
             }
             let _ = channel.try_send(waiting, decision)
         },
         Closing(reason) => {
             release_opening(mut state, owner)
             if let Accepted(id) = decision {
-                map.insert(mut state.admissions, owner, Closing(reason))
+                seat_store(mut state.admissions, owner, Closing(reason))
                 send_session_close(state, id, reason, owner, supervisor)
             } else {
-                let _ = map.remove(mut state.capacity, owner)
+                let _ = seat_remove(mut state.capacity, owner)
             }
         },
         AwaitBind => fail("runner: admission result before opening"),
@@ -475,21 +475,21 @@ fn finish_session_open(mut state: SessionOwners, owner: u64, decision: SessionDe
 
 fn finish_session_owner(mut state: SessionOwners, owner: u64, reason: CloseCause,
     supervisor: Sender[ServeInput]) waits {
-    let Some(take prior) = map.remove(mut state.admissions, owner) else {
+    let Some(take prior) = seat_remove(mut state.admissions, owner) else {
         return
     }
     match take prior {
         AwaitBind => {
-            let _ = map.remove(mut state.capacity, owner)
+            let _ = seat_remove(mut state.capacity, owner)
         },
         Opening(..) => {
-            map.insert(mut state.admissions, owner, Closing(reason))
+            seat_store(mut state.admissions, owner, Closing(reason))
         },
         Closing(latched) => {
-            map.insert(mut state.admissions, owner, Closing(latched))
+            seat_store(mut state.admissions, owner, Closing(latched))
         },
         Accepted(id, take work) => {
-            map.insert(mut state.admissions, owner, Closing(reason))
+            seat_store(mut state.admissions, owner, Closing(reason))
             if let Error(Closed) = channel.try_receive(work) {
                 send_session_close(state, id, reason, owner, supervisor)
             } else {
@@ -525,8 +525,8 @@ fn session_closed(mut state: SessionOwners, owner: u64) waits {
     if let Some(take waiter) = map.remove(mut state.retiring, owner) {
         result.unwrap(task.join(take waiter))
     }
-    let _ = map.remove(mut state.admissions, owner)
-    let _ = map.remove(mut state.capacity, owner)
+    let _ = seat_remove(mut state.admissions, owner)
+    let _ = seat_remove(mut state.capacity, owner)
 }
 
 type SessionClose: send {
@@ -687,7 +687,7 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
     let mut serial = 0u64
     let mut retired = false
     loop {
-        if retired && map.len(state.admissions) == 0u64 {
+        if retired && list.len(state.admissions.rows) == 0u64 {
             return
         }
         let Ok(take input) = channel.receive(inbox) else {
@@ -699,8 +699,8 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
                     if let Some(take capacity) = admit_transport(state.limits) {
                         let id = serial
                         serial += 1u64
-                        map.insert(mut state.capacity, id, take capacity)
-                        map.insert(mut state.admissions, id, AwaitBind)
+                        seat_store(mut state.capacity, id, take capacity)
+                        seat_store(mut state.admissions, id, AwaitBind)
                         latest.publish(ask.phase, arc.new(Active(id)))
                         if let Error(_) = channel.try_send(ask.answer, true) {
                             finish_session_owner(mut state, id, PeerLost, to)
@@ -721,10 +721,10 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
             SessionClosed(id) => session_closed(mut state, id),
             ServeRetire => {
                 retired = true
-                let mut owed: List[u64] = list.with_capacity(map.len(state.admissions))
-                for (id, _) in state.admissions {
+                let mut owed: List[u64] = list.with_capacity(list.len(state.admissions.rows))
+                seat_walk(state.admissions, scoped fn(id: u64, _state: OwnerAdmission) {
                     list.push(mut owed, id)
-                }
+                })
                 for id in owed {
                     finish_session_owner(mut state, id, Draining, to)
                 }

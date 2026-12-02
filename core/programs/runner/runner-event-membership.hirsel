@@ -63,10 +63,10 @@ fn event_settle[G: send, H: shareable + inert + send](mut topics: EventTopics, m
 }
 
 fn event_forget(mut topics: EventTopics, all: Subscriptions, who: u64) {
-    if let Some(members) = map.get(all.by_session, who) {
-        for (_, entry) in members {
+    if let Some(members) = seat_value(all.by_session, who) {
+        seat_walk(members, scoped fn(_sub: u32, entry: Sub) {
             remove_feed_member(mut topics, entry)
-        }
+        })
     }
 }
 
@@ -74,8 +74,8 @@ fn index_admitted(mut topics: EventTopics, all: Subscriptions, who: u64, sub: u3
     Capacity] {
     if let Some(entry) = sub_at(all, who, sub) {
         if entry.live {
-            return add_feed_member(mut topics, entry.input, SubId(who: who, sub: sub,
-                serial: entry.serial))
+            return add_feed_member(mut topics, entry.input,
+                SubId(who: who, sub: sub, serial: entry.serial))
         }
     }
     Ok(())
@@ -90,8 +90,8 @@ fn event_join[G: send, H: shareable + inert + send](mut topics: EventTopics, mut
         let _ = remove_sub(mut b.subs, who, sub)
         let index = list.len(owes.rows) - 1u64
         let _ = list.set(mut owes.rows, index, empty_owe(who, published_version(b.base)))
-        append_terminal(mut owes.rows[index], sub, generation, Refused(Budget(capacity_room(
-            problem))))
+        append_terminal(mut owes.rows[index], sub, generation,
+            Refused(Budget(capacity_room(problem))))
     }
 }
 

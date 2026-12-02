@@ -65,7 +65,7 @@ pub fn law_subscription_room_refunded() -> bool {
 
 fn credit_window_balanced(book: PlaceCredit) -> bool {
     let mut outstanding = NO_CREDIT
-    for (_, peer) in book.peers {
+    for (_, peer) in book.peers.rows {
         outstanding = credit_add(outstanding, credit_outstanding(peer.window))
     }
     outstanding == book.held && credit_within(outstanding, book.limit)
@@ -426,23 +426,23 @@ fn parked_share_blocks_head() -> bool {
     let want = WindowWant(calls: 1u32, byte_count: parked, head_bytes: 0u32)
     let mut book = place_credit(CreditAmount(calls: 8u64, byte_count: 786432u64), 2u64,
         WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
-    let mut owners: Map[u64, CreditOwner] = map.new()
+    let mut owners: SeatTable[u64, CreditOwner] = seat_table()
     for caller in 1u8 .. 4u8 {
         let mut key: Bytes = list.with_capacity(1u64)
         list.push(mut key, caller)
         let epoch = credit_join(mut book, take key, want, one_reply_bound(DEFAULT_REPLY_MAX))
         let (to, _): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-        map.insert(mut owners, epoch,
+        seat_store(mut owners, epoch,
             CreditOwner(state: new_credit_update(), wake: wire_port(take to)))
         let _ = credit_publish_raises(mut book, owners, true)
     }
     let head = WindowWant(calls: 1u32, byte_count: int.widen(item_bytes), head_bytes: item_bytes)
     let epoch = credit_join(mut book, b"d", head, one_reply_bound(DEFAULT_REPLY_MAX))
     let (to, _): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    map.insert(mut owners, epoch, CreditOwner(state: new_credit_update(), wake: wire_port(take to)))
+    seat_store(mut owners, epoch, CreditOwner(state: new_credit_update(), wake: wire_port(take to)))
     let _ = credit_publish_raises(mut book, owners, true)
     let held = book.held
-    let grant = latest.read(option.unwrap(map.get(owners, 3u64)).state).grant
+    let grant = latest.read(option.unwrap(seat_value(owners, 3u64)).state).grant
     let returned = parked - grant.share_bytes
     if returned != 8u64 * 1024u64 || book.held != held || credit_available(book, epoch) !=
         NO_CREDIT {
@@ -634,8 +634,46 @@ fn idle_wire_hooked_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] 
     on_disconnect(mut r, code.describe(idle_wire_disconnect), 65536u64, DEFAULT_STEPS)
 }
 
+fn idle_wire_sample(probe: PlaceChargeProbe, clock: Clock, seats: u64, subscribed_sessions: u64) ->
+    PlaceChargeSample waits {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
+    while host.mono_ns(clock) < deadline {
+        let sample = result.unwrap(place_charge_sample(probe, At(clock, deadline)))
+        if sample.quiet && sample.seats == seats && sample.joined == subscribed_sessions &&
+            sample.subscribed_sessions == subscribed_sessions {
+            return sample
+        }
+        host.sleep_until(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 1u64))
+    }
+    fail("the Wire Place did not reach warm idle")
+}
+
+fn idle_wire_charge(vacant: PlaceChargeSample, sample: PlaceChargeSample, seats: u64, hooks: bool,
+    cycle: u64, out: Stdout) -> u64 waits {
+    let serving = int.saturating_sub(vacant.serve_free, sample.serve_free)
+    let publishing = int.saturating_sub(vacant.publisher_free, sample.publisher_free)
+    let mut table_total = 0u64
+    let mut table_report = string.from(
+        "Serve table total backing (owner, row, front seat, mono deadline, wall deadline) ")
+    for index in 0u64 .. 5u64 {
+        let size = sample.serve_tables[index]
+        table_total += size
+        string.push_u64(mut table_report, size)
+        string.push(mut table_report, " ")
+    }
+    string.push(mut table_report, "\n")
+    result.unwrap(stdout.write(out, table_report))
+    let tables = (table_total + seats - 1u64) / seats
+    let inbox = bytes[ServeInput] * (session_inbox_capacity(seats, hooks) - session_inbox_capacity(
+        0u64, hooks)) / seats
+    let retained = serving + publishing + tables + inbox
+    result.unwrap(stdout.write(out,
+        "Wire Place warm idle hooks=\(hooks) cycle=\(cycle) subscribed_sessions=\(sample.subscribed_sessions) serving=\(serving) publisher=\(publishing) tables=\(tables) inbox=\(inbox) total=\(retained) B\n"))
+    retained
+}
+
 fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: Telemetry,
-    hooks: bool) waits {
+    hooks: bool, measure: bool, out: Stdout) -> u64 waits {
     let mut session = wire_defaults(262144u64, std.http_origin.native_origin())
     session.n_pool = 8388608u64
     session.socket.max_frame = wire_socket_frame_floor()
@@ -648,19 +686,39 @@ fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: T
     }
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(2097152u64)
+    let seats = if measure {
+        4u64
+    } else {
+        1u64
+    }
     let cfg: PlaceConfig[(), Qh, (), ()] = PlaceConfig(startup: None, backing: memory_backing(),
         sizes: take sizes, selection: Current(0u64), place, n_place: 1048576u64,
-        schema: code.describe(subs_data), session: take session, max_sessions: 1u64,
+        schema: code.describe(subs_data), session: take session, max_sessions: seats,
         proxies: list.new(), publisher_bytes: Some(1048576u64),
         listen: Network(std.net.localhost(0u16)), net, tasks, clock, random, telemetry: sink,
         stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None,
         idle: None, http: None, members: None)
-    let wired = result.unwrap(fixture.start(take cfg, 5000u64))
+    let (to_probe, from_probe): (Sender[PlaceChargeProbe], Receiver[PlaceChargeProbe]) =
+        channel.new(1u64)
+    let wired = if measure {
+        result.unwrap(fixture.start_probed(take cfg, 5000u64, Some(take to_probe)))
+    } else {
+        result.unwrap(fixture.start(take cfg, 5000u64))
+    }
+    let measuring = if measure {
+        let probe = result.unwrap(channel.receive_until(from_probe,
+            At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))))
+        let vacant = idle_wire_sample(probe, clock, 0u64, 0u64)
+        Some((take probe, take vacant))
+    } else {
+        None
+    }
     let view_entry = fixture.query_entry(code.describe(idle_wire_hooks),
         result.unwrap(law_query_slots()))
     let call_entry = fixture.compute_entry(code.describe(idle_wire_length))
     // The Bytes codec contributes its four-byte length before the call argument.
     let length = frame - CALL_FRAME_HEADER_BYTES - CALL_ITEM_HEADER_BYTES - 4u64
+    let mut peak = 0u64
     for wire_seat in 1u64 .. 3u64 {
         let mut peer = result.unwrap(
             fixture.client(wired, client.worker_cost(SocketWorkers), None, 5000u64))
@@ -693,11 +751,51 @@ fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: T
                 fail("joined Wire seat lost the outcome of a maximal call")
             }
         }
+        if let Some((probe, vacant)) = measuring {
+            let warm = idle_wire_sample(probe, clock, 1u64, 1u64)
+            let subscribed = idle_wire_charge(vacant, warm, seats, hooks, wire_seat, out)
+            peak = order.max(peak, subscribed)
+            fixture.unsubscribe(mut peer, sub)
+            let bare = idle_wire_sample(probe, clock, 1u64, 0u64)
+            let unsubscribed = idle_wire_charge(vacant, bare, seats, hooks, wire_seat, out)
+            if unsubscribed >= subscribed {
+                fail("unsubscribing did not release warm Wire seat storage")
+            }
+            // The serving task can retain another 144 B between quiet samples.
+            let bare_limit = if hooks {
+                2600u64
+            } else {
+                2350u64
+            }
+            if unsubscribed > bare_limit {
+                fail("the unsubscribed warm Wire seat exceeded its byte ceiling")
+            }
+        }
         fixture.close(take peer)
+        if let Some((probe, vacant)) = measuring {
+            let closed = idle_wire_sample(probe, clock, 0u64, 0u64)
+            let serve_after_close = int.saturating_sub(vacant.serve_free, closed.serve_free)
+            let publisher_after_close = int.saturating_sub(vacant.publisher_free,
+                closed.publisher_free)
+            result.unwrap(stdout.write(out,
+                "Vacant after close hooks=\(hooks) cycle=\(wire_seat) serving=\(serve_after_close) publisher=\(publisher_after_close) B\n"))
+        }
     }
     if let Ok(Stopped(None)) = fixture.end(take wired, 5000u64) {} else {
         fail("joined Wire seats did not settle on shutdown")
     }
+    peak
+}
+
+@test
+fn warm_wire_place_seat_ceiling(tasks: Tasks, clock: Clock, random: Random, net: Net,
+    sink: Telemetry, out: Stdout) -> Result[(), ()] waits {
+    let plain = idle_wire_cycle(clock, random, tasks, net, sink, false, true, out)
+    let hooked = idle_wire_cycle(clock, random, tasks, net, sink, true, true, out)
+    if plain > 3800u64 || hooked > 4050u64 {
+        return Error(())
+    }
+    Ok(())
 }
 
 fn idle_wire_bounce() {
@@ -759,14 +857,39 @@ fn test_wire_session(tasks: Tasks, clock: Clock, random: Random, net: Net, sink:
     }
     string.push(mut report, "\n")
     result.unwrap(stdout.write(out, report))
+    let mut terms = string.from(
+        "Native charge-v1 costs (B): map minimum, rows, fence, round, taken, credit root, debit, signal channel\n")
+    let rows = option.unwrap(charge.seq(bytes[(u64, SessionTask[WireSession[()], Option[
+        ParkedWireService[()]]])], 4u64))
+    for cost in [option.unwrap(charge.map(bytes[u64], bytes[()], 4u64)), rows, option.unwrap(
+        charge.counted(bytes[Fence])), option.unwrap(charge.counted(bytes[RoundAt])), option.unwrap(
+        charge.counted(bytes[Taken])), option.unwrap(charge.counted(bytes[CreditUpdate])),
+        option.unwrap(charge.counted(bytes[u64])), option.unwrap(charge.channel(bytes[()], 1u64))] {
+        string.push_u64(mut terms, cost)
+        string.push(mut terms, " ")
+    }
+    string.push(mut terms, "\n")
+    result.unwrap(stdout.write(out, terms))
+    let mut widths = string.from(
+        "Widths (B): owner, admission, session capacity, credit owner, subscription, view key, shared view, subscriber key\n")
+    for size in [bytes[SessionTask[(), ()]], bytes[OwnerAdmission], bytes[SessionCapacity],
+        bytes[CreditOwner], bytes[Sub], bytes[ViewKey], bytes[SharedView], bytes[SubId]] {
+        string.push_u64(mut widths, size)
+        string.push(mut widths, " ")
+    }
+    string.push(mut widths, "\n")
+    result.unwrap(stdout.write(out, widths))
+    let publication_slots = publisher_join_slot_bytes()
+    result.unwrap(stdout.write(out,
+        "Publisher C-slot handles and counted cells \(publication_slots) B\n"))
     if bytes[ParkedWireRow[()]] > 755u64 {
         fail("the parked Wire transport row exceeds 755 bytes")
     }
     if bytes[ServeInput] > 32u64 {
         fail("the idle Wire seat reserves more than 32 bytes per serve inbox slot")
     }
-    idle_wire_cycle(clock, random, tasks, net, sink, false)
-    idle_wire_cycle(clock, random, tasks, net, sink, true)
+    let _ = idle_wire_cycle(clock, random, tasks, net, sink, false, false, out)
+    let _ = idle_wire_cycle(clock, random, tasks, net, sink, true, false, out)
     idle_wire_bounce()
     if idle_floor_fifo() && parked_share_blocks_head() && raise_bytes_first() &&
         large_head_release() && credit_head_demands() && fragmented_credit_at_floor() &&

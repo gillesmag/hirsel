@@ -105,7 +105,8 @@ fn hosted_head_bytes[G: send, H: shareable + inert + send, S: send](n_publisher:
 
 // Price the parked payload and the optional box for calls still in flight.
 fn parked_wire_service_bytes(seat_bytes: u64, calls: u64) -> u64 {
-    seat_bytes + option.unwrap(charge.boxed(calls))
+    seat_bytes + option.unwrap(charge.boxed(calls)) + option.unwrap(
+        charge.boxed(bytes[WireJoinWait]))
 }
 
 pub fn serving_bytes(c: WireConfig, owners: u64) -> Result[u64, Capacity] {
@@ -177,19 +178,20 @@ fn session_rows_bytes(owners: u64, parked: u64, service: u64) -> Result[u64, Cap
     let indices = option.unwrap(charge.map(bytes[u64], bytes[u32], map_capacity))
     let heap = option.unwrap(charge.seq(bytes[(u64, u64)], owners))
     let seats = option.unwrap(charge.map(bytes[u64], bytes[u64], map_capacity))
-    let ownership = option.unwrap(charge.map(bytes[u64], bytes[SessionTask[(), ()]], map_capacity))
-    // Pool uses a tagged slot with a generation word. The ready deque doubles.
-    let rows = option.unwrap(charge.seq(bytes[RowSlot[(), ()]] + 16u64 + parked, owners))
+    let ownership = indices
+    let rows = option.unwrap(charge.seq(bytes[(u64, SessionTask[(), ()])] + parked, owners))
     let ready = option.unwrap(charge.seq(bytes[u64], 2u64 * owners))
     let tables = ownership + seats + rows + ready + 2u64 * (indices + heap)
     // A seat can have opening, request and output work pending at the same time.
-    let pending = option.unwrap(charge.boxed(bytes[WireOpeningProgress])) + option.unwrap(
+    let pending = option.unwrap(charge.boxed(bytes[WireWorkActivity])) + option.unwrap(
+        charge.boxed(bytes[WireOpeningProgress])) + option.unwrap(
         charge.boxed(bytes[WireParkedRequest])) + option.unwrap(
         charge.boxed(bytes[WireWriteProgress]))
-    let transport = option.unwrap(charge.boxed(bytes[WireOpeningTurn])) + option.unwrap(
-        charge.boxed(bytes[WireRequestTurn])) + option.unwrap(charge.boxed(bytes[WireOutputTurn])) +
-        option.unwrap(charge.boxed(bytes[WireDeferredTurn])) + option.unwrap(
-        charge.boxed(bytes[WireBindingTurn]))
+    let transport = option.unwrap(charge.boxed(bytes[std.wsock.Outbound])) + option.unwrap(
+        charge.boxed(bytes[WireTurnActivity])) + option.unwrap(charge.boxed(
+        bytes[WireOpeningTurn])) + option.unwrap(charge.boxed(bytes[WireRequestTurn])) +
+        option.unwrap(charge.boxed(bytes[WireOutputTurn])) + option.unwrap(
+        charge.boxed(bytes[WireDeferredTurn])) + option.unwrap(charge.boxed(bytes[WireBindingTurn]))
     add_place_bytes(seated, tables + owners * (pending + transport))
 }
 

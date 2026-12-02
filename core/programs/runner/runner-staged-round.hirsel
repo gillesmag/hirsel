@@ -1,7 +1,7 @@
 // A staged round owns its read results and encoded bytes in the publisher.
 // It has no session reservation and cannot reach an owner until Release.
 type ViewRound {
-    key: ViewKey,
+    key: Arc[ViewKey],
     members: List[SubId],
     update: SubUpdate
 }
@@ -19,10 +19,10 @@ fn mark_round_hits(subs: Subscriptions, hits: List[(u64, bool)], mut fenced: Fen
         if !read {
             continue
         }
-        let shared = option.unwrap(map.get(subs.indexed, serial))
-        for (_, id) in shared.subscribers {
+        let shared = option.unwrap(seat_value(subs.indexed, serial))
+        seat_walk(shared.subscribers, scoped fn(_serial: u64, id: SubId) {
             map.insert(mut fenced.sessions, id.who, ())
-        }
+        })
     }
 }
 
@@ -30,14 +30,14 @@ fn mark_round_hits(subs: Subscriptions, hits: List[(u64, bool)], mut fenced: Fen
 // slot adapters and its admitted normalized covers. Caller admission and its read
 // set are still evaluated on each distinct view. Retain one successful result.
 type CoverProjection {
-    entry: Bytes,
+    entry: Arc[Bytes],
     image: Arc[Viewed],
     group: Option[Arc[GroupProjection]]
 }
 
 fn view_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot,
     serial: u64, read: bool, mut projected: Option[CoverProjection]) -> Option[ViewRound] waits {
-    let shared = map.get(b.subs.indexed, serial)?
+    let shared = seat_value(b.subs.indexed, serial)?
     let Some(key) = shared.key else {
         return None
     }
@@ -45,17 +45,17 @@ fn view_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: stor
         fail("runner: missing live view image")
     }
     let mut members: List[SubId] = list.with_capacity(shared.live)
-    for (_, id) in shared.subscribers {
+    seat_walk(shared.subscribers, scoped fn(_serial: u64, id: SubId) {
         let member = option.unwrap(sub_at(b.subs, id.who, id.sub))
         if member.live {
             list.push(mut members, id)
         }
-    }
+    })
     if !read {
         if let Some(prior) = projected {
             if prior.entry == key.entry && prior.image.covers == image.covers {
-                return Some(ViewRound(key: clone(key), members: take members, update: Rows(clone(
-                    prior.group))))
+                return Some(ViewRound(key: clone(key), members: take members,
+                    update: Rows(clone(prior.group))))
             }
         }
     }

@@ -45,6 +45,7 @@ type PlaceJob[G: send, H: shareable + inert + send, S: send, A: send]: send {
     to: Sender[PlaceEvent],
     need: u64,
     settings: Option[runner.operator.BoundPlace],
+    probe: Option[Sender[runner.PlaceChargeProbe]],
 }
 
 type Operated[G: send, H: shareable + inert + send, S: send, A: send]: send {
@@ -53,6 +54,7 @@ type Operated[G: send, H: shareable + inert + send, S: send, A: send]: send {
     status: Latest[runner.Status],
     watch: Sender[Receiver[runner.Phase]],
     settings: Option[runner.operator.BoundPlace],
+    probe: Option[Sender[runner.PlaceChargeProbe]],
 }
 
 pub opaque type Fixture {
@@ -228,12 +230,12 @@ fn loopback_any(a: Addr) -> bool {
 fn run_place[G: send, H: shareable + inert + send, S: send, A: send](take job: PlaceJob[G, H, S,
     A]) -> () waits {
     let PlaceJob(config: take config, stop: take halt, status: take root, to: take to, need: need,
-        settings: take settings) = take job
+        settings: take settings, probe: take probe) = take job
     let tasks = config.tasks
     let (handoff, phases_from): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
     let request = Operated(config: take config, stop: take halt, status: take root,
-        watch: take handoff, settings: take settings)
+        watch: take handoff, settings: take settings, probe: take probe)
     let run: fn(take Operated[G, H, S, A]) -> Result[runner.Ended, runner.StartError] waits =
         run_operate
     let running = task.spawn(tasks, bytes need, take request, run)
@@ -254,11 +256,11 @@ fn run_place[G: send, H: shareable + inert + send, S: send, A: send](take job: P
 fn run_operate[G: send, H: shareable + inert + send, S: send, A: send](take request: Operated[G, H,
     S, A]) -> Result[runner.Ended, runner.StartError] waits {
     let Operated(config: take config, stop: take halt, status: take root, watch: take phases,
-        settings: take settings) = take request
+        settings: take settings, probe: take probe) = take request
     match take settings {
         Some(resolved) => runner.operate_settled(take config, take halt, root, Some(take phases),
             resolved),
-        None => runner.operate(take config, take halt, root, Some(take phases)),
+        None => runner.operate_probed(take config, take halt, root, Some(take phases), take probe),
     }
 }
 
@@ -270,7 +272,13 @@ pub fn start[G: send, H: shareable + inert + send, S: send, A: send](take p: run
         },
         Local(_) => return Error(Start(Missing("listen"))),
     }
-    started(take p, None, None, within_ms)
+    started(take p, None, None, None, within_ms)
+}
+
+pub fn start_probed[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: runner.PlaceConfig[G, H, S, A], within_ms: u64, take probe: Option[Sender[
+    runner.PlaceChargeProbe]]) -> Result[Fixture, FixtureError] waits {
+    started(take p, None, None, take probe, within_ms)
 }
 
 // `start` with the operator settings resolved for this Place.
@@ -283,7 +291,7 @@ pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: send](
         },
         Local(_) => return Error(Start(Missing("listen"))),
     }
-    started(take p, None, Some(clone(settings)), within_ms)
+    started(take p, None, Some(clone(settings)), None, within_ms)
 }
 
 // `start` for a place reached in process (RUNNER-SPEC §14.11): the fixture makes the
@@ -296,12 +304,13 @@ pub fn start_dialed[G: send, H: shareable + inert + send, S: send, A: send](
     }
     let mut placed = take p
     placed.listen = take listen
-    started(take placed, Some(take dialing), None, within_ms)
+    started(take placed, Some(take dialing), None, None, within_ms)
 }
 
 fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runner.PlaceConfig[G, H,
     S, A], take dialing: Option[Inbox[std.wsock.Dialer]], take settings: Option[
-    runner.operator.BoundPlace], within_ms: u64) -> Result[Fixture, FixtureError] waits {
+    runner.operator.BoundPlace], take probe: Option[Sender[runner.PlaceChargeProbe]],
+    within_ms: u64) -> Result[Fixture, FixtureError] waits {
     if runner.persistent_backing(p.backing) {
         return Error(Start(Missing("backing")))
     }
@@ -326,7 +335,7 @@ fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runne
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (me, events): (Sender[PlaceEvent], Receiver[PlaceEvent]) = channel.new(16u64)
     let job = PlaceJob(config: take p, stop: take stop_from, status: latest.handle(root),
-        to: channel.sender(me), need: need, settings: take settings)
+        to: channel.sender(me), need: need, settings: take settings, probe: take probe)
     let run: fn(take PlaceJob[G, H, S, A]) -> () waits = run_place
     let place = match task.try_spawn(tasks, bytes int.saturating_add(need, OWN_BYTES), take job,
         run) {

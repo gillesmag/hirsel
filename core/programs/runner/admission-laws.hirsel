@@ -257,11 +257,11 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     list.append(mut unknown, string.as_bytes("missing"))
     let missing = wire_key(
         Want(identity: take unknown, args_fp: 0u64, result_fp: 0u64, recovery: None))
-    let mut entries: List[(Bytes, Known)] = list.new()
+    let mut entries: List[(Arc[Bytes], Known)] = list.new()
     list.push(mut entries, wire_known_entry(reg, clone(entry)))
     list.push(mut entries, wire_known_entry(reg, take missing))
     list.push(mut entries, wire_known_entry(reg, clone(entry)))
-    s.seat.handshake = Placing(caller: take caller, entries: take entries, next: 0u64)
+    s.seat.handshake = Placing(caller: arc.new(take caller), entries: take entries, next: 0u64)
     if wire_can_read(s) {
         return false
     }
@@ -348,14 +348,14 @@ pub fn law_join_cleanup() -> bool {
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (pub_to, from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     result.unwrap(try_input(pub_to, Drained))
-    let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let lease = result.unwrap(WireJoinLease(closing: take closing, publisher: share_post(pub_to)))
+    let closed = latest.new(arc.new(LocalJoin))
+    let lease = result.unwrap(WireJoinLease(register: latest.handle(closed),
+        retired: arc.new(RetiredJoin), publisher: share_post(pub_to)))
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 7u64,
-        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take to),
-        closed: Some(take closed), pending: None, mark: None, identity: None, fence: None,
-        due: false, progress: None, progressed: false, taken: None, handed: 0u64,
-        http_credit: None))
+        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take to), pending: None,
+        identity: None, fence: None, due: false, progressed: false, taken: Some(take closed),
+        handed: 0u64, http_credit: None, signals: join_signals(None, None, None)))
     let _ = take lease
     let mut subs = subscriptions()
     let mut waiting: List[Replies] = list.new()
@@ -867,20 +867,23 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     if let Ok(WireEvent(e: JoinReady)) = channel.receive(inbox) {} else {
         return false
     }
-    wire_subscribed(mut owner, mut work, 10u32, SubscriptionInput(freshness: None, grants: None,
-        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 10u32, SubscriptionInput(required: None, grants: None,
+        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
     wire_deliver_content(mut owner, mut work, inbox)
     let _ = transport_receive(mut owner, mut work)
     let sub = 8u32
-    wire_subscribed(mut owner, mut work, sub, SubscriptionInput(freshness: None, grants: None,
-        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, sub, SubscriptionInput(required: None, grants: None,
+        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
     wire_deliver_content(mut owner, mut work, inbox)
     // RUNNER-SPEC §3 "Subscription instances" requires strictly increasing
     // hirsel.10 sub ids: the replacement removes the old id and uses a fresh one.
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(sub), 0u64))
     wire_flush_send(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(freshness: None, grants: None,
-        room: None, key: query_key(code.describe(qf)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(required: None, grants: None,
+        room: None, key: arc.new(query_key(code.describe(qf))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
     let old_initial_discarded = match transport_receive(mut owner, mut work) {
         None => true,
         _ => false
@@ -896,8 +899,9 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let stale = result.unwrap(channel.receive(inbox))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(9u32), 0u64))
     wire_flush_send(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 11u32, SubscriptionInput(freshness: None, grants: None,
-        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 11u32, SubscriptionInput(required: None, grants: None,
+        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
     if let WireEvent(e: FromRunner(take old_end)) = take stale {
         result.unwrap(wire_step(mut owner, mut work, WRunner(take old_end)))
     } else {
@@ -914,12 +918,13 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let renewed = transport_receive(mut owner, mut work)
     let stale_end_discarded = other_sub_kept && wire_initial_count(renewed, 11u32, 2u64)
     // The old complete can still be in the owner inbox when a replacement arrives.
-    wire_subscribed(mut owner, mut work, 12u32, SubscriptionInput(freshness: None, grants: None,
-        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 12u32, SubscriptionInput(required: None, grants: None,
+        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(12u32), 0u64))
     wire_flush_send(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 13u32, SubscriptionInput(freshness: None, grants: None,
-        room: None, key: list.new(), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 13u32, SubscriptionInput(required: None, grants: None,
+        room: None, key: arc.new(list.new()), arg: no_arg(), caller: arc.new(law_caller(1u64))))
     wire_deliver_content(mut owner, mut work, inbox)
     wire_deliver_content(mut owner, mut work, inbox)
     let stale_complete_discarded = match transport_receive(mut owner, mut work) {

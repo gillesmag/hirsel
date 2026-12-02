@@ -1,8 +1,8 @@
 fn gap_law_input(key: Bytes, who: u64, topic: u8) -> SubscriptionInput {
     let mut encoded_topic: Bytes = list.new()
     list.push(mut encoded_topic, topic)
-    SubscriptionInput(freshness: None, grants: None, room: None, key: clone(key),
-        arg: take encoded_topic, caller: law_caller(who))
+    SubscriptionInput(required: None, grants: None, room: None, key: arc.new(clone(key)),
+        arg: take encoded_topic, caller: arc.new(law_caller(who)))
 }
 
 fn gap_law_tail(letter: u8) -> Arc[Emission] {
@@ -21,17 +21,17 @@ fn gap_law_receive(from: Receiver[WireEvent]) -> Update {
 
 @test
 fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     set(mut db, h.t, 0u64, 1u64)
     let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
     result.unwrap(bind_query_slots(mut reg, h))
     let key: Bytes = clone(reg.t.rows[0u64].key)
     let mut topics = publication_topics(reg, 1048576u64)
-    let mut board = Board(r: take reg, h: arc.new(store.copy_env(h)), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
+    let mut board = Board(r: take reg, h: arc.new(store.copy_env(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
     let Mailbox(rounds: take initial_rounds, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut rounds = take initial_rounds
     let mut joined: List[Joiner] = list.new()
@@ -39,22 +39,22 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
     let fast = failed_read_owner(mut joined, mut rounds, 2u64)
     let mut waiting: List[Replies] = list.new()
     for who in 1u64 .. 3u64 {
-        let first = event_law_at_base(mut topics, mut board, who, 1u32, 1u64, gap_law_input(key,
-            1u64, 7u8))
+        let first = event_law_at_base(mut topics, mut board, who, 1u32, 1u64,
+            gap_law_input(key, 1u64, 7u8))
         if list.len(owe_completes(owe_content_view(first))) != 1u64 {
             return Error("missing fresh image")
         }
     }
-    let repeated = event_law_at_base(mut topics, mut board, 2u64, 2u32, 2u64, gap_law_input(key,
-        1u64, 7u8))
+    let repeated = event_law_at_base(mut topics, mut board, 2u64, 2u32, 2u64,
+        gap_law_input(key, 1u64, 7u8))
     if list.len(owe_completes(owe_content_view(repeated))) != 1u64 {
         return Error("duplicate topic admission")
     }
     for i in 0u64 .. 2u64 {
         let base = store.main_commit_version(db)
         let mut owes = owes_new()
-        let exact = apply_event_audience(topics, mut board.subs, mut owes, joined, gap_law_tail(
-            int.narrow(65u64 + i)), base, 1048576u64)
+        let exact = apply_event_audience(topics, mut board.subs, mut owes, joined,
+            gap_law_tail(int.narrow(65u64 + i)), base, 1048576u64)
         settle_selected(mut board.subs, mut joined, mut waiting, owe_rows(take owes), base, exact)
         let update_fast = gap_law_receive(fast.from)
         let Some(content) = view update_fast.content else {
@@ -85,8 +85,8 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
             for _ in 0u64 .. 8u64 {
                 result.unwrap(port_try(slow.to, wire_event(CreditWake)))
             }
-            keep_row(mut waiting, 1u64, slow.to, LocalDelivery(15u64, Immediate(Returned(b"owed")),
-                None))
+            keep_row(mut waiting, 1u64, slow.to,
+                LocalDelivery(15u64, Immediate(Returned(b"owed")), None))
             set(mut db, h.t, 1u64, 1u64)
         }
     }
@@ -121,8 +121,8 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
     if let Error(Empty) = channel.try_receive(slow.from) {} else {
         return Error("repeated reset")
     }
-    let restored = event_law_at_base(mut topics, mut board, 1u64, 3u32, 3u64, gap_law_input(key,
-        1u64, 7u8))
+    let restored = event_law_at_base(mut topics, mut board, 1u64, 3u32, 3u64,
+        gap_law_input(key, 1u64, 7u8))
     let Some(fresh) = group_payload(restored) else {
         return Error("repair missing")
     }
@@ -136,8 +136,8 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
 
 @test
 fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     set(mut db, h.t, 0u64, 1u64)
     let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
@@ -149,18 +149,18 @@ fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] wait
     if topics.capacity != count {
         return Error("index allowance lost an instance")
     }
-    let mut board = Board(r: take reg, h: arc.new(store.copy_env(h)), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
+    let mut board = Board(r: take reg, h: arc.new(store.copy_env(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
     let Mailbox(rounds: take reserve, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut rounds = take reserve
     let mut joined: List[Joiner] = list.new()
     let peer = failed_read_owner(mut joined, mut rounds, 1u64)
-    let mut quota = result.unwrap(subscription_room(1048576u64, count + 1u64, 1048576u64,
-        262144u64))
+    let mut quota = result.unwrap(
+        subscription_room(1048576u64, count + 1u64, 1048576u64, 262144u64))
     for n in 1u64 .. count + 2u64 {
-        let input = result.unwrap(subscription_hold(mut quota, law_caller(1u64), clone(key),
-            b"\x07"))
+        let input = result.unwrap(
+            subscription_hold(mut quota, law_caller(1u64), clone(key), b"\x07"))
         let mut owes = owes_new()
         event_join(mut topics, mut board, mut joined, mut owes, 1u64, int.narrow(n), n, take input)
         let body = owe_content_view(owes.rows[0u64])

@@ -1,7 +1,7 @@
 fn owe_content_view(o: Owe) -> OweContent {
     match o.body {
-        Content(content) => OweContent(generations: clone(content.generations), rows: clone(
-            content.rows), groups: clone(content.groups), ended: clone(content.ended),
+        Content(content) => OweContent(generations: clone(content.generations),
+            rows: clone(content.rows), groups: clone(content.groups), ended: clone(content.ended),
             group_bytes: content.group_bytes, frame_limit: content.frame_limit),
         Reset(_) => empty_owe_content(),
     }
@@ -40,7 +40,7 @@ fn owe_law_stamp(mut o: Owe, sub: u32, generation: u64) {
 }
 
 fn wire_law_open[G: send](mut s: WireSession[G], take caller: Caller) {
-    s.seat.handshake = Open(caller: take caller, entries: list.new())
+    s.seat.handshake = Open(caller: arc.new(take caller), entries: list.new())
 }
 
 // Tests seed an already-open session one entry at a time.

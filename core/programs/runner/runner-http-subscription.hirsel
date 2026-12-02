@@ -279,8 +279,8 @@ fn http_join(owner: HttpOwner, take ports: HttpJoinPorts, take input: Subscripti
     }
     let join = Join(to: copy_port(wire_port(channel.sender(owner.to))), told: take telling,
         mark: Some(take marked), closed: Some(take closed), identity: None,
-        fence: Some(latest.handle(owner.fence)), progress: Some(take progress), taken: None,
-        first: Some(JoinSubscribe(sub: 0u32, generation: 1u64, input: take input)),
+        fence: Some(latest.handle(owner.fence)), progress: Some(DrainInbox(take progress)),
+        taken: None, first: Some(JoinSubscribe(sub: 0u32, generation: 1u64, input: take input)),
         http_credit: take boxed)
     try_input(owner.publisher, Joined(take join)) ?=> |_| Overloaded
     Ok(())
@@ -292,8 +292,8 @@ fn http_subscription_input(take caller: Caller, take key: Bytes, take arg: Bytes
     read_bytes: u64, frame_limit: u64, json_keys: bool) -> Result[SubscriptionInput, Refusal] {
     let mut quota = subscription_room(budget, 1u64, read_bytes, order.min(frame_limit,
         budget)) ?=> |c| Budget(capacity_room(c))
-    Ok(subscription_hold_for(mut quota, take caller, take key, take arg, json_keys) ?=> |c| Budget(
-        capacity_room(c)))
+    Ok(subscription_hold_for(mut quota, arc.new(take caller), arc.new(take key), take arg,
+        json_keys) ?=> |c| Budget(capacity_room(c)))
 }
 
 fn http_subscribe(access: HttpReadAccess, take caller: Caller, take key: Bytes, take arg: Bytes,

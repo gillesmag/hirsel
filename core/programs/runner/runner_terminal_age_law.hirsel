@@ -26,10 +26,10 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
     let _ = channel.try_send(to, wire_event(FromRunner(update(6u64, None, list.new()))))
-    list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take to), closed: None, pending: None,
-        mark: None, identity: None, fence: None, due: false, progress: None, progressed: false,
-        taken: None, handed: 0u64, http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 1u64,
+        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take to), pending: None,
+        identity: None, fence: None, due: false, progressed: false, taken: None, handed: 0u64,
+        http_credit: None, signals: join_signals(None, None, None)))
     let mut active = subscriptions()
     let mut waiting: List[Replies] = list.new()
     settle(mut active, mut joined, mut waiting, terminal_age_owe(1u64, 7u64, 1u32), 7u64)
@@ -109,10 +109,10 @@ fn test_repair_complete_follows_delta(tasks: Tasks, clock: Clock, random: Random
     String] {
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take to), closed: None, pending: None,
-        mark: None, identity: None, fence: None, due: false, progress: None, progressed: false,
-        taken: None, handed: 0u64, http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 1u64,
+        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take to), pending: None,
+        identity: None, fence: None, due: false, progressed: false, taken: None, handed: 0u64,
+        http_credit: None, signals: join_signals(None, None, None)))
     let mut active = subscriptions()
     let mut waiting: List[Replies] = list.new()
     let mut stale: List[SubRow] = list.new()
@@ -199,8 +199,8 @@ fn terminal_law_sub(mut ctx: WireSession[()], mut work: WireWork, reg: Registry[
     wire_slot: u32) {
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of_u32(), mut arg, sub))
-    let plan = result.unwrap(wire_plan_subscribe(mut ctx, reg, sub, wire_slot, take arg, None,
-        None))
+    let plan = result.unwrap(
+        wire_plan_subscribe(mut ctx, reg, sub, wire_slot, take arg, None, None))
     result.unwrap(wire_apply_plan(mut ctx, mut work, take plan))
     while let Ok(take ev) = channel.try_receive(inbox) {
         room_relay_event(mut relay, rounds, take ev)

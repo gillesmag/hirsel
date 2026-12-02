@@ -36,8 +36,9 @@ pub type WireConfig: send {
 pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) -> WireConfig {
     WireConfig(n_pool: WIRE_POOL_BYTES, n_granted: 0u64, max_subs: 128u64,
         socket: std.wsock.defaults(take origin), budget: 1048576, n_service: n_service,
-        n_relay: 0u64, room_policy: result.unwrap(room_policy(RoomRelaySettings(
-        room_msg_blocks: None, room_ring_bytes: None))), site: None, local_members: 0u64)
+        n_relay: 0u64, room_policy: result.unwrap(
+        room_policy(RoomRelaySettings(room_msg_blocks: None, room_ring_bytes: None))), site: None,
+        local_members: 0u64)
 }
 
 fn wire_owner_task_bytes() -> u64 noalloc {
@@ -310,7 +311,7 @@ type WireShared[C: send] {
     steps: Option[WireStepChannel[C]],
     limits: Arc[WireLoopLimits],
     ledger: PlaceCredit,
-    owners: Map[u64, CreditOwner],
+    owners: SeatTable[u64, CreditOwner],
     settling: Map[(u64, u64), ()],
     encoder: std.wsock.Outbound,
     sessions: u64,
@@ -350,8 +351,8 @@ fn copy_session_pool[C: send](pool: SessionPool[C]) -> SessionPool[C] {
 // here.
 fn regenerate_sessions[C: send](pool: SessionPool[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16], generation: u64, retired: u64) waits {
-    if let Ok(()) = channel.send(pool.to, SessionAllocator(allocate: take allocate,
-        generation: generation, retired: retired)) {
+    if let Ok(()) = channel.send(pool.to,
+        SessionAllocator(allocate: take allocate, generation: generation, retired: retired)) {
         if let Ok(()) = channel.send(pool.wake, Regenerated) {
             return
         }
@@ -516,7 +517,8 @@ fn wire_message(payload: Bytes, at: u64, clock: Clock, epoch: u64, return_to: Se
         Ok((take frame, charge)) => {
             let mut parts: Deque[CreditParts] = deque.new()
             if let Some(cost) = charge {
-                let mut sequence = option.unwrap(map.get(ledger.peers, epoch)).window.arrived.calls
+                let mut sequence = option.unwrap(seat_value(ledger.peers,
+                    epoch)).window.arrived.calls
                 if !credit_arrived(mut ledger, epoch, cost) {
                     return Error(Protocol(1008u16))
                 }
@@ -601,7 +603,7 @@ fn shared_join[C: send](mut shared: WireShared[C], take owner: CreditOwner, call
     let _ = caller_key(caller, mut named)
     let epoch = credit_join(mut shared.ledger, take named, actual, take reply_bounds)
     publish_credit(owner, epoch, NO_GRANT, refusal, NO_CREDIT)
-    map.insert(mut shared.owners, epoch, take owner)
+    seat_store(mut shared.owners, epoch, take owner)
     let _ = credit_publish_raises(mut shared.ledger, shared.owners, true)
     Ok(take lease)
 }
@@ -614,8 +616,9 @@ fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditR
             CallReleased(released) => {
                 let item = (released.epoch, released.sequence)
                 if let Some(_) = map.remove(mut shared.settling, item) {
-                    credit_finished(mut shared.ledger, released.epoch, CreditAmount(calls: 1u64,
-                        byte_count: int.widen(released.byte_count)), int.widen(released.reply_max))
+                    credit_finished(mut shared.ledger, released.epoch,
+                        CreditAmount(calls: 1u64, byte_count: int.widen(released.byte_count)),
+                        int.widen(released.reply_max))
                     let _ = credit_publish_raises(mut shared.ledger, shared.owners, false)
                 } else {
                     map.insert(mut shared.settling, item, ())
@@ -626,7 +629,7 @@ fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditR
                 let _ = credit_publish_raises(mut shared.ledger, shared.owners, false)
             },
             CreditLeft(epoch) => {
-                let _ = map.remove(mut shared.owners, epoch)
+                let _ = seat_remove(mut shared.owners, epoch)
                 credit_leave(mut shared.ledger, epoch)
                 let _ = credit_publish_raises(mut shared.ledger, shared.owners, true)
             },
@@ -640,7 +643,7 @@ fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditR
 }
 
 fn shared_observed[C: send](shared: WireShared[C], epoch: u64) -> CreditAmount noalloc {
-    match map.get(shared.ledger.peers, epoch) {
+    match seat_value(shared.ledger.peers, epoch) {
         Some(peer) => peer.window.arrived,
         None => NO_CREDIT,
     }
@@ -662,8 +665,8 @@ fn shared_allocate[C: send](shared: WireShared[C], take owned: Box[Service[C]],
     let ran = bound bytes shared.service_bytes {
         let (wire_slot, job): (Sender[ServiceAllocationJob[C]], Receiver[ServiceAllocationJob[C]]) =
             channel.new(1u64)
-        let _ = channel.try_send(wire_slot, ServiceAllocationJob(service: take owned,
-            plan: take plan))
+        let _ = channel.try_send(wire_slot,
+            ServiceAllocationJob(service: take owned, plan: take plan))
         isolate(scoped fn() -> Option[AllocatedState[C]] {
             match channel.try_receive(job) {
                 Ok(take next) => Some(wire_allocate_job(take next, shared.allocate)),
@@ -715,7 +718,7 @@ fn bounded_window_want(want: WindowWant, maximum: u64) -> (WindowWant, Option[(u
     (want, None)
 }
 
-fn wire_apply_window(mut ledger: PlaceCredit, owners: Map[u64, CreditOwner], epoch: u64,
+fn wire_apply_window(mut ledger: PlaceCredit, owners: SeatTable[u64, CreditOwner], epoch: u64,
     maximum: u64, take packet: Result[Option[WirePacket], std.wsock.Error]) -> Result[Option[
     WirePacket], std.wsock.Error] {
     let (message_epoch, want, calls, spent_bytes) = match take packet {
@@ -727,20 +730,20 @@ fn wire_apply_window(mut ledger: PlaceCredit, owners: Map[u64, CreditOwner], epo
         return Error(Protocol(1008u16))
     }
     let (actual, refusal) = bounded_window_want(want, credit_item_maximum(ledger, maximum,
-        option.unwrap(map.get(ledger.peers, epoch)).maximum))
+        option.unwrap(seat_value(ledger.peers, epoch)).maximum))
     let spent = CreditAmount(calls, byte_count: spent_bytes)
     let updated = credit_window_update(mut ledger, epoch, spent, actual)
     if updated == InvalidWindow {
         return Error(Protocol(1008u16))
     }
-    let owner = option.unwrap(map.get(owners, epoch))
+    let owner = option.unwrap(seat_value(owners, epoch))
     if !none(refusal) {
         let grant = latest.read(owner.state).grant
-        let peer = option.unwrap(map.get(ledger.peers, epoch))
+        let peer = option.unwrap(seat_value(ledger.peers, epoch))
         publish_credit(owner, epoch, grant, refusal, peer.window.arrived)
     }
     if !credit_publish_raises(mut ledger, owners, updated == DividedWindow) {
-        let peer = option.unwrap(map.get(ledger.peers, epoch))
+        let peer = option.unwrap(seat_value(ledger.peers, epoch))
         publish_credit(owner, epoch, credit_totals(peer.window), None, peer.window.arrived)
     }
     Ok(Some(Fragment))
@@ -792,9 +795,9 @@ fn credit_return_batch_bytes() -> u64 {
 }
 
 fn wire_return_fixed(capacity: u64) -> u64 {
-    option.unwrap(charge.channel(bytes[CreditRelease], capacity)) + option.unwrap(charge.channel(
-        bytes[List[CreditRelease]], 1u64)) + option.unwrap(charge.task(bytes[()],
-        credit_return_batch_bytes()))
+    option.unwrap(charge.channel(bytes[CreditRelease], capacity)) + option.unwrap(
+        charge.channel(bytes[List[CreditRelease]], 1u64)) + option.unwrap(
+        charge.task(bytes[()], credit_return_batch_bytes()))
 }
 
 pub type WindowBudget: shareable + cross {
@@ -821,8 +824,8 @@ fn wire_window_buffers(window: operator.Window) -> u64 {
 fn wire_credit_budget(c: WireConfig, pool_bytes: u64, sessions: u64, window: operator.Window) ->
     Option[WindowBudget] {
     let service_job = wire_service_job_bytes(c)
-    let credit_returns = wire_return_fixed(wire_return_capacity(c, pool_bytes, sessions,
-        window.calls))
+    let credit_returns = wire_return_fixed(
+        wire_return_capacity(c, pool_bytes, sessions, window.calls))
     let item_buffers = wire_window_buffers(window)
     if pool_bytes < service_job + credit_returns + (CREDIT_ITEM_FIXED + REPLY_CEILING) +
         item_buffers {
@@ -846,8 +849,8 @@ fn wire_shared[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, sessi
         return_capacity)
     let (reuse, recycled): (Sender[List[CreditRelease]], Receiver[List[CreditRelease]]) =
         channel.new(1u64)
-    let relay = task.spawn(tasks, bytes credit_return_batch_bytes(), CreditReturnRelay(
-        from: take returned, to: channel.sender(to), recycled: take recycled),
+    let relay = task.spawn(tasks, bytes credit_return_batch_bytes(),
+        CreditReturnRelay(from: take returned, to: channel.sender(to), recycled: take recycled),
         wire_credit_return_loop)
     let backing = int.saturating_sub(n, wire_service_job_bytes(c) + fixed)
     let session_backing = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(c) +
@@ -859,7 +862,7 @@ fn wire_shared[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, sessi
         close_ms: c.socket.close_ms, budget: c.budget, service_bytes: wire_service_job_bytes(c)))
     Ok(WireShared(steps: Some(WireStepChannel(to: take step_to, from: take step_from)),
         limits: take limits, ledger: place_credit(initial, 0u64, backing, session_backing),
-        owners: map.new(), settling: map.new(), encoder: encoder, sessions,
+        owners: seat_table(), settling: map.new(), encoder: encoder, sessions,
         maximum: wire_window_item(c.socket.max_frame, window.byte_count),
         frame_max: c.socket.max_frame, clock: clock, service_bytes: wire_service_job_bytes(c),
         window, releases: take releases, reuse: take reuse, relay: take relay,
@@ -934,7 +937,7 @@ fn wire_front_cause(cause: FrontCause) -> CloseCause noalloc {
 }
 
 fn wire_control_payload(payload: Bytes) -> Box[std.websocket.Control] {
-    let mut data: Inline[u8, 125] =[0u8; 125]
+    let mut data: Inline[u8, 125] = [0u8; 125]
     let count = order.min(list.len(payload), 125u64)
     for i in 0u64 .. count {
         data[i] = payload[i]
@@ -954,7 +957,7 @@ pub fn wire_publish(to: WirePort, take frame: Frame) -> Result[(), SendError[Wir
 // A Close's payload. 1005 names a Close that carried no code (RFC 6455 §7.4.1), so its
 // payload is empty: an echo of it must be encodable.
 fn wire_close_control(code: u16) -> Box[std.websocket.Control] {
-    let mut data: Inline[u8, 125] =[0u8; 125]
+    let mut data: Inline[u8, 125] = [0u8; 125]
     if code == 1005u16 {
         return box.new(std.websocket.Control(data: data, len: 0u64))
     }

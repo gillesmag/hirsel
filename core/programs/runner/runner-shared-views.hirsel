@@ -1,5 +1,5 @@
-type ViewKey: key {
-    entry: Bytes,
+type ViewKey: key + shareable + send {
+    entry: Arc[Bytes],
     argument: Bytes,
     caller: Option[Bytes]
 }
@@ -7,15 +7,15 @@ type ViewKey: key {
 // The index owns one route set per image. Retired subscribers can keep its reads
 // indexed after the live view advances or leaves the join map.
 type SharedView {
-    key: Option[ViewKey],
+    key: Option[Arc[ViewKey]],
     image: Option[Arc[Viewed]],
     routes: List[RouteKey],
-    subscribers: Map[u64, SubId],
+    subscribers: SeatTable[u64, SubId],
     live: u64
 }
 
 fn subscription_key[G: send, H: shareable + inert + send](r: Registry[G, H],
-    input: SubscriptionInput) -> Result[ViewKey, Outcome] {
+    input: SubscriptionInput) -> Result[Arc[ViewKey], Outcome] {
     let Some(Query(_, _, entry_query)) = registered_adapter(r, input.key) else {
         return Error(Refused(NoEntry))
     }
@@ -27,11 +27,12 @@ fn subscription_key[G: send, H: shareable + inert + send](r: Registry[G, H],
     } else {
         None
     }
-    Ok(ViewKey(entry: clone(input.key), argument: clone(input.arg), caller: take caller))
+    Ok(arc.new(
+        ViewKey(entry: arc.share(input.key), argument: clone(input.arg), caller: take caller)))
 }
 
-fn shared_view_serial(views: Map[ViewKey, u64], key: ViewKey) -> Option[u64] {
-    match map.get(views, key) {
+fn shared_view_serial(views: SeatTable[Arc[ViewKey], u64], key: Arc[ViewKey]) -> Option[u64] {
+    match seat_value(views, key) {
         Some(serial) => Some(serial),
         None => None,
     }
@@ -45,23 +46,23 @@ fn index_view(mut subs: Subscriptions, take image: Option[Arc[Viewed]], take fai
         Some(current) => stage_routes(serial, Some(current.covers), clone(current.reads))?,
         None => stage_routes(serial, None, take failed_reads)?,
     }
-    map.insert(mut subs.indexed, serial, box.new(SharedView(key: None, image: take image,
-        routes: take keys, subscribers: map.new(), live: 0u64)))
+    seat_store(mut subs.indexed, serial, box.new(SharedView(key: None, image: take image,
+        routes: take keys, subscribers: seat_table(), live: 0u64)))
     install_routes(mut subs.root, take nodes)
     Ok(serial)
 }
 
-fn publish_view(mut subs: Subscriptions, serial: u64, take key: ViewKey) {
-    map.insert(mut subs.views, clone(key), serial)
+fn publish_view(mut subs: Subscriptions, serial: u64, take key: Arc[ViewKey]) {
+    seat_store(mut subs.views, arc.share(key), serial)
     let mut pending_key = Some(take key)
-    let _ = map.update(mut subs.indexed, serial, scoped fn(mut current: Box[SharedView]) {
+    let _ = seat_change(mut subs.indexed, serial, scoped fn(mut current: Box[SharedView]) {
         current.key = replace(mut pending_key, None)
     })
 }
 
 fn join_view(mut subs: Subscriptions, serial: u64, id: SubId, live: bool) {
-    let _ = map.update(mut subs.indexed, serial, scoped fn(mut current: Box[SharedView]) {
-        map.insert(mut current.subscribers, id.serial, id)
+    let _ = seat_change(mut subs.indexed, serial, scoped fn(mut current: Box[SharedView]) {
+        seat_store(mut current.subscribers, id.serial, id)
         if live {
             current.live += 1u64
         }
@@ -69,24 +70,24 @@ fn join_view(mut subs: Subscriptions, serial: u64, id: SubId, live: bool) {
 }
 
 fn drop_empty_view(mut subs: Subscriptions, serial: u64) -> bool {
-    let empty = match map.get(subs.indexed, serial) {
-        Some(current) => map.len(current.subscribers) == 0u64,
+    let empty = match seat_value(subs.indexed, serial) {
+        Some(current) => list.len(current.subscribers.rows) == 0u64,
         None => return true,
     }
     if !empty {
         return false
     }
-    let old = option.unwrap(map.remove(mut subs.indexed, serial))
+    let old = option.unwrap(seat_remove(mut subs.indexed, serial))
     if let Some(key) = old.key {
-        let _ = map.remove(mut subs.views, key)
+        let _ = seat_remove(mut subs.views, key)
     }
     unregister_routes(mut subs.root, old.routes)
     true
 }
 
 fn leave_view(mut subs: Subscriptions, serial: u64, subscriber: u64, live: bool) {
-    let _ = map.update(mut subs.indexed, serial, scoped fn(mut current: Box[SharedView]) {
-        let _ = map.remove(mut current.subscribers, subscriber)
+    let _ = seat_change(mut subs.indexed, serial, scoped fn(mut current: Box[SharedView]) {
+        let _ = seat_remove(mut current.subscribers, subscriber)
     })
     if !drop_empty_view(mut subs, serial) && live {
         remove_live(mut subs, serial)
@@ -96,13 +97,14 @@ fn leave_view(mut subs: Subscriptions, serial: u64, subscriber: u64, live: bool)
 fn remove_live(mut subs: Subscriptions, serial: u64) {
     let detached = remove_live_routes(mut subs.indexed, mut subs.root, serial)
     if let Some(Some(take key)) = take detached {
-        let _ = map.remove(mut subs.views, key)
+        let _ = seat_remove(mut subs.views, key)
     }
 }
 
-fn remove_live_routes(mut indexed: Map[u64, Box[SharedView]], mut root: Option[Box[Route]],
-    serial: u64) -> Option[Option[ViewKey]] {
-    map.update(mut indexed, serial, scoped fn(mut current: Box[SharedView]) -> Option[ViewKey] {
+fn remove_live_routes(mut indexed: SeatTable[u64, Box[SharedView]], mut root: Option[Box[Route]],
+    serial: u64) -> Option[Option[Arc[ViewKey]]] {
+    seat_change(mut indexed, serial, scoped fn(mut current: Box[SharedView]) -> Option[Arc[
+        ViewKey]] {
         current.live -= 1u64
         if current.live != 0u64 {
             return None
@@ -132,9 +134,9 @@ fn view_admit(subs: Subscriptions, id: SubId, size: u64, routes: Result[u64, Cap
 
 fn move_subscription(mut subs: Subscriptions, id: SubId, routes: u64, charge: u64, live: bool) {
     join_view(mut subs, routes, id, live)
-    let previous = map.update(mut subs.by_session, id.who, scoped fn(mut group: Map[u32, Sub]) ->
-        u64 {
-        option.unwrap(map.update(mut group, id.sub, scoped fn(mut selected: Sub) -> u64 {
+    let previous = seat_change(mut subs.by_session, id.who, scoped fn(mut group: SeatTable[u32,
+        Sub]) -> u64 {
+        option.unwrap(seat_change(mut group, id.sub, scoped fn(mut selected: Sub) -> u64 {
             selected.live = live
             selected.charge = charge
             if !live {
@@ -149,8 +151,8 @@ fn move_subscription(mut subs: Subscriptions, id: SubId, routes: u64, charge: u6
 fn view_charge(image: Viewed) -> u64 {
     let mut charge = wire_round(list.len(image.value))
     for span in image.covers {
-        charge = int.saturating_add(charge, 32u64 + wire_round(list.len(span.low)) + wire_round(
-            list.len(span.high)))
+        charge = int.saturating_add(charge,
+            32u64 + wire_round(list.len(span.low)) + wire_round(list.len(span.high)))
     }
     int.saturating_add(charge, read_charge(image.reads))
 }
@@ -176,8 +178,8 @@ fn subscription_charge(subs: Subscriptions, who: u64, sub: u32, input: Subscript
     let requested = size
     let limit = lease.ledger
     let mut held = 0u64
-    if let Some(members) = map.get(subs.by_session, who) {
-        for (number, member) in members {
+    if let Some(members) = seat_value(subs.by_session, who) {
+        for (number, member) in members.rows {
             if number != sub {
                 held = int.saturating_add(held, member.charge)
             }
@@ -233,8 +235,8 @@ fn slot_payload_size(value_len: u64, projected: List[Row]) -> u64 noalloc {
     let mut wanted = value_len
     for row in projected {
         // Slot u16, key length u32, and Option tag u32 precede the key and optional value.
-        wanted = int.saturating_add(wanted, 10u64 + list.len(row.key) + wire_optional_bytes(
-            row.value))
+        wanted = int.saturating_add(wanted,
+            10u64 + list.len(row.key) + wire_optional_bytes(row.value))
     }
     wanted
 }
@@ -247,8 +249,8 @@ fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u
         Ok(take output) => take output,
         Error(problem) => {
             if let Some(entry) = sub_at(b.subs, who, sub) {
-                append_terminal(mut owes.rows[0u64], sub, entry.generation, Refused(Budget(
-                    capacity_room(problem))))
+                append_terminal(mut owes.rows[0u64], sub, entry.generation,
+                    Refused(Budget(capacity_room(problem))))
             }
             end_entry(mut b.subs, who, sub)
             return list.remove(mut owes.rows, 0u64)
@@ -261,7 +263,7 @@ fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u
         if !entry.live {
             return list.remove(mut owes.rows, 0u64)
         }
-        let shared = option.unwrap(map.get(b.subs.indexed, entry.routes))
+        let shared = option.unwrap(seat_value(b.subs.indexed, entry.routes))
         let Some(image) = shared.image else {
             fail("runner: missing live view image")
         }
@@ -278,8 +280,8 @@ fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u
                     if let Content(mut content) = owes.rows[0u64].body {
                         content.rows = wire_rows(take materialized, sub)
                         content.group_bytes = 8u64 + list.len(packed)
-                        list.push(mut content.groups, OwedGroup(sub: sub, complete: true,
-                            payload: take packed))
+                        list.push(mut content.groups,
+                            OwedGroup(sub: sub, complete: true, payload: take packed))
                         content.frame_limit = frame_limit
                         stamp_rows(mut content.generations, sub, generation)
                     }
@@ -304,8 +306,8 @@ fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u
 }
 
 fn clear_due(mut subs: Subscriptions, id: SubId) {
-    let _ = map.update(mut subs.by_session, id.who, scoped fn(mut group: Map[u32, Sub]) {
-        let _ = map.update(mut group, id.sub, scoped fn(mut entry: Sub) {
+    let _ = seat_change(mut subs.by_session, id.who, scoped fn(mut group: SeatTable[u32, Sub]) {
+        let _ = seat_change(mut group, id.sub, scoped fn(mut entry: Sub) {
             entry.due = false
         })
     })

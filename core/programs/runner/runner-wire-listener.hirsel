@@ -113,6 +113,48 @@ type ServeInput: send =
     | SessionEnding(u64, CloseCause)
     | HttpReserve(Box[HttpReservation])
     | FrontTraffic(Box[FrontIn])
+    | MeasureServe(Sender[ServeChargeSample])
+
+type ServeChargeSample = (u64, Inline[u64, 5], u64, bool)
+
+/// Local fixture access to the guest budget of each Wire Place owner.
+pub opaque type PlaceChargeProbe: send {
+    serve: Sender[ServeInput],
+    publisher: PublisherPost,
+}
+
+pub type PlaceChargeSample {
+    serve_free: u64,
+    serve_tables: Inline[u64, 5],
+    publisher_free: u64,
+    seats: u64,
+    joined: u64,
+    subscribed_sessions: u64,
+    quiet: bool,
+}
+
+fn place_charge_free() -> u64 {
+    let Error(refused) = (bound bytes 18446744073709551615u64 {}) else {
+        fail("runner: guest budget admitted the charge probe")
+    }
+    refused.available
+}
+
+pub fn place_charge_sample(probe: PlaceChargeProbe, until: Until) -> Result[PlaceChargeSample,
+    ()] waits {
+    let (to_serve, from_serve): (Sender[ServeChargeSample], Receiver[ServeChargeSample]) =
+        channel.new(1u64)
+    let (to_publisher, from_publisher): (Sender[(u64, u64, u64)], Receiver[(u64, u64, u64)]) =
+        channel.new(1u64)
+    channel.try_send(probe.serve, MeasureServe(take to_serve)) ?=> |_| ()
+    let (serve_free, serve_tables, seats, quiet) = channel.receive_until(from_serve,
+        until) ?=> |_| ()
+    try_input(probe.publisher, MeasurePublisher(take to_publisher)) ?=> |_| ()
+    let (publisher_free, joined, subscribed_sessions) = channel.receive_until(from_publisher,
+        until) ?=> |_| ()
+    Ok(PlaceChargeSample(serve_free, serve_tables, publisher_free, seats, joined,
+        subscribed_sessions, quiet))
+}
 
 type OwnerControl: send {
     id: u64,
@@ -180,15 +222,17 @@ type SessionTask[C: send, S: send] {
     front: u64,
     opening: Option[Box[WireOpening[C]]],
     retirement: Option[WireRetirement],
-    row: Option[std.pool.Id[RowSlot[C, S]]],
+    row: Option[(ParkedWireRow[C], S)],
+    seated: bool,
+    in_message_batch: bool,
     // The Front closed the session before it was seated.
     gone: bool,
     // A plain exchange, answered within its request deadline.
     passing: bool,
 }
 
-fn passing_held[C: send, S: send](owners: Map[u64, SessionTask[C, S]]) -> bool noalloc {
-    for (_, entry) in owners {
+fn passing_held[C: send, S: send](owners: SeatTable[u64, SessionTask[C, S]]) -> bool noalloc {
+    for (_, entry) in owners.rows {
         if entry.passing {
             return true
         }
@@ -196,46 +240,17 @@ fn passing_held[C: send, S: send](owners: Map[u64, SessionTask[C, S]]) -> bool n
     false
 }
 
-// A row's place in the pool. The row is out of it while it runs.
-type RowSlot[C: send, S: send] {
-    row: Option[(ParkedWireRow[C], S)],
-    in_message_batch: bool
-}
-
-fn row_take[C: send, S: send](mut rows: std.pool.Pool[RowSlot[C, S]], h: std.pool.Id[RowSlot[C,
-    S]]) -> Option[(ParkedWireRow[C], S)] {
-    match std.pool.update(mut rows, h, fn(mut cell: RowSlot[C, S]) -> Option[(ParkedWireRow[C],
-        S)] {
-        cell.in_message_batch = false
-        replace(mut cell.row, None)
-    }) {
-        Ok(take held) => take held,
-        Error(_) => None,
-    }
-}
-
-fn row_put[C: send, S: send](mut rows: std.pool.Pool[RowSlot[C, S]], h: std.pool.Id[RowSlot[C, S]],
-    take row: ParkedWireRow[C], take parked_service: S) {
-    let mut holder = Some((take row, take parked_service))
-    let _ = std.pool.update(mut rows, h, fn(mut cell: RowSlot[C, S]) {
-        cell.row = replace(mut holder, None)
-    })
-}
-
-fn deliver_row_event[C: send, S: send](owners: Map[u64, SessionTask[C, S]], mut rows: std.pool.Pool[
-    RowSlot[C, S]], mut ready: Deque[u64], id: u64, take arrived: WireEvent) {
-    let Some(SessionTask(row: Some(handle), ..)) = map.get(owners, id) else {
-        return
-    }
+fn deliver_row_event[C: send, S: send](mut owners: SeatTable[u64, SessionTask[C, S]],
+    mut ready: Deque[u64], id: u64, take arrived: WireEvent) {
     let mut holder = Some(take arrived)
-    let delivered = std.pool.update(mut rows, handle, fn(mut row_cell: RowSlot[C, S]) {
-        if let Some((mut row, _)) = row_cell.row {
-            if let Some(take carried) = replace(mut holder, None) {
-                deque.push_back(mut row.transport.mail, take carried)
-            }
+    let delivered = seat_change(mut owners, id, scoped fn(mut cell: SessionTask[C, S]) -> bool {
+        if let Some((mut row, _)) = cell.row {
+            deque.push_back(mut row.transport.mail, option.unwrap(replace(mut holder, None)))
+            return true
         }
+        false
     })
-    if let Ok(()) = delivered {
+    if delivered == Some(true) {
         deque.push_back(mut ready, id)
     }
 }
@@ -417,6 +432,7 @@ type ServeDrain {
     idle: Option[u64],
     first_write: Option[Sender[u64]],
     report: Option[Stderr],
+    measure_charge: bool,
 }
 
 fn serve_closing(lifecycle: Option[ServeDrain], clock: Clock) -> bool {
@@ -460,6 +476,7 @@ type ServePlace[G: send, H: shareable + inert + send, A: send]: send {
     pool: Option[Sender[SessionPool[WireSession[G]]]],
     http: Option[ServeHttp[G, H, A]],
     members: Option[LocalMembers[G, H]],
+    measure_charge: bool,
 }
 
 fn run_serve_place[G: send, H: shareable + inert + send, A: send](take seed: ServePlace[G, H, A]) ->
@@ -477,7 +494,8 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
         registration: take source, handle, digest: take digest, n_place: n_place, rooms,
         head: take head_to, replace_front, inbox: take inbox, to: take to, events: take events,
         drain: take drain, status: take status, idle: idle, first_write: take first_write,
-        report: report, pool: take announce, http: take app_http, members: take members) = take seed
+        report: report, pool: take announce, http: take app_http, members: take members,
+        measure_charge) = take seed
     let registered = take source
     let app_tasks = match take app_http {
         Some(take routes) => Some(start_place_http(take routes, registered, handle,
@@ -535,14 +553,14 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
         let context: WireSession[G] = WireSession(room_link: take configured_room_link,
             wire: copy_bind_grant(session_wire), grants: take grants,
             head: LifecycleHead(channel.sender(head_to)), origin: arc.share(origin),
-            budget: config.budget, me: Some(copy_port(row.transport.to)),
-            publisher: Some(share_post(row.transport.pub_to)), seat: take wire_seat,
+            budget: config.budget, me: Some(copy_port(row.turn.turn_route.to)),
+            publisher: Some(share_post(row.turn.turn_route.pub_to)), seat: take wire_seat,
             calls: resume_wire_calls(take calls))
         row.service = Some(box.new(wire_service_callbacks(take context, events_enabled, None)))
     }
     let served = serve_rows(take transport, Some(ServeDrain(events: take events,
         head: channel.sender(head_to), replace_front, window: take drain, status: take status,
-        idle: idle, first_write: take first_write, report: report)), make,
+        idle: idle, first_write: take first_write, report: report, measure_charge)), make,
         wire_allocator(take registered, n_place), take sessions, take announce, wire_park_service,
         resume)
     if let Some(take driver) = take limiter {
@@ -659,13 +677,43 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
     let mut accepting: Option[Task[()]] = Some(task.spawn(tasks, bytes 8192u64, (take incoming,
         channel.sender(to), take relay_wait), forward_front_admissions))
     let mut replacement: Option[PlaceFront] = None
-    let mut owners: Map[u64, SessionTask[C, S]] = map.new()
-    map.reserve(mut owners, limit)
-    let mut rows: std.pool.Pool[RowSlot[C, S]] = std.pool.with_capacity(limit)
+    let measure = match lifecycle {
+        Some(control) => control.measure_charge,
+        None => false,
+    }
+    let before_tables = if measure {
+        place_charge_free()
+    } else {
+        0u64
+    }
+    let mut owners: SeatTable[u64, SessionTask[C, S]] = seat_table()
+    owners.reserved = true
+    map.reserve(mut owners.positions, limit)
+    let after_owners = if measure {
+        place_charge_free()
+    } else {
+        0u64
+    }
+    owners.rows = list.with_capacity(limit)
+    let after_rows = if measure {
+        place_charge_free()
+    } else {
+        0u64
+    }
     // Each framed session's owner, by its Front session.
     let mut seats: Map[u64, u64] = map.new()
     map.reserve(mut seats, limit)
+    let after_seats = if measure {
+        place_charge_free()
+    } else {
+        0u64
+    }
     let mut due = serve_deadlines(limit)
+    let after_due = if measure {
+        place_charge_free()
+    } else {
+        0u64
+    }
     // What rows and this task leave for this task, taken before the inbox. A row's
     // events from this task go here, never into the inbox it reads.
     let mut effects: Deque[ServeInput] = deque.new()
@@ -674,6 +722,13 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
     // Each waiting row's binding expiry in wall milliseconds, and one wall alarm at the
     // earliest: a wall clock that moves alone completes no monotonic deadline (B-9).
     let mut wall_due = serve_deadlines(0u64)
+    let after_tables = if measure {
+        place_charge_free()
+    } else {
+        0u64
+    }
+    let table_charge: Inline[u64, 5] = [before_tables - after_owners, after_owners - after_rows,
+        after_rows - after_seats, after_seats - after_due, after_due - after_tables]
     let mut wall_alarm: Option[(u64, Task[()])] = None
     let mut refusing: Map[u64, Task[()]] = map.new()
     let mut serial = 0u64
@@ -689,8 +744,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
     // The Front admits one connection beyond the session limit, so one arrival can wait.
     let mut parked: Option[(Arrival, u64)] = None
     loop {
-        if none(accepting) && map.len(owners) == 0u64 && deque.len(effects) == 0u64 && !retiring &&
-            !serve_closing(lifecycle, time) {
+        if none(accepting) && list.len(owners.rows) == 0u64 && deque.len(effects) == 0u64 &&
+            !retiring && !serve_closing(lifecycle, time) {
             if let Some(PlaceFront(routes: take next_routes, incoming: take arrivals,
                 fence: take fence, ..)) = replace(mut replacement, None) {
                 if let Ok(()) = channel.send(next_routes, clone(retained_routes)) {
@@ -706,20 +761,23 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 }
             }
         }
-        if map.len(owners) < limit && none(deferred) {
+        if list.len(owners.rows) < limit && none(deferred) {
             if let Some((take waited, at)) = replace(mut parked, None) {
                 deferred = Some(Arrived(box.new(take waited), at, false))
             }
         }
         while let Some(id) = deque.pop_front(mut ready) {
-            let handle = match map.get(owners, id) {
-                Some(SessionTask(row: Some(h), ..)) => h,
-                _ => continue,
-            }
-            let Some((take seated_row, take saved_service)) = row_take(mut rows, handle) else {
+            let held = seat_change(mut owners, id, scoped fn(mut owner_slot: SessionTask[C, S]) ->
+                Option[(ParkedWireRow[C], S)] {
+                owner_slot.in_message_batch = false
+                replace(mut owner_slot.row, None)
+            })
+            let Some(Some((take seated_row, take saved_service))) = take held else {
                 continue
             }
-            let mut row = resume_wire_row(take seated_row)
+            let mut row = resume_wire_row(take seated_row, WireDispatch(
+                reclaim_ns: window.reclaim_ns, c: arc.share(shared.limits), clock: time, tasks,
+                pub_to: share_post(pub_to), to: row_port(id, to)), config.socket)
             resume_service(mut row, take saved_service)
             match wire_row_run(mut row, mut shared, mut effects) {
                 Waiting => {
@@ -737,12 +795,12 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                         None => deadline_remove(mut wall_due, id),
                     }
                     let parked_service = park_service(mut row)
-                    row_put(mut rows, handle, park_wire_row(take row), take parked_service)
+                    let i = option.unwrap(seat_position(owners, id))
+                    owners.rows[i].1.row = Some((park_wire_row(take row), take parked_service))
                 },
                 _ => {
                     deadline_remove(mut due, id)
                     deadline_remove(mut wall_due, id)
-                    let _ = std.pool.remove(mut rows, handle)
                     let count = wire_row_end(take row)
                     deque.push_back(mut effects, RowEnded(id, count))
                 },
@@ -776,17 +834,17 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 drain_told = true
                 let _ = replace(mut refusing, map.new())
                 let mut closing_ids: List[u64] = list.new()
-                for (id, owner_task) in owners {
-                    if none(owner_task.row) {
+                seat_walk(owners, scoped fn(id: u64, owner_task: SessionTask[C, S]) {
+                    if !owner_task.seated {
                         list.push(mut closing_ids, id)
                     } else if retiring {
                         deque.push_back(mut effects, RowNudge(id, Retire))
                     } else {
                         deque.push_back(mut effects, RowNudge(id, Drain))
                     }
-                }
+                })
                 for id in closing_ids {
-                    let _ = map.remove(mut owners, id)
+                    let _ = seat_remove(mut owners, id)
                     if let Some(mut tracked) = session_owners {
                         finish_session_owner(mut tracked, id, Draining, to)
                     }
@@ -804,10 +862,10 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 }
             }
             let settled = match session_owners {
-                Some(tracked) => map.len(tracked.admissions) == 0u64,
+                Some(tracked) => list.len(tracked.admissions.rows) == 0u64,
                 None => true,
             }
-            if map.len(owners) == 0u64 && settled {
+            if list.len(owners.rows) == 0u64 && settled {
                 if let Some(take accept_task) = replace(mut accepting, None) {
                     let _ = task.cancel_join(take accept_task)
                 }
@@ -816,7 +874,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
         }
         if let Some(control) = lifecycle {
             if !none(control.idle) {
-                let eligible = map.len(owners) == 0u64
+                let eligible = list.len(owners.rows) == 0u64
                 if idle != eligible {
                     idle = eligible
                     let _ = channel.send(control.events, ServeIdle(idle))
@@ -838,15 +896,29 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
         }
         match take message {
             ServeStart => (),
+            MeasureServe(reply) => {
+                let mut quiet = true
+                for (_, owner_slot) in owners.rows {
+                    if let Some((row, _)) = owner_slot.row {
+                        quiet = quiet && row.transport.hello_seen && !row.transport.busy &&
+                            !row.transport.closing && row.transport.idle && none(
+                            row.turn.activity) && none(row.work.activity)
+                        continue
+                    }
+                    quiet = false
+                }
+                let _ = channel.try_send(reply,
+                    (place_charge_free(), table_charge, list.len(owners.rows), quiet))
+            },
             Regenerated => if let Some((generation, retired)) = shared_regenerate(mut shared,
                 regenerated) {
                 let mut holding: Map[u64, ()] = map.new()
-                for (id, owner_task) in owners {
-                    if !none(owner_task.row) {
+                seat_walk(owners, scoped fn(id: u64, owner_task: SessionTask[C, S]) {
+                    if owner_task.seated {
                         map.insert(mut holding, id, ())
                         deque.push_back(mut effects, RowNudge(id, Renew(generation)))
                     }
-                }
+                })
                 renewing = Some((retired, take holding))
                 renew_settle(mut renewing, None)
             },
@@ -887,11 +959,11 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             ServeRetire => {
                 retiring = true
             },
-            ServeWake => for (id, owner_task) in owners {
-                if !none(owner_task.row) {
+            ServeWake => seat_walk(owners, scoped fn(id: u64, owner_task: SessionTask[C, S]) {
+                if owner_task.seated {
                     deque.push_back(mut effects, RowNudge(id, Drain))
                 }
-            },
+            }),
             ReplaceFront(take front) => {
                 replacement = Some(box.unbox(take front))
             },
@@ -913,18 +985,18 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 }
                 parked = None
                 refusing = map.new()
-                for (id, owner) in owners {
-                    if !none(owner.row) {
+                seat_walk(owners, scoped fn(id: u64, owner: SessionTask[C, S]) {
+                    if owner.seated {
                         deque.push_back(mut effects, RowNudge(id, Gone))
                     } else {
                         deque.push_back(mut effects, RowEnded(id, 0u64))
                     }
-                }
+                })
             },
             // The upgrade is done: the session's row opens here. A session the Front
             // already closed, or one that arrives into a drain, ends at once.
             Seated(id, take seated) => {
-                let Some(take owner_task) = map.remove(mut owners, id) else {
+                let Some(take owner_task) = seat_remove(mut owners, id) else {
                     let _ = queue_front_output(seated.output, Close(seated.session, 0u16))
                     continue
                 }
@@ -932,7 +1004,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 let opening = replace(mut entry.opening, None)
                 let front = entry.front
                 let refused = entry.gone || retiring || serve_closing(lifecycle, time)
-                map.insert(mut owners, id, take entry)
+                seat_store(mut owners, id, take entry)
                 let Some(take waiting) = take opening else {
                     let _ = queue_front_output(seated.output, Close(seated.session, 0u16))
                     continue
@@ -961,14 +1033,9 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     Ok(take opened_row) => {
                         let mut row = take opened_row
                         let parked_service = park_service(mut row)
-                        let at_row = std.pool.insert(mut rows, RowSlot(
-                            row: Some((park_wire_row(take row), take parked_service)),
-                            in_message_batch: false))
-                        if let Some(take joined) = map.remove(mut owners, id) {
-                            let mut seated_task = take joined
-                            seated_task.row = Some(at_row)
-                            map.insert(mut owners, id, take seated_task)
-                        }
+                        let i = option.unwrap(seat_position(owners, id))
+                        owners.rows[i].1.seated = true
+                        owners.rows[i].1.row = Some((park_wire_row(take row), take parked_service))
                         deque.push_back(mut ready, id)
                     },
                     Error(_) => {
@@ -978,10 +1045,10 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 }
             },
             RowEvent(id, take arrived) => {
-                deliver_row_event(owners, mut rows, mut ready, id, box.unbox(take arrived))
+                deliver_row_event(mut owners, mut ready, id, box.unbox(take arrived))
             },
             RowNudge(id, nudge) => {
-                deliver_row_event(owners, mut rows, mut ready, id, wire_event(nudge_event(nudge)))
+                deliver_row_event(mut owners, mut ready, id, wire_event(nudge_event(nudge)))
             },
             RowDue(id, _) => deque.push_back(mut ready, id),
             WallDue(at) => {
@@ -1027,14 +1094,13 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                         let Some(id) = map.get(seats, session) else {
                             continue
                         }
-                        let handle = match map.get(owners, id) {
-                            Some(SessionTask(row: Some(h), ..)) => h,
-                            _ => continue,
+                        if none(seat_position(owners, id)) {
+                            continue
                         }
                         let mut whole: Bytes = list.with_capacity(count)
                         list.append(mut whole, list.slice(data, from, from + count))
                         let mut holder = Some(take whole)
-                        let scheduled = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C,
+                        let scheduled = seat_change(mut owners, id, fn(mut cell: SessionTask[C,
                             S]) -> bool {
                             if let Some((mut row, _)) = cell.row {
                                 if let Some(take payload) = replace(mut holder, None) {
@@ -1045,7 +1111,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                             cell.in_message_batch = true
                             !already
                         })
-                        if let Ok(true) = scheduled {
+                        if let Some(true) = scheduled {
                             deque.push_back(mut ready, id)
                         }
                     }
@@ -1054,13 +1120,12 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     let Some(id) = map.get(seats, session) else {
                         continue
                     }
-                    let handle = match map.get(owners, id) {
-                        Some(SessionTask(row: Some(h), ..)) => h,
-                        _ => continue,
+                    if none(seat_position(owners, id)) {
+                        continue
                     }
-                    let _ = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C, S]) {
+                    let _ = seat_change(mut owners, id, fn(mut cell: SessionTask[C, S]) {
                         if let Some((mut row, _)) = cell.row {
-                            wire_row_signal(mut row, kind, payload)
+                            wire_row_signal(mut row, kind, payload, time, config.socket.idle_ms)
                         }
                     })
                     deque.push_back(mut ready, id)
@@ -1069,11 +1134,10 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     let Some(id) = map.get(seats, session) else {
                         continue
                     }
-                    let handle = match map.get(owners, id) {
-                        Some(SessionTask(row: Some(h), ..)) => h,
-                        _ => continue,
+                    if none(seat_position(owners, id)) {
+                        continue
                     }
-                    let previous = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C, S]) ->
+                    let previous = seat_change(mut owners, id, fn(mut cell: SessionTask[C, S]) ->
                         Option[Task[()]] {
                         if let Some((mut row, _)) = cell.row {
                             if let Some(mut binding) = row.turn.binding {
@@ -1082,12 +1146,12 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                         }
                         None
                     })
-                    if let Ok(Some(take checking)) = take previous {
+                    if let Some(Some(take checking)) = take previous {
                         let _ = task.cancel_join(take checking)
                     }
-                    let _ = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C, S]) {
+                    let _ = seat_change(mut owners, id, fn(mut cell: SessionTask[C, S]) {
                         if let Some((mut row, _)) = cell.row {
-                            wire_front_probe(mut row)
+                            wire_front_probe(mut row, time, tasks)
                         }
                     })
                 },
@@ -1106,14 +1170,14 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     let why = wire_front_cause(cause)
                     if let Some(id) = map.get(seats, session) {
                         if let Some(mut tracked) = session_owners {
-                            if map.contains(tracked.admissions, id) && !map.contains(
+                            if !none(seat_position(tracked.admissions, id)) && !map.contains(
                                 tracked.reasons, id) {
                                 map.insert(mut tracked.reasons, id, why)
                             }
                         }
-                        if let Some(take owner_task) = map.remove(mut owners, id) {
+                        if let Some(take owner_task) = seat_remove(mut owners, id) {
                             let mut closed_task = take owner_task
-                            if none(closed_task.row) {
+                            if !closed_task.seated {
                                 closed_task.gone = true
                             } else {
                                 let ended = match cause {
@@ -1123,7 +1187,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                                 deque.push_back(mut effects,
                                     RowEvent(id, box.new(wire_event(take ended))))
                             }
-                            map.insert(mut owners, id, take closed_task)
+                            seat_store(mut owners, id, take closed_task)
                         }
                     }
                     if let Some(n) = left {
@@ -1138,8 +1202,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 _ => (),
             },
             SessionOpening(take opening) => if let Some(mut tracked) = session_owners {
-                let allowed = map.contains(owners, opening.owner) && !retiring && !serve_closing(
-                    lifecycle, time)
+                let allowed = !none(seat_position(owners, opening.owner)) && !retiring &&
+                    !serve_closing(lifecycle, time)
                 let asked = box.unbox(take opening)
                 let asking = asked.owner
                 start_session_open(mut tracked, take asked, to, allowed)
@@ -1151,7 +1215,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 deque.push_back(mut effects, RowNudge(owner, OpenDecided))
             },
             SessionEnding(id, cause) => if let Some(mut tracked) = session_owners {
-                if map.contains(tracked.admissions, id) && !map.contains(tracked.reasons, id) {
+                if !none(seat_position(tracked.admissions, id)) && !map.contains(tracked.reasons,
+                    id) {
                     map.insert(mut tracked.reasons, id, cause)
                 }
             },
@@ -1160,8 +1225,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             },
             // An upgrade task ended. A seated session ends with its row instead.
             OwnerEnded(id, count) => {
-                let seated = match map.get(owners, id) {
-                    Some(owner_task) => !none(owner_task.row),
+                let seated = match seat_value(owners, id) {
+                    Some(owner_task) => owner_task.seated,
                     None => false,
                 }
                 if seated {
@@ -1173,7 +1238,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 abandoned += count
                 renew_settle(mut renewing, Some(id))
                 if let Some(SessionTask(front, opening: take opening, retirement: take retirement,
-                    ..)) = map.remove(mut owners, id) {
+                    ..)) = seat_remove(mut owners, id) {
                     let _ = map.remove(mut seats, front)
                     if let Some(take waiting) = take opening {
                         let WireOpening(task: take upgrade, ..) = box.unbox(take waiting)
@@ -1221,7 +1286,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 }
                 // A full place refuses only when sessions hold every slot. While a
                 // passing exchange holds one, the arrival waits for it to end.
-                if map.len(owners) >= limit && none(parked) && passing_held(owners) {
+                if list.len(owners.rows) >= limit && none(parked) && passing_held(owners) {
                     parked = Some((take arrival, at))
                     continue
                 }
@@ -1248,7 +1313,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     },
                     None => None,
                 }
-                let pending: Option[std.wsock.Pending] = if map.len(owners) >= limit {
+                let pending: Option[std.wsock.Pending] = if list.len(owners.rows) >= limit {
                     None
                 } else {
                     match std.wsock.acquire(pool) {
@@ -1298,16 +1363,17 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     None => None
                 })
                 if let Some(mut tracked) = session_owners {
-                    map.insert(mut tracked.admissions, id, AwaitBind)
-                    map.insert(mut tracked.capacity, id, option.unwrap(take reservation))
+                    seat_store(mut tracked.admissions, id, AwaitBind)
+                    seat_store(mut tracked.capacity, id, option.unwrap(take reservation))
                 }
                 let handle = task.spawn(tasks, bytes (WIRE_OWNER_FLOOR - wire_owner_task_bytes()),
                     take job, accept_session)
                 map.insert(mut seats, front, id)
                 let opening = box.new(WireOpening(task: take handle, service: take boxed,
                     control: owner_control(lifecycle, id, to)))
-                map.insert(mut owners, id, SessionTask(front, opening: Some(take opening),
-                    retirement: take retirement, row: None, gone: false, passing: brief))
+                seat_store(mut owners, id, SessionTask(front, opening: Some(take opening),
+                    retirement: take retirement, row: None, seated: false, in_message_batch: false,
+                    gone: false, passing: brief))
             },
         }
     }

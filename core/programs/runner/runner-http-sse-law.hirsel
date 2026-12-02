@@ -486,11 +486,11 @@ fn sse_law_update(mut db: store.Db, tables: SseLawTables, removing: bool) waits 
     let applied = store.run(mut db, None, (store.copy_env(tables), store.copy_env(removing)), fn(
         mut tx, env) -> Result[(), store.Error] {
         if env.1 {
-            let _ = store.delete(mut tx, env.0 .unit_rows, 1u32)?
-            let _ = store.delete(mut tx, env.0 .option_rows, 2u32)?
+            let _ = store.delete(mut tx, env.0.unit_rows, 1u32)?
+            let _ = store.delete(mut tx, env.0.option_rows, 2u32)?
         } else {
-            store.put(mut tx, env.0 .unit_rows, 1u32, ())?
-            store.put(mut tx, env.0 .option_rows, 2u32, None)?
+            store.put(mut tx, env.0.unit_rows, 1u32, ())?
+            store.put(mut tx, env.0.option_rows, 2u32, None)?
         }
         Ok(())
     })
@@ -727,10 +727,10 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
     let (live, _live_rx): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.with_capacity(2u64)
     list.push(mut joined, Joiner(grants: None, who: 1u64,
-        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take live), closed: None,
-        pending: None, mark: None, identity: None, fence: None, due: false, progress: None,
-        progressed: false, taken: None, handed: 0u64, http_credit: None))
-    let baseline = map.len(board.subs.indexed)
+        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take live), pending: None,
+        identity: None, fence: None, due: false, progressed: false, taken: None, handed: 0u64,
+        http_credit: None, signals: join_signals(None, None, None)))
+    let baseline = list.len(board.subs.indexed.rows)
     let (out, inbox): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let version = published_version(board.base)
     for i in 0u64 .. 10000u64 {
@@ -744,16 +744,16 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
             fail("L9p HTTP did not carry a subscription")
         }
         list.push(mut joined, Joiner(grants: None, who: id,
-            slots: result.unwrap(reserve_publication_slots()), to: take to, closed: None,
-            pending: None, mark: take mark, identity: None, fence: None, due: false, progress: None,
-            progressed: false, taken: None, handed: 0u64, http_credit: None))
+            slots: result.unwrap(reserve_publication_slots()), to: take to, pending: None,
+            identity: None, fence: None, due: false, progressed: false, taken: None, handed: 0u64,
+            http_credit: None, signals: join_signals(take mark, None, None)))
         let JoinSubscribe(sub, generation, input: take staged_input) = take first
         let mut owes = owes_new()
         publish_wire_subscription(mut board, mut joined, mut owes, id, sub, generation,
             take staged_input)
         let mut replies: List[Replies] = list.new()
         settle(mut board.subs, mut joined, mut replies, owe_rows(take owes), version)
-        if map.len(board.subs.by_session) != 2u64 || list.len(joined) != 2u64 {
+        if list.len(board.subs.by_session.rows) != 2u64 || list.len(joined) != 2u64 {
             fail("L9p missing live subscription")
         }
         if i % 2u64 == 0u64 {
@@ -767,9 +767,9 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
             _ => fail("L9p dropped wake did not leave a message to sweep"),
         }
         sweep(mut board.subs, mut joined)
-        if list.len(joined) != 1u64 || joined[0u64].who != 1u64 || map.len(board.subs.by_session) !=
-            1u64 || !map.contains(board.subs.by_session, 1u64) || map.len(board.subs.indexed) !=
-            baseline {
+        if list.len(joined) != 1u64 || joined[0u64].who != 1u64 || list.len(
+            board.subs.by_session.rows) != 1u64 || none(seat_position(board.subs.by_session,
+            1u64)) || list.len(board.subs.indexed.rows) != baseline {
             fail("L9p publisher retained a retired subscription or removed the live session")
         }
     }

@@ -45,8 +45,8 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
         let owed = Owe(session: 7u64, version: version, body: Content(OweContent(
             generations: take generations, rows: take rows, groups: take groups, ended: list.new(),
             group_bytes: 0u64, frame_limit: 18446744073709551615u64)))
-        if let Error(_) = wire_update(mut owner, mut work, Update(version: version, content: Some(
-            take owed), outcomes: list.new(), exact: false, slot: None)) {
+        if let Error(_) = wire_update(mut owner, mut work, Update(version: version,
+            content: Some(take owed), outcomes: list.new(), exact: false, slot: None)) {
             delivered = false
         }
     }
@@ -117,17 +117,19 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
     let mut owner = take initial
     let mut work = wire_work()
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let closed = latest.new(arc.new(Taken(n: 0u64)))
     owner.publisher = Some(share_post(to))
     owner.seat.joined = Some(1u64)
     wire_law_open(mut owner, law_caller(1u64))
     list.reserve(mut owner.seat.leaving, 1u64)
-    owner.seat.join_lease = Some(result.unwrap(WireJoinLease(closing: take closing,
-        publisher: share_post(to))))
-    wire_subscribed(mut owner, mut work, 8u32, SubscriptionInput(freshness: None, grants: None,
-        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
-    wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(freshness: None, grants: None,
-        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    owner.seat.join_lease = Some(result.unwrap(WireJoinLease(register: latest.handle(closed),
+        retired: arc.share(owner.origin.retired_join), publisher: share_post(to))))
+    wire_subscribed(mut owner, mut work, 8u32, SubscriptionInput(required: None, grants: None,
+        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
+    wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(required: None, grants: None,
+        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
     let idle_sent = match (channel.try_receive(plain_messages(from)), channel.try_receive(
         plain_messages(from))) {
         (Ok(Command(WireSubscribed(1u64, 8u32, _, _))), Ok(Command(WireSubscribed(1u64, 9u32, _,
@@ -142,9 +144,9 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
         Ok(_) => true,
         Error(_) => false
     }
-    let successor_10: ServicePlan = PlannedSubscribe(10u32, SubscriptionInput(freshness: None,
-        grants: None, room: None, key: query_key(code.describe(qf)), arg: no_arg(),
-        caller: law_caller(1u64)))
+    let successor_10: ServicePlan = PlannedSubscribe(10u32, SubscriptionInput(required: None,
+        grants: None, room: None, key: arc.new(query_key(code.describe(qf))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
     let successor = match wire_step(mut owner, mut work, WPrepared(box.new(take successor_10))) {
         Ok(_) => true,
         Error(_) => false
@@ -168,16 +170,10 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
         Ok(_) => true,
         Error(_) => false
     }
-    let lease_kept = reset_made && match channel.try_receive(closed) {
-        Error(Empty) => true,
-        _ => false
-    } && held_quiet(from)
+    let lease_kept = reset_made && !join_retired(Some(latest.handle(closed))) && held_quiet(from)
     let _ = wire_step(mut owner, mut work, WSent)
     wire_flush_send(mut owner, mut work)
-    let left = match channel.try_receive(closed) {
-        Ok(()) => true,
-        _ => false
-    }
+    let left = join_retired(Some(latest.handle(closed)))
     let _ = take requests
     idle_sent && held && flushed && lease_kept && left
 }
@@ -207,8 +203,8 @@ fn repair_offer(mut b: Board[(), Qh], mut joined: List[Joiner]) -> u64 waits {
 
 fn owner_takes(mut owner: WireSession[()], mut work: WireWork, inbox: Receiver[WireEvent]) -> bool {
     match channel.try_receive(inbox) {
-        Ok(WireEvent(e: FromRunner(take notice))) => match wire_step(mut owner, mut work, WRunner(
-            take notice)) {
+        Ok(WireEvent(e: FromRunner(take notice))) => match wire_step(mut owner, mut work,
+            WRunner(take notice)) {
             Ok(_) => true,
             Error(_) => false
         },
@@ -224,8 +220,8 @@ fn owner_takes(mut owner: WireSession[()], mut work: WireWork, inbox: Receiver[W
 // the publisher, and the next pass owes exactly one `complete` of sub 1. Red when the publisher
 // repairs on the drain token alone (v2.20), which queues a second whole repair behind the first.
 pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -233,12 +229,12 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let board_reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     let mut bound_registry = take board_reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
-    let _ = at_base_generation(mut b, 7u64, 1u32, 1u64, SubscriptionInput(freshness: None,
-        grants: None, room: None, key: query_key(code.describe(q1)), arg: no_arg(),
-        caller: law_caller(1u64)))
+    let mut b = Board(r: take bound_registry, h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
+    let _ = at_base_generation(mut b, 7u64, 1u32, 1u64, SubscriptionInput(required: None,
+        grants: None, room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     let service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks,
@@ -260,10 +256,11 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     owner.seat.taken = Some(take root)
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 7u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take to_owner), closed: None, pending: None,
-        mark: None, identity: None, fence: None, due: false, progress: Some(take progress),
-        progressed: false, taken: Some(take register), handed: 0u64, http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 7u64,
+        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take to_owner),
+        pending: None, identity: None, fence: None, due: false, progressed: false,
+        taken: Some(take register), handed: 0u64, http_credit: None,
+        signals: join_signals(None, None, Some(DrainInbox(take progress)))))
     // The first repair: due, and the owner drained.
     let _ = mark_due(mut b.subs, 7u64, 1u32)
     joined[0].due = true
@@ -339,16 +336,16 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     wire_law_open(mut owner, law_caller(1u64))
     // Another session's message fills PubIn.
     result.unwrap(try_input(to_pub, Drained))
-    let subscribe: ServicePlan = PlannedSubscribe(1u32, SubscriptionInput(freshness: None,
-        grants: None, room: None, key: query_key(code.describe(q1)), arg: no_arg(),
-        caller: law_caller(1u64)))
+    let subscribe: ServicePlan = PlannedSubscribe(1u32, SubscriptionInput(required: None,
+        grants: None, room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
+        caller: arc.new(law_caller(1u64))))
     let applied = match wire_step(mut owner, mut work, WPrepared(box.new(take subscribe))) {
         Ok(_) => true,
         Error(_) => false
     }
     let not_refused_full = wire_no_end(work.state.writes.output)
-    let draining = task.spawn(tasks, bytes 1048576u64, BurstDrain(from: take from_pub,
-        back: take back_to), burst_drain)
+    let draining = task.spawn(tasks, bytes 1048576u64,
+        BurstDrain(from: take from_pub, back: take back_to), burst_drain)
     wire_join_send(mut work, to_pub)
     let inbox = match channel.receive(back) {
         Ok(take i) => take i,

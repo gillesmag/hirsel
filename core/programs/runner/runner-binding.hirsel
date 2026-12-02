@@ -492,7 +492,7 @@ pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: send](t
     let mut made = activate(p)
     let held = launch_n_place(p.n_place)
     let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, None, held, settings)
+        None, None, None, held, settings)
     release_activation(take made)
     take ended
 }
@@ -503,15 +503,15 @@ pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: send](t
 fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](mut made: Activation[
     G, H], take p: PlaceConfig[G, H, S, A], take stop: StopInput, status: Latest[Status],
     take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
-    report: Option[Stderr], held: u64, settings: operator.BoundPlace) -> Result[Ended,
-    StartError] waits {
+    report: Option[Stderr], take probe: Option[Sender[PlaceChargeProbe]], held: u64,
+    settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
     let launch = launch_env()
     let mut cfg = take p
     if launch.embedded {
         cfg.listen = embed_dials()?
     }
     let result = operate_with_report_body(launch, mut made, local_place_run(take cfg), take stop,
-        status, take watching, take observer, report, held, settings)
+        status, take watching, take observer, report, take probe, held, settings)
     let funded: Result[Ended, StartError] = match take result {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
         take other => take other,
@@ -522,8 +522,9 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](m
 fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: send](
     launch: LaunchEnv, mut made: Activation[G, H], take p: PlaceRun[G, H, S, A],
     take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]],
-    take observer: Option[StatusObserver], report: Option[Stderr], kept: u64,
-    settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
+    take observer: Option[StatusObserver], report: Option[Stderr], take probe: Option[Sender[
+    PlaceChargeProbe]], kept: u64, settings: operator.BoundPlace) -> Result[Ended,
+    StartError] waits {
     if stores_only(launch, p.selection) {
         let shape = activation_shape(made)
         return store_launch(launch, shape, head_owner(activation_owners(mut made)), take p, report,
@@ -550,7 +551,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
     let ServingActivation(registries: take registries, ..) = activation_owners(
         mut made) ?=> |problem| Open(Place(take problem))
     serve_managed_place(take registries, settings, take p, Some(take stop), status, take watching,
-        take observer, report, n_place, take supplied, take options, store_bytes,
+        take observer, report, take probe, n_place, take supplied, take options, store_bytes,
         take follower_plan, claims, rooms, scoped fn(frame_limit: u64) {
         embed_on_ready(launch, frame_limit)
     })
@@ -1086,7 +1087,8 @@ fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
     if st.transport.closing {
         return false
     }
-    match auth_refusal(st.turn.binding.auth_guard, st.transport.clock, st.transport.auth_end) {
+    match auth_refusal(st.turn.binding.auth_guard, st.turn.turn_route.clock,
+        st.transport.auth_end) {
         Some((code, _)) => {
             wire_owner_refuse(mut st, code)
             true
@@ -1102,7 +1104,7 @@ fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
 // already begun (`starts_frame` false) cannot be followed by a Close, so the session
 // ends there with that cause alone.
 fn wire_hand_unit[C: send](mut st: WireRow[C], take data: Bytes, starts_frame: bool) waits {
-    if let Some((code, _)) = auth_refusal(st.turn.binding.auth_guard, st.transport.clock,
+    if let Some((code, _)) = auth_refusal(st.turn.binding.auth_guard, st.turn.turn_route.clock,
         st.transport.auth_end) {
         if !starts_frame {
             st.turn.output.done = Some(box.new(wire_event(Ended(code))));
@@ -1159,18 +1161,31 @@ fn answer_wire_front_probe(take check: WireFrontProbe) waits {
 
 // This uses the row's bind-child room after Hello. The listener can keep serving
 // other rows while the authority reader answers or the probe times out.
-fn wire_front_probe[C: send](mut row: ParkedWireRow[C]) {
+fn wire_front_probe[C: send](mut row: ParkedWireRow[C], clock: Clock, tasks: Tasks) {
     if let Some(mut binding) = row.turn.binding {
         let Some(take guard) = std.stream_watch.copy_guard(binding.auth_guard) else {
             return
         }
         let job = WireFrontProbe(port: FrontPort(session: row.transport.front.session,
-            output: channel.sender(row.transport.front.output)), clock: row.transport.clock,
+            output: channel.sender(row.transport.front.output)), clock,
             auth_end: row.transport.auth_end, auth_close: binding.auth_close,
             guard: Some(take guard))
-        if let Ok(take checking) = task.try_spawn(row.transport.tasks,
-            bytes std.stream_watch.PROBE_BYTES, take job, answer_wire_front_probe) {
+        if let Ok(take checking) = task.try_spawn(tasks, bytes std.stream_watch.PROBE_BYTES,
+            take job, answer_wire_front_probe) {
             binding.front_probe = Some(take checking)
         }
     }
+}
+
+/// Starts a Place and optionally provides a local guest-charge probe to its fixture.
+pub fn operate_probed[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceConfig[G,
+    H, S, A], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[
+    Receiver[Phase]]], take probe: Option[Sender[PlaceChargeProbe]]) -> Result[Ended,
+    StartError] waits {
+    let mut made = activate(p)
+    let held = launch_n_place(p.n_place)
+    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
+        None, None, take probe, held, operator.defaults())
+    release_activation(take made)
+    take ended
 }

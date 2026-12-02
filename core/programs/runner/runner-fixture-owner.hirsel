@@ -30,8 +30,10 @@ fn join_with(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()
     take progress: Option[Receiver[()]]) -> u64 waits {
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     if let Error(_) = send_input(to, Joined(Join(to: take ev, told: take told, mark: take mark,
-        closed: None, identity: None, fence: None, progress: take progress, taken: None,
-        first: None, http_credit: None))) {
+        closed: None, identity: None, fence: None, progress: match take progress {
+        Some(take inbox) => Some(DrainInbox(take inbox)),
+        None => None
+    }, taken: None, first: None, http_credit: None))) {
         return 0u64
     }
     match channel.receive(hear) {

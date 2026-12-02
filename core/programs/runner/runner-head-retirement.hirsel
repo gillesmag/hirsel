@@ -9,8 +9,8 @@ type AnonymousStreams {
 }
 
 fn anonymous_streams() -> AnonymousStreams {
-    AnonymousStreams(callers: map.new(), retiring: deque.new(), startup: Some(
-        store.anonymous_cursor()), blocked: false)
+    AnonymousStreams(callers: map.new(), retiring: deque.new(),
+        startup: Some(store.anonymous_cursor()), blocked: false)
 }
 
 fn see_anonymous(mut state: AnonymousStreams, caller: Caller) {
@@ -116,17 +116,17 @@ fn scan_anonymous_streams(mut db: store.Db, mut state: AnonymousStreams) -> Resu
 
 pub opaque type WireRetirement: send {
     head: Sender[HeadInput],
-    caller: Caller
+    caller: Arc[Caller]
 }
 
-fn wire_retirement(head: WireHead, caller: Caller) -> WireRetirement {
+fn wire_retirement(head: WireHead, caller: Arc[Caller]) -> WireRetirement {
     let LifecycleHead(to) = view head
-    WireRetirement(head: channel.sender(to), caller: clone(caller))
+    WireRetirement(head: channel.sender(to), caller: arc.share(caller))
 }
 
 fn wire_retire(take pending: Option[WireRetirement]) waits {
     if let Some(take notice) = take pending {
         let WireRetirement(head: take head, caller: take caller) = take notice
-        let _ = channel.send(head, RetireCaller(take caller))
+        let _ = channel.send(head, RetireCaller(clone(caller)))
     }
 }

@@ -80,7 +80,7 @@ type WireWriteProgress: send {
 type WireRetainedProgress: send {
     window: Option[Latest[CreditUpdate]],
     announced: Option[Arc[CreditUpdate]],
-    head: Option[HeadLease],
+    head: WireHeadUse,
     deadline: Option[u64],
     drain: Option[Latest[Option[DrainWindow]]],
     abandoned: u64,
@@ -89,6 +89,30 @@ type WireRetainedProgress: send {
     batching: bool,
     rooms: Option[Box[RoomOwner]],
     splice: bool
+}
+
+// A publisher can read the owner number before the first head-bound request.
+type WireHeadUse: send = NoHead | JoinIdentity(Latest[OwnerNumber]) | PostedHead(HeadLease)
+
+fn wire_join_identity(mut state: WireHeadUse) -> Result[Latest[OwnerNumber], Capacity] {
+    match state {
+        JoinIdentity(identity) => return Ok(latest.handle(identity)),
+        PostedHead(lease) => return Ok(latest.handle(lease.identity)),
+        NoHead => (),
+    }
+    let identity = latest.new(arc.new(OwnerNumber(number: 0u64)))
+    state = JoinIdentity(latest.handle(identity))
+    Ok(take identity)
+}
+
+fn wire_require_head(mut state: WireHeadUse, head: WireHead) -> Result[(), Capacity] {
+    if let PostedHead(_) = state {
+        return Ok(())
+    }
+    let identity = wire_join_identity(mut state)?
+    let lease = head_lease_with_identity(copy_wire_head(head), take identity)?
+    state = PostedHead(take lease)
+    Ok(())
 }
 
 fn wire_work() -> WireWork {
@@ -131,7 +155,7 @@ fn wire_release_empty_work(mut work: WireWork, mut running: WireTasks) {
 fn wire_progress() -> WireProgress {
     WireProgress(opening: wire_opening_progress(), requests: wire_request_progress(),
         writes: wire_write_progress(), retained: WireRetainedProgress(window: None, announced: None,
-        head: None, deadline: None, drain: None, abandoned: 0u64, fence: None, round: None,
+        head: NoHead, deadline: None, drain: None, abandoned: 0u64, fence: None, round: None,
         batching: false, rooms: None, splice: false))
 }
 
@@ -152,6 +176,10 @@ fn wire_write_progress() -> WireWriteProgress {
 // Empty step state is reconstructed for the turn. Only live work owns heap storage.
 type WireParkedWork {
     retained: WireRetainedProgress,
+    activity: Option[Box[WireWorkActivity]],
+}
+
+type WireWorkActivity {
     opening: Option[Box[WireOpeningProgress]],
     requests: Option[Box[WireParkedRequest]],
     writes: Option[Box[WireWriteProgress]],
@@ -189,13 +217,22 @@ fn park_wire_work(take work: WireWork) -> WireParkedWork {
     } else {
         None
     }
-    WireParkedWork(retained: take stable, opening: take opening, requests: take requests,
-        writes: take writes)
+    let activity = if none(opening) && none(requests) && none(writes) {
+        None
+    } else {
+        Some(box.new(
+            WireWorkActivity(opening: take opening, requests: take requests, writes: take writes)))
+    }
+    WireParkedWork(retained: take stable, activity: take activity)
 }
 
 fn resume_wire_work(take stored_work: WireParkedWork) -> WireWork {
-    let WireParkedWork(retained: take stable, opening: take opening_work,
-        requests: take request_work, writes: take write_work) = take stored_work
+    let WireParkedWork(retained: take stable, activity: take pending) = take stored_work
+    let WireWorkActivity(opening: take opening_work, requests: take request_work,
+        writes: take write_work) = match take pending {
+        Some(take active) => box.unbox(take active),
+        None => WireWorkActivity(opening: None, requests: None, writes: None),
+    }
     let opening = match take opening_work {
         Some(take active_opening) => box.unbox(take active_opening),
         None => wire_opening_progress(),
@@ -367,9 +404,9 @@ type Known: send = Neither | Registered | Gone
 type Handshake: send =
     AwaitHello
     | Binding(List[Want])
-    | Placing(caller: Caller, entries: List[(Bytes, Known)], next: u64)
-    | Flushing(caller: Caller, entries: List[(Bytes, Known)])
-    | Open(caller: Caller, entries: List[(Bytes, Known)])
+    | Placing(caller: Arc[Caller], entries: List[(Arc[Bytes], Known)], next: u64)
+    | Flushing(caller: Arc[Caller], entries: List[(Arc[Bytes], Known)])
+    | Open(caller: Arc[Caller], entries: List[(Arc[Bytes], Known)])
 
 type WireServiceConfig {
     frame_max: u64,
@@ -379,6 +416,9 @@ type WireServiceConfig {
 }
 
 type WireServiceGeneration: shareable + send {
+    drained: Arc[bool],
+    quiet: Arc[bool],
+    retired_join: Arc[Taken],
     frame_max: u64,
     max_subs: u64,
     quota_fixed: u64,
@@ -401,9 +441,15 @@ pub opaque type WireSession[G: send]: send {
     calls: WireCallState[G],
 }
 
+type WireJoinWait: send {
+    answer: Receiver[Admit],
+    sub: u32,
+    generation: u64
+}
+
 type WireServiceSeat: send {
     ingress: bool,
-    anonymous: Caller,
+    anonymous: Arc[Caller],
     n_place: u64,
     // The generation of the Registry that accepted this session's Hello.
     place_generation: u64,
@@ -412,11 +458,10 @@ type WireServiceSeat: send {
     last: u64,
     generation: u64,
     joined: Option[u64],
-    joining: Option[Receiver[Admit]],
+    joining: Option[Box[WireJoinWait]],
     join_lease: Option[WireJoinLease],
     marked: bool,
     mark: Option[Sender[()]],
-    subscription: Option[(u32, u64)],
     subscription_room: OwnerQuota,
     sub_generation: u64,
     subs: List[(u32, u64)],
@@ -427,7 +472,7 @@ type WireServiceSeat: send {
     deferred_subs: List[DeferredSub],
     next_sub: u64,
     // §3 "Repair": the drain token's sender, made at each join; the publisher holds the receiver.
-    progress: Option[Sender[()]],
+    progress: Option[Latest[bool]],
     // v2.22 (§3 "Repair"): this join's taken register, the `complete`s taken for this join, and
     // the count last published in the register.
     taken: Option[Latest[Taken]],
@@ -505,15 +550,12 @@ fn wire_post_local[G: send](mut s: WireSession[G], mut work: WireWork, id: u64, 
     if wire_admission_closed(work, s.origin.clock) {
         return wire_local_reply(mut s, mut work, id, Refused(Overloaded))
     }
-    if none(work.state.retained.head) {
-        let lease = head_lease(copy_wire_head(s.head)) ?=> |_| 1013u16
-        work.state.retained.head = Some(take lease)
-    }
+    wire_require_head(mut work.state.retained.head, s.head) ?=> |_| 1013u16
     let (take owner_credit, take head_credit) = wire_split_credit(mut work)
     let (take made, live, identity) = match work.state.retained.head {
-        Some(lease) => (owner_seed(lease), latest.handle(lease.live), latest.handle(
+        PostedHead(lease) => (owner_seed(lease), latest.handle(lease.live), latest.handle(
             lease.identity)),
-        None => fail("runner: missing head lease"),
+        _ => fail("runner: missing head lease"),
     }
     let seed = made ?=> |_| 1013u16
     let req = LocalRequest(id, clock: s.origin.clock, deadline: deadline,
@@ -540,23 +582,24 @@ fn wire_service_with_head[G: send](random: Random, take session_wire: Option[Bin
 
 fn wire_service_generation(config: WireConfig, clock: Clock, tasks: Tasks, take target: String,
     take digest: Arc[Bytes]) -> Arc[WireServiceGeneration] {
-    arc.new(WireServiceGeneration(frame_max: config.socket.max_frame, max_subs: config.max_subs,
-        quota_fixed: wire_fixed_pool_bytes(config) - config.budget + config.n_granted,
-        target: take target, digest: take digest, clock, tasks))
+    arc.new(WireServiceGeneration(drained: arc.new(true), quiet: arc.new(false),
+        retired_join: arc.new(RetiredJoin), frame_max: config.socket.max_frame,
+        max_subs: config.max_subs, quota_fixed: wire_fixed_pool_bytes(config) - config.budget +
+        config.n_granted, target: take target, digest: take digest, clock, tasks))
 }
 
 fn wire_service_in_generation[G: send](random: Random, take session_wire: Option[BindGrant[G]],
     take grants: Option[CallGrant[G]], take head: WireHead, budget: u64, take origin: Arc[
     WireServiceGeneration]) -> Service[WireSession[G]] {
-    let anonymous = option.unwrap(anonymous_caller(random))
+    let anonymous = arc.new(option.unwrap(anonymous_caller(random)))
     let retirement = wire_retirement(head, anonymous)
     let wire_seat: WireServiceSeat = WireServiceSeat(ingress: false, anonymous: take anonymous,
         n_place: 0u64, place_generation: 0u64, handshake: AwaitHello,
         session_reply_max: DEFAULT_REPLY_MAX, last: 0u64, generation: 0u64, joined: None,
-        joining: None, join_lease: None, marked: false, mark: None, subscription: None,
-        subscription_room: NoQuota, sub_generation: 0u64, subs: list.new(), pub_subs: list.new(),
-        reset_seen: false, holding: false, leaving: list.new(), deferred_subs: list.new(),
-        next_sub: 0u64, progress: None, taken: None, completes: 0u64, told_taken: 0u64)
+        joining: None, join_lease: None, marked: false, mark: None, subscription_room: NoQuota,
+        sub_generation: 0u64, subs: list.new(), pub_subs: list.new(), reset_seen: false,
+        holding: false, leaving: list.new(), deferred_subs: list.new(), next_sub: 0u64,
+        progress: None, taken: None, completes: 0u64, told_taken: 0u64)
     let context = WireSession(room_link: None, wire: take session_wire, grants: take grants,
         head: take head, origin: take origin, budget, me: None, publisher: None,
         seat: take wire_seat, calls: wire_call_state())
@@ -887,18 +930,13 @@ fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan
         wire_row(mut work, k, stream, p, version, take outcome, take credit)
         return Ok(())
     }
-    if let None = work.state.retained.head {
-        match head_lease(copy_wire_head(s.head)) {
-            Ok(take lease) => {
-                work.state.retained.head = Some(take lease)
-            },
-            Error(_) => return wire_refused(mut s, mut work, stream, p, Overloaded),
-        }
+    if let Error(_) = wire_require_head(mut work.state.retained.head, s.head) {
+        return wire_refused(mut s, mut work, stream, p, Overloaded)
     }
     let seed = if !forwarded {
         let made = match work.state.retained.head {
-            Some(lease) => owner_seed(lease),
-            None => fail("runner: missing head lease")
+            PostedHead(lease) => owner_seed(lease),
+            _ => fail("runner: missing head lease")
         }
         match take made {
             Ok(take x) => take x,
@@ -929,8 +967,9 @@ fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan
     } else {
         let digest = sent.digest
         let req = match work.state.retained.head {
-            Some(lease) => prepared_request(lease, take seed, take sent, Wire(take head_credit)),
-            None => fail("runner: missing head lease"),
+            PostedHead(lease) => prepared_request(lease, take seed, take sent,
+                Wire(take head_credit)),
+            _ => fail("runner: missing head lease"),
         }
         let mut sends: List[WireOwed] = list.new()
         list.push(mut sends, take owed)
@@ -1098,15 +1137,16 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](mut s: WireSessio
 
 // Classify a Hello entry against the shared Registry.
 fn wire_known_entry[G: send, H: shareable + inert + send](r: Registry[G, H], take key: Bytes) -> (
-    Bytes, Known) {
-    let known: Known = if !none(registered_ordinal(r, key)) {
-        Registered
-    } else if map.contains(r.t.gone, key) {
+    Arc[Bytes], Known) {
+    if let Some(i) = registered_ordinal(r, key) {
+        return (arc.share(r.t.rows[i].key), Registered)
+    }
+    let known: Known = if map.contains(r.t.gone, key) {
         Gone
     } else {
         Neither
     }
-    (take key, known)
+    (arc.new(take key), known)
 }
 
 fn wire_accept_hello[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
@@ -1119,7 +1159,7 @@ fn wire_accept_hello[G: send, H: shareable + inert + send](mut s: WireSession[G]
             return Error(1008u16)
         },
     }
-    let mut entries: List[(Bytes, Known)] = list.new()
+    let mut entries: List[(Arc[Bytes], Known)] = list.with_capacity(list.len(wanted))
     let mut reply_bounds: List[u64] = list.with_capacity(list.len(wanted))
     for take want in take wanted {
         let key = wire_key(want)
@@ -1130,7 +1170,13 @@ fn wire_accept_hello[G: send, H: shareable + inert + send](mut s: WireSession[G]
     if done_frame_reserve(s.seat.session_reply_max) + BATCH_HEADER_BYTES > s.origin.frame_max {
         return Error(1009u16)
     }
-    s.seat.handshake = Placing(caller: take caller, entries: take entries, next: 0u64)
+    let anonymous: View[Caller] = s.seat.anonymous
+    let principal = if caller == anonymous {
+        arc.share(s.seat.anonymous)
+    } else {
+        arc.new(take caller)
+    }
+    s.seat.handshake = Placing(caller: take principal, entries: take entries, next: 0u64)
     Ok(take reply_bounds)
 }
 
@@ -1142,7 +1188,7 @@ fn wire_poll_admit[G: send](mut s: WireSession[G], mut work: WireWork) {
         return
     }
     let received: Option[Option[Admit]] = match s.seat.joining {
-        Some(hear) => match channel.try_receive(hear) {
+        Some(pending) => match channel.try_receive(pending.answer) {
             Ok(take a) => Some(Some(take a)),
             Error(Empty) => None,
             _ => Some(None)
@@ -1152,24 +1198,21 @@ fn wire_poll_admit[G: send](mut s: WireSession[G], mut work: WireWork) {
     let Some(take answer) = take received else {
         return
     }
-    let _ = replace(mut s.seat.joining, None)
+    let pending = option.unwrap(replace(mut s.seat.joining, None))
+    let sub = pending.sub
     match take answer {
         Some(Admit(who: who, round: take register)) if who != 0u64 => {
             s.seat.joined = Some(who)
             work.state.retained.round = Some(take register)
-            if let Some((sub, generation)) = replace(mut s.seat.subscription, None) {
-                list.push(mut s.seat.subs, (sub, generation))
-                list.push(mut s.seat.pub_subs, sub)
-            }
+            list.push(mut s.seat.subs, (sub, pending.generation))
+            list.push(mut s.seat.pub_subs, sub)
         },
         _ => {
             let _ = replace(mut s.seat.join_lease, None)
             let _ = replace(mut s.seat.mark, None)
             let _ = replace(mut s.seat.taken, None)
             work.state.retained.fence = None
-            if let Some((sub, _)) = replace(mut s.seat.subscription, None) {
-                wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded))
-            }
+            wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded))
         },
     }
 }
@@ -1189,8 +1232,8 @@ fn wire_offer_taken[G: send](mut s: WireSession[G], work: WireWork) {
     let made = arc.new(Taken(n: s.seat.completes))
     let next = take made
     match s.seat.taken {
-        Some(root) => latest.publish(root, take next),
-        None => return
+        Some(root) if !join_retired(s.seat.taken) => latest.publish(root, take next),
+        _ => return
     }
     s.seat.told_taken = s.seat.completes
     let _ = try_input(wire_publisher(s), Drained)
@@ -1354,11 +1397,14 @@ fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, mut input
         },
         WDrained => {
             // The token goes first, so the wake it rides on finds it (§3 "Repair").
-            if let Some(to) = s.seat.progress {
-                let _ = channel.try_send(to, ())
+            if let Some(register) = s.seat.progress {
+                latest.publish(register, arc.share(s.origin.drained))
             }
-            if let Some(_) = work.state.retained.head {
-                let _ = try_input(wire_publisher(s), Drained)
+            match work.state.retained.head {
+                NoHead => (),
+                _ => {
+                    let _ = try_input(wire_publisher(s), Drained)
+                },
             }
         },
         WClose(deadline) => {
@@ -1593,10 +1639,11 @@ fn wire_bind_generation[G: send](mut s: WireSession[G], request: ServiceAllocati
 }
 
 resource type WireJoinLease: send {
-    closing: Sender[()],
+    register: Latest[Taken],
+    retired: Arc[Taken],
     publisher: PublisherPost
 } drop(lease) {
-    let _ = channel.try_send(lease.closing, ())
+    latest.publish(lease.register, arc.share(lease.retired))
     let _ = try_input(lease.publisher, Drained)
 }
 
