@@ -564,6 +564,14 @@ pub fn fence_receipt_message(place: u64, node: u64, incarnation: u64, generation
     message
 }
 
+pub fn remove_receipt_message(place: u64, node: u64, incarnation: u64, generation: u64) -> Bytes {
+    let mut message = b"hirsel fleet remove receipt v1\x00"
+    for word in [place, node, incarnation, generation] {
+        list.put_word_le(mut message, word)
+    }
+    message
+}
+
 fn fence_genesis(mut h: Host, place: u64, node: u64, incarnation: u64, generation: u64,
     sig: Bytes) -> Result[operator.Answer, Refused] waits {
     if place == 0u64 || generation == 0u64 || incarnation == 0u64 || incarnation >

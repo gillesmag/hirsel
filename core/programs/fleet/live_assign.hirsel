@@ -340,6 +340,12 @@ pub fn delivery_message(mut d: Deliveries, mut c: Control, mut db: store.Db, fro
         }
         return Ok(())
     }
+    if let ErasedPlace(who, generation, sig) = msg {
+        if who.node == from && incarnation >= who.incarnation {
+            return receive_erased(mut db, mut c, d.tables, who, generation, sig)
+        }
+        return Ok(())
+    }
     let Assigned(place, generation, take outcome) = take msg else {
         return Ok(())
     }

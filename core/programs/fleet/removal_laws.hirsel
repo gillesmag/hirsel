@@ -257,3 +257,86 @@ fn fleet_removal_requires_roster_and_bucket_revocation(network: Net, clock: Cloc
     }
     move_done(take cl)
 }
+
+fn relay_deleted(mut cl: MoveCluster, clock: Clock, random: Random, wire: Bytes) waits {
+    let started = host.mono_ns(clock)
+    loop {
+        let _ = host_links.rpc(mut cl.b.hub, 0, 0, clone(wire))
+        move_step(mut cl, clock, random)
+        for event in cl.root.incoming {
+            if let Message(node: 1u64, incarnation: 6u64, data: received, ..) = event {
+                if received == wire {
+                    return
+                }
+            }
+        }
+        check_time(clock, started,
+            "controller never received the removal receipt over the pinned link")
+    }
+}
+
+fn law_deleted_message(who: live.GenesisRecipient, gen: u64, domain: String, key: Secret,
+    random: Random) -> Bytes {
+    let mut message = string.into_bytes(string.from(domain))
+    list.push(mut message, 0u8)
+    let mut wire: Bytes = list.new()
+    list.put_word_le(mut wire, 10u32)
+    for word in [who.place, who.node, who.incarnation, gen] {
+        list.put_word_le(mut message, word)
+        list.put_word_le(mut wire, word)
+    }
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(secret.sign(key, Ed25519, random, message, mut sig))
+    list.put_word_le(mut wire, 64u32)
+    list.append(mut wire, sig)
+    wire
+}
+
+@test
+fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 2)
+    let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
+    let mut public: Bytes = list.with_capacity(32)
+    let mut relay_public: Bytes = list.with_capacity(32)
+    let catalog = law_attestation(random, mut public)
+    let relay = law_attestation(random, mut relay_public)
+    let tables = (store.copy_env(cl.deliveries.tables.catalog_keys), store.copy_env(
+        cl.control.tables.removals), store.copy_env(cl.control.tables.erasers))
+    let fixture = result.unwrap(store.run(mut cl.db, None, (take tables, take public, who), fn(
+        mut tx, e) -> Result[(), store.Error] {
+        let target = live.EraseTarget(node: 1, incarnation: 6, generation: 2)
+        store.put(mut tx, e.0.2, 1u64, target)?
+        store.put(mut tx, e.0.2, e.2.place, target)?
+        store.put(mut tx, e.0.0, e.2.node, clone(e.1))?
+        store.put(mut tx, e.0.1, 1u64, live.Removal(generation: 2, phase: Erasing, outstanding: 0))?
+        store.put(mut tx, e.0.1, e.2.place,
+            live.Removal(generation: 2, phase: Erasing, outstanding: 0))
+    }))
+    let Committed(done) = fixture else {
+        fail("removal fixture")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+    let domain = "hirsel fleet remove receipt v1"
+    let genuine = law_deleted_message(who, 2, domain, catalog, random)
+    let occupied_place = live.GenesisRecipient(place: 1, node: 1, incarnation: 6)
+    relay_deleted(mut cl, clock, random,
+        law_deleted_message(occupied_place, 2, domain, catalog, random))
+    let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(1)) else {
+        fail("a genuine receipt settled while the controller observed a head")
+    }
+    for wire in [law_deleted_message(who, 2, domain, relay, random), law_deleted_message(who, 1,
+        domain, catalog, random), law_deleted_message(who, 2, "hirsel fleet fence receipt v1",
+        catalog, random)] {
+        relay_deleted(mut cl, clock, random, wire)
+        let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
+            fail("unattested StoreDeleted settled an unbound removal")
+        }
+    }
+    relay_deleted(mut cl, clock, random, genuine)
+    let RemovalRecorded(2u64, Removed, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("valid removal receipt and absent head did not settle removal")
+    }
+    move_done(take cl)
+}

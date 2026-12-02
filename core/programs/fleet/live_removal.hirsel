@@ -26,6 +26,14 @@ fn declare_genesis_history(mut d: store.Declare, before: store.Snapshot) -> Resu
 
 pub type RemovalPhase: key + codec + send = Fencing | ReadyToErase | Erasing | Removed
 
+// Only the final order authorizes an erase receipt. Keep the existing removal table
+// readable when its catalog predates the first eraser designation.
+pub type EraseTarget: codec + send {
+    node: u64,
+    incarnation: u64,
+    generation: u64
+}
+
 pub type Removal: codec + send {
     generation: u64,
     phase: RemovalPhase,
@@ -228,4 +236,56 @@ fn confirm_bucket_revoked(mut db: store.Db, tables: ControlTables, cell: store.C
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
     Ok(store.copy_env(done.value))
+}
+
+// A repeated report retries the independent Bucket read. Only a verified receipt from the
+// designated eraser and a definite NotFound can settle this generation.
+fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who: GenesisRecipient,
+    generation: u64, sig: Bytes) -> Result[(), MoveError] waits {
+    let snap = store.snapshot(db)
+    if !(genesis_history_complete(snap) ?=> |_| Storage) {
+        return Ok(())
+    }
+    let reader = store.reader(db, 0) ?=> |_| Storage
+    let Some(removal) = store.get(reader, snap, c.tables.removals, who.place) ?=> |_| Storage else {
+        return Ok(())
+    }
+    if removal.phase != Erasing || removal.outstanding != 0 || removal.generation != generation {
+        return Ok(())
+    }
+    let Some(target) = store.get(reader, snap, c.tables.erasers, who.place) ?=> |_| Storage else {
+        return Ok(())
+    }
+    if target.node != who.node || target.incarnation != who.incarnation || target.generation !=
+        generation {
+        return Ok(())
+    }
+    let Some(key) = store.get(reader, snap, orders.catalog_keys, who.node) ?=> |_| Storage else {
+        return Ok(())
+    }
+    if !ed25519.verify(key,
+        platform.remove_receipt_message(who.place, who.node, who.incarnation, generation), sig) {
+        return Ok(())
+    }
+    attach_head(mut c, who.place)?
+    let Some(take held) = map.remove(mut c.heads, who.place) else {
+        return Ok(())
+    }
+    let mut client = take held
+    let observed = store.head_view(mut client, None, HEAD_OP_MS)
+    map.insert(mut c.heads, who.place, take client)
+    let Error(NotFound) = observed else {
+        return Ok(())
+    }
+    let mut completed = take removal
+    completed.phase = Removed
+    let ran = store.run(mut db, None, (store.copy_env(c.tables.removals), who.place,
+        take completed), fn(mut tx, e) -> Result[(), store.Error] {
+        store.put(mut tx, e.0, e.1, clone(e.2))
+    }) ?=> |_| Storage
+    let Committed(take done) = take ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    Ok(())
 }
