@@ -305,7 +305,6 @@ macro_rules! native_imports {
             hirsel_core_secret_redact_finish Provider,
             hirsel_core_secret_redactor Provider,
             hirsel_core_secret_redactor_add Provider,
-            hirsel_core_secret_right Launch,
             hirsel_core_secret_seal Provider,
             hirsel_core_secret_share Provider,
             hirsel_core_secret_sign Provider,
