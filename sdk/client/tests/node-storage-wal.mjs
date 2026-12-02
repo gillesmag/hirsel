@@ -157,3 +157,47 @@ test('recovers the last acknowledged batch on either side of checkpoint rename',
     assert.deepEqual(await new NodeStorage(dir).read(), outbox(last + 1n));
   }
 });
+
+test('reclaims a crashed owner whose PID now belongs to a live process', async t => {
+  const dir = await directory(t);
+  await child(dir, `
+    // Publish the current test runner's PID with a different process birth time.
+    Object.defineProperty(process, 'pid', {value: process.ppid});
+    const readFile = fs.readFile;
+    fs.readFile = async (path, ...args) => {
+      const data = await readFile(path, ...args);
+      if (!String(path).endsWith('/stat')) return data;
+      const end = data.lastIndexOf(')') + 1;
+      const fields = data.slice(end).trim().split(/\\s+/);
+      fields[19] = '0';
+      return data.slice(0, end) + ' ' + fields.join(' ');
+    };
+    const cp = (await import('node:child_process')).default;
+    cp.execFileSync = () => 'Mon Jan  1 00:00:00 2001';
+    syncBuiltinESMExports();
+    await storage.lock('install', true);
+  `);
+  const lease = await new NodeStorage(dir).lock('install', false);
+  assert.ok(lease, 'the PID survived, but the owner did not');
+  await lease.release();
+});
+
+test('one hundred crashed owners leave at most one lease claim', async t => {
+  const dir = await directory(t);
+  for (let i = 0; i < 100; ++i) await child(dir, "await storage.lock('install', true);");
+  assert.deepEqual((await readdir(dir)).filter(n => n.startsWith('install.lease')), ['install.lease']);
+  const lease = await new NodeStorage(dir).lock('install', false);
+  assert.ok(lease);
+  await lease.release();
+});
+
+test('two concurrent cleaners leave exactly one owner', async t => {
+  const dir = await directory(t);
+  await child(dir, "await storage.lock('install', true);");
+  const contenders = [new NodeStorage(dir), new NodeStorage(dir)];
+  const leases = await Promise.all(contenders.map(storage => storage.lock('install', false)));
+  assert.equal(leases.filter(Boolean).length, 1);
+  assert.equal(await new NodeStorage(dir).lock('install', false), null);
+  await leases.find(Boolean).release();
+  assert.deepEqual((await readdir(dir)).filter(n => n.startsWith('install.lease')), []);
+});

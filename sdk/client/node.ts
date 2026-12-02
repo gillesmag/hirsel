@@ -1,7 +1,8 @@
+import {execFileSync} from 'node:child_process';
 import {hash} from 'node:crypto';
 import {constants, type BigIntStats} from 'node:fs';
-import {open, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, writeFile} from 'node:fs/promises';
-import {basename, join, resolve} from 'node:path';
+import {open, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile} from 'node:fs/promises';
+import {join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
   admitImage, applyPatch, applyQueue, CorruptState, decodeState, encodeEdits, encodePatch, encodeState, matchesRecords, matchesScope,
@@ -28,7 +29,6 @@ export class NodeStorage implements Storage {
   private readonly directory: string;
   private readonly walPath: string;
   private readonly imagesPath: string;
-  private leaseGenerations = new Map<string, number>();
   private cached?: Journal;
 
   constructor(directory: string) {
@@ -40,37 +40,49 @@ export class NodeStorage implements Storage {
   async lock(name: string, wait: boolean): Promise<Lease | null> {
     const base = join(this.directory, name === 'install' ? 'install.lease'
       : name + (name.startsWith('queue-') ? '.lease' : '.stream.lease'));
-    const owner = join(this.directory, `.owner-${process.pid}-${crypto.randomUUID()}`);
-    let generation = this.leaseGenerations.get(base) ?? 0;
-    for (;;) {
-      const path = generation === 0 ? base : `${base}.${generation}`;
-      // symlink publishes the owner identity and claims the path in one exclusive operation.
-      try {
-        await symlink(owner, path).catch(async error => {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-          await mkdir(this.directory, {recursive: true, mode: 0o700});
-          await symlink(owner, path);
-        });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        const other = await readOwner(path);
-        if (other === null) continue;
-        if (ownerExited(other)) {
-          if (await readOwner(path) !== other) continue;
-          // Leave the dead claim in place. All contenders advance to the same
-          // successor without racing to unlink a new owner's claim.
-          this.leaseGenerations.set(base, ++generation);
+    const staging = join(this.directory, '.lease-claims');
+    await mkdir(staging, {recursive: true, mode: 0o700});
+    for (const candidate of await readdir(staging)) {
+      if (await ownerExited(candidate)) await rm(join(staging, candidate), {recursive: true, force: true});
+    }
+    const owner = `${process.pid}-${await ownBirth()}-${crypto.randomUUID()}`;
+    const claim = join(staging, owner);
+    await mkdir(claim, {mode: 0o700});
+    try {
+      await writeFile(join(claim, owner), '', {mode: 0o600, flag: 'wx'});
+      for (;;) {
+        try {
+          await rename(claim, base);
+          break;
+        } catch (error) {
+          const {code} = error as NodeJS.ErrnoException;
+          if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error;
+        }
+        const owners = await readdir(base).catch(missing);
+        if (!owners?.length) continue;
+        if (owners.length !== 1) throw new Error('Invalid client lease directory');
+        const other = owners[0]!;
+        if (await ownerExited(other)) {
+          await unlink(join(base, other)).catch(missing);
           continue;
         }
         if (!wait) return null;
         await delay(4);
-        continue;
       }
-      let end!: () => void;
-      const lost = new Promise<void>(resolve => { end = resolve; });
-      let release: Promise<void> | undefined;
-      return {lost, release: () => release ??= unlink(path).then(end)};
-    }
+    } finally { await rm(claim, {recursive: true, force: true}); }
+    let end!: () => void;
+    const lost = new Promise<void>(resolve => { end = resolve; });
+    let release: Promise<void> | undefined;
+    return {lost, release: () => release ??= (async () => {
+      await unlink(join(base, owner));
+      // A contender may have replaced the empty directory since the unlink.
+      try { await rmdir(base); }
+      catch (error) {
+        const {code} = error as NodeJS.ErrnoException;
+        if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+      }
+      end();
+    })()};
   }
 
   async read(): Promise<Installation | null> {
@@ -265,23 +277,53 @@ function replay(bytes: Buffer, stamp: BigIntStats): Journal {
   return {state, stamp, end, records, deltaBytes: end - checkpointBytes, published: records > 0};
 }
 
-async function readOwner(path: string): Promise<string | null> {
-  try { return await readlink(path); }
+async function processBirth(pid: number): Promise<string> {
+  if (process.platform === 'linux') {
+    const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
+    // comm (field 2) is parenthesized and can itself contain spaces and parentheses.
+    const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+    if (!ticks || !/^\d+$/.test(ticks)) throw new Error('Invalid process start time');
+    bootId ??= (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim();
+    return bootId + '.' + ticks;
+  }
+  if (process.platform === 'darwin') {
+    const started = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8', env: {...process.env, TZ: 'UTC', LC_ALL: 'C'}, stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    if (!started) throw new Error('Missing process start time');
+    return Buffer.from(started).toString('hex');
+  }
+  throw new Error('NodeStorage leases require Linux or macOS');
+}
+
+let bootId: string | undefined;
+let birth: Promise<string> | undefined;
+function ownBirth(): Promise<string> {
+  return birth ??= processBirth(process.pid).catch(error => { birth = undefined; throw error; });
+}
+
+function pidState(pid: number): 'alive' | 'exited' | 'denied' {
+  try { process.kill(pid, 0); return 'alive'; }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    const {code} = error as NodeJS.ErrnoException;
+    if (code === 'ESRCH') return 'exited';
+    if (code === 'EPERM') return 'denied';
     throw error;
   }
 }
 
-function ownerExited(owner: string): boolean {
-  const match = /^\.owner-([1-9][0-9]*)-[a-f0-9-]{36}$/.exec(basename(owner));
+async function ownerExited(owner: string): Promise<boolean> {
+  const match = /^([1-9][0-9]*)-([a-f0-9.-]+)-([a-f0-9-]{36})$/.exec(owner);
   const pid = Number(match?.[1]);
-  if (!Number.isInteger(pid) || pid > 0x7fffffff) throw new Error('Invalid client lease owner');
-  try { process.kill(pid, 0); return false; }
+  if (!match || pid > 0x7fffffff) throw new Error('Invalid client lease owner');
+  const state = pidState(pid);
+  if (state !== 'alive') return state === 'exited';
+  try { return (pid === process.pid ? await ownBirth() : await processBirth(pid)) !== match[2]; }
   catch (error) {
     const {code} = error as NodeJS.ErrnoException;
-    if (code === 'ESRCH') return true;
-    if (code === 'EPERM') return false;
+    if (code === 'EACCES' || code === 'EPERM') return false;
+    const after = pidState(pid);
+    if (after !== 'alive') return after === 'exited';
     throw error;
   }
 }

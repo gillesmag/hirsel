@@ -792,9 +792,14 @@ after the checkpoint and ignores an incomplete tail. Compaction syncs the
 new checkpoint, atomically renames it over the WAL, and syncs the directory
 before appending more mutations. Memory storage keeps the same mutual exclusion
 in the owning process and commits state snapshots atomically with no disk I/O. A
-NodeStorage claim records the owner's PID and a unique token.
-After the PID exits, contenders advance to a new claim without deleting the
-old one. A PID that has been reused can delay recovery until it exits.
+NodeStorage claim identifies the process by PID and birth time (Linux boot ID and
+kernel start ticks, or macOS process start time). A permission refusal counts as a
+live process. Each contender prepares a directory with a uniquely named owner
+marker, then renames it to the lease name. POSIX rename can claim a missing or
+empty directory. A nonempty directory protects its owner. Release and crash
+recovery unlink only the observed marker. A delayed cleaner cannot remove a
+successor's marker. Contenders also remove abandoned preparation directories
+whose process identity has expired.
 Recovery state stores an installation ID and a fencing generation. Generation
 validation and each work send share the installation lock. Missing stream records
 fence the generation. A pending request keeps its original Caller.
