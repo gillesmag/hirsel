@@ -1,0 +1,759 @@
+const STACK_ROOTS_MAX: u64 = 64u64
+
+const STACK_EDGES_MAX: u64 = 256u64
+
+type StackRevision: codec + send {
+    name: String,
+    previous: Option[Bytes],
+    parallel: u64,
+    requests: List[Bytes]
+}
+
+type StackMember: codec + send {
+    stack: String,
+    name: String,
+    intent_digest: Bytes,
+    dependencies: List[operator.StackDependency],
+    job: bool,
+    predecessor: Option[operator.StackSelection],
+    candidate: Option[operator.StackSelection],
+    approval: Option[operator.StackApproval],
+    job_result: Option[operator.StackJobResult],
+    dispatch_failure: Option[operator.StackFailure]
+}
+
+type StackError: send =
+    StackInvalid(String)
+    | StackConflict(String)
+    | StackWait(String)
+    | StackUnknown
+    | StackStore(Refused)
+
+fn stack_refuse(mut h: Host, conn: u64, e: StackError) {
+    match e {
+        StackInvalid(text) => refuse(mut h, conn, InvalidClass, text),
+        StackConflict(text) => refuse(mut h, conn, ConflictClass, text),
+        StackWait(text) => refuse(mut h, conn, BusyClass, text),
+        StackUnknown => refuse(mut h, conn, UnknownRequestClass, "unknown stack revision"),
+        StackStore(why) => refuse(mut h, conn, class_of(why), refused_text(why)),
+    }
+}
+
+fn stack_get[K, V](h: Host, table: store.Table[K, V], key: K) -> Result[Option[V],
+    StackError] waits {
+    let reader = st(store.reader(h.db, 0u64)) ?=> |e| StackStore(take e)
+    let found = st(store.get(reader, store.snapshot(h.db), table, key)) ?=> |e| StackStore(take e)
+    Ok(take found)
+}
+
+fn stack_open(h: Host, digest: Bytes) -> Result[(StackRevision, bool), StackError] waits {
+    let Some(revision) = stack_get(h, h.t.stack_revisions, digest)? else {
+        return Error(StackUnknown)
+    }
+    let is_current = stack_get(h, h.t.stack_heads, revision.name)? == Some(clone(digest))
+    Ok((take revision, is_current))
+}
+
+fn stack_current(h: Host, digest: Bytes) -> Result[StackRevision, StackError] waits {
+    let (revision, is_current) = stack_open(h, digest)?
+    if !is_current {
+        return Error(StackConflict("the stack revision was superseded"))
+    }
+    Ok(take revision)
+}
+
+fn stack_selection(h: Host, name: String, g: GroupRow) -> Result[operator.StackSelection,
+    StackError] waits {
+    let wake_state = stack_get(h, h.t.wake, name)?
+    let generation = match wake_state {
+        Some(WakeRow(wake: Dirty(gen), ..)) => Some(gen),
+        _ => None,
+    }
+    Ok(operator.StackSelection(incarnation: g.incarnation, activation: g.activation,
+        assembly: clone(g.assembly), generation: generation))
+}
+
+fn stack_intent(root: operator.StackRoot) -> Result[(Bytes, operator.Precondition,
+    operator.Registration, bool), StackError] {
+    if digest_of(root.begin) != root.intent_digest {
+        return Error(StackInvalid("the root intent digest does not match its saved request"))
+    }
+    let Some(ask) = operator.decode_ask(root.begin) else {
+        return Error(StackInvalid("stack roots require a saved Begin or Register request"))
+    }
+    if operator.ask_bytes(ask) != root.begin {
+        return Error(StackInvalid("the root intent is not canonical"))
+    }
+    match ask {
+        BeginAsk(id, target, _, _, _, spec, _) => Ok((clone(id), clone(target), clone(spec),
+            false)),
+        RegisterAsk(id, spec, _, _, _, target, _) => Ok((clone(id), clone(target), clone(spec),
+            true)),
+        _ => Error(StackInvalid("stack roots require a saved Begin or Register request")),
+    }
+}
+
+fn stack_member(h: Host, id: Bytes) -> Result[StackMember, StackError] waits {
+    let Some(row) = stack_get(h, h.t.stack_members, id)? else {
+        return Error(StackStore(Missing("stack member")))
+    }
+    Ok(take row)
+}
+
+fn stack_request(h: Host, id: Bytes) -> Result[Option[RequestRow], StackError] waits {
+    let found = request_row(h, id) ?=> |e| StackStore(take e)
+    Ok(take found)
+}
+
+fn stack_has(revision: StackRevision, id: Bytes) -> bool {
+    for request in revision.requests {
+        if request == id {
+            return true
+        }
+    }
+    false
+}
+
+fn stack_validate_graph(roots: List[StackMember]) -> Result[(), StackError] {
+    let mut index: Map[String, u64] = map.new()
+    for i in 0u64 .. list.len(roots) {
+        map.insert(mut index, string.from(roots[i].name), i)
+    }
+    let mut remaining: List[u64] = list.new()
+    let mut dependents: List[List[u64]] = list.new()
+    for _ in roots {
+        list.push(mut remaining, 0u64)
+        list.push(mut dependents, list.new())
+    }
+    let mut edges = 0u64
+    for i in 0u64 .. list.len(roots) {
+        let root = view roots[i]
+        let mut seen: Map[String, ()] = map.new()
+        for edge in root.dependencies {
+            edges += 1u64
+            if edges > STACK_EDGES_MAX {
+                return Error(StackInvalid("the stack exceeds its dependency limit"))
+            }
+            if let Some(_) = map.get(seen, edge.group) {
+                return Error(StackInvalid("duplicate dependency \(root.name) -> \(edge.group)"))
+            }
+            map.insert(mut seen, string.from(edge.group), ())
+            let Some(other) = map.get(index, edge.group) else {
+                if edge.optional {
+                    continue
+                }
+                return Error(StackInvalid("unknown required dependency \(edge.group)"))
+            }
+            match edge.condition {
+                StackCompletedJob if !roots[other].job => return Error(StackInvalid(
+                    "\(edge.group) is not a release job")),
+                _ => (),
+            }
+            remaining[i] += 1u64
+            list.push(mut dependents[other], i)
+        }
+    }
+    let mut ready: List[u64] = list.new()
+    for i in 0u64 .. list.len(roots) {
+        if remaining[i] == 0u64 {
+            list.push(mut ready, i)
+        }
+    }
+    let mut at = 0u64
+    while at < list.len(ready) {
+        for next in dependents[ready[at]] {
+            remaining[next] -= 1u64
+            if remaining[next] == 0u64 {
+                list.push(mut ready, next)
+            }
+        }
+        at += 1u64
+    }
+    if at != list.len(roots) {
+        return Error(StackInvalid("the stack dependency graph has a cycle"))
+    }
+    Ok(())
+}
+
+type StackRoutes {
+    names: Map[String, ()],
+    listeners: List[(String, Addr)],
+    edge: List[runner.EdgeFeedRow]
+}
+
+fn stack_route(mut routes: StackRoutes, name: String, listen: String, front: Option[operator.Front],
+    idle_ms: u64) -> Result[(), StackError] {
+    let Ok(addr) = std.net.parse_addr(listen) else {
+        return Error(StackInvalid("invalid stack listener \(listen) for \(name)"))
+    }
+    if addr.port != 0u16 {
+        for (other, prior_addr) in routes.listeners {
+            if prior_addr.port == addr.port && (prior_addr.ip == addr.ip || prior_addr.ip ==
+                std.net.UNSPECIFIED_V6 || addr.ip == std.net.UNSPECIFIED_V6 || prior_addr.ip == V4(
+                0u8, 0u8, 0u8, 0u8) || addr.ip == V4(0u8, 0u8, 0u8, 0u8)) {
+                return Error(StackConflict("listener \(listen) for \(name) overlaps \(other)"))
+            }
+        }
+        list.push(mut routes.listeners, (string.from(name), addr))
+    }
+    if let Some(f) = front {
+        check_front(name, listen, f) ?=> |e| StackStore(FrontConfig(take e))
+        for host in f.names {
+            let lower = lower_front_name(host)
+            if let Some(_) = map.get(routes.names, lower) {
+                return Error(StackConflict("duplicate stack hostname \(host)"))
+            }
+            map.insert(mut routes.names, take lower, ())
+        }
+        list.push(mut routes.edge, edge_feed_row(name, listen, f, idle_ms))
+    }
+    Ok(())
+}
+
+fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(), StackError] waits {
+    let mut routes = StackRoutes(names: map.new(), listeners: list.new(), edge: list.new())
+    let mut stores: Map[String, ()] = map.new()
+    let rd = st(store.reader(h.db, 0u64)) ?=> |e| StackStore(take e)
+    let snap = store.snapshot(h.db)
+    let mut cursor = st(store.scan(rd, snap, h.t.groups, Unbounded, Unbounded)) ?=> |e| StackStore(
+        take e)
+    while let Some((name, g)) = st(store.next(rd, mut cursor)) ?=> |e| StackStore(take e) {
+        if is_none(g.class) {
+            stack_route(mut routes, name, g.listen, g.front, h.policy.idle_ms)?
+        }
+    }
+    let mut tenants: Map[String, u64] = map.new()
+    for root in roots {
+        let (_, subject, spec, create) = stack_intent(root)?
+        if !create || !is_none(group_row(h, subject.name) ?=> |e| StackStore(take e)) {
+            continue
+        }
+        if spec.store == "" || spec.tenant == "" || subject.name != spec.name {
+            return Error(StackInvalid("invalid registration for \(subject.name)"))
+        }
+        let already_planned = match map.get(stores, spec.store) {
+            Some(_) => true,
+            None => false,
+        }
+        if store_owned(h, spec.store) || already_planned {
+            return Error(StackConflict("duplicate Store directory \(spec.store)"))
+        }
+        map.insert(mut stores, string.from(spec.store), ())
+        stack_route(mut routes, subject.name, spec.listen, spec.front, h.policy.idle_ms)?
+        let added = 1u64 + match map.get(tenants, spec.tenant) {
+            Some(n) => n,
+            None => 0u64,
+        }
+        let quota = stack_get(h, h.t.quotas, spec.tenant)?
+        if let Some(q) = quota {
+            let tenant_usage = stack_get(h, h.t.usage, spec.tenant)?
+            let used = match tenant_usage {
+                Some(u) => u.groups,
+                None => 0u64,
+            }
+            if added > int.saturating_sub(q.groups, used) {
+                return Error(StackStore(Full(Groups(string.from(spec.tenant), q.groups))))
+            }
+        }
+        map.insert(mut tenants, string.from(spec.tenant), added)
+    }
+    if let None = runner.encode_edge_routes(routes.edge) {
+        return Error(StackStore(FrontConfig(TableFull)))
+    }
+    Ok(())
+}
+
+fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
+    subject: operator.Precondition, spec: operator.Registration, create: bool) -> Result[
+    StackMember, StackError] waits {
+    if spec.name != subject.name || !matches_subject(h, subject) {
+        return Error(StackConflict("root \(subject.name) has a stale group precondition"))
+    }
+    if let Some(_) = stack_request(h, id)? {
+        return Error(StackConflict("a root request ID already belongs to an operator operation"))
+    }
+    if let Some(why) = class_refusal(spec.classes) {
+        return Error(StackInvalid(take why))
+    }
+    let predecessor = match group_row(h, subject.name) ?=> |e| StackStore(take e) {
+        Some(g) => {
+            if create || !is_none(g.class) || !is_none(g.retiring) || registering(h, subject.name) {
+                return Error(StackConflict("\(subject.name) is not an available stack root"))
+            }
+            Some(stack_selection(h, subject.name, g)?)
+        },
+        None => {
+            if !create {
+                return Error(StackConflict("unknown stack root \(subject.name)"))
+            }
+            None
+        },
+    }
+    Ok(StackMember(stack: string.from(name), name: string.from(subject.name), intent_digest: clone(
+        root.intent_digest), dependencies: clone(root.dependencies), job: root.job,
+        predecessor: take predecessor, candidate: None, approval: None, job_result: None,
+        dispatch_failure: None))
+}
+
+fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[Bytes, StackError] waits {
+    let count = list.len(plan.roots)
+    if plan.name == "" || count == 0u64 || count > STACK_ROOTS_MAX || plan.parallel == 0u64 ||
+        plan.parallel > count {
+        return Error(StackInvalid("invalid stack name, root count or parallel limit"))
+    }
+    let store_id = store.identity(h.db)
+    let authority = operator.CatalogStore(hi: store_id.hi, lo: store_id.lo)
+    let hash_input: (String, operator.CatalogStore, operator.StackPlan) = (
+        "hirsel.host.stack.plan.v1", authority, clone(plan))
+    let digest = digest_of(plan_bytes(hash_input))
+    let previous = stack_get(h, h.t.stack_heads, plan.name)?
+    if previous == Some(clone(digest)) {
+        return Ok(take digest)
+    }
+    if previous != plan.previous {
+        return Error(StackConflict("the desired stack revision changed"))
+    }
+    if let Some(prior) = previous {
+        let prior_revision = stack_current(h, prior)?
+        for id in prior_revision.requests {
+            if let Some(r) = stack_request(h, id)? {
+                if !operator.terminal(phase_of(h, id, r)) {
+                    return Error(StackWait("a child operation of the previous revision is open"))
+                }
+            }
+        }
+    }
+    let mut names: Map[String, ()] = map.new()
+    let mut requests: List[Bytes] = list.new()
+    let mut roots: List[StackMember] = list.new()
+    for root in plan.roots {
+        let (id, subject, spec, create) = stack_intent(root)?
+        if list.len(id) != 16u64 || subject.name == "" || subject.name == CERTS_GROUP {
+            return Error(StackInvalid("invalid root name or request ID"))
+        }
+        if let Some(_) = map.get(names, subject.name) {
+            return Error(StackInvalid("duplicate root name"))
+        }
+        for other in requests {
+            if other == id {
+                return Error(StackInvalid("duplicate root request ID"))
+            }
+        }
+        map.insert(mut names, string.from(subject.name), ())
+        let member = match stack_get(h, h.t.stack_members, id)? {
+            Some(m) => {
+                if m.stack != plan.name || m.intent_digest != root.intent_digest || plan_bytes(
+                    m.dependencies) != plan_bytes(root.dependencies) || m.job != root.job {
+                    return Error(StackConflict("root request ID already belongs to another intent"))
+                }
+                clone(m)
+            },
+            None => stack_new_member(h, plan.name, root, id, subject, spec, create)?,
+        }
+        list.push(mut requests, take id)
+        list.push(mut roots, take member)
+    }
+    stack_validate_graph(roots)?
+    stack_validate_routes(h, plan.roots)?
+    let revision = StackRevision(name: string.from(plan.name), previous: clone(plan.previous),
+        parallel: plan.parallel, requests: take requests)
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(digest), store.copy_env(
+            revision), store.copy_env(roots)), fn(mut tx, e) -> Result[(), Refused] {
+            for i in 0u64 .. list.len(e.3) {
+                st(store.put(mut tx, e.0 .stack_members, e.2 .requests[i], clone(e.3[i])))?
+            }
+            st(store.put(mut tx, e.0 .stack_revisions, e.1, clone(e.2)))?
+            st(store.put(mut tx, e.0 .stack_heads, e.2 .name, clone(e.1)))
+        })
+    }
+    decided(mut h, take made) ?=> |e| StackStore(take e)
+    Ok(take digest)
+}
+
+fn stack_live(h: Host, name: String, selected: operator.StackSelection, public: bool) ->
+    operator.StackReadiness {
+    if !h.binds_sent {
+        return StackCold
+    }
+    match vol_read(h, name).run {
+        Some(run) if run.selected.activation == selected.activation && run.selected.assembly ==
+            selected.assembly && selected.generation == Some(run.gen) => match run.phase {
+            Ready(_) if public => StackPublicRouteReady,
+            Ready(_) => StackReady,
+            Started => StackStarting,
+            Requested => StackCold,
+        },
+        _ => StackCold,
+    }
+}
+
+fn stack_selected(h: Host, name: String) -> Result[Option[operator.StackSelection],
+    StackError] waits {
+    match group_row(h, name) ?=> |e| StackStore(take e) {
+        Some(g) if list.len(g.assembly) != 0u64 && is_none(g.retiring) => Ok(Some(stack_selection(h,
+            name, g)?)),
+        _ => Ok(None),
+    }
+}
+
+fn stack_same_release(a: operator.StackSelection, b: operator.StackSelection) -> bool {
+    a.incarnation == b.incarnation && a.activation == b.activation && a.assembly == b.assembly
+}
+
+fn stack_satisfies(h: Host, id: Bytes, root: StackMember, edge: operator.StackDependency) -> Result[
+    bool, StackError] waits {
+    if let Some(result) = root.job_result {
+        if let StackCompletedJob = edge.condition {
+            return Ok(result.succeeded || edge.optional)
+        }
+    }
+    let Some(row) = stack_request(h, id)? else {
+        return Ok(false)
+    }
+    let phase = phase_of(h, id, row)
+    let InstalledPhase(_, _, _) = view phase else {
+        return Ok(edge.optional && operator.terminal(phase))
+    }
+    let Some(candidate) = view root.candidate else {
+        return Error(StackStore(Missing("installed stack candidate")))
+    }
+    let Some(selection) = stack_selected(h, root.name)? else {
+        return Ok(false)
+    }
+    if !stack_same_release(selection, candidate) {
+        return Ok(false)
+    }
+    let state = stack_live(h, root.name, selection, false)
+    Ok(match (edge.condition, state) {
+        (StackStarted, StackStarting) => true,
+        (StackStarted, StackReady) => true,
+        (StackHealthy, StackReady) => true,
+        _ => false,
+    })
+}
+
+fn stack_blocked(h: Host, revision: StackRevision, root: StackMember) -> Result[List[
+    operator.StackDependency], StackError] waits {
+    let mut blocked: List[operator.StackDependency] = list.new()
+    for edge in root.dependencies {
+        for id in revision.requests {
+            let other = stack_member(h, id)?
+            if other.name == edge.group {
+                if !stack_satisfies(h, id, other, edge)? {
+                    list.push(mut blocked, clone(edge))
+                }
+                break
+            }
+        }
+    }
+    Ok(take blocked)
+}
+
+fn stack_allow(h: Host, id: Bytes, canonical: Option[Bytes], approval: bool) -> Result[Option[
+    operator.StackApproval], StackError] waits {
+    let Some(member) = stack_get(h, h.t.stack_members, id)? else {
+        return Ok(None)
+    }
+    if let Some(raw) = canonical {
+        if digest_of(raw) != member.intent_digest {
+            return Error(StackConflict("the stack request ID names a different saved intent"))
+        }
+    }
+    let held_digest = match stack_request(h, id)? {
+        Some(r) => match r.status {
+            Done(_) => return Ok(None),
+            Open => {
+                if !is_none(admission_of(h, member.name, id)) || !is_none(deploy_of(h, member.name,
+                    id)) || !is_none(owner_of(h, id)) {
+                    return Ok(None)
+                }
+                None
+            },
+            Held(facts) => Some(digest_of(plan_bytes(deploy_plan(h, id, r, facts)))),
+        },
+        None => None,
+    }
+    let Some(digest) = stack_get(h, h.t.stack_heads, member.stack)? else {
+        return Error(StackUnknown)
+    }
+    let revision = stack_current(h, digest)?
+    if !stack_has(revision, id) {
+        return Error(StackConflict("the child belongs to a superseded stack revision"))
+    }
+    if approval || is_none(held_digest) {
+        stack_turn_limit(h, revision, member, id)?
+        return Ok(None)
+    }
+    if let Some(review) = member.approval {
+        if held_digest == Some(clone(review.digest)) {
+            stack_turn_limit(h, revision, member, id)?
+            return Ok(Some(clone(review)))
+        }
+    }
+    Ok(None)
+}
+
+fn stack_turn_limit(h: Host, revision: StackRevision, member: StackMember, id: Bytes) -> Result[(),
+    StackError] waits {
+    let blocked = stack_blocked(h, revision, member)?
+    if list.len(blocked) != 0u64 {
+        return Error(StackWait("\(member.name) is waiting for \(blocked[0u64].group)"))
+    }
+    let mut in_progress = 0u64
+    for other in revision.requests {
+        if other != id {
+            if let Some(row) = stack_request(h, other)? {
+                match row.status {
+                    Open => {
+                        in_progress += 1u64
+                    },
+                    Done(AwaitStorePhase(_)) => {
+                        in_progress += 1u64
+                    },
+                    _ => (),
+                }
+            }
+        }
+    }
+    if in_progress >= revision.parallel {
+        return Error(StackWait("the stack's parallel operation limit is in use"))
+    }
+    Ok(())
+}
+
+fn stack_status(h: Host, digest: Bytes) -> Result[operator.Answer, StackError] waits {
+    let (revision, is_current) = stack_open(h, digest)?
+    let mut receipts: List[operator.StackReceipt] = list.new()
+    for id in revision.requests {
+        let member = stack_member(h, id)?
+        let actual = stack_selected(h, member.name)?
+        let readiness = match actual {
+            Some(s) => {
+                let public = match group_row(h, member.name) ?=> |e| StackStore(take e) {
+                    Some(g) => !is_none(g.front),
+                    None => false,
+                }
+                stack_live(h, member.name, s, public)
+            },
+            None => StackCold,
+        }
+        let (phase, held): (Option[operator.Phase], Option[Bytes]) = match stack_request(h, id)? {
+            Some(row) => {
+                let exact = match row.status {
+                    Held(facts) => Some(digest_of(plan_bytes(deploy_plan(h, id, row, facts)))),
+                    _ => None,
+                }
+                (Some(phase_of(h, id, row)), take exact)
+            },
+            None => (None, None),
+        }
+        let blocked = stack_blocked(h, revision, member)?
+        let approved: Option[Bytes] = match member.approval {
+            Some(review) => Some(clone(review.digest)),
+            None => None,
+        }
+        list.push(mut receipts, operator.StackReceipt(name: string.from(member.name),
+            request: clone(id), intent_digest: clone(member.intent_digest), held_digest: take held,
+            approved_digest: take approved, phase: take phase, predecessor: clone(
+            member.predecessor), candidate: clone(member.candidate), selected: take actual,
+            readiness: readiness, blocked: take blocked, job: clone(member.job_result),
+            dispatch_failure: clone(member.dispatch_failure)))
+    }
+    Ok(StackStatusAnswer(clone(digest), is_current, take receipts))
+}
+
+fn stack_decide(mut h: Host, digest: Bytes, approvals: List[operator.StackApproval]) -> Result[(),
+    StackError] waits {
+    let revision = stack_current(h, digest)?
+    let count = list.len(approvals)
+    if count == 0u64 || count > list.len(revision.requests) {
+        return Error(StackInvalid("invalid stack approval count"))
+    }
+    let mut reviewed: List[StackMember] = list.new()
+    for i in 0u64 .. count {
+        let review = view approvals[i]
+        if !stack_has(revision, review.request) {
+            return Error(StackConflict("an approved request is outside the revision"))
+        }
+        for j in 0u64 .. i {
+            if approvals[j].request == review.request {
+                return Error(StackInvalid("duplicate stack approval"))
+            }
+        }
+        let mut member = stack_member(h, review.request)?
+        let Some(row) = stack_request(h, review.request)? else {
+            return Error(StackConflict("an approved request is not held"))
+        }
+        let Held(facts) = view row.status else {
+            let already_saved = match member.approval {
+                Some(known) => plan_bytes(known) == plan_bytes(review),
+                None => false,
+            }
+            if already_saved {
+                list.push(mut reviewed, take member)
+                continue
+            }
+            return Error(StackConflict("an approved request is not held"))
+        }
+        let exact = digest_of(plan_bytes(deploy_plan(h, review.request, row, facts)))
+        if review.digest != exact {
+            return Error(StackConflict("an approved plan digest changed"))
+        }
+        if !exact_fates(facts.triggers, review.fates) {
+            return Error(StackInvalid("an approval must cover exactly the held entries"))
+        }
+        member.approval = Some(clone(review))
+        list.push(mut reviewed, take member)
+    }
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(approvals), store.copy_env(
+            reviewed)), fn(mut tx, e) -> Result[(), Refused] {
+            for i in 0u64 .. list.len(e.1) {
+                st(store.put(mut tx, e.0 .stack_members, e.1[i].request, clone(e.2[i])))?
+            }
+            Ok(())
+        })
+    }
+    decided(mut h, take made) ?=> |e| StackStore(take e)
+    Ok(())
+}
+
+fn stack_record_job(mut h: Host, digest: Bytes, id: Bytes, selection: operator.StackSelection,
+    result: operator.StackJobResult) -> Result[(), StackError] waits {
+    let revision = stack_current(h, digest)?
+    if !stack_has(revision, id) {
+        return Error(StackConflict("the job is outside the revision"))
+    }
+    let mut member = stack_member(h, id)?
+    if !member.job || list.len(result.receipt) != 32u64 {
+        return Error(StackInvalid("job completion requires a declared job and a receipt digest"))
+    }
+    let Some(row) = stack_request(h, id)? else {
+        return Error(StackConflict("the job has no operator operation"))
+    }
+    if let Some(candidate) = member.candidate {
+        if is_none(candidate.generation) || plan_bytes(candidate) != plan_bytes(selection) {
+            return Error(StackConflict("job evidence names a different candidate"))
+        }
+    } else {
+        return Error(StackConflict("the job has no candidate"))
+    }
+    if let Done(InstalledPhase(_, _, _)) = row.status {
+        ()
+    } else {
+        return Error(StackConflict("the job candidate is not installed"))
+    }
+    if let Some(known) = member.job_result {
+        if plan_bytes(known) == plan_bytes(result) {
+            return Ok(())
+        }
+        return Error(StackConflict("the job already has a different result"))
+    }
+    member.job_result = Some(clone(result))
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(id), store.copy_env(member)),
+            fn(mut tx, e) -> Result[(), Refused] {
+            st(store.put(mut tx, e.0 .stack_members, e.1, clone(e.2)))
+        })
+    }
+    decided(mut h, take made) ?=> |e| StackStore(take e)
+    Ok(())
+}
+
+fn stack_deploy_receipt(mut tx: store.Tx, t: Tables, name: String, d: DeployRow) -> Result[(),
+    Refused] {
+    let Some(found) = st(store.fetch(tx, t.stack_members, d.request))? else {
+        return Ok(())
+    }
+    let mut member = found
+    if let Some(prior) = replace(mut member.predecessor, None) {
+        member.predecessor = Some(operator.StackSelection(incarnation: prior.incarnation,
+            activation: prior.activation, assembly: clone(prior.assembly), generation: Some(d.old)))
+    }
+    if d.candidate != 0u64 {
+        let Some(g) = st(store.fetch(tx, t.groups, name))? else {
+            return Error(Unknown)
+        }
+        member.candidate = Some(operator.StackSelection(incarnation: g.incarnation,
+            activation: d.activation, assembly: clone(d.assembly), generation: Some(d.candidate)))
+    }
+    st(store.put(mut tx, t.stack_members, d.request, member))
+}
+
+fn stack_installed_receipt(mut tx: store.Tx, t: Tables, name: String, id: Bytes, row: RequestRow,
+    activation: u64, assembly: Bytes) -> Result[(), Refused] {
+    let Some(found) = st(store.fetch(tx, t.stack_members, id))? else {
+        return Ok(())
+    }
+    let mut member = found
+    if is_none(member.candidate) {
+        if let Some(RegisterAsk(_, _, _, _, _, _, _)) = operator.decode_ask(row.begin) {
+            st(store.put(mut tx, t.stack_genesis, row.group.incarnation, clone(id)))?
+        }
+        let generation = match st(store.fetch(tx, t.wake, name))? {
+            Some(WakeRow(wake: Dirty(gen), ..)) => Some(gen),
+            _ => None
+        }
+        member.candidate = Some(operator.StackSelection(incarnation: row.group.incarnation,
+            activation: activation, assembly: clone(assembly), generation: generation))
+        st(store.put(mut tx, t.stack_members, id, member))?
+    }
+    Ok(())
+}
+
+fn stack_genesis_receipt(mut tx: store.Tx, t: Tables, g: GroupRow, generation: u64) -> Result[(),
+    Refused] {
+    let Some(id) = st(store.fetch(tx, t.stack_genesis, g.incarnation))? else {
+        return Ok(())
+    }
+    let Some(found) = st(store.fetch(tx, t.stack_members, id))? else {
+        return Error(Missing("stack genesis member"))
+    }
+    let mut member = found
+    let Some(candidate) = replace(mut member.candidate, None) else {
+        return Error(Missing("stack genesis candidate"))
+    }
+    if candidate.assembly == g.assembly {
+        member.candidate = Some(operator.StackSelection(incarnation: g.incarnation,
+            activation: g.activation, assembly: clone(g.assembly), generation: Some(generation)))
+        st(store.put(mut tx, t.stack_members, id, member))?
+    }
+    let _ = st(store.delete(mut tx, t.stack_genesis, g.incarnation))?
+    Ok(())
+}
+
+fn stack_dispatch_result(mut h: Host, id: Bytes, since: u64) waits {
+    let Ok(Some(found)) = stack_get(h, h.t.stack_members, id) else {
+        return
+    }
+    let mut failure: Option[operator.StackFailure] = None
+    for i in since .. list.len(h.outbox) {
+        if let ErrorAnswer(class, detail) = h.outbox[i].answer {
+            failure = Some(operator.StackFailure(class: class, detail: string.from(detail)))
+        }
+    }
+    if plan_bytes(found.dispatch_failure) == plan_bytes(failure) {
+        return
+    }
+    let mut m = found
+    m.dispatch_failure = take failure
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(id), store.copy_env(m)), fn(
+            mut tx, e) -> Result[(), Refused] {
+            st(store.put(mut tx, e.0 .stack_members, e.1, e.2))
+        })
+    }
+    let _ = decided(mut h, take made)
+}
+
+fn stack_answer(mut h: Host, conn: u64, take reply: Result[operator.Answer, StackError]) {
+    match take reply {
+        Ok(take observed) => say_observed(mut h, conn, take observed),
+        Error(take why) => stack_refuse(mut h, conn, why),
+    }
+}

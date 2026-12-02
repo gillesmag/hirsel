@@ -131,6 +131,7 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                 g.activation = call_env.3 .version
             }
             if call_env.0 && g.activation == call_env.3 .version {
+                stack_genesis_receipt(mut tx, call_env.4, g, call_env.5)?
                 g.recovery = None
                 if g.activation != 0u64 && list.len(g.assembly) != 0u64 {
                     index_release(mut tx, call_env.4, g, g.activation, g.assembly)?

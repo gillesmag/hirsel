@@ -164,6 +164,74 @@ pub type DeployPlan: codec + send {
     entries: Option[List[EntryLine]],
 }
 
+pub type StackCondition: codec + send = StackStarted | StackHealthy | StackCompletedJob
+
+pub type StackDependency: codec + send {
+    group: String,
+    condition: StackCondition,
+    optional: bool
+}
+
+pub type StackRoot: codec + send {
+    // The exact canonical BeginAsk or RegisterAsk already saved by the client.
+    begin: Bytes,
+    intent_digest: Bytes,
+    dependencies: List[StackDependency],
+    job: bool
+}
+
+pub type StackPlan: codec + send {
+    name: String,
+    previous: Option[Bytes],
+    parallel: u64,
+    roots: List[StackRoot]
+}
+
+pub type StackApproval: codec + send {
+    request: Bytes,
+    digest: Bytes,
+    fates: places.Fates
+}
+
+pub type StackJobResult: codec + send {
+    receipt: Bytes,
+    succeeded: bool
+}
+
+pub type StackSelection: codec + send {
+    incarnation: u64,
+    activation: u64,
+    assembly: Bytes,
+    generation: Option[u64]
+}
+
+pub type StackReadiness: codec + send =
+    StackCold
+    | StackStarting
+    | StackReady
+    | StackPublicRouteReady
+
+pub type StackFailure: codec + send {
+    class: Class,
+    detail: String
+}
+
+pub type StackReceipt: codec + send {
+    name: String,
+    request: Bytes,
+    intent_digest: Bytes,
+    held_digest: Option[Bytes],
+    approved_digest: Option[Bytes],
+    phase: Option[Phase],
+    predecessor: Option[StackSelection],
+    candidate: Option[StackSelection],
+    selected: Option[StackSelection],
+    readiness: StackReadiness,
+    blocked: List[StackDependency],
+    job: Option[StackJobResult],
+    dispatch_failure: Option[StackFailure]
+}
+
 // One operator request. Tags: 0 Begin, 1 Data, 2 EndInput, 3 Confirm, 4 Status,
 // 5 ResolvePin, 6 LookupGroup, 7 Register, 8 Decide, 9 Backup (operator.sock only), …,
 // 22 Snapshot.
@@ -229,6 +297,10 @@ pub type Ask: codec + send =
     | DeskAsk(String, Option[u64], u64, Bytes)
     // TapeCapture(group, incarnation, duration_ms): request an explicit, bounded recording.
     | TapeCaptureAsk(String, Option[u64], u64)
+    | StackSaveAsk(StackPlan)
+    | StackStatusAsk(Bytes)
+    | StackDecideAsk(Bytes, List[StackApproval])
+    | StackJobResultAsk(Bytes, Bytes, StackSelection, StackJobResult)
 
 // Place slots a move of `group` holds on this node at `generation` (§14.12.3).
 pub type NodeReservation: codec + send {
@@ -583,6 +655,8 @@ pub type Answer: codec + send =
     // Desk(group, pin, reply): the pin the frame was answered at (0 when it was refused
     // without one) and the codec bytes of the `std.desk_frame.Reply`.
     | DeskAnswer(launcher.Group, u64, Bytes)
+    | StackSavedAnswer(Bytes)
+    | StackStatusAnswer(Bytes, bool, List[StackReceipt])
 
 pub fn terminal(p: Phase) -> bool {
     match p {

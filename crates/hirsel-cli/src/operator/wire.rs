@@ -1,6 +1,7 @@
 //! Value codec field types used by the generated operator bindings.
 use super::{
-    ClassCount, ClassLine, EntryLine, LifecycleEvent, NodeAssignment, NodeReservation, Workload,
+    ClassCount, ClassLine, EntryLine, LifecycleEvent, NodeAssignment, NodeReservation,
+    StackApproval, StackDependency, StackReceipt, StackRoot, Workload,
 };
 use crate::launcher::session::{Reader, Wire, Writer, get_roots, malformed, put_roots};
 use std::io;
@@ -113,6 +114,10 @@ macro_rules! bounded_list {
 }
 bounded_list!(LifecycleEvent, 64);
 bounded_list!(Workload, 64);
+bounded_list!(StackRoot, 64);
+bounded_list!(StackReceipt, 64);
+bounded_list!(StackApproval, 64);
+bounded_list!(StackDependency, 256);
 
 impl Wire for Vec<[u8; 32]> {
     fn put(&self, w: &mut Writer) {

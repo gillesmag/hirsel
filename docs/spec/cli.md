@@ -390,6 +390,24 @@ Both `hirsel op get` and `hirsel op decide` accept `@PLAN.json` in place of a ho
 
 A wait ends on install, failure, decision, ambiguity, deadline or local interruption. Duration suffixes are `ms`, `s`, `m` and `h`. Interruption leaves the host operation running.
 
+### Stack operator requests
+
+A stack client submits `StackSave` to the same pinned Operator socket as a single-group
+deploy. The server returns the desired revision digest. The client keeps each root's
+ordinary deploy receipt and original input. It can submit independent roots concurrently
+and use `StackStatus` to discover which roots are waiting, held, installed or failed.
+It resumes each root in its ordinary Begin or Register exchange.
+
+Operators review a held root with `hirsel op get OP` and can still decide it with
+`hirsel op decide OP`. A stack client can send one `StackDecide` request containing
+the revision digest and the reviewed `(request ID, plan digest, fates)` for each
+approved child. All entries must match. A later hold requires another review. The
+stack status keeps the child's request ID alongside its old, candidate and selected
+release so the operator can tell what took effect after a partial failure.
+
+See [Stack reconciliation](launch.md#stack-reconciliation) for dependency predicates,
+the job result receipt and catalog persistence.
+
 ## Output paths
 
 Build, pack, vendor, and SDK generation accept `-o` or `--output`. Use a file

@@ -1544,6 +1544,63 @@ retained release binding, genesis claim pair and claim attempt before issuing th
 Route selection waits for a matching `PlaceOpened`, including the successor claim and its attempt.
 The caller supplies the launcher's Bucket backing.
 
+### Stack reconciliation
+
+A stack revision names an ordered set of root group operations and their dependency
+graph. Each root names the original canonical Begin or Register request and its
+SHA-256 intent digest. A class child still has its class identity and enters through
+its Hub's Places grant. A stack cannot list it as a root.
+
+On the Operator socket, `StackSave` compares the supplied predecessor revision with the
+catalog's current revision for the stack name. The catalog checks the child preconditions,
+unique names and request IDs, dependency types and acyclicity, listener and hostname
+ownership, Store directories, and the combined tenant group and edge route limits.
+The protocol accepts up to 64 roots and 256 dependencies. The plan supplies a positive
+parallel operation limit within its root count. A dependency may name an absent root
+only when declared optional. An invalid plan leaves child requests, routes and Stores
+untouched. The accepted revision digest binds the catalog identity,
+the previous revision, the ordered root intents, the dependencies and the parallel limit.
+The catalog commits this revision and all child identities before admitting any child.
+
+The client submits each child on its own ordinary deploy exchange with the original
+request bytes. The host checks the active stack revision before opening an operation or
+acting on a held approval. Open admission, preparation and cut operations count against
+the parallel limit. The regular tenant and host budgets still apply. The host checks
+dependencies when admitting a child. A `started` dependency requires a launched serving
+candidate for the upstream operation's selected release. `healthy` requires that the
+candidate also opened the selected Store and reached Ready. A cold selection and a
+serving predecessor do not satisfy these predicates. The status identifies a ready Place
+with a public route separately. Public route status records catalog and launcher evidence.
+Clients can probe external reachability separately.
+
+A root declared as a release job may satisfy `completed-job`. The operator records the
+job's durable result with `StackJobResult`, tied to the exact installed candidate and the
+digest of its completion receipt. Repeating the same receipt is idempotent. Another
+result for that job request conflicts. A required job needs success. An optional
+dependency with a failed terminal operation or a recorded failed job result may be
+skipped. A failed or uncertain job can be located by its stack revision and child
+request ID. The operator owns the job invocation and recovery of uncertain external effects.
+
+Each root retains its own grant and entry review. The operator can inspect or decide
+a held child by its qualified request ID. `StackDecide` stores a set of exact reviewed
+child digests and their held-entry fates in one catalog decision. A stale digest or a
+missing fate refuses the whole set. A resumed Begin or Register applies the queued
+approval only if it still matches the held plan and admission can proceed. A later
+decision stage has its own digest.
+
+`StackStatus` reports each ordered root's request ID, intent and decision digests,
+upload, admission, assembly, prepare, cut or terminal phase, original predecessor,
+assigned candidate and current catalog selection. Each selection names the incarnation,
+activation and assembly, and includes the process generation when known. Dependencies
+that block a root appear by upstream root name and predicate. On a partial failure
+the catalog preserves successful child installations and keeps the failed child's
+outcome. Resubmitting a committed child's request returns its recorded outcome. A
+nonterminal child resumes by the original request ID. An open child must settle before
+the desired revision can change. If terminal work needs replacing, publish a new desired
+revision with a new request ID for that root. Matching roots can retain their request IDs.
+The normal per-Store cutover and recovery protocol selects the writer throughout
+reconciliation.
+
 ### The platform host
 
 The **platform host** is a Hirsel program. It is itself a place with its own store, and it

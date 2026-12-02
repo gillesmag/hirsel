@@ -1,0 +1,267 @@
+fn stack_law_root(r: Rig, name: String, id: u64, dependencies: List[operator.StackDependency]) ->
+    operator.StackRoot waits {
+    let target = must(subject_of(r.h, name), "read stack subject")
+    let frame = operator.ask_bytes(BeginAsk(request_id(id), take target, AttestedBegin(image_two()),
+        list.new(), list.new(), registration(name, name), false))
+    let digest = digest_of(frame)
+    operator.StackRoot(begin: take frame, intent_digest: take digest, dependencies: clone(
+        dependencies), job: false)
+}
+
+fn stack_law_edge(name: String, condition: operator.StackCondition) -> operator.StackDependency {
+    operator.StackDependency(group: string.from(name), condition: condition, optional: false)
+}
+
+fn stack_law_saved(r: Rig, conn: u64) -> Bytes {
+    for reply in got_on(r, conn) {
+        if let StackSavedAnswer(digest) = reply {
+            return clone(digest)
+        }
+    }
+    fail("valid stack was not saved")
+}
+
+@test
+fn stack_validation_precedes_dispatch(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "db", "t")
+    add(mut r, "api", "t")
+    add(mut r, "worker", "t")
+    let db = stack_law_root(r, "db", 501u64,[stack_law_edge("api", StackStarted)])
+    let api = stack_law_root(r, "api", 502u64,[stack_law_edge("worker", StackHealthy)])
+    let worker = stack_law_root(r, "worker", 503u64,[stack_law_edge("db", StackStarted)])
+    send(mut r, 100u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
+        roots: [take db, clone(api), clone(worker)])))
+    expect(errored(r, 100u64, InvalidClass) && admits(r) == 0u64, "a cycle reached admission")
+    for id in 501u64 .. 504u64 {
+        send(mut r, id, StatusAsk(request_id(id)))
+        expect(errored(r, id, UnknownRequestClass), "a cycle reserved a child request")
+    }
+    let acyclic_db = stack_law_root(r, "db", 501u64, list.new())
+    send(mut r, 101u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
+        roots: [take acyclic_db, clone(api), take worker])))
+    let digest = stack_law_saved(r, 101u64)
+    expect(list.len(digest) == 32u64 && admits(r) == 0u64, "saving a plan dispatched work")
+    send(mut r, 102u64, option.unwrap(operator.decode_ask(api.begin)))
+    expect(errored(r, 102u64, BusyClass) && admits(r) == 0u64, "a blocked root began admission")
+    let replacement = stack_law_root(r, "db", 504u64, list.new())
+    send(mut r, 103u64, StackSaveAsk(operator.StackPlan(name: "app", previous: Some(clone(digest)),
+        parallel: 1u64, roots: [take replacement])))
+    let revised = stack_law_saved(r, 103u64)
+    expect(revised != digest, "a replacement did not change the desired revision")
+    send(mut r, 104u64, option.unwrap(operator.decode_ask(api.begin)))
+    expect(errored(r, 104u64, ConflictClass), "a superseded revision dispatched a child")
+    stack_law_routes(mut r)
+    unplug(mut r)
+    stack_law_reconcile(c, rnd)
+    Ok(())
+}
+
+fn stack_law_create(r: Rig, name: String, id: u64, listen: String, hostname: String) ->
+    operator.StackRoot waits {
+    let target = must(subject_of(r.h, name), "read stack subject")
+    let mut spec = registration(name, name)
+    spec.listen = string.from(listen)
+    spec.front = Some(operator.Front(names: [string.from(hostname)], forward: Http))
+    let frame = operator.ask_bytes(RegisterAsk(request_id(id), take spec, AttestedInput(
+        image_two()), list.new(), list.new(), take target, false))
+    let digest = digest_of(frame)
+    operator.StackRoot(begin: take frame, intent_digest: take digest, dependencies: list.new(),
+        job: false)
+}
+
+fn stack_law_routes(mut r: Rig) waits {
+    let web = stack_law_create(r, "web", 511u64, "127.0.0.1:6700", "test.example")
+    let other = stack_law_create(r, "other", 512u64, "127.0.0.1:6701", "Test.Example")
+    send(mut r, 110u64, StackSaveAsk(operator.StackPlan(name: "routes", previous: None,
+        parallel: 2u64, roots: [clone(web), take other])))
+    expect(errored(r, 110u64, ConflictClass), "case-folded duplicate hostname was accepted")
+    let same_listener = stack_law_create(r, "other", 512u64, "127.0.0.1:6700", "other.example")
+    send(mut r, 111u64, StackSaveAsk(operator.StackPlan(name: "routes", previous: None,
+        parallel: 2u64, roots: [take web, take same_listener])))
+    expect(errored(r, 111u64, ConflictClass), "duplicate listener was accepted")
+    send(mut r, 112u64, StatusAsk(request_id(511u64)))
+    send(mut r, 113u64, StatusAsk(request_id(512u64)))
+    expect(errored(r, 112u64, UnknownRequestClass) && errored(r, 113u64, UnknownRequestClass) &&
+        admits(r) == 0u64, "invalid routes left a registration or dispatched admission")
+}
+
+fn stack_law_receipts(mut r: Rig, digest: Bytes) -> List[operator.StackReceipt] waits {
+    r.conns += 1u64
+    let conn = r.conns
+    send(mut r, conn, StackStatusAsk(clone(digest)))
+    for reply in got_on(r, conn) {
+        if let StackStatusAnswer(reported, true, receipts) = reply {
+            expect(reported == digest, "status returned another revision")
+            return clone(receipts)
+        }
+    }
+    fail("no current stack status")
+}
+
+fn stack_law_send(mut r: Rig, root: operator.StackRoot) -> u64 waits {
+    r.conns += 1u64
+    let conn = r.conns
+    send(mut r, conn, option.unwrap(operator.decode_ask(root.begin)))
+    if let Some(p) = phase_on(r, conn) {
+        if let Some(a) = attempt_of(p) {
+            r.a = a
+        }
+    }
+    conn
+}
+
+fn stack_law_admit(mut r: Rig, a: launcher.Attempt, added: String) waits {
+    let ev: List[launcher.Event] =[Admitted(a, image_two(), summary_of(1u64, 1u64, grants_of(added,
+        "")), "")]
+    feed(mut r, take ev)
+}
+
+fn stack_law_prepare(mut r: Rig, name: String, a: launcher.Attempt) -> launcher.Child waits {
+    let old = last(r, name)
+    let e: List[launcher.Event] =[Assembled(a, image_two(), image_two(), 5u64, 6u64)]
+    feed(mut r, take e)
+    helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), preview_answer(image_two(),
+        release_two()))
+    old_says(mut r, old, PlaceExported(1u64, "export-1"))
+    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())), plan_bytes(
+        operator.no_triggers()))
+    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(digest: digest_of(
+        list.new()), changes: list.new())))
+    old
+}
+
+fn stack_law_approval(receipt: operator.StackReceipt) -> operator.StackApproval {
+    let held_digest: Option[Bytes] = clone(receipt.held_digest)
+    operator.StackApproval(request: clone(receipt.request), digest: option.unwrap(take held_digest),
+        fates: runner.fate.none())
+}
+
+fn stack_law_selection(value: Option[operator.StackSelection]) -> operator.StackSelection {
+    match value {
+        Some(found) => clone(found),
+        None => fail("missing stack selection")
+    }
+}
+
+// This law drives the same operator and launcher frames as a live deploy. An accepted Store
+// cut and a failed sibling must remain individually observable after the catalog reopens.
+fn stack_law_reconcile(c: Clock, rnd: Random) waits {
+    let mut r = rig(c, rnd, 8u64)
+    for name in["db", "job", "started", "healthy", "completed"] {
+        add(mut r, name, "t")
+    }
+    let db = stack_law_root(r, "db", 521u64, list.new())
+    let mut job = stack_law_root(r, "job", 522u64, list.new())
+    job.job = true
+    let started = stack_law_root(r, "started", 523u64,[stack_law_edge("db", StackStarted)])
+    let healthy_root = stack_law_root(r, "healthy", 524u64,[stack_law_edge("db", StackHealthy)])
+    let completed = stack_law_root(r, "completed", 525u64,[stack_law_edge("job",
+        StackCompletedJob)])
+    send(mut r, 120u64, StackSaveAsk(operator.StackPlan(name: "release", previous: None,
+        parallel: 2u64, roots: [clone(db), clone(job), clone(started), clone(healthy_root), clone(
+        completed)])))
+    let digest = stack_law_saved(r, 120u64)
+    let d = stack_law_send(mut r, db)
+    let first = r.a
+    let j = stack_law_send(mut r, job)
+    let second = r.a
+    expect(admits(r) == 2u64 && !same_attempt(first, second),
+        "independent roots did not admit concurrently")
+    let dependents: List[operator.StackRoot] =[clone(started), clone(healthy_root), clone(
+        completed)]
+    for root in dependents {
+        let conn = stack_law_send(mut r, root)
+        expect(errored(r, conn, BusyClass), "a dependency ran before its candidate")
+    }
+    stack_law_admit(mut r, first, "")
+    stack_law_admit(mut r, second, "Clock")
+    expect(!awaits(phase_on(r, d), "", "") && awaits(phase_on(r, j), "Clock", ""),
+        "a root lost its individual grant policy")
+    let old_db = stack_law_prepare(mut r, "db", first)
+    answer(mut r, old_db, PlaceInstalled(2u64, true))
+    let receipts = stack_law_receipts(mut r, digest)
+    let approval = stack_law_approval(receipts[1u64])
+    let early_health = stack_law_send(mut r, healthy_root)
+    expect(errored(r, early_health, BusyClass),
+        "launched candidate satisfied healthy before opening")
+    let early_start = stack_law_send(mut r, started)
+    expect(!is_none(phase_on(r, early_start)), "launched candidate did not satisfy started")
+    let failed = r.a
+    stack_law_admit(mut r, failed, "")
+    let failed_old = stack_law_prepare(mut r, "started", failed)
+    answer(mut r, failed_old, PlaceRefused("test cutover refusal"))
+    answer_opened(mut r, "db", 2u64)
+    let ready_health = stack_law_send(mut r, healthy_root)
+    expect(!is_none(phase_on(r, ready_health)), "accepted candidate did not satisfy healthy")
+    let healthy_attempt = r.a
+    stack_law_admit(mut r, healthy_attempt, "Random")
+    expect(awaits(phase_on(r, ready_health), "Random", ""), "second widening root did not hold")
+    let reviewed = stack_law_receipts(mut r, digest)
+    let healthy_approval = stack_law_approval(reviewed[3u64])
+    let mut wrong: operator.StackApproval = clone(healthy_approval)
+    wrong.digest = image()
+    send(mut r, 121u64, StackDecideAsk(clone(digest),[clone(approval), take wrong]))
+    expect(errored(r, 121u64, ConflictClass), "wrong child plan digest was approved")
+    let replay = stack_law_send(mut r, job)
+    expect(awaits(phase_on(r, replay), "Clock", ""), "a rejected batch changed the hold")
+    hang_up(mut r, replay)
+    send(mut r, 122u64, StackDecideAsk(clone(digest),[clone(approval), clone(healthy_approval)]))
+    let batch_state = stack_law_receipts(mut r, digest)
+    expect(batch_state[1u64].approved_digest == Some(clone(approval.digest)) &&
+        batch_state[3u64].approved_digest == Some(clone(healthy_approval.digest)),
+        "batch approval did not durably save both exact decisions")
+    hang_up(mut r, j)
+    let job_conn = stack_law_send(mut r, job)
+    let approved = r.a
+    expect(!same_attempt(second, approved) && !is_none(phase_on(r, job_conn)),
+        "saved exact approval did not resume admission")
+    stack_law_admit(mut r, approved, "Clock")
+    let old_job = stack_law_prepare(mut r, "job", approved)
+    answer(mut r, old_job, PlaceInstalled(2u64, true))
+    let blocked = stack_law_send(mut r, completed)
+    expect(errored(r, blocked, BusyClass), "installed job was treated as successful")
+    let installed = stack_law_receipts(mut r, digest)
+    let job_candidate = stack_law_selection(installed[1u64].candidate)
+    send(mut r, 123u64, StackJobResultAsk(clone(digest), clone(approval.request),
+        take job_candidate, operator.StackJobResult(receipt: image(), succeeded: true)))
+    let may_start = stack_law_send(mut r, completed)
+    expect(!is_none(phase_on(r, may_start)), "completed job did not unblock its dependent")
+    let lost_attempt = r.a
+    hang_up(mut r, may_start)
+    let mut recovered = restart(take r, 8u64)
+    let resumed = stack_law_receipts(mut recovered, digest)
+    let previous = stack_law_selection(resumed[0u64].predecessor)
+    let candidate = stack_law_selection(resumed[0u64].candidate)
+    let selected = stack_law_selection(resumed[0u64].selected)
+    let stayed = stack_law_selection(resumed[2u64].selected)
+    expect(previous.activation == 1u64 && previous.generation == Some(1u64) && previous.assembly ==
+        image() && candidate.activation == 2u64 && candidate.generation == Some(2u64) &&
+        candidate.assembly == image_two() && selected.activation == 2u64 && selected.assembly ==
+        image_two(), "installed root lost its predecessor, candidate or selected release")
+    let rejected = stack_law_selection(resumed[2u64].candidate)
+    let Some(cut_failure) = view resumed[2u64].phase else {
+        fail("failed cut lost its receipt")
+    }
+    let refusal = phase_bytes(cut_failure)
+    let FailedPhase(_, why, _) = cut_failure else {
+        fail("failed cut lost its terminal phase")
+    }
+    expect(resumed[2u64].request == request_id(523u64) && why == "test cutover refusal" &&
+        stayed.activation == 1u64 && stayed.assembly == image() && rejected.activation == 2u64 &&
+        rejected.generation == Some(2u64) && rejected.assembly == image_two(),
+        "failed root lost its exact request, failure, predecessor or rejected candidate")
+    expect(!is_none(resumed[1u64].job), "committed job result was lost on restart")
+    let before = admits(recovered)
+    let first_again = stack_law_send(mut recovered, db)
+    let failure_again = stack_law_send(mut recovered, started)
+    expect(is_installed(phase_on(recovered, first_again)) && phase_bytes(option.unwrap(phase_on(
+        recovered, failure_again))) == refusal && admits(recovered) == before,
+        "an idempotent retry replayed a completed operation")
+    let attached = stack_law_send(mut recovered, completed)
+    expect(!same_attempt(lost_attempt, recovered.a) && !is_none(phase_on(recovered, attached)) &&
+        admits(recovered) == before + 1u64,
+        "an interrupted child did not resume under its recorded request ID")
+    unplug(mut recovered)
+}

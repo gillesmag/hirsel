@@ -589,3 +589,46 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         record: clone(spec.record), packages: clone(spec.packages), source: None, class: None,
         class_template: None)
 }
+
+// Records request d's terminal phase and ends it as the group's active request.
+// The same transaction deletes every blob of the request's group that neither the installed
+// manifest nor an unfinished request names (launch.md "Source by content").
+fn finish_request(mut tx: store.Tx, t: Tables, name: String, d: Bytes, p: operator.Phase) -> Result[
+    (), Refused] {
+    let mut incarnation: Option[u64] = None
+    if let Some(found) = st(store.fetch(tx, t.requests, d))? {
+        let mut r = found
+        incarnation = Some(r.group.incarnation)
+        if let InstalledPhase(activation, assembly, _) = p {
+            stack_installed_receipt(mut tx, t, name, d, r, activation, assembly)?
+        }
+        r.status = Done(clone(p))
+        st(store.put(mut tx, t.requests, d, r))?
+    }
+    if let Some(x) = st(store.fetch(tx, t.active, name))? {
+        if x == d {
+            let _ = st(store.delete(mut tx, t.active, name))?
+        }
+    }
+    if let Some(i) = incarnation {
+        sweep_group_blobs(mut tx, t, name, i)?
+    }
+    Ok(())
+}
+
+// Writes the group's deploy row; an Installed or Failed outcome is also its request's
+// terminal phase, in the same transaction.
+fn put_deploy(mut tx: store.Tx, t: Tables, name: String, row: DeployRow, class: operator.Class) ->
+    Result[(), Refused] {
+    let done: Option[operator.Phase] = match row.outcome {
+        Installed => Some(InstalledPhase(row.activation, clone(row.assembly), report_of(row,
+            MeasurementLost))),
+        Failed(why) => Some(FailedPhase(class, string.from(why), report_of(row, NotStarted))),
+        _ => None,
+    }
+    if let Some(p) = done {
+        finish_request(mut tx, t, name, row.request, p)?
+    }
+    stack_deploy_receipt(mut tx, t, name, row)?
+    st(store.put(mut tx, t.deploys, name, row))
+}

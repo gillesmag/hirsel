@@ -47,11 +47,27 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         // race the adoption of a pending deploy nor bind a group twice.
         BeginAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        BeginAsk(d, target, input, foreign, exec, spec, _) => begin(mut h, conn, ask, d, target,
-            input, foreign, exec, spec, now, mut out),
+        BeginAsk(d, target, input, foreign, exec, spec, _) => {
+            let allowed = stack_allow(h, d, Some(operator.ask_bytes(ask)), false)
+            let since = list.len(h.outbox)
+            match take allowed {
+                Ok(Some(review)) => decide(mut h, conn, d, review.digest, Approve(clone(
+                    review.fates)), now, mut out),
+                Ok(None) => begin(mut h, conn, ask, d, target, input, foreign, exec, spec, now,
+                    mut out),
+                Error(e) => stack_refuse(mut h, conn, e),
+            }
+            stack_dispatch_result(mut h, d, since)
+        },
         DecideAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        DecideAsk(d, decision, verdict) => decide(mut h, conn, d, decision, verdict, now, mut out),
+        DecideAsk(d, decision, verdict) => match verdict {
+            Refuse => decide(mut h, conn, d, decision, verdict, now, mut out),
+            Approve(_) => match stack_allow(h, d, None, true) {
+                Ok(_) => decide(mut h, conn, d, decision, verdict, now, mut out),
+                Error(e) => stack_refuse(mut h, conn, e),
+            },
+        },
         DataAsk(d, a, chunk) => match upload_of(h, conn, d, a) {
             Some(name) if list.len(chunk) > 0u64 && receiving(h, name) => received(mut h, name, d,
                 chunk),
@@ -100,8 +116,18 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         },
         RegisterAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        RegisterAsk(d, spec, input, foreign, exec, target, _) => register(mut h, conn, ask, d, spec,
-            input, foreign, exec, target, now, mut out),
+        RegisterAsk(d, spec, input, foreign, exec, target, _) => {
+            let allowed = stack_allow(h, d, Some(operator.ask_bytes(ask)), false)
+            let since = list.len(h.outbox)
+            match take allowed {
+                Ok(Some(review)) => decide(mut h, conn, d, review.digest, Approve(clone(
+                    review.fates)), now, mut out),
+                Ok(None) => register(mut h, conn, ask, d, spec, input, foreign, exec, target, now,
+                    mut out),
+                Error(e) => stack_refuse(mut h, conn, e),
+            }
+            stack_dispatch_result(mut h, d, since)
+        },
         ObserveGroupAsk(name) => {
             expire_registering(mut h, name, now)
             match subject_of(h, name) {
@@ -186,14 +212,50 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         },
         RetireAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        RetireAsk(d, subject, disposal) => propose_retirement(mut h, conn, ask, d, subject,
-            disposal),
+        RetireAsk(d, subject, disposal) => {
+            let allowed = stack_allow(h, d, Some(operator.ask_bytes(ask)), false)
+            match take allowed {
+                Ok(_) => propose_retirement(mut h, conn, ask, d, subject, disposal),
+                Error(e) => stack_refuse(mut h, conn, e),
+            }
+        },
         BackupAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         BackupAsk(name) => backup_ask(mut h, conn, name, false, mut out),
         SnapshotAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         SnapshotAsk(name) => backup_ask(mut h, conn, name, true, mut out),
+        StackSaveAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        StackSaveAsk(plan) => {
+            let saved = stack_save(mut h, plan)
+            match take saved {
+                Ok(digest) => say(mut h, conn, StackSavedAnswer(take digest), true),
+                Error(e) => stack_refuse(mut h, conn, e),
+            }
+        },
+        StackStatusAsk(digest) => {
+            let seen = stack_status(h, digest)
+            stack_answer(mut h, conn, take seen)
+        },
+        StackDecideAsk(_, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        StackDecideAsk(digest, approvals) => {
+            let seen = match stack_decide(mut h, digest, approvals) {
+                Ok(()) => stack_status(h, digest),
+                Error(e) => Error(clone(e)),
+            }
+            stack_answer(mut h, conn, take seen)
+        },
+        StackJobResultAsk(_, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        StackJobResultAsk(digest, id, selection, proof) => {
+            let seen = match stack_record_job(mut h, digest, id, selection, proof) {
+                Ok(()) => stack_status(h, digest),
+                Error(e) => Error(clone(e)),
+            }
+            stack_answer(mut h, conn, take seen)
+        },
         DeskAsk(_, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         DeskAsk(name, incarnation, pin, read) => desk_ask(mut h, conn, name, incarnation, pin, read,
