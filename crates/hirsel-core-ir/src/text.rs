@@ -27,8 +27,10 @@ mod descriptor_text;
 mod raise_text;
 mod runtime;
 mod simd_text;
+mod tokens;
 mod value_text;
 use runtime::rt;
+use tokens::{def_path, tokens};
 use value_text::{constant, static_value};
 
 use crate::ir::*;
@@ -172,7 +174,7 @@ impl Printer {
     fn module(&mut self, m: &Module) {
         self.line("core v1");
         for (i, item) in m.items.iter().enumerate() {
-            self.line(&format!("item i{i} = {item}"));
+            self.line(&format!("item i{i} = {}", def_path(item)));
         }
         for (i, t) in m.types.iter().enumerate() {
             self.line(&format!("type t{i} = {}", shape(t)));
@@ -192,8 +194,9 @@ impl Printer {
                 }
                 Static::Computed { ty, constant } => {
                     self.line(&format!(
-                        "static d{i} = computed {} {constant}",
-                        field_ty(ty)
+                        "static d{i} = computed {} {}",
+                        field_ty(ty),
+                        def_path(constant)
                     ));
                 }
             }
@@ -218,7 +221,10 @@ impl Printer {
         for (i, k) in m.instances.iter().enumerate() {
             let types = list(&k.arguments, |t| format!("t{}", t.0));
             let dicts = list(&k.dictionaries, |d| quote(d));
-            self.line(&format!("inst n{i} = {} [{types}] [{dicts}]", k.definition));
+            self.line(&format!(
+                "inst n{i} = {} [{types}] [{dicts}]",
+                def_path(&k.definition)
+            ));
         }
         for (i, f) in m.functions.iter().enumerate() {
             let mut head = format!("fn f{i} = n{} g{}", f.instance.0, f.signature.0);
@@ -739,48 +745,6 @@ pub(crate) fn loan_word(loan: Loan) -> &'static str {
     }
 }
 
-fn tokens(line: &str) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    let mut chars = line.chars().peekable();
-    while let Some(&c) = chars.peek() {
-        if c.is_whitespace() {
-            chars.next();
-        } else if c == ';' {
-            break;
-        } else if c == '"' {
-            chars.next();
-            let mut s = String::from("\"");
-            loop {
-                match chars.next() {
-                    Some('\\') => s.push(chars.next().ok_or("unterminated escape")?),
-                    Some('"') => break,
-                    Some(c) => s.push(c),
-                    None => return Err("unterminated string".into()),
-                }
-            }
-            out.push(s);
-        } else if "()[],:=&".contains(c) {
-            chars.next();
-            out.push(c.to_string());
-        } else if c == '-' && chars.clone().nth(1) == Some('>') {
-            chars.next();
-            chars.next();
-            out.push("->".into());
-        } else {
-            let mut w = String::new();
-            while let Some(&c) = chars.peek() {
-                if c.is_whitespace() || "()[],:=&;\"".contains(c) {
-                    break;
-                }
-                w.push(c);
-                chars.next();
-            }
-            out.push(w);
-        }
-    }
-    Ok(out)
-}
-
 struct Parser {
     lines: Vec<(usize, Vec<String>)>,
     at: usize,
@@ -834,6 +798,12 @@ impl<'a> Line<'a> {
         let t = self.next()?;
         t.parse()
             .map_err(|_| format!("expected a number, found `{t}`"))
+    }
+    /// A definition path, quoted when a generated name holds token characters.
+    fn def_path(&mut self) -> R<DefPath> {
+        let t = self.next()?;
+        let path = t.strip_prefix('"').unwrap_or(t);
+        DefPath::from_full(path).ok_or_else(|| format!("bad definition path `{path}`"))
     }
     fn string(&mut self) -> R<String> {
         let t = self.next()?;
@@ -1832,9 +1802,7 @@ impl Parser {
                     let mut l = self.line().unwrap();
                     l.next()?;
                     expect_index(&mut l, 'i', n)?;
-                    let t = l.next()?;
-                    let path = DefPath::from_full(t)
-                        .ok_or_else(|| format!("bad definition path `{t}`"))?;
+                    let path = l.def_path()?;
                     l.end()?;
                     self.module.items.push(path);
                 }
@@ -1861,9 +1829,7 @@ impl Parser {
                     }
                     if l.eat("computed") {
                         let ty = l.field_ty()?;
-                        let t = l.next()?;
-                        let constant = DefPath::from_full(t)
-                            .ok_or_else(|| format!("bad definition path `{t}`"))?;
+                        let constant = l.def_path()?;
                         l.end()?;
                         self.module.statics.push(Static::Computed { ty, constant });
                         continue;
@@ -1942,9 +1908,7 @@ impl Parser {
                     let mut l = self.line().unwrap();
                     l.next()?;
                     expect_index(&mut l, 'n', n)?;
-                    let t = l.next()?;
-                    let definition = DefPath::from_full(t)
-                        .ok_or_else(|| format!("bad definition path `{t}`"))?;
+                    let definition = l.def_path()?;
                     let arguments = l.seq("[", "]", |l| l.id('t').map(TypeId))?;
                     let dictionaries = l.seq("[", "]", Line::string)?;
                     l.end()?;

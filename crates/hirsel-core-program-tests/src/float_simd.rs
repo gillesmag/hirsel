@@ -18,12 +18,15 @@ fn float_simd_frontend() {
     let parsed = hirsel_core_ir::text::parse(&printed).unwrap();
     hirsel_core_ir::wf::module(&parsed).unwrap();
     assert_eq!(hirsel_core_ir::text::print(&parsed), printed);
-    let failures = crate::cases::run_case(
-        &crate::repo()
-            .join("core/front")
-            .join("fixtures/float-simd/refusals.hirsel"),
-    );
-    assert!(failures.is_empty(), "{failures:#?}");
+    // transport's runs hold the hand-derived rotation words.
+    for name in ["refusals", "transport"] {
+        let failures = crate::cases::run_case(
+            &crate::repo()
+                .join("core/front/fixtures/float-simd")
+                .join(format!("{name}.hirsel")),
+        );
+        assert!(failures.is_empty(), "{name}: {failures:#?}");
+    }
 }
 
 mod replay;

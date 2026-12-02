@@ -997,7 +997,7 @@ fn invalid_at(b: Bytes, at: u64) -> bool { invalid(list.lanes(b, at)) }
 ```hirsel
 fn sum(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] { a + b }     // refused: LANG-21, use simd.wrapping_add
 ```
-```hirsel unbuilt
+```hirsel
 type Mat4: codec { c: Inline[Simd[f32, 4], 4] }                          // plain, 64 bytes, encoded as 16 f32
 // m × v: each column times one lane of v, summed as (c0·x + c1·y) + (c2·z + c3·w)
 fn apply(m: Mat4, v: Simd[f32, 4]) -> Simd[f32, 4] {

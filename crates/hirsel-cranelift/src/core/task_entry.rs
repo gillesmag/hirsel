@@ -166,20 +166,35 @@ impl Glues {
                 .iadd_imm(ps[2], input_offset(tables.input, tables.layouts, x)? as i64);
             let xc = tables.input.types[x.index()].carried;
             let rc = tables.input.types[r.index()].carried;
+            // A spawned task's code is a callable: like every indirect
+            // signature it takes a vector by address and returns one through
+            // `dest`. A transfer's root holds its input in a job record.
+            if !environment
+                && [xc, rc]
+                    .iter()
+                    .any(|c| matches!(c, Carried::Value(Ty::Vector(_))))
+            {
+                return Err(unsupported("a transfer root that carries a vector value"));
+            }
             let params = match xc {
                 // The task takes its input (RtOp::Spawn).
                 Carried::Address => vec![Param::Address {
                     place: c::PlaceTy::Declared(x),
                     loan: c::Loan::Take,
                 }],
+                Carried::Value(t @ Ty::Vector(_)) => vec![Param::Address {
+                    place: c::PlaceTy::Value(t),
+                    loan: c::Loan::Take,
+                }],
                 Carried::Value(t) => vec![Param::Value(t)],
                 Carried::Nothing => vec![],
             };
-            let results = match rc {
-                Carried::Value(t) => vec![t],
-                _ => vec![],
+            let result_value = match rc {
+                Carried::Value(t) if !matches!(t, Ty::Vector(_)) => Some(t),
+                _ => None,
             };
-            let dest = matches!(rc, Carried::Address).then_some(r);
+            let results = result_value.into_iter().collect();
+            let dest = matches!(rc, Carried::Address | Carried::Value(Ty::Vector(_))).then_some(r);
             let mut sig = c::Signature::new(params, results, dest);
             // A spawned task's code takes an environment first; a root a
             // transfer enters is a function's own, with none.
@@ -205,6 +220,7 @@ impl Glues {
                         args.push(data);
                     }
                 }
+                Carried::Value(Ty::Vector(_)) => args.push(data),
                 Carried::Value(t) => {
                     let v = b.ins().load(ty(t), MemFlagsData::trusted(), data, 0);
                     args.push(v)
@@ -221,7 +237,7 @@ impl Glues {
                 n += 1
             });
             let status = values[n - 1];
-            if matches!(rc, Carried::Value(_)) || abi.record.is_some() {
+            if result_value.is_some() || abi.record.is_some() {
                 let success = b.create_block();
                 let done = b.create_block();
                 let ok = b.ins().icmp_imm(IntCC::Equal, status, 0);

@@ -1,16 +1,35 @@
-// Scalar-word entry for scrambled NaNs, a packet passed through a direct call,
-// a loop block parameter, a cross-half shuffle and an unaligned store.
+// Scalar-word entry for scrambled NaNs, a packet passed through a direct and
+// indirect call, a loop block parameter, a cross-half shuffle and an unaligned
+// store.
+// expect: run transported_lane(0) = 3212836864
+// expect: run transported_lane(1) = 4286578688
+// expect: run transported_lane(2) = 2139095040
+// expect: run transported_lane(3) = 1
+// expect: run transported_lane(4) = 2147483648
+// expect: run transported_lane(5) = 2143289344
+// expect: run transported_lane(6) = 1073741824
+// expect: run transported_lane(7) = 1065353216
+// expect: run transported_lane(8) = 3212836864
 fn rotate(v: Simd[f32, 8]) -> Simd[f32, 8] {
-    simd.shuffle(v, v,[7, 0, 1, 2, 3, 4, 5, 6])
+    simd.shuffle(v, v, [7, 0, 1, 2, 3, 4, 5, 6])
 }
 
 fn transported(raw: Inline[u32, 8], turns: u64) -> u32 {
     let bits: Simd[u32, 8] = simd.from(raw)
     let mut v: Simd[f32, 8] = simd.from_bits(bits)
-    for _ in 0 .. turns {
-        v = rotate(v)
+    let step: fn(Simd[f32, 8]) -> Simd[f32, 8] = rotate
+    for i in 0 .. turns {
+        v = if i % 2 == 0 { rotate(v) } else { step(v) }
     }
-    let mut scratch: Inline[f32, 9] =[0.0f32; 9]
+    let mut scratch: Inline[f32, 9] = [0.0f32; 9]
     inline.set_lanes(mut scratch, 1, v)
     float.to_bits32(scratch[8])
+}
+
+fn transported_lane(turns: u64) -> u32 {
+    let raw: Inline[u32, 8] = [
+        0x3F800000, 0x40000000, 0x7F800042, 0x80000000,
+        0x00000001, 0x7F800000, 0xFF800000, 0xBF800000,
+    ]
+    transported(raw, turns)
 }

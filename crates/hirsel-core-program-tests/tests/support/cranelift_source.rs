@@ -265,10 +265,44 @@ fn simd_cranelift_matches_evaluator() {
     for source in [
         include_str!("../../../../core/front/fixtures/simd-operations.hirsel"),
         include_str!("../../../../core/front/fixtures/simd-differential.hirsel"),
+        include_str!("../../../../core/front/fixtures/simd-stored.hirsel"),
+        include_str!("../../../../core/front/fixtures/float-simd/transport.hirsel"),
     ] {
         let (module, functions) = hirsel_core_program_tests::SourceProgram::lower(source, None);
         let runs = front_runs(&module, &functions, source);
-        execute(&module, &runs, false);
+        for optimize in [false, true] {
+            execute(&module, &runs, optimize);
+        }
+    }
+    let task_source = r#"
+fn rotate_task(take v: Simd[f32, 8]) -> Simd[f32, 8] {
+    simd.shuffle(v, v, [7, 0, 1, 2, 3, 4, 5, 6])
+}
+
+fn spawned_vector(tasks: Tasks) -> bool waits {
+    let words: Simd[u32, 8] = simd.from([
+        0x3F800000, 0x40000000, 0x7FC00000, 0x80000000,
+        0x00000001, 0x7F800000, 0xFF800000, 0xBF800000,
+    ])
+    let want: Simd[u32, 8] = simd.from([
+        0xBF800000, 0x3F800000, 0x40000000, 0x7FC00000,
+        0x80000000, 0x00000001, 0x7F800000, 0xFF800000,
+    ])
+    let v: Simd[f32, 8] = simd.from_bits(words)
+    let h = task.spawn(tasks, bytes 65536, v, rotate_task)
+    match task.join(take h) {
+        Ok(out) => simd.bitmask(simd.eq(simd.to_bits(out), want)) == 255,
+        Error(Cancelled(take c)) => { let _ = take c; false }
+        Error(Failed(take c)) => { let _ = take c; false }
+    }
+}
+"#;
+    let (module, functions) = hirsel_core_program_tests::SourceProgram::lower(task_source, None);
+    let f = functions["spawned_vector"];
+    let expected = eval::run(&module, f, &[0], 1_000_000);
+    assert_eq!(expected.outcome, Outcome::Returned(vec![1]));
+    for optimize in [false, true] {
+        execute(&module, &[(f, vec![0])], optimize);
     }
 }
 
