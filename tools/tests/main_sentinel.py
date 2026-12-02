@@ -10,9 +10,12 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import json
 from pathlib import Path
+import sys
 import subprocess
 import tempfile
+from textwrap import dedent
 import unittest
+from unittest.mock import patch
 
 loader = SourceFileLoader('main_sentinel', str(Path(__file__).resolve().parents[1] / 'main-sentinel'))
 entry = module_from_spec(spec_from_loader(loader.name, loader))
@@ -22,7 +25,7 @@ loader.exec_module(entry)
 class Tree(entry.Checkout):
     builds = 0
 
-    def build(self, prepared, targets=None):
+    def build(self, prepared, targets=None, distribute=None):
         self.builds += 1
         names = ('canary',) if targets == [entry.CANARY] else ('lib', 'other')
         broken = [name for name in names if 'BROKEN' in (self.root / name).read_text()]
@@ -42,9 +45,9 @@ class Unit:
         self.runs.append((sha, full, token))
 
 
-class Cycle(unittest.TestCase):
+class ScratchOrigin(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory()
+        scratch = tempfile.TemporaryDirectory(dir='/tmp')
         self.addCleanup(scratch.cleanup)
         self.top = Path(scratch.name)
         self.origin, self.author, self.share = self.top / 'origin.git', self.top / 'author', self.top / 'share'
@@ -110,6 +113,8 @@ class Cycle(unittest.TestCase):
         path = self.share / 'alerts.log'
         return [json.loads(line)['kind'] for line in path.read_text().splitlines()] if path.exists() else []
 
+
+class Cycle(ScratchOrigin):
     def test_a_break_after_an_observed_green_is_reverted_once_and_its_neighbours_stay(self):
         self.assertEqual(self.tick()['state'], 'green')
         for index in range(3):
@@ -249,8 +254,8 @@ class Cycle(unittest.TestCase):
         self.assertEqual((self.main(), self.alerts()), (repair, ['canary-hidden']))
 
 
-class Aggregate(unittest.TestCase):
-    """The aggregate a cycle builds after the toolchain, from Buck2's census of rule kinds."""
+class Aggregate(ScratchOrigin):
+    """The builds a cycle derives from Buck2's census of rule kinds."""
 
     # Kinds as `buck2 uquery --output-attribute buck.type '//... - //third-party/...'` gave them at
     # 87179b97. The hirsel-core-driver E0599 of 88129cae was red in the feature variant and in the
@@ -259,6 +264,8 @@ class Aggregate(unittest.TestCase):
         'root//:hirsel-toolchain': 'hirsel_toolchain_bundle',
         'root//:hirsel-toolchain-dist': 'hirsel_toolchain_bundle',
         'root//:hirsel-toolchain-base': '_toolchain_base',
+        'root//:hirsel-toolchain-dist-base': '_toolchain_base',
+        'root//:std-release-aarch64-apple-darwin': '_std_release',
         'root//:toolchain-packages': 'hirsel_toolchain_packages',
         'root//:toolchain-package-certs': '_toolchain_package',
         'root//:apple-check': 'filegroup',
@@ -275,26 +282,88 @@ class Aggregate(unittest.TestCase):
     }
 
     def test_every_first_party_rust_variant_and_every_shipped_or_gating_target_is_in_it(self):
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        root = Path(scratch.name)
-        buck2 = root / '.buck2/bin/buck2'
-        buck2.parent.mkdir(parents=True)
-        buck2.write_text(f'#!/bin/sh\ncat <<\'EOF\'\n{json.dumps({name: {'buck.type': kind} for name, kind in self.CENSUS.items()})}\nEOF\n')
-        buck2.chmod(0o755)
-        self.assertEqual(sorted(entry.Checkout(root, root / 'tmp').aggregate()), [
+        self.tree = entry.Checkout(self.tree.root, self.tree.scratch)
+        with patch.object(entry, 'REPOSITORY', self.tree.root):
+            secondary = entry.canary_checkout(self.share, self.canary_tree.scratch)
+        unit = entry.CanaryUnit(self.share)
+        self.sentinel = entry.Sentinel(self.tree, self.share, land=self.land, journal=self.journal.append, canary=unit)
+        infra = self.share / 'dist-infra'
+        builds = self.share / 'builds'
+        dist = {'//:hirsel-toolchain-base', '//:hirsel-toolchain-dist', '//:hirsel-toolchain-dist-base'}
+        for checkout in (self.tree, secondary):
+            buck2 = checkout.root / '.buck2/bin/buck2'
+            buck2.parent.mkdir(parents=True)
+            census = {name: {'buck.type': kind} for name, kind in self.CENSUS.items()}
+            buck2.write_text(f'#!{sys.executable}\n' + dedent(f"""\
+                import json
+                from pathlib import Path
+                import sys
+
+                if sys.argv[1] == 'uquery':
+                    print({json.dumps(census)!r})
+                    sys.exit(0)
+                assert sys.argv[1] == 'build'
+                targets = Path(sys.argv[-1][1:]).read_text().splitlines()
+                with Path({str(builds)!r}).open('a') as log:
+                    log.write(json.dumps([Path.cwd().name, targets]) + '\\n')
+                if '//:hirsel-toolchain-dist' in targets:
+                    infra = Path({str(infra)!r}).exists()
+                    if infra or Path('broken-dist').exists():
+                        report = Path(sys.argv[sys.argv.index('--build-report') + 1])
+                        report.write_text(json.dumps({{'error_category': 'USER', 'results': {{
+                            'root//:hirsel-toolchain-dist': {{'success': 'FAIL'}}}}}}))
+                        print('Action failed: dist')
+                        if infra:
+                            print('Remote Execution Error')
+                        sys.exit(3)
+                """))
+            buck2.chmod(0o755)
+        with patch.object(entry, 'CANARY_SCRATCH', secondary.scratch), \
+                patch.object(entry.Checkout, 'stale', return_value=False), \
+                patch.object(entry.Checkout, 'prepare', return_value=None), \
+                patch.object(unit, 'start', return_value=None):
+            self.assertEqual(self.tick()['state'], 'green')
+            self.assert_census_builds(builds, dist, secondary)
+
+            next_head = self.commit('edit', notes='edit\n')
+            infra.touch()
+            state = self.tick()
+            self.assertEqual((state['sha'], state['state'], state['last_green_sha'], state['first_red_sha']),
+                             (next_head, 'unknown', self.base, None))
+            self.assertEqual(state['errors'], ['Action failed: dist', 'Remote Execution Error'])
+            infra.unlink()
+            state = self.tick()
+            self.assertEqual((state['state'], state['last_green_sha']), ('green', next_head), state)
+
+            self.commit('before break', notes='before\n')
+            offender = self.commit('break dist', **{'broken-dist': ''})
+            head = self.commit('after break', notes='after\n')
+            state = self.settle()
+            self.assertEqual((state['sha'], state['state'], state['first_red_sha'], state['errors']),
+                             (head, 'red', offender, ['Action failed: dist']))
+            self.assertIn(f'This reverts commit {offender}', self.git('log', '-1', '--format=%B', self.main()))
+
+    def assert_census_builds(self, builds, dist, secondary):
+        calls = [json.loads(line) for line in builds.read_text().splitlines()]
+        targets = {target for _, group in calls for target in group}
+        self.assertEqual(targets, {
             '//:apple-check-aarch64-apple-darwin',
             '//:core-driver-runtime-pic',
             '//:hirsel-core-driver-features-1c406dea5077[check]',
             '//:hirsel-core-driver-unittest-harness[check]',
             '//:hirsel-core-driver[check]',
             '//:hirsel-core-rt-standalone[check]',
+            '//:hirsel-toolchain',
             '//:hirsel-toolchain-base',
             '//:hirsel-toolchain-dist',
+            '//:hirsel-toolchain-dist-base',
             '//:toolchain-package-certs',
             '//:toolchain-packages',
             '//tools/toolchain-dist/link-probe:probe[check]',
-        ])
+        })
+        self.assertEqual(calls[0], [self.tree.root.name, ['//:hirsel-toolchain']])
+        self.assertEqual({target for root, group in calls if root == secondary.root.name for target in group}, dist)
+        self.assertTrue(dist.isdisjoint(target for root, group in calls if root == self.tree.root.name for target in group))
 
 
 if __name__ == '__main__':
