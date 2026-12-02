@@ -44,3 +44,76 @@ pub fn store_erase(mut client: s3.Client, op_ms: u64) -> Result[(), Error] waits
     }
     Ok(())
 }
+
+// Install the removal ORIGIN before waiting for implicated streams to release their
+// Held rows and pins. The signed order and the single eraser are the controller's.
+pub fn prepare_erase(mut client: s3.Client, r: Random, id: Option[StoreId], auth: ClaimAuth,
+    op_ms: u64) -> Result[(), Error] waits {
+    let _ = erase_head(mut client, Some(r), id, auth, op_ms)?
+    Ok(())
+}
+
+// The controller has authorized final erase after all stream and genesis fences.
+// Read the head again on this delivery. Only the exact installed removal ORIGIN
+// or an absent head permits deletion. A superseding claim leaves every object intact.
+pub fn finish_erase(mut client: s3.Client, id: Option[StoreId], auth: ClaimAuth, op_ms: u64) ->
+    Result[(), Error] waits {
+    if erase_head(mut client, None, id, auth, op_ms)? {
+        return store_erase(mut client, op_ms)
+    }
+    if erase_store_objects(mut client, op_ms)? {
+        return Error(Remote(Precondition))
+    }
+    Ok(())
+}
+
+fn erase_head(mut client: s3.Client, install: Option[Random], id: Option[StoreId], auth: ClaimAuth,
+    op_ms: u64) -> Result[bool, Error] waits {
+    if auth.expect_progress != None || auth.class != Permit || list.len(auth.attempt) != 16 ||
+        (auth.expect == None) != (id == None) {
+        return Error(Missing("removal permit"))
+    }
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let tag = match history.history_fetch_head(mut client, mut raw, deadline) {
+        Ok(take tag) => take tag,
+        Error(NotFound) => return Ok(false),
+        Error(take problem) => return Error(Remote(take problem)),
+    }
+    let (capture, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?
+    failure_result_from_rep(
+        manifest.check_expected_store(optional_store_key_to_rep(id), capture.head.store))?
+    failure_result_from_rep(history.history_check_namespace(capture, client))?
+    let Some(pair) = view auth.expect else {
+        return Error(history_superseded_head(capture.head)?)
+    }
+    if pair.epoch == 0 || list.len(pair.holder) != 16 {
+        return Error(Missing("removal predecessor"))
+    }
+    if !history_claim_matches_pair(pair, capture.head.pair) {
+        let v = history_head_view(capture.head)?
+        if let Some(o) = v.origin {
+            if Some(v.claim.epoch) == int.checked_add(pair.epoch, 1u64) && o.epoch ==
+                v.claim.epoch && o.class == Permit && o.attempt == auth.attempt {
+                return Ok(true)
+            }
+        }
+        return Error(history_superseded_head(capture.head)?)
+    }
+    let Some(r) = install else {
+        return Error(history_superseded_head(capture.head)?)
+    }
+    let holder = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
+    let candidate = history_claim_head(capture.head, store_key_from_rep(holder), auth)?
+    let authority_end = failure_result_from_rep(history.history_authority_end(raw))?
+    let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let prepared = failure_result_from_rep(history.prepare_register_head(mut body, candidate,
+        list.slice(raw, 240, authority_end), None))?
+    match history.write_prepared_register(mut client, Match(tag), take prepared, mut body, mut raw,
+        deadline) {
+        RegisterClaimApplied(_) => Ok(true),
+        RegisterClaimConflict => Error(Lost),
+        RegisterClaimUndecided => Error(Undecided),
+        RegisterClaimRefused(take e) => Error(Remote(take e)),
+    }
+}

@@ -811,3 +811,111 @@ fn store_erase_keeps_head_until_data_is_gone(c: Clock, tasks: Tasks) -> Result[(
     }
     Ok(())
 }
+
+@test
+fn fleet_erase_requires_its_current_permit(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let mut spec = s3.bucket.spec(9198u64)
+    // Keep the installed removal head visible for the next delivery.
+    list.push(mut spec.holds, s3.sim.Hold(method: "DELETE", key: "pA/marker", from: 1u64,
+        count: 1u64, until: At(0u64), then: DenyAccess))
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let pair = permit_store(sim, tasks, r)?
+    let mut client = stream_service_client(sim, tasks, 77, "pA/", "us-east-1")?
+    let observed = head_view(mut client, None, DF_OP_MS)?
+    let absent = ClaimAuth(expect: None, expect_progress: None, attempt: claim_law_attempt(0x71),
+        class: Permit)
+    if let Error(Superseded(..)) = prepare_erase(mut client, r, None, absent, DF_OP_MS) {} else {
+        fail("unbound permit erased a bound Store")
+    }
+    let conditioned = ClaimAuth(expect: Some(clone(pair)), expect_progress: Some(0),
+        attempt: claim_law_attempt(0x75), class: Permit)
+    if let Error(Missing(_)) = prepare_erase(mut client, r, Some(observed.store), conditioned,
+        DF_OP_MS) {} else {
+        fail("whole-Place removal accepted a progress-conditioned permit")
+    }
+    let mut wrong: Claim = clone(pair)
+    wrong.holder = claim_law_attempt(0x3c)
+    let stale = ClaimAuth(expect: Some(wrong), expect_progress: None,
+        attempt: claim_law_attempt(0x72), class: Permit)
+    if let Error(Superseded(..)) = prepare_erase(mut client, r, Some(observed.store), stale,
+        DF_OP_MS) {} else {
+        fail("stale removal permit claimed or erased data")
+    }
+    arch_law_put_garbage(mut client, "marker", 42u8, 8u64, DF_OP_MS)?
+    let order = ClaimAuth(expect: Some(clone(pair)), expect_progress: None,
+        attempt: claim_law_attempt(0x73), class: Permit)
+    if let Error(Superseded(..)) = finish_erase(mut client, Some(observed.store), order,
+        DF_OP_MS) {} else {
+        fail("final erase ran before the removal head was installed")
+    }
+    prepare_erase(mut client, r, Some(observed.store), order, DF_OP_MS)?
+    let held = head_view(mut client, Some(observed.store), DF_OP_MS)?
+    let Some(origin) = view held.origin else {
+        fail("removed data without a head claim")
+    }
+    if origin.class != Permit || origin.attempt != order.attempt || held.claim.epoch != pair.epoch +
+        1 {
+        fail("eraser did not claim the expected predecessor")
+    }
+    if let Ok(()) = finish_erase(mut client, Some(observed.store), order, DF_OP_MS) {
+        fail("eraser claimed completion while data remained")
+    }
+    prepare_erase(mut client, r, Some(observed.store), order, DF_OP_MS)?
+    finish_erase(mut client, Some(observed.store), order, DF_OP_MS)?
+    let _ = take client
+    let report = s3.bucket.finish(take sim)
+    if map.contains(report.objects, "pA/head") || map.contains(report.objects, "pA/marker") {
+        fail("retry did not complete the permitted erase")
+    }
+    Ok(())
+}
+
+@test
+fn fleet_removal_head_releases_offline_stream_hold(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(9193))
+    let ran = removal_stream_returns(sim, tasks, r)
+    let report = s3.bucket.finish(take sim)
+    ran?
+    let rows = stream_unhold_reg_rows(report, stream_service_key(string.from("reg")))?
+    if list.len(rows) != 0 {
+        fail("the returning stream did not clear its durable Held row")
+    }
+    if !map.contains(report.objects, "pX/head") {
+        fail("the removal head disappeared before final erase authorization")
+    }
+    Ok(())
+}
+
+fn removal_stream_returns(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
+    stream_gc_make_place(sim, tasks, r, 80, string.from("pX/"))?
+    let mut service = stream_janitor_service(sim, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
+    let mut place = stream_janitor_open_attached(sim, tasks, r, mut service, 82, string.from(
+        "pX/"))?
+    bucket_law_commit(mut place, 1)?
+    let pair = claim_of(place)?
+    let id = place.store
+    let _ = take place
+    close_journal_service(take service)?
+    stream_unhold_raw_hold(sim, tasks, 83, id, pair.epoch, StoreId(hi: 99, lo: 1))?
+    let mut client = stream_service_client(sim, tasks, 84, "pX/", "us-east-1")?
+    let order = ClaimAuth(expect: Some(clone(pair)), expect_progress: None,
+        attempt: claim_law_attempt(0x74), class: Permit)
+    prepare_erase(mut client, r, Some(id), order, JANITOR_OP_MS)?
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let _ = history.history_fetch_head(mut client, mut raw,
+        s3.deadline_after_ms(client, JANITOR_OP_MS)) ?=> Remote
+    let (observed, attach) = failure_result_from_rep(history.history_decode_head_attach(raw))?
+    if Some(observed.head.pair.epoch) != int.checked_add(pair.epoch, 1u64) {
+        fail("removal left a live stream or installed the wrong epoch")
+    }
+    if let Some(_) = attach {
+        fail("the removal head retained ATTACH")
+    }
+    let mut returned = stream_janitor_service(sim, tasks, r, 85, stream_law_sid(), 3, 8, 86400)?
+    journal_resolve_prefix(mut returned, id, "pX/")?
+    std.clock.sleep_ns(sim.time, JANITOR_IDLE_MS * 4 * 1000000)
+    close_journal_service(take returned)
+}

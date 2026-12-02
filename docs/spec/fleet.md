@@ -1358,17 +1358,26 @@ the Fleet signed for that purpose.
   starts the helper `store_erase` (package `store`, installed as
   `libexec/hirsel/store_erase`) as an Execution with the seat's rights, a clock and
   nothing else. The catalog host and the launcher hold no S3 client.
-  1. The eraser reads the head. With no head it lists the prefix, erases what the list
-     names, and reports done.
+  1. The eraser reads the head. A definite absence permits a standalone removal to
+     proceed to prefix cleanup after the controller authorizes the final erase. A
+     missing head cannot prove that a stream has cleared its pin.
   2. It writes the claim's `ORIGIN` frame on the head by conditional PUT, as a
      destination's open does. A head that refuses the claim `Superseded` ends the eraser
      with that answer and nothing is erased. A head at the pair this claim installed is
-     the eraser's own (a rerun). The eraser reads no other object of the Store.
-  3. It lists the prefix and erases every object but the head, repeating until a list
+     the eraser's own (a rerun). The new head is detached and has the predecessor's
+     epoch plus one. The controller durably retains the implicated stream inventory
+     across this write and restart. The detached head stays readable during cleanup. Each implicated stream
+     must acknowledge that it durably cleared its `Held` row and pin, or its host must
+     be evicted. A returning stream can observe that head and apply `ClearEpoch`
+     (STORE-SPEC §12.11). A 404, a disconnected host, or an incomplete inventory of
+     implicated streams keeps final erase closed.
+  3. Once all implicated streams have cleared or been evicted, the controller authorizes
+     the single eraser to finish. It verifies its installed removal head again. It
+     lists the prefix and erases every object but the head, repeating until a list
      names the head alone. It erases the head last, then lists once more and erases what
      that names.
   Any failure ends the eraser with nothing reported.
-- **Why this is safe.** No object is erased before the eraser's claim is the head, so the
+- **Why this is safe.** For a bound Place, the eraser must first install its claim on the head, so the
   previous holder, wherever it runs, is `Deposed` before its Store loses a byte, and a
   removal claim that lost the head to a later claim erases nothing. A deposed holder's
   head write carries `If-Match` and fails on an absent head, so it cannot bring the Store
@@ -1381,8 +1390,11 @@ the Fleet signed for that purpose.
   answered as `StoreKept(name)`: the host deletes the group's rows and owes nothing more.
   With no answer the host asks again at every start (RUNNER-SPEC §14.5), and the rerun
   presents the same claim. The controller settles removal as it settles a move, from the
-  head: an absent head under a `Removing` row commits `Removed` once any outstanding
-  genesis authority has been fenced as above. A head at another pair
+  head. The eraser's designated node, incarnation and removal generation must match
+  the durable final erase order. Settlement requires a definite absent-head read after
+  the genesis and stream barriers. Unbound genesis also requires the catalog's
+  domain-separated `RemoveReceipt`. A timeout, malformed response or access denial
+  leaves the removal pending. A head at another pair
   than removal's means the order did not land, and the controller issues removal's permit
   again over that pair.
 - **A host alone never erases a seat.** Retiring a seated group on its host with disposal

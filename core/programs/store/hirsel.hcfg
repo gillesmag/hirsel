@@ -558,6 +558,7 @@ pkg_v1.Package(
             ("store@1/store/bucket_stream_404_cases", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_pin_limit", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_orphan_hold_no_head_task", TestRun(root_limit: Some(402653184))),
+            ("store@1/store/fleet_removal_head_releases_offline_stream_hold", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_claim_auth_permit_delivered_twice", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_claim_auth_deposed_standalone_meets_attached", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_claim_auth_janitor_cleanup_done", TestRun(root_limit: Some(402653184))),
