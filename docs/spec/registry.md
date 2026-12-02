@@ -251,8 +251,8 @@ The scope's spelling selects its channels. There is no reserved list.
   evidence**, and the client reports the warning `login-key-proof`.
 
 **Forge profiles are data.** A forge profile row is operator configuration with the fields
-`host`, `kind`, `api_base`, `keys_url`, `user_api`, `org_api`, `description_field`, an `oidc`
-that is null or `{issuer, max_token_s}`, and an optional read credential. `kind` is one of
+`host`, `kind`, `api_base`, an `oidc` that is null or `{issuer, max_token_s}`, an optional read
+credential, and, for `sourcehut` and `bitbucket` only, `description_field`. `kind` is one of
 `github`, `gitlab`, `forgejo` (which also covers Gitea), `sourcehut` or `bitbucket`, and fixes
 the URL shapes and JSON field names in one exhaustive match. The account record classifies
 TENANT as a user or an organization or group and supplies its numeric ID.
