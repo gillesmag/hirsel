@@ -389,6 +389,12 @@ scope overrides `[scope,releases,bytes_day,bytes_total,frame]`. Each limit there
 string or null to inherit the scope's default. Subject and global genesis limits apply across
 scopes. Changing a quota changes admission policy without altering log entries or clients.
 
+Replay coalesces charges with the same principal and second. Admission expires buckets
+strictly older than the rolling window and checks the remaining totals. A release at the
+oldest included second still counts. Lifetime scope bytes include every committed release,
+including expired buckets. If the admission clock is behind the relevant quota watermark,
+the writer returns temporary unavailability until it can evaluate an exact window.
+
 Quota admission uses the committed parent and the scope bind that the batch would log. A change
 to either requires readmission. A quota refusal writes nothing. Private objects from a previously
 admitted attempt may already exist if that attempt lost a race. A refusal returns
@@ -545,6 +551,14 @@ one line. The CR in CRLF belongs to the terminator. A trailing line feed adds no
 line. All three operations use the source worker's confinement and preserve its typed
 resource and availability refusals.
 
+The `source` tool accepts a release root and an optional `path`. With a path it
+returns that file's text. Without a path it returns `files`, the total member count
+and a `next` ordinal, or null at the end. Pass that ordinal as `first` to continue.
+The Directory projects member metadata during replay of the verified release logs.
+Inventory reads use that projection, including for historical releases. An archive that
+exceeds the compiler inventory limits returns an explicit refusal. Both operations
+check the release status and pass the final signed status fence.
+
 The discovery tools share their arguments and results across MCP, HTTP
 (`POST /v1/discovery/<tool>`) and the read-only command (`--json <tool> <object>`).
 `code_search` finds matching physical lines of current releases and returns pinned
@@ -560,7 +574,9 @@ roots, floor versions and declared or toolchain ceilings. `dependents` lists
 each active dependent identity once with its highest qualifying version. Continuations
 bind the query to its target and the verified release and status heads. Release search
 accepts either `depends_on` for an exact tested root or `depends_on_identity` across
-versions. Its `authority` filter requires a reached kind.
+versions. Its `authority` filter requires a reached kind. Searches without text
+can seek the indexed lifecycle, authority facet and scope prefix before applying
+the remaining filters.
 
 **Directory scope pages.** `/s/<scope>` shows a scope's genesis proof (`channel`, the matched
 key `list` and the forge `account`), its current grant set with each grant's role, kind,
@@ -569,6 +585,11 @@ are all `ml-dsa-65` keys, and warns when the proof matched only a login key list
 `/s/<scope>/feed.atom` is an Atom feed (RFC 4287) of the same releases in log order. `/enroll`
 teaches the enrollment sessions and `/policy` states the abuse, takedown and appeal process.
 The `scope`, `flags` and `guide` discovery tools return the data each page renders.
+
+Scope and Atom rendering reverse-scan a Store projection keyed by scope and release
+leaf index, stopping after the newest 100 rows. The flags seek a predecessor by
+version precedence and read the scope's dependent totals from the projected graph.
+The final signed status fence covers these responses.
 
 **Anomaly flags.** A release page's authority card shows its scope's proof channel and these
 flags. They are display only and never refuse a release:
