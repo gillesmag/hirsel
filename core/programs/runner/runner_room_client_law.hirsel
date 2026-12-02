@@ -832,6 +832,82 @@ fn room_round_visits_one_room() -> Result[(), u64] {
     Ok(())
 }
 
+// A room's work reads its own members, watchers and waiters, whatever else the Place holds.
+// Room A has a Join member and a watcher; 300 other sessions each hold a room of their own,
+// made after A. Then A's member sets a state and sends to the room, the watcher leaves, the
+// member leaves and A is freed, and the last room's member sets a state. A round visits the
+// desk its event names and the desks told of its change, here at most A's member and
+// watcher: at most 3T desks in T rounds. A round finds its event's roster and a visit its
+// desk's roster by one key each: at most T + visits keys. A relay that reads every session
+// for watchers or waiters visits 302 desks in one round; one that frees a roster by
+// shifting the rest compares 301 keys to find the last room.
+@test
+fn room_work_reads_only_its_room() -> Result[(), u64] {
+    let others = 300u64
+    let sessions = others + 2u64
+    let mut relay = room_relay_state(provide.random(0u64), 4194304u64, sessions)
+    let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
+    // One small message block and buffer per owner keeps 302 owners inside the law's memory.
+    let policy = result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(1u64),
+        room_ring_bytes: None)))
+    let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(sessions *
+        policy.relay_tokens)
+    let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(sessions)
+    let mut members: List[RoomOwner] = list.with_capacity(sessions)
+    for i in 0u64 .. sessions {
+        let mut member = result.unwrap(room_owner(RoomLink(policy, relay: channel.sender(to),
+            round_read: latest.handle(rounds), max_message: 64u64, live_limit: 4096u64,
+            hooks: room_hooks), RoomSession(low: i + 1u64, high: 0u64), wire_port(channel.sender(
+            owner))))
+        let mut named: Bytes = list.new()
+        let grant: Grant = if i == 1u64 {
+            Watch
+        } else {
+            Join
+        }
+        if i < 2u64 {
+            list.push(mut named, 0xffu8)
+            list.push(mut named, 0xffu8)
+        } else {
+            list.push(mut named, int.truncate(i))
+            list.push(mut named, int.truncate(i >> 8u64))
+        }
+        room_law_join(mut relay, rounds, mut member, inbox, (take named, 64u32), (2u32, 4096u64,
+            grant))
+        list.push(mut members, take member)
+    }
+    // Every member reads its image, and one state settles what the joins left queued.
+    for i in 0u64 .. sessions {
+        credit_law_settle(mut relay, rounds, mut members[i])
+    }
+    room_owner_set(mut members[2u64], 0u32, Some(b"settle")) ?=> |_| 7u64
+    let _ = visits_law_run(mut relay, rounds, inbox, mut members)
+    let before = relay.visits
+    let keys = relay.compared
+    room_owner_set(mut members[0u64], 0u32, Some(b"in A")) ?=> |_| 1u64
+    room_owner_send(mut members[0u64], Some(0u32), None, b"to A") ?=> |_| 2u64
+    let (spoke, _) = visits_law_run(mut relay, rounds, inbox, mut members)
+    room_owner_leave(mut members[1u64], 0u32)
+    let (watcher_left, _) = visits_law_run(mut relay, rounds, inbox, mut members)
+    room_owner_leave(mut members[0u64], 0u32)
+    let (member_left, _) = visits_law_run(mut relay, rounds, inbox, mut members)
+    room_owner_set(mut members[sessions - 1u64], 0u32, Some(b"last room")) ?=> |_| 3u64
+    let (last, _) = visits_law_run(mut relay, rounds, inbox, mut members)
+    let turns = spoke + watcher_left + member_left + last
+    let visits = relay.visits - before
+    if visits > 3u64 * turns {
+        return Error(4u64)
+    }
+    if relay.compared - keys > turns + visits {
+        return Error(5u64)
+    }
+    // A is freed, and the 300 rooms stay.
+    if list.len(relay.rooms) != others {
+        return Error(6u64)
+    }
+    Ok(())
+}
+
 @test
 fn independent_room_sender_progress() -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 4u64)

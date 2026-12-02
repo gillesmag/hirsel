@@ -385,7 +385,7 @@ fn reconcile_room_senders(mut relay: RoomRelay, rounds: Latest[RoundAt], id: Roo
     position: u8) -> Option[u64] {
     let (found, held, cost) = {
         let member = room_desk_slot(relay, id, position)?
-        let (found, cost) = find_room(relay.rooms, member.key, member.roster_hint)
+        let (found, cost) = find_room(relay, member.key)
         (found, member.roster_slot, cost)
     }
     relay.compared += cost
@@ -451,9 +451,6 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
                 return
             }
             let mut seat = take parked
-            if let Some(index) = room_index {
-                seat.roster_hint = index
-            }
             apply_room_part(mut seat, result, selected)
             let _ = list.set(mut desk.seats, current, Some(take seat))
         })

@@ -399,9 +399,8 @@ fn room_due_bytes(owners: u64) -> u64 {
 }
 
 fn room_relay_fixed_bytes(owners: u64, policy: RoomPolicy) -> u64 {
-    room_relay_charge(owners, policy) + option.unwrap(charge.seq(bytes[RoomSession], owners)) +
-        option.unwrap(charge.map(bytes[RoomSession], bytes[Box[RoomDesk]], owners)) +
-        room_due_bytes(owners) + 4096u64
+    room_relay_charge(owners, policy) + option.unwrap(charge.map(bytes[RoomSession], bytes[Box[
+        RoomDesk]], owners)) + room_due_bytes(owners) + 4096u64
 }
 
 /// Relay grant for `rooms` rosters with the same registered seat and argument bounds, sized
