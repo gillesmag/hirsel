@@ -68,8 +68,10 @@ pub type Settings: send {
     shards: Option[ShardSettings],
     /// Required storage authority for session Places, DiskBacking or BucketBacking.
     backing: Option[PlaceBacking],
-    /// Required bytes partitioned among the host's Place shards. Each Place and transport must fit one share.
+    /// Required bytes partitioned among the host's Place shards. Each Place must fit one share.
     place_bytes: Option[u64],
+    /// Required bytes partitioned among the host's shards for their live Places' Fronts, beside `host.place_bytes`. Each share must fund one Front at `host.sessions`, and each start's Front must fit its shard's room.
+    front_bytes: Option[u64],
     /// Required positive helper count. The host funds the control reservation of every helper.
     units: Option[u64],
     /// Required positive wire session count per Place. Each Place funds its transport before starting.
@@ -82,6 +84,7 @@ pub type Settings: send {
 type Partition: send {
     shard: ShardPolicy,
     place_bytes: u64,
+    front_bytes: u64,
     units: u64,
     sessions: u64,
     backing: PlaceBacking,
@@ -991,7 +994,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         tasks: tasks, clock: clock, random: random, net: net, telemetry: telemetry,
         watch: take watch) = take config
     let Partition(backing: take backing, journal: take journal_plan, host: host_policy,
-        shard: shard_settings, place_bytes: place_bytes, units: units, sessions: sessions) =
+        shard: shard_settings, place_bytes: place_bytes, units: units, sessions: sessions, ..) =
         take partition
     let max_places = platform.max_places_of(host_policy)
     let (opened_host, listed_sessions, hello) = match open_host(tasks, root, clock, random, options,

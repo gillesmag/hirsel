@@ -692,7 +692,13 @@ Platform binds this `PlaceBacking` when opening an in-process host. Required sto
 
 ## `host.place_bytes`
 
-Platform binds this `u64` when opening an in-process host. Required bytes partitioned among the host's Place shards. Each Place and transport must fit one share. Omission refuses with `host.place_bytes`.
+Platform binds this `u64` when opening an in-process host. Required bytes partitioned among the host's Place shards. Each Place must fit one share. Omission refuses with `host.place_bytes`.
+
+<a id="host-front-bytes"></a>
+
+## `host.front_bytes`
+
+Platform binds this `u64` when opening an in-process host. Required bytes partitioned among the host's shards for their live Places' Fronts, beside `host.place_bytes`. Each share must fund one Front at `host.sessions`, and each start's Front must fit its shard's room. Omission refuses with `host.front_bytes`.
 
 <a id="host-units"></a>
 

@@ -174,8 +174,8 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
     // fixture MiB outside the head.
     let plan = result.unwrap(store.planned(runner.backing_kind(config.backing), 81 * 1048576u64,
         config.sizes))
-    let allowance = result.unwrap(runner.operate_bytes(config)) + 2 * 1048576u64 +
-        store.planned_bytes(plan)
+    let allowance = result.unwrap(runner.operate_bytes(config)) + result.unwrap(runner.front_bytes(
+        config)) + 2 * 1048576u64 + store.planned_bytes(plan)
     let fixture = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(
         status), watch: take watch)
     let running = task.spawn(tasks, bytes allowance, take fixture, deadline_place)

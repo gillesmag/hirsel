@@ -167,8 +167,28 @@ fn room_serving_bytes(c: WireConfig, owners: u64, rooms: RoomPlan, bind_term: u6
     Ok(wires)
 }
 
-/// What operate's tasks take from the task that runs it, beside that task's keep. It
-/// registers `p`'s place to read the sizes and keeps nothing of it.
+/// The grant of `p`'s Front: the Unit that serves its sockets and its Wire and app routes,
+/// and the Place's end of their one link. Operate starts the Front from the task that runs
+/// it, so that task's limit funds this beside operate_bytes and the keep.
+pub fn front_bytes[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
+    Result[u64, StartError] {
+    let app_sockets = match p.http {
+        Some(part) => part.http.sockets_max,
+        None => 0u64,
+    }
+    front_grant_bytes(p.max_sessions, app_sockets, p.session.socket.max_frame)
+}
+
+/// The Front grant for `sessions` Wire sessions and `app_sockets` app router sockets whose
+/// sockets carry frames up to `max_frame`.
+pub fn front_grant_bytes(sessions: u64, app_sockets: u64, max_frame: u64) -> Result[u64,
+    StartError] {
+    Ok(place_front_bytes(sessions, app_sockets, max_frame) ?=> hosting_shortage)
+}
+
+/// What operate's tasks take from the task that runs it, beside that task's keep and
+/// the Front's grant (front_bytes). It registers `p`'s place to read the sizes and keeps
+/// nothing of it.
 pub fn operate_bytes[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
     Result[u64, StartError] {
     shaped_bytes(shape_of(placed(p.place, launch_n_place(p))), operator.defaults(), p)
@@ -231,10 +251,7 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceCo
     let serving = room_serving_bytes(wire_config, p.max_sessions, rooms, wire_owner_bind_bytes(
         p.wire), listen_sockets(p.listen))?
     let tasks = add_place_bytes(funded_head, serving)?
-    let wired = add_place_bytes(tasks, wire_front_bytes(p.max_sessions,
-        wire_config.socket.max_frame)?)?
-    let local = add_place_bytes(wired, place_http_bytes(p.http, p.max_sessions,
-        wire_config.socket.max_frame)?)?
+    let local = add_place_bytes(tasks, place_http_server_bytes(p.http)?)?
     let hosted = add_place_bytes(local, host_control_bytes(n_place, !none(p.startup))?)?
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
 }
@@ -287,12 +304,13 @@ fn minimum_host_grant[G: send, H: shareable + inert + send, S: send](p: PlaceCon
     Ok(order.max(nominal, add_place_bytes(used, head) ?=> hosting_shortage))
 }
 
-/// The hosting task's grant for operate, including its registration and the Store's minimum
-/// writer share. The spawner pays the task record separately under MEM-19.
+/// The hosting task's grant for operate, including its registration, the Front's grant and
+/// the Store's minimum writer share. The spawner pays the task record separately under MEM-19.
 pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
     Result[u64, StartError] waits {
     let keep = add_place_bytes(PLACE_KEEP, launch_n_place(p)) ?=> hosting_shortage
-    let reserved = add_place_bytes(operate_bytes(p)?, keep) ?=> hosting_shortage
+    let operating = add_place_bytes(operate_bytes(p)?, front_bytes(p)?) ?=> hosting_shortage
+    let reserved = add_place_bytes(operating, keep) ?=> hosting_shortage
     let (kind, weak) = backing_reservation(p.backing)
     let base = add_place_bytes(reserved, weak) ?=> hosting_shortage
     Ok(add_place_bytes(base, minimum_store_share(p.backing, p.clock, kind,
@@ -316,8 +334,9 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](made: Shap
             return Error(Exceeds(short))
         }
     }
-    let overhead = operate_reservation(p, n_place, claims, rooms, wire_config,
+    let operating = operate_reservation(p, n_place, claims, rooms, wire_config,
         n_publisher) ?=> hosting_shortage
+    let overhead = add_place_bytes(operating, front_bytes(p)?) ?=> hosting_shortage
     let reserved = add_place_bytes(overhead, add_place_bytes(PLACE_KEEP,
         held) ?=> hosting_shortage) ?=> hosting_shortage
     let (_, limit) = current_byte_grant()

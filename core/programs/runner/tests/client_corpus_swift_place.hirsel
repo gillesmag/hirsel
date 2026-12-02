@@ -100,8 +100,12 @@ pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, task
             ingress_fixture.bind_grants()), triggers: None, idle: None, http: None, members: None)
         settings.session.n_relay = option.unwrap(room_relay_bytes(settings, 1u64, 2u32, 0u32,
             1024u64))
-        let allowance = match operate_bytes(settings) {
-            Ok(n) => n + SWIFT_CORPUS_BYTES + 67108864u64,
+        let operating = match operate_bytes(settings) {
+            Ok(n) => n,
+            Error(take issue) => fail(start_text(issue)),
+        }
+        let allowance = match front_bytes(settings) {
+            Ok(n) => operating + n + SWIFT_CORPUS_BYTES + 67108864u64,
             Error(take issue) => fail(start_text(issue)),
         }
         let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)

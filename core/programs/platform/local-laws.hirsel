@@ -38,10 +38,19 @@ fn local_test_credential(random: Random) -> Bytes {
 // In-process host laws (RUNNER-SPEC §14.9, ported from the directory's PD1 to PD4). Each
 // creates one session, `A`, over a disk store, so a second live child of it cannot open the
 // store: it is refused `Held`.
+// The law places declare the default reply bounds, so their sockets carry the frame those
+// bounds fit.
 fn local_wire() -> runner.WireConfig {
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
+    wire.socket.max_frame = runner.wire_socket_frame_floor()
     wire
+}
+
+// host.front_bytes for `places` live places at a time, each with `sessions` Wire sessions
+// over local_wire's frame.
+fn law_front_bytes(places: u64, sessions: u64) -> u64 {
+    places * result.unwrap(runner.front_grant_bytes(sessions, 0u64, local_wire().socket.max_frame))
 }
 
 fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Result[(),
@@ -119,8 +128,9 @@ fn start_local_with(dir: Dir, take dir_name: String, make: fn(take local.Supplie
     let (watch, changes): (Sender[local.Change], Receiver[local.Change]) = channel.new(16u64)
     let making: local.Factory[()] = local.factory(make)
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
-        place_bytes), units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
-        host: platform.settings(Some(1u64), Some(idle_ms)))
+        place_bytes), front_bytes: Some(law_front_bytes(1u64, 1u64)), units: Some(1u64),
+        sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(Some(1u64), Some(
+        idle_ms)))
     let config = local.Config(root: dir, options: take options, factory: take making, seed: (),
         tasks: tasks, clock: clock, random: random, net: net, telemetry: trace_sink, watch: Some(
         take watch))
@@ -798,12 +808,10 @@ fn budget_schema(mut declaration: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-// The place declares the default reply bounds: its sockets carry the frame they fit, and
-// its 2 MiB wire pool funds one call of the default call window.
+// The place's 2 MiB wire pool funds one call of the default call window.
 fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks: Tasks, n: Net,
     trace_sink: Telemetry) -> runner.PlaceConfig[(), (), ()] {
     let mut session = local_wire()
-    session.socket.max_frame = runner.wire_socket_frame_floor()
     session.n_pool = 2097152u64
     runner.PlaceConfig(startup: None, backing: take backing, sizes: store.default_settings(),
         selection: Reopen, place: code.describe(budget_place), n_place: 262144u64,
@@ -853,11 +861,12 @@ fn serve_fits(take config: runner.PlaceConfig[(), (), ()], tasks: Tasks) -> Resu
     }
 }
 
-// platform.serve registers its place in its own task, so it keeps the Template too. A
-// limit below operate's own bytes and the keep has no share: that is a hosting refusal.
+// platform.serve registers its place in its own task, so it keeps the Template too, and
+// starts the Front from that task. A limit below operate's own bytes, the Front grant and
+// the keep has no share: that is a hosting refusal.
 fn serve_share(take config: runner.PlaceConfig[(), (), ()]) -> Result[u64, runner.StartError] {
-    let held = int.saturating_add(int.saturating_add(runner.operate_bytes(config)?,
-        runner.PLACE_KEEP), config.n_place)
+    let operating = int.saturating_add(runner.operate_bytes(config)?, runner.front_bytes(config)?)
+    let held = int.saturating_add(int.saturating_add(operating, runner.PLACE_KEEP), config.n_place)
     let limit = runtime.root_limit()
     if held > limit {
         return Error(runner.hosting_shortage(Capacity(requested: held, available: limit)))
@@ -880,8 +889,8 @@ fn test_platform_serve_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net
     }
     serve_fits(serve_budget_config(runner.memory_backing(), c, r, tasks, n, trace_sink), tasks)?
     serve_fits(serve_budget_config(runner.temp_backing(d), c, r, tasks, n, trace_sink), tasks)?
-    // RUNNER-SPEC "Store sizes": the share is the root limit − operate_bytes − the keep
-    // (PLACE_KEEP and the Template's n_place), and Store's Shortage at that share is the
+    // RUNNER-SPEC "Store sizes": the share is the root limit − operate_bytes − the Front
+    // grant − the keep (PLACE_KEEP and the Template's n_place), and Store's Shortage at that share is the
     // refusal. An 8 MiB child leaves this config less than a Memory store's floor.
     let limited = serve_budget_config(runner.memory_backing(), c, r, tasks, n, trace_sink)
     let sizing = task.spawn(tasks, bytes 8388608u64, serve_budget_config(runner.memory_backing(), c,
@@ -928,8 +937,9 @@ pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let making: local.Factory[()] = local.factory(quick_place)
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
-        1048576u64), units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
-        host: platform.settings(Some(CREATES), Some(60000u64)))
+        1048576u64), front_bytes: Some(law_front_bytes(1u64, 1u64)), units: Some(1u64),
+        sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(Some(CREATES),
+        Some(60000u64)))
     let config = local.Config(root: dir, options: disk_options(), factory: take making, seed: (),
         tasks: tasks, clock: clock, random: random, net: net, telemetry: trace_sink, watch: None)
     let made = match local.local(local.doorway(), take settings, take config) {
@@ -966,8 +976,8 @@ pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random
     let listed = list.len(local.listing(door))
     let _ = local.stop(take made)
     let smaller = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
-        1048576u64), units: Some(1), sessions: Some(1), journal: Some(Standalone),
-        host: platform.settings(Some(CREATES - 1), None))
+        1048576u64), front_bytes: Some(law_front_bytes(1u64, 1u64)), units: Some(1), sessions: Some(
+        1), journal: Some(Standalone), host: platform.settings(Some(CREATES - 1), None))
     let reopen = local.Config(root: dir, options: disk_options(), factory: local.factory(
         quick_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
         telemetry: trace_sink, watch: None)
@@ -1014,8 +1024,9 @@ fn local_units_run_together(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: N
     let (events, reports): (Client[ProgressEvent], Inbox[ProgressEvent]) = result.unwrap(conn.new(
         4u64, bytes 128u64))
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
-        134217728u64), units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone),
-        host: platform.settings(Some(2u64), Some(60000u64)))
+        134217728u64), front_bytes: Some(law_front_bytes(2u64, 1u64)), units: Some(2u64),
+        sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(Some(2u64), Some(
+        60000u64)))
     let cfg = local.Config(root: root, options: disk_options(), factory: local.seeded_factory(
         progress_settings, copy_progress), seed: Progress(events: conn.client(events)),
         tasks: tasks, clock: c, random: r, net: n, telemetry: trace_sink, watch: None)
@@ -1076,8 +1087,9 @@ fn local_shard_full(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
     let mut path = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let root = result.unwrap(host.mkdtemp(parent, mut path))
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(2u64 *
-        SHARD_SHARE), units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone),
-        host: platform.settings(Some(2u64), Some(60000u64)))
+        SHARD_SHARE), front_bytes: Some(law_front_bytes(2u64, 1u64)), units: Some(2u64),
+        sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(Some(2u64), Some(
+        60000u64)))
     let cfg = local.Config(root: root, options: disk_options(), factory: local.factory(
         sized_shard_place), seed: (), tasks: tasks, clock: c, random: r, net: n,
         telemetry: trace_sink, watch: None)
@@ -1103,16 +1115,20 @@ fn local_shard_full(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
 
 fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
     trace_sink: Telemetry) -> Result[(), String] waits {
-    for expected in["host.max_places", "host.place_bytes", "host.units", "host.sessions",
-        "host.backing", "host.journal"] {
+    for expected in["host.max_places", "host.place_bytes", "host.front_bytes", "host.units",
+        "host.sessions", "host.backing", "host.journal"] {
         let mut missing = local.Settings(shards: None, backing: Some(DiskBacking),
-            place_bytes: Some(SHARD_SHARE), units: Some(1u64), sessions: Some(1u64), journal: Some(
-            Standalone), host: platform.settings(Some(1u64), None))
+            place_bytes: Some(SHARD_SHARE), front_bytes: Some(law_front_bytes(1u64, 1u64)),
+            units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
+            host: platform.settings(Some(1u64), None))
         if expected == "host.max_places" {
             missing.host.max_places = None
         }
         if expected == "host.place_bytes" {
             missing.place_bytes = None
+        }
+        if expected == "host.front_bytes" {
+            missing.front_bytes = None
         }
         if expected == "host.units" {
             missing.units = None
@@ -1135,8 +1151,9 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
         }
     }
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
-        SHARD_SHARE), units: Some(0u64), sessions: Some(1u64), journal: Some(Standalone),
-        host: platform.settings(Some(1u64), Some(60000u64)))
+        SHARD_SHARE), front_bytes: Some(law_front_bytes(1u64, 1u64)), units: Some(0u64),
+        sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(Some(1u64), Some(
+        60000u64)))
     let cfg = local.Config(root: parent, options: disk_options(), factory: local.factory(
         quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, telemetry: trace_sink,
         watch: None)
@@ -1147,8 +1164,9 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
     for (extra, field) in[(0u64, "host.shards.place_task_bytes"), (SHARD_SHARE + 1u64,
         "host.shards.place_task_bytes")] {
         let invalid = local.Settings(shards: Some(local.ShardSettings(place_task_bytes: Some(
-            extra))), backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE), units: Some(1),
-            sessions: Some(1), journal: Some(Standalone), host: platform.settings(Some(1), None))
+            extra))), backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE), front_bytes: Some(
+            law_front_bytes(1u64, 1u64)), units: Some(1), sessions: Some(1), journal: Some(
+            Standalone), host: platform.settings(Some(1), None))
         let Error(Failed(named)) = local.host_bytes(disk_options(), take invalid) else {
             return Error(string.from(field))
         }
@@ -1163,8 +1181,9 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
         "streams"), batching: store.Batching(max_wait_ms: Some(0), max_batch_bytes: Some(16781312)),
         stream: take limits)
     let streamed = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
-        SHARD_SHARE), units: Some(1u64), sessions: Some(1u64), journal: Some(Streamed(take plan)),
-        host: platform.settings(Some(1u64), Some(60000u64)))
+        SHARD_SHARE), front_bytes: Some(law_front_bytes(1u64, 1u64)), units: Some(1u64),
+        sessions: Some(1u64), journal: Some(Streamed(take plan)), host: platform.settings(Some(
+        1u64), Some(60000u64)))
     let cfg_stream = local.Config(root: parent, options: disk_options(), factory: local.factory(
         quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, telemetry: trace_sink,
         watch: None)
@@ -1183,8 +1202,9 @@ fn local_sibling_stays_parked(parent: Dir, c: Clock, r: Random, tasks: Tasks, n:
     let mut path = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let root = result.unwrap(host.mkdtemp(parent, mut path))
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
-        134217728u64), units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
-        host: platform.settings(Some(2u64), Some(60000u64)))
+        134217728u64), front_bytes: Some(law_front_bytes(2u64, 1u64)), units: Some(1u64),
+        sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(Some(2u64), Some(
+        60000u64)))
     let cfg = local.Config(root: root, options: disk_options(), factory: local.factory(quick_place),
         seed: (), tasks: tasks, clock: c, random: r, net: n, telemetry: trace_sink, watch: None)
     let made = result.unwrap(local.local(local.doorway(), take settings, take cfg))

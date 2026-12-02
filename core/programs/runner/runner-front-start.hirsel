@@ -274,7 +274,8 @@ fn place_front_funding(owners: u64, app_sockets: u64, max_frame: u64) -> Result[
 
 // The Place starts the Front as its helper Unit, so the Unit's grant is admitted against
 // the Place task's limit beside the Place's own end of the link: its link inbox, the two
-// start answers, and the transport's reader, writer and service.
+// start answers, and the transport's reader, writer and service. The app router's sockets
+// share the one stream.
 fn wire_front_bytes(owners: u64, max_frame: u64) -> Result[u64, Capacity] {
     place_front_bytes(owners, 0u64, max_frame)
 }

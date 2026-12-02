@@ -126,6 +126,7 @@ pkg_v1.Package(
                 grant_change: Some(ReplaceNonDir([
                     Clock,
                     Random,
+                    Telemetry,
                     Tasks,
                     Net(Resolve("127.0.0.1")),
                     Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
@@ -137,6 +138,7 @@ pkg_v1.Package(
                 grant_change: Some(ReplaceNonDir([
                     Clock,
                     Random,
+                    Telemetry,
                     Tasks,
                     Net(Resolve("127.0.0.1")),
                     Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
@@ -148,6 +150,7 @@ pkg_v1.Package(
                 grant_change: Some(ReplaceNonDir([
                     Clock,
                     Random,
+                    Telemetry,
                     Tasks,
                     Net(Resolve("127.0.0.1")),
                     Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
@@ -159,6 +162,7 @@ pkg_v1.Package(
                 grant_change: Some(ReplaceNonDir([
                     Clock,
                     Random,
+                    Telemetry,
                     Tasks,
                     Net(Resolve("127.0.0.1")),
                     Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),

@@ -117,7 +117,10 @@ fn partition_bytes(options: store.Opening, partition: Partition) -> Result[u64, 
     let Some(owned) = int.checked_add(with_stream, own) else {
         return Error(Full)
     }
-    let Some(need) = int.checked_add(partition.place_bytes, owned) else {
+    let Some(placed) = int.checked_add(partition.place_bytes, partition.front_bytes) else {
+        return Error(Full)
+    }
+    let Some(need) = int.checked_add(placed, owned) else {
         return Error(Full)
     }
     let Some(helpers) = int.checked_mul(shard_overhead(max_places, partition.shard)?,
@@ -159,7 +162,8 @@ fn resolve_partition(take input: Settings) -> Result[Partition, Refused] {
     let place_bytes = required_positive(input.place_bytes, "host.place_bytes")?
     let units = required_positive(input.units, "host.units")?
     let sessions = required_positive(input.sessions, "host.sessions")?
-    let shard = shard_policy(input.shards, place_bytes / units)?
+    let front_bytes = required_positive(input.front_bytes, "host.front_bytes")?
+    let shard = shard_policy(input.shards, place_bytes / units, front_bytes / units, sessions)?
     let Settings(backing: take supplied_backing, journal: take supplied_journal, ..) = take input
     let Some(take backing) = take supplied_backing else {
         return Error(Failed("host.backing"))
@@ -176,8 +180,8 @@ fn resolve_partition(take input: Settings) -> Result[Partition, Refused] {
             Some(take plan)
         },
     }
-    Ok(Partition(shard, place_bytes: place_bytes, units: units, sessions: sessions,
-        backing: take backing, journal: take journal, host: host))
+    Ok(Partition(shard, place_bytes: place_bytes, front_bytes: front_bytes, units: units,
+        sessions: sessions, backing: take backing, journal: take journal, host: host))
 }
 
 pub fn local[T: cross](take way: Doorway, take settings: Settings, take config: Config[T]) ->

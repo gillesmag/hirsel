@@ -105,8 +105,9 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
         let mut partial: store.StreamPlan = clone(plan)
         partial.stream.pin_ttl_s = None
         let settings = local.Settings(shards: None, backing: Some(BucketBacking(take check_bucket)),
-            place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
-            Streamed(take partial)), host: platform.settings(Some(2u64), None))
+            place_bytes: Some(33554432u64), front_bytes: Some(law_front_bytes(2u64, 2u64)),
+            units: Some(1u64), sessions: Some(2u64), journal: Some(Streamed(take partial)),
+            host: platform.settings(Some(2u64), None))
         match local.host_bytes(bucket_law_options(lanes), take settings) {
             Error(Failed(key_name)) if key_name == "host.stream.pin_ttl_s" => (),
             _ => fail("host sizing must name the omitted stream pin lifetime"),
@@ -116,8 +117,9 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
-        place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
-        stream_binding(take journal)), host: platform.settings(Some(2u64), Some(60000u64)))
+        place_bytes: Some(33554432u64), front_bytes: Some(law_front_bytes(2u64, 2u64)), units: Some(
+        1u64), sessions: Some(2u64), journal: Some(stream_binding(take journal)),
+        host: platform.settings(Some(2u64), Some(60000u64)))
     let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
         keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
         telemetry: trace_sink, watch: None)
@@ -337,8 +339,9 @@ fn test_local_bucket_janitor_frees_cut_place(parent: Dir, clock: Clock, random: 
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
-        place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
-        Streamed(take plan)), host: platform.settings(Some(2u64), Some(60000u64)))
+        place_bytes: Some(33554432u64), front_bytes: Some(law_front_bytes(2u64, 2u64)), units: Some(
+        1u64), sessions: Some(2u64), journal: Some(Streamed(take plan)), host: platform.settings(
+        Some(2u64), Some(60000u64)))
     let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
         cut_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
         telemetry: trace_sink, watch: None)
@@ -368,8 +371,9 @@ fn bucket_host(dir: Dir, endpoint: String, key: Secret, clock: Clock, random: Ra
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
     let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
     let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
-        place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
-        stream_binding(None)), host: platform.settings(Some(4u64), Some(60000u64)))
+        place_bytes: Some(33554432u64), front_bytes: Some(law_front_bytes(2u64, 2u64)), units: Some(
+        1u64), sessions: Some(2u64), journal: Some(stream_binding(None)), host: platform.settings(
+        Some(4u64), Some(60000u64)))
     let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
         keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
         telemetry: trace_sink, watch: None)

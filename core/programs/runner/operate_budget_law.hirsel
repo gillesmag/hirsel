@@ -139,19 +139,24 @@ fn budget_task(n: u64) -> u64 {
 // Front: one owner and its refusal slot make two connections, each with an 8 KiB row,
 // a 128 KiB reader and a 64 KiB writer. A link frame is the 256 KiB WebSocket frame
 // plus its 128-byte header. The link's reader and writer each hold two frames. The
-// group holds 256 KiB, six frames and its link tasks; the served Net holds 128 KiB,
-// one frame and a row with its 1,052-byte record per connection, charged once as its
-// task and once as its Unit, beside a 64 KiB link and one admission per connection.
+// group holds 256 KiB, six frames, its link tasks, its end of the link (a 64-byte
+// record, a Bytes and one frame with a 16-byte length prefix), a 64-byte start answer
+// and one Dial per connection. The served Net holds 128 KiB, one frame and a row with its
+// 1,052-byte record per connection, charged once as its task and once as its Unit,
+// beside a 64 KiB link, one admission, Bytes and Exchange per connection, the Place's
+// end of the link and its 256 bytes of start answers.
 fn budget_front_bytes() -> u64 {
     let frame = 262144u64 + 128u64
     let reader = 131072u64
     let writer = 65536u64
+    let link = 64u64 + bytes[Bytes] + frame + 16u64
     let service = 131072u64 + frame + 2u64 * (8192u64 + 1052u64)
     let group = 262144u64 + 6u64 * frame + budget_task(reader + 2u64 * frame) + budget_task(
         reader) + budget_task(writer + 2u64 * frame) + 2u64 * (budget_task(reader) + budget_task(
-        writer) + 8192u64 + 2076u64)
+        writer) + 8192u64 + 2076u64) + link + 64u64 + 2u64 * bytes[std.wsock.Dial]
     budget_task(group) + budget_task(reader + 2u64 * frame) + budget_task(writer + 2u64 * frame) +
-        budget_task(service) + service + 65536u64 + 2u64 * (bytes[FrontAdmission] + bytes[Bytes])
+        budget_task(service) + service + 65536u64 + 2u64 * (bytes[FrontAdmission] + bytes[Bytes] +
+        bytes[std.http_front.Exchange]) + link + 256u64
 }
 
 /// bug: the Place's reservation left out the Front, so a Place sized to its grant ran
@@ -299,7 +304,8 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net, Telemetr
     let memory = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     let (_, share, memory_total, _, _) = place_store(memory) ?=> |problem| start_text(problem)
     if share != expected_share || memory_total != expected_share {
-        return Error("L60: Memory share")
+        return Error(
+            "L60: Memory share \(share), total \(memory_total), expected \(expected_share)")
     }
     open_sized_place(take memory, 0u64)?
     let disk = budget_config(temp_backing(d), c, r, tasks, n, trace_sink)
