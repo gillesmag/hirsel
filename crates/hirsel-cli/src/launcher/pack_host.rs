@@ -9,6 +9,9 @@
 //! A candidate the head refuses is abandoned on the launcher's order. A
 //! replacement whose launch plan names other grants than its head's Execution
 //! was opened with is refused at Stage; the launcher replaces that Place cold.
+#[cfg(test)]
+pub(super) mod retirement_law;
+
 use super::session::{Child, Launch, Mode, Reader, Status, Wire, Writer, malformed};
 use crate::resident::wire::{read_message, write_message};
 use hirsel_core_driver::code_admission::{
@@ -20,8 +23,8 @@ use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_net::LaunchPlan;
 use hirsel_pack::packed_place::{
-    HeadCheckout, PackedImage, PackedPlace, PackedSlot, PlaceStop, ServedGeneration, StagedPlace,
-    serving_launch,
+    HeadCheckout, PackedError, PackedImage, PackedPlace, PackedSlot, PlaceStop, ServedGeneration,
+    StagedPlace, serving_launch,
 };
 use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope, ServingScope, StopRequest};
 use hirsel_rt_kernel::run_stop::ContainedWorker;
@@ -88,6 +91,8 @@ pub(super) enum Unstaged {
     /// head's Execution was opened with. The grant table is fixed when an
     /// Execution opens, so the Place can only be replaced cold.
     Grants,
+    /// Runner still owns the preceding generation's registration.
+    Draining(u64),
     Failed(String),
 }
 
@@ -222,6 +227,10 @@ impl Wire for Notice {
                         w.u32(1);
                         w.bytes(why.as_bytes());
                     }
+                    Unstaged::Draining(handle) => {
+                        w.u32(2);
+                        w.u64(*handle);
+                    }
                 }
             }
         }
@@ -246,6 +255,7 @@ impl Wire for Notice {
                 let why = match r.u32()? {
                     0 => Unstaged::Grants,
                     1 => Unstaged::Failed(r.string()?),
+                    2 => Unstaged::Draining(r.u64()?),
                     _ => return Err(malformed("pack host unstaged reason")),
                 };
                 Self::Unstaged(child, why)
@@ -295,40 +305,30 @@ fn program_arguments(launch: &Launch, activation: u64) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// What this thread holds for a live Place until its end has been seen. A
-/// registration is dropped before the image and the slot it was made in.
+/// What this thread holds for a live Place until its end has been seen.
+/// Each registration pins its own image.
 struct Held {
     /// The candidate the last Stage order registered, until it is published.
-    staged: Option<(StagedPlace, PackedImage)>,
+    staged: Option<StagedPlace>,
     /// The root generation's table, until its Runner retires it.
     root: ServedGeneration,
-    /// Each published replacement its Runner has not retired yet, with its image.
-    published: Vec<(PackedPlace, PackedImage)>,
+    /// Published replacements until the Runner releases them and an order reaps them.
+    published: Vec<PackedPlace>,
     /// The checkout a replacement must succeed.
     head: HeadCheckout,
     /// The plan the Execution's grants were opened from.
     plan: LaunchPlan,
-    /// The root's image, which runs the factory until the Place ends.
-    image: PackedImage,
     slot: PackedSlot,
 }
 
 impl Held {
-    /// Retire every generation the resident Runner released: a switch leaves at
-    /// most the serving generation and the one it replaced. A table that does
-    /// not finish here stops its Execution as it drops.
+    /// Close the registrations the resident Runner released. The factory's
+    /// checkout stays pinned by `serve` until the last Unit ends.
     fn reap(&mut self, runtime: &mut ContainedWorker) {
         let _ = self.root.reap(runtime);
-        let mut kept = Vec::with_capacity(self.published.len());
-        for (place, image) in self.published.drain(..) {
-            if place.retired() {
-                let _ = place.retire(runtime);
-                drop(image);
-            } else {
-                kept.push((place, image));
-            }
+        for place in self.published.extract_if(.., |place| place.retired()) {
+            let _ = place.retire(runtime);
         }
-        self.published = kept;
     }
 }
 
@@ -483,7 +483,6 @@ impl Host<'_> {
                     published: Vec::new(),
                     head,
                     plan,
-                    image,
                     slot,
                 };
                 self.places.insert(child, held);
@@ -508,15 +507,18 @@ impl Host<'_> {
         let staged = held
             .slot
             .stage_replacement(runtime, &held.head, &image, plan.root_limit, stage.n_place)
-            .map_err(|error| failed(format!("stage: {error:?}").into()))?;
-        held.staged = Some((staged, image));
+            .map_err(|error| match error {
+                PackedError::Draining(handle) => Unstaged::Draining(handle),
+                error => Unstaged::Failed(format!("stage: {error:?}")),
+            })?;
+        held.staged = Some(staged);
         Ok(())
     }
 
     /// Release the lease of the candidate still staged for `held`, if any, and
     /// finish its table.
     fn abandon(runtime: &mut ContainedWorker, held: &mut Held) -> Result<(), Error> {
-        if let Some((candidate, _image)) = held.staged.take() {
+        if let Some(candidate) = held.staged.take() {
             candidate
                 .abandon(runtime)
                 .map_err(|error| format!("abandon: {error:?}"))?;
@@ -529,12 +531,12 @@ impl Host<'_> {
             .places
             .get_mut(child)
             .ok_or("the pack host does not serve this Place")?;
-        let (staged, image) = held.staged.take().ok_or("no replacement is staged")?;
+        let staged = held.staged.take().ok_or("no replacement is staged")?;
         let place = staged
             .publish(runtime)
             .map_err(|error| format!("publish: {error:?}"))?;
         held.head = place.head_checkout();
-        held.published.push((place, image));
+        held.published.push(place);
         Ok(())
     }
 

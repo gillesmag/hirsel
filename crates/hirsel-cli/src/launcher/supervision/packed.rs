@@ -431,6 +431,9 @@ impl ChildSupervisor {
                         (Unstaged::Grants, None) => {
                             "the replacement names other grants than its head".into()
                         }
+                        (Unstaged::Draining(handle), _) => {
+                            format!("the preceding generation {handle} is still draining")
+                        }
                         (Unstaged::Failed(why), _) => why,
                     };
                     notices.push(ChildNotice::Reply(child, HostReply::Refused(why)));
