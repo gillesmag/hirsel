@@ -523,6 +523,24 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
         reader_hold_law_cold(mut observer, "p-", pack, !short)
     }
     let mut cold = follower_steps_open(mut ids, owner, plan, tasks, sim, 906u64)?
+    let witness = option.unwrap(reader_hold_witness(cold))
+    let held_a = checkpoint_tuple(a.head.checkpoint)
+    let held_b = checkpoint_tuple(b.head.checkpoint)
+    let held_c = checkpoint_tuple(granted.head.checkpoint)
+    let mut dependencies: List[CheckpointTuple] = list.with_capacity(3)
+    list.push(mut dependencies, held_a)
+    list.push(mut dependencies, held_b)
+    list.push(mut dependencies, held_c)
+    let witnessed = observe_reader_holds(witness, dependencies, clock.deadline_after_ms(
+        host.mono_ns(sim.time), BUCKET_LAW_OP_MS))?
+    if witnessed.scope.checkpoint != held_c || witnessed.scope.epoch != recovered.head.pair.epoch ||
+        list.len(witnessed.omitted) != (if short {
+        1u64
+    } else {
+        0u64
+    }) || (short && witnessed.omitted[0] != held_a) {
+        fail("B-L6: one witness missed the granting MARK or retained an omitted tuple")
+    }
     match follower_floor(mut cold, first_version)? {
         Some(take historical) if !short => {
             let reading = follower_reader(cold, READER_PIN_MIN)?
@@ -541,6 +559,13 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
         list.len(expired.mark.retained) != 0 {
         fail("B-L6: a dead reader's last request survived a second successor")
     }
+    let released = observe_reader_holds(witness, dependencies, clock.deadline_after_ms(host.mono_ns(
+        sim.time), BUCKET_LAW_OP_MS))?
+    if released.scope.checkpoint != checkpoint_tuple(expired.head.checkpoint) || released.omitted !=
+        dependencies {
+        fail("B-L6: the witness accepted a capture after an idle cut omitted it")
+    }
+    drop(take witness)
     for pack in unique {
         reader_hold_law_cold(mut observer, "p-", pack, false)
     }

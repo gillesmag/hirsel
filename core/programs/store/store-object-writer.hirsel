@@ -1,5 +1,5 @@
 /// A checkpoint's immutable identity within its store. Branch versions do not identify cuts.
-pub type CheckpointTuple: codec + key {
+pub type CheckpointTuple: codec + key + shareable + send {
     seq: u64,
     epoch: u64,
     digest: u64
@@ -16,6 +16,54 @@ pub type ReaderHoldScope: codec + key {
 pub type ReaderHoldRequest: codec + send {
     scope: ReaderHoldScope,
     captures: List[CheckpointTuple]
+}
+
+/// One current checkpoint and the earlier rows that a MARK can retain.
+pub const READER_HOLD_MAX: u64 = 255u64
+
+pub type ReaderHoldObservation: send {
+    scope: ReaderHoldScope,
+    omitted: List[CheckpointTuple]
+}
+
+/// An observation handle for a publisher running beside an object follower.
+pub opaque type ReaderHoldWitness: send {
+    commands: Sender[FollowerCommand],
+    retiring: Sender[()],
+    store: types.StoreKey
+}
+
+pub fn reader_hold_witness(f: Follower) -> Option[ReaderHoldWitness] {
+    if let None = view f.capture.remote {
+        return None
+    }
+    Some(ReaderHoldWitness(commands: channel.sender(f.slot.commands), retiring: channel.sender(
+        f.slot.retiring), store: f.capture.store))
+}
+
+/// Check every dependency against the same HEAD and MARK. The captured branch version
+/// and the holder's acknowledgement of a hold request carry no retention evidence.
+pub fn observe_reader_holds(w: ReaderHoldWitness, captures: List[CheckpointTuple],
+    deadline_ns: u64) -> Result[ReaderHoldObservation, Error] waits {
+    let mut pager: Option[FollowerPager] = None
+    let response = request_follower(w.commands, mut pager, Witness(w.store, deadline_ns))?
+    let Witnessed(current) = view response else {
+        fail("follower witness returned the wrong response")
+    }
+    let scope = reader_hold_scope(store_key_from_rep(w.store), history.HistoryPair(
+        epoch: current.epoch, holder: current.holder), current.checkpoint)
+    let mut omitted: List[CheckpointTuple] = list.new()
+    for wanted in captures {
+        if wanted == scope.checkpoint || std.list.any(current.older, scoped fn(
+            item: pages.HistoryRef) -> bool {
+            checkpoint_tuple(item) == wanted
+        }) {
+            continue
+        }
+        failure_result_from_rep(types.capacity(list.try_reserve(mut omitted, 1)))?
+        list.push(mut omitted, wanted)
+    }
+    Ok(ReaderHoldObservation(scope, omitted: take omitted))
 }
 
 type ReaderHolds {

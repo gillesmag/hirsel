@@ -118,6 +118,13 @@ fn witness_bytes(opener: s3.Opener, name: String, capacity: u64, due: u64) -> Re
 pub fn refresh_missing_capture(opener: s3.Opener, op_ms: u64, owner: types.StoreKey,
     observed: pages.BucketObservations) -> Result[(), types.Failure] waits {
     let due = s3.opener_deadline_ms(opener, op_ms)
+    let next = read_retained_checkpoints(opener, owner, observed, due)?
+    publish_checkpoint(observed.missing, take next)
+}
+
+pub fn read_retained_checkpoints(opener: s3.Opener, owner: types.StoreKey,
+    observed: pages.BucketObservations, due: u64) -> Result[Arc[pages.RetainedCheckpoints],
+    types.Failure] waits {
     // Unbounded: retries until its deadline passes.
     while s3.opener_deadline_ms(opener, 0) < due forever {
         let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_LIMIT, due)?
@@ -135,7 +142,7 @@ pub fn refresh_missing_capture(opener: s3.Opener, op_ms: u64, owner: types.Store
             Error(take problem) => return Error(take problem),
         }
         let mark = checked_checkpoint(name, head, raw)?
-        return publish_checkpoint(observed.missing, checkpoint_observation(head, mark.retained)?)
+        return checkpoint_observation(head, mark.retained)
     }
     Error(Remote(Retriable(Deadline)))
 }

@@ -17,6 +17,7 @@ pub type FollowerRequest: send =
     | Floor(Arc[FollowCapture], u64, u64, u64)
     | Fresh(Arc[FollowCapture], u64, u64)
     | Await(Arc[FollowCapture], types.PositionRep, u64, Option[u64])
+    | Witness(types.StoreKey, u64)
 
 pub type FollowerSource = DirectorySource(Dir, Clock, u64) | ObjectSource(history.ObjectPackRead)
 
