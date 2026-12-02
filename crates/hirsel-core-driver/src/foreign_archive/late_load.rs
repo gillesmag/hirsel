@@ -29,7 +29,7 @@ const REVIEWS: &[Review] = &[
     // cancellation paths use the kit's linked unwinder. The trace exercises
     // both uncontended and blocked waits, including forced unwind of a waiter.
     Review {
-        archive: "b2810ac9f889b0eb12a2c1402f34d59bac3f2ac16059cb4ac5d2d800959e890a",
+        archive: "ec5823989814d3ab5a0554b291f00720d91e3bcd9a4c952b01a02d9208cea7db",
         target: "x86_64-unknown-linux-gnu",
         direct_loads: &[],
         transitive_loads: &[],

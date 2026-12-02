@@ -45,7 +45,7 @@ fn audited_closures_match_traced_launch() {
     let runtime_key = tools.runtime;
     for review in crate::foreign_archive::late_load::reviewed_pins(target.triple()) {
         let (archive, module, symbols, source) = match review {
-            "b2810ac9f889b0eb12a2c1402f34d59bac3f2ac16059cb4ac5d2d800959e890a" => (
+            "ec5823989814d3ab5a0554b291f00720d91e3bcd9a4c952b01a02d9208cea7db" => (
                 "ffi_laws/libffi_laws.a",
                 "ffi_laws@1/native",
                 "hfl_",

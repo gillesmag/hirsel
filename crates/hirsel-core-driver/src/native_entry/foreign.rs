@@ -407,6 +407,7 @@ fn thunk(
     let words = f.b.block_params(entry)[0];
     let mut c_signature = f.object.make_signature();
     let mut params = Vec::new();
+    let mut float_loans = Vec::new();
     for (index, argument) in parsed.arguments().enumerate() {
         let offset = (index * 16) as i32;
         match argument {
@@ -414,11 +415,16 @@ fn thunk(
                 c_signature.params.push(c_param(c_abi, Ty::Scalar(s)));
                 params.push(f.load(scalar_type(s), words, offset));
             }
-            Argument::List { .. } => {
+            Argument::List { element, mutable } => {
                 c_signature
                     .params
                     .extend([AbiParam::new(I64), AbiParam::new(I64)]);
-                params.extend([f.load(I64, words, offset), f.load(I64, words, offset + 8)]);
+                let address = f.load(I64, words, offset);
+                let len = f.load(I64, words, offset + 8);
+                params.extend([address, len]);
+                if mutable && matches!(element, Scalar::F32 | Scalar::F64) {
+                    float_loans.push((address, len, element));
+                }
             }
             Argument::Handle { .. } => {
                 c_signature.params.push(AbiParam::new(I64));
@@ -447,6 +453,10 @@ fn thunk(
     let native = f.object.declare_func_in_func(native, f.b.func);
     let call = f.b.ins().call(native, &params);
     let result = f.b.inst_results(call).first().copied();
+    for (address, len, element) in float_loans {
+        let size = f.constant(element.size());
+        f.void_call("hirsel_core_foreign_deliver_float", &[address, len, size])?;
+    }
     let word = match result {
         Some(value) => as_word(&mut f, value),
         None => f.constant(0),

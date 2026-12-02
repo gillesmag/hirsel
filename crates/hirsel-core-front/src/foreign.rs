@@ -96,7 +96,7 @@ struct CallShape {
 enum AbiType {
     Unit,
     Scalar(Scalar),
-    Bytes { mutable: bool },
+    List { element: Scalar, mutable: bool },
     Dir,
     Handle { kind: TyId, release: bool },
     New(TyId),
@@ -105,8 +105,14 @@ enum AbiType {
 
 impl AbiType {
     fn scalar_or_unit(self) -> bool {
-        matches!(self, Self::Unit)
-            || matches!(self, Self::Scalar(s) if !matches!(s, Scalar::Bool | Scalar::Char))
+        matches!(self, Self::Unit | Self::Scalar(_))
+    }
+}
+
+fn ffi_scalar(kind: &TyKind) -> Option<Scalar> {
+    match kind {
+        TyKind::Scalar(s) if !matches!(s, Scalar::Bool | Scalar::Char) => Some(*s),
+        _ => None,
     }
 }
 
@@ -189,10 +195,9 @@ impl Program<'_> {
                         .map(|(p, shape)| {
                             let abi = match *shape {
                                 AbiType::Scalar(scalar) => AbiParameter::Scalar(scalar),
-                                AbiType::Bytes { mutable } => AbiParameter::List {
-                                    element: Scalar::U8,
-                                    mutable,
-                                },
+                                AbiType::List { element, mutable } => {
+                                    AbiParameter::List { element, mutable }
+                                }
                                 AbiType::Dir => AbiParameter::Dir,
                                 AbiType::Handle { kind, release } => AbiParameter::Handle {
                                     kind: kind_name(kind),
@@ -388,9 +393,9 @@ impl Program<'_> {
                         p.site,
                         "a contained function takes no Dir",
                     )),
-                    (AbiType::Bytes { .. }, Mode::View | Mode::Mut, false)
-                    | (AbiType::Dir, Mode::View, false) => {}
-                    (AbiType::Scalar(_), Mode::View, false) if abi.scalar_or_unit() => {}
+                    (AbiType::List { element, .. }, Mode::View | Mode::Mut, false)
+                        if !contained || element == Scalar::U8 => {}
+                    (AbiType::Dir | AbiType::Scalar(_), Mode::View, false) => {}
                     _ if p.ty == ERROR => {}
                     _ => refusals.push(refusal(
                         "FFI-5",
@@ -450,17 +455,17 @@ impl Program<'_> {
 
     fn foreign_parameter(&self, param: &ParamDecl) -> AbiType {
         match self.types.kind(param.ty) {
-            TyKind::Scalar(s) => AbiType::Scalar(*s),
+            kind @ TyKind::Scalar(_) => ffi_scalar(kind).map_or(AbiType::Other, AbiType::Scalar),
             TyKind::Adt(d, args) => {
                 let decl = &self.decls[d.index()];
                 match args.as_slice() {
-                    [element]
-                        if decl.role == Some(Role::List)
-                            && *element == crate::scalar(Scalar::U8) =>
-                    {
-                        AbiType::Bytes {
-                            mutable: param.mode == Mode::Mut,
-                        }
+                    [element] if decl.role == Some(Role::List) => {
+                        ffi_scalar(self.types.kind(*element)).map_or(AbiType::Other, |element| {
+                            AbiType::List {
+                                element,
+                                mutable: param.mode == Mode::Mut,
+                            }
+                        })
                     }
                     [kind] if decl.role == Some(Role::ForeignHandle) => AbiType::Handle {
                         kind: *kind,
@@ -477,7 +482,7 @@ impl Program<'_> {
     fn foreign_result(&self, ty: TyId) -> AbiType {
         match self.types.kind(ty) {
             TyKind::Unit => AbiType::Unit,
-            TyKind::Scalar(s) => AbiType::Scalar(*s),
+            kind @ TyKind::Scalar(_) => ffi_scalar(kind).map_or(AbiType::Other, AbiType::Scalar),
             TyKind::Adt(d, args) if is_core_prelude(&self.decls[d.index()].path, &["Option"]) => {
                 args.first()
                     .and_then(|&arg| Marker::Handle.argument(self, arg))

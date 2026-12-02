@@ -127,6 +127,44 @@ uint64_t hfl_loan_sum(const uint8_t *b_ptr, uint64_t b_len) {
     return sum;
 }
 
+uint64_t hfl_typed_loan_sum(const uint32_t *values, uint64_t len) {
+    if (len > 3) return UINT64_MAX;
+    uint64_t sum = 0;
+    for (uint64_t i = 0; i < len; ++i) sum += values[i];
+    return sum;
+}
+
+void hfl_typed_loan_squares(double *values, uint64_t len) {
+    if (len > 4) return;
+    for (uint64_t i = 0; i < len; ++i) values[i] = (double)(i * i);
+}
+
+uint64_t hfl_typed_loan_alignment(const uint64_t *values, uint64_t len) {
+    (void)len;
+    if (values == NULL) return UINT64_MAX;
+    return (uintptr_t)values % _Alignof(uint64_t);
+}
+
+uint64_t hfl_typed_loan_nan(double *wide, uint64_t wide_len, float *narrow,
+                            uint64_t narrow_len, uint8_t read) {
+    if (wide_len != 1 || narrow_len != 1) return UINT64_MAX;
+    uint64_t wide_bits;
+    uint32_t narrow_bits;
+    if (read == 1) {
+        __builtin_memcpy(&wide_bits, wide, sizeof wide_bits);
+        return wide_bits;
+    }
+    if (read == 2) {
+        __builtin_memcpy(&narrow_bits, narrow, sizeof narrow_bits);
+        return narrow_bits;
+    }
+    wide_bits = UINT64_C(0x7ff8dead00000001);
+    narrow_bits = UINT32_C(0xff800001);
+    __builtin_memcpy(wide, &wide_bits, sizeof wide_bits);
+    __builtin_memcpy(narrow, &narrow_bits, sizeof narrow_bits);
+    return 0;
+}
+
 int32_t hfl_gate(uint32_t on) {
     pthread_mutex_lock(&pool_lock);
     gated = on != 0;

@@ -18,6 +18,15 @@ pub fn loan_length(f: Foreign[laws.Laws], b: Bytes) -> u64
 
 pub fn loan_sum(f: Foreign[laws.Laws], b: Bytes) -> u64
 
+pub fn typed_loan_sum(f: Foreign[laws.Laws], values: List[u32]) -> u64
+
+pub fn typed_loan_squares(f: Foreign[laws.Laws], mut values: List[f64])
+
+pub fn typed_loan_alignment(f: Foreign[laws.Laws], values: List[u64]) -> u64
+
+pub fn typed_loan_nan(f: Foreign[laws.Laws], mut wide: List[f64], mut narrow: List[f32],
+    read: u8) -> u64 waits
+
 pub fn gate(f: Foreign[laws.Laws], on: u32) -> i32
 
 pub fn touch(f: Foreign[laws.Laws]) -> i32

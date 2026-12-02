@@ -79,9 +79,58 @@ impl Run {
     }
 }
 
-/// A zero-byte loan still passes a stable nonnull address.
+/// An empty loan passes a stable nonnull address aligned for every FFI scalar.
 #[unsafe(no_mangle)]
-pub static hirsel_core_foreign_empty: u8 = 0;
+pub static hirsel_core_foreign_empty: u64 = 0;
+
+const NAN32: u32 = 0x7fc0_0000;
+const NAN64: u64 = 0x7ff8_0000_0000_0000;
+
+fn is_nan32(bits: u32) -> bool {
+    bits & 0x7fff_ffff > 0x7f80_0000
+}
+
+fn is_nan64(bits: u64) -> bool {
+    bits & 0x7fff_ffff_ffff_ffff > 0x7ff0_0000_0000_0000
+}
+
+/// Canonicalize NaNs in an exclusive float loan before delivering it.
+///
+/// # Safety
+/// The checked thunk calls this after C returns. For a nonempty loan, `data`
+/// is aligned for `len` initialized elements of `element_bytes` (4 or 8), and
+/// the issuing task keeps the range pinned and exclusive through delivery.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_foreign_deliver_float(
+    data: *mut u8,
+    len: usize,
+    element_bytes: usize,
+) {
+    if len == 0 {
+        return;
+    }
+    // SAFETY: the loan is still exclusive and its typed range is initialized.
+    // Integer views accept every IEEE bit pattern without touching FP state.
+    unsafe {
+        match element_bytes {
+            4 => {
+                for bits in std::slice::from_raw_parts_mut(data.cast::<u32>(), len) {
+                    if is_nan32(*bits) {
+                        *bits = NAN32;
+                    }
+                }
+            }
+            8 => {
+                for bits in std::slice::from_raw_parts_mut(data.cast::<u64>(), len) {
+                    if is_nan64(*bits) {
+                        *bits = NAN64;
+                    }
+                }
+            }
+            _ => unreachable!("foreign float element width"),
+        }
+    }
+}
 
 /// Enter a bounded, non-suspending C call on this worker's host stack.
 ///
@@ -461,8 +510,8 @@ pub unsafe fn invoke(thunk: Thunk, args: *mut u64, result: u8) -> u64 {
     restore_floats();
     // Classify the raw bits so a signaling NaN cannot set FP status again.
     match result {
-        RESULT_F32 if bits as u32 & 0x7fff_ffff > 0x7f80_0000 => 0x7fc0_0000,
-        RESULT_F64 if bits & 0x7fff_ffff_ffff_ffff > 0x7ff0_0000_0000_0000 => 0x7ff8_0000_0000_0000,
+        RESULT_F32 if is_nan32(bits as u32) => u64::from(NAN32),
+        RESULT_F64 if is_nan64(bits) => NAN64,
         _ => bits,
     }
 }
