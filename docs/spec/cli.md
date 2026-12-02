@@ -1519,15 +1519,15 @@ Scopes, grants, proofs and the wire are specified in [the registry protocol](reg
 | `hirsel registry grant SCOPE (KEY \| --agent-key FINGERPRINT \| --ci WORKFLOW) --role ROLE`<!-- doc-ref: planned --> | Adds one grant, or replaces the grant its subject holds, by a rebind | Owner |
 | `hirsel registry revoke SCOPE (FINGERPRINT \| WORKFLOW)`<!-- doc-ref: planned --> | Removes one grant by a rebind | Owner |
 | `hirsel registry ci init`<!-- doc-ref: planned --> | Writes the forge's CI file and grants its workflow a publisher role | Owner |
-| `hirsel registry retire NAME@VERSION --reason REASON`<!-- doc-ref: planned --> | Logs a retirement; REASON is `security`, `deprecated`, `invalid`, `renamed` or `other` | Owner |
-| `hirsel registry reinstate NAME@VERSION`<!-- doc-ref: planned --> | Logs a reinstatement | Owner |
-| `hirsel registry advise NAME@VERSION (--osv FILE \| --withdraw OSV-ID)`<!-- doc-ref: planned --> | Logs an advisory with its OSV sidecar, or its withdrawal | Owner, or publisher with `advise` |
+| `hirsel registry retire NAME@VERSION --reason REASON` | Logs a retirement; REASON is `security`, `deprecated`, `invalid`, `renamed` or `other` | Owner |
+| `hirsel registry reinstate NAME@VERSION` | Logs a reinstatement | Owner |
+| `hirsel registry advise NAME@VERSION (--osv FILE \| --withdraw OSV-ID)` | Logs an advisory with its OSV sidecar, or its withdrawal | Owner, or publisher with `advise` |
 | `hirsel registry recover SCOPE --code-file PATH`<!-- doc-ref: planned --> | Signs with the recovery owner to grant a new owner key (below) | Owner (recovery) |
 | `hirsel registry watch SCOPE...`<!-- doc-ref: planned --> | Replays both logs and reports every release, rebind and status event since its last run (below) | Owner, for `--retire-unexpected`<!-- doc-ref: planned --> |
-| `hirsel registry takedown NAME@VERSION --reason TEXT`<!-- doc-ref: planned --> | Logs a legal removal, signed with the registry's legal key | Legal key |
+| `hirsel registry takedown NAME@VERSION --reason TEXT` | Logs a legal removal, signed with the registry's legal key | Legal key |
 
 `retire`, `reinstate` and `takedown` take an optional `-m TEXT` message. Each status command
-finds the root and its previous event itself from the verified logs. `--withdraw`<!-- doc-ref: planned --> resends the
+finds the root and its previous event itself from the verified logs. `--withdraw` resends the
 current OSV record for that ID with `withdrawn` and `modified` set. A mutating command derives
 the scope's current generation from the verified release log; it never takes one as input.
 

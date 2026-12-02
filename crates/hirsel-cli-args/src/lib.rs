@@ -236,6 +236,14 @@ commands! {
         RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once;
     "registry keygen", "registry keygen PATH [--json]", "Create an ML-DSA-65 private key file and print its public identity.";
         RegistryKeygen(RegistryKeygenOption), One: HELP, Json as Once;
+    "registry retire", "registry retire NAME@VERSION --reason REASON [-m TEXT] [--dry-run] [--json]", "Retire a release.";
+        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryReason as Once, RegistryMessage as Once, SignerKey as Once, SignerAgentKey as Once;
+    "registry reinstate", "registry reinstate NAME@VERSION [-m TEXT] [--dry-run] [--json]", "Reinstate a retired release.";
+        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryMessage as Once, SignerKey as Once, SignerAgentKey as Once;
+    "registry advise", "registry advise NAME@VERSION (--osv FILE | --withdraw OSV-ID) [--dry-run] [--json]", "Publish or withdraw a release advisory.";
+        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryOsv as Once, RegistryWithdraw as Once, SignerKey as Once, SignerAgentKey as Once;
+    "registry takedown", "registry takedown NAME@VERSION --reason TEXT [-m TEXT] [--dry-run] [--json]", "Remove a release with its legal key.";
+        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryReason as Once, RegistryMessage as Once, SignerKey as Once;
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP, Output;
     "prepare-closure", "prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N", "Verify an archive and prepare its libraries for guest compilation.";

@@ -18,6 +18,8 @@ struct State {
     committed: Committed,
     intent: BTreeMap<String, Vec<u8>>,
     rows: Vec<Vec<u8>>,
+    status_rows: Vec<Vec<u8>>,
+    corrupt_status_bundle: bool,
     frames: BTreeMap<String, Vec<u8>>,
     misdirect_hint: bool,
     fail: bool,
@@ -76,6 +78,14 @@ impl State {
         assert_eq!(metadata, serde_json::to_vec(&parsed).unwrap());
         let [intent, subject, proof, frame_roots, children] = parsed;
         let signed = serde_json::to_vec(&intent).unwrap();
+        if matches!(
+            intent[2].as_str(),
+            Some("retire" | "reinstate" | "advise" | "takedown")
+        ) {
+            assert_eq!(frame_roots, json!([]));
+            assert_eq!(children, json!([]));
+            return self.post_status(authority, intent, subject, proof, body);
+        }
         assert_eq!(intent[6][0], "publish-v3");
         let member = intent[6][1]
             .as_str()
@@ -352,8 +362,8 @@ impl State {
                 .cloned()
                 .map_or((404, Vec::new()), |bytes| (200, bytes));
         }
-        if path == "/status/checkpoint" {
-            return (200, note(authority, Log::Status, 0, merkle(&[]), None));
+        if path.starts_with("/status/") {
+            return self.status_object(authority, path);
         }
         if path == "/versions/fixture.test/base" {
             let (index, _) = self.committed["base"];

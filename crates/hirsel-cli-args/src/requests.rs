@@ -66,6 +66,13 @@ pub enum PublishOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegistryAdminOption {
     Json,
+    RegistryDryRun,
+    SignerKey(String),
+    SignerAgentKey(String),
+    RegistryReason(String),
+    RegistryMessage(String),
+    RegistryOsv(String),
+    RegistryWithdraw(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

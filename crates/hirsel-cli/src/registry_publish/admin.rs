@@ -19,7 +19,7 @@ type EnrollmentEvidence = (
     Vec<serde::de::IgnoredAny>,
 );
 
-pub(crate) fn scope(request: Request<RegistryAdminOption>) -> Result<(Value, Vec<String>)> {
+fn scope(request: Request<RegistryAdminOption>) -> Result<(Value, Vec<String>)> {
     let scope = request
         .positional
         .as_deref()
@@ -199,4 +199,84 @@ fn recovery_file(scope: &str) -> Option<PathBuf> {
         data.join("hirsel/recovery")
             .join(format!("{}.txt", scope.replace('/', "_"))),
     )
+}
+
+mod status;
+
+type Receipt = (Value, Vec<String>);
+
+#[derive(Default)]
+struct AdminOptions {
+    key: Option<String>,
+    agent_key: Option<String>,
+    dry_run: bool,
+    reason: Option<String>,
+    message: Option<String>,
+    osv: Option<String>,
+    withdraw: Option<String>,
+}
+
+pub(crate) fn run(request: Request<RegistryAdminOption>) -> Result<Receipt> {
+    if request.command.name == "registry scope" {
+        return scope(request);
+    }
+    let mut opts = AdminOptions::default();
+    for option in request.options {
+        use RegistryAdminOption::*;
+        match option {
+            Json => (),
+            SignerKey(path) => opts.key = Some(path),
+            SignerAgentKey(fingerprint) => opts.agent_key = Some(fingerprint),
+            RegistryDryRun => opts.dry_run = true,
+            RegistryReason(reason) => opts.reason = Some(reason),
+            RegistryMessage(message) => opts.message = Some(message),
+            RegistryOsv(file) => opts.osv = Some(file),
+            RegistryWithdraw(id) => opts.withdraw = Some(id),
+        }
+    }
+    if opts.key.is_some() && opts.agent_key.is_some() {
+        return Err(Refusal::usage("choose one of --key and --agent-key"));
+    }
+    let verb = request
+        .command
+        .name
+        .strip_prefix("registry ")
+        .expect("registry command");
+    status::run(verb, request.positional.as_deref(), opts)
+}
+
+fn read_regular(path: &str, limit: usize) -> Result<Vec<u8>> {
+    read_regular_optional(std::path::Path::new(path), limit)?
+        .ok_or_else(|| Refusal::usage("the requested input file does not exist"))
+}
+
+fn read_regular_optional(path: &std::path::Path, limit: usize) -> Result<Option<Vec<u8>>> {
+    use std::{
+        fs::File,
+        io::{self, Read},
+        os::unix::fs::OpenOptionsExt,
+    };
+    let failure = || Refusal::usage("cannot read the requested regular input file");
+    let file = match File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(failure()),
+    };
+    if !file.metadata().map_err(|_| failure())?.is_file() {
+        return Err(failure());
+    }
+    let mut bytes = Vec::new();
+    file.take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| failure())?;
+    if bytes.len() > limit {
+        return Err(Refusal::usage(
+            "the requested input file exceeds its size limit",
+        ));
+    }
+    Ok(Some(bytes))
 }

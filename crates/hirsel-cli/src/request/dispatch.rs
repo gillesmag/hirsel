@@ -258,7 +258,7 @@ pub(super) fn run(
         }
         Invocation::RegistryAdmin(request) => conclude(Outcome::Exit(agent_contract::render(
             json,
-            crate::registry_publish::admin::scope(request),
+            crate::registry_publish::admin::run(request),
         ))),
         Invocation::Publish(request) => conclude(Outcome::Exit(agent_contract::render(
             json,

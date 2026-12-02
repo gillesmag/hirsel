@@ -502,3 +502,4 @@ impl Fixture {
 }
 
 include!("laws/peer.rs");
+include!("laws/status_peer.rs");

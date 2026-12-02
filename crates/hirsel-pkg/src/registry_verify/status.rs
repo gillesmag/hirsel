@@ -33,9 +33,29 @@ pub enum Disposition {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
     last: Option<Hash>,
+    last_index: u64,
     pub disposition: Disposition,
     /// Current canonical OSV documents, preserving all advisory fields.
     pub advisories: BTreeMap<String, Arc<[u8]>>,
+}
+
+impl Status {
+    /// Leaf hash of the current status event. New intents name it as their predecessor.
+    pub fn last_event(&self) -> Option<Hash> {
+        self.last
+    }
+
+    /// Index of the last event for this release in the replayed status log.
+    pub fn last_index(&self) -> u64 {
+        self.last_index
+    }
+}
+
+/// Check the exact canonical OSV bytes and that they cover the target release.
+pub fn check_advisory(bytes: &[u8], id: &str, release: &Release) -> Result<(), Error> {
+    verify_osv(bytes, id, release)
+        .map(|_| ())
+        .ok_or(Error::Advisory)
 }
 
 impl StatusReplay {
@@ -67,7 +87,10 @@ impl StatusReplay {
         }
         let mut states = BTreeMap::new();
         for (root, status) in records {
-            if status.last.is_none() || states.insert(Root(root), status).is_some() {
+            if status.last.is_none()
+                || status.last_index >= head.size()
+                || states.insert(Root(root), status).is_some()
+            {
                 return Err(Error::StatusTransition);
             }
         }
@@ -153,6 +176,7 @@ impl StatusReplay {
                     _ => return Err(Error::StatusTransition),
                 }
                 status.last = Some(hash);
+                status.last_index = frontier.size();
                 frontier.append(hash)?;
             }
         }

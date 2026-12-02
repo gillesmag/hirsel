@@ -5,7 +5,7 @@ use hirsel_pkg::package_content::{CONTENT_LIMIT, Id, Root};
 use hirsel_pkg::package_manifest::name::Version;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::registry_fetch::Client;
-use hirsel_pkg::registry_verify::notes::Checkpoint;
+use hirsel_pkg::registry_verify::notes::{Checkpoint, Log};
 use hirsel_pkg::registry_verify::{Release, ReleaseClaim};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -118,6 +118,46 @@ pub(super) fn submit(
     (roots, frames): (&[Root], &mut Frames),
     proof: &str,
 ) -> AgentResult<Receipt> {
+    let bytes = metadata_frame(metadata)?;
+    let size = bytes.len() as u64
+        + roots
+            .iter()
+            .map(|root| frames.offsets[root].1 as u64 + 4)
+            .sum::<u64>();
+    let body = Body {
+        metadata: Cursor::new(bytes),
+        roots: roots.iter(),
+        frames,
+        remaining: 0,
+    };
+    send(store, client, Some(root), body, size, proof)
+}
+
+/// Registry administration has no package frames. Only advise carries a second frame.
+pub(super) fn submit_operation(
+    store: &PackageStore,
+    client: &Client<'_>,
+    root: Option<Root>,
+    metadata: &Value,
+    osv: Option<&[u8]>,
+    proof: &str,
+) -> AgentResult<Receipt> {
+    let mut frame = metadata_frame(metadata)?;
+    if let Some(osv) = osv {
+        if osv.len() > METADATA_LIMIT {
+            return Err(Refusal::refused(
+                "too-large",
+                "the OSV document exceeds one MiB",
+            ));
+        }
+        frame.extend_from_slice(&(osv.len() as u32).to_be_bytes());
+        frame.extend_from_slice(osv);
+    }
+    let size = frame.len() as u64;
+    send(store, client, root, Cursor::new(frame), size, proof)
+}
+
+fn metadata_frame(metadata: &Value) -> AgentResult<Vec<u8>> {
     let mut bytes = vec![0; 4];
     serde_json::to_writer(&mut bytes, metadata).map_err(Refusal::internal)?;
     let length = bytes.len() - 4;
@@ -128,17 +168,17 @@ pub(super) fn submit(
         ));
     }
     bytes[..4].copy_from_slice(&(length as u32).to_be_bytes());
-    let size = bytes.len() as u64
-        + roots
-            .iter()
-            .map(|root| frames.offsets[root].1 as u64 + 4)
-            .sum::<u64>();
-    let mut body = Body {
-        metadata: Cursor::new(bytes),
-        roots: roots.iter(),
-        frames,
-        remaining: 0,
-    };
+    Ok(bytes)
+}
+
+fn send(
+    store: &PackageStore,
+    client: &Client<'_>,
+    root: Option<Root>,
+    mut body: impl Read,
+    size: u64,
+    proof: &str,
+) -> AgentResult<Receipt> {
     let agent = store
         .transport
         .agent()
@@ -200,7 +240,7 @@ pub(super) fn submit(
     let row: (String, String, String, Option<String>) =
         serde_json::from_slice(&reply).map_err(|_| bad())?;
     if serde_json::to_vec(&row).map_err(Refusal::internal)? != reply
-        || row.3.as_deref() != Some(&*hex(&root.0))
+        || row.3 != root.map(|root| hex(&root.0))
     {
         return Err(bad());
     }
@@ -339,15 +379,24 @@ fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8], proof: 
 
 impl Receipt {
     pub(super) fn covering_head(&self, client: &Client<'_>) -> AgentResult<Checkpoint> {
-        let origin = client.route().origin().to_string();
-        let authority = origin.strip_prefix("https://").expect("HTTPS route");
-        if self.checkpoint_origin != format!("{authority}/log") {
+        let time = now().map_err(Refusal::internal)?;
+        let head = client.release_checkpoint(time).map_err(trust)?;
+        self.check_head(client, Log::Release, &head)?;
+        Ok(head)
+    }
+
+    pub(super) fn check_head(
+        &self,
+        client: &Client<'_>,
+        log: Log,
+        head: &Checkpoint,
+    ) -> AgentResult<()> {
+        let origin = client.route().origin();
+        if self.checkpoint_origin != format!("{}/{}", origin.authority(), log.prefix()) {
             return Err(trust(format!(
                 "{origin}: receipt names the wrong checkpoint origin"
             )));
         }
-        let time = now().map_err(Refusal::internal)?;
-        let head = client.release_checkpoint(time).map_err(trust)?;
         if head.size() < self.head_size {
             return Err(Refusal::retry(
                 "busy",
@@ -355,7 +404,7 @@ impl Receipt {
                 1,
             ));
         }
-        Ok(head)
+        Ok(())
     }
 
     pub(super) fn verify(

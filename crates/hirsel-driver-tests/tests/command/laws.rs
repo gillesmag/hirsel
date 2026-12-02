@@ -745,6 +745,14 @@ fn registry_admin_completes_without_stdin_or_a_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let cases: &[(&[&str], i32, bool, Option<&str>)] = &[
         (&["scope", "--help"], 0, true, None),
+        (&["retire", "--help"], 0, true, None),
+        (&["retire", "bad"], 2, false, Some("usage")),
+        (&["reinstate", "--help"], 0, true, None),
+        (&["reinstate", "bad"], 2, false, Some("usage")),
+        (&["advise", "--help"], 0, true, None),
+        (&["advise", "bad"], 2, false, Some("usage")),
+        (&["takedown", "--help"], 0, true, None),
+        (&["takedown", "bad"], 2, false, Some("usage")),
         (&["scope", "../invalid"], 2, false, Some("usage")),
     ];
     let mut failures = Vec::new();

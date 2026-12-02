@@ -272,6 +272,16 @@ impl<'a> Client<'a> {
             .map_err(Into::into)
     }
 
+    /// Verify that a status leaf belongs to a status head accepted by this route.
+    pub fn status_entry(&self, head: &Checkpoint, index: u64) -> Result<serde_json::Value> {
+        let log = self.log(Log::Status);
+        if !log.trust().owns(head) {
+            return Err(Error::Trust.into());
+        }
+        log.prove(|objects| head.log_entry(Log::Status, index, |path| objects.read(path)))
+            .map_err(Into::into)
+    }
+
     pub fn scope_binding(
         &self,
         head: &Checkpoint,
@@ -380,7 +390,7 @@ impl<'a> Client<'a> {
         };
         // Old snapshots could contain takedowns accepted without the legal signature.
         // Keep their authenticated checkpoint as the consistency anchor during replay.
-        const VERIFIED: &[u8] = b"hirsel-status-legal-v1\0";
+        const VERIFIED: &[u8] = b"hirsel-status-legal-v2\0";
         let saved = log.saved()?;
         let mut replay = match &saved {
             Some((head, snapshot)) if snapshot.starts_with(VERIFIED) => {

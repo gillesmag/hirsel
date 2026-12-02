@@ -486,3 +486,51 @@ fn read_open(mut file: File, path: &Path) -> Result<Vec<u8>, Failure> {
     }
     Ok(bytes)
 }
+
+pub(super) fn private_file(path: &Path) -> Result<keys::Key, Failure> {
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)?;
+    if file.metadata()?.permissions().mode() & 0o777 != 0o600 {
+        return Err("the key file must have mode 0600".into());
+    }
+    let text = read_open(file, path)?;
+    keys::parse(&text, &path.display().to_string())
+}
+
+pub(super) fn sign_legal(
+    intent: &Intent<'_>,
+    pinned: [u8; 32],
+    path: Option<String>,
+) -> hirsel_cli_args::agent_contract::Result<Signed> {
+    let path = path
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HIRSEL_SIGNING_KEY").map(PathBuf::from))
+        .ok_or_else(|| Refusal::usage("takedown needs the offline legal key file"))?;
+    let key = private_file(&path)
+        .map_err(|_| Refusal::usage("cannot read the offline legal key file"))?;
+    let keys::Key::Ed25519(ref pair) = key else {
+        return Err(Refusal::refused(
+            "authority",
+            "takedown requires the pinned legal Ed25519 key in PKCS#8 format",
+        ));
+    };
+    use ring::signature::KeyPair as _;
+    if pair.public_key().as_ref() != pinned {
+        return Err(Refusal::refused(
+            "authority",
+            "the supplied key does not match the pinned legal key",
+        ));
+    }
+    sign_genesis_owner(&key, intent, &path)
+        .map(|mut signed| {
+            signed.report = format!(
+                "{} ({}), legal key",
+                ssh::fingerprint(&signed.subject),
+                path.display()
+            );
+            signed
+        })
+        .map_err(Refusal::internal)
+}

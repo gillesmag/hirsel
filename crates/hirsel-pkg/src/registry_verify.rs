@@ -178,7 +178,16 @@ impl Checkpoint {
         index: u64,
         mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
     ) -> Result<Value, Error> {
-        if self.log() != Log::Release {
+        self.log_entry(Log::Release, index, &mut read)
+    }
+
+    pub(crate) fn log_entry(
+        &self,
+        log: Log,
+        index: u64,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+    ) -> Result<Value, Error> {
+        if self.log() != log {
             return Err(Error::Origin);
         }
         entry_json(&tiles::included_entry(

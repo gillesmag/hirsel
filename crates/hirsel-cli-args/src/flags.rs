@@ -29,6 +29,10 @@ flags! {
     PublishWorkspace ["--workspace"] => "Publish all workspace members, dependency-first.";
     SignerKey ["--key"] "PATH" => "Sign with this key alone: a Hirsel key-store PKCS#8 file or an OpenSSH private key file.";
     SignerAgentKey ["--agent-key"] "FINGERPRINT" => "Sign with this ssh-agent key alone, named by its SHA256: fingerprint.";
+    RegistryReason ["--reason"] "REASON" => "Record this status reason.";
+    RegistryMessage ["-m"] "TEXT" => "Attach a message to the status event.";
+    RegistryOsv ["--osv"] "FILE" => "Read an OSV advisory from this file.";
+    RegistryWithdraw ["--withdraw"] "OSV-ID" => "Withdraw the active advisory with this ID.";
     PublishSourceCommit ["--source-commit"] "HEX" => "Include this Git object name in each release intent.";
     AddRoot ["--root"] "sha256:HEX" => "Require this archive head root.";
     AdoptSpec ["--as"] "GROUP.hcfg" => "Read the fresh group registration.";
