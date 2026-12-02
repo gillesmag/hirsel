@@ -38,13 +38,14 @@ fn announce_front(take opening: FrontHead, session: u64) -> FrontIn {
 }
 
 fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
-    index: std.router.RouteIndex, cfg: std.http.Config, c: Clock, accepted: u64) -> Result[(
-    FrontHead, FrontClient), u16] waits {
+    index: std.router.RouteIndex, cfg: std.http.Config, c: Clock, accepted: u64, stop: Option[
+    EdgeStop]) -> Result[(FrontHead, FrontClient), u16] waits {
     let mut input = take reader
     let mut data = take remainder
     let mut cursor = std.http1.cursor()
     let mut head = std.http1.head()
-    let until: Until = At(c, clock.deadline_after_ms(accepted, cfg.first_head_ms))
+    let until: Until = At(c, clamp_edge_deadline(stop, clock.deadline_after_ms(accepted,
+        cfg.first_head_ms)))
     loop {
         let visible = order.min(list.len(data), cfg.head_max)
         match std.http1.resume(list.slice(data, 0u64, visible), mut head, mut cursor) {
@@ -202,8 +203,8 @@ type ClientWriteOrder: send =
 type FrontArrival: send =
     NetworkClient(Socket, Addr, bool)
     | LocalClient(std.wsock.Dial, std.wsock.Config)
-    | EdgeClient(ReadHalf, WriteHalf, Addr)
-    | EdgeH2Client(ReadHalf, WriteHalf, Addr)
+    | EdgeClient(ReadHalf, WriteHalf, Addr, Option[EdgeStop], Option[EdgeLease])
+    | EdgeH2Client(ReadHalf, WriteHalf, Addr, Option[Receiver[u64]], Option[EdgeLease])
 
 // A group with no listener (a class child) accepts nothing of its own: its connections
 // arrive through the directory's Place route as relayed legs.
@@ -250,9 +251,9 @@ pub opaque type FrontMailbox: send {
 /// accepted it at `accepted`. False when the group is gone or its command queue is full;
 /// the connection then closes.
 pub fn hand_front_client(control: FrontControl, take reader: ReadHalf, take writer: WriteHalf,
-    peer: Addr, accepted: u64) -> bool {
-    match channel.try_send(control.events, HandedClient(EdgeClient(take reader, take writer, peer),
-        accepted)) {
+    peer: Addr, accepted: u64, take stop: Option[EdgeStop], take lease: Option[EdgeLease]) -> bool {
+    match channel.try_send(control.events, HandedClient(EdgeClient(take reader, take writer, peer,
+        take stop, take lease), accepted)) {
         Ok(()) => true,
         Error(_) => false,
     }
@@ -261,9 +262,10 @@ pub fn hand_front_client(control: FrontControl, take reader: ReadHalf, take writ
 /// Hand the group an HTTP/2 connection the edge accepted and decrypted. False when the
 /// group is gone or its command queue is full; the connection then closes.
 pub fn hand_front_h2_client(control: FrontControl, take reader: ReadHalf, take writer: WriteHalf,
-    peer: Addr, accepted: u64) -> bool {
-    match channel.try_send(control.events, HandedClient(EdgeH2Client(take reader, take writer,
-        peer), accepted)) {
+    peer: Addr, accepted: u64, take stop: Option[Receiver[u64]], take lease: Option[EdgeLease]) ->
+    bool {
+    match channel.try_send(control.events, HandedClient(EdgeH2Client(take reader, take writer, peer,
+        take stop, take lease), accepted)) {
         Ok(()) => true,
         Error(_) => false,
     }
@@ -313,6 +315,7 @@ type FrontReadJob: send {
     events: Sender[FrontEvent],
     shared: bool,
     routing: Option[FrontRouting],
+    stop: Option[EdgeStop],
 }
 
 fn front_deliver_part(events: Sender[FrontEvent], session: u64, take data: Bytes) -> bool waits {
@@ -459,13 +462,13 @@ fn read_front_exchange(take owned: FrontClient, orders: Receiver[ClientReadOrder
 fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
     let FrontReadJob(connection, source: take source, peer, first, index: take index, cfg: take cfg,
         clock, mails: take orders, writes: take writes, events: take events, shared,
-        routing: take routing) = take job
+        routing: take routing, stop: take stop) = take job
     let mut next = Some((take source, (list.new() : Bytes)))
     let mut at = first
     let mut legs = 0u64
     while let Some((take input, take prior)) = replace(mut next, None) {
         let (take opening, take owned) = match open_front_client(take input, take prior, peer,
-            index, cfg, clock, at) {
+            index, cfg, clock, at, stop) {
             Ok(take pair) => take pair,
             Error(status) => {
                 let (done, wait_done): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -487,8 +490,8 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
                 let relay = RelayJob(connection, serial: legs, key: take key, prefix,
                     opening: take opening, client: take owned)
                 // A Place the host wakes for this exchange has the handler time to serve.
-                let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock),
-                    cfg.handler_ms))
+                let until = At(clock, clamp_edge_deadline(stop, std.clock.deadline_after_ms(
+                    host.mono_ns(clock), cfg.handler_ms)))
                 relay_front_exchange(take relay, routing, writes, events, shared, until)
             },
             take reserved => {
@@ -498,6 +501,9 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
         }
         match take ended {
             NextExchange(take half, take rest) => {
+                if edge_draining(stop) {
+                    return true
+                }
                 next = Some((take half, take rest))
             },
             ExchangeOver => return true,
@@ -514,14 +520,16 @@ type FrontWriteJob: send {
     write_ms: u64,
     orders: Receiver[ClientWriteOrder],
     events: Sender[FrontEvent],
+    stop: Option[EdgeStop],
 }
 
 fn write_front_client(take job: FrontWriteJob) waits {
-    let FrontWriteJob(sink: take sink, clock, write_ms, orders: take orders, events: take events) =
-        take job
+    let FrontWriteJob(sink: take sink, clock, write_ms, orders: take orders, events: take events,
+        stop: take edge_stop) = take job
     let mut output = take sink
     while let Ok(take instruction) = channel.receive(orders) {
-        let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), write_ms)
+        let deadline = clamp_edge_deadline(edge_stop, std.clock.deadline_after_ms(host.mono_ns(
+            clock), write_ms))
         match take instruction {
             WriteFrame(session, take data) => {
                 let count = match std.wsock.put(mut output, data, At(clock, deadline)) {
@@ -626,6 +634,7 @@ type FrontConnection {
     away: Option[(LegId, Sender[FrontEvent])],
     // Set on the serving loop for an exchange whose client another loop accepted.
     leg: Option[LegId],
+    lease: Option[EdgeLease],
 }
 
 fn front_read_until_close(take job: FrontReadJob) waits {
@@ -709,7 +718,7 @@ type FrontGroup {
     events: Sender[FrontEvent],
     legs: Map[LegId, u64],
     routing: Option[FrontRouting],
-    h2_connections: Map[u64, Task[()]],
+    h2_connections: Map[u64, (Task[()], Option[EdgeLease])],
     draining_work: Map[u64, (u32, Sender[H2FrontInbox])],
 }
 
@@ -786,7 +795,8 @@ fn front_dial_until_close(take job: DialReadJob) waits {
 }
 
 fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writer: WriteHalf,
-    peer: Addr, accepted: u64) -> bool {
+    peer: Addr, accepted: u64, take stop: Option[Receiver[u64]], take lease: Option[EdgeLease]) ->
+    bool {
     if map.len(group.h2_connections) >= group.cfg.sockets_max {
         return true
     }
@@ -801,10 +811,10 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
         H2_MIN_DRIVER_BYTES)
     let job = H2ConnectionJob(id, reader: take reader, writer: take writer, peer, accepted,
         cfg: h2_cfg, group_events: channel.sender(group.events), routing: share_front_routing(
-        group.routing), clock: group.clock, tasks: group.tasks, stop: None)
+        group.routing), clock: group.clock, tasks: group.tasks, stop: take stop)
     if let Ok(take running) = task.try_spawn(group.tasks, bytes budget, take job,
         serve_h2_front_connection) {
-        map.insert(mut group.h2_connections, id, take running)
+        map.insert(mut group.h2_connections, id, (take running, take lease))
     }
     true
 }
@@ -819,29 +829,32 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
     let (orders, inbox): (Sender[ClientReadOrder], Receiver[ClientReadOrder]) = channel.new(3u64)
     // A Close frame the Front makes can queue behind the one frame in flight.
     let (writes, frames): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(2u64)
-    let (take output, take reading): (std.wsock.Out, Task[()]) = match take arrival {
+    let (take output, take reading, take write_stop, take edge_lease): (std.wsock.Out, Task[()],
+        Option[EdgeStop], Option[EdgeLease]) = match take arrival {
         NetworkClient(take socket, peer, shared) => {
             let (take reader, take writer) = net.split(take socket)
             let job = FrontReadJob(connection: id, source: take reader, peer, first: accepted,
                 index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
                 mails: take inbox, writes: channel.sender(writes), events: channel.sender(
-                group.events), shared, routing: share_front_routing(group.routing))
+                group.events), shared, routing: share_front_routing(group.routing), stop: None)
             let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
                 take job, front_read_until_close) else {
                 return true
             }
-            (Stream(take writer), take reader_task)
+            (Stream(take writer), take reader_task, None, None)
         },
-        EdgeClient(take reader, take writer, peer) => {
+        EdgeClient(take reader, take writer, peer, take stop, take lease) => {
+            let write_stop = share_opt_edge_stop(stop)
             let job = FrontReadJob(connection: id, source: take reader, peer, first: accepted,
                 index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
                 mails: take inbox, writes: channel.sender(writes), events: channel.sender(
-                group.events), shared: false, routing: share_front_routing(group.routing))
+                group.events), shared: false, routing: share_front_routing(group.routing),
+                stop: take stop)
             let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
                 take job, front_read_until_close) else {
                 return true
             }
-            (Stream(take writer), take reader_task)
+            (Stream(take writer), take reader_task, take write_stop, take lease)
         },
         LocalClient(take dial, take socket_cfg) => {
             let Some(take opening) = dial_front_head(group.index, accepted) else {
@@ -863,12 +876,12 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
                 take job, front_dial_until_close) else {
                 return true
             }
-            (Local(take output), take reader_task)
+            (Local(take output), take reader_task, None, None)
         },
         EdgeH2Client(..) => return true,
     }
     let job = FrontWriteJob(sink: take output, clock: group.clock, write_ms: group.cfg.write_ms,
-        orders: take frames, events: channel.sender(group.events))
+        orders: take frames, events: channel.sender(group.events), stop: take write_stop)
     let Ok(take writing) = task.try_spawn(group.tasks, bytes group.limits.writer_bytes, (id,
         take job), front_write_until_close) else {
         let _ = task.cancel_join(take reading)
@@ -876,7 +889,7 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
     }
     map.insert(mut group.connections, id, FrontConnection(session: None, outstanding: 0u64,
         orders: Http1Read(take orders), writes: Http1Write(take writes), tasks: Some((take reading,
-        take writing)), away: None, leg: None))
+        take writing)), away: None, leg: None, lease: take edge_lease))
     true
 }
 
@@ -1427,8 +1440,9 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             // limit here; one over the limit is closed. An H2 connection checks its own
             // cap inside start_front_h2_client so it does not consume a Place slot while idle.
             HandedClient(take arrival, accepted) => match take arrival {
-                EdgeH2Client(take reader, take writer, peer) => start_front_h2_client(mut group,
-                    take reader, take writer, peer, accepted),
+                EdgeH2Client(take reader, take writer, peer, take stop, take lease) =>
+                    start_front_h2_client(mut group, take reader, take writer, peer, accepted,
+                    take stop, take lease),
                 take other => if map.len(group.connections) >= group.cfg.sockets_max {
                     true
                 } else {
@@ -1446,7 +1460,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             H2LegAbort(leg, h2_stream, take h2_inbox) => abort_front_h2_leg(mut group, leg,
                 h2_stream, take h2_inbox, out),
             H2ConnectionFinished(id) => {
-                if let Some(take ended) = map.remove(mut group.h2_connections, id) {
+                if let Some((take ended, _)) = map.remove(mut group.h2_connections, id) {
                     let _ = task.join(take ended)
                 }
                 true
@@ -1532,7 +1546,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         list.push(mut h2_ids, id)
     }
     for id in h2_ids {
-        if let Some(take running) = map.remove(mut group.h2_connections, id) {
+        if let Some((take running, _)) = map.remove(mut group.h2_connections, id) {
             let _ = task.cancel_join(take running)
         }
     }

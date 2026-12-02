@@ -824,7 +824,7 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
     let ready = channel.try_send(orders, Assigned(session))
     map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
         outstanding: 0u64, orders: Http1Read(take orders), writes: Http1Write(take writes),
-        tasks: None, away: None, leg: Some(id)))
+        tasks: None, away: None, leg: Some(id), lease: None))
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
@@ -857,7 +857,7 @@ fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[F
     let ready = channel.try_send(inbox, H2ReadOrder(stream, Assigned(session)))
     map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
         outstanding: 0u64, orders: H2Read(stream, channel.sender(inbox)), writes: H2Write(stream,
-        take inbox), tasks: None, away: None, leg: Some(id)))
+        take inbox), tasks: None, away: None, leg: Some(id), lease: None))
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {

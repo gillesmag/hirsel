@@ -30,6 +30,9 @@ fn ingress_edge(port: u64) -> Option[Listener] {
 // be woken, 3 the Place is waking.
 const INGRESS_FRAME: u64 = 256u64
 
+// How long the edge drains live connections once the launcher's session ends (Stop(D)).
+const EDGE_STOP_GRACE_NS: u64 = 10000000000u64
+
 const INGRESS_MAX_FRAME: u64 = 262144u64
 
 const INGRESS_ATTACH: u8 = 1u8
@@ -186,6 +189,8 @@ type EdgeHttpsJob: send {
     edge: Edge,
     directory: FrontDirectory,
     handoff: Sender[EdgeArrival],
+    limits: EdgeLimits,
+    stop: Option[Receiver[u64]],
     n: Net,
     r: Random,
     clock: Clock,
@@ -194,27 +199,39 @@ type EdgeHttpsJob: send {
 
 fn run_edge_https(take job: EdgeHttpsJob) waits {
     let EdgeHttpsJob(listener: take listener, edge: take e, directory: take directory,
-        handoff: take handoff, n, r, clock, tasks) = take job
-    serve_edge_https(take listener, e, directory, handoff, n, r, clock, tasks)
+        handoff: take handoff, limits, stop: take stop, n, r, clock, tasks) = take job
+    serve_edge_https(take listener, e, directory, handoff, limits, take stop, n, r, clock, tasks)
 }
 
-fn run_edge_http(take job: (Listener, FrontDirectory, Clock, Tasks)) waits {
-    let (take listener, take directory, clock, tasks) = take job
-    serve_edge_http(take listener, directory, clock, tasks)
+type EdgeHttpJob: send {
+    listener: Listener,
+    directory: FrontDirectory,
+    limits: EdgeLimits,
+    stop: Option[Receiver[u64]],
+    clock: Clock,
+    tasks: Tasks,
+}
+
+fn run_edge_http(take job: EdgeHttpJob) waits {
+    let EdgeHttpJob(listener: take listener, directory: take directory, limits, stop: take stop,
+        clock, tasks) = take job
+    serve_edge_http(take listener, directory, limits, take stop, clock, tasks)
 }
 
 // An Http connection from the edge goes to the group attached under its key; with no
 // such group it closes.
 fn hand_edge_arrival(groups: IngressGroups, take arrival: EdgeArrival) {
     let EdgeArrival(key: take key, protocol, reader: take reader, writer: take writer, peer,
-        accepted) = take arrival
+        accepted, stop: take stop, h2_stop: take h2_stop, lease: take lease) = take arrival
     let Some(transfer) = map.get(groups.keys, key) else {
         return
     }
     if let Some(control) = map.get(groups.controls, transfer) {
         let _ = match protocol {
-            EdgeHttp1 => hand_front_client(control, take reader, take writer, peer, accepted),
-            EdgeHttp2 => hand_front_h2_client(control, take reader, take writer, peer, accepted),
+            EdgeHttp1 => hand_front_client(control, take reader, take writer, peer, accepted,
+                take stop, take lease),
+            EdgeHttp2 => hand_front_h2_client(control, take reader, take writer, peer, accepted,
+                take h2_stop, take lease),
         }
     }
 }
@@ -240,26 +257,40 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[()
     let (take directory, _places) = front_directory(tasks, Some(take seek))?
     let mut groups = IngressGroups(controls: map.new(), running: map.new(), keys: map.new())
     let mut edge_running: List[Task[()]] = list.new()
+    let mut edge_forwarding: Option[Task[()]] = None
+    let mut edge_stops: List[Sender[u64]] = list.new()
     if let (Some(take https), Some(take http)) = (ingress_edge(0u64), ingress_edge(1u64)) {
         let keks: List[std.https.Kek] = list.new()
         let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(64u64)
         let forwarding = task.try_spawn(tasks, bytes 65536u64, (take arrivals, channel.sender(to)),
             forward_edge_arrivals) ?=> |(cap, _)| hosting_shortage(cap)
-        list.push(mut edge_running, take forwarding)
+        edge_forwarding = Some(take forwarding)
+        let (https_stop, https_stopped): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+        let (http_stop, http_stopped): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+        list.push(mut edge_stops, take https_stop)
+        list.push(mut edge_stops, take http_stop)
+        let limits = edge_limits()
+        let Some(https_bytes) = edge_https_task_bytes(limits) else {
+            return Error(Missing("edge https budget"))
+        }
+        let Some(http_bytes) = edge_http_task_bytes(limits) else {
+            return Error(Missing("edge http budget"))
+        }
         let https_job = EdgeHttpsJob(listener: take https, edge: front_edge(std.https.edge(
-            take keks)), directory: share_directory(directory), handoff: take handoff, n, r, clock,
-            tasks)
-        let serving = task.try_spawn(tasks, bytes EDGE_HTTPS_TASK_BYTES, take https_job,
+            take keks)), directory: share_directory(directory), handoff: take handoff, limits,
+            stop: Some(take https_stopped), n, r, clock, tasks)
+        let serving = task.try_spawn(tasks, bytes https_bytes, take https_job,
             run_edge_https) ?=> |(cap, _)| hosting_shortage(cap)
         list.push(mut edge_running, take serving)
-        let redirecting = task.try_spawn(tasks, bytes EDGE_HTTP_TASK_BYTES, (take http,
-            share_directory(directory), clock, tasks), run_edge_http) ?=> |(cap,
-            _)| hosting_shortage(cap)
+        let http_job = EdgeHttpJob(listener: take http, directory: share_directory(directory),
+            limits, stop: Some(take http_stopped), clock, tasks)
+        let redirecting = task.try_spawn(tasks, bytes http_bytes, take http_job,
+            run_edge_http) ?=> |(cap, _)| hosting_shortage(cap)
         list.push(mut edge_running, take redirecting)
     }
     while let Ok(take arrived) = channel.receive(from) {
         let (kind, transfer) = match take arrived {
-            IngressLost => return Ok(()),
+            IngressLost => break,
             IngressEdge(take arrival) => {
                 hand_edge_arrival(groups, take arrival)
                 continue
@@ -270,7 +301,7 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[()
                 std.codec.put_u64(mut body, 0u64)
                 list.append(mut body, key)
                 if !send_frame(mut output, body, INGRESS_FRAME, Never) {
-                    return Ok(())
+                    break
                 }
                 continue
             },
@@ -284,17 +315,17 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[()
             IngressOrder(take order) => {
                 let mut at = 0u64
                 let Ok(wanted) = std.codec.take_u8(order, mut at) else {
-                    return Ok(())
+                    break
                 }
                 let Ok(named) = std.codec.take_u64(order, mut at) else {
-                    return Ok(())
+                    break
                 }
                 if wanted == INGRESS_ATTACH {
                     (attach_ingress_group(mut groups, order, mut at, named, tasks, clock, to,
                         directory), named)
                 } else if wanted == INGRESS_FOUND {
                     let Some(finding) = place_finding(named) else {
-                        return Ok(())
+                        break
                     }
                     let key: Bytes = clone(list.slice(order, at, list.len(order)))
                     found_front_place(directory, take key, finding)
@@ -308,13 +339,26 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[()
                         None => (INGRESS_REFUSED, named),
                     }
                 } else {
-                    return Ok(())
+                    break
                 }
             },
         }
         if !ingress_notice(mut output, kind, transfer) {
-            return Ok(())
+            break
         }
+    }
+    // The launcher's session is over: one Stop(D) drains both edge acceptors. HTTP/1.1
+    // replies carry `Connection: close` and h2 connections get the two-phase GOAWAY until
+    // D; at D whatever is left is closed.
+    let deadline = int.saturating_add(host.mono_ns(clock), EDGE_STOP_GRACE_NS)
+    for stop in edge_stops {
+        let _ = channel.try_send(stop, deadline)
+    }
+    for take running in take edge_running {
+        let _ = task.join(take running)
+    }
+    if let Some(take forwarding) = take edge_forwarding {
+        let _ = task.cancel_join(take forwarding)
     }
     Ok(())
 }

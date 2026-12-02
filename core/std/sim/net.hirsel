@@ -19,6 +19,7 @@ pub opaque type Network: send {
     // Each name's answers in order (NET-18): a resolve_as name has one.
     dns: Map[String, List[List[Ip]]],
     tls_outcomes: Map[String, Result[Handshake, TlsFailure]],
+    tls_server: bool,
     local: List[Ip]
 }
 
@@ -59,7 +60,11 @@ type State {
     // How many resolves of each scripted name the run has answered.
     resolves: Map[String, u64],
     listeners: Map[u64, Listening],
-    pipes: Map[u64, Pipe]
+    pipes: Map[u64, Pipe],
+    tls_hellos: Map[u64, (Bytes, Bytes)],
+    tls_results: Map[u64, Result[Handshake, TlsFailure]],
+    ready_waiters: Map[u64, Call[NetOp]],
+    accept_waiters: Map[u64, Call[NetOp]]
 }
 
 /// The link's one-way propagation time.
@@ -71,7 +76,12 @@ pub fn new(config: Config) -> Network {
     assert(config.queue_bytes != 0)
     assert(config.fragment_bytes != 0)
     Network(config: config, partitions: list.new(), source_ip: None, dns: map.new(),
-        tls_outcomes: map.new(), local: list.new())
+        tls_outcomes: map.new(), tls_server: false, local: list.new())
+}
+
+/// Enables peer-to-peer TLS server handshakes (`tls.hello` and `tls.accept`) on this network.
+pub fn accept_tls(mut n: Network) {
+    n.tls_server = true
 }
 
 /// Stalls both directions between these addresses.
@@ -268,6 +278,7 @@ fn connect(n: Network, mut state: State, addr: Addr, public: bool, now: u64, mut
         let _ = map.update(mut state.listeners, id, scoped fn(mut l: Listening) {
             list.push(mut l.queued, peer)
         })
+        wake_accept(mut state, id, mut s)
     }
     None
 }
@@ -289,7 +300,8 @@ fn accept(mut state: State, id: u64, mut s: Served[NetOp], take c: Call[NetOp]) 
         None => return reject(mut s, take c, Reset)
     }
     let Some(peer) = head else {
-        return Some(take c)
+        map.insert(mut state.accept_waiters, id, take c)
+        return None
     }
     let info = option.unwrap(endpoint(state, peer))
     let remote = option.unwrap(endpoint(state, info.peer))
@@ -301,14 +313,44 @@ fn accept(mut state: State, id: u64, mut s: Served[NetOp], take c: Call[NetOp]) 
     None
 }
 
-fn release(mut state: State, id: u64, part: Part) {
+fn wake_accept(mut state: State, id: u64, mut s: Served[NetOp]) {
+    if let Some(take waiting) = map.remove(mut state.accept_waiters, id) {
+        let _ = accept(mut state, id, mut s, take waiting)
+    }
+}
+
+fn wake_ready(n: Network, mut state: State, id: u64, now: u64, mut s: Served[NetOp]) {
+    if let Some(take waiting) = map.remove(mut state.ready_waiters, id) {
+        let _ = ready(n, mut state, id, now, mut s, take waiting)
+    }
+}
+
+fn wake_all_ready(n: Network, mut state: State, now: u64, mut s: Served[NetOp]) {
+    if map.len(state.ready_waiters) == 0 {
+        return
+    }
+    let mut ids: List[u64] = list.with_capacity(map.len(state.ready_waiters))
+    for (id, _) in state.ready_waiters {
+        list.push(mut ids, id)
+    }
+    for id in ids {
+        wake_ready(n, mut state, id, now, mut s)
+    }
+}
+
+fn release(n: Network, mut state: State, id: u64, part: Part, now: u64, mut s: Served[NetOp]) {
+    if let Some(take waiting) = map.remove(mut state.accept_waiters, id) {
+        let _ = reject(mut s, take waiting, Reset)
+    }
     if let Some(take l) = map.remove(mut state.listeners, id) {
         for queued in l.queued {
             let mut mate = map.remove(mut state.pipes, queued)
             if let Some(take p) = take mate {
-                let _ = map.update(mut state.pipes, p.info.peer, scoped fn(mut other: Pipe) {
+                let peer = p.info.peer
+                let _ = map.update(mut state.pipes, peer, scoped fn(mut other: Pipe) {
                     other.info.reset = true
                 })
+                wake_ready(n, mut state, peer, now, mut s)
             }
         }
         return
@@ -316,10 +358,19 @@ fn release(mut state: State, id: u64, part: Part) {
     let Some(info) = endpoint(state, id) else {
         return
     }
-    let (read_closed, write_closed) = match part {
-        Whole => (true, true),
-        Read => (true, info.write_closed),
-        Write => (info.read_closed, true)
+    let (read_closed, write_closed, is_whole) = match part {
+        Whole => (true, true, true),
+        Read => (true, info.write_closed, false),
+        Write => (info.read_closed, true, false)
+    }
+    if read_closed {
+        let _ = map.remove(mut state.ready_waiters, id)
+    }
+    if is_whole {
+        if let Some(_) = map.remove(mut state.tls_hellos, id) {
+            map.insert(mut state.tls_results, info.peer, Error(Name))
+        }
+        let _ = map.remove(mut state.tls_results, id)
     }
     let _ = map.update(mut state.pipes, id, scoped fn(mut local: Pipe) {
         local.info.read_closed = read_closed
@@ -337,6 +388,9 @@ fn release(mut state: State, id: u64, part: Part) {
             },
             _ => ()
         }
+    }
+    if write_closed {
+        wake_ready(n, mut state, info.peer, now, mut s)
     }
 }
 
@@ -381,8 +435,8 @@ fn receive(n: Network, mut state: State, mut plan: sim.world.Plan, id: u64, room
 }
 
 /// NET-1 readiness: answered once the half's next receive would not wait, as
-/// `receive` decides, and parked like a receive otherwise.
-fn ready(n: Network, state: State, id: u64, now: u64, mut s: Served[NetOp], take call: Call[
+/// `receive` decides, and parked in `ready_waiters` otherwise.
+fn ready(n: Network, mut state: State, id: u64, now: u64, mut s: Served[NetOp], take call: Call[
     NetOp]) -> Option[Call[NetOp]] {
     let c = take call
     let Some(local) = endpoint(state, id) else {
@@ -397,12 +451,16 @@ fn ready(n: Network, state: State, id: u64, now: u64, mut s: Served[NetOp], take
         return reject(mut s, take c, Reset)
     }
     match disrupted(n, remote.addr.ip, local.addr.ip, now) {
-        Some(Stall) => return Some(take c),
+        Some(Stall) => {
+            map.insert(mut state.ready_waiters, id, take c)
+            return None
+        },
         Some(Break) => return reject(mut s, take c, Reset),
         None => ()
     }
     if queued == 0 && !remote.write_closed {
-        return Some(take c)
+        map.insert(mut state.ready_waiters, id, take c)
+        return None
     }
     let _ = answer(mut s, take c, Done)
     None
@@ -455,6 +513,7 @@ fn transmit(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock
         let _ = map.update(mut state.pipes, id, scoped fn(mut dest: Pipe) {
             list.append(mut dest.outgoing, list.slice(data, 0, sent))
         })
+        wake_ready(n, mut state, local.peer, host.mono_ns(clock), mut s)
     }
     None
 }
@@ -555,6 +614,134 @@ fn handshake(n: Network, namelen: u64, mut s: Served[NetOp], take c: Call[NetOp]
     let _ = answer(mut s, take c, r)
 }
 
+fn alpn_list(wire: Bytes) -> List[Bytes] {
+    let mut out: List[Bytes] = list.new()
+    let mut at = 0u64
+    let end = list.len(wire)
+    while at < end {
+        let len: u64 = int.widen(wire[at])
+        at += 1u64
+        if len == 0 || at + len > end {
+            break
+        }
+        list.push(mut out, clone(list.slice(wire, at, at + len)))
+        at += len
+    }
+    take out
+}
+
+fn select_alpn(server_wire: Bytes, client_wire: Bytes) -> Result[(Option[u64], Option[u64]),
+    TlsFailure] {
+    let server = alpn_list(server_wire)
+    let client = alpn_list(client_wire)
+    if list.len(server) == 0 || list.len(client) == 0 {
+        return Ok((None, None))
+    }
+    for i in 0u64 .. list.len(server) {
+        for j in 0u64 .. list.len(client) {
+            if server[i] == client[j] {
+                return Ok((Some(i), Some(j)))
+            }
+        }
+    }
+    Error(Protocol(120u8))
+}
+
+fn peer_handshake(n: Network, mut state: State, id: u64, namelen: u64, alpnlen: u64, mut s: Served[
+    NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] {
+    if !n.tls_server {
+        handshake(n, namelen, mut s, take c)
+        return None
+    }
+    if let Some(outcome) = map.remove(mut state.tls_results, id) {
+        let r: NetReply = match outcome {
+            Ok(h) => Secured(h),
+            Error(err) => Failed(Tls(err)),
+        }
+        let _ = answer(mut s, take c, r)
+        return None
+    }
+    let Some(local) = endpoint(state, id) else {
+        return reject(mut s, take c, Tls(Closed))
+    }
+    let Some(remote) = endpoint(state, local.peer) else {
+        return reject(mut s, take c, Tls(Closed))
+    }
+    if local.reset || remote.reset || remote.read_closed || remote.write_closed {
+        return reject(mut s, take c, Tls(Closed))
+    }
+    let has_hello = match map.get(state.tls_hellos, local.peer) {
+        Some(_) => true,
+        None => false,
+    }
+    if !has_hello {
+        let Some(take hostname) = payload_name(c, 1, namelen) else {
+            return reject(mut s, take c, Denied)
+        }
+        let mut alpn: Bytes = list.with_capacity(alpnlen)
+        if alpnlen != 0 {
+            provide.payload(c, 2, mut alpn)
+        }
+        map.insert(mut state.tls_hellos, local.peer, (string.into_bytes(take hostname), take alpn))
+    }
+    Some(take c)
+}
+
+fn server_hello(n: Network, mut state: State, id: u64, mut s: Served[NetOp], take call: Call[
+    NetOp]) -> Option[Call[NetOp]] {
+    if !n.tls_server {
+        return reject(mut s, take call, Denied)
+    }
+    let mut c = take call
+    let Some(local) = endpoint(state, id) else {
+        return reject(mut s, take c, Tls(Closed))
+    }
+    let Some(remote) = endpoint(state, local.peer) else {
+        return reject(mut s, take c, Tls(Closed))
+    }
+    if local.reset || remote.reset || remote.write_closed {
+        return reject(mut s, take c, Tls(Closed))
+    }
+    let Some((name_bytes, alpn_bytes)) = map.get(state.tls_hellos, id) else {
+        return Some(take c)
+    }
+    let mut staged: Bytes = list.with_capacity(list.len(name_bytes) + list.len(alpn_bytes))
+    list.append(mut staged, name_bytes)
+    list.append(mut staged, alpn_bytes)
+    let _ = provide.fill(mut s, mut c, staged)
+    let _ = answer(mut s, take c, Count(list.len(name_bytes)))
+    None
+}
+
+fn server_accept(n: Network, mut state: State, id: u64, alpnlen: u64, mut s: Served[NetOp],
+    take c: Call[NetOp]) -> Option[Call[NetOp]] {
+    if !n.tls_server {
+        return reject(mut s, take c, Denied)
+    }
+    let Some(local) = endpoint(state, id) else {
+        return reject(mut s, take c, Tls(Closed))
+    }
+    let Some((_, take client_alpn)) = map.remove(mut state.tls_hellos, id) else {
+        return reject(mut s, take c, Tls(Closed))
+    }
+    let mut server_alpn: Bytes = list.with_capacity(alpnlen)
+    if alpnlen != 0 {
+        provide.payload(c, 2, mut server_alpn)
+    }
+    match select_alpn(server_alpn, client_alpn) {
+        Ok((server_proto, client_proto)) => {
+            let _ = answer(mut s, take c, Accepted(protocol: server_proto))
+            map.insert(mut state.tls_results, local.peer, Ok(Handshake(protocol: client_proto,
+                peer: (0, 0, 0, 0))))
+        },
+        Error(err) => {
+            let _ = answer(mut s, take c, Failed(Tls(err)))
+            map.insert(mut state.tls_results, local.peer, Error(err))
+        },
+    }
+    None
+}
+
 /// Answers a name operation using the configured DNS and handshake scripts.
 pub fn answer_name(n: Network, mut served: Served[NetOp], take call: Call[NetOp]) {
     match provide.net_op(call) {
@@ -629,21 +816,22 @@ fn attempt(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock,
         },
         Recv(socket: id, room: room, ..) => receive(n, mut state, mut plan, id, room, host.mono_ns(
             clock), mut port, take c),
-        Ready(socket: id) => ready(n, state, id, host.mono_ns(clock), mut port, take c),
+        Ready(socket: id) => ready(n, mut state, id, host.mono_ns(clock), mut port, take c),
         Send(socket: id, prefix: prefix, tail: tail) => transmit(n, mut state, mut plan, clock, id,
             prefix, tail, mut port, take c),
         Resolve(name: len, room: room) => {
             resolve(n, mut state.resolves, true, len, room, mut port, take c);
             None
         },
-        Handshake(name: len, ..) => {
-            handshake(n, len, mut port, take c);
-            None
-        },
+        Handshake(socket: id, name: len, alpn: alpnlen, ..) => peer_handshake(n, mut state, id, len,
+            alpnlen, mut port, take c),
+        Hello(socket: id, ..) => server_hello(n, mut state, id, mut port, take c),
+        Serve(socket: id, alpn: alpnlen, ..) => server_accept(n, mut state, id, alpnlen, mut port,
+            take c),
         SendSecret(socket: id, ..) => send_secret(n, mut state, id, host.mono_ns(clock), mut port,
             take c),
         Released(id: id, part: part) => {
-            release(mut state, id, part);
+            release(n, mut state, id, part, host.mono_ns(clock), mut port);
             None
         },
         _ => reject(mut port, take c, Denied)
@@ -657,6 +845,8 @@ fn waiter(op: NetOp) -> Option[(u64, u64)] {
         Send(socket: id, ..) => Some((id, 1)),
         SendSecret(socket: id, ..) => Some((id, 1)),
         Accept(listener: id) => Some((id, 2)),
+        Handshake(socket: id, ..) => Some((id, 3)),
+        Hello(socket: id, ..) => Some((id, 4)),
         _ => None
     }
 }
@@ -689,12 +879,14 @@ pub fn serve(n: Network, mut plan: sim.world.Plan, clock: Clock, take served: Se
     let mut port = take served
     let ephemeral = sim.world.pick(mut plan, 64512)
     let mut state = State(next_id: 1, ephemeral: ephemeral, secret_sends: 0, resolves: map.new(),
-        listeners: map.new(), pipes: map.new())
+        listeners: map.new(), pipes: map.new(), tls_hellos: map.new(), tls_results: map.new(),
+        ready_waiters: map.new(), accept_waiters: map.new())
     let mut pending: Deque[Call[NetOp]] = deque.new()
     while let Some(take incoming) = provide.next(mut port) {
         let op = provide.net_op(incoming)
         if let ConnectUnix(root, path) = op {
             control(mut net, mut port, take incoming, root, path)
+            wake_all_ready(net, mut state, host.mono_ns(clock), mut port)
         } else {
             for _ in 0u64 .. deque.len(pending) {
                 let c = option.unwrap(deque.pop_front(mut pending))

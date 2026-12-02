@@ -99,11 +99,13 @@ type Dispatch: send {
 fn dispatch(take job: Dispatch) waits {
     let Dispatch(arrivals: take arrivals, control: take control) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
-        let runner.EdgeArrival(key: _, protocol, reader: take r, writer: take w, peer, accepted) =
-            take arrival
+        let runner.EdgeArrival(protocol, reader: take r, writer: take w, peer, accepted,
+            stop: take stop, h2_stop: take h2_stop, lease: take lease, ..) = take arrival
         let _ = match protocol {
-            EdgeHttp1 => runner.hand_front_client(control, take r, take w, peer, accepted),
-            EdgeHttp2 => runner.hand_front_h2_client(control, take r, take w, peer, accepted),
+            EdgeHttp1 => runner.hand_front_client(control, take r, take w, peer, accepted,
+                take stop, take lease),
+            EdgeHttp2 => runner.hand_front_h2_client(control, take r, take w, peer, accepted,
+                take h2_stop, take lease),
         }
     }
 }
@@ -111,7 +113,8 @@ fn dispatch(take job: Dispatch) waits {
 fn run_https(take job: (Listener, runner.Edge, runner.FrontDirectory, Sender[runner.EdgeArrival],
     Net, Random, Clock, Tasks)) waits {
     let (take l, take e, take directory, take handoff, n, r, clock, tasks) = take job
-    runner.serve_edge_https(take l, e, directory, handoff, n, r, clock, tasks)
+    runner.serve_edge_https(take l, e, directory, handoff, runner.edge_limits(), None, n, r, clock,
+        tasks)
 }
 
 fn run_place(take job: (std.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
@@ -160,8 +163,11 @@ pub fn serve(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, err: St
         channel.new(16)
     let dispatching = task.spawn(tasks, bytes 131072, Dispatch(arrivals: take arrivals,
         control: take control), dispatch)
-    let serving = task.spawn(tasks, bytes runner.EDGE_HTTPS_TASK_BYTES, (take https, take e,
-        runner.share_directory(directory), take handoff, n, r, clock, tasks), run_https)
+    let Some(https_bytes) = runner.edge_https_task_bytes(runner.edge_limits()) else {
+        return Error(())
+    }
+    let serving = task.spawn(tasks, bytes https_bytes, (take https, take e, runner.share_directory(
+        directory), take handoff, n, r, clock, tasks), run_https)
     let mut ready = string.from("listening ")
     string.push_u64(mut ready, int.widen(address.port))
     log(out, take ready)?

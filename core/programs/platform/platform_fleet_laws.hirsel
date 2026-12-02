@@ -489,9 +489,10 @@ const LAW_TOKEN: String = "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA"
 const LAW_AUTHORIZATION: String =
     "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA.NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
 
-fn run_law_port80(take job: (Listener, runner.FrontDirectory, Clock, Tasks)) waits {
-    let (take listener, take directory, clock, tasks) = take job
-    runner.serve_edge_http(take listener, directory, clock, tasks)
+fn run_law_port80(take job: (Listener, runner.FrontDirectory, runner.EdgeLimits, Clock,
+    Tasks)) waits {
+    let (take listener, take directory, limits, clock, tasks) = take job
+    runner.serve_edge_http(take listener, directory, limits, None, clock, tasks)
 }
 
 // One request on its own connection, and everything the host sent before closing.
@@ -554,8 +555,12 @@ fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
         let Ok((take listener, address)) = host.listen(n, std.net.localhost(0u16), 8u16) else {
             return Error(2)
         }
-        let Ok(take answering) = task.try_spawn(tasks, bytes runner.EDGE_HTTP_TASK_BYTES, (
-            take listener, runner.share_directory(directory), c, tasks), run_law_port80) else {
+        let limits = runner.EdgeLimits(connections_max: 64u64, handshakes_max: 16u64)
+        let Some(http_bytes) = runner.edge_http_task_bytes(limits) else {
+            return Error(3)
+        }
+        let Ok(take answering) = task.try_spawn(tasks, bytes http_bytes, (take listener,
+            runner.share_directory(directory), limits, c, tasks), run_law_port80) else {
             return Error(3)
         }
         list.push(mut directories, take directory)

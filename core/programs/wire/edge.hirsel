@@ -153,7 +153,7 @@ fn answer_arrivals(take job: Arrivals) waits {
     let Arrivals(arrivals: take arrivals) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
         let runner.EdgeArrival(key: _, protocol: _, reader: take r, writer: take w, peer,
-            accepted: _) = take arrival
+            accepted: _, stop: _, h2_stop: _, lease: take _lease) = take arrival
         let mut reader = take r
         let mut writer = take w
         let mut head: Bytes = list.with_capacity(std.http1.HEAD_MAX)
@@ -180,14 +180,14 @@ fn answer_arrivals(take job: Arrivals) waits {
 }
 
 fn run_https(take job: (Listener, runner.Edge, runner.FrontDirectory, Sender[runner.EdgeArrival],
-    Net, Random, Clock, Tasks)) waits {
-    let (take l, take e, take directory, take handoff, n, r, clock, tasks) = take job
-    runner.serve_edge_https(take l, e, directory, handoff, n, r, clock, tasks)
+    runner.EdgeLimits, Net, Random, Clock, Tasks)) waits {
+    let (take l, take e, take directory, take handoff, limits, n, r, clock, tasks) = take job
+    runner.serve_edge_https(take l, e, directory, handoff, limits, None, n, r, clock, tasks)
 }
 
-fn run_http(take job: (Listener, runner.FrontDirectory, Clock, Tasks)) waits {
-    let (take l, take directory, clock, tasks) = take job
-    runner.serve_edge_http(take l, directory, clock, tasks)
+fn run_http(take job: (Listener, runner.FrontDirectory, runner.EdgeLimits, Clock, Tasks)) waits {
+    let (take l, take directory, limits, clock, tasks) = take job
+    runner.serve_edge_http(take l, directory, limits, None, clock, tasks)
 }
 
 fn port_arg(argv: Args, i: u64) -> Option[u16] {
@@ -281,11 +281,17 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
         channel.new(16)
     let answering = task.spawn(tasks, bytes 1048576, Arrivals(arrivals: take arrivals),
         answer_arrivals)
-    let serving = task.spawn(tasks, bytes runner.EDGE_HTTPS_TASK_BYTES, (take https,
-        runner.share_edge(e), runner.share_directory(directory), take handoff, n, r, clock, tasks),
-        run_https)
-    let redirecting = task.spawn(tasks, bytes runner.EDGE_HTTP_TASK_BYTES, (take http,
-        runner.share_directory(directory), clock, tasks), run_http)
+    let limits = runner.edge_limits()
+    let Some(https_bytes) = runner.edge_https_task_bytes(limits) else {
+        return Error(())
+    }
+    let Some(http_bytes) = runner.edge_http_task_bytes(limits) else {
+        return Error(())
+    }
+    let serving = task.spawn(tasks, bytes https_bytes, (take https, runner.share_edge(e),
+        runner.share_directory(directory), take handoff, limits, n, r, clock, tasks), run_https)
+    let redirecting = task.spawn(tasks, bytes http_bytes, (take http, runner.share_directory(
+        directory), limits, clock, tasks), run_http)
     log(out, string.from("listening 443"))?
     let _ = task.join(take serving)
     let _ = task.join(take redirecting)

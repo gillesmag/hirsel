@@ -2,11 +2,13 @@
 // (docs/spec/launch.md "The Front terminates public TLS", docs/spec/certs.md CERT-4).
 // On 443 a hello whose ALPN offers are exactly `acme-tls/1` is a TLS-ALPN-01 validation
 // and is answered from the directory's challenge for its name. Any other hello is routed
-// by its name: an Http route is accepted under the certificate set and handed to the
-// group that serves the route's Place key, and a Stream route is accepted and relayed to
-// the Place's stream listener behind one PROXY v2 header. A name with no route, or with
-// no certificate, is declined by dropping the hello. Port 80 answers HTTP-01 from the
-// directory and redirects everything else to https.
+// by its name: an Http route is accepted under the certificate set, parked in a slim idle
+// task until bytes arrive, and handed to the group that serves the route's Place key; a
+// Stream route is accepted and relayed to the Place's stream listener behind one PROXY v2
+// header. A name with no route, or with no certificate, is declined by dropping the hello.
+// Port 80 parks idle connections with no head buffer, grows the request head buffer on
+// demand once bytes arrive, answers HTTP-01 from the directory and redirects everything
+// else to https.
 /// How the edge forwards a name: into the Front of the group whose Place key is the
 /// bytes, or as a plaintext stream to a loopback stream listener, idle for at most the
 /// nanoseconds before the relay closes.
@@ -29,6 +31,55 @@ pub opaque type Edge: send {
 /// Which HTTP version the edge negotiated for an Http route.
 pub type EdgeProtocol: key + send = EdgeHttp1 | EdgeHttp2
 
+/// Drain signal shared with live edge connections once Stop(D) begins Phase 1.
+/// HTTP/1.1 handlers send `Connection: close` on the next reply and clamp I/O to D.
+pub opaque type EdgeStop: send {
+    deadline: Latest[Option[u64]],
+}
+
+/// Another holder of the same edge stop signal.
+pub fn share_edge_stop(s: EdgeStop) -> EdgeStop {
+    EdgeStop(deadline: latest.handle(s.deadline))
+}
+
+fn share_opt_edge_stop(s: Option[EdgeStop]) -> Option[EdgeStop] {
+    match s {
+        Some(held) => Some(share_edge_stop(held)),
+        None => None,
+    }
+}
+
+/// The absolute monotonic deadline once Stop(D) has fired, or None before Stop.
+pub fn edge_stop_deadline(s: Option[EdgeStop]) -> Option[u64] {
+    match s {
+        Some(held) => latest.read(held.deadline),
+        None => None,
+    }
+}
+
+/// True once Stop(D) has begun draining live edge connections.
+pub fn edge_draining(s: Option[EdgeStop]) -> bool {
+    edge_stop_deadline(s) != None
+}
+
+/// Clamp `own` to the active Stop(D) deadline, if any.
+pub fn clamp_edge_deadline(s: Option[EdgeStop], own: u64) -> u64 {
+    match edge_stop_deadline(s) {
+        Some(d) => order.min(d, own),
+        None => own,
+    }
+}
+
+/// Holds one admitted edge connection slot until the handed-off HTTP connection closes.
+pub opaque resource type EdgeLease: send {
+    id: u64,
+    closed: Sender[u64],
+    wake: Sender[EdgeEvent],
+} drop(lease) {
+    let _ = channel.try_send(lease.closed, lease.id)
+    let _ = channel.try_send(lease.wake, EdgeReleased)
+}
+
 /// An Http connection the edge accepted and decrypted, for the group serving `key`.
 pub type EdgeArrival: send {
     key: Bytes,
@@ -37,6 +88,9 @@ pub type EdgeArrival: send {
     writer: WriteHalf,
     peer: Addr,
     accepted: u64,
+    stop: Option[EdgeStop],
+    h2_stop: Option[Receiver[u64]],
+    lease: Option[EdgeLease],
 }
 
 /// An edge serving `certs` (a `std.https.edge` set) with no routes yet.
@@ -83,127 +137,201 @@ fn alpn_challenge_key(name: String) -> Bytes {
     take key
 }
 
-// 443 holds a TLS connection and, for a stream, its relay's second direction; 80 holds
-// one request head. Each acceptor's budget is its cap times its connection's bytes.
-const EDGE_HTTPS_MAX: u64 = 128u64
+/// Default cap on concurrent connections per edge acceptor (PROSPECT E6(2)).
+pub const EDGE_CONNECTIONS_MAX: u64 = 16384u64
 
-const EDGE_HTTPS_BYTES: u64 = 262144u64
+/// Default cap on concurrent TLS handshakes or active port-80 head reads (PROSPECT E6(2)).
+pub const EDGE_HANDSHAKES_MAX: u64 = 512u64
 
-const EDGE_RELAY_BYTES: u64 = 65536u64
+/// Operator-bounded admission caps for an edge acceptor. `connections_max` caps total open
+/// connections (handshakes in flight plus established); `handshakes_max` caps concurrent TLS
+/// handshakes on 443 or active head reads on 80.
+pub type EdgeLimits: shareable + send {
+    connections_max: u64,
+    handshakes_max: u64,
+}
 
-const EDGE_HTTP_MAX: u64 = 64u64
+/// Default operator-bounded edge admission limits.
+pub fn edge_limits() -> EdgeLimits {
+    EdgeLimits(connections_max: EDGE_CONNECTIONS_MAX, handshakes_max: EDGE_HANDSHAKES_MAX)
+}
 
-const EDGE_HTTP_BYTES: u64 = 131072u64
+// Per-phase task budgets: an idle connection holds no buffers and parks on recv_ready
+// inside a 2 KiB task; handshakes and active work run in separate bounded tasks.
+const EDGE_IDLE_BYTES: u64 = 2048u64
 
-/// The budget a 443 acceptor needs: every connection it may hold, and itself.
-pub const EDGE_HTTPS_TASK_BYTES: u64 = EDGE_HTTPS_MAX * EDGE_HTTPS_BYTES + 1048576u64
+const EDGE_HANDSHAKE_BYTES: u64 = 65536u64
 
-/// The budget a port 80 acceptor needs.
-pub const EDGE_HTTP_TASK_BYTES: u64 = EDGE_HTTP_MAX * EDGE_HTTP_BYTES + 1048576u64
+const EDGE_RELAY_HALF_BYTES: u64 = 8192u64
+
+const EDGE_RELAY_TASK_BYTES: u64 = 16384u64
+
+const EDGE_HTTP_WORK_BYTES: u64 = 65536u64
+
+const EDGE_HTTP_INIT_BUF: u64 = 4096u64
+
+const EDGE_ACCEPT_BYTES: u64 = 1024u64
+
+const EDGE_STOP_WATCH_BYTES: u64 = 512u64
 
 const EDGE_HANDSHAKE_NS: u64 = 10000000000u64
 
+const EDGE_IDLE_NS: u64 = 60000000000u64
+
 const EDGE_DIAL_NS: u64 = 5000000000u64
 
-const EDGE_RELAY_CHUNK: u64 = 16384u64
+const EDGE_RELAY_CHUNK: u64 = 4096u64
 
-// One connection task's end, by its number, so its acceptor can join it.
-type EdgeDone: send = EdgeDone(u64)
-
-// The acceptor's tasks: each is joined once it reports its end, and accepting waits
-// while `max` are open.
-type EdgeTasks {
-    running: Map[u64, Task[()]],
-    next: u64,
-    max: u64,
-    done: Receiver[EdgeDone],
-    report: Sender[EdgeDone],
+fn edge_event_cap(limits: EdgeLimits) -> u64 {
+    order.max(64u64, order.min(limits.connections_max, 256u64))
 }
 
-fn edge_tasks(max: u64) -> EdgeTasks {
-    let (report, done): (Sender[EdgeDone], Receiver[EdgeDone]) = channel.new(max)
-    EdgeTasks(running: map.new(), next: 0u64, max, done: take done, report: take report)
+fn edge_effective_handshakes(limits: EdgeLimits) -> u64 {
+    order.min(limits.handshakes_max, limits.connections_max)
 }
 
-fn reap_edge(mut held: EdgeTasks) waits {
-    while map.len(held.running) >= held.max {
-        let Ok(EdgeDone(id)) = channel.receive(held.done) else {
-            return
-        }
-        if let Some(take ended) = map.remove(mut held.running, id) {
-            let _ = task.join(take ended)
+/// Byte budget needed by a `serve_edge_https` task for `limits`.
+pub fn edge_https_task_bytes(limits: EdgeLimits) -> Option[u64] {
+    if limits.connections_max == 0u64 || limits.handshakes_max == 0u64 {
+        return None
+    }
+    let hs = edge_effective_handshakes(limits)
+    let idle_each = charge.task(bytes[()], EDGE_IDLE_BYTES)?
+    let hs_each = charge.task(bytes[()], EDGE_HANDSHAKE_BYTES)?
+    let relay_each = charge.task(bytes[()], EDGE_RELAY_TASK_BYTES)?
+    let idle_total = int.checked_mul(limits.connections_max, idle_each)?
+    let hs_total = int.checked_mul(hs, hs_each)?
+    let relay_total = int.checked_mul(hs, relay_each)?
+    let map_idle = charge.map(bytes[u64], bytes[Task[()]], limits.connections_max)?
+    let map_hs = charge.map(bytes[u64], bytes[Task[()]], hs)?
+    let map_streams = charge.map(bytes[u64], bytes[Task[()]], hs)?
+    let events = charge.channel(bytes[EdgeEvent], edge_event_cap(limits))?
+    let closed = charge.channel(bytes[u64], limits.connections_max)?
+    let helpers = int.checked_add(charge.task(bytes[()], EDGE_ACCEPT_BYTES)?, charge.task(bytes[()],
+        EDGE_STOP_WATCH_BYTES)?)?
+    let mut total = 524288u64
+    for term in[idle_total, hs_total, relay_total, map_idle, map_hs, map_streams, events, closed,
+        helpers] {
+        total = int.checked_add(total, term)?
+    }
+    Some(total)
+}
+
+/// Byte budget needed by a `serve_edge_http` task for `limits`.
+pub fn edge_http_task_bytes(limits: EdgeLimits) -> Option[u64] {
+    if limits.connections_max == 0u64 || limits.handshakes_max == 0u64 {
+        return None
+    }
+    let active = edge_effective_handshakes(limits)
+    let idle_each = charge.task(bytes[()], EDGE_IDLE_BYTES)?
+    let work_each = charge.task(bytes[()], EDGE_HTTP_WORK_BYTES)?
+    let idle_total = int.checked_mul(limits.connections_max, idle_each)?
+    let work_total = int.checked_mul(active, work_each)?
+    let map_idle = charge.map(bytes[u64], bytes[Task[()]], limits.connections_max)?
+    let map_work = charge.map(bytes[u64], bytes[Task[()]], active)?
+    let events = charge.channel(bytes[HttpEdgeEvent], edge_event_cap(limits))?
+    let helpers = int.checked_add(charge.task(bytes[()], EDGE_ACCEPT_BYTES)?, charge.task(bytes[()],
+        EDGE_STOP_WATCH_BYTES)?)?
+    let mut total = 262144u64
+    for term in[idle_total, work_total, map_idle, map_work, events, helpers] {
+        total = int.checked_add(total, term)?
+    }
+    Some(total)
+}
+
+/// The logical byte budget one idle accepted connection holds in the acceptor.
+pub fn edge_idle_connection_bytes() -> u64 {
+    option.unwrap(charge.task(bytes[()], EDGE_IDLE_BYTES)) + bytes[u64] + bytes[Task[()]] +
+        bytes[u64]
+}
+
+type EdgeEvent: send =
+    EdgeAccepted(Socket, Addr, u64)
+    | EdgeListenerEnded
+    | EdgeHandshook(u64, ReadHalf, WriteHalf, EdgeForward, EdgeProtocol, Addr, Addr, u64)
+    | EdgeHandshakeEnded(u64)
+    | EdgeIdleReady(u64, ReadHalf, WriteHalf, Bytes, EdgeProtocol, Addr, u64)
+    | EdgeIdleEnded(u64)
+    | EdgeStreamEnded(u64)
+    | EdgeReleased
+    | EdgeStopSignal(u64)
+    | EdgeStopExpired
+
+type EdgeAcceptJob: send {
+    listener: Listener,
+    clock: Clock,
+    events: Sender[EdgeEvent],
+}
+
+fn accept_edge_https(take job: EdgeAcceptJob) waits {
+    let EdgeAcceptJob(listener: take listener, clock, events: take events) = take job
+    let mut listening = take listener
+    loop {
+        match host.accept(mut listening, Never) {
+            Ok((take socket, peer)) => {
+                let accepted = host.mono_ns(clock)
+                if let Error(_) = channel.send(events, EdgeAccepted(take socket, peer, accepted)) {
+                    return
+                }
+            },
+            Error(_) => {
+                let _ = channel.send(events, EdgeListenerEnded)
+                return
+            },
         }
     }
-    while let Ok(EdgeDone(id)) = channel.try_receive(held.done) {
-        if let Some(take ended) = map.remove(mut held.running, id) {
-            let _ = task.join(take ended)
+}
+
+type EdgeStopWatch: send {
+    incoming: Receiver[u64],
+    events: Sender[EdgeEvent],
+    clock: Clock,
+}
+
+fn watch_edge_https_stop(take job: EdgeStopWatch) waits {
+    let EdgeStopWatch(incoming: take incoming, events: take events, clock) = take job
+    if let Ok(deadline) = channel.receive(incoming) {
+        if let Ok(()) = channel.send(events, EdgeStopSignal(deadline)) {
+            host.sleep_until(clock, deadline)
+            let _ = channel.send(events, EdgeStopExpired)
         }
     }
 }
 
-type EdgeHttpsConnection: send {
+type EdgeHttpsHandshake: send {
     id: u64,
     socket: Socket,
     peer: Addr,
     accepted: u64,
     edge: Edge,
     routing: Option[FrontRouting],
-    handoff: Sender[EdgeArrival],
-    n: Net,
+    stop: Option[EdgeStop],
     r: Random,
     clock: Clock,
-    tasks: Tasks,
-    done: Sender[EdgeDone],
+    events: Sender[EdgeEvent],
 }
 
-/// Accept on the shared 443 listener until it fails. Each connection runs in its own
-/// task; an Http connection is sent on `handoff` once accepted.
-pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirectory,
-    handoff: Sender[EdgeArrival], n: Net, r: Random, clock: Clock, tasks: Tasks) waits {
-    let mut held = edge_tasks(EDGE_HTTPS_MAX)
-    let mut listening = take listener
-    loop {
-        reap_edge(mut held)
-        let Ok((take socket, peer)) = host.accept(mut listening, Never) else {
-            return
-        }
-        let id = held.next
-        held.next += 1u64
-        let job = EdgeHttpsConnection(id, socket: take socket, peer, accepted: host.mono_ns(clock),
-            edge: share_edge(e), routing: front_routing(directory, 0u64, None, HolderRoute),
-            handoff: channel.sender(handoff), n, r, clock, tasks, done: channel.sender(held.report))
-        if let Ok(take running) = task.try_spawn(tasks, bytes EDGE_HTTPS_BYTES, take job,
-            serve_https_connection) {
-            map.insert(mut held.running, id, take running)
-        }
-    }
-}
-
-fn serve_https_connection(take job: EdgeHttpsConnection) waits {
-    let EdgeHttpsConnection(id, socket: take socket, peer, accepted, edge: take e,
-        routing: take routing, handoff: take handoff, n, r, clock, tasks, done: take done) =
-        take job
-    route_https_connection(take socket, peer, accepted, e, routing, handoff, n, r, clock, tasks)
-    let _ = channel.send(done, EdgeDone(id))
-}
-
-fn route_https_connection(take socket: Socket, peer: Addr, accepted: u64, e: Edge, routing: Option[
-    FrontRouting], handoff: Sender[EdgeArrival], n: Net, r: Random, clock: Clock,
-    tasks: Tasks) waits {
+fn serve_https_handshake(take job: EdgeHttpsHandshake) waits {
+    let EdgeHttpsHandshake(id, socket: take socket, peer, accepted, edge: take e,
+        routing: take routing, stop: take stop, r, clock, events: take events) = take job
     let Ok(local) = net.local_addr(socket) else {
+        let _ = channel.send(events, EdgeHandshakeEnded(id))
         return
     }
-    let until = At(clock, host.mono_ns(clock) + EDGE_HANDSHAKE_NS)
+    let until = At(clock, clamp_edge_deadline(stop, host.mono_ns(clock) + EDGE_HANDSHAKE_NS))
     let Ok(take hello) = tls.hello(take socket, until) else {
+        let _ = channel.send(events, EdgeHandshakeEnded(id))
         return
     }
     let name = string.from(tls.server_name(hello))
     if acme_tls_offer(tls.alpn_offers(hello)) {
         answer_alpn_challenge(take hello, name, routing, r, clock, until)
+        let _ = channel.send(events, EdgeHandshakeEnded(id))
         return
     }
     let routes = latest.read(e.routes)
-    let Some(forward) = edge_route(routes, name) else {
+    let Some(take forward) = edge_route(routes, name) else {
+        let _ = channel.send(events, EdgeHandshakeEnded(id))
         return
     }
     let mut alpn: List[String] = list.new()
@@ -213,21 +341,265 @@ fn route_https_connection(take socket: Socket, peer: Addr, accepted: u64, e: Edg
     }
     let Ok((take reader, take writer, selected)) = std.https.accept(take hello, e.certs, alpn,
         until) else {
+        let _ = channel.send(events, EdgeHandshakeEnded(id))
         return
     }
-    match forward {
-        EdgeHttp(key) => {
-            let protocol: EdgeProtocol = if selected == Some(0u64) {
-                EdgeHttp2
-            } else {
-                EdgeHttp1
-            }
-            let _ = channel.send(handoff, EdgeArrival(key: clone(key), protocol,
-                reader: take reader, writer: take writer, peer, accepted))
-        },
-        EdgeStream(target, idle_ns) => relay_edge_stream(take reader, take writer, peer, local,
-            target, idle_ns, n, clock, tasks),
+    let protocol: EdgeProtocol = if selected == Some(0u64) {
+        EdgeHttp2
+    } else {
+        EdgeHttp1
     }
+    let _ = channel.send(events, EdgeHandshook(id, take reader, take writer, take forward, protocol,
+        peer, local, accepted))
+}
+
+type EdgeIdleHttps: send {
+    id: u64,
+    reader: ReadHalf,
+    writer: WriteHalf,
+    key: Bytes,
+    protocol: EdgeProtocol,
+    peer: Addr,
+    accepted: u64,
+    stop: Option[EdgeStop],
+    clock: Clock,
+    events: Sender[EdgeEvent],
+}
+
+// Park an established HTTP TLS connection with zero read buffer until its first byte arrives.
+fn wait_https_idle(take job: EdgeIdleHttps) waits {
+    let EdgeIdleHttps(id, reader: take r, writer: take w, key: take key, protocol, peer, accepted,
+        stop: take stop, clock, events: take events) = take job
+    let mut reader = take r
+    let until = At(clock, clamp_edge_deadline(stop, host.mono_ns(clock) + EDGE_IDLE_NS))
+    match host.recv_ready(mut reader, until) {
+        Ok(()) => {
+            let _ = channel.send(events, EdgeIdleReady(id, take reader, take w, take key, protocol,
+                peer, accepted))
+        },
+        Error(_) => {
+            let _ = channel.send(events, EdgeIdleEnded(id))
+        },
+    }
+}
+
+type EdgeStreamJob: send {
+    id: u64,
+    reader: ReadHalf,
+    writer: WriteHalf,
+    peer: Addr,
+    local: Addr,
+    target: Addr,
+    idle_ns: u64,
+    stop: Option[EdgeStop],
+    n: Net,
+    clock: Clock,
+    tasks: Tasks,
+    events: Sender[EdgeEvent],
+}
+
+fn run_edge_stream(take job: EdgeStreamJob) waits {
+    let EdgeStreamJob(id, reader: take reader, writer: take writer, peer, local, target, idle_ns,
+        stop: take stop, n, clock, tasks, events: take events) = take job
+    relay_edge_stream(take reader, take writer, peer, local, target, idle_ns, stop, n, clock, tasks)
+    let _ = channel.send(events, EdgeStreamEnded(id))
+}
+
+fn cancel_edge_map(mut tasks_map: Map[u64, Task[()]]) waits {
+    let mut ids: List[u64] = list.with_capacity(map.len(tasks_map))
+    for (id, _) in tasks_map {
+        list.push(mut ids, id)
+    }
+    for id in ids {
+        if let Some(take running) = map.remove(mut tasks_map, id) {
+            let _ = task.cancel_join(take running)
+        }
+    }
+}
+
+fn drain_closed_leases(closed: Receiver[u64], mut handed: u64, mut h2_stops: Map[u64, Sender[
+    u64]]) {
+    while let Ok(id) = channel.try_receive(closed) {
+        let _ = map.remove(mut h2_stops, id)
+        if handed > 0u64 {
+            handed -= 1u64
+        }
+    }
+}
+
+fn notify_h2_stops(mut h2_stops: Map[u64, Sender[u64]], deadline: u64) {
+    let mut ids: List[u64] = list.with_capacity(map.len(h2_stops))
+    for (id, _) in h2_stops {
+        list.push(mut ids, id)
+    }
+    for id in ids {
+        if let Some(take tx) = map.remove(mut h2_stops, id) {
+            let _ = channel.try_send(tx, deadline)
+        }
+    }
+}
+
+/// Accept on the shared 443 listener under `limits` until it fails or `stop` drains it.
+/// Handshakes in flight are capped separately from established connections. Established
+/// HTTP connections park in slim idle tasks until bytes arrive, then are sent on `handoff`.
+/// On Stop(D), Phase 1 stops accepting, closes idle connections, and signals active ones to
+/// finish (HTTP/1.1 `Connection: close`); Phase 2 at D closes what is left.
+pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirectory,
+    handoff: Sender[EdgeArrival], limits: EdgeLimits, take stop: Option[Receiver[u64]], n: Net,
+    r: Random, clock: Clock, tasks: Tasks) waits {
+    if limits.connections_max == 0u64 || limits.handshakes_max == 0u64 {
+        return
+    }
+    let hs_cap = edge_effective_handshakes(limits)
+    let (to, events): (Sender[EdgeEvent], Receiver[EdgeEvent]) = channel.new(edge_event_cap(limits))
+    let (lease_closed, closed_rx): (Sender[u64], Receiver[u64]) = channel.new(
+        limits.connections_max)
+    let (stop_signal, stop_watcher0): (Option[EdgeStop], Option[Task[()]]) = match take stop {
+        Some(take incoming) => {
+            let initial: Option[u64] = None
+            let root = latest.new(arc.new(initial))
+            let watcher = task.spawn(tasks, bytes EDGE_STOP_WATCH_BYTES, EdgeStopWatch(
+                incoming: take incoming, events: channel.sender(to), clock), watch_edge_https_stop)
+            (Some(EdgeStop(deadline: take root)), Some(take watcher))
+        },
+        None => (None, None),
+    }
+    let mut stop_watcher = take stop_watcher0
+    let mut acceptor: Option[Task[()]] = Some(task.spawn(tasks, bytes EDGE_ACCEPT_BYTES,
+        EdgeAcceptJob(listener: take listener, clock, events: channel.sender(to)),
+        accept_edge_https))
+    let mut handshakes: Map[u64, Task[()]] = map.new()
+    let mut idle: Map[u64, Task[()]] = map.new()
+    let mut streams: Map[u64, Task[()]] = map.new()
+    let mut h2_stops: Map[u64, Sender[u64]] = map.new()
+    let mut handed_count = 0u64
+    let mut next_id = 0u64
+    let mut stopping = false
+    while let Ok(take incoming_ev) = channel.receive(events) {
+        drain_closed_leases(closed_rx, mut handed_count, mut h2_stops)
+        match take incoming_ev {
+            EdgeAccepted(take socket, peer, accepted) => {
+                let open = map.len(handshakes) + map.len(idle) + map.len(streams) + handed_count
+                if stopping || open >= limits.connections_max || map.len(handshakes) >= hs_cap {
+                    let _ = take socket
+                } else {
+                    let id = next_id
+                    next_id += 1u64
+                    let job = EdgeHttpsHandshake(id, socket: take socket, peer, accepted,
+                        edge: share_edge(e), routing: front_routing(directory, 0u64, None,
+                        HolderRoute), stop: share_opt_edge_stop(stop_signal), r, clock,
+                        events: channel.sender(to))
+                    if let Ok(take running) = task.try_spawn(tasks, bytes EDGE_HANDSHAKE_BYTES,
+                        take job, serve_https_handshake) {
+                        map.insert(mut handshakes, id, take running)
+                    }
+                }
+            },
+            EdgeHandshakeEnded(id) => {
+                if let Some(take ended) = map.remove(mut handshakes, id) {
+                    let _ = task.join(take ended)
+                }
+            },
+            EdgeHandshook(id, take reader, take writer, take forward, protocol, peer, local,
+                accepted) => {
+                if let Some(take ended) = map.remove(mut handshakes, id) {
+                    let _ = task.join(take ended)
+                }
+                if stopping {
+                    let _ = take reader
+                    let _ = take writer
+                } else {
+                    match take forward {
+                        EdgeHttp(take key) => {
+                            let wait_job = EdgeIdleHttps(id, reader: take reader,
+                                writer: take writer, key: take key, protocol, peer, accepted,
+                                stop: share_opt_edge_stop(stop_signal), clock,
+                                events: channel.sender(to))
+                            if let Ok(take parked) = task.try_spawn(tasks, bytes EDGE_IDLE_BYTES,
+                                take wait_job, wait_https_idle) {
+                                map.insert(mut idle, id, take parked)
+                            }
+                        },
+                        EdgeStream(target, idle_ns) => {
+                            let stream_job = EdgeStreamJob(id, reader: take reader,
+                                writer: take writer, peer, local, target, idle_ns,
+                                stop: share_opt_edge_stop(stop_signal), n, clock, tasks,
+                                events: channel.sender(to))
+                            if let Ok(take running) = task.try_spawn(tasks,
+                                bytes EDGE_RELAY_TASK_BYTES, take stream_job, run_edge_stream) {
+                                map.insert(mut streams, id, take running)
+                            }
+                        },
+                    }
+                }
+            },
+            EdgeIdleEnded(id) => {
+                if let Some(take ended) = map.remove(mut idle, id) {
+                    let _ = task.join(take ended)
+                }
+            },
+            EdgeIdleReady(id, take reader, take writer, take key, protocol, peer, accepted) => {
+                if let Some(take ended) = map.remove(mut idle, id) {
+                    let _ = task.join(take ended)
+                }
+                if stopping {
+                    let _ = take reader
+                    let _ = take writer
+                } else if let Ok(take lease) = EdgeLease(id, closed: channel.sender(lease_closed),
+                    wake: channel.sender(to)) {
+                    let h2_stop: Option[Receiver[u64]] = match (protocol, view stop_signal) {
+                        (EdgeHttp2, Some(_)) => {
+                            let (h2_tx, h2_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+                            map.insert(mut h2_stops, id, take h2_tx)
+                            Some(take h2_rx)
+                        },
+                        _ => None,
+                    }
+                    handed_count += 1u64
+                    let arrival = EdgeArrival(key: take key, protocol, reader: take reader,
+                        writer: take writer, peer, accepted, stop: share_opt_edge_stop(stop_signal),
+                        h2_stop: take h2_stop, lease: Some(take lease))
+                    let _ = channel.try_send(handoff, take arrival)
+                    drain_closed_leases(closed_rx, mut handed_count, mut h2_stops)
+                }
+            },
+            EdgeStreamEnded(id) => {
+                if let Some(take ended) = map.remove(mut streams, id) {
+                    let _ = task.join(take ended)
+                }
+            },
+            EdgeReleased => {},
+            EdgeStopSignal(deadline) => {
+                if !stopping {
+                    stopping = true
+                    if let Some(s) = stop_signal {
+                        latest.publish(s.deadline, arc.new(Some(deadline)))
+                    }
+                    notify_h2_stops(mut h2_stops, deadline)
+                    if let Some(take acc) = replace(mut acceptor, None) {
+                        let _ = task.cancel_join(take acc)
+                    }
+                    cancel_edge_map(mut idle)
+                }
+            },
+            EdgeStopExpired => break,
+            EdgeListenerEnded => break,
+        }
+        drain_closed_leases(closed_rx, mut handed_count, mut h2_stops)
+        if stopping && map.len(handshakes) == 0u64 && map.len(idle) == 0u64 && map.len(streams) ==
+            0u64 && handed_count == 0u64 {
+            break
+        }
+    }
+    if let Some(take acc) = replace(mut acceptor, None) {
+        let _ = task.cancel_join(take acc)
+    }
+    if let Some(take watcher) = replace(mut stop_watcher, None) {
+        let _ = task.cancel_join(take watcher)
+    }
+    cancel_edge_map(mut handshakes)
+    cancel_edge_map(mut idle)
+    cancel_edge_map(mut streams)
 }
 
 fn acme_tls_offer(offers: List[Bytes]) -> bool {
@@ -327,19 +699,22 @@ type RelayHalf: send {
     from: ReadHalf,
     to: WriteHalf,
     idle_ns: u64,
+    stop: Option[EdgeStop],
     clock: Clock,
 }
 
-// Copy until the source ends, fails or is idle for idle_ns; dropping the halves closes
-// that direction.
+// Park on recv_ready without holding a copy buffer while idle; allocate the relay chunk
+// on demand and clamp each wait to any active Stop(D) deadline.
 fn relay_half(take job: RelayHalf) waits {
-    let RelayHalf(from: take source, to: take sink, idle_ns, clock) = take job
+    let RelayHalf(from: take source, to: take sink, idle_ns, stop: take stop, clock) = take job
     let mut input = take source
     let mut output = take sink
-    let mut chunk: Bytes = list.with_capacity(EDGE_RELAY_CHUNK)
     loop {
-        list.clear(mut chunk)
-        let until = At(clock, host.mono_ns(clock) + idle_ns)
+        let until = At(clock, clamp_edge_deadline(stop, host.mono_ns(clock) + idle_ns))
+        if let Error(_) = host.recv_ready(mut input, until) {
+            return
+        }
+        let mut chunk: Bytes = list.with_capacity(EDGE_RELAY_CHUNK)
         match host.recv_bounded(mut input, mut chunk, EDGE_RELAY_CHUNK, until) {
             Ok(n) if n > 0u64 => (),
             _ => return,
@@ -365,88 +740,265 @@ fn send_edge_bytes(mut output: WriteHalf, data: Bytes, until: Until) -> bool wai
 }
 
 fn relay_edge_stream(take reader: ReadHalf, take writer: WriteHalf, peer: Addr, local: Addr,
-    target: Addr, idle_ns: u64, n: Net, clock: Clock, tasks: Tasks) waits {
+    target: Addr, idle_ns: u64, stop: Option[EdgeStop], n: Net, clock: Clock, tasks: Tasks) waits {
     let Some(header) = proxy_v2_header(peer, local) else {
         return
     }
-    let Ok(take upstream) = host.connect(n, target, At(clock, host.mono_ns(clock) +
-        EDGE_DIAL_NS)) else {
+    let dial_until = At(clock, clamp_edge_deadline(stop, host.mono_ns(clock) + EDGE_DIAL_NS))
+    let Ok(take upstream) = host.connect(n, target, dial_until) else {
         return
     }
     let (take from_place, take to_place) = net.split(take upstream)
     let mut sink = take to_place
-    if !send_edge_bytes(mut sink, header, At(clock, host.mono_ns(clock) + EDGE_DIAL_NS)) {
+    if !send_edge_bytes(mut sink, header, At(clock, clamp_edge_deadline(stop, host.mono_ns(clock) +
+        EDGE_DIAL_NS))) {
         return
     }
-    let Ok(take back) = task.try_spawn(tasks, bytes EDGE_RELAY_BYTES, RelayHalf(
-        from: take from_place, to: take writer, idle_ns, clock), relay_half) else {
+    let Ok(take back) = task.try_spawn(tasks, bytes EDGE_RELAY_HALF_BYTES, RelayHalf(
+        from: take from_place, to: take writer, idle_ns, stop: share_opt_edge_stop(stop), clock),
+        relay_half) else {
         return
     }
-    relay_half(RelayHalf(from: take reader, to: take sink, idle_ns, clock))
-    let _ = task.join(take back)
+    relay_half(RelayHalf(from: take reader, to: take sink, idle_ns, stop: share_opt_edge_stop(stop),
+        clock))
+    let _ = task.cancel_join(take back)
 }
 
-type EdgeHttpConnection: send {
-    id: u64,
-    socket: Socket,
-    routing: Option[FrontRouting],
+type HttpEdgeEvent: send =
+    HttpAccepted(Socket, u64)
+    | HttpListenerEnded
+    | HttpIdleReady(u64, ReadHalf, WriteHalf, u64)
+    | HttpIdleEnded(u64)
+    | HttpWorkEnded(u64)
+    | HttpStopSignal(u64)
+    | HttpStopExpired
+
+type HttpAcceptJob: send {
+    listener: Listener,
     clock: Clock,
-    done: Sender[EdgeDone],
+    events: Sender[HttpEdgeEvent],
 }
 
-/// Accept on the shared port 80 listener until it fails: answer HTTP-01 from the
-/// directory and redirect every other request to the same host and target under https.
-pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, clock: Clock,
-    tasks: Tasks) waits {
-    let mut held = edge_tasks(EDGE_HTTP_MAX)
+fn accept_edge_http(take job: HttpAcceptJob) waits {
+    let HttpAcceptJob(listener: take listener, clock, events: take events) = take job
     let mut listening = take listener
     loop {
-        reap_edge(mut held)
-        let Ok((take socket, _)) = host.accept(mut listening, Never) else {
-            return
-        }
-        let id = held.next
-        held.next += 1u64
-        let job = EdgeHttpConnection(id, socket: take socket, routing: front_routing(directory,
-            0u64, None, HolderRoute), clock, done: channel.sender(held.report))
-        if let Ok(take running) = task.try_spawn(tasks, bytes EDGE_HTTP_BYTES, take job,
-            serve_http_connection) {
-            map.insert(mut held.running, id, take running)
-        }
-    }
-}
-
-fn serve_http_connection(take job: EdgeHttpConnection) waits {
-    let EdgeHttpConnection(id, socket: take socket, routing: take routing, clock, done: take done) =
-        take job
-    let until = At(clock, host.mono_ns(clock) + EDGE_HANDSHAKE_NS)
-    let (take source, take sink) = net.split(take socket)
-    let mut input = take source
-    let mut output = take sink
-    // A receive fills only spare capacity, so the buffer holds the largest head at once.
-    let mut buffer: Bytes = list.with_capacity(std.http1.HEAD_MAX)
-    let mut head = std.http1.head()
-    loop {
-        match host.recv_bounded(mut input, mut buffer, std.http1.HEAD_MAX - list.len(buffer),
-            until) {
-            Ok(k) if k > 0u64 => (),
-            _ => {
-                let _ = channel.send(done, EdgeDone(id))
+        match host.accept(mut listening, Never) {
+            Ok((take socket, _)) => {
+                let accepted = host.mono_ns(clock)
+                if let Error(_) = channel.send(events, HttpAccepted(take socket, accepted)) {
+                    return
+                }
+            },
+            Error(_) => {
+                let _ = channel.send(events, HttpListenerEnded)
                 return
             },
         }
-        match std.http1.request(buffer, mut head) {
+    }
+}
+
+type HttpStopWatch: send {
+    incoming: Receiver[u64],
+    events: Sender[HttpEdgeEvent],
+    clock: Clock,
+}
+
+fn watch_edge_http_stop(take job: HttpStopWatch) waits {
+    let HttpStopWatch(incoming: take incoming, events: take events, clock) = take job
+    if let Ok(deadline) = channel.receive(incoming) {
+        if let Ok(()) = channel.send(events, HttpStopSignal(deadline)) {
+            host.sleep_until(clock, deadline)
+            let _ = channel.send(events, HttpStopExpired)
+        }
+    }
+}
+
+type EdgeHttpIdle: send {
+    id: u64,
+    socket: Socket,
+    accepted: u64,
+    stop: Option[EdgeStop],
+    clock: Clock,
+    events: Sender[HttpEdgeEvent],
+}
+
+fn wait_http_idle(take job: EdgeHttpIdle) waits {
+    let EdgeHttpIdle(id, socket: take socket, accepted, stop: take stop, clock,
+        events: take events) = take job
+    let (take source, take sink) = net.split(take socket)
+    let mut input = take source
+    let until = At(clock, clamp_edge_deadline(stop, accepted + EDGE_HANDSHAKE_NS))
+    match host.recv_ready(mut input, until) {
+        Ok(()) => {
+            let _ = channel.send(events, HttpIdleReady(id, take input, take sink, accepted))
+        },
+        Error(_) => {
+            let _ = channel.send(events, HttpIdleEnded(id))
+        },
+    }
+}
+
+type EdgeHttpWork: send {
+    id: u64,
+    input: ReadHalf,
+    output: WriteHalf,
+    accepted: u64,
+    routing: Option[FrontRouting],
+    stop: Option[EdgeStop],
+    clock: Clock,
+    events: Sender[HttpEdgeEvent],
+}
+
+/// Accept on the shared port 80 listener under `limits` until it fails or `stop` drains it:
+/// answer HTTP-01 from the directory and redirect every other request to the same host and
+/// target under https. Idle connections park with no head buffer; active head buffers grow
+/// on demand up to `HEAD_MAX`.
+pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, limits: EdgeLimits,
+    take stop: Option[Receiver[u64]], clock: Clock, tasks: Tasks) waits {
+    if limits.connections_max == 0u64 || limits.handshakes_max == 0u64 {
+        return
+    }
+    let work_cap = edge_effective_handshakes(limits)
+    let (to, events): (Sender[HttpEdgeEvent], Receiver[HttpEdgeEvent]) = channel.new(edge_event_cap(
+        limits))
+    let (stop_signal, stop_watcher0): (Option[EdgeStop], Option[Task[()]]) = match take stop {
+        Some(take incoming) => {
+            let initial: Option[u64] = None
+            let root = latest.new(arc.new(initial))
+            let watcher = task.spawn(tasks, bytes EDGE_STOP_WATCH_BYTES, HttpStopWatch(
+                incoming: take incoming, events: channel.sender(to), clock), watch_edge_http_stop)
+            (Some(EdgeStop(deadline: take root)), Some(take watcher))
+        },
+        None => (None, None),
+    }
+    let mut stop_watcher = take stop_watcher0
+    let mut acceptor: Option[Task[()]] = Some(task.spawn(tasks, bytes EDGE_ACCEPT_BYTES,
+        HttpAcceptJob(listener: take listener, clock, events: channel.sender(to)),
+        accept_edge_http))
+    let mut idle: Map[u64, Task[()]] = map.new()
+    let mut active: Map[u64, Task[()]] = map.new()
+    let mut next_id = 0u64
+    let mut stopping = false
+    while let Ok(take incoming_ev) = channel.receive(events) {
+        match take incoming_ev {
+            HttpAccepted(take socket, accepted) => {
+                if stopping || map.len(idle) + map.len(active) >= limits.connections_max {
+                    let _ = take socket
+                } else {
+                    let id = next_id
+                    next_id += 1u64
+                    let job = EdgeHttpIdle(id, socket: take socket, accepted,
+                        stop: share_opt_edge_stop(stop_signal), clock, events: channel.sender(to))
+                    if let Ok(take parked) = task.try_spawn(tasks, bytes EDGE_IDLE_BYTES, take job,
+                        wait_http_idle) {
+                        map.insert(mut idle, id, take parked)
+                    }
+                }
+            },
+            HttpIdleEnded(id) => {
+                if let Some(take ended) = map.remove(mut idle, id) {
+                    let _ = task.join(take ended)
+                }
+            },
+            HttpIdleReady(id, take input, take output, accepted) => {
+                if let Some(take ended) = map.remove(mut idle, id) {
+                    let _ = task.join(take ended)
+                }
+                if stopping || map.len(active) >= work_cap {
+                    let _ = take input
+                    let _ = take output
+                } else {
+                    let job = EdgeHttpWork(id, input: take input, output: take output, accepted,
+                        routing: front_routing(directory, 0u64, None, HolderRoute),
+                        stop: share_opt_edge_stop(stop_signal), clock, events: channel.sender(to))
+                    if let Ok(take running) = task.try_spawn(tasks, bytes EDGE_HTTP_WORK_BYTES,
+                        take job, serve_http_request) {
+                        map.insert(mut active, id, take running)
+                    }
+                }
+            },
+            HttpWorkEnded(id) => {
+                if let Some(take ended) = map.remove(mut active, id) {
+                    let _ = task.join(take ended)
+                }
+            },
+            HttpStopSignal(deadline) => {
+                if !stopping {
+                    stopping = true
+                    if let Some(s) = stop_signal {
+                        latest.publish(s.deadline, arc.new(Some(deadline)))
+                    }
+                    if let Some(take acc) = replace(mut acceptor, None) {
+                        let _ = task.cancel_join(take acc)
+                    }
+                    cancel_edge_map(mut idle)
+                }
+            },
+            HttpStopExpired => break,
+            HttpListenerEnded => break,
+        }
+        if stopping && map.len(idle) == 0u64 && map.len(active) == 0u64 {
+            break
+        }
+    }
+    if let Some(take acc) = replace(mut acceptor, None) {
+        let _ = task.cancel_join(take acc)
+    }
+    if let Some(take watcher) = replace(mut stop_watcher, None) {
+        let _ = task.cancel_join(take watcher)
+    }
+    cancel_edge_map(mut idle)
+    cancel_edge_map(mut active)
+}
+
+fn serve_http_request(take job: EdgeHttpWork) waits {
+    let EdgeHttpWork(id, input: take source, output: take sink, accepted, routing: take routing,
+        stop: take stop, clock, events: take events) = take job
+    let mut input = take source
+    let mut output = take sink
+    // Size the head buffer on demand: start at 4 KiB and grow only when a larger head arrives.
+    let mut buffer: Bytes = list.with_capacity(EDGE_HTTP_INIT_BUF)
+    let mut cursor = std.http1.cursor()
+    let mut head = std.http1.head()
+    loop {
+        let until = At(clock, clamp_edge_deadline(stop, accepted + EDGE_HANDSHAKE_NS))
+        let spare = list.capacity(buffer) - list.len(buffer)
+        let want = if spare > 0u64 {
+            order.min(spare, std.http1.HEAD_MAX - list.len(buffer))
+        } else {
+            let add = order.min(EDGE_HTTP_INIT_BUF, std.http1.HEAD_MAX - list.len(buffer))
+            if add == 0u64 {
+                let _ = channel.send(events, HttpWorkEnded(id))
+                return
+            }
+            if let Error(_) = list.try_reserve(mut buffer, add) {
+                let _ = channel.send(events, HttpWorkEnded(id))
+                return
+            }
+            order.min(list.capacity(buffer) - list.len(buffer), std.http1.HEAD_MAX - list.len(
+                buffer))
+        }
+        match host.recv_bounded(mut input, mut buffer, want, until) {
+            Ok(k) if k > 0u64 => (),
+            _ => {
+                let _ = channel.send(events, HttpWorkEnded(id))
+                return
+            },
+        }
+        match std.http1.resume(buffer, mut head, mut cursor) {
             Complete => break,
             Partial => (),
             _ => {
-                let _ = channel.send(done, EdgeDone(id))
+                let _ = channel.send(events, HttpWorkEnded(id))
                 return
             },
         }
     }
     let reply = http_edge_reply(buffer, head, routing)
+    let until = At(clock, clamp_edge_deadline(stop, accepted + EDGE_HANDSHAKE_NS))
     let _ = send_edge_bytes(mut output, reply, until)
-    let _ = channel.send(done, EdgeDone(id))
+    let _ = channel.send(events, HttpWorkEnded(id))
 }
 
 fn http_edge_reply(buffer: Bytes, head: std.http1.Head, routing: Option[FrontRouting]) ->

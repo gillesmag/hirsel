@@ -460,11 +460,13 @@ type H2EdgeDispatchJob: send {
 fn h2_edge_dispatch_loop(take job: H2EdgeDispatchJob) waits {
     let H2EdgeDispatchJob(arrivals: take arrivals, control: take control) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
-        let EdgeArrival(protocol, reader: take reader, writer: take writer, peer, accepted, ..) =
-            take arrival
+        let EdgeArrival(protocol, reader: take reader, writer: take writer, peer, accepted,
+            stop: take stop, h2_stop: take h2_stop, lease: take lease, ..) = take arrival
         let _ = match protocol {
-            EdgeHttp1 => hand_front_client(control, take reader, take writer, peer, accepted),
-            EdgeHttp2 => hand_front_h2_client(control, take reader, take writer, peer, accepted),
+            EdgeHttp1 => hand_front_client(control, take reader, take writer, peer, accepted,
+                take stop, take lease),
+            EdgeHttp2 => hand_front_h2_client(control, take reader, take writer, peer, accepted,
+                take h2_stop, take lease),
         }
     }
 }
@@ -474,6 +476,8 @@ type H2EdgeServerJob: send {
     edge: Edge,
     directory: FrontDirectory,
     handoff: Sender[EdgeArrival],
+    limits: EdgeLimits,
+    stop: Option[Receiver[u64]],
     n: Net,
     r: Random,
     clock: Clock,
@@ -482,8 +486,8 @@ type H2EdgeServerJob: send {
 
 fn h2_edge_server_loop(take job: H2EdgeServerJob) waits {
     let H2EdgeServerJob(listener: take listener, edge: take e, directory: take directory,
-        handoff: take handoff, n, r, clock, tasks) = take job
-    serve_edge_https(take listener, e, directory, handoff, n, r, clock, tasks)
+        handoff: take handoff, limits, stop: take stop, n, r, clock, tasks) = take job
+    serve_edge_https(take listener, e, directory, handoff, limits, take stop, n, r, clock, tasks)
 }
 
 fn h2_client_exchange(client: h2.conn.Client, method: String, path: String, extra: List[(String,
@@ -677,9 +681,12 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
         arrivals: take arrivals, control: take front_ctrl), h2_edge_dispatch_loop)
     let (take edge_listener, edge_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16),
         16u16))
-    let edge_task = task.spawn(tasks, bytes EDGE_HTTPS_TASK_BYTES, H2EdgeServerJob(
-        listener: take edge_listener, edge: take edge, directory: share_directory(dir),
-        handoff: take handoff, n, r, clock: c, tasks), h2_edge_server_loop)
+    let (edge_stop_tx, edge_stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let edge_lim = EdgeLimits(connections_max: 64u64, handshakes_max: 16u64)
+    let edge_task = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(edge_lim)),
+        H2EdgeServerJob(listener: take edge_listener, edge: take edge, directory: share_directory(
+        dir), handoff: take handoff, limits: edge_lim, stop: Some(take edge_stop_rx), n, r,
+        clock: c, tasks), h2_edge_server_loop)
     // 1. HTTP/1.1 client over TLS ALPN "http/1.1".
     let (h1_asset_st, h1_asset_body) = h1_tls_exchange(n, c, edge_addr, roots_pem,
         b"GET / HTTP/1.1\r\nHost: wire.test\r\nConnection: close\r\n\r\n")
@@ -708,10 +715,18 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
     let (h2_unauth_st, _, _) = h2_client_exchange(h2_cli, "POST", "/call", list.new(), b"", until)
     let (h2_missing_st, _, _) = h2_client_exchange(h2_cli, "GET", "/missing", list.new(), b"",
         until)
+    // Trigger Stop(D) on serve_edge_https while the H2 connection is still live: the edge
+    // forwards Stop(D) into serve_h2_front_connection, which runs two-phase GOAWAY and drains
+    // cleanly before deadline D without needing task cancellation.
+    let drain_deadline = std.clock.deadline_after_ms(host.mono_ns(c), 3000u64)
+    let _ = channel.try_send(edge_stop_tx, drain_deadline)
+    let _ = task.join(take edge_task)
+    if host.mono_ns(c) >= drain_deadline {
+        return Error("edge Stop(D) did not drain live HTTP/2 connection before deadline")
+    }
     let _ = h2.conn.close(take h2_conn, At(c, std.clock.deadline_after_ms(host.mono_ns(c),
         2000u64)))
     let _ = channel.try_send(stop_tx, host.mono_ns(c))
-    let _ = task.cancel_join(take edge_task)
     let _ = task.cancel_join(take dispatch_task)
     let _ = task.cancel_join(take serve_task)
     let _ = task.cancel_join(take group_task)

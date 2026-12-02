@@ -15,7 +15,9 @@ wait the reverse. A new connection needs both directions, so either one
 being interrupted resets it. A listener can accept only queued connections,
 and closing a write half lets its peer drain the pipe before EOF.
 
-`resolve_as` and `handshake_as` configure name-specific replies. The server
+`resolve_as` and `handshake_as` configure name-specific replies. `accept_tls`
+enables peer-to-peer TLS server handshakes (`tls.hello` and `tls.accept`)
+between simulated peers on the network. The server
 counts each successful opaque secret send once, including sends with base64 runs
 or JSON string insertions. It never reads the secret bytes. Virtual
 TLS supplies no trust authority for entry-granted secrets.
