@@ -41,6 +41,7 @@ typedef struct {
 static Invocation invocation;
 static unsigned char *activation_storage(void);
 static size_t activation_capacity(void);
+#define FRAME_STRIDE(size) (((size) + FRAME_ALIGN - 1u) & ~(size_t)(FRAME_ALIGN - 1u))
 static unsigned stopped(void) { return invocation.status >= 2; }
 static word next_dest_id(void) {
     if (invocation.next_dest_id == UINT64_MAX) {
@@ -50,7 +51,6 @@ static word next_dest_id(void) {
     return ++invocation.next_dest_id;
 }
 static __attribute__((noinline)) Frame *push(Resume resume, size_t size, word caller_site) {
-    size = (size + 15) & ~(size_t)15;
     if (size > activation_capacity() - invocation.stack_used) {
         invocation.status = 4; // Engine reserve exhausted.
         return 0;

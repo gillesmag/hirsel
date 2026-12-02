@@ -2,7 +2,7 @@ hirsel_guard::install!();
 
 use hirsel_core_driver::{
     CheckRequest, Driver, LibraryInput, Meter,
-    compute::{ComputeDescriptor, Role},
+    compute::{ComputeDescriptor, ComputeKit, ComputeProfile, Role},
     package,
 };
 use hirsel_core_ids::{ContentHash, DefPath};
@@ -22,6 +22,9 @@ pub fn selected(x: u64) -> u64 {
     } else { ambient() }
 }
 pub fn identity(x: u64) -> u64 { x }
+pub fn wide(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    a ^ b ^ c ^ d ^ e ^ f
+}
 pub type Ledger: codec { postings: List[(u32, u64)] }
 pub fn ledger(take records: Ledger) -> Ledger { take records }
 pkg fn internal(x: u64) -> u64 { x }
@@ -455,6 +458,38 @@ pub fn probe() -> u64 { native.count(token()) }"#,
         &mut meter,
     );
     assert!(err.contains("m_step: mutable export parameter"), "{err}");
+
+    // A Wasm32 frame header occupies 24 bytes. Each incoming word adds eight
+    // bytes, and activations advance in multiples of 16 bytes. The one-word
+    // identity needs 32 bytes. The six-word export needs 80, including padding.
+    // A profile refusal must happen before the compiler opens any kit inputs.
+    let kit = ComputeKit::open(dir.path()).unwrap();
+    for (roots, stack, minimum) in [
+        (vec![path("identity")], 31, 32),
+        (vec![path("identity"), path("wide")], 79, 80),
+    ] {
+        let error = driver
+            .compile_compute(
+                request.clone(),
+                &root_package,
+                &roots,
+                &kit,
+                ComputeProfile {
+                    memory_pages: 1,
+                    stack_bytes: stack,
+                    cleanup_bytes: 0,
+                },
+                &mut meter,
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "compute.stack_bytes: {stack} bytes are below the minimum of {minimum} bytes for one activation frame"
+            )
+        );
+    }
+
     std::fs::write(
         app.join("main.hirsel"),
         SOURCE.replace("int.zero_byte_marks(x)", "int.zero_byte_marks(x + 1)"),

@@ -125,7 +125,7 @@ impl Code<'_> {
                 }
                 Step::Index(index) | Step::Byte(index) | Step::Element(index) => {
                     let stride = match *step {
-                        Step::Index(_) => self.place(info.ty)?.0,
+                        Step::Index(_) => place(self.module, self.recipes, info.ty)?.0,
                         Step::Byte(_) => 1,
                         _ => {
                             let Some(FieldTy::Array(item, n)) = &ty else {

@@ -230,6 +230,7 @@ impl Driver {
             .collect();
         let revisions = units.revisions(&public)?;
         let module = units.join(&exports)?;
+        let frames = raw::Frames::new(&module, profile)?;
         let roles: Vec<u8> = descriptor.exports.iter().map(|e| e.role as u8).collect();
         if let Some(input_bytes) = input_bytes {
             let boundary = raw::Boundary::Frame {
@@ -270,7 +271,9 @@ impl Driver {
                 }
                 return Ok((descriptor, wasm));
             }
-            let mut wasm = raw::link(&module, &exports, kit, profile, boundary, &revisions)?;
+            let mut wasm = raw::link(
+                &module, &exports, kit, profile, boundary, &revisions, &frames,
+            )?;
             wasm.extend(section);
             store.put_keyed(key, &wasm)?;
             return Ok((descriptor, wasm));
@@ -284,6 +287,7 @@ impl Driver {
                 profile,
                 raw::Boundary::Words,
                 &revisions,
+                &frames,
             )?,
         ))
     }

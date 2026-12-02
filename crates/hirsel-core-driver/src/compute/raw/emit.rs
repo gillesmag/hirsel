@@ -3,7 +3,7 @@
 use super::{Boundary, ComputeProfile, Revisions};
 use hirsel_core_ir::*;
 use hirsel_core_layout::{Layout, PhysicalLayout, RecipeRow, Repr};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::{fmt::Write, io};
 
 mod address;
@@ -22,12 +22,119 @@ use hirsel_core_layout::FieldTy;
 
 type Result<T> = io::Result<T>;
 const PHYSICAL: PhysicalLayout = PhysicalLayout::Wasm32;
+const FRAME_ALIGN: u64 = 16;
+// In runtime.h, two 32-bit pointers, a 64-bit caller site and a 32-bit pc,
+// padded to the header's eight-byte alignment.
+const FRAME_HEADER_BYTES: u64 = 24;
+// In heap.h, a 64-bit charge and a 32-bit active flag, padded to eight bytes.
+const FRAME_CHARGE_BYTES: u64 = 16;
+const FRAME_CHARGE_ALIGN: u64 = 8;
 
 fn size(ty: Ty) -> Result<u64> {
     match ty {
         Ty::Ptr => Ok(PHYSICAL.pointer_bytes()),
         Ty::Scalar(s) => Ok(s.size()),
         Ty::Vector(shape) => Ok(shape.size()),
+    }
+}
+
+fn place(module: &Module, recipes: &[RecipeRow], ty: PlaceTy) -> Result<(u64, u64)> {
+    Ok(match ty {
+        PlaceTy::Value(Ty::Vector(shape)) => (shape.size(), shape.lane().size()),
+        PlaceTy::Value(t) => (size(t)?, size(t)?),
+        PlaceTy::Declared(t) => match module.types[t.index()].repr {
+            Repr::Region | Repr::Resource => (4, 4),
+            _ => match &recipes[t.index()].layout {
+                Layout::Fixed(f) => (f.size, f.align),
+                Layout::Compact(_) => {
+                    return Err(io::Error::other("compact blob requires a locator"));
+                }
+            },
+        },
+    })
+}
+
+struct FrameLayout {
+    registers: Registers,
+    charges: BTreeSet<AddressId>,
+    homes: Vec<u64>,
+    slot_bytes: u64,
+    slot_align: u64,
+    stride: u64,
+}
+
+impl FrameLayout {
+    fn new(module: &Module, recipes: &[RecipeRow], body: &Body) -> Result<Self> {
+        let registers = Registers::new(body);
+        let charges = body.frame_obligations();
+        let mut frame_end = registers.field_end(FRAME_HEADER_BYTES);
+        if !charges.is_empty() {
+            frame_end = frame_end.next_multiple_of(FRAME_CHARGE_ALIGN)
+                + FRAME_CHARGE_BYTES * charges.len() as u64;
+        }
+
+        // Slots share space when no point needs both.
+        let mut placing = Vec::with_capacity(body.slots.len());
+        let mut slot_align = 1;
+        for (i, &slot) in body.slots.iter().enumerate() {
+            let (bytes, align) = place(module, recipes, slot)?;
+            placing.push((i, bytes.max(1), align.max(1)));
+            slot_align = slot_align.max(align);
+        }
+        let mut homes = vec![0; placing.len()];
+        let mut slot_bytes = 0;
+        for (slot, at, end) in extent::place_slots(body, &module.signatures, 0, &placing) {
+            homes[slot] = at;
+            slot_bytes = slot_bytes.max(end);
+        }
+        let stride =
+            (frame_end.next_multiple_of(slot_align) + slot_bytes).next_multiple_of(FRAME_ALIGN);
+        Ok(Self {
+            registers,
+            charges,
+            homes,
+            slot_bytes,
+            slot_align,
+            stride,
+        })
+    }
+}
+
+pub(in super::super) struct Frames {
+    recipes: Vec<RecipeRow>,
+    layouts: Vec<Option<FrameLayout>>,
+}
+
+impl Frames {
+    pub(in super::super) fn new(module: &Module, profile: ComputeProfile) -> Result<Self> {
+        let recipes = PHYSICAL
+            .recipes(&module.types)
+            .map_err(|e| io::Error::other(format!("wasm32 layout: {e:?}")))?;
+        let mut layouts = Vec::with_capacity(module.functions.len());
+        let mut minimum = 0;
+        for function in &module.functions {
+            let layout = if let Some(body) = &function.body {
+                let layout = FrameLayout::new(module, &recipes, body)?;
+                if body
+                    .insts
+                    .iter()
+                    .any(|inst| matches!(inst, Inst::StackCheck { .. }))
+                {
+                    minimum = minimum.max(layout.stride);
+                }
+                Some(layout)
+            } else {
+                None
+            };
+            layouts.push(layout);
+        }
+        let stack = profile.stack_bytes;
+        if u64::from(stack) < minimum {
+            return Err(io::Error::other(format!(
+                "compute.stack_bytes: {stack} bytes are below the minimum of {minimum} bytes for one activation frame"
+            )));
+        }
+        Ok(Self { recipes, layouts })
     }
 }
 
@@ -38,7 +145,7 @@ struct Code<'a> {
     body: &'a Body,
     registers: &'a Registers,
     /// Each slot's offset in the frame's slot bytes.
-    homes: Vec<u64>,
+    homes: &'a [u64],
     out: &'a mut String,
     sites: Option<&'a BTreeMap<(u32, u32), usize>>,
 }
@@ -77,21 +184,6 @@ impl Code<'_> {
         }
     }
 
-    fn place(&self, ty: PlaceTy) -> Result<(u64, u64)> {
-        Ok(match ty {
-            PlaceTy::Value(Ty::Vector(shape)) => (shape.size(), shape.lane().size()),
-            PlaceTy::Value(t) => (size(t)?, size(t)?),
-            PlaceTy::Declared(t) => match self.module.types[t.index()].repr {
-                Repr::Region | Repr::Resource => (4, 4),
-                _ => match &self.recipes[t.index()].layout {
-                    Layout::Fixed(f) => (f.size, f.align),
-                    Layout::Compact(_) => {
-                        return Err(io::Error::other("compact blob requires a locator"));
-                    }
-                },
-            },
-        })
-    }
     fn register(&self, id: ValueId) -> String {
         self.registers.value(id)
     }
@@ -123,36 +215,23 @@ impl Code<'_> {
         }
         writeln!(self.out, "goto b{}; }}", edge.target.0).unwrap();
     }
-    fn body(&mut self) -> Result<()> {
+    fn body(&mut self, layout: &FrameLayout) -> Result<()> {
         let n = self.function.0;
         writeln!(self.out, "typedef struct {{ Frame header;").unwrap();
-        // Narrow fields first: addresses pack against the header's last word.
-        self.registers.fields(self.out, 0);
-        self.registers.fields(self.out, 1);
-        self.registers.fields(self.out, 2);
-        for obligation in self.body.frame_obligations() {
+        self.registers.fields(self.out);
+        for obligation in &layout.charges {
             writeln!(self.out, "FrameCharge charge{};", obligation.0).unwrap();
         }
-        // Slots share bytes when no point needs both (`extent::place_slots`).
-        let mut placing = Vec::with_capacity(self.body.slots.len());
-        let mut widest = 1;
-        for (i, &slot) in self.body.slots.iter().enumerate() {
-            let (bytes, align) = self.place(slot)?;
-            placing.push((i, bytes.max(1), align.max(1)));
-            widest = widest.max(align);
+        if layout.slot_bytes != 0 {
+            writeln!(
+                self.out,
+                "_Alignas({}) unsigned char slots[{}];",
+                layout.slot_align, layout.slot_bytes
+            )
+            .unwrap();
         }
-        let mut bytes = 0;
-        self.homes = vec![0; placing.len()];
-        for (slot, at, end) in extent::place_slots(self.body, &self.module.signatures, 0, &placing)
-        {
-            self.homes[slot] = at;
-            bytes = bytes.max(end);
-        }
-        if bytes != 0 {
-            writeln!(self.out, "_Alignas({widest}) unsigned char slots[{bytes}];").unwrap();
-        }
-        writeln!(self.out, "}} Frame{n};\nstatic void step{n}(Frame *);\nstatic void enter{n}(word site) {{\nFrame{n} *f = (Frame{n}*)push(step{n}, sizeof(Frame{n}), site);\nif (!f) return;").unwrap();
-        for obligation in self.body.frame_obligations() {
+        writeln!(self.out, "}} Frame{n};\nstatic void step{n}(Frame *);\nstatic void enter{n}(word site) {{\nFrame{n} *f = (Frame{n}*)push(step{n}, {}u, site);\nif (!f) return;", layout.stride).unwrap();
+        for obligation in &layout.charges {
             writeln!(self.out, "f->charge{}.active = 0;", obligation.0).unwrap();
         }
         for (i, param) in self.body.blocks[0]
@@ -336,11 +415,13 @@ pub(super) fn program(
     profile: ComputeProfile,
     boundary: Boundary<'_>,
     revisions: &Revisions,
+    frames: &Frames,
 ) -> Result<String> {
-    let recipes = PHYSICAL
-        .recipes(&module.types)
-        .map_err(|e| io::Error::other(format!("wasm32 layout: {e:?}")))?;
-    let mut out = format!("#define STACK_BYTES {}u\n", profile.stack_bytes);
+    let recipes = &frames.recipes;
+    let mut out = format!(
+        "#define STACK_BYTES {}u\n#define FRAME_ALIGN {FRAME_ALIGN}u\n",
+        profile.stack_bytes
+    );
     writeln!(
         out,
         "#define MEMORY_BYTES {}ull",
@@ -398,7 +479,7 @@ pub(super) fn program(
                 "unbound compute constant {constant}"
             )));
         }
-        let (align, bytes) = data.physical(PHYSICAL, &module.types, &recipes);
+        let (align, bytes) = data.physical(PHYSICAL, &module.types, recipes);
         write!(
             out,
             "static _Alignas({align}) const unsigned char data{i}[] = {{"
@@ -429,51 +510,36 @@ pub(super) fn program(
     }
 
     static_code::emit(module, revisions, &mut out)?;
-    let has_drops = cleanup::emit_worklist(module, &recipes, exports, &mut out)?;
-    for (i, fun) in module.functions.iter().enumerate() {
-        if let Some(body) = fun.body.as_ref() {
+    let has_drops = cleanup::emit_worklist(module, recipes, exports, &mut out)?;
+    for (i, (fun, layout)) in module.functions.iter().zip(&frames.layouts).enumerate() {
+        if let Some(layout) = layout {
             Code {
                 module,
-                recipes: &recipes,
+                recipes,
                 function: FuncId(i as u32),
-                body,
-                registers: &Registers::new(body),
-                homes: Vec::new(),
+                body: fun.body.as_ref().unwrap(),
+                registers: &layout.registers,
+                homes: &layout.homes,
                 sites: sites.as_ref(),
                 out: &mut out,
             }
-            .body()?;
+            .body(layout)?;
         }
     }
     // Below the catchable allowance and its cleanup margin, keep enough
     // physical storage for a refused frame and every acyclic engine frame.
     writeln!(
         out,
-        "static _Alignas(16) unsigned char activations[STACK_BYTES + CLEANUP_BYTES"
+        "static _Alignas(FRAME_ALIGN) unsigned char activations[STACK_BYTES + CLEANUP_BYTES"
     )
     .unwrap();
     if has_drops {
-        writeln!(out, "+ ((sizeof(DropFrame) + 15u) & ~15u)").unwrap();
+        writeln!(out, "+ FRAME_STRIDE(sizeof(DropFrame))").unwrap();
     }
-    for (i, f) in module
-        .functions
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.body.is_some())
-    {
-        writeln!(out, "+ ((sizeof(Frame{i}) + 15u) & ~15u)").unwrap();
-        let _ = f;
+    for layout in frames.layouts.iter().flatten() {
+        writeln!(out, "+ {}u", layout.stride).unwrap();
     }
     writeln!(out, "];\nstatic unsigned char *activation_storage(void) {{ return activations; }}\nstatic size_t activation_capacity(void) {{ return sizeof(activations); }}").unwrap();
-    for (i, f) in module.functions.iter().enumerate() {
-        if f.body.as_ref().is_some_and(|b| {
-            b.insts
-                .iter()
-                .any(|inst| matches!(inst, Inst::StackCheck { .. }))
-        }) {
-            writeln!(out, "_Static_assert(sizeof(Frame{i}) <= STACK_BYTES, \"FAIL-17 frame {i} exceeds the stack allowance\");").unwrap();
-        }
-    }
     let roots = exports
         .iter()
         .map(|root| {

@@ -525,11 +525,13 @@ gives each field's default, and an omitted `compute` or an omitted field takes i
 | Field | Type | Meaning |
 |---|---|---|
 | `memory_pages` | `u32` | Linear memory in 64 KiB pages, from 1 through 65536. The module's memory never grows. It holds the activation stack, the cleanup reserve, the wire buffer, static data and the heap. The heap holds the [state](cli.md#compute-export-roles) of an artifact that names one, so the pages bound the state a machine can hold. |
-| `stack_bytes` | `u32` | Activation stack. A call that needs more fails with [`Stack`](failure.md#fail-17-stack-exhaustion). |
+| `stack_bytes` | `u32` | Activation stack. A call chain that needs more fails with [`Stack`](failure.md#fail-17-stack-exhaustion). |
 | `cleanup_bytes` | `u32` | Bytes past the activation stack that only cleanup after a failure may use. |
 
-Admission refuses a profile whose stack, cleanup reserve, wire buffer and static
-data do not fit in `memory_pages`. The diagnostic starts with
+Admission refuses a stack smaller than the largest aligned activation frame
+subject to the stack check. The `compute.stack_bytes:` diagnostic states the
+minimum. Admission also refuses a profile whose stack, cleanup reserve, wire
+buffer and static data do not fit in `memory_pages`. The diagnostic starts with
 `compute.memory_pages:` and states the bytes the pages hold. The profile is
 part of the artifact's identity and is outside canonical library content.
 

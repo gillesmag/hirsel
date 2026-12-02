@@ -17,8 +17,35 @@
 use super::*;
 
 const LOCAL: u32 = u32::MAX;
-/// C type and field array of each class.
-const CLASSES: [(&str, &str); 3] = [("addr", "p"), ("VectorBytes", "x"), ("word", "w")];
+
+struct Class {
+    ty: &'static str,
+    field: &'static str,
+    bytes: u64,
+    align: u64,
+}
+
+// The Wasm32 C layout of the arrays declared in this order in each frame.
+const CLASSES: [Class; 3] = [
+    Class {
+        ty: "addr",
+        field: "p",
+        bytes: 4,
+        align: 4,
+    },
+    Class {
+        ty: "VectorBytes",
+        field: "x",
+        bytes: 32,
+        align: 8,
+    },
+    Class {
+        ty: "word",
+        field: "w",
+        bytes: 8,
+        align: 8,
+    },
+];
 
 pub(super) struct Registers {
     /// Each name's class, and its field in the class's array or `LOCAL`.
@@ -427,7 +454,7 @@ impl Registers {
     fn name(&self, name: usize, local: String) -> String {
         match self.field[name] {
             LOCAL => local,
-            at => format!("f->{}[{at}]", CLASSES[self.class[name] as usize].1),
+            at => format!("f->{}[{at}]", CLASSES[self.class[name] as usize].field),
         }
     }
 
@@ -439,11 +466,20 @@ impl Registers {
         self.name(self.values + id.index(), format!("a{}", id.0))
     }
 
-    /// The frame's field array of class `class`, if it has one.
-    pub fn fields(&self, out: &mut String, class: usize) {
-        if self.counts[class] != 0 {
-            let (ty, array) = CLASSES[class];
-            writeln!(out, "{ty} {array}[{}];", self.counts[class]).unwrap();
+    pub fn field_end(&self, mut offset: u64) -> u64 {
+        for (class, count) in CLASSES.iter().zip(self.counts) {
+            if count != 0 {
+                offset = offset.next_multiple_of(class.align) + class.bytes * u64::from(count);
+            }
+        }
+        offset
+    }
+
+    pub fn fields(&self, out: &mut String) {
+        for (class, count) in CLASSES.iter().zip(self.counts) {
+            if count != 0 {
+                writeln!(out, "{} {}[{count}];", class.ty, class.field).unwrap();
+            }
         }
     }
 
@@ -452,7 +488,10 @@ impl Registers {
         for name in (0..self.field.len()).filter(|&name| self.field[name] == LOCAL) {
             match name.checked_sub(self.values) {
                 Some(address) => writeln!(out, "addr a{address};").unwrap(),
-                None => writeln!(out, "{} v{name};", CLASSES[self.class[name] as usize].0).unwrap(),
+                None => {
+                    let ty = CLASSES[self.class[name] as usize].ty;
+                    writeln!(out, "{ty} v{name};").unwrap();
+                }
             }
         }
     }

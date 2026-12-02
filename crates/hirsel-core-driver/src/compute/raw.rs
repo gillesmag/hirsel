@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod emit;
-pub(super) use emit::sites;
+pub(super) use emit::{Frames, sites};
 
 #[derive(Default)]
 pub(super) struct Units {
@@ -269,6 +269,7 @@ pub fn link_module(
     profile: ComputeProfile,
 ) -> io::Result<Vec<u8>> {
     profile.admit(0)?;
+    let frames = Frames::new(module, profile)?;
     let mut revisions = Revisions::new();
     for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
         for inst in &body.insts {
@@ -281,7 +282,15 @@ pub fn link_module(
             }
         }
     }
-    link(module, exports, kit, profile, Boundary::Words, &revisions)
+    link(
+        module,
+        exports,
+        kit,
+        profile,
+        Boundary::Words,
+        &revisions,
+        &frames,
+    )
 }
 
 pub(super) fn link(
@@ -291,13 +300,14 @@ pub(super) fn link(
     profile: ComputeProfile,
     boundary: Boundary<'_>,
     revisions: &Revisions,
+    frames: &Frames,
 ) -> io::Result<Vec<u8>> {
     let bytes = u64::from(profile.memory_pages) * 65536;
     let dir = tempfile::tempdir()?;
     let source = dir.path().join("compute.c");
     let bitcode = dir.path().join("compute.bc");
     let binary = dir.path().join("compute.wasm");
-    let text = emit::program(module, exports, profile, boundary, revisions)?;
+    let text = emit::program(module, exports, profile, boundary, revisions, frames)?;
     std::fs::write(&source, text)?;
     let clang = kit.input("bin/clang")?;
     execute(

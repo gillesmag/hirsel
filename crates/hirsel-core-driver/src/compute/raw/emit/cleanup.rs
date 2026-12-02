@@ -437,13 +437,13 @@ pub(super) fn emit_worklist(
          }\n\
          static void drop_step(Frame *frame);\n\
          static void enter_drop(addr at, unsigned ty, word site) {\n\
-             DropFrame *d = (DropFrame *)push(drop_step, sizeof(DropFrame), site);\n\
+             DropFrame *d = (DropFrame *)push(drop_step, FRAME_STRIDE(sizeof(DropFrame)), site);\n\
              if (!d) return;\n\
              d->failed = 0; d->items = 0; d->len = 0; d->cap = 16;\n\
              drop_push(d, (DropItem){0u, ty, at, 0, 0});\n\
          }\n\
          static void enter_release(addr node, unsigned ty, word site) {\n\
-             DropFrame *d = (DropFrame *)push(drop_step, sizeof(DropFrame), site);\n\
+             DropFrame *d = (DropFrame *)push(drop_step, FRAME_STRIDE(sizeof(DropFrame)), site);\n\
              if (!d) return;\n\
              d->failed = 0; d->items = 0; d->len = 0; d->cap = 16;\n\
              drop_push(d, (DropItem){15u, ty, node, 0, 0});\n\
