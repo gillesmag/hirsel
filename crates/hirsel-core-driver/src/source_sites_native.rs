@@ -31,6 +31,7 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
     };
     let mut options = native_options(backend, dir.path());
     options.optimize = optimize;
+    options.standalone = true;
     let macho = site_fixture_is_macho();
     options.debug_lines = debug_lines && !macho;
     options.grant_mask = 1 << 4;
@@ -63,7 +64,7 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
         if options.debug_lines {
             let positions = hirsel_native_link::native_debug::source_positions(&bytes).unwrap();
             assert!(
-                positions.contains(&("app@1/main.hirsel".to_string(), line, 5)),
+                positions.contains(&("/hirsel-source/app@1/main.hirsel".to_string(), line, 5)),
                 "debug line table lost the raising expression: {positions:?}"
             );
         } else {
@@ -189,7 +190,7 @@ fn assert_detached_site(built: &BuildProduct, bytes: &[u8], line: u32, column: u
     };
     let positions = hirsel_native_link::native_debug::source_positions(&rows).unwrap();
     assert!(
-        positions.contains(&("app@1/main.hirsel".to_string(), line, column)),
+        positions.contains(&("/hirsel-source/app@1/main.hirsel".to_string(), line, column)),
         "detached line table lost the raising expression: {positions:?}"
     );
 }
@@ -783,7 +784,8 @@ fn failure_sites_two_files(backend: Backend) {
             .unwrap()
     };
     let check = |first: &str, second: &str| named(first, second, false);
-    let options = native_options(backend, dir.path());
+    let mut options = native_options(backend, dir.path());
+    options.standalone = true;
     let mut fresh = 0;
     let mut built = |product: &CheckProduct| {
         assert!(
@@ -794,7 +796,7 @@ fn failure_sites_two_files(backend: Backend) {
         );
         let primed = product.build(&entry, &options).unwrap();
         fresh += 1;
-        let mut empty = native_options(backend, dir.path());
+        let mut empty = options.clone();
         empty.cas = dir.path().join(format!("fresh-{fresh}"));
         empty.output = dir.path().join(format!("fresh-program-{fresh}"));
         let alone = product.build(&entry, &empty).unwrap();
@@ -817,7 +819,7 @@ fn failure_sites_two_files(backend: Backend) {
     assert_eq!(output.status.code(), Some(101), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "Overflow at app@1/b.hirsel:2:5\n"
+        "Overflow at app@1/@module/main/b.hirsel:2:5\n"
     );
     let output = built(&named(
         "\n\nfn g() -> u64 {\n    0\n}\nfn h() -> u64 {\n    1\n}\n",

@@ -980,7 +980,10 @@ fn failure_sites_release_reproduces_across_checkout_roots() {
         assert!(stripped.status.success(), "{stripped:?}");
         let output = Command::new(&built.executable).output().unwrap();
         assert_eq!(output.status.code(), Some(101), "{output:?}");
-        assert_eq!(output.stderr, b"Overflow at app@1/program.hirsel:2:5\n");
+        assert_eq!(
+            output.stderr,
+            b"Overflow at app@1/@module/main/program.hirsel:2:5\n"
+        );
         std::fs::read(&built.executable).unwrap()
     };
     let short = build("short");
