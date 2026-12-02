@@ -7,6 +7,7 @@ use crate::registry_route::{Route, Routes};
 use crate::registry_verify::notes::{Checkpoint, Log, Trust};
 use crate::registry_verify::status::{Disposition, StatusReplay};
 use crate::registry_verify::{Error, Hash, Release, ReleaseClaim};
+use hirsel_core_ids::hirsel_version::Core;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
@@ -133,7 +134,7 @@ impl<'a> Client<'a> {
     ) -> Result<Vec<(Hint, Release)>> {
         self.require_name(name)?;
         let log = self.release_log(head)?;
-        let rows: Vec<(String, String, String)> = serde_json::from_slice(&bytes)?;
+        let rows: Vec<(String, String, String, String)> = serde_json::from_slice(&bytes)?;
         let invalid = || format!("invalid version hint for {name}");
         if serde_json::to_vec(&rows)? != bytes {
             return Err(invalid().into());
@@ -142,17 +143,23 @@ impl<'a> Client<'a> {
         let mut accepted = Vec::new();
         for row in rows {
             let version = Version::parse(&row.0).ok_or_else(invalid)?;
-            let index = crate::registry_verify::decimal(&row.1).ok_or_else(invalid)?;
-            let covering_size = crate::registry_verify::decimal(&row.2).ok_or_else(invalid)?;
+            let min_hirsel = Core::parse(&row.1)
+                .filter(|minimum| *minimum >= Core::minimum_base())
+                .ok_or_else(invalid)?;
+            let index = crate::registry_verify::decimal(&row.2).ok_or_else(invalid)?;
+            let covering_size = crate::registry_verify::decimal(&row.3).ok_or_else(invalid)?;
             if index >= covering_size || covering_size > head.size() {
                 continue;
             }
             let hint = Hint {
                 version,
+                min_hirsel,
                 index,
                 covering_size,
             };
             match self.release_from_hint(head, name, &hint) {
+                // A hint whose minimum differs from its signed row locates nothing.
+                Ok(leaf) if leaf.min_hirsel() != hint.min_hirsel => {}
                 Ok(leaf) => {
                     if let Some((prior, _)) = verified.insert(hint.version.clone(), (hint, leaf))
                         && prior.index != index
@@ -552,6 +559,7 @@ impl<'a> Client<'a> {
 #[derive(Debug)]
 pub struct Hint {
     pub version: Version,
+    pub min_hirsel: Core,
     pub index: u64,
     pub covering_size: u64,
 }

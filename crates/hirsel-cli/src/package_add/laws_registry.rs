@@ -53,6 +53,7 @@ impl Catalog<'_> {
         let size = self.rows.len();
         self.hints.entry(name.into()).or_default().push(json!([
             version.to_string(),
+            "0.4.4",
             index.to_string(),
             size.to_string()
         ]));
@@ -622,10 +623,14 @@ fn decimal_hints_skip_skew_and_unrelated_advisory_lag() {
     server.serve(
         HOST,
         &format!("/versions/{NAME}"),
-        br#"[["4.0.0","8","9"],["3.0.0","1","4"],["2.0.0","0","1"],["1.0.0","1","2"]]"#.to_vec(),
+        br#"[["4.0.0","0.4.4","8","9"],["3.0.0","0.4.4","1","4"],["2.0.0","0.4.4","0","1"],["1.0.0","0.4.4","1","2"]]"#.to_vec(),
     );
     invoke(&server, dir, NOW, &["add", NAME], 0);
-    server.serve(HOST, &nested_path, br#"[["1.0.0","0","1"]]"#.to_vec());
+    server.serve(
+        HOST,
+        &nested_path,
+        br#"[["1.0.0","0.4.4","0","1"]]"#.to_vec(),
+    );
     invoke(&server, dir, NOW, &["add", nested], 0);
     let audit = invoke(&server, dir, NOW, &["audit", "--frozen"], 2);
     assert!(audit.contains("OSV-LAG"), "{audit}");

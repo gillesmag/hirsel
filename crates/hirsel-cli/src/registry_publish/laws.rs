@@ -728,6 +728,7 @@ impl State {
                 200,
                 serde_json::to_vec(&json!([[
                     "1.2.3",
+                    "0.4.4",
                     index.to_string(),
                     (index + 1).to_string()
                 ]]))

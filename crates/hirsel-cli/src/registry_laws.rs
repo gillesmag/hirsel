@@ -255,7 +255,7 @@ fn proofs(server: &Server, cache: &Path, target: Root) {
     server.serve(
         ALPHA,
         "/versions/fixture.test/tenant/wrap",
-        br#"[["1.2.3","256","257"]]"#.to_vec(),
+        br#"[["1.2.3","0.4.4","256","257"]]"#.to_vec(),
     );
     let mut full_tile = vec![0; 256 * 32];
     full_tile[..32].copy_from_slice(&merkle(&log[..256]));
