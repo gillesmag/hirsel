@@ -656,6 +656,20 @@ pub type SendError: send = Gone | WindowRefused(u32, u32)
 pub fn try_send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, take arg: Bytes) ->
     Result[(), SendError] waits {
     let amount = 36u64 + list.len(arg)
+    try_send_item(c, amount, runner.single_call(name, p, index, ms, take arg))
+}
+
+// An unrecovered call (H5): one LocalItem with connection-local `id`, sent once under the same
+// call window as a stored call. Its outcome comes back as the LocalDone with that id.
+pub fn try_send_local(c: Conn, id: u64, index: u32, ms: u32, take arg: Bytes) -> Result[(),
+    SendError] waits {
+    let amount = runner.LOCAL_ITEM_HEADER_BYTES + list.len(arg)
+    let mut items: List[runner.LocalItem] = list.with_capacity(1u64)
+    list.push(mut items, runner.LocalItem(id: id, slot: index, deadline_ms: ms, arg: take arg))
+    try_send_item(c, amount, Call(list.new(), take items))
+}
+
+fn try_send_item(c: Conn, amount: u64, take call: runner.Frame) -> Result[(), SendError] waits {
     let mut window = cell.get(c.window)
     let maximum: u64 = int.widen(window.frame_max)
     if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
@@ -690,7 +704,7 @@ pub fn try_send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32,
     window.spent_calls += 1u64
     window.spent_bytes += amount
     cell.set(c.window, window)
-    match channel.send(c.to, Send(runner.single_call(name, p, index, ms, take arg))) {
+    match channel.send(c.to, Send(take call)) {
         Ok(()) => Ok(()),
         Error(_) => Error(Gone),
     }

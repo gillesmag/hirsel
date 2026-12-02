@@ -1,0 +1,127 @@
+// fixture_via_unrecovered (RUNNER-SPEC §12.3, H5): the fixture calls an entry an access module
+// registers through `transact_via_unrecovered`, as a live client does. The module's adapter turns
+// the runner's Caller into its own proof (`Scope`), so the body sees only the proof, and the
+// proof's scope is the Caller the session's binding named. Credential [b] binds Caller(2, [b]).
+// Expected values are hand-derived from `claim`: row k holds its claimant's subject byte, and a
+// claim by another subject is refused with 3 and changes nothing.
+type Scope: send {
+    who: runner.Caller
+}
+
+type Claimed: codec + send {
+    value: u64,
+    scope: runner.Caller
+}
+
+// The one place a Scope is made: the adapter the registration names.
+fn scope_adapter[A, R, E](mut tx: store.Tx, h: Hd, c: runner.Caller, take a: A, f: StaticFn[fn(
+    mut store.Tx, Hd, Scope, take A) -> Result[R, E]]) -> Result[R, E] {
+    (code.callable(f))(mut tx, h, Scope(who: clone(c)), take a)
+}
+
+// Claims row k for the proof's subject, or refuses (3) a row another subject holds.
+fn claim(mut tx: store.Tx, h: Hd, p: Scope, take k: u64) -> Result[Claimed, u32] {
+    if p.who.issuer != 2u8 || list.len(p.who.subject) != 1u64 {
+        return Error(2u32)
+    }
+    let claimant: u64 = int.widen(p.who.subject[0u64])
+    match store.fetch(tx, h.t, k) {
+        Ok(Some(held)) if held != claimant => return Error(3u32),
+        Ok(_) => (),
+        Error(_) => return Error(1u32),
+    }
+    match store.put(mut tx, h.t, k, claimant) {
+        Ok(()) => Ok(Claimed(value: claimant, scope: clone(p.who))),
+        Error(_) => Error(1u32),
+    }
+}
+
+// The oracle's read: row k as the Store holds it, or 4 when it has none.
+fn held_row(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
+    match store.fetch(tx, h.t, k) {
+        Ok(Some(v)) => Ok(v),
+        Ok(None) => Error(4u32),
+        Error(_) => Error(1u32),
+    }
+}
+
+fn one_byte_caller(_seed: (), credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
+    if list.len(credential) != 1u64 {
+        return Error(Rejected)
+    }
+    Ok(Named(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None)))
+}
+
+type ClaimBody = StaticFn[fn(mut store.Tx, Hd, Scope, take u64) -> Result[Claimed, u32]]
+
+// The adapter at claim's types: the run a client names the entry by.
+fn claim_run() -> fn(mut store.Tx, Hd, runner.Caller, take u64, ClaimBody) -> Result[Claimed, u32] {
+    scope_adapter
+}
+
+fn claim_place(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.transact_via_unrecovered(mut r, code.describe(claim), code.describe(claim),
+        scope_adapter, 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(held_row), 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn claim_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) ->
+    runner.PlaceConfig[(), Hd, ()] {
+    let mut config = fixture_settings(clock, random, tasks, net, false, false, trace_sink)
+    config.place = code.describe(claim_place)
+    config.wire = Some(runner.wire(code.describe(one_byte_caller), 4096u64, 65536u64))
+    config.grants = Some(ingress_fixture.bind_grants())
+    config
+}
+
+fn claim_answer(a: fixture.Answer[Result[Claimed, u32]]) -> Result[Claimed, u32] {
+    match a {
+        Returned(Ok(c)) => Ok(clone(c)),
+        Returned(Error(code)) => Error(code),
+        _ => Error(0u32),
+    }
+}
+
+// Row k as the Store holds it, read by a recovered call; 0 when the read did not commit.
+fn held_of(mut c: fixture.Client, k: u64) -> u64 waits {
+    let read = fixture.transact_entry(code.describe(held_row))
+    match result.unwrap(fixture.call(mut c, read, k, 2000u32)).answer {
+        Returned(Ok(v)) => v,
+        _ => 0u64,
+    }
+}
+
+/// bug: `runner.fixture` answers an entry registered through `transact_via_unrecovered` with `NoEntry`, or reaches its body with a scope other than the session's bound Caller, so a law cannot drive a scoped-proof body through the fixture.
+/// oracle: hand-derived from `claim` and the one-byte binding: client [2]'s claim of row 5 returns value 2 with scope Caller(2, [2]) and the Store then holds 5 = 2; client [3]'s claim of row 5 is refused (3) and leaves 5 = 2, and its claim of row 6 returns scope Caller(2, [3]).
+@test
+fn fixture_via_unrecovered(clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    let claim_entry = fixture.unrecovered_via_entry(code.describe(claim), claim_run())
+    let f = result.unwrap(fixture.start(claim_settings(clock, random, tasks, net, trace_sink),
+        5000u64))
+    let mut owner = result.unwrap(fixture.client(f, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
+    let mut other = result.unwrap(fixture.client(f, client.worker_cost(SocketWorkers), Some(
+        b"\x03"), 5000u64))
+    match claim_answer(result.unwrap(fixture.call(mut owner, claim_entry, 5u64, 2000u32)).answer) {
+        Ok(c) => want(c.value == 2u64 && c.scope == subject_caller(2u8),
+            "fixture_via: the claim's value or scope is not the owner's"),
+        Error(_) => fail("fixture_via: the owner's claim did not return a value"),
+    }
+    want(held_of(mut owner, 5u64) == 2u64, "fixture_via: the Store does not hold the owner's row")
+    match claim_answer(result.unwrap(fixture.call(mut other, claim_entry, 5u64, 2000u32)).answer) {
+        Error(3u32) => (),
+        _ => fail("fixture_via: another principal's proof was not refused"),
+    }
+    want(held_of(mut other, 5u64) == 2u64, "fixture_via: the refused claim changed the row")
+    match claim_answer(result.unwrap(fixture.call(mut other, claim_entry, 6u64, 2000u32)).answer) {
+        Ok(c) => want(c.value == 3u64 && c.scope == subject_caller(3u8),
+            "fixture_via: the second session's proof is not scope_adapter to its own Caller"),
+        Error(_) => fail("fixture_via: the second principal's own claim did not return"),
+    }
+    fixture.close(take other)
+    fixture.close(take owner)
+    let _ = fixture.end(take f, 5000u64)
+    Ok(())
+}

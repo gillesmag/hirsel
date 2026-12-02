@@ -82,6 +82,8 @@ pub opaque type Client {
     conn: wire_client.Conn,
     keys: List[Bytes],
     next_p: u64,
+    // The last connection-local id an unrecovered call used (H5).
+    next_local: u64,
     next_sub: u32,
     subs: List[Sub],
     version: u64,
@@ -95,14 +97,21 @@ pub opaque type Client {
 pub opaque type Callee[A, R]: shareable + send {
     key: Bytes,
     kind: runner.Kind,
+    // An unrecovered entry: its call travels once as a LocalItem (H5).
+    local: bool,
     args: std.codec.Codec[A],
     reply: std.codec.Codec[R]
 }
 
 fn callee[F, A, R](f: StaticFn[F], kind: runner.Kind, args: std.codec.Codec[A],
     reply: std.codec.Codec[R]) -> Callee[A, R] {
+    recovery_callee(f, kind, Recovered, args, reply)
+}
+
+fn recovery_callee[F, A, R](f: StaticFn[F], kind: runner.Kind, recovery: runner.Recovery,
+    args: std.codec.Codec[A], reply: std.codec.Codec[R]) -> Callee[A, R] {
     let derived = if kind == Transact {
-        runner.transact_key(f, Recovered, args, reply)
+        runner.transact_key(f, recovery, args, reply)
     } else {
         runner.attempt_key(f, args, reply)
     }
@@ -110,7 +119,8 @@ fn callee[F, A, R](f: StaticFn[F], kind: runner.Kind, args: std.codec.Codec[A],
         Ok(take k) => take k,
         Error(_) => fail("fixture: entry schema has no fingerprint")
     }
-    Callee(key: take key, kind: kind, args: args, reply: reply)
+    Callee(key: take key, kind: kind, local: kind == Transact && recovery == Unrecovered,
+        args: args, reply: reply)
 }
 
 pub fn compute_entry[A: codec, R: codec](f: StaticFn[fn(take A) -> Result[R, Capacity]]) -> Callee[
@@ -123,10 +133,24 @@ pub fn transact_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.
     callee(f, Transact, std.codec.of(), std.codec.of())
 }
 
+pub fn unrecovered_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.Tx, H,
+    runner.Caller, take A) -> Result[R, E]]) -> Callee[A, Result[R, E]] {
+    recovery_callee(f, Transact, Unrecovered, std.codec.of(), std.codec.of())
+}
+
 // A `transact_via_recovered` entry, named by `definition`; `run` fixes A, R and E.
 pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](definition: StaticFn[F], run: fn(
     mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E]) -> Callee[A, Result[R, E]] {
     callee(definition, Transact, std.codec.of(), std.codec.of())
+}
+
+// A `transact_via_unrecovered` entry, named by `definition`; `run` fixes A, R and E. The place
+// runs the registration's own adapter, so its body gets whatever the adapter makes of the
+// session's bound Caller.
+pub fn unrecovered_via_entry[F, H, Env, A: codec, R: codec, E: codec](definition: StaticFn[F],
+    run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E]) -> Callee[A, Result[R,
+    E]] {
+    recovery_callee(definition, Transact, Unrecovered, std.codec.of(), std.codec.of())
 }
 
 pub fn granted_entry[G, A: codec, R: codec](f: StaticFn[fn(G, runner.Caller, take A) -> Result[R,
@@ -397,9 +421,9 @@ pub fn client(f: Fixture, budget: client.WorkerBudget, take token: Option[Bytes]
     Result[Client, CallError] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(f.clock), within_ms)
     match connect(f, budget, take token, within_ms) {
-        Ok(take c) => Ok(Client(conn: take c, keys: clone(f.keys), next_p: 0u64, next_sub: 0u32,
-            subs: list.new(), version: 0u64, lost: false, generation: 0u64, tasks: f.tasks,
-            clock: f.clock)),
+        Ok(take c) => Ok(Client(conn: take c, keys: clone(f.keys), next_p: 0u64, next_local: 0u64,
+            next_sub: 0u32, subs: list.new(), version: 0u64, lost: false, generation: 0u64,
+            tasks: f.tasks, clock: f.clock)),
         Error(Underfunded(shortage)) => Error(Underfunded(shortage)),
         Error(_) => if host.mono_ns(f.clock) >= deadline {
             Error(Deadline(within_ms))
@@ -478,8 +502,8 @@ fn fixture_client(take opened: wire_client.Conn, keys: List[Bytes], resume: Opti
         conn.stream = r.stream
         next_p = r.next
     }
-    Ok(Client(conn: take conn, keys: take held, next_p: next_p, next_sub: 0u32, subs: list.new(),
-        version: 0u64, lost: false, generation: 0u64, tasks: tasks, clock: clock))
+    Ok(Client(conn: take conn, keys: take held, next_p: next_p, next_local: 0u64, next_sub: 0u32,
+        subs: list.new(), version: 0u64, lost: false, generation: 0u64, tasks: tasks, clock: clock))
 }
 
 // Identity returned by the place in Welcome after binding the credential.
@@ -545,21 +569,36 @@ fn end_sub(mut c: Client, id: u32, take why: runner.Outcome) {
 
 type Step = Answered(runner.Outcome, u64) | Applied | Gone | Bad(String) | TimedOut
 
-// Takes the next event and applies it. `want` is the call position whose Outcome is awaited.
-fn step(mut c: Client, want: Option[u64]) -> Step waits {
+// The call whose Outcome a step awaits: a stored call's position, or an unrecovered call's
+// connection-local id.
+type Awaited = Position(u64) | Local(u64) | Nothing
+
+// Takes the next event and applies it, and answers the awaited call's Outcome when it carries it.
+fn step(mut c: Client, want: Awaited) -> Step waits {
     if c.lost {
         return Gone
     }
     match wire_client.wait(c.conn) {
-        Got(Batch(version, take groups, take done, _)) => {
+        Got(Batch(version, take groups, take done, take local)) => {
             apply(mut c, version, groups)
-            if let Some(p) = want {
-                for take d in take done {
-                    let runner.Done(stream: stream, p: at, outcome: take outcome) = take d
-                    if stream == c.conn.stream && at == p {
-                        return Answered(take outcome, version)
+            match want {
+                Position(p) => {
+                    for take d in take done {
+                        let runner.Done(stream: stream, p: at, outcome: take outcome) = take d
+                        if stream == c.conn.stream && at == p {
+                            return Answered(take outcome, version)
+                        }
                     }
-                }
+                },
+                Local(id) => {
+                    for take d in take local {
+                        let runner.LocalDone(id: at, outcome: take outcome) = take d
+                        if at == id {
+                            return Answered(take outcome, version)
+                        }
+                    }
+                },
+                Nothing => (),
             }
             Applied
         },
@@ -606,15 +645,24 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
     }
     let arg = encoded(e.args, a)?
     let p = c.next_p
-    match wire_client.try_send_call(c.conn, c.conn.stream, p, slot, deadline_ms, take arg) {
+    let (sent, awaited) = if e.local {
+        // H5: the one send of an unrecovered call, on no stream position.
+        c.next_local += 1u64
+        (wire_client.try_send_local(c.conn, c.next_local, slot, deadline_ms, take arg), Local(
+            c.next_local))
+    } else {
+        (wire_client.try_send_call(c.conn, c.conn.stream, p, slot, deadline_ms, take arg), Position(
+            p))
+    }
+    match sent {
         Ok(()) => (),
         Error(Gone) => return Error(Closed),
         Error(WindowRefused(item, max)) => return Error(WindowRefused(item, max)),
     }
     loop {
-        match step(mut c, Some(p)) {
+        match step(mut c, awaited) {
             Answered(take outcome, version) => {
-                if wire_client.consumed(e.kind, outcome) {
+                if !e.local && wire_client.consumed(e.kind, outcome) {
                     c.next_p = p + 1u64
                 }
                 let answer = match take outcome {
@@ -664,7 +712,7 @@ fn wait_until(mut c: Client, within_ms: u64, goal: Goal) -> Result[(), CallError
     let alarm = wire_client.alarm(c.conn, c.tasks, c.clock, at, c.generation)
     let mut outcome: Result[(), CallError] = Error(Deadline(within_ms))
     loop {
-        match step(mut c, None) {
+        match step(mut c, Nothing) {
             Applied => {
                 if let Some(r) = met(c, goal) {
                     outcome = r;
