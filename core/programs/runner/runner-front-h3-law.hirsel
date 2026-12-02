@@ -200,6 +200,11 @@ fn h3_law_exchange(mut c: H3LawClient, clock: Clock, fields: List[h3.qpack.Field
         let slice = quic.payload_whole(shared.new(clone(body)))
         h3.send_data(mut c.h, mut c.ep, id, take slice, true) ?=> |_| "h3.send_data failed"
     }
+    h3_law_response(mut c, clock, id, deadline)
+}
+
+fn h3_law_response(mut c: H3LawClient, clock: Clock, id: quic.StreamId, deadline: u64) -> Result[(
+    u16, List[h3.qpack.Field], Bytes), String] waits {
     let mut status = 0u16
     let mut resp_fields: List[h3.qpack.Field] = list.new()
     let mut resp_body: Bytes = list.new()
@@ -276,6 +281,110 @@ fn h3_law_exchange(mut c: H3LawClient, clock: Clock, fields: List[h3.qpack.Field
         }
     }
     Ok((status, take resp_fields, take resp_body))
+}
+
+// Keep every request outstanding until the Place has received the entire wave.
+@test
+fn front_h3_edge_cold_stream_wave(r: Random, tasks: Tasks) -> Result[(), String] waits {
+    let wave = 192u64
+    let env = h3_sim_env(tasks, 30171u64, 2000000u64)
+    let clock = env.clock
+    let n = env.udp_net
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let mut cfg = std.http.defaults()
+    cfg.sockets_max = 256u64
+    cfg.inbox_cap = 512u64
+    let funding = front_socket_funding(cfg.sockets_max, 16384u64, 0u64)
+    let (take host_link, take place_link) = local_front_link()
+    let (take input, take output) = split_front_link(take place_link)
+    let mut place = DrainPlace(output: take output, clock, sessions: map.new(), opens: list.new(),
+        stray: 0u64)
+    let _ = write_front_frame(mut place.output,
+        option.unwrap(encode_front_output(Routes(list.new()))), 16384u64)
+    let (to, events): (Sender[A4PlaceEvent], Receiver[A4PlaceEvent]) = channel.new(512u64)
+    let reader = task.spawn(tasks, bytes 131072u64, (take input, take to), a4_front_reader)
+    let routing = front_routing(directory, 1u64, Some(clone(b"web")), HolderRoute)
+    let group = task.spawn(tasks, bytes 16777216u64, (take host_link, tasks, clock, take cfg,
+        take routing), fn(take job) -> Result[(), NetError] waits {
+        let (take link, t, c, take g_cfg, take route) = take job
+        run_front_group(RoutedOnly, take link, t, c, take g_cfg, GroupLimits(generation: 1u64,
+            frame: 16384u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 16384u64),
+            None, take route)
+    })
+    let mut names: List[String] = list.new()
+    list.push(mut names, string.from("web.test"))
+    let mut routes: List[EdgeFeedRow] = list.new()
+    list.push(mut routes,
+        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web", edge_default_routes())))
+    let (take edge, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
+    let (take udp, address) = result.unwrap(
+        host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
+    let mut limits = edge_h3_limits()
+    limits.connections_max = 8u32
+    limits.unvalidated_max = 4u32
+    let server = task.spawn(tasks, bytes option.unwrap(edge_h3_task_bytes(limits)), H3EdgeServerJob(
+        socket: take udp, edge: take edge, directory: share_directory(directory), limits,
+        stop: None, r: provide.random(30172u64), clock, tasks), run_h3_law_server)
+    let deadline = int.saturating_add(host.mono_ns(clock), 5000000000u64)
+    let pin = option.unwrap(map.get(pins, string.from("web.test")))
+    let mut client = h3_law_connect(n, clock, provide.random(30173u64), address,
+        string.from("web.test"), pin, wave, deadline) ?=> |_| "cold wave handshake failed"
+    for i in 0u64 .. wave {
+        let sid = i * 4u64
+        let path = drain_uri(int.narrow(sid))
+        let opened = h3.request(mut client.h, mut client.ep,
+            h3_law_req_fields(b"GET", b"web.test", path, list.new()), true)
+        match opened {
+            Ok(StreamId(got)) if got == sid => (),
+            _ => return Error(h2_law_why("cold wave H3 stream refused", 30171u64, sid)),
+        }
+    }
+    while list.len(place.opens) < wave {
+        if host.mono_ns(clock) >= deadline {
+            return Error(
+                h2_law_why("cold wave did not reach the Place", 30171u64, list.len(place.opens)))
+        }
+        h3_law_drive_step(mut client, clock, 2000000u64)?
+        while let Ok(take ev) = channel.try_receive(events) {
+            let _ = drain_place_note(mut place, take ev)
+        }
+    }
+    let mut plan: List[(u64, u32)] = list.with_capacity(wave)
+    for i in 0u64 .. wave {
+        let tag: u32 = int.narrow((wave - i - 1u64) * 4u64)
+        let Some(session) = map.get(place.sessions, tag) else {
+            return Error("cold wave Place received duplicate or incorrect requests")
+        }
+        list.push(mut plan, (session + 0u64, tag))
+    }
+    let DrainPlace(output: take reply_to, ..) = take place
+    let writer = task.spawn(tasks, bytes 262144u64, (take reply_to, take plan), fn(take job: (
+        FrontOutput, List[(u64, u32)])) waits {
+        let (take out, take replies) = take job
+        let mut out_ch = take out
+        for (session, tag) in replies {
+            let mut response: Bytes = clone(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n")
+            list.append(mut response, drain_body(tag, 8u64))
+            let mut spans: List[(u64, u64)] = list.new()
+            list.push(mut spans, (session, list.len(response)))
+            swap_law_send(mut out_ch, Frames(take spans, take response))
+            swap_law_send(mut out_ch, Reusable(session))
+        }
+    })
+    for i in 0u64 .. wave {
+        let sid = i * 4u64
+        let (status, _, body) = h3_law_response(mut client, clock, StreamId(sid), deadline)?
+        if status != 200u16 || body != drain_body(int.narrow(sid), 8u64) {
+            return Error(h2_law_why("cold wave H3 response mismatch", 30171u64, sid))
+        }
+    }
+    let _ = task.join(take writer)
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take group)
+    let _ = task.cancel_join(take reader)
+    let _ = task.cancel_join(take dir_task)
+    h3_sim_env_stop(take env)
+    Ok(())
 }
 
 // Build an Edge with a seeded CA and install one certificate per name in `names`, returning

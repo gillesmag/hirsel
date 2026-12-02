@@ -112,7 +112,7 @@ pub type H2FrontConfig: key + send {
     grace_ms: u64,
 }
 
-const H2_DEFAULT_STREAMS_MAX: u64 = 32u64
+const H2_DEFAULT_STREAMS_MAX: u64 = 256u64
 
 const H2_COMMIT_MAX: u64 = 16384u64 + 9u64
 

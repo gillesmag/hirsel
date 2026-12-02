@@ -87,9 +87,9 @@ const H3_RESOLVE_BYTES: u64 = 65536u64
 /// Default operator-bounded limits for Edge Front HTTP/3 serving on UDP 443.
 pub fn edge_h3_limits() -> EdgeH3Limits {
     EdgeH3Limits(connections_max: 4096u32, unvalidated_max: 512u32,
-        max_streams_bidi: H2_DEFAULT_STREAMS_MAX, initial_max_data: 1048576u64,
+        max_streams_bidi: H2_DEFAULT_STREAMS_MAX, initial_max_data: 4194304u64,
         initial_max_stream_data: 262144u64, send_bytes: 1048576u64, max_idle_ms: 60000u32,
-        max_mtu: 1200u16, inbox_cap: 256u64, grace_ms: 1000u64)
+        max_mtu: 1200u16, inbox_cap: 512u64, grace_ms: 1000u64)
 }
 
 /// Byte budget needed by a `serve_edge_h3` task for `limits`.
@@ -99,12 +99,13 @@ pub fn edge_h3_task_bytes(limits: EdgeH3Limits) -> Option[u64] {
         return None
     }
     let conns: u64 = int.widen(limits.connections_max)
-    let per_conn = 65536u64
+    let stream_budget = int.checked_mul(limits.max_streams_bidi, 8192u64)?
+    let per_conn = int.checked_add(65536u64, stream_budget)?
     let conn_total = int.checked_mul(conns, per_conn)?
     let io_task = charge.task(bytes[()], H3_UDP_IO_BYTES)?
     let stop_task = charge.task(bytes[()], H3_STOP_WATCH_BYTES)?
     let inbox_bytes = charge.channel(bytes[H3FrontInbox], limits.inbox_cap)?
-    let base = 4194304u64
+    let base = 6291456u64
     let mut total = base
     for term in [conn_total, io_task, stop_task, inbox_bytes] {
         total = int.checked_add(total, term)?
