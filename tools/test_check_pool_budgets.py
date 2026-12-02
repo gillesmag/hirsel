@@ -22,7 +22,7 @@ class PoolBudgets(unittest.TestCase):
             'class': ('x = "root//tools/buck2:pool_1_3735552_fast"', [('literal-budget', 'pool_1_3735552')]),
             'test budget': ('budget_constraint("pool_test_2_2097152")', [('literal-budget', 'pool_test_2_2097152')]),
             'generator': ("exec_compatible_with=Raw('[special_budget(\"board_gone\")]')", [('undeclared-request', 'board_gone')]),
-            'product': ('_product_exec("toolchain_gone")', [('undeclared-request', 'toolchain_gone')]),
+            'product': ('_product_rule(attrs, "toolchain_gone")', [('undeclared-request', 'toolchain_gone')]),
             'subscript': ("SPECIAL_REQUESTS['clippy']", [('undeclared-request', 'clippy')]),
         }
         for name, (source, expected) in red.items():

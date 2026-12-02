@@ -27,7 +27,8 @@ class BuildDenominatorTests(unittest.TestCase):
             args = argparse.Namespace(out=root / 'new', backend='llvm', module='base64', suite=False,
                                       matched_source=run.ROOT / 'core/langarena/rust-matched/base64.rs',
                                       matched_author='langs-numeric-920', compiler=root / 'compiler',
-                                      runtime=root / 'runtime', resume=resume, diagnostic=False, toolchain=tools)
+                                      runtime=root / 'runtime', resume=resume, diagnostic=False, toolchain=tools,
+                                      limit=64 << 20)
             commands = []
 
             def measure(command, directory):
@@ -60,7 +61,7 @@ class BuildDenominatorTests(unittest.TestCase):
             args = argparse.Namespace(out=root / 'new', backend='llvm', module='base64', suite=False,
                                       matched_source=run.ROOT / 'core/langarena/rust-matched/base64.rs',
                                       matched_author='langs-numeric-920', compiler=root / 'unused', runtime=root / 'unused',
-                                      resume=resume, diagnostic=False, toolchain=tools)
+                                      resume=resume, diagnostic=False, toolchain=tools, limit=64 << 20)
             with patch.object(run.subprocess, 'check_output', return_value='fixture'), patch.object(
                     run._measure, 'sample', side_effect=AssertionError('completed sample repeated')):
                 self.assertEqual(run.build_samples(args), 0)

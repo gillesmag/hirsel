@@ -133,7 +133,8 @@ def action(target, phase, start, wall, cached=False):
                 'cache_hit': cached, 'action_digest': target + '-digest', 'queue_time_us': 999_000_000,
                 'details': {'platform': {'properties': [{'name': 'cpu_count', 'value': '2'},
                                                        {'name': 'memory_kb', 'value': '1024'}]}}}}},
-            'metadata': {'execution_time_us': wall * 1_000_000, 'start_time': [start, 0]},
+            'metadata': {'wall_time_us': wall * 1_000_000, 'execution_time_us': wall * 1_000_000,
+                         'start_time': [start, 0]},
         }}],
     }}}}}})
 

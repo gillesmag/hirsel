@@ -79,7 +79,7 @@ class SuiteFailure(unittest.TestCase):
 
             def build(command, *, stdout, stderr, **kwargs):
                 os.write(stderr.fileno(), wait)
-                os.write(stdout.fileno(), b'{"accepted": true, "rechecked": 1, "root": "edit-root"}\n')
+                os.write(stdout.fileno(), b'{"result": {"accepted": true, "rechecked": 1, "root": "edit-root"}}\n')
                 (out / 'edit.metrics.json').write_text('{"counters": {"body_keys": 1}}')
                 return subprocess.CompletedProcess(command, 0)
 

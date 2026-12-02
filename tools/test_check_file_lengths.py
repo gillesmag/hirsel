@@ -25,7 +25,7 @@ class FileLengthRatchet(unittest.TestCase):
             run('git', 'init', '-q')
             run('git', 'config', 'user.name', 'test')
             run('git', 'config', 'user.email', 'test@example.invalid')
-            for path in (CHECK, '.githooks/pre-commit'):
+            for path in (CHECK, 'tools/check_workflows.py', '.githooks/pre-commit'):
                 (root / path).parent.mkdir(exist_ok=True)
                 shutil.copy2(ROOT / path, root / path)
             (root / 'tools/check_boundaries.py').write_text('# No Hirsel packages in this fixture.\n')
