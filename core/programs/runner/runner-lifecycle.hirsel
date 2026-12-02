@@ -895,3 +895,27 @@ fn hosted_exit(take ended: Result[Ended, MainError], errors: Option[Stderr]) -> 
         Error(Usage(exit)) => Error(exit),
     }
 }
+
+type LifeEvent: send =
+    StopRequested(bool)
+    | Recovered
+    | Activated(Bytes, u64, (u64, u64), Bytes, Bytes)
+    | StoreAttention(store.Attention, UpkeepCounts)
+    | Published(PublisherPost)
+    | ServePrepared
+    | StoreAccepted(Sender[()], bool)
+    | ReplacementFront(Socket)
+    | Settled
+    | HeadEnded(Result[Option[u64], StartError])
+    | AdmissionClose
+    | DrainExpired
+    | ServeEnded(Result[u64, StartError])
+    | WritesPaused
+    | WritesResumed
+    | RetirePlace
+    | IdleDeadline(u64)
+    | HeadIdle(bool)
+    | ServeIdle(bool)
+    | HeadIdleChecked(Option[Sender[()]])
+    | ServeIdleChecked(Option[Sender[()]])
+    | StageRequested(Box[StageRequest])

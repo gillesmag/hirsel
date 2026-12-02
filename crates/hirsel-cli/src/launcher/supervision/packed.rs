@@ -208,6 +208,7 @@ impl PackHost {
             .collect();
         let prepared = PreparedChild {
             secret_delivery,
+            reattach_front: false,
             opening: Some(ServingOpen {
                 version: (serve.activation != 0).then_some(serve.activation),
                 store: serve.store_id,

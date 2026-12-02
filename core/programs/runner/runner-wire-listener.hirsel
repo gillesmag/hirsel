@@ -91,6 +91,7 @@ fn accept_session(take x: WireAccept) -> () waits {
 type ServeInput: send =
     Arrived(Box[Arrival], u64, bool)
     | AcceptEnded
+    | ReplaceFront(Box[PlaceFront])
     | Seated(u64, Box[SeatedSocket])
     | RowEvent(u64, Box[WireEvent])
     | RowNudge(u64, WireNudge)
@@ -410,6 +411,7 @@ type ServeTransport {
 type ServeDrain {
     events: Sender[LifeEvent],
     head: Sender[HeadInput],
+    replace_front: bool,
     window: Latest[Option[DrainWindow]],
     status: Latest[Status],
     idle: Option[u64],
@@ -445,6 +447,7 @@ type ServePlace[G: send, H: shareable + inert + send, A: send]: send {
     n_place: u64,
     rooms: RoomPlan,
     head: Sender[HeadInput],
+    replace_front: bool,
     inbox: Receiver[ServeInput],
     to: Sender[ServeInput],
     events: Sender[LifeEvent],
@@ -472,9 +475,9 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
         random: random, telemetry: telemetry, wire: take session_wire, grants: take session_grants,
         max_sessions: limit, proxies: take proxies, target: take target, publisher: take pub_to,
         registration: take source, handle, digest: take digest, n_place: n_place, rooms,
-        head: take head_to, inbox: take inbox, to: take to, events: take events, drain: take drain,
-        status: take status, idle: idle, first_write: take first_write, report: report,
-        pool: take announce, http: take app_http, members: take members) = take seed
+        head: take head_to, replace_front, inbox: take inbox, to: take to, events: take events,
+        drain: take drain, status: take status, idle: idle, first_write: take first_write,
+        report: report, pool: take announce, http: take app_http, members: take members) = take seed
     let registered = take source
     let app_tasks = match take app_http {
         Some(take routes) => Some(start_place_http(take routes, registered, handle,
@@ -538,8 +541,8 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
         row.service = Some(box.new(wire_service_callbacks(take context, events_enabled, None)))
     }
     let served = serve_rows(take transport, Some(ServeDrain(events: take events,
-        head: channel.sender(head_to), window: take drain, status: take status, idle: idle,
-        first_write: take first_write, report: report)), make,
+        head: channel.sender(head_to), replace_front, window: take drain, status: take status,
+        idle: idle, first_write: take first_write, report: report)), make,
         wire_allocator(take registered, n_place), take sessions, take announce, wire_park_service,
         resume)
     if let Some(take driver) = take limiter {
@@ -619,7 +622,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
         }
     }
     let PlaceFront(routes: take routes, app: take app_routes, incoming: take incoming,
-        fence: take front_fence) = take listener
+        fence: take initial_fence) = take listener
+    let mut front_fence = take initial_fence
     let mut table: List[(String, String)] = list.new()
     list.push(mut table, ("GET", "/hirsel"))
     list.push(mut table, ("GET", "/hirsel/status"))
@@ -636,12 +640,25 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             list.push(mut table, take route)
         }
     }
-    if let Error(_) = channel.send(routes, take table) {
-        return Error(Network(Reset))
+    let can_replace = match lifecycle {
+        Some(control) => control.replace_front,
+        None => false,
     }
-    let (front_taken, relay_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let retained_routes: List[(String, String)] = if can_replace {
+        clone(table)
+    } else {
+        list.new()
+    }
+    if let Error(_) = channel.send(routes, take table) {
+        if !can_replace {
+            return Error(Network(Reset))
+        }
+    }
+    let (taken, relay_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let mut front_taken = take taken
     let mut accepting: Option[Task[()]] = Some(task.spawn(tasks, bytes 8192u64, (take incoming,
         channel.sender(to), take relay_wait), forward_front_admissions))
+    let mut replacement: Option[PlaceFront] = None
     let mut owners: Map[u64, SessionTask[C, S]] = map.new()
     map.reserve(mut owners, limit)
     let mut rows: std.pool.Pool[RowSlot[C, S]] = std.pool.with_capacity(limit)
@@ -672,6 +689,23 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
     // The Front admits one connection beyond the session limit, so one arrival can wait.
     let mut parked: Option[(Arrival, u64)] = None
     loop {
+        if none(accepting) && map.len(owners) == 0u64 && deque.len(effects) == 0u64 && !retiring &&
+            !serve_closing(lifecycle, time) {
+            if let Some(PlaceFront(routes: take next_routes, incoming: take arrivals,
+                fence: take fence, ..)) = replace(mut replacement, None) {
+                if let Ok(()) = channel.send(next_routes, clone(retained_routes)) {
+                    front_fence = take fence
+                    if let Some(control) = lifecycle {
+                        let _ = channel.send(control.head,
+                            HintFront(channel.sender(front_fence.responses)))
+                    }
+                    let (next_taken, next_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
+                    front_taken = take next_taken
+                    accepting = Some(task.spawn(tasks, bytes 8192u64, (take arrivals,
+                        channel.sender(to), take next_wait), forward_front_admissions))
+                }
+            }
+        }
         if map.len(owners) < limit && none(deferred) {
             if let Some((take waited, at)) = replace(mut parked, None) {
                 deferred = Some(Arrived(box.new(take waited), at, false))
@@ -818,12 +852,15 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             },
             RowRenewed(id) => renew_settle(mut renewing, Some(id)),
             CheckServeIdle => if let Some(control) = lifecycle {
-                if idle && none(drain_window(latest.read(control.window))) {
-                    if !queue_front_output(front_fence.responses,
-                        ParkAccept(front_fence.generation)) {
+                if idle && !none(accepting) && none(drain_window(latest.read(control.window))) {
+                    if queue_front_output(front_fence.responses, ParkAccept(
+                        front_fence.generation)) {
+                        checking_idle = true
+                    } else if can_replace {
+                        idle_vote(control.events, false, false)
+                    } else {
                         return Error(Network(Reset))
                     }
-                    checking_idle = true
                 } else {
                     idle_vote(control.events, false, false)
                 }
@@ -841,7 +878,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 let eligible = idle && none(drain_window(latest.read(control.window))) && clear
                 idle_vote(control.events, false, eligible)
                 if !eligible || !serve_closing(lifecycle, time) {
-                    if !queue_front_output(front_fence.responses, ResumeAccept(generation)) {
+                    if !queue_front_output(front_fence.responses, ResumeAccept(generation)) &&
+                        !can_replace {
                         return Error(Network(Reset))
                     }
                 }
@@ -854,8 +892,34 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     deque.push_back(mut effects, RowNudge(id, Drain))
                 }
             },
-            AcceptEnded => if !retiring && !serve_closing(lifecycle, time) {
-                return Error(Network(Reset))
+            ReplaceFront(take front) => {
+                replacement = Some(box.unbox(take front))
+            },
+            AcceptEnded => {
+                if !can_replace {
+                    if !retiring && !serve_closing(lifecycle, time) {
+                        return Error(Network(Reset))
+                    }
+                    continue
+                }
+                if let Some(take relay) = replace(mut accepting, None) {
+                    let _ = task.join(take relay)
+                }
+                if checking_idle {
+                    checking_idle = false
+                    if let Some(control) = lifecycle {
+                        idle_vote(control.events, false, false)
+                    }
+                }
+                parked = None
+                refusing = map.new()
+                for (id, owner) in owners {
+                    if !none(owner.row) {
+                        deque.push_back(mut effects, RowNudge(id, Gone))
+                    } else {
+                        deque.push_back(mut effects, RowEnded(id, 0u64))
+                    }
+                }
             },
             // The upgrade is done: the session's row opens here. A session the Front
             // already closed, or one that arrives into a drain, ends at once.
@@ -1113,7 +1177,11 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     let _ = map.remove(mut seats, front)
                     if let Some(take waiting) = take opening {
                         let WireOpening(task: take upgrade, ..) = box.unbox(take waiting)
-                        let _ = task.join(take upgrade)
+                        if can_replace && none(accepting) {
+                            let _ = task.cancel_join(take upgrade)
+                        } else {
+                            let _ = task.join(take upgrade)
+                        }
                     }
                     wire_retire(take retirement)
                     if let Some(n) = left {

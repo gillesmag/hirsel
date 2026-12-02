@@ -58,6 +58,7 @@ impl Wire for HostCommand {
                 w.option(previous, |w, previous| w.bytes(previous));
             }
             Self::StoreAccepted => w.u32(4),
+            Self::StoreAcceptedFront => w.u32(13),
             Self::Backup(a) => {
                 w.u32(5);
                 w.bytes(a);

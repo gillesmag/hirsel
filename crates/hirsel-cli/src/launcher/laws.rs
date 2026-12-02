@@ -26,7 +26,11 @@ impl Images for Scripts {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
         let path = self
             .scripts
-            .get(assembly[0] as usize)
+            .get(if assembly == super::CERTS_ASSEMBLY {
+                0
+            } else {
+                assembly[0] as usize
+            })
             .ok_or("no such image")?
             .clone();
         Ok(Image {
@@ -659,6 +663,7 @@ include!("collection_laws.rs");
 
 include!("child_mode_law.rs");
 include!("front_law.rs");
+include!("front_reattach_law.rs");
 include!("telemetry_law.rs");
 
 include!("../host/linux/cgroup_law.rs");

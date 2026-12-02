@@ -56,13 +56,26 @@ fn forward_first_write(take notice: (Receiver[u64], Sender[HostReply])) -> () wa
     }
 }
 
-fn read_control(mut input: ReadHalf, maximum: u64) -> Option[HostCommand] waits {
+type HostDelivery = HostFrame(HostCommand) | FrontRight(Socket)
+
+fn read_control(mut input: ReadHalf, maximum: u64, replace_front: bool) -> Option[
+    HostDelivery] waits {
     let Some(body) = read_frame(mut input, maximum, Never) else {
         return None
     }
+    if replace_front && list.len(body) == 0u64 {
+        // Leave the service byte for recvmsg, which takes its descriptor at the same time.
+        if let Error(_) = host.recv_ready(mut input, Never) {
+            return None
+        }
+        let Some(take stream) = ingress_place(0u64) else {
+            return None
+        }
+        return Some(FrontRight(take stream))
+    }
     let codec: std.codec.Codec[HostCommand] = std.codec.of()
     match std.codec.decode(codec, body) {
-        Ok(take command) => Some(take command),
+        Ok(take command) => Some(HostFrame(take command)),
         _ => None
     }
 }
@@ -280,21 +293,37 @@ fn host_reader(take reader: HostReader) -> () waits {
     // Held from a stage's durable answer until the host reports its publication.
     let mut publishing: Option[Sender[()]] = None
     let mut accepted = false
-    while let Some(take request) = read_control(mut input, maximum) {
+    let mut replace_front = false
+    while let Some(take delivery) = read_control(mut input, maximum, replace_front) {
+        let request = match take delivery {
+            HostFrame(take command) => take command,
+            FrontRight(take stream) => {
+                if let Error(_) = channel.send(life, ReplacementFront(take stream)) {
+                    return
+                }
+                continue
+            },
+        }
         if let HostDrain = request {
             let _ = channel.send(life, StopRequested(true))
             continue
         }
-        if let HostStoreAccepted = request {
+        let acceptance = match request {
+            HostStoreAccepted => Some(false),
+            HostStoreAcceptedFront => Some(true),
+            _ => None,
+        }
+        if let Some(reattach) = acceptance {
             if !accepted {
                 let (done, ready): (Sender[()], Receiver[()]) = channel.new(1u64)
-                if let Error(_) = channel.send(life, StoreAccepted(take done)) {
+                if let Error(_) = channel.send(life, StoreAccepted(take done, reattach)) {
                     return
                 }
                 if let Error(_) = channel.receive(ready) {
                     return
                 }
                 accepted = true
+                replace_front = reattach
             }
             continue
         }
@@ -329,6 +358,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 host_cutover(head, attempt, digest, deadline)
             },
             HostStoreAccepted => continue,
+            HostStoreAcceptedFront => continue,
             HostDrain => continue,
             HostBackup(attempt) => host_backup(head, scratch, attempt),
             HostSnapshot => host_snapshot(head),
@@ -512,6 +542,7 @@ pub type HostCommand: codec + send =
     | HostDeskTimeline(u64)
     | HostDeskAt(u64, DeskAsker, u64, store.DeskTarget, Bytes)
     | HostDrain
+    | HostStoreAcceptedFront
 
 fn host_stage_command(life: Sender[LifeEvent], revision: Bytes, digest: Bytes, target: String,
     store_hi: u64, store_lo: u64, activation: u64, predecessor: Bytes, pause_ms: u64,

@@ -7,11 +7,18 @@ use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
 #[cfg(test)]
 use super::session::Child;
 use super::session::{self, Event, HostReply, Request, Status, Wire};
+use hirsel_core_net::resolver::{FRONT_REATTACH, send_stream};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 #[cfg(test)]
 use std::os::fd::RawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
+
+struct FrontOffer {
+    /// Bytes still to write before the descriptor's service byte.
+    before: usize,
+    stream: UnixStream,
+}
 
 /// A nonblocking framed stream: the control session, or a serving child's endpoint.
 pub(super) struct Conn {
@@ -19,6 +26,7 @@ pub(super) struct Conn {
     pub(super) stream: UnixStream,
     pub(super) input: Vec<u8>,
     pub(super) output: Vec<u8>,
+    front_offer: Option<FrontOffer>,
     pub(super) closed: bool,
     /// Reading is held back while an admission's input waits for its worker.
     pub(super) paused: bool,
@@ -32,6 +40,7 @@ impl Conn {
             stream,
             input: Vec::new(),
             output: Vec::new(),
+            front_offer: None,
             closed: false,
             paused: false,
         })
@@ -41,7 +50,7 @@ impl Conn {
         let read = if self.paused { NONE } else { READ };
         let interest = if self.closed {
             NONE
-        } else if self.output.is_empty() {
+        } else if self.output.is_empty() && self.front_offer.is_none() {
             read
         } else {
             read | WRITE
@@ -78,11 +87,54 @@ impl Conn {
         self.closed |= session::write_frame(&mut self.output, value).is_err();
     }
 
+    pub(super) fn offering_front(&self) -> bool {
+        self.front_offer.is_some()
+    }
+
+    /// The empty frame reserves one ancillary byte before the next ordinary frame.
+    pub(super) fn offer_front(&mut self, stream: UnixStream) -> io::Result<()> {
+        if self.closed || self.offering_front() {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        self.output.extend_from_slice(&0u32.to_le_bytes());
+        self.front_offer = Some(FrontOffer {
+            before: self.output.len(),
+            stream,
+        });
+        self.flush();
+        self.watch()?;
+        if self.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        Ok(())
+    }
+
     /// Write what the peer takes now; a stalled peer never blocks the loop.
     pub(super) fn flush(&mut self) {
-        while !self.output.is_empty() && !self.closed {
-            match self.stream.write(&self.output) {
-                Ok(n) => drop(self.output.drain(..n)),
+        while !self.closed {
+            let count = self
+                .front_offer
+                .as_ref()
+                .map_or(self.output.len(), |offer| offer.before);
+            if count == 0 {
+                let Some(offer) = &self.front_offer else {
+                    return;
+                };
+                match send_stream(&self.stream, FRONT_REATTACH, &offer.stream) {
+                    Ok(()) => self.front_offer = None,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+                    Err(_) => self.closed = true,
+                }
+                continue;
+            }
+            match self.stream.write(&self.output[..count]) {
+                Ok(0) => self.closed = true,
+                Ok(n) => {
+                    drop(self.output.drain(..n));
+                    if let Some(offer) = &mut self.front_offer {
+                        offer.before -= n;
+                    }
+                }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => self.closed = true,

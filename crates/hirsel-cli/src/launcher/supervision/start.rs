@@ -213,6 +213,7 @@ impl ChildSupervisor {
             watch,
             child: running,
             endpoint: prepared.endpoint.take(),
+            reattach_front: prepared.reattach_front,
             front: match prepared.front.take() {
                 Some(stream) => front::FrontEnd::Held(stream),
                 None => front::FrontEnd::Absent,

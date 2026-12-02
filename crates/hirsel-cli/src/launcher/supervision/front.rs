@@ -31,7 +31,9 @@ pub(super) enum FrontEnd {
     /// Store accepted. The stream and its declared socket count transfer together.
     Accepted(UnixStream, u64),
     /// Sent to the ingress Execution, which now holds the only host-side copy.
-    Sent,
+    Sent(u64),
+    /// A live certs child waiting for the next ingress challenge.
+    Detached(u64),
 }
 
 struct Accepting {
@@ -82,10 +84,13 @@ impl ChildSupervisor {
     fn attachable(&self, child: &Child) -> bool {
         self.children.get(child).is_some_and(|kept| {
             kept.state.store_accepted
-                && kept
-                    .process
-                    .as_ref()
-                    .is_some_and(|process| matches!(process.front, FrontEnd::Accepted(..)))
+                && kept.process.as_ref().is_some_and(|process| {
+                    matches!(process.front, FrontEnd::Accepted(..))
+                        && process
+                            .endpoint
+                            .as_ref()
+                            .is_none_or(|conn| !conn.offering_front())
+                })
         })
     }
 
@@ -138,7 +143,7 @@ impl ChildSupervisor {
             },
         ) {
             Ok(transfer) => {
-                process.front = FrontEnd::Sent;
+                process.front = FrontEnd::Sent(*sockets_max);
                 self.fronts.accepting.insert(
                     group.clone(),
                     Accepting {
@@ -150,7 +155,11 @@ impl ChildSupervisor {
             }
             Err(error) => {
                 eprintln!("hirsel launcher: cannot attach a Front: {error}");
-                self.signal(&wanted, libc::SIGTERM);
+                // A failed datagram leaves us holding the right. The next ingress
+                // can take it without changing the selected certs child.
+                if !process.reattach_front {
+                    self.signal(&wanted, libc::SIGTERM);
+                }
             }
         }
     }
@@ -198,8 +207,62 @@ impl ChildSupervisor {
         }
     }
 
-    /// One launcher turn of the ingress Execution. When it is lost, every child whose
-    /// Front it held is stopped, because that child's stream ended with it.
+    fn detach_certs(&mut self, child: &Child) -> bool {
+        let Role::Serving(cut) = child.role else {
+            return false;
+        };
+        if !self
+            .listener_mut(&child.group)
+            .is_some_and(|listener| !listener.retiring && listener.selected() == Some(cut))
+        {
+            return false;
+        }
+        let Some(process) = self
+            .children
+            .get_mut(child)
+            .and_then(|kept| kept.process.as_mut())
+            .filter(|process| process.reattach_front)
+        else {
+            return false;
+        };
+        let FrontEnd::Sent(sockets_max) = process.front else {
+            return false;
+        };
+        process.front = FrontEnd::Detached(sockets_max);
+        true
+    }
+
+    fn reattach_certs(&mut self, group: &Group) -> io::Result<()> {
+        let Some(cut) = self
+            .listener_mut(group)
+            .and_then(|listener| listener.selected())
+        else {
+            return Ok(());
+        };
+        let child = Child {
+            group: group.clone(),
+            role: Role::Serving(cut),
+        };
+        let Some(process) = self
+            .children
+            .get_mut(&child)
+            .and_then(|kept| kept.process.as_mut())
+        else {
+            return Ok(());
+        };
+        let (FrontEnd::Detached(sockets_max), Some(endpoint)) =
+            (&process.front, &mut process.endpoint)
+        else {
+            return Ok(());
+        };
+        let (front, place) = UnixStream::pair()?;
+        endpoint.offer_front(place)?;
+        process.front = FrontEnd::Accepted(front, *sockets_max);
+        Ok(())
+    }
+
+    /// One launcher turn of the ingress Execution. A selected certs child takes a
+    /// new stream. Other children whose only Front stream ended must stop.
     pub(super) fn turn_ingress(
         &mut self,
         poll: &Readiness,
@@ -219,12 +282,14 @@ impl ChildSupervisor {
                 .filter(|(_, kept)| {
                     kept.process
                         .as_ref()
-                        .is_some_and(|process| matches!(process.front, FrontEnd::Sent))
+                        .is_some_and(|process| matches!(process.front, FrontEnd::Sent(_)))
                 })
                 .map(|(child, _)| child.clone())
                 .collect();
             for child in held {
-                self.signal(&child, libc::SIGTERM);
+                if !self.detach_certs(&child) {
+                    self.signal(&child, libc::SIGTERM);
+                }
             }
             return Ok(());
         }
@@ -265,7 +330,7 @@ impl ChildSupervisor {
                     reason,
                 )));
             }
-            if finished && !held.withdrawing {
+            if finished && !held.withdrawing && !self.detach_certs(&held.child) {
                 self.signal(&held.child, libc::SIGTERM);
             }
             self.sync_front(&group);
@@ -281,6 +346,9 @@ impl ChildSupervisor {
                 })
                 .collect();
             for group in groups {
+                if let Err(error) = self.reattach_certs(&group) {
+                    eprintln!("hirsel launcher: cannot deliver a replacement Front: {error}");
+                }
                 self.sync_front(&group);
             }
         }

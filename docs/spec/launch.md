@@ -3396,9 +3396,12 @@ keeps its Store open and the launcher retains the selected child and its role. O
 the new ingress answers the launcher's challenge, the launcher creates a fresh Front
 stream pair. It passes the Place end to the live child over its private launcher
 channel and attaches the Front end under the same key and role with a fresh transfer
-number. Both endpoints discard the old attachment's frames and sessions. This also
-applies to a Fleet host's local `certs@1` reader. Reattachment needs neither a
-catalog command nor a new Store claim.
+number. The launcher announces replacement rights in the certificate child's Store
+acceptance. Each replacement on the private lifecycle stream is an empty length-prefixed
+frame followed by a service byte carrying one `SCM_RIGHTS` descriptor. The child
+ends the old attachment's sessions before it publishes routes on the replacement.
+This also applies to a Fleet host's local `certs@1` reader. Reattachment needs neither
+a catalog command nor a new Store claim.
 
 **Dedicated child lifecycle.** The launcher starts the image directly in a
 new session, enters its working directory by descriptor, and passes only its mode's

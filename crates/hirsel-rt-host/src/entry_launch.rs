@@ -1,12 +1,14 @@
 //! Options read before the first program argument.
 use super::startup::LauncherService;
 use super::{Metadata, OsConfig, OsStr, OsStrExt, OwnedFd, Path, StartupError, bytes, io};
+use crate::host::front_rights::FrontRights;
 
 /// Startup resources for one serving Execution. The scratch designation belongs
 /// to the factory's capability table, which the launcher pins until the factory exits.
 pub struct ServingStartup {
     pub control: std::sync::Mutex<Option<OwnedFd>>,
     pub front: std::sync::Mutex<Option<OwnedFd>>,
+    front_rights: FrontRights,
     scratch: std::sync::atomic::AtomicU64,
     serving_fields: Box<[u8]>,
     fields_taken: std::sync::atomic::AtomicBool,
@@ -39,10 +41,22 @@ impl ServingStartup {
         Self {
             control: Some(control).into(),
             front: Some(front).into(),
+            front_rights: FrontRights::from_launcher(),
             scratch: scratch.into(),
             serving_fields: metadata.serving_fields().into_boxed_slice(),
             fields_taken: false.into(),
         }
+    }
+
+    pub fn take_control(&self) -> io::Result<Option<OwnedFd>> {
+        let control = self.control.lock().unwrap().take();
+        self.front_rights.capture(control.as_ref())?;
+        Ok(control)
+    }
+
+    /// The caller consumed an empty host frame and waited for the ancillary byte.
+    pub fn receive_front(&self) -> io::Result<OwnedFd> {
+        self.front_rights.receive()
     }
 
     pub fn take_serving_fields(&self) -> &[u8] {
@@ -60,6 +74,7 @@ impl ServingStartup {
     pub fn replay(metadata: &Metadata) -> Self {
         Self {
             front: None.into(),
+            front_rights: FrontRights::default(),
             control: None.into(),
             scratch: 0.into(),
             serving_fields: metadata.serving_fields().into_boxed_slice(),

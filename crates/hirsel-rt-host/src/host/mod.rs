@@ -26,6 +26,7 @@ pub fn embed_exec(
 ) -> Result<Box<[crate::exec::Grant]>, String> {
     Ok(Box::default())
 }
+pub(crate) mod front_rights;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod ingress;
 pub mod inherited;

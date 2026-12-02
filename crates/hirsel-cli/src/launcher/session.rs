@@ -114,6 +114,8 @@ pub(crate) enum HostCommand {
     DeskAt(u64, DeskAsker, u64, DeskTarget, Vec<u8>),
     /// Stop a packed Place over its lifecycle stream when it lacks Process.
     Drain,
+    /// Acknowledgement sent only on the private certs child stream.
+    StoreAcceptedFront,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

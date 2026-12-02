@@ -235,6 +235,7 @@ pub(super) struct PreparedChild {
     pub(super) secret_delivery: Option<SecretDelivery>,
     pub(super) opening: Option<super::store_open::ServingOpen>,
     pub(super) selection: Option<Selection>,
+    pub(super) reattach_front: bool,
     pub(super) endpoint: Option<Conn>,
     pub(super) front: Option<UnixStream>,
     pub(super) answer: Option<(File, u64)>,
@@ -297,6 +298,7 @@ pub(super) fn spawn_store_control(
             outcome,
             PreparedChild {
                 secret_delivery: None,
+                reattach_front: false,
                 opening: Some(super::store_open::ServingOpen {
                     version: Some(selected.activation),
                     store: Some(selected.store),
@@ -356,6 +358,11 @@ pub(super) fn spawn_child(
     let mut places = None;
     let mut secret_delivery = None;
     let host_pid = std::process::id();
+    use hirsel_core_net::resolver::FRONT_REATTACH_ENV;
+    command.env_remove(FRONT_REATTACH_ENV);
+    let reattach_front = matches!(&launch.mode, Mode::Serving(..))
+        && launch.assembly == super::CERTS_ASSEMBLY
+        && launch.recording.is_none();
     command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
     command.env_remove(hirsel_core_ids::launch::PLACES_ENV);
     command.env_remove(hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV);
@@ -386,6 +393,9 @@ pub(super) fn spawn_child(
     match &launch.mode {
         Mode::StoreControl(..) => unreachable!("a Store control launch has no app image"),
         Mode::Serving(generation, serve) => {
+            if reattach_front {
+                command.env(FRONT_REATTACH_ENV, host_pid.to_string());
+            }
             command.arg("--hirsel-wake");
             command.arg(format!("--hirsel-generation={generation}"));
             if serve.idle != 0 {
@@ -579,6 +589,7 @@ pub(super) fn spawn_child(
             outcome,
             PreparedChild {
                 secret_delivery,
+                reattach_front,
                 opening: match &launch.mode {
                     Mode::Serving(_, serve) => Some(super::store_open::ServingOpen {
                         version: (serve.activation != 0).then_some(serve.activation),

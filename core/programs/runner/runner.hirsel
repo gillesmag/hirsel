@@ -388,6 +388,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let mut staging: Option[Task[()]] = None
     let mut phase: PlacePhase = OpeningPlace
     let mut awaiting_store = false
+    let mut replace_front = false
     let mut accept_answer: Option[Sender[()]] = None
     let mut finishing: PlaceFinish = WaitingToFinish
     let mut serve_done: Option[u64] = None
@@ -489,7 +490,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
                         max_sessions: limit, proxies: take addresses, target: take target,
                         publisher: take pub_to, registration: take for_sessions,
                         handle: session_handle, digest: arc.new(clone(current.digest)), n_place,
-                        rooms, head: channel.sender(head_to), inbox: take from_serve,
+                        rooms, head: channel.sender(head_to), replace_front, inbox: take from_serve,
                         to: channel.sender(serve_to), events: channel.sender(to),
                         drain: latest.handle(drain), status: latest.handle(status), idle: if none(
                         serve_http) {
@@ -686,7 +687,19 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
                 let _ = channel.try_send(serve_to, ServeWake)
                 let _ = channel.try_send(head_to, HeadClose)
             },
-            StoreAccepted(take done) => if awaiting_store {
+            ReplacementFront(take socket) => if replace_front && !place_stopping(phase) {
+                if let Some(take old) = replace(mut _attached_sessions, None) {
+                    finish_front_sessions(take old)
+                }
+                let funding = place_front_funding(limit, 0u64,
+                    wire_config.socket.max_frame) ?=> hosting_shortage
+                let (take front, take owners) = start_front_sessions(Connected(take socket), tasks,
+                    front_generation, sockets_max, funding)?
+                _attached_sessions = Some(take owners)
+                let _ = channel.send(serve_to, ReplaceFront(box.new(take front)))
+            },
+            StoreAccepted(take done, reattach) => if awaiting_store {
+                replace_front = reattach && routes_to_readers && none(shared_routes)
                 awaiting_store = false
                 accept_answer = Some(take done)
                 let _ = channel.try_send(head_to, HeadContinue)
@@ -1409,29 +1422,6 @@ type DrainWindow: shareable + send {
     admission: u64,
     deadline: u64
 }
-
-type LifeEvent: send =
-    StopRequested(bool)
-    | Recovered
-    | Activated(Bytes, u64, (u64, u64), Bytes, Bytes)
-    | StoreAttention(store.Attention, UpkeepCounts)
-    | Published(PublisherPost)
-    | ServePrepared
-    | StoreAccepted(Sender[()])
-    | Settled
-    | HeadEnded(Result[Option[u64], StartError])
-    | AdmissionClose
-    | DrainExpired
-    | ServeEnded(Result[u64, StartError])
-    | WritesPaused
-    | WritesResumed
-    | RetirePlace
-    | IdleDeadline(u64)
-    | HeadIdle(bool)
-    | ServeIdle(bool)
-    | HeadIdleChecked(Option[Sender[()]])
-    | ServeIdleChecked(Option[Sender[()]])
-    | StageRequested(Box[StageRequest])
 
 pub type CutoverWork: send {
     request: store.Cutover,

@@ -88,6 +88,14 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
     transfer: u64,
     role: u64,
 ) -> u64 {
+    // Transfer zero on the Place right belongs to the private lifecycle stream.
+    if role == 2
+        && transfer == 0
+        && let Some(startup) = hirsel_rt_kernel::run_stop::current_execution()
+            .and_then(|execution| execution.serving_startup())
+    {
+        return unsafe { adopt_startup_stream(context, startup.receive_front().ok()) };
+    }
     let take = || hirsel_rt_host::host::ingress::take_right(transfer, role);
     match role {
         0..=3 => unsafe { adopt_startup_stream(context, take()) },
@@ -140,7 +148,11 @@ pub unsafe extern "C" fn hirsel_core_lifecycle_session(context: *mut Context) ->
     }
     let fd = hirsel_rt_kernel::run_stop::current_execution()
         .and_then(|e| e.serving_startup())
-        .and_then(|s| s.control.lock().unwrap().take());
+        .and_then(|startup| {
+            startup
+                .take_control()
+                .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
+        });
     unsafe { adopt_startup_stream(context, fd) }
 }
 

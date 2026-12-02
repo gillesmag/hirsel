@@ -65,6 +65,7 @@ struct Process {
     /// A serving child's private endpoint (descriptor 4).
     endpoint: Option<Conn>,
     front: front::FrontEnd,
+    reattach_front: bool,
     /// A serving open awaiting the host's durable acceptance. Replay it after Hello.
     opened: Option<(HostReply, HostCommand)>,
     opening: Option<super::store_open::ServingOpen>,
@@ -582,12 +583,16 @@ impl ChildSupervisor {
         let accepting = *command == HostCommand::StoreAccepted;
         let command = match &process.opened {
             None if accepting => return false,
+            Some((_, HostCommand::StoreAccepted)) if accepting && process.reattach_front => {
+                &HostCommand::StoreAcceptedFront
+            }
             Some((_, accepted)) if accepting => accepted,
             _ => command,
         };
         let Some(conn) = process.endpoint.as_mut() else {
             return false;
         };
+        let front_pending = conn.offering_front();
         conn.queue(command);
         conn.flush();
         let _ = conn.watch();
@@ -602,6 +607,8 @@ impl ChildSupervisor {
                 process.front = front::FrontEnd::Accepted(stream, ready.ingress_sockets);
             }
             kept.state.store_accepted = true;
+        }
+        if accepting || (front_pending && !conn.offering_front()) {
             self.sync_front(&child.group);
         }
         true
@@ -752,13 +759,16 @@ impl ChildSupervisor {
         child: &Child,
         notices: &mut Vec<ChildNotice>,
     ) -> io::Result<()> {
+        let mut attached = false;
         if let Some(conn) = self
             .children
             .get_mut(child)
             .and_then(|kept| kept.process.as_mut())
             .and_then(|p| p.endpoint.as_mut())
         {
+            let pending = conn.offering_front();
             conn.flush();
+            attached = pending && !conn.closed && !conn.offering_front();
         }
         self.drain_endpoint(child, notices);
         if let Some(conn) = self
@@ -768,6 +778,9 @@ impl ChildSupervisor {
             .and_then(|p| p.endpoint.as_mut())
         {
             conn.watch()?;
+        }
+        if attached {
+            self.sync_front(&child.group);
         }
         Ok(())
     }

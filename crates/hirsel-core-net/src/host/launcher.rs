@@ -18,6 +18,8 @@ pub const SLOT: i32 = 4;
 pub const LIFECYCLE: u8 = 0;
 pub const NET: u8 = 1;
 pub const STS: u8 = 2;
+pub const FRONT_REATTACH: u8 = 3;
+pub const FRONT_REATTACH_ENV: &str = "HIRSEL_FRONT_REATTACH";
 pub type Instance = [u8; 16];
 pub fn invalid() -> io::Error {
     io::Error::from_raw_os_error(libc::EPROTO)
