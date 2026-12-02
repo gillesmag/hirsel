@@ -268,7 +268,6 @@ impl CheckProduct {
         let modules = self.foreign_modules(&reached.materialized.foreign)?;
         check_initial_thread(entry, options.output_kind, modules.values())?;
         let cache = contained::PartCache::new(options, inputs.toolchain.image)?;
-        let modules = self.reached_foreign_modules(reached)?;
         let is_place = options.output_kind == hirsel_core_layout::OutputKind::Executable
             && self.reaches_place(instances);
         if is_place {
