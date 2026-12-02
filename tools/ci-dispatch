@@ -28,19 +28,19 @@ from datetime import datetime, timezone
 import getpass
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tools/toolchain-dist'))
 from check_workflows import check as check_workflows  # noqa: E402
+from release_version import RELEASE_TAG, check_release_tag  # noqa: E402
 
 SENTINEL = Path.home() / '.local/share/hirsel-main-sentinel/state.json'
 OVERRIDES = Path.home() / '.local/share/hirsel-ci-dispatch/overrides.jsonl'
 PROBED = {'release.yml', 'nightly.yml'}
 IN_FLIGHT = {'queued', 'in_progress', 'waiting', 'requested', 'pending'}
-RELEASE_TAG = re.compile(r'v([0-9]+\.[0-9]+\.[0-9]+)(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?')
 
 
 def git(*args, check=True):
@@ -151,21 +151,26 @@ def main(argv):
     if args.no_sentinel is not None and not args.no_sentinel.strip():
         return refuse('--no-sentinel needs a reason')
     head = git('rev-parse', 'HEAD')
-    version = RELEASE_TAG.fullmatch(args.ref)
-    release_branch = f'release/{version[1]}' if version else None
+    if args.push_tag and workflow != 'release.yml':
+        return refuse('--push-tag takes release.yml and a vX.Y.Z tag')
+    branch, tag = remote_refs(args.ref)
+    release_branch = None
+    if args.push_tag or (tag and workflow == 'release.yml'):
+        try:
+            release_branch = f'release/{check_release_tag(args.ref)}'
+        except (OSError, ValueError) as error:
+            return refuse(str(error))
+    elif tag and (version := RELEASE_TAG.fullmatch(args.ref)):
+        release_branch = f'release/{version[1]}'
     if args.push_tag:
-        if workflow != 'release.yml' or release_branch is None:
-            return refuse('--push-tag takes release.yml and a vX.Y.Z tag')
         if args.field:
             return refuse('a tag push takes no workflow inputs')
-        _, tag = remote_refs(args.ref)
         if tag is not None:
             return refuse(f'tag {args.ref} already exists on origin')
         if failure := release_cut_refusal(release_branch, head):
             return refuse(failure)
         commit = head
     else:
-        branch, tag = remote_refs(args.ref)
         if branch and tag and branch != tag:
             return refuse(f'{args.ref} names both a branch and a tag on origin at different commits')
         commit = tag or branch

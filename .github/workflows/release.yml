@@ -33,10 +33,11 @@ jobs:
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             version=$GITHUB_REF_NAME
+            python3 tools/toolchain-dist/release_version.py "$version"
           elif [[ "$GITHUB_REF_NAME" =~ ^release/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
             version=v${BASH_REMATCH[1]}-dispatch.$GITHUB_RUN_ID
           else
-            version=v0.4.3-dispatch.$GITHUB_RUN_ID
+            version=v$(cat docs/spec/package-minimum-base)-dispatch.$GITHUB_RUN_ID
           fi
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$ ]]
           # Every tagged release publishes its written notes; there is no fallback.

@@ -261,7 +261,8 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
    them to main. From a clean checkout of the pushed branch head, run
    `tools/ci-dispatch release.yml "$tag" --push-tag`. Use the same branch for prerelease
    and stable cuts with that version. Each cut uses a new tag. If a cut needs fixes, land them
-   on the release branch and choose the next unused version.
+   on the release branch and choose the next unused version. The dispatcher and Release
+   plan refuse tags below the version in `docs/spec/package-minimum-base`.
 2. Wait for the host validation jobs and for GitHub Releases to publish the complete asset
    inventory and its attestations. For a stable tag, also wait for `validate / repro` to
    pass. `sign-release` requires the stable rebuild to match the published archive.
