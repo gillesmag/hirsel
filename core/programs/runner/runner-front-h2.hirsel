@@ -7,21 +7,14 @@
 //   is released, never when the client resets the stream (`PeerReset`) or provokes a server
 //   reset (`StreamError` / MadeYouReset).
 // - RFC 9218 Extensible Priority defaults (MOONSHOT A2): route kinds get default urgency
-//   and incremental flags, overridden by a request's `Priority` header, and the connection's
-//   DATA pump schedules streams in `(urgency, !incremental)` order.
+//   and incremental flags, overridden by a request's `Priority` header (`h2.absprio`), and
+//   the connection's DATA pump takes streams from the engine's RFC 9218 scheduler.
 // - Two-phase graceful GOAWAY on the edge's Stop(D): `h2.engine.begin_goaway` sends
 //   `GOAWAY(2^31-1)` + `PING`; its ACK (or the 1 s cap, or D) runs `finish_goaway`, which
 //   sends `GOAWAY(last_accepted)` so streams below the boundary finish and higher streams
 //   are unprocessed and retriable. At D the connection closes.
 // ---------------------------------------------------------------------------------------
 // RFC 9218 Extensible Priorities (MOONSHOT A2 defaults + `Priority` header override).
-/// RFC 9218 priority: `urgency` 0 (highest) through 7 (lowest), default 3; `incremental`
-/// selects round-robin interleaving vs sequential completion.
-pub type FrontPriority: key + send {
-    urgency: u8,
-    incremental: bool,
-}
-
 fn ascii_lower_byte(b: u8) -> u8 {
     if b >= b'A' && b <= b'Z' {
         b + 32u8
@@ -58,21 +51,22 @@ fn uri_path_end(uri: Bytes) -> u64 {
 /// - subscriptions (`Accept: text/event-stream`): urgency 3, incremental
 /// - calls/API (`POST`/`PUT`/`PATCH`/`DELETE`, `/hirsel...`): urgency 3, non-incremental
 /// - images/fonts/media: urgency 5, incremental
-pub fn front_default_priority(method: Bytes, uri: Bytes, accept_events: bool) -> FrontPriority {
+pub fn front_default_priority(method: Bytes, uri: Bytes, accept_events: bool) ->
+    h2.absprio.Priority {
     if accept_events {
-        return FrontPriority(urgency: 3u8, incremental: true)
+        return h2.absprio.priority(3u8, true)
     }
     let is_get = method == b"GET" || method == b"HEAD"
     if !is_get {
-        return FrontPriority(urgency: 3u8, incremental: false)
+        return h2.absprio.priority(3u8, false)
     }
     let path = list.slice(uri, 0u64, uri_path_end(uri))
     if starts_with_bytes(path, b"/hirsel") || starts_with_bytes(path, b"/.hirsel/") {
-        return FrontPriority(urgency: 3u8, incremental: false)
+        return h2.absprio.priority(3u8, false)
     }
     if ends_with_ascii(path, b".js") || ends_with_ascii(path, b".mjs") || ends_with_ascii(path,
         b".css") || ends_with_ascii(path, b".wasm") {
-        return FrontPriority(urgency: 2u8, incremental: false)
+        return h2.absprio.priority(2u8, false)
     }
     if ends_with_ascii(path, b".png") || ends_with_ascii(path, b".jpg") || ends_with_ascii(path,
         b".jpeg") || ends_with_ascii(path, b".webp") || ends_with_ascii(path, b".avif") ||
@@ -80,68 +74,26 @@ pub fn front_default_priority(method: Bytes, uri: Bytes, accept_events: bool) ->
         b".gif") || ends_with_ascii(path, b".woff") || ends_with_ascii(path, b".woff2") ||
         ends_with_ascii(path, b".ttf") || ends_with_ascii(path, b".otf") || ends_with_ascii(path,
         b".mp4") || ends_with_ascii(path, b".webm") {
-        return FrontPriority(urgency: 5u8, incremental: true)
+        return h2.absprio.priority(5u8, true)
     }
     if path == b"/" || ends_with_ascii(path, b".html") || ends_with_ascii(path, b".htm") {
-        return FrontPriority(urgency: 1u8, incremental: false)
+        return h2.absprio.priority(1u8, false)
     }
     // Check whether the last segment has an extension; extensionless GET defaults to API/call
     // unless it ends with '/'.
     let n = list.len(path)
     if n > 0u64 && path[n - 1u64] == b'/' {
-        return FrontPriority(urgency: 1u8, incremental: false)
+        return h2.absprio.priority(1u8, false)
     }
-    FrontPriority(urgency: 3u8, incremental: false)
-}
-
-// Parse RFC 9218 Structured Field Dictionary `Priority` value (`u=0..7`, `i`, `i=?0`, `i=?1`),
-// applying valid parameters onto `base`.
-fn apply_priority_header(base: FrontPriority, header: Bytes) -> FrontPriority {
-    let mut urgency = base.urgency
-    let mut incremental = base.incremental
-    let n = list.len(header)
-    let mut at = 0u64
-    while at < n {
-        while at < n && (header[at] == b' ' || header[at] == b'\t' || header[at] == b',') {
-            at += 1u64
-        }
-        if at >= n {
-            break
-        }
-        let mut end = at
-        while end < n && header[end] != b',' {
-            end += 1u64
-        }
-        // Trim trailing whitespace on this member.
-        let mut trimmed = end
-        while trimmed > at && (header[trimmed - 1u64] == b' ' || header[trimmed - 1u64] == b'\t') {
-            trimmed -= 1u64
-        }
-        let part = list.slice(header, at, trimmed)
-        let plen = list.len(part)
-        if plen == 3u64 && part[0u64] == b'u' && part[1u64] == b'=' && part[2u64] >= b'0' &&
-            part[2u64] <= b'7' {
-            urgency = part[2u64] - b'0'
-        } else if plen == 1u64 && part[0u64] == b'i' {
-            incremental = true
-        } else if plen == 4u64 && part[0u64] == b'i' && part[1u64] == b'=' && part[2u64] == b'?' {
-            if part[3u64] == b'1' {
-                incremental = true
-            } else if part[3u64] == b'0' {
-                incremental = false
-            }
-        }
-        at = end + 1u64
-    }
-    FrontPriority(urgency, incremental)
+    h2.absprio.priority(3u8, false)
 }
 
 /// Effective RFC 9218 priority: route default overridden by any valid `Priority` header.
 pub fn front_route_priority(method: Bytes, uri: Bytes, accept_events: bool, priority_header: Option[
-    Bytes]) -> FrontPriority {
+    Bytes]) -> h2.absprio.Priority {
     let base = front_default_priority(method, uri, accept_events)
     match priority_header {
-        Some(hdr) => apply_priority_header(base, hdr),
+        Some(hdr) => h2.absprio.parse_onto(hdr, base),
         None => base,
     }
 }
@@ -495,7 +447,6 @@ type H2StreamState: key = StreamResolving | StreamActive | StreamAborted | Strea
 type H2Stream {
     id: u32,
     state: H2StreamState,
-    priority: FrontPriority,
     is_head: bool,
     chunked_req: bool,
     req_ended: bool,
@@ -538,7 +489,6 @@ type H2FrontMachine {
     flight: bool,
     streams: Map[u32, H2Stream],
     stream_order: List[u32],
-    rr_cursor: u64,
     next_serial: u64,
     connection_id: u64,
     peer: Addr,
@@ -558,6 +508,7 @@ const H2_STOP_PING_BYTES: Inline[u8, 8] =[0x68u8, 0x32u8, 0x73u8, 0x74u8, 0x6fu8
     0x01u8]
 
 fn h2_remove_stream_order(mut m: H2FrontMachine, stream_id: u32) {
+    h2.engine.unschedule_stream(mut m.c, stream_id)
     let n = list.len(m.stream_order)
     for i in 0u64 .. n {
         if m.stream_order[i] == stream_id {
@@ -668,15 +619,15 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
         Ok(take req) => take req,
         Error(status) => {
             let empty_head = std.http1.head()
-            let dummy = H2Stream(id: stream_id, state: StreamDirect, priority: FrontPriority(
-                urgency: 3u8, incremental: false), is_head: false, chunked_req: false,
-                req_ended: true, req_head: list.new(), req_body: list.new(), req_unconsumed: 0u64,
-                leg_id: (0u64, m.connection_id, 0u64), session: None, read_credit: 0u64, port: None,
-                place_prefix: 0u64, opening: None, resp_head_done: false, resp_headers_sent: false,
-                resp_buf: list.new(), resp_head: empty_head,
-                resp_cursor: std.http1.response_cursor(), resp_decoder: std.http.decoder(Empty,
-                empty_head, 0u64, std.http1.HEAD_MAX), resp_body_done: false, send_buf: list.new(),
-                pending_written: None, place_done: true)
+            let dummy = H2Stream(id: stream_id, state: StreamDirect, is_head: false,
+                chunked_req: false, req_ended: true, req_head: list.new(), req_body: list.new(),
+                req_unconsumed: 0u64, leg_id: (0u64, m.connection_id, 0u64), session: None,
+                read_credit: 0u64, port: None, place_prefix: 0u64, opening: None,
+                resp_head_done: false, resp_headers_sent: false, resp_buf: list.new(),
+                resp_head: empty_head, resp_cursor: std.http1.response_cursor(),
+                resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
+                resp_body_done: false, send_buf: list.new(), pending_written: None,
+                place_done: true)
             map.insert(mut m.streams, stream_id, take dummy)
             list.push(mut m.stream_order, stream_id)
             h2_send_direct_reply(mut m, stream_id, status, None, b"", None)
@@ -686,7 +637,17 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
     let H2ParsedRequest(method: take method, path: take path, authority: _, accept_events,
         priority_header: take priority_header, has_content_length, http1_head: take http1_head) =
         take parsed
-    let priority = front_route_priority(method, path, accept_events, priority_header)
+    // The engine took the stream's priority from its Priority header onto the RFC 9218
+    // default, or from a PRIORITY_UPDATE sent before HEADERS (RFC 9218 §7.1), which wins.
+    // Only the former is replaced by the route default overridden by the header.
+    let from_header = match priority_header {
+        Some(hdr) => h2.absprio.parse_onto(hdr, h2.absprio.default()),
+        None => h2.absprio.default(),
+    }
+    if h2.engine.stream_priority(m.c, stream_id) == from_header {
+        h2.engine.set_priority(mut m.c, stream_id, front_route_priority(method, path, accept_events,
+            priority_header))
+    }
     let is_head = method == b"HEAD"
     let chunked_req = !end_stream && !has_content_length
     let accepted = host.mono_ns(m.clock)
@@ -695,7 +656,7 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
     let empty_head = std.http1.head()
     match place_target(path) {
         ChallengeTarget(take token) => {
-            let dummy = H2Stream(id: stream_id, state: StreamDirect, priority, is_head, chunked_req,
+            let dummy = H2Stream(id: stream_id, state: StreamDirect, is_head, chunked_req,
                 req_ended: end_stream, req_head: list.new(), req_body: list.new(),
                 req_unconsumed: 0u64, leg_id: (0u64, m.connection_id, serial), session: None,
                 read_credit: 0u64, port: None, place_prefix: 0u64, opening: None,
@@ -713,7 +674,7 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
             }
         },
         NoPlaceTarget => {
-            let dummy = H2Stream(id: stream_id, state: StreamDirect, priority, is_head, chunked_req,
+            let dummy = H2Stream(id: stream_id, state: StreamDirect, is_head, chunked_req,
                 req_ended: end_stream, req_head: list.new(), req_body: list.new(),
                 req_unconsumed: 0u64, leg_id: (0u64, m.connection_id, serial), session: None,
                 read_credit: 0u64, port: None, place_prefix: 0u64, opening: None,
@@ -731,7 +692,7 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
             let leg_id: LegId = (0u64, m.connection_id, serial)
             let opening = FrontHead(peer: host_front_peer(m.peer), method: take method,
                 uri: take path, route_key: None, accepted)
-            let s = H2Stream(id: stream_id, state: StreamActive, priority, is_head, chunked_req,
+            let s = H2Stream(id: stream_id, state: StreamActive, is_head, chunked_req,
                 req_ended: end_stream, req_head: take http1_head, req_body: list.new(),
                 req_unconsumed: 0u64, leg_id, session: None, read_credit: 0u64, port: Some(
                 channel.sender(m.group_events)), place_prefix: 0u64, opening: None,
@@ -760,7 +721,7 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
             let opening = FrontHead(peer: host_front_peer(m.peer), method: take method,
                 uri: take stripped_uri, route_key: None, accepted)
             let leg_id: LegId = (0u64, m.connection_id, serial)
-            let s = H2Stream(id: stream_id, state: StreamResolving, priority, is_head, chunked_req,
+            let s = H2Stream(id: stream_id, state: StreamResolving, is_head, chunked_req,
                 req_ended: end_stream, req_head: take stripped_head, req_body: list.new(),
                 req_unconsumed: 0u64, leg_id, session: None, read_credit: 0u64, port: None,
                 place_prefix: prefix, opening: Some(take opening), resp_head_done: false,
@@ -999,58 +960,18 @@ fn h2_stream_wants_send(m: H2FrontMachine, stream_id: u32) -> bool {
     s.resp_body_done
 }
 
-// RFC 9218 priority scheduler over active streams:
-// Pick the highest urgency (lowest 0..=7) with runnable DATA; within an urgency level,
-// non-incremental streams run sequentially (lowest stream id first) before incremental
-// streams (round-robin).
+// RFC 9218 scheduling is the engine's: each stream with runnable DATA is scheduled, the
+// rest are unscheduled, and `next_scheduled` picks the next one.
 fn h2_pick_next_stream(mut m: H2FrontMachine) -> Option[u32] {
-    let n = list.len(m.stream_order)
-    if n == 0u64 {
-        return None
-    }
-    let mut best_u: u8 = 8u8
-    let mut best_non_inc: Option[u32] = None
-    let mut best_inc_pos: Option[u64] = None
-    let mut best_inc_id: u32 = 0u32
-    for offset in 0u64 .. n {
-        let idx = (m.rr_cursor + offset) % n
-        let sid = m.stream_order[idx]
-        if !h2_stream_wants_send(m, sid) {
-            continue
-        }
-        let Some(s) = map.get(m.streams, sid) else {
-            continue
-        }
-        let u = s.priority.urgency
-        if u < best_u {
-            best_u = u
-            best_non_inc = None
-            best_inc_pos = None
-        }
-        if u == best_u {
-            if !s.priority.incremental {
-                best_non_inc = match best_non_inc {
-                    None => Some(sid),
-                    Some(prev) => if sid < prev {
-                        Some(sid)
-                    } else {
-                        Some(prev)
-                    },
-                }
-            } else if none(best_inc_pos) {
-                best_inc_pos = Some(idx)
-                best_inc_id = sid
-            }
+    let order: List[u32] = clone(m.stream_order)
+    for sid in order {
+        if h2_stream_wants_send(m, sid) {
+            h2.engine.schedule_stream(mut m.c, sid)
+        } else {
+            h2.engine.unschedule_stream(mut m.c, sid)
         }
     }
-    if let Some(sid) = best_non_inc {
-        return Some(sid)
-    }
-    if let Some(idx) = best_inc_pos {
-        m.rr_cursor = (idx + 1u64) % n
-        return Some(best_inc_id)
-    }
-    None
+    h2.engine.next_scheduled(mut m.c)
 }
 
 // Pump queued DATA frames into `m.out` in RFC 9218 priority order and release any held
@@ -1069,7 +990,7 @@ fn h2_pump(mut m: H2FrontMachine) waits {
         }
         let mut s = take held
         // Incremental streams write at most one frame quantum per turn so peers interleave.
-        let quantum = if s.priority.incremental {
+        let quantum = if h2.engine.stream_priority(m.c, sid).incremental {
             order.min(avail, 16384u64 + h2.frame.HEADER_LEN)
         } else {
             avail
@@ -1427,12 +1348,11 @@ fn serve_h2_front_connection(take job: H2ConnectionJob) waits {
     }
     let start_ns = host.mono_ns(clock)
     let mut m = H2FrontMachine(cfg, c: take conn_engine, out: list.new(), flight: false,
-        streams: map.new(), stream_order: list.new(), rr_cursor: 0u64, next_serial: 0u64,
-        connection_id: conn_id, peer, group_events: channel.sender(group_events),
-        routing: take routing, inbox: channel.sender(inbox_tx), read_permits: take read_permit_tx,
-        clock, tasks, tick_at: int.saturating_add(start_ns, H2_TICK_NS),
-        settings_at: int.saturating_add(start_ns, H2_SETTINGS_TIMEOUT_NS), stop_phase: NotStopping,
-        eof: false)
+        streams: map.new(), stream_order: list.new(), next_serial: 0u64, connection_id: conn_id,
+        peer, group_events: channel.sender(group_events), routing: take routing,
+        inbox: channel.sender(inbox_tx), read_permits: take read_permit_tx, clock, tasks,
+        tick_at: int.saturating_add(start_ns, H2_TICK_NS), settings_at: int.saturating_add(start_ns,
+        H2_SETTINGS_TIMEOUT_NS), stop_phase: NotStopping, eof: false)
     h2.engine.start(mut m.c, mut m.out)
     loop {
         h2_pump(mut m)
