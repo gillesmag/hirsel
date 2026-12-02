@@ -233,7 +233,7 @@ PASS, FAIL, SKIP, OMITTED, FATAL, TIMED_OUT = 1, 2, 3, 4, 5, 6
 INFRA_FAILURE = 11
 
 
-def test_results(event_log, *, history=None, all_results=False):
+def test_results(event_log, *, history=None, all_results=False, buck2=None):
     """Each test's TestResult event from a `buck2 test` event log, by short
     name; per-case timings go to the test history.
 
@@ -245,7 +245,7 @@ def test_results(event_log, *, history=None, all_results=False):
     pending = []
     # Decode once, retaining test records only. Build/action events can dwarf
     # the test output; never buffer Buck's entire JSON decoder output.
-    for line in lines(event_log):
+    for line in lines(event_log, buck2=buck2):
         event = json.loads(line).get('Event', {})
         result = event.get('data', {}).get('Instant', {}).get('data', {}).get('TestResult')
         if result:

@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Check origin/main's current HEAD every 30 minutes and report build failures.
+"""Check origin/main's current HEAD every 30 minutes and report build/test failures.
 
     main-sentinel install      install and start hirsel-main-sentinel.{service,timer}
     main-sentinel uninstall    stop and remove the units
     main-sentinel tick         check a snapshot of origin/main
-    main-sentinel worker       run an asynchronous build started by a tick
+    main-sentinel worker       run an asynchronous build or test shard started by a tick
 
 The primary result describes //:hirsel-toolchain. The aggregate checks first-party
 Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
-The perf canary checks its release inputs on toolchain-green heads. Both workers
-use separate checkouts and update their own fields in state.json when they finish.
-A failed build action writes a fix-forward alert. Preparation and pool failures
-are unknown verdicts.
+The perf canary checks its release inputs on toolchain-green heads. The tests worker
+rotates through 8 deterministic shards of tools/toolchain-dist/full-tests, recording
+per-target verdicts and first_red_sha in state.json without blocking last_green_sha.
+All workers use separate checkouts and update their own fields in state.json when they
+finish. A failed build action or newly failing test writes a fix-forward alert.
+Preparation and pool failures are unknown verdicts.
 """
 import argparse
 from datetime import datetime, timezone
@@ -36,7 +38,10 @@ MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
 CANARY = "//:fast-perf-canary-inputs"
 RELEASE = "//tools/buck2:release"
-WORKERS = ("aggregate", "canary")
+BUILD_WORKERS = ("aggregate", "canary")
+WORKERS = ("aggregate", "canary", "tests")
+FULL_TEST_SHARDS = 8
+TEST_SHARD_JOBS = 2
 SCRATCH = Path("/dev/shm/hirsel-main-sentinel")
 FIRST_PARTY = "//... - //third-party/..."
 CHECKED = {"rust_library", "rust_binary"}
@@ -48,6 +53,7 @@ BUILT = {"hirsel_toolchain_packages", "_toolchain_package", "apple_metadata_chec
 PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/[^/]*\.json$|^tools/native-toolchain/|^rust-toolchain\.toml$"
                          r"|^\.buckconfig$)")
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
+FULL_TEST_FIELDS = ("full_test_next_shard", "full_test_shards", "full_test_targets", "full_test_reds")
 
 
 def now():
@@ -89,6 +95,36 @@ def first_errors(text):
     if len(found) == 1:
         found += [line for line in lines[start + 1:] if line.strip()]
     return list(dict.fromkeys(found))[:20]
+
+
+def next_test_shard(state, total_shards=FULL_TEST_SHARDS):
+    value = state.get("full_test_next_shard") if isinstance(state, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= total_shards:
+        return value
+    return 1
+
+
+def should_run_tests(state, sha, total_shards=FULL_TEST_SHARDS):
+    """Schedule the next rotating test shard unless it already has a definite verdict at sha."""
+    shard_index = next_test_shard(state, total_shards)
+    shards = state.get("full_test_shards") if isinstance(state, dict) else None
+    shard_info = shards.get(f"{shard_index}/{total_shards}") if isinstance(shards, dict) else None
+    if not isinstance(shard_info, dict):
+        return True
+    return shard_info.get("sha") != sha or shard_info.get("verdict") not in ("green", "red")
+
+
+def base_state(before):
+    state = {key: before[key] for key in ("sha", "state", "checked_at", "last_green_sha", "errors")
+             if key in before}
+    for worker in BUILD_WORKERS:
+        for field, default in (("green_sha", None), ("red_sha", None), ("errors", [])):
+            key = f"{worker}_{field}"
+            state[key] = before.get(key, default)
+    for key in FULL_TEST_FIELDS:
+        if key in before:
+            state[key] = before[key]
+    return state
 
 
 class Checkout:
@@ -135,6 +171,11 @@ class Checkout:
             if done.returncode:
                 return [f"{script} exited {done.returncode}"] + done.stdout.splitlines()[-19:]
         return None
+
+    def kill_buck(self):
+        buck = self.root / ".buck2/bin/buck2"
+        if buck.exists():
+            subprocess.run([str(buck), "kill"], cwd=self.root, capture_output=True, text=True, check=False)
 
     def census(self):
         """Select first-party Rust checks and build targets for the aggregate."""
@@ -195,19 +236,68 @@ class Checkout:
                        and not RE_INFRA.search(done.stdout))
         return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed
 
+    def test_shard(self, prepared, shard_index, total_shards=FULL_TEST_SHARDS):
+        """Run one full-tests shard and return (verdict, verdicts, universe, errors, prepared)."""
+        head = self.git("rev-parse", "HEAD")
+        fresh = self.stale(prepared)
+        try:
+            while True:
+                if fresh:
+                    errors = self.prepare()
+                    if errors:
+                        return "unknown", {}, [], errors, None
+                    prepared = head
+                verdict, verdicts, universe, errors = self._run_full_tests_shard(shard_index, total_shards)
+                if verdict != "unknown" or fresh:
+                    return verdict, verdicts, universe, errors, prepared
+                fresh = True
+        finally:
+            self.kill_buck()
+            shutil.rmtree(self.scratch, ignore_errors=True)
+
+    def _run_full_tests_shard(self, shard_index, total_shards):
+        env = self.build_env()
+        report_path = self.scratch / "verdicts.json"
+        report_path.unlink(missing_ok=True)
+        script = self.root / "tools/toolchain-dist/full-tests"
+        if not script.exists():
+            return "unknown", {}, [], [f"missing {script}"],
+        command = [
+            sys.executable, "-B", str(script),
+            "--shard", f"{shard_index}/{total_shards}",
+            "--jobs", str(TEST_SHARD_JOBS),
+            "--keep-going",
+            "--verdict-report", str(report_path),
+        ]
+        done = subprocess.run(command, cwd=self.root, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        report = read_json(report_path)
+        verdicts = report.get("verdicts") if isinstance(report.get("verdicts"), dict) else None
+        universe = report.get("universe") if isinstance(report.get("universe"), list) else []
+        errors = report.get("errors") if isinstance(report.get("errors"), list) else []
+        if verdicts is None:
+            fallback = first_errors(done.stdout) or [f"full-tests exited {done.returncode} without a verdict report"]
+            return "unknown", {}, [], fallback
+        passed = sum(1 for outcome in verdicts.values() if outcome == "pass")
+        failed = sum(1 for outcome in verdicts.values() if outcome == "fail")
+        if failed > 0:
+            verdict = "red"
+        elif passed > 0 or (len(verdicts) == 0 and report.get("buck_exit_code") == 0):
+            verdict = "green"
+        else:
+            verdict = "unknown"
+            if not errors:
+                errors = first_errors(done.stdout) or [f"full-tests exited {done.returncode} with no definite verdicts"]
+        return verdict, verdicts, universe, errors
+
 
 def publish(share, track, sha, verdict, errors, failed):
-    """Update one track under the state lock. No build holds this lock."""
+    """Update one build track under the state lock. No build holds this lock."""
     path = share / "state.json"
     with (share / "state.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         before = read_json(path)
-        state = {key: before[key] for key in ("sha", "state", "checked_at", "last_green_sha", "errors")
-                 if key in before}
-        for worker in WORKERS:
-            for field, default in (("green_sha", None), ("red_sha", None), ("errors", [])):
-                key = f"{worker}_{field}"
-                state[key] = before.get(key, default)
+        state = base_state(before)
         if track == "toolchain":
             green = sha if verdict == "green" else before.get("last_green_sha")
             state.update(sha=sha, state=verdict, checked_at=now(), last_green_sha=green, errors=errors)
@@ -227,6 +317,77 @@ def publish(share, track, sha, verdict, errors, failed):
     return state
 
 
+def publish_test_shard(share, sha, shard_index, total_shards, shard_verdict, verdicts, universe, errors):
+    """Persist one sharded full-tests run under the state lock without altering primary build state."""
+    path = share / "state.json"
+    with (share / "state.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        before = read_json(path)
+        state = base_state(before)
+        stamp = now()
+        shard_key = f"{shard_index}/{total_shards}"
+        existing_targets = before.get("full_test_targets")
+        targets = dict(existing_targets) if isinstance(existing_targets, dict) else {}
+        if universe:
+            live = set(universe)
+            targets = {name: entry for name, entry in targets.items() if name in live}
+        newly_red = []
+        for target, outcome in sorted(verdicts.items()):
+            previous = targets.get(target)
+            previous = previous if isinstance(previous, dict) else {}
+            if outcome == "pass":
+                targets[target] = {"verdict": "pass", "sha": sha, "checked_at": stamp}
+            elif outcome == "fail":
+                was_red = previous.get("verdict") == "fail"
+                first_red = (previous.get("first_red_sha") or previous.get("sha") or sha) if was_red else sha
+                targets[target] = {
+                    "verdict": "fail",
+                    "sha": sha,
+                    "first_red_sha": first_red,
+                    "checked_at": stamp,
+                }
+                if not was_red:
+                    newly_red.append(target)
+        reds = {
+            target: {
+                "sha": entry["sha"],
+                "first_red_sha": entry["first_red_sha"],
+                "checked_at": entry["checked_at"],
+            }
+            for target, entry in sorted(targets.items())
+            if isinstance(entry, dict) and entry.get("verdict") == "fail"
+        }
+        existing_shards = before.get("full_test_shards")
+        shards = dict(existing_shards) if isinstance(existing_shards, dict) else {}
+        shard_entry = {
+            "sha": sha,
+            "verdict": shard_verdict,
+            "checked_at": stamp,
+            "total": len(verdicts),
+            "pass": sum(1 for outcome in verdicts.values() if outcome == "pass"),
+            "fail": sum(1 for outcome in verdicts.values() if outcome == "fail"),
+            "unknown": sum(1 for outcome in verdicts.values() if outcome == "unknown"),
+        }
+        if shard_verdict == "unknown" and errors:
+            shard_entry["errors"] = errors[:5]
+        shards[shard_key] = shard_entry
+        next_shard = (shard_index % total_shards) + 1 if shard_verdict != "unknown" else shard_index
+        state["full_test_next_shard"] = next_shard
+        state["full_test_shards"] = shards
+        state["full_test_targets"] = targets
+        state["full_test_reds"] = reds
+        write_json(path, state)
+        if newly_red:
+            names = ", ".join(newly_red)
+            message = f"tests shard {shard_key}: {names} failed at {sha[:12]} (first_red_sha {sha[:12]}). Fix forward."
+            alert = dict(at=stamp, kind="tests-red", shard=shard_key, sha=sha, first_red_sha=sha,
+                         targets=newly_red, errors=errors[:5], message=message)
+            with (share / "alerts.log").open("a") as alerts:
+                alerts.write(json.dumps(alert, sort_keys=True) + "\n")
+            log(f"ALERT {message}")
+    return state
+
+
 def judge(checkout, share, track, sha):
     checkout.at(sha)
     path = share / f"{track}-prepared.json"
@@ -236,6 +397,23 @@ def judge(checkout, share, track, sha):
     write_json(path, dict(prepared=prepared))
     log(f"{track} at {sha[:12]} is {verdict}" + (f": {errors[0]}" if verdict == "unknown" and errors else ""))
     return publish(share, track, sha, verdict, errors, failed)
+
+
+def judge_tests(checkout, share, sha, shard_index=None, total_shards=FULL_TEST_SHARDS):
+    if shard_index is None:
+        shard_index = next_test_shard(read_json(share / "state.json"), total_shards)
+    checkout.at(sha)
+    path = share / "tests-prepared.json"
+    prepared = read_json(path).get("prepared")
+    path.unlink(missing_ok=True)
+    verdict, verdicts, universe, errors, prepared = checkout.test_shard(prepared, shard_index, total_shards)
+    write_json(path, dict(prepared=prepared))
+    passed = sum(1 for outcome in verdicts.values() if outcome == "pass")
+    failed = sum(1 for outcome in verdicts.values() if outcome == "fail")
+    unknown = sum(1 for outcome in verdicts.values() if outcome == "unknown")
+    summary = f"tests shard {shard_index}/{total_shards} at {sha[:12]} is {verdict} ({passed} pass, {failed} fail, {unknown} unknown)"
+    log(summary + (f": {errors[0]}" if verdict == "unknown" and errors else ""))
+    return publish_test_shard(share, sha, shard_index, total_shards, verdict, verdicts, universe, errors)
 
 
 def unit_name(track):
@@ -278,7 +456,10 @@ def worker(args):
             subprocess.run(["git", "-C", str(REPOSITORY), "worktree", "add", "--detach", str(path), args.sha],
                            check=True)
         checkout = Checkout(path, SCRATCH.with_name(f"{SCRATCH.name}-{args.track}"))
-        judge(checkout, SHARE, args.track, args.sha)
+        if args.track == "tests":
+            judge_tests(checkout, SHARE, args.sha)
+        else:
+            judge(checkout, SHARE, args.track, args.sha)
     return 0
 
 
@@ -293,11 +474,13 @@ def tick(_args):
         checkout = fixed_checkout()
         sha = checkout.fetch_main()
         state = judge(checkout, SHARE, "toolchain", sha)
-        for track in WORKERS:
+        for track in BUILD_WORKERS:
             if track == "canary" and state["state"] != "green":
                 continue
             if sha not in (state[f"{track}_green_sha"], state[f"{track}_red_sha"]):
                 start_worker(track, sha)
+        if should_run_tests(state, sha):
+            start_worker("tests", sha)
     return 0
 
 

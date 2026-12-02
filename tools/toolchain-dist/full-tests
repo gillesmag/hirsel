@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Run the Linux cut's Rust tests and Hirsel laws with the prepared Buck graph."""
+"""Run the Linux cut's Rust tests and Hirsel laws with the prepared Buck graph.
 
+When `--shard I/N` (1-based, 1 <= I <= N) is supplied, run only the deterministic
+sorted target partition `targets[I - 1 :: N]` and skip the unsharded workspace law
+board. The union of shards 1/N .. N/N equals the exact unsharded Buck test target set.
+"""
+
+import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,17 +26,247 @@ TOOLCHAIN = "root//:hirsel-toolchain"
 TESTS = (
     'kind("^_rust_test$", //:) except filter("-inventory$", //:) except //:test-report-fixture'
 )
+SHARD_SPEC = re.compile(r"^([1-9][0-9]*)/([1-9][0-9]*)$")
+RE_INFRA = re.compile(r"Internal error \(stage: remote_\w+\)|Remote Execution Error")
+STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")
+
+# Buck2's TestStatus enum (app/buck2_data/data.proto), matching tools/buck2/event_logs.py.
+PASS, FAIL, SKIP, OMITTED, FATAL, TIMED_OUT, INFRA_FAILURE = 1, 2, 3, 4, 5, 6, 11
+FAIL_STATUSES = {FAIL, FATAL, TIMED_OUT}
+UNKNOWN_STATUSES = {None, INFRA_FAILURE}
 
 
-def main():
-    targets = subprocess.check_output([BUCK, "uquery", TESTS], cwd=ROOT, text=True).splitlines()
-    if not targets:
+def parse_shard(spec):
+    """Parse a 1-based `I/N` shard selector with `1 <= I <= N`."""
+    if not isinstance(spec, str):
+        raise ValueError(f"invalid shard {spec!r}: expected I/N with 1 <= I <= N")
+    match = SHARD_SPEC.fullmatch(spec)
+    if not match:
+        raise ValueError(f"invalid shard {spec!r}: expected I/N with 1 <= I <= N")
+    index, total = int(match.group(1)), int(match.group(2))
+    if index > total:
+        raise ValueError(f"invalid shard {spec!r}: index {index} exceeds total {total}")
+    return index, total
+
+
+def canonical_label(name):
+    """Normalize Buck target labels and TestResult names to `//:name` or `//pkg:name`."""
+    label = name.split(" ", 1)[0].removeprefix("root")
+    return label if label.startswith("//") else f"//:{label}"
+
+
+def select_shard(targets, shard):
+    """Return a deterministic sorted target list or its strided `I/N` shard."""
+    ordered = sorted(dict.fromkeys(line.strip() for line in targets if line.strip()))
+    if shard is None:
+        return ordered
+    index, total = shard
+    if not (isinstance(index, int) and isinstance(total, int) and 1 <= index <= total):
+        raise ValueError(f"invalid shard {shard!r}: expected 1 <= I <= N")
+    return ordered[index - 1 :: total]
+
+
+def default_threads():
+    return "2" if os.getloadavg()[0] > 24 else "4"
+
+
+def write_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+    temporary.replace(path)
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def first_errors(text):
+    lines = [STAMP.sub("", line) for line in text.splitlines()]
+    start = next((i for i, line in enumerate(lines) if line.startswith("Action failed")), None)
+    if start is None:
+        return [line for line in lines if line.strip()][-20:]
+    found = [lines[start]]
+    for index in range(start + 1, len(lines)):
+        if lines[index].startswith("error") or (lines[index].lstrip().startswith("-->") and
+                                                 lines[index - 1].startswith("error")):
+            found.append(lines[index])
+    if len(found) == 1:
+        found += [line for line in lines[start + 1:] if line.strip()]
+    return list(dict.fromkeys(found))[:20]
+
+
+def classify_verdicts(selected, returncode, output, build_report, event_records):
+    """Combine Buck2 build-report and event-log records into per-target verdicts."""
+    canonical = [canonical_label(target) for target in selected]
+    verdicts = {label: "unknown" for label in canonical}
+    build_failed = set()
+    infra = bool(RE_INFRA.search(output or ""))
+    error_category = build_report.get("error_category") if isinstance(build_report, dict) else None
+    results = build_report.get("results", {}) if isinstance(build_report, dict) else {}
+    for raw_label, result in results.items():
+        label = canonical_label(raw_label)
+        if label not in verdicts:
+            continue
+        if isinstance(result, dict) and result.get("success") != "SUCCESS":
+            build_failed.add(label)
+            verdicts[label] = "fail" if (error_category == "USER" and not infra) else "unknown"
+
+    by_target = {}
+    for name, record in event_records or ():
+        label = canonical_label(name)
+        if label in verdicts:
+            by_target.setdefault(label, []).append(record.get("status") if isinstance(record, dict) else None)
+
+    for label in canonical:
+        if label in build_failed:
+            continue
+        statuses = by_target.get(label)
+        if not statuses:
+            verdicts[label] = "unknown"
+        elif any(status in FAIL_STATUSES for status in statuses):
+            verdicts[label] = "fail"
+        elif any(status in UNKNOWN_STATUSES for status in statuses):
+            verdicts[label] = "unknown"
+        elif all(status == PASS for status in statuses):
+            verdicts[label] = "pass"
+        else:
+            verdicts[label] = "unknown"
+
+    errors = first_errors(output or "") if returncode else []
+    return verdicts, errors
+
+
+def decode_events(event_log, buck=BUCK, root=ROOT):
+    if not Path(event_log).exists():
+        return []
+    buck2_tools = str(Path(root) / "tools/buck2")
+    if buck2_tools not in sys.path:
+        sys.path.insert(0, buck2_tools)
+    import event_logs
+
+    return event_logs.test_results(event_log, history=event_logs.NoTestHistory(),
+                                   all_results=True, buck2=buck)
+
+
+def query_targets(buck=BUCK, root=ROOT):
+    raw = subprocess.check_output([buck, "uquery", TESTS], cwd=root, text=True).splitlines()
+    return select_shard(raw, None)
+
+
+def positive_int(value):
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"invalid job count {value!r}: expected a positive integer") from error
+    if parsed < 1:
+        raise argparse.ArgumentTypeError(f"invalid job count {value!r}: expected >= 1")
+    return parsed
+
+
+def shard_arg(value):
+    try:
+        return parse_shard(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--shard", type=shard_arg, default=None, metavar="I/N",
+                        help="run 1-based shard I of N (1 <= I <= N) of the sorted Buck test target set")
+    parser.add_argument("-j", "--jobs", type=positive_int, default=None,
+                        help="override Buck2 -j concurrency")
+    parser.add_argument("--keep-going", action="store_true",
+                        help="pass --keep-going to buck2 test")
+    parser.add_argument("--verdict-report", type=Path, default=None, metavar="PATH",
+                        help="write per-target JSON verdicts using --build-report and --event-log")
+    parser.add_argument("--list", action="store_true",
+                        help="print the selected Buck test targets and exit without running tests")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    all_targets = query_targets(BUCK, ROOT)
+    if not all_targets:
         raise SystemExit("full-tests: Buck selected no test targets")
-    threads = "2" if os.getloadavg()[0] > 24 else "4"
-    print(f"full-tests: running {len(targets)} Buck test targets", flush=True)
-    subprocess.run([BUCK, "test", "-j", threads, "--ignore-tests-attribute",
-                    "-c", f"hirsel.qualification_run={uuid.uuid4().hex}", *targets],
-                   cwd=ROOT, check=True)
+    targets = select_shard(all_targets, args.shard)
+    if args.list:
+        for target in targets:
+            print(target)
+        return 0
+
+    threads = str(args.jobs) if args.jobs is not None else default_threads()
+    shard_label = f"{args.shard[0]}/{args.shard[1]}" if args.shard else None
+    universe = [canonical_label(target) for target in all_targets]
+
+    if not targets:
+        print(f"full-tests: shard {shard_label} selected 0 of {len(all_targets)} Buck test targets", flush=True)
+        if args.verdict_report is not None:
+            write_json(args.verdict_report, {
+                "shard": shard_label,
+                "total_targets": len(all_targets),
+                "selected_targets": 0,
+                "universe": universe,
+                "buck_exit_code": 0,
+                "verdicts": {},
+                "errors": [],
+            })
+        return 0
+
+    if shard_label:
+        print(f"full-tests: running shard {shard_label} ({len(targets)} of {len(all_targets)} Buck test targets)",
+              flush=True)
+    else:
+        print(f"full-tests: running {len(targets)} Buck test targets", flush=True)
+
+    command = [BUCK, "test", "-j", threads, "--ignore-tests-attribute",
+               "-c", f"hirsel.qualification_run={uuid.uuid4().hex}"]
+    if args.keep_going:
+        command.append("--keep-going")
+
+    if args.verdict_report is not None:
+        with tempfile.TemporaryDirectory(prefix="full-tests-") as scratch:
+            scratch_dir = Path(scratch)
+            report_path = scratch_dir / "build-report.json"
+            event_path = scratch_dir / "events.pb.zst"
+            run_cmd = [*command, "--console", "simple", "--build-report", str(report_path),
+                       "--event-log", str(event_path), *targets]
+            done = subprocess.run(run_cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if done.stdout:
+                sys.stdout.write(done.stdout)
+                sys.stdout.flush()
+            build_report = read_json(report_path)
+            try:
+                event_records = decode_events(event_path, buck=BUCK, root=ROOT)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                event_records = []
+                done_output = (done.stdout or "") + f"\nfull-tests: event log decode failed: {error}\n"
+            else:
+                done_output = done.stdout or ""
+            verdicts, errors = classify_verdicts(targets, done.returncode, done_output, build_report, event_records)
+            write_json(args.verdict_report, {
+                "shard": shard_label,
+                "total_targets": len(all_targets),
+                "selected_targets": len(targets),
+                "universe": universe,
+                "buck_exit_code": done.returncode,
+                "verdicts": verdicts,
+                "errors": errors,
+            })
+        if done.returncode:
+            raise SystemExit(done.returncode)
+    else:
+        subprocess.run([*command, *targets], cwd=ROOT, check=True)
+
+    if args.shard is not None:
+        return 0
+
     built = subprocess.check_output([BUCK, "build", "-j", threads, "--show-full-json-output", TOOLCHAIN],
                                     cwd=ROOT, text=True)
     compiler = Path(json.loads(built)[TOOLCHAIN]) / "hirsel"
@@ -40,7 +277,8 @@ def main():
         subprocess.run([sys.executable, "core/tools/law_board.py", "workspace", "--compiler", compiler,
                         "--logs", work / "logs", "--compiler-scratch", work, "--test-cache", work / "cache"],
                        cwd=ROOT, env=env, check=True)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -181,8 +181,12 @@ def python_gates(out, call, Raw, reads, root):
                            data=["tools/affected", "//tools/toolchain-dist:hcfg.py"], files_env=exporter))
     out.append("\n" + call("hirsel_script_test", name="test-main-sentinel", script="tools/tests/main_sentinel.py",
                            host=True, needs_llvm=False, data=["tools/main-sentinel",
+                           "//tools/toolchain-dist:full-tests", "//tools/buck2:event_logs.py",
                            "deploy/main-sentinel/hirsel-main-sentinel.service",
                            "deploy/main-sentinel/hirsel-main-sentinel.timer"]))
+    out.append("\n" + call("hirsel_script_test", name="test-full-tests", script="tools/tests/full_tests.py",
+                           host=True, needs_llvm=False, data=["//tools/toolchain-dist:full-tests",
+                           "//tools/buck2:event_logs.py"]))
     out.append("\n" + call("hirsel_script_test", name="test-ci-dispatch", script="tools/tests/ci_dispatch.py",
                            host=True, needs_llvm=False,
                            data=["tools/ci-dispatch", "//tools/toolchain-dist:release_version.py"]))
