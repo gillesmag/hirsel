@@ -317,7 +317,7 @@ fn http_openapi_handler[G: send, H: shareable + inert + send, A: shareable + sen
     Ok(Reply(take reply))
 }
 
-fn http_has_op(bindings: List[HttpDescribe], op: String) -> bool {
+fn http_has_op(bindings: List[HttpDescribe], op: String) -> bool noalloc {
     for saved in bindings {
         if saved.binding.op == op {
             return true

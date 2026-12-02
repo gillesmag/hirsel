@@ -3,7 +3,7 @@
 const ROOM_LIVE_PREFIX: u64 = 8u64
 
 // The fields shared by all variants occupy 57 bytes, including the u32 tag.
-fn room_part_fixed(kind: PartKind) -> u64 {
+fn room_part_fixed(kind: PartKind) -> u64 noalloc {
     57u64 + match kind {
         Complete(Some(_)) => 8u64,
         Complete(None) => 4u64,

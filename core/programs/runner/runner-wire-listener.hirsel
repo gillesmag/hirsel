@@ -152,15 +152,15 @@ fn refuse_managed_socket(take seed: ManagedRefusal) -> () waits {
 
 // Only the Wire route upgrades. An exchange on any other route is answered within its
 // request deadline, so its owner holds a session slot only in passing.
-fn passing_exchange(arrival: Arrival) -> bool {
+fn passing_exchange(arrival: Arrival) -> bool noalloc {
     let Web(exchange) = view arrival else {
         return false
     }
     passing_target(exchange.target.target)
 }
 
-fn passing_target(uri: Bytes) -> bool {
-    let route = b"/hirsel"
+fn passing_target(uri: Bytes) -> bool noalloc {
+    let route = string.as_bytes("/hirsel")
     let n = list.len(route)
     if list.len(uri) < n || list.slice(uri, 0u64, n) != route {
         return true
@@ -186,7 +186,7 @@ type SessionTask[C: send, S: send] {
     passing: bool,
 }
 
-fn passing_held[C: send, S: send](owners: Map[u64, SessionTask[C, S]]) -> bool {
+fn passing_held[C: send, S: send](owners: Map[u64, SessionTask[C, S]]) -> bool noalloc {
     for (_, entry) in owners {
         if entry.passing {
             return true
@@ -250,7 +250,7 @@ fn serve_deadlines(capacity: u64) -> ServeDeadlines {
     ServeDeadlines(heap: list.with_capacity(capacity), positions: take positions)
 }
 
-fn deadline_first(due: ServeDeadlines) -> Option[(u64, u64)] {
+fn deadline_first(due: ServeDeadlines) -> Option[(u64, u64)] noalloc {
     if list.len(due.heap) == 0u64 {
         None
     } else {

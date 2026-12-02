@@ -15,7 +15,7 @@
 //   are unprocessed and retriable. At D the connection closes.
 // ---------------------------------------------------------------------------------------
 // RFC 9218 Extensible Priorities (MOONSHOT A2 defaults + `Priority` header override).
-fn ascii_lower_byte(b: u8) -> u8 {
+fn ascii_lower_byte(b: u8) -> u8 noalloc {
     if b >= b'A' && b <= b'Z' {
         b + 32u8
     } else {
@@ -32,7 +32,7 @@ fn ends_with_ascii(haystack: Bytes, suffix: Bytes) -> bool {
     std.http1.equal_ascii(list.slice(haystack, h - s, h), suffix)
 }
 
-fn starts_with_bytes(haystack: Bytes, prefix: Bytes) -> bool {
+fn starts_with_bytes(haystack: Bytes, prefix: Bytes) -> bool noalloc {
     let p = list.len(prefix)
     list.len(haystack) >= p && list.slice(haystack, 0u64, p) == prefix
 }
@@ -129,7 +129,7 @@ const H2_STOP_PING_MAX_NS: u64 = 1000000000u64
 
 const H2_NEVER_NS: u64 = 0xffffffffffffffffu64
 
-pub fn h2_front_defaults(max_concurrent_streams: u64) -> H2FrontConfig {
+pub fn h2_front_defaults(max_concurrent_streams: u64) -> H2FrontConfig noalloc {
     let cap = if max_concurrent_streams == 0u64 {
         1u64
     } else {
@@ -140,12 +140,12 @@ pub fn h2_front_defaults(max_concurrent_streams: u64) -> H2FrontConfig {
         read_chunk: 8192u64, out_max: 65536u64, inbox_cap: 64u64, grace_ms: 1000u64)
 }
 
-fn h2_reader_bytes(cfg: H2FrontConfig) -> u64 {
+fn h2_reader_bytes(cfg: H2FrontConfig) -> u64 noalloc {
     // The driver drops a chunk before returning its permit to the reader.
     H2_READ_PERMITS * cfg.read_chunk
 }
 
-fn h2_driver_bytes(cfg: H2FrontConfig) -> u64 {
+fn h2_driver_bytes(cfg: H2FrontConfig) -> u64 noalloc {
     H2_DRIVER_WORK_BYTES + h2_reader_bytes(cfg)
 }
 
@@ -421,14 +421,15 @@ fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool, strip_prefix: u6
         gzip: front_wants_gzip(weights), http1_head: take head))
 }
 
-fn h2_is_hop_by_hop(lower_name: Bytes) -> bool {
-    lower_name == b"connection" || lower_name == b"keep-alive" || lower_name ==
-        b"proxy-connection" || lower_name == b"transfer-encoding" || lower_name == b"upgrade" ||
-        lower_name == b"te"
+fn h2_is_hop_by_hop(lower_name: Bytes) -> bool noalloc {
+    lower_name == string.as_bytes("connection") || lower_name == string.as_bytes("keep-alive") ||
+        lower_name == string.as_bytes("proxy-connection") || lower_name == string.as_bytes(
+        "transfer-encoding") || lower_name == string.as_bytes("upgrade") || lower_name ==
+        string.as_bytes("te")
 }
 
-fn h2_is_sensitive_response_header(lower_name: Bytes) -> bool {
-    lower_name == b"set-cookie" || lower_name == b"authorization"
+fn h2_is_sensitive_response_header(lower_name: Bytes) -> bool noalloc {
+    lower_name == string.as_bytes("set-cookie") || lower_name == string.as_bytes("authorization")
 }
 
 // Convert a parsed HTTP/1.1 response head into RFC 9113 HPACK fields.
@@ -1032,7 +1033,7 @@ fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes
     true
 }
 
-fn h2_out_room(m: H2FrontMachine) -> u64 {
+fn h2_out_room(m: H2FrontMachine) -> u64 noalloc {
     let used = list.len(m.out)
     if used >= m.cfg.out_max {
         0u64

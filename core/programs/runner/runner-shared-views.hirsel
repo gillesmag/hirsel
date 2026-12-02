@@ -229,7 +229,7 @@ fn subscription_frame_limit(input: SubscriptionInput) -> u64 {
     }
 }
 
-fn slot_payload_size(value_len: u64, projected: List[Row]) -> u64 {
+fn slot_payload_size(value_len: u64, projected: List[Row]) -> u64 noalloc {
     let mut wanted = value_len
     for row in projected {
         // Slot u16, key length u32, and Option tag u32 precede the key and optional value.

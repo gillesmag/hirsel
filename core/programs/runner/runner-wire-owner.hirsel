@@ -937,7 +937,7 @@ fn wire_owner_install[C: send](mut st: WireRow[C], take work: WireWork) {
     }
 }
 
-fn wire_step_ok(answer: Result[Option[Frame], u16]) -> bool {
+fn wire_step_ok(answer: Result[Option[Frame], u16]) -> bool noalloc {
     match answer {
         Ok(_) => true,
         Error(_) => false,
@@ -1081,7 +1081,7 @@ fn wire_step_job[C: send](take job: WireStepJob[C]) -> WireStepped[C] {
 
 // Whether the service takes input now, as its last isolate found it. A service a failure
 // took is closing and takes none it could hold.
-fn wire_service_ready[C: send](st: WireRow[C]) -> bool {
+fn wire_service_ready[C: send](st: WireRow[C]) -> bool noalloc {
     match st.service {
         Some(_) => st.ready,
         None => true,
@@ -1198,7 +1198,8 @@ type WireDue =
     | DuePost
     | DueIdle
 
-fn wire_sooner(first: Option[(u64, WireDue)], at: u64, what: WireDue) -> Option[(u64, WireDue)] {
+fn wire_sooner(first: Option[(u64, WireDue)], at: u64, what: WireDue) -> Option[(u64,
+    WireDue)] noalloc {
     if let Some((prior, kept)) = first {
         if prior <= at {
             return Some((prior, kept))
@@ -1386,7 +1387,7 @@ fn wire_owner_input[C: send](mut st: WireRow[C], shared: WireShared[C], take giv
     wire_owner_handled(mut st, take handled)
 }
 
-fn wire_plain(f: Frame) -> bool {
+fn wire_plain(f: Frame) -> bool noalloc {
     match f {
         Hello(..) => false,
         Call(..) => false,
@@ -1734,12 +1735,12 @@ fn wire_owner_poll[C: send](mut st: WireRow[C], mut frame: Option[Frame]) -> Res
     Ok(true)
 }
 
-fn wire_excess(grant: CallCredit, observed: CreditAmount) -> bool {
+fn wire_excess(grant: CallCredit, observed: CreditAmount) -> bool noalloc {
     int.saturating_sub(grant.calls, observed.calls) > int.widen(grant.share_calls) ||
         int.saturating_sub(grant.byte_count, observed.byte_count) > grant.share_bytes
 }
 
-fn wire_clear_reclaim[C: send](mut st: WireRow[C]) {
+fn wire_clear_reclaim[C: send](mut st: WireRow[C]) noalloc {
     st.credit_end = None
     st.credit_sent = None
 }
@@ -1975,7 +1976,7 @@ fn wire_hand_unit[C: send](mut st: WireRow[C], take data: Bytes, starts_frame: b
 }
 
 // At most one inbox capacity of uninterrupted takes between publisher wakes.
-fn wire_taken(mut run: u64, capacity: u64) -> bool {
+fn wire_taken(mut run: u64, capacity: u64) -> bool noalloc {
     run += 1u64
     if run == capacity {
         run = 0u64;

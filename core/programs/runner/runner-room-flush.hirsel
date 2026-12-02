@@ -35,7 +35,7 @@ fn room_diff(relay: RoomRelay, roster: RoomRoster, member: RoomMember, hub: Opti
     RoomDiff(peer: 0u32, joined_bytes: 0u64, state_bytes: 0u64, left: previous != 0u32)
 }
 
-fn room_diff_size(diff: RoomDiff) -> u64 {
+fn room_diff_size(diff: RoomDiff) -> u64 noalloc {
     diff.joined_bytes + diff.state_bytes + if diff.left {
         4u64
     } else {

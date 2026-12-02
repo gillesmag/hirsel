@@ -55,7 +55,7 @@ fn http_assemble_fields(req: std.http.Request, plan: std.json.JsonPlan, binding:
     }
 }
 
-fn http_argument_source(source: Source, alias: bool) -> Source {
+fn http_argument_source(source: Source, alias: bool) -> Source noalloc {
     if alias && source == Path {
         Query
     } else {
@@ -94,7 +94,7 @@ fn http_json_content_type(req: std.http.Request) -> bool {
     let Some(raw) = std.http.field(req, b"content-type") else {
         return false
     }
-    let Ok(media) = string.from_utf8(std.http.copy_bytes(raw)) else {
+    let Some(media) = string.view_utf8(raw) else {
         return false
     }
     if let Some((kind, attr)) = string.split_once(media, ";") {

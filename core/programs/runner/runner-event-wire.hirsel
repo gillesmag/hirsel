@@ -5,7 +5,7 @@ type EventSessionBudget: send {
 
 type OwnerQuota: send = NoQuota | PlainQuota(SubscriptionRoom) | EventQuota(Box[EventSessionBudget])
 
-fn has_event_entries[G: send, H: shareable + inert + send](reg: Registry[G, H]) -> bool {
+fn has_event_entries[G: send, H: shareable + inert + send](reg: Registry[G, H]) -> bool noalloc {
     for row in reg.t.exported {
         if row.described.kind == Event {
             return true
@@ -20,7 +20,7 @@ fn enable_event_wire[G: send](mut service: Service[WireSession[G]]) {
     service.step = wire_event_step
 }
 
-fn owner_output_budget[G: send](s: WireSession[G]) -> u64 {
+fn owner_output_budget[G: send](s: WireSession[G]) -> u64 noalloc {
     match s.seat.subscription_room {
         NoQuota => s.budget,
         PlainQuota(_) => s.budget,
@@ -28,7 +28,7 @@ fn owner_output_budget[G: send](s: WireSession[G]) -> u64 {
     }
 }
 
-fn charge_held_frame(mut accounting: Box[EventSessionBudget], size: u64) {
+fn charge_held_frame(mut accounting: Box[EventSessionBudget], size: u64) noalloc {
     accounting.held = size
 }
 
@@ -71,7 +71,7 @@ fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
     Ok(take selected)
 }
 
-fn held_external_bytes(marks: List[WireMark]) -> u64 {
+fn held_external_bytes(marks: List[WireMark]) -> u64 noalloc {
     if list.len(marks) != 0u64 {
         if let EventStorage(n) = marks[list.len(marks) - 1u64].kind {
             return n

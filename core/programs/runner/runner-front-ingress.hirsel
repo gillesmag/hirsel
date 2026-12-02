@@ -51,7 +51,7 @@ fn front_traceparent(raw: Bytes, head: std.http1.Head) -> Option[std.telemetry.C
     trace
 }
 
-fn announce_front(take opening: FrontHead, session: u64) -> FrontIn {
+fn announce_front(take opening: FrontHead, session: u64) -> FrontIn noalloc {
     let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace) =
         take opening
     Open(session, take peer, take method, take uri, route_key, accepted, trace)
@@ -172,7 +172,7 @@ fn front_watch_end(mut client: FrontClient, credit: u64) -> bool waits {
 
 // Called on Upgraded, after the client has received the complete 101 response.
 // The read half has always belonged to the Front. The tail precedes any later read.
-fn take_front_upgrade(take client: FrontClient) -> Option[(ReadHalf, Bytes)] {
+fn take_front_upgrade(take client: FrontClient) -> Option[(ReadHalf, Bytes)] noalloc {
     if !client.can_upgrade || client.head_left != 0u64 {
         return None
     }
@@ -1069,7 +1069,7 @@ fn front_close_frame(code: u16) -> Bytes {
     take frame
 }
 
-fn front_close_code(c: std.websocket.Control) -> u16 {
+fn front_close_code(c: std.websocket.Control) -> u16 noalloc {
     if c.len < 2u64 {
         return 1005u16
     }
@@ -1112,7 +1112,7 @@ fn retire_front_exchange(mut group: FrontGroup, id: u64, session: u64) {
     }
 }
 
-fn front_connection_of(group: FrontGroup, session: u64) -> Option[u64] {
+fn front_connection_of(group: FrontGroup, session: u64) -> Option[u64] noalloc {
     match map.get(group.sessions, session) {
         Some(id) => Some(id),
         None => None

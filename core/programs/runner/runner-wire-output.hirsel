@@ -1,4 +1,4 @@
-fn wire_units[G: send](s: WireSession[G]) -> u64 {
+fn wire_units[G: send](s: WireSession[G]) -> u64 noalloc {
     let mut units = 0u64
     for (_, h) in s.seat.held {
         let live = list.len(h.owed) + h.queued
@@ -294,7 +294,7 @@ fn wire_prune_output[G: send](mut s: WireSession[G], mut output: List[WireOutput
 // unit unchecked or lose the rows.
 type ContinuationRow = StreamRow(Done) | LocalRow(LocalDone)
 
-fn continuation_row_size(row: ContinuationRow) -> u64 {
+fn continuation_row_size(row: ContinuationRow) -> u64 noalloc {
     match row {
         StreamRow(d) => wire_done_size(d.outcome),
         LocalRow(d) => wire_done_size(d.outcome) - 16u64,

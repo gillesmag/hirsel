@@ -1,4 +1,4 @@
-fn front_wants_gzip(q: std.http1.EncodingWeights) -> bool {
+fn front_wants_gzip(q: std.http1.EncodingWeights) -> bool noalloc {
     let gzip = match q.gzip {
         Some(weight) => weight,
         None => match q.wildcard {
@@ -257,7 +257,7 @@ fn front_http1_finish(mut body: FrontHttp1Body, write: scoped fn(Bytes) -> bool 
     }) && write(b"0\r\n\r\n")
 }
 
-fn front_http1_reusable(state: FrontHttp1Encoding) -> bool {
+fn front_http1_reusable(state: FrontHttp1Encoding) -> bool noalloc {
     match state {
         FrontHttp1Pass => true,
         FrontHttp1Done => true,

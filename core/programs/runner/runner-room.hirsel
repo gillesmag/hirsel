@@ -291,7 +291,7 @@ fn room_relay_charge(limit: u64, policy: RoomPolicy) -> u64 {
 }
 
 // A decode of an n-byte value runs under 2n + 4 KiB (decode_room_value).
-fn room_decode_bytes(len: u64) -> u64 {
+fn room_decode_bytes(len: u64) -> u64 noalloc {
     2u64 * len + 4096u64
 }
 

@@ -2,22 +2,22 @@
 // "Ingress rights"). The launcher keeps every group listener and sends a duplicate, with the
 // Front end of one serving child's stream, under a single-use transfer number. These
 // getters bind only in the toolchain Runner and are absent from every loadable Place.
-fn ingress_session() -> Option[Socket] {
+fn ingress_session() -> Option[Socket] noalloc {
     None
 }
 
-fn ingress_listener(transfer: u64) -> Option[Listener] {
+fn ingress_listener(transfer: u64) -> Option[Listener] noalloc {
     None
 }
 
-fn ingress_place(transfer: u64) -> Option[Socket] {
+fn ingress_place(transfer: u64) -> Option[Socket] noalloc {
     None
 }
 
 // The host's shared TCP listener for 443 (`port` 0) or 80 (`port` 1), when the launcher
 // bound them (docs/spec/launch.md "The Front terminates public TLS"). Each is given once.
 // Returns None when no public edge is configured or the listener was already taken.
-fn ingress_edge(port: u64) -> Option[Listener] {
+fn ingress_edge(port: u64) -> Option[Listener] noalloc {
     None
 }
 
@@ -81,7 +81,7 @@ fn forward_ingress_seeks(take job: (Receiver[Bytes], Sender[IngressEvent])) wait
     }
 }
 
-fn place_finding(answer: u64) -> Option[PlaceFinding] {
+fn place_finding(answer: u64) -> Option[PlaceFinding] noalloc {
     if answer == 1u64 {
         Some(FoundUnknown)
     } else if answer == 2u64 {

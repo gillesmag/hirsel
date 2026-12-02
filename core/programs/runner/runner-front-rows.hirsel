@@ -66,7 +66,7 @@ fn front_drain(group: FrontGroup, connection: u64) -> bool {
     }
 }
 
-fn front_row_state(group: FrontGroup, session: u64) -> Option[RowState] {
+fn front_row_state(group: FrontGroup, session: u64) -> Option[RowState] noalloc {
     match map.get(group.rows, session) {
         Some(row) => Some(row.state),
         None => None,
@@ -113,7 +113,7 @@ fn front_row_flush(mut group: FrontGroup, session: u64, mut row: FrontRow, out: 
 // A Window states the peer's cumulative spend. What it gives up beyond the calls
 // that arrived is spent here too, in inbound order, so the grant the Front
 // holds admits no Call against it. The head checks the epoch and the want.
-fn front_forfeit(mut row: FrontRow, window: Bytes) -> bool {
+fn front_forfeit(mut row: FrontRow, window: Bytes) -> bool noalloc {
     if list.len(window) != 44u64 {
         return false
     }

@@ -1,4 +1,4 @@
-fn limited_reply(take b: Bytes, available: u64) -> Outcome {
+fn limited_reply(take b: Bytes, available: u64) -> Outcome noalloc {
     if list.len(b) > available {
         Failed(ReplyMax(reply_over(available, list.len(b))))
     } else {
@@ -80,7 +80,7 @@ fn wire_work() -> WireWork {
     wire_work_of(WireCarried(state: wire_progress(), reading: false, granted: map.new()))
 }
 
-fn wire_tasks() -> WireTasks {
+fn wire_tasks() -> WireTasks noalloc {
     WireTasks(asking: None, reading: None, granted: map.new())
 }
 
@@ -487,7 +487,7 @@ fn wire_park_service[G: send](mut row: WireRow[WireSession[G]]) -> Option[WireSe
     Some(take seat)
 }
 
-fn wire_can_read[G: send](s: WireSession[G]) -> bool {
+fn wire_can_read[G: send](s: WireSession[G]) -> bool noalloc {
     (match s.seat.handshake {
         AwaitHello => true,
         Open(..) => true,
@@ -499,7 +499,7 @@ fn wire_can_read[G: send](s: WireSession[G]) -> bool {
 }
 
 // Two u64 schema fingerprints and the recovery tag follow the PROG-9 identity.
-fn entry_key_bytes(identity: Bytes) -> u64 {
+fn entry_key_bytes(identity: Bytes) -> u64 noalloc {
     list.len(identity) + 17u64
 }
 
@@ -1055,7 +1055,7 @@ fn wire_offer_taken[G: send](mut s: WireSession[G], work: WireWork) {
 }
 
 // A queued Batch holds its groups as tapes until the frame is chosen for sending.
-fn wire_carries_complete(f: Frame, tapes: List[OwedGroup]) -> bool {
+fn wire_carries_complete(f: Frame, tapes: List[OwedGroup]) -> bool noalloc {
     for tape in tapes {
         if tape.complete {
             return true
@@ -1071,7 +1071,7 @@ fn wire_carries_complete(f: Frame, tapes: List[OwedGroup]) -> bool {
     false
 }
 
-fn wire_open_after_flush[G: send](mut s: WireSession[G]) {
+fn wire_open_after_flush[G: send](mut s: WireSession[G]) noalloc {
     if let Flushing(..) = s.seat.handshake {
         let prior = replace(mut s.seat.handshake, AwaitHello)
         s.seat.handshake = match take prior {
@@ -1390,7 +1390,7 @@ fn wire_publisher[G: send](s: WireSession[G]) -> PublisherPost {
     }
 }
 
-fn wire_finish[G: send](mut s: WireSession[G]) -> Option[PubIn] {
+fn wire_finish[G: send](mut s: WireSession[G]) -> Option[PubIn] noalloc {
     s.seat.mark = None
     if s.seat.marked {
         Some(Drained)
@@ -1439,7 +1439,7 @@ fn wire_allocator_at[G: send, H: shareable + inert + send](take r: Registry[G, H
 }
 
 fn wire_bind_generation[G: send](mut s: WireSession[G], request: ServiceAllocation, n_place: u64,
-    generation: u64) -> Result[(), u16] {
+    generation: u64) -> Result[(), u16] noalloc {
     if let AcceptHello(_) = request {
         s.seat.n_place = n_place
         s.seat.place_generation = generation

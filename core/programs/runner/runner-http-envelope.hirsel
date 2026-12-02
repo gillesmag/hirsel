@@ -5,7 +5,7 @@ type HttpBatchPlan: send {
     event: Option[Arc[std.json.JsonPlan]],
 }
 
-fn http_decimal(n: u64) -> (Inline[u8, 64], u64) {
+fn http_decimal(n: u64) -> (Inline[u8, 64], u64) noalloc {
     let mut digits: Inline[u8, 64] =[0; 64]
     let first = int.radix_digits(n, 10u32, mut digits)
     (digits, first)
@@ -138,7 +138,7 @@ fn http_event_measure(payload: Bytes, plan: std.json.JsonPlan, events_at: u64, m
     Ok(())
 }
 
-fn http_group_prefix(group: OwedGroup) -> String {
+fn http_group_prefix(group: OwedGroup) -> String noalloc {
     if group.complete {
         HTTP_GROUP_COMPLETE
     } else {
@@ -188,7 +188,7 @@ fn http_group_size(plan: HttpBatchPlan, g: OwedGroup) -> Result[u64, std.json.Ty
     Ok(length)
 }
 
-fn http_size_add(mut first: u64, add: u64) -> Result[(), std.json.TypedWriteError] {
+fn http_size_add(mut first: u64, add: u64) -> Result[(), std.json.TypedWriteError] noalloc {
     let Some(total) = int.checked_add(first, add) else {
         return Error(LengthOverflow)
     }

@@ -11,12 +11,12 @@ type FrontInput: send = Stream(ReadHalf) | Mail(Inbox[Bytes])
 type FrontOutput: send = Stream(WriteHalf) | Mail(core.Client[Bytes])
 
 // One frame with its length prefix, at the 8-byte granule a crossing list is charged at.
-fn front_link_room(frame: u64) -> u64 {
+fn front_link_room(frame: u64) -> u64 noalloc {
     int.saturating_add(frame, 16u64)
 }
 
 // What one end admits for the connection it receives on.
-fn front_link_bytes(frame: u64) -> u64 {
+fn front_link_bytes(frame: u64) -> u64 noalloc {
     int.saturating_add(64u64 + bytes[Bytes], front_link_room(frame))
 }
 
@@ -229,7 +229,7 @@ type FrontRecipient: send =
     | Shared(u64, Sender[std.http_front.Exchange], Sender[FrontAdmission])
 
 fn front_admissions(recipient: FrontRecipient) -> Option[View[Sender[
-    FrontAdmission]]] in recipient {
+    FrontAdmission]]] in recipient noalloc {
     match recipient {
         Place(to) => Some(to),
         ReaderPlace(to, _) => Some(to),

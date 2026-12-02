@@ -54,7 +54,7 @@ pub type HttpDescribe: codec + shareable + send {
     defaults: List[HttpDefault],
 }
 
-fn http_method(method: Method) -> String {
+fn http_method(method: Method) -> String noalloc {
     match method {
         Get => "GET",
         Post => "POST",
@@ -80,7 +80,7 @@ fn valid_op(name: String) -> bool {
     true
 }
 
-fn binding_mode(kind: Kind, mode: Mode, method: Method) -> bool {
+fn binding_mode(kind: Kind, mode: Mode, method: Method) -> bool noalloc {
     match kind {
         Compute => mode == Read && (method == Get || method == Post),
         Query => (mode == Read || mode == Subscribe) && method == Get,
@@ -207,7 +207,7 @@ fn find_binding_entry(exports: List[Exported], key: Bytes) -> Result[u64, ()] {
     Error(())
 }
 
-fn binding_shape(take e: std.json.TypedError) -> BindCheck {
+fn binding_shape(take e: std.json.TypedError) -> BindCheck noalloc {
     match take e {
         Schema(op, NullableOption) => Shape(op, 2u8),
         Schema(op, EmptyListElement) => Shape(op, 3u8),
@@ -307,7 +307,7 @@ fn check_argument_fields(plan: std.json.JsonPlan, binding: HttpBinding) -> Resul
     }
 }
 
-fn find_http_source(sources: List[FieldSource], name: String) -> Result[Source, BindCheck] {
+fn find_http_source(sources: List[FieldSource], name: String) -> Result[Source, BindCheck] noalloc {
     let mut found: Option[Source] = None
     for source in sources {
         if source.field == name {
@@ -323,14 +323,14 @@ fn find_http_source(sources: List[FieldSource], name: String) -> Result[Source, 
     }
 }
 
-fn path_scalar(plan: std.json.JsonPlan, shape: u64) -> bool {
+fn path_scalar(plan: std.json.JsonPlan, shape: u64) -> bool noalloc {
     match plan.shapes[plan.facts[shape].form] {
         Atom(op) => op >= 1u8 && op <= 10u8 || op == 13u8,
         _ => false,
     }
 }
 
-fn query_shape(plan: std.json.JsonPlan, shape: u64) -> bool {
+fn query_shape(plan: std.json.JsonPlan, shape: u64) -> bool noalloc {
     if path_scalar(plan, shape) {
         return true
     }

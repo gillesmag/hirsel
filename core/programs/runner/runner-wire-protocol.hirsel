@@ -83,11 +83,11 @@ const COMPLETE_HEADER_BYTES: u64 = 16u64
 pub const WIRE_FRAME_FLOOR: u64 = WIRE_OWNER_INBOX * (DEFAULT_REPLY_MAX + REFUSAL_ROW_BYTES) +
     BATCH_HEADER_BYTES
 
-fn socket_frame_at_least(floor: u64) -> u64 {
+fn socket_frame_at_least(floor: u64) -> u64 noalloc {
     1u64 << int.widen(64u32 - int.leading_zeros(floor - 1u64))
 }
 
-pub fn wire_socket_frame_floor() -> u64 {
+pub fn wire_socket_frame_floor() -> u64 noalloc {
     socket_frame_at_least(WIRE_FRAME_FLOOR)
 }
 
@@ -125,7 +125,7 @@ const DONE_POSITION_BYTES: u64 = 3u64 * bytes[u64]
 
 const RETURNED_OUTCOME_PREFIX_BYTES: u64 = 2u64 * bytes[u32]
 
-fn wire_done_size(o: Outcome) -> u64 {
+fn wire_done_size(o: Outcome) -> u64 noalloc {
     DONE_POSITION_BYTES + match o {
         Returned(b) => RETURNED_OUTCOME_PREFIX_BYTES + list.len(b),
         Failed(OutOfBytes(_)) => 24u64,
@@ -156,14 +156,14 @@ fn trace_payload(trace: Option[std.telemetry.Context]) -> u64 noalloc {
     }
 }
 
-fn wire_optional_bytes(b: Option[Bytes]) -> u64 {
+fn wire_optional_bytes(b: Option[Bytes]) -> u64 noalloc {
     match b {
         Some(value) => 4u64 + list.len(value),
         None => 0u64
     }
 }
 
-fn wire_done_bytes(done: List[Done]) -> u64 {
+fn wire_done_bytes(done: List[Done]) -> u64 noalloc {
     let mut size = 0u64
     for d in done {
         size += wire_done_size(d.outcome)
@@ -171,7 +171,7 @@ fn wire_done_bytes(done: List[Done]) -> u64 {
     size
 }
 
-fn wire_local_done_bytes(done: List[LocalDone]) -> u64 {
+fn wire_local_done_bytes(done: List[LocalDone]) -> u64 noalloc {
     let mut size = 0u64
     for d in done {
         size += wire_done_size(d.outcome) - 16u64
@@ -179,7 +179,7 @@ fn wire_local_done_bytes(done: List[LocalDone]) -> u64 {
     size
 }
 
-fn wire_part_size(p: Part) -> u64 {
+fn wire_part_size(p: Part) -> u64 noalloc {
     let mut size = room_part_fixed(p.kind) + 4u64 * list.len(p.left)
     for (_, caller) in p.joined {
         size += 9u64 + list.len(caller.subject)
@@ -193,7 +193,7 @@ fn wire_part_size(p: Part) -> u64 {
     size
 }
 
-fn wire_output_size(f: Frame) -> u64 {
+fn wire_output_size(f: Frame) -> u64 noalloc {
     match f {
         Hello(token, wanted, _, bookmark) => {
             let mut size = 32u64 + wire_optional_bytes(token)
@@ -306,7 +306,7 @@ fn unpack_group(packed: OwedGroup) -> Group {
     Delta(packed.sub, take value, take rows, take events)
 }
 
-fn wire_group_size(group: Group) -> u64 {
+fn wire_group_size(group: Group) -> u64 noalloc {
     match group {
         Complete(_, value, rows) => COMPLETE_HEADER_BYTES + slot_payload_size(list.len(value),
             rows),
@@ -320,7 +320,7 @@ fn wire_group_size(group: Group) -> u64 {
     }
 }
 
-fn wire_groups_size(groups: List[Group]) -> u64 {
+fn wire_groups_size(groups: List[Group]) -> u64 noalloc {
     let mut total = 0u64
     for group in groups {
         total += wire_group_size(group)
@@ -557,7 +557,7 @@ fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
 
 // Read both list counts without constructing any items. Stop on an over-credit
 // message even when its claimed argument count would fail typed decoding too.
-fn wire_call_cost(b: Bytes, remaining: CreditAmount) -> Result[CreditAmount, u16] {
+fn wire_call_cost(b: Bytes, remaining: CreditAmount) -> Result[CreditAmount, u16] noalloc {
     let size = list.len(b)
     if size < CALL_FRAME_HEADER_BYTES {
         return Error(1007u16)
@@ -604,7 +604,7 @@ fn wire_call_cost(b: Bytes, remaining: CreditAmount) -> Result[CreditAmount, u16
     Ok(CreditAmount(calls: all, byte_count: bytes_spent))
 }
 
-fn wire_decode(b: Bytes, remaining: CreditAmount) -> Result[(Frame, Option[CreditAmount]), u16] {
+fn wire_input_cost(b: Bytes, remaining: CreditAmount) -> Result[Option[CreditAmount], u16] noalloc {
     if list.len(b) < 4u64 {
         return Error(1007u16)
     }
@@ -612,11 +612,15 @@ fn wire_decode(b: Bytes, remaining: CreditAmount) -> Result[(Frame, Option[Credi
     if tag > 3u32 && tag != 9u32 && tag != 10u32 && tag != 12u32 && tag != 17u32 && tag != 19u32 {
         return Error(1007u16)
     }
-    let cost = if tag == 1u32 {
-        Some(wire_call_cost(b, remaining)?)
+    if tag == 1u32 {
+        Ok(Some(wire_call_cost(b, remaining)?))
     } else {
-        None
+        Ok(None)
     }
+}
+
+fn wire_decode(b: Bytes, remaining: CreditAmount) -> Result[(Frame, Option[CreditAmount]), u16] {
+    let cost = wire_input_cost(b, remaining)?
     let codec: std.codec.Codec[Frame] = std.codec.of()
     Ok((std.codec.decode(codec, b) ?=> |_| 1007u16, cost))
 }

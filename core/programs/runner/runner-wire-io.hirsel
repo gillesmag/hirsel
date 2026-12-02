@@ -43,7 +43,7 @@ fn wire_round(n: u64) -> u64 {
     option.unwrap(charge.round(n))
 }
 
-fn wire_service_job_bytes(c: WireConfig) -> u64 {
+fn wire_service_job_bytes(c: WireConfig) -> u64 noalloc {
     c.n_service + 6u64 * c.socket.max_frame + 32768u64
 }
 
@@ -64,20 +64,20 @@ pub const REPLY_CEILING: u64 = (WIRE_FRAME_MAX - BATCH_HEADER_BYTES) / WIRE_OWNE
     REFUSAL_ROW_BYTES
 
 /// Encoded result bytes that fit in a Returned outcome at a valid reply_max.
-pub fn returned_room(reply_max: u64) -> u64 {
+pub fn returned_room(reply_max: u64) -> u64 noalloc {
     reply_max - DONE_POSITION_BYTES - RETURNED_OUTCOME_PREFIX_BYTES
 }
 
 // A `length`-byte result over the returned room `available`, counted against the
 // entry's reply_max (returned_room's inverse).
-fn reply_over(available: u64, length: u64) -> ReplyOver {
+fn reply_over(available: u64, length: u64) -> ReplyOver noalloc {
     ReplyOver(reply_max: available + DONE_POSITION_BYTES + RETURNED_OUTCOME_PREFIX_BYTES,
         size: length + DONE_POSITION_BYTES + RETURNED_OUTCOME_PREFIX_BYTES)
 }
 
 // The store's ReplyMax counts the encoded outcome against Plan.reply_max,
 // which is the entry's reply_max less the Done position.
-fn stored_reply_over(c: Capacity) -> ReplyOver {
+fn stored_reply_over(c: Capacity) -> ReplyOver noalloc {
     ReplyOver(reply_max: c.available + DONE_POSITION_BYTES, size: c.requested + DONE_POSITION_BYTES)
 }
 
@@ -144,7 +144,7 @@ pub opaque type WirePort: send =
     | RowInbox(u64, Sender[ServeInput])
     | NotedInbox(Sender[WireEvent], Sender[u64], u64)
 
-pub fn wire_port(take to: Sender[WireEvent]) -> WirePort {
+pub fn wire_port(take to: Sender[WireEvent]) -> WirePort noalloc {
     OwnInbox(take to)
 }
 
@@ -173,7 +173,7 @@ type WireNudge: send =
     | Gone
     | OpenDecided
 
-fn nudge_event(nudge: WireNudge) -> WireInput {
+fn nudge_event(nudge: WireNudge) -> WireInput noalloc {
     match nudge {
         CreditReady => CreditWake,
         GrantRooms => RegrantRoom,
@@ -187,7 +187,7 @@ fn nudge_event(nudge: WireNudge) -> WireInput {
     }
 }
 
-fn wire_nudge(staged: WireEvent) -> Option[WireNudge] {
+fn wire_nudge(staged: WireEvent) -> Option[WireNudge] noalloc {
     match staged.e {
         CreditWake => Some(CreditReady),
         RegrantRoom => Some(GrantRooms),
@@ -472,7 +472,7 @@ fn wire_allocate_job[C: send](take job: ServiceAllocationJob[C], allocate: own[s
 }
 
 fn wire_preflight(prefix: u64, have: u64, total: u64, text: bool, remaining: CreditAmount,
-    non_call: u64) -> Result[u64, u16] {
+    non_call: u64) -> Result[u64, u16] noalloc {
     if text {
         return Error(1003u16)
     }
@@ -631,7 +631,7 @@ fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditR
     let _ = channel.try_send(shared.reuse, take batch)
 }
 
-fn shared_observed[C: send](shared: WireShared[C], epoch: u64) -> CreditAmount {
+fn shared_observed[C: send](shared: WireShared[C], epoch: u64) -> CreditAmount noalloc {
     match map.get(shared.ledger.peers, epoch) {
         Some(peer) => peer.window.arrived,
         None => NO_CREDIT,
@@ -698,7 +698,7 @@ fn credit_item_maximum(ledger: PlaceCredit, maximum: u64, reply_max: u64) -> u64
         CREDIT_ITEM_FIXED + reply_max) / 2u64)
 }
 
-fn bounded_window_want(want: WindowWant, maximum: u64) -> (WindowWant, Option[(u32, u32)]) {
+fn bounded_window_want(want: WindowWant, maximum: u64) -> (WindowWant, Option[(u32, u32)]) noalloc {
     let head: u64 = int.widen(want.head_bytes)
     if head > maximum {
         return (WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32), Some((want.head_bytes,
@@ -797,7 +797,7 @@ pub type WindowBudget: shareable + cross {
     pool_bytes: u64,
 }
 
-fn window_budget_capacity(budget: WindowBudget) -> Capacity {
+fn window_budget_capacity(budget: WindowBudget) -> Capacity noalloc {
     Capacity(requested: budget.service_job + budget.credit_returns + budget.call_record +
         budget.item_buffers, available: budget.pool_bytes)
 }
@@ -914,7 +914,7 @@ fn wire_unit(work: WireWork, take frame: Bytes, check: Option[u64], report_write
     WireUnit(frame: take frame, check: take checked, write_ack: write_ack)
 }
 
-fn wire_front_cause(cause: FrontCause) -> CloseCause {
+fn wire_front_cause(cause: FrontCause) -> CloseCause noalloc {
     match cause {
         Lost => PeerLost,
         PeerClose(_) => Clean,
@@ -933,7 +933,7 @@ fn wire_control_payload(payload: Bytes) -> Box[std.websocket.Control] {
 }
 
 // busy is set from staging until Sent or Dropped, so the session holds one frame to write.
-fn wire_ready(busy: bool) -> bool {
+fn wire_ready(busy: bool) -> bool noalloc {
     !busy
 }
 

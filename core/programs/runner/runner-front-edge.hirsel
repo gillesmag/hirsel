@@ -234,7 +234,7 @@ pub type EdgeLimits: shareable + send {
 }
 
 /// Default operator-bounded edge admission limits.
-pub fn edge_limits() -> EdgeLimits {
+pub fn edge_limits() -> EdgeLimits noalloc {
     EdgeLimits(connections_max: EDGE_CONNECTIONS_MAX, handshakes_max: EDGE_HANDSHAKES_MAX)
 }
 
@@ -685,8 +685,8 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
     cancel_edge_map(mut streams)
 }
 
-fn acme_tls_offer(offers: List[Bytes]) -> bool {
-    list.len(offers) == 1u64 && offers[0u64] == b"acme-tls/1"
+fn acme_tls_offer(offers: List[Bytes]) -> bool noalloc {
+    list.len(offers) == 1u64 && offers[0u64] == string.as_bytes("acme-tls/1")
 }
 
 // The route holding `name`: an exact name in any route wins over a wildcard.
@@ -1212,7 +1212,7 @@ fn http_edge_reply(buffer: Bytes, head: std.http1.Head, routing: Option[FrontRou
 
 // A Host the redirect repeats: a DNS name or address with an optional port, nothing that
 // could end the Location field or add a path.
-fn redirect_host(named: Bytes) -> bool {
+fn redirect_host(named: Bytes) -> bool noalloc {
     if list.len(named) == 0u64 || list.len(named) > 255u64 {
         return false
     }

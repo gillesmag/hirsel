@@ -76,13 +76,13 @@ pub opaque type FrontRouting: send {
 /// The longest key a directory registers.
 pub const PLACE_KEY_MAX: u64 = 128u64
 
-fn place_key_byte(b: u8) -> bool {
+fn place_key_byte(b: u8) -> bool noalloc {
     (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-' ||
         b == b'.' || b == b'_' || b == b'~'
 }
 
 /// A key is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`.
-pub fn place_key(key: Bytes) -> bool {
+pub fn place_key(key: Bytes) -> bool noalloc {
     let n = list.len(key)
     if n == 0u64 || n > PLACE_KEY_MAX {
         return false
@@ -95,7 +95,7 @@ pub fn place_key(key: Bytes) -> bool {
     true
 }
 
-fn role_reads(role: RouteRole) -> bool {
+fn role_reads(role: RouteRole) -> bool noalloc {
     match role {
         ReaderRoute => true,
         _ => false,
@@ -152,7 +152,7 @@ fn serve_place_waiters(take waiting: PlaceWaiters, role: RouteRole, port: Sender
     Some(PlaceWaiters(asked: waiting.asked, replies: take kept))
 }
 
-fn has_place_host(seek: Option[Sender[Bytes]]) -> bool {
+fn has_place_host(seek: Option[Sender[Bytes]]) -> bool noalloc {
     match seek {
         Some(_) => true,
         None => false,
@@ -340,7 +340,7 @@ pub fn front_routing(directory: FrontDirectory, origin: u64, take key: Option[By
 }
 
 /// A token is 1 to 128 bytes of the base64url alphabet (RFC 8555 §8.3).
-pub fn challenge_token(token: Bytes) -> bool {
+pub fn challenge_token(token: Bytes) -> bool noalloc {
     let n = list.len(token)
     if n == 0u64 || n > PLACE_KEY_MAX {
         return false
@@ -805,7 +805,7 @@ fn leg_route_key(index: std.router.RouteIndex, method: Bytes, uri: Bytes) -> Opt
     }
 }
 
-fn front_leg_connection(group: FrontGroup, leg: LegId) -> Option[u64] {
+fn front_leg_connection(group: FrontGroup, leg: LegId) -> Option[u64] noalloc {
     match map.get(group.legs, leg) {
         Some(id) => Some(id),
         None => None,

@@ -1012,7 +1012,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
     stream_close_cause(cause, PeerLost)
 }
 
-fn stream_close_cause(latched: Option[CloseCause], observed: CloseCause) -> CloseCause {
+fn stream_close_cause(latched: Option[CloseCause], observed: CloseCause) -> CloseCause noalloc {
     match latched {
         Some(prior) => prior,
         None => observed
@@ -1032,7 +1032,7 @@ fn http_stream_open(ending: Option[(u64, HttpStreamEnd)]) -> bool {
     }
 }
 
-fn matches_expiry(ending: Option[(u64, HttpStreamEnd)]) -> bool {
+fn matches_expiry(ending: Option[(u64, HttpStreamEnd)]) -> bool noalloc {
     if let Some((_, EndWithExpiry)) = ending {
         true
     } else {
@@ -1040,7 +1040,7 @@ fn matches_expiry(ending: Option[(u64, HttpStreamEnd)]) -> bool {
     }
 }
 
-fn matches_normal(ending: Option[(u64, HttpStreamEnd)]) -> bool {
+fn matches_normal(ending: Option[(u64, HttpStreamEnd)]) -> bool noalloc {
     if let Some((_, EndNormally)) = ending {
         true
     } else {

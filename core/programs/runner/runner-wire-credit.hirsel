@@ -2,15 +2,15 @@ const CREDIT_ITEM_FIXED: u64 = 228u64
 
 const WIRE_OWNER_INBOX: u64 = 5u64
 
-fn done_frame_reserve(maximum: u64) -> u64 {
+fn done_frame_reserve(maximum: u64) -> u64 noalloc {
     WIRE_OWNER_INBOX * (maximum + REFUSAL_ROW_BYTES)
 }
 
-fn wire_subscription_frame_limit(frame_max: u64, maximum: u64) -> u64 {
+fn wire_subscription_frame_limit(frame_max: u64, maximum: u64) -> u64 noalloc {
     int.saturating_sub(frame_max, done_frame_reserve(maximum))
 }
 
-fn wire_group_allowance(frame_max: u64, maximum: u64) -> u64 {
+fn wire_group_allowance(frame_max: u64, maximum: u64) -> u64 noalloc {
     int.saturating_sub(wire_subscription_frame_limit(frame_max, maximum), BATCH_HEADER_BYTES)
 }
 
@@ -81,7 +81,7 @@ fn credit_parts(to: Sender[CreditRelease], epoch: u64, sequence: u64, size: u64,
     CreditParts(owner: take owner, head: take head)
 }
 
-fn valid_window_want(want: WindowWant) -> bool {
+fn valid_window_want(want: WindowWant) -> bool noalloc {
     let head: u64 = int.widen(want.head_bytes)
     head <= want.byte_count && (want.calls != 0u32 || want.head_bytes == 0u32)
 }
@@ -95,28 +95,28 @@ type CallWindow: send {
     returned: CreditAmount,
 }
 
-fn call_window(epoch: u64, want: WindowWant) -> CallWindow {
+fn call_window(epoch: u64, want: WindowWant) -> CallWindow noalloc {
     CallWindow(epoch, want, share: NO_CREDIT, granted: NO_CREDIT, arrived: NO_CREDIT,
         returned: NO_CREDIT)
 }
 
-fn credit_within(value: CreditAmount, limit: CreditAmount) -> bool {
+fn credit_within(value: CreditAmount, limit: CreditAmount) -> bool noalloc {
     value.calls <= limit.calls && value.byte_count <= limit.byte_count
 }
 
-fn credit_add(a: CreditAmount, b: CreditAmount) -> CreditAmount {
+fn credit_add(a: CreditAmount, b: CreditAmount) -> CreditAmount noalloc {
     CreditAmount(calls: a.calls + b.calls, byte_count: a.byte_count + b.byte_count)
 }
 
-fn credit_left(a: CreditAmount, b: CreditAmount) -> CreditAmount {
+fn credit_left(a: CreditAmount, b: CreditAmount) -> CreditAmount noalloc {
     CreditAmount(calls: a.calls - b.calls, byte_count: a.byte_count - b.byte_count)
 }
 
-fn credit_backing(n: CreditAmount, maximum: u64) -> u64 {
+fn credit_backing(n: CreditAmount, maximum: u64) -> u64 noalloc {
     n.calls * (CREDIT_ITEM_FIXED + maximum) + 2u64 * n.byte_count
 }
 
-fn credit_spend(mut window: CallWindow, amount: CreditAmount) -> bool {
+fn credit_spend(mut window: CallWindow, amount: CreditAmount) -> bool noalloc {
     if !credit_within(amount, credit_left(window.granted, window.arrived)) {
         return false
     }
@@ -124,16 +124,16 @@ fn credit_spend(mut window: CallWindow, amount: CreditAmount) -> bool {
     true
 }
 
-fn credit_outstanding(window: CallWindow) -> CreditAmount {
+fn credit_outstanding(window: CallWindow) -> CreditAmount noalloc {
     credit_left(window.granted, window.returned)
 }
 
-fn credit_return(mut window: CallWindow, amount: CreditAmount) {
+fn credit_return(mut window: CallWindow, amount: CreditAmount) noalloc {
     window.returned = credit_add(window.returned, amount)
 }
 
 fn credit_forfeit(mut window: CallWindow, epoch: u64, want: WindowWant, spent: CreditAmount) ->
-    bool {
+    bool noalloc {
     if epoch != window.epoch || !valid_window_want(want) || !credit_within(window.arrived, spent) ||
         !credit_within(spent, window.granted) {
         return false
@@ -145,7 +145,7 @@ fn credit_forfeit(mut window: CallWindow, epoch: u64, want: WindowWant, spent: C
     true
 }
 
-fn credit_totals(window: CallWindow) -> CallCredit {
+fn credit_totals(window: CallWindow) -> CallCredit noalloc {
     CallCredit(calls: window.granted.calls, byte_count: window.granted.byte_count,
         share_calls: int.narrow(window.share.calls), share_bytes: window.share.byte_count)
 }
@@ -195,14 +195,14 @@ fn credit_min(a: CreditAmount, b: CreditAmount) -> CreditAmount {
         b.byte_count))
 }
 
-fn credit_gap(target: CreditAmount, held: CreditAmount) -> CreditAmount {
+fn credit_gap(target: CreditAmount, held: CreditAmount) -> CreditAmount noalloc {
     CreditAmount(calls: int.saturating_sub(target.calls, held.calls),
         byte_count: int.saturating_sub(target.byte_count, held.byte_count))
 }
 
 type CreditRaise: send = WaitForHead | Raised(CreditAmount)
 
-fn credit_head_need(window: CallWindow) -> CreditAmount {
+fn credit_head_need(window: CallWindow) -> CreditAmount noalloc {
     let head: u64 = int.widen(window.want.head_bytes)
     if head == 0u64 {
         return NO_CREDIT
@@ -211,7 +211,7 @@ fn credit_head_need(window: CallWindow) -> CreditAmount {
         window.arrived))
 }
 
-fn credit_wanted(window: CallWindow) -> CreditAmount {
+fn credit_wanted(window: CallWindow) -> CreditAmount noalloc {
     CreditAmount(calls: int.widen(window.want.calls), byte_count: window.want.byte_count)
 }
 
@@ -283,7 +283,7 @@ fn place_credit(limit: CreditAmount, caller_max: u64, backing_max: u64, session_
         reclaiming_head: 0u64, scanned: 0u64)
 }
 
-fn wire_scratch_held(book: PlaceCredit, epoch: u64) -> u64 {
+fn wire_scratch_held(book: PlaceCredit, epoch: u64) -> u64 noalloc {
     match map.get(book.reader_scratch, epoch) {
         Some(n) => n,
         None => 0u64
@@ -358,11 +358,11 @@ fn credit_price_slot(mut book: PlaceCredit, epoch: u64, slot_index: u32) -> u64 
     maximum
 }
 
-fn window_demand(want: WindowWant) -> CreditAmount {
+fn window_demand(want: WindowWant) -> CreditAmount noalloc {
     CreditAmount(calls: int.widen(want.calls), byte_count: want.byte_count)
 }
 
-fn credit_demand_fits(book: PlaceCredit) -> bool {
+fn credit_demand_fits(book: PlaceCredit) -> bool noalloc {
     credit_within(book.demand, book.limit)
 }
 
@@ -494,7 +494,7 @@ fn credit_unmark(mut book: PlaceCredit, epoch: u64) {
     book.waiters -= 1u64
 }
 
-fn credit_entry_live(book: PlaceCredit, stamp: u64, epoch: u64) -> bool {
+fn credit_entry_live(book: PlaceCredit, stamp: u64, epoch: u64) -> bool noalloc {
     match map.get(book.peers, epoch) {
         Some(peer) => peer.wait_since == Some(stamp),
         None => false,
@@ -603,7 +603,7 @@ fn credit_raises(mut book: PlaceCredit) -> List[(u64, CallCredit)] {
     take grants
 }
 
-fn credit_caller_held(book: PlaceCredit, caller: Arc[Bytes]) -> u64 {
+fn credit_caller_held(book: PlaceCredit, caller: Arc[Bytes]) -> u64 noalloc {
     match map.get(book.callers, caller) {
         Some(held) => held,
         None => 0u64,
@@ -665,7 +665,7 @@ fn credit_leave(mut book: PlaceCredit, epoch: u64) {
     let _ = credit_change_demand(mut book, epoch, demand, NO_CREDIT)
 }
 
-fn credit_in_order(book: PlaceCredit, epoch: u64) -> bool {
+fn credit_in_order(book: PlaceCredit, epoch: u64) -> bool noalloc {
     match map.get(book.peers, epoch) {
         Some(peer) => peer.live,
         None => false,
@@ -717,7 +717,7 @@ fn credit_window_update(mut book: PlaceCredit, epoch: u64, spent: CreditAmount, 
     UpdatedWindow
 }
 
-fn credit_available(book: PlaceCredit, epoch: u64) -> CreditAmount {
+fn credit_available(book: PlaceCredit, epoch: u64) -> CreditAmount noalloc {
     match map.get(book.peers, epoch) {
         Some(peer) if peer.live => credit_left(peer.window.granted, peer.window.arrived),
         _ => NO_CREDIT,
@@ -761,7 +761,7 @@ type CreditOwner: send {
     wake: WirePort,
 }
 
-fn copy_credit_update(value: CreditUpdate) -> CreditUpdate {
+fn copy_credit_update(value: CreditUpdate) -> CreditUpdate noalloc {
     CreditUpdate(sequence: value.sequence, epoch: value.epoch, grant: value.grant,
         refusal: value.refusal, observed: value.observed, reclaim_head: value.reclaim_head,
         restore: value.restore)
@@ -788,11 +788,11 @@ fn publish_credit(owner: CreditOwner, epoch: u64, grant: CallCredit, refusal: Op
     credit_post(owner, previous)
 }
 
-fn grant_share(grant: CallCredit) -> CreditAmount {
+fn grant_share(grant: CallCredit) -> CreditAmount noalloc {
     CreditAmount(calls: int.widen(grant.share_calls), byte_count: grant.share_bytes)
 }
 
-fn credit_with_share(grant: CallCredit, share: CreditAmount) -> CallCredit {
+fn credit_with_share(grant: CallCredit, share: CreditAmount) -> CallCredit noalloc {
     CallCredit(calls: grant.calls, byte_count: grant.byte_count, share_calls: int.narrow(
         share.calls), share_bytes: share.byte_count)
 }
@@ -834,7 +834,7 @@ type ReclaimRoom: key + send {
 
 const NO_RECLAIM: ReclaimRoom = ReclaimRoom(place: NO_CREDIT, caller_calls: 0u64, backing: 0u64)
 
-fn credit_reclaim_room(book: PlaceCredit, epoch: u64, oldest: CreditPeer) -> ReclaimRoom {
+fn credit_reclaim_room(book: PlaceCredit, epoch: u64, oldest: CreditPeer) -> ReclaimRoom noalloc {
     let needed = credit_head_need(oldest.window)
     if credit_backing(needed, oldest.maximum) > book.session_max - wire_scratch_held(book, epoch) -
         oldest.backing {
@@ -850,7 +850,7 @@ fn credit_reclaim_room(book: PlaceCredit, epoch: u64, oldest: CreditPeer) -> Rec
 }
 
 fn credit_reduce_shortage(mut shortage: ReclaimRoom, same_caller: bool, requested: CreditAmount,
-    maximum: u64) {
+    maximum: u64) noalloc {
     shortage.place = credit_gap(shortage.place, requested)
     if same_caller {
         shortage.caller_calls = int.saturating_sub(shortage.caller_calls, requested.calls)
