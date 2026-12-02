@@ -258,6 +258,9 @@ fn preview_publish_files(to: Dir, work: String, foundation: Dir) -> Result[(), E
         string.push(mut path, entry.name)
         failure_result_from_rep(manifest.disk_io(host.rename(to, path, entry.name)))?
     }
+    // The packs and journal must be durable in `to` before a MANIFEST names
+    // them: a power cut may keep any subset of renames no barrier covers.
+    failure_result_from_rep(manifest.disk_io(host.sync_dir(to)))?
     let mut path = string.from(work)
     string.push(mut path, "/child/MANIFEST")
     failure_result_from_rep(manifest.disk_io(host.rename(to, path, "MANIFEST")))?

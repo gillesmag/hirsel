@@ -619,3 +619,102 @@ fn la14_crash_cut(d: Dir, mounted: Dir, opener: std.object.Opener, c: Clock, r: 
     }
     Ok(())
 }
+
+// A power cut keeps a seeded subset of the renames no `sync_dir` has made
+// durable. Publishing a staged Preview child renames its packs into `to`,
+// then MANIFEST: a cut that keeps only the MANIFEST rename must never leave
+// a MANIFEST naming a pack that is not there. Each trial refuses one
+// operation of the publish with EIO, reads what is pending at that point and
+// cuts keeping only the MANIFEST rename.
+const PUBLISH_LAW_PACKS: u64 = 2
+
+fn preview_publish_image(tasks: Tasks, c: Clock) -> Result[std.sim.fs.Fs, Error] waits {
+    let (d, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), 2097152)
+    {
+        failure_result_from_rep(manifest.disk_io(host.mkdir(d, "to")))?
+        let to = failure_result_from_rep(manifest.disk_io(host.open_dir(d, "to")))?
+        failure_result_from_rep(manifest.disk_io(host.mkdir(to, "w")))?
+        failure_result_from_rep(manifest.disk_io(host.mkdir(to, "w/child")))?
+        let child = failure_result_from_rep(manifest.disk_io(host.open_dir(to, "w/child")))?
+        for seq in 1u64 .. PUBLISH_LAW_PACKS + 1 {
+            let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
+            failure_result_from_rep(manifest.disk_write_synced(child, path, b"pack"))?
+        }
+        failure_result_from_rep(manifest.disk_write_synced(child, "MANIFEST", b"manifest"))?
+        failure_result_from_rep(manifest.disk_io(host.sync_dir(child)))?
+        failure_result_from_rep(manifest.disk_io(host.sync_dir(to)))?
+        failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
+    }
+    Ok(sim_disk_unmount(take d, take server))
+}
+
+fn preview_publish_trial(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs, site: u64) ->
+    std.sim.fs.Fs waits {
+    let mut plan = std.sim.world.plan(2)
+    std.sim.world.script(mut plan, site, Eio)
+    let (d, server) = sim_disk_mount(tasks, c, take image, take plan, 2097152)
+    if let Ok(to) = host.open_dir(d, "to") {
+        if let Ok(child) = host.open_dir(to, "w/child") {
+            let _ = preview_publish_files(to, "w", child)
+        }
+    }
+    sim_disk_unmount(take d, take server)
+}
+
+fn preview_publish_names(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs) -> Map[String,
+    ()] waits {
+    let (d, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(3), 2097152)
+    let mut names: Map[String, ()] = map.new()
+    {
+        let to = result.unwrap(host.open_dir(d, "to"))
+        let mut listing: List[std.dir.Entry] = list.new()
+        result.unwrap(std.dir.list(to, mut listing, None))
+        for entry in listing {
+            map.insert(mut names, clone(entry.name), ())
+        }
+    }
+    let _ = sim_disk_unmount(take d, take server)
+    take names
+}
+
+@test
+fn test_preview_publish_manifest_after_packs(c: Clock, tasks: Tasks) -> Result[(), String] waits {
+    let image = preview_publish_image(tasks, c) ?=> |_| "preview publish: setup failed"
+    let mut cases = 0u64
+    for site in 0u64 .. 32 {
+        let stopped = preview_publish_trial(tasks, c, clone(image), site)
+        let mut whole: std.sim.fs.Fs = clone(stopped)
+        let mut keep_all = nc_cut(None, 0)
+        std.sim.fs.crash(mut whole, mut keep_all)
+        let pending = std.sim.fs.name_changes(whole)
+        let mut manifest_change: Option[u64] = None
+        for i in 0u64 .. list.len(pending) {
+            if pending[i].to == Some(string.from("MANIFEST")) {
+                manifest_change = Some(i)
+            }
+        }
+        let Some(only) = manifest_change else {
+            continue
+        }
+        let mut crashed = take stopped
+        let mut cut = nc_cut(Some(only), list.len(pending))
+        std.sim.fs.crash(mut crashed, mut cut)
+        let names = preview_publish_names(tasks, c, take crashed)
+        if !map.contains(names, "MANIFEST") {
+            return Error("preview publish: the cut dropped the one rename it was told to keep")
+        }
+        for seq in 1u64 .. PUBLISH_LAW_PACKS + 1 {
+            let path = result.unwrap(manifest.paged_pack_path(seq))
+            if !map.contains(names, path) {
+                return Error(
+                    "preview publish: a power cut left a MANIFEST naming a pack the cut dropped")
+            }
+        }
+        cases += 1
+    }
+    if cases == 0 {
+        return Error(
+            "preview publish: no trial left the MANIFEST rename pending, so the law checks nothing")
+    }
+    Ok(())
+}
