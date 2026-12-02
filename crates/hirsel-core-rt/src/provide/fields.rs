@@ -66,11 +66,16 @@ pub(super) unsafe fn field_bytes<'a>(vocab: Vocab, call: &PortCall, field: u64) 
             }
             // A handshake's canonical name and its offer as ALPN wire
             // bytes (NOTES 32).
-            (Vocab::Net, NET_HANDSHAKE, 1) => hirsel_rt_host::tls::view_bytes(
+            (Vocab::Net, NET_HANDSHAKE | NET_PRESENT, 1) => hirsel_rt_host::tls::view_bytes(
                 &(*r.path.cast::<hirsel_rt_host::tls::TlsRequest>()).name,
             ),
-            (Vocab::Net, NET_HANDSHAKE, 2) => hirsel_rt_host::tls::view_bytes(
+            (Vocab::Net, NET_HANDSHAKE | NET_PRESENT, 2) => hirsel_rt_host::tls::view_bytes(
                 &(*r.path.cast::<hirsel_rt_host::tls::TlsRequest>()).alpn,
+            ),
+            // A presenting client's chain run; its key stays with the run
+            // (TLS-1).
+            (Vocab::Net, NET_PRESENT, 4) => hirsel_rt_host::tls::view_bytes(
+                &(*r.path.cast::<hirsel_rt_host::tls::TlsRequest>()).chain,
             ),
             // A server handshake's chain run and its ALPN wire bytes; the
             // key stays with the run (TLS-9).

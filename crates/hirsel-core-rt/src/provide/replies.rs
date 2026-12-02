@@ -12,7 +12,7 @@ pub(super) fn answers(vocab: Vocab, op: u64, reply: u64) -> bool {
                     NET_CONNECT | NET_ACCEPT => reply == R_SOCKET,
                     NET_LISTEN => reply == R_LISTENER,
                     NET_RESOLVE | NET_RECV | NET_SEND => reply == R_COUNT,
-                    NET_HANDSHAKE => reply == R_SECURED,
+                    NET_HANDSHAKE | NET_PRESENT => reply == R_SECURED,
                     NET_HELLO => reply == R_COUNT,
                     NET_SERVE => reply == R_ACCEPTED,
                     NET_VERIFY => reply == R_SECURED,

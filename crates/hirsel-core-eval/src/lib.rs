@@ -386,6 +386,7 @@ const NET_PEER_ADDR: u64 = 20;
 const NET_HELLO: u64 = 26;
 const NET_SERVE: u64 = 27;
 const NET_VERIFY: u64 = 28;
+const NET_PRESENT: u64 = 30;
 const PORT_SOCKET: u8 = 3;
 const PORT_UNIX_SOCKET: u8 = 5;
 const PORT_UNIX_LISTENER: u8 = 6;
@@ -2399,11 +2400,9 @@ impl Machine<'_> {
                 0 | 3 => tag == 9,
                 2 => tag == 10,
                 NET_LOCAL_ADDR | NET_PEER_ADDR => tag == 16,
-                1 | 4 | 5 => tag == 3,
-                6 => tag == 11,
-                NET_HELLO => tag == 3,
+                1 | 4 | 5 | NET_HELLO => tag == 3,
+                6 | NET_PRESENT | NET_VERIFY => tag == 11,
                 NET_SERVE => tag == 19,
-                NET_VERIFY => tag == 11,
                 7 | NET_DATAGRAM_CONNECT | NET_DATAGRAM_SEND | NET_DATAGRAM_SEND_TO | NET_READY => {
                     tag == 0
                 }
@@ -2688,7 +2687,7 @@ impl Machine<'_> {
             // A listener's bound address, an accepted socket's peer.
             row[4..8].copy_from_slice(&a[4..8]);
         }
-        if vocab == Vocab::Net && matches!(op, 6 | NET_VERIFY) && row[1] == 0 {
+        if vocab == Vocab::Net && matches!(op, 6 | NET_PRESENT | NET_VERIFY) && row[1] == 0 {
             // The peer digest's words.
             row[4..8].copy_from_slice(&a[5..9]);
         }

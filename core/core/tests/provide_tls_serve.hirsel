@@ -495,3 +495,93 @@ fn tls_accept_checks_scripted(tasks: Tasks) -> bool waits {
     let client = result.unwrap(task.join(take child))
     listened && ungranted && chainless && closed && client && quiet(mut served)
 }
+
+// Connect to 127.0.0.1:443, answered as Socket(id).
+fn script_connect(mut s: Served[NetOp], id: u64) -> bool waits {
+    match provide.next(mut s) {
+        Some(take call) => {
+            let op = match provide.net_op(call) {
+                Connect(addr, ..) => addr.port == 443,
+                _ => false
+            }
+            op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(127, 0, 0, 1), port: 443)))
+        },
+        None => false
+    }
+}
+
+// Present on socket id for beta.test with no ALPN and System trust: field 1
+// is the name, field 4 alpha's packed entry, and no field holds the key's
+// bytes, whose length no word gives; answered with `reply`.
+fn script_present(mut s: Served[NetOp], id: u64, reply: NetReply) -> bool waits {
+    match provide.next(mut s) {
+        Some(take call) => {
+            let op = match provide.net_op(call) {
+                Present(socket, name, alpn, system, chain) => socket == id && name == 9 && alpn ==
+                    0 && system && chain == 14,
+                _ => false
+            }
+            let mut named: Bytes = list.with_capacity(16)
+            provide.payload(call, 1, mut named)
+            let mut packed: Bytes = list.with_capacity(16)
+            provide.payload(call, 4, mut packed)
+            let mut expected: Bytes = list.with_capacity(14)
+            for byte in b"\x0a\x00\x00\x00\x30\x08\x30\x00\x30\x00\x03\x02\x00\x01" {
+                list.push(mut expected, byte)
+            }
+            op && same(named, string.as_bytes("beta.test")) && same(packed, expected) && net_answer(
+                mut s, take call, reply)
+        },
+        None => false
+    }
+}
+
+fn presenting_client(take n: Net) -> bool waits {
+    let none: List[String] = list.new()
+    let key = result.unwrap(secret.seal(string.into_bytes(string.from("client-key")),
+        "mtls_client_id(beta.test)"))
+    let first = result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 443), Never))
+    let secured = match tls.connect_presenting(n, take first, string.from("beta.test"), System,
+        chain_of(1), key, none, Never) {
+        Ok(take stream) => {
+            let (take r, take w, h) = take stream
+            let (p0, p1, p2, p3) = h.peer
+            let _ = take r
+            let _ = take w
+            h.protocol == None && p0 == 4 && p1 == 3 && p2 == 2 && p3 == 1
+        },
+        Error(_) => false
+    }
+    let second = result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 443), Never))
+    let unrequested = match tls.connect_presenting(n, take second, string.from("beta.test"), System,
+        chain_of(1), key, none, Never) {
+        Ok(take stream) => {
+            let _ = take stream
+            false
+        },
+        Error(Tls(Unrequested)) => true,
+        Error(_) => false
+    }
+    secured && unrequested
+}
+
+// client_presents_to_verifier, served (TLS-1): a presenting client's
+// handshake is a Present call carrying Handshake's fields and the chain's
+// entries, never the key. Secured's digest reaches the client and the
+// stream's halves drop as Read and Write; a server that asked for no
+// certificate answers Failed(Tls(Unrequested)), the client's error, and the
+// socket comes back as Released Whole.
+// expect: run tls_present_scripted(tasks) = true
+fn tls_present_scripted(tasks: Tasks) -> bool waits {
+    let (n, s) = provide.net(bytes 256)
+    let mut served = take s
+    let child = task.spawn(tasks, bytes 65536, n, presenting_client)
+    let digest: (u64, u64, u64, u64) = (4, 3, 2, 1)
+    let secured = script_connect(mut served, 8) && script_present(mut served, 8, Secured(Handshake(
+        protocol: None, peer: digest))) && net_released(mut served, 8, 1) && net_released(
+        mut served, 8, 2)
+    let unrequested = script_connect(mut served, 9) && script_present(mut served, 9, Failed(Tls(
+        Unrequested))) && net_released(mut served, 9, 0)
+    let client = result.unwrap(task.join(take child))
+    secured && unrequested && client && quiet(mut served)
+}

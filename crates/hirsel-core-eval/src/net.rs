@@ -478,16 +478,7 @@ impl Machine<'_> {
         if !tls::valid_protocols(&protocols, tls::Settings::DEFAULT.alpn_count) {
             return failed(self, 9, 2);
         }
-        // The chain as natively packed: each entry's u32 length, then its DER.
-        let packed: Vec<u8> = entries
-            .iter()
-            .flat_map(|der| {
-                (der.len() as u32)
-                    .to_le_bytes()
-                    .into_iter()
-                    .chain(der.iter().copied())
-            })
-            .collect();
+        let packed = pack_chain(&entries);
         let wire: Vec<u8> = protocols
             .iter()
             .flat_map(|p| std::iter::once(p.len() as u8).chain(p.iter().copied()))
@@ -593,6 +584,8 @@ impl Machine<'_> {
             Err((tag, code)) => return failed(self, tag, code),
         };
         let name = hirsel_core_net::tls::verification_name(self.carrier_bytes(a[2])).unwrap();
+        // `Present` sends the chain as natively packed, never the key.
+        let mut packed = None;
         if let Some((chain, secret)) = present {
             // 6. A key whose `mtls_client_id` patterns cover the name.
             if !self
@@ -609,9 +602,7 @@ impl Machine<'_> {
             if !hirsel_core_net::tls::valid_chain(&entries) {
                 return failed(self, 9, 7);
             }
-            // A served Net's server answers a presenting client once
-            // `provide.net` carries `Present`; until then it has no TLS for one.
-            return failed(self, 9, 4);
+            packed = Some(pack_chain(&entries));
         }
         let canonical = match &name {
             hirsel_core_net::Name::Dns(name) => name.as_bytes().to_vec(),
@@ -622,16 +613,18 @@ impl Machine<'_> {
             .flat_map(|p| std::iter::once(p.len() as u8).chain(p.iter().copied()))
             .collect();
         let mut w = [0; 9];
-        w[..5].copy_from_slice(&[
-            6,
+        w[..6].copy_from_slice(&[
+            if packed.is_some() { NET_PRESENT } else { 6 },
             id,
             canonical.len() as u64,
             wire.len() as u64,
             u64::from(a[3] == 0),
+            packed.as_ref().map_or(0, |p| p.len() as u64),
         ]);
         let row = match self.check_cancel(t).and_then(|()| {
             let deadline = self.until(a, 6);
-            let fields = vec![vec![], canonical, wire];
+            let mut fields = vec![vec![], canonical, wire];
+            fields.extend(packed.map(|p| [vec![], p]).into_iter().flatten());
             self.port_call_with(t, c, w, fields, None, true, &mut None, deadline)
         }) {
             Ok(row) => row,
@@ -650,4 +643,18 @@ impl Machine<'_> {
             .insert(key & !3, (Some(name), false, Default::default()));
         Ok([&[key, 0, 0], &row[3..8]].concat())
     }
+}
+
+/// A chain as natively packed: each entry's `u32` length, then its DER.
+fn pack_chain(entries: &[impl AsRef<[u8]>]) -> Vec<u8> {
+    entries
+        .iter()
+        .flat_map(|der| {
+            let der = der.as_ref();
+            (der.len() as u32)
+                .to_le_bytes()
+                .into_iter()
+                .chain(der.iter().copied())
+        })
+        .collect()
 }

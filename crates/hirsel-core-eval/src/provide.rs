@@ -872,7 +872,7 @@ pub(super) fn port_outcome(vocab: Vocab, op: u64, v: [u64; 5]) -> Vec<u64> {
         (Vocab::Dir, op) if matches!(DirOp::from_word(op), Some(DirOp::Stat | DirOp::StatFile)) => {
             v.to_vec()
         }
-        (Vocab::Net, 2 | 3 | 6 | NET_VERIFY | NET_LOCAL_ADDR | NET_PEER_ADDR) => {
+        (Vocab::Net, 2 | 3 | 6 | NET_PRESENT | NET_VERIFY | NET_LOCAL_ADDR | NET_PEER_ADDR) => {
             [&v[..4], &[0; 4]].concat()
         }
         (Vocab::Exec, exec::SPAWN) => [&v[..4], &[0; 3]].concat(),

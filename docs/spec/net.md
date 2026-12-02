@@ -768,7 +768,11 @@ datagram endpoint as a bounded packet queue. It commits a dequeue or a send only
 reply returns `Ok(())`. A virtual server never receives a host directory.
 The server handshake's `Hello(socket, room)`, answered `Count`, and `Serve(socket, chain,
 alpn)`, answered `Accepted(protocol)`, also join `NetOp` and `NetReply`; their fields and
-checks are in [TLS-9](tls.md#tls-9-server-handshake).
+checks are in [TLS-9](tls.md#tls-9-server-handshake). A presenting client's
+`Present(socket, name, alpn, system, chain)` carries `Handshake`'s fields with the name in
+field 1 and the ALPN wire bytes in field 2, then the packed chain in field 4, never the key;
+it is answered `Secured` as `Handshake` is, and its checks are in
+[TLS-1](tls.md#tls-1-client-handshake), client certificates.
 
 ## UDP
 

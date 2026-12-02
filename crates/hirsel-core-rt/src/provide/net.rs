@@ -132,12 +132,17 @@ impl Port {
                 let id = self.socket(request.handle, Kind::Socket)?;
                 // SAFETY: TLS_CONNECT pins its TlsRequest in `path`.
                 let tls = unsafe { &*request.path.cast::<hirsel_rt_host::tls::TlsRequest>() };
-                w[..5].copy_from_slice(&[
-                    NET_HANDSHAKE,
+                w[..6].copy_from_slice(&[
+                    if tls.presents() {
+                        NET_PRESENT
+                    } else {
+                        NET_HANDSHAKE
+                    },
                     id,
                     tls.name.len as u64,
                     tls.alpn.len as u64,
                     u64::from(tls.trust == 0),
+                    tls.chain.len as u64,
                 ]);
             }
             TLS_HELLO => {

@@ -176,6 +176,9 @@ const NET_HELLO: u64 = 26;
 const NET_SERVE: u64 = 27;
 /// `accept_verified`'s server handshake: the client's name is staged.
 const NET_VERIFY: u64 = 28;
+/// `connect_presenting`'s client handshake: `Handshake`'s fields, then the
+/// chain; the key is never sent (TLS-1).
+const NET_PRESENT: u64 = 30;
 /// DirReply and StreamReply variants as `Reply[Op]` tags; NetReply shares
 /// Done, Failed and Count.
 use hirsel_core_ids::dir_port::reply::{
@@ -808,13 +811,6 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
                     }
                     _ => p.closed,
                 };
-            } else if request.operation == TLS_CONNECT
-                // SAFETY: TLS_CONNECT pins its TlsRequest in `path`.
-                && unsafe { (*request.path.cast::<hirsel_rt_host::tls::TlsRequest>()).presents() }
-            {
-                // A presenting client's server answers once `provide.net`
-                // carries `Present`; until then it has no TLS for one.
-                outcome = hirsel_rt_host::net::tls_failure(4, 0);
             } else if words.is_some() && passed {
                 // A deadline already reached times out before queueing.
                 outcome = timed_out(request.operation);
