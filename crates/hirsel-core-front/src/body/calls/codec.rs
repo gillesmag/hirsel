@@ -67,10 +67,6 @@ impl Cx<'_, '_, '_> {
         if let TyKind::Param(_) = self.t.kind(ty) {
             return None;
         }
-        if crate::decls::holds_vector(&self.p.decls, &self.t, ty) {
-            self.gap(n, "the codec of this type is not built");
-            return Some(None);
-        }
         // A declared codec type's maker is the derived `<Name>$codec` at its arguments.
         if let TyKind::Adt(d, args) = self.t.kind(ty).clone()
             && let Some(maker) = self.p.decls[d.index()].codec().and_then(|c| c.maker)
@@ -88,8 +84,9 @@ impl Cx<'_, '_, '_> {
             }
             return Some(self.emit_call(maker as usize, &args, vals, result, n));
         }
-        // A tuple or inline array uses the structural maker on its type row.
-        if let TyKind::Tuple(_) | TyKind::Array(..) = self.t.kind(ty) {
+        // A tuple, inline array or vector uses the structural maker on its type row; a
+        // vector's is `Inline[T, n]`'s (SEM-11).
+        if let TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Vector(_) = self.t.kind(ty) {
             let Some(row) = self.e.type_row(self.p, &mut self.t, ty) else {
                 self.gap(n, "codec type layout is not built");
                 return Some(None);
@@ -126,11 +123,8 @@ impl Cx<'_, '_, '_> {
         while let TyKind::Anchored(x, _) | TyKind::View(x) = *self.t.kind(ty) {
             ty = x;
         }
-        if crate::decls::holds_vector(&self.p.decls, &self.t, ty) {
-            return false;
-        }
         match self.t.kind(ty).clone() {
-            TyKind::Param(_) => true,
+            TyKind::Param(_) | TyKind::Vector(_) => true,
             TyKind::Tuple(xs) => xs.into_iter().all(|x| self.codec_built(x)),
             TyKind::Array(x, _) => self.codec_built(x),
             TyKind::Adt(d, _)

@@ -209,7 +209,7 @@ pub enum Def {
 
 /// Whether `ty` is a SEM-11 vector or holds one inline (through tuples, inline
 /// arrays, or declared record/variant fields). Used to refuse vectors in region
-/// data (SEM-11) and to gate unbuilt vector codecs until Slice D lands.
+/// data and span elements (SEM-11).
 pub fn holds_vector(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId) -> bool {
     fn walk(
         decls: &crate::Rows<TypeDecl>,

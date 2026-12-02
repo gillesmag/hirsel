@@ -102,6 +102,16 @@ impl Builder<'_, '_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 return Ok(json!([18, items]));
             }
+            // `Inline[T, n]`, and `Simd[T, n]` whose codec is its (SEM-11): a tuple of n Ts.
+            TyKind::Array(item, n) => {
+                let item = self.ty(item)?;
+                return Ok(json!([18, vec![item; n as usize]]));
+            }
+            TyKind::Vector(v) => {
+                let lane = self.types.mk(TyKind::Scalar(v.lane()));
+                let lane = self.ty(lane)?;
+                return Ok(json!([18, vec![lane; v.lanes() as usize]]));
+            }
             TyKind::Adt(id, args) => {
                 let decl = &p.decls[id.index()];
                 if decl.path.is_core("core.List") {

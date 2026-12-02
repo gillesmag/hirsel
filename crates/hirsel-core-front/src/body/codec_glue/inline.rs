@@ -1,14 +1,58 @@
 use super::*;
 
 impl Derive<'_> {
+    /// The element and count of an `Inline[T, n]`, or of a `Simd[T, n]`, whose codec is
+    /// `Inline[T, n]`'s (SEM-11): n lanes of T in index order.
     pub(super) fn inline_array(&self) -> Option<(FieldTy, u64)> {
-        if self.rows.format == Format::Value
-            && let Some(FieldTy::Array(item, count)) =
-                &self.module.types[self.rows.tuple.index()].held
-        {
-            return Some(((**item).clone(), *count));
+        if self.rows.format != Format::Value {
+            return None;
         }
-        None
+        match &self.module.types[self.rows.tuple.index()].held {
+            Some(FieldTy::Array(item, count)) => Some(((**item).clone(), *count)),
+            Some(FieldTy::Vector(v)) => Some((FieldTy::Scalar(v.lane()), v.lanes())),
+            _ => None,
+        }
+    }
+
+    /// Encode a vector's lanes from its place in index order, as `Inline[T, n]` writes
+    /// its elements (SEM-11). `simd_extract` takes float lanes only, so each lane is
+    /// read at its byte offset.
+    pub(super) fn encode_lanes(
+        &mut self,
+        c: &mut Code,
+        v: hirsel_core_layout::Vector,
+        value: ValueId,
+        result: AddressId,
+        out: AddressId,
+        failed: BlockId,
+    ) -> Result<(), String> {
+        c.inst(Inst::SetCase {
+            address: result,
+            case: 0,
+        });
+        let at = Self::address(
+            c,
+            AddressBase::Value(value),
+            &[],
+            PlaceTy::Value(Ty::Vector(v)),
+        );
+        for index in 0..v.lanes() {
+            let offset = c.constant(index * v.lane().size());
+            let place = Self::address(
+                c,
+                AddressBase::Address(at),
+                &[Step::Byte(offset)],
+                PlaceTy::Value(Ty::Scalar(v.lane())),
+            );
+            let lane = c.read_at(place, Ty::Scalar(v.lane()));
+            let args = vec![Arg::Address(result), Arg::Value(lane), Arg::Address(out)];
+            self.call_part(c, 0, CodecOp::Encode, args)?;
+            Self::unless_failed(c, result, failed);
+        }
+        Self::returns(c);
+        c.start(failed);
+        Self::returns(c);
+        Ok(())
     }
 
     /// Decode into the result in order, dropping the initialized prefix on refusal.

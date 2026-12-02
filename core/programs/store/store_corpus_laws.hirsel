@@ -451,6 +451,12 @@ fn corpus_open_directory(dir_copy: Dir, c: Clock, r: Random, tasks: Tasks, dir_f
     open_funded(tasks, dir_copy, c, r, corpus_dir_options(false))
 }
 
+// The lane words 1, 2, 3 and 0x7fc00000 of the SEM-11 corpus row.
+fn corpus_lanes() -> Inline[f32, 4] {
+    [float.from_bits32(1u32), float.from_bits32(2u32), float.from_bits32(3u32), float.from_bits32(
+        0x7fc00000u32)]
+}
+
 @test
 fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     if corpus_format_version() != format.DISK_FORMAT {
@@ -485,7 +491,40 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         dir_re_schema.items, 99u64)? != Some(b"post-freeze") {
         fail("frozen Directory corpus lost post-open write across reopen")
     }
+    // SEM-11: a row written as Inline[f32, 4] reads as Simd[f32, 4], lane words intact.
+    let words: Simd[u32, 4] = simd.from([1u32, 2u32, 3u32, 0x7fc00000u32])
+    let row = corpus_lanes()
+    let mut add = declare(dir_reopened, Migrate)?
+    let _ = corpus_declare(mut add, code.describe(corpus_tag_keys))?
+    let inline_codec: std.codec.Codec[Inline[f32, 4]] = std.codec.of()
+    let mut inline_decl = declare_table(mut add, "lanes", std.codec.key_u64(), inline_codec)?
+    let inline_rows: Table[u64, Inline[f32, 4]] = finish(mut add, take inline_decl)?
+    let _ = seal(mut dir_reopened, take add)?
+    let lanes_tx = run(mut dir_reopened, Some(1000000u64), (copy_env(inline_rows), row), fn(mut tx,
+        env) -> Result[(), Error] {
+        put(mut tx, env.0, 7u64, env.1)
+    })?
+    let Committed(wrote) = take lanes_tx else {
+        return Error(MigrationFault)
+    }
+    durable(mut dir_reopened, wrote.ticket)?
     close(take dir_reopened)?
+    let mut dir_lanes = open_funded(tasks, dir_copy, c, r, corpus_dir_options(false))?
+    let mut lanes_open = declare(dir_lanes, Open)?
+    let _ = corpus_declare(mut lanes_open, code.describe(corpus_tag_keys))?
+    let simd_codec: std.codec.Codec[Simd[f32, 4]] = std.codec.of()
+    let mut simd_decl = declare_table(mut lanes_open, "lanes", std.codec.key_u64(), simd_codec)?
+    let simd_rows: Table[u64, Simd[f32, 4]] = finish(mut lanes_open, take simd_decl)?
+    let _ = seal(mut dir_lanes, take lanes_open)?
+    trust_store(mut dir_lanes)?
+    let Some(lanes) = get(result.unwrap(reader(dir_lanes, READER_PIN_MIN)), snapshot(dir_lanes),
+        simd_rows, 7u64)? else {
+        fail("frozen Directory corpus lost the Inline[f32, 4] row read as Simd[f32, 4]")
+    }
+    if simd.bitmask(simd.eq(simd.to_bits(lanes), words)) != 15 {
+        fail("frozen Directory corpus Inline[f32, 4] row read as Simd[f32, 4] changed its lanes")
+    }
+    close(take dir_lanes)?
     // 2. Load frozen Bucket prefix objects into a fresh simulated S3 bucket,
     // open, verify walker + indexes + exact canonical dump, then write,
     // checkpoint, reopen.

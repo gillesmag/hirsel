@@ -1,0 +1,72 @@
+// SEM-11 and SEM-10: a vector's codec is Inline[T, n]'s, its n lanes in index order with no
+// count, with the same schema and storage fingerprint. Lane words [1, 2, 3, 0x7fc00000] are the
+// 16 bytes 01000000 02000000 03000000 0000c07f, written out by hand. VHolder puts a u8 before
+// the vector, so its bytes are 07 then those 16 (its native layout holds the vector first).
+// Lane word 0x7fc00001 is a non-canonical NaN, refused as Invalid at its offset: 12 alone, 13
+// in VHolder. A derive that copied native bytes, or gave vectors a family of their own, stops
+// reading rows written as Inline[f32, 4].
+type VHolder: codec {
+    tag: u8,
+    lanes: Simd[f32, 4]
+}
+
+fn bytes_of[T](c: codec.Codec[T], x: T) -> Bytes {
+    let mut out: Bytes = list.new()
+    result.unwrap(codec.encode(c, mut out, x))
+    take out
+}
+
+fn schema_of[T](c: codec.Codec[T]) -> Bytes {
+    let mut out: Bytes = list.new()
+    result.unwrap(codec.schema(c, mut out))
+    take out
+}
+
+fn hex_bytes(s: String) -> Bytes {
+    let mut digits = string.new()
+    string.push_replaced(mut digits, s, " ", "")
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, string.as_bytes(digits)))
+    out
+}
+
+// The offset of an Invalid refusal; 99 for a success or another refusal.
+fn invalid_at[T](c: codec.Codec[T], b: Bytes) -> u64 {
+    match codec.decode(c, b) {
+        Error(Invalid(at)) => at,
+        _ => 99,
+    }
+}
+
+// The decoded value's encoding equals `b`.
+fn reads_back[T](c: codec.Codec[T], b: Bytes) -> bool {
+    match codec.decode(c, b) {
+        Ok(x) => bytes_of(c, x) == b,
+        Error(_) => false,
+    }
+}
+
+// expect: run simd_codec() = (true, true, true, true, true, true, 12, 13, 16)
+pub fn simd_codec() -> (bool, bool, bool, bool, bool, bool, u64, u64, u64) {
+    let c: codec.Codec[Simd[f32, 4]] = codec.of()
+    let inline: codec.Codec[Inline[f32, 4]] = codec.of()
+    let holder: codec.Codec[VHolder] = codec.of()
+    let words: Simd[u32, 4] = simd.from([1u32, 2u32, 3u32, 0x7fc00000u32])
+    let v: Simd[f32, 4] = simd.from_bits(words)
+    let expected = hex_bytes("01000000 02000000 03000000 0000c07f")
+    let held = hex_bytes("07 01000000 02000000 03000000 0000c07f")
+    let bad = hex_bytes("01000000 02000000 03000000 0100c07f")
+    let bad_held = hex_bytes("07 01000000 02000000 03000000 0100c07f")
+    let fingerprint = codec.fingerprint(c)
+    (
+        bytes_of(c, v) == expected,
+        bytes_of(holder, VHolder(tag: 7u8, lanes: v)) == held,
+        schema_of(c) == schema_of(inline),
+        fingerprint != None && fingerprint == codec.fingerprint(inline),
+        reads_back(inline, expected) && reads_back(c, expected),
+        reads_back(holder, held),
+        invalid_at(c, bad),
+        invalid_at(holder, bad_held),
+        codec.least(c),
+    )
+}

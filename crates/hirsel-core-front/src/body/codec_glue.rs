@@ -206,7 +206,9 @@ impl CodecOp {
                 Self::Describe => vec![false, false],
             },
             result: self != Self::Encode || format == Format::Value,
-            indirect: false,
+            // A codec's operations are called through its record, so a vector stays
+            // by address as every indirect callable's does (SEM-11).
+            indirect: true,
         }
     }
     pub fn signature(self, module: &Module, rows: &Rows) -> Signature {
@@ -566,17 +568,22 @@ impl Derive<'_> {
                 ),
             )
         });
-        let tuple = Self::address(
-            c,
-            AddressBase::Value(value),
-            &[],
-            PlaceTy::Declared(rows.tuple),
-        );
         let out = Self::address(
             c,
             AddressBase::Value(bytes),
             &[],
             scalar_abi::mut_place(&self.module.types, rows.output),
+        );
+        if let (Carried::Value(Ty::Vector(v)), Some((failed, result))) =
+            (self.module.types[rows.tuple.index()].carried, outcome)
+        {
+            return self.encode_lanes(c, v, value, result, out, failed);
+        }
+        let tuple = Self::address(
+            c,
+            AddressBase::Value(value),
+            &[],
+            PlaceTy::Declared(rows.tuple),
         );
         if let (Some((item, count)), Some((failed, result))) = (self.inline_array(), outcome) {
             c.inst(Inst::SetCase {
@@ -599,10 +606,13 @@ impl Derive<'_> {
                 if carried != Carried::Nothing {
                     let offset = c.mul(index, stride);
                     let ptr = c.offset_value(array, offset);
-                    args.push(if let Carried::Value(ty) = carried {
-                        Arg::Value(c.read(ptr, ty))
-                    } else {
-                        Arg::Address(c.address(ptr, PlaceTy::Declared(part)))
+                    // A vector part stays by address, as the codec ABI is indirect.
+                    args.push(match carried {
+                        Carried::Value(ty @ Ty::Vector(_)) => {
+                            Arg::Address(c.address(ptr, PlaceTy::Value(ty)))
+                        }
+                        Carried::Value(ty) => Arg::Value(c.read(ptr, ty)),
+                        _ => Arg::Address(c.address(ptr, PlaceTy::Declared(part))),
                     });
                 }
                 args.push(Arg::Address(out));
@@ -642,7 +652,11 @@ impl Derive<'_> {
                         &[Step::Field(i as u32)],
                         PlaceTy::Value(t),
                     );
-                    args.push(Arg::Value(c.read_at(at, t)));
+                    args.push(if matches!(t, Ty::Vector(_)) {
+                        Arg::Address(at)
+                    } else {
+                        Arg::Value(c.read_at(at, t))
+                    });
                 }
                 Carried::Address => {
                     let at = Self::address(
@@ -927,6 +941,7 @@ impl Emitter {
         let xs = match t.kind(ty).clone() {
             TyKind::Tuple(xs) => xs,
             TyKind::Array(x, _) => vec![x],
+            TyKind::Vector(v) => vec![crate::types::scalar(v.lane())],
             _ => return None,
         };
         let protocol = p.tuple_codec_protocol()?;
