@@ -1077,6 +1077,9 @@ fn watch_close_live(g: WatchClose, reader: store.Reader, snap: store.Snapshot, k
     if list.len(key) != 1u64 {
         return false
     }
+    if key[0u64] == 14u8 {
+        fail("injected watched binding fault")
+    }
     if let Ok(None) = store.get(reader, snap, g.h.t, 300u64 + int.widen(key[0u64])) {
         return true
     }
@@ -1154,10 +1157,20 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
     let mut reader = take input
     let mut writer = take output
     let mut outgoing = take encoder
+    if !writer_first {
+        let faulty = wire_client.open(n, address, b"localhost", c, r, entry_keys, Some(b"\x0e"),
+            socket, 5000u64)
+        if let Error(Transport(Protocol(1008u16))) = take faulty {} else {
+            return Error("a fault in live did not refuse the bind")
+        }
+    }
     // Another session commits the revocation.
-    let (take other_in, take other_out, take other_encoder, _, stream, window, _) = result.unwrap(
-        wire_client.open(n, address, b"localhost", c, r, entry_keys, Some(b"\x0d"), socket,
-        5000u64))
+    let another = wire_client.open(n, address, b"localhost", c, r, entry_keys, Some(b"\x0d"),
+        socket, 5000u64)
+    let Ok((take other_in, take other_out, take other_encoder, _, stream, window, _)) =
+        take another else {
+        return Error("a valid bind after the live fault was refused")
+    }
     let mut revoker_reader = take other_in
     let mut revoker = take other_out
     let mut revoking = take other_encoder
@@ -1208,9 +1221,8 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
     Ok(())
 }
 
-/// bug: a watched wire whose bind reader denies its key closes with 4401, the code of an
-/// expired credential, and its Place is told AuthExpired.
-/// oracle: RUNNER-SPEC §3 "Fail closed": a denied probe closes 4402 with cause Revoked.
+/// A fault refuses the offending bind. A different credential still binds and can revoke
+/// an existing key. The revoked key closes with 4402.
 @test
 fn watched_wire_closes_on_revocation(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net,
     trace_sink: Telemetry) -> Result[(), String] waits {

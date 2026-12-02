@@ -1,5 +1,7 @@
 # Hirsel decisions
 
+- **2026-12-02, lane 30134.** Restart the watched bind reader after a failed `live` call and validate each subsequent probe against the latest committed Store snapshot. Reversible by reverting the worker and its budget accounting.
+
 ## 2026-11-30 AWFY cap after the 3890 cuts
 
 - **11-30 05:52Z (S&R, lane 3890).** Main grew to 524,832 B at e7ee613d (parallel landings after 3882's fixed base: 7b0371a7 cause slab +784, 3886's 0e883714 port teardown about +9 KB). Lane 3890 landed four cuts: 19f9cc5d −1,424, bb37283a −464, 09ad7d12 −7,336, c93e7f63 −888, for −10,112 B, to 514,720 B.

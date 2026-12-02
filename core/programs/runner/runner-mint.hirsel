@@ -113,8 +113,9 @@ fn bind_reader_bytes[G: send](supplied: Option[Wire[G]]) -> Result[u64, Capacity
     let Watched(_, _) = w.bind else {
         return Ok(0u64)
     }
-    let Some(running) = charge.task(bytes[()], w.bind_bytes) else {
-        return Error(Capacity(requested: w.bind_bytes, available: 0u64))
+    let total = bind_supervisor_bytes(w.bind_bytes)?
+    let Some(running) = charge.task(bytes[()], total) else {
+        return Error(Capacity(requested: total, available: 0u64))
     }
     add_place_bytes(running, option.unwrap(charge.channel(bytes[std.stream_watch.Probe],
         BIND_PROBE_QUEUE)))
@@ -150,7 +151,37 @@ type BindReader[G: send]: send {
     inbox: Receiver[std.stream_watch.Probe],
 }
 
-fn serve_bind_reader[G: send](take job: BindReader[G]) -> () waits {
+// A failed check drops its probe and cached mint. The finalizer hands the Store
+// reader, follow handle and probe inbox back to the supervising task.
+resource type BindReaderLease[G: send]: send {
+    job: Option[BindReader[G]],
+    returned: Sender[BindReader[G]],
+} drop(lease) {
+    if let Some(take job) = replace(mut lease.job, None) {
+        let _ = channel.try_send(lease.returned, take job)
+    }
+}
+
+// G occurs only in a sender and a StaticFn, so their sizes are independent of G.
+fn bind_worker_bytes(allowance: u64) -> Result[u64, Capacity] {
+    let fields = bytes[(Option[BindReader[()]], Sender[BindReader[()]])]
+    add_place_bytes(allowance, option.unwrap(charge.block(fields, 0u64)))
+}
+
+fn bind_supervisor_bytes(allowance: u64) -> Result[u64, Capacity] {
+    let worker_bytes = bind_worker_bytes(allowance)?
+    let Some(charged) = charge.task(bytes[()], worker_bytes) else {
+        return Error(Capacity(requested: worker_bytes, available: 0u64))
+    }
+    add_place_bytes(charged, option.unwrap(charge.channel(bytes[BindReader[()]], 1u64)))
+}
+
+fn serve_bind_reader[G: send](take seed: (BindReader[G], Sender[BindReader[G]])) -> () waits {
+    let (take owned, take returned) = take seed
+    let lease = result.unwrap(BindReaderLease(job: Some(take owned), returned: take returned))
+    let Some(job) = view lease.job else {
+        fail("missing bind reader state")
+    }
     let mut grant: Option[G] = None
     while let Ok(take probe) = channel.receive(job.inbox) {
         if none(grant) {
@@ -158,8 +189,8 @@ fn serve_bind_reader[G: send](take job: BindReader[G]) -> () waits {
                 grant = Some(take made)
             }
         }
-        // No G, an exhausted step bound and a `false` all deny. A fault ends this task, and
-        // every later probe then finds a closed inbox, which denies too.
+        // A fault leaves this probe unanswered. The next worker takes a fresh
+        // committed snapshot for every probe, including those already queued.
         let allowed = match grant {
             Some(g) => {
                 let snap = latest.read(job.head)
@@ -174,6 +205,22 @@ fn serve_bind_reader[G: send](take job: BindReader[G]) -> () waits {
             None => false,
         }
         let _ = channel.try_send(probe.reply, allowed)
+    }
+}
+
+fn supervise_bind_reader[G: send](take seed: (Tasks, u64, BindReader[G])) -> () waits {
+    let (tasks, allowance, take first) = take seed
+    let (returned, jobs): (Sender[BindReader[G]], Receiver[BindReader[G]]) = channel.new(1u64)
+    let mut job = take first
+    let worker_bytes = result.unwrap(bind_worker_bytes(allowance))
+    let run: fn(take (BindReader[G], Sender[BindReader[G]])) -> () waits = serve_bind_reader
+    loop {
+        let child = task.spawn(tasks, bytes worker_bytes, (take job, channel.sender(returned)), run)
+        if let Error(Failed(_)) = task.join(take child) {
+            job = result.unwrap(channel.try_receive(jobs))
+        } else {
+            return
+        }
     }
 }
 
@@ -310,8 +357,10 @@ fn start_read_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks
                 inbox: take inbox) = take watching
             let serving = BindReader(reader: take reader, head: take head, mint: take mint,
                 live: live, steps: steps, inbox: take inbox)
-            let run: fn(take BindReader[G]) -> () waits = serve_bind_reader
-            list.push(mut workers, task.spawn(tasks, bytes allowance, take serving, run))
+            let run: fn(take (Tasks, u64, BindReader[G])) -> () waits = supervise_bind_reader
+            let total = result.unwrap(bind_supervisor_bytes(allowance))
+            list.push(mut workers, task.spawn(tasks, bytes total, (tasks, allowance, take serving),
+                run))
             Some(take to)
         },
         _ => None,
