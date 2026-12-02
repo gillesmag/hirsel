@@ -77,9 +77,6 @@ pub(crate) struct Admission {
     state: PathBuf,
     limits: AdmissionLimits,
     compiler: Compiler,
-    /// The compiler executable whose toolchain registration `assemble` reads; `None` uses
-    /// this process's own executable.
-    executable: Option<PathBuf>,
     /// The compiler identity a green gate names; `None` reads this executable's.
     toolchain: Option<ContentHash>,
     /// Held while a worker writes an assembly record and tells the loop, and while the
@@ -121,7 +118,6 @@ impl Admission {
             state: state.to_owned(),
             limits,
             compiler: own_compiler(),
-            executable: None,
             toolchain: None,
             publish: Mutex::new(()),
         })
@@ -131,13 +127,6 @@ impl Admission {
     #[cfg(test)]
     pub(crate) fn compile_with(mut self, compiler: Compiler) -> Self {
         self.compiler = compiler;
-        self
-    }
-
-    /// This admission, discovering its toolchain installation beside `executable`.
-    #[cfg(test)]
-    pub(crate) fn executable(mut self, executable: PathBuf) -> Self {
-        self.executable = Some(executable);
         self
     }
 
@@ -896,10 +885,7 @@ fn assemble<'a>(
         .map_err(|e| unassembled(&e))?;
     let launch = &publication.recipe().launch;
     let launch_allowance = launch.n_place;
-    let executable = match &ad.executable {
-        Some(path) => path.clone(),
-        None => hirsel_host_tools::compiler_executable().map_err(|e| unassembled(&e))?,
-    };
+    let executable = hirsel_host_tools::compiler_executable().map_err(|e| unassembled(&e))?;
     crate::toolchain::native_target(&launch.target).map_err(Failure::Unassembled)?;
     let installed = crate::toolchain::require_installation(&executable, "launcher assembly", "")
         .map_err(|e| unassembled(&e))?;

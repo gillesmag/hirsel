@@ -439,7 +439,19 @@ fn open_publish_gate_reports_test_child_limits_as_typed() {
 /// typed `Failure::Pack7` naming that import row, and persists no assembly record.
 #[test]
 fn open_publish_assembly_refuses_pack7_violation() {
-    use super::super::stores::Stores;
+    use hirsel_pkg::package_content::{Id, toolchain_supply};
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+
+    struct LauncherProcess(std::process::Child);
+
+    impl Drop for LauncherProcess {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_owned();
     let seed = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -464,16 +476,12 @@ fn open_publish_assembly_refuses_pack7_violation() {
     let exe = prefix.join("hirsel");
     let cache = root.join("cache");
     let run_dir = root.join("run");
-    let compiler: super::super::Compiler = {
-        let (exe, cache, run_dir) = (exe.clone(), cache.clone(), run_dir.clone());
-        Arc::new(move |args: &[String]| {
-            let mut command = Command::new(&exe);
-            command
-                .args(args)
-                .env("XDG_RUNTIME_DIR", &run_dir)
-                .env("XDG_CACHE_HOME", &cache);
-            Ok(command)
-        })
+    let command = || {
+        let mut command = Command::new(&exe);
+        command
+            .env("XDG_RUNTIME_DIR", &run_dir)
+            .env("XDG_CACHE_HOME", &cache);
+        command
     };
     let app = root.join("app");
     fs::create_dir_all(&app).unwrap();
@@ -516,25 +524,34 @@ fn open_publish_assembly_refuses_pack7_violation() {
             "fn serve(_a: Args, _c: Clock, _r: Random) -> Result[(), Exit] {\n",
             "    Ok(())\n",
             "}\n",
-            "pub fn main(_a: Args, c: Clock, _r: Random) -> Result[(), Exit] waits {\n",
-            "    let _ = runner.launch_factory(c, code.describe(place), code.describe(schema), code.describe(serve))?\n",
-            "    Ok(())\n",
+            "pub fn main(a: Args, c: Clock, r: Random) -> Result[(), Exit] {\n",
+            "    let Some(factory) = runner.launch_factory(c, code.describe(place), code.describe(schema), code.describe(serve))? else { return Ok(()) }\n",
+            "    let start = code.callable(factory)\n",
+            "    start(a, c, r)\n",
             "}\n",
         ),
     )
     .unwrap();
-    let state = root.join("state");
-    fs::create_dir_all(&state).unwrap();
-    let output = compiler(&[
-        "lock".into(),
-        ".".into(),
-        "--package-store".into(),
-        state.join("packages").to_string_lossy().into_owned(),
-    ])
-    .unwrap()
-    .current_dir(&app)
-    .output()
+    let state = super::super::private_dir(root.join("state")).unwrap();
+    // The operator approves the fixture's toolchain closure before the tree is submitted.
+    // Resolve the lock offline against the same package store the launcher will use.
+    let (_, supplied) = toolchain_supply(
+        ["runner", "store"]
+            .into_iter()
+            .map(|name| Id {
+                name: name.into(),
+                major: 1,
+            })
+            .collect(),
+    )
     .unwrap();
+    let packages = supplied.into_keys().map(|root| root.0).collect();
+    let output = command()
+        .args(["lock", ".", "--offline", "--package-store"])
+        .arg(state.join("packages"))
+        .current_dir(&app)
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     let tree = Tree {
         package: ".".into(),
@@ -547,69 +564,76 @@ fn open_publish_assembly_refuses_pack7_violation() {
     }
     .encode();
 
-    let stores = Stores::open(
-        hirsel_compiler_id::IDENTITY,
-        &state,
-        Duration::from_secs(86400),
-    )
-    .unwrap();
-    let admission = super::super::Admission::open(
-        hirsel_compiler_id::IDENTITY,
-        &state,
-        stores.records(),
-        super::super::limits(),
-        1 << 20,
-        Default::default(),
-    )
-    .unwrap()
-    .compile_with(compiler)
-    .executable(exe);
-    let launcher = Launcher::new(&state, super::super::Lifecycle::Leader, || Ok(stores)).unwrap();
-    let mut rig = Rig { dir, launcher };
-    rig.launcher.admit_with(admission).unwrap();
-    rig.bind();
-    rig.ask(Request::Admit(
+    let control = state.join("control.sock");
+    let mut launcher = LauncherProcess(
+        command()
+            .args(["launcher", "--set", "host.lifecycle=leader", "--state"])
+            .arg(&state)
+            .arg("--control")
+            .arg(&control)
+            .spawn()
+            .unwrap(),
+    );
+    let end = Instant::now() + Duration::from_secs(240);
+    let mut session = loop {
+        match UnixStream::connect(&control) {
+            Ok(stream) => break stream,
+            Err(error) => {
+                assert!(
+                    launcher.0.try_wait().unwrap().is_none(),
+                    "launcher exited: {error}"
+                );
+                assert!(Instant::now() < end, "launcher control socket: {error}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    session
+        .set_read_timeout(Some(Duration::from_secs(240)))
+        .unwrap();
+    let mut ask = |request| {
+        write_frame(&mut session, &request).unwrap();
+        let mut len = [0; 4];
+        session.read_exact(&mut len).unwrap();
+        let len = u32::from_le_bytes(len) as usize;
+        assert!(len <= MAX_FRAME, "launcher frame exceeded its limit");
+        let mut frame = vec![0; len];
+        session.read_exact(&mut frame).unwrap();
+        Event::decode(&frame).unwrap()
+    };
+    assert_eq!(
+        ask(Request::Bind(group(), "127.0.0.1:0".into())),
+        Event::Bound(group())
+    );
+    let admitted = ask(Request::Admit(
         group(),
         attempt(1),
         Input::Source(tree, false),
-        Approvals::default(),
+        Approvals {
+            packages,
+            ..Approvals::default()
+        },
         super::super::admit::fixture_deadline_ms(),
     ));
-    let wait = |rig: &mut Rig<Stores>| {
-        let end = Instant::now() + Duration::from_secs(240);
-        let mut seen = Vec::new();
-        while !seen.iter().any(|e| {
-            matches!(
-                e,
-                Event::Admitted(..) | Event::Assembled(..) | Event::AdmissionFailed(..)
-            )
-        }) {
-            assert!(Instant::now() < end, "timed out with {seen:?}");
-            rig.launcher.turn(Duration::from_millis(50)).unwrap();
-            seen.extend(rig.launcher.take_events());
-        }
-        seen
-    };
-    let admitted = wait(&mut rig);
     assert!(
-        matches!(admitted.as_slice(), [Event::Admitted(a, ..)] if *a == attempt(1)),
+        matches!(&admitted, Event::Admitted(a, ..) if *a == attempt(1)),
         "PACK-7 fixture did not admit: {admitted:?}"
     );
-    rig.ask(Request::Assemble(attempt(1)));
-    let assembled = wait(&mut rig);
-    let expected_row = hirsel_mod::row("hirsel_core_secret_right").unwrap();
+    let assembled = ask(Request::Assemble(attempt(1)));
+    let expected_symbol = "hirsel_core_ingress_right";
+    let expected_row = hirsel_mod::row(expected_symbol).unwrap();
     assert!(
         matches!(
-            assembled.as_slice(),
-            [Event::AdmissionFailed(
+            &assembled,
+            Event::AdmissionFailed(
                 a,
                 Failure::Pack7 { row, symbol, class }
-            )] if *a == attempt(1)
+            ) if *a == attempt(1)
                 && *row == expected_row
-                && symbol == "hirsel_core_secret_right"
+                && symbol == expected_symbol
                 && class == "launch"
         ),
-        "assembly violating PACK-7 did not refuse with row {expected_row} (hirsel_core_secret_right): {assembled:?}"
+        "assembly violating PACK-7 did not refuse with row {expected_row} ({expected_symbol}): {assembled:?}"
     );
     for dir in ["images", "assemblies"] {
         assert!(
