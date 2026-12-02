@@ -4,7 +4,11 @@ mod posted;
 pub(crate) use posted::Extension;
 pub mod quiescence;
 use quiescence::RunView;
-use std::sync::{Arc, Mutex, atomic::Ordering};
+use std::collections::HashMap;
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicU32, AtomicU64, Ordering},
+};
 
 /// Readiness tokens from `hirsel_core_ready`, which may run on any thread.
 pub struct SchedulerWake {
@@ -23,6 +27,8 @@ pub struct SchedulerWake {
     /// The kind of dispatch its Unit's claim owner left (units_directory.rs).
     /// Only that owner reads or writes it, so it is not a checked atomic.
     pub(crate) dispatch: std::sync::atomic::AtomicU8,
+    /// One-based waiter routing slot while registered in `WAITERS`, or 0.
+    slot: AtomicU32,
     /// Null until a provider token, an outside job, a thread waiter or its
     /// Unit opens it. Replaced only under this port's Place lock (posted.rs).
     /// Its low bits name the kind of the allocation this wake's port begins.
@@ -108,10 +114,16 @@ impl SchedulerWake {
             phase: crate::unit::atomics::AtomicU8::new(0),
             inside: crate::unit::atomics::AtomicBool::new(false),
             dispatch: std::sync::atomic::AtomicU8::new(0),
+            slot: AtomicU32::new(0),
             queue: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
             unit: std::sync::atomic::AtomicU64::new(crate::unit::UnitKey::NONE.0),
             run: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
         }
+    }
+
+    #[inline]
+    pub(crate) fn slot_id(&self) -> u32 {
+        self.slot.load(Ordering::Acquire)
     }
 
     fn bind(&self, kind: u8, unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) {
@@ -224,15 +236,131 @@ impl SchedulerWake {
         self.take(token)
     }
 }
-/// Every live waiter: each run's scheduler, and a scheduler-less operation
-/// while it waits. A token is unique in the process, so a ready reaches every
-/// waiter and only the one holding that operation acts on it.
-struct Registration {
-    // Used only as an identity while the waiter is registered.
-    execution: Option<usize>,
-    waiter: Readies,
+/// Token layout (64 bits):
+/// - Bit 63:      `CHANNEL_TOKEN_TAG` (0 for provider tokens, 1 for channel deadlines)
+/// - Bits 43..63: one-based waiter routing slot (20 bits, up to 1,048,575 live waiters)
+/// - Bits 0..43:  monotonic global sequence (43 bits, 1..=(1<<43)-1)
+const SEQ_BITS: u32 = 43;
+const SEQ_MASK: u64 = (1u64 << SEQ_BITS) - 1;
+const SLOT_BITS: u32 = 20;
+const MAX_SLOT_ID: u32 = (1u32 << SLOT_BITS) - 1;
+const _: () = assert!(SEQ_BITS + SLOT_BITS == 63);
+const _: () = assert!((1u64 << (SEQ_BITS + SLOT_BITS)) == arms::CHANNEL_TOKEN_TAG);
+
+static TOKENS: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_token_seq() -> u64 {
+    let seq = TOKENS.fetch_add(1, Ordering::AcqRel);
+    if seq > SEQ_MASK {
+        crate::run_stop::stop_static(b"HostHandles");
+    }
+    seq
 }
-static WAITERS: Mutex<Vec<Registration>> = Mutex::new(Vec::new());
+
+/// Issue a provider operation token that routes `hirsel_core_ready(token)`
+/// directly to `waiter` in O(1) without touching the global waiter registry.
+#[inline]
+pub fn operation_token_for(waiter: &Readies) -> u64 {
+    let slot_id = waiter.slot_id();
+    let seq = next_token_seq();
+    (u64::from(slot_id) << SEQ_BITS) | seq
+}
+
+const CHUNK_SIZE: usize = 64;
+const CHUNKS_PER_GROUP: usize = 128;
+const MAX_GROUPS: usize = 128;
+const _: () = assert!(CHUNK_SIZE * CHUNKS_PER_GROUP * MAX_GROUPS >= MAX_SLOT_ID as usize);
+
+struct SlotEntry {
+    waiter: Option<Readies>,
+    /// Minimum `TOKENS` sequence valid for the current occupant of this slot.
+    /// Any token from a prior occupant was issued before its unregister and has
+    /// `seq < min_seq`, so a stale ready after slot reuse is dropped in O(1).
+    min_seq: u64,
+}
+
+impl SlotEntry {
+    const EMPTY: Self = Self {
+        waiter: None,
+        min_seq: 0,
+    };
+}
+
+struct WaiterChunk(Mutex<[SlotEntry; CHUNK_SIZE]>);
+
+impl WaiterChunk {
+    fn new() -> Box<Self> {
+        Box::new(Self(Mutex::new([SlotEntry::EMPTY; CHUNK_SIZE])))
+    }
+}
+
+type ChunkGroup = [OnceLock<Box<WaiterChunk>>; CHUNKS_PER_GROUP];
+
+/// Lock-free O(1) waiter lookup table indexed by `slot_idx = slot_id - 1`.
+static WAITERS: [OnceLock<Box<ChunkGroup>>; MAX_GROUPS] = [const { OnceLock::new() }; MAX_GROUPS];
+
+#[inline]
+fn chunk_coords(slot_idx: usize) -> (usize, usize, usize) {
+    let chunk = slot_idx / CHUNK_SIZE;
+    let group = chunk / CHUNKS_PER_GROUP;
+    (group, chunk % CHUNKS_PER_GROUP, slot_idx % CHUNK_SIZE)
+}
+
+#[inline]
+fn get_chunk(slot_idx: usize) -> Option<(&'static WaiterChunk, usize)> {
+    let (group, chunk, offset) = chunk_coords(slot_idx);
+    let chunks = WAITERS.get(group)?.get()?;
+    Some((chunks[chunk].get()?.as_ref(), offset))
+}
+
+fn get_or_init_chunk(slot_idx: usize) -> (&'static WaiterChunk, usize) {
+    let (group, chunk, offset) = chunk_coords(slot_idx);
+    let chunks = WAITERS[group].get_or_init(|| Box::new([const { OnceLock::new() }; CHUNKS_PER_GROUP]));
+    let chunk = chunks[chunk].get_or_init(WaiterChunk::new);
+    (chunk.as_ref(), offset)
+}
+
+#[derive(Clone, Copy, Default)]
+struct SlotMeta {
+    execution: Option<usize>,
+    exec_pos: usize,
+    view: Option<usize>,
+    view_pos: usize,
+}
+
+#[derive(Default)]
+struct Registry {
+    next: u32,
+    free: Vec<u32>,
+    meta: Vec<SlotMeta>,
+    by_execution: HashMap<usize, Vec<u32>>,
+    by_view: HashMap<usize, Vec<u32>>,
+}
+
+static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+
+fn registry() -> &'static Mutex<Registry> {
+    REGISTRY.get_or_init(|| Mutex::new(Registry::default()))
+}
+
+fn remove_index_entry(
+    map: &mut HashMap<usize, Vec<u32>>,
+    meta: &mut [SlotMeta],
+    key: usize,
+    pos: usize,
+    set_pos: impl Fn(&mut SlotMeta, usize),
+) {
+    if let Some(list) = map.get_mut(&key) {
+        list.swap_remove(pos);
+        if let Some(&moved) = list.get(pos) {
+            set_pos(&mut meta[moved as usize], pos);
+        }
+        if list.is_empty() {
+            map.remove(&key);
+        }
+    }
+}
+
 pub struct Registered(Readies);
 impl Registered {
     pub fn waiter(&self) -> &Readies {
@@ -281,30 +409,101 @@ impl Drop for Registered {
         unregister(&self.0);
     }
 }
+
 pub fn register(waiter: &Readies) {
-    WAITERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(Registration {
-            execution: crate::run_stop::current_end().map(|end| std::ptr::from_ref(end).addr()),
-            waiter: waiter.clone(),
-        });
+    debug_assert_eq!(waiter.slot.load(Ordering::Relaxed), 0);
+    let execution = crate::run_stop::current_end().map(|end| std::ptr::from_ref(end).addr());
+    let view = waiter.run_view().map(RunView::tag);
+
+    let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+    let slot_idx = if let Some(reused) = reg.free.pop() {
+        reused
+    } else {
+        if reg.next >= MAX_SLOT_ID {
+            drop(reg);
+            crate::run_stop::stop_static(b"HostHandles");
+        }
+        let id = reg.next;
+        reg.next += 1;
+        reg.meta.push(SlotMeta::default());
+        id
+    };
+
+    let exec_pos = if let Some(exec_key) = execution {
+        let list = reg.by_execution.entry(exec_key).or_default();
+        let pos = list.len();
+        list.push(slot_idx);
+        pos
+    } else {
+        0
+    };
+    let view_pos = if let Some(view_key) = view {
+        let list = reg.by_view.entry(view_key).or_default();
+        let pos = list.len();
+        list.push(slot_idx);
+        pos
+    } else {
+        0
+    };
+    reg.meta[slot_idx as usize] = SlotMeta {
+        execution,
+        exec_pos,
+        view,
+        view_pos,
+    };
+
+    let (chunk, offset) = get_or_init_chunk(slot_idx as usize);
+    {
+        let mut entries = chunk.0.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = &mut entries[offset];
+        debug_assert!(entry.waiter.is_none());
+        entry.min_seq = TOKENS.load(Ordering::Acquire);
+        entry.waiter = Some(waiter.clone());
+    }
+    waiter.slot.store(slot_idx + 1, Ordering::Release);
 }
+
 pub fn unregister(waiter: &Readies) {
     unregister_port(&waiter.0);
 }
 
 /// A port holds at most one registration: each register pairs with one
-/// unregister. Its pin drops after the lock.
+/// unregister. O(1) removal; its pin drops after all locks release.
 #[inline(never)]
 fn unregister_port(port: &crate::unit::ledger::Port) {
-    let mut waiters = WAITERS.lock().unwrap_or_else(|e| e.into_inner());
-    let removed = waiters
-        .iter()
-        .position(|r| std::ptr::eq(&*r.waiter.0, port))
-        .map(|index| waiters.swap_remove(index));
-    debug_assert!(!waiters.iter().any(|r| std::ptr::eq(&*r.waiter.0, port)));
-    drop(waiters);
+    let slot_id = port.scheduler().slot.swap(0, Ordering::AcqRel);
+    if slot_id == 0 {
+        return;
+    }
+    let slot_idx = slot_id - 1;
+    let removed = {
+        let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        let meta = reg.meta[slot_idx as usize];
+        reg.meta[slot_idx as usize] = SlotMeta::default();
+        let Registry {
+            meta: metas,
+            by_execution,
+            by_view,
+            free,
+            ..
+        } = &mut *reg;
+        if let Some(exec_key) = meta.execution {
+            remove_index_entry(by_execution, metas, exec_key, meta.exec_pos, |m, p| {
+                m.exec_pos = p
+            });
+        }
+        if let Some(view_key) = meta.view {
+            remove_index_entry(by_view, metas, view_key, meta.view_pos, |m, p| {
+                m.view_pos = p
+            });
+        }
+        let removed = get_chunk(slot_idx as usize).and_then(|(chunk, offset)| {
+            let mut entries = chunk.0.lock().unwrap_or_else(|e| e.into_inner());
+            entries[offset].waiter.take()
+        });
+        free.push(slot_idx);
+        removed
+    };
     drop(removed);
 }
 impl SchedulerWake {
@@ -328,6 +527,19 @@ impl Drop for SchedulerWake {
     }
 }
 
+fn collect_waiters(slots: &[u32]) -> Vec<Readies> {
+    let mut out = Vec::with_capacity(slots.len());
+    for &slot_idx in slots {
+        if let Some((chunk, offset)) = get_chunk(slot_idx as usize) {
+            let entries = chunk.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(waiter) = entries[offset].waiter.clone() {
+                out.push(waiter);
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn wake_execution(end: &crate::run_stop::RunEnd) {
     for_execution(end, |waiter| waiter.notify());
 }
@@ -338,10 +550,33 @@ pub fn ready_execution(end: &crate::run_stop::RunEnd, token: u64) {
 }
 
 fn for_execution(end: &crate::run_stop::RunEnd, visit: impl Fn(&Readies)) {
-    let key = Some(std::ptr::from_ref(end).addr());
-    let waiters = WAITERS.lock().unwrap_or_else(|e| e.into_inner());
-    for registration in waiters.iter().filter(|r| r.execution == key) {
-        visit(&registration.waiter);
+    let key = std::ptr::from_ref(end).addr();
+    let waiters = {
+        let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.by_execution
+            .get(&key)
+            .map(|slots| collect_waiters(slots))
+            .unwrap_or_default()
+    };
+    for waiter in waiters {
+        visit(&waiter);
+    }
+}
+
+/// Wake every registered waiter of `view` when the last active member leaves
+/// while the rest are quiet, so the last to quiet again decides (token 0 is no
+/// operation's).
+pub(super) fn wake_run_view(view: &RunView) {
+    let key = view.tag();
+    let waiters = {
+        let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.by_view
+            .get(&key)
+            .map(|slots| collect_waiters(slots))
+            .unwrap_or_default()
+    };
+    for waiter in waiters {
+        waiter.push(0);
     }
 }
 
@@ -355,7 +590,27 @@ fn for_execution(end: &crate::run_stop::RunEnd, visit: impl Fn(&Readies)) {
 /// in I, so `resume` follows it. `resume` may answer Pending again.
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_ready(token: u64) {
-    for waiter in WAITERS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-        waiter.waiter.push(token);
+    if token & arms::CHANNEL_TOKEN_TAG != 0 {
+        return;
+    }
+    let slot_id = (token >> SEQ_BITS) as usize;
+    let seq = token & SEQ_MASK;
+    if slot_id == 0 || seq == 0 {
+        return;
+    }
+    let Some((chunk, offset)) = get_chunk(slot_id - 1) else {
+        return;
+    };
+    let waiter = {
+        let entries = chunk.0.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = &entries[offset];
+        if seq >= entry.min_seq {
+            entry.waiter.clone()
+        } else {
+            None
+        }
+    };
+    if let Some(waiter) = waiter {
+        waiter.push(token);
     }
 }

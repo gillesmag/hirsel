@@ -81,7 +81,7 @@ impl RunView {
         // The last active member leaves while the rest are quiet: wake them
         // all, so the last to quiet again decides (token 0 is no operation's).
         if self.active.fetch_sub(1, SeqCst) == 1 {
-            super::hirsel_core_ready(0);
+            super::wake_run_view(self);
         }
     }
 }

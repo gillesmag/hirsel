@@ -28,8 +28,6 @@ pub enum OperationState {
 }
 /// Where an operation that does not finish at once leaves the fast path.
 pub enum Start {
-    /// No scheduler: the thread waits itself (`alone`).
-    Alone,
     /// Its first `wait` answered Until or Park (Some), or, test-only, the
     /// scheduler is to make that call (None).
     Entry(Option<crate::provider::Wait>),
@@ -79,7 +77,6 @@ impl Operation {
             }
             // SAFETY: forwarded.
             Start::Issued(step) => unsafe { self.advance(Some(step)) },
-            Start::Alone => unreachable!("an operation alone never parks"),
         }
     }
     /// One step of a parked operation, from `step` or, with none, from the

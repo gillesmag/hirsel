@@ -991,14 +991,8 @@ fn cancel_takes_effect(context: &Context, requested: &AtomicBool) -> bool {
     requested.load(Ordering::Acquire) && context.finalizing == 0 && context.cancel_shield == 0
 }
 
-static TOKENS: AtomicU64 = AtomicU64::new(1);
-
 pub fn operation_token() -> u64 {
-    let token = TOKENS.fetch_add(1, Ordering::Relaxed);
-    if token >= CHANNEL_TOKEN_TAG {
-        crate::run_stop::stop_static(b"HostHandles");
-    }
-    token
+    crate::readiness::next_token_seq()
 }
 /// A scheduler-less wait belongs to its Unit, or to this thread when tied.
 pub(crate) struct Alone {
@@ -1196,13 +1190,16 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
     issued: Option<&mut Option<crate::provider::Outcome>>,
 ) -> Option<crate::provider::Outcome> {
     let provider = ProviderPort::borrow(provider);
-    let token = operation_token();
-    if token == u64::MAX {
-        crate::run_stop::stop_static(b"HostHandles");
-    }
     let task = crate::tasks::current_task();
     // SAFETY: provider contract; request pinned by the caller through delivery.
     unsafe {
+        // A scheduler-less wait registers its thread's waiter first, so the
+        // token names its owner and a ready from inside `wait` or `issue` lands.
+        let alone_wait = task.is_null().then(AloneWait::enter);
+        let token = crate::readiness::operation_token_for(match &alone_wait {
+            Some(registration) => &registration.0,
+            None => &(*(*task).run).readies,
+        });
         #[cfg(feature = "prof")]
         {
             let [unit, id] = prof_key(task);
@@ -1218,19 +1215,9 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
                 &[],
             );
         }
-        if task.is_null() {
-            return provider_outcome_opt!(
-                token,
-                Some(slow(
-                    context,
-                    task,
-                    provider,
-                    request,
-                    token,
-                    Start::Alone,
-                    issued,
-                ))
-            );
+        if let Some(registration) = alone_wait {
+            let alone = slow_alone(context, provider, request, token, registration, issued);
+            return provider_outcome_opt!(token, Some(alone));
         }
         #[cfg(feature = "unit-check")]
         if SCHEDULER_ENTRY.get() {
@@ -1340,8 +1327,24 @@ pub fn own_callbacks(identical: bool) -> bool {
     #[cfg(not(feature = "unit-check"))]
     identical
 }
-/// An operation that does not finish at once: it parks, or has no scheduler.
-/// The provider is copied before the first park.
+#[cold]
+#[inline(never)]
+unsafe fn slow_alone(
+    context: *mut Context,
+    provider: &ProviderPort,
+    request: *mut crate::provider::Request,
+    token: u64,
+    registration: AloneWait,
+    issued: Option<&mut Option<crate::provider::Outcome>>,
+) -> crate::provider::Outcome {
+    let provider = *provider;
+    // SAFETY: forwarded.
+    unsafe {
+        let outcome = alone(context, &provider, request, token, registration);
+        delivered(context, &provider, request, token, outcome, issued)
+    }
+}
+/// An operation that parks. The provider is copied before the first park.
 #[cold]
 #[inline(never)]
 unsafe fn slow(
@@ -1356,10 +1359,7 @@ unsafe fn slow(
     let provider = *provider;
     // SAFETY: forwarded.
     unsafe {
-        let outcome = match start {
-            Start::Alone => alone(context, &provider, request, token),
-            start => parked(task, &provider, request, token, start),
-        };
+        let outcome = parked(task, &provider, request, token, start);
         delivered(context, &provider, request, token, outcome, issued)
     }
 }
@@ -1576,12 +1576,12 @@ unsafe fn alone(
     provider: &ProviderPort,
     request: *mut crate::provider::Request,
     token: u64,
+    registration: AloneWait,
 ) -> Option<crate::provider::Outcome> {
     let p = provider;
-    // This thread's waiter is registered before the first callback, so a ready
+    // This thread's waiter was registered before issuing `token`, so a ready
     // from inside `wait` or `issue` is not lost. The token is fresh, so the
     // stale tokens cleared here are other operations'.
-    let registration = AloneWait::enter();
     let readies = registration.0.clone();
     struct AloneNet(Readies);
     impl Drop for AloneNet {

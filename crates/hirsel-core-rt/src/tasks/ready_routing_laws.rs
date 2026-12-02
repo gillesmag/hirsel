@@ -358,3 +358,184 @@ fn captured_waits_across_rearm_and_reuse(run: &mut Scheduler, tasks: &mut [Box<T
         }
     });
 }
+
+/// S05-F1 law: `hirsel_core_ready(token)` routes through `WAITERS` to its single
+/// owner without waking sibling registered waiters, unknown tokens wake none,
+/// and a stale token after unregister + slot reuse wakes none.
+#[test]
+fn ready_through_waiters_wakes_only_owner_at_scale() {
+    use hirsel_rt_kernel::causes;
+    use hirsel_rt_kernel::readiness::{Registered, hirsel_core_ready};
+    use hirsel_rt_kernel::tasks::root_run::{RootBindings, RootRun, RunSpill, Turn};
+    use hirsel_rt_kernel::unit::UnitKey;
+    use std::cell::UnsafeCell;
+
+    const SIBLINGS: usize = 256;
+
+    struct Probe {
+        owner: Readies,
+        siblings: Vec<Registered>,
+        issued_token: u64,
+        owner_woke: usize,
+        sibling_wakes: usize,
+        resumes: usize,
+        delivers: usize,
+    }
+
+    unsafe extern "C" fn probe_wait(_: *mut u8, _: *mut Request, _: u64) -> Wait {
+        Wait::default()
+    }
+
+    unsafe extern "C" fn probe_issue(state: *mut u8, _: *mut Request, token: u64) -> Step {
+        // SAFETY: the test pins Probe for the entire RootRun turn.
+        let probe = unsafe { &mut *state.cast::<Probe>() };
+        probe.issued_token = token;
+        assert!(!probe.owner.tokens_pending());
+        assert_eq!(
+            probe
+                .siblings
+                .iter()
+                .filter(|s| s.waiter().tokens_pending())
+                .count(),
+            0
+        );
+        hirsel_core_ready(token);
+        probe.owner_woke = usize::from(probe.owner.tokens_pending());
+        probe.sibling_wakes = probe
+            .siblings
+            .iter()
+            .filter(|s| s.waiter().tokens_pending())
+            .count();
+        Step {
+            kind: STEP_PENDING,
+            ..Step::default()
+        }
+    }
+
+    unsafe extern "C" fn probe_resume(state: *mut u8, _: *mut Request, _: u64) -> Step {
+        // SAFETY: as probe_issue.
+        let probe = unsafe { &mut *state.cast::<Probe>() };
+        probe.resumes += 1;
+        Step {
+            kind: STEP_DONE,
+            outcome: Outcome {
+                value: 42,
+                ..Outcome::default()
+            },
+            ..Step::default()
+        }
+    }
+
+    unsafe extern "C" fn probe_deliver(
+        state: *mut u8,
+        _: *mut Request,
+        outcome: Outcome,
+    ) -> Outcome {
+        // SAFETY: as probe_issue.
+        let probe = unsafe { &mut *state.cast::<Probe>() };
+        probe.delivers += 1;
+        outcome
+    }
+
+    unsafe extern "C" fn guest(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+        // SAFETY: RootHomes pins the pointer to Probe through this turn.
+        unsafe {
+            let probe_ptr = input.cast::<*mut Probe>().read();
+            let provider = Provider {
+                state: probe_ptr.cast(),
+                wait: probe_wait,
+                issue: probe_issue,
+                resume: probe_resume,
+                abort,
+                deliver: probe_deliver,
+            };
+            let mut req = Request {
+                operation: hirsel_core_ids::host_op::READ,
+                mode: 0,
+                handle: 0,
+                path: ptr::null(),
+                path_len: 0,
+                buffer: Buffer {
+                    data: ptr::null_mut(),
+                    len: 0,
+                    capacity: 0,
+                },
+                site: 1,
+            };
+            let out = hirsel_core_host(context, &provider, &mut req);
+            assert_eq!((out.status, out.value), (0, 42));
+        }
+        0
+    }
+
+    let siblings: Vec<Registered> = (0..SIBLINGS)
+        .map(|_| Registered::new(Readies::for_unit(UnitKey::NONE)))
+        .collect();
+
+    let mut context = context::new(1 << 20);
+    causes::task_start(&mut context).unwrap();
+    let homes = RootHomes::new(size_of::<*mut Probe>(), 0).unwrap();
+    let directory = std::pin::pin!(StandaloneDirectory::default());
+    let spill = UnsafeCell::new(RunSpill::default());
+
+    let (mut probe, issued_token) = unsafe {
+        let mut bindings = RootBindings::new(DirectoryRef::standalone(directory.as_ref()), None);
+        let (mut run, registration, first) = RootRun::begin(
+            &mut bindings,
+            &mut context,
+            guest,
+            SchedulerProvider::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let owner = registration.waiter().clone();
+        let mut probe = Probe {
+            owner: owner.clone(),
+            siblings,
+            issued_token: 0,
+            owner_woke: 0,
+            sibling_wakes: 0,
+            resumes: 0,
+            delivers: 0,
+        };
+        homes.input().cast::<*mut Probe>().write(&raw mut probe);
+        let Turn::Done(result) =
+            run.turn::<false>(&spill, &mut context, &homes, &mut bindings, Some(first), owner)
+        else {
+            panic!("non-vacating run parked");
+        };
+        assert_eq!(result.unwrap(), 0);
+        drop(registration);
+        let token = probe.issued_token;
+        (probe, token)
+    };
+
+    assert_eq!(probe.resumes, 1);
+    assert_eq!(probe.delivers, 1);
+    assert_eq!(probe.owner_woke, 1, "owner did not receive its ready");
+    assert_eq!(
+        probe.sibling_wakes, 0,
+        "hirsel_core_ready broadcast woke {} of {} sibling waiters",
+        probe.sibling_wakes, SIBLINGS
+    );
+    assert_eq!(probe.owner_woke + probe.sibling_wakes, 1);
+
+    // Unknown tokens and a stale token after unregister + slot reuse wake no one.
+    let replacement = Registered::new(Readies::for_unit(UnitKey::NONE));
+    for token in [0, u64::MAX - 1, issued_token] {
+        hirsel_core_ready(token);
+    }
+    assert!(
+        !replacement.waiter().tokens_pending(),
+        "stale or unknown token woke replacement waiter"
+    );
+    let extra_wakes = probe
+        .siblings
+        .iter()
+        .filter(|s| s.waiter().tokens_pending())
+        .count();
+    assert_eq!(extra_wakes, 0, "stale or unknown token woke sibling waiters");
+    // Unregister remaining waiters cleanly.
+    probe.siblings.clear();
+    drop(replacement);
+}
