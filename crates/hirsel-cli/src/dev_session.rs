@@ -5,13 +5,13 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::{SocketAddr, TcpStream},
-    sync::{Arc, Mutex, mpsc::TryRecvError},
+    sync::{Arc, Mutex, Weak, mpsc::TryRecvError},
     time::Duration,
 };
 
 use super::{
-    Error, STOP,
-    transport::{Incoming, Request, Socket, Upgrade},
+    Error, stopped,
+    transport::{Bell, Incoming, Request, Socket, Upgrade},
 };
 
 pub(super) enum Release {
@@ -19,7 +19,35 @@ pub(super) enum Release {
     Plain,
 }
 
-pub(super) type Current = Arc<Mutex<Option<Arc<Release>>>>;
+pub(super) type Current = Arc<Mutex<Releases>>;
+
+#[derive(Default)]
+pub(super) struct Releases {
+    active: Option<Arc<Release>>,
+    sessions: Vec<Weak<Bell>>,
+}
+
+impl Releases {
+    fn watch(&mut self, bell: &Arc<Bell>) {
+        self.sessions.retain(|session| session.strong_count() > 0);
+        self.sessions.push(Arc::downgrade(bell));
+    }
+
+    pub(super) fn publish(&mut self, release: Option<Release>) {
+        self.active = release.map(Arc::new);
+        self.wake_sessions();
+    }
+
+    pub(super) fn wake_sessions(&mut self) {
+        self.sessions.retain(|session| {
+            let Some(bell) = session.upgrade() else {
+                return false;
+            };
+            bell.ring();
+            true
+        });
+    }
+}
 
 /// One dev edge route: requests under `prefix` reach this member's backend.
 pub(super) struct Route {
@@ -46,7 +74,10 @@ fn route<'a>(routes: &'a [Route], target: &[u8]) -> Option<&'a Route> {
 }
 
 fn plain(current: &Current) -> bool {
-    matches!(current.lock().unwrap().as_deref(), Some(Release::Plain))
+    matches!(
+        current.lock().unwrap().active.as_deref(),
+        Some(Release::Plain)
+    )
 }
 
 #[derive(Default)]
@@ -323,7 +354,7 @@ fn serve_request(
     current: Current,
     codec: Arc<Schema>,
 ) -> Result<(), Error> {
-    let mut observed = current.lock().unwrap().clone();
+    let mut observed = current.lock().unwrap().active.clone();
     if let Some(head_only) = incoming.manifest_request() {
         return incoming.serve_manifest(
             head_only,
@@ -343,23 +374,29 @@ fn serve_request(
     else {
         return Ok(());
     };
+    current.lock().unwrap().watch(&bell);
     let mut session = Session::default();
     let mut upstream = Some(upstream);
-    while !STOP.load(std::sync::atomic::Ordering::Relaxed) {
-        let release = current.lock().unwrap().clone();
+    loop {
+        let release = {
+            // The proxy holds this lock when it wakes sessions after setting STOP.
+            let current = current.lock().unwrap();
+            if stopped() {
+                return Ok(());
+            }
+            current.active.clone()
+        };
         // A restarted image has the same digest and a new serving process.
         if observed.as_ref().map(Arc::as_ptr) != release.as_ref().map(Arc::as_ptr) {
             drop(upstream.take());
             session.interrupted(&codec, &client)?;
             observed = release;
             if let Some(Release::Place(describe)) = observed.as_deref() {
-                let installed = Socket::open(backend, &request, bell.clone())?;
+                let installed = Socket::open(backend, &request, Arc::clone(&bell))?;
                 session.rejoin(&codec, &installed, &client, describe)?;
                 upstream = Some(installed);
             }
         }
-        // A message that arrives after this rings the bell after it.
-        wait.clear();
         let mut idle = true;
         if let Some(connected) = &upstream {
             let message = connected.incoming.try_recv();
@@ -384,10 +421,8 @@ fn serve_request(
             Ok(Incoming::Close(_)) | Err(TryRecvError::Disconnected) => return Ok(()),
             Err(TryRecvError::Empty) => {}
         }
-        // The timeout only bounds how late STOP and a new release are seen.
         if idle {
-            wait.ring(Duration::from_millis(50));
+            wait.recv()?;
         }
     }
-    Ok(())
 }

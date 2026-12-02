@@ -1,10 +1,13 @@
-use super::{Dev, File, PackageLaw, Path, fs};
+use super::{Dev, File, PUBLIC, PackageLaw, Path, fs};
+use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     process::Command,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
+
+const LINK: &str = "hirsel dev listen service=link address=";
 
 fn checked(command: &mut Command) {
     eprintln!("{command:?} started");
@@ -59,7 +62,7 @@ pub(super) fn platform_host() -> std::path::PathBuf {
         .unwrap()
 }
 
-fn websocket_upgrade(address: &str, host: &str, origin: &str) -> String {
+fn websocket_upgrade(address: &str, host: &str, origin: &str) -> (String, BufReader<TcpStream>) {
     let mut client = TcpStream::connect(address).unwrap();
     client
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -74,7 +77,7 @@ fn websocket_upgrade(address: &str, host: &str, origin: &str) -> String {
     loop {
         let start = response.len();
         if client.read_line(&mut response).unwrap() == 0 || &response[start..] == "\r\n" {
-            return response;
+            return (response, client);
         }
     }
 }
@@ -160,14 +163,12 @@ fn generated_place_builds_a_checked_serving_factory() {
     assert!(image.binding_table().unwrap().unwrap().schema.is_some());
 }
 
-#[test]
-fn generated_place_serves_authenticated_rows() {
-    let law = PackageLaw::new();
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let hirsel = installed(&law);
+fn starter(law: &PackageLaw) -> impl Fn(&str) -> Command {
+    let hirsel = installed(law);
     let empty_path = law.path("empty-path");
     fs::create_dir(&empty_path).unwrap();
-    let command = |verb: &str| {
+    fs::create_dir(law.path("run")).unwrap();
+    let command = move |verb: &str| {
         let mut child = Command::new(&hirsel);
         child
             .arg(verb)
@@ -178,12 +179,57 @@ fn generated_place_serves_authenticated_rows() {
             .env("XDG_RUNTIME_DIR", law.path("run"));
         child
     };
-    fs::create_dir(law.path("run")).unwrap();
     checked(
         command("new")
             .args(["app", "--place"])
             .current_dir(law.dir.path()),
     );
+    command
+}
+
+fn start_dev(law: &PackageLaw, mut command: Command, link: bool) -> Dev {
+    command.arg("--platform-host").arg(platform_host());
+    if link {
+        command.arg("--link");
+    }
+    let output = law.path("dev.stdout");
+    let error = law.path("dev.stderr");
+    let starting = Instant::now();
+    let mut dev = Dev {
+        child: command
+            .args(["--", "--origin", "{origin}", "--origin", "http://127.0.0.1"])
+            .stdout(File::create(&output).unwrap())
+            .stderr(File::create(&error).unwrap())
+            .spawn()
+            .unwrap(),
+        output,
+        error,
+    };
+    dev.wait_for(PUBLIC);
+    if link {
+        dev.wait_for(LINK);
+    }
+    eprintln!(
+        "first dev serving took {:.3}s",
+        starting.elapsed().as_secs_f64()
+    );
+    dev
+}
+
+fn address<'a>(output: &'a str, prefix: &str) -> &'a str {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix(prefix))
+        .and_then(|rest| rest.split_once(' '))
+        .unwrap()
+        .0
+}
+
+#[test]
+fn generated_place_serves_authenticated_rows() {
+    let law = PackageLaw::new();
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let command = starter(&law);
     checked(command("check").arg("--locked"));
     checked(command("test").args(["--test-timeout", "300"]));
     checked(command("sdk").args(["ts", ".", "--output", "web/sdk/main"]));
@@ -203,61 +249,24 @@ fn generated_place_serves_authenticated_rows() {
     ] {
         assert!(!law.path(&format!("app/{file}")).exists());
     }
-    let output = law.path("dev.stdout");
-    let error = law.path("dev.stderr");
-    let starting = Instant::now();
-    let mut dev = Dev {
-        child: command("dev")
-            .arg("--platform-host")
-            .arg(platform_host())
-            .args([
-                "--link",
-                "--",
-                "--origin",
-                "{origin}",
-                "--origin",
-                "http://127.0.0.1",
-            ])
-            .stdout(File::create(&output).unwrap())
-            .stderr(File::create(&error).unwrap())
-            .spawn()
-            .unwrap(),
-        output,
-        error,
-    };
-    let prefix = "hirsel dev listen service=public address=";
-    let link_prefix = "hirsel dev listen service=link address=";
-    dev.wait_for(prefix);
-    dev.wait_for(link_prefix);
-    eprintln!(
-        "first dev serving took {:.3}s",
-        starting.elapsed().as_secs_f64()
-    );
+    let dev = start_dev(&law, command("dev"), true);
     let output = fs::read_to_string(&dev.output).unwrap();
-    let printed = |prefix: &str| {
-        output
-            .lines()
-            .find_map(|line| line.strip_prefix(prefix))
-            .and_then(|rest| rest.split_once(' '))
-            .unwrap()
-            .0
-    };
-    let address = printed(prefix);
-    let origin = format!("http://{address}");
+    let public = address(&output, PUBLIC);
+    let origin = format!("http://{public}");
     let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n";
     assert_eq!(
-        websocket_upgrade(address, "127.0.0.1:8097", &origin),
+        websocket_upgrade(public, "127.0.0.1:8097", &origin).0,
         switching
     );
     assert_eq!(
-        websocket_upgrade(address, "127.0.0.1:8097", "http://foreign.invalid"),
+        websocket_upgrade(public, "127.0.0.1:8097", "http://foreign.invalid").0,
         "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
     assert_eq!(
-        websocket_upgrade(address, "127.0.0.1", "http://127.0.0.1"),
+        websocket_upgrade(public, "127.0.0.1", "http://127.0.0.1").0,
         switching
     );
-    let link = printed(link_prefix);
+    let link = address(&output, LINK);
     law.write(
         "app/exercise.mjs",
         include_str!("../../testdata/place_starter.mjs"),
@@ -270,13 +279,99 @@ fn generated_place_serves_authenticated_rows() {
                 "--test-timeout=300000",
             ])
             .arg("exercise.mjs")
-            .env("PATH", &empty_path)
+            .env("PATH", law.path("empty-path"))
             .env("TMPDIR", law.dir.path())
-            .env("HIRSEL_PLACE_URL", format!("http://{address}"))
+            .env("HIRSEL_PLACE_URL", &origin)
             .env("HIRSEL_PLACE_LINK_URL", format!("http://{link}"))
-            .env("HIRSEL_BIN", &hirsel)
+            .env("HIRSEL_BIN", command("dev").get_program())
             .env("XDG_RUNTIME_DIR", law.path("run"))
             .current_dir(law.path("app")),
     );
     dev.stop();
+}
+
+#[test]
+fn public_relay_serves_sequential_writes() {
+    const WRITES: u32 = 200;
+    let law = PackageLaw::new();
+    let command = starter(&law);
+    let dev = start_dev(&law, command("dev"), false);
+    let output = fs::read_to_string(&dev.output).unwrap();
+    let public = address(&output, PUBLIC);
+    let token = command("dev").arg("token").output().unwrap();
+    assert!(
+        token.status.success(),
+        "{}",
+        String::from_utf8_lossy(&token.stderr)
+    );
+    let token = hirsel_core_ids::hex::encode(
+        std::str::from_utf8(&token.stdout)
+            .unwrap()
+            .trim()
+            .as_bytes(),
+    );
+    let mut input = File::create(law.path("app/writes.jsonl")).unwrap();
+    for n in 0..WRITES {
+        writeln!(
+            input,
+            "{}",
+            json!({"id": n % 128 + 1, "text": format!("edit {n}")})
+        )
+        .unwrap();
+    }
+    drop(input);
+    let birth = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis();
+    let stream = format!("{birth:016x}0000000000000001");
+    let mut writes = command("call");
+    writes
+        .args([
+            "--url",
+            &format!("ws://{public}/hirsel"),
+            "--credential-env",
+            "HIRSEL_TEST_PLACE_CREDENTIAL",
+            "--stream",
+            &stream,
+            "--each",
+            "writes.jsonl",
+            "--",
+            "main/write_note",
+        ])
+        .env("HIRSEL_TEST_PLACE_CREDENTIAL", token);
+    let started = Instant::now();
+    let result = writes.output().unwrap();
+    let elapsed = started.elapsed();
+    let stdout = std::str::from_utf8(&result.stdout).unwrap();
+    assert!(
+        result.status.success(),
+        "{stdout}\n{}\n{}",
+        String::from_utf8_lossy(&result.stderr),
+        dev.log()
+    );
+    let receipts: Vec<_> = stdout.lines().collect();
+    assert_eq!(receipts.len(), WRITES as usize);
+    let mut previous_version = 0;
+    for (n, line) in (0..WRITES).zip(receipts) {
+        let receipt: Value =
+            serde_json::from_str(line.strip_prefix(&format!("line {}: ", n + 1)).unwrap()).unwrap();
+        assert_eq!(receipt["tag"], "Returned");
+        assert_eq!(receipt["value"], json!({"tag":"Ok", "value":n % 128 + 1}));
+        let version = receipt["deliveryVersion"].as_u64().unwrap();
+        assert!(version > previous_version, "{receipt}");
+        previous_version = version;
+    }
+
+    let (response, mut idle) = websocket_upgrade(public, "127.0.0.1", "http://127.0.0.1");
+    assert!(response.starts_with("HTTP/1.1 101 "), "{response}");
+    dev.stop();
+    assert_eq!(
+        idle.read(&mut [0]).unwrap(),
+        0,
+        "idle session closes on stop"
+    );
+    let rate = f64::from(WRITES) / elapsed.as_secs_f64();
+    eprintln!("public relay: {rate:.0} writes/s, {WRITES} authenticated writes in {elapsed:?}");
+    assert!(
+        elapsed / WRITES <= Duration::from_millis(2),
+        "{rate:.0} writes/s"
+    );
 }

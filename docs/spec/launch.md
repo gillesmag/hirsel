@@ -1082,8 +1082,10 @@ inherits it, and every client recovers across a swap by itself, as it does acros
 restart (the SDK client restores its subscriptions).
 
 Dev holds the public listener while it rebuilds and replays each client's Hello and
-Subscribe after the next Place serves. A workspace can declare TS/ESM and Swift outputs
-for each serving Place in its package manifest.
+Subscribe after the next Place serves. An upgraded Runner connection wakes when either
+socket has a frame or closes, when the active release changes, and when the proxy shuts
+down. It forwards ready frames in both directions. A workspace can declare TS/ESM and
+Swift outputs for each serving Place in its package manifest.
 
 | Form | Does |
 |---|---|

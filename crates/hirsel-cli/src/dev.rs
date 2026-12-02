@@ -350,7 +350,7 @@ impl Supervisor<'_> {
             .describe
             .clone()
             .map_or(session::Release::Plain, session::Release::Place);
-        *self.current.lock().unwrap() = Some(Arc::new(release));
+        self.current.lock().unwrap().publish(Some(release));
         if let Some(proof) = &proof {
             let backing = if proof.version == 0 {
                 "temporary"
@@ -455,7 +455,7 @@ impl Supervisor<'_> {
     }
 
     fn stop_place(&mut self) {
-        *self.current.lock().unwrap() = None;
+        self.current.lock().unwrap().publish(None);
         self.control.active(None);
         drop(self.active.take());
     }

@@ -8,14 +8,17 @@ use std::{
 
 use super::{CONTROL_POLL, Error, STOP, session, stopped};
 
-struct Connections(Vec<thread::JoinHandle<()>>);
+struct Connections<'a> {
+    front: &'a Front,
+    workers: Vec<thread::JoinHandle<()>>,
+}
 
-impl Connections {
+impl Connections<'_> {
     fn reap(&mut self) {
         let mut i = 0;
-        while i < self.0.len() {
-            if self.0[i].is_finished() {
-                let _ = self.0.swap_remove(i).join();
+        while i < self.workers.len() {
+            if self.workers[i].is_finished() {
+                let _ = self.workers.swap_remove(i).join();
             } else {
                 i += 1;
             }
@@ -23,10 +26,11 @@ impl Connections {
     }
 }
 
-impl Drop for Connections {
+impl Drop for Connections<'_> {
     fn drop(&mut self) {
         STOP.store(true, Ordering::Relaxed);
-        for join in self.0.drain(..) {
+        self.front.wake_sessions();
+        for join in self.workers.drain(..) {
             let _ = join.join();
         }
     }
@@ -41,11 +45,24 @@ pub(super) enum Front {
     Edge(Arc<[session::Route]>),
 }
 
+impl Front {
+    fn wake_sessions(&self) {
+        let wake = |current: &session::Current| current.lock().unwrap().wake_sessions();
+        match self {
+            Self::Member(_, current) => wake(current),
+            Self::Edge(routes) => routes.iter().for_each(|route| wake(&route.current)),
+        }
+    }
+}
+
 impl Proxy {
     pub(super) fn start(public: TcpListener, front: Front) -> Result<Self, Error> {
         let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA)?);
         Ok(Self(thread::Builder::new().spawn(move || {
-            let mut connections = Connections(Vec::new());
+            let mut connections = Connections {
+                front: &front,
+                workers: Vec::new(),
+            };
             while !stopped() {
                 match public.accept() {
                     Ok((stream, _)) => {
@@ -53,7 +70,7 @@ impl Proxy {
                         stream.set_nonblocking(false)?;
                         let front = front.clone();
                         let codec = Arc::clone(&codec);
-                        connections.0.push(thread::Builder::new().spawn(move || {
+                        let worker = thread::Builder::new().spawn(move || {
                             let served = match front {
                                 Front::Member(backend, current) => {
                                     session::serve(stream, backend, current, codec)
@@ -63,7 +80,8 @@ impl Proxy {
                             if let Err(problem) = served {
                                 eprintln!("hirsel dev session: {problem}");
                             }
-                        })?);
+                        })?;
+                        connections.workers.push(worker);
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(CONTROL_POLL)

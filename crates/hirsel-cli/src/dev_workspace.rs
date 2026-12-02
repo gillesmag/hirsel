@@ -7,7 +7,7 @@ use std::{
     fs,
     net::{SocketAddr, TcpListener},
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, atomic::Ordering},
     thread,
 };
 
@@ -245,7 +245,7 @@ pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         let options = &member.options;
         let public = bind(&options.name)?;
         let backend = bind(&options.name)?;
-        let current: session::Current = Arc::new(Mutex::new(None));
+        let current = session::Current::default();
         addresses.insert(options.name.clone(), public.local_addr()?);
         backends.insert(
             options.name.clone(),
