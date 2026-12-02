@@ -76,10 +76,14 @@ impl Child {
         }
     }
 
-    pub(crate) fn signal(&mut self, signal: Signal) -> io::Result<()> {
+    pub(crate) fn signal(
+        &mut self,
+        signal: Signal,
+        cancelled: impl FnOnce() -> bool,
+    ) -> io::Result<bool> {
         match self {
-            Self::Local(process) => process.signal(signal),
-            Self::Helper(proc) => proc.signal(signal),
+            Self::Local(process) => process.signal(signal).map(|()| true),
+            Self::Helper(proc) => proc.signal(signal, cancelled),
         }
     }
 }
@@ -145,3 +149,12 @@ pub fn embed_grants(
         })
         .collect()
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) fn helpers() -> std::sync::MutexGuard<'static, Vec<(libc::pid_t, u64)>> {
+    static HELPERS: std::sync::Mutex<Vec<(libc::pid_t, u64)>> = std::sync::Mutex::new(Vec::new());
+    HELPERS.lock().unwrap()
+}
+
+#[cfg(feature = "unit-check")]
+pub use client::{abandoned_launch, check_transport};

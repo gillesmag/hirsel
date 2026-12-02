@@ -163,7 +163,7 @@ int main(int argc, char **argv) {
     peer_open(&peer,rt,fp);
     assert(fclose(fp)==0);
     uint8_t arg[8] = {0};
-    arg[0] = !strcmp(mode, "pipe") ? 0 : !strcmp(mode, "state") ? 1 : 2;
+    arg[0] = !strcmp(mode, "pipe") ? 0 : !strcmp(mode, "state") ? 1 : !strcmp(mode, "group") ? 3 : 2;
     peer_call(&peer,0,0,(hirsel_bytes){arg,sizeof arg},60000);
 
     if (!strcmp(mode, "death")) {

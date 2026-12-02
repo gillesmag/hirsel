@@ -15,6 +15,8 @@ pub(super) struct Started {
     pub(super) pid: libc::pid_t,
     #[cfg(target_os = "linux")]
     pidfd: Option<OwnedFd>,
+    #[cfg(target_os = "linux")]
+    registration: u64,
 }
 
 fn spawned(rc: libc::c_int) -> io::Result<()> {
@@ -68,6 +70,12 @@ pub(super) fn start(image: &CStr, socket: &OwnedFd, arg: Option<&CStr>) -> io::R
     let mut actions = Actions(unsafe { mem::zeroed() });
     let mut attributes = Attributes(unsafe { mem::zeroed() });
     let mut pid = 0;
+    #[cfg(target_os = "linux")]
+    let mut helpers = super::helpers();
+    #[cfg(target_os = "linux")]
+    helpers
+        .try_reserve(1)
+        .map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
     // SAFETY: each call receives initialized objects and live, NUL-terminated
     // strings; posix_spawn copies argv and envp before it returns.
     unsafe {
@@ -129,7 +137,13 @@ pub(super) fn start(image: &CStr, socket: &OwnedFd, arg: Option<&CStr>) -> io::R
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) } as RawFd;
         // A host that reaps every child itself may have taken it already.
         let pidfd = (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) });
-        Ok(Started { pidfd })
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let registration = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        helpers.push((pid, registration));
+        Ok(Started {
+            pidfd,
+            registration,
+        })
     }
     #[cfg(target_vendor = "apple")]
     Ok(Started { pid })
@@ -164,22 +178,25 @@ impl Started {
     /// and the helper is gone either way.
     pub(super) fn reap(self) {
         #[cfg(target_os = "linux")]
-        if let Some(pidfd) = self.pidfd {
-            loop {
-                // SAFETY: waitid writes siginfo; the pidfd pins this child.
-                let mut info: libc::siginfo_t = unsafe { mem::zeroed() };
-                let rc = unsafe {
-                    libc::waitid(
-                        libc::P_PIDFD,
-                        pidfd.as_raw_fd() as libc::id_t,
-                        &mut info,
-                        libc::WEXITED,
-                    )
-                };
-                if rc == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-                    return;
+        {
+            if let Some(pidfd) = &self.pidfd {
+                loop {
+                    // SAFETY: this helper's creation record owns the pidfd.
+                    let mut info: libc::siginfo_t = unsafe { mem::zeroed() };
+                    let rc = unsafe {
+                        libc::waitid(
+                            libc::P_PIDFD,
+                            pidfd.as_raw_fd() as _,
+                            &mut info,
+                            libc::WEXITED,
+                        )
+                    };
+                    if rc == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                        break;
+                    }
                 }
             }
+            super::helpers().retain(|&(_, registered)| registered != self.registration);
         }
         #[cfg(target_vendor = "apple")]
         loop {

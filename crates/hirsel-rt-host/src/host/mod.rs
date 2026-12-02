@@ -8,10 +8,14 @@ mod darwin;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod exec_helper;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+mod exec_supervisor;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use exec_helper::embed_grants as embed_exec;
 /// The `main` of the shipped `hirsel-exec-helper` executable (EMB-3).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use exec_helper::main as exec_helper_main;
+#[cfg(all(feature = "unit-check", any(target_os = "linux", target_os = "macos")))]
+pub use exec_supervisor::checks::check_custody_schedules;
 /// EMB-7: an iOS launch refuses every Exec grant before this.
 #[cfg(target_os = "ios")]
 pub fn embed_exec(

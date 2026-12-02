@@ -51,6 +51,14 @@ impl World {
 }
 
 impl Machine<'_> {
+    pub(super) fn cached_wait(&mut self, port: usize, id: u64, waiting: bool) -> Option<u64> {
+        if waiting && !self.host.world.withdrawn.contains(&port) {
+            self.host.world.cells[port].port().1.get(&id)?.termination
+        } else {
+            None
+        }
+    }
+
     pub(super) fn make_port(&mut self, t: &Task, op: HostOp, a: &[u64]) -> Vec<u64> {
         let payer = t.limits.last().unwrap();
         let charge = hirsel_core_layout::charge::PROVIDE_CELL.saturating_add(a[0]);

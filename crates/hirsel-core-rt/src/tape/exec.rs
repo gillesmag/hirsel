@@ -141,7 +141,7 @@ pub(super) fn delivery(r: &Request, out: &Out, objects: u64) -> Result<[u64; 3],
         match (r.operation, out.status, out.error) {
             (EXEC_SPAWN, ERROR, (1, 0))
             | (EXEC_WAIT, TIMED_OUT, (0, 0))
-            | (EXEC_WAIT, ABORTED, (0, 0))
+            | (EXEC_WAIT | EXEC_SIGNAL, ABORTED, (0, 0))
             | (EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL, ERROR, (4, 1..=4095)) => {}
             _ => return Err(Fault::Corrupt),
         }

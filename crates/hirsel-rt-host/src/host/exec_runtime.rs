@@ -69,6 +69,7 @@ pub struct SpawnCall<'a> {
 }
 
 pub struct ProcCall<'a> {
+    context: *mut Context,
     pub until: Option<(Provider, u64, u64)>,
     native: &'a mut Option<Process>,
 }
@@ -218,11 +219,14 @@ unsafe fn process_native(r: &mut Request, token: u64) -> Step {
                 2 => Signal::Kill,
                 _ => unreachable!(),
             };
-            call.native
-                .as_mut()
-                .unwrap()
-                .signal(signal)
-                .map_or_else(other, |()| Outcome::default())
+            // Inspect the cancellation flag under the queue lock. The provider
+            // delivers this as an issued, aborted operation.
+            let cancelled = || unsafe { hirsel_rt_kernel::provider::cancel_pending(call.context) };
+            match call.native.as_mut().unwrap().signal(signal, cancelled) {
+                Ok(true) => Outcome::default(),
+                Ok(false) => ABORTED,
+                Err(error) => other(error),
+            }
         }
         EXEC_WAIT => {
             let process = call.native.as_mut().unwrap();
@@ -451,6 +455,7 @@ unsafe fn proc_op(
     let mut call = Call {
         ops: &OPERATIONS,
         data: ProcCall {
+            context,
             // SAFETY: the caller pins its optional Clock designation.
             until: until
                 .and_then(|(clock, at)| unsafe { crate::net::deadline(context, 1, clock, at) }),
@@ -517,17 +522,6 @@ pub unsafe extern "C" fn hirsel_core_exec_signal(
     // SAFETY: the typed carrier pins the record through this exclusive borrow.
     unsafe {
         let proc = &mut *((key & !PROC_BIT) as *mut ProcessHandle);
-        if proc.cached.is_some() {
-            hirsel_rt_kernel::process::deny_describe_capability(context);
-            hirsel_rt_kernel::tasks::before_provider_entry();
-            if hirsel_rt_kernel::tasks::check_cancel(context, site) != 0 {
-                return Outcome::CANCELLED;
-            }
-            if !crate::port::socket_live(&proc.provider, proc.handle) {
-                return crate::provider::withdrawn(context, site);
-            }
-            return Outcome::default();
-        }
         proc_op(context, proc, EXEC_SIGNAL, signal, None, site)
     }
 }

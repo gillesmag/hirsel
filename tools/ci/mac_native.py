@@ -22,6 +22,10 @@ SUITES = {
     )),
     "hirsel-core-rt": ("--lib", (
         "host::tls::tests::platform::system_trust_laws",
+        "provider_tests::exec_group_identity_and_early_exit_schedules",
+        "provider_tests::exec_release_and_signal_under_transport_backpressure",
+        "provider_tests::exec_helper_releases_groups_on_caller_death",
+        "provider_tests::exec_provider_tests::exec_provider_runs_in_place_and_uses_directional_pipes",
     )),
     "hirsel-native-link": ("--lib", (
         "incremental_link::tests::a_patched_link_is_the_lld_link_of_the_edited_objects",

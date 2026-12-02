@@ -11,12 +11,12 @@ pub fn spawn(e: Exec, launch: Launch) -> Result[Spawned, SpawnError] waits {
     }
 }
 
-/// Returns the reaped exit code or signal. A timeout leaves the child owned by the caller.
+/// Returns the direct child's exit code or signal. The caller retains the group until release.
 pub fn wait(mut child: Proc, until: Until) -> Result[Termination, ExecError] waits {
     exec.wait(mut child, until)
 }
 
-/// Requests SIGKILL. Wait on the handle to observe termination.
+/// Requests SIGKILL for the child's process group. Wait on the handle to observe the direct child.
 pub fn kill(mut child: Proc) -> Result[(), ExecError] waits {
     exec.signal(mut child, SigKill)
 }

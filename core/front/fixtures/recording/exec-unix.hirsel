@@ -40,6 +40,15 @@ pub fn main(e: Exec, n: Net) -> Result[(), Exit] waits {
         Exited(37) => {},
         _ => return Error(Exit(status: 3)),
     }
+    match result.unwrap(std.process.wait(mut child, Never)) {
+        Exited(37) => {},
+        _ => return Error(Exit(status: 10)),
+    }
+    match exec.signal(mut child, SigTerm) {
+        Ok(()) => {},
+        Error(Other(1)) => {},
+        _ => return Error(Exit(status: 11)),
+    }
     close_child(take child)
     match std.process.spawn(narrowed, launch("missing", "")) {
         Error(GrantDenied(name)) => {

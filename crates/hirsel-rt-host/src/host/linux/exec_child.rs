@@ -49,7 +49,7 @@ pub(super) unsafe fn execute(
         inject(report, SetupStep::Signals, failure);
         // The creating thread blocked signals before clone. Discard group
         // interrupts pending from the caller's group before restoring defaults.
-        if libc::setpgid(0, 0) < 0 {
+        if libc::setsid() < 0 {
             failed(report, SetupStep::Signals, errno());
         }
         for sig in [libc::SIGINT, libc::SIGQUIT, libc::SIGTSTP] {

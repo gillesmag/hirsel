@@ -293,6 +293,7 @@
     "_usleep": {"kind":"function"},
     "_vm_deallocate": {"kind":"function"},
     "_vsnprintf": {"kind":"function"},
+    "_waitid": {"kind":"function"},
     "_waitpid": {"kind":"function"},
     "_write": {"kind":"function"},
     "_writev": {"kind":"function"}

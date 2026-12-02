@@ -116,6 +116,7 @@ fn exec_provider_runs_in_place_and_uses_directional_pipes() {
         &source,
         r#"
 #include <limits.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -127,7 +128,12 @@ fn exec_provider_runs_in_place_and_uses_directional_pipes() {
 #endif
 
 int main(void) {
-    if (getchar() != 'x' || getchar() != 'y' || getchar() != EOF) return 1;
+    int first = getchar();
+    if (first == 'z') {
+        printf("%ld", (long)getpid());
+        return 23;
+    }
+    if (first != 'x' || getchar() != 'y' || getchar() != EOF) return 1;
     unsigned char block[4096], digest[32];
     char resolved[PATH_MAX];
     size_t n;
@@ -155,6 +161,25 @@ int main(void) {
     printf("%s\n", resolved);
     for (int i = 0; i < 32; ++i) printf("%02x", digest[i]);
     fputs("digest", stderr);
+    if (getpid() != getpgrp() || getsid(0) != getpid() || getsid(getppid()) == getsid(0)) return 5;
+    fflush(NULL);
+    sigset_t term;
+    sigemptyset(&term);
+    sigaddset(&term, SIGTERM);
+    if (sigprocmask(SIG_BLOCK, &term, NULL)) return 6;
+    pid_t worker = fork();
+    if (worker < 0) return 7;
+    if (worker == 0) {
+        alarm(10);
+        int received;
+        if (sigwait(&term, &received) || received != SIGTERM) _exit(8);
+        if (write(2, ":TERM", 5) != 5) _exit(9);
+        close(2);
+        // Returning normally would also produce EOF. Leave a marker if release misses us.
+        sleep(5);
+        write(1, "survived release", 16);
+        _exit(10);
+    }
     return 23;
 }
 "#,
@@ -210,6 +235,7 @@ int main(void) {
             .env(PROBE, &image)
             .output()
             .unwrap();
+        eprint!("{}", String::from_utf8_lossy(&check.stderr));
         assert!(
             check.status.success(),
             "Exec provider child for {} {:?}\n{}\n{}",
@@ -327,7 +353,7 @@ fn exec_provider_law(image: &std::path::Path) {
         rules,
     };
     with_exec_context(&grant, |context, files| unsafe {
-        let mut launch = |program: &[u8], path: &[u8]| {
+        let launch = |context: *mut hirsel_rt_kernel::Context, program: &[u8], path: &[u8]| {
             hirsel_core_exec_spawn(
                 context,
                 1,
@@ -346,11 +372,11 @@ fn exec_provider_law(image: &std::path::Path) {
             (b"other".as_slice(), b"here".as_slice()),
             (b"digest", b"link"),
         ] {
-            let denied = launch(program, path);
+            let denied = launch(context, program, path);
             assert_eq!(denied.outcome.error, IoError { tag: 1, code: 0 });
             assert_eq!(denied.pipes, [0; 3]);
         }
-        let started = launch(b"digest", b"here");
+        let started = launch(context, b"digest", b"here");
         assert_eq!(started.outcome.error, IoError::OK);
         let proc = started.outcome.value;
         let [stdin, stdout, stderr] = started.pipes;
@@ -371,6 +397,14 @@ fn exec_provider_law(image: &std::path::Path) {
         let waited = hirsel_core_exec_wait(context, proc, 0, 0, 0, 604);
         assert_eq!((waited.error, waited.value), (IoError::OK, 23));
 
+        let cached = hirsel_core_exec_wait(context, proc, 1, 2, 0, 607);
+        assert_eq!((cached.error, cached.value), (IoError::OK, 23));
+        let signalled = hirsel_core_exec_signal(context, proc, 1, 608);
+        assert_eq!(signalled.error, IoError::OK);
+        let stderr_bytes = drain_pipe(context, stderr, 606);
+        assert_eq!(stderr_bytes, b"digest:TERM");
+
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, proc);
         let stdout_bytes = drain_pipe(context, stdout, 605);
         let stdout_text = std::str::from_utf8(&stdout_bytes).unwrap();
         let (executed_path, reported_digest) = stdout_text.split_once('\n').unwrap();
@@ -379,16 +413,57 @@ fn exec_provider_law(image: &std::path::Path) {
         assert!(!executed_path.contains("hirsel-exec-"));
         assert_eq!(reported_digest, wanted);
 
-        let stderr_bytes = drain_pipe(context, stderr, 606);
-        assert_eq!(stderr_bytes, b"digest");
-
-        let cached = hirsel_core_exec_wait(context, proc, 1, 2, 0, 607);
-        assert_eq!((cached.error, cached.value), (IoError::OK, 23));
-        assert_eq!(
-            hirsel_core_exec_signal(context, proc, 2, 608).error,
-            IoError::OK
+        let lone = launch(context, b"digest", b"here");
+        assert_eq!(lone.outcome.error, IoError::OK);
+        let [input, output, errors] = lone.pipes;
+        let alone = lone.outcome.value;
+        let sent = hirsel_rt_host::net::hirsel_core_host_send_pair(
+            context,
+            input,
+            &exec_bytes(b"z"),
+            &exec_bytes(b""),
+            0,
+            0,
+            0,
+            609,
         );
-        hirsel_rt_host::net::hirsel_core_socket_drop(context, proc);
+        assert_eq!(sent.error, IoError::OK);
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, input);
+        let waited = hirsel_core_exec_wait(context, alone, 0, 0, 0, 610);
+        assert_eq!((waited.error, waited.value), (IoError::OK, 23));
+        let leader = String::from_utf8(drain_pipe(context, output, 611))
+            .unwrap()
+            .parse::<libc::pid_t>()
+            .unwrap();
+        assert!(drain_pipe(context, errors, 612).is_empty());
+        // The unreleased Proc still reserves this exact, observed child.
+        let mut info = std::mem::zeroed::<libc::siginfo_t>();
+        assert_eq!(
+            libc::waitid(
+                libc::P_PID,
+                leader as _,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT | libc::WNOHANG
+            ),
+            0
+        );
+        assert_eq!((info.si_code, info.si_status()), (libc::CLD_EXITED, 23));
+        let native_errno = if libc::kill(-leader, libc::SIGTERM) == 0 {
+            0
+        } else {
+            std::io::Error::last_os_error().raw_os_error().unwrap()
+        };
+        let result = hirsel_core_exec_signal(context, alone, 1, 613);
+        let expected = match native_errno {
+            0 | libc::ESRCH => IoError::OK,
+            n => IoError {
+                tag: 4,
+                code: n as u32,
+            },
+        };
+        assert_eq!(result.error, expected);
+        eprintln!("resident worker acknowledged TERM, zombie-only group errno {native_errno}");
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, alone);
         assert!(files.sockets.is_empty());
     });
 }

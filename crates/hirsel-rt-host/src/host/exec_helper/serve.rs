@@ -137,7 +137,7 @@ fn serve(socket: OwnedFd) {
     // The reader hands requests over and wakes this thread; `None` is the
     // embedder's end.
     let (requests, inbox_rx) = mpsc::channel();
-    let main = thread::current();
+    let main = hirsel_rt_kernel::host::park::current();
     let reader = thread::Builder::new()
         .name("hirsel-exec-helper".into())
         .spawn(move || {
@@ -158,13 +158,27 @@ fn serve(socket: OwnedFd) {
     if reader.is_err() {
         return;
     }
-    let mut children: HashMap<u64, Process> = HashMap::new();
+    let mut children: HashMap<u64, (Process, bool)> = HashMap::new();
     'serve: loop {
         // Every wake rescans every child, so readies already taken are spent.
         hirsel_rt_kernel::tasks::clear_alone();
         loop {
             match inbox_rx.try_recv() {
                 Ok(Some(Request::Spawn { id, input })) => {
+                    if children.contains_key(&id) {
+                        break 'serve;
+                    }
+                    if children.try_reserve(1).is_err() {
+                        if Frame::new(wire::SPAWN_FAILED)
+                            .u64(id)
+                            .u64(libc::ENOMEM as u64)
+                            .send(fd, &[])
+                            .is_err()
+                        {
+                            break 'serve;
+                        }
+                        continue;
+                    }
                     let sent = match supervisor.spawn(input) {
                         Ok(started) => {
                             let pipes = [started.stdin, started.stdout, started.stderr];
@@ -174,7 +188,7 @@ fn serve(socket: OwnedFd) {
                                 .fold(0u8, |mask, (at, fd)| mask | u8::from(fd.is_some()) << at);
                             let fds: Vec<_> =
                                 pipes.iter().flatten().map(AsRawFd::as_raw_fd).collect();
-                            children.insert(id, started.process);
+                            children.insert(id, (started.process, false));
                             Frame::new(wire::SPAWNED).u64(id).u8(mask).send(fd, &fds)
                         }
                         Err(error) => Frame::new(wire::SPAWN_FAILED)
@@ -187,8 +201,20 @@ fn serve(socket: OwnedFd) {
                     }
                 }
                 Ok(Some(Request::Signal { id, signal })) => {
-                    if let Some(process) = children.get_mut(&id) {
-                        let _ = process.signal(signal);
+                    let result = children
+                        .get_mut(&id)
+                        .ok_or_else(|| io::Error::from_raw_os_error(libc::ECHILD))
+                        .and_then(|(process, _)| process.signal(signal));
+                    let errno = result
+                        .err()
+                        .map_or(0, |e| e.raw_os_error().unwrap_or(libc::EIO));
+                    if Frame::new(wire::SIGNAL_RESULT)
+                        .u64(id)
+                        .u64(errno as u64)
+                        .send(fd, &[])
+                        .is_err()
+                    {
+                        break 'serve;
                     }
                 }
                 Ok(Some(Request::Release { id })) => {
@@ -198,10 +224,12 @@ fn serve(socket: OwnedFd) {
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        let mut lost = false;
-        children.retain(|&id, process| {
+        for (&id, (process, reported)) in &mut children {
+            if *reported {
+                continue;
+            }
             let frame = match process.wait_or_park(Some(id)) {
-                Ok(None) => return true,
+                Ok(None) => continue,
                 Ok(Some(Termination::Exited(code))) => {
                     Frame::new(wire::EXITED).u64(id).u8(0).u8(code)
                 }
@@ -212,13 +240,12 @@ fn serve(socket: OwnedFd) {
                     .u64(id)
                     .u64(error.raw_os_error().unwrap_or(libc::EIO) as u64),
             };
-            lost |= frame.send(fd, &[]).is_err();
-            false
-        });
-        if lost {
-            break;
+            if frame.send(fd, &[]).is_err() {
+                break 'serve;
+            }
+            *reported = true;
         }
-        thread::park();
+        hirsel_rt_kernel::host::park::park(None);
     }
     // Releasing each child kills and reaps it; the Supervisor's drop then
     // ends its thread in order.

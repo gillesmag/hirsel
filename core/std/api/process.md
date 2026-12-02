@@ -41,15 +41,15 @@ grant. [Startup refusals](../../../docs/spec/exec.md#exec-1-an-exec-grant-confer
 ## Waiting and cleanup
 
 `std.process.wait(mut proc, until)` returns `Exited(code)` or
-`Signalled(number)` once the supervisor reaps the child. A nonzero code is a
+`Signalled(number)` once the supervisor observes the direct child's exit. A nonzero code is a
 successful wait. A timeout or cancellation leaves the handle with the caller.
 `std.process.kill(mut proc)` requests SIGKILL. Wait for the handle to observe
 which termination occurred.
 
-The linear `Proc` owns the direct child. Dropping a live handle requests
-SIGKILL and transfers reaping to the supervisor. Drop returns without waiting,
+The linear `Proc` owns the original launch group. Dropping it requests group
+SIGKILL, even after a successful wait, and transfers reaping to the supervisor. Drop returns without waiting,
 and orderly run exit waits for cleanup. The pipe halves have independent
-lifetimes. [Child ownership](../../../docs/spec/exec.md#exec-6-dropping-a-proc-kills-its-child).
+lifetimes. [Child ownership](../../../docs/spec/exec.md#exec-6-releasing-a-proc-kills-its-childs-process-group).
 
 ## Observing the CLI's stop signal
 

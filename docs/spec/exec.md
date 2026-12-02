@@ -36,10 +36,11 @@ promises exactly these things about a child, and nothing else:
    stay readable by the child. A child that asks an outside service holding privilege (a
    service manager, `sudo`, a remote shell) to act for it is outside this promise. Where the
    run's user can reach such a service, it is trusted as the child is.
-4. **Direct child.** Dropping a live `Proc` sends its direct child SIGKILL, and an orderly
-   run reaps it before it exits (EXEC-6). If the host kills the run, the direct child is
-   killed only on a best-effort basis. Nothing is promised about the processes a child
-   starts: they can outlive the `Proc`, and they can outlive the run.
+4. **Launch group.** Each successfully launched image leads a fresh session and process
+   group. Its `Proc` owns that original group. Releasing it requests SIGKILL for eligible
+   members, even after the leader exits. An orderly run reaps its direct child before it
+   ends. Workers outside the group, including processes started by an outside service, may
+   survive. EXEC-6 describes host death.
 
 **Trust boundary.** An approved profile, together with every program and service it invokes,
 is trusted with everything the run's OS user can reach. That includes the run's files, its
@@ -327,16 +328,16 @@ The child receives exactly:
 - **cwd** the directory that resolution found.
 - **descriptors** 0, 1 and 2: `/dev/null` for `Discard`, or a new pipe for `Piped`. No
   other descriptor survives exec.
-- **process group** a new group led by the child. A terminal interrupt or quit sent to
-  the caller's foreground group leaves this child running. The caller signals its direct
-  child through its `Proc` (EXEC-5).
+- **session** the child leads a fresh session and its initial process group. A stream launch
+  inherits no controlling terminal. Terminal signals directed at the caller's foreground
+  group leave the child running. The caller can signal the launch group through its `Proc`.
 - **signals** every catchable signal at its default disposition, whatever the run had
   ignored, and an empty signal mask.
 - **privileges** no-new-privileges, so exec gains no set-user-ID or file capability, and a
   parent-death signal of SIGKILL, armed during setup (EXEC-6).
 - **search** no `PATH` search and no shell.
 
-**Child setup.** The host creates the child with a pidfd in one step (EXEC-5), so the
+**Linux child setup.** The host creates the child with a pidfd in one step (EXEC-5), so the
 child's identity is pinned before anything can reap it. The child then works only in
 descriptor state of its own:
 
@@ -346,7 +347,7 @@ descriptor state of its own:
    occupant.
 2. It enters the resolved cwd by its descriptor.
 3. It closes every descriptor except 0, 1, 2 and a close-on-exec error channel.
-4. It leaves the caller's process group before unblocking signals, discards any terminal
+4. It creates a new session before unblocking signals, discards any terminal
    interrupt, quit or suspend signal pending from that group, and restores the default dispositions and
    an empty mask. It sets no-new-privileges. It arms the
    parent-death signal, then checks that its parent is still the run, and exits without
@@ -463,60 +464,50 @@ pub fn signal(mut p: Proc, s: Signal) -> Result[(), ExecError] waits
 `std.process.wait(mut p, until)` uses this wait, and `std.process.kill(mut p)`
 requests `SigKill` through this signal operation. Both borrow the owning handle.
 
-A `Proc` holds the pidfd its child was created with. The run never reaps by process ID or by
-wildcard, and never leaves SIGCHLD ignored, so no child of the run is reaped behind a
-`Proc`'s back. A `Proc` therefore names one process for its whole life.
+The supervisor exclusively owns the direct child's wait status. It clears an inherited
+auto-reap disposition for SIGCHLD before creating the child. Linux identifies the child by
+its creation pidfd. macOS uses the exact unreaped child PID. The unreaped session leader
+reserves the numeric identity of the launch group through the last group syscall.
 
-`exec.wait` waits until the child has ended and has been reaped through its pidfd. It returns
-`Exited(code)` for an exit and `Signalled(number)` for termination by a signal. A nonzero
-code is a successful wait. The termination is then cached in the `Proc`: every later `wait`
-returns it at once with no host call. `wait` waits after issue, and it is a cancellation
-point at issue and while it waits. Cancellation there gives `Aborted`, and a passed `until`
-gives `TimedOut`. Either way the child is unchanged and `p` still owns it.
+`exec.wait` observes and caches the direct child's status. It returns `Exited(code)` for a
+normal exit and `Signalled(number)` for termination by signal. Every later successful wait
+returns that value locally. Cancellation at issue or while waiting gives `Aborted`. A
+passed deadline gives `TimedOut`. Both leave custody intact. The status describes the
+leader alone.
 
-`exec.signal` sends SIGINT, SIGTERM or SIGKILL to the child through its pidfd, never by
-process ID, so it never reaches another process. `Ok(())` says the request was made. A
-`Proc` whose termination is cached sends nothing and returns `Ok(())` at once. `signal`
-completes at its issue. There is no operation on arbitrary process IDs, process groups or a
-detached child. The standard library implements a lifetime limit by waiting until a deadline
-for natural exit, then sending `SigTerm` and allowing a grace period before sending `SigKill`
-and waiting to reap. See [`exec.run_until`](../../core/std/api/exec.md).
+`exec.signal` requests SIGINT, SIGTERM or SIGKILL for eligible members of the original
+group, including after a successful wait. The caller supplies only the owning `Proc` and
+the signal. Success acknowledges the request under the host's group delivery rules.
+`ESRCH` for a retained group gives `Ok(())`. Other errors give `Other(errno)`, including
+`EPERM` when the host refuses delivery to a group containing only its zombie leader.
+
+A helper signal commits when admitted to the transport owner's ordered queue. Cancellation
+before commitment can abort the call. After commitment the caller awaits the correlated
+syscall result off the executor slot. A disconnect before the reply gives a transport error
+with delivery unknown. The runtime never retries the committed signal.
 
 Laws:
 
-- a `Proc` reaps its own child exactly once, and every later wait returns the same value;
-- no signal from `signal`, from a drop or from the supervisor reaches a process other than
-  its child, even when the child has been reaped and its process ID reused.
+- repeated waits return the same observed leader status while its identity stays reserved;
+- a resident eligible worker can receive a post-wait signal. Every group send completes
+  before the supervisor consumes the leader status, including across handle and PID reuse.
 
-### EXEC-6: Dropping a Proc kills its child
+### EXEC-6: Releasing a Proc kills its child's process group
 
-Dropping a `Proc` whose child has not been reaped sends that child SIGKILL through its pidfd
-and hands the pidfd to the run's **supervisor**, which reaps it. The finalizer never waits.
-The record the supervisor needs was reserved before the child existed (EXEC-3), so a drop
-cannot fail.
+Release transfers cleanup to the supervisor through the record reserved before spawn.
+The finalizer marks the record and wakes its owner. The supervisor requests group SIGKILL
+even for an observed leader, then reaps the direct child exactly once. If a group request
+fails while the leader is alive, it also attempts a direct kill. A refused group request
+against a zombie-only group leaves the observed status intact. An orderly end releases
+every registered launch and drains its direct reaps and adopted-child obligations.
 
-**The registry.** The supervisor keeps one registry of every process the run created: each
-pending or live `Exec` child, and each of the runtime's own helper processes. A child is
-entered under the same lock that serializes its creation, so a supervisor scan never sees a
-child of the run that is missing from the registry. Adoption, termination caching and
-removal take that lock as well.
-
-**Orphans.** A run granted `Exec` is a child subreaper, so a process orphaned below one of its
-children becomes a child of the run. When a child ends, is reaped or is dropped, and when
-the run ends, the supervisor lists the run's children. For each one not in the registry it
-opens a pidfd, then asks the kernel, through that pidfd, whether the process it pins is a
-child of the run that is still unreaped. Since only the run reaps its children, and only
-through pidfds (EXEC-5), that process stays the run's child until the supervisor reaps it.
-Only after that check passes does the supervisor signal and reap it, through the same pidfd.
-A process whose parentage it cannot verify this way is skipped, and a process ID found by a
-scan is never signalled. This cleanup is best effort. A listing can miss a child that is
-exiting at that moment, processes can be replaced faster than the scans run, and a child
-that is itself a subreaper keeps its own orphans. So no completion bound is given, and no
-descendant is attributed to a particular `Proc`.
-
-**The run's end.** An orderly end, whether a return, a failure or a run stop that runs
-cleanup ([FAIL-15](failure.md#fail-15-run-stops)), kills and reaps every registered `Exec`
-child and makes the orphan pass above. Helpers are ended by the runtime that owns them.
+**Linux orphans.** The Linux supervisor is a child subreaper. Its scans exclude direct
+launches, pending launches and runtime helpers. It opens a candidate pidfd and verifies
+unreaped parental custody before querying the process group. A live, continuously resident
+member of an owned group keeps that group's lifecycle. Its pidfd watches for an
+independent exit. Release revisits deferred children. For other verified adopted children
+the supervisor may request SIGKILL by pidfd and reap by pidfd. Adoption and group
+membership can change during a scan. This best-effort cleanup gives no completion bound.
 
 **When the host kills a Linux run**, no cleanup runs, and a direct child's death is best effort.
 Setup arms a parent-death signal of SIGKILL and then checks that the run is still its parent
@@ -534,15 +525,16 @@ process group to supervise Exec children. The runtime verifies its mapped execut
 before spawn. The two processes check their kernel code-signing hashes, and the helper
 checks the socket peer against its parent before accepting requests. The helper owns
 each child's PID through reap and observes the run's lifetime on the EMB-3 socket. When
-the caller crashes, EOF makes the helper kill and reap its children. The kernel closes
+the caller crashes, EOF transfers every held group to release and the surviving helper drains its direct reaps. The kernel closes
 the socket even when the caller receives SIGKILL.
 
-The supervisor uses direct-child death and reaping. Programs that start other
-processes retain responsibility for their teardown.
+Group membership and signal permissions determine which workers receive a signal. A worker
+that changes session or process group can survive. No group request certifies that all
+workers have exited.
 
 **In an embedded launch** the supervisor runs, unchanged, in the launch's helper process
 ([EMB-3](embed.md#emb-3-embedded-launch), "Exec in an embedded launch"). In this section
-"the run" is then the helper. The helper is the child subreaper, its scans list its own
+"the run" is then the helper. On Linux the helper is the child subreaper. Its scans list its own
 children, its orderly end comes when the launch's grants close, and its death is the host
 killing the run. On macOS no parent-death signal exists, so a child of a killed helper keeps
 running. The host process is never a subreaper, and no scan lists the host's children.
@@ -551,9 +543,9 @@ Laws:
 
 - after a drop, in an orderly run, the direct child is reaped before the run exits;
 - at an orderly end, every registered `Exec` child is killed and reaped before the run exits;
-- an orphan that the supervisor signals was, at that moment, an unreaped child of the run
+- a Linux orphan that the supervisor signals was, at that moment, an unreaped child of the run
   outside the registry, as the kernel reported through the pidfd it is signalled through;
-- the supervisor never signals or reaps a helper process or a pending spawn.
+- the orphan pass excludes runtime helpers and pending launches.
 
 ### EXEC-7: A run granted Exec keeps its children out of its private state
 
@@ -634,7 +626,8 @@ a child has on the program arrives as a recorded delivery (EXEC-1), unlike forei
   A replay consults no host path and reserves no supervisor record.
 - *A wait* holds the `Proc` ordinal and `until` at issue, and the termination or the error at
   delivery. A cached wait makes no host call and is not recorded.
-- *A signal* holds the ordinal and the signal at issue, and the outcome at delivery.
+- *A signal* holds the ordinal and signal at issue and the outcome at delivery, including
+  a signal issued after a cached wait.
 - *Pipe I/O* uses the half rows ([recording](../recording.md#what-a-recording-holds)).
 - *A release.* Dropping a host-issued `Proc` or pipe half issues the provider's `CLOSE`
   operation with its ordinal and part, as dropping any host handle does, and the recording
@@ -701,10 +694,9 @@ operations), fresh kind-checked ids issued only by a reply, and cross-provider h
   which is at most `min(room, max)`. A `Send` reply's count is at most the bytes offered.
 - **Error replies.** A `Failed` or `IoFailed` reply delivers no bytes. It discards whatever
   the server staged, so the caller's buffer is unchanged, and it issues no ids.
-- **A terminal Proc.** After a server has answered `Ended` for a `Proc`, later waits on it
-  are answered from the caller's cache with that value, and later signals return `Ok(())`
-  locally. Neither is queued. A cancellation at the entry of such a wait still follows
-  [CONC-7](tasks.md#conc-7-cancellation-points).
+- **An observed Proc.** After a server answers `Ended`, later waits return the cached
+  value locally, subject to cancellation and withdrawal. Each subsequent signal goes to
+  the server and delivers its reply. The server receives one release when the Proc drops.
 - **Released.** Dropping a served `Proc` queues `Released(id, Whole)`, and dropping a pipe
   half queues `Released(id, Read)` or `Released(id, Write)`. Each id's release notice is
   reserved when the reply issues it.

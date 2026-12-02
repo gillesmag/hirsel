@@ -212,6 +212,7 @@ one Supervisor implementation; no in-process embedded variant exists.
   | helper | `READY` | the helper's identity | |
   | helper | `REFUSED` | the refusal's text | |
   | helper | `SPAWNED` / `SPAWN_FAILED` | child id; the errno on failure | the child's pipe ends |
+  | helper | `SIGNAL_RESULT` | child id, zero on success or the syscall errno | |
   | helper | `EXITED` / `WAIT_FAILED` | child id; exit code or signal, or the errno | |
 
   The helper checks the pin again before each spawn (EXEC-4), so a child starts exactly as a
@@ -219,8 +220,9 @@ one Supervisor implementation; no in-process embedded variant exists.
 - **Children.** Every child is the helper's child, never the host's. A piped stream's end
   reaches the runtime by `SCM_RIGHTS`; a stream that is not piped is the helper's
   `/dev/null`, since an embedded launch has no standard streams of its own. A wait parks
-  until `EXITED` arrives. A signal is a `SIGNAL` frame. Dropping a `Proc` sends `RELEASE`, and
-  the helper kills and reaps the child as EXEC-6 says.
+  until the single `EXITED` arrives. The helper retains the launch and acknowledges each
+  `SIGNAL` with its group syscall outcome. Drop wakes the transport owner to send
+  `RELEASE`. The helper releases the group and reaps the leader under EXEC-6.
 - **The launch's end.** When the launch's grants close, at `stop` or at a spontaneous end,
   the runtime shuts down its end of the socket. The helper answers with EXEC-6's orderly
   end: it kills and reaps every child, then exits. The runtime reaps the helper before

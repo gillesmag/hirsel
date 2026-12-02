@@ -20,6 +20,7 @@ pub(super) const SPAWNED: u8 = 0x83;
 pub(super) const SPAWN_FAILED: u8 = 0x84;
 pub(super) const EXITED: u8 = 0x85;
 pub(super) const WAIT_FAILED: u8 = 0x86;
+pub(super) const SIGNAL_RESULT: u8 = 0x87;
 
 const MAX_FDS: usize = 4;
 

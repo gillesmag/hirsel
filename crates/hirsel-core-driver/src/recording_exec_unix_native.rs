@@ -146,6 +146,26 @@ fn exec_unix_recording_replays_without_host_resources() {
         spawns, 4,
         "only the four permitted stream launches reach the tape"
     );
+    let controls: Vec<_> = frames
+        .iter()
+        .filter_map(|frame| {
+            use hirsel_core_ids::host_op::{EXEC_SIGNAL, EXEC_WAIT};
+            use hirsel_tape_format::Frame;
+            match frame {
+                Frame::Op { op, object, .. } | Frame::Issue { op, object, .. }
+                    if matches!(*op, EXEC_WAIT | EXEC_SIGNAL) =>
+                {
+                    Some((*op, *object))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    use hirsel_core_ids::host_op::{EXEC_SIGNAL, EXEC_WAIT};
+    assert!(
+        matches!(controls.as_slice(), [(EXEC_WAIT, a), (EXEC_SIGNAL, b), (EXEC_SIGNAL, c), (EXEC_WAIT, d), (EXEC_WAIT, _)] if a == b && c == d && a != c),
+        "{controls:?}"
+    );
     assert!(frames.iter().any(|frame| {
         matches!(frame, hirsel_tape_format::Frame::Grant { args: Some(bytes), .. }
             if bytes.len() > hirsel_tape_format::MAX_LEN

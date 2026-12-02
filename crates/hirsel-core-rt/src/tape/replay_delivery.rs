@@ -144,7 +144,7 @@ pub(super) unsafe fn replay_out(
         OK => {}
         ERROR if out.error.0 != 0 => {}
         ABORTED | TIMED_OUT => {
-            if op == EXEC_WAIT {
+            if matches!(op, EXEC_WAIT | EXEC_SIGNAL) {
                 o.error.tag = if out.status == ABORTED { 3 } else { 2 };
             } else if waiting_io(op) {
                 o.error.tag = if out.status == ABORTED { 7 } else { 6 };

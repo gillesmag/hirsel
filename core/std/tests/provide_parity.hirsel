@@ -1250,7 +1250,7 @@ fn exec_start_client(take e: Exec) -> bool waits {
 }
 
 // A withdrawn Started publishes no ids. Reuse the same four ids immediately;
-// the next waiter succeeds and a cached wait and signal queue no calls.
+// the next waiter succeeds, the cached wait is local, and the signal reaches the server.
 // expect: run exec_spawn_withdrawal(tasks) = true
 fn exec_spawn_withdrawal(tasks: Tasks) -> bool waits {
     let (e, s) = provide.exec(bytes 128)
@@ -1270,6 +1270,12 @@ fn exec_spawn_withdrawal(tasks: Tasks) -> bool waits {
         stderr: 4)))
     let wait_call = option.unwrap(provide.next(mut port))
     result.unwrap(exec_answer(mut port, take wait_call, Ended(Signalled(15))))
+    let signal_call = option.unwrap(provide.next(mut port))
+    let signalled = match provide.exec_op(signal_call) {
+        Signal(proc: 1, signal: SigKill) => true,
+        _ => false
+    }
+    result.unwrap(exec_answer(mut port, take signal_call, Failed(Other(1))))
     let cached = result.unwrap(task.join(take second))
     let mut parts: u64 = 0
     let mut going = true
@@ -1290,7 +1296,7 @@ fn exec_spawn_withdrawal(tasks: Tasks) -> bool waits {
             }
         }
     }
-    withdrawal && aborted && cached && parts == 15
+    withdrawal && aborted && signalled && cached && parts == 15
 }
 
 fn exec_cached_client(take e: Exec) -> bool waits {
@@ -1306,7 +1312,7 @@ fn exec_cached_client(take e: Exec) -> bool waits {
         _ => false
     }
     let signal = match exec.signal(mut child, SigKill) {
-        Ok(()) => true,
+        Error(Other(1)) => true,
         _ => false
     }
     first && cached && signal

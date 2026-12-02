@@ -997,254 +997,92 @@ mod exec_provider_tests;
 #[path = "rule_provider_tests.rs"]
 mod rule_provider_tests;
 
-/// Linux only: the law checks pidfd reaping, prctl and /proc state. The Darwin
-/// supervisor (S7's posix_spawn Exec) has no law of its own yet.
 #[cfg(target_os = "linux")]
-#[test]
-fn exec_supervisor_preserves_inputs_and_only_reaps_its_children() {
-    use std::process::Command;
-    crate::openat2_required::require();
-    const PROBE: &str = "HIRSEL_EXEC_SUPERVISOR_TEST_IMAGE";
-    if let Some(image) = std::env::var_os(PROBE) {
-        exec_supervisor_law(std::path::Path::new(&image));
-        return;
-    }
-    let fixture = tempfile::tempdir().unwrap();
-    let source = fixture.path().join("state.c");
-    let image = fixture.path().join("state");
-    std::fs::write(&source, include_str!("testdata/exec_supervisor.c")).unwrap();
-    let compiled = Command::new("cc")
-        .arg(&source)
-        .arg("-o")
-        .arg(&image)
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
+include!("exec_supervisor_tests.rs");
 
-    // Isolate the run-wide subreaper, signal dispositions and dumpability
-    // from the parallel provider harness.
-    use std::os::unix::process::CommandExt;
-    let checked = Command::new(std::env::current_exe().unwrap())
-        .process_group(0)
-        .args([
-            "--exact",
-            "provider_tests::exec_supervisor_preserves_inputs_and_only_reaps_its_children",
-            "--nocapture",
-        ])
-        .env(PROBE, image)
-        .output()
-        .unwrap();
-    assert!(
-        checked.status.success(),
-        "Exec law child {:?}\n{}\n{}",
-        checked.status,
-        String::from_utf8_lossy(&checked.stdout),
-        String::from_utf8_lossy(&checked.stderr)
-    );
+#[test]
+fn exec_group_identity_and_early_exit_schedules() {
+    hirsel_rt_host::host::check_custody_schedules();
 }
 
-#[cfg(target_os = "linux")]
-fn exec_supervisor_law(image: &std::path::Path) {
-    use hirsel_rt_host::host::exec::{SetupStep, Signal, SpawnInput, Supervisor, Termination};
-    use std::{
-        ffi::CString,
-        io::{Read, Write},
-        os::fd::{AsRawFd, FromRawFd},
-        sync::Arc,
-    };
+#[test]
+fn exec_release_and_signal_under_transport_backpressure() {
+    hirsel_rt_host::host::exec_helper::check_transport();
+}
 
-    fn wait(process: &mut hirsel_rt_host::host::exec::Process) -> Termination {
-        let mut event = libc::pollfd {
-            fd: process.pidfd(),
+#[test]
+fn exec_helper_releases_groups_on_caller_death() {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixListener;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    const CASE: &str = "provider_tests::exec_helper_releases_groups_on_caller_death";
+    const ROLE: &str = "HIRSEL_CUSTODY_TEST_ROLE";
+    if let Some(role) = std::env::var_os(ROLE) {
+        if role == "helper" {
+            hirsel_rt_host::host::exec_helper_main();
+        }
+        let cwd = std::env::current_dir().unwrap();
+        hirsel_rt_host::host::exec_helper::abandoned_launch(
+            &cwd,
+            &cwd.join("worker"),
+            role == "observed",
+            CASE,
+        );
+    }
+
+    let fixture = tempfile::tempdir().unwrap();
+    let cwd = fixture.path();
+    let worker = cwd.join("worker");
+    let source = cwd.join("worker.c");
+    std::fs::write(&source, include_str!("../testdata/embed_exec/worker.c")).unwrap();
+    let compiler = Command::new("cc")
+        .arg(source)
+        .arg("-o")
+        .arg(&worker)
+        .output()
+        .unwrap();
+    assert!(
+        compiler.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiler.stderr)
+    );
+    let listener = UnixListener::bind(cwd.join("witness")).unwrap();
+    for role in ["unread", "observed"] {
+        let mut caller = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CASE, "--nocapture"])
+            .env(ROLE, role)
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut poll = libc::pollfd {
+            fd: listener.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
-        // SAFETY: the owned process pins the fd and poll pins the event.
-        assert_eq!(unsafe { libc::poll(&mut event, 1, -1) }, 1);
-        process.try_wait().unwrap().unwrap()
-    }
-
-    fn read(pipe: OwnedFd) -> String {
-        // SAFETY: this fixture exclusively owns the parent's pipe end.
         assert_eq!(
-            unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETFL, 0) },
-            0
+            unsafe { libc::poll(&mut poll, 1, 10000) },
+            1,
+            "{role}: worker readiness"
         );
-        let mut result = String::new();
-        File::from(pipe).read_to_string(&mut result).unwrap();
-        result
-    }
-
-    fn reaped(pidfd: &OwnedFd) {
-        // SAFETY: siginfo is the output buffer for the process pinned by pidfd.
-        unsafe {
-            let mut info: libc::siginfo_t = std::mem::zeroed();
-            assert_eq!(
-                libc::waitid(
-                    libc::P_PIDFD,
-                    pidfd.as_raw_fd() as u32,
-                    &mut info,
-                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-                ),
-                -1
-            );
-        }
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ECHILD)
-        );
-    }
-
-    let system = image.parent().unwrap();
-    let make = |argument: &str, piped| {
-        let mut argv = vec![
-            CString::new("probe argv0").unwrap(),
-            CString::new(argument).unwrap(),
-        ];
-        if argument == "literal *" {
-            argv.push(CString::new(system.as_os_str().as_encoded_bytes()).unwrap());
-        }
-        SpawnInput {
-            image: Arc::from(
-                CString::new(image.as_os_str().as_encoded_bytes())
-                    .unwrap()
-                    .into_boxed_c_str(),
-            ),
-            pin: None,
-            cwd: File::open(system).unwrap().into(),
-            argv,
-            envp: vec![
-                CString::new("A=fixed").unwrap(),
-                CString::new("Z=caller").unwrap(),
-            ],
-            piped,
-        }
-    };
-
-    // SAFETY: this isolated run owns its dispositions and current mask.
-    unsafe {
-        assert_ne!(libc::signal(libc::SIGPIPE, libc::SIG_IGN), libc::SIG_ERR);
-        assert_ne!(libc::signal(libc::SIGINT, libc::SIG_IGN), libc::SIG_ERR);
-        let mut blocked = std::mem::zeroed();
-        assert_eq!(libc::sigfillset(&mut blocked), 0);
-        assert_eq!(
-            libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, std::ptr::null_mut()),
-            0
-        );
-    }
-    let supervisor = Supervisor::start(hirsel_rt_host::exec::probe).unwrap();
-    let sentinel = File::open(image).unwrap();
-    // SAFETY: isolate the high descriptor in this run for the FD leak tests.
-    let sentinel = unsafe {
-        let fd = libc::fcntl(sentinel.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 42);
-        assert_eq!(fd, 42);
-        assert_eq!(libc::fcntl(fd, libc::F_SETFD, 0), 0);
-        OwnedFd::from_raw_fd(fd)
-    };
-
-    fn check(supervisor: &Supervisor, input: SpawnInput) {
-        let mut started = supervisor.spawn(input).unwrap();
-        // SAFETY: this fixture leads its own group and ignores SIGINT.
-        // The child has execed with the default disposition and awaits input.
-        unsafe {
-            assert_eq!(libc::getpgrp(), libc::getpid());
-            assert_eq!(libc::kill(0, libc::SIGINT), 0);
-        }
-        let mut stdin = File::from(started.stdin.take().unwrap());
-        stdin.write_all(b"x").unwrap();
-        drop(stdin);
-        assert_eq!(read(started.stdout.take().unwrap()), "out");
-        assert_eq!(read(started.stderr.take().unwrap()), "err");
-        assert_eq!(wait(&mut started.process), Termination::Exited(37));
-        let pinned = hirsel_rt_host::entry::duplicate(started.process.pidfd()).unwrap();
-        reaped(&pinned);
-        assert_eq!(
-            started.process.try_wait().unwrap(),
-            Some(Termination::Exited(37))
-        );
-        started.process.signal(Signal::Kill).unwrap();
-    }
-    check(&supervisor, make("literal *", [true; 3]));
-    drop(supervisor);
-    let original = [0, 1, 2].map(|fd| hirsel_rt_host::entry::duplicate(fd).unwrap());
-    let close_standard = || {
-        // SAFETY: this isolated run owns all three standard fd slots.
-        for fd in 0..=2 {
-            assert_eq!(unsafe { libc::close(fd) }, 0);
-        }
-    };
-    let restore_standard = || {
-        for (fd, saved) in original.iter().enumerate() {
-            // SAFETY: saved holds the original of each standard fd.
-            assert_eq!(
-                unsafe { libc::dup2(saved.as_raw_fd(), fd as i32) },
-                fd as i32
-            );
-        }
-    };
-    let supervisor = Supervisor::start(hirsel_rt_host::exec::probe).unwrap();
-    let low_report_stdio = make("literal *", [true; 3]);
-    close_standard();
-    let low_cwd = make("literal *", [true; 3]);
-    assert!(low_cwd.cwd.as_raw_fd() <= 2);
-    check(&supervisor, low_cwd);
-    check(&supervisor, low_report_stdio);
-    drop(supervisor);
-    restore_standard();
-    let supervisor = Supervisor::start(hirsel_rt_host::exec::probe).unwrap();
-    for step in [
-        SetupStep::Stdio,
-        SetupStep::Cwd,
-        SetupStep::Close,
-        SetupStep::Signals,
-        SetupStep::Exec,
-    ] {
-        let error = supervisor
-            .spawn_with(make("hold", [false; 3]), Some(step))
-            .err()
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
+        let mut byte = [0];
+        socket.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [b'R']);
+        caller.stdin.take().unwrap().write_all(b"x").unwrap();
+        assert_eq!(caller.wait().unwrap().code(), Some(24));
         assert_eq!(
-            (error.step, error.error.raw_os_error()),
-            (Some(step), Some(libc::EIO))
+            socket.read(&mut byte).unwrap(),
+            0,
+            "{role}: worker survived release"
         );
-        assert!(supervisor.child_pids().is_empty());
     }
-
-    let mut signalled = supervisor.spawn(make("hold", [false; 3])).unwrap();
-    signalled.process.signal(Signal::Term).unwrap();
-    assert_eq!(
-        wait(&mut signalled.process),
-        Termination::Signalled(libc::SIGTERM as u8)
-    );
-    drop(signalled);
-
-    let orphaning = supervisor
-        .spawn(make("orphan", [false, true, false]))
-        .unwrap();
-    let mut orphaning = orphaning;
-    // The orphan still has stdout open until the subreaper kills it.
-    let orphan = read(orphaning.stdout.take().unwrap())
-        .trim()
-        .parse::<i32>()
-        .unwrap();
-    assert_eq!(wait(&mut orphaning.process), Termination::Exited(0));
-    drop(orphaning);
-    assert_eq!(supervisor.orphan_checks(), vec![(orphan, true)]);
-
-    let dropped = supervisor.spawn(make("hold", [false; 3])).unwrap();
-    let dropped_fd = hirsel_rt_host::entry::duplicate(dropped.process.pidfd()).unwrap();
-    drop(dropped);
-    let during_stop = supervisor.spawn(make("hold", [false; 3])).unwrap();
-    let during_stop_fd = hirsel_rt_host::entry::duplicate(during_stop.process.pidfd()).unwrap();
-    drop(supervisor);
-    reaped(&dropped_fd);
-    reaped(&during_stop_fd);
-    drop(during_stop);
-    drop(sentinel);
 }
 
 /// The launcher's operator listener (docs/spec/launch.md "Starting the host"): the first

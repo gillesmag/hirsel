@@ -8,13 +8,15 @@
 //! behind is not adopted; no parent-death signal, so a child outlives a
 //! supervisor killed without unwinding; no non-dumpable flag.
 
-use hirsel_core_net::ready::{Child as Watched, Event, Selector, Wake};
+use crate::host::exec_supervisor::Birth;
+pub use crate::host::exec_supervisor::{
+    Process, SetupStep, Signal, SpawnError, SpawnInput, Spawned, Supervisor, Termination,
+};
+use hirsel_core_net::ready::{Child as Watched, Selector};
 use std::{
-    ffi::{CStr, CString},
+    ffi::CString,
     fs, io, mem,
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
-    sync::{Arc, Condvar, Mutex},
-    thread::{self, JoinHandle},
 };
 
 /// `POSIX_SPAWN_SETSID` from `<spawn.h>`, not yet exported by the libc crate.
@@ -22,470 +24,73 @@ const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
 
 const EXEC_HOST: &str = "Exec requires posix_spawn with confined opens (macOS 26 or later)";
 
-/// The launcher's resolved inputs, constructed after issue. The image is the
-/// verified real path of the executable on disk.
-pub struct SpawnInput {
-    pub image: Arc<CStr>,
-    pub pin: Option<hirsel_core_net::exec::ImagePin>,
-    pub cwd: OwnedFd,
-    pub argv: Vec<CString>,
-    pub envp: Vec<CString>,
-    pub piped: [bool; 3],
+pub(crate) struct Identity {
+    pub(crate) pid: libc::pid_t,
 }
+impl Identity {
+    pub(crate) fn watch(&self, selector: &Selector, id: u64) -> io::Result<bool> {
+        crate::host::exec_supervisor::darwin_watch_hint(
+            selector.add_exit(Watched::new(self.pid), id),
+        )
+    }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Termination {
-    Exited(u8),
-    Signalled(u8),
-}
-
-#[derive(Clone, Copy)]
-pub enum Signal {
-    Int,
-    Term,
-    Kill,
-}
-
-impl Signal {
-    fn number(self) -> i32 {
-        match self {
-            Self::Int => libc::SIGINT,
-            Self::Term => libc::SIGTERM,
-            Self::Kill => libc::SIGKILL,
+    pub(crate) fn wait(&self, options: i32) -> io::Result<Option<Termination>> {
+        loop {
+            // SAFETY: the registry exclusively owns the exact unreaped child.
+            let mut info: libc::siginfo_t = unsafe { mem::zeroed() };
+            if unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    self.pid as _,
+                    &mut info,
+                    options | libc::WEXITED,
+                )
+            } == 0
+            {
+                if info.si_pid == 0 {
+                    return Ok(None);
+                }
+                return Ok(Some(match info.si_code {
+                    libc::CLD_EXITED => Termination::Exited(info.si_status as u8),
+                    libc::CLD_KILLED | libc::CLD_DUMPED => {
+                        Termination::Signalled(info.si_status as u8)
+                    }
+                    _ => return Err(io::Error::from_raw_os_error(libc::EIO)),
+                }));
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
         }
     }
-}
 
-/// The setup a spawn performs, in order. `posix_spawn` reports one errno for
-/// all of them, which this provider attributes to `Exec`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(i32)]
-#[expect(
-    dead_code,
-    reason = "the steps mirror Linux's; posix_spawn reports only Exec"
-)]
-pub enum SetupStep {
-    Stdio = 1,
-    Cwd,
-    Close,
-    Signals,
-    Exec,
-}
-
-#[derive(Debug)]
-pub struct SpawnError {
-    pub error: io::Error,
-    pub step: Option<SetupStep>,
-}
-
-impl From<io::Error> for SpawnError {
-    fn from(error: io::Error) -> Self {
-        Self { error, step: None }
+    pub(crate) fn kill_direct(&self) -> io::Result<()> {
+        // SAFETY: the supervisor keeps the direct child unreaped through this call.
+        check(unsafe { libc::kill(self.pid, libc::SIGKILL) })
     }
 }
 
-impl std::fmt::Display for SpawnError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(step) = self.step {
-            write!(f, "{step:?}: ")?;
-        }
-        self.error.fmt(f)
-    }
-}
-
-impl std::error::Error for SpawnError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.error)
-    }
-}
-
-pub struct Spawned {
-    pub process: Process,
-    pub stdin: Option<OwnedFd>,
-    pub stdout: Option<OwnedFd>,
-    pub stderr: Option<OwnedFd>,
-}
-
-struct Child {
-    pid: libc::pid_t,
-    disposition: Disposition,
-    waiter: Option<(hirsel_rt_kernel::tasks::Outside, u64)>,
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Disposition {
-    Live,
-    Reaped,
-    Released,
-}
-
-#[derive(Default)]
-struct Registry {
-    children: Vec<Child>,
-    spawn: Option<(SpawnInput, Option<SetupStep>)>,
-    result: Option<Result<Started, SpawnError>>,
-    stopping: bool,
-}
-
-struct Shared {
-    registry: Mutex<Registry>,
-    completed: Condvar,
-    change: Wake,
-    poller: Selector,
+pub(crate) struct Platform {
     slots: Slots,
 }
-
-/// Owns the thread that creates direct children and reaps released ones.
-/// Drop completes orderly process cleanup.
-pub struct Supervisor {
-    shared: Arc<Shared>,
-    spawn_slot: Mutex<()>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Supervisor {
-    /// The launcher supplies its startup tests. They run on the
-    /// child-creating thread.
-    pub fn start(probe: fn() -> io::Result<()>) -> io::Result<Self> {
-        let poller = Selector::new()?;
-        let change = Wake::new(&poller, 0)?;
-        let shared = Arc::new(Shared {
-            registry: Mutex::new(Registry::default()),
-            completed: Condvar::new(),
-            change,
-            poller,
-            slots: Slots::new()?,
-        });
-        let state = shared.clone();
-        let (ready, initialized) = std::sync::mpsc::sync_channel(0);
-        let thread = thread::Builder::new()
-            .name("hirsel-exec".into())
-            .spawn(move || {
-                let started = start_thread(probe);
-                let running = started.is_ok();
-                if ready.send(started).is_ok() && running {
-                    state.run();
-                }
-            })?;
-        let outcome = initialized.recv().expect("Exec supervisor startup");
-        if let Err(error) = outcome {
-            thread.join().expect("Exec supervisor startup");
-            return Err(error);
-        }
+impl Platform {
+    pub(crate) fn new() -> io::Result<Self> {
         Ok(Self {
-            shared,
-            spawn_slot: Mutex::new(()),
-            thread: Some(thread),
+            slots: Slots::new()?,
         })
     }
-
-    pub fn spawn(&self, input: SpawnInput) -> Result<Spawned, SpawnError> {
-        self.spawn_with(input, None)
-    }
-
-    pub(crate) fn spawn_with(
+    pub(crate) fn launch(
         &self,
         input: SpawnInput,
         failure: Option<SetupStep>,
-    ) -> Result<Spawned, SpawnError> {
-        // The spawner thread starts the child; this unit waits off the slot.
-        hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
-            self.spawn_now(input, failure)
-        })
-    }
-
-    fn spawn_now(
-        &self,
-        input: SpawnInput,
-        failure: Option<SetupStep>,
-    ) -> Result<Spawned, SpawnError> {
-        let _slot = self.spawn_slot.lock().unwrap();
-        let mut registry = self.shared.registry.lock().unwrap();
-        registry.spawn = Some((input, failure));
-        self.shared.wake();
-        let mut registry = self
-            .shared
-            .completed
-            .wait_while(registry, |r| r.result.is_none())
-            .unwrap();
-        let Started {
-            pid,
-            pipes: [stdin, stdout, stderr],
-        } = registry.result.take().unwrap()?;
-        Ok(Spawned {
-            process: Process {
-                shared: self.shared.clone(),
-                pid,
-                termination: None,
-            },
-            stdin,
-            stdout,
-            stderr,
-        })
-    }
-}
-
-impl Drop for Supervisor {
-    fn drop(&mut self) {
-        self.shared.registry.lock().unwrap().stopping = true;
-        self.shared.wake();
-        self.thread.take().unwrap().join().expect("Exec supervisor");
-    }
-}
-
-/// A single direct child. Only this owner may reap it before release.
-pub struct Process {
-    shared: Arc<Shared>,
-    pid: libc::pid_t,
-    termination: Option<Termination>,
-}
-
-impl Process {
-    pub fn cached(&self) -> Option<Termination> {
-        self.termination
-    }
-
-    pub fn try_wait(&mut self) -> io::Result<Option<Termination>> {
-        self.wait_or_park(None)
-    }
-
-    pub(crate) fn wait_or_park(&mut self, token: Option<u64>) -> io::Result<Option<Termination>> {
-        if self.termination.is_some() {
-            return Ok(self.termination);
-        }
-        let mut registry = self.shared.registry.lock().unwrap();
-        let child = direct(&mut registry, self.pid)?;
-        if let Some(status) = wait(child.pid, libc::WNOHANG)? {
-            child.waiter = None;
-            child.disposition = Disposition::Reaped;
-            self.termination = Some(status);
-            self.shared.wake();
-        } else if let Some(token) = token {
-            child.waiter = Some((hirsel_rt_kernel::tasks::Outside::begin(), token));
-        }
-        Ok(self.termination)
-    }
-
-    pub(crate) fn withdraw_wait(&self) {
-        let mut registry = self.shared.registry.lock().unwrap();
-        if let Ok(child) = direct(&mut registry, self.pid) {
-            child.waiter = None;
-        }
-    }
-
-    pub fn signal(&mut self, signal: Signal) -> io::Result<()> {
-        if self.termination.is_some() {
-            return Ok(());
-        }
-        let mut registry = self.shared.registry.lock().unwrap();
-        let child = direct(&mut registry, self.pid)?;
-        send(child.pid, signal)
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        let mut registry = self.shared.registry.lock().unwrap();
-        let mut stop = None;
-        if let Ok(child) = direct(&mut registry, self.pid) {
-            if child.disposition == Disposition::Live {
-                if let Err(s) = release(child) {
-                    stop = Some(s);
-                }
-            } else {
-                registry.children.retain(|child| child.pid != self.pid);
-            }
-            self.shared.wake();
-        }
-        drop(registry);
-        if let Some(s) = stop {
-            hirsel_rt_kernel::run_stop::record(s);
-        }
-    }
-}
-
-fn direct(registry: &mut Registry, pid: libc::pid_t) -> io::Result<&mut Child> {
-    if registry.stopping {
-        return Err(io::Error::from_raw_os_error(libc::ECHILD));
-    }
-    registry
-        .children
-        .iter_mut()
-        .find(|child| child.pid == pid)
-        .ok_or_else(|| io::Error::from_raw_os_error(libc::ECHILD))
-}
-
-/// Exec's startup checks: an unprivileged run with confined opens.
-/// `posix_spawn` needs no probe.
-pub(crate) fn probe() -> io::Result<()> {
-    // SAFETY: the id getters have no failure mode.
-    let uids = unsafe { [libc::getuid(), libc::geteuid(), libc::geteuid()] };
-    if !crate::exec::unprivileged(uids, [0; 2], [0; 2]) {
-        return Err(io::Error::other("Exec requires an unprivileged run"));
-    }
-    let beneath = fs::File::open(".").and_then(|root| {
-        use std::os::fd::AsFd;
-        hirsel_core_net::unix::open_beneath(root.as_fd(), c".", crate::host::path::DIRECTORY_HANDLE)
-    });
-    if beneath.is_err() {
-        return Err(io::Error::other(EXEC_HOST));
-    }
-    Ok(())
-}
-
-fn start_thread(probe: fn() -> io::Result<()>) -> io::Result<()> {
-    // Block signals on the supervisor thread, as the Linux provider does;
-    // the child's mask is set explicitly at spawn. SIGCHLD must not
-    // auto-reap our children.
-    // SAFETY: the signal sets and actions are initialized before use.
-    unsafe {
-        let mut all: libc::sigset_t = mem::zeroed();
-        libc::sigfillset(&mut all);
-        let rc = libc::pthread_sigmask(libc::SIG_BLOCK, &all, std::ptr::null_mut());
-        if rc != 0 {
-            return Err(io::Error::from_raw_os_error(rc));
-        }
-    }
-    keep_child_status()?;
-    probe()
-}
-
-/// Keep an exited child waitable until its owner reaps it. A standalone
-/// run needs this for its helper, and the helper needs it for each image.
-pub(super) fn keep_child_status() -> io::Result<()> {
-    // SAFETY: sigaction reads and installs an initialized disposition.
-    unsafe {
-        let mut action: libc::sigaction = mem::zeroed();
-        check(libc::sigaction(
-            libc::SIGCHLD,
-            std::ptr::null(),
-            &mut action,
-        ))?;
-        if action.sa_sigaction == libc::SIG_IGN || action.sa_flags & libc::SA_NOCLDWAIT != 0 {
-            if action.sa_sigaction == libc::SIG_IGN {
-                action.sa_sigaction = libc::SIG_DFL;
-            }
-            action.sa_flags &= !libc::SA_NOCLDWAIT;
-            check(libc::sigaction(
-                libc::SIGCHLD,
-                &action,
-                std::ptr::null_mut(),
-            ))?;
-        }
-    }
-    Ok(())
-}
-
-impl Shared {
-    fn wake(&self) {
-        self.change.wake();
-    }
-
-    fn run(&self) {
-        loop {
-            let mut events = [Event::EMPTY; 16];
-            let count = match self.poller.wait(&mut events, None) {
-                Ok(count) => count,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => {
-                    hirsel_rt_kernel::run_stop::record(
-                        hirsel_rt_kernel::run_stop::Stop::from_static(b"ExecSupervisor"),
-                    );
-                    return;
-                }
-            };
-            if events[..count].iter().any(|e| e.token() == 0) {
-                // Only this thread takes the pending wake.
-                self.change.reset();
-            }
-            let mut registry = self.registry.lock().unwrap();
-            let mut ready: [_; 16] = std::array::from_fn(|_| None);
-            for (event, slot) in events[..count].iter().zip(&mut ready) {
-                if let Some(pid) = event.token().checked_sub(1)
-                    && let Some(child) = registry
-                        .children
-                        .iter_mut()
-                        .find(|child| child.pid as u64 == pid)
-                {
-                    *slot = child.waiter.take();
-                }
-            }
-            if ready.iter().any(Option::is_some) {
-                // A scheduler may hold its ready queue while entering a callback.
-                drop(registry);
-                for (outside, token) in ready.into_iter().flatten() {
-                    outside.complete(token);
-                }
-                registry = self.registry.lock().unwrap();
-            }
-            if let Some((input, failure)) = registry.spawn.take() {
-                let result = self.spawn_child(&mut registry, input, failure);
-                registry.result = Some(result);
-                self.completed.notify_one();
-            }
-
-            if registry.stopping {
-                let mut stop = None;
-                for child in &mut registry.children {
-                    if child.disposition == Disposition::Live
-                        && let Err(s) = release(child)
-                    {
-                        stop = Some(s);
-                        break;
-                    }
-                }
-                if let Some(s) = stop {
-                    drop(registry);
-                    hirsel_rt_kernel::run_stop::record(s);
-                    return;
-                }
-            }
-            let stopping = registry.stopping;
-            let mut reap_stop = None;
-            registry.children.retain(|child| match child.disposition {
-                Disposition::Live => true,
-                Disposition::Reaped => !stopping,
-                Disposition::Released => match wait(child.pid, libc::WNOHANG) {
-                    Ok(done) => done.is_none(),
-                    Err(_) => {
-                        reap_stop =
-                            Some(hirsel_rt_kernel::run_stop::Stop::from_static(b"ExecReap"));
-                        false
-                    }
-                },
-            });
-            if let Some(s) = reap_stop {
-                drop(registry);
-                hirsel_rt_kernel::run_stop::record(s);
-                return;
-            }
-            if stopping
-                && !registry
-                    .children
-                    .iter()
-                    .any(|child| child.disposition == Disposition::Released)
-            {
-                return;
-            }
-        }
-    }
-
-    fn spawn_child(
-        &self,
-        registry: &mut Registry,
-        input: SpawnInput,
-        failure: Option<SetupStep>,
-    ) -> Result<Started, SpawnError> {
+    ) -> Result<Birth, SpawnError> {
         if let Some(step) = failure {
             return Err(SpawnError {
                 error: io::Error::from_raw_os_error(libc::EIO),
                 step: Some(step),
             });
         }
-        registry
-            .children
-            .try_reserve(1)
-            .map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
         let mut streams = Streams::new(input.piped)?;
         if let Some(pin) = input.pin {
             pin.verify(&input.image).map_err(|error| SpawnError {
@@ -528,75 +133,71 @@ impl Shared {
                 step: Some(SetupStep::Exec),
             });
         }
-        // A child that exited before the watch is a zombie the next wait
-        // reaps at once, so ESRCH needs no watch.
-        if let Err(error) = self.poller.add_exit(Watched::new(pid), pid as u64 + 1)
-            && error.raw_os_error() != Some(libc::ESRCH)
-        {
-            let _ = send(pid, Signal::Kill);
-            // No Process was issued. Only this thread can reap this child.
-            if wait(pid, 0).is_err() {
-                hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(
-                    b"ExecReap",
-                ));
-            }
-            return Err(error.into());
-        }
-        registry.children.push(Child {
-            pid,
-            disposition: Disposition::Live,
-            waiter: None,
-        });
-        Ok(Started {
-            pid,
+        Ok(Birth {
+            identity: Identity { pid },
             pipes: mem::take(&mut streams.parent),
         })
     }
 }
-
-struct Started {
-    pid: libc::pid_t,
-    pipes: [Option<OwnedFd>; 3],
-}
-
-fn release(child: &mut Child) -> Result<(), hirsel_rt_kernel::run_stop::Stop> {
-    child.waiter = None;
-    if let Err(error) = send(child.pid, Signal::Kill)
-        && error.raw_os_error() != Some(libc::ESRCH)
-    {
-        return Err(hirsel_rt_kernel::run_stop::Stop::from_static(b"ExecKill"));
+/// Exec's startup checks: an unprivileged run with confined opens.
+/// `posix_spawn` needs no probe.
+pub(crate) fn probe() -> io::Result<()> {
+    // SAFETY: the id getters have no failure mode.
+    let uids = unsafe { [libc::getuid(), libc::geteuid(), libc::geteuid()] };
+    if !crate::exec::unprivileged(uids, [0; 2], [0; 2]) {
+        return Err(io::Error::other("Exec requires an unprivileged run"));
     }
-    child.disposition = Disposition::Released;
+    let beneath = fs::File::open(".").and_then(|root| {
+        use std::os::fd::AsFd;
+        hirsel_core_net::unix::open_beneath(root.as_fd(), c".", crate::host::path::DIRECTORY_HANDLE)
+    });
+    if beneath.is_err() {
+        return Err(io::Error::other(EXEC_HOST));
+    }
     Ok(())
 }
 
-fn wait(pid: libc::pid_t, options: i32) -> io::Result<Option<Termination>> {
-    loop {
-        let mut status = 0;
-        // SAFETY: waitpid writes the status of this unreaped child.
-        let rc = unsafe { libc::waitpid(pid, &mut status, options) };
-        if rc == pid {
-            return Ok(if libc::WIFEXITED(status) {
-                Some(Termination::Exited(libc::WEXITSTATUS(status) as u8))
-            } else if libc::WIFSIGNALED(status) {
-                Some(Termination::Signalled(libc::WTERMSIG(status) as u8))
-            } else {
-                None
-            });
-        }
-        if rc == 0 {
-            return Ok(None);
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
+pub(crate) fn start_thread(probe: fn() -> io::Result<()>) -> io::Result<()> {
+    // Block signals on the supervisor thread, as the Linux provider does;
+    // the child's mask is set explicitly at spawn. SIGCHLD must not
+    // auto-reap our children.
+    // SAFETY: the signal sets and actions are initialized before use.
+    unsafe {
+        let mut all: libc::sigset_t = mem::zeroed();
+        libc::sigfillset(&mut all);
+        let rc = libc::pthread_sigmask(libc::SIG_BLOCK, &all, std::ptr::null_mut());
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
         }
     }
+    keep_child_status()?;
+    probe()
 }
 
-fn send(pid: libc::pid_t, signal: Signal) -> io::Result<()> {
-    // SAFETY: the registry has not reaped pid, so it still names our child.
-    check(unsafe { libc::kill(pid, signal.number()) })
+/// Keep an exited child waitable until its owner reaps it. A standalone
+/// run needs this for its helper, and the helper needs it for each image.
+pub(super) fn keep_child_status() -> io::Result<()> {
+    // SAFETY: sigaction reads and installs an initialized disposition.
+    unsafe {
+        let mut action: libc::sigaction = mem::zeroed();
+        check(libc::sigaction(
+            libc::SIGCHLD,
+            std::ptr::null(),
+            &mut action,
+        ))?;
+        if action.sa_sigaction == libc::SIG_IGN || action.sa_flags & libc::SA_NOCLDWAIT != 0 {
+            if action.sa_sigaction == libc::SIG_IGN {
+                action.sa_sigaction = libc::SIG_DFL;
+            }
+            action.sa_flags &= !libc::SA_NOCLDWAIT;
+            check(libc::sigaction(
+                libc::SIGCHLD,
+                &action,
+                std::ptr::null_mut(),
+            ))?;
+        }
+    }
+    Ok(())
 }
 
 fn check(status: libc::c_int) -> io::Result<()> {

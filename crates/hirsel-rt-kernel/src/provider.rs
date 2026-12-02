@@ -232,3 +232,17 @@ pub unsafe fn install(provider: *const Provider) {
 }
 
 pub mod port;
+
+/// Check for unmasked cancellation at a provider's transport commit point.
+///
+/// # Safety
+/// The running task pins its context through commit.
+pub unsafe fn cancel_pending(context: *mut crate::Context) -> bool {
+    let task = crate::tasks::current_task();
+    let issuer = if task.is_null() {
+        crate::tasks::CALLBACK_TASK.get()
+    } else {
+        task
+    };
+    unsafe { crate::tasks::cancel_pending_for(context, issuer) }
+}

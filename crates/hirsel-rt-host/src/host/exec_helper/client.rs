@@ -6,7 +6,7 @@ use crate::host::exec::{Signal, SpawnError, SpawnInput, Termination};
 use hirsel_rt_kernel::run_stop::Execution;
 use hirsel_rt_kernel::run_stop::Stop;
 use hirsel_rt_kernel::tasks::Outside;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::CStr;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -23,8 +23,10 @@ enum Reply {
 }
 
 #[derive(Default)]
-pub struct Entry {
+struct Entry {
     ended: Option<Result<Termination, i32>>,
+    released: Arc<AtomicBool>,
+    signal_reply: Option<i32>,
     waiter: Option<(Outside, u64)>,
 }
 
@@ -32,21 +34,31 @@ pub struct Entry {
 struct State {
     next: u64,
     procs: HashMap<u64, Entry>,
+    outbound: VecDeque<Outbound>,
+    spawning: Option<u64>,
     reply: Option<Reply>,
     lost: bool,
 }
 
+enum Outbound {
+    Spawn(Frame, OwnedFd),
+    Signal(u64, Signal),
+}
+
 struct Shared {
     socket: OwnedFd,
-    send: Mutex<()>,
     state: Mutex<State>,
     replied: Condvar,
 }
 
 impl Shared {
-    fn send(&self, frame: Frame, fds: &[i32]) -> io::Result<()> {
-        let _turn = self.send.lock().unwrap();
-        frame.send(self.socket.as_raw_fd(), fds)
+    fn spawn_reply(&self, id: u64, reply: Reply) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if state.spawning != Some(id) || state.reply.is_some() {
+            return Err(io::Error::from_raw_os_error(libc::EPROTO));
+        }
+        state.reply = Some(reply);
+        Ok(())
     }
 }
 
@@ -57,6 +69,7 @@ pub(crate) struct Helper {
     spawn_slot: Mutex<()>,
     closing: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
+    writer: Option<JoinHandle<()>>,
     started: Option<Started>,
 }
 
@@ -108,24 +121,52 @@ impl Helper {
         }
         let shared = Arc::new(Shared {
             socket: ours,
-            send: Mutex::new(()),
             state: Mutex::new(State::default()),
             replied: Condvar::new(),
         });
         let closing = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let shared = shared.clone();
+            thread::Builder::new()
+                .name("hirsel-exec-tx".into())
+                .spawn(move || write_controls(&shared))
+        };
+        let writer = match writer {
+            Ok(writer) => writer,
+            Err(error) => {
+                drop(shared);
+                started.reap();
+                return Err(fail(error));
+            }
+        };
         let reader = {
             let shared = shared.clone();
             let closing = closing.clone();
+            let tx = writer.thread().clone();
             thread::Builder::new()
                 .name("hirsel-exec-helper".into())
-                .spawn(move || read(&shared, inbox, &closing, generation.as_deref()))
-                .map_err(fail)?
+                .spawn(move || {
+                    read(&shared, inbox, &closing, generation.as_deref());
+                    tx.unpark();
+                })
+        };
+        let reader = match reader {
+            Ok(reader) => reader,
+            Err(error) => {
+                shared.state.lock().unwrap().lost = true;
+                writer.thread().unpark();
+                let _ = writer.join();
+                drop(shared);
+                started.reap();
+                return Err(fail(error));
+            }
         };
         Ok(Arc::new(Self {
             shared,
             spawn_slot: Mutex::new(()),
             closing,
             reader: Some(reader),
+            writer: Some(writer),
             started: Some(started),
         }))
     }
@@ -143,7 +184,14 @@ impl Helper {
             if state.lost {
                 return Err(io::Error::from_raw_os_error(libc::EIO).into());
             }
-            state.next += 1;
+            state
+                .procs
+                .try_reserve(1)
+                .map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
+            state.next = state
+                .next
+                .checked_add(1)
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EOVERFLOW))?;
             state.next
         };
         let piped = input
@@ -166,35 +214,38 @@ impl Helper {
         for var in &input.envp {
             frame = frame.bytes(var.as_bytes());
         }
-        self.shared
-            .state
-            .lock()
-            .unwrap()
-            .procs
-            .insert(id, Entry::default());
-        let sent = self.shared.send(frame, &[input.cwd.as_raw_fd()]);
-        drop(input);
+        let entry = Entry::default();
+        let released = entry.released.clone();
         let mut state = self.shared.state.lock().unwrap();
-        let reply = match sent {
-            Ok(()) => {
-                state = self
-                    .shared
-                    .replied
-                    .wait_while(state, |s| s.reply.is_none() && !s.lost)
-                    .unwrap();
-                state
-                    .reply
-                    .take()
-                    .unwrap_or_else(|| Reply::Failed(io::Error::from_raw_os_error(libc::EIO)))
-            }
-            Err(error) => Reply::Failed(error),
-        };
+        state
+            .outbound
+            .try_reserve(1)
+            .map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
+        if state.lost {
+            return Err(io::Error::from_raw_os_error(libc::EIO).into());
+        }
+        state.spawning = Some(id);
+        state.procs.insert(id, entry);
+        state.outbound.push_back(Outbound::Spawn(frame, input.cwd));
+        self.writer.as_ref().unwrap().thread().unpark();
+        state = self
+            .shared
+            .replied
+            .wait_while(state, |s| s.reply.is_none() && !s.lost)
+            .unwrap();
+        state.spawning = None;
+        let reply = state
+            .reply
+            .take()
+            .unwrap_or_else(|| Reply::Failed(io::Error::from_raw_os_error(libc::EIO)));
         match reply {
             Reply::Spawned(pipes) => Ok((
                 pipes,
                 Proc {
                     shared: self.shared.clone(),
                     id,
+                    released,
+                    writer: self.writer.as_ref().unwrap().thread().clone(),
                     termination: None,
                 },
             )),
@@ -211,12 +262,15 @@ impl Drop for Helper {
         self.closing.store(true, Ordering::SeqCst);
         // SAFETY: a live socket; shutdown ends both directions for the peer.
         unsafe { libc::shutdown(self.shared.socket.as_raw_fd(), libc::SHUT_RDWR) };
-        if let Some(reader) = self.reader.take() {
+        let reader = self.reader.take().unwrap();
+        let writer = self.writer.take().unwrap();
+        let started = self.started.take().unwrap();
+        hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
             let _ = reader.join();
-        }
-        if let Some(started) = self.started.take() {
+            writer.thread().unpark();
+            let _ = writer.join();
             started.reap();
-        }
+        });
     }
 }
 
@@ -272,6 +326,9 @@ fn read(shared: &Shared, mut inbox: Inbox, closing: &AtomicBool, generation: Opt
             break;
         }
     }
+    // A framing error also closes the write half, transferring all remote launches
+    // to the helper and waking a writer blocked in sendmsg.
+    unsafe { libc::shutdown(shared.socket.as_raw_fd(), libc::SHUT_RDWR) };
     let waiters: Vec<_> = {
         let mut state = shared.state.lock().unwrap();
         state.lost = true;
@@ -301,7 +358,7 @@ fn route(shared: &Shared, inbox: &mut Inbox, (tag, bytes): (u8, Vec<u8>)) -> io:
     let mut fields = Fields(&bytes);
     match tag {
         wire::SPAWNED => {
-            let _id = fields.u64()?;
+            let id = fields.u64()?;
             let mask = fields.u8()?;
             let mut pipes: Pipes = [None, None, None];
             for (at, pipe) in pipes.iter_mut().enumerate() {
@@ -309,14 +366,24 @@ fn route(shared: &Shared, inbox: &mut Inbox, (tag, bytes): (u8, Vec<u8>)) -> io:
                     *pipe = Some(inbox.fd()?);
                 }
             }
-            shared.state.lock().unwrap().reply = Some(Reply::Spawned(pipes));
+            shared.spawn_reply(id, Reply::Spawned(pipes))?;
             shared.replied.notify_all();
         }
         wire::SPAWN_FAILED => {
-            let _id = fields.u64()?;
+            let id = fields.u64()?;
             let errno = fields.u64()? as i32;
-            shared.state.lock().unwrap().reply =
-                Some(Reply::Failed(io::Error::from_raw_os_error(errno)));
+            shared.spawn_reply(id, Reply::Failed(io::Error::from_raw_os_error(errno)))?;
+            shared.replied.notify_all();
+        }
+        wire::SIGNAL_RESULT => {
+            let id = fields.u64()?;
+            let errno = fields.u64()? as i32;
+            let mut state = shared.state.lock().unwrap();
+            let entry = state
+                .procs
+                .get_mut(&id)
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EPROTO))?;
+            entry.signal_reply = Some(errno);
             shared.replied.notify_all();
         }
         wire::EXITED | wire::WAIT_FAILED => {
@@ -353,6 +420,8 @@ pub(crate) struct Proc {
     shared: Arc<Shared>,
     id: u64,
     termination: Option<Termination>,
+    released: Arc<AtomicBool>,
+    writer: thread::Thread,
 }
 
 impl Proc {
@@ -368,14 +437,16 @@ impl Proc {
             .ok_or_else(|| io::Error::from_raw_os_error(libc::ECHILD))?;
         match entry.ended {
             Some(Ok(status)) => {
-                entry.waiter = None;
                 self.termination = Some(status);
             }
             Some(Err(errno)) => return Err(io::Error::from_raw_os_error(errno)),
             None if lost => return Err(io::Error::from_raw_os_error(libc::EIO)),
             None => {
                 if let Some(token) = token {
-                    entry.waiter = Some((Outside::begin(), token));
+                    let waiter = entry
+                        .waiter
+                        .get_or_insert_with(|| (Outside::begin(), token));
+                    debug_assert_eq!(waiter.1, token);
                 }
             }
         }
@@ -383,39 +454,112 @@ impl Proc {
     }
 
     pub(super) fn withdraw_wait(&self) {
-        if let Some(entry) = self.shared.state.lock().unwrap().procs.get_mut(&self.id) {
-            entry.waiter = None;
-        }
+        let waiter = self
+            .shared
+            .state
+            .lock()
+            .unwrap()
+            .procs
+            .get_mut(&self.id)
+            .and_then(|entry| entry.waiter.take());
+        drop(waiter);
     }
 
-    /// The helper signals the child unless it has been reaped. A lost helper
-    /// has already killed it.
-    pub(super) fn signal(&mut self, signal: Signal) -> io::Result<()> {
-        if self.termination.is_some() {
-            return Ok(());
+    pub(super) fn signal(
+        &mut self,
+        signal: Signal,
+        cancelled: impl FnOnce() -> bool,
+    ) -> io::Result<bool> {
+        // An exclusive Proc borrow permits exactly one outstanding reply for id.
+        let mut state = self.shared.state.lock().unwrap();
+        if state.lost {
+            return Err(io::Error::from_raw_os_error(libc::EIO));
         }
-        let frame = Frame::new(wire::SIGNAL)
-            .u64(self.id)
-            .u8(super::signal_code(signal));
-        match self.shared.send(frame, &[]) {
-            Err(error) if self.shared.state.lock().unwrap().lost => {
-                drop(error);
-                Ok(())
+        state
+            .outbound
+            .try_reserve(1)
+            .map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
+        if cancelled() {
+            return Ok(false);
+        }
+        state.outbound.push_back(Outbound::Signal(self.id, signal));
+        drop(state);
+        self.writer.unpark();
+        hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
+            let state = self.shared.state.lock().unwrap();
+            let mut state = self
+                .shared
+                .replied
+                .wait_while(state, |s| {
+                    !s.lost && s.procs[&self.id].signal_reply.is_none()
+                })
+                .unwrap();
+            match state
+                .procs
+                .get_mut(&self.id)
+                .and_then(|p| p.signal_reply.take())
+            {
+                Some(0) => Ok(true),
+                Some(errno) => Err(io::Error::from_raw_os_error(errno)),
+                None => Err(io::Error::from_raw_os_error(libc::EIO)),
             }
-            sent => sent,
-        }
+        })
     }
 }
 
 impl Drop for Proc {
     fn drop(&mut self) {
-        let entry = self.shared.state.lock().unwrap().procs.remove(&self.id);
-        let reaped = entry.is_some_and(|entry| entry.ended.is_some());
-        if !reaped {
-            // A helper that is gone has already killed the child.
-            let _ = self
-                .shared
-                .send(Frame::new(wire::RELEASE).u64(self.id), &[]);
+        self.released.store(true, Ordering::Release);
+        self.writer.unpark();
+    }
+}
+
+fn write_controls(shared: &Shared) {
+    loop {
+        let mut state = shared.state.lock().unwrap();
+        if state.lost {
+            return;
+        }
+        // Drain released records before admitting more spawns to the wire.
+        // An exclusive Proc cannot be released while its signal awaits a reply.
+        let (frame, cwd) = if let Some(id) = state
+            .procs
+            .iter()
+            .find_map(|(&id, entry)| entry.released.load(Ordering::Acquire).then_some(id))
+        {
+            state.procs.remove(&id);
+            (Frame::new(wire::RELEASE).u64(id), None)
+        } else {
+            match state.outbound.pop_front() {
+                Some(Outbound::Signal(id, signal)) => (
+                    Frame::new(wire::SIGNAL)
+                        .u64(id)
+                        .u8(super::signal_code(signal)),
+                    None,
+                ),
+                Some(Outbound::Spawn(frame, cwd)) => (frame, Some(cwd)),
+                None => {
+                    drop(state);
+                    thread::park();
+                    continue;
+                }
+            }
+        };
+        drop(state);
+        let fd = cwd.as_ref().map(AsRawFd::as_raw_fd);
+        if frame
+            .send(shared.socket.as_raw_fd(), fd.as_slice())
+            .is_err()
+        {
+            // The reader settles every outstanding reply as delivery unknown.
+            unsafe { libc::shutdown(shared.socket.as_raw_fd(), libc::SHUT_RDWR) };
+            return;
         }
     }
 }
+
+#[cfg(feature = "unit-check")]
+#[path = "transport_tests.rs"]
+mod checks;
+#[cfg(feature = "unit-check")]
+pub use checks::{abandoned_launch, check_transport};

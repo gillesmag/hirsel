@@ -58,6 +58,7 @@ NAMESPACE_TEST_CASES = {
 # checks on the host without bwrap loopback isolation.
 NATIVE_EXEC_TEST_CASES = [
     "provider_tests::exec_supervisor_preserves_inputs_and_only_reaps_its_children",
+    "provider_tests::exec_helper_releases_groups_on_caller_death",
     "provider_tests::exec_provider_tests::exec_provider_runs_in_place_and_uses_directional_pipes",
     "provider_tests::exec_provider_tests::exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap",
     "provider_tests::exec_provider_tests::exec_provider_runs_system_shells_and_origin_tools",

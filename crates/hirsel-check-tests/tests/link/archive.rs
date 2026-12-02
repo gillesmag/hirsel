@@ -776,12 +776,22 @@ fn embedded_exec_laws() {
             path(work),
         )
     };
+    let worker_source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../hirsel-core-rt/testdata/embed_exec/worker.c");
+    let worker = work.join("worker");
+    passed(
+        Command::new("cc")
+            .arg(&worker_source)
+            .arg("-o")
+            .arg(&worker),
+    );
     fs::write(
         &policy,
         format!(
-            "exec_v1.Policy(profiles: [{}, {}])",
+            "exec_v1.Policy(profiles: [{}, {}, {}])",
             profile("true", "/usr/bin/true", "[]"),
-            profile("sleep", "/usr/bin/sleep", "[Lit(\"1000\")]")
+            profile("sleep", "/usr/bin/sleep", "[Lit(\"1000\")]"),
+            profile("worker", path(&worker), "[]")
         ),
     )
     .unwrap();
@@ -790,7 +800,7 @@ fn embedded_exec_laws() {
         "embed_exec",
         &[],
         &[
-            format!("Exec={} true,sleep", policy.display()),
+            format!("Exec={} true,sleep,worker", policy.display()),
             "Net=Listen 127.0.0.1/32 0-65535".into(),
             "Clock".into(),
             "Random".into(),
@@ -826,6 +836,7 @@ fn embedded_exec_laws() {
     for (case, (image, mode, expected)) in [
         (&helper, "pipe", granted_returned(1)),
         (&helper, "state", granted_returned(2)),
+        (&helper, "group", granted_returned(3)),
         (&helper, "death", b"ExecSupervisor".to_vec()),
         (
             &missing,

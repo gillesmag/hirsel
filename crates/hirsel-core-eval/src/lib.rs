@@ -2955,9 +2955,8 @@ impl Machine<'_> {
             std::panic::resume_unwind(Box::new(RunStop("NativeExec")));
         };
         let wait = op == HostOp::ExecWait;
-        let cached = self.host.world.cells[c].port().1[&id].termination;
-        if let Some(value) = cached {
-            return Ok(vec![if wait { value } else { 0 }, 0, 0, 0]);
+        if let Some(value) = self.cached_wait(c, id, wait && live) {
+            return Ok(vec![value, 0, 0, 0]);
         }
         let mut words = [0; 9];
         words[..2].copy_from_slice(&[if wait { exec::AWAIT } else { exec::SIGNAL }, id]);

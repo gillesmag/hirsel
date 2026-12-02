@@ -19,7 +19,9 @@ pub(super) unsafe fn record_out(
         o.value = live.schedule.events + 1;
     }
     let mut out = Out {
-        status: if r.operation == EXEC_WAIT {
+        status: if r.operation == EXEC_SIGNAL && o.error.tag == 3 {
+            ABORTED
+        } else if r.operation == EXEC_WAIT {
             match o.error.tag {
                 0 => OK,
                 2 => TIMED_OUT,
@@ -38,6 +40,9 @@ pub(super) unsafe fn record_out(
         written: o.written,
         payload: vec![],
     };
+    if r.operation == EXEC_SIGNAL && out.status == ABORTED {
+        out.error = (0, 0);
+    }
     let mut answer = o;
     if r.operation == MEDIA_AGREEMENT {
         // The ordinal names the schedule; the frame's value stays the verdict.
