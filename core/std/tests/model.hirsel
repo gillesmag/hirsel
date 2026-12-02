@@ -553,3 +553,22 @@ fn conforms_states_cap() -> bool {
     }
     false
 }
+
+// A ring of 1024 states has one wrap at depth 1023. Rescanning all earlier
+// entries to read each state exhausts the linear traversal budget.
+// expect: run explore_ring_within_linear_steps() = true
+fn explore_ring_within_linear_steps() -> bool {
+    let n: u64 = 1024
+    let mut m = counter(false)
+    m.step = fn(state: u64, action: CounterAction) -> u64 {
+        (state + 1) % 1024
+    }
+    let b = model.Bounds(depth: n, states: n, step_steps: 32, step_bytes: 4096)
+    let explored = bound steps(192 * n) {
+        model.explore(m, b)
+    }
+    let Ok(Closed(stats)) = explored else {
+        return false
+    }
+    closed_stats(stats, n, n, n - 1, "wrap")
+}

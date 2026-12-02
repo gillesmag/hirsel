@@ -115,43 +115,11 @@ type HandlerError {
 
 type Breadcrumb[A] = Initial(u64) | Action(u64, u64, A)
 
-// The model lends its initial states. Keep their indexes and own only successors.
-type StateSet[S: key] {
-    initial: List[u64],
-    reached: set.Set[S]
-}
-
-fn state_set[S: key]() -> StateSet[S] {
-    StateSet(initial: list.new(), reached: set.new())
-}
-
-fn seen_initial[S: key](states: StateSet[S], init: List[S], state: S) -> bool {
-    for i in states.initial {
-        if init[i] == state {
-            return true
-        }
+fn discovered[S: key](states: map.IndexSet[S], i: u64) -> View[S] in states {
+    let Some(state) = map.key_at(states, i) else {
+        fail("model: missing discovered state")
     }
-    false
-}
-
-fn seen_state[S: key](states: StateSet[S], init: List[S], state: S) -> bool {
-    set.contains(states.reached, state) || seen_initial(states, init, state)
-}
-
-fn with_state[S: key, R](states: StateSet[S], init: List[S], i: u64, visit: scoped fn(S) -> R) ->
-    R {
-    let roots = list.len(states.initial)
-    if i < roots {
-        return visit(init[states.initial[i]])
-    }
-    let mut at = roots
-    for (state, _) in set.entries(states.reached) {
-        if at == i {
-            return visit(state)
-        }
-        at += 1
-    }
-    fail("model: missing discovered state")
+    view state
 }
 
 type Edge[S: key] = Accepted(S) | Rejected(String)
@@ -328,7 +296,7 @@ fn witness_counts[S: key, A](m: Model[S, A]) -> List[(String, u64)] {
 pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
     validate(m)
     let mut stats = Stats(states: 0, edges: 0, depth: 0, witnessed: witness_counts(m))
-    let mut visited: StateSet[S] = state_set()
+    let mut visited = map.index_set(m.init)
     let mut depths: List[u64] = list.new()
     let mut links: List[Breadcrumb[A]] = list.new()
     for i in 0 .. list.len(m.init) {
@@ -347,13 +315,15 @@ pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
             },
             Ok(None) => {},
         }
-        if seen_initial(visited, m.init, state) {
+        if stats.states == b.states {
+            if let None = map.index_of(visited, state) {
+                return ToDepth(take stats, States)
+            }
             continue
         }
-        if stats.states == b.states {
-            return ToDepth(take stats, States)
+        if map.include_source(mut visited, i) < stats.states {
+            continue
         }
-        list.push(mut visited.initial, i)
         list.push(mut depths, 0u64)
         list.push(mut links, Initial(i))
         stats.states += 1
@@ -364,20 +334,14 @@ pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
         if stats.depth == b.depth {
             return ToDepth(take stats, Depth)
         }
-        let gathered = with_state(visited, m.init, from, scoped fn(state: S) -> Result[List[A],
-            HandlerError] {
-            enabled(m, b, state)
-        })
+        let gathered = enabled(m, b, discovered(visited, from))
         let actions = match take gathered {
             Ok(take actions) => take actions,
             Error(take error) => return Failed(make_failure(m.show, b, links, from, Handler, Some(
                 take error))),
         }
         if list.len(actions) == 0 {
-            let done = with_state(visited, m.init, from, scoped fn(state: S) -> Result[bool,
-                HandlerError] {
-                terminal(m, b, state)
-            })
+            let done = terminal(m, b, discovered(visited, from))
             match take done {
                 Ok(false) => return Failed(make_failure(m.show, b, links, from, Stuck, None)),
                 Error(take error) => return Failed(make_failure(m.show, b, links, from, Handler,
@@ -387,10 +351,7 @@ pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
         }
         let mut index: u64 = 0
         for take action in take actions {
-            let stepped = with_state(visited, m.init, from, scoped fn(state: S) -> Result[Edge[S],
-                HandlerError] {
-                follow(m, b, state, action, mut stats.witnessed)
-            })
+            let stepped = follow(m, b, discovered(visited, from), action, mut stats.witnessed)
             stats.edges += 1
             let next = match take stepped {
                 Ok(Accepted(take next)) => take next,
@@ -402,11 +363,11 @@ pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
                 Error(take error) => return Failed(make_failure(m.show, b, links, from, Handler,
                     Some(take error))),
             }
-            if !seen_state(visited, m.init, next) {
-                if stats.states == b.states {
+            if stats.states == b.states {
+                if let None = map.index_of(visited, next) {
                     return ToDepth(take stats, States)
                 }
-                set.insert(mut visited.reached, take next)
+            } else if map.include_owned(mut visited, take next) == stats.states {
                 list.push(mut depths, stats.depth + 1)
                 list.push(mut links, Action(from, index, take action))
                 stats.states += 1
@@ -692,28 +653,31 @@ pub type Conformance[L: key] =
     | Diverged(u64, u64, Reason[L])
     | Incomplete(u64, Limit)
 
-type Compatible[S: key] {
-    states: StateSet[S],
+scoped type Compatible[S: key] {
+    states: map.IndexSet[S],
     depths: List[u64]
 }
 
-fn compatible[S: key]() -> Compatible[S] {
-    Compatible(states: state_set(), depths: list.new())
+fn compatible[S: key](init: List[S]) -> Compatible[S] in init {
+    Compatible(states: map.index_set(init), depths: list.new())
 }
 
-fn admit[S: key](mut c: Compatible[S], init: List[S], b: Bounds, take state: S, distance: u64) ->
-    Result[(), Limit] {
-    if seen_state(c.states, init, state) {
-        return Ok(())
+fn admit[S: key](mut c: Compatible[S], b: Bounds, take state: S, distance: u64) -> Result[(),
+    Limit] {
+    let count = map.index_len(c.states)
+    if distance > b.depth || count == b.states {
+        if let Some(_) = map.index_of(c.states, state) {
+            return Ok(())
+        }
+        return Error(if distance > b.depth {
+            Depth
+        } else {
+            States
+        })
     }
-    if distance > b.depth {
-        return Error(Depth)
+    if map.include_owned(mut c.states, take state) == count {
+        list.push(mut c.depths, distance)
     }
-    if list.len(c.depths) == b.states {
-        return Error(States)
-    }
-    set.insert(mut c.states.reached, take state)
-    list.push(mut c.depths, distance)
     Ok(())
 }
 
@@ -737,24 +701,25 @@ fn observe[S: key, A, L: key, O: key](v: Boundary[S, A, L, O], b: Bounds, prev: 
     }))
 }
 
+fn internal_successor[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[S, A, L, O],
+    state: S, action: A) -> Option[S] {
+    let next = boundary_result(advance(m, b, state, action))
+    if let None = observe(v, b, state, action, next) {
+        return Some(take next)
+    }
+    None
+}
+
 fn close[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[S, A, L, O],
     mut c: Compatible[S]) -> Result[(), Limit] {
     let mut i: u64 = 0
     while i < list.len(c.depths) {
-        let actions = with_state(c.states, m.init, i, scoped fn(state: S) -> List[A] {
-            boundary_result(enabled(m, b, state))
-        })
+        let actions = boundary_result(enabled(m, b, discovered(c.states, i)))
         let distance = c.depths[i] + 1
         for action in actions {
-            let internal = with_state(c.states, m.init, i, scoped fn(state: S) -> Option[S] {
-                let next = boundary_result(advance(m, b, state, action))
-                if let None = observe(v, b, state, action, next) {
-                    return Some(take next)
-                }
-                None
-            })
+            let internal = internal_successor(m, b, v, discovered(c.states, i), action)
             if let Some(take next) = take internal {
-                admit(mut c, m.init, b, take next, distance)?
+                admit(mut c, b, take next, distance)?
             }
         }
         i += 1
@@ -766,25 +731,23 @@ fn trace_step[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[
     c: Compatible[S], entry: Seen[L, O], mut next_set: Compatible[S]) -> Result[Reason[L], Limit] {
     let mut reason: Reason[L] = NoTransition
     for i in 0 .. list.len(c.depths) {
-        with_state(c.states, m.init, i, scoped fn(state: S) -> Result[(), Limit] {
-            let actions = boundary_result(enabled(m, b, state))
-            for action in actions {
-                let next = boundary_result(advance(m, b, state, action))
-                if let Some(seen) = observe(v, b, state, action, next) {
-                    if seen == entry.seen {
-                        let label = boundary_result(bounded(b, "label", scoped fn() -> L {
-                            v.label(action)
-                        }))
-                        if label == entry.hint {
-                            admit(mut next_set, m.init, b, take next, 0)?
-                        } else if let NoTransition = reason {
-                            reason = HintMismatch(take label)
-                        }
+        let state = discovered(c.states, i)
+        let actions = boundary_result(enabled(m, b, state))
+        for action in actions {
+            let next = boundary_result(advance(m, b, state, action))
+            if let Some(seen) = observe(v, b, state, action, next) {
+                if seen == entry.seen {
+                    let label = boundary_result(bounded(b, "label", scoped fn() -> L {
+                        v.label(action)
+                    }))
+                    if label == entry.hint {
+                        admit(mut next_set, b, take next, 0)?
+                    } else if let NoTransition = reason {
+                        reason = HintMismatch(take label)
                     }
                 }
             }
-            Ok(())
-        })?
+        }
     }
     Ok(take reason)
 }
@@ -792,15 +755,19 @@ fn trace_step[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[
 pub fn conforms[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[S, A, L, O],
     trace: List[Seen[L, O]]) -> Conformance[L] {
     validate(m)
-    let mut current: Compatible[S] = compatible()
+    let empty: List[S] = list.new()
+    let mut current: Compatible[S] in m, empty = compatible(m.init)
     for root in 0 .. list.len(m.init) {
-        if seen_initial(current.states, m.init, m.init[root]) {
+        let count = map.index_len(current.states)
+        if count == b.states {
+            if let None = map.index_of(current.states, m.init[root]) {
+                return Incomplete(0, States)
+            }
             continue
         }
-        if list.len(current.depths) == b.states {
-            return Incomplete(0, States)
+        if map.include_source(mut current.states, root) < count {
+            continue
         }
-        list.push(mut current.states.initial, root)
         list.push(mut current.depths, 0u64)
     }
     if let Error(limit) = close(m, b, v, mut current) {
@@ -809,7 +776,7 @@ pub fn conforms[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundar
     let mut widest = list.len(current.depths)
     let mut i: u64 = 0
     for entry in trace {
-        let mut next: Compatible[S] = compatible()
+        let mut next = compatible(empty)
         let stepped = trace_step(m, b, v, current, entry, mut next)
         let reason = match take stepped {
             Ok(take reason) => take reason,

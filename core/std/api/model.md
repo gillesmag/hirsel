@@ -68,11 +68,10 @@ model code. Every call to `actions`, `step`, `done`, a `holds` or `show` runs as
 `bound bytes step_bytes { isolate { bound steps step_steps { … } } }`, as a `std.prop` case
 does.
 
-State identity is whole-state structural equality. The checker borrows the
-initial states and indexes distinct successors in a `Set[S]`. It checks both when
-testing for a visited state. A hash hit is never a match by itself. There is no
-fingerprint-only compaction or symmetry reduction. A model-only ("ghost") field is an ordinary field
-and is part of the key.
+The checker assigns each structurally distinct state an ordinal at first discovery. One
+index covers borrowed initial states and owned successors. Exploration and conformance
+read states by ordinal in discovery order at constant cost per read. A model-only ("ghost") field
+is an ordinary field and is part of the key.
 
 ## Exploring
 
@@ -136,7 +135,7 @@ and its bounds always give the same outcome:
   refusal ([step bounds](../../../docs/spec/budgets.md#mem-30-step-bounds)).
 
 The visited set and the predecessor links are charged to the caller's current limit, as
-any `Set` and `List` growth is. A refused admission raises `Capacity` from `explore`. There
+other collection growth is. A refused admission raises `Capacity` from `explore`. There
 is no partial verdict, and `b.states` is the way to stay inside memory with an answer.
 
 `check` returns `Ok(())` on `Closed`. On `Failed` it raises `fail` with the report line,
@@ -404,15 +403,16 @@ wire is empty, so `(Recv,1)` would diverge.
 
 ## Checker self-test corpus
 
-The corpus lives in `std.model`'s contract tests (`core/std/tests/model.hirsel`). Each entry is a tiny model with an outcome derived by
+The corpus lives in `std.model`'s contract tests (`core/std/tests/model.hirsel`). Each entry has an outcome derived by
 hand. Each bad entry names the checker bug that would make it report the wrong outcome.
-No model needs more than ten states, so the corpus runs in seconds. There is no
+The scaling case closes a 1,024-state ring under a linear step bound. There is no
 expected-failure registry. A negative entry asserts its exact `Failed` kind, depth and
 token in its own body.
 
 | Case | Model | Expected | Checker bug it catches |
 |---|---|---|---|
 | Counter closure | counter mod 3 (above) | `Closed`, 3 states, 3 edges, depth 2, wrap 1 | a missing edge or state count; `sometimes` evaluated after pruning (wrap 0) |
+| Ring closure under a step bound | counter mod 1,024, one increment per state | closed at depth 1,023 with one wrap within 192 steps per state | scanning all earlier states on each expansion |
 | Unwitnessed transition | counter mod 3 with `Inc` enabled and `Reset` omitted, both mapping 2 to 0 | `Unwitnessed("wrap by reset")`, depth 0, empty tape | counting only the destination (`Closed`), or skipping coverage on edges into visited states (`Unwitnessed("wrap by increment")`) |
 | Edge into visited state | counter mod 3 plus `always never_wrap: !(p == 2 && n == 0)` | `Violated("never_wrap")`, depth 3, token `AQAEAAAAAA==` | `always` skipped on an edge into a visited state (reports `Closed`) |
 | Depth horizon | counter mod 3 with `Bounds.depth = 1` | `ToDepth`, `Depth`, states 2, edges 1, depth 1 | a horizon reported as `Closed` |
