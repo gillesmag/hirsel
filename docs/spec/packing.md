@@ -1566,6 +1566,7 @@ fixed cost and are named with it.
 
 G4 times one wake: from the sender's commit of the item to the first instruction the
 woken Unit runs. A wake on a warm pool makes no mapping call.
+[measure-wake.py](../../crates/hirsel-core-rt/measure-wake.py) times it with Intel PT.
 
 ## Gates
 
