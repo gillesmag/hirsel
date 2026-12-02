@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::{io, process::Command, sync::Arc};
+use std::{io, process::Command};
 
 pub(super) const ENV: &str = "HIRSEL_COVERAGE";
 const END_MARK: u32 = 0x4544_4F4E;
@@ -31,10 +31,10 @@ pub enum RunCoverage {
 }
 
 /// The raw file of one run, read when the run is collected.
-pub(super) struct CoverageCapture(Result<(tempfile::TempDir, PathBuf, Arc<Fragment>), String>);
+pub(super) struct CoverageCapture<'a>(Result<(tempfile::TempDir, PathBuf, &'a Fragment), String>);
 
-impl CoverageCapture {
-    pub(super) fn attach(command: &mut Command, map: Option<&Arc<Fragment>>) -> Self {
+impl<'a> CoverageCapture<'a> {
+    pub(super) fn attach(command: &mut Command, map: Option<&'a Fragment>) -> Self {
         let Some(map) = map else {
             return Self(Err("the build has no site map".into()));
         };
@@ -42,7 +42,7 @@ impl CoverageCapture {
             Ok(directory) => {
                 let path = directory.path().join("coverage");
                 command.env(ENV, &path);
-                Ok((directory, path, Arc::clone(map)))
+                Ok((directory, path, map))
             }
             Err(error) => Err(format!("no directory for the raw file: {error}")),
         })

@@ -195,14 +195,14 @@ fn unhex(hex: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-pub(super) struct LawCapture {
+pub(super) struct LawCapture<'a> {
     _directory: tempfile::TempDir,
     path: PathBuf,
-    sites: Sites,
+    sites: &'a Sites,
 }
 
-impl LawCapture {
-    pub(super) fn attach(command: &mut Command, sites: Sites) -> std::io::Result<Self> {
+impl<'a> LawCapture<'a> {
+    pub(super) fn attach(command: &mut Command, sites: &'a Sites) -> std::io::Result<Self> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("laws");
         command.env("HIRSEL_LAWS", &path);
@@ -216,7 +216,7 @@ impl LawCapture {
     pub(super) fn report(&self) -> LawReport {
         match std::fs::read_to_string(&self.path) {
             Ok(summary) => {
-                parse(&summary, &self.sites).map_or_else(LawReport::Unobserved, LawReport::Observed)
+                parse(&summary, self.sites).map_or_else(LawReport::Unobserved, LawReport::Observed)
             }
             Err(error) => LawReport::Unobserved(format!("no law observation: {error}")),
         }

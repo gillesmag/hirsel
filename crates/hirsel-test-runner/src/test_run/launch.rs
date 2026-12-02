@@ -13,7 +13,6 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[path = "sweep.rs"]
@@ -23,6 +22,7 @@ pub(super) mod sweep;
 pub struct LaunchSpec {
     pub(super) place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
     pub(super) test_sweep: Option<TestSweep>,
+    pub(super) sweep_jobs: usize,
     program: OsString,
     args: Vec<OsString>,
     /// Set (Some) or removed (None) over the runner's own environment.
@@ -97,6 +97,7 @@ impl LaunchSpec {
         Self {
             place_seed: None,
             test_sweep: None,
+            sweep_jobs: 1,
             image: None,
             program: command.get_program().to_owned(),
             args: command.get_args().map(ToOwned::to_owned).collect(),
@@ -124,15 +125,15 @@ impl LaunchSpec {
 
     /// Run the launch here: in a fresh private working directory, under this
     /// process's environment with the launch's changes, within its deadline.
-    pub fn run(mut self) -> io::Result<Ran> {
+    pub fn run(self) -> io::Result<Ran> {
         if let Some(mode) = self.test_sweep {
-            sweep::run(&mut self, mode)
+            sweep::run(&self, mode)
         } else {
             self.run_once(None)
         }
     }
 
-    fn run_once(&mut self, sweep: Option<(TestSweep, &Path, usize)>) -> io::Result<Ran> {
+    fn run_once(&self, sweep: Option<(TestSweep, &Path, usize)>) -> io::Result<Ran> {
         let setup = hirsel_core_driver::meter::law_report::span("worker_preparation");
         let mut command = Command::new(&self.program);
         command.args(&self.args);
@@ -172,13 +173,13 @@ impl LaunchSpec {
         let observed = self.laws.is_some();
         let laws = self
             .laws
-            .take()
+            .as_ref()
             .map(|sites| LawCapture::attach(&mut command, sites))
             .transpose()?;
         let coverage = self
             .coverage
-            .take()
-            .map(|map| CoverageCapture::attach(&mut command, map.map(Arc::new).as_ref()));
+            .as_ref()
+            .map(|map| CoverageCapture::attach(&mut command, map.as_ref()));
         let cache = self
             .pass
             .as_ref()
@@ -409,6 +410,109 @@ pub fn capture(command: &mut Command, timeout: Option<Duration>) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_test_report_sweeps_keep_the_lowest_failure_with_private_launches() {
+        let test = DefPath::from_full("app@1/main/sweep").unwrap();
+        for sweep in [TestSweep::Admission, TestSweep::Io] {
+            for jobs in [2, 1] {
+                let fixture = tempfile::tempdir().unwrap();
+                let release = fixture.path().join("release");
+                assert!(
+                    Command::new("mkfifo")
+                        .arg(&release)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+                let report = |ordinal: u64| {
+                    let mut words = vec![16u64, 0, 0, u64::from(ordinal > 0)];
+                    for site in 1..=if ordinal == 0 { 3 } else { ordinal } {
+                        words.extend([1, site]);
+                        if sweep == TestSweep::Admission {
+                            words.extend([8, 24]);
+                        }
+                    }
+                    words
+                        .into_iter()
+                        .flat_map(u64::to_le_bytes)
+                        .collect::<Vec<_>>()
+                };
+                for ordinal in 0..=3 {
+                    std::fs::write(
+                        fixture.path().join(format!("report-{ordinal}")),
+                        report(ordinal),
+                    )
+                    .unwrap();
+                }
+                let [report_key, ordinal_key] = sweep.environment();
+                let mut command = Command::new("sh");
+                command
+                    .args([
+                        "-c",
+                        r#"
+eval "report=\$$1 ordinal=\$$2"
+mkdir guest-local || exit 92
+printf '%s\n%s\n' "$PWD" "$report" > "$FIXTURE/started-$ordinal"
+cat "$FIXTURE/report-$ordinal" > "$report" || exit 93
+case "$ordinal" in
+    0) exit 0 ;;
+    1) if [ "$JOBS" = 2 ]; then
+           if read -r item < "$FIXTURE/release"; then exit 94; fi
+       fi ;;
+    2) exec 3> "$FIXTURE/release" ;;
+esac
+printf 'stdout from %s\n' "$ordinal"
+printf 'Fail("ordinal %s") at main.hirsel:4:5\n' "$ordinal" >&2
+exit 101
+"#,
+                        "sweep-fixture",
+                        report_key,
+                        ordinal_key,
+                    ])
+                    .env("FIXTURE", fixture.path())
+                    .env("JOBS", jobs.to_string());
+                let mut spec = LaunchSpec::new(
+                    &command,
+                    Default::default(),
+                    Observe {
+                        laws: None,
+                        coverage: None,
+                        pass: None,
+                        foreign: false,
+                    },
+                    Some(Duration::from_secs(5)),
+                );
+                spec.test_sweep = Some(sweep);
+                spec.sweep_jobs = jobs;
+                let outcome = spec.run().unwrap().outcome(&test);
+                assert!(
+                    !outcome.timed_out,
+                    "{sweep:?} at -j{jobs} never released ordinal 1"
+                );
+                assert_eq!(outcome.sweep_failure(), Some((sweep, Some(1), None)));
+                assert_eq!(outcome.output.stdout, b"stdout from 1\n");
+                assert_eq!(
+                    outcome.output.stderr,
+                    b"Fail(\"ordinal 1\") at main.hirsel:4:5\n"
+                );
+
+                let mut cwds = std::collections::BTreeSet::new();
+                let mut reports = std::collections::BTreeSet::new();
+                for ordinal in 0..=jobs {
+                    let paths =
+                        std::fs::read_to_string(fixture.path().join(format!("started-{ordinal}")))
+                            .unwrap();
+                    let (cwd, report) = paths.trim_end().split_once('\n').unwrap();
+                    assert!(cwds.insert(cwd.to_owned()), "reused cwd {cwd}");
+                    assert!(reports.insert(report.to_owned()), "reused report {report}");
+                }
+                for unstarted in jobs + 1..=3 {
+                    assert!(!fixture.path().join(format!("started-{unstarted}")).exists());
+                }
+            }
+        }
+    }
 
     #[test]
     fn execution_deadline_retains_output_and_does_not_stop_the_next_run() {

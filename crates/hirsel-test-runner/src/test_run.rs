@@ -25,7 +25,7 @@ mod tripwires;
 pub use cache::{Recorded, TestCache};
 use coverage::CoverageCapture;
 pub use coverage::{Flags, RunCoverage, Session, header, records};
-pub use failure::Repro;
+pub use failure::{Repro, write_failure_groups};
 use launch::Observe;
 pub use launch::{LaunchSpec, Plan, Ran, Steps, UNIT_STACK, drive};
 pub(crate) use laws::LawReport;

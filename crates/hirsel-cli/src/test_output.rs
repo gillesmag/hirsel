@@ -4,6 +4,7 @@ use hirsel_test_runner::{
     test_run::{
         TestOutcome,
         session::{Reporter, Summary},
+        write_failure_groups,
     },
 };
 use std::io::{self, Write};
@@ -145,13 +146,12 @@ fn write_terminal(
         "test result: {} passed, {} failed, {} timed out, {} cached, {} not run",
         summary.passed, summary.failed, summary.timed_out, summary.cached, summary.not_run
     )?;
-    for row in rows.iter().filter(|row| row["passed"] == false) {
+    for row in rows
+        .iter()
+        .filter(|row| row["passed"] == false && row["refusal"] == true)
+    {
         let definition = row["definition"].as_str().unwrap();
-        if row["refusal"] == true {
-            writeln!(out, "  refusal case {definition}")?;
-        } else if let Some(repro) = row["repro"].as_str() {
-            writeln!(out, "  {repro}")?;
-        }
+        writeln!(out, "  refusal case {definition}")?;
     }
-    Ok(())
+    write_failure_groups(out, rows)
 }

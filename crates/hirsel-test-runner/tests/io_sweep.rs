@@ -1,4 +1,5 @@
 use hirsel_native_fixtures::PackageLaw;
+use std::path::PathBuf;
 use std::process::Command;
 
 hirsel_guard::install!();
@@ -72,12 +73,6 @@ fn bad(d: Dir) -> Result[(), ()] waits {
         report["tests"].as_array().unwrap().clone()
     };
     let bad = "local/app@1/main/bad";
-    let input = |name| {
-        hirsel_native_fixtures::workspace()
-            .join(std::env::var_os(name).unwrap())
-            .canonicalize()
-            .unwrap()
-    };
     let driver = input("HIRSEL_DEV_TEST_DRIVER");
     let bin = law.path("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -111,7 +106,14 @@ fn bad(d: Dir) -> Result[(), ()] waits {
         run(
             "app",
             "HIRSEL_CORE_RT_OBSERVED_ARCHIVE",
-            &["--fail-each", "io", "--backend", "cranelift,llvm"],
+            &[
+                "--fail-each",
+                "io",
+                "--backend",
+                "cranelift,llvm",
+                "-j",
+                "2",
+            ],
         ),
         1,
     );
@@ -138,7 +140,7 @@ fn bad(d: Dir) -> Result[(), ()] waits {
         assert_eq!(good["source"], "executed", "{good}");
         let repro = failed["repro"].as_str().unwrap();
         let mut command = Command::new("sh");
-        command.args(["-c", &format!("{repro} --json")]);
+        command.args(["-c", &format!("{repro} --json -j 1")]);
         command.env("PATH", &path);
         let again = rows(command, 1);
         assert_eq!(again.len(), 1, "{again:?}");
@@ -180,7 +182,7 @@ fn changes(d: Dir) -> Result[(), ()] waits {
         run(
             "drift",
             "HIRSEL_CORE_RT_OBSERVED_ARCHIVE",
-            &["--fail-each", "io", "--backend", "cranelift"],
+            &["--fail-each", "io", "--backend", "cranelift", "-j", "2"],
         ),
         1,
     );
@@ -194,4 +196,113 @@ fn changes(d: Dir) -> Result[(), ()] waits {
     assert!(external.join("sticky").is_dir());
     assert!(external.join("baseline").is_dir());
     assert!(!external.join("changed").exists());
+}
+
+fn input(name: &str) -> PathBuf {
+    hirsel_native_fixtures::workspace()
+        .join(std::env::var_os(name).unwrap())
+        .canonicalize()
+        .unwrap()
+}
+
+#[test]
+fn local_test_report_groups_structured_causes_with_a_sample_repro() {
+    let law = PackageLaw::new();
+    law.manifest(
+        "app",
+        "local/app",
+        "1.0.0",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: [])),",
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"fn shared() -> Result[(), ()] {
+    fail("shared cause")
+}
+@test
+fn first() -> Result[(), ()] { shared() }
+@test
+fn second() -> Result[(), ()] { shared() }
+"#,
+    );
+    let run = |extra: &[&str]| {
+        let output = Command::new(input("HIRSEL_DEV_TEST_DRIVER"))
+            .current_dir(law.dir.path())
+            .env("XDG_CACHE_HOME", law.path("cache"))
+            .args([
+                "test",
+                "app",
+                "--sim",
+                "--seeds",
+                "3",
+                "--seed-base",
+                "10",
+                "--backend",
+                "cranelift,llvm",
+                "--test-timeout",
+                "300",
+                "--libraries",
+            ])
+            .arg(&law.libraries)
+            .arg("--store")
+            .arg(law.path("compiler-store"))
+            .arg("--runtime")
+            .arg(input("HIRSEL_CORE_RT_ARCHIVE"))
+            .args(extra)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        stdout
+    };
+    let report: serde_json::Value = serde_json::from_str(&run(&["--json"])).unwrap();
+    let rows = report["tests"].as_array().unwrap();
+    let site = rows[0]["failure"]["site"].as_str().unwrap();
+    assert!(site.contains("main.hirsel:2:"), "{site}");
+    let terminal = run(&[]);
+    let (runs, summary) = terminal.split_once("test result: ").unwrap();
+    for engine in ["cranelift", "llvm"] {
+        for definition in ["local/app@1/main/first", "local/app@1/main/second"] {
+            for seed in 10..=12 {
+                let row = rows
+                    .iter()
+                    .find(|row| {
+                        row["engine"] == engine
+                            && row["definition"] == definition
+                            && row["seed"] == seed
+                    })
+                    .unwrap();
+                assert_eq!(row["failure"]["kind"], "Fail", "{row}");
+                assert_eq!(row["failure"]["site"], site, "{row}");
+                assert_eq!(row["failure"]["detail"], "shared cause", "{row}");
+                assert!(
+                    runs.contains(&format!(
+                        "fail executed {definition} (seed {seed}, {engine})"
+                    )),
+                    "{terminal}"
+                );
+            }
+            assert!(
+                summary.contains(&format!(
+                    "{definition} ({engine}): Fail at {site} (3 runs, sample seed 10)"
+                )),
+                "{summary}"
+            );
+            assert!(
+                summary.contains(&format!(
+                    "--exact {definition} --seed 10 --backend {engine}"
+                )),
+                "{summary}"
+            );
+        }
+    }
+    assert_eq!(report["summary"]["failed"], 12);
+    for seed in [11, 12] {
+        assert!(!summary.contains(&format!("--seed {seed} ")), "{summary}");
+    }
 }

@@ -5,6 +5,8 @@ use super::{Engine, Source, TestOutcome};
 use hirsel_core_driver::NativeStop;
 use hirsel_core_ids::DefPath;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 
@@ -136,6 +138,72 @@ fn of_run(outcome: &TestOutcome) -> Value {
             status.signal().map(|signal| format!("signal {signal}")),
         ),
     }
+}
+
+/// Write the terminal summary's failed groups and one repro per group.
+pub fn write_failure_groups(out: &mut impl Write, rows: &[Value]) -> io::Result<()> {
+    struct Group<'a> {
+        first: usize,
+        count: usize,
+        sample: &'a Value,
+    }
+
+    let mut groups = BTreeMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        if row["passed"] != false || row["repro"].as_str().is_none() {
+            continue;
+        }
+        let failure = &row["failure"];
+        let located = |cause: &Value| cause["site"].as_str().is_some_and(|site| !site.is_empty());
+        let cause = std::iter::once(failure)
+            .chain(failure["causes"].as_array().into_iter().flatten())
+            .find(|cause| located(cause))
+            .unwrap_or(failure);
+        let site = cause["site"].as_str().filter(|site| !site.is_empty());
+        let detail = cause["detail"].as_str().filter(|_| site.is_none());
+        let key = (
+            row["definition"].as_str().unwrap(),
+            row["engine"].as_str(),
+            cause["kind"].as_str().unwrap_or("failure"),
+            site,
+            detail,
+        );
+        let group = groups.entry(key).or_insert(Group {
+            first: index,
+            count: 0,
+            sample: row,
+        });
+        group.count += 1;
+        if let Some(seed) = row["seed"].as_u64()
+            && group.sample["seed"]
+                .as_u64()
+                .is_none_or(|current| seed < current)
+        {
+            group.sample = row;
+        }
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_unstable_by_key(|(_, group)| group.first);
+    for ((test, engine, kind, site, detail), group) in groups {
+        write!(out, "  failure group {test}")?;
+        if let Some(engine) = engine {
+            write!(out, " ({engine})")?;
+        }
+        write!(out, ": {kind}")?;
+        if let Some(site) = site {
+            write!(out, " at {site}")?;
+        } else if let Some(detail) = detail.and_then(|detail| detail.lines().next()) {
+            write!(out, ": {detail}")?;
+        }
+        let unit = if group.count == 1 { "run" } else { "runs" };
+        write!(out, " ({} {unit}", group.count)?;
+        if let Some(seed) = group.sample["seed"].as_u64() {
+            write!(out, ", sample seed {seed}")?;
+        }
+        writeln!(out, ")")?;
+        writeln!(out, "  {}", group.sample["repro"].as_str().unwrap())?;
+    }
+    Ok(())
 }
 
 /// The failure of a run the runner stopped before it ended on its own.

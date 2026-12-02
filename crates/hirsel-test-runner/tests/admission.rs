@@ -97,7 +97,14 @@ fn bad() -> Result[(), ()] {
     let sweep = rows(
         run(
             "HIRSEL_CORE_RT_OBSERVED_ARCHIVE",
-            &["--fail-each", "admission", "--backend", "cranelift,llvm"],
+            &[
+                "--fail-each",
+                "admission",
+                "--backend",
+                "cranelift,llvm",
+                "-j",
+                "2",
+            ],
         ),
         1,
     );
@@ -124,7 +131,7 @@ fn bad() -> Result[(), ()] {
         assert_eq!(good["source"], "executed", "{good}");
         let repro = failed["repro"].as_str().unwrap();
         let mut command = Command::new("sh");
-        command.args(["-c", &format!("{repro} --json")]);
+        command.args(["-c", &format!("{repro} --json -j 1")]);
         command.env("PATH", &path);
         let again = rows(command, 1);
         assert_eq!(again.len(), 1, "{again:?}");

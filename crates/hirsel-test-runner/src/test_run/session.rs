@@ -76,6 +76,7 @@ pub(super) struct Unit {
     test: DefPath,
     seed: Option<u64>,
     engine: Engine,
+    sweep_jobs: usize,
     phase: Phase,
 }
 
@@ -113,6 +114,7 @@ impl Unit {
             place_seed,
             seed,
             engine,
+            sweep_jobs: 1,
             phase: Phase::Start(options),
         }
     }
@@ -127,6 +129,7 @@ impl Unit {
         match self.advance(product, cx, ran) {
             Ok(Ok(mut spec)) => {
                 spec.place_seed.clone_from(&self.place_seed);
+                spec.sweep_jobs = self.sweep_jobs;
                 Ok(spec)
             }
             Ok(Err(done)) => Err(Ok(done)),
@@ -538,6 +541,12 @@ impl TestSession {
         let mut units = Vec::new();
         let mut runs_of = Vec::new();
         let mut exclusive = Vec::new();
+        let sweep_jobs = if options.test_sweep.is_some() && matches!(prepare.runner, Runner::Native)
+        {
+            prepare.jobs.get()
+        } else {
+            1
+        };
         for (test, seed) in instances {
             for &engine in engines {
                 let mut configured = super::selection::configure(
@@ -563,13 +572,17 @@ impl TestSession {
                 // An evaluated test runs on its worker, never in a launch.
                 exclusive.push(needs && engine != Engine::Eval);
                 runs_of.push((test.clone(), *seed, engine));
-                units.push(Unit::new(
+                let mut unit = Unit::new(
                     test.clone(),
                     runs.place_seed(test).cloned(),
                     *seed,
                     engine,
                     configured,
-                ));
+                );
+                if !needs {
+                    unit.sweep_jobs = sweep_jobs;
+                }
+                units.push(unit);
             }
         }
         // Only an explanation plans ahead; a run plans each test as it builds it.
@@ -594,7 +607,9 @@ impl TestSession {
                 .collect();
             Snapshot::new(&prepare, leaves, tests)
         });
-        let serial = units.len() <= 1
+        // A sweep owns the request's launch budget until all its ordinals retire.
+        let serial = options.test_sweep.is_some()
+            || units.len() <= 1
             || *replay
             || corpus.is_some()
             || (options.recording && !prepare.laws && !prepare.debug)

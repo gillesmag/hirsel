@@ -110,6 +110,7 @@ fn seeded(e: Env) -> Result[(), ()] {
 fn repro_selections(lines: &str) -> Vec<(String, Option<u64>)> {
     lines
         .lines()
+        .filter(|line| line.trim_start().starts_with("hirsel test "))
         .map(|line| {
             let words = shell_words(line.trim_start_matches("  repro: ").trim_start());
             assert_eq!(words[..3], ["hirsel", "test", "app"], "{line}");
@@ -264,12 +265,7 @@ fn slow(c: Clock) -> Result[(), ()] waits {
     let failed = |test: &str, seed| (format!("local/app@1/main/{test}"), seed);
     assert_eq!(
         repro_selections(stdout.split_once("not run\n").unwrap().1),
-        [
-            failed("rejected", Some(8)),
-            failed("slow", Some(8)),
-            failed("rejected", Some(9)),
-            failed("slow", Some(9)),
-        ],
+        [failed("rejected", Some(8)), failed("slow", Some(8)),],
         "{stdout}"
     );
 

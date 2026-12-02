@@ -1383,7 +1383,8 @@ under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_ru
   memory grant. Each admitted build uses one thread and releases its seat before
   launching the test. A test that needs an exclusive run starts once the others have
   ended and runs alone. Rows, repro lines and the summary
-  are the same at every N and print in selection order.
+  are the same at every N and print in selection order. A refusal sweep uses the
+  jobs for ordinals of one test instance at a time.
 - **`--fail-fast`** starts no test after the first unsuccessful run. Tests already
   running finish. Each test left unstarted prints `not run DEFINITION: --fail-fast after
   an earlier failure` and, under `--json`, is a row `{"definition", "passed": false,
@@ -1427,7 +1428,7 @@ Every unsuccessful run carries the same two facts on both outputs:
   report options (`--json`, `--laws`, `--test-outputs`), which change what is reported but not
   what runs. A word with a shell
   metacharacter is single-quoted. The terminal prints it as `  repro: LINE` under the
-  failure row and again in the summary.
+  failure row. The terminal summary prints one repro for each failure group.
 - **`failure`.** Under `--json` the row has `failure: {kind, site, detail}` and
   `repro`. `kind` is the [FAIL-2](failure.md) primary cause (`Overflow`, `Bounds`,
   `Division`, `Unwrap`, `Fail`, `Cancelled`, `Capacity`, `OutOfTime`, `Stack`) with its
@@ -1456,13 +1457,21 @@ Every unsuccessful run carries the same two facts on both outputs:
 A test's stderr never enters the JSON report outside a `nondeterministic` failure; the
 terminal row still shows it.
 
+The terminal summary groups failures of the same test and engine by the kind
+and full site of the first cause with a site. When the cause chain has no site,
+the runner groups by the primary failure kind and detail. Groups print in
+order of first occurrence with their run count and a repro for the lowest
+seed in the group. The runner reports per-run rows, output files and kept
+tapes individually.
+
 ### Admission sweeps
 
 `hirsel test --fail-each admission` uses the diagnostic runtime to count the
 test's positive byte admissions that fit ([MEM-21](budgets.md#mem-21-admission)). After the
-baseline passes, the runner starts one fresh process per admission, in order,
+baseline passes, the runner starts one fresh process per admission
 and refuses that admission once with `Capacity`. Each process uses the same
-test seed and starts in a fresh private working directory. Launch charges
+test seed, starts in a fresh private working directory and writes a private
+report. Launch charges
 before the test runs and charges from an already admitted byte bound or
 finalizer grant are outside the sweep. The admission of the bound or grant
 itself can be refused.
@@ -1470,18 +1479,27 @@ itself can be refused.
 A rerun may pass or let the injected `Capacity` escape as its only failure.
 A different outcome, a changed admission prefix before the refusal, or retained
 charges or host handles fails the sweep at that ordinal. The report names the
-first failing ordinal, adds it as `failure.admission` under `--json`, and prints
+lowest failing ordinal, adds it as `failure.admission` under `--json`, and prints
 the command to reproduce the sweep for that test, seed and engine. Sweep runs
 do not read or write ordinary cached passes.
 
 The sweep uses non-recording Cranelift and LLVM development builds.
 
+Both refusal sweeps assign ordinals in increasing order and run up to `-j`
+at once within one test instance. When set, `HIRSEL_JOBS` caps that width.
+Without `-j` the width is the available CPU count capped by `HIRSEL_JOBS`.
+Instances requiring exclusive host access and emulated instances sweep
+serially. When the runner observes a failed ordinal, it assigns no further
+ordinals. In-flight runs finish so the runner can report the lowest failure
+with its own output.
+
 ### I/O sweeps
 
 `hirsel test --fail-each io` runs each selected test once to record the guest
 I/O operations it issues, in order, and then runs it in a fresh process for
-each recorded operation. Each pass uses the same seed and a fresh private
-working directory. The operation at the selected one-based ordinal returns
+each recorded operation. Each pass uses the same seed, a fresh private
+working directory and its own report. The operation at the selected one-based
+ordinal returns
 its typed I/O failure with zero bytes committed. For file and stream I/O
 this is `Other(EIO)`. Cancellation and authority refusals take precedence.
 The ordinal counts the original guest operation once, including when it
@@ -1491,7 +1509,7 @@ are outside the sweep.
 
 A test must pass with the injected error for each ordinal. A different
 operation or source site in the prefix through that ordinal fails the
-sweep. The report names the first failing ordinal and its repro command.
+sweep. The report names the lowest failing ordinal and its repro command.
 Under `--json` the ordinal is `failure.io`. The runner bypasses the
 ordinary test pass cache and uses the diagnostic runtime with
 non-recording Cranelift and LLVM development builds.

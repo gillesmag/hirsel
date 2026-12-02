@@ -195,7 +195,15 @@ impl Request<'_> {
                 debug: test_debug,
                 rerun: test_rerun,
                 coverage: test_coverage.then_some(coverage),
-                jobs: test_jobs.map_or_else(hirsel_test_runner::test_run::affinity_jobs, Ok)?,
+                jobs: if test_sweep.is_some()
+                    && (test_jobs.is_none() || std::env::var_os("HIRSEL_JOBS").is_some())
+                {
+                    let limit =
+                        NonZeroUsize::new(hirsel_guard::jobs()).expect("positive worker limit");
+                    test_jobs.map_or(limit, |jobs| jobs.min(limit))
+                } else {
+                    test_jobs.map_or_else(test_run::affinity_jobs, Ok)?
+                },
                 timeout: test_timeout,
                 seeds: test_seeds.unwrap_or(1),
                 seed: test_seed,
