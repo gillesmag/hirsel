@@ -62,17 +62,44 @@ impl<K: Copy> TimerHeap<K> {
     }
 
     pub fn insert(&mut self, positions: &mut impl Positions<K>, key: K, deadline: u64) {
-        debug_assert!(positions.timer(key).position.is_none());
         self.sequence = self
             .sequence
             .checked_add(1)
             .unwrap_or_else(|| crate::run_stop::stop_static(b"TimerArms"));
+        let storage = self.push(positions, key, deadline, self.sequence);
+        // Reserve the expiry snapshot at arm time. Delivery only copies keys.
+        let len = storage.entries.len();
+        if storage.due.capacity() < len {
+            storage.due.reserve(len - storage.due.len());
+        }
+    }
+
+    /// Arm with the caller's own tie-break at equal deadlines, for heaps
+    /// that expire through `pop_due` rather than `capture_due`.
+    pub fn insert_keyed(
+        &mut self,
+        positions: &mut impl Positions<K>,
+        key: K,
+        deadline: u64,
+        arm: u64,
+    ) {
+        self.push(positions, key, deadline, arm);
+    }
+
+    fn push(
+        &mut self,
+        positions: &mut impl Positions<K>,
+        key: K,
+        deadline: u64,
+        arm: u64,
+    ) -> &mut TimerStorage<K> {
+        debug_assert!(positions.timer(key).position.is_none());
         let entry = Entry {
             deadline,
-            arm: self.sequence,
+            arm,
             task: key,
         };
-        positions.timer(key).arm = self.sequence;
+        positions.timer(key).arm = arm;
         let storage = self.active.get_or_insert_with(|| {
             Box::new(TimerStorage {
                 entries: Vec::new(),
@@ -80,12 +107,30 @@ impl<K: Copy> TimerHeap<K> {
             })
         });
         let index = storage.entries.len();
-        // Reserve the expiry snapshot at arm time. Delivery only copies keys.
-        if storage.due.capacity() <= index {
-            storage.due.reserve(index + 1 - storage.due.len());
-        }
         storage.entries.push(entry);
         storage.sift(positions, index, entry);
+        storage
+    }
+
+    /// Unlink the earliest timer if it is due by `now`.
+    pub fn pop_due(&mut self, positions: &mut impl Positions<K>, now: u64) -> Option<K> {
+        let storage = self.active.as_mut()?;
+        let entry = storage
+            .entries
+            .first()
+            .copied()
+            .filter(|e| e.deadline <= now)?;
+        positions.remove_timer(entry.task);
+        storage.remove(positions, 0);
+        Some(entry.task)
+    }
+
+    /// The armed (deadline, key) pairs, in heap position order.
+    #[cfg(feature = "unit-check")]
+    pub fn entries(&self) -> impl Iterator<Item = (u64, K)> + '_ {
+        self.active
+            .iter()
+            .flat_map(|storage| storage.entries.iter().map(|e| (e.deadline, e.task)))
     }
 
     #[inline(never)]

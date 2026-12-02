@@ -1,24 +1,58 @@
 use super::*;
+use crate::tasks::timers::{Positions, Timer, TimerHeap};
+use std::ptr::NonNull;
 
-/// The latest deadline sorts first, so the worker removes the earliest from
-/// the end. Unit ID orders simultaneous deadlines as in the poller's queue.
-type Deadlines = Vec<(u64, u32)>;
+/// An armed park: the Unit's extension holds its heap position, and its ID
+/// orders simultaneous deadlines as in the poller's queue.
+#[derive(Clone, Copy)]
+pub struct Armed {
+    ext: NonNull<UnitExtensions>,
+    id: u32,
+}
+
+/// One slot's park deadlines, at most one per Unit.
+#[derive(Default)]
+pub struct Deadlines(TimerHeap<Armed>);
+
+// SAFETY: a live timer pins its Unit and so its installed extension, and
+// the slot lock that owns this heap guards each armed extension's position.
+unsafe impl Send for Deadlines {}
+
+/// The armed extensions' positions, under the slot lock.
+struct SlotPositions;
+
+impl Positions<Armed> for SlotPositions {
+    fn timer(&mut self, armed: Armed) -> &mut Timer {
+        // SAFETY: the slot lock owns this armed Unit's position.
+        unsafe { &mut *armed.ext.as_ref().timer.get() }
+    }
+
+    fn remove_timer(&mut self, armed: Armed) -> Option<Timer> {
+        Some(std::mem::take(self.timer(armed)))
+    }
+}
+
+fn armed(u: &Unit, ext: &UnitExtensions) -> Armed {
+    Armed {
+        ext: NonNull::from(ext),
+        id: u.id(),
+    }
+}
 
 #[cfg(feature = "unit-check")]
 pub(super) fn snapshot<T>(entries: &Deadlines, relative: impl Fn(u64) -> T) -> Vec<(T, u32)> {
-    entries
-        .iter()
-        .rev()
-        .map(|&(at, id)| (relative(at), id))
+    let mut armed: Vec<_> = entries.0.entries().map(|(at, a)| (at, a.id)).collect();
+    armed.sort_unstable();
+    armed
+        .into_iter()
+        .map(|(at, id)| (relative(at), id))
         .collect()
 }
 
 impl Slot {
     fn publish_minimum(&self, entries: &Deadlines) {
-        self.next_timer.store(
-            entries.last().map_or(u64::MAX, |entry| entry.0),
-            Ordering::SeqCst,
-        );
+        self.next_timer
+            .store(entries.0.deadline().unwrap_or(u64::MAX), Ordering::SeqCst);
     }
 }
 
@@ -29,11 +63,11 @@ pub fn add_timer(p: &Pool, ix: usize, at: u64, u: &Unit) {
     let slot = &p.slots[ix];
     {
         let mut entries = slot.timers.lock().unwrap();
-        let entry = (at, u.id());
-        let index = entries.partition_point(|e| *e > entry);
-        entries.insert(index, entry);
-        u.extensions()
-            .timer_slot
+        let ext = u.extensions();
+        entries
+            .0
+            .insert_keyed(&mut SlotPositions, armed(u, ext), at, u64::from(u.id()));
+        ext.timer_slot
             .store(ix.try_into().expect("worker index"), Ordering::Release);
         slot.publish_minimum(&entries);
     }
@@ -57,11 +91,7 @@ pub fn clear_timer(p: &Pool, u: &Unit) {
     if ext.timer_slot.load(Ordering::Relaxed) == NONE {
         return;
     }
-    let index = entries
-        .iter()
-        .position(|entry| entry.1 == u.id())
-        .expect("live Unit timer");
-    entries.remove(index);
+    entries.0.remove(&mut SlotPositions, armed(u, ext));
     ext.timer_slot.store(NONE, Ordering::Release);
     slot.publish_minimum(&entries);
 }
@@ -78,11 +108,7 @@ pub fn fire_timers(p: &Pool, ix: usize) {
         return;
     }
     let mut entries = slot.timers.lock().unwrap();
-    while let Some(&(at, id)) = entries.last() {
-        if at > now {
-            break;
-        }
-        entries.pop();
+    while let Some(Armed { id, .. }) = entries.0.pop_due(&mut SlotPositions, now) {
         let unit = unit_ref(id).expect("registered timer unit");
         bump(S_TIMER_FIRES);
         wake(&unit);

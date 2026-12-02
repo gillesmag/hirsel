@@ -58,7 +58,7 @@ use report::{
 };
 #[path = "units_timers.rs"]
 pub mod timers;
-use timers::{add_timer, clear_timer, fire_timers};
+use timers::{Deadlines, add_timer, clear_timer, fire_timers};
 #[path = "units_sync.rs"]
 pub(crate) mod sync;
 use crate::unit::Mutex;
@@ -186,6 +186,8 @@ pub struct UnitExtensions {
     pub arrivals: Mutex<SocketArrivals>,
     pending: AtomicBool,
     timer_slot: AtomicU32,
+    /// The park's position in that slot's deadline heap, under its lock.
+    timer: UnsafeCell<crate::tasks::timers::Timer>,
     /// What a helper's run keeps between turns only while it has it.
     /// Only the Unit's claim owner touches it.
     pub(crate) spill: UnsafeCell<crate::tasks::root_run::RunSpill>,
@@ -204,6 +206,7 @@ impl Default for UnitExtensions {
             arrivals: Mutex::new(SocketArrivals::default()),
             pending: AtomicBool::new(false),
             timer_slot: AtomicU32::new(NONE),
+            timer: UnsafeCell::default(),
             spill: UnsafeCell::default(),
             root: UnsafeCell::default(),
             parked: std::sync::atomic::AtomicUsize::new(0),
@@ -371,7 +374,7 @@ struct Slot {
     waker: Option<hirsel_core_net::ready::Waker>,
     /// Live park deadlines on this slot as (deadline, unit id): at most one
     /// per unit.
-    timers: Mutex<Vec<(u64, u32)>>,
+    timers: Mutex<Deadlines>,
     /// The set's minimum, stored under its lock.
     next_timer: AtomicU64,
     /// epoll: when the slot's thread last polled without blocking.
@@ -383,7 +386,7 @@ impl Slot {
             handle: poller.handle(),
             waker: poller.waker(),
             poller,
-            timers: Mutex::new(Vec::new()),
+            timers: Mutex::new(Deadlines::default()),
             next_timer: AtomicU64::new(u64::MAX),
             last_poll: AtomicU64::new(0),
         }
