@@ -1,3 +1,21 @@
+pkg type SharedPayload: send = WholeArc(Arc[Bytes]) | SharedSlice(stream.Slice)
+
+pkg type ResponseField: send {
+    name: FrozenBytes,
+    value: FrozenBytes
+}
+
+pkg fn has_body(status: u16) -> bool {
+    status != 204 && status != 304
+}
+
+pkg fn shared_bytes(body: SharedPayload) -> View[Bytes] in body {
+    match body {
+        WholeArc(data) => list.slice(data, 0, list.len(data)),
+        SharedSlice(data) => stream.slice_bytes(data),
+    }
+}
+
 pub fn chunk_prefix(mut out: Bytes, length: u64) {
     list.clear(mut out)
     let mut digits: Inline[u8, 64] =[0; 64]

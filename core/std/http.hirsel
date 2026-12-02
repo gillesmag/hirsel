@@ -9,16 +9,11 @@ fn failure(status: u16) -> BodyError {
     BodyError(status, close: true)
 }
 
-type ResponseField: send {
-    name: FrozenBytes,
-    value: FrozenBytes
-}
-
 pub type BodyWriter = own[send] fn(mut Bytes, scoped fn(Bytes) -> bool waits) -> bool waits
 
 type ResponseBody: send =
     OwnedBody(FrozenBytes)
-    | SharedBody(Arc[Bytes])
+    | SharedBody(http_writer.SharedPayload)
     | JsonBody(Bytes, Arc[json.JsonPlan], u64, u64, u64)
     | MeasuredBody(u64, BodyWriter)
     | FileBody(http_writer.FileSpan)
@@ -26,7 +21,7 @@ type ResponseBody: send =
 
 pub opaque type Response: send {
     status: u16,
-    fields: List[ResponseField],
+    fields: List[http_writer.ResponseField],
     body: ResponseBody,
     close: bool,
     invalid: bool
@@ -65,9 +60,16 @@ pub fn response_frozen(status: u16, take body: FrozenBytes, close: bool) -> Resu
     response_with(status, OwnedBody(take body), close)
 }
 
+/// Builds a fixed-length response from a whole shared payload.
 pub fn response_shared(status: u16, take body: Arc[Bytes], close: bool) -> Result[Response,
     ResponseError] {
-    response_with(status, SharedBody(take body), close)
+    response_with(status, SharedBody(WholeArc(take body)), close)
+}
+
+/// Builds a fixed-length response that borrows its bytes from the slice's backing.
+pub fn response_slice(status: u16, take body: stream.Slice, close: bool) -> Result[Response,
+    ResponseError] {
+    response_with(status, SharedBody(SharedSlice(take body)), close)
 }
 
 /// Creates a fixed-length disk response. The connection opens the span for reading.
@@ -170,7 +172,7 @@ fn response_with(status: u16, take body: ResponseBody, close: bool) -> Result[Re
 fn response_length(r: Response) -> u64 {
     match r.body {
         OwnedBody(data) => list.len(bytebuf.as_bytes(data)),
-        SharedBody(data) => list.len(data),
+        SharedBody(data) => list.len(http_writer.shared_bytes(data)),
         JsonBody(_, _, _, _, length) => length,
         MeasuredBody(length, _) => length,
         WorkerBody(length) => length,
@@ -214,12 +216,8 @@ pub fn content_type(mut r: Response, media: ContentType) -> Result[(), ResponseE
 
 fn push_field(mut r: Response, take name: FrozenBytes, take value: FrozenBytes) -> Result[(),
     ResponseError] {
-    list.push(mut r.fields, ResponseField(name: take name, value: take value))
+    list.push(mut r.fields, http_writer.ResponseField(name: take name, value: take value))
     Ok(())
-}
-
-fn has_body(status: u16) -> bool {
-    status != 204 && status != 304
 }
 
 fn response_head(mut out: Bytes, r: Response, version: u8, close: bool, wall_ms: u64,
@@ -241,7 +239,7 @@ fn response_head(mut out: Bytes, r: Response, version: u8, close: bool, wall_ms:
             http_writer.head_text(mut out, "\r\n")?
         }
     }
-    if has_body(r.status) {
+    if http_writer.has_body(r.status) {
         http_writer.content_length(mut out, response_length(r))?
     }
     if close {
@@ -1115,7 +1113,7 @@ fn send_response(mut b: WireBody, mut out: Bytes, r: Response, version: u8, supp
                 suppress, release.retry_s, b.clock, end, b.stop, mut b.committed)))
         }
     }
-    let sent = if suppress || !has_body(r.status) {
+    let sent = if suppress || !http_writer.has_body(r.status) {
         write_succeeded(http_writer.write_guarded_progress(mut b.writer, out, string.as_bytes(""),
             b.clock, write_end, b.stop, r.auth_guard, mut b.committed))
     } else {
@@ -1123,7 +1121,8 @@ fn send_response(mut b: WireBody, mut out: Bytes, r: Response, version: u8, supp
             OwnedBody(data) => write_succeeded(http_writer.write_guarded_progress(mut b.writer, out,
                 bytebuf.as_bytes(data), b.clock, write_end, b.stop, r.auth_guard, mut b.committed)),
             SharedBody(data) => write_succeeded(http_writer.write_guarded_progress(mut b.writer,
-                out, data, b.clock, write_end, b.stop, r.auth_guard, mut b.committed)),
+                out, http_writer.shared_bytes(data), b.clock, write_end, b.stop, r.auth_guard,
+                mut b.committed)),
             JsonBody(binary, plan, root, offset, _) => http_writer.guarded_json(mut b.writer,
                 mut out, plan, root, list.slice(binary, offset, list.len(binary)), b.clock,
                 write_end, b.stop, r.auth_guard, mut b.committed),
@@ -1155,14 +1154,15 @@ pub fn write_stream_response(mut writer: WriteHalf, mut out: Bytes, reply: Respo
     NetError] waits {
     let mut cache = http_writer.date_cache()
     response_head(mut out, reply, version, true, host.wall_ms(c), mut cache) ?=> |_| Reset
-    if suppressed {
+    if suppressed || !http_writer.has_body(reply.status) {
         return write_wire_until(mut writer, out, b"", c, deadline, signal)
     }
     let mut started = false
     match reply.body {
         OwnedBody(data) => write_wire_until(mut writer, out, bytebuf.as_bytes(data), c, deadline,
             signal),
-        SharedBody(data) => write_wire_until(mut writer, out, data, c, deadline, signal),
+        SharedBody(data) => write_wire_until(mut writer, out, http_writer.shared_bytes(data), c,
+            deadline, signal),
         FileBody(span) => http_writer.guarded_file(mut writer, mut out, span, c, deadline, signal,
             reply.auth_guard, mut started),
         _ => Error(Reset),

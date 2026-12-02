@@ -198,13 +198,13 @@ fn request(path: String, extra: String) -> Bytes {
 }
 
 // The client's view of one exchange: the whole wire until EOF or 3 s.
-fn exchange(n: Net, c: Clock, addr: Addr, ask: Bytes) -> Bytes waits {
+fn exchange(n: Net, c: Clock, addr: Addr, ask: Bytes, capacity: u64) -> Bytes waits {
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
     let mut output = take w
     let until = At(c, after_ms(host.mono_ns(c), 3000))
     send_all(mut output, ask, until)
-    let mut wire: Bytes = list.with_capacity(32768)
+    let mut wire: Bytes = list.with_capacity(capacity)
     loop {
         let room = list.capacity(wire) - list.len(wire)
         match host.recv_bounded(mut input, mut wire, room, until) {
@@ -287,7 +287,7 @@ type Answer {
 }
 
 fn get(n: Net, c: Clock, h: Harness, path: String, extra: String) -> Answer waits {
-    let wire = exchange(n, c, h.front, request(path, extra))
+    let wire = exchange(n, c, h.front, request(path, extra), 32768)
     let mut head = http1.head()
     if http1.response(wire, mut head) != Complete {
         return Answer(status: 0, wire: take wire, head, body: list.new(), whole: false)
@@ -316,6 +316,46 @@ fn read_source(take job: (Receiver[stream.Read], Clock)) waits {
             return
         }
     }
+}
+
+fn asset_slice_route(req: http.Request, _scratch: Region, mut _out: http.Responder,
+    files: assets.Manifest) -> Result[http.Outcome, http.HandlerError] waits {
+    Ok(Reply(assets.respond(req, files)?))
+}
+
+fn serve_asset_slices(take job: (Listener, Clock, Tasks, assets.Manifest)) waits {
+    let (take listener, c, tasks, take files) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: router.Builder[assets.Manifest] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/{asset}", router.raw(asset_slice_route)))
+    result.unwrap(http.serve(Listeners(take listeners), c, tasks, discard_diagnostics(),
+        blob_config(), result.unwrap(router.build(take routes)), take files))
+}
+
+// expect: run http_embedded_asset_range(network) = true
+fn http_embedded_asset_range(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut backing: Bytes = list.with_capacity(SLICE_BACKING_SIZE)
+    for i in 0u64 .. SLICE_BACKING_SIZE {
+        list.push(mut backing, slice_byte(i))
+    }
+    let mut formats: List[assets.Representation] = list.with_capacity(1)
+    list.push(mut formats, assets.representation(Identity, take backing, string.from("\"tag\"")))
+    let mut path: List[String] = list.with_capacity(1)
+    list.push(mut path, string.from("asset"))
+    let mut entries: List[assets.Entry] = list.with_capacity(1)
+    list.push(mut entries, assets.Entry(path: take path, fingerprint: string.from("asset-tag"),
+        media_type: string.from("application/octet-stream"), formats: take formats))
+    let files = assets.manifest(take entries)
+    let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
+    let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, take files),
+        serve_asset_slices)
+    expect_shared_slice(exchange(n, c, address, request("/asset", "Range: bytes=139-32906\r\n"),
+        SLICE_LENGTH + 512), 206, b"32768", SLICE_START, SLICE_LENGTH)
+    expect_shared_slice(exchange(n, c, address, request("/asset", ""), SLICE_BACKING_SIZE + 512),
+        200, b"65536", 0, SLICE_BACKING_SIZE)
+    let _ = task.cancel_join(take server)
+    true
 }
 
 type LocalSource: send {
@@ -358,7 +398,7 @@ fn serve_local_source(take job: (Listener, Clock, Tasks)) waits {
 fn http_object_source_range_length(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
     let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks), serve_local_source)
-    let wire = exchange(n, c, address, request("/blob", "Range: bytes=500-999\r\n"))
+    let wire = exchange(n, c, address, request("/blob", "Range: bytes=500-999\r\n"), 32768)
     let _ = task.cancel_join(take server)
     let mut head = http1.head()
     assert(http1.response(wire, mut head) == Complete)
@@ -366,6 +406,95 @@ fn http_object_source_range_length(n: Net, c: Clock, tasks: Tasks) -> bool waits
     assert(one_value(wire, head, b"Content-Range", b"bytes 500-999/10000"))
     assert(one_value(wire, head, b"Content-Length", b"500"))
     list.slice(wire, head.end, list.len(wire)) == slice_of(500, 1000)
+}
+
+const SLICE_BACKING_SIZE: u64 = 65536
+
+const SLICE_START: u64 = 139
+
+const SLICE_LENGTH: u64 = 32768
+
+fn shared_slice_route(req: http.Request, _scratch: Region, mut _out: http.Responder,
+    backing: Shared[Bytes]) -> Result[http.Outcome, http.HandlerError] {
+    if http.path(req) == b"/arc" {
+        return Ok(Reply(http.response_shared(200, arc.new(b"\x03\x0a\x11"), true)?))
+    }
+    let (status, at, len) = match http.path(req) {
+        b"/range" => (206u16, SLICE_START, SLICE_LENGTH),
+        b"/empty" => (200u16, SLICE_BACKING_SIZE, 0u64),
+        _ => (200u16, 0u64, SLICE_BACKING_SIZE),
+    }
+    let body = option.unwrap(stream.slice(shared.share(backing), at, len))
+    let made = bound bytes 0 {
+        http.response_slice(status, take body, true)
+    }
+    let mut reply = result.unwrap(take made)?
+    if status == 206 {
+        http.header(mut reply, http.copy_bytes(b"Content-Range"), http.copy_bytes(
+            b"bytes 139-32906/65536"))?
+    }
+    Ok(Reply(take reply))
+}
+
+fn serve_shared_slices(take job: (Listener, Clock, Tasks, Shared[Bytes])) waits {
+    let (take listener, c, tasks, take backing) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: router.Builder[Shared[Bytes]] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/{kind}", router.Route(handler: shared_slice_route,
+        body_max: None, upgrade_bytes: None, stream_bytes: None, steps: None)))
+    let mut cfg = blob_config()
+    cfg.head_max = 1024
+    cfg.pipeline_max = 1024
+    cfg.body_inline = 0
+    cfg.handler_bytes = 4096
+    let (err, _sink) = sim.io.capture_stderr(bytes 1024, None)
+    result.unwrap(http.serve(Listeners(take listeners), c, tasks, err, take cfg, result.unwrap(
+        router.build(take routes)), take backing))
+}
+
+fn slice_byte(at: u64) -> u8 {
+    int.narrow((at * 7 + at / 251 + 3) % 251)
+}
+
+fn expect_shared_slice(wire: Bytes, status: u16, length: Bytes, at: u64, sent: u64) {
+    let mut head = http1.head()
+    assert(http1.response(wire, mut head) == Complete)
+    assert(head.status == status)
+    assert(one_value(wire, head, b"Content-Length", length))
+    assert(absent(wire, head, b"Transfer-Encoding"))
+    if status == 206 {
+        assert(one_value(wire, head, b"Content-Range", b"bytes 139-32906/65536"))
+    }
+    assert(list.len(wire) - head.end == sent)
+    for i in 0u64 .. sent {
+        assert(wire[head.end + i] == slice_byte(at + i))
+    }
+}
+
+// The backing is paid for before the server starts. Neither the handler nor
+// the connection has enough allocation room to copy even the smaller body.
+// expect: run http_shared_slice_wire_and_budget(network) = true
+fn http_shared_slice_wire_and_budget(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
+    let mut backing: Bytes = list.with_capacity(SLICE_BACKING_SIZE)
+    for i in 0u64 .. SLICE_BACKING_SIZE {
+        list.push(mut backing, slice_byte(i))
+    }
+    let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, shared.new(
+        take backing)), serve_shared_slices)
+    expect_shared_slice(exchange(n, c, address, b"GET /range HTTP/1.1\r\nHost: a\r\n\r\n",
+        SLICE_LENGTH + 512), 206, b"32768", SLICE_START, SLICE_LENGTH)
+    expect_shared_slice(exchange(n, c, address, b"GET /full HTTP/1.1\r\nHost: a\r\n\r\n",
+        SLICE_BACKING_SIZE + 512), 200, b"65536", 0, SLICE_BACKING_SIZE)
+    expect_shared_slice(exchange(n, c, address, b"HEAD /range HTTP/1.1\r\nHost: a\r\n\r\n", 512),
+        206, b"32768", SLICE_START, 0)
+    expect_shared_slice(exchange(n, c, address, b"GET /empty HTTP/1.1\r\nHost: a\r\n\r\n", 512),
+        200, b"0", SLICE_BACKING_SIZE, 0)
+    expect_shared_slice(exchange(n, c, address, b"GET /arc HTTP/1.1\r\nHost: a\r\n\r\n", 512), 200,
+        b"3", 0, 3)
+    let _ = task.cancel_join(take server)
+    true
 }
 
 type ReadMetrics: send {

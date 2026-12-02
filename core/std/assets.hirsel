@@ -1,7 +1,7 @@
 pub type Coding: key + send = Identity | Gzip | Brotli
 
 /// A file is named with its modification time when it was hashed.
-type Source: shareable + send = Embedded(Arc[Bytes]) | Disk(Dir, String, i64)
+type Source: shareable + send = Embedded(Shared[Bytes]) | Disk(Dir, String, i64)
 
 pub opaque type Representation: shareable + send {
     coding: Coding,
@@ -12,7 +12,7 @@ pub opaque type Representation: shareable + send {
 
 pub fn representation(coding: Coding, take body: Bytes, take etag: String) -> Representation {
     let size = list.len(body)
-    Representation(coding, source: Embedded(arc.new(take body)), size, etag: take etag)
+    Representation(coding, source: Embedded(shared.new(take body)), size, etag: take etag)
 }
 
 pub type Entry: shareable + send {
@@ -415,15 +415,8 @@ fn payload(selected: Representation, status: u16, first: u64, end: u64) -> Resul
             path: string.from(name), size: selected.size, modified_ns, offset: first, length: end -
             first)),
         Embedded(stored) => {
-            let body = arc.share(stored)
-            if status == 200 {
-                return http.response_shared(status, take body, false)
-            }
-            let write: http.BodyWriter = fn(mut _out: Bytes, flush: scoped fn(Bytes) ->
-                bool waits) -> bool waits {
-                flush(list.slice(body, first, end))
-            }
-            http.response_measured(status, end - first, take write)
+            let body = option.unwrap(stream.slice(shared.share(stored), first, end - first))
+            http.response_slice(status, take body, false)
         },
     }
 }
