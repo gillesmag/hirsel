@@ -67,6 +67,8 @@ core@1/code/identity
 # DECISIONS.md 2026-11-16 (code.revision ruled, V4): store's runner records the
 # revision of the entry that ran in each call record (RUNNER-SPEC R5, §7).
 core@1/code/revision
+# DECISIONS.md 2026-12-02 (6460, std.codec type text from 4ce73a2b)
+core@1/code/type_text
 # 2026-11-23, driver-reds-followup-1802: Store's clock and idle-stop laws.
 core@1/clock/advance_to # Advance monotonic time to the next runner deadline.
 core@1/clock/idle # Observe the next deadline after runnable tasks settle.
@@ -398,7 +400,6 @@ core@1/map/hash
 core@1/map/insert
 core@1/map/kill
 core@1/map/len
-core@1/map/make_room
 core@1/map/new
 # DECISIONS.md 2026-11-18 (memory model, MEM-31): in-place map insertion.
 core@1/map/probe_insert
@@ -461,6 +462,11 @@ core@1/string/push_char
 core@1/string/push_scalar
 core@1/string/push_u64
 core@1/string/reserve
+# DECISIONS.md 2026-12-02 (6460, string interpolation formatting helpers from 15131cf4)
+core@1/string/IntegerField
+core@1/string/integer_byte
+core@1/string/integer_field
+core@1/string/integer_size
 core@1/string/shorten
 core@1/string/slice
 core@1/string/to_bytes
@@ -543,3 +549,18 @@ core@1/host/zero_at
 core@1/list/with_capacity_aligned
 # Phase 1b (2026-11-27, STORE-SPEC §3.3b): the head owns the Direct buffer pair.
 core@1/bytebuf/file_pair
+# DECISIONS.md 2026-12-02 (6460, store core reach)
+core@1/bytebuf/view_inline
+core@1/core/Shared
+core@1/core/Telemetry
+core@1/core/assert
+core@1/host/TEMP_NAME_SPARE_BYTES
+core@1/int/swap_bytes
+core@1/list/fill_slice
+core@1/list/fill_within
+core@1/list/sort_ordered
+core@1/shared/new
+core@1/telemetry/Name
+core@1/telemetry/SpanId
+core@1/telemetry/close
+core@1/telemetry/open

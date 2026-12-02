@@ -283,14 +283,15 @@ mod tests {
             .file_name()
             .is_some_and(|file| file == hirsel_pkg::package_dir::MANIFEST)
         {
-            let directory = hirsel_pkg::package_resolve::open_directory(
+            let mut directory = hirsel_pkg::package_resolve::open_directory(
                 path.parent().unwrap(),
                 Some(&root.join("core")),
                 crate::installation::installed_packages,
             )
             .unwrap();
             assert_eq!(directory.package.package.name, name);
-            return vec![directory.package];
+            directory.dependencies.push(directory.package);
+            return directory.dependencies;
         }
         let all: Manifest = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let mut pending = vec![name.to_string()];

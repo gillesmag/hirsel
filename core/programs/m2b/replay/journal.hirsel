@@ -9,8 +9,8 @@
 // have three, so the entry's code is a sum of the three.
 pub type Code =
     Call(StaticFn[Recorded])
-    | Now(StaticFn[fn(Clock) -> u64])
-    | Sleep(StaticFn[fn(Clock, u64) waits])
+    | Now(StaticFn[fn(Clock) -> u64 noalloc])
+    | Sleep(StaticFn[fn(Clock, u64) waits noalloc])
 
 pub type Entry {
     code: Code,
