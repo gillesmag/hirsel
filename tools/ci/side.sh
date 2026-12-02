@@ -7,7 +7,21 @@ mkdir "$out"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/hirsel-corpus.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
+realtime=$(PYTHONPATH=core/tools python3 - "$hirsel" "$scratch" <<'PY'
+from pathlib import Path
+import sys
+
+from pinned_workspace import realtime
+
+print(realtime(Path(sys.argv[2]), Path(sys.argv[1]).resolve()))
+PY
+)
+
 for pkg in toml media_bits jwtbind xml yaml tz; do
+  package="core/programs/$pkg"
+  if [ "$pkg" = media_bits ]; then
+    package="$realtime/$pkg"
+  fi
   for mode in dev llvm release; do
     case "$mode" in
       dev) flags=(--backend cranelift) ;;
@@ -18,7 +32,7 @@ for pkg in toml media_bits jwtbind xml yaml tz; do
     mkdir "$cache"
     cache=$(cd "$cache" && pwd)
     if ! XDG_CACHE_HOME="$cache" XDG_STATE_HOME="$scratch/state-$pkg-$mode" TMPDIR="$scratch" \
-      "$hirsel" test "core/programs/$pkg" --libraries core --target aarch64-apple-darwin \
+      "$hirsel" test "$package" --libraries core --target aarch64-apple-darwin \
       "${flags[@]}" --link-only --json > "$cache/tests.json"; then
       cat "$cache/tests.json"
       exit 1

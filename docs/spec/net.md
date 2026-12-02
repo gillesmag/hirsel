@@ -526,7 +526,7 @@ operator who must exclude one writes prefixes that leave it out.
 - [Public connect and UDP laws](../../core/std/tests/net.hirsel)
 - [HTTP rebinding law](../../core/std/tests/http_fetch.hirsel)
 - [Native own-address law](../../core/tools/net_own_address.py)
-- [TURN peer policy law](../../core/programs/turn/policy_laws.hirsel)
+- [TURN peer policy law](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/policy_laws.hirsel)
 
 ## Unix-domain sockets
 
@@ -1159,7 +1159,7 @@ provider, the host and `std.sim.udp` compute it with the same function:
   source address in network order (4 or 16 bytes) and the source port (2 bytes,
   big-endian), and `fnv1a64` is 64-bit FNV-1a (offset `0xcbf29ce484222325`, prime
   `0x100000001b3`, each byte XORed then multiplied, modulo 2^64). One source endpoint
-  always reaches one member. [Steering laws](../../core/programs/quic/steer_laws.hirsel).
+  always reaches one member. [Steering laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/steer_laws.hirsel).
 - `Quic` reads only QUIC's version-independent header (RFC 8999 §5), so it treats v1, v2
   and every other version alike. A server using it issues every connection ID in this
   format: one first octet the server chooses (QUIC-LB keeps it for config rotation), then

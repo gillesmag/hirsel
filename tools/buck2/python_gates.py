@@ -306,6 +306,7 @@ def python_gates(out, call, Raw, reads, root):
         ("test-langarena-peak", "core/langarena/layout/test_peak.py"),
         ("test-langarena-service-build", "core/langarena/layout/test_service_build.py"),
     ]:
-        out.append("\n" + call("hirsel_script_test", name=target, script=script, host=True, data=[]))
+        out.append("\n" + call("hirsel_script_test", name=target, script=script, host=True, data=[],
+                                **({"files_env": exporter} if target == "test-vopr-failure-groups" else {})))
     out.append("\n" + call("hirsel_script_test", name="bench-micro-http-instructions", script="bench/micro/http/test_instructions.py",
                             data=Raw('glob(["bench/micro/http/**"])')))

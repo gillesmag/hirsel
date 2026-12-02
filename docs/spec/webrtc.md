@@ -22,10 +22,10 @@ and `flexfec-03` wire profiles, including the libwebrtc extensions and 3GPP vide
 [TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement) owns key and counter lifetimes.
 [NET-15 through NET-17](net.md#udp) own UDP authority and batch commitment.
 
-The installed package is `webrtc_sfu@1`. A service binds `webrtc_sfu = { major = 1 }`
-and binds `turn = { major = 1 }` when it names TURN types. The workspace package is
-`core/programs/webrtc_sfu`. The service entry point is `signal.serve_pool`.
-[Toolchain installation](../building.md#the-installation)
+The package is `hirsel.ai/webrtc_sfu@1`, published from the
+[realtime repository](https://github.com/hirsel-lang/realtime/tree/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu).
+A service binds it, and binds `hirsel.ai/turn@1` when it names TURN types. The service entry point is
+`signal.serve_pool`.
 
 ## Session shape
 
@@ -100,8 +100,8 @@ Limits are inclusive. Excess text is `TooLarge`, excess sections `TooManySection
 excess formats `TooManyFormats(i)` and excess RIDs across both directions `TooManyRids(i)`.
 The [settings table](#settings) names each bound. The parser never truncates to fit.
 A session narrows two of them (SPEC-RULE-1128). An offer or re-offer longer
-than [`place.sfu.sdp_limit`](../operator-settings.md#place-sfu-sdp-limit) is `TooLarge` before it is parsed, and a RID longer than
-[`place.sfu.rid_limit`](../operator-settings.md#place-sfu-rid-limit) bytes is `BadRid(i)` before any negotiation.
+than [`place.sfu.sdp_limit`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L13) is `TooLarge` before it is parsed, and a RID longer than
+[`place.sfu.rid_limit`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L15) bytes is `BadRid(i)` before any negotiation.
 
 The profile reads `v`, `o`, `s`, `t`, `c`, `m` and the following attributes.
 
@@ -267,7 +267,7 @@ On glare the server keeps its outstanding offer and sends `Glare(v)`. The client
 rolls back and answers that offer first. A stale answer version gives `AnswerMismatch(0)`
 without changing the agreement. RTC-8 specifies delivery, retries and rejoin.
 
-[SDP offer and answer laws](../../core/programs/webrtc_sfu/sdp_wire_laws.hirsel)
+[SDP offer and answer laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/sdp_wire_laws.hirsel)
 
 ## RTC-3: PeerSession
 
@@ -763,7 +763,7 @@ Reallocate on a changed planned rate.
 
 An encoding enabled in the published mask is dropped when the newest allocation
 marks it inactive, or other encodings sent while it missed
-[`place.sfu.stream_stop_windows`](../operator-settings.md#place-sfu-stream-stop-windows) closed rate windows (one window if never measured). A packet or active allocation ends
+[`place.sfu.stream_stop_windows`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L54) closed rate windows (one window if never measured). A packet or active allocation ends
 the drop. A router-paused encoding is distinct. Turning it on again clears its
 drop until new evidence. Affected legs take the highest live encoding below,
 otherwise the lowest live encoding above, keeping their spatial and temporal
@@ -783,9 +783,9 @@ media stream able to take RTP-11 `pad`. RTP-9 can refuse a cluster when one
 is outstanding, loss is decreasing the estimate, or want is at or below target.
 
 When the target has not risen since the last cluster, enforce
-[`place.sfu.probe_retry_ns`](../operator-settings.md#place-sfu-probe-retry-ns) between starts. During
-[`place.sfu.probe_initial_ns`](../operator-settings.md#place-sfu-probe-initial-ns) from the first cluster use
-[`place.sfu.probe_initial_retry_ns`](../operator-settings.md#place-sfu-probe-initial-retry-ns) instead. A rise
+[`place.sfu.probe_retry_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L9) between starts. During
+[`place.sfu.probe_initial_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L10) from the first cluster use
+[`place.sfu.probe_initial_retry_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L11) instead. A rise
 permits the next cluster immediately.
 
 `PeerLimits.session_profile` carries these timers with the session's rewrite
@@ -805,8 +805,8 @@ constant, because ingress takes the packet index modulo it.
 
 The same profile carries the session's SDP and rate bounds. `sdp_limit` is
 refused at zero and above `TEXT_LIMIT`, `rid_limit` at zero and above 16.
-[`place.sfu.min_bps`](../operator-settings.md#place-sfu-min-bps) is refused at zero and above `max_bps`, and
-[`place.sfu.max_bps`](../operator-settings.md#place-sfu-max-bps) above 352,547,473,663 bits/s, the greatest rate whose loss
+[`place.sfu.min_bps`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L17) is refused at zero and above `max_bps`, and
+[`place.sfu.max_bps`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L18) above 352,547,473,663 bits/s, the greatest rate whose loss
 decrease still fits the estimator's Q16 product. `PeerLimits.start_bps`
 outside `[min_bps, max_bps]` is `SessionConfig(MinBps)` or
 `SessionConfig(MaxBps)`. The estimator never clamps a start rate into range.
@@ -821,8 +821,8 @@ the limit, because parsed records are wider than the attribute lines that
 produce them. The check, and not the factor, is what keeps a session inside
 its debit.
 
-`read_repair` resolves [`place.sfu.repair_pps`](../operator-settings.md#place-sfu-repair-pps), [`place.sfu.repair_history_ns`](../operator-settings.md#place-sfu-repair-history-ns) and
-[`place.sfu.repair_feedback_ns`](../operator-settings.md#place-sfu-repair-feedback-ns) into `PeerLimits.repair_profile`. `repair_window`
+`read_repair` resolves [`place.sfu.repair_pps`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_repair.hirsel#L76), [`place.sfu.repair_history_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_repair.hirsel#L81) and
+[`place.sfu.repair_feedback_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_repair.hirsel#L85) into `PeerLimits.repair_profile`. `repair_window`
 refuses `RepairConfig(bound)` for a zero rate, a zero feedback interval or
 one above the history, and a history that holds fewer than 4 or more than
 32,768 packets. The BWE arrival history is one record per history packet, so
@@ -843,7 +843,7 @@ or a loss reset selects `Loss`, requesting PLI. A switch, FIR or `Wait` selects
 `Switch`, requesting FIR if `ccm fir` is agreed for that PT and PLI otherwise.
 Send PLI only for agreed `nack pli`. Without the chosen feedback, count the wait
 and await an independent frame. Throttle for the greater of
-[`place.sfu.keyframe_min_ns`](../operator-settings.md#place-sfu-keyframe-min-ns) and the publisher RTT.
+[`place.sfu.keyframe_min_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L10) and the publisher RTT.
 An RTT change above the update threshold changes the interval while preserving
 the outstanding request. Each FIR, including a repeat, takes the next command
 sequence number. A keyframe received satisfies the outstanding request.
@@ -856,7 +856,7 @@ encodings at or below its requested target. A pending switch holds its old sourc
 wanted. Explicit `Off` contributes nothing. A held audio leg keeps its mask bit.
 A change in local demand replaces that unit's mask at the publisher's home.
 Publish demand increases immediately. A decrease must persist for
-[`place.sfu.pause_delay_ms`](../operator-settings.md#place-sfu-pause-delay-ms),
+[`place.sfu.pause_delay_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/router_profile.hirsel#L4),
 starting with the first empty-demand observation on `Wanted`, packet or poll.
 Publish each change through `Event.Layers` to the publisher (RTC-8). Forward
 no packet outside the published mask even if the publisher continues sending.
@@ -976,7 +976,25 @@ seats both alike.
 
 ```hirsel signatures webrtc_sfu/signal
 pub type Request: key + codec + send = ForJoin | ForOffer(u64) | ForAnswer(u64) | ForSubscribe(u64) | ForTarget(u64) | ForUnsubscribe(u64) | ForPublish(u8) | OtherSignal
-pub type Signal: codec + send = Offer(u64, Bytes) | Answer(u64, Bytes) | Candidate(Bytes) | EndOfCandidates | Glare(u64) | Subscribe(u64, router.Target) | Target(u64, router.Target) | Unsubscribe(u64) | Published(u64, u64, u8, u8) | Unpublished(u64) | Layers(u64, u8) | Speakers(List[u64], u8) | Fenced(u64, u64) | Refused(u32, Request) | Servers(Bytes, Bytes) | Subscribed(u64, u8, Bytes, u64, peer.BindingSource) | Unsubscribed(u64, peer.TrackStop) | Targeted(u64)
+pub type Signal: codec + send =
+    Offer(u64, Bytes)
+    | Answer(u64, Bytes)
+    | Candidate(Bytes)
+    | EndOfCandidates
+    | Glare(u64)
+    | Subscribe(u64, router.Target)
+    | Target(u64, router.Target)
+    | Unsubscribe(u64)
+    | Published(u64, u64, u8, u8)
+    | Unpublished(u64)
+    | Layers(u64, u8)
+    | Speakers(List[u64], u8)
+    | Fenced(u64, u64)
+    | Refused(u32, Request)
+    | Servers(String, Bytes, Bytes)
+    | Subscribed(u64, u8, Bytes, u64, peer.BindingSource)
+    | Unsubscribed(u64, peer.TrackStop)
+    | Targeted(u64)
 pub type PeerRights: key + send { publish: bool }
 pub type PeerMember: key + send { peer: u32, caller: store.Caller, rights: PeerRights }
 pub type PeerJoin: send { peer: u32, caller: store.Caller, roster: List[PeerMember] }
@@ -985,10 +1003,14 @@ pub type Build: cross { who: peer.Participant, home: u16, peer: u32, version: u6
 
 pub fn adapter[M: codec](room: peer.RoomId, limits: router.RoomLimits, take embed: Embed[M]) -> Adapter[M]
 pub fn you[M](mut a: Adapter[M], peer: Option[u32])
-pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[List[Bytes], M], mut out: Output[M])
-pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger[M], mut u: units.Unit, now: u64, mut out: Output[M]) -> Result[(), router.RouterError]
-pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger[M], mut out: Output[M]) -> List[Build]
-pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[peer.OfferAnswer, router.RouterError], mut out: Output[M])
+pub fn room_in[S, M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[S, M],
+    mut out: Output[S, M])
+pub fn step[S, M: codec](mut a: Adapter[M], mut l: Ledger[S, M], mut u: units.Unit, now: u64,
+    mut out: Output[S, M]) -> Result[(), router.RouterError]
+pub fn home_builds[S, M](mut a: Adapter[M], mut l: Ledger[S, M], mut out: Output[S, M]) -> List[
+    Build]
+pub fn built[S, M](mut a: Adapter[M], who: peer.Participant, take result: Result[peer.OfferAnswer,
+    router.RouterError], mut out: Output[S, M])
 pub fn peers[M](a: Adapter[M]) -> u64
 pub fn rights[M](a: Adapter[M], number: u32) -> Option[PeerRights]
 ```
@@ -1046,7 +1068,7 @@ holds the seat a reconnecting service needs.
 
 ### Joining, subscribing and replying
 
-At admission, unicast `Servers(username, password)` to the peer before any offer
+At admission, unicast `Servers(turn_uri, username, password)` to the peer before any offer
 when the adapter mints TURN credentials for it. Without `Pool.relay`, the adapter
 sends no `Servers` message and the home unit generates ICE credentials for the answer.
 The adapter then unicasts `Published(peer, id, kind, encodings)` for every live publication.
@@ -1055,7 +1077,7 @@ single track even across repeated announcements.
 
 Each offer fits in one room message. RTC-1's text limit is also `signal.OFFER_MAX`.
 A room's adapter lowers its limit to the session's
-[`place.sfu.sdp_limit`](../operator-settings.md#place-sfu-sdp-limit) when the pool opens the room.
+[`place.sfu.sdp_limit`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L13) when the pool opens the room.
 Refuse an oversized offer with `Refused(11, ForOffer(version))` before any build,
 including on an occupied seat, where code 11 takes precedence over both `Glare`
 and `Exists`.
@@ -1214,7 +1236,7 @@ with zero at the recording's first frame and increasing file timestamps. A video
 gap requests a coalesced upstream keyframe for `Loss` and drops non-key frames
 until recovery. Each down-track produces one file without transcoding. Use Ogg
 for Opus, WebM for VP8, VP9 and AV1, and fragmented MP4 (`avc3`) for H.264.
-[Recording package and file checks](../../core/programs/media_record/README.md)
+[Recording package and file checks](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/media_record/README.md)
 
 ## RTC-10: Pooled rooms
 
@@ -1240,7 +1262,11 @@ pub type RoomSeat: send {
     key: Bytes,
     arg: Bytes
 }
-pub type PoolOrder[M]: send = Open(name: RoomName, seat: RoomSeat, limits: router.RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName)
+pub type PoolOrder[M]: send =
+    Open(name: RoomName, seat: RoomSeat, limits: router.RoomLimits, embed: Embed[M])
+    | Close(name: RoomName, returned: Sender[Option[runner.RoomHandle]])
+    | AttachBridge(name: RoomName, max_frame_bytes: u64)
+    | DetachBridge(name: RoomName)
 pub type PoolReport: send = Opened(name: RoomName, room: peer.RoomId) | Refused(name: RoomName, why: PoolRefusal) | Occupied(name: RoomName, room: peer.RoomId) | Empty(name: RoomName, room: peer.RoomId, idle_ns: u64) | Closed(name: RoomName, room: peer.RoomId, why: CloseWhy) | BridgeAttached(name: RoomName, room: peer.RoomId) | BridgeDetached(name: RoomName, room: peer.RoomId) | BridgeRefused(name: RoomName, why: PoolRefusal)
 pub type PoolRefusal: send = Rooms | Bytes(unit: u16, need: u64, free: u64) | Exists | Limits(router.RouterError)
 pub type CloseWhy: send = Asked | Fault(router.RouterError)
@@ -1248,12 +1274,12 @@ pub type CloseWhy: send = Asked | Fault(router.RouterError)
 
 ```hirsel signatures webrtc_sfu/signal
 // module signal
-pub type Pool[M] {
+pub type Pool[S, M] {
     tasks: Tasks,
     net: Net,
     clock: Clock,
     random: Random,
-    binds: List[Addr],
+    endpoints: List[Endpoint],
     policy: sdp.Policy,
     session: peer.PeerLimits,
     limits: PoolLimits,
@@ -1278,7 +1304,8 @@ pub type ServiceTiming: key {
 }
 
 pub fn read_timing(input: Bytes, envelope: std.data.Limits) -> Result[ServiceTiming, TimingReadError]
-pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] waits
+pub fn serve_pool[S: codec + send, M: codec + send](take p: Pool[S, M]) -> Result[(),
+    ServeError] waits
 pub type RoomCost {
     replicated: u64,
     per_session: u64,
@@ -1287,7 +1314,8 @@ pub type RoomCost {
     bridge: u64,
     cascade: u64
 }
-pub fn room_cost[M](limits: router.RoomLimits, session: peer.PeerLimits, client: ClientReservation[M]) -> RoomCost
+pub fn room_cost[S, M](limits: router.RoomLimits, session: peer.PeerLimits,
+    client: ClientReservation[S, M]) -> RoomCost
 ```
 
 The application chooses an opaque 32-byte `RoomName`. Each open room has one
@@ -1361,23 +1389,25 @@ emptiness for `ServiceTiming.empty_idle_ns` (`signal.empty_idle` on sans-IO
 `Rooms`). Emit `Occupied` for the first peer after open or a reported `Empty`.
 A join inside the grace period cancels the timer without a redundant transition.
 Pause transitions on signaling loss until the recovery snapshot proves occupancy.
-The application chooses when to reclaim the room by `Close(name)`. The fence and
-refunds complete before `Closed(name, room, Asked)`.
+The application reclaims the room by sending `Close(name, returned)` with a fresh
+one-slot reply channel. The fence and Runner leave complete before the channel
+returns the room handle. It returns `None` if the room is absent, a close is
+pending, the client failed, or the pool stopped before the fence.
 
 ### Sizing and admission
 
-Each open room debits its [client task grant](../operator-settings.md#place-sfu-room-client-bytes),
-including the MEM-24 task overhead. Its [output width](../operator-settings.md#place-sfu-room-out)
+Each open room debits its [client task grant](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_funding.hirsel#L8),
+including the MEM-24 task overhead. Its [output width](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_funding.hirsel#L9)
 funds both typed channels and one sequence of output slots. The adapter counts and
 drops a message before appending it to a full buffer. Taking the output transfers
 the sequence to its consumer.
 
-Pool startup resolves the [inflight window](../operator-settings.md#place-sfu-inflight)
+Pool startup resolves the [inflight window](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_funding.hirsel#L7)
 and four CONC-17 content rooms. A worker reserves two connections with 64 inline
-slots each, using the [roster](../operator-settings.md#place-sfu-roster-bytes)
-and [build](../operator-settings.md#place-sfu-builds-bytes) byte allowances.
-Unit zero reserves 64 [hello](../operator-settings.md#place-sfu-hello-bytes)
-slots, 1,024 [finished](../operator-settings.md#place-sfu-finished-bytes)
+slots each, using the [roster](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_funding.hirsel#L3)
+and [build](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_funding.hirsel#L4) byte allowances.
+Unit zero reserves 64 [hello](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_funding.hirsel#L5)
+slots, 1,024 [finished](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_funding.hirsel#L6)
 slots and the ready channel. Each connection costs 64 bytes plus slot count
 times item size plus content allowance. Build content must fit one maximum
 offer and its ICE credentials. Finished content must fit one maximum answer
@@ -1515,47 +1545,47 @@ package bounds. Other rows identify the policy quantity used in the rule.
 
 | Setting or bound | Default or profile value |
 | --- | --- |
-| SDP `TEXT_LIMIT` (`signal.OFFER_MAX`), [`place.sfu.sdp_limit`](../operator-settings.md#place-sfu-sdp-limit) | 32,000 bytes, within one Runner `MESSAGE_MAX` message. The setting lowers a room's offer limit and sizes the retained agreement. |
-| SDP `SECTION_LIMIT`, `FORMAT_LIMIT`, `RID_LIMIT`, [`place.sfu.rid_limit`](../operator-settings.md#place-sfu-rid-limit) | 64 sections, 32 formats per section, 4 RIDs per section across both directions, 16 bytes per RID |
-| `PeerLimits.start_bps`, [`place.sfu.min_bps`](../operator-settings.md#place-sfu-min-bps), [`max_bps`](../operator-settings.md#place-sfu-max-bps) | Service start 300 kbps, lower bound 30 kbps, upper bound 20 Mbps |
+| SDP `TEXT_LIMIT` (`signal.OFFER_MAX`), [`place.sfu.sdp_limit`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L13) | 32,000 bytes, within one Runner `MESSAGE_MAX` message. The setting lowers a room's offer limit and sizes the retained agreement. |
+| SDP `SECTION_LIMIT`, `FORMAT_LIMIT`, `RID_LIMIT`, [`place.sfu.rid_limit`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L15) | 64 sections, 32 formats per section, 4 RIDs per section across both directions, 16 bytes per RID |
+| `PeerLimits.start_bps`, [`place.sfu.min_bps`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L17), [`max_bps`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L18) | Service start 300 kbps, lower bound 30 kbps, upper bound 20 Mbps |
 | `RoomLimits.participants`, `publications`, `down_tracks` | The service requires participant and down-track limits at launch and sets 8 publications per participant. |
 | `router.ENCODINGS_MAX`, `router.UNITS_MAX` | 4 encodings per publication, 64 doors total |
 | Ingress `RING_SLOT`, egress `peer.SLOT` | 1,500 bytes each |
-| `PACE_FACTOR`, [`place.sfu.queue_limit_ns`](../operator-settings.md#place-sfu-queue-limit-ns) | 2.5 times the estimate, 2 s drain target |
-| [`place.sfu.rewrite_ranges`](../operator-settings.md#place-sfu-rewrite-ranges), [`rewrite_frames`](../operator-settings.md#place-sfu-rewrite-frames), [`nack_pairs`](../operator-settings.md#place-sfu-nack-pairs) | 64 ranges and 64 frames per down-track, 16 pairs per feedback |
-| [`place.sfu.min_resend_ns`](../operator-settings.md#place-sfu-min-resend-ns), [`report_ns`](../operator-settings.md#place-sfu-report-ns) | 10 ms between resends of one packet, reports every 1 s |
-| `RoomLimits.pause`, `pause_delay_ms`: [`place.sfu.pause`](../operator-settings.md#place-sfu-pause), [`pause_delay_ms`](../operator-settings.md#place-sfu-pause-delay-ms) | Off, 5,000 ms |
+| `PACE_FACTOR`, [`place.sfu.queue_limit_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L8) | 2.5 times the estimate, 2 s drain target |
+| [`place.sfu.rewrite_ranges`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L3), [`rewrite_frames`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L4), [`nack_pairs`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L5) | 64 ranges and 64 frames per down-track, 16 pairs per feedback |
+| [`place.sfu.min_resend_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L6), [`report_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L7) | 10 ms between resends of one packet, reports every 1 s |
+| `RoomLimits.pause`, `pause_delay_ms`: [`place.sfu.pause`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/router_profile.hirsel#L3), [`pause_delay_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/router_profile.hirsel#L4) | Off, 5,000 ms |
 | Probe headroom | One quarter of `needed`, rounded down |
-| [`place.sfu.probe_retry_ns`](../operator-settings.md#place-sfu-probe-retry-ns), [`probe_initial_ns`](../operator-settings.md#place-sfu-probe-initial-ns), [`probe_initial_retry_ns`](../operator-settings.md#place-sfu-probe-initial-retry-ns) | 5 s between clusters, 5 s initial window, 1 s initial spacing |
-| [`place.sfu.keyframe_min_ns`](../operator-settings.md#place-sfu-keyframe-min-ns), RTT update threshold | 100 ms, change greater than one quarter |
+| [`place.sfu.probe_retry_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L9), [`probe_initial_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L10), [`probe_initial_retry_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_profile.hirsel#L11) | 5 s between clusters, 5 s initial window, 1 s initial spacing |
+| [`place.sfu.keyframe_min_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L10), RTT update threshold | 100 ms, change greater than one quarter |
 | `SVC_STRUCTURE_WINDOWS` | 2 rate windows |
 | `SVC_SPATIAL_SHIFT`, `SVC_TEMPORAL_SHIFT` | 2, 1 |
-| `RATE_NS`, [`place.sfu.stream_stop_windows`](../operator-settings.md#place-sfu-stream-stop-windows) | 1 s, 2 missed windows for a measured stream |
-| `ACTIVE_LEVEL`, `ACTIVE_MS`, `WINDOW_MS`: [`place.sfu.speaker_active_level`](../operator-settings.md#place-sfu-speaker-active-level), [`speaker_active_ms`](../operator-settings.md#place-sfu-speaker-active-ms), [`speaker_window_ms`](../operator-settings.md#place-sfu-speaker-window-ms) | Level 35, 160 ms active, 400 ms observed |
-| `SILENT_NS`: [`place.sfu.speaker_silent_ns`](../operator-settings.md#place-sfu-speaker-silent-ns); `TICK_NS` | 800 ms silence expiry, 400 ms speaker notification grid |
+| `RATE_NS`, [`place.sfu.stream_stop_windows`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L54) | 1 s, 2 missed windows for a measured stream |
+| `ACTIVE_LEVEL`, `ACTIVE_MS`, `WINDOW_MS`: [`place.sfu.speaker_active_level`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L38), [`speaker_active_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L47), [`speaker_window_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L44) | Level 35, 160 ms active, 400 ms observed |
+| `SILENT_NS`: [`place.sfu.speaker_silent_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L50); `TICK_NS` | 800 ms silence expiry, 400 ms speaker notification grid |
 | Score smoothing weight, missing audio level | Two thirds, level 80 |
-| `AUDIBLE_LEVEL`: [`place.sfu.speaker_audible_level`](../operator-settings.md#place-sfu-speaker-audible-level) | Level 102, the greatest level with nonzero Q16 amplitude |
-| [`place.sfu.idle_poll`](../operator-settings.md#place-sfu-idle-poll), [`place.sfu.active_tick`](../operator-settings.md#place-sfu-active-tick) | Unit recovery poll and active pool tick |
-| [`place.sfu.media_send`](../operator-settings.md#place-sfu-media-send), [`place.sfu.control_send`](../operator-settings.md#place-sfu-control-send) | Send timeouts |
-| [`place.sfu.rejoin_min`](../operator-settings.md#place-sfu-rejoin-min), [`place.sfu.rejoin_max`](../operator-settings.md#place-sfu-rejoin-max) | Rejoin backoff |
-| [`place.sfu.empty_idle`](../operator-settings.md#place-sfu-empty-idle) | Empty room reporting interval |
-| `RepairProfile`: [`place.sfu.repair_pps`](../operator-settings.md#place-sfu-repair-pps), [`repair_history_ns`](../operator-settings.md#place-sfu-repair-history-ns), [`repair_feedback_ns`](../operator-settings.md#place-sfu-repair-feedback-ns) | 1,024 packets/s, 1 s retention, 50 ms feedback |
+| `AUDIBLE_LEVEL`: [`place.sfu.speaker_audible_level`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L41) | Level 102, the greatest level with nonzero Q16 amplitude |
+| [`place.sfu.idle_poll`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L21), [`place.sfu.active_tick`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L27) | Unit recovery poll and active pool tick |
+| [`place.sfu.media_send`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L23), [`place.sfu.control_send`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L25) | Send timeouts |
+| [`place.sfu.rejoin_min`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L29), [`place.sfu.rejoin_max`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L31) | Rejoin backoff |
+| [`place.sfu.empty_idle`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/signal_timing.hirsel#L34) | Empty room reporting interval |
+| `RepairProfile`: [`place.sfu.repair_pps`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_repair.hirsel#L76), [`repair_history_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_repair.hirsel#L81), [`repair_feedback_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/peer_repair.hirsel#L85) | 1,024 packets/s, 1 s retention, 50 ms feedback |
 | Publisher ingress burst depth | One second of `room_pps` |
 
 ## Law sources
 
-- [Room and pool laws](../../core/programs/webrtc_sfu/pool_laws.hirsel)
-- [Pool admission laws](../../core/programs/webrtc_sfu/pool_admission_laws.hirsel)
-- [Pool limits and costs](../../core/programs/webrtc_sfu/pool_cost_laws.hirsel)
-- [Pool fault laws](../../core/programs/webrtc_sfu/pool_fault_laws.hirsel)
-- [Pool authentication-rate laws](../../core/programs/webrtc_sfu/pool_rate_laws.hirsel)
-- [Pool signaling laws](../../core/programs/webrtc_sfu/pool_signal_laws.hirsel)
+- [Room and pool laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/pool_laws.hirsel)
+- [Pool admission laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/pool_admission_laws.hirsel)
+- [Pool limits and costs](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/pool_cost_laws.hirsel)
+- [Pool fault laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/pool_fault_laws.hirsel)
+- [Pool authentication-rate laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/pool_rate_laws.hirsel)
+- [Pool signaling laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/pool_signal_laws.hirsel)
 
-- [Nightly pool scenario](../../core/programs/webrtc_sfu/nightly/run.py)
+- [Nightly pool scenario](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/nightly/run.py)
 
-- [WebRTC law declarations](../../core/programs/webrtc_sfu/hirsel.hcfg)
-- [WebRTC browser qualification runner](../../core/programs/webrtc_sfu/service/run.py)
-- [Browser fixtures and scenarios](../../core/programs/webrtc_sfu/service/n1.mjs)
-- [SRTP ingress and path-move laws](../../core/programs/webrtc_sfu/ingress_laws.hirsel)
-- [Probe and bandwidth laws](../../core/programs/webrtc_sfu/probe_laws.hirsel)
-- [Clear-range routing laws](../../core/programs/webrtc_sfu/e2ee_laws.hirsel)
+- [WebRTC law declarations](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/hirsel.hcfg)
+- [WebRTC browser qualification runner](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/service/run.py)
+- [Browser fixtures and scenarios](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/service/n1.mjs)
+- [SRTP ingress and path-move laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/ingress_laws.hirsel)
+- [Probe and bandwidth laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/probe_laws.hirsel)
+- [Clear-range routing laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/e2ee_laws.hirsel)

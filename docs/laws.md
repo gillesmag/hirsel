@@ -42,8 +42,8 @@ and rows and comparisons are runner output, never failures.
 
 The nightly board (`core/tools/law_board.py nightly`, run by the perf board) runs every
 workspace member's full suite with `--laws`, then builds the pinned external library
-revisions: for each exact Git binding of each cohort under `tools/pins/`, it fetches the
-cohort with `--locked`, checks out the pinned commit and runs the member's suite under
+revisions: for each exact Git binding of each cohort member (`core/programs/realtime_cohort`), it
+fetches the cohort with `--locked`, checks out the pinned commit and runs the member's suite under
 `--frozen`. Per-package results under `laws/` retain the `cached` or `executed` source of
 each verdict. The nightly rotates forced repeats and runs fresh-seed exploration
 separately.

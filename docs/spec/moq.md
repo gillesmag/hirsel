@@ -59,11 +59,13 @@ pub type LinkOps[D] {
     open: fn(mut D, LinkId, bool) -> Result[LinkStream, MoqError],
     read: fn(mut D, LinkId, LinkStream, mut Bytes) -> Result[(u64, bool), LinkReadError],
     write: fn(mut D, LinkId, LinkStream, Bytes, bool) -> Result[u64, MoqError],
-    write_slice: fn(mut D, LinkId, LinkStream, take quic.PayloadSlice, bool) -> Result[bool, MoqError],
+    write_slice: fn(mut D, LinkId, LinkStream, take quic.PayloadSlice, bool) -> Result[u64,
+        MoqError],
     reset: fn(mut D, LinkId, LinkStream, u64, u64) -> Result[(), MoqError],
     stop: fn(mut D, LinkId, LinkStream, u64) -> Result[(), MoqError],
     priority: fn(mut D, LinkId, LinkStream, quic.Priority) -> Result[(), MoqError],
-    send_datagram: fn(mut D, LinkId, take quic.FramedSlice, quic.Priority, u64) -> Result[(), MoqError],
+    send_datagram: fn(mut D, LinkId, take quic.FramedSlice, quic.Priority, u64) -> Result[(),
+        MoqError],
     drop_datagrams: fn(mut D, LinkId, u64) -> u64,
     close: fn(mut D, LinkId, u64, Bytes),
 }
@@ -280,7 +282,7 @@ next write (`queued_object_deadlines`). Once it resets an expired
 subgroup with DELIVERY_TIMEOUT it opens no further stream for that subgroup.
 The subgroup deadline runs until the owning stream's `LinkEvent.Acked`.
 The session caps each effective timeout at
-[`place.moq.max_timeout_ms`](../operator-settings.md#place-moq-max-timeout-ms),
+[`place.moq.max_timeout_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L24),
 including when neither peer requests a timeout, to bound retention for an
 unacknowledged send. The opener refuses a zero cap, so every send has a
 deadline.
@@ -392,15 +394,15 @@ subscriptions (MOQ-5, QUIC scheduler ties) stay fixed.
 
 | Limit with a profile default | Default | Applies to |
 | --- | ---: | --- |
-| [`place.moq.requests`](../operator-settings.md#place-moq-requests) | 32 | Live request streams |
-| [`place.moq.tracks`](../operator-settings.md#place-moq-tracks) | 16 | Published tracks and guarded tracks |
-| [`place.moq.control_bytes`](../operator-settings.md#place-moq-control-bytes) | 65,536 bytes | One control message |
-| [`place.moq.object_bytes`](../operator-settings.md#place-moq-object-bytes) | 262,144 bytes | One object payload |
-| [`place.moq.filter_ranges`](../operator-settings.md#place-moq-filter-ranges) | 8 | Filter ranges on one subscription |
-| [`place.moq.early_streams`](../operator-settings.md#place-moq-early-streams) | 16 | Data streams parked before their request |
-| [`place.moq.max_timeout_ms`](../operator-settings.md#place-moq-max-timeout-ms) | 5,000 ms | Every delivery timeout |
-| [`place.moq.max_buffered`](../operator-settings.md#place-moq-max-buffered) | 8,388,608 bytes | Pending writes, and separately duplicate evidence |
-| [`place.moq.duplicate_entries`](../operator-settings.md#place-moq-duplicate-entries) | 1,024 | Retained object evidence per track |
+| [`place.moq.requests`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L5) | 32 | Live request streams |
+| [`place.moq.tracks`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L8) | 16 | Published tracks and guarded tracks |
+| [`place.moq.control_bytes`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L12) | 65,536 bytes | One control message |
+| [`place.moq.object_bytes`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L16) | 262,144 bytes | One object payload |
+| [`place.moq.filter_ranges`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L18) | 8 | Filter ranges on one subscription |
+| [`place.moq.early_streams`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L21) | 16 | Data streams parked before their request |
+| [`place.moq.max_timeout_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L24) | 5,000 ms | Every delivery timeout |
+| [`place.moq.max_buffered`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L28) | 8,388,608 bytes | Pending writes, and separately duplicate evidence |
+| [`place.moq.duplicate_entries`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/settings.hirsel#L32) | 1,024 | Retained object evidence per track |
 | MAX_REQUEST_UPDATES advertised in SETUP | 16 | Outstanding updates per request |
 | `MAX_PROPERTIES` | 65535 bytes | Encoded properties on one object |
 | Payload read-ahead | 256 bytes | Stream buffer growth after object header decode |
@@ -409,9 +411,9 @@ Subgroup and FETCH reads grow on demand toward the MOQ-12 object-header
 bound, including properties and framing. MOQ-12 gives the result when an
 incomplete header reaches that bound. An observed FIN in an
 incomplete object closes the session with TRUNCATED_OBJECT.
-[Subgroup decode](../../core/programs/moq/data_rx.hirsel#L325),
-[subgroup read limit](../../core/programs/moq/data_rx.hirsel#L263),
-[FETCH decode and read limit](../../core/programs/moq/data_rx.hirsel#L415).
+[Subgroup decode](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/data_rx.hirsel#L325),
+[subgroup read limit](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/data_rx.hirsel#L263),
+[FETCH decode and read limit](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/data_rx.hirsel#L415).
 A declared payload above `Limits.object_bytes` yields FIELD_LENGTH_EXCEEDED
 at header decode. Otherwise the growth target is the smaller of
 `length + payload read-ahead` and `Limits.object_bytes`. The length alone
@@ -568,6 +570,6 @@ to each resulting PUBLISH. Law `relay_request_decisions`.
 
 ## Laws
 
-- [MoQ law declarations](../../core/programs/moq/hirsel.hcfg)
-- [Codec, scheduling and relay laws](../../core/programs/moq/laws.hirsel)
-- [MoQ end-to-end encryption laws](../../core/programs/moq/e2ee_laws.hirsel)
+- [MoQ law declarations](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/hirsel.hcfg)
+- [Codec, scheduling and relay laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/laws.hirsel)
+- [MoQ end-to-end encryption laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/e2ee_laws.hirsel)

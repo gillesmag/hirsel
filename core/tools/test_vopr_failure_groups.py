@@ -376,6 +376,9 @@ for name in definitions:
     if "--coverage" in args:
         (out / (stem + ".covmap")).touch()
     timed_out = "public_connect_preflight" in name and "--coverage" in args
+    streams = pathlib.Path(args[args.index("--test-outputs") + 1]) / (name + ".0.stderr")
+    streams.parent.mkdir(parents=True, exist_ok=True)
+    streams.touch()
     rows.append({"definition": name, "source": "executed", "passed": not timed_out, "timed_out": timed_out})
 print(json.dumps({"tests": rows}))
 ''')
@@ -409,9 +412,9 @@ print(json.dumps({"tests": rows}))
             _, entries = prepare.contract_inputs(contracts, Path(held))
         self.assertEqual(entries.keys(), contracts.keys())
 
-    def test_a_pinned_member_replaces_the_checkout_copy_at_its_pinned_commit(self):
+    def test_a_pinned_member_is_staged_at_its_pinned_commit(self):
         # The pinset binds the first commit; the branch tip renames the law, so
-        # staging the tip or keeping the checkout's dtls laws both show here.
+        # staging the tip shows here.
         with tempfile.TemporaryDirectory() as held:
             root = Path(held)
             repo, pinset = root / "realtime", root / "pins"
@@ -456,7 +459,6 @@ print(json.dumps({"tests": rows}))
             laws = prepare.selected_laws(probes={}, external=external)
         self.assertEqual(laws["dtls"], {"hirsel.ai/dtls@1/laws/pinned_law": "hirsel.ai/dtls@1/laws/pinned_law"})
         self.assertEqual(external["dtls"]["revision"], f"git:file://{repo}#{commits[0]}/dtls")
-        self.assertIn("turn@1/laws/vopr_allocations_keep_their_tuple", laws["turn"])
 
     def test_the_store_crash_sim_requires_its_verified_outcome_witnesses(self):
         # Each label follows the check it names (store_crash_sim_laws.hirsel),

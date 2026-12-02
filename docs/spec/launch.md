@@ -3844,7 +3844,7 @@ For a hosted group, the catalog's `groups` row has `front: Option[Front]`, with
 routes to the group, the way it forwards them (as HTTP through the Front route table, or
 as a stream with a PROXY v2 header), and the ACME challenge that proves each name
 ([CERT-4](certs.md#cert-4-challenges)). A `Turn` forward carries the
-Place's resolved [`place.turn.lifetime_max_s`](../operator-settings.md#place-turn-lifetime-max-s)
+Place's resolved [`place.turn.lifetime_max_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L39)
 in seconds, so the route is visibly a TURN allocation owner rather than an unknown stream.
 A group serves either HTTP or one stream protocol on its listener, never both. The host's
 routing table carries `front`. The ingress receives that table over the edge feed
@@ -4161,7 +4161,7 @@ pub type Step = Need(u64) | Done(Header, u64)  // total bytes needed so far; or 
 pub type Config: shareable + send { trusted: List[net.Prefix], header_max: u64, header_ms: u64 }
 
 pub fn config(trusted: List[net.Prefix], header_max: u64, header_ms: u64) -> Result[Config, ()]
-pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal]  // sans-IO; slice U6
+pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal] noalloc  // sans-IO; slice U6
 pub fn accept(take s: Socket, peer: Addr, c: Config, time: Clock, accepted_ns: u64) -> Result[(Socket, Header), Refusal] waits
 ```
 

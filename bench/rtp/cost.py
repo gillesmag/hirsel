@@ -34,6 +34,7 @@ from measurement_artifacts import (
     phase_allocations,
 )
 from omap_bench import counter_command
+from pinned_workspace import realtime
 from std_native import library_sources
 
 PACKETS = 1_000_000
@@ -81,11 +82,11 @@ def build(out):
     compiler = ROOT / paths["root" + COMPILER_TARGET]
     cc = ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang"
 
-    source_package = ROOT / "core/programs/rtp"
-    manifest = hcfg.package(source_package)
+    source_package = realtime(out, compiler) / "rtp"
+    manifest = hcfg.package(source_package, compiler)
     core = dict(name="core", version="1")
     std = dict(name="std", version="1")
-    rtp = dict(name="rtp", version=str(manifest["version"].split(".")[0]))
+    rtp = dict(name=manifest["name"], version=manifest["version"].split(".")[0])
     app = dict(name="rtp_cost", version="1")
     document = dict(core=core, packages=[
         dict(package=core, dependencies=[], sources=library_sources(ROOT / "core/core", True)),

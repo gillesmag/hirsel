@@ -1791,6 +1791,9 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L57 | §5 | [A vendored copy that does not hash to its pin is refused, naming the root][laws_pins] |
 | L58 | §5 | [A manifest naming std@1, which binds a published package, is refused][laws_pins] |
 | L59 | §5 | [A toolchain package binding a pinned published package checks frozen with an empty store][laws_pins] |
+| L60 | §5 | [A published library's toolchain edge resolves to the member supplied by the library root][laws_pins] |
+| L61 | §5 | [A library bound to that member is checked against the member's edited source][laws_pins] |
+| L62 | §5 | [An untrusted member cannot satisfy a published library's toolchain edge][laws_pins] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
 [laws_pins]: ../../crates/hirsel-cli/src/package_add/laws_pins.rs

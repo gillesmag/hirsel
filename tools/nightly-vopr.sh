@@ -85,7 +85,7 @@ phase=inventory
 # The realtime members come from the one revision their pinset binds, so both the
 # inventory and the preparation read the pinset of this commit. Their fetched
 # manifests have no RE projection, so the built compiler reads them.
-external=(--external-workspace tools/pins/realtime)
+external=(--external-workspace core/programs/realtime_cohort)
 python3 core/tools/sim_campaign.py --list --compiler "${paths[0]}" --nightly-results "$run" \
   "${external[@]}" "${law_filter[@]}" > "$run/inventory"
 status=0

@@ -78,17 +78,17 @@ constructor binds the effective policy for the lifetime of its state.
 | RTP-9 | Loss candidate increase / decrease factors | 1.02 / 0.95 |
 | RTP-9 | Loss recovery interval / initial hold / hold ceiling / ramp-up interval / recovery floor / recovery factor | 300 ms / 300 ms / 60 s / 60 s / 5,000 bit/s / 1.3 |
 | RTP-9 | Acked growth factor / held growth factor / hold comparison factor | 1.5 / 1.2 / 1.3 |
-| RTP-9 | [Startup interval](../operator-settings.md#place-rtp-bwe-start-ns) / start loss ceiling | Configured interval / 0.1% of reported packets |
-| RTP-9 | Probe rate factor / [packet minimum](../operator-settings.md#place-rtp-bwe-probe-packets) / [duration](../operator-settings.md#place-rtp-bwe-probe-min-ns) / [lifetime](../operator-settings.md#place-rtp-bwe-probe-life-ns) / received fraction | 2 / configured / configured / configured / 80% |
+| RTP-9 | [Startup interval](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L10) / start loss ceiling | Configured interval / 0.1% of reported packets |
+| RTP-9 | Probe rate factor / [packet minimum](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L12) / [duration](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L15) / [lifetime](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L17) / received fraction | 2 / configured / configured / configured / 80% |
 | RTP-10 | Pacing factor | 2.5 in the SFU |
-| RTP-10 | [`place.rtp.pacer.max_debt_ns`](../operator-settings.md#place-rtp-pacer-max-debt-ns) | Debt interval |
+| RTP-10 | [`place.rtp.pacer.max_debt_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L30) | Debt interval |
 | RTP-10 | Minimum probe size / probe sizing interval / queue drain interval floor | 200 bytes / 1 ms / 1 ms |
 | RTP-13 | Maximum ring depth / maximum redundancy distance (`red.MAX_DISTANCE`) | 8 / 2 primaries |
-| RTP-13 | [`place.rtp.red.rise_1`](../operator-settings.md#place-rtp-red-rise-1), [`place.rtp.red.rise_2`](../operator-settings.md#place-rtp-red-rise-2) | Rise thresholds |
-| RTP-13 | [`place.rtp.red.hold_1`](../operator-settings.md#place-rtp-red-hold-1), [`place.rtp.red.hold_2`](../operator-settings.md#place-rtp-red-hold-2) | Hold thresholds |
-| RTP-13 | [`place.rtp.red.dwell_ns`](../operator-settings.md#place-rtp-red-dwell-ns) | Redundancy dwell |
+| RTP-13 | [`place.rtp.red.rise_1`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L35), [`place.rtp.red.rise_2`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L37) | Rise thresholds |
+| RTP-13 | [`place.rtp.red.hold_1`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L39), [`place.rtp.red.hold_2`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L41) | Hold thresholds |
+| RTP-13 | [`place.rtp.red.dwell_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L43) | Redundancy dwell |
 | RTP-14 | Longest protected packet (`fec.LONGEST`) | 1,400 bytes |
-| RTP-14 | [`place.rtp.fec.slow_rtt_ns`](../operator-settings.md#place-rtp-fec-slow-rtt-ns) | Slow RTT threshold |
+| RTP-14 | [`place.rtp.fec.slow_rtt_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L49) | Slow RTT threshold |
 | RTP-14 | Positive loss boundaries for increased protection | 3, 13 (loss in 1/256 units) |
 | RTP-14 | Keyframe group sizes by level, starting at zero | 8, 4, 2, 2 |
 | RTP-14 | Base-layer group sizes by level, starting at zero | off, 15, 8, 4 |
@@ -103,9 +103,9 @@ pub type Header { marker: bool, pt: u8, seq: u16, ts: u32, ssrc: u32, csrcs: u8,
 pub type Fields { marker: bool, pt: u8, seq: u16, ts: u32, ssrc: u32 }
 pub type WriteError = Full | Form
 
-pub fn parse(pkt: Bytes) -> Result[Header, Error]
-pub fn payload(h: Header, pkt: Bytes) -> Result[(u64, u64), Error]
-pub fn csrc(h: Header, pkt: Bytes, i: u8) -> Result[u32, Error]
+pub fn parse(pkt: Bytes) -> Result[Header, Error] noalloc
+pub fn payload(h: Header, pkt: Bytes) -> Result[(u64, u64), Error] noalloc
+pub fn csrc(h: Header, pkt: Bytes, i: u8) -> Result[u32, Error] noalloc
 pub fn write(mut out: Bytes, f: Fields, w: View[ext.ExtWriter]) -> Result[(), WriteError] noalloc
 ```
 
@@ -142,10 +142,10 @@ values round-trip.
 ```hirsel signatures rtp/seq
 // module seq
 pub type Index = Index(u64) | Before | Beyond
-pub fn nearest(highest: i64, wire: u64, bits: u8) -> i64
-pub fn estimate(highest: u64, s: u16) -> Index
-pub fn estimate32(highest: i64, t: u32) -> i64
-pub fn estimate24(highest: i64, r: u32) -> i64
+pub fn nearest(highest: i64, wire: u64, bits: u8) -> i64 noalloc
+pub fn estimate(highest: u64, s: u16) -> Index noalloc
+pub fn estimate32(highest: i64, t: u32) -> i64 noalloc
+pub fn estimate24(highest: i64, r: u32) -> i64 noalloc
 ```
 
 `nearest` uses the nearest cycle of RFC 3711 Appendix A, generalized to
@@ -180,21 +180,25 @@ pub opaque type Found
 pub fn map(form: Form) -> ExtMap
 pub fn bind(mut m: ExtMap, id: u8, k: Kind) -> Result[(), MapError]
 pub fn vad(mut m: ExtMap, on: bool)
-pub fn next(pkt: Bytes, h: header.Header, mut at: u64) -> Result[Option[Element], Error]
-pub fn scan(m: ExtMap, pkt: Bytes, h: header.Header) -> Result[Found, Error]
-pub fn found(f: Found, k: Kind) -> Option[Element]
-pub fn find(m: ExtMap, pkt: Bytes, h: header.Header, k: Kind) -> Result[Option[Element], Error]
-pub fn audio_level(m: ExtMap, pkt: Bytes, h: header.Header, e: Element) -> Result[(Option[bool], u8), Error]
-pub fn abs_send_time(pkt: Bytes, h: header.Header, e: Element) -> Result[u32, Error]
-pub fn transport_seq(pkt: Bytes, h: header.Header, e: Element) -> Result[u16, Error]
-pub fn token(pkt: Bytes, h: header.Header, k: Kind, e: Element) -> Result[Element, Error]
-pub fn orientation(pkt: Bytes, h: header.Header, e: Element) -> Result[u8, Error]
-pub fn playout_delay(pkt: Bytes, h: header.Header, e: Element) -> Result[(u16, u16), Error]
-pub fn abs_capture_time(pkt: Bytes, h: header.Header, e: Element) -> Result[(u64, Option[i64]), Error]
+pub fn next(pkt: Bytes, h: header.Header, mut at: u64) -> Result[Option[Element], Error] noalloc
+pub fn scan(m: ExtMap, pkt: Bytes, h: header.Header) -> Result[Found, Error] noalloc
+pub fn found(f: Found, k: Kind) -> Option[Element] noalloc
+pub fn find(m: ExtMap, pkt: Bytes, h: header.Header, k: Kind) -> Result[Option[Element],
+    Error] noalloc
+pub fn audio_level(m: ExtMap, pkt: Bytes, h: header.Header, e: Element) -> Result[(Option[bool],
+    u8), Error] noalloc
+pub fn abs_send_time(pkt: Bytes, h: header.Header, e: Element) -> Result[u32, Error] noalloc
+pub fn transport_seq(pkt: Bytes, h: header.Header, e: Element) -> Result[u16, Error] noalloc
+pub fn token(pkt: Bytes, h: header.Header, k: Kind, e: Element) -> Result[Element, Error] noalloc
+pub fn orientation(pkt: Bytes, h: header.Header, e: Element) -> Result[u8, Error] noalloc
+pub fn playout_delay(pkt: Bytes, h: header.Header, e: Element) -> Result[(u16, u16),
+    Error] noalloc
+pub fn abs_capture_time(pkt: Bytes, h: header.Header, e: Element) -> Result[(u64, Option[i64]),
+    Error] noalloc
 pub fn allocation(pkt: Bytes, h: header.Header, e: Element) -> Result[Allocation, Error]
 pub fn empty_allocation() -> Allocation
-pub fn last_stream(a: Allocation) -> Option[u64]
-pub fn stream_kbps(a: Allocation, s: u64) -> Option[u32]
+pub fn last_stream(a: Allocation) -> Option[u64] noalloc
+pub fn stream_kbps(a: Allocation, s: u64) -> Option[u32] noalloc
 pub fn writer() -> ExtWriter
 pub fn reset(mut w: ExtWriter)
 pub fn put(mut w: ExtWriter, m: ExtMap, k: Kind, value: Bytes, from: u64, len: u64) -> Result[(), MapError]
@@ -278,13 +282,13 @@ pub type SenderInfo: key { ssrc: u32, ntp: u64, rtp: u32, packets: u32, octets: 
 pub type Block: key { ssrc: u32, fraction: u8, lost: i32, highest: u32, jitter: u32, lsr: u32, dlsr: u32 }
 pub type WriteError = Full | Unrepresentable
 
-pub fn is_rtcp(pkt: Bytes) -> bool
-pub fn check(pkt: Bytes, mode: Mode) -> Result[u64, Error]
-pub fn next(pkt: Bytes, mut at: u64) -> Result[Option[Packet], Error]
-pub fn block(pkt: Bytes, p: Packet, i: u8) -> Result[Block, Error]
-pub fn cname(pkt: Bytes, p: Packet, ssrc: u32) -> Result[Option[(u64, u64)], Error]
-pub fn nack_next(pkt: Bytes, p: Packet, mut at: u64) -> Result[Option[(u16, u16)], Error]
-pub fn fir_next(pkt: Bytes, p: Packet, mut at: u64) -> Result[Option[(u32, u8)], Error]
+pub fn is_rtcp(pkt: Bytes) -> bool noalloc
+pub fn check(pkt: Bytes, mode: Mode) -> Result[u64, Error] noalloc
+pub fn next(pkt: Bytes, mut at: u64) -> Result[Option[Packet], Error] noalloc
+pub fn block(pkt: Bytes, p: Packet, i: u8) -> Result[Block, Error] noalloc
+pub fn cname(pkt: Bytes, p: Packet, ssrc: u32) -> Result[Option[(u64, u64)], Error] noalloc
+pub fn nack_next(pkt: Bytes, p: Packet, mut at: u64) -> Result[Option[(u16, u16)], Error] noalloc
+pub fn fir_next(pkt: Bytes, p: Packet, mut at: u64) -> Result[Option[(u32, u8)], Error] noalloc
 
 pub fn write_sr(mut out: Bytes, info: SenderInfo, blocks: View[List[Block]]) -> Result[(), WriteError] noalloc
 pub fn write_rr(mut out: Bytes, ssrc: u32, blocks: View[List[Block]]) -> Result[(), WriteError] noalloc
@@ -465,7 +469,7 @@ pub fn clear[P](mut h: History[P]) -> u64
 
 ```hirsel signatures rtp/rtx
 pub type Rtx = Repair(u16, u64) | Probe
-pub fn unwrap(h: header.Header, pkt: Bytes) -> Result[Rtx, header.Error]
+pub fn unwrap(h: header.Header, pkt: Bytes) -> Result[Rtx, header.Error] noalloc
 pub fn write(mut out: Bytes, f: header.Fields, w: View[ext.ExtWriter], osn: u16, pre: Bytes, payload: Bytes, from: u64, len: u64) -> Result[(), header.WriteError] noalloc
 pub fn write_probe(mut out: Bytes, f: header.Fields, w: View[ext.ExtWriter], pad: u8) -> Result[(), header.WriteError] noalloc
 ```
@@ -526,7 +530,7 @@ pub opaque type RecvLog
 
 pub fn send_log(slots: u32) -> Result[SendLog, Capacity]
 pub fn assign(mut s: SendLog, sent_ns: u64, size: u32) -> u16
-pub fn parse(pkt: Bytes, p: rtcp.Packet) -> Result[u32, Error]
+pub fn parse(pkt: Bytes, p: rtcp.Packet) -> Result[u32, Error] noalloc
 pub fn on_feedback(mut s: SendLog, mut out: List[Acked], pkt: Bytes, p: rtcp.Packet, max: u32) -> Result[(), Error]
 
 pub fn recv_log(slots: u32) -> Result[RecvLog, Capacity]
@@ -903,13 +907,13 @@ pub type Out = Forward(u64, u32) | Late(u64, u32) | Drop | Wait
 pub opaque type Rewrite
 
 pub fn rewrite(clock: u32, ranges: u32, frames: u32, first_seq: u64, first_ts: u32) -> Result[Rewrite, Capacity]
-pub fn target(mut r: Rewrite, t: Target) -> Result[(), TargetError]
+pub fn target(mut r: Rewrite, t: Target) -> Result[(), TargetError] noalloc
 pub fn on_packet(mut r: Rewrite, source: u32, index: u64, ts: i64, at_ns: u64, padding_only: bool, u: Unit) -> Out
 pub fn on_sr(mut r: Rewrite, source: u32, info: rtcp.SenderInfo, at_ns: u64)
-pub fn sr_timestamp(mut r: Rewrite, now_ns: u64) -> Option[u32]
-pub fn switch_index(r: Rewrite) -> Option[u64]
-pub fn pending(r: Rewrite) -> Option[u32]
-pub fn paddable(r: Rewrite) -> bool
+pub fn sr_timestamp(mut r: Rewrite, now_ns: u64) -> Option[u32] noalloc
+pub fn switch_index(r: Rewrite) -> Option[u64] noalloc
+pub fn pending(r: Rewrite) -> Option[u32] noalloc
+pub fn paddable(r: Rewrite) -> bool noalloc
 pub fn pad(mut r: Rewrite) -> Option[(u64, u32)]
 pub fn close(mut r: Rewrite)
 ```
@@ -1096,7 +1100,7 @@ pub const MAX_OFFSET: u32 = 16383
 pub const MAX_BLOCK: u64 = 1023
 
 pub fn parse(mut out: List[Block], pkt: Bytes, from: u64, len: u64, max: u32) -> Result[(), Error]
-pub fn primary(pkt: Bytes, from: u64, len: u64) -> Result[Block, Error]
+pub fn primary(pkt: Bytes, from: u64, len: u64) -> Result[Block, Error] noalloc
 
 pub opaque type Ring
 pub fn ring(depth: u8) -> Result[Ring, Capacity]
@@ -1219,6 +1223,6 @@ no NACK. Multiple losses in a protected group still need RTP-6 and RTP-7.
 
 ## Build laws
 
-- [RTP law declarations](../../core/programs/rtp/hirsel.hcfg)
-- [Media unit adapter laws](../../core/programs/media_bits/vp8-laws.hirsel)
-- [SRTP integration laws](../../core/programs/srtp/laws.hirsel)
+- [RTP law declarations](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/hirsel.hcfg)
+- [Media unit adapter laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/media_bits/vp8-laws.hirsel)
+- [SRTP integration laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/srtp/laws.hirsel)

@@ -138,6 +138,7 @@ TEST_DATA = {
     "hirsel-core-resolve-unittest": ["core/core/**", "core/std/**"],
     "hirsel-core-front-unittest": ["core/front/**", "core/core/**", "core/std/**", "core/programs/m1/**"],
     "hirsel-core-program-tests-unittest": [
+        "core/programs/hirsel.lock", "core/programs/toolchain-packages.hcfg",
         "core/front/**", "core/core/**", "core/std/**", "core/programs/m1/**",
         "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel",
         "core/programs/**/*.a", "core/programs/**/*.wasm",
@@ -148,7 +149,6 @@ TEST_DATA = {
         "docs/coverage.md", "docs/internal/containment-generator.md",
         "crates/hirsel-cli/src/package_add/VERIFICATION.md", "core/programs/acme/README.md",
         "core/programs/dns_cloudflare/README.md", "core/programs/dns_route53/README.md",
-        "core/programs/rtp_jitter/README.md",
         "core/programs/runner/RUNNER-SPEC.md",
         "core/programs/store/MODULES.md", "core/programs/store/STORE-SPEC.md",
     ],

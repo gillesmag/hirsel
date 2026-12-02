@@ -55,7 +55,6 @@ fn installed_fleet_sim_matches_source() {
         "fleet_kernel",
         "compute",
         "lease_directory",
-        "quic",
         "store",
         "runner",
     ];

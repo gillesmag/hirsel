@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the core workspace's law suites and collect S4 counts.
 
-`workspace` runs every workspace member's suite with `--laws`. `nightly` also
-runs every external library revision under tools/pins. `s4` collects the S4 counts."""
+`workspace` runs every workspace member's suite with `--laws`. `nightly` also runs
+the pinned external revisions declared by external_pins.COHORTS. `s4` collects the S4 counts."""
 
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -137,7 +137,7 @@ def run_tests(label, command, env, logs, *, fresh=False):
     return 0 if empty else status
 
 
-def run_pins(args, compiler_scratch, pins=external_pins.PINS, pinset=None):
+def run_pins(args, compiler_scratch, cohorts=external_pins.COHORTS, pinset=None):
     """Build and test every pinned external library revision with this compiler.
 
     Each member runs from its pinned commit under frozen resolution: its package lock
@@ -146,12 +146,12 @@ def run_pins(args, compiler_scratch, pins=external_pins.PINS, pinset=None):
         scratch = compiler_scratch or Path(env["TMPDIR"])
         store = scratch / "pins-packages"
         try:
-            members = external_pins.pinned_members(args.compiler, pins)
+            members = external_pins.pinned_members(args.compiler, cohorts)
             if pinset is not None:
                 members = [member for member in members if member.pinset == pinset]
                 if not members:
                     raise ValueError(f"no external members in {pinset}")
-            located = external_pins.materialize(args.compiler, members, scratch / "pins", store, env, pins)
+            located = external_pins.materialize(args.compiler, members, scratch / "pins", store, env, cohorts)
         except (external_pins.PinError, OSError, subprocess.SubprocessError, ValueError) as problem:
             print(f"pins: {problem}", flush=True)
             return 1

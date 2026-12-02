@@ -61,7 +61,8 @@ COMMIT_LABEL = re.compile(r'\b(?:commit|revision|sha)\s*[:=]?\s*[`(]*$', re.IGNO
 EXTERNAL_REFERENCE_PIN = re.compile(
     r'\b(?:reference|oracle)\b.*\b(?:crate|implementation|suite|vectors?)\b.*\bcommit\b',
     re.IGNORECASE)
-GIT_SOURCE = re.compile(r'\bgit:\S*#$')
+# A source locator pins its commit: `git:URL#REV` and a repository permalink alike.
+GIT_SOURCE = re.compile(r'(?:\bgit:\S*#|\bgithub\.com/[\w.-]+/[\w.-]+/(?:blob|tree)/)$')
 DATED_NOTE = re.compile(
     rf'(?<![\w./-])(?:{ISO_DATE}(?=T\d|(?![\w/-]|\.\w))|'
     rf'(?:{MONTH_DATE}|(?P<short>{SHORT_DATE}))(?![\w/-]|\.\w))',

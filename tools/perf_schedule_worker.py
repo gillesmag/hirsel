@@ -163,7 +163,7 @@ def copy_input(source, destination):
         shutil.copy2(source, destination)
 
 
-LAW_SOURCE = ("core/core", "core/std", "core/programs", "core/tools", "tools/pins",
+LAW_SOURCE = ("core/core", "core/std", "core/programs", "core/tools",
               "tools/perf_board", "tools/perf-check-worker", "tools/toolchain-dist/hcfg.py")
 
 

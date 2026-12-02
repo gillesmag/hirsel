@@ -36,7 +36,7 @@ The relay accepts a plaintext stream. A direct TCP listener reads no PROXY
 header and uses the accepted connection's addresses. On the shared TLS port
 (TURN-11), the ingress terminates TLS and routes on the TURN hostname in SNI without
 requiring ALPN. It binds
-[`place.turn.idle_timeout`](../operator-settings.md#place-turn-idle-timeout)
+[`place.turn.idle_timeout`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L51)
 in milliseconds at activation. The exact cross-owner bound with the allocation lifetime
 is part of the relay settings below.
 
@@ -305,16 +305,16 @@ quarantine. The client uses a Send indication until ChannelBind succeeds.
 
 `send_to` frames `slot[lo..hi)` in place and returns the range to transmit.
 Leave `HEADROOM` before the payload and room for up to three pad bytes after it.
-Exceeding [`place.turn.client.payload_max`](../operator-settings.md#place-turn-client-payload-max)
+Exceeding [`place.turn.client.payload_max`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L23)
 gives `Config`.
 An IP without an installed permission yields `Unpermitted(peer)` before any
 write. A received Data indication or ChannelData message yields
 `Data(peer, range)` pointing into the input packet.
 
-RFC 8489 §§6.2.1–6.2.2 use [`place.turn.client.rto_ms`](../operator-settings.md#place-turn-client-rto-ms),
-[`place.turn.client.rc`](../operator-settings.md#place-turn-client-rc),
-[`place.turn.client.rm`](../operator-settings.md#place-turn-client-rm) and
-[`place.turn.client.ti_ms`](../operator-settings.md#place-turn-client-ti-ms). Datagram send
+RFC 8489 §§6.2.1–6.2.2 use [`place.turn.client.rto_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L18),
+[`place.turn.client.rc`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L19),
+[`place.turn.client.rm`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L20) and
+[`place.turn.client.ti_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L21). Datagram send
 number `k`, starting at zero, is due at `(2^k - 1) * rto_ms` after the first
 send. After `rc` sends, the final wait is `rm * rto_ms`. A stream transaction
 sends once and expires at `ti_ms`. An Allocate or Refresh timeout closes with
@@ -323,7 +323,7 @@ permission or channel and leaves the client open.
 
 The client schedules the allocation refresh from receipt of the grant
 (RFC 8656 §§3, 8.3). If the granted lifetime exceeds
-[`place.turn.refresh_margin`](../operator-settings.md#place-turn-refresh-margin), the
+[`place.turn.refresh_margin`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L24), the
 delay is the lifetime minus the margin. Otherwise the delay is half the
 granted lifetime. For a wanted permission or channel it refreshes at the
 RFC 8656 §9 or §12 lifetime minus the same margin. To close an allocation, `close` sends one
@@ -406,18 +406,18 @@ pub fn connected(mut r: Relay, conn: u64, local: Addr, source: Addr, now: Now) -
 pub fn disconnected(mut r: Relay, conn: u64)
 pub fn relay_poll(mut r: Relay, now: Now) -> Poll
 pub fn revoke(mut r: Relay, subject: Bytes, until_unix_s: u64, now: Now) -> Result[u64, TurnError]
-pub fn relay_discards(r: Relay) -> RelayDiscards
-pub fn relay_counts(r: Relay) -> RelayCounts
+pub fn relay_discards(r: Relay) -> RelayDiscards noalloc
+pub fn relay_counts(r: Relay) -> RelayCounts noalloc
 ```
 
 #### Settings
 
 The client decodes `turn.ClientSettings` with `read_client_settings` and resolves
 its configuration with `client_config` before calling `client`. The open checks
-[`place.turn.client.transport`](../operator-settings.md#place-turn-client-transport),
-[`place.turn.client.family`](../operator-settings.md#place-turn-client-family),
-[`place.turn.client.lifetime_s`](../operator-settings.md#place-turn-client-lifetime-s)
-and [`place.turn.client.channels`](../operator-settings.md#place-turn-client-channels)
+[`place.turn.client.transport`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L15),
+[`place.turn.client.family`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L16),
+[`place.turn.client.lifetime_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L17)
+and [`place.turn.client.channels`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L22)
 with its timers and payload limit. A zero requested client lifetime asks for
 the server's default. The realm must satisfy the settings table.
 
@@ -435,21 +435,21 @@ returns `Capacity`, and an empty pool, duplicate addresses or invalid peer polic
 returns `Config`.
 
 The allocation policy binds
-[`place.turn.lifetime_s`](../operator-settings.md#place-turn-lifetime-s),
-[`place.turn.lifetime_max_s`](../operator-settings.md#place-turn-lifetime-max-s),
-[`place.turn.nonce_s`](../operator-settings.md#place-turn-nonce-s),
-[`place.turn.credential_max_s`](../operator-settings.md#place-turn-credential-max-s),
-[`place.turn.quota`](../operator-settings.md#place-turn-quota),
-[`place.turn.permissions`](../operator-settings.md#place-turn-permissions)
-and [`place.turn.channels`](../operator-settings.md#place-turn-channels).
+[`place.turn.lifetime_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L38),
+[`place.turn.lifetime_max_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L39),
+[`place.turn.nonce_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L40),
+[`place.turn.credential_max_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L41),
+[`place.turn.quota`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L42),
+[`place.turn.permissions`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L43)
+and [`place.turn.channels`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L44).
 The front and authentication gate bind
-[`place.turn.streams`](../operator-settings.md#place-turn-streams),
-[`place.turn.streams_per_source`](../operator-settings.md#place-turn-streams-per-source),
-[`place.turn.allocate_s`](../operator-settings.md#place-turn-allocate-s),
-[`place.turn.sources`](../operator-settings.md#place-turn-sources),
-[`place.turn.challenge_per_s`](../operator-settings.md#place-turn-challenge-per-s),
-[`place.turn.derive_per_source_s`](../operator-settings.md#place-turn-derive-per-source-s)
-and [`place.turn.idle_timeout`](../operator-settings.md#place-turn-idle-timeout).
+[`place.turn.streams`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L45),
+[`place.turn.streams_per_source`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L46),
+[`place.turn.allocate_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L80),
+[`place.turn.sources`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L48),
+[`place.turn.challenge_per_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L49),
+[`place.turn.derive_per_source_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L50)
+and [`place.turn.idle_timeout`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L51).
 
 The TURN front's exact cross-owner bound is
 
@@ -463,7 +463,7 @@ A shorter front timeout refuses before activation with the typed relation
 `place.turn.lifetime_max_s` relation. Equality is the
 accepted boundary. RFC 8656 §7 caps the grant at the server's maximum allowed lifetime,
 and §8 requires a client preserving the allocation to refresh it before expiry. Under the
-[`place.turn.refresh_margin`](../operator-settings.md#place-turn-refresh-margin) rule a
+[`place.turn.refresh_margin`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/client.hirsel#L24) rule a
 positive grant longer than the margin refreshes at lifetime minus the positive margin,
 while a grant at or below the margin refreshes after half its lifetime. Both send times are
 strictly before allocation expiry, so a timeout equal to the maximum expiry cannot close
@@ -682,6 +682,5 @@ URLs. Advertise `turn:` for UDP, `turn:` with `transport=tcp` for plain TCP, and
 the firewall fallback port (443), plain TCP needs a dedicated address and TLS
 uses the H1 front.
 
-To use the installed package, bind `turn = { major = 1 }` with the installed toolchain.
-Workspace callers can bind `core/programs/turn` by path. The installation
-includes both packages in `core-packages/`. [Toolchain installation](../building.md#the-installation)
+The package is `hirsel.ai/turn@1`, published from the
+[realtime repository](https://github.com/hirsel-lang/realtime/tree/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn).

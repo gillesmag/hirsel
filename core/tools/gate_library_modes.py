@@ -344,38 +344,8 @@ def main():
                 refused = invoke('build', str(app), '--release', *limit, '-o', str(work / 'gone'), expected=2)
                 self.assertIn(str(linker), refused.stderr)
 
-        def test_installed_srtp_checks_in_an_external_consumer(self):
-            bundle = Path(os.environ['HIRSEL_TOOLCHAIN_BUNDLE']).resolve()
-            with tempfile.TemporaryDirectory(prefix='hirsel-srtp-consumer-') as temporary:
-                app = Path(temporary)
-                (app / 'hirsel.hcfg').write_text(
-                    '''pkg_v1.Package(
-    name: "local/srtp_consumer",
-    version: "1.0.0",
-    min_hirsel: "0.4.4",
-    charge: ChargeV1,
-    sources: [("main.hirsel", "main")],
-    dependencies: [
-        ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("srtp", Toolchain(package: "srtp", major: 1, authority: [])),
-    ],
-)
-''')
-                (app / 'main.hirsel').write_text(
-                    'pub fn main() -> Result[(), Exit] {\n'
-                    '    let _ = srtp.tag_room(AeadAes128Gcm)\n'
-                    '    Ok(())\n'
-                    '}\n')
-                env = {'HOME': temporary, 'XDG_CACHE_HOME': str(app / 'cache')}
-                checked = self.progress.run([str(bundle / 'hirsel'), 'check', str(app)],
-                                            cwd=app, env=env, capture_output=True, text=True)
-                self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
-
         def test_a_copied_bundle_supplies_the_toolchain_packages_to_a_program_outside_the_repo(self):
-            # The shipped toolchain supplies webrtc_sfu@1, turn@1, sframe@1, media_record@1,
-            # platform@1 and mcp@1, with every package they bind, from
-            # core-packages/: a program bound to them by toolchain major builds natively from a
-            # copied prefix with no checkout, no environment variable and no tool on PATH.
+            # Build a native program outside the repository against only a copied prefix.
             bundle = Path(os.environ['HIRSEL_TOOLCHAIN_BUNDLE']).resolve()
             with tempfile.TemporaryDirectory(prefix='hirsel-bundle-') as temporary:
                 work = Path(temporary)
@@ -394,6 +364,21 @@ def main():
                     (decoy / tool).write_text('#!/bin/sh\necho ' + tool + ' >> ' + repr(str(found)) + '\nexit 1\n')
                     (decoy / tool).chmod(0o755)
                 clean = {'PATH': str(decoy) + ':/usr/bin:/bin', 'HOME': str(home)}
+                archive_dir = root / 'core-packages'
+                cohort = ROOT / 'core/programs/realtime_cohort/hirsel.hcfg'
+                export = self.progress.run([str(root / 'hirsel'), 'config', 'export', str(cohort), '--json'],
+                                           cwd=work, env=clean, capture_output=True, text=True)
+                self.assertEqual(export.returncode, 0, export.stderr)
+                pins = {alias: binding['fields'] for alias, binding in json.loads(export.stdout)['value']['dependencies']
+                        if binding['case'] == 'Published'}
+                for alias in pins:
+                    self.assertFalse((archive_dir / f'{alias}-1.hpkg').exists(), alias)
+                sframe = pins['sframe']
+                git = sframe['locator']['fields']
+                url, revision = json.dumps(git['url']), json.dumps(git['rev'])
+                content_root = json.dumps(sframe['root'])
+                binding = f'Published(package: "hirsel.ai/sframe", major: 1, root: {content_root}, ' \
+                          f'locator: Git(url: {url}, rev: {revision}, reference: None, dir: Some("sframe")), authority: [])'
                 app = work / 'call'
                 app.mkdir()
                 (app / 'hirsel.hcfg').write_text(
@@ -405,20 +390,14 @@ def main():
     sources: [("main.hirsel", "main")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("webrtc_sfu", Toolchain(package: "webrtc_sfu", major: 1, authority: [])),
-        ("turn", Toolchain(package: "turn", major: 1, authority: [])),
         ("platform", Toolchain(package: "platform", major: 1, authority: [])),
         ("mcp", Toolchain(package: "mcp", major: 1, authority: [])),
-        ("sframe", Toolchain(package: "sframe", major: 1, authority: [])),
-        ("media_record", Toolchain(package: "media_record", major: 1, authority: [])),
+        ("sframe", SFRAME_BINDING),
     ],
 )
-''')
+'''.replace('SFRAME_BINDING', binding))
                 (app / 'main.hirsel').write_text(
                     'pub fn main() -> Result[(), Exit] {\n'
-                    '    if webrtc_sfu.signal.code(Suspended) != 5 || list.len(turn.offered_algorithms()) == 0 {\n'
-                    '        return Error(Exit(status: 3))\n'
-                    '    }\n'
                     '    if !platform.launcher.grants_empty(platform.launcher.no_grants()) || list.len(mcp.client.versions()) == 0 {\n'
                     '        return Error(Exit(status: 4))\n'
                     '    }\n'
@@ -427,17 +406,10 @@ def main():
                     '    if sframe.header_len(sframe.Header(kid: 256, ctr: 5)) != 3 {\n'
                     '        return Error(Exit(status: 6))\n'
                     '    }\n'
-                    # RTC-9 and media_record's README: an H.264 track is recorded as fragmented MP4.
-                    '    let Some(w) = media_record.files.writer(H264) else {\n'
-                    '        return Error(Exit(status: 7))\n'
-                    '    }\n'
-                    '    if media_record.files.format(w) != Mp4 {\n'
-                    '        return Error(Exit(status: 7))\n'
-                    '    }\n'
                     '    Ok(())\n'
                     '}\n')
                 program = work / 'call-program'
-                built = self.progress.run([str(root / 'hirsel'), 'build', str(app), '--store', str(work / 'store'),
+                built = self.progress.run([str(root / 'hirsel'), 'build', str(app), '--offline', '--store', str(work / 'store'),
                                            '-o', str(program), '--json'],
                                           cwd=work, env=clean, capture_output=True, text=True)
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

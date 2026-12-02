@@ -138,7 +138,7 @@ pub opaque type PayloadSlice: send + cross
 pub opaque type FramedSlice: send + cross
 pub const FRAMED_PREFIX_MAX: u64 = 64
 pub type ListenerProfile {
-    identity: handshake.Identity,
+    identity: Option[handshake.Identity],
     transport: TransportConfig
 }
 pub type PeerParams {
@@ -172,13 +172,18 @@ pub fn reset(mut e: Endpoint, c: ConnectionHandle, s: StreamId, code: u64, relia
 pub fn stop(mut e: Endpoint, c: ConnectionHandle, s: StreamId, code: u64) -> Result[(), QuicError]
 pub fn max_datagram_payload(e: Endpoint, c: ConnectionHandle) -> u64
 pub fn send_datagram(mut e: Endpoint, c: ConnectionHandle, take data: FramedSlice, p: Priority, tag: DatagramTag) -> Result[(), QuicError]
-pub fn drop_datagrams(mut e: Endpoint, c: ConnectionHandle, tag: DatagramTag) -> u64
-pub fn drop_owner_datagrams(mut e: Endpoint, c: ConnectionHandle, owner: u64) -> u64
+pub fn drop_datagrams(mut e: Endpoint, c: ConnectionHandle, tag: DatagramTag) -> u64 noalloc
+pub fn drop_owner_datagrams(mut e: Endpoint, c: ConnectionHandle, owner: u64) -> u64 noalloc
 pub fn payload_bytes_copied(e: Endpoint, c: ConnectionHandle) -> u64
-pub fn priority(mut e: Endpoint, c: ConnectionHandle, s: StreamId, p: Priority) -> Result[(), QuicError]
+pub fn priority(mut e: Endpoint, c: ConnectionHandle, s: StreamId, p: Priority) -> Result[(),
+    QuicError] noalloc
 pub fn close(mut e: Endpoint, id: ConnectionHandle, code: u64, take reason: Bytes)
-pub fn set_identity(mut e: Endpoint, alpn: String, take id: handshake.Identity) -> Result[(), QuicError]
+pub fn set_identity(mut e: Endpoint, alpn: String, take id: Option[handshake.Identity]) -> Result[
+    (), QuicError]
+pub fn set_sni_identity(mut e: Endpoint, alpn: String, name: String, take id: Option[
+    handshake.Identity]) -> Result[(), QuicError]
 pub fn set_client_pins(mut e: Endpoint, alpn: String, take pins: Option[List[handshake.Pin]]) -> Result[(), QuicError]
+pub fn server_name(e: Endpoint, id: ConnectionHandle) -> Option[String]
 pub fn peer_pin(e: Endpoint, id: ConnectionHandle) -> Option[handshake.Pin]
 pub fn peer_params(e: Endpoint, id: ConnectionHandle) -> Option[PeerParams]
 pub fn receive_backing_bytes(window: u64, stream_window: u64, flow: FlowPolicy) -> Result[u64, QuicError]
@@ -220,13 +225,13 @@ receive slot can hold a coalesced datagram and does not determine this ceiling.
 After handshake confirmation and path validation, `poll` may send one probe at a time,
 subject to pacing and congestion credit for its full size. The probe is a padded 1-RTT
 PING. The first probe tests the ceiling. An ACK raises the validated size.
-[`place.quic.pmtu_probes`](../operator-settings.md#place-quic-pmtu-probes)
+[`place.quic.pmtu_probes`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/mtu.hirsel#L15)
 losses at a size rule out that size and larger ones. Subsequent probes bisect the
 remaining interval to byte precision. Probe loss neither reduces the congestion window
 nor starts a persistent congestion period (RFC 9000 §14.4).
 
 Below the ceiling, a converged search reports a wake after
-[`place.quic.reprobe_ns`](../operator-settings.md#place-quic-reprobe-ns) through `poll`. Expiry
+[`place.quic.reprobe_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/mtu.hirsel#L16) through `poll`. Expiry
 reopens the search above the validated size. At the ceiling the timer stops. A new peer IP
 address or persistent congestion above the base returns the MTU to base and restarts
 discovery. A change of port alone keeps the validated size. Frame space is the validated size less the header and AEAD tag. For 1-RTT,
@@ -235,20 +240,22 @@ subtract one header byte, the peer CID length, four packet-number bytes and a 16
 ### Payloads and stream events
 
 ```hirsel signatures quic/quic
-pub fn payload_whole(take backing: Shared[Bytes]) -> PayloadSlice
-pub fn payload_slice(take backing: Shared[Bytes], at: u64, len: u64) -> Option[PayloadSlice]
+pub fn payload_whole(take backing: Shared[Bytes]) -> PayloadSlice noalloc
+pub fn payload_slice(take backing: Shared[Bytes], at: u64, len: u64) -> Option[
+    PayloadSlice] noalloc
 pub fn payload_share(s: PayloadSlice) -> PayloadSlice
-pub fn payload_trim_front(take s: PayloadSlice, n: u64) -> Option[PayloadSlice]
-pub fn payload_trim_range(take s: PayloadSlice, offset: u64, len: u64) -> Option[PayloadSlice]
-pub fn payload_len(s: PayloadSlice) -> u64
-pub fn payload_bytes(s: PayloadSlice) -> View[Bytes] in s
-pub fn payload_retained_bytes(s: PayloadSlice) -> u64
-pub fn framed_from(take payload: PayloadSlice) -> FramedSlice
-pub fn framed_prepend(mut f: FramedSlice, header: Bytes) -> bool
-pub fn framed_prepend_inline(mut f: FramedSlice, header: Inline[u8, 64], n: u64) -> bool
-pub fn framed_room(f: FramedSlice) -> u64
-pub fn framed_len(f: FramedSlice) -> u64
-pub fn framed_retained_bytes(f: FramedSlice) -> u64
+pub fn payload_trim_front(take s: PayloadSlice, n: u64) -> Option[PayloadSlice] noalloc
+pub fn payload_trim_range(take s: PayloadSlice, offset: u64, len: u64) -> Option[
+    PayloadSlice] noalloc
+pub fn payload_len(s: PayloadSlice) -> u64 noalloc
+pub fn payload_bytes(s: PayloadSlice) -> View[Bytes] in s noalloc
+pub fn payload_retained_bytes(s: PayloadSlice) -> u64 noalloc
+pub fn framed_from(take payload: PayloadSlice) -> FramedSlice noalloc
+pub fn framed_prepend(mut f: FramedSlice, header: Bytes) -> bool noalloc
+pub fn framed_prepend_inline(mut f: FramedSlice, header: Inline[u8, 64], n: u64) -> bool noalloc
+pub fn framed_room(f: FramedSlice) -> u64 noalloc
+pub fn framed_len(f: FramedSlice) -> u64 noalloc
+pub fn framed_retained_bytes(f: FramedSlice) -> u64 noalloc
 ```
 
 A `PayloadSlice` holds a range of an owned `Shared[Bytes]`. A valid range satisfies
@@ -269,7 +276,7 @@ Each holder keeps its backing alive and pays the charge in QUIC-9.
 `priority` sets stream priority. Streams and DATAGRAMs compete on
 `(urgency, order, then_high, then, turn)`, lexicographically lowest first. Urgency
 ranges from 0 to 7 and `then_high` from 0 to 1. An invalid value returns `Config`.
-[`place.quic.stream_tie_order`](../operator-settings.md#place-quic-stream-tie-order)
+[`place.quic.stream_tie_order`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/mtu.hirsel#L14)
 selects how streams tied on every priority field share the current packet.
 [MOQ-5](moq.md) defines the MoQ mapping.
 
@@ -365,7 +372,7 @@ acceptance of 1-RTT frames or HANDSHAKE_DONE.
 
 A listening endpoint holds one `ListenerProfile` per ALPN protocol ID it serves. The
 ID is the single entry of the profile's `transport.alpn`. A profile owns its transport
-parameters, receive windows, `client_pins` and server identity. `endpoint` returns
+parameters, receive windows, `client_pins` and server identities. `endpoint` returns
 `Config` for a profile whose `alpn` does not hold exactly one ID of 1 to 255 bytes
 (RFC 7301 §3.1) and for an ID that two profiles share. An endpoint without profiles
 only connects out. A client offers exactly the `alpn` list `connect` receives.
@@ -373,9 +380,14 @@ only connects out. A client offers exactly the `alpn` list `connect` receives.
 The server selects the profile that serves the first ID in the client's ALPN list
 served by any profile (RFC 7301 §3.2, RFC 9001 §8.1). Nothing a profile owns applies
 before the complete ClientHello selects it. The server sends the selected profile's
-transport parameters in EncryptedExtensions, signs with its identity, requests a client
+transport parameters in EncryptedExtensions, signs with the selected identity, requests a client
 certificate only when it has `client_pins` and matches the certificate against those
 pins alone. A leaf pinned only by another profile gives `bad_certificate`.
+
+The profile looks up the offered SNI by case-insensitive exact DNS name, then by a
+wildcard covering one label, then by its optional default. With no identity it
+refuses with `unrecognized_name` (RFC 6066 §3). Updates apply to new handshakes.
+`server_name` returns the offered name with its original ASCII case.
 
 Until selection a server connection idles out at the shortest idle timeout any profile
 sets, or never when none sets one, and advertises no credit. QUIC-9 bounds what it holds.
@@ -388,12 +400,12 @@ the empty reliable-reset parameter (QUIC-5). A nonempty value gives `TRANSPORT_P
 ## QUIC-4: Connections, CIDs and address validation
 
 Use `read_cid_settings` and `bind_cids` to configure the endpoint at open.
-[`place.quic.cid_len`](../operator-settings.md#place-quic-cid-len) selects the length of
+[`place.quic.cid_len`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/admission.hirsel#L3) selects the length of
 its local CIDs. Octets 1 and 2 hold the big-endian NET-16 routing member. Each member
 owns its connections in its own unit. The endpoint uses neither encrypted load-balancer
 CIDs nor multipath. The client's
 first Initial uses a separately drawn eight-byte destination CID (RFC 9000 §7.2).
-[`place.quic.active_cids`](../operator-settings.md#place-quic-active-cids) sets both the
+[`place.quic.active_cids`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/connection.hirsel#L241) sets both the
 advertised limit and the local issuance target. Each end issues up to the smaller of
 its target and the peer's limit after handshake confirmation. The closed retirement
 allowance is twice the validated local limit, as recommended by RFC 9000 §5.1.2.
@@ -439,9 +451,9 @@ The server derives a 32-byte key with HKDF-SHA256 from `token_key`, the salt and
 with ChaCha20-Poly1305 and a zero nonce. The AAD is `type ‖ salt ‖ address ‖ Retry SCID`.
 The server checks the binding using the presenting Initial's source IP and port and its
 DCID. A failed binding or an age past
-[`place.quic.retry_life`](../operator-settings.md#place-quic-retry-life) invalidates
+[`place.quic.retry_life`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/connection.hirsel#L15) invalidates
 the token. The endpoint binds that lifetime and
-[`place.quic.retry_policy`](../operator-settings.md#place-quic-retry-policy) when
+[`place.quic.retry_policy`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/connection.hirsel#L19) when
 it opens. Use `read_retry_settings` and `bind_retry` to configure them through a
 typed `quic.RetrySettings` document. Members that validate the same tokens use
 the same lifetime and token key.
@@ -470,7 +482,7 @@ Receive credit bounds buffered bytes by `initial_max_stream_data` per stream and
 `initial_max_data` per connection. Application reads advance credit, at the credit
 update threshold. Unread data that a peer reset discards also returns its connection
 credit. A frame that would exceed
-[`place.quic.max_gaps`](../operator-settings.md#place-quic-max-gaps) disjoint out-of-order ranges is
+[`place.quic.max_gaps`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/admission.hirsel#L55) disjoint out-of-order ranges is
 dropped without an ACK, so the sender can retransmit.
 
 `send_bytes` bounds queued and unacknowledged data across the connection's streams.
@@ -491,17 +503,17 @@ reliable reset applies the same prefix. `Event.Reset` gives its code and final s
 
 RFC 9002 §§5–7 and Appendices A–B govern RTT, packet- and time-threshold loss, PTO
 backoff and persistent congestion. Recovery uses the peer's `max_ack_delay`.
-[`place.quic.congestion_controller`](../operator-settings.md#place-quic-congestion-controller)
+[`place.quic.congestion_controller`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/admission.hirsel#L56)
 selects NewReno or CUBIC with HyStart++. Pacing spreads a window over a smoothed RTT,
 subject to the pacer burst. `poll` reports `Wake` at the next paced send time.
 
 Initial and Handshake acknowledge immediately. Application
-[`ack_every`](../operator-settings.md#place-quic-ack-every) (default 1) sets how many
+[`ack_every`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/connection.hirsel#L25) (default 1) sets how many
 ack-eliciting packets make an ACK due at the next `poll` (RFC 9000 §§13.2.1–13.2.2).
-The endpoint advertises its local [`max_ack_delay`](../operator-settings.md#place-quic-max-ack-delay)
+The endpoint advertises its local [`max_ack_delay`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/connection.hirsel#L26)
 and schedules a wake for the first packet's deadline. Reordering and CE can make an
 ACK immediate. It forgets the oldest received range when a new one would exceed
-[`place.quic.ack_ranges`](../operator-settings.md#place-quic-ack-ranges) and bounds the ranges
+[`place.quic.ack_ranges`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/connection.hirsel#L27) and bounds the ranges
 it advertises by the same limit (RFC 9000 §13.2.3). NET-16 supplies received ECN marks. ACK_ECN
 validates the path under RFC 9000 §13.4.2. A validated CE increase elicits the loss
 response at most once per RTT. The endpoint does not implement L4S.
@@ -531,7 +543,7 @@ Its frame size is one type byte plus the length varint plus `framed_len`. Exceed
 the peer's limit or the frame space of one empty 1-RTT packet (QUIC-1) gives
 `TooLarge(n)` with `n = framed_len` and sends nothing. Exceeding `send_bytes` gives
 `Limit`. The first poll sets the datagram deadline from
-[`place.quic.datagram_expiry`](../operator-settings.md#place-quic-datagram-expiry).
+[`place.quic.datagram_expiry`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/mtu.hirsel#L13).
 An expired datagram still uncommitted to UDP is dropped and counted as
 `DatagramLate`. QUIC-9 defines its charge.
 
@@ -651,8 +663,8 @@ without debiting the new grant.
 
 ## Laws
 
-- [QUIC law declarations](../../core/programs/quic/hirsel.hcfg)
-- [QUIC interoperability runner](../../core/programs/quic/interop.py)
+- [QUIC law declarations](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/hirsel.hcfg)
+- [QUIC interoperability runner](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/interop.py)
 - Release gate (QUIC-10): `release_gate_holds_stream_packets` in
-  [the stream laws](../../core/programs/quic/stream_laws.hirsel) holds new and
+  [the stream laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/quic/stream_laws.hirsel) holds new and
   retransmitted stream data behind a closed gate and bounds each release by its grant.

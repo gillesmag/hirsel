@@ -158,7 +158,9 @@ def http_body(case, raw):
 
 
 # The native cohorts whose owner law reads a test-only projection of its bundle:
-# one constant in the owner source, a row per case. `classes` are the law's
+# one constant in the owner source, a row per case. A `repository` cohort's owner
+# source is in that repository (hirsel-lang/realtime), whose CI checks it through
+# hirsel-fixtures. `classes` are the law's
 # result classes by exit digit; `selectors` name a cohort's surfaces by the byte
 # that selects one. `streaming` cohorts take each schedule as a partition and
 # record the partial steps it witnesses.
@@ -176,31 +178,31 @@ NATIVE = {
     },
     "quic-tls": {
         "law": "reviewed_crypto_stream", "input_kind": "crypto-stream", "oracle": "python-rfc8446-client-hello",
-        "source": "core/programs/quic/initial_laws.hirsel", "constant": "REVIEWED_QUIC_TLS", "streaming": True,
+        "repository": "realtime", "source": "quic/initial_laws.hirsel", "constant": "REVIEWED_QUIC_TLS", "streaming": True,
         "classes": ("accepted", "partial", "tls-alert", "crypto-buffer", "other-message"),
     },
     "qpack": {
         "law": "reviewed_qpack", "input_kind": "qpack-wire", "oracle": "python-rfc9204-static",
-        "source": "core/programs/webtransport/laws.hirsel", "constant": "REVIEWED_QPACK", "streaming": True,
+        "repository": "realtime", "source": "webtransport/laws.hirsel", "constant": "REVIEWED_QPACK", "streaming": True,
         "classes": ("accepted", "partial", "decompression", "encoder-stream", "decoder-stream", "too-large",
                     "surface"),
         "selectors": ("section:4096", "decoder-stream", "encoder-stream", "section:64"),
     },
     "moq-wire": {
         "law": "reviewed_moq_wire", "input_kind": "moq-stream", "oracle": "moqt-23-stream-framing",
-        "source": "core/programs/moq/totality_laws.hirsel", "constant": "REVIEWED_MOQ_WIRE",
+        "repository": "realtime", "source": "moq/totality_laws.hirsel", "constant": "REVIEWED_MOQ_WIRE",
         "classes": ("accepted", "truncated", "invalid-stream-header", "field-length-exceeded"),
         "limits": {"input_bytes": 64, "object_bytes": 16},
     },
     "rtp-wire": {
         "law": "reviewed_rtp_wire", "input_kind": "rtp-rtcp-datagram", "oracle": "rfc3550-rfc8285-wire",
-        "source": "core/programs/rtp/wire_laws.hirsel", "constant": "REVIEWED_RTP_WIRE",
+        "repository": "realtime", "source": "rtp/wire_laws.hirsel", "constant": "REVIEWED_RTP_WIRE",
         "classes": ("accepted", "extension", "padding", "length"),
         "selectors": ("rtp", "rtcp"), "limits": {"input_bytes": 64},
     },
     "dtls-record": {
         "law": "reviewed_dtls_record", "input_kind": "dtls-datagram", "oracle": "rfc6347-record-framing",
-        "source": "core/programs/dtls/laws.hirsel", "constant": "REVIEWED_DTLS_RECORD",
+        "repository": "realtime", "source": "dtls/laws.hirsel", "constant": "REVIEWED_DTLS_RECORD",
         "classes": ("accepted", "discarded-malformed"),
         "selectors": ("fixed", "before-server-hello"), "limits": {"input_bytes": 64},
     },
@@ -287,12 +289,15 @@ def check_projection(stem, source, corpus=CORPUS):
         raise ValueError(f"{source}: stale {NATIVE[stem]['constant']} for {stem}")
 
 
-def project(stem, write):
-    """The cohort's projection line; `write` replaces it in the owner source."""
+def project(stem, write, checkout=None):
+    """The cohort's projection line; `write` replaces it in the owner source, in `checkout`
+    for a cohort another repository owns."""
     cohort = NATIVE[stem]
     literal = json.dumps(native_rows(stem))
     if write:
-        source = ROOT / cohort["source"]
+        if "repository" in cohort and checkout is None:
+            raise ValueError(f"{stem}: name the {cohort['repository']} checkout to write with --checkout")
+        source = (checkout if "repository" in cohort else ROOT) / cohort["source"]
         text = source.read_text()
         start, end = projection_literal(stem, text).span(1)
         source.write_text(text[:start] + literal + text[end:])
@@ -307,9 +312,10 @@ def main():
     rows = commands.add_parser("rows", help="a native cohort's projection constant")
     rows.add_argument("stem", choices=sorted(NATIVE))
     rows.add_argument("--write", action="store_true", help="replace the constant in the owner source")
+    rows.add_argument("--checkout", type=Path, help="the owner repository's checkout, for its cohorts")
     args = parser.parse_args()
     if args.command == "rows":
-        line = project(args.stem, args.write)
+        line = project(args.stem, args.write, args.checkout)
         if not args.write:
             print(line)
     if args.command == "http1":

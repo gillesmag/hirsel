@@ -15,6 +15,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-dist'))
 import hcfg
+from pinned_workspace import stage as external_workspace
 
 import runner_tests
 import scratch_owner
@@ -102,47 +103,6 @@ def seeded_package_laws(directory, probes=None, manifest=None):
         if probes is not None and (declared := source_probes(source, path, definitions)):
             probes[definitions[0]] = declared
     return laws
-
-
-def external_workspace(pinset, stage, compiler):
-    """Stage the one source revision a pinset binds, keyed by member directory.
-
-    Every pin is an exact Git binding to a member of one commit. The package
-    format omits test sources, so the commit itself is fetched into a run-owned
-    ordinary workspace outside every --libraries root, with its workspace lock.
-    Fetched manifests are outside the checkout's RE projections, so the
-    compiler reads them.
-    """
-    members, revisions = {}, set()
-    for alias, pin in hcfg.package(pinset)['dependencies'].items():
-        locator = pin.get('locator', {})
-        member = hcfg.option(locator['fields']['dir']) if locator.get('case') == 'Git' else None
-        if member is None or member in members:
-            raise ValueError(f'{pinset}: {alias} is not one exact Git member binding')
-        url, rev = locator['fields']['url'], locator['fields']['rev']
-        revisions.add((url, rev))
-        members[member] = {'package': f'{pin["package"]}@{pin["major"]}', 'root': pin['root'],
-                           'revision': f'git:{url}#{rev}/{member}', 'directory': stage / member}
-    if len(revisions) != 1:
-        raise ValueError(f'{pinset}: expected every pin at one source revision, found {sorted(revisions)}')
-    (url, rev), = revisions
-    if not re.fullmatch(r'[0-9a-f]{40}', rev):
-        raise ValueError(f'{pinset}: {rev!r} is not a full commit')
-    stage.mkdir(parents=True)
-    git = ['git', '-C', str(stage), '-c', 'advice.detachedHead=false']
-    for command in (['init', '--quiet'], ['fetch', '--quiet', '--depth', '1', url, rev],
-                    ['checkout', '--quiet', '--detach', 'FETCH_HEAD']):
-        subprocess.run(git + command, check=True)
-    if (head := subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip()) != rev:
-        raise ValueError(f'{url}: fetched {head}, but the pinset binds {rev}')
-    if not (stage / 'hirsel.lock').is_file():
-        raise ValueError(f'{url}#{rev}: the workspace has no lock')
-    for member, source in members.items():
-        manifest = source['manifest'] = hcfg.package(source['directory'], compiler)
-        found = f'{manifest["name"]}@{manifest["version"].split(".")[0]}'
-        if found != source['package']:
-            raise ValueError(f'{source["revision"]} holds {found}, but the pinset binds {source["package"]}')
-    return members
 
 
 def seeded_package_inventory(probes=None, external=None):

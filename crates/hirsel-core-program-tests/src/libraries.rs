@@ -12,7 +12,8 @@ static LIBRARIES: LazyLock<Resolution> = LazyLock::new(|| {
     let path = repo().join("core/programs");
     let workspace = Workspace::discover_for(&path, false)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-        .expect("core/programs workspace");
+        .expect("core/programs workspace")
+        .with_library_root(Some(&repo().join("core")));
     let empty = tempfile::tempdir().unwrap();
     let store =
         PackageStore::with_transport(Some(empty.path().to_owned()), Transport::offline()).unwrap();
@@ -31,6 +32,17 @@ pub(super) fn library_id(name: &str) -> Option<PackageId> {
         .values()
         .find(|member| member.directory == std::path::Path::new(name))
         .map(|member| member.package.id.compiler_id())
+        .or_else(|| {
+            let mut bindings = LIBRARIES
+                .workspace
+                .members
+                .values()
+                .filter_map(|member| member.aliases.get(name));
+            let id = bindings.next()?;
+            bindings
+                .all(|candidate| candidate == id)
+                .then(|| id.compiler_id())
+        })
 }
 
 pub(super) fn load_libraries(roots: impl IntoIterator<Item = PackageId>) -> Vec<PackageManifest> {
@@ -46,10 +58,9 @@ pub(super) fn load_libraries(roots: impl IntoIterator<Item = PackageId>) -> Vec<
                 name: id.name,
                 major: id.version.parse().expect("package major version"),
             };
-            let mut app = LIBRARIES
+            let app = LIBRARIES
                 .package_dir(&selected, false, || Ok(None))
                 .unwrap_or_else(|error| panic!("{selected}: {error}"));
-            app.trust_library_root(&repo().join("core"));
             for manifest in std::iter::once(app.package).chain(app.dependencies) {
                 needs_std |= manifest.dependencies.contains(&std);
                 packages.insert(manifest.package.clone(), manifest);

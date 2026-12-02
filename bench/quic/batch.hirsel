@@ -95,7 +95,7 @@ pub fn main(a: Args, clock: Clock, r: Random, out: Stdout) -> Result[(), Exit] w
     let rounds: u64 = result.unwrap(int.parse(argument(a, 0)))
     let (id, der) = identity(r)
     let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
-    list.push(mut profiles, quic.ListenerProfile(identity: take id, transport: transport()))
+    list.push(mut profiles, quic.ListenerProfile(identity: Some(take id), transport: transport()))
     let mut server = result.unwrap(quic.endpoint(r, config(r), take profiles))
     let mut client = result.unwrap(quic.endpoint(r, config(r), list.new()))
     let mut pins: List[quic.handshake.Pin] = list.with_capacity(1)

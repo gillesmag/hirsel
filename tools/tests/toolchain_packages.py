@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check package trust when packing members and building from source."""
+"""Check package trust when packing members and checking from source."""
 
 import json
 import os
@@ -9,8 +9,45 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'core/programs/webrtc_sfu'))
-from service import run as sfu
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/toolchain-dist'))
+import hcfg
+
+
+def library(name):
+    directory = ROOT / 'core' / name
+    return [{'file': str(file), 'modules': list(relative.with_suffix('').parts), 'signatures': name == 'core'}
+            for file in sorted(directory.rglob('*.hirsel'))
+            if (relative := file.relative_to(directory)).parts[0] != 'tests']
+
+
+def source_inputs(work, root_package):
+    """A --source-core inputs file: core, std and the root package's path dependencies."""
+    core, std = {'name': 'core', 'version': '1'}, {'name': 'std', 'version': '1'}
+    packages = [{'package': core, 'dependencies': [], 'sources': library('core')},
+                {'package': std, 'dependencies': [core], 'sources': library('std')}]
+    done = {}
+
+    def visit(directory):
+        directory = directory.resolve()
+        if directory in done:
+            return done[directory]
+        manifest = hcfg.package(directory)
+        dependencies = [core]
+        for name, dep in manifest.get('dependencies', {}).items():
+            dependencies.append(visit(directory / dep['path']) if 'path' in dep
+                                else {'name': name, 'version': str(dep['major'])})
+        package = {'name': manifest['name'], 'version': str(manifest['version'].split('.')[0])}
+        packages.append({'package': package, 'dependencies': dependencies, 'toolchain': False, 'sources': [
+            {'file': str(directory / file), 'modules': module.split('.'), 'signatures': False}
+            for file, module in manifest['sources'].items()]})
+        done[directory] = package
+        return package
+
+    visit(root_package)
+    path = work / 'inputs.json'
+    path.write_text(json.dumps({'core': core, 'packages': packages}) + '\n')
+    return path
 
 
 class ToolchainPackages(unittest.TestCase):
@@ -48,33 +85,40 @@ class ToolchainPackages(unittest.TestCase):
             self.assertIn('core@1/log/samples` is private', untrusted.stderr)
             self.assertFalse((root / 'untrusted.hpkg').exists())
 
-            source_inputs = sfu.inputs(root, store)
-            untrusted = subprocess.run([compiler, 'check', '--source-core', '--inputs', source_inputs,
+            inputs = source_inputs(root, store)
+            untrusted = subprocess.run([compiler, 'check', '--source-core', '--inputs', inputs,
                                         '--store', root / 'check-store'], capture_output=True, text=True)
             self.assertNotEqual(untrusted.returncode, 0)
             self.assertIn('core@1/log/samples` is private', untrusted.stderr)
 
+            for package in (store, runner):
+                manifest = ROOT / 'core/programs' / package.name / 'hirsel.hcfg'
+                pins = hcfg.read(manifest, 'pkg_v1.Package', compiler)['dependencies']
+                published = []
+                for alias, pin in pins:
+                    if pin['case'] == 'Published':
+                        fields = pin['fields']
+                        authority = ', '.join(cap['case'] for cap in fields['authority'])
+                        published.append(
+                            f'({json.dumps(alias)}, Published(package: {json.dumps(fields["package"])}, '
+                            f'major: {fields["major"]}, root: {json.dumps(fields["root"])}, '
+                            f'locator: Store, authority: [{authority}]))'
+                        )
+                if published:
+                    fixture = package / 'hirsel.hcfg'
+                    fixture.write_text(fixture.read_text().replace(
+                        'dependencies: [', 'dependencies: [' + ', '.join(published) + ', ', 1))
+            expected = dict(hcfg.read(runner / 'hirsel.hcfg', 'pkg_v1.Package', compiler)['dependencies'])
+            expected['store'] = {'case': 'Toolchain', 'fields': {
+                'package': 'store', 'major': 1, 'authority': []}}
             programs = Path(os.environ['HIRSEL_PACK_PROGRAMS']).resolve()
             subprocess.run([sys.executable, programs, 'pack', compiler, sources, output, work,
                             'store', 'runner'], cwd=root, check=True)
 
             staged = subprocess.check_output([compiler, 'config', 'export', work / 'runner/hirsel.hcfg', '--json'])
             bindings = dict(json.loads(staged)['value']['dependencies'])
-            self.assertEqual(bindings, {name: {'case': 'Toolchain', 'fields': {
-                'package': name, 'major': 1, 'authority': []}} for name in ('std', 'store')})
+            self.assertEqual(bindings, expected)
             self.assertEqual({path.name for path in output.iterdir()}, {'store-1.hpkg', 'runner-1.hpkg'})
-
-    def test_source_core_service(self):
-        with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
-            web = work / 'web'
-            web.mkdir()
-            compiler = Path(os.environ['HIRSEL_PACK_COMPILER']).resolve()
-            runtime = Path(os.environ['HIRSEL_CORE_RT_ARCHIVE']).resolve()
-            subprocess.run([compiler, 'check', '--source-core', '--inputs', sfu.inputs(work),
-                            '--entry', 'hirsel.ai/webrtc_sfu_service@1/main/main',
-                            '--store', work / 'check-store'], check=True)
-            sfu.build(compiler, work, web, runtime=runtime)
 
 
 if __name__ == '__main__':

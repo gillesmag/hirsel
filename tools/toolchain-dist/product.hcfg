@@ -141,7 +141,7 @@ product_v1.Product(
             package: Some("fleet"),
             entry: "fleet_sim/main",
             grants: [Clock, Tasks, Stdout, Stderr],
-            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
+            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory",
                 "store", "runner", "platform", "certs", "acme", "dns_cloudflare", "dns_route53"]),
             root_limit: Some(536870912),
         )),
@@ -170,7 +170,7 @@ product_v1.Product(
                 Dir("{cwd}/store"),
                 Dir("{cwd}/identity"),
             ],
-            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
+            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory",
                 "store", "runner", "platform", "certs", "acme", "dns_cloudflare", "dns_route53"]),
         )),
         ("fleet_ask", Helper(
@@ -183,7 +183,7 @@ product_v1.Product(
                 Net(UnixRoot(label: "fleet", path: "{cwd}")),
                 Net(UnixConnect(label: "fleet", path: "fleet.sock")),
             ],
-            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
+            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory",
                 "store", "runner", "platform", "certs", "acme", "dns_cloudflare", "dns_route53"]),
         )),
         ("fleet_link", Helper(
@@ -201,7 +201,7 @@ product_v1.Product(
                 Net(UnixConnect(label: "host", path: "fleet-link.sock")),
                 ReadOnlyDir("{cwd}/fleet"),
             ],
-            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
+            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory",
                 "store", "runner", "platform", "certs", "acme", "dns_cloudflare", "dns_route53"]),
         )),
         ("store_tool", Helper(

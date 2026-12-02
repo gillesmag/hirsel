@@ -3045,14 +3045,14 @@ The client maps **412** to `Mismatch` (for `If-Match`) and `Exists` (for `If-Non
 
 **Object operations.**
 
-```hirsel signatures std/object
+```hirsel signatures s3/s3
 pub type Conditional: send = Applied(Meta) | Mismatch
 pub type Precondition: send = Match(ETag) | Absent
 pub fn store_if(mut c: Client, key: String, pre: Precondition, take body: Bytes, deadline_ns: u64) -> (Result[Conditional, Error], Bytes) waits
 pub fn store_if_retry(mut c: Client, key: String, pre: Precondition, take body: Bytes, deadline_ns: u64) -> (Result[Conditional, Error], Bytes) waits
 pub fn store_if_issue(mut c: Client, key: String, pre: Precondition, take body: Bytes, deadline_ns: u64) -> Result[PendingStore, (Bytes, Error)] waits
-pub fn store_if_finish(mut c: Client, take pending: PendingStore) -> (Result[Conditional, Error], Bytes) waits
-pub fn endpoint_secure(c: Client) -> bool                                     // https
+pub fn store_if_finish(mut c: Client, take pending: PendingStore) -> (Result[Conditional, Error], Bytes) waits noalloc
+pub fn endpoint_secure(c: Client) -> bool noalloc                             // https
 pub fn bucket_location(mut c: Client, deadline_ns: u64) -> Result[String, Error] waits     // GetBucketLocation's LocationConstraint
 ```
 

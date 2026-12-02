@@ -19,6 +19,10 @@ from std_native import build_result, library_sources
 
 ROOT = Path(__file__).resolve().parents[2]
 DARWIN_TARGET = 'aarch64-apple-darwin'
+DARWIN_REALTIME = frozenset({
+    'dtls', 'media_bits', 'media_container', 'media_record', 'rtp', 'rtp_jitter',
+    'sframe', 'srtp', 'stun_ice', 'turn', 'webrtc_sfu',
+})
 # Packages collected for the Mac-day corpus, including the foreign link refusals.
 DARWIN_HARVEST = (
     'dtls', 'ffi_laws',
@@ -418,8 +422,13 @@ def table(rows):
 
 def darwin_links(compiler, runtime, engines, root, store, packages, cc=None, debug_lines=None):
     rows = []
+    external = None
+    if DARWIN_REALTIME.intersection(packages):
+        from pinned_workspace import realtime
+
+        external = realtime(store, compiler)
     for package in packages:
-        directory = root / 'core/programs' / package
+        directory = (external if package in DARWIN_REALTIME else root / 'core/programs') / package
         try:
             tests = hcfg.package(directory, compiler=compiler).get('tests', {})
         except (OSError, ValueError) as error:

@@ -1,6 +1,6 @@
-"""Materialize the pinned external library revisions under tools/pins.
+"""Materialize the pinned external library revisions of the in-tree cohorts.
 
-Each directory below tools/pins holds a cohort package whose dependencies are exact Git
+Each cohort (COHORTS, by name) is a core/programs member whose dependencies are exact Git
 bindings (scoped package, major, content root, URL, full commit, member dir). A candidate
 compiler must build those revisions (split study, tracking policy 2), so the law board
 fetches every cohort with `hirsel fetch --locked`, which refuses a root that the commit's
@@ -16,7 +16,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/toolchain-dist"))
 import hcfg
 
-PINS = ROOT / "tools" / "pins"
+sys.path.insert(0, str(ROOT / "core/tools"))
+from pinned_workspace import REALTIME  # noqa: E402
+
+COHORTS = {"realtime": REALTIME}
 
 
 class PinError(Exception):
@@ -38,12 +41,11 @@ class Member:
         return f"{self.pinset}/{self.alias}"
 
 
-def pinned_members(compiler, pins=PINS):
-    """Every exact Git binding of every cohort below `pins`, in manifest order."""
+def pinned_members(compiler, cohorts=COHORTS):
+    """Every exact Git binding of every cohort, in manifest order."""
     found = []
-    for manifest in sorted(pins.glob("*/hirsel.hcfg")):
-        pinset = manifest.parent.name
-        package = hcfg.read(manifest, "pkg_v1.Package", compiler)
+    for pinset, directory in sorted(cohorts.items()):
+        package = hcfg.read(directory / "hirsel.hcfg", "pkg_v1.Package", compiler)
         for alias, binding in package["dependencies"]:
             if binding["case"] == "Toolchain":
                 continue
@@ -69,13 +71,13 @@ def run(command, **options):
     return result.stdout
 
 
-def materialize(compiler, members, scratch, package_store, env, pins=PINS):
+def materialize(compiler, members, scratch, package_store, env, cohorts=COHORTS):
     """Verify each cohort's roots and check out each pinned commit once.
 
     Returns each member with its directory in the checkout."""
     for pinset in sorted({member.pinset for member in members}):
-        run([compiler, "fetch", pins / pinset, "--locked", "--package-store", package_store],
-            env=env)
+        run([compiler, "fetch", cohorts[pinset], "--locked", "--libraries", ROOT / "core",
+             "--package-store", package_store], env=env)
     checkouts = {}
     for url, rev in sorted({(member.url, member.rev) for member in members}):
         checkout = scratch / rev

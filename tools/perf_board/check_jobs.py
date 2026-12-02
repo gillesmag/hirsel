@@ -15,6 +15,8 @@ from uuid import UUID, uuid5
 from perf_board import wire
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "core/tools"))
+from pinned_workspace import realtime  # noqa: E402
 TOOLS = ROOT / "tools"
 BUCK = ROOT / ".buck2/bin/buck2"
 TOOLCHAIN = "//:hirsel-toolchain"
@@ -432,8 +434,8 @@ def media_vectors(w):
         if shutil.which(tool) is None:
             raise Unavailable(f"{tool} is unavailable")
     env = w.env | {"HIRSEL": str(w.toolchain())}
-    return verdict(w.command([ROOT / "core/programs/media_record/test-vectors.sh", w.out / "media/work",
-                              "--libraries", ROOT / "core"], env=env, timeout=300))
+    vectors = realtime(w.out / "media", w.toolchain()) / "media_record/test-vectors.sh"
+    return verdict(w.command([vectors, w.out / "media/work"], env=env, timeout=300))
 
 
 def w2_damage(w):
@@ -453,11 +455,12 @@ def n1(w):
         raise Unavailable("N1 requires Node and npm")
     work = w.out / "n1"
     env = w.env | {"PATH": f"{Path(node).parent}:{w.env['PATH']}"}
-    code = w.command(python("core/programs/webrtc_sfu/service/run.py", "--hirsel", w.toolchain(),
-                            "--work", work, "--build-only"), env=env, affinity=None)
+    service = realtime(w.out / "n1-source", w.toolchain()) / "webrtc_sfu/service"
+    code = w.command([sys.executable, service / "run.py", "--hirsel", w.toolchain(),
+                      "--work", work, "--build-only"], env=env, affinity=None)
     if code:
         return verdict(code)
-    return verdict(w.command([node, ROOT / "core/programs/webrtc_sfu/service/n1.mjs", "--sfu", work / "sfu"],
+    return verdict(w.command([node, Path(__file__).with_name("n1.mjs"), "--sfu", work / "sfu"],
                              timeout=900, env=env | {"TMPDIR": str(work)}, affinity=None))
 
 
@@ -491,7 +494,7 @@ def law_queue():
     workspace = law_board.hcfg.projected(law_board.WORKSPACE / "hirsel.hcfg", "pkg_v1.Workspace")["value"]
     return {
         "laws": [f"package/{name}" for name in workspace["members"]] +
-                [f"pins/{file.parent.name}" for file in sorted(law_board.external_pins.PINS.glob("*/hirsel.hcfg"))],
+                [f"pins/{name}" for name in sorted(law_board.external_pins.COHORTS)],
     }
 
 
@@ -502,9 +505,9 @@ def manifest():
     import law_board
 
     pin_members = {}
-    for file in sorted(law_board.external_pins.PINS.glob("*/hirsel.hcfg")):
-        pinset = f"pins/{file.parent.name}"
-        package = law_board.hcfg.projected(file, "pkg_v1.Package")["value"]
+    for name, directory in sorted(law_board.external_pins.COHORTS.items()):
+        pinset = f"pins/{name}"
+        package = law_board.hcfg.projected(directory / "hirsel.hcfg", "pkg_v1.Package")["value"]
         pin_members[pinset] = [f"{pinset}/{alias}" for alias, binding in package["dependencies"]
                                if binding["case"] != "Toolchain"]
     jobs, suites = {}, {}

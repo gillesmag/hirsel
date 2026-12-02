@@ -28,7 +28,9 @@ sys.path.insert(0, str(ROOT / "core/tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from contract_exec import source_manifest
 from std_native import fixture_source
+from pinned_workspace import realtime
 from fixtures import NATIVE, native_cases, partition
+import hcfg
 
 INPUT_LIMIT = 4096
 VARIABLES = ("HIRSEL_DECODER_INPUT", "HIRSEL_DECODER_ENDS", "HIRSEL_DECODER_EXPECT")
@@ -44,9 +46,14 @@ RECORD_MAGIC = 0x56434948
 # `{hex}` is std's hex module as the owner's source names it.
 DISCOVERY = '''
 fn discovery_bytes(e: Env, name: String) -> Option[Bytes] {
-    match env.get(e, name) {
-        Ok(Some(text)) => {hex}.decode(string.as_bytes(text)),
-        _ => None
+    let Ok(Some(text)) = env.get(e, name) else {
+        return None
+    }
+    let mut decoded: Bytes = list.new()
+    if {hex}.decode(mut decoded, string.as_bytes(text)) {
+        Some(take decoded)
+    } else {
+        None
     }
 }
 
@@ -285,11 +292,12 @@ def target(name, *, home, file, scope, control, case=None, law=None):
     """One native target: its owner law file with the adapter appended, the test entry,
     the sites that count (`scope`: definition path prefixes) and the law's body site,
     which marks an attributed case. `home` is ("std", test module) or ("package",
-    package, the packages its copy needs beside it). `control` is the accepted reviewed
+    realtime member, the members its copy needs beside it); a member's `file` is
+    relative to it, in the pinned realtime commit (pinned_workspace). `control` is the accepted reviewed
     case the preparation must pass. `laws` name what an exit's tens digit broke."""
     identifier = name.replace("-", "_")
     entry = f"warm_{identifier}"
-    module = f"std@1/tests/{home[1]}/" if home[0] == "std" else f"{home[1]}@1/laws/"
+    module = f"std@1/tests/{home[1]}/" if home[0] == "std" else f"hirsel.ai/{home[1]}@1/laws/"
     adapter = DISCOVERY.replace("{hex}", "hex" if home[0] == "std" else "std.hex").replace("{entry}", entry)
     if case is None:
         adapter += HTTP1
@@ -315,14 +323,15 @@ TARGETS = {
                   case="let (class, _) = reviewed_jwt_case(take raw)"),
     # The CRYPTO stream's reassembly and framing, then the handshake module's message and
     # ClientHello readers.
-    "quic-tls": target("quic-tls", home=("package", "quic", ()), file="core/programs/quic/initial_laws.hirsel",
-                       scope=("quic@1/handshake/", "quic@1/quic/receive_crypto", "quic@1/quic/tls_message"),
+    "quic-tls": target("quic-tls", home=("package", "quic", ()), file="initial_laws.hirsel",
+                       scope=("hirsel.ai/quic@1/handshake/", "hirsel.ai/quic@1/quic/receive_crypto",
+                              "hirsel.ai/quic@1/quic/tls_message"),
                        control="accepted-rfc9001-a2", law="reviewed_crypto_name",
                        case="let (class, _, _) = reviewed_crypto_case(raw, ends)"),
     # The first byte selects the surface (fixtures.NATIVE's selectors); without one the
     # law answers class 6.
     "qpack": target("qpack", home=("package", "webtransport", ("quic",)),
-                    file="core/programs/webtransport/laws.hirsel", scope=("webtransport@1/qpack/",),
+                    file="laws.hirsel", scope=("hirsel.ai/h3@1/qpack/",),
                     control="accepted-rfc9204-b1", law="reviewed_qpack_name",
                     case="""let (class, _, _) = if list.len(raw) == 0 {
         (6u8, b"", 0u64)
@@ -341,7 +350,7 @@ def executable_name(entry):
     return hashlib.sha256(b"".join(len(part).to_bytes(8, "little") + part for part in parts)).hexdigest()
 
 
-def stage(name, work):
+def stage(name, work, compiler):
     """Write the target's law file with its adapter under `work`. Returns what `hirsel test` reads."""
     target = TARGETS[name]
     kind, owner, *rest = target["home"]
@@ -355,15 +364,41 @@ def stage(name, work):
                 "--grant", "Env=" + ",".join(VARIABLES)]
     # A package's tests take their grants from its manifest: the copy's adds the Env grant.
     members = (owner, *rest[0])
+    checkout = realtime(work, compiler)
     packages = work / "packages"
     for member in members:
         (packages / member).mkdir(parents=True, exist_ok=True)
-        for path in (ROOT / "core/programs" / member).iterdir():
+        for path in (checkout / member).iterdir():
             if path.suffix == ".hirsel" or path.name == "hirsel.hcfg":
                 (packages / member / path.name).write_bytes(path.read_bytes())
+    if name == "qpack":
+        manifest = packages / owner / "hirsel.hcfg"
+        pin = hcfg.package(checkout / owner, compiler)["dependencies"]["h3"]
+        locator = pin["locator"]
+        if locator["case"] != "Git" or hcfg.option(locator["fields"]["dir"]) is not None:
+            raise ValueError(f"{manifest}: expected H3 pinned at a Git repository root")
+        git = locator["fields"]
+        h3 = packages / "h3"
+        h3.mkdir()
+        command = ["git", "-C", h3]
+        subprocess.run([*command, "init", "--quiet"], check=True)
+        subprocess.run([*command, "fetch", "--quiet", "--depth", "1", git["url"], git["rev"]], check=True)
+        subprocess.run([*command, "checkout", "--quiet", "--detach", "FETCH_HEAD"], check=True)
+        head = subprocess.check_output([*command, "rev-parse", "HEAD"], text=True).strip()
+        if head != git["rev"]:
+            raise ValueError(f"{h3}: expected H3 at {git['rev']}, got {head}")
+        source = manifest.read_text()
+        authority = ", ".join(cap["case"] for cap in pin["authority"])
+        binding = (f'("h3", Path(package: "{pin["package"]}", major: {pin["major"]}, '
+                   f'path: "../h3", authority: [{authority}])),')
+        source, count = re.subn(r'\("h3", Published\(.*?\)\),', lambda _: binding, source, flags=re.S)
+        if count != 1:
+            raise ValueError(f"{manifest}: expected one published H3 binding")
+        manifest.write_text(source)
+        members += ("h3",)
     (packages / "hirsel.hcfg").write_text(
         "pkg_v1.Workspace(\n    members: [\n" + "".join(f'        "{member}",\n' for member in members) + "    ],\n)\n")
-    (packages / owner / Path(target["file"]).name).write_text((ROOT / target["file"]).read_text() + target["adapter"])
+    (packages / owner / target["file"]).write_text((checkout / owner / target["file"]).read_text() + target["adapter"])
     manifest = packages / owner / "hirsel.hcfg"
     declared, tests, grants = manifest.read_text().partition("tests: Some(Tests(")
     before, found, after = grants.partition("grants: [")
@@ -383,14 +418,15 @@ def prepare_warm(compiler, runtime, work, name, backend="cranelift"):
     programs = work / "programs"
     case = reviewed_cases(name)[target["control"]]
     control = case_environment(name, case["input"], case["schedule"])
-    command = [str(compiler), "test", *stage(name, work), "--backend", backend, "--runtime", str(runtime),
+    command = [str(compiler), "test", *stage(name, work, compiler), "--backend", backend, "--runtime", str(runtime),
                "--store", str(work / "store"), "--json", "--coverage", "--rerun", "--test-timeout", "60",
                "--exact", target["entry"], "-o", str(programs)]
     started, wall = child_cpu(), time.monotonic()
     built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, **control}, cwd=work)
     cpu, wall = child_cpu() - started, time.monotonic() - wall
     try:
-        tests = {row["definition"]: row for row in json.loads(built.stdout)["tests"]}
+        report = json.loads(built.stdout)
+        tests = {row["definition"]: row for row in report.get("result", report)["tests"]}
     except (ValueError, KeyError, TypeError):
         raise ValueError(f"preparation exited {built.returncode}: {built.stdout[-2000:]} {built.stderr[-2000:]}")
     if not tests.get(target["entry"], {}).get("passed"):

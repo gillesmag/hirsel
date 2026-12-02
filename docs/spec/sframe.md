@@ -19,7 +19,7 @@ The RTP payload formats are [RFC 6184 §5](https://www.rfc-editor.org/rfc/rfc618
 for H.264 and [RFC 7798 §4](https://www.rfc-editor.org/rfc/rfc7798#section-4)
 for H.265. SFRAME-10 specifies the bytes left clear for those packetizers.
 
-`sframe@1` ships with `media_bits@1` in the [toolchain](../building.md#the-installation).
+`hirsel.ai/sframe@1` is published with `hirsel.ai/media_bits@1` from the [realtime repository](https://github.com/hirsel-lang/realtime).
 The package performs no I/O and calls no `Foreign` code. Its operations support simulation, explicit
 recording and replay under [FFI-8](foreign.md).
 
@@ -30,13 +30,13 @@ layouts, wire conversion and codec helpers. Their public types and operations fo
 
 ```hirsel signatures sframe/sframe
 pub type Suite = Aes128GcmSha256_128()
-pub fn suite_id(s: Suite) -> u16
+pub fn suite_id(s: Suite) -> u16 noalloc
 
 pub type Header { kid: u64, ctr: u64 }
 pub type HeaderError = Short | Malformed
-pub fn header_len(h: Header) -> u64
-pub fn encode_header(h: Header, mut out: Bytes) -> Result[u64, Capacity]
-pub fn decode_header(b: Bytes, at: u64) -> Result[(Header, u64), HeaderError]
+pub fn header_len(h: Header) -> u64 noalloc
+pub fn encode_header(h: Header, mut out: Bytes) -> Result[u64, Capacity] noalloc
+pub fn decode_header(b: Bytes, at: u64) -> Result[(Header, u64), HeaderError] noalloc
 
 pub type Scheme = Fixed(u64) | Ratcheted(Ratchet)
 pub type Ratchet { generation: u64, bits: u8, step: u64 }
@@ -56,8 +56,8 @@ pub type Mark { ctr: u64, volume: u64 }
 
 pub opaque type Sender
 pub fn sender(suite: Suite, framing: ranges.Framing, scheme: Scheme, take keys: schedule.Schedule, at: u64, from: Mark, l: Limits) -> Result[Sender, (SframeError, schedule.Schedule)]
-pub fn current_kid(s: Sender) -> u64
-pub fn next_ctr(s: Sender) -> u64
+pub fn current_kid(s: Sender) -> u64 noalloc
+pub fn next_ctr(s: Sender) -> u64 noalloc
 pub fn reserve(mut s: Sender, frames: u64, volume: u64) -> Result[Mark, SframeError]
 pub fn ratchet(mut s: Sender) -> Result[(), SframeError]
 pub fn seal(mut s: Sender, metadata: Bytes, plain: Bytes, mut out: Bytes) -> Result[Sealed, SframeError]
@@ -84,11 +84,11 @@ pub type Range { at: u64, len: u64 }
 pub type Layout { ranges: List[Range] }
 pub type RangeError = Malformed | TooMany | Unstable | Capacity(Capacity)
 pub type Nals { work: Bytes, starts: List[u64] }
-pub fn wire_bound(f: Framing, n: u64) -> u64
-pub fn trailer_bound(l: sframe.Limits) -> u64
-pub fn none() -> Layout
-pub fn canonical(layout: Layout, n: u64, most: u64) -> bool
-pub fn layout_len(layout: Layout) -> u64
+pub fn wire_bound(f: Framing, n: u64) -> u64 noalloc
+pub fn trailer_bound(l: sframe.Limits) -> u64 noalloc
+pub fn none() -> Layout noalloc
+pub fn canonical(layout: Layout, n: u64, most: u64) -> bool noalloc
+pub fn layout_len(layout: Layout) -> u64 noalloc
 pub fn encode_layout(layout: Layout, mut out: Bytes)
 pub fn decode_layout(b: Bytes, lo: u64, hi: u64, n: u64, most: u64) -> Option[Layout]
 pub fn wire_escape(src: Bytes, lo: u64, hi: u64, mut out: Bytes)
@@ -96,9 +96,9 @@ pub fn codec_escape(src: Bytes, lo: u64, hi: u64, mut out: Bytes)
 pub fn wire_unescape(w: Bytes, lo: u64, hi: u64, mut out: Bytes) -> bool
 pub fn working(frame: Bytes) -> Result[Nals, RangeError]
 pub fn unwire(frame: Bytes) -> Option[Nals]
-pub fn nal_end(nals: Nals, k: u64) -> u64
-pub fn starts_clear(nals: Nals, layout: Layout) -> bool
-pub fn starts_len(nals: Nals) -> u64
+pub fn nal_end(nals: Nals, k: u64) -> u64 noalloc
+pub fn starts_clear(nals: Nals, layout: Layout) -> bool noalloc
+pub fn starts_len(nals: Nals) -> u64 noalloc
 pub fn encode_starts(nals: Nals, mut out: Bytes)
 pub fn vp8(frame: Bytes) -> Layout
 pub fn h264(frame: Bytes, l: sframe.Limits) -> Result[Layout, RangeError]
@@ -120,12 +120,12 @@ the qualified name. An impossible key slot reservation returns `Keys`.
 
 | Setting | Binding |
 | --- | --- |
-| [`place.sframe.frame_bytes`](../operator-settings.md#place-sframe-frame-bytes) | Input frame and wire envelope |
-| [`place.sframe.window`](../operator-settings.md#place-sframe-window) | Replay counters per receiving key |
-| [`place.sframe.keys`](../operator-settings.md#place-sframe-keys) | Key slots per receiver |
-| [`place.sframe.ranges`](../operator-settings.md#place-sframe-ranges) | Clear ranges per layout |
-| [`place.sframe.jump`](../operator-settings.md#place-sframe-jump) | Maximum forward counter gap |
-| [`place.sframe.kept_steps`](../operator-settings.md#place-sframe-kept-steps) | Retained steps behind each generation's current key |
+| [`place.sframe.frame_bytes`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L2) | Input frame and wire envelope |
+| [`place.sframe.window`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L3) | Replay counters per receiving key |
+| [`place.sframe.keys`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L4) | Key slots per receiver |
+| [`place.sframe.ranges`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L5) | Clear ranges per layout |
+| [`place.sframe.jump`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L6) | Maximum forward counter gap |
+| [`place.sframe.kept_steps`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L7) | Retained steps behind each generation's current key |
 
 `Ratchet.bits` and `Follow.bits` supply one through sixteen low KID bits.
 `Follow.forward` supplies one through sixteen steps of permitted forward
@@ -610,9 +610,9 @@ addition to those charges.
 
 ## Laws
 
-- [SFrame sealing and replay](../../core/programs/sframe/laws.hirsel)
-- [Sender and receiver keys](../../core/programs/sframe/key_laws.hirsel)
-- [Codec ranges and normalization](../../core/programs/sframe/codec_laws.hirsel)
-- [RFC vectors](../../core/programs/sframe/vectors.hirsel) and [independent oracle](../../core/programs/sframe/oracle.py)
-- [SFU clear-range routing](../../core/programs/webrtc_sfu/e2ee_laws.hirsel)
+- [SFrame sealing and replay](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/laws.hirsel)
+- [Sender and receiver keys](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/key_laws.hirsel)
+- [Codec ranges and normalization](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/codec_laws.hirsel)
+- [RFC vectors](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/vectors.hirsel) and [independent oracle](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/oracle.py)
+- [SFU clear-range routing](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/e2ee_laws.hirsel)
 - [Core schedule laws](../../core/std/tests/sframe_schedule.hirsel)

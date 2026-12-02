@@ -23,24 +23,15 @@ PROBE = """pub fn main(out: Stdout) -> Result[(), Exit] waits {
 """
 
 DECLARATIONS = (
-    "core/programs/dtls/admit.hirsel", "core/programs/dtls/endpoint.hirsel", "core/programs/dtls/records.hirsel",
     "core/programs/fleet/compute_links.hirsel", "core/programs/fleet/links.hirsel",
-    "core/programs/fleet/live_move.hirsel",
-    "core/programs/fleet_kernel/types.hirsel", "core/programs/moq/settings.hirsel",
+    "core/programs/fleet/live_move.hirsel", "core/programs/fleet_kernel/types.hirsel",
     "core/programs/platform/local-shards.hirsel", "core/programs/platform/local.hirsel",
-    "core/programs/quic/admission.hirsel", "core/programs/quic/connection.hirsel", "core/programs/quic/mtu.hirsel",
-    "core/programs/registry/policy-schema.hirsel", "core/programs/rtp/profile.hirsel",
-    "core/programs/runner/runner-place-http.hirsel", "core/programs/runner/runner-room-relay.hirsel",
-    "core/programs/runner/runner-trigger-context.hirsel", "core/programs/runner/schedule.hirsel",
-    "core/programs/sframe/settings.hirsel", "core/programs/srtp/replay.hirsel",
+    "core/programs/registry/policy-schema.hirsel", "core/programs/runner/runner-place-http.hirsel",
+    "core/programs/runner/runner-room-relay.hirsel", "core/programs/runner/runner-trigger-context.hirsel",
+    "core/programs/runner/schedule.hirsel",
     "core/programs/store/store-api-limits.hirsel", "core/programs/store/store-limits.hirsel",
     "core/programs/store/store-settings.hirsel", "core/programs/store/store-stream-slot.hirsel",
-    "core/programs/store/store-types.hirsel",
-    "core/programs/turn/client.hirsel", "core/programs/turn/relay.hirsel",
-    "core/programs/webrtc_sfu/cascade/settings.hirsel", "core/programs/webrtc_sfu/peer_profile.hirsel",
-    "core/programs/webrtc_sfu/peer_repair.hirsel", "core/programs/webrtc_sfu/router_profile.hirsel",
-    "core/programs/webrtc_sfu/signal_funding.hirsel", "core/programs/webrtc_sfu/signal_timing.hirsel",
-    "core/programs/webtransport/endpoint.hirsel", "core/std/cred.hirsel", "core/std/http_client.hirsel",
+    "core/programs/store/store-types.hirsel", "core/std/cred.hirsel", "core/std/http_client.hirsel",
     "core/programs/store/page_layout.hirsel", "crates/hirsel-config-schema/schemas/host_v1.hirsel",
     "crates/hirsel-config-schema/schemas/product_v1.hirsel", "crates/hirsel-core-ids/src/foreign_settings.rs",
     "crates/hirsel-core-ids/src/prof_settings.rs", "crates/hirsel-core-layout/src/stack.rs",
@@ -254,7 +245,6 @@ def setter_reference(path, name, kind, owner, boundary):
 
 
 def place_references():
-    rtp = "core/programs/rtp/profile.hirsel"
     return b"".join(declaration if isinstance(declaration, bytes) else record_reference(*declaration)
                     for declaration in (
         ("core/programs/runner/runner-place-http.hirsel", "HttpAllowances", "place", "Runner", "at Place open"),
@@ -264,61 +254,7 @@ def place_references():
         setter_reference("core/programs/runner/runner-trigger-context.hirsel", "trigger_retry_delay", "u64",
                          "Runner", "at Place registration"),
         ("core/programs/runner/schedule.hirsel", "Settings", "entry.schedule", "Runner", "at schedule table declaration"),
-        ("core/programs/webtransport/endpoint.hirsel", "Settings", "place.webtransport",
-         "WebTransport", "at endpoint creation"),
-        ("core/programs/webtransport/endpoint.hirsel", "Admission", "place.webtransport",
-         "The WebTransport endpoint owner", "at endpoint creation"),
-        ("core/programs/webtransport/endpoint.hirsel", "Limits", "place.webtransport",
-         "WebTransport", "at endpoint creation", None, {"origin": "The WebTransport endpoint owner"}),
-        ("core/programs/sframe/settings.hirsel", "Settings", "place.sframe", "SFrame"),
-        ("core/programs/webrtc_sfu/signal_funding.hirsel", "FundingSettings", "place.sfu", "The SFU"),
-        ("core/programs/webrtc_sfu/signal_timing.hirsel", "TimingSettings", "place.sfu", "The SFU"),
-        ("core/programs/moq/settings.hirsel", "SessionSettings", "place.moq", "MoQ"),
-        ("core/programs/webrtc_sfu/peer_profile.hirsel", "SessionSettings", "place.sfu",
-         "The SFU"),
-        ("core/programs/webrtc_sfu/peer_repair.hirsel", "RepairSettings", "place.sfu",
-         "The SFU"),
-        ("core/programs/webrtc_sfu/router_profile.hirsel", "RoomSettings", "place.sfu",
-         "The SFU"),
-        (rtp, "Estimator", "place.rtp.bwe", "The estimator"),
-        (rtp, "Pacing", "place.rtp.pacer", "The pacer"),
-        (rtp, "Red", "place.rtp.red", "RED"),
-        (rtp, "Fec", "place.rtp.fec", "FEC"),
-        ("core/programs/webrtc_sfu/cascade/settings.hirsel", "LinkSettings",
-         "place.cascade", "The standalone cascade link"),
     ))
-
-
-def dtls_reference():
-    source = declaration("core/programs/dtls/admit.hirsel")
-    width = int(re.search(r"^const COOKIE_BUCKET_NS: u64 = (\d+)$", source, re.M)[1])
-    bucket = (
-        '\n<a id="host-dtls-cookie-bucket-ns"></a>\n\n## `host.dtls.cookie_bucket_ns`\n\n'
-        f'DTLS binds this `u64` constant at build time. Default {width:,} nanoseconds. '
-        'A zero width refuses the build. Cookie minting and verification use this divisor. '
-        'Place activation refuses with HandshakeDeadline if its handshake cannot fit within '
-        'the guaranteed lifetime of one fewer bucket than the configured age.\n'
-    )
-    return (bucket.encode() + record_reference("core/programs/dtls/admit.hirsel", "HostSettings", "host.dtls",
-                                                 "DTLS", "at listener creation") +
-            record_reference("core/programs/dtls/endpoint.hirsel", "TransportSettings", "place.dtls.transport",
-                               "DTLS", "at Place activation"))
-
-
-def replay_reference():
-    rows = []
-    for key, relative, owner, floor, rfc in (
-        ("place.dtls.replay_width", "core/programs/dtls/records.hirsel", "DTLS", 32, "RFC 6347 §4.1.2.6"),
-        ("srtp.replay_width", "core/programs/srtp/replay.hirsel", "SRTP", 64, "RFC 3711 §3.3.2"),
-    ):
-        source = declaration(relative)
-        width = int(re.search(r"^pub const REPLAY_WIDTH: u64 = (\d+)$", source, re.M)[1])
-        anchor = key.replace("_", "-").replace(".", "-")
-        rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
-                    f'{owner} binds this `u64` constant at build time. Default {width} receipts. '
-                    f'The build refuses widths below {floor} ({rfc}) or above the '
-                    '128-receipt inline representation. Authentication advances the window.\n')
-    return "".join(rows).encode()
 
 
 def client_host_reference():
@@ -387,20 +323,7 @@ def network_reference():
 
 
 def transport_references():
-    quic = "core/programs/quic/connection.hirsel"
     return b"".join(record_reference(*declaration) for declaration in (
-        (quic, "RetrySettings", "place.quic", "QUIC", "at endpoint creation"),
-        ("core/programs/quic/admission.hirsel", "CidSettings", "place.quic", "QUIC",
-         "at endpoint creation"),
-        ("core/programs/quic/admission.hirsel", "FlowSettings", "place.quic", "QUIC",
-         "when opening the listener or client connection"),
-        (quic, "AckSettings", "place.quic", "QUIC", "at endpoint creation"),
-        ("core/programs/quic/mtu.hirsel", "PathSettings", "place.quic", "QUIC",
-         "at endpoint creation"),
-        ("core/programs/turn/client.hirsel", "ClientSettings", "place.turn.client",
-         "TURN", "at client creation", {"refresh_margin": "place.turn.refresh_margin"}),
-        ("core/programs/turn/relay.hirsel", "RelaySettings", "place.turn", "TURN",
-         "at relay creation"),
         ("core/programs/fleet/links.hirsel", "TransportSettings", "host.fleet.transport", "Fleet",
          "when opening host links"),
         ("core/programs/fleet/live_move.hirsel", "BucketSettings", "fleet.bucket",
@@ -414,7 +337,7 @@ def transport_references():
 
 def operator_reference(compiler, runtime):
     return (generate(compiler, runtime) + store_reference() + store_tool_reference() + stack_reserve_reference()
-            + local_reference() + place_references() + dtls_reference() + replay_reference()
+            + local_reference() + place_references()
             + client_host_reference() + network_reference() + transport_references())
 
 

@@ -22,7 +22,9 @@ from measurement_artifacts import (
     phase_allocations,
 )
 from omap_bench import counter_command
+from pinned_workspace import realtime
 from store_tests import inputs
+import hcfg
 
 PROFILES = ("cm", "gcm128", "gcm256")
 OPERATIONS = (
@@ -62,8 +64,20 @@ def build(out, mode):
     compiler = ROOT / paths["root" + COMPILER_TARGET]
     cc = ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang"
 
-    document = inputs(ROOT, package="srtp")
-    srtp = document["packages"][-1]["package"]
+    # srtp binds the toolchain's replay and realtime's rtp: core's replay, then the pinned pair.
+    document = inputs(ROOT, package="replay")
+    core = document["core"]
+    for member in ("rtp", "srtp"):
+        directory = realtime(out, compiler) / member
+        manifest = hcfg.package(directory, compiler)
+        package = dict(name=manifest["name"], version=manifest["version"].split(".")[0])
+        document["packages"].append(dict(
+            package=package,
+            dependencies=[core] + [dict(name=dep["package"], version=str(dep["major"]))
+                                   for dep in manifest["dependencies"].values()],
+            sources=[dict(file=str(directory / file), modules=module.split("."), signatures=False)
+                     for file, module in manifest["sources"].items()]))
+    srtp = package
     document["packages"].append(
         dict(package=dict(name="srtp_cost", version="1"),
              dependencies=[document["core"], dict(name="std", version="1"), srtp], sources=[

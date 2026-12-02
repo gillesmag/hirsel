@@ -33,6 +33,7 @@ from measurement_artifacts import (
     phase_allocations,
 )
 from omap_bench import counter_command
+from pinned_workspace import realtime
 from std_native import library_sources
 
 RECORD_RUNTIME_TARGET = "//:hirsel-core-rt-record-archives"
@@ -57,9 +58,9 @@ def phase_linker(cc, out, flavor):
     return linker
 
 
-def program(directory, dependencies):
-    manifest = hcfg.package(directory)
-    return dict(package=dict(name=manifest["name"], version=str(manifest["version"].split(".")[0])),
+def program(directory, dependencies, compiler):
+    manifest = hcfg.package(directory, compiler)
+    return dict(package=dict(name=manifest["name"], version=manifest["version"].split(".")[0]),
                 dependencies=dependencies,
                 sources=[dict(file=str(directory / f), modules=m.split("/"), signatures=False)
                          for f, m in manifest["sources"].items()])
@@ -76,14 +77,16 @@ def build(out, counters_only=False):
     compiler = ROOT / paths["root" + COMPILER_TARGET]
     cc = ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang"
     core, std = dict(name="core", version="1"), dict(name="std", version="1")
-    stun, turn = dict(name="stun_ice", version="1"), dict(name="turn", version="1")
+    checkout = realtime(out, compiler)
+    stun = program(checkout / "stun_ice", [core, std], compiler)
+    turn = program(checkout / "turn", [core, std, stun["package"]], compiler)
     app = dict(name="turn_cost", version="1")
     document = dict(core=core, packages=[
         dict(package=core, dependencies=[], sources=library_sources(ROOT / "core/core", True)),
         dict(package=std, dependencies=[core], sources=library_sources(ROOT / "core/std", False)),
-        program(ROOT / "core/programs/stun_ice", [core, std]),
-        program(ROOT / "core/programs/turn", [core, std, stun]),
-        dict(package=app, dependencies=[core, std, stun, turn], sources=[
+        stun,
+        turn,
+        dict(package=app, dependencies=[core, std, stun["package"], turn["package"]], sources=[
             dict(file=str(HERE / "relay_packets.hirsel"), modules=["main"], signatures=False),
         ]),
     ])

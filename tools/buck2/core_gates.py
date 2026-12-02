@@ -107,7 +107,7 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
         data=archive_data, harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
     fleet_paths = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]
     fleet_paths.extend(f"core/programs/{name}/**/{file}" for name in
-                       ("fleet", "fleet_kernel", "compute", "lease_directory", "quic", "store", "runner")
+                       ("fleet", "fleet_kernel", "compute", "lease_directory", "store", "runner")
                        for file in ("*.hirsel", "hirsel.hcfg"))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-fleet-laws",
         installed_case="archive::installed_fleet_sim_matches_source",
@@ -134,7 +134,7 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
                                        "HIRSEL_LINK_KIT": "//tools/buck2/native-toolchain:kit",
                                        "HIRSEL_TOOLCHAIN_ARM": "//tools/buck2/native-toolchain:arm",
                                        "HIRSEL_TOOLCHAIN_QEMU": "//tools/buck2/native-toolchain:qemu"},
-                            data=Raw('glob(["core/core/**", "core/std/**", "docs/spec/**"]) + ["core/tools/case_progress.py", "docs/PRIMER.md"]')))
+                            data=Raw('glob(["core/core/**", "core/std/**", "docs/spec/**"]) + ["core/tools/case_progress.py", "core/programs/realtime_cohort/hirsel.hcfg", "docs/PRIMER.md"]')))
     # Every @test in core/std/tests, on the evaluator, Cranelift and LLVM in one run.
     out.append("\n" + call("hirsel_script_test", name="core-std-tests", script="core/tools/std_tests.py",
                             args=["buck-out/tmp/cargo-bin-exe/core-std-tests/hirsel"],
@@ -147,7 +147,7 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
                                 args=["buck-out/tmp/cargo-bin-exe/" + name + "/hirsel", engine],
                                 bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                                 files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
-                                data=Raw('glob(["core/core/**", "core/std/**", "core/programs/webtransport/**", "core/programs/quic/**"]) + ["core/tools/std_native.py", "core/tools/std_native_owners.json", "core/tools/std_contracts.py", "core/tools/contract_exec.py", "core/tools/case_progress.py", "tools/loopback_peer.py"]')))
+                                data=Raw('glob(["core/core/**", "core/std/**"]) + ["core/tools/std_native.py", "core/tools/std_native_owners.json", "core/tools/std_contracts.py", "core/tools/contract_exec.py", "core/tools/case_progress.py", "tools/loopback_peer.py"]')))
         # host: the files program's cases open a Dir, which needs the host's openat2.
         out.append("\n" + call("hirsel_script_test", name="core-m1-" + engine, script="core/tools/m1.py", host=True,
                                 args=["--backend", engine, "--compiler", "buck-out/tmp/cargo-bin-exe/core-m1-" + engine + "/hirsel"],

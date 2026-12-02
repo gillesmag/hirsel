@@ -219,9 +219,9 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
         path: quic.path_defaults(), reset_key: result.unwrap(secret.seal(take reset, "mac")),
         token_key: result.unwrap(secret.seal(take token, "kdf")), limits: policy.limits)
     let mut profiles: List[quic.ListenerProfile] = list.with_capacity(2)
-    list.push(mut profiles, quic.ListenerProfile(identity: identity_copy(id), transport: transport(
-        policy, Some(pins(members, local)))))
-    list.push(mut profiles, quic.ListenerProfile(identity: identity_copy(id),
+    list.push(mut profiles, quic.ListenerProfile(identity: Some(identity_copy(id)),
+        transport: transport(policy, Some(pins(members, local)))))
+    list.push(mut profiles, quic.ListenerProfile(identity: Some(identity_copy(id)),
         transport: compute_transport(compute_policy, Some(pins(members, local)))))
     let ep = quic.endpoint(random, take config, take profiles) ?=> |e| Transport(e)
     let local_host = fleet_kernel.health.LocalHost(node: local, incarnation, controller)

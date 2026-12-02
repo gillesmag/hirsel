@@ -21,8 +21,9 @@ The receive side is timed in process by batch.hirsel: one full 64-packet udp_rec
 1,100-byte datagrams through the endpoint, BATCH_ROUNDS times on CPU SENDER; the median,
 10th and 90th percentile are reported.
 
---tree builds the Hirsel programs from another checkout's core/programs/quic and
-bench/quic (a before arm) instead of this one.
+The quic package comes from the realtime commit core/programs/realtime_cohort pins, staged
+under OUT. --tree builds the Hirsel programs from another checkout's pinned quic and bench/quic
+(a before arm) instead of this one's.
 
 `build` builds both senders and the receiver. `measure` runs the pairs and the count; run it
 inside a shielded hold:
@@ -43,8 +44,8 @@ import hcfg
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-QUIC = ROOT / 'core/programs/quic'
 sys.path.insert(0, str(ROOT / 'core/tools'))
+from pinned_workspace import realtime  # noqa: E402
 from measurement_artifacts import (  # noqa: E402
     ALLOCATION_RUNTIME_TARGET, COMPILER_TARGET, PLATFORM, RUNTIME_TARGET, allocation_linker,
     phase_allocations,
@@ -60,8 +61,8 @@ GRANTS = ['--grant', 'Clock', '--grant', 'Random', '--grant', 'Stdout',
 TICK = os.sysconf('SC_CLK_TCK')
 
 
-def interop():
-    spec = importlib.util.spec_from_file_location('quic_interop', QUIC / 'interop.py')
+def interop(out):
+    spec = importlib.util.spec_from_file_location('quic_interop', out / 'realtime/quic/interop.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -75,14 +76,16 @@ def library(name, extra=()):
 
 
 def build_hirsel(out, tree):
-    quic_dir, bench = tree / 'core/programs/quic', tree / 'bench/quic'
+    bench = tree / 'bench/quic'
     paths = json.loads(subprocess.check_output([
         ROOT / '.buck2/bin/buck2', 'build', '-j4', '--target-platforms', '//tools/buck2:release',
         '--show-json-output', COMPILER_TARGET, RUNTIME_TARGET, ALLOCATION_RUNTIME_TARGET], cwd=ROOT))
     compiler = ROOT / paths['root' + COMPILER_TARGET]
+    quic_dir = realtime(out, compiler, cohort=tree / 'core/programs/realtime_cohort') / 'quic'
     cc = ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang'
-    core, std, quic = ({'name': n, 'version': '1'} for n in ('core', 'std', 'quic'))
-    manifest = hcfg.package(quic_dir)
+    manifest = hcfg.package(quic_dir, compiler)
+    core, std = ({'name': n, 'version': '1'} for n in ('core', 'std'))
+    quic = {'name': manifest['name'], 'version': manifest['version'].split('.')[0]}
     sources = dict(manifest['sources'])
 
     def write_inputs(name, program, extra):
@@ -184,7 +187,7 @@ def batch(out, rounds):
 
 
 def measure(out, nbytes, pairs):
-    cert = interop().certificate(out, 'receiver')
+    cert = interop(out).certificate(out, 'receiver')
     rows = {'hirsel': [], 'quinn': []}
     copies = []
     for _ in range(pairs):
