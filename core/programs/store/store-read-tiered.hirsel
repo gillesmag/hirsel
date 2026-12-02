@@ -134,38 +134,53 @@ fn retry_tiered_staged[R](take backend: pager.TieredPageBackend, packs: std.omap
         // The latch is read first: a latched attempt reruns however the
         // body ended, an isolated failure included.
         let state = pager.tiered_finish(take attempt)
-        match state.stopped {
-            Some(AttemptMiss(target)) => {
-                if root_grant.pin_bytes == 0 {
-                    return (Error(Missing("pin_bytes")), ResidentRead)
-                }
-                let sought = match state.seek {
-                    SeekKey(secondary) => view secondary,
-                    SeekUpper => option.unwrap(upper),
-                    SeekOperation => view key,
-                }
-                if let Error(problem) = object_writer.serve_tiered_miss_with(backend, packs,
-                    next_stamp, deadline, root, state, sought, direction, Some(arc.share(
-                    root_grant)), mut pins, mut pending) {
-                    return (Error(problem), ColdDemand(format.tiered_frame_id(target)))
-                }
-            },
-            Some(AttemptPinLimit(problem)) => return (Error(Full(Cache(problem))), ResidentRead),
-            Some(AttemptAllocation(problem)) => return (Error(Full(Allocation(problem))),
-                ResidentRead),
-            Some(AttemptFold(_)) => fail("store: a read attempt cannot wait for a fold"),
-            None => {
-                let cold: ReadDependence = if state.cold {
-                    ColdRead
-                } else {
-                    ResidentRead
-                }
-                return match take isolated {
-                    Ok(take observed) => (take observed, cold),
-                    Error(problem) => (Error(problem), cold),
-                }
+        match tiered_attempt_after(backend, packs, next_stamp, deadline, root_grant, root, key,
+            upper, direction, state, mut pins, mut pending) {
+            Rerun => (),
+            Stopped(take problem, take dependence) => return (Error(take problem), take dependence),
+            Settled(take cold) => return match take isolated {
+                Ok(take observed) => (take observed, take cold),
+                Error(problem) => (Error(problem), take cold),
             },
         }
+    }
+}
+
+// What a finished read attempt leaves its retry loop: pin the missed page
+// and rerun, stop with a failure, or release the body's result. Kept out of
+// retry_tiered_staged so its instances per result type share this code.
+type AttemptAfter = Rerun | Stopped(types.Failure, ReadDependence) | Settled(ReadDependence)
+
+fn tiered_attempt_after(backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
+    pages.TieredPagerPack], next_stamp: u64, deadline: u64, root_grant: Arc[
+    pager.TieredReaderGrant], root: pager.TieredPinRoot, key: Bytes, upper: Option[View[Bytes]],
+    direction: pager.TieredDirection, state: pager.TieredTouchSet, mut pins: pager.TieredPins,
+    mut pending: Option[(format.TieredTarget, types.Failure)]) -> AttemptAfter waits {
+    match state.stopped {
+        Some(AttemptMiss(target)) => {
+            if root_grant.pin_bytes == 0 {
+                return Stopped(Missing("pin_bytes"), ResidentRead)
+            }
+            let sought = match state.seek {
+                SeekKey(secondary) => view secondary,
+                SeekUpper => option.unwrap(upper),
+                SeekOperation => view key,
+            }
+            if let Error(problem) = object_writer.serve_tiered_miss_with(backend, packs, next_stamp,
+                deadline, root, state, sought, direction, Some(arc.share(root_grant)), mut pins,
+                mut pending) {
+                return Stopped(problem, ColdDemand(format.tiered_frame_id(target)))
+            }
+            Rerun
+        },
+        Some(AttemptPinLimit(problem)) => Stopped(Full(Cache(problem)), ResidentRead),
+        Some(AttemptAllocation(problem)) => Stopped(Full(Allocation(problem)), ResidentRead),
+        Some(AttemptFold(_)) => fail("store: a read attempt cannot wait for a fold"),
+        None => Settled(if state.cold {
+            ColdRead
+        } else {
+            ResidentRead
+        }),
     }
 }
 

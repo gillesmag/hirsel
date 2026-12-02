@@ -90,26 +90,43 @@ pub fn directory_witness(w: DirectoryWitness) -> Result[(), types.Failure] waits
 pub fn decide_cold[R](evidence: ColdWitness, packs: std.omap.OMap[u64, pages.TieredPagerPack],
     frame: Option[format.TieredFrameId], take staged: Result[R, types.Failure]) -> Result[R,
     types.Failure] waits {
+    let replaced = match staged {
+        Error(problem) => cold_verdict(evidence, packs, frame, Some(problem))?,
+        Ok(_) => cold_verdict(evidence, packs, frame, None)?,
+    }
+    if let Some(take fault) = take replaced {
+        return Error(take fault)
+    }
+    take staged
+}
+
+// decide_cold's witness for a staged result whose failure, if any, is
+// `problem`: an error the witness raises, Some(fault) to report in place of
+// the staged result, or None to release it. Kept apart from decide_cold so
+// its instances per result type share this code.
+fn cold_verdict(evidence: ColdWitness, packs: std.omap.OMap[u64, pages.TieredPagerPack],
+    frame: Option[format.TieredFrameId], problem: Option[View[types.Failure]]) -> Result[Option[
+    types.Failure], types.Failure] waits {
     if let HolderCapture(token, c, floor, probe) = view evidence {
         check_holder_lease(token, c, floor)?
         if let Some(edge) = frame {
-            if let Error(problem) = view staged {
+            if let Some(failed) = problem {
                 if let Some(pack) = std.omap.get(packs, edge.pack) {
-                    if let Some(take absent) = pager.holder_frame_fault(problem, pack.object,
+                    if let Some(take absent) = pager.holder_frame_fault(failed, pack.object,
                         edge.offset) {
                         let observed = probe_holder(probe)
                         check_holder_lease(token, c, floor)?
                         observed?
-                        return Error(take absent)
+                        return Ok(Some(take absent))
                     }
                 }
             }
         }
-        return take staged
+        return Ok(None)
     }
     if let BucketCapture(shared, reference, requests) = view evidence {
-        let missing = match staged {
-            Error(HistoryMissing(..)) => true,
+        let missing = match problem {
+            Some(HistoryMissing(..)) => true,
             _ => false,
         }
         let refreshed: Result[(), types.Failure] = if missing {
@@ -125,26 +142,23 @@ pub fn decide_cold[R](evidence: ColdWitness, packs: std.omap.OMap[u64, pages.Tie
             return Error(Reclaimed(current.floor))
         }
         refreshed?
-        if let Error(HistoryMissing(file, None)) = view staged {
+        if let Some(HistoryMissing(file, None)) = problem {
             if let Some(edge) = frame {
-                return Error(format.disk_fault(file, edge.offset, Absent))
+                return Ok(Some(format.disk_fault(file, edge.offset, Absent)))
             }
         }
-        return take staged
+        return Ok(None)
     }
     let DirectoryCapture(w) = view evidence else {
         fail("unknown Cold witness")
     }
-    let absent = match staged {
-        Error(Corrupt(types.FaultRep(file: file, offset: at, why: Dangling(_)))) => missing_pack(
+    let absent = match problem {
+        Some(Corrupt(types.FaultRep(file: file, offset: at, why: Dangling(_)))) => missing_pack(
             w.directory, packs, file, at)?,
         _ => None,
     }
     directory_witness(w)?
-    if let Some(take fault) = take absent {
-        return Error(take fault)
-    }
-    take staged
+    Ok(take absent)
 }
 
 fn missing_pack(d: Dir, packs: std.omap.OMap[u64, pages.TieredPagerPack], file: String, at: u64) ->
