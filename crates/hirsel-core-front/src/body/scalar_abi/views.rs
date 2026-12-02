@@ -262,6 +262,15 @@ pub(super) fn scalar_views(module: &Module, body: &mut Body, aliases: &mut Vec<V
             }
         }
     }
+    for term in &body.terminators {
+        if let Terminator::Raise { cause, .. } = term {
+            for address in cause.addresses() {
+                if let Some(value) = of_address[address.index()] {
+                    escape(value);
+                }
+            }
+        }
+    }
     let old = std::mem::take(&mut body.insts);
     let anchors = std::mem::take(&mut body.inst_anchors);
     for (i, t) in body.values.iter_mut().enumerate() {

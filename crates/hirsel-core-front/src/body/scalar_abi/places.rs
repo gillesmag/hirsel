@@ -281,6 +281,15 @@ pub(super) fn promote(
             }
         }
     }
+    for term in &body.terminators {
+        if let Terminator::Raise { cause, .. } = term {
+            for address in cause.addresses() {
+                if let Some(slot) = cells[address.index()] {
+                    escaped[slot.index()] = true;
+                }
+            }
+        }
+    }
     let mut counts = vec![0; body.slots.len()];
     let mut reads = vec![0; body.slots.len()];
     let mut written = vec![None; body.slots.len()];
