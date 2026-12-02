@@ -481,6 +481,7 @@ unsafe fn spawn(
         }
     }
     live.recorder = Some(recorder);
+    cell.set_panic_stream(generation, &live);
     fresh.generation = generation;
     fresh.live = Some(live);
     drop(fresh);

@@ -23,6 +23,7 @@ pub(crate) mod helper;
 pub(crate) mod managed;
 mod observations;
 mod pace;
+mod panic_trace;
 pub use pace::Cell;
 pub(crate) mod helper_replay;
 mod reader;
@@ -134,14 +135,6 @@ enum Sink {
     Provider(ProviderFile),
     Writer(std::sync::Arc<writer::Stream>),
     Closed,
-}
-impl Sink {
-    fn close(&mut self) -> Result<(), IoError> {
-        match std::mem::replace(self, Sink::Closed) {
-            Sink::Provider(mut f) => f.close(),
-            Sink::Writer(_) | Sink::Closed => Ok(()),
-        }
-    }
 }
 
 struct Recorder {
@@ -283,6 +276,7 @@ fn cell() -> &'static Cell {
             accepted: BTreeMap::new(),
             delivering: BTreeMap::new(),
         }),
+        panic_stream: Mutex::new(None),
         pace: Cell::new_pace(),
         delivering: std::sync::atomic::AtomicUsize::new(0),
         provider: Provider {
@@ -843,6 +837,7 @@ impl Tape {
             drop(s);
             stop_static(b"TapeSlots");
         };
+        cell.set_panic_stream(generation, &live);
         (s.generation, s.live) = (generation, Some(live));
         drop(s);
         Ok((

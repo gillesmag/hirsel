@@ -68,15 +68,17 @@ impl ChildSupervisor {
         }
         match objects.claim_image(launch) {
             Some(Ok(image))
-                if image.recording
-                    && matches!(launch.mode, Mode::Serving(..))
-                    && launch.recording.is_none() =>
+                if matches!(launch.mode, Mode::Serving(..))
+                    && image.recording != launch.recording.is_some() =>
             {
                 objects.release_claim(&child);
                 let assembly = ContentHash(launch.assembly.as_slice().try_into().unwrap());
-                StartCheck::Refused(Refusal::Image(format!(
-                    "assembly {assembly}: a recording image serves only while recording"
-                )))
+                let why = if image.recording {
+                    "a recording image serves only while recording"
+                } else {
+                    "serving capture requires a recording image"
+                };
+                StartCheck::Refused(Refusal::Image(format!("assembly {assembly}: {why}")))
             }
             None => StartCheck::Refused(Refusal::Held),
             Some(Err(why)) => StartCheck::Refused(Refusal::Image(why)),

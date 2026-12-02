@@ -87,51 +87,7 @@ pub(in crate::tape) fn check_launch_replay() {
                 len: a.len(),
             })
             .collect();
-        let input = OsConfig {
-            root_limit: 1 << 20,
-            args: args.as_ptr(),
-            args_len: args.len(),
-            directories: ptr::null(),
-            directories_len: 0,
-            grant_mask: 0,
-            stdout_fd: output.as_raw_fd(),
-            stderr_fd: stderr.as_raw_fd(),
-            parameters: ptr::null(),
-            parameters_len: 0,
-            net_rules: ptr::null(),
-            net_rules_len: 0,
-            directory_ops: std::ptr::null(),
-            process_ops: std::ptr::null(),
-            socket_activation: std::ptr::null(),
-            secret_grants: core::ptr::null(),
-            secret_grants_len: 0,
-            env_patterns: hirsel_rt_kernel::process::View {
-                data: std::ptr::null(),
-                len: 0,
-            },
-            secret_ops: std::ptr::null(),
-            env_ops: std::ptr::null(),
-            exec_bindings: std::ptr::null(),
-            exec_bindings_len: 0,
-            exec_ops: std::ptr::null(),
-            cred_grants: std::ptr::null(),
-            cred_grants_len: 0,
-            revision: &[7; 32],
-            place: 0,
-            compiler_ops: std::ptr::null(),
-            stdin_secret_ops: std::ptr::null(),
-            cred_ops: std::ptr::null(),
-            loaders: std::ptr::null(),
-            places_ops: std::ptr::null(),
-            place_ops: std::ptr::null(),
-            workers: 0,
-            foreign_pins: std::ptr::null(),
-            foreign_pins_len: 0,
-            target: View {
-                data: target.as_ptr(),
-                len: target.len(),
-            },
-        };
+        let input = config(&args, target, output.as_raw_fd(), stderr.as_raw_fd());
         // SAFETY: all startup tables and names remain pinned until the run ends.
         let status = unsafe {
             run_taped(
@@ -174,3 +130,54 @@ pub(in crate::tape) fn check_launch_replay() {
     );
     assert_eq!(std::fs::read(root.join("describe")).unwrap(), b"describe\n");
 }
+
+fn config(args: &[View], target: &[u8], stdout: i32, stderr: i32) -> OsConfig {
+    OsConfig {
+        root_limit: 1 << 20,
+        args: args.as_ptr(),
+        args_len: args.len(),
+        directories: ptr::null(),
+        directories_len: 0,
+        grant_mask: 0,
+        stdout_fd: stdout,
+        stderr_fd: stderr,
+        parameters: ptr::null(),
+        parameters_len: 0,
+        net_rules: ptr::null(),
+        net_rules_len: 0,
+        directory_ops: std::ptr::null(),
+        process_ops: std::ptr::null(),
+        socket_activation: std::ptr::null(),
+        secret_grants: core::ptr::null(),
+        secret_grants_len: 0,
+        env_patterns: hirsel_rt_kernel::process::View {
+            data: std::ptr::null(),
+            len: 0,
+        },
+        secret_ops: std::ptr::null(),
+        env_ops: std::ptr::null(),
+        exec_bindings: std::ptr::null(),
+        exec_bindings_len: 0,
+        exec_ops: std::ptr::null(),
+        cred_grants: std::ptr::null(),
+        cred_grants_len: 0,
+        revision: &[7; 32],
+        place: 0,
+        compiler_ops: std::ptr::null(),
+        stdin_secret_ops: std::ptr::null(),
+        cred_ops: std::ptr::null(),
+        loaders: std::ptr::null(),
+        places_ops: std::ptr::null(),
+        place_ops: std::ptr::null(),
+        workers: 0,
+        foreign_pins: std::ptr::null(),
+        foreign_pins_len: 0,
+        target: View {
+            data: target.as_ptr(),
+            len: target.len(),
+        },
+    }
+}
+
+#[path = "panic_trace_tests.rs"]
+mod panic_trace;

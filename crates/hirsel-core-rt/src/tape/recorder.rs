@@ -4,6 +4,15 @@
 use super::*;
 use hirsel_rt_kernel::recording::{C_WORKER_NS, TAPE_COUNTS};
 
+impl Sink {
+    pub(super) fn close(&mut self) -> Result<(), IoError> {
+        match std::mem::replace(self, Sink::Closed) {
+            Sink::Provider(mut f) => f.close(),
+            Sink::Writer(_) | Sink::Closed => Ok(()),
+        }
+    }
+}
+
 impl Recorder {
     /// Keep period-two CHOOSE runs in a REPEAT. Seals fall between frames,
     /// including between a frame and its DATA continuations. Frames encode
@@ -42,7 +51,7 @@ impl Recorder {
                 left = left.saturating_sub(PAYLOAD_CHUNK);
                 self.frames += 1;
                 if self.full() {
-                    let _ = self.close(0);
+                    let _ = self.close_at(0, self.encoder.position() - 1);
                     if self.truncated || self.failed.is_some() {
                         return Ok(());
                     }
@@ -104,12 +113,16 @@ impl Recorder {
     }
 
     pub(super) fn close(&mut self, flags: u8) -> Result<(), IoError> {
+        self.close_at(flags, self.encoder.position())
+    }
+
+    /// The replay position counts a carrier only after its last DATA chunk.
+    fn close_at(&mut self, flags: u8, complete: u64) -> Result<(), IoError> {
         if self.truncated || self.failed.is_some() {
             return Ok(());
         }
         self.flush_repeat();
         self.chooses = [None, None];
-        let block_frames = self.frames as u64;
         self.frames = 0;
         let seq = self.seq;
         self.seq += 1;
@@ -129,7 +142,7 @@ impl Recorder {
             }
             Sink::Writer(stream) => {
                 let b = std::mem::replace(&mut self.buffer, Self::fresh(Vec::new()));
-                if !writer::push(stream, b, block_frames, seq == 0) {
+                if !writer::push(stream, b, complete, seq, flags == format::END) {
                     self.truncated = true;
                     self.buffer = Vec::new();
                     let mut marker = Self::fresh(Vec::new());
@@ -153,7 +166,7 @@ impl Recorder {
         match r {
             Ok(()) => {
                 if matches!(self.sink, Sink::Provider(_)) {
-                    self.written_frames += block_frames;
+                    self.written_frames = complete;
                 }
                 Ok(())
             }

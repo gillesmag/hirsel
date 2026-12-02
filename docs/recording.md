@@ -263,8 +263,10 @@ A recording is written as the run goes and never synced. When its storage fails,
 recording ends at its last complete frame and the run goes on unchanged. After the run
 ends, the launcher writes `record: truncated at N: REASON` to its own standard error,
 never to a stream the program holds, and leaves the run's exit status as the program set
-it. A crash or a kill also leaves the recording ending at its last complete frame, with no
-report.
+it. A native runtime panic can add a truncation marker after the last queued block of its
+recording stream. Once the writer has written the marker, the panic log includes
+`record: panic on tape ID at N in UNIT`. N is the first missing replay frame in that unit.
+A kill can leave only the blocks already written.
 
 A replay of a truncated recording replays its prefix and ends with the verdict `Truncated`
 at the first missing position.

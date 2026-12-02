@@ -181,8 +181,11 @@ fn recording_image_requires_capture_to_serve() {
     let state = work.join("state");
     fs::create_dir(&state).unwrap();
     let image = script(work, "recording", "touch child-started", true);
+    let ordinary = script(work, "ordinary", "touch child-started", true);
     let mut launcher = Launcher::new(&state, Lifecycle::Leader, || {
-        Ok(TestImages { paths: vec![image] })
+        Ok(TestImages {
+            paths: vec![image, ordinary],
+        })
     })
     .unwrap();
     let group = grp("capture-required");
@@ -197,12 +200,32 @@ fn recording_image_requires_capture_to_serve() {
     assert_eq!(
         launcher.take_events(),
         [Event::Refused(
-            serving_child(group, 1),
+            serving_child(group.clone(), 1),
             Refusal::Image(format!(
                 "assembly {}: a recording image serves only while recording",
                 "00".repeat(32),
             ))
         )],
+    );
+    let Request::Start(mut captured) =
+        start_req(group.clone(), 1, work, Mode::Serving(2, serve(1, None)))
+    else {
+        unreachable!()
+    };
+    captured.recording = Some(super::session::Recording {
+        id: vec![1; 16],
+        destination: work.join("one.tape").to_str().unwrap().into(),
+    });
+    let assembly = hirsel_core_ids::hex::encode(&captured.assembly);
+    launcher.handle(Request::Start(captured));
+    assert_eq!(
+        launcher.take_events(),
+        [Event::Refused(
+            serving_child(group, 2),
+            Refusal::Image(format!(
+                "assembly {assembly}: serving capture requires a recording image"
+            ))
+        )]
     );
     assert!(!work.join("child-started").exists());
 }

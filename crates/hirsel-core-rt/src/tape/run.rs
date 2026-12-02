@@ -743,6 +743,7 @@ unsafe fn run_recording<const UNITS: bool>(
         };
         #[cfg(feature = "prof")]
         let _profile = hirsel_rt_kernel::prof::Run::start();
+        super::panic_trace::install();
         super::writer::start();
         // Each helper unit's recorder writes its own stream of this file.
         let status = on_pool(UNITS, input, &|input| {

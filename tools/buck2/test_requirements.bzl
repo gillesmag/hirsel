@@ -181,6 +181,7 @@ OPENAT2_TEST_CASES = {
         "provider_tests::rename_follows_each_sentence_of_core_md",
         "provider_s0_tests::s0_os_callbacks_by_identity_match_the_pointer_calls",
         "exec_slots_tests::exec_starts_a_child_while_the_program_holds_more_than_open_max_descriptors",
+        "tape::run::tests::panic_trace::recorded_panic_names_the_replay_truncation",
         "tape::tests::sync::every_s1_kind_recorded_on_the_os_replays_with_no_host",
         "tape::tests::filesystem_observations_survive_removing_the_recorded_directory",
         "host::host::linux::file_tests::device_reader_reports_support_and_reads_unaligned_eof",

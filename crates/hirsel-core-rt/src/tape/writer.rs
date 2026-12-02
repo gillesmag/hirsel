@@ -25,6 +25,7 @@
 use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use super::IoError;
@@ -59,6 +60,7 @@ pub(crate) struct Stream {
     path: Vec<u64>,
     /// Frames in this stream's queued blocks, and in its written blocks.
     queued: AtomicU64,
+    next_seq: AtomicU64,
     written: AtomicU64,
     cut: AtomicBool,
 }
@@ -78,6 +80,7 @@ impl Stream {
             file,
             path,
             queued: AtomicU64::new(0),
+            next_seq: AtomicU64::new(0),
             written: AtomicU64::new(0),
             cut: AtomicBool::new(false),
         })
@@ -139,6 +142,7 @@ struct Block {
     stream: Arc<Stream>,
     bytes: Vec<u8>,
     frames: u64,
+    committed: Option<SyncSender<()>>,
 }
 
 #[derive(Default)]
@@ -173,20 +177,24 @@ pub(crate) fn spare() -> Vec<u8> {
 /// is truncated there, and the caller queues its marker with `mark`. A
 /// stream's first block (its header) is always queued, so even a stream cut
 /// at once reads back as truncated rather than as a damaged file.
-pub(crate) fn push(stream: &Arc<Stream>, block: Vec<u8>, frames: u64, first: bool) -> bool {
+pub(crate) fn push(stream: &Arc<Stream>, block: Vec<u8>, frames: u64, seq: u64, end: bool) -> bool {
     let q = lock(&QUEUE);
-    if !first && q.bytes + block.len() > bound() {
+    if seq != 0 && q.bytes + block.len() > bound() {
         drop(q);
         stream.cut(stream.queued.load(Relaxed), Cut::Queue);
         return false;
     }
-    stream.queued.fetch_add(frames, Relaxed);
+    stream.queued.store(frames, Relaxed);
+    stream
+        .next_seq
+        .store(if end { 0 } else { seq + 1 }, Relaxed);
     enqueue(
         q,
         Block {
             stream: stream.clone(),
             bytes: block,
             frames,
+            committed: None,
         },
     );
     true
@@ -199,9 +207,34 @@ pub(crate) fn mark(stream: &Arc<Stream>, marker: Vec<u8>) {
         Block {
             stream: stream.clone(),
             bytes: marker,
-            frames: 0,
+            frames: stream.queued.load(Relaxed),
+            committed: None,
         },
     );
+}
+
+/// The first missing logical frame once the writer has persisted the cut.
+pub(super) fn panic_position(stream: &Arc<Stream>, id: &[u8; 16], number: u32) -> Option<u64> {
+    // The panic can interrupt the recorder while it owns the writer queue.
+    let q = QUEUE.try_lock().ok()?;
+    let seq = stream.next_seq.load(Relaxed);
+    if seq == 0 || stream.cut.swap(true, Relaxed) {
+        return None;
+    }
+    let frames = stream.queued.load(Relaxed);
+    let marker = super::format::stream_block(id, super::format::TRUNCATED, number, seq, &[]);
+    let (committed, receipt) = sync_channel(1);
+    enqueue(
+        q,
+        Block {
+            stream: stream.clone(),
+            bytes: marker,
+            frames,
+            committed: Some(committed),
+        },
+    );
+    receipt.recv().ok()?;
+    Some(frames + 1)
 }
 
 /// Start the writer thread, once. A recording launch calls it on the host
@@ -296,7 +329,10 @@ fn write_run(batch: &mut VecDeque<Block>) -> usize {
         },
     };
     for block in &run[..written] {
-        block.stream.written.fetch_add(block.frames, Relaxed);
+        block.stream.written.store(block.frames, Relaxed);
+        if let Some(receipt) = &block.committed {
+            let _ = receipt.send(());
+        }
     }
     if let Some(error) = *failed {
         for block in &run[written..] {

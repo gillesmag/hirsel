@@ -83,6 +83,7 @@ impl Live {
 /// generation, so a handle from its earlier tape stays ended.
 pub struct Cell {
     pub(super) state: Mutex<State>,
+    pub(super) panic_stream: Mutex<Option<panic_trace::Stream>>,
     /// The tape's `Pace` since the state's last unlock.
     pub(super) pace: AtomicU64,
     /// Number of entries currently in `state.delivering`. Zero lets `deliver`
