@@ -122,7 +122,7 @@ pub(super) fn run_with_output(
         (None, context) => {
             let resolved = Target::resolve(context).and_then(|target| {
                 let authority = target.authority()?;
-                let (name, incarnation) = selection(&target, Some(written))?
+                let (name, incarnation) = selection(Some(written))?
                     .map(|(name, incarnation)| (name.to_owned(), incarnation))
                     .unwrap_or_default();
                 Ok((Host::Context(target, authority), name, incarnation))
@@ -140,10 +140,10 @@ pub(super) fn run_with_output(
         argv,
         |pin, body| match host.ask(&Ask::Desk(name.clone(), incarnation, pin, body)) {
             Ok(Answer::Desk(group, answered, reply)) => {
-                if let Host::Context(target, _) = &host
-                    && let Err(failure) = target.check_group(&group)
+                if group.name != name
+                    || incarnation.is_some_and(|expected| group.incarnation != expected)
                 {
-                    return Err(Stop(format!("refused: {failure}"), 1));
+                    return Err(Stop("refused: the answer names another group".into(), 1));
                 }
                 Ok((answered, reply))
             }

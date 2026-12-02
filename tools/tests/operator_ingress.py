@@ -67,6 +67,11 @@ def tape_capture(name, duration_ms, incarnation=None):
     return u32(25) + field(name) + selection + u64(duration_ms)
 
 
+def registration_for(name, store):
+    return (field(name) + field(b"tenant") + field(b"/app") + b"\x01"
+            + field(b"127.0.0.1:0") + field(store) + u32(0) * 6 + field(b""))
+
+
 def tape_refusals(state, offered, pin):
     cases = (
         (tape_capture(b"", 60_000), 7),  # Invalid group selection
@@ -90,8 +95,7 @@ def refused_source(state, offered, pin, key, case, submission):
     files = b"".join(field(path) + field(digest) + u64(7) for path in (b"a", b"b"))
     manifest = field(b"pkg") + u32(0) * 3 + u32(2) + files
     source = u32(2) + field(manifest)
-    registration = (field(name) + field(b"tenant") + field(b"/app") + b"\x01"
-                    + field(b"127.0.0.1:0") + field(b"/" + name) + u32(0) * 6)
+    registration = registration_for(name, b"/" + name)
     with local(state) as owner:
         subject = ask(owner, pin(u32(12) + field(name)))
         assert subject[:4] == u32(10)
@@ -140,7 +144,9 @@ def session(host, state, operator, control, ingress):
     args = ["ctl", "launcher.sock", "4", "1000", "operator.sock",
             "600000", "1000", "4194304", "1048576", "4096", "16777216", "1", "300", "60",
             "60000", "1000", "64", "64", "64", "4096", "4096", "1", "10",
-            "1048576", "60000", "-", "1", "1048576", "00" * 32, str(os.geteuid()), "-"]
+            "1048576", "60000", "-", "1", "1048576", "00" * 32, str(os.geteuid()), "-",
+            "1048576", "65536", "268435456", "536870912", "262144", "1048576",
+            str(state), f"{os.uname().machine}-unknown-linux-gnu"]
     env = dict(os.environ, HIRSEL_OPERATOR_LISTEN=f"{os.getpid()}:3:{os.geteuid()}")
     with subprocess.Popen([host, *args], cwd=state, env=env, pass_fds=(3,)) as child:
         with control.accept()[0] as ctl:
@@ -180,8 +186,7 @@ def law(host, state, operator, control, ingress):
             # receipt must survive disconnection, replay, and a change of principal.
             subject = ask(uid, pin(u32(12) + field(b"box")))
             assert subject[:4] == u32(10)
-            registration = (field(b"box") + field(b"tenant") + field(b"/app") + b"\x01"
-                            + field(b"127.0.0.1:0") + field(b"/store") + u32(0) * 6)
+            registration = registration_for(b"box", b"/store")
             request_id = bytes(range(16))
             request = pin(u32(7) + field(request_id) + registration + u32(1)
                           + field(b"R" * 32) + u32(0) * 2 + subject[4:] + b"\x01")

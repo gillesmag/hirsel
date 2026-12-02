@@ -11,6 +11,7 @@ pub type AdmissionSettings {
 
 pub type Host {
     control_listen: Option[String],
+    operator_listen: Option[String],
     admission: Option[AdmissionSettings],
     max_places: Option[u64],
     idle_ms: Option[u64],

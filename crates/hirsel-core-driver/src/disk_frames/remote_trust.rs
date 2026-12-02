@@ -43,7 +43,7 @@ fn write_remote_config(
     std::fs::write(
         dir.join("config.hcfg"),
         format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{}], trusted_checkers: [{}], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))",
+            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{}], trusted_checkers: [{}], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))",
             list(trusted),
             list(checkers),
         ),
@@ -264,7 +264,7 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
         let signer = signer.map_or_else(|| "None".into(), |p| format!("Some({p:?})"));
         let config = hirsel_pkg::user_config::decode(
             format!(
-                "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576))))))"
+                "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576))))))"
             )
             .as_bytes(),
         )

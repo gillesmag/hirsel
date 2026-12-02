@@ -18,14 +18,9 @@ fn proposal_roots_and_app_edits() {
         ["app", "ffi_laws"]
     );
     let private = user_v1::Config::read(CONFIG, limits).unwrap();
-    assert_eq!(private.default_context.as_deref(), Some("lab"));
-    assert!(matches!(
-        private.contexts[0].1,
-        user_v1::Context::Host {
-            principal: user_v1::Principal::Uid(1001),
-            ..
-        }
-    ));
+    assert!(private.routes.is_empty());
+    let retired = br#"user_v1.Config(contexts: [("lab", Host(state: "/srv/host", catalog_id: "00000000000000000000000000000001", principal: Uid(1001)))], default_context: Some("lab"), routes: [])"#;
+    assert!(user_v1::Config::read(retired, limits).is_err());
     let stack = pkg_v1::Stack::read(STACK, limits).unwrap();
     let (name, member) = &stack.members[0];
     assert_eq!(name, "orders");
@@ -121,7 +116,7 @@ fn launch_settings_law() {
             ", settings: Some(RemoteSettings(record_bytes: Some(1), blob_bytes: Some(1), work_bytes: Some(1)))",
         ] {
             let doc = format!(
-                r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "https://cache", trusted: [], trusted_checkers: [], {key}: 1{replacement})))"#
+                r#"user_v1.Config(routes: [], cache: Some(Remote(url: "https://cache", trusted: [], trusted_checkers: [], {key}: 1{replacement})))"#
             );
             let error = user_v1::Config::read(doc.as_bytes(), Limits::default()).unwrap_err();
             assert_eq!(error.outcome, hirsel_data::Outcome::Invalid);

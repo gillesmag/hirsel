@@ -28,6 +28,7 @@ mod laws;
 mod lifecycle;
 mod link;
 pub(crate) mod objects;
+mod operator_remote;
 pub(crate) mod pack_host;
 mod places;
 mod ready;
@@ -253,6 +254,7 @@ pub(crate) struct Launcher<I> {
     pub(super) bootstrap: Option<bootstrap::Bootstrap>,
     /// The Telemetry Unit, when `host.telemetry` assigns an endpoint.
     telemetry: Option<telemetry::Unit>,
+    remote_operator: Option<operator_remote::Remote>,
     _lock: File,
 }
 
@@ -365,6 +367,7 @@ impl<I: Images> Launcher<I> {
             link: link::Link::new(None, state.to_path_buf()),
             bootstrap: None,
             telemetry: None,
+            remote_operator: None,
             _lock: lock,
         })
     }
@@ -845,6 +848,12 @@ impl<I: Images> Launcher<I> {
             .map_or(PeerPolicy::Any, |b| PeerPolicy::Only(b.pid()));
         if self.session.accept_if_ready(&self.poll, events, policy) {
             self.objects.unfence();
+            if let Some(remote) = &mut self.remote_operator {
+                remote.session(self.bootstrap.as_ref().and_then(bootstrap::Bootstrap::pid));
+            }
+        }
+        if let Some(remote) = &self.remote_operator {
+            self.session.extend(remote.offers(events));
         }
         self.pump();
         self.notes();
@@ -866,6 +875,9 @@ impl<I: Images> Launcher<I> {
             self.pump();
         }
         if self.session.flush() {
+            if let Some(remote) = &mut self.remote_operator {
+                remote.session(None);
+            }
             // The session is lost: the children keep running, the fence ends without
             // removing anything, and the next host learns the rest from Hello.
             self.objects.unfence();

@@ -451,3 +451,48 @@ fn deployment_rejects_operator_documents_and_creation_switch() {
         );
     }
 }
+
+#[test]
+fn operator_login_takes_one_host_and_one_code() {
+    let accepts = |args: &[&str]| parse(args.iter().map(|arg| arg.to_string())).is_ok();
+    assert!(accepts(&[
+        "login",
+        "example.org:4433",
+        "--code",
+        "3-741852"
+    ]));
+    assert!(accepts(&[
+        "host",
+        "run",
+        "--set",
+        "host.operator_listen=127.0.0.1:4433"
+    ]));
+    assert!(accepts(&[
+        "launcher",
+        "--set",
+        "host.operator_listen=127.0.0.1:4433"
+    ]));
+    assert!(!accepts(&[
+        "login",
+        "example.org:4433",
+        "--code",
+        "a",
+        "--code",
+        "b"
+    ]));
+    assert!(!accepts(&[
+        "login",
+        "example.org:4433",
+        "second",
+        "--code",
+        "a"
+    ]));
+    assert!(!accepts(&[
+        "login",
+        "example.org:4433",
+        "--state",
+        "dir",
+        "--code",
+        "a"
+    ]));
+}

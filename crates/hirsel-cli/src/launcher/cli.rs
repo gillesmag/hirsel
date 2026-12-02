@@ -117,6 +117,17 @@ pub(crate) fn run(
     } else {
         None
     };
+    let remote_operator = settings::merge(
+        settings::OPERATOR_LISTEN,
+        settings.take(settings::OPERATOR_LISTEN),
+        file.as_mut().and_then(|host| host.operator_listen.take()),
+    )?
+    .map(|address| address.parse::<std::net::SocketAddr>())
+    .transpose()
+    .map_err(|_| format!("{} expects IP:PORT", settings::OPERATOR_LISTEN))?;
+    if remote_operator.is_some() && !production {
+        return Err(format!("{} requires --operator-listen", settings::OPERATOR_LISTEN).into());
+    }
     settings.finish()?;
     let state = private_dir(state_arg)?;
     // A host with an edge KEK runs `certs@1` from this installation's helper, on a Store
@@ -145,6 +156,9 @@ pub(crate) fn run(
         }
         _ => None,
     };
+    let bounds = production
+        .then(|| crate::operator_cli::bounds::to_wire(&envelope, policy, &state))
+        .transpose()?;
     let mut admission = None;
     let mut launcher = Launcher::new_with(
         &state,
@@ -186,8 +200,16 @@ pub(crate) fn run(
     launcher.supervisor.bucket = bucket;
     launcher.admit_with(admission.expect("opened with the stores"))?;
     launcher.listen(bind_control(&control)?)?;
+    if let Some(addr) = remote_operator {
+        launcher.remote_operator = Some(super::operator_remote::Remote::start(
+            &launcher.poll,
+            addr,
+            &state,
+        )?);
+    }
     let mut embedded = None;
     if let Some((operator, program, max_places, idle_ms)) = bootstrap_spec {
+        let bounds = bounds.expect("platform host has operator bounds");
         // The host's argv names both sockets relative to its working directory, STATE.
         let name = control
             .file_name()
@@ -252,6 +274,18 @@ pub(crate) fn run(
                 .as_ref()
                 .map_or_else(|| "-".into(), |bucket| bucket.preview()),
         ));
+        args.extend(
+            [
+                bounds.recipe_bytes,
+                bounds.closure_objects,
+                bounds.object_bytes,
+                bounds.decoded_bytes,
+                bounds.members,
+                bounds.edges,
+            ]
+            .map(|n| OsString::from(n.to_string())),
+        );
+        args.extend([OsString::from(bounds.state), OsString::from(bounds.target)]);
         if fleet_listen.is_some() {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {

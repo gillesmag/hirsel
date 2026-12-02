@@ -28,10 +28,9 @@ def pin_host(state, path):
             if tag != 9:
                 raise ValueError("expected catalog identity")
     authority = f"{hi:016x}{lo:016x}"
-    path.write_text(
-        f'user_v1.Config(default_context: Some("job"), contexts: [("job", '
-        f'Host(state: {json.dumps(str(state))}, catalog_id: "{authority}", '
-        f'principal: Uid({os.geteuid()})))], routes: [])\n')
+    path.write_text(json.dumps({"active": "job", "entries": {"job": {
+        "kind": "local", "state": str(state), "authority": authority,
+    }}}) + "\n")
     os.chmod(path, 0o600)
     return authority
 

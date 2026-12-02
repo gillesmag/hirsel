@@ -145,6 +145,20 @@ pub fn begin_parts(input: BeginInput) -> (Input, bool) {
 // decision shows, or a refusal.
 pub type Verdict: codec + send = Approve(places.Fates) | Refuse
 
+pub type Bounds: codec + cross {
+    recipe_bytes: u64,
+    closure_objects: u64,
+    object_bytes: u64,
+    decoded_bytes: u64,
+    members: u64,
+    edges: u64,
+    source_bytes: u64,
+    manifest_bytes: u64,
+    reply_bytes: u64,
+    state: String,
+    target: String
+}
+
 pub type CatalogStore: codec + send {
     hi: u64,
     lo: u64
@@ -319,6 +333,7 @@ pub type Ask: codec + send =
     | SetOperatorKeyAsk(Bytes, bool)
     | FenceGenesisAsk(u64, u64, u64, u64, Bytes)
     | CatalogAttestationAsk
+    | BoundsAsk
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -747,6 +762,7 @@ pub type Answer: codec + send =
     | OperatorKeyAnswer(Bytes, bool)
     | CatalogAttestationAnswer(Bytes)
     | FenceReceiptAnswer(Bytes)
+    | BoundsAnswer(Bounds)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

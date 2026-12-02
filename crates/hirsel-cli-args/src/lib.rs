@@ -286,6 +286,8 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "manifest show", "manifest show PATH", "Print a release manifest.";
         Simple(NoOption), One: HELP;
+    "login", "login HOST --code CODE | login STATE --local", "Pair with a host or select its local operator socket.";
+        Login(LoginOption), One: HELP, PairCode as Once, LocalOperator as Once;
     "secret", "secret <init|status|set|rotate|recover|edge-key|recovery-public|encrypt>", "Manage host-sealed secrets.";
         Simple(NoOption), Namespace: HELP;
     "secret init", "secret init --recovery-recipient HEX [--state DIR | --context NAME]", "Create a machine-sealed root and escrow it to the operator.";
@@ -310,6 +312,8 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "host run", "host run [--settings FILE] [--set KEY=VALUE]", "Run the installed system service with its activated sockets.";
         Host(HostOption), None: Setting as Repeatable, SettingsFile as Once, HELP;
+    "host pair", "host pair [--context NAME]", "Mint a single-use pairing code on the local host.";
+        HostPair(HostPairOption), None: HELP, Context as Once;
     "host ready", "host ready", "Wait for the system service's catalog and Fleet controller.";
         Simple(NoOption), None: HELP;
     "host adopt", "host adopt @RESTORE.json --as hirsel.hcfg [--assembly HEX] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";

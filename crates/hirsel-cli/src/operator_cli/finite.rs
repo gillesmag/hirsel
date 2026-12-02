@@ -425,7 +425,6 @@ fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Re
             Answer::Error(class, detail) => return Err(Failure::authority(class, detail)),
             _ => return Err(Failure::damaged("host did not return the requested row")),
         };
-        target.check_group(&group)?;
         envelope.target["group"] = json!(group.name);
         envelope.target["incarnation"] = json!(group.incarnation.to_string());
         let effect = match &phase {

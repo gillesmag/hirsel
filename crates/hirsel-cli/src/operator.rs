@@ -268,14 +268,22 @@ pub(crate) fn connect(state: &Path) -> io::Result<Connection> {
         ));
     }
     let (_, policy) = crate::launcher::admit::read_envelope(state)?;
-    Ok(Connection {
-        reply_bytes: policy.reply_bytes,
-        stream,
-        observer: None,
-    })
+    Ok(Connection::stream(stream, policy.reply_bytes))
 }
 
 impl Connection {
+    pub(crate) fn stream(stream: UnixStream, reply_bytes: u64) -> Self {
+        Self {
+            stream,
+            reply_bytes,
+            observer: None,
+        }
+    }
+
+    pub(crate) fn limit_replies(&mut self, bytes: u64) {
+        self.reply_bytes = bytes;
+    }
+
     pub(crate) fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             reply_bytes: self.reply_bytes,

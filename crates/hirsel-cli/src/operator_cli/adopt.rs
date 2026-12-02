@@ -136,10 +136,12 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         .ok_or_else(|| Failure::input("receipt", "expected @RESTORE.json"))?;
     let proof = read(Path::new(path), assembly)?;
     let target = Target::resolve(context.as_deref())?;
+    let authority = target.authority()?;
+    let bounds = target.bounds(authority, wait.as_ref().map(|w| w.observer))?;
     let declaration = config::group(
         Path::new(&spec),
-        target.name(),
-        target.state()?,
+        None,
+        Path::new(&bounds.state),
         &assignments,
     )?;
     let mut reg = declaration.registration;
@@ -156,8 +158,7 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         super::grant(&mut grants, &line).map_err(|e| Failure::input("grants", e))?
     }
     let approvals = super::approvals(grants);
-    let authority = target.authority()?;
-    let selection = super::observe::selection(&target, Some(&reg.name))?;
+    let selection = super::observe::selection(Some(&reg.name))?;
     let id = super::request_id(request).map_err(|e| Failure::input("request-id", e))?;
     let loc = Location::new(authority, &id)?;
     let subject = if let Some(r) = loc.read()? {

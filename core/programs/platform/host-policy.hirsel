@@ -9,6 +9,7 @@ pub opaque type Policy: cross {
     source_bytes: u64,
     manifest_bytes: u64,
     reply_bytes: u64,
+    operator_bounds: Option[operator.Bounds],
     workload_page: u64,
     event_retention: u64,
     event_page: u64,
@@ -123,9 +124,9 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         cutover_pause_ms: cutover_pause_ms, backoff_first_ns: backoff_first * 1000000000,
         backoff_max_ns: max * 1000000000, healthy_reset_ns: healthy_reset * 1000000000,
         source_bytes: source_bytes, manifest_bytes: manifest_bytes, reply_bytes: reply_bytes,
-        workload_page, event_retention, event_page, interval_ns: interval * 1000000000,
-        place_key_bytes, place_seed_bytes, place_publish_cpu_seconds, place_publish_memory_bytes,
-        place_publish_wall_ms, place_publish_slots, place_image_bytes,
+        operator_bounds: None, workload_page, event_retention, event_page, interval_ns: interval *
+        1000000000, place_key_bytes, place_seed_bytes, place_publish_cpu_seconds,
+        place_publish_memory_bytes, place_publish_wall_ms, place_publish_slots, place_image_bytes,
         certs: match input.edge_keks {
         Some(n) => n != 0,
         None => false,

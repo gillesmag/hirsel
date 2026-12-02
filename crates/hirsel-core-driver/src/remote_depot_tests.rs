@@ -7,7 +7,7 @@ fn sealed_bearer_binding_refuses_the_depot_session() {
     for field in ["read_auth", "write_auth"] {
         let config = hirsel_pkg::user_config::decode(
             format!(
-                r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(
+                r#"user_v1.Config(routes: [], cache: Some(Remote(
                     url: "https://cache.invalid", trusted: ["{}"], trusted_checkers: [],
                     {field}: Some(Bearer(Sealed("depot-token"))),
                     settings: Some(RemoteSettings(record_bytes: Some(4096),

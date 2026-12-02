@@ -451,7 +451,7 @@ fn built_in_root_cli_and_editor_agree() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let doc = root.join("tools").join("operator.hcfg");
-    let text = "user_v1.Config(contexts: [], routes: [], bogus: true)\n";
+    let text = "user_v1.Config(routes: [], bogus: true)\n";
     write(&doc, text);
     let report = data_check(&root, &doc, &[], 1);
     let mut client = Client::start(&driver(), &root, &root.join("cache"));
@@ -466,24 +466,24 @@ fn built_in_root_cli_and_editor_agree() {
         &[("data.unknown_field", span(text, "bogus", 0, false))],
     );
 
-    let on_contexts = json!({"textDocument": {"uri": file_uri(&doc)}, "position": position(text, text.find("contexts").unwrap() + 2)});
-    client.request(2, "textDocument/hover", on_contexts.clone());
+    let on_routes = json!({"textDocument": {"uri": file_uri(&doc)}, "position": position(text, text.find("routes").unwrap() + 2)});
+    client.request(2, "textDocument/hover", on_routes.clone());
     let hover = client.response(2);
     assert!(
         hover["result"]["contents"]["value"]
             .as_str()
             .unwrap()
-            .ends_with("Named operator contexts for selecting a host and principal."),
+            .ends_with("Registry routes for matching package name prefixes."),
         "{hover}"
     );
-    client.request(3, "textDocument/definition", on_contexts);
+    client.request(3, "textDocument/definition", on_routes);
     let target = client.response(3);
     let location = &target["result"][0];
     let path = super::super::documents::file_path(location["uri"].as_str().unwrap()).unwrap();
     let shipped = fs::read_to_string(&path).unwrap();
     // The field's own name, not the word in its doc comment.
-    let start = shipped.find("contexts:").unwrap();
-    let end = start + "contexts".len();
+    let start = shipped.find("routes:").unwrap();
+    let end = start + "routes".len();
     assert_eq!(
         location["range"],
         json!({"start": position(&shipped, start), "end": position(&shipped, end)}),

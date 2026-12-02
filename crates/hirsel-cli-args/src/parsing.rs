@@ -118,7 +118,9 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                 }
                 // Consumers fold last-value options in order, which also validates
                 // overridden values and preserves precedence across related flags.
-                request.typed.push((value.clone(), words));
+                if name != "login" {
+                    request.typed.push((value.clone(), words));
+                }
                 request.options.push(value);
             } else if request.positional.is_none()
                 && !matches!(self.positionals, Positionals::None | Positionals::Namespace)

@@ -227,7 +227,6 @@ impl Exchange<'_> {
                     }
                 }
                 Answer::State(id, principal, g, input, phase) if id == self.d => {
-                    self.target.check_group(&g)?;
                     env.target["group"] = json!(g.name);
                     env.target["incarnation"] = json!(g.incarnation.to_string());
                     env.operation["evidence"] = json!("authority_catalog");

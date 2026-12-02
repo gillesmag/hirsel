@@ -15,6 +15,7 @@ use crate::{
 use hirsel_core_ids::hex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::path::Path;
 
 pub(super) fn submit(
     inputs: Inputs,
@@ -26,7 +27,7 @@ pub(super) fn submit(
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
     let authority = target.authority()?;
-    let state = target.state()?;
+    let bounds = target.bounds(authority, wait.map(|w| w.observer))?;
     let mut children = Vec::new();
     let mut roots = Vec::new();
     let mut desired = None;
@@ -34,7 +35,7 @@ pub(super) fn submit(
     let mut prepared_roots = Vec::new();
     for name in declaration.members() {
         let group = declaration
-            .group(name, state)
+            .group(name, Path::new(&bounds.state))
             .map_err(|why| Failure::input("manifest", why))?;
         let job = group.job;
         if !job && first_root.is_none() {
@@ -52,7 +53,7 @@ pub(super) fn submit(
         let mut inputs = inputs.clone();
         inputs.member = Some(name.into());
         let prepared = inputs.prepare(
-            state,
+            &bounds,
             prior.as_ref().map(|r| r.input_digest.as_str()),
             group,
         )?;

@@ -16,6 +16,8 @@ flags! {
     SetupCatalog ["--catalog"] "DIR" => "Read signed release statements from this directory instead of the network.";
     SettingsFile ["--settings"] "FILE" => "Read the host settings for this command from a typed settings file.";
     Setting ["--set"] "KEY=VALUE" => "Set a qualified launch setting. See hirsel settings describe.";
+    PairCode ["--code"] "CODE" => "Use the single-use code issued by hirsel host pair.";
+    LocalOperator ["--local"] => "Select the host state directory on this machine.";
     Plan ["--plan"] => "Stop at a reviewable plan before activating the release.";
     DeleteStore ["--delete-store"] => "Delete the retired group's store directory once the group has drained.";
     Approve ["--approve"] "FILE" => "Write an approval for the saved plan to a new file and submit it.";

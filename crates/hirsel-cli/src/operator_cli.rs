@@ -1,8 +1,7 @@
-//! The operator's commands (launch.md "Starting the host" and "The operator socket"):
-//! `hirsel host run` runs the launcher with the installed platform host, `hirsel op decide` and
-//! `hirsel deploy` drive one exchange each on `STATE/operator.sock`, and `hirsel tape replay
-//! --state` resolves a recording's pin through the host or, with no host, the offline pin
-//! reader.
+//! The operator's commands (launch.md "Starting the host" and "The operator socket").
+//! Deploy and decisions use the selected login context over Unix or QUIC.
+//! `hirsel tape replay --state` resolves a recording's pin on the host or from its
+//! retained local records.
 use crate::launcher::session::{Attempt, Group};
 use crate::operator::{self, Answer, Ask, Class, Pause, Phase, Report};
 use hirsel_cli_args::{CompilerOption, HostOption, LauncherOption, Request};
@@ -20,15 +19,18 @@ use std::time::Duration;
 pub(crate) mod adopt;
 pub(crate) mod archive;
 mod archive_decision;
+pub(crate) mod bounds;
 mod bucket;
 pub(crate) mod config;
-mod context;
+pub(crate) mod context;
 
 pub(crate) fn secret_state(selected: Option<&str>) -> Result<PathBuf, finite::Failure> {
     Ok(context::Target::resolve(selected)?.state()?.to_owned())
 }
 mod decision;
+pub(crate) mod pairing;
 mod saved_plan;
+pub(crate) mod transport;
 pub(crate) use saved_plan::inspect;
 #[path = "tape_desk.rs"]
 pub(crate) mod desk;
@@ -171,20 +173,14 @@ struct Upload {
 }
 
 impl Upload {
-    fn open(root: Option<&str>, store: Option<PathBuf>, state: &Path) -> Result<Self, Error> {
+    fn open(
+        root: Option<&str>,
+        store: Option<PathBuf>,
+        bounds: &operator::Bounds,
+    ) -> Result<Self, Error> {
         let root = parse_root(root.ok_or("expected a recipe hash")?)?;
         let store = CodeStore::new(store.ok_or("requires --code-store DIR")?);
-        let limits = match crate::launcher::admit::read_envelope(state) {
-            Ok((limits, _)) => limits,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(NoHost(format!(
-                    "no host has published admission bounds in {}",
-                    state.display()
-                ))
-                .into());
-            }
-            Err(error) => return Err(error.into()),
-        };
+        let limits = bounds.admission()?;
         let recipe = hirsel_core_driver::code_admission::read_stored_recipe(
             &store,
             root,
@@ -211,19 +207,6 @@ fn request_id(text: Option<String>) -> Result<Vec<u8>, Error> {
         }
     }
 }
-
-/// No host listens on the state directory's operator socket; the same request may succeed
-/// once one does.
-#[derive(Debug)]
-struct NoHost(String);
-
-impl std::fmt::Display for NoHost {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for NoHost {}
 
 fn class_name(class: Class) -> &'static str {
     match class {

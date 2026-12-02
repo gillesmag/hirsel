@@ -72,6 +72,10 @@ fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: 
     }
 }
 
+pub fn set_operator_bounds(mut h: Host, take bounds: operator.Bounds) {
+    h.policy.operator_bounds = Some(take bounds)
+}
+
 // One frame from operator connection `conn` (launch.md "The operator socket"). Answers
 // go out through `answers`; a malformed or out-of-phase frame ends only this exchange.
 pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, now: Now) -> List[
@@ -117,6 +121,13 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
         PlacementAsk(command) => forward_placement(mut h, conn, command),
         SetOperatorKeyAsk(key, enabled) => {
             let reply = set_operator_key(mut h, key, enabled)
+            say(mut h, conn, take reply, true)
+        },
+        BoundsAsk => {
+            let reply: operator.Answer = match view h.policy.operator_bounds {
+                Some(bounds) => BoundsAnswer(clone(bounds)),
+                None => ErrorAnswer(BusyClass, "operator bounds are unavailable"),
+            }
             say(mut h, conn, take reply, true)
         },
         IdentifyAsk => say(mut h, conn, CatalogAnswer(catalog.hi, catalog.lo), false),

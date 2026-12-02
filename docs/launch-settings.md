@@ -582,6 +582,12 @@ Accepts a boolean and defaults to false. Binds when building an executable from 
 
 The UDP address of the local Fleet controller. Defaults to `127.0.0.1:7443`.
 
+<a id="host-operator-listen"></a>
+
+## `host.operator_listen`
+
+Accepts an `IP:PORT` at launcher startup and has no default. With an operator socket, the launcher binds QUIC on UDP and pairing on TCP at this address.
+
 <a id="host-fleet-listen"></a>
 
 ## `host.fleet.listen`

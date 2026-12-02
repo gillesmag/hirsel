@@ -6,7 +6,7 @@ pub(crate) fn route(prefix: &str, authority: &str, preview: bool, legal: u8) -> 
 }
 
 pub(super) fn routes(rows: &str) -> String {
-    format!("user_v1.Config(contexts: [], routes: [{rows}])")
+    format!("user_v1.Config(routes: [{rows}])")
 }
 
 pub(super) fn route_row(prefix: &str, authority: &str, preview: bool, legal: u8) -> String {
@@ -76,8 +76,8 @@ pub(super) fn route_checks() {
     let text = routes(&rows);
     let client = |fields: &str| {
         text.replace(
-            "contexts:",
-            &format!("host:Some(ClientHost(registry:Some(RegistryClient({fields})))), contexts:"),
+            "routes:",
+            &format!("host:Some(ClientHost(registry:Some(RegistryClient({fields})))), routes:"),
         )
     };
     for (key, value) in [

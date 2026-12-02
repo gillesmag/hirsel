@@ -13,14 +13,13 @@ fn operator_state() -> (tempfile::TempDir, PathBuf, PathBuf) {
         Default::default(),
     )
     .unwrap();
-    let pin = base.join("job-context.hcfg");
+    let pin = base.join("contexts.json");
     std::fs::write(
         &pin,
-        format!(
-            "user_v1.Config(contexts: [(\"job\", Host(state: {:?}, catalog_id: \"00000000000000000000000000000001\", principal: Uid({})))], default_context: Some(\"job\"), routes: [])",
-            state,
-            crate::operator::operator_uid()
-        ),
+        serde_json::json!({"active":"job","entries":{"job":{
+            "kind":"local","state":state,"authority":"00000000000000000000000000000001",
+        }}})
+        .to_string(),
     )
     .unwrap();
     std::fs::set_permissions(&pin, std::fs::Permissions::from_mode(0o600)).unwrap();

@@ -146,7 +146,7 @@ pub(super) fn submission(
     positional: Option<&str>,
     code: Option<PathBuf>,
     lines: Vec<String>,
-    state: &Path,
+    bounds: &crate::operator::Bounds,
     saved_digest: Option<&str>,
 ) -> Result<(Input, Option<Upload>, Option<Source>, Approvals), Error> {
     let mut grants = hirsel_pkg::package_dir::Grants::default();
@@ -154,7 +154,7 @@ pub(super) fn submission(
         for line in &lines {
             grant(&mut grants, line)?;
         }
-        let upload = Upload::open(positional, code, state)?;
+        let upload = Upload::open(positional, code, bounds)?;
         let input = Input::Attested(upload.root.0.to_vec(), upload.recipe.encode());
         return Ok((input, Some(upload), None, approvals(grants)));
     };
@@ -172,8 +172,7 @@ pub(super) fn submission(
         let frame = crate::operator::MAX_FRAME as u64;
         (frame, frame)
     } else {
-        let (_, policy) = crate::launcher::admit::read_envelope(state)?;
-        (policy.source_bytes, policy.manifest_bytes)
+        (bounds.source_bytes, bounds.manifest_bytes)
     };
     let (source, manifest) = Source::read(
         &dir,

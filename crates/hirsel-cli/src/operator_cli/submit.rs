@@ -9,7 +9,7 @@ use super::{
     wait::Wait,
 };
 use crate::{
-    launcher::session::{Group, Wire},
+    launcher::session::Wire,
     operator::{Answer, Ask, Input, Registration},
 };
 use hirsel_cli_args::{DeployOption as O, Request};
@@ -24,19 +24,23 @@ pub(super) struct Prepared {
     pub approvals: Approvals,
 }
 impl Inputs {
-    pub fn open(&self, state: &Path, saved_digest: Option<&str>) -> Result<Prepared, Failure> {
+    pub fn open(
+        &self,
+        bounds: &crate::operator::Bounds,
+        saved_digest: Option<&str>,
+    ) -> Result<Prepared, Failure> {
         let declaration = config::group(
             &self.manifest,
             self.member.as_deref(),
-            state,
+            Path::new(&bounds.state),
             &self.settings,
         )?;
-        self.prepare(state, saved_digest, declaration)
+        self.prepare(bounds, saved_digest, declaration)
     }
 
     pub(super) fn prepare(
         &self,
-        state: &Path,
+        bounds: &crate::operator::Bounds,
         saved_digest: Option<&str>,
         declaration: config::GroupPlan,
     ) -> Result<Prepared, Failure> {
@@ -82,7 +86,7 @@ impl Inputs {
             operand,
             code,
             declaration.approvals,
-            state,
+            bounds,
             saved_digest,
         )
         .map_err(|e| Failure::input("input", e))?;
@@ -99,7 +103,7 @@ impl Inputs {
         }
         if let Some(u) = &upload {
             use hirsel_core_ir::release_recipe::GrantKind;
-            if u.recipe.launch.target != hirsel_core_driver::host::HOST_TARGET.triple() {
+            if u.recipe.launch.target != bounds.target {
                 return Err(Failure::input(
                     "target",
                     "attested recipe cannot run on the selected host",
@@ -249,7 +253,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     }
     let target = Target::resolve(context.as_deref())?;
     if declaration.is_stack() && rollback.is_none() {
-        if name.is_some() || target.name().is_some() {
+        if name.is_some() {
             return Err(Failure::input(
                 "group",
                 "a stack deployment requires a whole-host context and includes every root",
@@ -257,8 +261,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         }
         return super::stack::submit(inputs, declaration, &target, &d, plan, wait.as_ref(), env);
     }
-    inputs.member =
-        super::observe::selection(&target, name.as_deref())?.map(|(name, _)| name.to_owned());
+    inputs.member = super::observe::selection(name.as_deref())?.map(|(name, _)| name.to_owned());
     let authority = target.authority()?;
     let loc = Location::new(authority, &d)?;
     let prior = loc.read()?;
@@ -273,7 +276,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     }
     let mut historical_subject = None;
     if let Some(activation) = rollback {
-        let (selected, incarnation) = super::observe::selection(&target, name.as_deref())?
+        let (selected, incarnation) = super::observe::selection(name.as_deref())?
             .ok_or_else(|| Failure::input("group", "select a group"))?;
         if let Some(row) = &prior {
             inputs.recipe = row.inputs.recipe.clone();
@@ -327,19 +330,19 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         (None, [name]) => name,
         _ => return Err(Failure::input("group", "select a root")),
     };
-    let state = target.state()?;
+    let bounds = target.bounds(authority, wait.as_ref().map(|w| w.observer))?;
     let group = declaration
-        .group(single, state)
+        .group(single, Path::new(&bounds.state))
         .map_err(|why| Failure::input("manifest", why))?;
     let prepared = inputs.prepare(
-        state,
+        &bounds,
         prior.as_ref().map(|r| r.input_digest.as_str()),
         group,
     )?;
     let selected = name
         .as_deref()
         .or(Some(prepared.registration.name.as_str()));
-    let (name, incarnation) = super::observe::selection(&target, selected)?
+    let (name, incarnation) = super::observe::selection(selected)?
         .ok_or_else(|| Failure::input("group", "select a group"))?;
     if prepared.registration.name != name {
         return Err(Failure::input(
@@ -367,10 +370,6 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             "target does not match the requested group or expected absence",
         ));
     }
-    target.check_group(&Group {
-        name: subject.name.clone(),
-        incarnation: subject.generation,
-    })?;
     let ask = save_intent(
         &loc,
         &d,

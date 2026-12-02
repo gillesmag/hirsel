@@ -1,8 +1,5 @@
 pub type Config {
     host: Option[ClientHost],
-    /// Named operator contexts for selecting a host and principal.
-    contexts: Map[String, Context],
-    default_context: Option[String],
     /// Registry routes for matching package name prefixes.
     routes: List[Route],
     /// Settings for the remote artifact cache.
@@ -11,11 +8,6 @@ pub type Config {
     store_capacity_bytes: Option[u64],
     foreign: Option[ForeignSettings],
 }
-
-pub type Context = Host(state: String, catalog_id: String, principal: Principal, group: Option[
-    String], incarnation: Option[u64])
-
-pub type Principal = Uid(u32) | Key(String)
 
 pub type Remote {
     url: String,

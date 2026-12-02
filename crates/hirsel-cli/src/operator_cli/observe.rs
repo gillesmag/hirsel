@@ -13,11 +13,8 @@ use hirsel_core_ids::{ContentHash, hex};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 
-pub(super) fn selection<'a>(
-    target: &'a Target,
-    written: Option<&'a str>,
-) -> Result<Option<(&'a str, Option<u64>)>, Failure> {
-    let Some(written) = written.or_else(|| target.name()) else {
+pub(super) fn selection(written: Option<&str>) -> Result<Option<(&str, Option<u64>)>, Failure> {
+    let Some(written) = written else {
         return Ok(None);
     };
     let (name, incarnation) = match written.split_once('@') {
@@ -30,20 +27,10 @@ pub(super) fn selection<'a>(
         ),
         None => (written, None),
     };
-    if name.is_empty() || target.name().is_some_and(|fixed| fixed != name) {
-        return Err(Failure::input(
-            "group",
-            "group contradicts the selected context",
-        ));
+    if name.is_empty() {
+        return Err(Failure::input("group", "expected NAME[@INCARNATION]"));
     }
-    let pinned = target.incarnation()?;
-    if pinned.zip(incarnation).is_some_and(|(a, b)| a != b) {
-        return Err(Failure::input(
-            "group",
-            "incarnation contradicts the selected context",
-        ));
-    }
-    Ok(Some((name, incarnation.or(pinned))))
+    Ok(Some((name, incarnation)))
 }
 
 fn answer(
@@ -205,7 +192,7 @@ fn observe(
     let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
     env.target = serde_json::to_value(&target).unwrap();
-    let group = selection(&target, group.as_deref())?;
+    let group = selection(group.as_deref())?;
     if env.command == "ps" && group.is_none() {
         return match answer(&target, authority, &Ask::Workloads(after), None)? {
             Answer::Workloads(rows, next) => {
@@ -231,7 +218,6 @@ fn observe(
     else {
         return Err(Failure::damaged("expected workload observation"));
     };
-    target.check_group(&row.group)?;
     if row.group.name != name || incarnation.is_some_and(|i| i != row.group.incarnation) {
         return Err(Failure::damaged("the observation names another group"));
     }
@@ -491,12 +477,11 @@ fn logs(
 pub(crate) fn live_snapshot(written: Option<&str>) -> Result<(Group, Vec<u8>), Failure> {
     let target = Target::resolve(None)?;
     let authority = target.authority()?;
-    let (name, incarnation) = selection(&target, written)?
+    let (name, incarnation) = selection(written)?
         .ok_or_else(|| Failure::input("against", "name the group: live:GROUP"))?;
     match answer(&target, authority, &Ask::Snapshot(name.into()), None)? {
         Answer::Snapshot(group, bytes) => {
-            target.check_group(&group)?;
-            if incarnation.is_some_and(|wanted| wanted != group.incarnation) {
+            if group.name != name || incarnation.is_some_and(|wanted| wanted != group.incarnation) {
                 return Err(Failure::input(
                     "against",
                     format!(

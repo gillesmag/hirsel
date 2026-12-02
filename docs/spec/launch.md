@@ -1773,11 +1773,36 @@ frames to the host and forwards all Answer frames back as they arrive, including
 unsolicited progress, parts and the terminal answer. Transport loss closes the
 relay and detaches the exchange. No operator frame supplies the principal.
 
-Pairing uses a separate PAKE endpoint. After PAKE confirmation the launcher offers
-the verified client key with `pairing = true`. The host consumes the slot, commits
-and syncs enrollment, sends one framed `OperatorKeyAnswer(key, true)` or Error and
-closes. Only a successful acknowledgment permits the launcher to confirm enrollment
-to the client. Tenants receive none of the control, handoff or operator sockets.
+#### Operator pairing
+
+`host.operator_listen` binds QUIC on UDP and pairing on TCP at the
+same address and port. TLS uses RFC 7250 raw public keys with canonical
+RFC 8410 Ed25519 SPKI. The client verifies the pinned key and TLS verifies
+possession on both sides. The catalog checks enrollment separately.
+
+The local pairing socket accepts the operator UID and returns a code with a
+random 128-bit slot and an eight-digit secret. The host holds up to 32 unused
+codes in memory. A code expires after 120 seconds. Claiming its slot consumes
+it before the host shares any PAKE output. Restart forgets all outstanding
+codes. A new login can use a new code with the same workstation key.
+
+Pairing uses the asymmetric `spake2` Edwards25519 exchange. Frames have a
+u32 little-endian length and one fixed-size body. The client sends the slot,
+its 33-byte SPAKE2 share and its 32-byte Ed25519 key. The host sends its
+33-byte share, 32-byte Ed25519 key and 16-byte little-endian catalog StoreId.
+Both sides reject SPAKE2 points outside the prime-order subgroup and the
+identity point. They derive role-specific confirmation tags with HMAC-SHA-256
+under the SPAKE2 output. The MAC input is `hirsel-operator-pair/1`, one ASCII
+role byte (`C` or `H`), followed by both hello bodies in order. A failure
+returns a frame containing the single byte zero or closes the exchange.
+
+After verifying the client's confirmation, the launcher offers the client key
+with `pairing = true`. The host consumes the slot, commits and syncs enrollment,
+sends one framed `OperatorKeyAnswer(key, true)` or Error and closes. Only a
+successful acknowledgment permits the launcher to send the host confirmation.
+The client validates it before writing the context. If delivery fails after
+commit, the laptop can pair again with the same key. Tenants receive none of
+the control, handoff, pairing or operator sockets.
 
 #### The Fleet link listener
 
@@ -1913,10 +1938,18 @@ The service owns `S=/var/lib/hirsel` with mode 0700. Run local operator commands
 as the `hirsel` service user. Repeating `hirsel up` preserves the state, identity and
 running service. A conflicting unit file or occupied public port refuses installation.
 
-The clients below connect to `S/operator.sock` only after checking that S is owned by their
-own UID with no group or other permission. Each prints `request <D hex>` on stderr before it
-sends anything, generating D unless `--request-id HEX` names it, so a client lost at any point
-can be run again with the same D and reads the recorded outcome. A terminal outcome prints
+Set `operator_listen: Some("IP:PORT")` in `/etc/hirsel/host.hcfg` to enable
+pairing over TCP and operator exchanges over QUIC. The listener is off by default.
+
+The client uses the active login context or the one named by `--context`.
+The remote client reads the host's limits with pinned `BoundsAsk` (tag 36).
+`BoundsAnswer` (tag 27) gives the recipe, closure, object, decode, member, edge,
+source, manifest and reply limits, followed by the host state directory and native target.
+The launcher passes these values to its catalog process at startup. The client uses
+the state directory to lower default deployment bindings and checks an attested recipe's
+target against the host. It generates D unless `--request-id HEX`
+names it, saves the request locally and prints its ID before submission. A
+client can reconnect with the same D and read the recorded outcome. A terminal outcome prints
 one JSON object on stdout: the request, group, incarnation, phase and, when installed, the
 activation, assembly and report.
 

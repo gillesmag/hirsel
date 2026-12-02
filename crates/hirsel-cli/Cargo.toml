@@ -33,6 +33,10 @@ hirsel-data = { path = "../hirsel-data" }
 hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-compiler = { path = "../hirsel-compiler" }
 bytes = "1"
+curve25519-dalek = { version = "=5.0.0", default-features = false }
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+spake2 = { version = "=0.5.0-pre.0", features = ["getrandom"] }
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 ring = "=0.17.14"
 hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-core-net = { path = "../hirsel-core-net" }

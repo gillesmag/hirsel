@@ -313,10 +313,7 @@ fn apply(
     let target = Target::resolve(context.as_deref())?;
     let loc = Location::new(authority, &id)?;
     let input = match target.query(authority, &Ask::Status(id.into()), wait.as_ref())? {
-        Answer::State(d, _, g, input, _) if d == id => {
-            target.check_group(&g)?;
-            input
-        }
+        Answer::State(d, _, _, input, _) if d == id => input,
         Answer::Error(c, v) => return Err(Failure::authority(c, v)),
         _ => return Err(Failure::damaged("expected the requested row")),
     };
@@ -333,9 +330,10 @@ fn apply(
         && matches!(input, Input::Attested(..) | Input::Source(_))
     {
         if let Some(receipt) = loc.read()? {
-            let p = receipt
-                .inputs
-                .open(target.state()?, Some(&receipt.input_digest))?;
+            let p = receipt.inputs.open(
+                &target.bounds(authority, wait.as_ref().map(|w| w.observer))?,
+                Some(&receipt.input_digest),
+            )?;
             if digest(&p.input) != hex::encode(&plan.input_digest)
                 || receipt.intent_digest != hex::encode(&plan.intent_digest)
             {

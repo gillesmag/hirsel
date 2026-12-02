@@ -33,8 +33,7 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     }
     let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
-    let Some((group, Some(incarnation))) = super::observe::selection(&target, name.as_deref())?
-    else {
+    let Some((group, Some(incarnation))) = super::observe::selection(name.as_deref())? else {
         return Err(Failure::input(
             "group",
             "select NAME@INCARNATION or a context pinned to an incarnation",

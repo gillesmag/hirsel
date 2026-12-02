@@ -323,27 +323,27 @@ identifies the first submitter as `{"uid":1001}` or `{"key":"<64 hex digits>"}`.
 An authorized operator reading or replaying the same request on another transport
 sees that same attribution.
 
-An absolute job file selects the host named by its `default_context`.
-A named context looks up the name in the workstation's
-`$XDG_CONFIG_HOME/hirsel/config.hcfg` (fallback `~/.config/hirsel/config.hcfg`).
-Both files use the same schema. A job pin can select a group and incarnation.
+Set `host.operator_listen` to `IP:PORT` in the host settings and
+its usual host options. On the host, `hirsel login STATE --local` checks the
+owner, permissions and peer UID of the local operator socket and records the
+catalog identity. `hirsel host pair --context local` prints one short-lived
+pairing code. On the workstation, `hirsel login HOST:PORT --code CODE`
+authenticates both participants and saves the host address, Ed25519 pin and
+catalog identity after the catalog enrolls the workstation's key.
 
-```hcfg
-user_v1.Config(
-    contexts: [("ci", Host(state: "/srv/hirsel/private", catalog_id: "c01d3dedc01d3dedc01d3dedc01d3ded",
-        principal: Uid(1001), group: Some("orders"), incarnation: Some(17)))],
-    default_context: Some("ci"),
-    routes: [],
-)
-```
+Login saves contexts and the active name in the private
+`$XDG_CONFIG_HOME/hirsel/contexts.json` or `~/.config/hirsel/contexts.json`.
+The local context is named `local` and each remote context is named by its
+address. `--context NAME` selects a saved context for one invocation. An
+absolute `--context` file selects its saved active context. `--group` selects
+an explicit workload and can pin its incarnation. `user_v1.Config` configures
+package and compiler settings. It refuses the former operator context fields.
 
-The last two fields narrow the read and are optional. Preflight prints the
-chosen file and pin on stderr. Resolution never reads a project manifest or
-registry route. The client verifies the private directory, socket and peer UID,
-then sends Identify on that connection. The host returns its StoreId. After
-checking the pin the client sends Pinned(high, low, encoded request). The host
-checks the ID against its open catalog before dispatch, including for writes.
-A missing pin, an invalid locator or a changed identity stops the exchange.
+The client checks the bound peer before sending `Identify` on the exchange.
+After reading and checking the StoreId, it sends
+`Pinned(high, low, encoded request)`. The host checks the StoreId against its
+open catalog before dispatch. A missing pin, an invalid locator or a changed
+identity stops the exchange.
 
 Converted finite commands write one v1 JSON document and newline on stdout
 under `--json`. The document contains `v, command, contract, exit, target,
@@ -365,7 +365,7 @@ authority, completion, receipt and output properties. Both work offline.
 
 `hirsel deploy [DIR] [--source ROOT | --recipe R] [--plan] [--wait[=DURATION]] [--request-id D]`
 reads the deployment from `DIR/hirsel.hcfg` (the current directory by default).
-A source deployment publishes that package. Supply `--source ROOT` to publish a member of a larger source tree.
+The command uses the selected host context. A source deployment publishes that package. Supply `--source ROOT` to publish a member of a larger source tree.
 For an attested recipe, `--code-store DIR` selects its local object store. The Program declares its grants.
 The operator admits an attested publisher with `--set deploy.trusted=true`. The default author class admits source only.
 A Stack deploy uses a whole-host context. It saves the complete revision, then submits
@@ -382,6 +382,7 @@ Before exporting the Store, the running release sends its catalog snapshot to th
 candidate's planner. A refusal ends the deploy while the running release continues
 serving. A prepared deploy plan includes the evolution digest under
 `facts.migration.plan_digest`.
+
 Begin or Register includes the encoded recipe with its root. The host hashes the
 recipe and answers with the exact missing object keys. The CLI sends those objects,
 then ends the input. For source it sends only the manifest blobs the host requests.
@@ -799,7 +800,6 @@ A build or test request can also read a remote cache, configured in
 
 ```hcfg
 user_v1.Config(
-    contexts: [],
     routes: [],
     cache: Some(Remote(url: "https://cache.example.test", trusted: ["<64 hex digits>"],
         trusted_checkers: ["<64 hex digits>"],

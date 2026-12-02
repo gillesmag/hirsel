@@ -30,9 +30,6 @@ fn proposal_roots() -> bool {
     let Some(dep) = map.get(p.dependencies, "ffi_laws") else {
         return false
     }
-    let Some(context) = map.get(c.contexts, "lab") else {
-        return false
-    }
     let Some(main) = map.get(p.sources, "main.hirsel") else {
         return false
     }
@@ -49,13 +46,8 @@ fn proposal_roots() -> bool {
     let workspace_ok = list.len(w.members) == 2 && w.members[0] == "app" && w.members[1] ==
         "ffi_laws" && absent(w.charge) && absent(w.dependencies) && absent(w.root_package) &&
         absent(w.selections)
-    let context_ok = match context {
-        Host(state: state, catalog_id: id, principal: Uid(1001), group: None, incarnation: None) =>
-            state == "/srv/hirsel/lab" && id == "94ca5f976fff4830bf575ca41a870fc6",
-        _ => false,
-    }
-    let config_ok = context_ok && map.len(c.contexts) == 1 && c.default_context == Some("lab") &&
-        list.len(c.routes) == 0 && absent(c.cache)
+    let config_ok = list.len(c.routes) == 0 && absent(c.host) && absent(c.cache) && absent(
+        c.foreign)
     let Some(member) = map.get(g.members, "orders") else {
         return false
     }

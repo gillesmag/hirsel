@@ -345,6 +345,17 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     if uid > 4294967295u64 {
         return Error(Exit(status: 64u8))
     }
+    let Some(state_dir) = args.get(argv, 37u64) else {
+        return Error(Exit(status: 64u8))
+    }
+    let Some(target) = args.get(argv, 38u64) else {
+        return Error(Exit(status: 64u8))
+    }
+    let bounds = operator.Bounds(recipe_bytes: number(argv, 31)?, closure_objects: number(argv,
+        32)?, object_bytes: number(argv, 33)?, decoded_bytes: number(argv, 34)?,
+        members: number(argv, 35)?, edges: number(argv, 36)?, source_bytes: number(argv, 7)?,
+        manifest_bytes: number(argv, 8)?, reply_bytes: number(argv, 10)?,
+        state: string.from(state_dir), target: string.from(target))
     let socket = match host.connect_unix(n, root, path, Never) {
         Ok(take s) => take s,
         Error(_) => return Error(Exit(status: 75u8))
@@ -375,6 +386,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let mut next_conn = 1u64
     let mut h = take h0
     platform.set_publish_toolchain(mut h, take identity)
+    platform.set_operator_bounds(mut h, take bounds)
     let (placement_to, placement_from): (Sender[platform.PlacementCall], Receiver[
         platform.PlacementCall]) = channel.new(16)
     platform.attach_placement(mut h, take placement_to)

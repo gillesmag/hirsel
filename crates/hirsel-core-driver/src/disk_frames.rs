@@ -314,7 +314,7 @@ fn remote_session(
         .join(", ");
     let signer = signer.map_or_else(|| "None".into(), |p| format!("Some({p:?})"));
     let config = hirsel_pkg::user_config::decode(format!(
-        "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted}], trusted_checkers: [], signing_key: {signer}, settings: Some(RemoteSettings({settings})))))"
+        "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted}], trusted_checkers: [], signing_key: {signer}, settings: Some(RemoteSettings({settings})))))"
     ).as_bytes())?
     .cache
     .unwrap();
@@ -750,7 +750,7 @@ fn remote_bearer_credentials_are_scoped_to_the_method() {
     std::fs::write(&token_file, b"write.fixture\n").unwrap();
     let config = |url: &str, read: &str, write: &str, cache: &str| {
         let doc = format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{public:?}], trusted_checkers: [], signing_key: Some({signer:?}), read_auth: {read}, write_auth: {write}, settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536))))))"
+            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{public:?}], trusted_checkers: [], signing_key: Some({signer:?}), read_auth: {read}, write_auth: {write}, settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536))))))"
         );
         let config = hirsel_pkg::user_config::decode(doc.as_bytes())?
             .cache

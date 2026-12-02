@@ -18,6 +18,10 @@ fn source_walk_manifest_approvals_and_refusals() {
         Default::default(),
     )
     .unwrap();
+    let bounds = || {
+        let (limits, policy) = crate::launcher::admit::read_envelope(&state).unwrap();
+        super::bounds::to_wire(&limits, policy, &state).unwrap()
+    };
     let root = directory.path().join("src");
     std::fs::create_dir_all(root.join("nested")).unwrap();
     std::fs::create_dir(root.join(".hidden")).unwrap();
@@ -37,7 +41,7 @@ fn source_walk_manifest_approvals_and_refusals() {
                 _ => unreachable!(),
             }
         }
-        super::submission(Some(source.into()), None, code, lines, &state, None).map(|_| ())
+        super::submission(Some(source.into()), None, code, lines, &bounds(), None).map(|_| ())
     };
     let grants = ["Clock", "Foreign=app@1/main/I", "Exec=tools.hcfg build"].map(str::to_owned);
     let (input, upload, source, approvals) = super::submission(
@@ -45,7 +49,7 @@ fn source_walk_manifest_approvals_and_refusals() {
         None,
         None,
         grants.to_vec(),
-        &state,
+        &bounds(),
         None,
     )
     .unwrap();
@@ -170,7 +174,7 @@ fn source_walk_manifest_approvals_and_refusals() {
             None,
             None,
             grants.to_vec(),
-            &state,
+            &bounds(),
             Some(&saved),
         )
     };

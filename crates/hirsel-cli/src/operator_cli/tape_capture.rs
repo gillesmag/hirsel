@@ -42,7 +42,7 @@ fn capture(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         .ok_or_else(|| Failure::input("group", "expected NAME[@INCARNATION]"))?;
     let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
-    let (name, incarnation) = selection(&target, Some(group))?
+    let (name, incarnation) = selection(Some(group))?
         .ok_or_else(|| Failure::input("group", "expected NAME[@INCARNATION]"))?;
     env.target = json!({"kind":"host","authority":format!("{authority:032x}"),
         "group":name,"incarnation":incarnation.map(|value| value.to_string())});

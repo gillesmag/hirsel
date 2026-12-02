@@ -184,6 +184,15 @@ fn workload(observed_at: u64, age_ms: u64) -> Answer {
     })
 }
 
+fn pin_file(path: &Path, state: &Path) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let document = serde_json::json!({"active":"test","entries":{"test":{
+        "kind":"local", "state":state, "authority":format!("{A:032x}"),
+    }}});
+    fs::write(path, document.to_string()).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 fn status_host(
     listener: UnixListener,
     id: u128,
@@ -233,24 +242,7 @@ pub(super) fn ready_age_survives_backward_wall_step() {
     );
 
     let config = root.join("config");
-    let record = format!(
-        "Host(state: {state:?}, catalog_id: \"{A:032x}\", principal: Uid({}))",
-        operator::operator_uid()
-    );
-    fs::create_dir_all(config.join("hirsel")).unwrap();
-    fs::write(
-        config.join("hirsel/config.hcfg"),
-        format!("user_v1.Config(default_context: Some(\"production\"), contexts: [(\"production\", {record})], routes: [])"),
-    )
-    .unwrap();
-    for dir in [&config, &config.join("hirsel")] {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    fs::set_permissions(
-        config.join("hirsel/config.hcfg"),
-        fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
+    pin_file(&config.join("hirsel/contexts.json"), &state);
 
     let run = |exit: i32| {
         let out = Command::new(&exe)
@@ -399,24 +391,22 @@ pub(super) fn resolve_identify_read() {
         std::io::ErrorKind::WouldBlock
     );
     let state = root.join("authority");
-    let record = format!(
-        "Host(state: {state:?}, catalog_id: \"{A:032x}\", principal: Uid({}))",
-        operator::operator_uid()
+    let retired = root.join("job-context.hcfg");
+    fs::write(&retired, br#"user_v1.Config(default_context: Some("job"), contexts: [("job", Host(state: "/srv/host", catalog_id: "00000000000000000000000000000001", principal: Uid(1001)))], routes: [])"#).unwrap();
+    fs::set_permissions(&retired, fs::Permissions::from_mode(0o600)).unwrap();
+    let invalid = run(
+        &[
+            "op",
+            "get",
+            &id,
+            "--context",
+            retired.to_str().unwrap(),
+            "--json",
+        ],
+        2,
     );
-    fs::create_dir_all(config.join("hirsel")).unwrap();
-    fs::write(
-        config.join("hirsel/config.hcfg"),
-        format!("user_v1.Config(default_context: Some(\"production\"), contexts: [(\"production\", {record})], routes: [], cache: Some(Remote(url: \"http://{}\", trusted: [], trusted_checkers: [], settings: Some(RemoteSettings(record_bytes: Some(1), blob_bytes: Some(1), work_bytes: Some(1))))))",route.local_addr().unwrap()),
-    )
-    .unwrap();
-    for dir in [&config, &config.join("hirsel")] {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    fs::set_permissions(
-        config.join("hirsel/config.hcfg"),
-        fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
+    assert_eq!(invalid["error"]["field"], "context");
+    pin_file(&config.join("hirsel/contexts.json"), &state);
     let peer = host(listen(&state), A, true);
     let observed = run(&args, 0);
     peer.join().unwrap();
@@ -431,9 +421,8 @@ pub(super) fn resolve_identify_read() {
     fs::rename(&state, root.join("old")).unwrap();
     let replaced = listen(&state);
     let peer = host(replaced.try_clone().unwrap(), B, false);
-    let pin = root.join("job-context.hcfg");
-    fs::write(&pin, format!("user_v1.Config(default_context: Some(\"job\"), contexts: [(\"job\", {record})], routes: [])")).unwrap();
-    fs::set_permissions(&pin, fs::Permissions::from_mode(0o600)).unwrap();
+    let pin = root.join("contexts.json");
+    pin_file(&pin, &state);
     let refused = run(
         &[
             "op",
