@@ -596,29 +596,29 @@ fn buffer(n: u64) -> Result[Bytes, Error] {
     Ok(take allocation)
 }
 
+/// The complete HTTP head for an upgrade refusal.
+pub fn refusal_head(code: u16) -> String noalloc {
+    if code == 503 {
+        "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    } else if code == 431 {
+        "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    } else if code == 426 {
+        "HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    } else if code == 404 {
+        "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    } else if code == 403 {
+        "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    } else if code == 500 {
+        "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    } else {
+        "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    }
+}
+
 /// Bounded HTTP refusal. It is sent before releasing the socket halves.
 pub fn refuse(mut w: WriteHalf, code: u16, deadline: Until) -> Result[(), Error] waits {
-    let b = if code == 503 {
-        string.as_bytes(
-            "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-    } else if code == 431 {
-        string.as_bytes(
-            "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-    } else if code == 426 {
-        string.as_bytes(
-            "HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-    } else if code == 404 {
-        string.as_bytes("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-    } else if code == 403 {
-        string.as_bytes("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-    } else if code == 500 {
-        string.as_bytes(
-            "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-    } else {
-        string.as_bytes(
-            "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-    }
-    wsock_site.send_response(mut w, b, string.as_bytes(""), deadline)
+    wsock_site.send_response(mut w, string.as_bytes(refusal_head(code)), string.as_bytes(""),
+        deadline)
 }
 
 /// Refuses an accepted socket without exposing its halves to a transport caller.
@@ -775,29 +775,35 @@ pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip
     Ok(Some(take upgraded))
 }
 
+/// Checks a complete request head before its owner commits a response. A revision-neutral
+/// offer receives the revision close after the 101.
+pub fn upgrade_head(input: Bytes, take parsed: http1.Head, peer: Ip, ingress: List[net.Prefix],
+    origin: http_origin.OriginPolicy) -> Result[(bool, Ip, Bytes), u16] {
+    let mut head = take parsed
+    head.target.end = route_end(input, head.target)
+    let (current, response) = match websocket.server_head(input, head) {
+        Upgraded(_, take reply) => (true, take reply),
+        Revision(_, take reply) => (false, take reply),
+        Refused(code) => return Error(code),
+        Waiting => return Error(400u16),
+    }
+    if !http_origin.upgrade_origin_allowed(origin, input, view head) {
+        return Error(403u16)
+    }
+    let ip = ingress_policy.source_for_head(input, head, peer, ingress)?
+    Ok((current, ip, take response))
+}
+
 fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, ingress: List[net.Prefix],
     config: Config, clock: Clock, admit: scoped fn(Ip) -> bool waits) -> Result[Upgraded,
     Error] waits {
     let Request(reader: take reader, writer: take output, input: take input, head: take parsed,
-        path_end, deadline) = take request
+        deadline, ..) = take request
     let mut writer = take output
-    let mut head = take parsed
-    head.target.end = path_end
-    let (current, end, response) = match websocket.server_head(input, head) {
-        Upgraded(end, take response) => (true, end, take response),
-        Revision(end, take response) => (false, end, take response),
-        Refused(code) => {
-            let _ = refuse(mut writer, code, deadline)
-            return Error(Http(code))
-        },
-        Waiting => return Error(Configuration),
-    }
-    if !http_origin.upgrade_origin_allowed(config.origin, input, view head) {
-        let _ = refuse(mut writer, 403, deadline)
-        return Error(Http(403))
-    }
-    let ip = match ingress_policy.source_for_head(input, head, peer, ingress) {
-        Ok(ip) => ip,
+    let end = parsed.end
+    let (current, ip, take response) = match upgrade_head(input, clone(parsed), peer, ingress,
+        config.origin) {
+        Ok(take reply) => take reply,
         Error(code) => {
             let _ = refuse(mut writer, code, deadline)
             return Error(Http(code))
@@ -815,7 +821,7 @@ fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, ingress:
             deadline)
         return Error(Protocol(4405))
     }
-    let credential = match websocket.upgrade_credential(input, head) {
+    let credential = match websocket.upgrade_credential(input, parsed) {
         Ok(take found) => take found,
         Error(code) => {
             let _ = refuse(mut writer, code, deadline)

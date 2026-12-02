@@ -539,7 +539,7 @@ fn credit_head_demands() -> bool {
         refused == Some((100u32, 99u32)) && exact.head_bytes == want.head_bytes && none(accepted)
 }
 
-fn fragmented_credit_at_floor() -> bool {
+fn fragmented_credit_with_bounded_scratch() -> bool {
     let max = std.wsock.defaults(std.http_origin.native_origin()).max_frame
     let item_bytes = max - CALL_FRAME_HEADER_BYTES
     let arg_len = item_bytes - CALL_ITEM_HEADER_BYTES
@@ -569,14 +569,15 @@ fn fragmented_credit_at_floor() -> bool {
         list.slice(payload, 7u64, max), [4u8, 2u8, 5u8, 7u8]))
     let mut decoder = std.websocket.decoder(Server, max)
     let mut at = 0u64
+    let scratch_limit = 65536u64
     let available = CreditAmount(calls: 1u64, byte_count: item_bytes)
     let admit = scoped fn(prefix: u64, have: u64, total: u64, is_text: bool) -> Result[u64, u16] {
-        wire_preflight(prefix, have, total, is_text, available, WIRE_OWNER_FLOOR)
+        wire_preflight(prefix, have, total, is_text, available, scratch_limit)
     }
     let Ping(_) = std.websocket.next_admitted(mut decoder, input, mut at, admit) else {
         return false
     }
-    if std.websocket.capacity(decoder) > WIRE_OWNER_FLOOR {
+    if std.websocket.capacity(decoder) > scratch_limit {
         return false
     }
     let Message(take decoded) = std.websocket.next_admitted(mut decoder, input, mut at,
@@ -892,7 +893,7 @@ fn test_wire_session(tasks: Tasks, clock: Clock, random: Random, net: Net, sink:
     let _ = idle_wire_cycle(clock, random, tasks, net, sink, true, false, out)
     idle_wire_bounce()
     if idle_floor_fifo() && parked_share_blocks_head() && raise_bytes_first() &&
-        large_head_release() && credit_head_demands() && fragmented_credit_at_floor() &&
+        large_head_release() && credit_head_demands() && fragmented_credit_with_bounded_scratch() &&
         law_serving_budget() && law_subscription_room_refunded() {
         Ok(())
     } else {

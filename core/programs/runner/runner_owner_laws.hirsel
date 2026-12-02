@@ -1102,8 +1102,9 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
     u64] waits {
     let (network, take port) = provide.net(bytes 131072u64)
     let (output, events): (Sender[Bytes], Receiver[Bytes]) = channel.new(8u64)
-    let service = task.spawn(tasks, bytes 1048576u64, FrontService(port: take port,
-        output: take output, maximum: 1024u64, frame: 1052u64, slots: 2u64), serve_front)
+    let service = task.spawn(tasks, bytes 1048576u64, FrontService(wire: None, wire_routes: None,
+        port: take port, output: take output, maximum: 1024u64, frame: 1052u64, slots: 2u64),
+        serve_front)
     let mut control_input = result.unwrap(front_service_input(network))
     let peer = std.net.localhost(8000u16)
     let mut callers: List[Task[Result[Bytes, NetError]]] = list.with_capacity(2u64)
@@ -1178,8 +1179,9 @@ fn probe_then_read_front_twice(take stream: Socket) -> Result[Bytes, NetError] w
 fn front_read_after_a_probe_grants_the_rest_of_its_room(tasks: Tasks) -> Result[(), u64] waits {
     let (network, take port) = provide.net(bytes 131072u64)
     let (output, events): (Sender[Bytes], Receiver[Bytes]) = channel.new(8u64)
-    let service = task.spawn(tasks, bytes 1048576u64, FrontService(port: take port,
-        output: take output, maximum: 1024u64, frame: 1052u64, slots: 1u64), serve_front)
+    let service = task.spawn(tasks, bytes 1048576u64, FrontService(wire: None, wire_routes: None,
+        port: take port, output: take output, maximum: 1024u64, frame: 1052u64, slots: 1u64),
+        serve_front)
     let mut control_input = result.unwrap(front_service_input(network))
     send_law_front_frame(mut control_input, Open(session: 1u64,
         peer: host_front_peer(std.net.localhost(8000u16)), method: b"GET", uri: b"/",

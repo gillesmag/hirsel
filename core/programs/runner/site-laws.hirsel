@@ -46,7 +46,9 @@ fn request_site(site: std.wsock.Site, mut listener: Listener, address: Addr, tas
     let (take socket, peer) = result.unwrap(take accepted)
     let job = SiteRequest(socket: take socket, peer: peer.ip, site: clone(site), clock: clock,
         config: config, pending: take pending)
-    let child = task.spawn(tasks, bytes (runner.WIRE_OWNER_FLOOR - 320u64), take job, serve_site)
+    let reservation = std.http1.HEAD_MAX + 4u64 * std.wsock.RECEIVE_LOAN_BYTES
+    let overhead = option.unwrap(charge.task(bytes[Result[(), std.wsock.Error]], 0u64))
+    let child = task.spawn(tasks, bytes (reservation - overhead), take job, serve_site)
     let (take input, take output) = net.split(take client)
     let mut writer = take output
     let text = string.as_bytes(request)

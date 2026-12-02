@@ -1,7 +1,5 @@
 pub const WIRE_OWNER_LIMIT: u64 = 10000u64
 
-pub const WIRE_OWNER_FLOOR: u64 = 65536u64
-
 const WIRE_OVERHEAD: u64 = 67108864u64
 
 /// Bounds pooled work charged to one admitted session, including credit backing and live subscription inputs.
@@ -39,10 +37,6 @@ pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) 
         n_relay: 0u64, room_policy: result.unwrap(
         room_policy(RoomRelaySettings(room_msg_blocks: None, room_ring_bytes: None))), site: None,
         local_members: 0u64)
-}
-
-fn wire_owner_task_bytes() -> u64 noalloc {
-    option.unwrap(charge.task(bytes[Result[(), std.wsock.Error]], 0u64))
 }
 
 fn wire_round(n: u64) -> u64 noalloc {

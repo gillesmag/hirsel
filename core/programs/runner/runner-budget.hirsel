@@ -195,11 +195,21 @@ fn session_rows_bytes(owners: u64, parked: u64, service: u64) -> Result[u64, Cap
     add_place_bytes(seated, tables + owners * (pending + transport))
 }
 
-// The upgrade tasks in flight: one owner floor for each session that holds a pending
-// token, never more than the pool's tokens.
+// A site worker owns its HTTP head, file read buffer and response scratch.
+fn site_request_bytes() -> u64 noalloc {
+    std.http1.HEAD_MAX + 4u64 * std.wsock.RECEIVE_LOAN_BYTES - option.unwrap(
+        charge.task(bytes[()], 0u64))
+}
+
+// Each pending token funds one head scan or one site exchange.
 fn opening_bytes(c: WireConfig, owners: u64, service: u64) -> u64 {
-    let opening = option.unwrap(charge.boxed(bytes[WireOpening[()]]))
-    order.min(owners, c.socket.pending_max) * (WIRE_OWNER_FLOOR + opening + service)
+    let held = option.unwrap(charge.boxed(bytes[OpeningSeat[()]]))
+    let scan = option.unwrap(charge.boxed(bytes[OpeningRead])) + wire_round(std.http1.HEAD_MAX)
+    let request = match c.site {
+        Some(_) => order.max(scan, charged_task(site_request_bytes())),
+        None => scan,
+    }
+    order.min(owners, c.socket.pending_max) * (held + request + service)
 }
 
 fn room_serving_bytes(c: WireConfig, service_bytes: u64, parked_service: Option[u64], owners: u64,

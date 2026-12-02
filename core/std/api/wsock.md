@@ -34,6 +34,11 @@ are not TLS under a name the secret covers. A 4xx or 5xx answer is `Http(status)
 `http1.HEAD_MAX` is `Http(431)`, and any other refused opening is `Http(400)`.
 It keeps response read-ahead the same way. It returns `Connected` and a client encoder.
 
+An owner receiving HTTP fragments can call `upgrade_head` with the complete
+head to validate the offer, origin and forwarded source. It returns the selected
+revision flag, source IP and 101 response, or an HTTP status. `refusal_head`
+returns the corresponding response bytes as a string.
+
 `Config.origin` applies to socket upgrades, including `server_with_site`.
 An origin refusal sends 403 before 101 and returns `Http(403)` without an
 `Upgraded` socket. Native-only listeners can pass `http_origin.native_origin()`.

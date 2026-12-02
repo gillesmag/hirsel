@@ -243,6 +243,7 @@ pub type FrontAdmission: send =
     | Traffic(FrontIn)
 
 pub opaque type FrontFence: send {
+    row_bytes: u64,
     network: Net,
     generation: u64,
     responses: Sender[Bytes],
@@ -256,6 +257,13 @@ type FrontRecipient: send =
     | Place(Sender[FrontAdmission])
     | ReaderPlace(Sender[FrontAdmission], Sender[TailInput])
     | Shared(u64, Sender[std.http_front.Exchange], Sender[FrontAdmission])
+
+fn owns_front_route(count: u64, key: Option[u64]) -> bool noalloc {
+    match key {
+        Some(k) => k < count,
+        None => false
+    }
+}
 
 fn front_admissions(recipient: FrontRecipient) -> Option[View[Sender[
     FrontAdmission]]] in recipient noalloc {
@@ -318,11 +326,7 @@ fn receive_front(take job: FrontReceiver) waits {
                                 return
                             },
                             Shared(wire_routes, app, to) => {
-                                let own = match route_key {
-                                    Some(key) => key < wire_routes,
-                                    None => false,
-                                }
-                                if own {
+                                if owns_front_route(wire_routes, route_key) {
                                     if let Error(_) = channel.send(to, HttpOpen(take exchange)) {
                                         return
                                     }
@@ -417,18 +421,7 @@ fn receive_front(take job: FrontReceiver) waits {
                 if !deliver_front_frame(mut service_input, raw_frame) {
                     break
                 }
-                let binding = match cause {
-                    BindingRevoked => true,
-                    BindingExpired => true,
-                    _ => false,
-                }
-                let target = match view incoming {
-                    Place(to) => Some(to),
-                    ReaderPlace(to, _) => Some(to),
-                    Shared(_, _, to) if binding => Some(to),
-                    _ => None,
-                }
-                if let Some(to) = target {
+                if let Some(to) = front_admissions(incoming) {
                     if let Error(_) = channel.send(to, Traffic(Closed(id, take cause))) {
                         break
                     }
@@ -469,6 +462,9 @@ fn write_front(take job: FrontWriter) waits {
 }
 
 type FrontExchange {
+    // Wire openings receive bytes in the session loop. A file or refusal worker
+    // takes over this exchange through the first read or write on its socket.
+    opening: bool,
     peer: FrontPeer,
     queued: Bytes,
     credit: u64,
@@ -480,9 +476,11 @@ type FrontExchange {
     write_leg_opening: bool,
 }
 
-fn new_front_exchange(take peer: FrontPeer, write_leg_opening: bool) -> FrontExchange {
-    FrontExchange(peer: take peer, queued: list.new(), credit: 0u64, reading: None, writing: None,
-        read_closed: false, write_closed: false, disconnected: false, write_leg_opening)
+fn new_front_exchange(take peer: FrontPeer, opening: bool, write_leg_opening: bool) ->
+    FrontExchange {
+    FrontExchange(opening, peer: take peer, queued: list.new(), credit: 0u64, reading: None,
+        writing: None, read_closed: false, write_closed: false, disconnected: false,
+        write_leg_opening)
 }
 
 // A WriteLegCredential body has a tag, a session id and a list length.
@@ -626,6 +624,7 @@ fn front_close(output: Sender[Bytes], id: u64) -> bool waits {
 // The Front assigns strictly increasing nonzero ids. Closing a virtual socket can
 // cross a final inbound frame on the duplex connection. Its retired id stays retired.
 type FrontSessions {
+    wire: Option[Sender[FrontAdmission]],
     last: u64,
     rows: Map[u64, FrontExchange],
     maximum: u64,
@@ -640,6 +639,20 @@ fn front_chunks(mut sessions: FrontSessions, spans: List[(u64, u64)], data: Byte
         }
         if let Some(take found) = map.remove(mut sessions.rows, id) {
             let mut row = take found
+            if row.opening && !row.disconnected {
+                let Some(to) = view sessions.wire else {
+                    return false
+                }
+                let mut span: List[(u64, u64)] = list.new()
+                list.push(mut span, (id, count))
+                let part: Bytes = clone(list.slice(data, at, at + count))
+                if let Error(_) = channel.send(to, Traffic(Chunk(take span, take part))) {
+                    return false
+                }
+                map.insert(mut sessions.rows, id, take row)
+                at += count
+                continue
+            }
             if count > row.credit || row.disconnected {
                 return false
             }
@@ -686,6 +699,13 @@ fn front_incoming(mut sessions: FrontSessions, take frame: FrontIn, output: Send
                     return false
                 }
                 let _ = front_net_reply(mut port, take writer, Count(count))
+            } else if row.opening && !row.disconnected {
+                let Some(to) = view sessions.wire else {
+                    return false
+                }
+                if let Error(_) = channel.send(to, Traffic(Written(id, count))) {
+                    return false
+                }
             } else if !row.disconnected && !row.write_closed {
                 return false
             }
@@ -756,6 +776,7 @@ fn front_socket(mut sessions: FrontSessions, id: u64, output: Sender[Bytes], mut
             }
         },
         Ready(..) => {
+            row.opening = false
             // Holding this read half proves that a preceding request on it was withdrawn.
             let _ = replace(mut row.reading, None)
             if !front_read(id, sessions.maximum, output, mut port, mut row, take request) {
@@ -763,6 +784,7 @@ fn front_socket(mut sessions: FrontSessions, id: u64, output: Sender[Bytes], mut
             }
         },
         Recv(..) => {
+            row.opening = false
             // Holding this read half proves that a preceding request on it was withdrawn.
             let _ = replace(mut row.reading, None)
             if !front_read(id, sessions.maximum, output, mut port, mut row, take request) {
@@ -770,6 +792,7 @@ fn front_socket(mut sessions: FrontSessions, id: u64, output: Sender[Bytes], mut
             }
         },
         Send(prefix: prefix, tail: tail, ..) => {
+            row.opening = false
             if !front_write(id, prefix, tail, sessions.maximum, output, mut port, mut row,
                 take request) {
                 return false
@@ -786,6 +809,8 @@ fn front_socket(mut sessions: FrontSessions, id: u64, output: Sender[Bytes], mut
 // maximum bounds one virtual socket's read grant and write; frame bounds one
 // message of the link.
 type FrontService: send {
+    wire: Option[Sender[FrontAdmission]],
+    wire_routes: Option[u64],
     port: Served[NetOp],
     output: Sender[Bytes],
     maximum: u64,
@@ -795,14 +820,14 @@ type FrontService: send {
 
 fn serve_front(take job: FrontService) waits {
     let FrontService(port: take served, output: take output, maximum, frame: link_frame,
-        slots: capacity) = take job
+        slots: capacity, wire: take wire_to, wire_routes) = take job
     let mut port = take served
-    let mut sessions = FrontSessions(last: 0u64, rows: map.new(), maximum)
+    let mut sessions = FrontSessions(wire: take wire_to, last: 0u64, rows: map.new(), maximum)
     let control_addr = std.net.localhost(1u16)
     let mut attached = false
     let mut requests: Map[u64, Call[NetOp]] = map.new()
     let mut last_request = 0u64
-    let mut opening: Option[(u64, FrontPeer)] = None
+    let mut opening: Option[(u64, FrontPeer, bool)] = None
     while let Some(take request) = provide.next(mut port) {
         match provide.net_op(request) {
             Connect(addr: addr, ..) if addr == std.net.localhost(2u16) => {
@@ -824,7 +849,7 @@ fn serve_front(take job: FrontService) waits {
                 attached = true
             },
             Connect(addr: addr, ..) => {
-                let Some((id, take peer)) = replace(mut opening, None) else {
+                let Some((id, take peer, direct)) = replace(mut opening, None) else {
                     return
                 }
                 if id <= sessions.last || control_addr != addr {
@@ -837,7 +862,7 @@ fn serve_front(take job: FrontService) waits {
                         return
                     }
                 } else if front_net_reply(mut port, take request, Socket(id, addr)) {
-                    map.insert(mut sessions.rows, id, new_front_exchange(take peer, false))
+                    map.insert(mut sessions.rows, id, new_front_exchange(take peer, direct, false))
                 } else if !front_close(output, id) {
                     return
                 }
@@ -866,7 +891,8 @@ fn serve_front(take job: FrontService) waits {
                             sessions.last = id
                             if front_net_reply(mut port, take dial,
                                 Socket(id, std.net.localhost(2u16))) {
-                                map.insert(mut sessions.rows, id, new_front_exchange(Local, true))
+                                map.insert(mut sessions.rows, id,
+                                    new_front_exchange(Local, false, true))
                             } else if !front_close(output, id) {
                                 return
                             }
@@ -874,11 +900,16 @@ fn serve_front(take job: FrontService) waits {
                             let _ = front_net_reply(mut port, take dial, Failed(Refused))
                         }
                     },
-                    Open(session: id, peer: remote, ..) => {
+                    Open(session: id, peer: remote, route_key: key, ..) => {
                         if !none(opening) || id <= sessions.last || id == FRONT_CONTROL_HANDLE {
                             return
                         }
-                        opening = Some((id, remote))
+                        let direct = !none(sessions.wire) && !none(front_address(remote)) &&
+                            (match wire_routes {
+                            Some(n) => owns_front_route(n, key),
+                            None => true,
+                        })
+                        opening = Some((id, remote, direct))
                     },
                     take msg => if !front_incoming(mut sessions, take msg, output, mut port) {
                         return
@@ -986,17 +1017,26 @@ fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, 
     let (responses, outgoing): (Sender[Bytes], Receiver[Bytes]) = channel.new(limit)
     let (routes, published): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) =
         channel.new(1u64)
-    let service = task.spawn(tasks, bytes service_bytes, FrontService(port: take port,
-        output: channel.sender(responses), maximum: row_bytes, frame: frame_limit, slots: limit),
-        serve_front)
+    let wire_to = match front_admissions(recipient) {
+        Some(to) => Some(channel.sender(to)),
+        None => None,
+    }
+    let wire_routes = match recipient {
+        Shared(n, ..) => Some(n),
+        _ => None,
+    }
+    let service = task.spawn(tasks, bytes service_bytes, FrontService(wire: take wire_to,
+        wire_routes, port: take port, output: channel.sender(responses), maximum: row_bytes,
+        frame: frame_limit, slots: limit), serve_front)
     let writing = task.spawn(tasks, bytes (output_bytes + 2u64 * frame_limit), FrontWriter(
         output: take output, routes: take published, responses: take outgoing,
         maximum: frame_limit), write_front)
     let reading = task.spawn(tasks, bytes (input_bytes + 2u64 * frame_limit), FrontReceiver(
         generation, input: take input, network, incoming: take recipient,
         responses: channel.sender(responses), maximum: frame_limit), receive_front)
-    Ok((take routes, FrontFence(network, generation, responses: take responses, frame_limit),
-        FrontTasks(reading: take reading, writing: take writing, service: take service)))
+    Ok((take routes, FrontFence(row_bytes, network, generation, responses: take responses,
+        frame_limit), FrontTasks(reading: take reading, writing: take writing,
+        service: take service)))
 }
 
 pub fn finish_front_sessions(take handles: FrontTasks) waits {

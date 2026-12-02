@@ -2,110 +2,25 @@
 // already selected the Wire route and need no HTTP handshake.
 type Arrival: send = Web(std.http_front.Exchange) | FrontDial(FrontLocalExchange)
 
-// What the upgrade of one arrival needs.
-type WireAccept: send {
-    arrival: Arrival,
-    accepted: u64,
-    wire_slot: std.wsock.Pending,
-    proxies: List[std.net.Prefix],
-    c: WireConfig,
-    clock: Clock,
-    control: Option[OwnerControl],
-    completion: OwnerCompletion,
-    report: Option[Stderr],
-}
-
-// A session whose upgrade is done: its virtual socket and the Front link's ordered output.
-type SeatedSocket: send {
-    session: u64,
-    upgraded: std.wsock.Upgraded,
-    output: Sender[Bytes],
-}
-
-// Upgrades one arrival. The session task opens the session's row when Seated arrives;
-// an arrival that is refused or lost ends with the completion alone.
-fn accept_session(take x: WireAccept) -> () waits {
-    let WireAccept(completion: take completion, arrival: take arrival, accepted: accepted,
-        wire_slot: take wire_slot, proxies: take proxies, c: c, clock: clock, control: take control,
-        report: report) = take x
-    let admission = scoped fn(ip: Ip) -> bool {
-        match control {
-            Some(life) => !closing_at(life.drain, clock),
-            None => true
-        }
-    }
-    let raw = scoped fn(target: Bytes) -> Result[Option[(bool, String)], Capacity] {
-        if list.slice(target, 0u64, uri_path_end(target)) != b"/hirsel/status" {
-            return Ok(None)
-        }
-        match control {
-            Some(life) => Ok(Some(status_response(latest.read(life.status))?)),
-            None => Ok(None),
-        }
-    }
-    // Once the 101 is written the Front decodes the session: Framed follows the 101
-    // on the link's ordered output.
-    let mut link: Option[(u64, Sender[Bytes])] = None
-    let received = match take arrival {
-        Web(take exchange) => {
-            let std.http_front.Exchange(peer, target: take target, stream: take socket, ..) =
-                take exchange
-            let result = std.wsock.server_with_site_report(take socket, take wire_slot, peer.ip,
-                proxies, c.socket, clock, accepted, c.site, raw, admission, report)
-            if let Ok(Some(_)) = result {
-                if !queue_front_output(target.notice.responses,
-                    Framed(target.notice.session, c.socket.max_frame, c.socket.close_ms)) {
-                    return
-                }
-                link = Some((target.notice.session, channel.sender(target.notice.responses)))
-            }
-            take result
-        },
-        FrontDial(take exchange) => if admission(std.net.LOCALHOST_V4) {
-            let FrontLocalExchange(stream: take stream, target: take target,
-                credential: take offered, ..) = take exchange
-            link = Some((target.notice.session, channel.sender(target.notice.responses)))
-            if !queue_front_output(target.notice.responses,
-                Framed(target.notice.session, c.socket.max_frame, c.socket.close_ms)) {
-                Error(Eof)
-            } else {
-                let (take input, take output) = net.split(take stream)
-                Ok(Some(std.wsock.local_upgrade(Stream(take input), Stream(take output),
-                    take wire_slot, c.socket, clock, std.wsock.dial_credential(take offered))))
-            }
-        } else {
-            Error(Http(503u16))
-        },
-    }
-    let _ = take proxies
-    if let (Ok(Some(take up)), Some((session, take output))) = (take received, take link) {
-        let reply = Seated(completion.id,
-            box.new(SeatedSocket(session, upgraded: take up, output: channel.sender(output))))
-        if let Error(_) = channel.send(completion.to, take reply) {
-            let _ = queue_front_output(output, Close(session, 0u16))
-        }
-    }
-}
-
 // What the Place's session task takes. RowDue never crosses a channel: the task makes it
 // from its deadline heap. WallDue is its wall alarm reaching a binding's expiry.
 type ServeInput: send =
     Arrived(Box[Arrival], u64, bool)
     | AcceptEnded
     | ReplaceFront(Box[PlaceFront])
-    | Seated(u64, Box[SeatedSocket])
+    | Seat(u64)
     | RowEvent(u64, Box[WireEvent])
     | RowNudge(u64, WireNudge)
     | RowDue(u64, u64)
     | WallDue(u64)
     | RowEnded(u64, u64)
     | CreditsBack(List[CreditRelease])
-    | OwnerEnded(u64, u64)
     | ServeStart
     | ServeWake
     | Regenerated
     | RowRenewed(u64)
     | ServeRetire
+    | OpeningWorkers(Sender[u64])
     | CheckServeIdle
     | FrontParked(u64, u64, u64)
     | SessionOpening(Box[SessionOpening])
@@ -172,19 +87,18 @@ fn copy_write_notice(notice: Option[Sender[u64]]) -> Option[Sender[u64]] {
     }
 }
 
-resource type OwnerCompletion: send {
+resource type ExchangeCompletion: send {
     to: Sender[ServeInput],
     id: u64,
-    abandoned: u64
 } drop(completion) {
-    let _ = channel.try_send(completion.to, OwnerEnded(completion.id, completion.abandoned))
+    let _ = channel.try_send(completion.to, RowEnded(completion.id, 0u64))
 }
 
 type ManagedRefusal: send {
     socket: Socket,
     clock: Clock,
     until: u64,
-    completion: OwnerCompletion
+    completion: ExchangeCompletion
 }
 
 fn refuse_managed_socket(take seed: ManagedRefusal) -> () waits {
@@ -209,25 +123,22 @@ fn passing_target(uri: Bytes) -> bool noalloc {
     if list.len(uri) < n || list.slice(uri, 0u64, n) != route {
         return true
     }
-    list.len(uri) > n && option.unwrap(list.get(uri, n)) != b'?'
+    list.len(uri) > n && uri[n] != b'?' && uri[n] != b'#'
 }
 
-// One session of the Place: its upgrade task until the session is seated, then its row.
-type WireOpening[C: send] {
-    task: Task[()],
+// A pending opening owns its socket, token and eventual service until the 101 is written.
+type OpeningSeat[C: send] {
+    handshake: WireOpening,
     service: Box[Service[C]],
-    control: Option[OwnerControl],
 }
 
 type SessionTask[C: send, S: send] {
     front: u64,
-    opening: Option[Box[WireOpening[C]]],
+    opening: Option[Box[OpeningSeat[C]]],
     retirement: Option[WireRetirement],
     row: Option[(ParkedWireRow[C], S)],
     seated: bool,
     in_message_batch: bool,
-    // The Front closed the session before it was seated.
-    gone: bool,
     // A plain exchange, answered within its request deadline.
     passing: bool,
 }
@@ -731,6 +642,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
     let table_charge: Inline[u64, 5] = [before_tables - after_owners, after_owners - after_rows,
         after_rows - after_seats, after_seats - after_due, after_due - after_tables]
     let mut wall_alarm: Option[(u64, Task[()])] = None
+    let mut site_workers: Map[u64, Task[()]] = map.new()
     let mut refusing: Map[u64, Task[()]] = map.new()
     let mut serial = 0u64
     let mut abandoned = 0u64
@@ -845,7 +757,13 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     }
                 })
                 for id in closing_ids {
-                    let _ = seat_remove(mut owners, id)
+                    if let Some(take pending) = seat_remove(mut owners, id) {
+                        let _ = map.remove(mut seats, pending.front)
+                        deadline_remove(mut due, id)
+                        let _ = map.remove(mut site_workers, id)
+                        let SessionTask(retirement: take retirement, ..) = take pending
+                        wire_retire(take retirement)
+                    }
                     if let Some(mut tracked) = session_owners {
                         finish_session_owner(mut tracked, id, Draining, to)
                     }
@@ -957,6 +875,9 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     }
                 }
             },
+            OpeningWorkers(take reply) => {
+                let _ = channel.try_send(reply, map.len(refusing) + map.len(site_workers))
+            },
             ServeRetire => {
                 retiring = true
             },
@@ -996,45 +917,43 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             },
             // The upgrade is done: the session's row opens here. A session the Front
             // already closed, or one that arrives into a drain, ends at once.
-            Seated(id, take seated) => {
-                let Some(take owner_task) = seat_remove(mut owners, id) else {
-                    let _ = queue_front_output(seated.output, Close(seated.session, 0u16))
+            Seat(id) => {
+                let Some(i) = seat_position(owners, id) else {
                     continue
                 }
-                let mut entry = take owner_task
-                let opening = replace(mut entry.opening, None)
-                let front = entry.front
-                let refused = entry.gone || retiring || serve_closing(lifecycle, time)
-                seat_store(mut owners, id, take entry)
-                let Some(take waiting) = take opening else {
-                    let _ = queue_front_output(seated.output, Close(seated.session, 0u16))
+                let front = owners.rows[i].1.front
+                let Some(take held_seat) = replace(mut owners.rows[i].1.opening, None) else {
                     continue
                 }
-                let WireOpening(task: take upgrade, service: take held, control: take managed) =
-                    box.unbox(take waiting)
-                let _ = task.join(take upgrade)
-                let SeatedSocket(upgraded: take up, output: take output, ..) = box.unbox(
-                    take seated)
-                if refused {
-                    let _ = queue_front_output(output, Close(front, 0u16))
+                let OpeningSeat(handshake: take handshake, service: take held) = box.unbox(
+                    take held_seat)
+                let WireOpening(source, credential: take offered, pending: take pending,
+                    socket: take stream, ..) = take handshake
+                let output = channel.sender(front_fence.responses)
+                deadline_remove(mut due, id)
+                if retiring || serve_closing(lifecycle, time) || !queue_front_output(output,
+                    Framed(front, config.socket.max_frame, config.socket.close_ms)) {
                     deque.push_back(mut effects, RowEnded(id, 0u64))
                     continue
                 }
+                let _ = take stream
+                let managed = owner_control(lifecycle, id, to)
                 let read_window = if hooked {
                     1u64
                 } else {
                     SESSION_OUTPUT_C
                 }
-                let opened = wire_row_open(WireOwner(upgraded: take up, service: take held,
-                    publisher: share_post(pub_to), config: clone(config),
-                    reclaim_ns: window.reclaim_ns, clock: time, tasks: tasks, managed: take managed,
+                let opened = wire_row_open(WireOwner(source, credential: take offered,
+                    timers: std.wsock.timers(config.socket, host.mono_ns(time)),
+                    pending: take pending, service: take held, publisher: share_post(pub_to),
+                    config: clone(config), reclaim_ns: window.reclaim_ns, clock: time, tasks: tasks,
+                    managed: take managed,
                     front: FrontPort(session: front, output: channel.sender(output)),
                     to: row_port(id, to), read_window), id, hooked, mut shared)
                 match take opened {
                     Ok(take opened_row) => {
                         let mut row = take opened_row
                         let parked_service = park_service(mut row)
-                        let i = option.unwrap(seat_position(owners, id))
                         owners.rows[i].1.seated = true
                         owners.rows[i].1.row = Some((park_wire_row(take row), take parked_service))
                         deque.push_back(mut ready, id)
@@ -1051,7 +970,13 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             RowNudge(id, nudge) => {
                 deliver_row_event(mut owners, mut ready, id, wire_event(nudge_event(nudge)))
             },
-            RowDue(id, _) => deque.push_back(mut ready, id),
+            RowDue(id, _) => {
+                if let Some(SessionTask(opening: Some(_), ..)) = seat_value(owners, id) {
+                    deque.push_back(mut effects, RowEnded(id, 0u64))
+                } else {
+                    deque.push_back(mut ready, id)
+                }
+            },
             WallDue(at) => {
                 if let Some((armed_at, take alarm)) = replace(mut wall_alarm, None) {
                     if armed_at == at {
@@ -1081,6 +1006,49 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                         if let Some(control) = lifecycle {
                             let _ = channel.try_send(control.head, HoldReaderCapture(
                                 box.new(ReaderHoldAdmission(request: take request))))
+                        }
+                    }
+                },
+                Chunk(take spans, take data) => {
+                    let mut at = 0u64
+                    for (front, count) in spans {
+                        if count > list.len(data) - at {
+                            return Error(Network(Reset))
+                        }
+                        let offset = at
+                        at += count
+                        let Some(id) = map.get(seats, front) else {
+                            continue
+                        }
+                        let Some(i) = seat_position(owners, id) else {
+                            continue
+                        }
+                        if let Some(mut pending) = owners.rows[i].1.opening {
+                            let port = FrontPort(session: front,
+                                output: channel.sender(front_fence.responses))
+                            if let OpenFailed = opening_chunk(mut pending.handshake,
+                                list.slice(data, offset, at), port, front_fence.row_bytes,
+                                config.socket, proxies, lifecycle, time) {
+                                deque.push_back(mut effects, RowEnded(id, 0u64))
+                            }
+                        }
+                    }
+                    if at != list.len(data) {
+                        return Error(Network(Reset))
+                    }
+                },
+                Written(front, count) => if let Some(id) = map.get(seats, front) {
+                    let Some(i) = seat_position(owners, id) else {
+                        continue
+                    }
+                    if let Some(mut pending) = owners.rows[i].1.opening {
+                        let port = FrontPort(session: front,
+                            output: channel.sender(front_fence.responses))
+                        match opening_written(mut pending.handshake, count, port,
+                            front_fence.row_bytes, time) {
+                            Opened => deque.push_back(mut effects, Seat(id)),
+                            OpenFailed => deque.push_back(mut effects, RowEnded(id, 0u64)),
+                            AwaitMore => (),
                         }
                     }
                 },
@@ -1176,10 +1144,11 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                                 map.insert(mut tracked.reasons, id, why)
                             }
                         }
-                        if let Some(take owner_task) = seat_remove(mut owners, id) {
-                            let mut closed_task = take owner_task
+                        if let Some(closed_task) = seat_value(owners, id) {
                             if !closed_task.seated {
-                                closed_task.gone = true
+                                if !none(closed_task.opening) {
+                                    deque.push_back(mut effects, RowEnded(id, 0u64))
+                                }
                             } else {
                                 let ended = match cause {
                                     PeerClose(code) => ReadClosed(why, wire_close_control(code)),
@@ -1188,7 +1157,6 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                                 deque.push_back(mut effects,
                                     RowEvent(id, box.new(wire_event(take ended))))
                             }
-                            seat_store(mut owners, id, take closed_task)
                         }
                     }
                     if let Some(n) = left {
@@ -1224,29 +1192,18 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             SessionClosed(id) => if let Some(mut tracked) = session_owners {
                 session_closed(mut tracked, id)
             },
-            // An upgrade task ended. A seated session ends with its row instead.
-            OwnerEnded(id, count) => {
-                let seated = match seat_value(owners, id) {
-                    Some(owner_task) => owner_task.seated,
-                    None => false,
-                }
-                if seated {
-                    continue
-                }
-                deque.push_front(mut effects, RowEnded(id, count))
-            },
             RowEnded(id, count) => {
                 abandoned += count
                 renew_settle(mut renewing, Some(id))
-                if let Some(SessionTask(front, opening: take opening, retirement: take retirement,
-                    ..)) = seat_remove(mut owners, id) {
+                if let Some(SessionTask(front, retirement: take retirement, ..)) = seat_remove(
+                    mut owners, id) {
                     let _ = map.remove(mut seats, front)
-                    if let Some(take waiting) = take opening {
-                        let WireOpening(task: take upgrade, ..) = box.unbox(take waiting)
+                    deadline_remove(mut due, id)
+                    if let Some(take site_job) = map.remove(mut site_workers, id) {
                         if can_replace && none(accepting) {
-                            let _ = task.cancel_join(take upgrade)
+                            let _ = task.cancel_join(take site_job)
                         } else {
-                            let _ = task.join(take upgrade)
+                            let _ = task.join(take site_job)
                         }
                     }
                     wire_retire(take retirement)
@@ -1330,8 +1287,6 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                         continue
                     },
                 }
-                let copied: List[std.net.Prefix] = clone(proxies)
-                let prefixes = take copied
                 let ingress = match arrival {
                     FrontDial(exchange) => exchange.ingress,
                     Web(_) => false,
@@ -1350,31 +1305,54 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 let mut opening_service = take service
                 let retirement = replace(mut opening_service.retirement, None)
                 let boxed = box.new(take opening_service)
-                let completion = match OwnerCompletion(to: channel.sender(to), id: id,
-                    abandoned: 0u64) {
-                    Ok(take completion) => take completion,
-                    Error(_) => continue
-                }
                 let brief = passing_exchange(arrival)
-                let job = WireAccept(arrival: take arrival, accepted: at, wire_slot: take wire_slot,
-                    proxies: take prefixes, c: clone(config), clock: time,
-                    control: owner_control(lifecycle, id, to), completion: take completion,
-                    report: match lifecycle {
-                    Some(life) => life.report,
-                    None => None
-                })
+                let until = std.clock.deadline_after_ms(at, config.socket.upgrade_ms)
+                let opening: Option[Box[OpeningSeat[C]]] = match take arrival {
+                    Web(take exchange) => {
+                        if let (true, Some(files)) = (brief, view config.site) {
+                            let Ok(take completion) = ExchangeCompletion(to: channel.sender(to),
+                                id) else {
+                                continue
+                            }
+                            let job = SiteExchange(exchange: take exchange, pending: take wire_slot,
+                                config: clone(config.socket), site: clone(files), clock: time,
+                                control: owner_control(lifecycle, id, to), report: match lifecycle {
+                                Some(life) => life.report,
+                                None => None
+                            }, completion: take completion)
+                            map.insert(mut site_workers, id, task.spawn(tasks,
+                                bytes site_request_bytes(), take job, serve_site_exchange))
+                            None
+                        } else {
+                            begin_wire_opening(take exchange, take wire_slot, take boxed,
+                                front_fence, until, time)?
+                        }
+                    },
+                    FrontDial(take exchange) => {
+                        let FrontLocalExchange(stream: take stream, credential: take offered, ..) =
+                            take exchange
+                        deque.push_back(mut effects, Seat(id))
+                        Some(box.new(OpeningSeat(handshake: WireOpening(socket: take stream,
+                            pending: take wire_slot, source: std.net.LOCALHOST_V4,
+                            credential: std.wsock.dial_credential(take offered), until,
+                            state: LocalOpening), service: take boxed)))
+                    },
+                }
                 if let Some(mut tracked) = session_owners {
                     seat_store(mut tracked.admissions, id, AwaitBind)
                     seat_store(mut tracked.capacity, id, option.unwrap(take reservation))
                 }
-                let handle = task.spawn(tasks, bytes (WIRE_OWNER_FLOOR - wire_owner_task_bytes()),
-                    take job, accept_session)
+                if !map.contains(site_workers, id) {
+                    if none(opening) {
+                        deque.push_back(mut effects, RowEnded(id, 0u64))
+                    } else {
+                        deadline_set(mut due, id, until)
+                    }
+                }
                 map.insert(mut seats, front, id)
-                let opening = box.new(WireOpening(task: take handle, service: take boxed,
-                    control: owner_control(lifecycle, id, to)))
-                seat_store(mut owners, id, SessionTask(front, opening: Some(take opening),
+                seat_store(mut owners, id, SessionTask(front, opening: take opening,
                     retirement: take retirement, row: None, seated: false, in_message_batch: false,
-                    gone: false, passing: brief))
+                    passing: brief))
             },
         }
     }
@@ -1401,7 +1379,7 @@ fn start_socket_refusal(tasks: Tasks, take arrival: Arrival, clock: Clock, at: u
     if map.len(refusing) >= 16u64 {
         return
     }
-    if let Ok(take completion) = OwnerCompletion(to: channel.sender(to), id: id, abandoned: 0u64) {
+    if let Ok(take completion) = ExchangeCompletion(to: channel.sender(to), id: id) {
         let job = ManagedRefusal(socket: take socket, clock: clock,
             until: std.clock.deadline_after_ms(at, config.socket.upgrade_ms),
             completion: take completion)

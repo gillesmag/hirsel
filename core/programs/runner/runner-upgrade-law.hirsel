@@ -1,0 +1,158 @@
+fn opening_law_send(mut output: FrontOutput, take frame: FrontIn) waits {
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[FrontIn]), mut body, frame))
+    assert(write_front_frame(mut output, body, 65536u64))
+}
+
+fn opening_law_next(mut input: FrontInput) -> FrontOut waits {
+    option.unwrap(decode_front_output(option.unwrap(next_front_frame(mut input, 65536u64))))
+}
+
+fn opening_law_step(mut authorized: bool, mut _work: WireWork, take incoming: ServiceInput) ->
+    Result[Option[Frame], u16] {
+    if let WAttach(_, _, _, offered) = incoming {
+        authorized = offered == Some(b"Bearer opening-law")
+    }
+    if let WClient(Hello(..), _) = incoming {
+        if !authorized {
+            return Error(1008u16)
+        }
+        return Ok(Some(Welcome(store.Caller(issuer: 2u8, subject: b"seat"), 1u64,
+            CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32, share_bytes: 0u64),
+            65536u32, 65536u64, b"", "opening", 1u64, 1u64, 10000u64,
+            store.StoreId(hi: 0u64, lo: 0u64), 0u32)))
+    }
+    Ok(None)
+}
+
+fn opening_law_serve(take job: (PlaceFront, WireConfig, Tasks, Clock, u64, PublisherPost, Receiver[
+    ServeInput], Sender[ServeInput])) waits {
+    let (take place, take config, tasks, clock, limit, take pub_to, take inbox, take to) = take job
+    let transport = ServeTransport(listener: take place, config: take config,
+        window: operator.call_window(operator.defaults()), tasks, clock, limit,
+        room_owner_bytes: 0u64, bind_owner_bytes: 0u64, proxies: list.new(), publisher: take pub_to,
+        inbox: take inbox, to: take to, only: None)
+    let make: scoped[view] fn(bool) -> Service[bool] = fn(_ingress: bool) -> Service[bool] {
+        Service(context: false, step: opening_law_step, ready: fn(_s: bool) -> bool {
+            true
+        }, finish: fn(mut _s: bool) -> Option[PubIn] {
+            None
+        }, check: fn(_s: bool, _frame: Frame) -> Option[u16] {
+            None
+        }, retirement: None, flush_subscriptions: fn(mut _s: bool, mut _w: WireWork) -> List[
+            PubIn] {
+            list.new()
+        })
+    }
+    let _ = serve_sockets(take transport, None, make, fn(mut _s: bool,
+        take _a: ServiceAllocation) -> Result[ServicePlan, u16] {
+        Error(1011u16)
+    }, None, None)
+}
+
+@test
+fn pending_handshakes_leave_seated_rows_runnable(tasks: Tasks) -> Result[(), String] waits {
+    let (clock, _hand) = provide.clock(0u64, 0u64)
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
+    config.socket.max_frame = 65536u64
+    config.socket.pending_max = 4u64
+    config.n_pool = 8388608u64
+    let limit = config.socket.pending_max + 2u64
+    let (take guest, take link) = local_front_link()
+    let (take read, take write) = split_front_link(take guest)
+    let mut input = take read
+    let mut output = take write
+    let (take place, take _handles) = result.unwrap(start_front_sessions(take link, tasks, 1u64,
+        limit + 1u64, result.unwrap(wire_front_funding(limit + 1u64, 65536u64, false))))
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
+        serve_inbox_capacity(limit))
+    let (pub_to, _rounds) = publisher_channel(4u64, WithEvents)
+    let server = task.spawn(tasks, bytes 16777216u64, (take place, take config, tasks, clock, limit,
+        take pub_to, take inbox, channel.sender(to)), opening_law_serve)
+    let Routes(_) = opening_law_next(mut input) else {
+        return Error("missing Wire routes")
+    }
+    opening_law_send(mut output, Open(session: 1u64, peer: Local, method: b"GET", uri: b"/hirsel",
+        route_key: Some(0u64), accepted_ns: 0u64, trace: None, caller: None,
+        credential: b"Bearer opening-law"))
+    let Framed(1u64, ..) = opening_law_next(mut input) else {
+        return Error("dial did not upgrade")
+    }
+    loop {
+        if let Credit(1u64, _) = opening_law_next(mut input) {
+            break
+        }
+    }
+    let hello: Frame = Hello(list.new(),
+        WindowWant(calls: 1u32, byte_count: 4096u64, head_bytes: 100u32), None)
+    let mut payload: Bytes = list.new()
+    result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[Frame]), mut payload, hello))
+    let mut spans: List[(u64, u64)] = list.new()
+    list.push(mut spans, (1u64, list.len(payload)))
+    opening_law_send(mut output, Messages(take spans, take payload))
+    loop {
+        if let Unit(1u64, _, _) = opening_law_next(mut input) {
+            break
+        }
+    }
+    opening_law_send(mut output, Sent(1u64))
+    let peer = std.net.localhost(3030u16)
+    for id in 2u64 .. limit {
+        opening_law_send(mut output, Open(session: id, peer: host_front_peer(peer), method: b"GET",
+            uri: b"/hirsel", route_key: Some(0u64), accepted_ns: 0u64, trace: None, caller: None,
+            credential: list.new()))
+        loop {
+            if let Credit(session, grant) = opening_law_next(mut input) {
+                if session == id {
+                    assert(grant >= 3u64)
+                    break
+                }
+            }
+        }
+        let mut part: List[(u64, u64)] = list.new()
+        list.push(mut part, (id, 3u64))
+        opening_law_send(mut output, Chunk(take part, b"GET"))
+    }
+    opening_law_send(mut output, Control(1u64, 9u8, b"still seated"))
+    loop {
+        if let Unit(1u64, _, take pong) = opening_law_next(mut input) {
+            if pong != b"\x8a\x0cstill seated" {
+                return Error("wrong Pong on the seated row")
+            }
+            break
+        }
+    }
+    let (reply, count): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    result.unwrap(channel.send(to, OpeningWorkers(take reply)))
+    let workers = result.unwrap(channel.receive(count))
+    // One session seat remains. Only four still-held pending leases can refuse this open.
+    opening_law_send(mut output, Open(session: limit, peer: host_front_peer(peer), method: b"GET",
+        uri: b"/hirsel", route_key: Some(0u64), accepted_ns: 0u64, trace: None, caller: None,
+        credential: list.new()))
+    loop {
+        match opening_law_next(mut input) {
+            Frames(take refused, take response) => {
+                if list.len(refused) != 1u64 || refused[0u64] != (limit, list.len(response)) ||
+                    response !=
+                    b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n" {
+                    return Error("wrong refusal for the peer beyond pending_max")
+                }
+                break
+            },
+            Credit(id, _) if id == limit => return Error(
+                "the partial heads released a pending lease"),
+            ReleaseExchange(id) if id == limit => return Error(
+                "overflow peer closed before its HTTP refusal"),
+            Close(id, _) if id == limit => return Error(
+                "overflow peer closed before its HTTP refusal"),
+            _ => (),
+        }
+    }
+    let _ = task.cancel_join(take server)
+    if workers != 0u64 {
+        let mut error = string.from("live opening tasks at pending_max: ")
+        string.push_u64(mut error, workers)
+        return Error(take error)
+    }
+    Ok(())
+}
