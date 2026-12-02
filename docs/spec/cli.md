@@ -1379,7 +1379,8 @@ Every unsuccessful run carries the same two facts on both outputs:
   SETTINGS are every option of the original command as typed, in order, except selection
   (`--filter`, `--exact`, `--entry`, `--failed`, `--list`), rounds (`--sim`, `--seed`,
   `--seeds`, `--seed-base`), several engines (`--backend A,B`), scheduling (`-j`, `--fail-fast`) and
-  `--json`. A word with a shell
+  report options (`--json`, `--laws`, `--test-outputs`), which change what is reported but not
+  what runs. A word with a shell
   metacharacter is single-quoted. The terminal prints it as `  repro: LINE` under the
   failure row and again in the summary.
 - **`failure`.** Under `--json` the row has `failure: {kind, site, detail}` and

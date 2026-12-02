@@ -268,8 +268,9 @@ impl Schedule {
 }
 
 /// What a failure's reproduction command keeps of `invocation`: every option
-/// the caller typed except selection, rounds, scheduling, several engines and report
-/// format, which the command line of each failed run replaces.
+/// the caller typed except selection, rounds, scheduling and several engines, which
+/// the command line of each failed run replaces, and the report options (`--json`,
+/// `--laws`, `--test-outputs`), which change what is reported but not what runs.
 pub(super) fn repro(invocation: &Invocation<Opt>) -> Repro {
     let settings = invocation
         .typed
@@ -289,6 +290,8 @@ pub(super) fn repro(invocation: &Invocation<Opt>) -> Repro {
                     | Opt::TestJobs(_)
                     | Opt::FailFast
                     | Opt::Json
+                    | Opt::Laws
+                    | Opt::TestOutputs(_)
             ) && !matches!(option, Opt::TestBackend(engines) if engines.contains(','))
         })
         .flat_map(|(_, words)| words.iter().cloned())

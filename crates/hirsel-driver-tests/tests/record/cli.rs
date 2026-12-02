@@ -26,6 +26,20 @@ fn law_observation_preserves_native_observations() {
                 assert_eq!(row.remove("laws").unwrap().as_array().unwrap().len(), 1);
                 row.remove("law_strength");
                 assert!(row.remove("reach").is_some());
+                // The law harness links `--laws` against the recording runtime, and a
+                // repro line repeats the typed `--runtime`; every other word must match.
+                if let Some(repro) = row.get_mut("repro") {
+                    let record = env_record_runtime().display().to_string();
+                    let plain = crate::support::workspace()
+                        .join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap())
+                        .canonicalize()
+                        .unwrap()
+                        .display()
+                        .to_string();
+                    let line = repro.as_str().unwrap();
+                    assert!(line.contains(&record), "{line}");
+                    *repro = line.replace(&record, &plain).into();
+                }
             }
         }
         (json, stderr)
