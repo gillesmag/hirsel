@@ -1511,7 +1511,7 @@ fn healthy(db: Db) -> Result[(), Error] {
 fn open_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan) -> Result[Db,
     Error] waits {
     open_directory(tasks, d, c, r, options, journal.directory_cadence(options.bulk_bytes,
-        options.small_groups))
+        options.small_groups, options.group_commits))
 }
 
 fn cut_io_error(mut db: Db, take problem: Error) -> Error {

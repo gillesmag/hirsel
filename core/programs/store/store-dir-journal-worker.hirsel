@@ -7,8 +7,9 @@ pub type JournalCadence: cross {
     end_interval_ms: u64
 }
 
-pub fn directory_cadence(bulk_bytes: u64, small_groups: u64) -> JournalCadence {
-    JournalCadence(bulk_bytes, small_groups, end_groups: 64, end_interval_ms: 10)
+/// `end_groups` is the writer's group_commits: it sets the END cadence in groups.
+pub fn directory_cadence(bulk_bytes: u64, small_groups: u64, end_groups: u32) -> JournalCadence {
+    JournalCadence(bulk_bytes, small_groups, end_groups, end_interval_ms: 10)
 }
 
 pub type JournalWorker: send {

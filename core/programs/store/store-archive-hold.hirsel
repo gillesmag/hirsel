@@ -349,7 +349,7 @@ fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Ope
     let startup = disk_start_selected(d, c, r, options, mode, take selected)?
     let session = journal.DiskSession(lock: take lock, startup: take startup)
     open_archive_session(tasks, d, c, r, options, journal.directory_cadence(options.bulk_bytes,
-        options.small_groups), mode, take session)
+        options.small_groups, options.group_commits), mode, take session)
 }
 
 fn selected_directory_limits(supplied: Settings, expected: Option[StoreId], selected: Result[(
@@ -444,7 +444,7 @@ pub fn detach_directory_archive(tasks: Tasks, d: Dir, c: Clock, r: Random, input
 fn detach_directory_archive_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan) ->
     Result[Db, Error] waits {
     let mut db = open_directory_with_mode(tasks, d, c, r, options, journal.directory_cadence(
-        options.bulk_bytes, options.small_groups), ServingDetach)?
+        options.bulk_bytes, options.small_groups, options.group_commits), ServingDetach)?
     if archive_binding_id(db) != 0 {
         let _ = detach_archive(mut db)?
     }
@@ -457,7 +457,7 @@ fn open_directory_bound_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, option
         return Error(Missing("binding_id"))
     }
     open_directory_with_mode(tasks, d, c, r, options, journal.directory_cadence(options.bulk_bytes,
-        options.small_groups), ServingBound(binding_id, hold_bytes))
+        options.small_groups, options.group_commits), ServingBound(binding_id, hold_bytes))
 }
 
 /// Returns the installed `binding_id` (`0` = unbound).

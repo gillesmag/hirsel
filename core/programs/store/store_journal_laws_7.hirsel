@@ -674,9 +674,11 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fault: CadenceFailure) -> Result
 
 fn journal_crash_cadence(scenario: View[String]) -> (String, journal.JournalCadence) {
     if scenario == "journal-group-cadence" {
-        ("journal-group", journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS))
+        ("journal-group", journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS,
+            GROUP_COMMITS))
     } else if scenario == "journal-rotate-cadence" {
-        ("journal-rotate", journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS))
+        ("journal-rotate", journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS,
+            GROUP_COMMITS))
     } else {
         (clone(scenario), JOURNAL_IMMEDIATE_CADENCE)
     }
@@ -756,4 +758,46 @@ fn writer_genesis_stream_quota_before_first_call(d: Dir, c: Clock, tasks: Tasks)
         },
         _ => fail("recorded stream quota or its refusal differed"),
     }
+}
+
+// store-settings: group_commits "sets the END cadence in groups". With the
+// clock held, END's time threshold never comes due, so only the count of
+// durable groups since the last END can advance it before close.
+@test
+fn journal_end_cadence_follows_group_commits(tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let (c, hand) = provide.clock(0, 0)
+    // A distant deadline keeps the simulated filesystem open (see L94).
+    let sentinel_at = 1000000000u64
+    let mut sentinel = task.spawn(tasks, bytes 0, (c, sentinel_at), fn(take wait_for: (Clock,
+        u64)) waits {
+        host.sleep_until(wait_for.0, wait_for.1)
+    })
+    let (d, mount) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), 1048576)
+    let options = journal_crash_options()
+    if options.group_commits != 2 {
+        fail("journal_crash_options no longer sets two group commits")
+    }
+    let mut db = open_funded(tasks, d, c, r, options)?
+    let created = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    durable(mut db, created)?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    journal_law_await_end(db)?
+    let before = failure_result_from_rep(journal.disk_end(d, store_key_to_rep(db.store), file_seq(
+        db)))?
+    for key in 0u64 .. 4 {
+        let saved = journal_put_ticket(mut db, rows, key)?
+        durable(mut db, saved)?
+    }
+    journal_law_await_end(db)?
+    let after = failure_result_from_rep(journal.disk_end(d, store_key_to_rep(db.store), file_seq(
+        db)))?
+    if after == before {
+        fail("four durable groups did not advance END at group_commits = 2")
+    }
+    close(take db)?
+    drop(take hand)
+    task.cancel(mut sentinel)
+    let _ = task.join(take sentinel)
+    let _ = sim_disk_unmount(take d, take mount)
+    Ok(())
 }

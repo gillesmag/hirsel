@@ -137,7 +137,8 @@ fn preview_stage(tasks: Tasks, archive: std.object.Opener, source: pager.Preview
         hold.incarnation, hold.record.child, point, origin, options, op_ms)?
     let b = hold.record.boundary
     let mut db = open_directory_with_mode(tasks, foundation, c, r, plan, journal.directory_cadence(
-        plan.bulk_bytes, plan.small_groups), ServingPreview(pager.share_preview(source)))?
+        plan.bulk_bytes, plan.small_groups, plan.group_commits), ServingPreview(pager.share_preview(
+        source)))?
     {
         // A branch id is an identity: dropped heads compact the list.
         let Ok(slot) = branch_slot(db, point.branch) else {

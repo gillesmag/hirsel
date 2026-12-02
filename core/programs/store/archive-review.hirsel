@@ -252,7 +252,7 @@ fn open_preview_directory_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, opti
     let mut opts: OpenPlan = clone(options)
     opts.create = false
     open_directory_with_mode(tasks, d, c, r, opts, journal.directory_cadence(opts.bulk_bytes,
-        opts.small_groups), ServingPreview(take source))
+        opts.small_groups, opts.group_commits), ServingPreview(take source))
 }
 
 fn directory_preview_source(d: Dir, archive: std.object.Opener, op_ms: u64) -> Result[
