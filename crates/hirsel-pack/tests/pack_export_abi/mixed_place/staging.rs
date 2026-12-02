@@ -68,6 +68,25 @@ fn admitted(installer: &hirsel_code::ServingInstaller, code: &Path, module: &Pat
     );
     let recipe = release.serving_recipe().unwrap().unwrap();
     let bytes = std::fs::read(module).unwrap();
+    let module_image = Module::parse(&bytes).unwrap();
+    assert!(
+        module_image
+            .binding_table()
+            .unwrap()
+            .unwrap()
+            .handoff
+            .is_some()
+    );
+    assert!(!Mask::PROVIDER.admits(Class::Launch));
+    for import in module_image.imports() {
+        if let Import::Row(row) = import {
+            assert!(
+                Mask::PROVIDER.admits_row(row, true),
+                "starter imports {}",
+                ROWS[row as usize].0
+            );
+        }
+    }
     let digest = hirsel_mod::digest(&bytes);
     let image = PackedImage::open(installer, &recipe, &bytes, digest)
         .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", module.display()));
@@ -207,10 +226,32 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
     let said = || std::fs::read_to_string(&diagnostics).unwrap_or_default();
     ContainedWorker::scope(|runtime| {
         let slot = PackedSlot::new(loader);
-        let place = slot
+        let mut place = slot
             .stage(runtime, 0, &first.image, first.plan.root_limit, N_PLACE)
             .and_then(|staged| staged.publish(runtime))
             .unwrap();
+        let query = place
+            .entries()
+            .iter()
+            .find(|row| {
+                row.candidate.operation.kind() == RegistrationKind::Query
+                    && row.key.windows(5).any(|part| part == b"notes")
+            })
+            .expect("starter notes query")
+            .key
+            .clone();
+        let mut worker = loader.worker();
+        let mut declarations = || {
+            place.with_entry(
+                runtime,
+                &mut worker,
+                RegistrationKind::Query,
+                &query,
+                |_, call| Ok(call.query_declarations().expect("notes table slots")),
+            )
+        };
+        let first_slots = declarations().expect("first row call wakes the starter");
+        assert_eq!(declarations(), Ok(first_slots));
         let mut head = place.head_checkout();
         let stop = place.stop_handle();
         let grants = ExecutionGrants::open(

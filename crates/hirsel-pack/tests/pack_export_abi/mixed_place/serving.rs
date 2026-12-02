@@ -245,7 +245,7 @@ pub(super) fn served(
         .unwrap()
         .key
         .clone();
-    place.with_entry(worker, kind, &key, |call| {
+    place.with_entry(runtime, worker, kind, &key, |runtime, call| {
         let thunk = match operation {
             BindingOperation::Compute => compute as *const (),
             BindingOperation::Granted => granted as *const (),

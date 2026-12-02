@@ -322,7 +322,8 @@ fn packed_starter_switches_its_resident_generation() {
             .unwrap();
         assert!(
             child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
-            "{child:?}"
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
         );
         return;
     }

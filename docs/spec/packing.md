@@ -1289,9 +1289,10 @@ stale candidate releases its captures and leaves the current checkout callable.
 A registration whose admitted factory closure reaches `installed_bindings` keeps its
 own Registry live in its Execution from its wake. Its generation reclaims the Registry
 after its last Unit retires. While dormant it holds no Registry and takes the same
-frozen form as every other dormant Place, and it counts toward G8c. A row whose capture
-has guest owners is then callable only through the Place's Runner after the wake. Each
-serving generation holds one lease in its Execution. An Execution holds the current lease and at most one
+frozen form as every other dormant Place, and it counts toward G8c. When a host call first
+needs a guest-owned capture or slot declaration, it wakes the table. The serving factory
+takes that same table if a host call woke it first. Each serving generation holds one lease
+in its Execution. An Execution holds the current lease and at most one
 other, either a staged candidate or a draining predecessor, and refuses a second
 stage. The resident Runner takes a staged candidate's typed owners once, through
 `installed_bindings`, and only when the candidate's handoff type equals the current
@@ -1441,12 +1442,15 @@ installation holds its image through invocation and capture cleanup. Its own ima
 callback, including a callback selected at run time inside a Runner environment.
 A callback from another unloadable image must arrive with its original owner.
 The activator transfers the table and its owners before releasing the registration
-pin. The installer can freeze a registration when every capture is plain, no row borrows
-slot declarations, and field 9 reports zero. It copies each capture in its native layout
-to aligned Place-owned storage. It releases the activation
-table before publication. The installation pins the image for the descriptor words in those
-values. The Place binds its serving execution to the same pool and map key on first use.
-Other registrations lend captures and declarations from their owned table. On refusal the
+pin. A cold handoff installation releases the activation table before publication.
+When every capture is plain, no row borrows slot declarations, and field 9 reports zero,
+the installer copies each capture in its native layout to aligned Place-owned storage
+and releases the table even for a Place without handoff.
+The installation pins the image for the descriptor words in those values. The Place
+binds its serving execution to the same pool and map key on first use. When a call
+needs the guest table, the Place registers again in that execution under the installed
+allowance. It checks the rows against the installed routes before lending captures or
+declarations. Later calls borrow the same table until retirement. On refusal the
 activation destroys the staged values under their original cleanup recipes and then
 releases their pins.
 
