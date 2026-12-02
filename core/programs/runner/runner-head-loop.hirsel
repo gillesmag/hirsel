@@ -31,6 +31,7 @@ pub type HeadInput: send =
     | ClockWake(u64)
     | SnapshotCommand(Sender[Result[Bytes, store.Error]])
     | DeskCommand(u64, Sender[Result[DeskGrant, std.desk_frame.Refusal]])
+    | LiveWriterCommand(Box[LiveWriterOp])
 
 type HeadLoop {
     closed: bool,
@@ -372,6 +373,11 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             },
             Some(DeskCommand(pin, take host_result)) => {
                 let _ = channel.try_send(host_result, head_desk(mut head, pin))
+                continue
+            },
+            Some(LiveWriterCommand(take op)) => {
+                handle_live_writer(mut head, box.unbox(take op), state.closed || !none(
+                    state.pause))?
                 continue
             },
             Some(BackupCommand(take command)) => {

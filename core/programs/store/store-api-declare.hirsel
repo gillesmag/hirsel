@@ -203,6 +203,40 @@ pub fn bind_read_only[H](source: ReadOnly, schema: fn(mut Declare) -> Result[H, 
     Ok(take handles)
 }
 
+fn snapshot_base(snap: Snapshot) -> catalog.DeclarationBase {
+    catalog.DeclarationBase(store: types.StoreKey(hi: snap.store.hi, lo: snap.store.lo), opened: 0,
+        version: snap.head, stamp: pages.tree_stamp(snap.roots.collections), changes: 0u64,
+        live: 0u64)
+}
+
+pub fn declare_snapshot(snap: Snapshot) -> Declare {
+    let stamp = pages.tree_stamp(snap.roots.collections)
+    let plan = SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(snap.roots),
+        stamp, 0u32, 0u64, 0u64, false, VALUE_LIMIT), store: snap.store,
+        bindings: indexes.empty_bindings(), chunk_freed: None, step_rows: list.new(),
+        step_drift: false, migrate_sources: list.new(), pending_indexes: list.new(),
+        evolution: no_evolution(), staged_map: pages.share_page_tree(snap.roots.collections))
+    new_declaration(Follower, snapshot_base(snap), take plan, true)
+}
+
+pub fn seal_snapshot(snap: Snapshot, take d: Declare) -> Result[(), Error] {
+    let Follower = d.mode else {
+        return Error(Foreign)
+    }
+    if !catalog.same_declaration_base(d.inner, snapshot_base(snap)) {
+        return Error(Foreign)
+    }
+    complete_declaration(d)
+}
+
+pub fn bind_snapshot[H](snap: Snapshot, schema: fn(mut Declare) -> Result[H, Error]) -> Result[H,
+    Error] {
+    let mut declaration = declare_snapshot(snap)
+    let handles = schema(mut declaration)?
+    seal_snapshot(snap, take declaration)?
+    Ok(take handles)
+}
+
 pub type DeclaredCollection: codec + send {
     name: String,
     id: u32,

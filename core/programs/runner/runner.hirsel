@@ -682,7 +682,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                     None => HeadContinue,
                 }
                 let _ = channel.send(head_to, take start_message)
-                publish_phase(status, watch, observer, mut current, Ready)?
+                publish_ready(status, watch, observer, mut current, head_to)?
                 on_ready(wire_config.socket.max_frame)
                 phase = match phase {
                     DeferredStop(_) => DeferredStop(true),

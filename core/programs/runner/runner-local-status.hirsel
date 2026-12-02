@@ -117,11 +117,13 @@ pub type PlaceEvent: cross =
     | StartDeclined(u64, Shared[StartDetail])
     | StatusChanged(u64, Shared[StatusImage], Option[std.wsock.Dialer])
     | PlaceDown(u64, Shared[EndImage])
+    | PinAnswered(u64, Shared[LivePinResult])
 
 pub type StatusObserver: send {
     job: u64,
     to: core.Client[PlaceEvent],
     dialing: Inbox[std.wsock.Dialer],
+    writer: Option[Sender[LiveWriter]],
 }
 
 fn send_status(observer: StatusObserver, s: Status) -> Result[(), StartError] waits {

@@ -1,0 +1,200 @@
+// Live Place pre-admission writer hook (RUNNER-SPEC §14.9, §14.11):
+// exposes bounded writer-authority operations (named application pins and pinned-snapshot
+// readers) on a serving in-process Place without cold-reopening its Store. All mutations
+// serialize through the Place's single head task while the Place is serving; projections run
+// off the head task on a `store.Reader` and `store.Snapshot`.
+/// Proof of a durable named application pin installed on a live Place's Store.
+pub type PinProof: codec + shareable + cross {
+    version: u64,
+    branch: u64,
+}
+
+/// Why a live Place pre-admission writer operation was refused.
+pub type LiveWriterError: shareable + cross =
+    PinAbsent(String)
+    | PinMismatch(u64, u64)
+    | PinStore(String)
+    | PinBusy
+    | PinCapacity
+
+/// Cross-unit result of one live Place pre-admission writer operation.
+pub type LivePinAnswer: shareable + cross =
+    PinSet(PinProof)
+    | PinRemoved
+    | PinProjected(Bytes)
+    | PinFailed(LiveWriterError)
+
+pub type LivePinResult: shareable + cross {
+    answer: LivePinAnswer,
+}
+
+/// Same-unit handle to a live Place's head for bounded pre-admission writer operations.
+/// Holds no `Tx` and no `Db`.
+pub opaque type LiveWriter: send {
+    head: Sender[HeadInput],
+}
+
+type LiveWriterOp: send =
+    LiveSetPin(String, Sender[Result[PinProof, LiveWriterError]])
+    | LiveUnpin(String, Sender[Result[(), LiveWriterError]])
+    | LiveOpenPin(String, Option[u64], Sender[Result[(store.Reader, store.Snapshot),
+        LiveWriterError]])
+
+pub fn copy_live_writer(w: LiveWriter) -> LiveWriter {
+    LiveWriter(head: channel.sender(w.head))
+}
+
+fn publish_ready(status: Latest[Status], watch: Option[Sender[Phase]], observer: Option[
+    StatusObserver], mut current: Status, head_to: Sender[HeadInput]) -> Result[(),
+    StartError] waits {
+    if let Some(obs) = observer {
+        if let Some(to) = obs.writer {
+            let _ = channel.try_send(to, LiveWriter(head: channel.sender(head_to)))
+        }
+    }
+    publish_phase(status, watch, observer, mut current, Ready)
+}
+
+/// Durably sets or replaces the named application pin `name` at the live Place's head snapshot.
+pub fn live_set_pin(writer: LiveWriter, take name: String) -> Result[PinProof,
+    LiveWriterError] waits {
+    let (reply, answer): (Sender[Result[PinProof, LiveWriterError]], Receiver[Result[PinProof,
+        LiveWriterError]]) = channel.new(1u64)
+    if let Error(_) = channel.send(writer.head, LiveWriterCommand(box.new(LiveSetPin(take name,
+        take reply)))) {
+        return Error(PinBusy)
+    }
+    match channel.receive(answer) {
+        Ok(take out) => take out,
+        Error(_) => Error(PinBusy),
+    }
+}
+
+/// Durably removes the named application pin `name` from the live Place's Store.
+pub fn live_unpin(writer: LiveWriter, take name: String) -> Result[(), LiveWriterError] waits {
+    let (reply, answer): (Sender[Result[(), LiveWriterError]], Receiver[Result[(),
+        LiveWriterError]]) = channel.new(1u64)
+    if let Error(_) = channel.send(writer.head, LiveWriterCommand(box.new(LiveUnpin(take name,
+        take reply)))) {
+        return Error(PinBusy)
+    }
+    match channel.receive(answer) {
+        Ok(take out) => take out,
+        Error(_) => Error(PinBusy),
+    }
+}
+
+/// Opens a `store.Reader` and the pinned `store.Snapshot` named `name` from the live Place's
+/// head so a caller can project it off the head task.
+pub fn live_open_pin(writer: LiveWriter, take name: String, expected_version: Option[u64]) ->
+    Result[(store.Reader, store.Snapshot), LiveWriterError] waits {
+    let (reply, answer): (Sender[Result[(store.Reader, store.Snapshot), LiveWriterError]], Receiver[
+        Result[(store.Reader, store.Snapshot), LiveWriterError]]) = channel.new(1u64)
+    if let Error(_) = channel.send(writer.head, LiveWriterCommand(box.new(LiveOpenPin(take name,
+        expected_version, take reply)))) {
+        return Error(PinBusy)
+    }
+    match channel.receive(answer) {
+        Ok(take out) => take out,
+        Error(_) => Error(PinBusy),
+    }
+}
+
+fn handle_live_writer[G: send, H: shareable + inert + send](mut head: Head[G, H],
+    take op: LiveWriterOp, busy: bool) -> Result[(), store.Error] waits {
+    if busy {
+        match take op {
+            LiveSetPin(_, take reply) => {
+                let _ = channel.try_send(reply, Error(PinBusy))
+            },
+            LiveUnpin(_, take reply) => {
+                let _ = channel.try_send(reply, Error(PinBusy))
+            },
+            LiveOpenPin(_, _, take reply) => {
+                let _ = channel.try_send(reply, Error(PinBusy))
+            },
+        }
+        return Ok(())
+    }
+    match take op {
+        LiveSetPin(take name, take reply) => {
+            gate(mut head)?
+            let snap = store.snapshot(head.db)
+            let version = store.version(snap)
+            let branch: u64 = int.widen(store.main_branch(head.db).id)
+            match store.set_pin(mut head.db, name, snap) {
+                Ok(ticket) => match store.durable(mut head.db, ticket) {
+                    Ok(()) => {
+                        let _ = channel.try_send(reply, Ok(PinProof(version, branch)))
+                    },
+                    Error(Poisoned(e)) => return Error(Poisoned(e)),
+                    Error(Full(_)) => {
+                        let _ = channel.try_send(reply, Error(PinCapacity))
+                    },
+                    Error(e) => {
+                        let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
+                    },
+                },
+                Error(Poisoned(e)) => return Error(Poisoned(e)),
+                Error(Full(_)) => {
+                    let _ = channel.try_send(reply, Error(PinCapacity))
+                },
+                Error(e) => {
+                    let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
+                },
+            }
+        },
+        LiveUnpin(take name, take reply) => {
+            gate(mut head)?
+            match store.unpin(mut head.db, name) {
+                Ok(ticket) => match store.durable(mut head.db, ticket) {
+                    Ok(()) => {
+                        let _ = channel.try_send(reply, Ok(()))
+                    },
+                    Error(Poisoned(e)) => return Error(Poisoned(e)),
+                    Error(Full(_)) => {
+                        let _ = channel.try_send(reply, Error(PinCapacity))
+                    },
+                    Error(e) => {
+                        let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
+                    },
+                },
+                Error(Missing(_)) => {
+                    let _ = channel.try_send(reply, Error(PinAbsent(take name)))
+                },
+                Error(Poisoned(e)) => return Error(Poisoned(e)),
+                Error(Full(_)) => {
+                    let _ = channel.try_send(reply, Error(PinCapacity))
+                },
+                Error(e) => {
+                    let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
+                },
+            }
+        },
+        LiveOpenPin(take name, expected, take reply) => {
+            let Some(take snap) = store.pinned(head.db, name) else {
+                let _ = channel.try_send(reply, Error(PinAbsent(take name)))
+                return Ok(())
+            }
+            if let Some(want) = expected {
+                let got = store.version(snap)
+                if got != want {
+                    let _ = channel.try_send(reply, Error(PinMismatch(want, got)))
+                    return Ok(())
+                }
+            }
+            match store.reader(head.db, store.READER_PIN_MIN) {
+                Ok(take reader) => {
+                    let _ = channel.try_send(reply, Ok((take reader, take snap)))
+                },
+                Error(Full(_)) => {
+                    let _ = channel.try_send(reply, Error(PinCapacity))
+                },
+                Error(e) => {
+                    let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
+                },
+            }
+        },
+    }
+    Ok(())
+}

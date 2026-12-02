@@ -586,3 +586,133 @@ fn on_unload(mut a: Actor, id: u64, take reply: Sender[Result[Unloaded, Refused]
         },
     }
 }
+
+fn live_serving_kid(a: Actor, id: u64) -> Result[u64, Refused] waits {
+    let name = listed(a, id)?
+    let Some(i) = serving_kid(a, name) else {
+        return match platform.wake_row(a.h, name) {
+            Some(_) => Error(Busy),
+            None => Error(Unknown),
+        }
+    }
+    if serves(a.kids[i]) {
+        Ok(i)
+    } else {
+        Error(Busy)
+    }
+}
+
+fn pin_error_refused(why: runner.LiveWriterError) -> Refused {
+    match why {
+        PinAbsent(name) => PinAbsent(string.from(name)),
+        PinMismatch(want, got) => PinMismatch(want, got),
+        PinStore(detail) => Failed(string.from(detail)),
+        PinBusy => Busy,
+        PinCapacity => Full,
+    }
+}
+
+fn reply_pin_error(take reply: PinReply, take why: Refused) {
+    match take reply {
+        SetPinReply(to) => {
+            let _ = channel.try_send(to, Error(take why))
+        },
+        UnpinReply(to) => {
+            let _ = channel.try_send(to, Error(take why))
+        },
+        ProjectPinReply(to) => {
+            let _ = channel.try_send(to, Error(take why))
+        },
+    }
+}
+
+fn send_pin_op(mut a: Actor, kid: u64, charge: u64, take op: ShardPinOp, take reply: PinReply) {
+    let shard = a.kids[kid].shard
+    let job = a.kids[kid].job
+    if charge > a.shards[shard].room {
+        reply_pin_error(take reply, Full)
+        return
+    }
+    let req = a.next_pin_req
+    a.next_pin_req += 1u64
+    let shared_op = shared.new(take op)
+    if let Error(_) = conn.try_send(a.shards[shard].to, PinOp(req, job, take shared_op)) {
+        reply_pin_error(take reply, Busy)
+        return
+    }
+    a.shards[shard].room -= charge
+    list.push(mut a.pin_ops, InflightPin(req: req, shard: shard, charge: charge, reply: take reply))
+}
+
+fn on_set_pin(mut a: Actor, id: u64, take name: String, take reply: Sender[Result[PinProof,
+    Refused]]) waits {
+    match live_serving_kid(a, id) {
+        Ok(kid) => send_pin_op(mut a, kid, 0u64, ShardSetPin(take name), SetPinReply(take reply)),
+        Error(take why) => {
+            let _ = channel.try_send(reply, Error(take why))
+        },
+    }
+}
+
+fn on_unpin(mut a: Actor, id: u64, take name: String, take reply: Sender[Result[(),
+    Refused]]) waits {
+    match live_serving_kid(a, id) {
+        Ok(kid) => send_pin_op(mut a, kid, 0u64, ShardUnpin(take name), UnpinReply(take reply)),
+        Error(take why) => {
+            let _ = channel.try_send(reply, Error(take why))
+        },
+    }
+}
+
+fn on_project_pin(mut a: Actor, id: u64, take name: String, expected: Option[u64], budget: u64,
+    take r: PinRead, take reply: ReadReply) waits {
+    if budget == 0u64 {
+        let _ = channel.try_send(reply, Error(Failed("project_pin budget")))
+        return
+    }
+    let Some(debited) = charge.task(bytes[()], budget) else {
+        let _ = channel.try_send(reply, Error(Full))
+        return
+    }
+    match live_serving_kid(a, id) {
+        Ok(kid) => send_pin_op(mut a, kid, debited, ShardProjectPin(take name, expected, budget,
+            take r), ProjectPinReply(take reply)),
+        Error(take why) => {
+            let _ = channel.try_send(reply, Error(take why))
+        },
+    }
+}
+
+fn on_pin_answered(mut a: Actor, req: u64, take result: Shared[runner.LivePinResult]) {
+    let mut found: Option[u64] = None
+    for i in 0u64 .. list.len(a.pin_ops) {
+        if a.pin_ops[i].req == req {
+            found = Some(i)
+            break
+        }
+    }
+    let Some(idx) = found else {
+        return
+    }
+    let InflightPin(shard: shard, charge: charge, reply: take reply, ..) = list.remove(
+        mut a.pin_ops, idx)
+    a.shards[shard].room += charge
+    match (take reply, result.answer) {
+        (SetPinReply(to), PinSet(proof)) => {
+            let _ = channel.try_send(to, Ok(runner.PinProof(version: proof.version,
+                branch: proof.branch)))
+        },
+        (UnpinReply(to), PinRemoved) => {
+            let _ = channel.try_send(to, Ok(()))
+        },
+        (ProjectPinReply(to), PinProjected(out)) => {
+            let _ = channel.try_send(to, Ok(clone(out)))
+        },
+        (take pending, PinFailed(why)) => {
+            reply_pin_error(take pending, pin_error_refused(why))
+        },
+        (take pending, _) => {
+            reply_pin_error(take pending, Failed("unexpected live pin answer"))
+        },
+    }
+}

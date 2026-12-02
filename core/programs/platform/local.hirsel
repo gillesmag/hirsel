@@ -51,6 +51,15 @@ pub type Seed = own[send] fn(mut store.Db) -> Result[(), String] waits
 // Up: a child reached Ready and the host accepted it. Down: a child ended.
 pub type Change: send = Up(String) | Down(Unloaded)
 
+pub type PinProof = runner.PinProof
+
+// A bounded projection over a live Place's named pin, run inside the Place's shard unit
+// with a Snapshot and Reader from the live head without cold-reopening the Store.
+pub type PinRead: shareable + cross {
+    arg: Bytes,
+    read: StaticFn[fn(store.Reader, store.Snapshot, Bytes) -> Result[Bytes, String] waits],
+}
+
 pub type Refused: send =
     Unknown
     | Exists
@@ -61,6 +70,8 @@ pub type Refused: send =
     | Failed(String)
     | Stopping
     | Configuration
+    | PinAbsent(String)
+    | PinMismatch(u64, u64)
 
 pub type JournalBinding: send = Standalone | Streamed(store.StreamPlan)
 
@@ -184,6 +195,18 @@ pub type ColdRead: send {
 
 type ReadReply = Sender[Result[Bytes, Refused]]
 
+type PinReply: send =
+    SetPinReply(Sender[Result[PinProof, Refused]])
+    | UnpinReply(Sender[Result[(), Refused]])
+    | ProjectPinReply(ReadReply)
+
+type InflightPin: send {
+    req: u64,
+    shard: u64,
+    charge: u64,
+    reply: PinReply,
+}
+
 type Downs = Sender[Result[u64, Refused]]
 
 type In: send =
@@ -202,6 +225,9 @@ type In: send =
     | UnwatchMarks(u64, u64)
     | AwaitDown(u64, u64, Downs)
     | Read(u64, ColdRead, ReadReply)
+    | SetPin(u64, String, Sender[Result[PinProof, Refused]])
+    | Unpin(u64, String, Sender[Result[(), Refused]])
+    | ProjectPin(u64, String, Option[u64], u64, PinRead, ReadReply)
     | Halt(Sender[List[Unloaded]])
     | Janitor
 
@@ -272,6 +298,8 @@ type Actor {
     unloads: List[(String, Sender[Result[Unloaded, Refused]])],
     removes: List[(String, Sender[Result[(), Refused]])],
     reads: List[(String, ColdRead, ReadReply)],
+    next_pin_req: u64,
+    pin_ops: List[InflightPin],
     retiring: List[launcher.Group],
     halting: bool,
     unloaded: List[Unloaded],
@@ -535,6 +563,8 @@ fn refused_text(why: Refused) -> String {
         Failed(e) => string.from(e),
         Stopping => string.from("Stopping"),
         Configuration => string.from("Configuration"),
+        PinAbsent(name) => string.from(name),
+        PinMismatch(_, _) => string.from("PinMismatch"),
     }
 }
 
@@ -901,26 +931,23 @@ fn report_retired(mut a: Actor, name: String, mut events: List[launcher.Event]) 
 }
 
 fn on_shard(mut a: Actor, take event: runner.PlaceEvent) waits {
-    let job = match event {
-        StartDecided(id, _) => id,
-        StartDeclined(id, _) => id,
-        StatusChanged(id, _, _) => id,
-        PlaceDown(id, _) => id,
-    }
-    let Some(i) = job_index(a, job) else {
-        return
-    }
     match take event {
-        StartDeclined(_, detail) => admit_place(mut a, i, None, Failed(string.from(
-            detail.message))),
-        StartDecided(_, take admitted) => admit_place(mut a, i, take admitted, Full),
-        StatusChanged(_, take image, take dial) => {
+        PinAnswered(req, take answer) => on_pin_answered(mut a, req, take answer),
+        StartDeclined(job, detail) => if let Some(i) = job_index(a, job) {
+            admit_place(mut a, i, None, Failed(string.from(detail.message)))
+        },
+        StartDecided(job, take admitted) => if let Some(i) = job_index(a, job) {
+            admit_place(mut a, i, take admitted, Full)
+        },
+        StatusChanged(job, take image, take dial) => if let Some(i) = job_index(a, job) {
             latest.publish(a.kids[i].status, arc.new(runner.status_of_image(image)))
             if let Some(take dialing) = take dial {
                 on_up(mut a, i, take dialing)
             }
         },
-        PlaceDown(_, take image) => on_down(mut a, i, runner.end_of_image(image)),
+        PlaceDown(job, take image) => if let Some(i) = job_index(a, job) {
+            on_down(mut a, i, runner.end_of_image(image))
+        },
     }
 }
 
@@ -1064,7 +1091,8 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         next_watch: 0u64, waiters: map.new(), sessions: sessions, tasks: tasks, clock: clock,
         random: random, watch: take watch, kids: list.new(), serving: map.new(), routes: list.new(),
         refused: list.new(), unloads: list.new(), removes: list.new(), reads: list.new(),
-        retiring: list.new(), halting: false, unloaded: list.new())
+        next_pin_req: 1u64, pin_ops: list.new(), retiring: list.new(), halting: false,
+        unloaded: list.new())
     // Hello is answered with an empty inventory, so the host starts every Dirty group and
     // every passed due time (§14.5).
     apply(mut a, take hello)
@@ -1133,6 +1161,21 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
             } else {
                 on_read(mut a, id, take r, take reply)
             },
+            SetPin(id, take name, take reply) => if a.halting {
+                let _ = channel.try_send(reply, Error(Stopping))
+            } else {
+                on_set_pin(mut a, id, take name, take reply)
+            },
+            Unpin(id, take name, take reply) => if a.halting {
+                let _ = channel.try_send(reply, Error(Stopping))
+            } else {
+                on_unpin(mut a, id, take name, take reply)
+            },
+            ProjectPin(id, take name, expected, budget, take r, take reply) => if a.halting {
+                let _ = channel.try_send(reply, Error(Stopping))
+            } else {
+                on_project_pin(mut a, id, take name, expected, budget, take r, take reply)
+            },
             AwaitDown(id, after, take reply) => if a.halting {
                 let _ = channel.try_send(reply, Error(Stopping))
             } else {
@@ -1172,6 +1215,11 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     }
     while let Some((_, _, take r)) = list.pop(mut a.reads) {
         let _ = channel.try_send(r, Error(Stopping))
+    }
+    while let Some(take op) = list.pop(mut a.pin_ops) {
+        let InflightPin(shard: shard, charge: charge, reply: take pin_reply, ..) = take op
+        a.shards[shard].room += charge
+        reply_pin_error(take pin_reply, Stopping)
     }
     let Actor(h: take ended_host, driving: take ended_timers, unloaded: take unloaded,
         waiters: take waiters, shards: take ending_shards, journal: take ending_journal, ..) =

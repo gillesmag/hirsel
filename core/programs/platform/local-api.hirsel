@@ -336,6 +336,30 @@ pub fn read_cold(d: Door, id: u64, take r: ColdRead) -> Result[Bytes, Refused] w
     ask(d, Read(id, take r, take reply), answer, Error(Stopping))
 }
 
+// Durably sets (or replaces) the named application pin `name` at the live Place's current
+// head snapshot without cold-reopening the Store (RUNNER-SPEC §14.9).
+pub fn set_pin(d: Door, id: u64, take name: String) -> Result[PinProof, Refused] waits {
+    let (reply, answer): (Sender[Result[PinProof, Refused]], Receiver[Result[PinProof, Refused]]) =
+        channel.new(1u64)
+    ask(d, SetPin(id, take name, take reply), answer, Error(Stopping))
+}
+
+// Durably removes the named application pin `name` from the live Place's Store.
+pub fn unpin(d: Door, id: u64, take name: String) -> Result[(), Refused] waits {
+    let (reply, answer): (Sender[Result[(), Refused]], Receiver[Result[(), Refused]]) = channel.new(
+        1u64)
+    ask(d, Unpin(id, take name, take reply), answer, Error(Stopping))
+}
+
+// Runs a bounded projection `r` over the live Place's named pin `name` in a budgeted task
+// (`budget` bytes charged to the child's shard and refunded on completion).
+pub fn project_pin(d: Door, id: u64, take name: String, expected_version: Option[u64], budget: u64,
+    take r: PinRead) -> Result[Bytes, Refused] waits {
+    let (reply, answer): (ReadReply, Receiver[Result[Bytes, Refused]]) = channel.new(1u64)
+    ask(d, ProjectPin(id, take name, expected_version, budget, take r, take reply), answer, Error(
+        Stopping))
+}
+
 // Drains every live child through its graceful stop, applies each end to the host's
 // catalog and returns how each ended.
 pub fn stop(take l: Local) -> List[Unloaded] waits {

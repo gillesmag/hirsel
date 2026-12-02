@@ -135,6 +135,7 @@ pkg_v1.Package(
             ("platform@1/local_laws/test_local_workdir_held_once", TestRun(root_limit: Some(134217728), grant_change: Some(ReplaceDirs([ReadOnlyDir("/proc"), Dir(".")])))),
             ("platform@1/local_laws/test_local_creates_to_max_places", TestRun(root_limit: Some(134217728))),
             ("platform@1/local_laws/test_local_units_run_together", TestRun(root_limit: Some(268435456))),
+            ("platform@1/local_laws/test_local_live_pin_and_projection", TestRun(root_limit: Some(134217728))),
             ("platform@1/local_laws/test_local_sibling_stays_parked", TestRun(root_limit: Some(268435456))),
             ("platform@1/local_laws/test_local_bucket_standalone", TestRun(
                 root_limit: Some(268435456),

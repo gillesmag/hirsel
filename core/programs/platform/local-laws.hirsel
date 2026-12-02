@@ -1267,3 +1267,251 @@ fn test_local_units_run_together(d: Dir, c: Clock, r: Random, tasks: Tasks, n: N
     local_shard_full(d, c, r, tasks, n, trace_sink)?
     local_units_run_together(d, c, r, tasks, n, trace_sink)
 }
+
+fn pin_project_sum(reader: store.Reader, snap: store.Snapshot, _arg: Bytes) -> Result[Bytes,
+    String] waits {
+    let h = store.bind_snapshot(snap, schema) ?=> |_| "bind snapshot"
+    let mut rows = store.scan(reader, snap, h.t, Unbounded, Unbounded) ?=> |_| "scan"
+    let mut total = 0u64
+    let mut count = 0u64
+    while let Some((_, v)) = store.next(reader, mut rows) ?=> |_| "next" {
+        total += v
+        count += 1u64
+    }
+    let mut out: Bytes = list.new()
+    let pair: std.codec.Codec[(u64, u64)] = std.codec.of()
+    std.codec.encode(pair, mut out, (count, total)) ?=> |_| "encode"
+    Ok(take out)
+}
+
+fn pin_project_over_budget(reader: store.Reader, snap: store.Snapshot, _arg: Bytes) -> Result[Bytes,
+    String] waits {
+    let h = store.bind_snapshot(snap, schema) ?=> |_| "bind snapshot"
+    let _ = store.get(reader, snap, h.t, 1u64) ?=> |_| "get"
+    let mut big: Bytes = list.with_capacity(524288u64)
+    for _ in 0u64 .. 524288u64 {
+        list.push(mut big, 7u8)
+    }
+    Ok(take big)
+}
+
+fn decode_pin_pair(raw: Bytes) -> Result[(u64, u64), String] {
+    let pair: std.codec.Codec[(u64, u64)] = std.codec.of()
+    match std.codec.decode(pair, raw) {
+        Ok(v) => Ok(v),
+        Error(_) => Error("decode pin projection"),
+    }
+}
+
+fn pin_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()],
+    Capacity] {
+    Ok(local_config(supplied, code.describe(small_place), code.describe(schema), runner.Stop(
+        lag_ms: 0u64, grace_ms: 2000u64)))
+}
+
+// §14.9 / §14.11: live child pre-admission writer hook sets/replaces/removes named
+// application pins and runs budgeted projections over pinned snapshots without cold-reopening
+// the Store, refusing absent/mismatched pins and over-budget projections while keeping shard
+// budget accounting exact.
+fn local_live_pin_and_projection(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    let run = start_local(parent, pin_place, 60000u64, clock, random, tasks, net, trace_sink)
+    let door = local.copy_door(run.door)
+    // Cold session is Busy; unlisted session is Unknown.
+    match local.set_pin(door, A, string.from("cold")) {
+        Error(Busy) => (),
+        _ => {
+            let _ = end_local(parent, take run)
+            return Error("expected Busy when setting pin on cold session")
+        },
+    }
+    match local.set_pin(door, 999u64, string.from("missing")) {
+        Error(Unknown) => (),
+        _ => {
+            let _ = end_local(parent, take run)
+            return Error("expected Unknown when setting pin on unlisted session")
+        },
+    }
+    let held = result.unwrap(local.route(door, A))
+    let wanted = small_keys()
+    let mut socket = std.wsock.defaults(std.http_origin.native_origin())
+    socket.max_frame = runner.wire_socket_frame_floor()
+    let dialer = option.unwrap(local.dialer(held))
+    let client = result.unwrap(runner.wire_client.connect_dial(tasks, runner.client.worker_cost(
+        SocketWorkers), take dialer, clock, random, wanted, Some(local_test_credential(random)),
+        socket))
+    let _ = ping_call(client, wanted, wanted[0u64], 0u64, 1u64)
+    let _ = ping_call(client, wanted, wanted[0u64], 1u64, 2u64)
+    let proof0 = match local.set_pin(door, A, string.from("s0-base")) {
+        Ok(p) => p,
+        Error(_) => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("live set_pin failed")
+        },
+    }
+    if proof0.version < 2u64 || proof0.branch != 0u64 {
+        let _ = runner.wire_client.close(take client)
+        let _ = take held
+        let _ = end_local(parent, take run)
+        return Error("live set_pin returned unexpected proof")
+    }
+    // Advance live head past the pinned snapshot.
+    let _ = ping_call(client, wanted, wanted[0u64], 2u64, 3u64)
+    let _ = ping_call(client, wanted, wanted[0u64], 3u64, 4u64)
+    let live_v3 = ping_call(client, wanted, wanted[1u64], 4u64, 3u64)
+    if live_v3 != 1003u64 {
+        let _ = runner.wire_client.close(take client)
+        let _ = take held
+        let _ = end_local(parent, take run)
+        return Error("live wire read did not see post-pin write")
+    }
+    let read_sum = local.PinRead(arg: list.new(), read: code.describe(pin_project_sum))
+    let projected0 = match local.project_pin(door, A, string.from("s0-base"), Some(proof0.version),
+        262144u64, clone(read_sum)) {
+        Ok(take raw) => decode_pin_pair(take raw)?,
+        Error(_) => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("live project_pin failed")
+        },
+    }
+    if projected0 != (2u64, 2003u64) {
+        let _ = runner.wire_client.close(take client)
+        let _ = take held
+        let _ = end_local(parent, take run)
+        return Error("pinned projection did not isolate pre-pin state")
+    }
+    // Mismatched expected version is refused PinMismatch(want, actual).
+    match local.project_pin(door, A, string.from("s0-base"), Some(proof0.version + 1u64), 262144u64,
+        clone(read_sum)) {
+        Error(PinMismatch(expected_v, got)) if expected_v == proof0.version + 1u64 && got ==
+            proof0.version => (),
+        _ => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("expected PinMismatch on wrong expected_version")
+        },
+    }
+    // Absent pin is refused PinAbsent on both project_pin and unpin.
+    match local.project_pin(door, A, string.from("absent"), None, 262144u64, clone(read_sum)) {
+        Error(PinAbsent(name)) if name == "absent" => (),
+        _ => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("expected PinAbsent on missing project_pin")
+        },
+    }
+    match local.unpin(door, A, string.from("absent")) {
+        Error(PinAbsent(name)) if name == "absent" => (),
+        _ => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("expected PinAbsent on missing unpin")
+        },
+    }
+    // Budget accounting: 0 budget refused Failed; exceeding shard room refused Full; task OOM
+    // caught and refunded cleanly without disturbing the live Place.
+    match local.project_pin(door, A, string.from("s0-base"), None, 0u64, clone(read_sum)) {
+        Error(Failed(_)) => (),
+        _ => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("expected Failed on zero budget")
+        },
+    }
+    match local.project_pin(door, A, string.from("s0-base"), None, 1073741824u64, clone(read_sum)) {
+        Error(Full) => (),
+        _ => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("expected Full when budget exceeds shard room")
+        },
+    }
+    let over_budget = local.PinRead(arg: list.new(), read: code.describe(pin_project_over_budget))
+    match local.project_pin(door, A, string.from("s0-base"), Some(proof0.version), 65536u64,
+        take over_budget) {
+        Error(Full) => (),
+        _ => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("expected Full when projection exceeds its task budget")
+        },
+    }
+    // Replacing the pin advances to the post-pin head and shard budget remains refunded.
+    let proof1 = match local.set_pin(door, A, string.from("s0-base")) {
+        Ok(p) => p,
+        Error(_) => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("replacing live pin failed")
+        },
+    }
+    if proof1.version <= proof0.version {
+        let _ = runner.wire_client.close(take client)
+        let _ = take held
+        let _ = end_local(parent, take run)
+        return Error("replaced pin did not advance version")
+    }
+    let projected1 = match local.project_pin(door, A, string.from("s0-base"), Some(proof1.version),
+        262144u64, clone(read_sum)) {
+        Ok(take raw) => decode_pin_pair(take raw)?,
+        Error(_) => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("projection after budget refund failed")
+        },
+    }
+    if projected1 != (4u64, 4010u64) {
+        let _ = runner.wire_client.close(take client)
+        let _ = take held
+        let _ = end_local(parent, take run)
+        return Error("replaced pin projection did not include post-pin writes")
+    }
+    // Unpinning removes the pin; subsequent reads and unpins are PinAbsent.
+    match local.unpin(door, A, string.from("s0-base")) {
+        Ok(()) => (),
+        Error(_) => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("live unpin failed")
+        },
+    }
+    match local.project_pin(door, A, string.from("s0-base"), None, 262144u64, take read_sum) {
+        Error(PinAbsent(name)) if name == "s0-base" => (),
+        _ => {
+            let _ = runner.wire_client.close(take client)
+            let _ = take held
+            let _ = end_local(parent, take run)
+            return Error("expected PinAbsent after unpin")
+        },
+    }
+    // Verify the live Place never unloaded or cold-reopened across the entire sequence.
+    let m = local.marks(door, A)
+    let _ = runner.wire_client.close(take client)
+    let _ = take held
+    if !end_local(parent, take run) {
+        return Error("local: live pin host did not stop gracefully")
+    }
+    if m.ups != 1u64 || m.downs != 0u64 {
+        return Error("local: live pin operations caused an unexpected child restart")
+    }
+    Ok(())
+}
+
+@test
+fn test_local_live_pin_and_projection(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    local_live_pin_and_projection(d, c, r, tasks, n, trace_sink)
+}

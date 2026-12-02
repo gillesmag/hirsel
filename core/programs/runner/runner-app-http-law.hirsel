@@ -468,7 +468,7 @@ fn app_http_starts_on_a_host_made_activation(c: Clock, r: Random, tasks: Tasks, 
         bytes 65536u64))
     let (stopping, halt): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1u64, bytes 0u64))
     let job = ShardedLawRun(made: take made, config: take config, stop: take halt,
-        observer: StatusObserver(job: 1u64, to: take events, dialing: take dialing))
+        observer: StatusObserver(job: 1u64, to: take events, dialing: take dialing, writer: None))
     let running = task.spawn(tasks, bytes need, take job, run_sharded_law)
     let mut ready = false
     // The Front ends when its last dialer goes, so the law holds the one Ready hands it.
