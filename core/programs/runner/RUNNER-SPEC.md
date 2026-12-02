@@ -895,7 +895,7 @@ The Runner writes its telemetry to the Place's `Telemetry` sink (CAP-11). Every 
 - **`store.txn`.** Each attempt of a traced call is a child span whose id is derived from the call's span id and the attempt number, so it needs no draw. Its record is the attempt's result (`Committed`, `Kept`, `Conflict`, `Rerun`, `Parked`, `Stopped`, `Abandoned` as 0 to 6), the attempt number from 1 and the version it committed. `Conflict`, `Stopped` and `Abandoned` carry the failed bit.
 - **`call.park`, `call.unpark`.** Point records holding the call's span id and entry ordinal, written when a served call parks and when the head reruns it.
 - **Scopes.** `runner.scope(tx)` is the `std.telemetry.Scope` of the attempt a transaction body runs in: the call's sink and the attempt's context, or `None` for a body the Runner did not run. A body's `std.telemetry.event`, `count` and `annotate` calls go through it. `annotate` writes one keyed record under the attempt's `store.txn` span at once; it is not buffered and charges nothing to the attempt's `n`.
-- **What records hold.** Records are closed `plain` types declared in the Runner's and Store's telemetry modules. None has a byte array: no argument, reply, header, URL, row or Caller byte. `tools/check_telemetry_records.py` (in `fmt.py --check`) refuses an `Inline[u8, _]` field in one and a record sent from any other module.
+- **What records hold.** Records are closed `plain` types declared in the Runner's and Store's telemetry modules. None has a byte array: no argument, reply, header, URL, row or Caller byte. `hirsel-core-syntax`'s `telemetry_records` test parses every `.hirsel` file under both packages and refuses an `Inline[u8, _]` field in one and a record sent from any other module.
 
 ## 8. Laws
 

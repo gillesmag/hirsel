@@ -32,6 +32,8 @@ hirsel_guard::install!();
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]
+mod telemetry_records;
+#[cfg(test)]
 mod tests;
 
 macro_rules! ids { ($($name:ident),*) => {$(

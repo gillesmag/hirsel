@@ -118,6 +118,7 @@ TEST_DATA = {
     "hirsel-core-syntax-unittest": [
         "core/core/**", "core/std/**", "core/front/cases/**", "core/front/fixtures/**",
         "core/programs/m1/**", "core/programs/m2b/**", "core/corpus/m2b/**",
+        "core/programs/runner/**/*.hirsel", "core/programs/store/**/*.hirsel",
         "core/langarena/**/*.hirsel", "core/twins/**/*.hirsel",
     ],
     "hirsel-core-diag-unittest": ["docs/spec/**", "crates/hirsel-core-syntax/src/**", "crates/hirsel-core-resolve/src/**", "crates/hirsel-core-front/src/**"],
