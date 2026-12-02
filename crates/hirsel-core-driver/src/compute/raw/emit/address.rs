@@ -45,7 +45,9 @@ impl Code<'_> {
             Step::Seq(_) => None,
             Step::Byte(_) | Step::Index(_) => self.declared(result),
             Step::Element(_) => match ty {
-                Some(FieldTy::Array(item, _)) => Some(*item),
+                Some(FieldTy::Array(item, _)) => {
+                    Some(item.projection_type(&self.module.types).clone())
+                }
                 _ => return Err(io::Error::other("missing inline array layout")),
             },
             Step::Deref => match ty {
@@ -71,6 +73,7 @@ impl Code<'_> {
                 Some(
                     self.module.types[row.index()].fields(case).unwrap()[field as usize]
                         .ty
+                        .projection_type(&self.module.types)
                         .clone(),
                 )
             }

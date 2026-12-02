@@ -74,3 +74,14 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             .collect();
     }
 }
+
+fn collect_arrays(ty: &FieldTy, out: &mut Vec<(FieldTy, u64)>) {
+    if let FieldTy::View(inner) = ty {
+        collect_arrays(inner, out);
+    } else if let FieldTy::Array(e, n) = ty {
+        if !out.iter().any(|(x, k)| x == &**e && k == n) {
+            out.push(((**e).clone(), *n));
+        }
+        collect_arrays(e, out);
+    }
+}

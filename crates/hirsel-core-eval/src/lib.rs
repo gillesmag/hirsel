@@ -1099,15 +1099,6 @@ enum Reply<'m> {
 struct Teardown;
 struct RunStop(&'static str);
 
-fn collect_arrays(ty: &FieldTy, out: &mut Vec<(FieldTy, u64)>) {
-    if let FieldTy::Array(e, n) = ty {
-        if !out.iter().any(|(x, k)| x == &**e && k == n) {
-            out.push(((**e).clone(), *n));
-        }
-        collect_arrays(e, out);
-    }
-}
-
 pub fn run(m: &Module, f: FuncId, args: &[u64], limit: u64) -> Report {
     run_injected(m, f, args, limit, None)
 }
@@ -3629,7 +3620,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     }
     /// What a place of field type `f` holds, for the steps that follow it.
     fn at_field(&self, f: &FieldTy) -> At {
-        match f {
+        match f.projection_type(&self.m.types) {
             FieldTy::Inline(x) => self.at_of(*x),
             FieldTy::Box(x) => At::Ptr(*x),
             FieldTy::Rc(x) | FieldTy::Arc(x) | FieldTy::Shared(x) => At::Counted(*x),

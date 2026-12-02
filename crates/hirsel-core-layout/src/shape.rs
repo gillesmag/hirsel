@@ -401,6 +401,18 @@ pub enum FieldTy {
 }
 
 impl FieldTy {
+    /// The field whose native storage an address walks. A view of a compact
+    /// row holds a locator, so its target's fields cannot be projected here.
+    pub fn projection_type(&self, shapes: &[Row]) -> &Self {
+        if let FieldTy::View(inner) = self
+            && !matches!(&**inner, FieldTy::Inline(t) if shapes.get(t.index()).is_some_and(|s| matches!(s.repr, Repr::Compact(_))))
+        {
+            inner
+        } else {
+            self
+        }
+    }
+
     /// Whether this field names a row.
     pub fn names_row(&self) -> bool {
         match self {

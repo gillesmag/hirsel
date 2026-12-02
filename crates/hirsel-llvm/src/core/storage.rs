@@ -90,7 +90,7 @@ impl FunctionEmitter<'_> {
         }
     }
     fn field_kind(&self, t: &FieldTy) -> At {
-        match t {
+        match t.projection_type(&self.module.types) {
             FieldTy::Inline(t) => self.kind_of(TypeId(t.0)),
             FieldTy::Box(t) => At::Pointer(TypeId(t.0)),
             FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t) => At::Counted(TypeId(t.0)),

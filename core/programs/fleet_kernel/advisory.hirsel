@@ -95,7 +95,7 @@ pub fn equal(a: AdvisoryState, b: AdvisoryState) -> bool {
         }
     }
     for (range_id, entry) in a.routes {
-        if route(b, range_id) != Some(entry) {
+        if map.get(b.routes, range_id) != Some(entry) {
             return false
         }
     }

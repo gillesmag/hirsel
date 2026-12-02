@@ -939,3 +939,42 @@ fn fused_room_binds_the_copy_to_one_fill() {
     }
     assert!(refused(&module));
 }
+
+#[test]
+fn residue_projects_the_native_row_of_an_option_view() {
+    let source = r#"core v1
+item i0 = sample@1/m/second
+type t0 = own "Row" { cells: array 2 u64 }
+type t1 = scoped "OptionView" | None { } | Some { value: view t0 }
+sig g0 = (&view t1) -> (u64)
+inst n0 = sample@1/m/second [] []
+fn f0 = n0 g0 {
+  addr a0 = v0 : t1
+  addr a1 = a0 case 1 0 : t0
+  addr a2 = a1 field 0 element v1 : u64
+b0(v0: ptr):
+  address a0
+  address a1
+  v1: u64 = const 1
+  address a2 at i0 1..2
+  v2: u64 = read a2
+  return v2
+}
+"#;
+    let mut m = load("option view", source);
+    residue::specialize(&mut m, None);
+    let b = m.functions[0].body.as_ref().unwrap();
+    assert_eq!(
+        b.addresses[2].steps.get(&b.pools.steps).unwrap(),
+        &[Step::Field(0), Step::Index(ValueId(1))]
+    );
+    let compact = source
+        .replace("own \"Row\"", "compact u16 \"Row\"")
+        .replace("array 2 u64", "u64");
+    let locator = load("compact view", &compact);
+    let error = wf::module(&locator).unwrap_err();
+    assert!(
+        error.contains("field step on a place with no declared row"),
+        "{error}"
+    );
+}

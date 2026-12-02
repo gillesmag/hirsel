@@ -161,3 +161,30 @@ fn tally(m: Map[u64, u64], encoded_keys: Bytes, n: u64) -> u64 {
     assert_eq!(stats.resumed_installs, 0);
     assert!(stats.last_word_strong);
 }
+
+#[test]
+fn option_equality_compares_map_iteration_views_by_value() {
+    let source = r#"
+type Row: key { left: u64, right: u64 }
+fn agrees(a: Map[u64, Row], b: Map[u64, Row]) -> bool {
+    for (k, v) in a {
+        if map.get(b, k) != Some(v) { return false }
+    }
+    true
+}
+fn probe(k: u64, right: u64) -> bool {
+    let mut a: Map[u64, Row] = map.new()
+    let mut b: Map[u64, Row] = map.new()
+    map.insert(mut a, 1, Row(left: 2, right: 3))
+    map.insert(mut b, k, Row(left: 2, right: right))
+    agrees(a, b)
+}
+"#;
+    let (program, functions) = crate::SourceProgram::lower(source, None);
+    let mut module = (*program).clone();
+    hirsel_core_ir::residue::specialize(&mut module, None);
+    for (k, right, expected) in [(1, 3, 1), (1, 4, 0), (0, 3, 0)] {
+        let report = eval::run(&module, functions["probe"], &[k, right], 1 << 20);
+        assert_eq!(report.outcome, eval::Outcome::Returned(vec![expected]));
+    }
+}

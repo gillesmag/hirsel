@@ -39,7 +39,7 @@ fn held<'a>(input: &c::Module, id: TypeId) -> At<'a> {
     }
 }
 fn field_at<'a>(input: &c::Module, t: &'a FieldTy) -> At<'a> {
-    match t {
+    match t.projection_type(&input.types) {
         FieldTy::Inline(t) => held(input, TypeId(t.0)),
         FieldTy::Box(t) => At::Pointer(TypeId(t.0)),
         FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t) => At::Counted(TypeId(t.0)),
