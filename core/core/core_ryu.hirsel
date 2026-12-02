@@ -272,7 +272,7 @@ fn ryu32_mul_shift(m: u32, factor: u64, shift: i64) -> u32 noalloc {
 const POW5_U64: Inline[u64, 28] = integer_powers5()
 
 fn integer_powers5() -> Inline[u64, 28] noalloc {
-    let mut powers: Inline[u64, 28] =[1; 28]
+    let mut powers: Inline[u64, 28] = [1; 28]
     let mut value: u64 = 1
     for i in 1u64 .. 28 {
         value *= 5
@@ -378,7 +378,7 @@ fn ryu64(fraction: u64, biased: i64) -> (u64, i64) noalloc {
 const DECIMAL: Inline[(u64, u64), 20] = decimal_reciprocals()
 
 fn decimal_reciprocals() -> Inline[(u64, u64), 20] noalloc {
-    let mut table: Inline[(u64, u64), 20] =[(1, 0xffffffffffffffff); 20]
+    let mut table: Inline[(u64, u64), 20] = [(1, 0xffffffffffffffff); 20]
     let mut scale: u64 = 1
     for i in 1u64 .. 20 {
         scale *= 10

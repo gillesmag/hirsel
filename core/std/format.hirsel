@@ -76,14 +76,14 @@ pkg fn write_integer(mut w: io.Out, value: string.IntegerField, count: u64) -> R
     write_run(mut w, value, count, string.integer_byte)
 }
 
-pkg fn write_decimal(mut w: io.Out, value: decimal.Field, count: u64) -> Result[(),
+pkg fn write_decimal(mut w: io.Out, value: core_decimal.Field, count: u64) -> Result[(),
     WriteError] waits {
-    write_run(mut w, value, count, decimal.field_byte)
+    write_run(mut w, value, count, core_decimal.field_byte)
 }
 
 fn write_run[T: plain](mut w: io.Out, value: T, count: u64, byte: scoped fn(T, u64) -> u8) ->
     Result[(), WriteError] waits {
-    let mut scratch: Inline[u8, 64] =[0; 64]
+    let mut scratch: Inline[u8, 64] = [0; 64]
     let mut at: u64 = 0
     while at < count {
         let n = order.min(64, count - at)

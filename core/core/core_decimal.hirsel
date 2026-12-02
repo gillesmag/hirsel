@@ -127,7 +127,7 @@ pub fn shift_left(mut d: Decimal, k: u64) noalloc {
 /// d's digits are below those of 5^k (Rust and Go read this from a table; here the digits
 /// of 5^k are computed, at most 42 of them).
 fn new_digits(d: Decimal, k: u64) -> u64 noalloc {
-    let mut p: Inline[u8, 42] =[0; 42]
+    let mut p: Inline[u8, 42] = [0; 42]
     p[0] = 1
     let mut len: u64 = 1
     for _ in 0 .. k {
@@ -185,7 +185,7 @@ fn exact(m: u64, e: i64) -> Decimal noalloc {
     if m == 0 {
         return d
     }
-    let mut t: Inline[u8, 20] =[0; 20]
+    let mut t: Inline[u8, 20] = [0; 20]
     let len = digits_of(m, mut t)
     for i in 0 .. len {
         add_digit(mut d, t[i])
@@ -219,7 +219,7 @@ fn digits_of(v: u64, mut t: Inline[u8, 20]) -> u64 noalloc {
     if v == 0 {
         return 0
     }
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     let start = int.radix_digits(v, 10, mut digits)
     for i in start .. 64 {
         t[i - start] = digits[i] - b'0'
@@ -240,7 +240,7 @@ fn fixed_scaled(m: u64, e: i64, digits: u64) -> Option[u64] noalloc {
     if shift < 1 || shift > 63 {
         return None
     }
-    let (hi, lo) = int.mul_wide(m, ryu.power5(digits))
+    let (hi, lo) = int.mul_wide(m, core_ryu.power5(digits))
     let s: u64 = int.narrow(shift)
     let q = (hi << (64 - s)) | (lo >> s)
     // The rounded value must fit too.
@@ -265,7 +265,7 @@ pub opaque type Field {
 
 fn coefficient(c: u64, power: i64) -> Decimal noalloc {
     let mut d = Decimal(digits: [0; 768], count: 0, point: 0, truncated: false)
-    let mut buf: Inline[u8, 20] =[0; 20]
+    let mut buf: Inline[u8, 20] = [0; 20]
     d.count = digits_of(c, mut buf)
     for i in 0 .. d.count {
         d.digits[i] = buf[i]
@@ -352,9 +352,9 @@ pkg fn prepare[F: float](raw: u64, use_fixed: bool, precision: u64) -> Field noa
         return nonfinite(bits)
     }
     let (c, p) = if single {
-        ryu.shortest32(int.truncate(raw))
+        core_ryu.shortest32(int.truncate(raw))
     } else {
-        ryu.shortest64(bits)
+        core_ryu.shortest64(bits)
     }
     Field(digits: coefficient(c, p), fraction: if p < 0 {
         int.narrow(-p)

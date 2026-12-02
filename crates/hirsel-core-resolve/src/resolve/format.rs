@@ -45,9 +45,9 @@ impl FormatFunction {
     pub const fn path(self) -> (&'static str, &'static str) {
         match self {
             Self::CharUtf8Len => ("char", "utf8_len"),
-            Self::DecimalByte => ("decimal", "field_byte"),
-            Self::DecimalPrepare => ("decimal", "prepare"),
-            Self::DecimalSize => ("decimal", "size"),
+            Self::DecimalByte => ("core_decimal", "field_byte"),
+            Self::DecimalPrepare => ("core_decimal", "prepare"),
+            Self::DecimalSize => ("core_decimal", "size"),
             Self::StringBoolText => ("string", "bool_text"),
             Self::StringByteLen => ("string", "byte_len"),
             Self::StringIntegerByte => ("string", "integer_byte"),

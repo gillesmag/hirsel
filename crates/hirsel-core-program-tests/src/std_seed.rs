@@ -200,6 +200,13 @@ fn seed_corpus() -> Corpus {
 }
 
 #[test]
+fn a_decimal_package_owns_its_decimal_type() {
+    let path = repo().join("core/front/cases/body/diag-name-decimal-package.hirsel");
+    let failures = crate::cases::run_case(&path);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
 fn std_seed_parses_and_resolves() {
     let corpus = seed_corpus();
     let parsed = corpus.parse();
@@ -399,7 +406,7 @@ fn float_constant_tables_are_read_only_data() {
         ("float", "SHIFTS"),
         ("float", "POW10_64"),
         ("float", "POW10_32"),
-        ("ryu", "POW5_U64"),
+        ("core_ryu", "POW5_U64"),
     ] {
         let constant = p
             .constants

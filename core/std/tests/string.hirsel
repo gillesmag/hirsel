@@ -449,7 +449,7 @@ fn find_binary_differential() -> bool {
 // the last lane of an aligned group or in the overlapping final group.
 // expect: run find_short_endpoint_groups() = true
 fn find_short_endpoint_groups() -> bool {
-    let lengths: Inline[u64, 8] =[125, 126, 127, 128, 129, 158, 159, 160]
+    let lengths: Inline[u64, 8] = [125, 126, 127, 128, 129, 158, 159, 160]
     for n in lengths {
         for shape in 0u64 .. 3 {
             let pat = if shape == 0 {
@@ -549,8 +549,8 @@ fn next_split_pieces() -> bool {
 // on "::" is x, y, ":z" (the first "::" of ":::" is the separator); é pieces keep both bytes.
 // expect: run next_split_edges() = true
 fn next_split_edges() -> bool {
-    same(pieces("", ","), "[]") && same(pieces("abc", ","), "[abc]") && same(pieces("x::y:::z",
-        "::"), "[x][y][:z]") && same(pieces("é;é", ";"), "[é][é]")
+    same(pieces("", ","), "[]") && same(pieces("abc", ","), "[abc]") && same(
+        pieces("x::y:::z", "::"), "[x][y][:z]") && same(pieces("é;é", ";"), "[é][é]")
 }
 
 // Cursor 5 is one past "a,b,"'s end (4 + 1): None. Cursor 6 is past that.
@@ -896,7 +896,7 @@ fn utf8_prefix_buf(pad: u64, multibyte: bool, take bad: Bytes, tail_len: u64) ->
 // multibyte prefixes. Exact valid_up_to and error_len follow RFC 3629.
 // expect: run from_utf8_malformed_boundaries() = true
 fn from_utf8_malformed_boundaries() -> bool {
-    let pads: Inline[u64, 15] =[0, 3, 31, 63, 64, 65, 126, 127, 128, 254, 255, 256, 4094, 4095,
+    let pads: Inline[u64, 15] = [0, 3, 31, 63, 64, 65, 126, 127, 128, 254, 255, 256, 4094, 4095,
         4096]
     for pad in pads {
         for mb in 0u64 .. 2 {
@@ -1450,7 +1450,7 @@ fn truncate_literal() -> u64 {
 // give independent single-, double- and triple-byte malformed prefixes.
 // expect: run rust_utf8_admission() = true
 fn rust_utf8_admission() -> bool {
-    let invalid: Inline[Bytes, 19] =[
+    let invalid: Inline[Bytes, 19] = [
         b"A\xC3\xA9 \xFF ",
         b"A\xC3\xA9 \x80 ",
         b"A\xC3\xA9 \xC1 ",
@@ -1774,7 +1774,7 @@ fn reserved_fixed_copy_debits() -> bool {
         let mut a = string.with_capacity(80)
         let specified = bound steps limit {
             let mut s = take a
-            decimal.push_fixed64(mut s, -1.5f64, 70)
+            core_decimal.push_fixed64(mut s, -1.5f64, 70)
             take s
         }
         let mut b = string.with_capacity(80)

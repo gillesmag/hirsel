@@ -2,7 +2,7 @@
 // over its core conversions (from_int, to_int, widen, narrow, to_bits32/64,
 // from_bits32/64; core/core/float.hirsel).
 //
-// decimal.Decimal parsing rounds directly to the requested precision.
+// core_decimal.Decimal parsing rounds directly to the requested precision.
 //
 // Parsing (Rust core::num::dec2flt, Go strconv.ParseFloat). The decimal mantissa is read
 // into a u64 (19 significant digits) and a decimal exponent.
@@ -420,7 +420,7 @@ fn power(q: i64) -> i64 noalloc {
 fn product(q: i64, w: u64, precision: u64) -> (u64, u64) noalloc {
     let mask = ALL_ONES >> precision
     let index: u64 = int.narrow(q + 342)
-    let (hi5, lo5) = ryu.parse_factor(index)
+    let (hi5, lo5) = core_ryu.parse_factor(index)
     let (hi, lo) = int.mul_wide(w, hi5)
     let mut high = hi
     let mut low = lo
@@ -443,7 +443,7 @@ fn leading_zeros(x: u64) -> u64 noalloc {
 const SHIFTS: Inline[u64, 19] = decimal_shifts()
 
 fn decimal_shifts() -> Inline[u64, 19] noalloc {
-    let mut shifts: Inline[u64, 19] =[0; 19]
+    let mut shifts: Inline[u64, 19] = [0; 19]
     let mut ten_to_i: u64 = 1
     for i in 1u64 .. 19 {
         ten_to_i *= 10
@@ -472,7 +472,7 @@ fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) 
     let mut e2: i64 = 0
     while d.point > 0 {
         let k = shift_for(d.point)
-        decimal.shift_right(mut d, k)
+        core_decimal.shift_right(mut d, k)
         if d.point < -2047 {
             return (0, 0)
         }
@@ -492,7 +492,7 @@ fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) 
         } else {
             shift_for(-d.point)
         }
-        decimal.shift_left(mut d, k)
+        core_decimal.shift_left(mut d, k)
         if d.point > 2047 {
             return (0, fmt.inf)
         }
@@ -505,17 +505,17 @@ fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) 
         if k > 60 {
             k = 60
         }
-        decimal.shift_right(mut d, int.narrow(k))
+        core_decimal.shift_right(mut d, int.narrow(k))
         e2 += k
     }
     if e2 - fmt.min_exp >= fmt.inf {
         return (0, fmt.inf)
     }
-    decimal.shift_left(mut d, fmt.bits + 1)
+    core_decimal.shift_left(mut d, fmt.bits + 1)
     let mut m = round_decimal(d)
     let top: u64 = 1 << (fmt.bits + 1)
     if m >= top {
-        decimal.shift_right(mut d, 1)
+        core_decimal.shift_right(mut d, 1)
         e2 += 1
         m = round_decimal(d)
         if e2 - fmt.min_exp >= fmt.inf {
@@ -530,16 +530,16 @@ fn slow(fmt: Format, b: Bytes, at: u64, written: WrittenExponent) -> (u64, i64) 
     (m & (hidden - 1), p2)
 }
 
-/// The digits of b[at..], which `scan` accepted, as a decimal.Decimal.
-fn read_decimal(b: Bytes, at: u64, written: WrittenExponent) -> decimal.Decimal noalloc {
-    let mut d = decimal.Decimal(digits: [0; 768], count: 0, point: 0, truncated: false)
+/// The digits of b[at..], which `scan` accepted, as a core_decimal.Decimal.
+fn read_decimal(b: Bytes, at: u64, written: WrittenExponent) -> core_decimal.Decimal noalloc {
+    let mut d = core_decimal.Decimal(digits: [0; 768], count: 0, point: 0, truncated: false)
     let n = list.len(b)
     let mut i = at
     while i < n && b[i] == b'0' {
         i += 1
     }
     while i < n && int.is_ascii_digit(b[i]) {
-        decimal.add_digit(mut d, b[i] - b'0')
+        core_decimal.add_digit(mut d, b[i] - b'0')
         i += 1
     }
     if i < n && b[i] == b'.' {
@@ -551,7 +551,7 @@ fn read_decimal(b: Bytes, at: u64, written: WrittenExponent) -> decimal.Decimal 
             }
         }
         while i < n && int.is_ascii_digit(b[i]) {
-            decimal.add_digit(mut d, b[i] - b'0')
+            core_decimal.add_digit(mut d, b[i] - b'0')
             i += 1
         }
         let read: i64 = int.narrow(i - first)
@@ -572,9 +572,9 @@ fn read_decimal(b: Bytes, at: u64, written: WrittenExponent) -> decimal.Decimal 
         d.count -= zeros
         let moved: i64 = int.narrow(zeros + d.count)
         d.point += moved
-        if d.count > decimal.DIGITS {
+        if d.count > core_decimal.DIGITS {
             d.truncated = true
-            d.count = decimal.DIGITS
+            d.count = core_decimal.DIGITS
         }
     }
     d.point = add_written(d.point, written)
@@ -582,7 +582,7 @@ fn read_decimal(b: Bytes, at: u64, written: WrittenExponent) -> decimal.Decimal 
 }
 
 /// The integer part of d, rounded half to even; all ones when it has more than 18 digits.
-fn round_decimal(d: decimal.Decimal) -> u64 noalloc {
+fn round_decimal(d: core_decimal.Decimal) -> u64 noalloc {
     if d.count == 0 || d.point < 0 {
         return 0
     }
@@ -615,7 +615,7 @@ fn round_decimal(d: decimal.Decimal) -> u64 noalloc {
 const POW10_64: Inline[f64, 23] = exact_powers10_64()
 
 fn exact_powers10_64() -> Inline[f64, 23] noalloc {
-    let mut powers: Inline[f64, 23] =[1.0; 23]
+    let mut powers: Inline[f64, 23] = [1.0; 23]
     let mut value: f64 = 1.0
     for i in 1u64 .. 23 {
         value *= 10.0
@@ -627,7 +627,7 @@ fn exact_powers10_64() -> Inline[f64, 23] noalloc {
 const POW10_32: Inline[f32, 11] = exact_powers10_32()
 
 fn exact_powers10_32() -> Inline[f32, 11] noalloc {
-    let mut powers: Inline[f32, 11] =[1.0; 11]
+    let mut powers: Inline[f32, 11] = [1.0; 11]
     let mut value: f32 = 1.0
     for i in 1u64 .. 11 {
         value *= 10.0
@@ -682,7 +682,7 @@ fn push_shortest(mut s: String, x: f64, json: bool) {
     if layout.fractional {
         string.push(mut s, decimal_point(layout.whole))
     }
-    decimal.push_zeros(mut s, layout.zeros)
+    core_decimal.push_zeros(mut s, layout.zeros)
     if layout.fractional {
         string.push_u64(mut s, layout.fraction)
     } else if json && !layout.scientific {
@@ -716,7 +716,7 @@ pub fn write_json_f64[T](mut out: T, x: f64, text: scoped fn(mut T, String), dig
     if layout.fractional {
         text(mut out, decimal_point(layout.whole))
     }
-    decimal.write_zeros(mut out, layout.zeros, text)
+    core_decimal.write_zeros(mut out, layout.zeros, text)
     if layout.fractional {
         digits(mut out, layout.fraction)
     } else if !layout.scientific {
@@ -757,8 +757,8 @@ fn shortest_layout(c: u64, p: i64, json: bool) -> ShortestLayout noalloc {
         } else {
             int.narrow(width - point)
         }
-        let (scale, reciprocal) = ryu.decimal_power(places)
-        whole = ryu.decimal_quotient(c, scale, reciprocal)
+        let (scale, reciprocal) = core_ryu.decimal_power(places)
+        whole = core_ryu.decimal_quotient(c, scale, reciprocal)
         fraction = c - int.wrapping_mul(whole, scale)
     }
     let zeros: u64 = if places != 0 {
@@ -796,7 +796,7 @@ fn decimal_len(v: u64) -> u64 noalloc {
     // For bit widths 1 through 64 this is floor(bits * log10(2)).
     // Values of one bit width span at most one decimal boundary.
     let digits = (bits * 1233) >> 12
-    let (boundary, _) = ryu.decimal_power(digits)
+    let (boundary, _) = core_ryu.decimal_power(digits)
     if value < boundary {
         digits
     } else {
@@ -812,7 +812,7 @@ fn decimal_len(v: u64) -> u64 noalloc {
 /// Cost: O(digits + digits of x).
 /// Ex: `float.push_fixed64(mut line, 0.125, 2)` appends "0.12"
 pub fn push_fixed64(mut s: String, x: f64, digits: u64) {
-    decimal.push_fixed64(mut s, x, digits)
+    core_decimal.push_fixed64(mut s, x, digits)
 }
 
 /// The shortest decimal that parses back to x, as (c, p) with |x| = c × 10^p and
@@ -822,14 +822,14 @@ pub fn push_fixed64(mut s: String, x: f64, digits: u64) {
 /// Cost: O(1) for binary64.
 /// Ex: `float.shortest64(0.3)` is (3, -1)
 pub fn shortest64(x: f64) -> (u64, i64) noalloc {
-    ryu.shortest64(float.to_bits64(x))
+    core_ryu.shortest64(float.to_bits64(x))
 }
 
 /// The shortest decimal that parses back to a finite f32, as (c, p) with
 /// |x| = c × 10^p and no trailing zeros. (0, 0) for either signed zero.
 /// Fails: Fail when x is not finite. Alloc: nothing. Cost: O(1) for binary32.
 pub fn shortest32(x: f32) -> (u64, i64) noalloc {
-    ryu.shortest32(float.to_bits32(x))
+    core_ryu.shortest32(float.to_bits32(x))
 }
 
 fn special(bits: u64) -> String noalloc {
@@ -863,7 +863,7 @@ const EXP_C5: f64 = 0.008333335853059549 // 0x3f81111167a4d017
 
 // For i in 0..N: [2i] is tail and [2i + 1] is the bits of scale minus i << 45, where
 // 2^(i/N) = scale x (1 + tail) and scale is 2^(i/N) rounded to a double.
-const EXP_TAB: Inline[u64, 256] =[0x0000000000000000, 0x3ff0000000000000, 0x3c9b3b4f1a88bf6e,
+const EXP_TAB: Inline[u64, 256] = [0x0000000000000000, 0x3ff0000000000000, 0x3c9b3b4f1a88bf6e,
     0x3feff63da9fb3335, 0xbc7160139cd8dc5d, 0x3fefec9a3e778061, 0xbc905e7a108766d1,
     0x3fefe315e86e7f85, 0x3c8cd2523567f613, 0x3fefd9b0d3158574, 0xbc8bce8023f98efa,
     0x3fefd06b29ddf6de, 0x3c60f74e61e6c861, 0x3fefc74518759bc8, 0x3c90a3e45b33d399,
@@ -1015,7 +1015,7 @@ fn exp_near_range_end(tmp: f64, sbits: u64, ki: u64) -> f64 noalloc {
 // log_inline and its constants are from Arm optimized-routines v24.05, math/pow.c
 // and math/pow_log_data.c. Copyright (c) 2018-2020, Arm Limited. MIT.
 // Each interval supplies (1/c, ln(c) high, ln(c) tail).
-const LOG_TAB: Inline[(f64, f64, f64), 128] =[
+const LOG_TAB: Inline[(f64, f64, f64), 128] = [
     (1.4140625, -0.3464667673462145, 5.929407345889625e-15),
     (1.40625, -0.34092658697056777, -2.544157440035963e-14),
     (1.3984375, -0.3353555419211034, -3.443525940775045e-14),
@@ -1332,7 +1332,7 @@ const PIO2_3: f64 = 2.02226624871116645580e-21
 const PIO2_3T: f64 = 8.47842766036889956997e-32
 
 // floor((2/pi) * 2^1280), least significant limb first.
-const TWO_OVER_PI: Inline[u64, 20] =[
+const TWO_OVER_PI: Inline[u64, 20] = [
     0xf0cfbc209af4361d,
     0x56033046fc7b6bab,
     0x6bfb5fb11f8d5d08,
@@ -1478,7 +1478,7 @@ fn trig_window(limbs: Inline[u64, 21], bit: u64, mask: u64) -> u64 noalloc {
 cold fn trig_reduce_large(bits: u64) -> (i32, f64, f64) noalloc {
     let m = (bits & 0xfffffffffffff) | (1u64 << 52)
     let point = 2355u64 - (bits >> 52)
-    let mut limbs: Inline[u64, 21] =[0; 21]
+    let mut limbs: Inline[u64, 21] = [0; 21]
     let mut carry: u64 = 0
     for i in 0u64 .. 20 {
         let (hi, lo) = int.mul_wide(m, TWO_OVER_PI[i])
@@ -2096,8 +2096,8 @@ pub fn next_up_f32(x: f32) -> f32 noalloc {
     if is_nan_f32(x) {
         x
     } else {
-        float.from_bits32(int.narrow(binary_neighbor(int.widen(float.to_bits32(x)), int.widen(
-            F32_SIGN), int.widen(F32_INF), true)))
+        float.from_bits32(int.narrow(binary_neighbor(int.widen(float.to_bits32(x)),
+            int.widen(F32_SIGN), int.widen(F32_INF), true)))
     }
 }
 
@@ -2106,8 +2106,8 @@ pub fn next_down_f32(x: f32) -> f32 noalloc {
     if is_nan_f32(x) {
         x
     } else {
-        float.from_bits32(int.narrow(binary_neighbor(int.widen(float.to_bits32(x)), int.widen(
-            F32_SIGN), int.widen(F32_INF), false)))
+        float.from_bits32(int.narrow(binary_neighbor(int.widen(float.to_bits32(x)),
+            int.widen(F32_SIGN), int.widen(F32_INF), false)))
     }
 }
 
@@ -2588,7 +2588,7 @@ fn angle_ratio(numerator: f64, nlow: f64, denominator: f64, dlow: f64) -> (f64, 
     (q, (float.mul_add(-q, denominator, numerator) + (nlow - q * dlow)) / denominator)
 }
 
-const TAN_SINE: Inline[f64, 8] =[
+const TAN_SINE: Inline[f64, 8] = [
     -8.22063524662433e-18,
     2.8114572543455206e-15,
     -7.647163731819816e-13,
@@ -2599,7 +2599,7 @@ const TAN_SINE: Inline[f64, 8] =[
     0.008333333333333333,
 ]
 
-const TAN_COSINE: Inline[f64, 9] =[
+const TAN_COSINE: Inline[f64, 9] = [
     4.110317623312165e-19,
     -1.5619206968586225e-16,
     4.779477332387385e-14,
@@ -2660,7 +2660,7 @@ pub fn tan(x: f64) -> f64 noalloc {
     tangent_reduced(h, l, n & 1 != 0)
 }
 
-const ASIN_TAIL: Inline[f64, 28] =[
+const ASIN_TAIL: Inline[f64, 28] = [
     0.0018622264064031275,
     0.0019650336162772837,
     0.0020776610325181676,
@@ -2752,7 +2752,7 @@ pub fn acos(x: f64) -> f64 noalloc {
     h + (l + 2.0 * (HALF_PI_LOW - t))
 }
 
-const ATAN_TAIL: Inline[f64, 32] =[
+const ATAN_TAIL: Inline[f64, 32] = [
     0.015384615384615385,
     -0.015873015873015872,
     0.01639344262295082,

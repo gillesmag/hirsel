@@ -1,0 +1,10 @@
+// expect: run coefficient(17) = 17
+fn coefficient(n: u64) -> u64 {
+    let value = decimal.Decimal(coefficient: n)
+    value.coefficient
+}
+
+// fixture: source decimal decimal
+pub type Decimal {
+    coefficient: u64
+}
