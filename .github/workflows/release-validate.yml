@@ -71,6 +71,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
           git show 'FETCH_HEAD:tools/toolchain-dist/product.hcfg' > "$RUNNER_TEMP/product.hcfg"
+          git worktree add --detach "$RUNNER_TEMP/release-source" FETCH_HEAD
           PYTHONPATH=tools/toolchain-dist python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
           import json, os
           from pathlib import Path
@@ -89,7 +90,7 @@ jobs:
           export HOME="$RUNNER_TEMP/install-home"
           mkdir "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/witness"
           cd "$RUNNER_TEMP/smoke"
-          "$GITHUB_WORKSPACE/tools/toolchain-dist/smoke" "$RELEASE_TAG" cross "$RUNNER_TEMP/witness"
+          "$RUNNER_TEMP/release-source/tools/toolchain-dist/smoke" "$RELEASE_TAG" cross "$RUNNER_TEMP/witness"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-witness
@@ -139,8 +140,10 @@ jobs:
           mkdir "$HOME" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/witness"
           export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/linux-arm64-validation.json"
           test "$(dash tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
+          git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+          git worktree add --detach "$RUNNER_TEMP/release-source" FETCH_HEAD
           cd "$RUNNER_TEMP/smoke"
-          "$GITHUB_WORKSPACE/tools/toolchain-dist/smoke" "$RELEASE_TAG" cross "$RUNNER_TEMP/witness"
+          "$RUNNER_TEMP/release-source/tools/toolchain-dist/smoke" "$RELEASE_TAG" cross "$RUNNER_TEMP/witness"
           echo "receipt=$(cat "$HIRSEL_VALIDATION_RECEIPT")" >> "$GITHUB_OUTPUT"
 
   darwin:
@@ -192,6 +195,9 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.linux.outputs.version }}
         run: |
+          git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+          git worktree add --detach "$RUNNER_TEMP/release-source" FETCH_HEAD
+          cd "$RUNNER_TEMP/release-source"
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           rustup toolchain install --no-self-update
