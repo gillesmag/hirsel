@@ -480,15 +480,15 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
     let limits = LiveLimits(max_places: first.max_places, idle_ms: first.idle_ms)
     let made = store.run(mut db, None, (store.copy_env(limits), store.copy_env(t)), fn(mut tx,
         call_env) -> Result[NodeRow, Refused] {
-        if let Some(counts) = st(store.fetch(tx, call_env.1 .meta, 0u64))? {
-            if counts.dirty > call_env.0 .max_places {
+        if let Some(counts) = st(store.fetch(tx, call_env.1.meta, 0u64))? {
+            if counts.dirty > call_env.0.max_places {
                 return Error(Busy(counts.dirty))
             }
         } else {
-            st(store.put(mut tx, call_env.1 .meta, 0u64,
+            st(store.put(mut tx, call_env.1.meta, 0u64,
                 Meta(dirty: 0u64, next_incarnation: 1u64, next_attempt: 1u64)))?
         }
-        st(store.put(mut tx, call_env.1 .config, 0u64, call_env.0))?
+        st(store.put(mut tx, call_env.1.config, 0u64, call_env.0))?
         Ok(next_node(mut tx, call_env.1)?)
     })
     let mut h = Host(db: take db, random: random, policy: clone(first), t: take t, vol: map.new(),
@@ -1194,19 +1194,19 @@ fn commit_cut(mut h: Host, name: String, take cut: Cut, now: Now, mut out: List[
         store.run(mut h.db, None,
             (store.copy_env(name), store.copy_env(candidate), store.copy_env(t)), fn(mut tx,
             call_env) -> Result[(), Refused] {
-            let Some(found_w) = st(store.fetch(tx, call_env.2 .wake, call_env.0))? else {
+            let Some(found_w) = st(store.fetch(tx, call_env.2.wake, call_env.0))? else {
                 return Error(Unknown)
             }
             let mut w = found_w
-            let Some(grp) = st(store.fetch(tx, call_env.2 .groups, call_env.0))? else {
+            let Some(grp) = st(store.fetch(tx, call_env.2.groups, call_env.0))? else {
                 return Error(Unknown)
             }
-            let Some(d) = st(store.fetch(tx, call_env.2 .deploys, call_env.0))? else {
+            let Some(d) = st(store.fetch(tx, call_env.2.deploys, call_env.0))? else {
                 return Error(Missing("deploy"))
             }
             w.wake = Dirty(call_env.1)
-            st(store.put(mut tx, call_env.2 .wake, call_env.0, w))?
-            st(store.put(mut tx, call_env.2 .dirty, call_env.0, call_env.1))?
+            st(store.put(mut tx, call_env.2.wake, call_env.0, w))?
+            st(store.put(mut tx, call_env.2.dirty, call_env.0, call_env.1))?
             install_new(mut tx, call_env.2, call_env.0, take grp, take d)
         })
     }
@@ -1266,7 +1266,7 @@ fn abort_cut(mut h: Host, name: String, g: GroupRow, take cut: Cut, why: String,
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(name), store.copy_env(why), store.copy_env(t)),
             fn(mut tx, call_env) -> Result[(), Refused] {
-            let Some(found_d) = st(store.fetch(tx, call_env.2 .deploys, call_env.0))? else {
+            let Some(found_d) = st(store.fetch(tx, call_env.2.deploys, call_env.0))? else {
                 return Error(Missing("deploy"))
             }
             let mut d = found_d
@@ -1312,24 +1312,24 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
         let k = view cut
         store.run(mut h.db, None, (store.copy_env(name), store.copy_env(t), store.copy_env(k)), fn(
             mut tx, call_env) -> Result[Option[DeployRow], Refused] {
-            let Some(found_d) = st(store.fetch(tx, call_env.1 .deploys, call_env.0))? else {
+            let Some(found_d) = st(store.fetch(tx, call_env.1.deploys, call_env.0))? else {
                 return Error(Missing("deploy"))
             }
             let mut d = found_d
             let ours = match d.outcome {
-                Pending => d.attempt.hi == call_env.2 .attempt.hi && d.attempt.lo ==
-                    call_env.2 .attempt.lo,
+                Pending => d.attempt.hi == call_env.2.attempt.hi && d.attempt.lo ==
+                    call_env.2.attempt.lo,
                 _ => false
             }
             if !ours {
                 return Error(Missing("deploy"))
             }
-            if !is_none(d.retry_of) || call_env.2 .old_ended {
+            if !is_none(d.retry_of) || call_env.2.old_ended {
                 d.outcome = Failed("drift")
                 let mut class = abort_class("drift")
                 if let Some(request) = view d.request {
                     if let Some(RequestRow(principal: Hub(_, _), ..)) = st(
-                        store.fetch(tx, call_env.1 .requests, request))? {
+                        store.fetch(tx, call_env.1.requests, request))? {
                         class = BusyClass
                     }
                 }
@@ -1391,7 +1391,7 @@ fn undecided(mut h: Host, name: String, take cut: Cut, mut out: List[launcher.Re
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) ->
             Result[(), Refused] {
-            let Some(found_d) = st(store.fetch(tx, call_env.1 .deploys, call_env.0))? else {
+            let Some(found_d) = st(store.fetch(tx, call_env.1.deploys, call_env.0))? else {
                 return Error(Missing("deploy"))
             }
             let mut d = found_d
@@ -1482,7 +1482,7 @@ fn adopt_genesis(mut h: Host, name: String, incarnation: u64, version: u64) -> b
         store.run(mut h.db, None, (store.copy_env(incarnation), store.copy_env(name),
             store.copy_env(version), store.copy_env(t)), fn(mut tx, call_env) -> Result[bool,
             Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.3 .groups, call_env.1))? else {
+            let Some(found) = st(store.fetch(tx, call_env.3.groups, call_env.1))? else {
                 return Ok(false)
             }
             if found.incarnation != call_env.0 || found.activation != 0u64 {
@@ -1493,7 +1493,7 @@ fn adopt_genesis(mut h: Host, name: String, incarnation: u64, version: u64) -> b
             }
             let mut g = found
             g.activation = call_env.2
-            st(store.put(mut tx, call_env.3 .groups, call_env.1, g))?
+            st(store.put(mut tx, call_env.3.groups, call_env.1, g))?
             Ok(true)
         })
     }
@@ -1613,6 +1613,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         JournalOffered(transfer, take child) => list.push(mut h.journal.offers, (transfer,
             take child)),
         JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
+        OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),
         TelemetryRefusedSettings => {
             h.launcher_incident = Some(TelemetryRefusedSettings)
@@ -1684,7 +1685,7 @@ fn set_max_places_turn(mut h: Host, n: u64, now: Now) -> Result[List[launcher.Re
             }
             let mut c = config_of(tx, call_env.1)?
             c.max_places = call_env.0
-            st(store.put(mut tx, call_env.1 .config, 0u64, c))
+            st(store.put(mut tx, call_env.1.config, 0u64, c))
         })
     }
     decided(mut h, take made)?
@@ -1706,23 +1707,23 @@ fn set_quota_turn(mut h: Host, tenant: String, q: Quota, now: Now) -> Result[Lis
         store.run(mut h.db, None, (store.copy_env(q), store.copy_env(tenant), store.copy_env(t)),
             fn(mut tx, call_env) -> Result[(), Refused] {
             let u = usage_of(tx, call_env.2, call_env.1)?
-            if call_env.0 .live < u.live {
+            if call_env.0.live < u.live {
                 return Error(Busy(u.live))
             }
-            if call_env.0 .groups < u.groups {
+            if call_env.0.groups < u.groups {
                 return Error(Busy(u.groups))
             }
-            if let Some(cap) = call_env.0 .template_bytes {
+            if let Some(cap) = call_env.0.template_bytes {
                 if cap < u.template_bytes {
                     return Error(Busy(u.template_bytes))
                 }
             }
-            if let Some(rate) = call_env.0 .deploy_rate {
+            if let Some(rate) = call_env.0.deploy_rate {
                 if rate.window_ms == 0u64 {
                     return Error(Denied("the deploy rate window must be positive"))
                 }
             }
-            st(store.put(mut tx, call_env.2 .quotas, call_env.1, call_env.0))
+            st(store.put(mut tx, call_env.2.quotas, call_env.1, call_env.0))
         })
     }
     decided(mut h, take made)?
@@ -1796,10 +1797,6 @@ fn admission_refusal(h: Host, name: String, g: GroupRow, d: Bytes, input: operat
     }
 }
 
-fn refuse(mut h: Host, conn: u64, class: operator.Class, why: String) {
-    say(mut h, conn, ErrorAnswer(class, string.from(why)), true)
-}
-
 fn request_row(h: Host, d: Bytes) -> Result[Option[RequestRow], Refused] waits {
     st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.requests, d))
 }
@@ -1843,7 +1840,7 @@ fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(d), store.copy_env(why),
             store.copy_env(t)), fn(mut tx, call_env) -> Result[Option[launcher.Group], Refused] {
-            let Some(r) = st(store.fetch(tx, call_env.3 .requests, call_env.1))? else {
+            let Some(r) = st(store.fetch(tx, call_env.3.requests, call_env.1))? else {
                 return Ok(None)
             }
             if let Done(_) = r.status {
@@ -1855,22 +1852,22 @@ fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits
             let Some(RegisterAsk(_, _, _, _, _, _, _)) = operator.decode_ask(r.begin) else {
                 return Ok(None)
             }
-            if let Some(_) = st(store.fetch(tx, call_env.3 .wake, r.group.name))? {
+            if let Some(_) = st(store.fetch(tx, call_env.3.wake, r.group.name))? {
                 return Ok(None)
             }
-            let Some(g) = st(store.fetch(tx, call_env.3 .groups, r.group.name))? else {
+            let Some(g) = st(store.fetch(tx, call_env.3.groups, r.group.name))? else {
                 return Ok(None)
             }
             if g.incarnation != r.group.incarnation {
                 return Ok(None)
             }
-            let _ = st(store.delete(mut tx, call_env.3 .groups, r.group.name))?
+            let _ = st(store.delete(mut tx, call_env.3.groups, r.group.name))?
             for (k, _) in hub_classes(tx, call_env.3, r.group.name)? {
-                let _ = st(store.delete(mut tx, call_env.3 .classes, k))?
+                let _ = st(store.delete(mut tx, call_env.3.classes, k))?
             }
             let mut u = usage_of(tx, call_env.3, g.tenant)?
             u.groups -= 1u64
-            st(store.put(mut tx, call_env.3 .usage, g.tenant, u))?
+            st(store.put(mut tx, call_env.3.usage, g.tenant, u))?
             Ok(Some(clone(r.group)))
         })
     }
@@ -1916,102 +1913,6 @@ fn active_holds(mut h: Host, name: String, d: Bytes, now: Now) -> bool waits {
     fail_request(mut h, other, InvalidClass,
         "the admission deadline passed before its input arrived")
     false
-}
-
-// A Begin (launch.md "The operator socket"): a known D with the same bytes attaches, other bytes
-// Conflict; a new D moving a class line holds for a decision, else is recorded and admitted.
-fn begin(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, expected: operator.Precondition,
-    input: operator.BeginInput, foreign: List[String], exec: List[String],
-    spec: operator.Registration, now: Now, mut out: List[launcher.Request]) waits {
-    if list.len(d) != 16u64 {
-        refuse(mut h, conn, ProtocolClass, "a request ID is 16 bytes")
-        return
-    }
-    let (requested, gate) = operator.begin_parts(input)
-    let canonical = operator.ask_bytes(ask)
-    let found = match request_row(h, d) {
-        Ok(f) => f,
-        Error(_) => {
-            refuse(mut h, conn, StoreClass, "the catalog could not be read")
-            return
-        },
-    }
-    if let Some(r) = found {
-        if r.begin != canonical {
-            refuse(mut h, conn, ConflictClass, "this request ID names another deploy")
-            return
-        }
-        reattach(mut h, conn, d, r, now, mut out)
-        return
-    }
-    if !matches_subject(h, expected) {
-        refuse(mut h, conn, ConflictClass, "group precondition changed")
-        return
-    }
-    let g = group_of(expected.name, expected.generation)
-    let row = match group_row(h, g.name) {
-        Ok(Some(row)) if row.incarnation == g.incarnation => row,
-        _ => {
-            refuse(mut h, conn, UnknownGroupClass, "no group has this name and incarnation")
-            return
-        },
-    }
-    if !is_none(row.class) {
-        refuse(mut h, conn, DeniedClass, "deploy the Place class through its Hub")
-        return
-    }
-    if registering(h, g.name) {
-        refuse(mut h, conn, UnknownGroupClass, "the group is still registering")
-        return
-    }
-    if let Some((class, why)) = admission_refusal(h, g.name, row, d, requested, foreign, exec,
-        false) {
-        refuse(mut h, conn, class, why)
-        return
-    }
-    if active_holds(mut h, g.name, d, now) {
-        refuse(mut h, conn, BusyClass, "another deploy of the group is running")
-        return
-    }
-    if class_hold(mut h, conn, d, g, spec, requested, canonical) {
-        return
-    }
-    let Some(deadline) = admission_deadline(h, now) else {
-        refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
-        return
-    }
-    let made = {
-        let t = view h.t
-        let name = view g.name
-        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(g), store.copy_env(requested),
-            deadline, store.copy_env(canonical), store.copy_env(t), store.copy_env(name)), fn(
-            mut tx, call_env) -> Result[launcher.Attempt, Refused] {
-            if let Some(x) = st(store.fetch(tx, call_env.5 .active, call_env.6))? {
-                if x != call_env.0 {
-                    return Error(Busy(0u64))
-                }
-            }
-            let a = fresh_attempt(mut tx, call_env.5)?
-            st(store.put(mut tx, call_env.5 .requests, call_env.0, RequestRow(
-                principal: OperatorPrincipal, begin: clone(call_env.4), group: clone(call_env.1),
-                input: clone(call_env.2), attempt: a, deadline_ms: call_env.3, status: Open,
-                approved: launcher.no_grants(), admission_plan: None, prepared_plan: None,
-                entries: None, approved_entries: None, fates: None, shown: list.new(),
-                gate: None)))?
-            st(store.put(mut tx, call_env.5 .active, call_env.6, call_env.0))?
-            Ok(a)
-        })
-    }
-    let a = match decided(mut h, take made) {
-        Ok(a) => a,
-        Error(e) => {
-            refuse(mut h, conn, class_of(e), refused_text(e))
-            return
-        },
-    }
-    map.insert(mut h.owners, clone(d), conn)
-    open_input(mut h, g.name, row, d, a, requested, gate, foreign, exec, launcher.no_grants(),
-        deadline, now, mut out)
 }
 
 // Wakes a cold group, then opens request d's admission; a wake that cannot start fails d.
@@ -2090,13 +1991,13 @@ fn reattach(mut h: Host, conn: u64, d: Bytes, r: RequestRow, now: Now, mut out: 
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(t)), fn(mut tx, call_env) ->
             Result[launcher.Attempt, Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.1 .requests, call_env.0))? else {
+            let Some(found) = st(store.fetch(tx, call_env.1.requests, call_env.0))? else {
                 return Error(Missing("request"))
             }
             let mut row = found
             let a = fresh_attempt(mut tx, call_env.1)?
             row.attempt = a
-            st(store.put(mut tx, call_env.1 .requests, call_env.0, row))?
+            st(store.put(mut tx, call_env.1.requests, call_env.0, row))?
             Ok(a)
         })
     }
@@ -2432,7 +2333,7 @@ fn keep_pin_turn(mut h: Host, id: Bytes, assembly: Bytes, expires: u64) -> Resul
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(assembly), store.copy_env(expires),
             store.copy_env(id), store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
-            st(store.put(mut tx, call_env.3 .pins, call_env.2,
+            st(store.put(mut tx, call_env.3.pins, call_env.2,
                 Pin(assembly: clone(call_env.0), expires: call_env.1)))
         })
     }
@@ -2451,7 +2352,7 @@ fn forget_pin_turn(mut h: Host, id: Bytes) -> Result[(), Refused] waits {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(id), store.copy_env(t)), fn(mut tx, call_env) ->
             Result[(), Refused] {
-            let _ = st(store.delete(mut tx, call_env.1 .pins, call_env.0))?
+            let _ = st(store.delete(mut tx, call_env.1.pins, call_env.0))?
             Ok(())
         })
     }

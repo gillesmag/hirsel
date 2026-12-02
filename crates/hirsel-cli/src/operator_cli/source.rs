@@ -128,7 +128,7 @@ pub(super) fn submission(
             grant(&mut grants, line)?;
         }
         let upload = Upload::open(positional, code, state)?;
-        let input = Input::Attested(upload.root.0.to_vec());
+        let input = Input::Attested(upload.root.0.to_vec(), upload.recipe.encode());
         return Ok((input, Some(upload), None, approvals(grants)));
     };
     if code.is_some() {

@@ -420,8 +420,8 @@ fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Re
     loop {
         let query = Ask::Status(id.to_vec());
         let answer = target.query(authority, &query, wait.as_ref())?;
-        let (d, group, phase) = match answer {
-            Answer::State(d, group, _, phase) if d == id => (d, group, phase),
+        let (d, principal, group, phase) = match answer {
+            Answer::State(d, principal, group, _, phase) if d == id => (d, principal, group, phase),
             Answer::Error(class, detail) => return Err(Failure::authority(class, detail)),
             _ => return Err(Failure::damaged("host did not return the requested row")),
         };
@@ -436,7 +436,7 @@ fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Re
             Phase::Undecided(..) | Phase::Pending(..) => "possible",
             _ => "none",
         };
-        envelope.result = state_json(&d, &group, &phase);
+        envelope.result = state_json(&d, &principal, &group, &phase);
         decimal_counters(&mut envelope.result);
         if matches!(phase, Phase::AwaitDecision(_)) {
             match target.query(authority, &Ask::Plan(id.to_vec()), wait.as_ref())? {

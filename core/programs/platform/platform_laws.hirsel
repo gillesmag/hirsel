@@ -65,8 +65,8 @@ fn pump(mut r: Rig, take reqs: List[launcher.Request]) waits {
         i += 1u64
         list.push(mut r.asked, clone(req))
         if let Start(l) = req {
-            list.push(mut r.starts, launcher.Child(group: clone(l.group), role: launcher.role_of(
-                l.mode)))
+            list.push(mut r.starts,
+                launcher.Child(group: clone(l.group), role: launcher.role_of(l.mode)))
             list.push(mut r.sent, clone(l))
         }
         let events = launcher.handle(mut r.f, take req)
@@ -130,7 +130,7 @@ fn request_id(n: u64) -> Bytes {
 
 // Sends one operator frame on connection `conn` and runs what the host decided.
 fn send(mut r: Rig, conn: u64, a: operator.Ask) waits {
-    let mut reqs = asked(mut r.h, conn, operator.ask_bytes(a), r.now)
+    let mut reqs = asked(mut r.h, conn, Uid(1001u32), operator.ask_bytes(a), r.now)
     hang_ups(mut r, mut reqs)
     pump(mut r, take reqs)
 }
@@ -169,7 +169,7 @@ fn attempt_of(p: operator.Phase) -> Option[launcher.Attempt] {
 fn phase_on(r: Rig, conn: u64) -> Option[operator.Phase] {
     let mut out: Option[operator.Phase] = None
     for x in got_on(r, conn) {
-        if let StateAnswer(_, _, _, p) = x {
+        if let StateAnswer(_, _, _, _, p) = x {
             out = Some(clone(p))
         }
     }
@@ -213,7 +213,7 @@ fn begin_input(mut r: Rig, d: Bytes, input: operator.BeginInput, planned: bool) 
 // A new request deploying NEW, attested.
 fn begin_new(mut r: Rig) -> u64 waits {
     let d = request_id(r.conns + 1u64)
-    begin_with(mut r, d, AttestedInput(image_two()))
+    begin_with(mut r, d, AttestedInput(image_two(), b"recipe"))
 }
 
 // Status(d) on a new connection.
@@ -300,9 +300,10 @@ fn rig_on(take db: store.Db, rnd: Random, f: launcher.Fake, config: Settings, no
 }
 
 fn rig(c: Clock, rnd: Random, max_places: u64) -> Rig waits {
-    rig_on(result.unwrap(store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings()))), rnd, launcher.fake(), settings(Some(max_places), Some(
-        1000u64)), Now(wall_ms: T0, mono_ns: SECOND_NS))
+    rig_on(result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
+        rnd, launcher.fake(), settings(Some(max_places), Some(1000u64)),
+        Now(wall_ms: T0, mono_ns: SECOND_NS))
 }
 
 // Ends the host process: only its store and the launcher survive.
@@ -322,9 +323,10 @@ fn restart_with(take r: Rig, config: Settings) -> Rig waits {
 }
 
 fn add(mut r: Rig, name: String, tenant: String) waits {
-    let spec = NewGroup(name: string.from(name), tenant: string.from(tenant), workdir: string.from(
-        name), author: Trusted, listen: "127.0.0.1:0", front: None, store: string.new(),
-        memory: None, assembly: image(), activation: 1u64, args: list.new(), record: None)
+    let spec = NewGroup(name: string.from(name), tenant: string.from(tenant),
+        workdir: string.from(name), author: Trusted, listen: "127.0.0.1:0", front: None,
+        store: string.new(), memory: None, assembly: image(), activation: 1u64, args: list.new(),
+        record: None)
     let reqs = must(add_group(mut r.h, spec), "add_group")
     pump(mut r, take reqs)
 }
@@ -535,8 +537,9 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L41: raising max_places did not start the queued place")
     // Raising a full tenant's quota makes room.
     let mut quota = rig(c, rnd, 10u64)
-    let set = must(set_quota(mut quota.h, "t", Quota(groups: 10u64, live: 2u64,
-        template_bytes: None, deploy_rate: None), quota.now), "quota")
+    let set = must(set_quota(mut quota.h, "t",
+        Quota(groups: 10u64, live: 2u64, template_bytes: None, deploy_rate: None), quota.now),
+        "quota")
     pump(mut quota, take set)
     cold_due(mut quota, "c", "t", T0 + 1000u64)
     add(mut quota, "a", "t")
@@ -545,8 +548,9 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     op_wake(mut quota, "b")
     at_wall(mut quota, T0 + 1000u64)
     expect(launches(quota, "c") == 1u64, "L41: a place started past its tenant's live quota")
-    let lifted = must(set_quota(mut quota.h, "t", Quota(groups: 10u64, live: 3u64,
-        template_bytes: None, deploy_rate: None), quota.now), "raise quota")
+    let lifted = must(set_quota(mut quota.h, "t",
+        Quota(groups: 10u64, live: 3u64, template_bytes: None, deploy_rate: None), quota.now),
+        "raise quota")
     pump(mut quota, take lifted)
     expect(gens(quota, "c") == two(1u64, 2u64),
         "L41: raising the quota did not start the queued place")
@@ -559,8 +563,9 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(gens(back, "c") == one(2u64), "L41: the restart lost the queued wake")
     // A queued place of a full tenant does not hold back another tenant's due place.
     let mut mixed = rig(c, rnd, 10u64)
-    let cap = must(set_quota(mut mixed.h, "full", Quota(groups: 10u64, live: 1u64,
-        template_bytes: None, deploy_rate: None), mixed.now), "quota")
+    let cap = must(set_quota(mut mixed.h, "full",
+        Quota(groups: 10u64, live: 1u64, template_bytes: None, deploy_rate: None), mixed.now),
+        "quota")
     pump(mut mixed, take cap)
     cold_due(mut mixed, "c", "full", T0 + 1000u64)
     cold_due(mut mixed, "d", "other", T0 + 1000u64)
@@ -781,8 +786,9 @@ fn activation_window_recovers(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(activation_of(r, "g") == 1u64,
         "activation window: PlaceCurrent(1) at 0 did not record activation 1")
     serves_after_adoption(mut r, "g", "host lives")
-    expect(starts_are(r, with_pair(with_pair(with_pair(list.new(), 1u64, 0u64), 2u64, 0u64), 3u64,
-        1u64)), "activation window: the starts were not (1, 0), (2, 0), (3, 1)")
+    expect(starts_are(r,
+        with_pair(with_pair(with_pair(list.new(), 1u64, 0u64), 2u64, 0u64), 3u64, 1u64)),
+        "activation window: the starts were not (1, 0), (2, 0), (3, 1)")
     // The host restarts before it sees the crash.
     let mut b = rig(c, rnd, 4u64)
     add_genesis(mut b, "g")
@@ -853,8 +859,8 @@ fn restart_bare(take r: Rig, max_places: u64) -> Rig waits {
     let Rig(h: take h, f: _, now: now, starts: _, sent: _, asked: _, d: _, a: a, req: take req,
         conn: _, conns: conns, got: _) = take r
     let rnd = h.random
-    let mut n = rig_on(close(take h), rnd, launcher.fake(), settings(Some(max_places), Some(
-        1000u64)), now)
+    let mut n = rig_on(close(take h), rnd, launcher.fake(),
+        settings(Some(max_places), Some(1000u64)), now)
     n.a = a
     n.req = take req
     n.conns = conns
@@ -887,8 +893,9 @@ fn describe_answer() -> Bytes {
 
 // A preview child's answer naming image `digest` with `release`, for OLD's empty list.
 fn preview_answer(digest: Bytes, release: Bytes) -> Bytes {
-    result.unwrap(runner.encode_preview_value(runner.Preview(describe: describe_of(digest),
-        release: clone(release), answers: list.new())))
+    result.unwrap(runner.encode_preview_value(
+        runner.Preview(describe: describe_of(digest), release: clone(release),
+        answers: list.new())))
 }
 
 fn helper_child(old: launcher.Child, take m: launcher.Mode) -> launcher.Child {
@@ -950,10 +957,10 @@ fn prepared(mut r: Rig, old: launcher.Child) -> List[launcher.Request] waits {
     to_export(mut r, old, preview_answer(image_two(), release_two()))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
     let a = r.a
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())), plan_bytes(
-        operator.no_triggers()))
-    apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(), runner.ImportedMigration(
-        digest: digest_of(list.new()), changes: list.new())))))
+    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
+        plan_bytes(operator.no_triggers()))
+    apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(),
+        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))
 }
 
 // What the launcher was asked: OLD 1 an export, 2 a cutover, 3 an abort; 4 an Assemble,
@@ -1087,8 +1094,8 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let sent = must(wake(mut read.h, "g", read.now), "wake")
     for q in sent {
         if let Start(l) = q {
-            list.push(mut read.starts, launcher.Child(group: clone(l.group), role: launcher.role_of(
-                l.mode)))
+            list.push(mut read.starts,
+                launcher.Child(group: clone(l.group), role: launcher.role_of(l.mode)))
         }
         let _ = launcher.handle(mut read.f, clone(q))
     }
@@ -1110,8 +1117,8 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
         fail("no group")
     }
     let mut stale: List[launcher.Event] = list.new()
-    list.push(mut stale, Ended(child_of("g", grp.incarnation, 1u64), launcher.End(status: Code(
-        0i32), report: Some(None), readable: false)))
+    list.push(mut stale, Ended(child_of("g", grp.incarnation, 1u64),
+        launcher.End(status: Code(0i32), report: Some(None), readable: false)))
     feed(mut lost, take stale)
     expect(is_dirty(lost, "g", 2u64) && gens(lost, "g") == one(2u64),
         "L43: the lost launch's report cleared the row")
@@ -1130,8 +1137,8 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(second.group.incarnation != first.group.incarnation,
         "L43: a re-added group reused its incarnation")
     let mut late: List[launcher.Event] = list.new()
-    list.push(mut late, Ended(clone(first), launcher.End(status: Code(0i32), report: Some(None),
-        readable: false)))
+    list.push(mut late,
+        Ended(clone(first), launcher.End(status: Code(0i32), report: Some(None), readable: false)))
     feed(mut re, take late)
     expect(is_dirty(re, "g", 1u64),
         "L43: the old incarnation's late report cleared the re-added group")
@@ -1195,10 +1202,10 @@ fn deploy_drift_retry(c: Clock, rnd: Random) -> Result[(), ()] waits {
         _ => fail("L52: OLD was not asked to export again as a retry")
     }
     old_says(mut r, old, PlaceExported(1u64, "export-2"))
-    helper_answers(mut r, helper_child(old, PrepareMode(retry, "export-2", list.new())), plan_bytes(
-        operator.no_triggers()))
-    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(digest: digest_of(
-        list.new()), changes: list.new())))
+    helper_answers(mut r, helper_child(old, PrepareMode(retry, "export-2", list.new())),
+        plan_bytes(operator.no_triggers()))
+    old_says(mut r, old, PlaceImported(image_two(),
+        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))
     expect(still_preparing(r) && gens(r, "g") == two(1u64, 2u64),
         "L52: the retry's candidate started while the discarded one was live")
     finish(mut r, discarded, Code(0i32), Some(None))
@@ -1241,8 +1248,9 @@ fn deploy_drift_retry(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(abort_named_both && asked_of(recovered, 1u64) == 0u64 && still_preparing(recovered),
         "L52 restart: recovery did not abort both possible pause owners and wait for OLD")
     old_says(mut recovered, paused, PlaceAborted)
-    expect(failed_with(recovered, "interrupted before the cutover") && is_dirty(recovered, "g",
-        1u64), "L52 restart: abort did not preserve OLD")
+    expect(
+        failed_with(recovered, "interrupted before the cutover") && is_dirty(recovered, "g", 1u64),
+        "L52 restart: abort did not preserve OLD")
     Ok(())
 }
 
@@ -1263,8 +1271,8 @@ fn starts_are(r: Rig, want: List[Pair]) -> bool {
     let mut got: List[Pair] = list.new()
     for l in r.sent {
         if let ServingMode(gen, serving_place) = l.mode {
-            list.push(mut got, Pair(gen: gen, activation: serving_place.activation, assembly: clone(
-                l.assembly)))
+            list.push(mut got,
+                Pair(gen: gen, activation: serving_place.activation, assembly: clone(l.assembly)))
         }
     }
     if list.len(got) != list.len(want) {
@@ -1337,8 +1345,9 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
         let lo = done
         let made = {
             let t = view r.h.t
-            store.run(mut r.h.db, None, (store.copy_env(due), store.copy_env(upto), store.copy_env(
-                lo), store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
+            store.run(mut r.h.db, None,
+                (store.copy_env(due), store.copy_env(upto), store.copy_env(lo), store.copy_env(t)),
+                fn(mut tx, call_env) -> Result[(), Refused] {
                 for i in call_env.2 .. call_env.1 {
                     let mut name = string.from("bulk-")
                     string.push_uint(mut name, i, 10u32, 6u64, '0')
@@ -1350,17 +1359,17 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                         args: list.new(), record: None, packages: list.new(), source: None,
                         class: None, class_template: None, class_root_limit: 0u64,
                         class_binding: list.new(), open_binding: None)
-                    st(store.put(mut tx, call_env.3 .groups, name, g))?
+                    st(store.put(mut tx, call_env.3.groups, name, g))?
                     let at: Option[u64] = if i < call_env.0 {
                         Some(T0 + 10u64)
                     } else {
                         Some(T0 + 86400000u64)
                     }
-                    st(store.put(mut tx, call_env.3 .wake, name, WakeRow(wake: Clean(at),
+                    st(store.put(mut tx, call_env.3.wake, name, WakeRow(wake: Clean(at),
                         gen: 1u64)))?
                     if let Some(when) = at {
-                        st(store.put(mut tx, call_env.3 .due, DueKey(at: when, name: string.from(
-                            name)), 0u8))?
+                        st(store.put(mut tx, call_env.3.due,
+                            DueKey(at: when, name: string.from(name)), 0u8))?
                     }
                 }
                 Ok(())
@@ -1510,8 +1519,8 @@ fn pin_offline_reader(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
     let Ok(none) = host.mkdtemp(d, mut empty) else {
         fail("mkdtemp")
     }
-    let db = match store.open(tasks, at, c, rnd, store.writer_opening(Directory, 2147483648u64,
-        store.default_settings())) {
+    let db = match store.open(tasks, at, c, rnd,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings())) {
         Ok(take db) => take db,
         Error(_) => fail("open the catalog")
     }
@@ -1700,8 +1709,8 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut no: List[launcher.Event] = list.new()
     list.push(mut no, AdmissionFailed(r.a, Invalid("bad recipe")))
     feed(mut r, take no)
-    expect(is_failed(phase_on(r, bad), InvalidClass) && closed(r, "h") && is_none(must(group_row(
-        r.h, "h"), "row")), "L51: a failed registration kept its group or listener")
+    expect(is_failed(phase_on(r, bad), InvalidClass) && closed(r, "h") && is_none(
+        must(group_row(r.h, "h"), "row")), "L51: a failed registration kept its group or listener")
     let _ = register_as(mut r, request_id(4u64), registration("h", "s3"))
     expect(admits(r) == 3u64, "L51: the name of a failed registration did not register again")
     // An upload cut off before its end releases its attempt; the same Register takes it
@@ -1725,24 +1734,25 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let failed_id = request_id(5u64)
     let target = original_subject(r, failed_id, "m")
     send(mut r, r.conns + 1u64, RegisterAsk(clone(failed_id), registration("m", "s5"),
-        AttestedInput(image_two()), list.new(), list.new(), take target, false))
+        AttestedInput(image_two(), b"recipe"), list.new(), list.new(), take target, false))
     let proposal = option.unwrap(must(request_row(r.h, failed_id), "creation proposal"))
     let Held(facts) = view proposal.status else {
         return Error(())
     }
     let hash = digest_of(plan_bytes(deploy_plan(r.h, failed_id, proposal, facts)))
-    let reqs = asked(mut r.h, r.conns + 2u64, operator.ask_bytes(DecideAsk(clone(failed_id),
-        take hash, Approve(runner.fate.none()))), r.now)
+    let reqs = asked(mut r.h, r.conns + 2u64, Uid(1001u32),
+        operator.ask_bytes(DecideAsk(clone(failed_id), take hash, Approve(runner.fate.none()))),
+        r.now)
     expect(list.len(reqs) > 0u64, "L51: the registration did not ask for a listener")
     let mut failures: List[launcher.Event] = list.new()
     match reqs[0u64] {
-        Bind(g, _) if g.name == "m" => list.push(mut failures, BindFailed(clone(g),
-            "address in use")),
+        Bind(g, _) if g.name == "m" => list.push(mut failures,
+            BindFailed(clone(g), "address in use")),
         _ => fail("L51: the first registration request was not Bind"),
     }
     feed(mut r, take failures)
-    expect(is_failed(status_of(mut r, failed_id), InvalidClass) && closed(r, "m") && is_none(must(
-        group_row(r.h, "m"), "row")), "L51: an unbound registration kept its group")
+    expect(is_failed(status_of(mut r, failed_id), InvalidClass) && closed(r, "m") && is_none(
+        must(group_row(r.h, "m"), "row")), "L51: an unbound registration kept its group")
     unplug(mut r)
     Ok(())
 }

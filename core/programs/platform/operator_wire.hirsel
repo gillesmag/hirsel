@@ -21,13 +21,13 @@ fn group() -> launcher.Group {
 
 fn registration() -> Registration {
     Registration(name: "g", tenant: "t", workdir: "/w", trusted: false, listen: "127.0.0.1:9",
-        store: "/store", memory: Some(4096u64), args: one("--port"), record: Some(Record(
-        dir: "/tapes", retention_s: 60u64)), front: Some(Front(names: one("edge.example"),
-        forward: Stream)), packages: one(hex_bytes(
-        b"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")), classes: one(
-        ClassLine(param: "r", template: FixedTemplate(hex_bytes(
-        b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")), grants: one("Clock"),
-        children: 5u64, memory: None, retire: DeleteDisposal)))
+        store: "/store", memory: Some(4096u64), args: one("--port"),
+        record: Some(Record(dir: "/tapes", retention_s: 60u64)),
+        front: Some(Front(names: one("edge.example"), forward: Stream)), packages: one(
+        hex_bytes(b"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")),
+        classes: one(ClassLine(param: "r", template: FixedTemplate(
+        hex_bytes(b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")),
+        grants: one("Clock"), children: 5u64, memory: None, retire: DeleteDisposal)))
 }
 
 fn vector_ask(take value: Ask, expected: String) -> bool {
@@ -86,22 +86,22 @@ fn operator_vectors() -> Result[(), ()] {
     let mut ok = true
     ok = vector_ask(BeginAsk(hex_bytes(b"21212121212121212121212121212121"), condition(),
         AttestedBegin(hex_bytes(
-        b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")), one("f"), one("e"),
-        registration(), true),
-        "000000001000000021212121212121212121212121212121010000006703000000000000000100000002000000000000000000000000000000000000000000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc01000000010000006601000000010000006501000000670100000074020000002f77000b0000003132372e302e302e313a39060000002f73746f726501000000001000000000000001000000060000002d2d706f727401000000060000002f74617065733c0000000000000001000000010000000c000000656467652e6578616d706c65010000000100000020000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0100000001000000720000000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd0100000005000000436c6f636b0500000000000000000000000100000001") &&
+        b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"), b"idx"), one("f"),
+        one("e"), registration(), true),
+        "000000001000000021212121212121212121212121212121010000006703000000000000000100000002000000000000000000000000000000000000000000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc0300000069647801000000010000006601000000010000006501000000670100000074020000002f77000b0000003132372e302e302e313a39060000002f73746f726501000000001000000000000001000000060000002d2d706f727401000000060000002f74617065733c0000000000000001000000010000000c000000656467652e6578616d706c65010000000100000020000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0100000001000000720000000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd0100000005000000436c6f636b0500000000000000000000000100000001") &&
         ok
     ok = vector_ask(BeginAsk(hex_bytes(b"21212121212121212121212121212121"), condition(),
         SourceBegin(hex_bytes(b"01"), true), list.new(), list.new(), registration(), false),
         "0000000010000000212121212121212121212121212121210100000067030000000000000001000000020000000000000000000000000000000000000002000000010000000101000000000000000001000000670100000074020000002f77000b0000003132372e302e302e313a39060000002f73746f726501000000001000000000000001000000060000002d2d706f727401000000060000002f74617065733c0000000000000001000000010000000c000000656467652e6578616d706c65010000000100000020000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0100000001000000720000000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd0100000005000000436c6f636b0500000000000000000000000100000000") &&
         ok
-    ok = vector_ask(DataAsk(hex_bytes(b"21212121212121212121212121212121"), attempt(), hex_bytes(
-        b"0102")),
+    ok = vector_ask(
+        DataAsk(hex_bytes(b"21212121212121212121212121212121"), attempt(), hex_bytes(b"0102")),
         "01000000100000002121212121212121212121212121212108070605040302011817161514131211020000000102") &&
         ok
     ok = vector_ask(EndAsk(hex_bytes(b"21212121212121212121212121212121"), attempt()),
         "02000000100000002121212121212121212121212121212108070605040302011817161514131211") && ok
-    ok = vector_ask(ConfirmAsk(hex_bytes(b"21212121212121212121212121212121"), attempt(), hex_bytes(
-        b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")),
+    ok = vector_ask(ConfirmAsk(hex_bytes(b"21212121212121212121212121212121"), attempt(),
+        hex_bytes(b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")),
         "0300000010000000212121212121212121212121212121210807060504030201181716151413121120000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd") &&
         ok
     ok = vector_ask(StatusAsk(hex_bytes(b"21212121212121212121212121212121")),
@@ -118,59 +118,60 @@ fn operator_vectors() -> Result[(), ()] {
         "07000000100000002121212121212121212121212121212101000000670100000074020000002f77000b0000003132372e302e302e313a39060000002f73746f726501000000001000000000000001000000060000002d2d706f727401000000060000002f74617065733c0000000000000001000000010000000c000000656467652e6578616d706c65010000000100000020000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0100000001000000720000000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd0100000005000000436c6f636b0500000000000000000000000100000001000000010000000100000000000000000100000067030000000000000001000000020000000000000000000000000000000000000000") &&
         ok
     ok = vector_ask(BackupAsk("g"), "090000000100000067") && ok
-    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), group(),
-        AttestedInput(hex_bytes(
-        b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")), AwaitInput(
-        attempt())),
-        "000000001000000021212121212121212121212121212121010000006703000000000000000000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc0000000008070605040302011817161514131211") &&
+    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), Uid(1001u32),
+        group(), AttestedInput(
+        hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"), b"idx"),
+        AwaitInput(attempt())),
+        "00000000100000002121212121212121212121212121212100000000e9030000010000006703000000000000000000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc030000006964780000000008070605040302011817161514131211") &&
         ok
-    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), group(),
-        PublicationInput(hex_bytes(b"01")), PendingPhase(attempt(), 5u64)),
-        "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000105000000080706050403020118171615141312110500000000000000") &&
+    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), Uid(1001u32),
+        group(), PublicationInput(hex_bytes(b"01")), PendingPhase(attempt(), 5u64)),
+        "00000000100000002121212121212121212121212121212100000000e90300000100000067030000000000000001000000010000000105000000080706050403020118171615141312110500000000000000") &&
         ok
-    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), group(),
-        PublicationInput(hex_bytes(b"01")), UndecidedPhase(attempt(), 5u64, "lost")),
-        "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000106000000080706050403020118171615141312110500000000000000040000006c6f7374") &&
+    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), Uid(1001u32),
+        group(), PublicationInput(hex_bytes(b"01")), UndecidedPhase(attempt(), 5u64, "lost")),
+        "00000000100000002121212121212121212121212121212100000000e90300000100000067030000000000000001000000010000000106000000080706050403020118171615141312110500000000000000040000006c6f7374") &&
         ok
-    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), group(),
-        PublicationInput(hex_bytes(b"01")), InstalledPhase(5u64, hex_bytes(
-        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), Report(fetch_ns: Some(
-        7u64), assemble_ns: None, pause: Measured(2000u64), preview: Preview(
+    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), Uid(1001u32),
+        group(), PublicationInput(hex_bytes(b"01")), InstalledPhase(5u64,
+        hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), Report(
+        fetch_ns: Some(7u64), assemble_ns: None, pause: Measured(2000u64), preview: Preview(
         grants: launcher.Grants(added: one("Clock"), dropped: list.new()), entries: one(EntryLine(
         identity: hex_bytes(b"ee"), change: EntryChanged, previous_revision: Some(b"a"),
         revision: Some(b"b"))), triggers: runner.TriggerReport(rows: one(runner.TriggerScanRow(
-        class: Held, kind: Transact, path: hex_bytes(b"01"), schema: hex_bytes(b"02"), hold: Some(
-        Request(true)), fate: Some(Cancel), count: 3u64, earliest_due: 4u64)), unmatched: one(
-        hex_bytes(b"03"))), migration: Some(Migration(digest: hex_bytes(b"bb"), changes: one(
-        "t"))))))),
-        "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000107000000050000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0100000007000000000000000000000002000000d0070000000000000100000005000000436c6f636b000000000100000001000000ee02000000010000000100000061010000000100000062010000000100000001000000010000000101000000020100000002000000010100000001000000030000000000000004000000000000000100000001000000030100000001000000bb010000000100000074") &&
+        class: Held, kind: Transact, path: hex_bytes(b"01"), schema: hex_bytes(b"02"),
+        hold: Some(Request(true)), fate: Some(Cancel), count: 3u64, earliest_due: 4u64)),
+        unmatched: one(hex_bytes(b"03"))),
+        migration: Some(Migration(digest: hex_bytes(b"bb"), changes: one("t"))))))),
+        "00000000100000002121212121212121212121212121212100000000e90300000100000067030000000000000001000000010000000107000000050000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0100000007000000000000000000000002000000d0070000000000000100000005000000436c6f636b000000000100000001000000ee02000000010000000100000061010000000100000062010000000100000001000000010000000101000000020100000002000000010100000001000000030000000000000004000000000000000100000001000000030100000001000000bb010000000100000074") &&
         ok
-    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), group(),
-        PublicationInput(hex_bytes(b"01")), InstalledPhase(0u64, hex_bytes(
-        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), Report(fetch_ns: None,
-        assemble_ns: None, pause: StartFailed("x"), preview: no_preview()))),
-        "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000107000000000000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000000000000000040000000100000078000000000000000000000000000000000000000000000000") &&
+    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), Uid(1001u32),
+        group(), PublicationInput(hex_bytes(b"01")), InstalledPhase(0u64,
+        hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        Report(fetch_ns: None, assemble_ns: None, pause: StartFailed("x"), preview: no_preview()))),
+        "00000000100000002121212121212121212121212121212100000000e90300000100000067030000000000000001000000010000000107000000000000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000000000000000040000000100000078000000000000000000000000000000000000000000000000") &&
         ok
-    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), group(),
-        PublicationInput(hex_bytes(b"01")), FailedPhase(DeniedClass, "no", no_report())),
-        "000000001000000021212121212121212121212121212121010000006703000000000000000100000001000000010800000001000000020000006e6f000000000000000000000000000000000000000000000000000000000000000000000000") &&
+    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), Uid(1001u32),
+        group(), PublicationInput(hex_bytes(b"01")), FailedPhase(DeniedClass, "no", no_report())),
+        "00000000100000002121212121212121212121212121212100000000e9030000010000006703000000000000000100000001000000010800000001000000020000006e6f000000000000000000000000000000000000000000000000000000000000000000000000") &&
         ok
-    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), group(),
-        PublicationInput(hex_bytes(b"01")), AwaitDecision(Decision(gate_toolchain: None, tree: Some(
-        hex_bytes(b"aa")), root: None, stage: PreparedStage, grants: launcher.Grants(added: one(
-        "Clock"), dropped: one("Dir=a")), approvals: None, migration: Some(Migration(
-        digest: hex_bytes(b"bb"), changes: one("t"))), triggers: runner.TriggerReport(
-        rows: list.new(), unmatched: one(hex_bytes(b"03"))), classes: one_class("repos", 3u32)))),
-        "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000109000000000000000100000001000000aa00000000010000000100000005000000436c6f636b01000000050000004469723d61000000000100000001000000bb0100000001000000740000000001000000010000000301000000050000007265706f7303000000") &&
+    ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), Uid(1001u32),
+        group(), PublicationInput(hex_bytes(b"01")), AwaitDecision(Decision(gate_toolchain: None,
+        tree: Some(hex_bytes(b"aa")), root: None, stage: PreparedStage,
+        grants: launcher.Grants(added: one("Clock"), dropped: one("Dir=a")), approvals: None,
+        migration: Some(Migration(digest: hex_bytes(b"bb"), changes: one("t"))),
+        triggers: runner.TriggerReport(rows: list.new(), unmatched: one(hex_bytes(b"03"))),
+        classes: one_class("repos", 3u32)))),
+        "00000000100000002121212121212121212121212121212100000000e90300000100000067030000000000000001000000010000000109000000000000000100000001000000aa00000000010000000100000005000000436c6f636b01000000050000004469723d61000000000100000001000000bb0100000001000000740000000001000000010000000301000000050000007265706f7303000000") &&
         ok
     ok = vector_answer(NeedAnswer(hex_bytes(b"21212121212121212121212121212121"), attempt(), one(
         GroupKey(hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))),
         true),
         "01000000100000002121212121212121212121212121212108070605040302011817161514131211010000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01") &&
         ok
-    ok = vector_answer(NeedAnswer(hex_bytes(b"21212121212121212121212121212121"), attempt(), one(
-        BlobKey(hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"))),
-        false),
+    ok = vector_answer(NeedAnswer(hex_bytes(b"21212121212121212121212121212121"), attempt(),
+        one(BlobKey(hex_bytes(
+        b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"))), false),
         "01000000100000002121212121212121212121212121212108070605040302011817161514131211010000000500000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc00") &&
         ok
     ok = vector_answer(DisplayAnswer(hex_bytes(b"21212121212121212121212121212121"), attempt(),
@@ -178,8 +179,8 @@ fn operator_vectors() -> Result[(), ()] {
         "foreign: x\n"),
         "0200000010000000212121212121212121212121212121210807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc0b000000666f726569676e3a20780a") &&
         ok
-    ok = vector_answer(PinAnswer(Found(hex_bytes(
-        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))),
+    ok = vector_answer(PinAnswer(
+        Found(hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))),
         "030000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") &&
         ok
     ok = vector_answer(PinAnswer(Gone), "0300000001000000") && ok

@@ -125,8 +125,8 @@ fn class_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeError] {
 }
 
 fn class_id_key() -> std.codec.Key[ClassId] {
-    std.codec.key_make(code.describe(put_class), code.describe(take_class), code.describe(
-        class_schema))
+    std.codec.key_make(code.describe(put_class), code.describe(take_class),
+        code.describe(class_schema))
 }
 
 fn put_child(k: ChildKey, out: std.codec.KeySink) {
@@ -151,13 +151,13 @@ fn child_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeError] {
 }
 
 fn class_child_key() -> std.codec.Key[ChildKey] {
-    std.codec.key_make(code.describe(put_child), code.describe(take_child), code.describe(
-        child_schema))
+    std.codec.key_make(code.describe(put_child), code.describe(take_child),
+        code.describe(child_schema))
 }
 
 fn child_at(class: ClassId, place: String) -> ChildKey {
-    ChildKey(hub: string.from(class.hub), param: string.from(class.param), place: string.from(
-        place))
+    ChildKey(hub: string.from(class.hub), param: string.from(class.param),
+        place: string.from(place))
 }
 
 fn inline_head(d: Inline[u8, 32], n: u64) -> Bytes {
@@ -231,13 +231,13 @@ fn place_decided[R](mut h: Host, take attempted: Result[store.Outcome[R, PlaceSt
         },
         Ok(Aborted(store.Undone(value: take why, ..))) => Error(take why),
         Ok(Refused(cap)) => Error(Declined(PlaceUnavailable(Store(Full(cap))))),
-        Ok(Failed(Conflict(take name))) => Error(Declined(PlaceUnavailable(Store(Conflict(
-            take name))))),
+        Ok(Failed(Conflict(take name))) => Error(
+            Declined(PlaceUnavailable(Store(Conflict(take name))))),
         Ok(Failed(Drift(take name))) => Error(Declined(PlaceUnavailable(Store(Drift(take name))))),
-        Ok(Failed(Raised(_))) => Error(Declined(PlaceUnavailable(Missing(
-            "commit: the catalog transaction raised")))),
-        Ok(Stopped(_)) => Error(Declined(PlaceUnavailable(Missing(
-            "commit: the catalog transaction ran out of time")))),
+        Ok(Failed(Raised(_))) => Error(
+            Declined(PlaceUnavailable(Missing("commit: the catalog transaction raised")))),
+        Ok(Stopped(_)) => Error(
+            Declined(PlaceUnavailable(Missing("commit: the catalog transaction ran out of time")))),
         Error(take e) => Error(Declined(PlaceUnavailable(Store(take e)))),
     }
 }
@@ -280,9 +280,10 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
     let secret = class_secret(h)
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(class), store.copy_env(line), store.copy_env(
-            secret), store.copy_env(t)), fn(mut tx, env) -> Result[(), Refused] {
-            let harness: Option[ClassImage] = match env.1 .template {
+        store.run(mut h.db, None,
+            (store.copy_env(class), store.copy_env(line), store.copy_env(secret), store.copy_env(
+            t)), fn(mut tx, env) -> Result[(), Refused] {
+            let harness: Option[ClassImage] = match env.1.template {
                 FixedTemplate(r) => Some(harness_class_image(r)),
                 OpenTemplate(_) => None,
             }
@@ -379,8 +380,9 @@ fn discard_class_replacements(mut tx: store.Tx, t: Tables, hub: String, request:
 
 // A class row as its document line.
 fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
-    operator.ClassLine(param: string.from(param), template: clone(c.template), grants: clone(
-        c.grants), children: int.widen(c.children), memory: c.memory, retire: match c.retire {
+    operator.ClassLine(param: string.from(param), template: clone(c.template),
+        grants: clone(c.grants), children: int.widen(c.children), memory: c.memory,
+        retire: match c.retire {
         Keep => KeepDisposal,
         Delete => DeleteDisposal,
     })
@@ -389,8 +391,8 @@ fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
 // The live classes of Hub `hub`, in parameter order.
 fn live_classes(h: Host, hub: String) -> Result[List[(String, ClassRow)], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
-    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
-        hub: string.from(hub), param: string.new())), Unbounded))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes,
+        Included(ClassId(hub: string.from(hub), param: string.new())), Unbounded))?
     let mut live: List[(String, ClassRow)] = list.new()
     while let Some((k, c)) = st(store.next(reader, mut rows))? {
         if k.hub != hub {
@@ -446,8 +448,8 @@ fn class_changes(h: Host, hub: String, live: List[(String, ClassRow)], tenant: S
         if !list.any(lines, fn(line: operator.ClassLine) -> bool {
             line.param == param
         }) {
-            list.push(mut dropped, operator.ClassCount(param: string.from(param),
-                children: c.count))
+            list.push(mut dropped,
+                operator.ClassCount(param: string.from(param), children: c.count))
         }
     }
     for line in lines {
@@ -522,8 +524,8 @@ fn narrowed_class(h: Host, class: ClassId, before: ClassRow, after: operator.Cla
         return Ok("")
     }
     let reader = st(store.reader(h.db, 0u64))?
-    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.class_children, Included(
-        child_at(class, "")), Unbounded))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.class_children,
+        Included(child_at(class, "")), Unbounded))?
     let mut children = 0u64
     while let Some((key, child)) = st(store.next(reader, mut rows))? {
         if key.hub != class.hub || key.param != class.param {
@@ -559,8 +561,8 @@ fn known_executor(live: List[(String, ClassRow)], line: operator.ClassLine) -> O
 // Holds Begin d of group `g` at a class decision when its document adds, changes or drops a
 // class line, before anything is admitted. False when every line is unchanged; true when d
 // was held or refused.
-fn class_hold(mut h: Host, conn: u64, d: Bytes, g: launcher.Group, spec: operator.Registration,
-    requested: operator.Input, canonical: Bytes) -> bool waits {
+fn class_hold(mut h: Host, conn: u64, principal: OperatorIdentity, d: Bytes, g: launcher.Group,
+    spec: operator.Registration, requested: operator.Input, canonical: Bytes) -> bool waits {
     if spec.name != g.name {
         refuse(mut h, conn, InvalidClass, "the group document names another group")
         return true
@@ -597,22 +599,22 @@ fn class_hold(mut h: Host, conn: u64, d: Bytes, g: launcher.Group, spec: operato
     }
     let mut facts = decision_of(requested, None, ClassStage, grants, operator.no_triggers())
     facts.classes = take dropped
-    let proposal = RequestRow(principal: OperatorPrincipal, begin: clone(canonical), group: clone(
-        g), input: clone(requested), attempt: launcher.Attempt(hi: 0u64, lo: 0u64),
-        deadline_ms: 0u64, status: Held(take facts), approved: launcher.no_grants(),
-        admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
-        fates: None, shown: list.new(), gate: None)
+    let proposal = RequestRow(principal: OperatorPrincipal(clone(principal)),
+        begin: clone(canonical), group: clone(g), input: clone(requested),
+        attempt: launcher.Attempt(hi: 0u64, lo: 0u64), deadline_ms: 0u64, status: Held(take facts),
+        approved: launcher.no_grants(), admission_plan: None, prepared_plan: None, entries: None,
+        approved_entries: None, fates: None, shown: list.new(), gate: None)
     let saved = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(proposal)),
             fn(mut tx, env) -> Result[(), Refused] {
-            if let Some(x) = st(store.fetch(tx, env.0 .active, env.2 .group.name))? {
+            if let Some(x) = st(store.fetch(tx, env.0.active, env.2.group.name))? {
                 if x != env.1 {
                     return Error(Busy(0u64))
                 }
             }
-            st(store.put(mut tx, env.0 .requests, env.1, env.2))?
-            st(store.put(mut tx, env.0 .active, env.2 .group.name, env.1))
+            st(store.put(mut tx, env.0.requests, env.1, env.2))?
+            st(store.put(mut tx, env.0.active, env.2.group.name, env.1))
         })
     }
     if let Error(e) = decided(mut h, take saved) {
@@ -658,8 +660,8 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
                 },
                 (FixedTemplate(_), None) => {
                     let Some(built) = view c.image else {
-                        return Error(Declined(PlaceUnavailable(Missing(
-                            "the class template is not assembled"))))
+                        return Error(Declined(
+                            PlaceUnavailable(Missing("the class template is not assembled"))))
                     }
                     (clone(built.assembly), None)
                 },
@@ -668,11 +670,11 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
             let place = place_key(c.secret, env.1)
             let digest = inline_head(std.sha256.hash(env.2), 32u64)
             let at = child_at(env.0, place)
-            if let Some(g) = place_store(store.fetch(tx, env.3 .groups, place))? {
+            if let Some(g) = place_store(store.fetch(tx, env.3.groups, place))? {
                 if let Some(_) = g.retiring {
                     return Error(Declined(PlaceGone))
                 }
-                if let Some(child) = place_store(store.fetch(tx, env.3 .class_children, at))? {
+                if let Some(child) = place_store(store.fetch(tx, env.3.class_children, at))? {
                     if child.digest == digest {
                         return Error(Already(take place))
                     }
@@ -680,7 +682,7 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
                 return Error(Declined(PlaceConflict))
             }
             // A name that was ever a group keeps its generation: a removed key's tombstone.
-            if let Some(_) = place_store(store.fetch(tx, env.3 .name_generations, place))? {
+            if let Some(_) = place_store(store.fetch(tx, env.3.name_generations, place))? {
                 return Error(Declined(PlaceGone))
             }
             if !is_none(c.pending) {
@@ -689,7 +691,7 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
             if c.count >= c.children {
                 return Error(Declined(PlaceFull(ClassBound(c.children))))
             }
-            let Some(hub) = place_store(store.fetch(tx, env.3 .groups, env.0 .hub))? else {
+            let Some(hub) = place_store(store.fetch(tx, env.3.groups, env.0.hub))? else {
                 return Error(Declined(PlaceGone))
             }
             let mut dir = string.from(c.prefix)
@@ -704,8 +706,8 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
                 workdir: string.from(dir), author: author, listen: string.new(), front: None,
                 store: take dir, memory: c.memory, assembly: take assembly, activation: 0u64,
                 args: list.new(), record: None)
-            let mut g = place_refusal(add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0)),
-                None))?
+            let mut g = place_refusal(
+                add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0)), None))?
             if let Some(template_at) = chosen {
                 template_touch(mut c, template_at)
                 g.class_template = clone(env.4)
@@ -714,10 +716,10 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
                 g.class_root_limit = built.selection.root_limit
                 g.class_binding = clone(built.selection.binding)
             }
-            place_store(store.put(mut tx, env.3 .groups, place, clone(g)))?
+            place_store(store.put(mut tx, env.3.groups, place, clone(g)))?
             c.count += 1u32
-            place_store(store.put(mut tx, env.3 .classes, env.0, c))?
-            place_store(store.put(mut tx, env.3 .class_children, at, ChildRow(key: clone(env.1),
+            place_store(store.put(mut tx, env.3.classes, env.0, c))?
+            place_store(store.put(mut tx, env.3.class_children, at, ChildRow(key: clone(env.1),
                 seed: clone(env.2), digest: take digest, template: clone(env.4))))?
             Ok((take place, g))
         })
@@ -752,16 +754,16 @@ fn place_remove_turn(mut h: Host, class: ClassId, key: Bytes) -> Result[List[lau
             let mut c = live_class(tx, env.2, env.0)?
             let place = place_key(c.secret, env.1)
             let at = child_at(env.0, place)
-            if let None = place_store(store.fetch(tx, env.2 .class_children, at))? {
+            if let None = place_store(store.fetch(tx, env.2.class_children, at))? {
                 return Error(Already(take place))
             }
             let (g, gone) = place_refusal(retire_rows(mut tx, env.2, place, c.retire))?
-            let _ = place_store(store.delete(mut tx, env.2 .class_children, at))?
+            let _ = place_store(store.delete(mut tx, env.2.class_children, at))?
             c.count -= 1u32
             if !gone {
                 c.draining += 1u32
             }
-            place_store(store.put(mut tx, env.2 .classes, env.0, c))?
+            place_store(store.put(mut tx, env.2.classes, env.0, c))?
             Ok((take place, g, gone))
         })
     }
@@ -813,8 +815,9 @@ pub fn place_list(h: Host, class: ClassId, after: Option[String], limit: u32) ->
 // The classes of `hub` in ascending parameter order, in the caller's transaction.
 fn hub_classes(tx: store.Tx, t: Tables, hub: String) -> Result[List[(ClassId, ClassRow)], Refused] {
     let mut out: List[(ClassId, ClassRow)] = list.new()
-    let mut rows = store.range(tx, t.classes, Included(ClassId(hub: string.from(hub),
-        param: string.new())), Unbounded) ?=> |e| Store(take e)
+    let mut rows = store.range(tx, t.classes,
+        Included(ClassId(hub: string.from(hub), param: string.new())), Unbounded) ?=> |e| Store(
+        take e)
     while let Some((k, c)) = st(store.next_in(tx, mut rows))? {
         if k.hub != hub {
             break
@@ -863,8 +866,8 @@ fn child_drained(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(), Refu
 // The registered children of each class of `hub`, as a held decision states them.
 fn class_counts(h: Host, hub: String) -> Result[List[operator.ClassCount], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
-    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
-        hub: string.from(hub), param: string.new())), Unbounded))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes,
+        Included(ClassId(hub: string.from(hub), param: string.new())), Unbounded))?
     let mut out: List[operator.ClassCount] = list.new()
     while let Some((k, c)) = st(store.next(reader, mut rows))? {
         if k.hub != hub {
@@ -1015,7 +1018,7 @@ fn class_end_turn(mut h: Host, class: ClassId) -> Result[List[launcher.Request],
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(t)), fn(mut tx, env) ->
             Result[(), Refused] {
-            if end_classes(mut tx, env.1, env.0 .hub, Some(string.from(env.0 .param)), Dropped)? ==
+            if end_classes(mut tx, env.1, env.0.hub, Some(string.from(env.0.param)), Dropped)? ==
                 0u64 {
                 return Error(Unknown)
             }

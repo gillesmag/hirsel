@@ -2,7 +2,9 @@
 use super::{CHUNK, Upload};
 use crate::launcher::session::Attempt;
 use crate::operator::{self, Ask};
-use hirsel_core_driver::code_admission::{AdmissionError, ObjectKey, ObjectKind, send_release};
+use hirsel_core_driver::code_admission::{
+    AdmissionError, ObjectKey, ObjectKind, send_release_objects,
+};
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,10 +31,11 @@ impl Pump {
     ) -> io::Result<Self> {
         let (peer, mut local) = UnixStream::pair()?;
         let store = upload.store.clone();
-        let root = upload.root;
+        let recipe = upload.recipe.clone();
         let mut limits = upload.limits;
         limits.timeout = Some(Duration::from_secs(600));
-        let sender = std::thread::spawn(move || send_release(&mut local, &store, root, &limits));
+        let sender =
+            std::thread::spawn(move || send_release_objects(&mut local, &store, recipe, &limits));
         let stopped = Arc::new(AtomicBool::new(false));
         let (mut input, stop, d) = (peer.try_clone()?, stopped.clone(), d.to_vec());
         let relay = std::thread::spawn(move || {

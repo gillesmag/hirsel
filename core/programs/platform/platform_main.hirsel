@@ -74,22 +74,23 @@ fn accept_operators(take seed: Accepter) -> () waits {
     }
 }
 
+type Peer: send = FleetRelay | Authenticated(platform.OperatorIdentity)
+
 type Operator: send {
     conn: u64,
-    link: bool,
+    peer: Peer,
     input: ReadHalf,
     to: Sender[platform.Input]
 }
 
 // Posts each frame of connection `conn` in order, then its end.
 fn read_operator(take seed: Operator) -> () waits {
-    let Operator(conn: conn, link, input: take input, to: take to) = take seed
+    let Operator(conn: conn, peer: take peer, input: take input, to: take to) = take seed
     let mut r = take input
     while let Some(take body) = operator.read_frame(mut r, Never) {
-        let frame: platform.Input = if link {
-            LinkAsked(conn, take body)
-        } else {
-            Asked(conn, take body)
+        let frame: platform.Input = match peer {
+            FleetRelay => LinkAsked(conn, take body),
+            Authenticated(principal) => Asked(conn, clone(principal), take body),
         }
         if let Error(_) = channel.send(to, take frame) {
             return
@@ -128,6 +129,7 @@ fn joining(i: platform.Input) -> bool {
     match i {
         Joined(_) => true,
         LinkJoined(_) => true,
+        Got(OperatorOffer(_, _, _)) => true,
         _ => false,
     }
 }
@@ -321,7 +323,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         memory_bytes: Some(number(argv, 23)?), wall_ms: Some(number(argv, 24)?),
         slots: Some(number(argv, 26)?))))), edge_keks: Some(number(argv, 21)?), fleet: Some(
         platform.FleetSettings(listen: fleet_listen(argv, 25),
-        bucket_credential: fleet_listen(argv, 29))))
+        bucket_credential: fleet_listen(argv, 30))))
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
     let db = match store.open(tasks, d, c, r,
         store.writer_opening(Directory, 2147483648u64, store.default_settings())) {
@@ -337,6 +339,10 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     }
     let mut identity: Bytes = list.new()
     if !std.hex.decode(mut identity, string.as_bytes(compiler)) || list.len(identity) != 32u64 {
+        return Error(Exit(status: 64u8))
+    }
+    let uid = number(argv, 29u64)?
+    if uid > 4294967295u64 {
         return Error(Exit(status: 64u8))
     }
     let socket = match host.connect_unix(n, root, path, Never) {
@@ -385,18 +391,50 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         let next = match channel.receive(from) {
             Ok(Lost) => break,
             Ok(take joined) if joining(joined) => {
-                let (take s, link): (Socket, bool) = match take joined {
-                    Joined(take s) => (take s, false),
-                    LinkJoined(take s) => (take s, true),
+                let (take rd, take wr, take peer): (ReadHalf, WriteHalf, Peer) = match take joined {
+                    Joined(take s) => {
+                        let (take rd, take wr) = net.split(take s)
+                        (take rd, take wr, Authenticated(Uid(int.narrow(uid))))
+                    },
+                    LinkJoined(take s) => {
+                        let (take rd, take wr) = net.split(take s)
+                        (take rd, take wr, FleetRelay)
+                    },
+                    Got(OperatorOffer(slot, take key, pairing)) => {
+                        let Ok(take relay) = host.connect_unix(n, root, "launcher-operator.sock",
+                            Never) else {
+                            continue
+                        }
+                        let (take rd, take wr) = net.split(take relay)
+                        let mut writer = take wr
+                        let mut claim: Bytes = list.new()
+                        if let Error(_) = std.codec.encode(std.codec.of_u64(), mut claim, slot) {
+                            continue
+                        }
+                        if !operator.send_frame(mut writer, claim, Never) {
+                            continue
+                        }
+                        if pairing {
+                            let ack = platform.set_operator_key(mut h, key, true)
+                            if let Some(body) = operator.encode_answer(ack,
+                                platform.reply_limit_of(policy)) {
+                                let _ = operator.send_frame(mut writer, body, Never)
+                            }
+                            if platform.sync_failed(h) {
+                                break
+                            }
+                            continue
+                        }
+                        (take rd, take writer, Authenticated(Key(take key)))
+                    },
                     _ => continue,
                 }
                 let conn = next_conn
                 next_conn += 1u64
-                let (take rd, take wr) = net.split(take s)
                 let (frames, queue): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
                 // A host without room for one more connection closes it; it never traps.
-                let Ok(take reader) = task.try_spawn(tasks, bytes READER_BYTES,
-                    Operator(conn: conn, link: link, input: take rd, to: channel.sender(operators)),
+                let Ok(take reader) = task.try_spawn(tasks, bytes READER_BYTES, Operator(conn: conn,
+                    peer: take peer, input: take rd, to: channel.sender(operators)),
                     read_operator) else {
                     continue
                 }

@@ -313,7 +313,7 @@ fn apply(
     let target = Target::resolve(context.as_deref())?;
     let loc = Location::new(authority, &id)?;
     let input = match target.query(authority, &Ask::Status(id.into()), wait.as_ref())? {
-        Answer::State(d, g, input, _) if d == id => {
+        Answer::State(d, _, g, input, _) if d == id => {
             target.check_group(&g)?;
             input
         }
@@ -330,7 +330,7 @@ fn apply(
     let ask = frame(&id, &plan, &hash, doc)?;
     let mut prepared = None;
     if matches!(ask, Ask::Decide(_, _, Verdict::Approve(_)))
-        && matches!(input, Input::Attested(_) | Input::Source(_))
+        && matches!(input, Input::Attested(..) | Input::Source(_))
     {
         if let Some(receipt) = loc.read()? {
             let p = receipt
@@ -345,7 +345,7 @@ fn apply(
                 ));
             }
             prepared = Some(p);
-        } else if matches!(input, Input::Attested(_))
+        } else if matches!(input, Input::Attested(..))
             || matches!(
                 plan.facts.stage,
                 DecisionStage::Creation | DecisionStage::Class

@@ -23,8 +23,9 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
         }
         let policy = operator.Registration(name: string.from(name), tenant: string.from(g.tenant),
             workdir: string.from(g.workdir), trusted: trusted, listen: string.from(g.listen),
-            store: string.from(g.store), memory: g.memory, args: clone(g.args), record: clone(
-            g.record), front: clone(g.front), packages: clone(g.packages), classes: list.new())
+            store: string.from(g.store), memory: g.memory, args: clone(g.args),
+            record: clone(g.record), front: clone(g.front), packages: clone(g.packages),
+            classes: list.new())
         subject.policy_digest = digest_of(plan_bytes(policy))
     }
     Ok(take subject)
@@ -35,8 +36,9 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
 fn group_policy(spec: operator.Registration) -> operator.Registration {
     operator.Registration(name: string.from(spec.name), tenant: string.from(spec.tenant),
         workdir: string.from(spec.workdir), trusted: spec.trusted, listen: string.from(spec.listen),
-        store: string.from(spec.store), memory: spec.memory, args: clone(spec.args), record: clone(
-        spec.record), front: clone(spec.front), packages: clone(spec.packages), classes: list.new())
+        store: string.from(spec.store), memory: spec.memory, args: clone(spec.args),
+        record: clone(spec.record), front: clone(spec.front), packages: clone(spec.packages),
+        classes: list.new())
 }
 
 fn plan_bytes[T: codec](value: T) -> Bytes {
@@ -98,9 +100,10 @@ fn deploy_plan(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) ->
         RecoveredInput(evidence) => Some(clone(evidence)),
         _ => None,
     }
-    operator.DeployPlan(domain: domain, authority: operator.CatalogStore(hi: catalog.hi,
-        lo: catalog.lo), request: clone(d), intent_digest: digest_of(row.begin),
-        subject: take subject, incarnation: if row.group.incarnation == 0u64 {
+    operator.DeployPlan(domain: domain,
+        authority: operator.CatalogStore(hi: catalog.hi, lo: catalog.lo), request: clone(d),
+        intent_digest: digest_of(row.begin), subject: take subject,
+        incarnation: if row.group.incarnation == 0u64 {
         None
     } else {
         Some(row.group.incarnation)
@@ -300,8 +303,8 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
 // store, and `class_refusal` bounded `children` before anything was reserved.
 fn approved_line(c: operator.ClassLine, prefix: String) -> ClassLine {
     ClassLine(template: clone(c.template), grants: clone(c.grants), children: int.narrow(
-        c.children), memory: c.memory, retire: disposition_of(c.retire), prefix: string.from(
-        prefix))
+        c.children), memory: c.memory, retire: disposition_of(c.retire),
+        prefix: string.from(prefix))
 }
 
 // The approved class lines of Hub `hub` whose store is `prefix`, each with a secret drawn
@@ -318,9 +321,9 @@ fn approved_classes(h: Host, hub: String, prefix: String, lines: List[operator.C
 
 // A new creation proposal records the observed absence. The name, listener and
 // quota are reserved only after the operator approves this stage.
-fn register(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, spec: operator.Registration,
-    requested: operator.Input, foreign: List[String], exec: List[String],
-    expected: operator.Precondition, now: Now, mut out: List[launcher.Request]) waits {
+fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask, d: Bytes,
+    spec: operator.Registration, requested: operator.Input, foreign: List[String], exec: List[
+    String], expected: operator.Precondition, now: Now, mut out: List[launcher.Request]) waits {
     if list.len(d) != 16u64 {
         refuse(mut h, conn, ProtocolClass, "a request ID is 16 bytes")
         return
@@ -373,18 +376,18 @@ fn register(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, spec: operator.
         refuse(mut h, conn, ConflictClass, "another group owns this store")
         return
     }
-    let facts = decision_of(requested, None, CreationStage, class_grants(spec.classes, spec.tenant,
-        spec.store), operator.no_triggers())
-    let proposal = RequestRow(principal: OperatorPrincipal, begin: take canonical, group: group_of(
-        spec.name, 0u64), input: clone(requested), attempt: launcher.Attempt(hi: 0u64, lo: 0u64),
-        deadline_ms: 0u64, status: Held(take facts), approved: launcher.no_grants(),
-        admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
-        fates: None, shown: list.new(), gate: None)
+    let facts = decision_of(requested, None, CreationStage,
+        class_grants(spec.classes, spec.tenant, spec.store), operator.no_triggers())
+    let proposal = RequestRow(principal: OperatorPrincipal(clone(principal)), begin: take canonical,
+        group: group_of(spec.name, 0u64), input: clone(requested),
+        attempt: launcher.Attempt(hi: 0u64, lo: 0u64), deadline_ms: 0u64, status: Held(take facts),
+        approved: launcher.no_grants(), admission_plan: None, prepared_plan: None, entries: None,
+        approved_entries: None, fates: None, shown: list.new(), gate: None)
     let saved = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(proposal)),
             fn(mut tx, env) -> Result[(), Refused] {
-            st(store.put(mut tx, env.0 .requests, env.1, env.2))
+            st(store.put(mut tx, env.0.requests, env.1, env.2))
         })
     }
     if let Error(e) = decided(mut h, take saved) {
@@ -425,12 +428,13 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(requested), deadline,
             store.copy_env(spec), store.copy_env(canonical), store.copy_env(t), store.copy_env(
-            classes)), fn(mut tx, call_env) -> Result[(GroupRow, launcher.Attempt), Refused] {
-            if let Some(_) = st(store.fetch(tx, call_env.5 .groups, call_env.3 .name))? {
+            classes), store.copy_env(proposal.principal)), fn(mut tx, call_env) -> Result[(GroupRow,
+            launcher.Attempt), Refused] {
+            if let Some(_) = st(store.fetch(tx, call_env.5.groups, call_env.3.name))? {
                 return Error(Exists)
             }
-            let generation = match st(store.fetch(tx, call_env.5 .name_generations,
-                call_env.3 .name))? {
+            let generation = match st(store.fetch(tx, call_env.5.name_generations,
+                call_env.3.name))? {
                 Some(n) => n,
                 None => 0u64,
             }
@@ -440,35 +444,35 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
             if generation != target.generation {
                 return Error(Exists)
             }
-            check_front_registration(tx, call_env.5, call_env.3 .name, call_env.3 .listen,
-                call_env.3 .front)?
-            let mut u = usage_of(tx, call_env.5, call_env.3 .tenant)?
-            if let Some(q) = quota_of(tx, call_env.5, call_env.3 .tenant)? {
+            check_front_registration(tx, call_env.5, call_env.3.name, call_env.3.listen,
+                call_env.3.front)?
+            let mut u = usage_of(tx, call_env.5, call_env.3.tenant)?
+            if let Some(q) = quota_of(tx, call_env.5, call_env.3.tenant)? {
                 if u.groups >= q.groups {
-                    return Error(Full(Groups(string.from(call_env.3 .tenant), q.groups)))
+                    return Error(Full(Groups(string.from(call_env.3.tenant), q.groups)))
                 }
             }
             let mut meta = meta_of(tx, call_env.5)?
             let g = registered_row(call_env.3, meta.next_incarnation)
             meta.next_incarnation += 1u64
-            st(store.put(mut tx, call_env.5 .meta, 0u64, meta))?
-            st(store.put(mut tx, call_env.5 .name_generations, call_env.3 .name, g.incarnation))?
-            st(store.put(mut tx, call_env.5 .groups, call_env.3 .name, g))?
+            st(store.put(mut tx, call_env.5.meta, 0u64, meta))?
+            st(store.put(mut tx, call_env.5.name_generations, call_env.3.name, g.incarnation))?
+            st(store.put(mut tx, call_env.5.groups, call_env.3.name, g))?
             // The approved class lines become the Hub's class rows in the commit that
             // registers it (launch.md "The class line").
             for (class, line, secret) in call_env.6 {
                 class_put(mut tx, call_env.5, class, line, secret, None)?
             }
             u.groups += 1u64
-            st(store.put(mut tx, call_env.5 .usage, call_env.3 .tenant, u))?
+            st(store.put(mut tx, call_env.5.usage, call_env.3.tenant, u))?
             let a = fresh_attempt(mut tx, call_env.5)?
-            st(store.put(mut tx, call_env.5 .requests, call_env.0, RequestRow(
-                principal: OperatorPrincipal, begin: clone(call_env.4), group: group_of(
-                call_env.3 .name, g.incarnation), input: clone(call_env.1), attempt: a,
-                deadline_ms: call_env.2, status: Open, approved: launcher.no_grants(),
+            st(store.put(mut tx, call_env.5.requests, call_env.0, RequestRow(
+                principal: clone(call_env.7), begin: clone(call_env.4),
+                group: group_of(call_env.3.name, g.incarnation), input: clone(call_env.1),
+                attempt: a, deadline_ms: call_env.2, status: Open, approved: launcher.no_grants(),
                 admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
                 fates: None, shown: list.new(), gate: None)))?
-            st(store.put(mut tx, call_env.5 .active, call_env.3 .name, call_env.0))?
+            st(store.put(mut tx, call_env.5.active, call_env.3.name, call_env.0))?
             Ok((g, a))
         })
     }
@@ -531,10 +535,10 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
         store.run(mut h.db, None, (store.copy_env(d), deadline, store.copy_env(t), store.copy_env(
             classes), store.copy_env(name)), fn(mut tx, env) -> Result[(launcher.Attempt, bool),
             Refused] {
-            let Some(found) = st(store.fetch(tx, env.2 .requests, env.0))? else {
+            let Some(found) = st(store.fetch(tx, env.2.requests, env.0))? else {
                 return Error(Missing("request"))
             }
-            if let Some(x) = st(store.fetch(tx, env.2 .active, env.4))? {
+            if let Some(x) = st(store.fetch(tx, env.2.active, env.4))? {
                 if x != env.0 {
                     return Error(Busy(0u64))
                 }
@@ -542,7 +546,7 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
             let mut dropping = false
             for (k, _) in hub_classes(tx, env.2, env.4)? {
                 if !list.any(env.3, fn(c: (ClassId, ClassLine, Bytes)) -> bool {
-                    c.0 .param == k.param
+                    c.0.param == k.param
                 }) {
                     let _ = end_classes(mut tx, env.2, env.4, Some(string.from(k.param)), Dropped)?
                     dropping = true
@@ -560,7 +564,7 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
             } else {
                 Open
             }
-            st(store.put(mut tx, env.2 .requests, env.0, row))?
+            st(store.put(mut tx, env.2.requests, env.0, row))?
             Ok((a, dropping))
         })
     }
@@ -646,7 +650,7 @@ fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(row)), fn(
             mut tx, env) -> Result[(), Refused] {
-            st(store.put(mut tx, env.0 .requests, env.1, env.2))
+            st(store.put(mut tx, env.0.requests, env.1, env.2))
         })
     }
     if let Ok(()) = decided(mut h, take made) {
@@ -708,8 +712,8 @@ fn finish_request(mut tx: store.Tx, t: Tables, name: String, d: Bytes, p: operat
 fn put_deploy(mut tx: store.Tx, t: Tables, name: String, row: DeployRow, class: operator.Class) ->
     Result[(), Refused] {
     let done: Option[operator.Phase] = match row.outcome {
-        Installed => Some(InstalledPhase(row.activation, clone(row.assembly), report_of(row,
-            MeasurementLost))),
+        Installed => Some(
+            InstalledPhase(row.activation, clone(row.assembly), report_of(row, MeasurementLost))),
         Failed(why) => {
             if let Some(due) = row.cold_due {
                 let _ = mark_clean(mut tx, t, name, row.old, due)?

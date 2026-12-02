@@ -1,11 +1,12 @@
 fn stack_law_root(r: Rig, name: String, id: u64, dependencies: List[operator.StackDependency]) ->
     operator.StackRoot waits {
     let target = must(subject_of(r.h, name), "read stack subject")
-    let frame = operator.ask_bytes(BeginAsk(request_id(id), take target, AttestedBegin(image_two()),
-        list.new(), list.new(), registration(name, name), false))
+    let frame = operator.ask_bytes(BeginAsk(request_id(id), take target,
+        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), registration(name, name),
+        false))
     let digest = digest_of(frame)
-    operator.StackRoot(begin: take frame, intent_digest: take digest, dependencies: clone(
-        dependencies), job: false)
+    operator.StackRoot(begin: take frame, intent_digest: take digest,
+        dependencies: clone(dependencies), job: false)
 }
 
 fn stack_law_edge(name: String, condition: operator.StackCondition) -> operator.StackDependency {
@@ -27,9 +28,9 @@ fn stack_validation_precedes_dispatch(c: Clock, rnd: Random) -> Result[(), ()] w
     add(mut r, "db", "t")
     add(mut r, "api", "t")
     add(mut r, "worker", "t")
-    let db = stack_law_root(r, "db", 501u64,[stack_law_edge("api", StackStarted)])
-    let api = stack_law_root(r, "api", 502u64,[stack_law_edge("worker", StackHealthy)])
-    let worker = stack_law_root(r, "worker", 503u64,[stack_law_edge("db", StackStarted)])
+    let db = stack_law_root(r, "db", 501u64, [stack_law_edge("api", StackStarted)])
+    let api = stack_law_root(r, "api", 502u64, [stack_law_edge("worker", StackHealthy)])
+    let worker = stack_law_root(r, "worker", 503u64, [stack_law_edge("db", StackStarted)])
     send(mut r, 100u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
         roots: [take db, clone(api), clone(worker)])))
     expect(errored(r, 100u64, InvalidClass) && admits(r) == 0u64, "a cycle reached admission")
@@ -63,8 +64,8 @@ fn stack_law_create(r: Rig, name: String, id: u64, listen: String, take front: o
     let mut spec = registration(name, name)
     spec.listen = string.from(listen)
     spec.front = Some(take front)
-    let frame = operator.ask_bytes(RegisterAsk(request_id(id), take spec, AttestedInput(
-        image_two()), list.new(), list.new(), take target, false))
+    let frame = operator.ask_bytes(RegisterAsk(request_id(id), take spec,
+        AttestedInput(image_two(), b"recipe"), list.new(), list.new(), take target, false))
     let digest = digest_of(frame)
     operator.StackRoot(begin: take frame, intent_digest: take digest, dependencies: list.new(),
         job: false)
@@ -72,15 +73,15 @@ fn stack_law_create(r: Rig, name: String, id: u64, listen: String, take front: o
 
 fn stack_law_routes(mut r: Rig) waits {
     let fallback: operator.Forward = Http(runner.edge_default_routes())
-    let web = stack_law_create(r, "web", 511u64, "127.0.0.1:6700", front_with("test.example",
-        fallback))
-    let other = stack_law_create(r, "other", 512u64, "127.0.0.1:6701", front_with("Test.Example",
-        fallback))
+    let web = stack_law_create(r, "web", 511u64, "127.0.0.1:6700",
+        front_with("test.example", fallback))
+    let other = stack_law_create(r, "other", 512u64, "127.0.0.1:6701",
+        front_with("Test.Example", fallback))
     send(mut r, 110u64, StackSaveAsk(operator.StackPlan(name: "routes", previous: None,
         parallel: 2u64, roots: [clone(web), take other])))
     expect(errored(r, 110u64, ConflictClass), "case-folded duplicate hostname was accepted")
-    let same_listener = stack_law_create(r, "other", 512u64, "127.0.0.1:6700", front_with(
-        "other.example", fallback))
+    let same_listener = stack_law_create(r, "other", 512u64, "127.0.0.1:6700",
+        front_with("other.example", fallback))
     send(mut r, 111u64, StackSaveAsk(operator.StackPlan(name: "routes", previous: None,
         parallel: 2u64, roots: [take web, take same_listener])))
     expect(errored(r, 111u64, ConflictClass), "duplicate listener was accepted")
@@ -106,13 +107,13 @@ fn stack_save_accepts_prefix_split_front(c: Clock, rnd: Random) -> Result[(), ()
     let stream = group_with_front("audio", "127.0.0.1:6702", front_with("audio.example", Stream))
     let reqs3 = must(add_group(mut r.h, stream), "stream registration")
     pump(mut r, take reqs3)
-    let fresh = stack_law_create(r, "fresh", 521u64, "127.0.0.1:6703", front_with("other.example",
-        fallback))
-    send(mut r, 120u64, StackSaveAsk(operator.StackPlan(name: "fresh", previous: None,
-        parallel: 1u64, roots: [take fresh])))
+    let fresh = stack_law_create(r, "fresh", 521u64, "127.0.0.1:6703",
+        front_with("other.example", fallback))
+    send(mut r, 120u64, StackSaveAsk(
+        operator.StackPlan(name: "fresh", previous: None, parallel: 1u64, roots: [take fresh])))
     let saved = stack_law_saved(r, 120u64)
     expect(list.len(saved) == 32u64, "prefix-split catalog blocked an unrelated stack")
-    let collisions: List[operator.Front] =[front_with("TEST.example", fallback), front_with(
+    let collisions: List[operator.Front] = [front_with("TEST.example", fallback), front_with(
         "TEST.example", prefix), front_with("TEST.example", Stream), front_with("AUDIO.example",
         fallback), front_with("AUDIO.example", Stream)]
     for i in 0u64 .. list.len(collisions) {
@@ -155,23 +156,23 @@ fn stack_law_send(mut r: Rig, root: operator.StackRoot) -> u64 waits {
 }
 
 fn stack_law_admit(mut r: Rig, a: launcher.Attempt, added: String) waits {
-    let ev: List[launcher.Event] =[Admitted(a, image_two(), summary_of(1u64, 1u64, grants_of(added,
-        "")), "")]
+    let ev: List[launcher.Event] = [Admitted(a, image_two(),
+        summary_of(1u64, 1u64, grants_of(added, "")), "")]
     feed(mut r, take ev)
 }
 
 fn stack_law_prepare(mut r: Rig, name: String, a: launcher.Attempt) -> launcher.Child waits {
     let old = last(r, name)
-    let e: List[launcher.Event] =[Assembled(a, image_two(), image_two(), 5u64, 6u64)]
+    let e: List[launcher.Event] = [Assembled(a, image_two(), image_two(), 5u64, 6u64)]
     feed(mut r, take e)
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), preview_answer(image_two(),
-        release_two()))
+    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(image_two(), release_two()))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())), plan_bytes(
-        operator.no_triggers()))
-    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(digest: digest_of(
-        list.new()), changes: list.new())))
+    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
+        plan_bytes(operator.no_triggers()))
+    old_says(mut r, old, PlaceImported(image_two(),
+        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))
     old
 }
 
@@ -192,19 +193,19 @@ fn stack_law_selection(value: Option[operator.StackSelection]) -> operator.Stack
 // cut and a failed sibling must remain individually observable after the catalog reopens.
 fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     let mut r = rig(c, rnd, 8u64)
-    for name in["db", "job", "started", "healthy", "completed"] {
+    for name in ["db", "job", "started", "healthy", "completed"] {
         add(mut r, name, "t")
     }
     let db = stack_law_root(r, "db", 521u64, list.new())
     let mut job = stack_law_root(r, "job", 522u64, list.new())
     job.job = true
-    let started = stack_law_root(r, "started", 523u64,[stack_law_edge("db", StackStarted)])
-    let healthy_root = stack_law_root(r, "healthy", 524u64,[stack_law_edge("db", StackHealthy)])
-    let completed = stack_law_root(r, "completed", 525u64,[stack_law_edge("job",
-        StackCompletedJob)])
+    let started = stack_law_root(r, "started", 523u64, [stack_law_edge("db", StackStarted)])
+    let healthy_root = stack_law_root(r, "healthy", 524u64, [stack_law_edge("db", StackHealthy)])
+    let completed = stack_law_root(r, "completed", 525u64,
+        [stack_law_edge("job", StackCompletedJob)])
     send(mut r, 120u64, StackSaveAsk(operator.StackPlan(name: "release", previous: None,
-        parallel: 2u64, roots: [clone(db), clone(job), clone(started), clone(healthy_root), clone(
-        completed)])))
+        parallel: 2u64,
+        roots: [clone(db), clone(job), clone(started), clone(healthy_root), clone(completed)])))
     let digest = stack_law_saved(r, 120u64)
     let d = stack_law_send(mut r, db)
     let first = r.a
@@ -212,7 +213,7 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     let second = r.a
     expect(admits(r) == 2u64 && !same_attempt(first, second),
         "independent roots did not admit concurrently")
-    let dependents: List[operator.StackRoot] =[clone(started), clone(healthy_root), clone(
+    let dependents: List[operator.StackRoot] = [clone(started), clone(healthy_root), clone(
         completed)]
     for root in dependents {
         let conn = stack_law_send(mut r, root)
@@ -245,12 +246,12 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     let healthy_approval = stack_law_approval(reviewed[3u64])
     let mut wrong: operator.StackApproval = clone(healthy_approval)
     wrong.digest = image()
-    send(mut r, 121u64, StackDecideAsk(clone(digest),[clone(approval), take wrong]))
+    send(mut r, 121u64, StackDecideAsk(clone(digest), [clone(approval), take wrong]))
     expect(errored(r, 121u64, ConflictClass), "wrong child plan digest was approved")
     let replay = stack_law_send(mut r, job)
     expect(awaits(phase_on(r, replay), "Clock", ""), "a rejected batch changed the hold")
     hang_up(mut r, replay)
-    send(mut r, 122u64, StackDecideAsk(clone(digest),[clone(approval), clone(healthy_approval)]))
+    send(mut r, 122u64, StackDecideAsk(clone(digest), [clone(approval), clone(healthy_approval)]))
     let batch_state = stack_law_receipts(mut r, digest)
     expect(batch_state[1u64].approved_digest == Some(clone(approval.digest)) &&
         batch_state[3u64].approved_digest == Some(clone(healthy_approval.digest)),
@@ -299,9 +300,9 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     let before = admits(recovered)
     let first_again = stack_law_send(mut recovered, db)
     let failure_again = stack_law_send(mut recovered, started)
-    expect(is_installed(phase_on(recovered, first_again)) && phase_bytes(option.unwrap(phase_on(
-        recovered, failure_again))) == refusal && admits(recovered) == before,
-        "an idempotent retry replayed a completed operation")
+    expect(is_installed(phase_on(recovered, first_again)) && phase_bytes(
+        option.unwrap(phase_on(recovered, failure_again))) == refusal && admits(recovered) ==
+        before, "an idempotent retry replayed a completed operation")
     let attached = stack_law_send(mut recovered, completed)
     expect(!same_attempt(lost_attempt, recovered.a) && !is_none(phase_on(recovered, attached)) &&
         admits(recovered) == before + 1u64,

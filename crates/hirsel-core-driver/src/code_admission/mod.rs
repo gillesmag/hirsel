@@ -32,7 +32,7 @@ pub use bundle::{
     AdmittedPublication, admit_bundle, admit_publication, export_bundle,
     frame_limit as publication_bundle_limit, send_candidate,
 };
-pub use exchange::{ControlConnection, send_release, send_release_until};
+pub use exchange::{ControlConnection, send_release, send_release_objects, send_release_until};
 use hirsel_pkg::publication_closure::ExactClosure;
 pub use reservation::AdmissionStore;
 

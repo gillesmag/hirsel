@@ -256,13 +256,40 @@ pub fn send_release_until(
     let budget = super::budget(limits, Some(deadline));
     let held = budget.debit();
     let bytes = read_recipe(store, root, limits.recipe_bytes, &held)?;
-    let len = bytes.len() as u64;
-    let mut recipe = Recipe::decode(&bytes, &held)?;
-    let mut listing = listed_objects(&recipe, limits, &held)?;
+    let recipe = Recipe::decode(&bytes, &held)?;
     let mut exchange = Exchange::on(stream, deadline);
     exchange.write_frame(&root.0)?;
-    exchange.write_frame(&len.to_le_bytes())?;
+    exchange.write_frame(&(bytes.len() as u64).to_le_bytes())?;
     exchange.write_frame(&bytes)?;
+    send_needed(&mut exchange, store, recipe, limits, &held)
+}
+
+/// Send the objects the receiver requests after it has received the recipe in Begin.
+pub fn send_release_objects(
+    stream: &mut UnixStream,
+    store: &CodeStore,
+    recipe: Recipe,
+    limits: &AdmissionLimits,
+) -> Result<(), AdmissionError> {
+    let deadline = super::deadline(limits)?;
+    let budget = super::budget(limits, Some(deadline));
+    send_needed(
+        &mut Exchange::on(stream, deadline),
+        store,
+        recipe,
+        limits,
+        &budget.debit(),
+    )
+}
+
+fn send_needed(
+    exchange: &mut Exchange<'_>,
+    store: &CodeStore,
+    mut recipe: Recipe,
+    limits: &AdmissionLimits,
+    held: &hirsel_core_ir::decode::Debit<'_>,
+) -> Result<(), AdmissionError> {
+    let mut listing = listed_objects(&recipe, limits, held)?;
     let count = exchange.length()?;
     if count == u64::MAX {
         let length = u32::from_le_bytes(exchange.read_array()?) as usize;
@@ -296,21 +323,21 @@ pub fn send_release_until(
         }]
             .requested
     });
-    let groups = decode_rows(&recipe.groups, &held, |group, budget| {
+    let groups = decode_rows(&recipe.groups, held, |group, budget| {
         let file = open_object(store, ObjectKind::Group, group.hash)?;
         let bytes = read_verified(file, ObjectKind::Group, group, budget)?;
         Ok(Group::decode(&bytes, budget)?)
     })?;
-    let order = super::closure::send_order(&recipe, &groups, &held)?;
+    let order = super::closure::send_order(&recipe, &groups, held)?;
     for (&key, row) in &listing {
         if row.requested && key.kind != ObjectKind::Group {
-            send_object(&mut exchange, store, key, row.len)?;
+            send_object(exchange, store, key, row.len)?;
         }
     }
     for i in order {
         let object = recipe.groups[i];
         send_object(
-            &mut exchange,
+            exchange,
             store,
             ObjectKey {
                 kind: ObjectKind::Group,

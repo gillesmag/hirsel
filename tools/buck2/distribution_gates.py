@@ -307,6 +307,8 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 prof_helper="//:hirsel-prof-bin-hirsel-prof",
                                 toolchain_packages="//:toolchain-packages",
                                 visibility=["PUBLIC"]))
+    out.append("\n" + call("hirsel_script_test", name="operator-ingress", script="tools/tests/operator_ingress.py",
+                            host=True, data=[], files_env={"HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]"}))
     # The installed Store helpers open Directory grants with openat2.
     out.append("\n" + call("hirsel_script_test", name="store-restore-directory", script="tools/tests/store_restore.py", host=True,
                             data=Raw('glob(["core/programs/store/corpus/format-21/directory/*"])'),

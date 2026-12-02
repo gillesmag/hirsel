@@ -18,7 +18,7 @@ impl TryFrom<Input> for BeginInput {
     fn try_from(input: Input) -> Result<Self, Self::Error> {
         Ok(match input {
             Input::Recovered(_) => return Err("a recovered input requires a fresh group"),
-            Input::Attested(r) => Self::Attested(r),
+            Input::Attested(r, recipe) => Self::Attested(r, recipe),
             Input::Publication(r) => Self::Publication(r),
             Input::Source(manifest) => Self::Source {
                 manifest,

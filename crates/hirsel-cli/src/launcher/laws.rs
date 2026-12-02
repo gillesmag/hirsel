@@ -690,18 +690,17 @@ fn session_admission() {
     .unwrap();
     rig.launcher.admit_with(admission).unwrap();
     let fixture = Fixture::leaf();
-    let (root, frame) = fixture.request();
+    let (root, _) = fixture.request();
     let admit = |a: u64, root: &[u8]| {
         Request::Admit(
             group(),
             attempt(a),
-            Input::Attested(root.to_vec()),
+            Input::Attested(root.to_vec(), fixture.recipe.encode()),
             Approvals::default(),
             super::admit::fixture_deadline_ms(),
         )
     };
     rig.ask(admit(1, &[7; 32]));
-    rig.ask(Request::AdmitData(attempt(1), frame.clone()));
     rig.ask(Request::AdmitEnd(attempt(1)));
     let seen = rig.until(|seen| seen.iter().any(|e| matches!(e, Event::AdmissionFailed(..))));
     assert!(
@@ -710,8 +709,34 @@ fn session_admission() {
         "a recipe that is not the attested root refuses, with no Need: {seen:?}"
     );
 
+    for (n, expected) in [(3, "Missing("), (4, "Hash(")] {
+        rig.ask(admit(n, &root.0));
+        let seen = rig.until(|events| events.iter().any(|e| matches!(e, Event::Need(_, _, true))));
+        let keys: Vec<_> = seen
+            .into_iter()
+            .flat_map(|event| match event {
+                Event::Need(a, keys, _) if a == attempt(n) => keys,
+                other => panic!("unexpected admission event: {other:?}"),
+            })
+            .collect();
+        let data = if n == 3 {
+            vec![0] // End the object set while the verified closure is still missing.
+        } else {
+            let mut frames = fixture.objects(&keys);
+            frames[41] ^= 1; // Change the first payload byte, keeping its declared key and length.
+            frames
+        };
+        rig.ask(Request::AdmitData(attempt(n), data));
+        rig.ask(Request::AdmitEnd(attempt(n)));
+        let refused = rig.until(|events| !events.is_empty());
+        assert!(
+            matches!(refused.as_slice(), [Event::AdmissionFailed(a, super::session::Failure::Invalid(why))]
+            if *a == attempt(n) && why.contains(expected)),
+            "{refused:?}"
+        );
+    }
+
     rig.ask(admit(2, &root.0));
-    rig.ask(Request::AdmitData(attempt(2), frame));
     let seen = rig.until(|seen| seen.iter().any(|e| matches!(e, Event::Need(_, _, true))));
     let mut need = Vec::new();
     for event in seen {

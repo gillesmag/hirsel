@@ -62,7 +62,7 @@ fn manifest_in(input: operator.Input) -> Option[launcher.Manifest] {
 // The launcher input an attested or publication input relays.
 fn relayed_input(input: operator.Input) -> Option[launcher.Input] {
     match input {
-        AttestedInput(r) => Some(Attested(clone(r))),
+        AttestedInput(r, recipe) => Some(Attested(clone(r), clone(recipe))),
         PublicationInput(r) => Some(Publication(clone(r))),
         RecoveredInput(child) => Some(Recovered(plan_bytes(child))),
         SourceInput(_) => None,
@@ -118,8 +118,8 @@ fn assembled_tree(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[Byt
         }
         list.push(mut files, places.TreeFile(path: string.from(f.path), content: take content))
     }
-    let tree = launcher.Tree(package: string.from(m.package), grants: clone(m.grants), dirs: clone(
-        m.dirs), files: take files, required_entries: clone(m.required_entries))
+    let tree = launcher.Tree(package: string.from(m.package), grants: clone(m.grants),
+        dirs: clone(m.dirs), files: take files, required_entries: clone(m.required_entries))
     let codec: std.codec.Codec[launcher.Tree] = std.codec.of()
     let mut out: Bytes = list.new()
     if let Error(_) = std.codec.encode(codec, mut out, tree) {
@@ -175,11 +175,11 @@ fn open_input(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Atte
     }
     let mut v = vol_read(h, name)
     let receive = Receive(deadline_ms: deadline_ms, manifest: take m, wanted: take wanted, at: 0u64,
-        got: list.new(), gate: gate, foreign: clone(foreign), exec: clone(exec), approved: clone(
-        added))
+        got: list.new(), gate: gate, foreign: clone(foreign), exec: clone(exec),
+        approved: clone(added))
     v.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
-        approved: clone(added), stage: Receiving, summary: None, ended: false, genesis: registering(
-        h, name), receive: Some(take receive), template: None))
+        approved: clone(added), stage: Receiving, summary: None, ended: false,
+        genesis: registering(h, name), receive: Some(take receive), template: None))
     vol_put(mut h, name, take v)
 }
 
@@ -247,13 +247,13 @@ fn keep_blob(mut h: Host, d: Bytes, incarnation: u64, digest: Bytes, take blob: 
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(key), store.copy_env(blob),
             store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
-            let Some(r) = st(store.fetch(tx, call_env.3 .requests, call_env.0))? else {
+            let Some(r) = st(store.fetch(tx, call_env.3.requests, call_env.0))? else {
                 return Error(Missing("request"))
             }
             if let Done(_) = r.status {
                 return Error(Missing("unfinished request"))
             }
-            st(store.put(mut tx, call_env.3 .blobs, call_env.1, call_env.2))
+            st(store.put(mut tx, call_env.3.blobs, call_env.1, call_env.2))
         })
     }
     decided(mut h, take made)
@@ -278,8 +278,8 @@ fn received(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
     while pos < n {
         if r.at >= list.len(r.wanted) {
             let final_path = string.from(r.wanted[list.len(r.wanted) - 1u64].path)
-            refuse_blobs(mut h, name, d, path_text("a byte follows the last needed blob, ",
-                final_path, ""))
+            refuse_blobs(mut h, name, d,
+                path_text("a byte follows the last needed blob, ", final_path, ""))
             return
         }
         let f: launcher.ManifestFile = clone(r.wanted[r.at])
@@ -289,8 +289,8 @@ fn received(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
         if list.len(r.got) == f.len {
             let blob = replace(mut r.got, list.new())
             if digest_of(blob) != f.digest {
-                refuse_blobs(mut h, name, d, path_text("the bytes sent for ", f.path,
-                    " do not match its digest"))
+                refuse_blobs(mut h, name, d,
+                    path_text("the bytes sent for ", f.path, " do not match its digest"))
                 return
             }
             if let Error(e) = keep_blob(mut h, d, incarnation, f.digest, take blob) {
@@ -356,8 +356,8 @@ fn sweep_blobs(mut tx: store.Tx, t: Tables, incarnation: u64, kept: Map[Bytes, (
     Refused] {
     let mut gone: List[Bytes] = list.new()
     {
-        let mut rows = store.range(tx, t.blobs, Included(blob_bound(incarnation, 0u8)), Included(
-            blob_bound(incarnation, 255u8))) ?=> |e| Store(take e)
+        let mut rows = store.range(tx, t.blobs, Included(blob_bound(incarnation, 0u8)),
+            Included(blob_bound(incarnation, 255u8))) ?=> |e| Store(take e)
         while let Some((k, _)) = st(store.next_in(tx, mut rows))? {
             let mut digest: Bytes = list.with_capacity(32u64)
             list.append(mut digest, list.slice(k, 8u64, 40u64))
@@ -416,8 +416,8 @@ fn installed_source(tx: store.Tx, t: Tables, d: Bytes) -> Result[Option[Bytes], 
 fn blob_keys(h: Host, incarnation: u64) -> List[Bytes] waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let mut out: List[Bytes] = list.new()
-    let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.blobs, Included(
-        blob_bound(incarnation, 0u8)), Included(blob_bound(incarnation, 255u8))) else {
+    let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.blobs,
+        Included(blob_bound(incarnation, 0u8)), Included(blob_bound(incarnation, 255u8))) else {
         return out
     }
     let mut rows = take scanned
@@ -436,8 +436,8 @@ fn admission_ask(body: Bytes) -> Option[(operator.Input, bool, List[String], Lis
             let (requested, gate) = operator.begin_parts(input)
             Some((requested, gate, clone(foreign), clone(exec)))
         },
-        Some(RegisterAsk(_, _, input, foreign, exec, _, _)) => Some((clone(input), false, clone(
-            foreign), clone(exec))),
+        Some(RegisterAsk(_, _, input, foreign, exec, _, _)) => Some(
+            (clone(input), false, clone(foreign), clone(exec))),
         _ => None,
     }
 }

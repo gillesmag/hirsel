@@ -265,9 +265,19 @@ fn attempt_hex(a: &Attempt) -> String {
     hex::encode(&a.bytes())
 }
 
-fn state_json(d: &[u8], group: &Group, phase: &Phase) -> serde_json::Value {
+fn state_json(
+    d: &[u8],
+    principal: &operator::Principal,
+    group: &Group,
+    phase: &Phase,
+) -> serde_json::Value {
     let mut out = serde_json::json!({
         "request": hex::encode(d),
+        "principal": match principal {
+            operator::Principal::Uid(uid) => serde_json::json!({"uid":uid}),
+            operator::Principal::Key(key) => serde_json::json!({"key":hex::encode(key)}),
+            operator::Principal::HubClass(hub, param) => serde_json::json!({"hub":hub,"param":param}),
+        },
         "group": group.name,
         "incarnation": group.incarnation,
     });

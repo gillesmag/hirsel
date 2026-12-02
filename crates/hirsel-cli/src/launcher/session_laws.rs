@@ -226,7 +226,7 @@ fn session_vectors() {
             Request::Admit(
                 group(),
                 attempt(),
-                Input::Attested(vec![0xcc; 32]),
+                Input::Attested(vec![0xcc; 32], b"idx".to_vec()),
                 Approvals {
                     recording: true,
                     foreign: vec!["f".into()],
@@ -238,7 +238,7 @@ fn session_vectors() {
                 },
                 0x0102_0304_0506_0708,
             ),
-            "0c00000001000000670300000000000000080706050403020118171615141312110000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc01010000000100000066010000000100000065020000002f770100000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd000000000807060504030201".into(),
+            "0c00000001000000670300000000000000080706050403020118171615141312110000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc0300000069647801010000000100000066010000000100000065020000002f770100000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd000000000807060504030201".into(),
         ),
         (
             Request::Admit(

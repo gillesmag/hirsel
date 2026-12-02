@@ -1,4 +1,6 @@
-pub type RequestPrincipal: codec + send = OperatorPrincipal | Hub(ClassId, Bytes)
+pub type OperatorIdentity: codec + send = Uid(u32) | Key(Bytes)
+
+pub type RequestPrincipal: codec + send = OperatorPrincipal(OperatorIdentity) | Hub(ClassId, Bytes)
 
 type UpgradeStart: send = MoveCurrent | MoveJoin(Bytes) | MoveBegin(Bytes, launcher.Group)
 
@@ -170,10 +172,11 @@ fn upgrade_begin(mut tx: store.Tx, t: Tables, class: ClassId, key: Bytes, recipe
     let mut grants = launcher.no_grants()
     grants.added = clone(held.grants)
     let wanted = RequestRow(principal: Hub(clone(class), clone(previous)), begin: list.new(),
-        group: clone(group), input: PublicationInput(clone(recipe)), attempt: fresh_attempt(mut tx,
-        t) ?=> |_| MoveStore, deadline_ms: 0u64, status: Open, approved: take grants,
-        admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
-        fates: Some(clone(fates)), shown: list.new(), gate: Some(clone(held.gate)))
+        group: clone(group), input: PublicationInput(clone(recipe)),
+        attempt: fresh_attempt(mut tx, t) ?=> |_| MoveStore, deadline_ms: 0u64, status: Open,
+        approved: take grants, admission_plan: None, prepared_plan: None, entries: None,
+        approved_entries: None, fates: Some(clone(fates)), shown: list.new(),
+        gate: Some(clone(held.gate)))
     st(store.put(mut tx, t.requests, d, wanted)) ?=> |_| MoveStore
     st(store.put(mut tx, t.active, name, clone(d))) ?=> |_| MoveStore
     Ok(MoveBegin(take d, take group))
@@ -393,9 +396,9 @@ fn control_selection(group: GroupRow, witness: Option[u64]) -> Result[runner.Sto
     let Some(binding) = view group.open_binding else {
         return Error(Missing("the child has no recorded release binding"))
     }
-    Ok(runner.StoreControl(activation: group.activation, store_id: id, binding: clone(
-        binding.identity), allowance: group.class_root_limit, n_place: binding.n_place,
-        witness: witness))
+    Ok(runner.StoreControl(activation: group.activation, store_id: id,
+        binding: clone(binding.identity), allowance: group.class_root_limit,
+        n_place: binding.n_place, witness: witness))
 }
 
 // A bare launcher has lost both ends of a pending cut. Read its witness under the same
@@ -441,8 +444,8 @@ fn control_witness(mut h: Host, name: String, g: GroupRow, gen: u64, reply: runn
                     report_recovery(mut h, name, gen, ready.version, selection, ready.read, true)
                 }
             }
-            list.push(mut out, Command(deploy_owner(name, g.incarnation, gen, true), abort_command(
-                d.attempt, d.retry_of)))
+            list.push(mut out, Command(deploy_owner(name, g.incarnation, gen, true),
+                abort_command(d.attempt, d.retry_of)))
         },
         _ => (),
     }

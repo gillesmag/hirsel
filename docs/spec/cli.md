@@ -318,7 +318,10 @@ exit 75.
 reads the host's committed Status row. CATALOG is the 32 hex digits of the
 catalog Directory StoreId (high word first). REQUEST is the 16-byte caller ID
 in hex. Both survive a host restart. The row names the group and incarnation
-of the original request, including after a name is reused.
+of the original request, including after a name is reused. Its `principal`
+identifies the first submitter as `{"uid":1001}` or `{"key":"<64 hex digits>"}`.
+An authorized operator reading or replaying the same request on another transport
+sees that same attribution.
 
 An absolute job file selects the host named by its `default_context`.
 A named context looks up the name in the workstation's
@@ -362,6 +365,13 @@ authority, completion, receipt and output properties. Both work offline.
 
 `hirsel deploy [DIR [--source ROOT] | --recipe R] --spec SPEC [--create] [--plan] [--wait[=DURATION]] [--request-id D]`
 uses the selected host context. Select a group with the context, `--group NAME` or the document's name. For an attested recipe, `--code-store DIR` selects its local object store.
+Begin or Register includes the encoded recipe with its root. The host hashes the
+recipe and answers with the exact missing object keys. The CLI sends those objects,
+then ends the input. For source it sends only the manifest blobs the host requests.
+The host checks the received bytes against their declared hashes before a release
+can reach confirmation. A mismatch or incomplete closure leaves the installed
+release in place and the request records an Invalid failure. An authorized Wire
+exchange uses the same frames, request ID and receipt as the Unix socket.
 `--spec` reads the group's `host_v1.Group` document. Every deploy and every `hirsel rollback` carries it, and the host compares its class lines with the classes it recorded: a line the document adds, changes or drops holds the deploy for a decision before anything is admitted, and an unchanged line needs none ([The class line](launch.md#the-class-line)).
 `--create` proposes the document's group against its observed absence. Creation requires a decision on the proposed name, listener, store and group policy. The first release shows its grants against empty authority.
 An ordinary deployment can proceed as soon as policy clears its effects. A hold returns 75. An explicit plan returns 0 at the hold with effect `none`.

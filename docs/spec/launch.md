@@ -1747,17 +1747,34 @@ reconciled is answered `Error(Busy)`.
 
 ### The operator socket
 
-The operator talks to the platform host over `STATE/operator.sock`, a filesystem Unix
-stream in the operator-owned state directory (mode 0700; the socket node 0600). It is
-separate from `STATE/launcher.sock`, which stays private to the host: a deploy client never
-opens a launcher session, because a new connection there replaces the session and drops its
-fence. The launcher binds the passive operator listener under its lifetime lock and passes
-it only to the host. The host alone accepts on it, and before it decodes a byte it checks the
-peer's effective UID against the configured operator UID (Linux `SO_PEERCRED`). A
-peer-supplied name, PID, tenant or request ID conveys no authority. No tenant receives either
-endpoint or its directory. (The host's handling is the `operator` module and
-`platform.asked`/`platform.detach`; `platform_main` runs the accept task over the inherited
-listener.)
+An operator exchange has one transport-authenticated principal. On
+`STATE/operator.sock` the launcher passes its passive Unix listener to the host.
+The state directory has mode 0700 and the socket has mode 0600. Before accepting
+a frame, the listener checks the peer's effective UID against the operator UID.
+The principal is `Uid(u32)`.
+
+On Wire the exchange uses one client-initiated bidirectional QUIC stream, ALPN
+`hirsel-operator/1`, TLS 1.3 mutual Ed25519 authentication and no early data.
+The client pins the host key. The launcher extracts the 32-byte Ed25519 public key
+from the peer's authenticated SPKI after CertificateVerify. The principal is
+`Key(Bytes)`. Before decoding each Ask, including Data, EndInput, Confirm and
+Decide, the host checks the key against the catalog's enrolled operator keys.
+An unknown or revoked key receives `Error(Denied)` and the exchange closes.
+
+The launcher offers a stream to the host with control event 29,
+`OperatorOffer(slot: u64, key: Bytes, pairing: bool)`, on `STATE/launcher.sock`.
+The host connects to `STATE/launcher-operator.sock` and sends a frame with length
+8 and the little-endian slot. The launcher accepts the host process for this
+generation and consumes the offer once. For an operator stream it forwards Ask
+frames to the host and forwards all Answer frames back as they arrive, including
+unsolicited progress, parts and the terminal answer. Transport loss closes the
+relay and detaches the exchange. No operator frame supplies the principal.
+
+Pairing uses a separate PAKE endpoint. After PAKE confirmation the launcher offers
+the verified client key with `pairing = true`. The host consumes the slot, commits
+and syncs enrollment, sends one framed `OperatorKeyAnswer(key, true)` or Error and
+closes. Only a successful acknowledgment permits the launcher to confirm enrollment
+to the client. Tenants receive none of the control, handoff or operator sockets.
 
 #### The Fleet link listener
 
@@ -1782,7 +1799,7 @@ answered `Error(Protocol)` and closes only that exchange.
 
 | Operator → host | Payload and rule |
 |---|---|
-| 0 Begin(D, precondition, input, foreign, exec, registration, stopAtPlan) | Bind the observed group, incarnation, predecessor, assembly, store identity and policy digest. An attested or publication input names R. Source names a manifest and gate setting. The registration is the group's document: the host compares its class lines with the recorded class rows, and a line it adds, changes or drops holds the deploy at a class decision before anything is admitted ("The class line"). |
+| 0 Begin(D, precondition, input, foreign, exec, registration, stopAtPlan) | Bind the observed group, incarnation, predecessor, assembly, store identity and policy digest. An attested input carries the root R and the encoded recipe. A publication names R in the host store. Source names a manifest and gate setting. The registration is the group's document: the host compares its class lines with the recorded class rows, and a line it adds, changes or drops holds the deploy at a class decision before anything is admitted ("The class line"). |
 | 1 Data(D, A, bytes) | One nonempty chunk of the admission byte stream, only on the connection that owns D's upload under A. For a source it is the needed blobs' bytes ("Source by content"). |
 | 2 EndInput(D, A) | Ends that stream. A publication needs neither Data nor EndInput. |
 | 3 Confirm(D, A, displayHash) | Confirms the exact display the client checked, printed and flushed: displayHash is SHA-256 over the display's UTF-8 bytes. Any other hash is `Error(Denied)`. |
@@ -1798,10 +1815,11 @@ answered `Error(Protocol)` and closes only that exchange.
 | 24 Desk(group, incarnation, pin, frame) | One Store desk read frame for the group's served store ([RUNNER-SPEC §14.13](../../core/programs/runner/RUNNER-SPEC.md#1413-the-host-desk-service)). `incarnation` is optional, `pin` is 0 to pin the head or a pin an earlier answer gave, and `frame` is a `std.desk_frame` request body. It takes no slot: a deploy or backup in flight is `Error(Busy)`, a cold group `Error(Conflict)` naming its store directory, another incarnation `Error(UnknownGroup)`. |
 | 25 TapeCapture(group, incarnation, durationMs) | Checks the selected group and optional incarnation. Zero duration returns `Error(Invalid)`. The current Runner answers `Error(CaptureUnsupported)` (class 15) because a recording starts with the serving process. The request creates no pin, starts no generation and changes no recording setting. |
 | 30 LauncherIncident | Returns the launcher incident known to the host. Does no work. |
+| 33 SetOperatorKey(key, enabled) | Enroll or revoke the raw Ed25519 key. A key with the wrong length, a noncanonical encoding or small order is `Error(Invalid)`. |
 
 | Host → operator | Payload and rule |
 |---|---|
-| 0 State(D, G, input, phase) | A committed snapshot. `input` is Register's input type: a Begin's source appears as Source(manifest), without its gate. Phase tags 0 AwaitInput(A), 1 Admitting(A), 2 AwaitConfirm(A), 3 Assembling(A), 4 Preparing(A), 5 Pending(A, v), 6 Undecided(A, v, reason), 7 Installed(v, assembly, report), 8 Failed(class, detail, report), 9 AwaitDecision(decision), with `decision` the settler's `Decision` ("Holds and decisions"). Installed and Failed are terminal and end the exchange. AwaitDecision holds no attempt. A creation proposal reports incarnation 0 until approval reserves its incarnation. The input remains bound to D. |
+| 0 State(D, principal, G, input, phase) | A committed snapshot. `input` is Register's input type: a Begin's source appears as Source(manifest), without its gate. Phase tags 0 AwaitInput(A), 1 Admitting(A), 2 AwaitConfirm(A), 3 Assembling(A), 4 Preparing(A), 5 Pending(A, v), 6 Undecided(A, v, reason), 7 Installed(v, assembly, report), 8 Failed(class, detail, report), 9 AwaitDecision(decision), with `decision` the settler's `Decision` ("Holds and decisions"). Installed and Failed are terminal and end the exchange. AwaitDecision holds no attempt. A creation proposal reports incarnation 0 until approval reserves its incarnation. The input remains bound to D. |
 | 1 Need(D, A, keys, last) | One of the launcher's ordered parts of the missing set (`List[Wanted]`, bool), or, for a source, of the blobs the group's blob set lacks (`Wanted` gains 5 BlobKey(H), after the four object kinds' tags 0 to 4). |
 | 2 Display(D, A, R, text) | The exact Foreign and Exec text to confirm, bound to the verified R. No child runs before it is confirmed. |
 | 3 Pin(resolved) | 0 Found(assembly) or 1 Gone. |
@@ -1811,13 +1829,19 @@ answered `Error(Protocol)` and closes only that exchange.
 | 17 Snapshot(G, bytes) | The codec bytes of the group's `store.CatalogSnapshot`, taken by its serving place: the host sends it `HostSnapshot` (runner `HostCommand` tag 8) and relays its `PlaceSnapshot(bytes)` (`HostReply` tag 15). |
 | 18 Desk(G, pin, reply) | The pin the frame was answered at (0 when it was refused without one) and the `std.desk_frame` reply body, from the group's serving place: the host sends it `HostDesk(ask, asker, pin, frame)` (runner `HostCommand` tag 9) with asker `DeskOperator` and relays its `PlaceDesk(ask, pin, reply, note)` (`HostReply` tag 16). |
 | 21 LauncherIncident(incident) | An `Option[LauncherIncident]`. Incident tag 0 is `TelemetryRefusedSettings`, a Telemetry Unit exit with status 64. |
+| 24 OperatorKey(key, enabled) | Confirms the catalog synced the requested enrollment or revocation. |
 
 A report is (fetchNs, assembleNs, pause, preview): two `Option[u64]`, a pause (0 NotStarted,
 1 AwaitWrite, 2 Measured(ns), 3 MeasurementLost, 4 StartFailed(detail)) and the deploy's
 preview ("Deploy preview"), whose parts not yet computed when the deploy ended are empty.
 
 **Durable identity.** The catalog keeps one `requests` row per D: its canonical Begin bytes,
-G, input, current attempt, admission deadline and status. The status starts `Open`, becomes
+the first submitter, G, input, current attempt, admission deadline and status. An operator
+receipt names Uid or Key. A Hub upgrade names its Hub group and Places parameter in
+`HubClass(group, param)` (principal tag 2).
+All authorized transports use the same canonical bytes and D. Replaying a request
+over another transport returns the same committed State, including its original
+principal. Transport metadata is outside the intent and plan digests. The status starts `Open`, becomes
 `Held(Decision)` while awaiting a decision, and returns to `Open` when approval repeats
 admission. Finishing the request replaces its status with `Done(Phase)`, which keeps only
 the terminal phase. The catalog also keeps one `active` row per group naming its active
@@ -1962,7 +1986,7 @@ deploy path above.
 
 **Two principals.** A request's row records the principal that began it:
 
-- `Operator`: a Begin or a Register on `STATE/operator.sock` ("The operator socket"). The
+- `Operator`: the authenticated Uid or enrolled Key that submitted Begin or Register ("The operator socket"). The
   operator is the only principal that approves authority, confirms approval text or decides
   a hold.
 - `Hub(class)`: an `upgrade` of a child of an open Place class ("Open classes"). A Hub
@@ -3038,8 +3062,8 @@ read it from the same serving record. Fleet's claim protocol is specified in
      source upload, publication, law gate, verification, object exchange and final input
      EOF. Reattachment keeps the original deadline. The launcher converts it to a
      monotonic deadline on receipt and shares that deadline between its phases. A refusal
-     names the phase that ran out. The input is `Attested(root)`,
-     whose recipe and objects the host relays from its client, or `Publication(root)`,
+     names the phase that ran out. The input is `Attested(root, recipeBytes)`,
+     whose missing objects the host requests from its client, or `Publication(root)`,
      whose objects the launcher reads from its own code store, or `Source(tree)`. A tree
      is the codec bytes of `launcher.Tree`: a package path, the grants and `--dir`
      bindings to publish with, and the files (within the admitted content allowance, plain relative paths,
@@ -3056,10 +3080,16 @@ read it from the same serving record. Fleet's claim protocol is specified in
      scratch after the publish and before it records H's recipe ("The law gate"); a
      red gate is `AdmissionFailed(Red(rows))` and records no recipe, and a lost compiler
      session is `AdmissionFailed(GateLost(detail))`.
-  2. For an attested input the host sends the exchange bytes of "Admission" above (the
-     request frame, then object frames) in bounded `AdmitData` chunks and closes them
-     with `AdmitEnd`. The launcher feeds them to the verifier unchanged and answers each
-     Need of the verifier as `Need(attempt, keys, last)` events of at most 65536 keys. A
+  2. For an attested input the launcher opens the verifier exchange with the root and
+     recipe from Begin or Register. The verifier computes the distinct object keys the
+     recipe lists that are missing locally and returns them in ordered
+     `Need(attempt, keys, last)` events of at most 65536 keys. The final part is sent even for an empty set.
+     The client sends the requested object frames and final tag in bounded Data chunks,
+     followed by EndInput. The verifier checks each object's kind, length and content hash,
+     including its staged bytes, and verifies the closure against the recipe's entry roots
+     before reporting Admitted. Missing, mismatched or unsolicited objects fail the attempt
+     as Invalid. The host can issue Display or accept Confirm only after admission. The
+     prior installation stays committed on refusal. A
      recipe whose hash is not the attested root is refused before any Need, and so is any
      input after the verifier's final tag. The launcher reads the session no further
      while a verifier has a frame of input it has not taken, so a slow upload bounds the

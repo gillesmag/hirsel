@@ -101,7 +101,7 @@ pub type Launch: codec + send {
 // (launch.md "Publish and assemble"). A source's bool asks for the law gate (launch.md
 // "The law gate"): its tests run in the publish scratch after H and before H is admitted.
 pub type Input: codec + send =
-    Attested(Bytes)
+    Attested(Bytes, Bytes)
     | Publication(Bytes)
     | Source(Bytes, bool)
     | Recovered(Bytes)
@@ -486,6 +486,7 @@ pub type Event: codec + send =
     | PublishAssembled(Attempt, Bytes, u64, u64, Bytes)
     // The Telemetry Unit exited 64. Hello replays the incident after Inventory.
     | TelemetryRefusedSettings
+    | OperatorOffer(u64, Bytes, bool)
 
 pub fn role_of(m: Mode) -> Role noalloc {
     match m {

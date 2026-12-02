@@ -9,6 +9,7 @@ pub opaque type Tables {
     due: store.Table[DueKey, u8],
     deploys: store.Table[String, DeployRow],
     requests: store.Table[Bytes, RequestRow],
+    operator_keys: store.Table[Bytes, bool],
     active: store.Table[String, Bytes],
     stack_heads: store.Table[String, Bytes],
     stack_revisions: store.Table[Bytes, StackRevision],
@@ -54,6 +55,8 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
         due: declared(mut d, "platform.due", due_key(), std.codec.of_u8())?,
         deploys: declared(mut d, "platform.deploys", std.codec.key_string(), std.codec.of())?,
         requests: declared(mut d, "platform.requests", std.codec.key_bytes(), std.codec.of())?,
+        operator_keys: declared(mut d, "platform.operator_keys", std.codec.key_bytes(),
+            std.codec.of_bool())?,
         active: declared(mut d, "platform.active", std.codec.key_string(), std.codec.of_bytes())?,
         stack_heads: declared(mut d, "platform.stack_heads", std.codec.key_string(),
             std.codec.of_bytes())?,
@@ -88,8 +91,8 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
 // the live host's lookup at `now`, in Unix seconds. A store error is an error, never Gone.
 pub fn resolve_offline(d: Dir, c: Clock, id: Bytes, now: u64) -> Result[operator.Resolved,
     store.Error] waits {
-    let reader = store.open_read_only(d, c, store.writer_opening(Directory, 2147483648u64,
-        store.default_settings()))?
+    let reader = store.open_read_only(d, c,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings()))?
     let pins: store.Table[Bytes, Pin] = store.read_only_table(reader, "platform.pins",
         std.codec.key_bytes(), std.codec.of())?
     Ok(pin_answer(store.read_only_get(reader, pins, id)?, now))

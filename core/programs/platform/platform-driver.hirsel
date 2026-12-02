@@ -14,7 +14,7 @@ pub type Input: send =
     | CollectTick
     | Lost
     | Joined(Socket)
-    | Asked(u64, Bytes)
+    | Asked(u64, OperatorIdentity, Bytes)
     | HungUp(u64)
     | Flushed(u64)
     | Wrote(u64, u64)
@@ -64,7 +64,7 @@ pub fn step(mut h: Host, mut d: Driver, take input: Input, now: Now) -> List[
             Ok(take reqs) => take reqs,
             Error(_) => list.new()
         },
-        Asked(conn, body) => asked(mut h, conn, body, now),
+        Asked(conn, principal, body) => asked(mut h, conn, principal, body, now),
         JournalAsked(session, take request, take reply) => journal_request(mut h, session,
             take request, take reply),
         PlacementReply(conn, take reply) => {

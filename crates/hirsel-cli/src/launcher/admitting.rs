@@ -107,7 +107,15 @@ impl Admissions {
                 Ok(plan) => Some(admit::Source::Recovered(plan)),
                 Err(why) => return Some(invalid(attempt, why.to_string())),
             },
-            Input::Attested(r) => root(&r).map(admit::Source::Attested),
+            Input::Attested(r, recipe) => {
+                if recipe.len() > self.admission.recipe_limit() {
+                    return Some(invalid(
+                        attempt,
+                        "the offered recipe exceeds the admission limit",
+                    ));
+                }
+                root(&r).map(|key| admit::Source::Attested(key, recipe))
+            }
             Input::Publication(r) => root(&r).map(admit::Source::Publication),
             Input::HubSource(bytes, image_bytes) => {
                 match admit::source(&bytes, true, Some(image_bytes), self.admission.tree_limits) {

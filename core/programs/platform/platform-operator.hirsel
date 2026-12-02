@@ -6,30 +6,90 @@ pub type Sent: send {
     observed_mono_ns: Option[u64]
 }
 
-// One frame from connection `conn` of the Fleet link listener (launch.md "The Fleet link
-// listener"). Its peer is the Fleet link endpoint, a relay the host does not trust: it is
-// answered the node view and the orders the host verifies, and nothing else. A pinned
-// frame is refused whole, since it can carry any request.
+// The Fleet listener has no operator principal and accepts registration reads, node reads and signed orders.
 pub fn link_asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Request] waits {
-    match operator.decode_ask(body) {
-        Some(RegistrationAsk(_)) => asked(mut h, conn, body, now),
-        Some(NodeAsk) => asked(mut h, conn, body, now),
-        Some(AssignAsk(..)) => asked(mut h, conn, body, now),
-        Some(MoveAsk(..)) => asked(mut h, conn, body, now),
-        _ => {
-            refuse(mut h, conn, DeniedClass, "the Fleet link listener answers only its relay")
-            list.new()
+    h.clock_s = now.wall_ms / 1000u64
+    h.observed_ms = now.wall_ms
+    h.observed_mono_ns = now.mono_ns
+    let mut out: List[launcher.Request] = list.new()
+    if let Some(ask) = operator.decode_ask(body) {
+        fleet_operator(mut h, conn, ask, now, mut out)
+    } else {
+        refuse(mut h, conn, DeniedClass, "the Fleet link listener answers only its relay")
+    }
+    notify(mut h)
+    drain_later(mut h, mut out)
+    turned(mut h, take out)
+}
+
+fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: List[
+    launcher.Request]) waits {
+    match ask {
+        RegistrationAsk(cursor) => {
+            let observed = next_registration(h, cursor)
+            answer_observation(mut h, conn, take observed)
         },
+        NodeAsk => {
+            let observed = node_view(h)
+            answer_observation(mut h, conn, take observed)
+        },
+        // An assignment launches, so it waits for the reconciled inventory as a deploy does.
+        AssignAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        AssignAsk(group, place, node, incarnation, generation, sig) => {
+            let observed = match assign_turn(mut h,
+                Assignment(group: clone(group), place, node, incarnation, generation), sig) {
+                Ok(take assigned_launches) => {
+                    for launch in assigned_launches {
+                        list.push(mut out, clone(launch))
+                    }
+                    node_view(h)
+                },
+                Error(e) => Error(clone(e)),
+            }
+            answer_observation(mut h, conn, take observed)
+        },
+        MoveAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        MoveAsk(group, place, node, incarnation, generation, claim, sig) => {
+            let observed = match move_turn(mut h,
+                Assignment(group: clone(group), place, node, incarnation, generation), claim, sig) {
+                Ok(take moved_launches) => {
+                    for launch in moved_launches {
+                        list.push(mut out, clone(launch))
+                    }
+                    node_view(h)
+                },
+                Error(e) => Error(clone(e)),
+            }
+            answer_observation(mut h, conn, take observed)
+        },
+        _ => refuse(mut h, conn, DeniedClass, "the Fleet link listener answers only its relay"),
     }
 }
 
 // One frame from operator connection `conn` (launch.md "The operator socket"). Answers
 // go out through `answers`; a malformed or out-of-phase frame ends only this exchange.
-pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Request] waits {
+pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, now: Now) -> List[
+    launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
     h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
+    if let Key(key) = principal {
+        let reader = result.unwrap(store.reader(h.db, 0u64))
+        match store.get(reader, store.snapshot(h.db), h.t.operator_keys, key) {
+            Ok(Some(true)) => (),
+            Ok(_) => {
+                refuse(mut h, conn, DeniedClass, "operator key is not enrolled")
+                return out
+            },
+            Error(_) => {
+                refuse(mut h, conn, StoreClass, "the catalog could not be read")
+                return out
+            },
+        }
+    }
     let Some(frame) = operator.decode_ask(body) else {
         refuse(mut h, conn, ProtocolClass, "the frame is not one operator request")
         return out
@@ -51,6 +111,10 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
     }
     match ask {
         PlacementAsk(command) => forward_placement(mut h, conn, command),
+        SetOperatorKeyAsk(key, enabled) => {
+            let reply = set_operator_key(mut h, key, enabled)
+            say(mut h, conn, take reply, true)
+        },
         IdentifyAsk => say(mut h, conn, CatalogAnswer(catalog.hi, catalog.lo), false),
         PinnedAsk(_, _, _) => refuse(mut h, conn, ProtocolClass, "nested pinned request"),
         // A deploy waits for the session's inventory to be reconciled, so it can neither
@@ -63,8 +127,8 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             match take allowed {
                 Ok(Some(review)) => decide(mut h, conn, d, review.digest,
                     Approve(clone(review.fates)), now, mut out),
-                Ok(None) => begin(mut h, conn, ask, d, target, input, foreign, exec, spec, now,
-                    mut out),
+                Ok(None) => begin(mut h, conn, principal, ask, d, target, input, foreign, exec,
+                    spec, now, mut out),
                 Error(e) => stack_refuse(mut h, conn, e),
             }
             stack_dispatch_result(mut h, d, since)
@@ -132,8 +196,8 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             match take allowed {
                 Ok(Some(review)) => decide(mut h, conn, d, review.digest,
                     Approve(clone(review.fates)), now, mut out),
-                Ok(None) => register(mut h, conn, ask, d, spec, input, foreign, exec, target, now,
-                    mut out),
+                Ok(None) => register(mut h, conn, principal, ask, d, spec, input, foreign, exec,
+                    target, now, mut out),
                 Error(e) => stack_refuse(mut h, conn, e),
             }
             stack_dispatch_result(mut h, d, since)
@@ -179,14 +243,10 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             let observed = historical(h, name, incarnation, activation)
             answer_observation(mut h, conn, take observed)
         },
-        RegistrationAsk(cursor) => {
-            let observed = next_registration(h, cursor)
-            answer_observation(mut h, conn, take observed)
-        },
-        NodeAsk => {
-            let observed = node_view(h)
-            answer_observation(mut h, conn, take observed)
-        },
+        RegistrationAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
+        NodeAsk => fleet_operator(mut h, conn, ask, now, mut out),
+        AssignAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
+        MoveAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         EnrollAsk(node, seed, pin, signature) if list.len(pin) != 32 || !ed25519.verify(
             seed.fleet_key, operator.enrollment_message(node, pin, operator.seed_digest(seed)),
             signature) => refuse(mut h, conn, DeniedClass, "invalid Fleet enrollment signature"),
@@ -200,43 +260,12 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             }
             answer_observation(mut h, conn, take observed)
         },
-        // An assignment launches, so it waits for the reconciled inventory as a deploy does.
-        AssignAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
-        AssignAsk(group, place, node, incarnation, generation, sig) => {
-            let observed = match assign_turn(mut h,
-                Assignment(group: clone(group), place, node, incarnation, generation), sig) {
-                Ok(take assigned_launches) => {
-                    for launch in assigned_launches {
-                        list.push(mut out, clone(launch))
-                    }
-                    node_view(h)
-                },
-                Error(e) => Error(clone(e)),
-            }
-            answer_observation(mut h, conn, take observed)
-        },
-        MoveAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
-        MoveAsk(group, place, node, incarnation, generation, claim, sig) => {
-            let observed = match move_turn(mut h,
-                Assignment(group: clone(group), place, node, incarnation, generation), claim, sig) {
-                Ok(take moved_launches) => {
-                    for launch in moved_launches {
-                        list.push(mut out, clone(launch))
-                    }
-                    node_view(h)
-                },
-                Error(e) => Error(clone(e)),
-            }
-            answer_observation(mut h, conn, take observed)
-        },
         RetireAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         RetireAsk(d, subject, disposal) => {
             let allowed = stack_allow(h, d, Some(operator.ask_bytes(ask)), false)
             match take allowed {
-                Ok(_) => propose_retirement(mut h, conn, ask, d, subject, disposal),
+                Ok(_) => propose_retirement(mut h, conn, principal, ask, d, subject, disposal),
                 Error(e) => stack_refuse(mut h, conn, e),
             }
         },
@@ -302,6 +331,10 @@ fn drain_later(mut h: Host, mut out: List[launcher.Request]) {
     for take q in replace(mut h.later, list.new()) {
         list.push(mut out, take q)
     }
+}
+
+fn refuse(mut h: Host, conn: u64, class: operator.Class, why: String) {
+    say(mut h, conn, ErrorAnswer(class, string.from(why)), true)
 }
 
 fn say(mut h: Host, conn: u64, take a: operator.Answer, is_last: bool) {
@@ -545,7 +578,12 @@ fn phase_bytes(p: operator.Phase) -> Bytes {
 }
 
 fn state_answer(d: Bytes, r: RequestRow, p: operator.Phase) -> operator.Answer {
-    StateAnswer(clone(d), clone(r.group), clone(r.input), clone(p))
+    let submitter: operator.Principal = match r.principal {
+        OperatorPrincipal(Uid(uid)) => Uid(uid),
+        OperatorPrincipal(Key(key)) => Key(clone(key)),
+        Hub(class, _) => HubClass(string.from(class.hub), string.from(class.param)),
+    }
+    StateAnswer(clone(d), take submitter, clone(r.group), clone(r.input), clone(p))
 }
 
 // Sends each attached request's phase to its owner when it changed, and ends the exchange
@@ -660,4 +698,127 @@ fn reserve_events(first: Policy) -> Result[List[operator.LifecycleEvent], Refuse
     list.try_reserve(mut events, first.event_retention) ?=> |_| Missing(
         "host.operator.event_retention exceeds host memory")
     Ok(take events)
+}
+
+// Pairing calls this only after the launcher authenticates the PAKE transcript.
+// Both enroll and revoke acknowledge the catalog's durable commit.
+pub fn set_operator_key(mut h: Host, key: Bytes, enabled: bool) -> operator.Answer waits {
+    if ed25519.weak_point(key) {
+        return ErrorAnswer(InvalidClass, "invalid Ed25519 operator key")
+    }
+    let changed = {
+        let keys = view h.t.operator_keys
+        store.run(mut h.db, None, (store.copy_env(keys), store.copy_env(key), enabled), fn(mut tx,
+            env) -> Result[(), Refused] {
+            if env.2 {
+                st(store.put(mut tx, env.0, env.1, true))
+            } else {
+                let _ = st(store.delete(mut tx, env.0, env.1))?
+                Ok(())
+            }
+        })
+    }
+    if let Error(e) = decided(mut h, take changed) {
+        return ErrorAnswer(class_of(e), refused_text(e))
+    }
+    if let Error(e) = synced(mut h) {
+        return ErrorAnswer(class_of(e), refused_text(e))
+    }
+    OperatorKeyAnswer(clone(key), enabled)
+}
+
+// A Begin (launch.md "The operator socket"): a known D with the same bytes attaches, other bytes
+// Conflict; a new D moving a class line holds for a decision, else is recorded and admitted.
+fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask, d: Bytes,
+    expected: operator.Precondition, input: operator.BeginInput, foreign: List[String], exec: List[
+    String], spec: operator.Registration, now: Now, mut out: List[launcher.Request]) waits {
+    if list.len(d) != 16u64 {
+        refuse(mut h, conn, ProtocolClass, "a request ID is 16 bytes")
+        return
+    }
+    let (requested, gate) = operator.begin_parts(input)
+    let canonical = operator.ask_bytes(ask)
+    let found = match request_row(h, d) {
+        Ok(f) => f,
+        Error(_) => {
+            refuse(mut h, conn, StoreClass, "the catalog could not be read")
+            return
+        },
+    }
+    if let Some(r) = found {
+        if r.begin != canonical {
+            refuse(mut h, conn, ConflictClass, "this request ID names another deploy")
+            return
+        }
+        reattach(mut h, conn, d, r, now, mut out)
+        return
+    }
+    if !matches_subject(h, expected) {
+        refuse(mut h, conn, ConflictClass, "group precondition changed")
+        return
+    }
+    let g = group_of(expected.name, expected.generation)
+    let row = match group_row(h, g.name) {
+        Ok(Some(row)) if row.incarnation == g.incarnation => row,
+        _ => {
+            refuse(mut h, conn, UnknownGroupClass, "no group has this name and incarnation")
+            return
+        },
+    }
+    if !is_none(row.class) {
+        refuse(mut h, conn, DeniedClass, "deploy the Place class through its Hub")
+        return
+    }
+    if registering(h, g.name) {
+        refuse(mut h, conn, UnknownGroupClass, "the group is still registering")
+        return
+    }
+    if let Some((class, why)) = admission_refusal(h, g.name, row, d, requested, foreign, exec,
+        false) {
+        refuse(mut h, conn, class, why)
+        return
+    }
+    if active_holds(mut h, g.name, d, now) {
+        refuse(mut h, conn, BusyClass, "another deploy of the group is running")
+        return
+    }
+    if class_hold(mut h, conn, principal, d, g, spec, requested, canonical) {
+        return
+    }
+    let Some(deadline) = admission_deadline(h, now) else {
+        refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
+        return
+    }
+    let made = {
+        let t = view h.t
+        let name = view g.name
+        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(g), store.copy_env(requested),
+            deadline, store.copy_env(canonical), store.copy_env(t), store.copy_env(name),
+            store.copy_env(principal)), fn(mut tx, call_env) -> Result[launcher.Attempt, Refused] {
+            if let Some(x) = st(store.fetch(tx, call_env.5.active, call_env.6))? {
+                if x != call_env.0 {
+                    return Error(Busy(0u64))
+                }
+            }
+            let a = fresh_attempt(mut tx, call_env.5)?
+            st(store.put(mut tx, call_env.5.requests, call_env.0, RequestRow(
+                principal: OperatorPrincipal(clone(call_env.7)), begin: clone(call_env.4),
+                group: clone(call_env.1), input: clone(call_env.2), attempt: a,
+                deadline_ms: call_env.3, status: Open, approved: launcher.no_grants(),
+                admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
+                fates: None, shown: list.new(), gate: None)))?
+            st(store.put(mut tx, call_env.5.active, call_env.6, call_env.0))?
+            Ok(a)
+        })
+    }
+    let a = match decided(mut h, take made) {
+        Ok(a) => a,
+        Error(e) => {
+            refuse(mut h, conn, class_of(e), refused_text(e))
+            return
+        },
+    }
+    map.insert(mut h.owners, clone(d), conn)
+    open_input(mut h, g.name, row, d, a, requested, gate, foreign, exec, launcher.no_grants(),
+        deadline, now, mut out)
 }

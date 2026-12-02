@@ -1,10 +1,8 @@
 //! The control session between the platform host and the launcher.
 //!
-//! These types mirror `core/programs/platform/launcher.hirsel` and encode in its value codec
-//! (core/std/api/codec.md): integers little-endian at their width, bool one byte,
-//! String/Bytes/List a u32 count then the contents, Option and sums a u32 tag then the
-//! payload, and records their fields in order. Declared variant order is the tag. Each
-//! frame on the socket is a u32 little-endian length followed by one value.
+//! Each frame carries one value from `core/programs/platform/launcher.hirsel`, prefixed by
+//! its u32 little-endian byte length. The field widths and sum tags follow the Hirsel
+//! value codec (core/std/api/codec.md).
 use hirsel_core_driver::code_admission::ObjectKey;
 use std::io;
 
@@ -321,6 +319,7 @@ pub(crate) enum Event {
     PublishAssembled(Attempt, Vec<u8>, u64, u64, Vec<u8>),
     /// The Telemetry Unit exited 64 and will not be restarted.
     TelemetryRefusedSettings,
+    OperatorOffer(u64, Vec<u8>, bool),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -965,6 +964,9 @@ session_wire!(Event, "event tag", w, r;
         a.put(w); w.bytes(key); w.u64(*image_bytes); w.u64(*recipe_bytes); w.bytes(describe);
     } => Self::PublishAssembled(Attempt::get(r)?, r.bytes()?, r.u64()?, r.u64()?, r.bytes()?),
     28 => TelemetryRefusedSettings => Self::TelemetryRefusedSettings,
+    29 => OperatorOffer(slot, key, pairing) {
+        w.u64(*slot); w.bytes(key); w.bool(*pairing);
+    } => Self::OperatorOffer(r.u64()?, r.bytes()?, r.bool()?),
 );
 
 #[path = "session_mode.rs"]

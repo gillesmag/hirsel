@@ -111,7 +111,7 @@ pub type Recovery: codec + send {
 }
 
 pub type Input: codec + send =
-    AttestedInput(Bytes)
+    AttestedInput(Bytes, Bytes)
     | PublicationInput(Bytes)
     | SourceInput(Bytes)
     | RecoveredInput(Recovery)
@@ -119,14 +119,14 @@ pub type Input: codec + send =
 // What a Begin deploys: a Register's inputs, with a source carrying whether it asks for the
 // law gate (launch.md "The law gate"). Only a source can be gated, and a Register never is.
 pub type BeginInput: codec + send =
-    AttestedBegin(Bytes)
+    AttestedBegin(Bytes, Bytes)
     | PublicationBegin(Bytes)
     | SourceBegin(Bytes, bool)
 
 // A Begin input as the request deploys it, and whether its source asks for the law gate.
 pub fn begin_parts(input: BeginInput) -> (Input, bool) {
     match input {
-        AttestedBegin(r) => (AttestedInput(clone(r)), false),
+        AttestedBegin(r, recipe) => (AttestedInput(clone(r), clone(recipe)), false),
         PublicationBegin(r) => (PublicationInput(clone(r)), false),
         SourceBegin(m, gate) => (SourceInput(clone(m)), gate),
     }
@@ -232,6 +232,9 @@ pub type StackReceipt: codec + send {
     dispatch_failure: Option[StackFailure]
 }
 
+// The identity established by the launcher or its inherited Unix listener.
+pub type Principal: codec + send = Uid(u32) | Key(Bytes) | HubClass(String, String)
+
 // One operator request. Tags: 0 Begin, 1 Data, 2 EndInput, 3 Confirm, 4 Status,
 // 5 ResolvePin, 6 LookupGroup, 7 Register, 8 Decide, 9 Backup (operator.sock only), …,
 // 22 Snapshot.
@@ -303,6 +306,7 @@ pub type Ask: codec + send =
     | LauncherIncidentAsk
     | RegistrationAsk(Option[RegistrationKey])
     | PlacementAsk(Placement)
+    | SetOperatorKeyAsk(Bytes, bool)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -692,8 +696,8 @@ pub type LauncherIncident: codec + send = TelemetryRefusedSettings()
 // One host reply. Tags: 0 State, 1 Need, 2 Display, 3 Pin, 4 Error, 5 GroupInfo, 6 Part,
 // 7 Backup, 8 BackupOffline, …, 17 Snapshot.
 pub type Answer: codec + send =
-// State(D, group, input, phase): a committed snapshot.
-    StateAnswer(Bytes, launcher.Group, Input, Phase)
+// State(D, principal, group, input, phase): a committed snapshot.
+    StateAnswer(Bytes, Principal, launcher.Group, Input, Phase)
     // Need(D, A, keys, last): one part of the verifier's missing set.
     | NeedAnswer(Bytes, launcher.Attempt, List[launcher.Wanted], bool)
     // Display(D, A, R, text): the exact Foreign and Exec text to confirm for verified R.
@@ -727,6 +731,7 @@ pub type Answer: codec + send =
     | LauncherIncidentAnswer(Option[LauncherIncident])
     | RegistrationAnswer(Option[RegistrationRow])
     | PlacementAnswer(Bytes, PlacementResult)
+    | OperatorKeyAnswer(Bytes, bool)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

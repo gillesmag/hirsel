@@ -243,6 +243,7 @@ pub(crate) fn run(
             OsString::from(policy.place_publish_slots.to_string()),
             OsString::from(policy.place_image_bytes.to_string()),
             OsString::from(compiler.0.to_string()),
+            OsString::from(crate::operator::operator_uid().to_string()),
         ]);
         args.push(OsString::from(
             launcher

@@ -81,6 +81,7 @@ fn host(listener: UnixListener, id: u128, read: bool) -> std::thread::JoinHandle
             &mut socket,
             Answer::State(
                 REQUEST.to_vec(),
+                operator::Principal::Uid(operator::operator_uid()),
                 group,
                 Input::Publication(vec![4; 32]),
                 Phase::Installed(u64::MAX, vec![5; 32], report),

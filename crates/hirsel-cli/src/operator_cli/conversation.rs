@@ -158,7 +158,7 @@ impl Exchange<'_> {
                 Answer::Need(id, a, keys, last) if id == self.d => {
                     if self.source.is_some()
                         || keys.first().is_some_and(|k| matches!(k, Needed::Blob(_)))
-                        || pump.is_none() && keys.is_empty()
+                        || self.upload.is_none() && keys.is_empty()
                     {
                         for k in keys {
                             let Needed::Blob(h) = k else {
@@ -190,40 +190,47 @@ impl Exchange<'_> {
                                 _ => Err(Failure::damaged("expected code objects")),
                             })
                             .collect::<Result<Vec<_>, _>>()?;
+                        if pump.is_none() {
+                            let upload = self.upload.ok_or_else(|| {
+                                Failure::blocked(
+                                    "InputRequired",
+                                    "resume the original recipe upload",
+                                )
+                            })?;
+                            pump = Some(
+                                Pump::start(upload, &id, a, out.clone()).map_err(Failure::io)?,
+                            );
+                        }
                         pump.as_mut()
-                            .ok_or_else(|| Failure::damaged("no upload for Need"))?
+                            .unwrap()
                             .need(keys, last)
                             .map_err(Failure::io)?;
                     }
                 }
-                Answer::State(id, g, input, phase) if id == self.d => {
+                Answer::State(id, principal, g, input, phase) if id == self.d => {
                     self.target.check_group(&g)?;
                     env.target["group"] = json!(g.name);
                     env.target["incarnation"] = json!(g.incarnation.to_string());
                     env.operation["evidence"] = json!("authority_catalog");
-                    env.result = state_json(&id, &g, &phase);
+                    env.result = state_json(&id, &principal, &g, &phase);
                     decimal_counters(&mut env.result);
                     let (kind, exit, effect) = match phase {
-                        Phase::AwaitInput(a)
-                            if matches!(input, crate::operator::Input::Attested(_)) =>
+                        Phase::AwaitInput(_)
+                            if matches!(input, crate::operator::Input::Attested(..)) =>
                         {
-                            if pump.is_none() {
-                                let upload = self.upload.ok_or_else(|| {
-                                    Failure::blocked(
-                                        "InputRequired",
-                                        "resume the original recipe upload",
-                                    )
-                                })?;
-                                pump = Some(
-                                    Pump::start(upload, &id, a, out.clone())
-                                        .map_err(Failure::io)?,
-                                );
+                            if self.upload.is_none() {
+                                return Err(Failure::blocked(
+                                    "InputRequired",
+                                    "resume the original recipe upload",
+                                ));
                             }
                             continue;
                         }
                         Phase::AwaitDecision(_) => {
                             let (p, h) = current(self.target, self.authority, &id, self.wait)?;
+                            let principal = env.result["principal"].take();
                             env.result = plan_json(&p, &h);
+                            env.result["principal"] = principal;
                             env.text = super::grants_text(&p.facts.grants);
                             env.next.push(
                                 json!({"method":"op decide","operation":env.operation["id"]}),

@@ -166,9 +166,9 @@ fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_
         Error(e) => {
             let mut w = vol_read(h, name)
             w.admit = Some(Admitting(request: clone(d.request), attempt: a,
-                incarnation: d.incarnation, approved: clone(d.approved), stage: Rejected(
-                refused_text(e)), summary: Some(clone(summary)), ended: true, genesis: false,
-                receive: None, template: None))
+                incarnation: d.incarnation, approved: clone(d.approved),
+                stage: Rejected(refused_text(e)), summary: Some(clone(summary)), ended: true,
+                genesis: false, receive: None, template: None))
             vol_put(mut h, name, take w)
             list.push(mut out, Release(a))
             fail_request(mut h, d.request, class_of(e), refused_text(e))
@@ -186,7 +186,7 @@ fn record_admission(mut h: Host, d: Bytes, green: Option[launcher.Green], baseli
         let approved = view baseline
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(t), store.copy_env(g),
             store.copy_env(approved)), fn(mut tx, call_env) -> Result[(), Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.1 .requests, call_env.0))? else {
+            let Some(found) = st(store.fetch(tx, call_env.1.requests, call_env.0))? else {
                 return Ok(())
             }
             let mut row = found
@@ -197,7 +197,7 @@ fn record_admission(mut h: Host, d: Bytes, green: Option[launcher.Green], baseli
             if let Some(facts) = call_env.3 {
                 row.admission_plan = Some(clone(facts))
             }
-            st(store.put(mut tx, call_env.1 .requests, call_env.0, row))?
+            st(store.put(mut tx, call_env.1.requests, call_env.0, row))?
             Ok(())
         })
     }
@@ -277,7 +277,7 @@ fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher
     input: launcher.Input, foreign: List[String], exec: List[String], approved: launcher.Grants,
     genesis: bool, deadline_ms: u64, mut out: List[launcher.Request]) waits {
     let complete = match input {
-        Attested(_) => false,
+        Attested(_, _) => false,
         _ => true,
     }
     let old: Option[Bytes] = if genesis {
@@ -291,9 +291,9 @@ fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher
         Some(_) => true,
         None => false,
     }
-    let approvals = launcher.Approvals(recording: recording, foreign: clone(foreign), exec: clone(
-        exec), workdir: string.from(g.workdir), old: take old, packages: clone(g.packages),
-        publish: None)
+    let approvals = launcher.Approvals(recording: recording, foreign: clone(foreign),
+        exec: clone(exec), workdir: string.from(g.workdir), old: take old,
+        packages: clone(g.packages), publish: None)
     let request: launcher.Request = Admit(group_of(name, g.incarnation), a, clone(input),
         take approvals, deadline_ms)
     let codec: std.codec.Codec[launcher.Request] = std.codec.of()
@@ -335,8 +335,8 @@ fn template_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launc
     }
     let approvals = launcher.Approvals(recording: false, foreign: list.new(), exec: list.new(),
         workdir: string.from(g.workdir), old: None, packages: clone(g.packages), publish: None)
-    let request: launcher.Request = Admit(group_of(name, g.incarnation), a, Publication(
-        take template), take approvals, deadline_ms)
+    let request: launcher.Request = Admit(group_of(name, g.incarnation), a,
+        Publication(take template), take approvals, deadline_ms)
     list.push(mut out, take request)
     let mut v = vol_read(h, name)
     v.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
@@ -351,8 +351,8 @@ fn template_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launc
 fn unassembled_class(h: Host, hub: String, request: Bytes) -> Result[Option[(ClassId, Bytes)],
     Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
-    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
-        hub: string.from(hub), param: string.new())), Unbounded))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes,
+        Included(ClassId(hub: string.from(hub), param: string.new())), Unbounded))?
     while let Some((k, c)) = st(store.next(reader, mut rows))? {
         if k.hub != hub {
             break
@@ -490,10 +490,11 @@ fn template_described(mut h: Host, c: launcher.Child, said: Option[Bytes], why: 
                     list.push(mut out, Release(d.attempt))
                     return true
                 }
-                let built = ClassImage(assembly: clone(key), executor: executor_of(
-                    summary.grants.added), digest: clone(description.digest), target: string.from(
-                    summary.target), n_place: summary.n_place, selection: ClassSelection(
-                    revision: d.attempt, root_limit: summary.root_limit, binding: take binding))
+                let built = ClassImage(assembly: clone(key),
+                    executor: executor_of(summary.grants.added), digest: clone(description.digest),
+                    target: string.from(summary.target), n_place: summary.n_place,
+                    selection: ClassSelection(revision: d.attempt, root_limit: summary.root_limit,
+                    binding: take binding))
                 let mut v = vol_read(h, name)
                 v.admit = None
                 vol_put(mut h, name, take v)
@@ -528,7 +529,7 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(built), store.copy_env(
             d.request), store.copy_env(t)), fn(mut tx, env) -> Result[(launcher.Attempt,
             RequestRow), Refused] {
-            let Some(found) = st(store.fetch(tx, env.3 .classes, env.0))? else {
+            let Some(found) = st(store.fetch(tx, env.3.classes, env.0))? else {
                 return Error(Retiring)
             }
             let mut c: ClassRow = clone(found)
@@ -542,9 +543,9 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
                 class_put(mut tx, env.3, env.0, line, c.secret, Some(clone(env.1)))?
             } else {
                 c.image = Some(clone(env.1))
-                st(store.put(mut tx, env.3 .classes, env.0, c))?
+                st(store.put(mut tx, env.3.classes, env.0, c))?
             }
-            let Some(pending) = st(store.fetch(tx, env.3 .requests, env.2))? else {
+            let Some(pending) = st(store.fetch(tx, env.3.requests, env.2))? else {
                 return Error(Missing("request"))
             }
             let mut row: RequestRow = clone(pending)
@@ -552,7 +553,7 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
                 return Error(Missing("request"))
             }
             row.attempt = fresh_attempt(mut tx, env.3)?
-            st(store.put(mut tx, env.3 .requests, env.2, clone(row)))?
+            st(store.put(mut tx, env.3.requests, env.2, clone(row)))?
             Ok((row.attempt, row))
         })
     }

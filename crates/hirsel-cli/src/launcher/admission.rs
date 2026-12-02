@@ -4,13 +4,13 @@
 use super::{Grants, Reader, Wire, Writer, malformed};
 use std::io;
 
-/// What an admission verifies: a recipe R the host attests, streamed in `AdmitData`; a
+/// What an admission verifies: a root R with its encoded recipe and objects requested via Need; a
 /// publication R already in the launcher's code store; or source, a `launcher.Tree`'s
 /// codec bytes, which the launcher publishes and admits as a publication, running the law
 /// gate first when its flag is set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Input {
-    Attested(Vec<u8>),
+    Attested(Vec<u8>, Vec<u8>),
     Publication(Vec<u8>),
     Source(Vec<u8>, bool),
     Recovered(Vec<u8>),
@@ -175,7 +175,7 @@ impl Wire for PublishLimit {
 impl Wire for Input {
     fn put(&self, w: &mut Writer) {
         let (tag, bytes) = match self {
-            Self::Attested(r) => (0, r),
+            Self::Attested(r, _) => (0, r),
             Self::Publication(r) => (1, r),
             Self::Source(tree, _) => (2, tree),
             Self::Recovered(proof) => (3, proof),
@@ -184,6 +184,7 @@ impl Wire for Input {
         w.u32(tag);
         w.bytes(bytes);
         match self {
+            Self::Attested(_, recipe) => w.bytes(recipe),
             Self::Source(_, gate) => w.bool(*gate),
             Self::HubSource(_, image_bytes) => w.u64(*image_bytes),
             _ => {}
@@ -191,7 +192,7 @@ impl Wire for Input {
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         Ok(match r.u32()? {
-            0 => Self::Attested(r.bytes()?),
+            0 => Self::Attested(r.bytes()?, r.bytes()?),
             1 => Self::Publication(r.bytes()?),
             2 => Self::Source(r.bytes()?, r.bool()?),
             3 => Self::Recovered(r.bytes()?),

@@ -83,6 +83,17 @@ pub(crate) struct Admission {
 }
 
 impl Admission {
+    pub(super) fn recipe_limit(&self) -> usize {
+        self.limits.recipe_bytes
+    }
+
+    pub(super) fn input_bound(&self) -> u64 {
+        let limits = &self.limits;
+        limits
+            .object_bytes
+            .saturating_add(41 * limits.outstanding as u64 + 1)
+    }
+
     pub(crate) fn open(
         identity: hirsel_core_ids::CompilerIdentity,
         state: &Path,
@@ -143,15 +154,6 @@ impl Admission {
     ) -> R {
         self.store.under_collection(action)
     }
-
-    /// The most exchange bytes an attested admission can take: the recipe and object
-    /// limits, with each object's 41-byte frame and the end tag.
-    pub(super) fn input_bound(&self) -> u64 {
-        let l = &self.limits;
-        (l.recipe_bytes as u64 + 40)
-            .saturating_add(l.object_bytes)
-            .saturating_add(41 * l.outstanding as u64 + 1)
-    }
 }
 
 pub(super) enum Note {
@@ -184,7 +186,7 @@ enum Local {
 }
 pub(super) enum Source {
     /// The host streams the exchange; the loop holds this end of the pair.
-    Attested(ContentHash),
+    Attested(ContentHash, Vec<u8>),
     /// The launcher's own code store sends it.
     Recovered(crate::operator::Recovery),
     Publication(ContentHash),
@@ -255,7 +257,14 @@ impl Worker {
         let (go, gone) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let (conn, attested, local) = match source {
-            Source::Attested(root) => (Some(Conn::new(poll, ours)?), Some(root), None),
+            Source::Attested(root, recipe) => {
+                let mut conn = Conn::new(poll, ours)?;
+                conn.output.extend_from_slice(&root.0);
+                conn.output
+                    .extend_from_slice(&(recipe.len() as u64).to_le_bytes());
+                conn.output.extend_from_slice(&recipe);
+                (Some(conn), Some(root), None)
+            }
             Source::Publication(root) => (None, None, Some((Local::Publication(root), ours))),
             Source::Recovered(plan) => (None, None, Some((Local::Recovered(plan), ours))),
             Source::Tree(tree, gate, image_bytes) => (
