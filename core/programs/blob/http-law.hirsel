@@ -516,11 +516,11 @@ fn blob_http_aborts_and_checks_authority(c: Clock, random: Random, tasks: Tasks,
     Ok(())
 }
 
-fn serve_test_net(take job: (Clock, Served[NetOp])) waits {
-    let (c, take port) = take job
+fn serve_test_net(take job: (Clock, Served[NetOp], Tasks, Net)) waits {
+    let (c, take port, tasks, network) = take job
     let cfg = std.sim.net.Config(queue_bytes: 2048, fragment_bytes: 512, latency_ns: 0)
     let mut plan = std.sim.world.plan(3475)
-    let _ = std.sim.net.serve(std.sim.net.new(cfg), mut plan, c, take port)
+    let _ = std.sim.net.serve(tasks, network, std.sim.net.new(cfg), mut plan, c, take port)
 }
 
 @test
@@ -528,7 +528,7 @@ fn blob_http_expiry_cuts_off_open_body(random: Random, tasks: Tasks) -> Result[(
     let (c, take initial) = provide.clock(0, 1000)
     let mut manual = take initial
     let (net, take port) = provide.net(bytes 65536)
-    let net_task = task.spawn(tasks, bytes 4194304, (c, take port), serve_test_net)
+    let net_task = task.spawn(tasks, bytes 4194304, (c, take port, tasks, net), serve_test_net)
     let test = start_server(c, random, tasks, net)
     let mut upload = dial(net, c, test.address, "POST", "/expiring", test.cookie, None, Chunked)
     send_blob(mut upload, BODY_MAX)

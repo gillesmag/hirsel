@@ -1,10 +1,13 @@
 # Simulation network
 
-Mount a network with `provide.net` and pass the server end to `serve`.
-The network uses a bounded pipe in each direction. A seeded plan chooses
-the prefix committed by each send and receive. A positive latency delays
-transmission on the simulated link using its clock. Run the world clock
-driver alongside the server.
+Mount a network with `provide.net` and pass `serve` the server end, the
+Net itself and a `Tasks`. The network uses a bounded pipe in each
+direction. A seeded plan chooses the prefix committed by each send and
+receive. A positive latency delays delivery, not the sender: a send
+completes at once and its bytes become readable one latency later, so
+concurrent connections overlap. The server arms one alarm task for the
+next arrival on that Net. Run the world clock driver alongside the server.
+`interrupted` reports whether a `Network` scripts any partition.
 
 `interrupt_at` scripts a partition of both directions from a virtual
 instant, and `interrupt_one_way_at` one of only the bytes sent from one

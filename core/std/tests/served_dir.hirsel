@@ -393,3 +393,77 @@ fn sim_torn_write_synced_is_whole(tasks: Tasks) -> u64 waits {
     let (c, _hand) = provide.clock(0, 0)
     torn_write(tasks, c, 0, (99, 99), true, blocks((0x33, 0x22, 0x44, 0x55), 4), runs(None, None))
 }
+
+type RotMount: send {
+    fs: sim.fs.Fs,
+    port: Served[DirOp],
+    clock: Clock,
+    tap: Sender[sim.world.Receipt]
+}
+
+fn serve_rot(take mount: RotMount) -> sim.fs.Fs waits {
+    let RotMount(fs: take image, port: take port, clock, tap: take tap) = take mount
+    let mut fs = take image
+    let mut plan = sim.world.plan(7)
+    sim.world.set_rest_faults(mut plan, sim.world.RestFaults(rot: 10000))
+    sim.fs.serve_tapped(mut fs, mut plan, clock, take port, take tap)
+    take fs
+}
+
+// S13-F2: remove_tree("a") must leave a's subtree gone so an open handle to a
+// sees NotFound for a/f and rot() only ever targets reachable files (/live),
+// never orphaned files with bogus root paths like "/f".
+// expect: run sim_remove_tree_excludes_subtree_from_rot(tasks) = true
+fn sim_remove_tree_excludes_subtree_from_rot(tasks: Tasks) -> bool waits {
+    let (c, _hand) = provide.clock(0, 0)
+    let (d, port) = provide.dir(bytes 16384)
+    let server = task.spawn(tasks, bytes 1048576, Mount(fs: sim.fs.new(), port: take port,
+        clock: c), serve)
+    result.unwrap(host.mkdir(d, "a"))
+    let sub = result.unwrap(host.open_dir(d, "a"))
+    let mut f = result.unwrap(host.open(d, "a/f", CreateNew))
+    let mut big: Bytes = list.with_capacity(1024)
+    list.fill(mut big, 1024, b'x')
+    result.unwrap(host.write(mut f, big))
+    result.unwrap(host.sync(mut f))
+    result.unwrap(host.close(take f))
+    result.unwrap(host.sync_dir(sub))
+    let mut live = result.unwrap(host.open(d, "live", CreateNew))
+    let mut small: Bytes = list.with_capacity(16)
+    list.fill(mut small, 16, b'y')
+    result.unwrap(host.write(mut live, small))
+    result.unwrap(host.sync(mut live))
+    result.unwrap(host.close(take live))
+    result.unwrap(host.sync_dir(d))
+    result.unwrap(host.remove_tree(d, "a"))
+    let orphan_gone = match host.stat(sub, "f") {
+        Error(NotFound) => true,
+        _ => false,
+    }
+    result.unwrap(host.sync_dir(d))
+    let _ = take sub
+    let _ = take d
+    let image = result.unwrap(task.join(take server))
+    if !orphan_gone {
+        return false
+    }
+    let (tap_tx, tap_rx): (Sender[sim.world.Receipt], Receiver[sim.world.Receipt]) = channel.new(32)
+    let (d2, port2) = provide.dir(bytes 16384)
+    let server2 = task.spawn(tasks, bytes 1048576, RotMount(fs: take image, port: take port2,
+        clock: c, tap: take tap_tx), serve_rot)
+    for _ in 0u64 .. 16 {
+        let _ = result.unwrap(host.stat(d2, "live"))
+    }
+    let _ = take d2
+    let _ = result.unwrap(task.join(take server2))
+    let mut rotted = 0u64
+    while let Ok(r) = channel.try_receive(tap_rx) {
+        if let Rotted = r.outcome {
+            if r.path != "/live" || r.at >= 16 {
+                return false
+            }
+            rotted += 1
+        }
+    }
+    rotted == 16
+}

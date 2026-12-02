@@ -9,6 +9,8 @@ type H2SimLink: send {
     port: Served[NetOp],
     clock: Clock,
     plan: std.sim.world.Plan,
+    tasks: Tasks,
+    link: Net,
 }
 
 fn h2_sim_clock(take initial: std.sim.world.World) waits {
@@ -17,12 +19,12 @@ fn h2_sim_clock(take initial: std.sim.world.World) waits {
 }
 
 fn h2_sim_network(take link: H2SimLink) waits {
-    let H2SimLink(port: take port, clock, plan: take initial) = take link
+    let H2SimLink(port: take port, clock, plan: take initial, tasks, link: root) = take link
     let mut plan = take initial
     let mut network = std.sim.net.new(std.sim.net.Config(queue_bytes: 65536u64,
         fragment_bytes: 16384u64, latency_ns: 0u64))
     std.sim.net.set_source(mut network, std.net.LOCALHOST_V4)
-    let _ = std.sim.net.serve(network, mut plan, clock, take port)
+    let _ = std.sim.net.serve(tasks, root, network, mut plan, clock, take port)
 }
 
 type H2SimWorld {
@@ -39,7 +41,7 @@ fn h2_sim_world(tasks: Tasks, seed: u64) -> H2SimWorld {
     let ticker = task.spawn(tasks, bytes 65536u64, take world, h2_sim_clock)
     let (n, take port) = provide.net(bytes 65536u64)
     let link = task.spawn(tasks, bytes 4194304u64, H2SimLink(port: take port, clock,
-        plan: take plan), h2_sim_network)
+        plan: take plan, tasks, link: n), h2_sim_network)
     H2SimWorld(clock, net: n, ticker: take ticker, link: take link)
 }
 

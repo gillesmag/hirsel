@@ -54,12 +54,12 @@ type Tape {
     owed: List[CorpusOwed]
 }
 
-fn corpus_net(take job: (Served[NetOp], Clock)) -> () waits {
-    let (take port, clock) = take job
+fn corpus_net(take job: (Served[NetOp], Clock, Tasks, Net)) -> () waits {
+    let (take port, clock, tasks, link) = take job
     let network = std.sim.net.new(std.sim.net.Config(queue_bytes: 4096u64, fragment_bytes: 4096u64,
         latency_ns: 0u64))
     let mut plan = std.sim.world.plan(CORPUS_SEED)
-    let _ = std.sim.net.serve(network, mut plan, clock, take port)
+    let _ = std.sim.net.serve(tasks, link, network, mut plan, clock, take port)
 }
 
 fn corpus_install(mut db: store.Db) -> Result[Hd, store.Error] waits {
@@ -77,7 +77,7 @@ fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits, trace_sink: T
     let (take world, c) = std.sim.world.new(CORPUS_SEED, 0u64, CORPUS_WALL_MS)
     let r = provide.random(CORPUS_SEED)
     let (n, take port) = provide.net(bytes 65536u64)
-    let mut network = task.spawn(tasks, bytes 1048576u64, (take port, c), corpus_net)
+    let mut network = task.spawn(tasks, bytes 1048576u64, (take port, c, tasks, n), corpus_net)
     let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
         store.default_settings())))
     let handles = result.unwrap(corpus_install(mut db))

@@ -74,7 +74,9 @@ type ContractSimulationWorker: send {{
     port: Served[NetOp],
     clock: Clock,
     window: u64,
-    seed: u64
+    seed: u64,
+    tasks: Tasks,
+    network: Net
 }}
 
 fn contract_simulation_clock(take input: {module}.world.World) waits {{
@@ -83,10 +85,10 @@ fn contract_simulation_clock(take input: {module}.world.World) waits {{
 }}
 
 fn contract_simulation_network(take input: ContractSimulationWorker) waits {{
-    let ContractSimulationWorker(port: take port, clock: time, window: window, seed) = take input
+    let ContractSimulationWorker(port: take port, clock: time, window: window, seed, tasks, network) = take input
     let config = {module}.net.Config(queue_bytes: window, fragment_bytes: window, latency_ns: 0)
     let mut plan = {module}.world.plan(seed)
-    let _ = {module}.net.serve({module}.net.new(config), mut plan, time, take port)
+    let _ = {module}.net.serve(tasks, network, {module}.net.new(config), mut plan, time, take port)
 }}
 
 fn start_contract_simulation(tasks: Tasks, window: u64) -> (Net, Clock, Task[()], Task[()]) {{
@@ -98,7 +100,8 @@ fn start_seeded_simulation(tasks: Tasks, window: u64, seed: u64) -> (Net, Clock,
     let (network, port) = provide.net(bytes 65536)
     let driver = task.spawn(tasks, bytes 65536, take world, contract_simulation_clock)
     let server = task.spawn(tasks, bytes 4194304,
-        ContractSimulationWorker(port: take port, clock: time, window: window, seed), contract_simulation_network)
+        ContractSimulationWorker(port: take port, clock: time, window: window, seed, tasks,
+            network), contract_simulation_network)
     (network, time, take server, take driver)
 }}
 """

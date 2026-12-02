@@ -1259,6 +1259,8 @@ type RebindLink: send {
     port: Served[NetOp],
     clock: Clock,
     network: sim.net.Network,
+    tasks: Tasks,
+    root: Net,
 }
 
 fn rebind_clock(take input: sim.world.World) waits {
@@ -1267,9 +1269,9 @@ fn rebind_clock(take input: sim.world.World) waits {
 }
 
 fn rebind_link(take input: RebindLink) waits {
-    let RebindLink(port: take port, clock, network: take network) = take input
+    let RebindLink(port: take port, clock, network: take network, tasks, root) = take input
     let mut plan = sim.world.plan_from(sim.world.Script(tail_seed: 0, streams: list.new()), 0)
-    let _ = sim.net.serve(network, mut plan, clock, take port)
+    let _ = sim.net.serve(tasks, root, network, mut plan, clock, take port)
 }
 
 fn ips(a: Ip, b: Option[Ip]) -> List[Ip] {
@@ -1328,7 +1330,7 @@ fn public_fetch_rebinding(tasks: Tasks) -> bool waits {
     sim.net.resolve_as(mut network, "dark.test", ips(V4(8, 8, 4, 4), Some(loopback)))
     let driver = task.spawn(tasks, bytes 65536, take world, rebind_clock)
     let link = task.spawn(tasks, bytes 4194304, RebindLink(port: take port, clock: c,
-        network: take network), rebind_link)
+        network: take network, tasks, root), rebind_link)
     let first_site = site_peer(tasks, root, c, V4(8, 8, 8, 8), reply(200, "Connection: close\r\n",
         b"one"), false)
     let hop_site = site_peer(tasks, root, c, V4(9, 9, 9, 9), reply(302,

@@ -13,8 +13,8 @@ fn drive_clock(take world: sim.world.World) waits {
     sim.world.run(mut driver)
 }
 
-fn serve_coalesced_net(take job: (Served[NetOp], Clock)) waits {
-    let (take port, clock) = take job
+fn serve_coalesced_net(take job: (Served[NetOp], Clock, Tasks, Net)) waits {
+    let (take port, clock, tasks, network) = take job
     let config = sim.net.Config(queue_bytes: 1024, fragment_bytes: 1024, latency_ns: 0)
     // Maximum draws keep each send and receive whole.
     let mut draws: List[u64] = list.with_capacity(128)
@@ -22,7 +22,7 @@ fn serve_coalesced_net(take job: (Served[NetOp], Clock)) waits {
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take draws)
     let mut plan = sim.world.plan_from(sim.world.Script(tail_seed: 0, streams: take streams), 0)
-    let _ = sim.net.serve(sim.net.new(config), mut plan, clock, take port)
+    let _ = sim.net.serve(tasks, network, sim.net.new(config), mut plan, clock, take port)
 }
 
 fn coalesced_wire(tasks: Tasks, law: scoped[view] fn(Net, Clock, Tasks) -> bool waits) ->
@@ -30,7 +30,8 @@ fn coalesced_wire(tasks: Tasks, law: scoped[view] fn(Net, Clock, Tasks) -> bool 
     let (take world, clock) = sim.world.new(1, 0, 0)
     let (net, take port) = provide.net(bytes 65536)
     let driver = task.spawn(tasks, bytes 65536, take world, drive_clock)
-    let provider = task.spawn(tasks, bytes 4194304, (take port, clock), serve_coalesced_net)
+    let provider = task.spawn(tasks, bytes 4194304, (take port, clock, tasks, net),
+        serve_coalesced_net)
     let passed = law(net, clock, tasks)
     result.unwrap(task.join(take provider))
     result.unwrap(task.join(take driver))

@@ -181,8 +181,8 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
 // alone determines how many bytes the first write can transfer.
 const EVENT_PIPE: u64 = 4096u64
 
-fn event_law_net(take args: (Served[NetOp], Clock)) waits {
-    let (take port, time) = take args
+fn event_law_net(take args: (Served[NetOp], Clock, Tasks, Net)) waits {
+    let (take port, time, tasks, link) = take args
     let network = std.sim.net.new(std.sim.net.Config(queue_bytes: EVENT_PIPE,
         fragment_bytes: EVENT_PIPE, latency_ns: 0u64))
     let mut words: List[u64] = list.with_capacity(128u64)
@@ -191,7 +191,7 @@ fn event_law_net(take args: (Served[NetOp], Clock)) waits {
     list.push(mut streams, take words)
     let mut plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 0u64,
         streams: take streams), 0u64)
-    let _ = std.sim.net.serve(network, mut plan, time, take port)
+    let _ = std.sim.net.serve(tasks, link, network, mut plan, time, take port)
 }
 
 // The Front's end of one client connection whose pipe has `space` bytes free.
@@ -274,7 +274,7 @@ fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
     let (time, take control) = provide.clock(0u64, 0u64)
     let mut timer = take control
     let (link, take port) = provide.net(bytes 65536u64)
-    let network = task.spawn(tasks, bytes 4194304u64, (take port, time), event_law_net)
+    let network = task.spawn(tasks, bytes 4194304u64, (take port, time, tasks, link), event_law_net)
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     config.socket.max_frame = 65536u64
     let (take sink, take input, take _output, take _unread) = event_stream_pair(link, space)
@@ -553,7 +553,7 @@ fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
 fn latest_flood_closes_1008(tasks: Tasks) -> Result[(), String] waits {
     let (time, _control) = provide.clock(0u64, 0u64)
     let (link, take port) = provide.net(bytes 65536u64)
-    let network = task.spawn(tasks, bytes 4194304u64, (take port, time), event_law_net)
+    let network = task.spawn(tasks, bytes 4194304u64, (take port, time, tasks, link), event_law_net)
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     config.socket.max_frame = 65536u64
     let (take sink, take input, take _output, take _unread) = event_stream_pair(link, 0u64)

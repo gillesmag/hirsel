@@ -722,7 +722,9 @@ fn public_connect_preflight(root: Net, _clock: Clock, _tasks: Tasks) -> bool wai
 
 type OwnNetwork: send {
     port: Served[NetOp],
-    clock: Clock
+    clock: Clock,
+    tasks: Tasks,
+    network: Net
 }
 
 fn own_address_clock(take input: sim.world.World) waits {
@@ -732,13 +734,13 @@ fn own_address_clock(take input: sim.world.World) waits {
 
 // 192.31.196.1 (public class) is the simulated host's own address.
 fn own_address_network(take input: OwnNetwork) waits {
-    let OwnNetwork(port: take port, clock) = take input
+    let OwnNetwork(port: take port, clock, tasks, network: link) = take input
     let mut network = sim.net.new(sim.net.defaults())
     let mut own: List[Ip] = list.with_capacity(1)
     list.push(mut own, V4(192, 31, 196, 1))
     sim.net.local_as(mut network, take own)
     let mut plan = sim.world.plan(1)
-    let _ = sim.net.serve(network, mut plan, clock, take port)
+    let _ = sim.net.serve(tasks, link, network, mut plan, clock, take port)
 }
 
 fn own_address_phases(n: Net) -> bool waits {
@@ -766,8 +768,8 @@ fn own_address_denied(tasks: Tasks) -> bool waits {
     let (world, c) = sim.world.new(1, 0, 0)
     let (n, port) = provide.net(bytes 65536)
     let driver = task.spawn(tasks, bytes 65536, take world, own_address_clock)
-    let server = task.spawn(tasks, bytes 4194304, OwnNetwork(port: take port, clock: c),
-        own_address_network)
+    let server = task.spawn(tasks, bytes 4194304, OwnNetwork(port: take port, clock: c, tasks,
+        network: n), own_address_network)
     let passed = own_address_phases(n)
     result.unwrap(task.join(take server))
     result.unwrap(task.join(take driver))
@@ -819,8 +821,8 @@ fn drifting_clocks_diverge(tasks: Tasks) -> bool waits {
     let (_, fast) = sim.world.drifting(mut clocks, 0, 0, 100)
     let (_, slow) = sim.world.drifting(mut clocks, 0, 0, -100)
     let (n, port) = provide.net(bytes 65536)
-    let server = task.spawn(tasks, bytes 4194304, OwnNetwork(port: take port, clock: base),
-        own_address_network)
+    let server = task.spawn(tasks, bytes 4194304, OwnNetwork(port: take port, clock: base, tasks,
+        network: n), own_address_network)
     let driver = task.spawn(tasks, bytes 65536, Drive(clocks: take clocks, tasks), drive_clocks)
     let at = Addr(ip: V4(10, 0, 0, 1), port: 80)
     let (listener, _) = result.unwrap(host.listen(n, at, 4))
@@ -839,12 +841,12 @@ fn drifting_clocks_diverge(tasks: Tasks) -> bool waits {
 
 // Connections from 10.0.0.1 (A) to 10.0.0.2 (B); every send moves 64 bytes.
 fn one_way_network(take input: OwnNetwork) waits {
-    let OwnNetwork(port: take port, clock) = take input
+    let OwnNetwork(port: take port, clock, tasks, network: link) = take input
     let mut network = sim.net.new(sim.net.Config(queue_bytes: 64, fragment_bytes: 64,
         latency_ns: 0))
     sim.net.set_source(mut network, V4(10, 0, 0, 1))
     let mut plan = sim.world.plan(1)
-    let _ = sim.net.serve(network, mut plan, clock, take port)
+    let _ = sim.net.serve(tasks, link, network, mut plan, clock, take port)
 }
 
 fn applied(r: Result[(), NetError]) -> bool {
@@ -878,8 +880,8 @@ fn one_way_cut_heals_at_its_time(tasks: Tasks) -> bool waits {
     let (world, c) = sim.world.new(1, 0, 0)
     let (n, port) = provide.net(bytes 65536)
     let driver = task.spawn(tasks, bytes 65536, take world, own_address_clock)
-    let server = task.spawn(tasks, bytes 4194304, OwnNetwork(port: take port, clock: c),
-        one_way_network)
+    let server = task.spawn(tasks, bytes 4194304, OwnNetwork(port: take port, clock: c, tasks,
+        network: n), one_way_network)
     let a = V4(10, 0, 0, 1)
     let b = V4(10, 0, 0, 2)
     let at = Addr(ip: b, port: 80)
@@ -918,4 +920,77 @@ fn one_way_cut_heals_at_its_time(tasks: Tasks) -> bool waits {
     result.unwrap(task.join(take server))
     result.unwrap(task.join(take driver))
     cut && reverse && stalled && refused && healed_send && delivered && reconnected && healed
+}
+
+fn delayed_network(take input: OwnNetwork) waits {
+    let OwnNetwork(port: take port, clock, tasks, network: link) = take input
+    let mut network = sim.net.new(sim.net.Config(queue_bytes: 64, fragment_bytes: 64,
+        latency_ns: 1000))
+    sim.net.set_source(mut network, V4(10, 0, 0, 1))
+    let mut plan = sim.world.plan(1)
+    let _ = sim.net.serve(tasks, link, network, mut plan, clock, take port)
+}
+
+type TimedRecv: send {
+    reader: ReadHalf,
+    clock: Clock
+}
+
+fn recv_with_time(take input: TimedRecv) -> Option[(u64, u8)] waits {
+    let TimedRecv(reader: take rx, clock) = take input
+    let mut r = take rx
+    let mut buf: Bytes = list.with_capacity(1)
+    match host.recv_bounded(mut r, mut buf, 1, Never) {
+        Ok(1) => Some((host.mono_ns(clock), buf[0])),
+        _ => None,
+    }
+}
+
+fn send_one_byte(take tx: WriteHalf) -> Option[u64] waits {
+    let mut w = take tx
+    sent(host.send_pair(mut w, b"a", b"", Never))
+}
+
+// S13-F1: a 1000 ns delayed send on connection A must not freeze connection B.
+// A sends at t = 0 (arrives at 1000); B connects, accepts, and sends at t = 10
+// (connect finishes at 10 < 1000, B's byte arrives at 1010 < 2000).
+// expect: run delayed_send_does_not_block_other_connections(tasks) = true
+fn delayed_send_does_not_block_other_connections(tasks: Tasks) -> bool waits {
+    let (world, c) = sim.world.new(1, 0, 0)
+    let (n, port) = provide.net(bytes 65536)
+    let driver = task.spawn(tasks, bytes 65536, take world, own_address_clock)
+    let server = task.spawn(tasks, bytes 4194304, OwnNetwork(port: take port, clock: c, tasks,
+        network: n), delayed_network)
+    let at = Addr(ip: V4(10, 0, 0, 2), port: 80)
+    let (take made, _) = result.unwrap(host.listen(n, at, 4))
+    let mut listener = take made
+    let (a_rx, a_tx) = net.split(result.unwrap(host.connect(n, at, Never)))
+    let (a_peer, _) = result.unwrap(host.accept(mut listener, Never))
+    let (a_in, a_peer_tx) = net.split(take a_peer)
+    let _ = take a_rx
+    let _ = take a_peer_tx
+    let a_reader = task.spawn(tasks, bytes 65536, TimedRecv(reader: take a_in, clock: c),
+        recv_with_time)
+    let a_sender = task.spawn(tasks, bytes 65536, take a_tx, send_one_byte)
+    host.sleep_until(c, 10)
+    let b_client = result.unwrap(host.connect(n, at, Never))
+    let (b_peer, _) = result.unwrap(host.accept(mut listener, Never))
+    let b_connected_at = host.mono_ns(c)
+    let (b_rx, b_tx) = net.split(take b_client)
+    let (b_in, b_peer_tx) = net.split(take b_peer)
+    let _ = take b_rx
+    let _ = take b_peer_tx
+    let mut b_out = take b_tx
+    let b_reader = task.spawn(tasks, bytes 65536, TimedRecv(reader: take b_in, clock: c),
+        recv_with_time)
+    let b_sent = sent(host.send_pair(mut b_out, b"b", b"", Never))
+    let a_sent = result.unwrap(task.join(take a_sender))
+    let a_got = result.unwrap(task.join(take a_reader))
+    let b_got = result.unwrap(task.join(take b_reader))
+    let _ = take b_out
+    let _ = take listener
+    result.unwrap(task.join(take server))
+    result.unwrap(task.join(take driver))
+    a_sent == Some(1) && b_sent == Some(1) && b_connected_at == 10 && a_got == Some((1000, b'a')) &&
+        b_got == Some((1010, b'b'))
 }

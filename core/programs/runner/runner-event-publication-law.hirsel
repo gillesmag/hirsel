@@ -385,9 +385,10 @@ type WitnessRows: codec {
 }
 
 fn witness_network(take job: SseLawProvider) waits {
-    let SseLawProvider(port: take port, clock) = take job
+    let SseLawProvider(port: take port, clock, tasks, network) = take job
     let mut plan = std.sim.world.plan(3791u64)
-    let _ = std.sim.net.serve(std.sim.net.new(std.sim.net.defaults()), mut plan, clock, take port)
+    let _ = std.sim.net.serve(tasks, network, std.sim.net.new(std.sim.net.defaults()), mut plan,
+        clock, take port)
 }
 
 // Retain the retry directive and any heartbeat bytes preceding this event.
@@ -416,7 +417,7 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     let driving = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
     let (n, server_port) = provide.net(bytes 65536u64)
     let serving_net = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take server_port,
-        clock: c), witness_network)
+        clock: c, tasks, network: n), witness_network)
     let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
         store.default_settings())))
     let place = code.describe(witness_place)

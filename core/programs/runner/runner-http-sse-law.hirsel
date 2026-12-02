@@ -780,7 +780,9 @@ fn test_l9p(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
 
 type SseLawProvider: send {
     port: Served[NetOp],
-    clock: Clock
+    clock: Clock,
+    tasks: Tasks,
+    network: Net
 }
 
 fn sse_law_sim_clock(take w: std.sim.world.World) waits {
@@ -789,7 +791,7 @@ fn sse_law_sim_clock(take w: std.sim.world.World) waits {
 }
 
 fn sse_law_sim_net(take job: SseLawProvider) waits {
-    let SseLawProvider(port: take port, clock) = take job
+    let SseLawProvider(port: take port, clock, tasks, network) = take job
     let config = std.sim.net.Config(queue_bytes: 24u64, fragment_bytes: 24u64, latency_ns: 0u64)
     let mut draws: List[u64] = list.with_capacity(512u64)
     list.fill(mut draws, 512u64, 18446744073709551615u64)
@@ -797,15 +799,15 @@ fn sse_law_sim_net(take job: SseLawProvider) waits {
     list.push(mut streams, take draws)
     let script = std.sim.world.Script(tail_seed: 0u64, streams: take streams)
     let mut plan = std.sim.world.plan_from(script, 0u64)
-    let _ = std.sim.net.serve(std.sim.net.new(config), mut plan, clock, take port)
+    let _ = std.sim.net.serve(tasks, network, std.sim.net.new(config), mut plan, clock, take port)
 }
 
 fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let (take world, c) = std.sim.world.new(1u64, 0u64, 0u64)
     let (n, take port) = provide.net(bytes 65536u64)
     let clock_task = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
-    let net_task = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take port, clock: c),
-        sse_law_sim_net)
+    let net_task = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take port, clock: c,
+        tasks, network: n), sse_law_sim_net)
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
     let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, random, tasks,
         65536u64)
@@ -858,8 +860,8 @@ fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     let (take world, c) = std.sim.world.new(1u64, 0u64, 0u64)
     let (n, take port) = provide.net(bytes 65536u64)
     let clock_task = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
-    let net_task = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take port, clock: c),
-        sse_law_sim_net)
+    let net_task = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take port, clock: c,
+        tasks, network: n), sse_law_sim_net)
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
     let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, random, tasks,
         65536u64)

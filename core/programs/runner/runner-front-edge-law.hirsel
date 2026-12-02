@@ -100,11 +100,12 @@ fn edge_law_sim_net(tasks: Tasks, clock: Clock, queue_bytes: u64, budget: u64) -
     std.sim.net.accept_tls(mut net_spec)
     let (n, take served) = provide.net(bytes 1048576u64)
     let plan = std.sim.world.plan(30087u64)
-    let driver = task.spawn(tasks, bytes budget, (take net_spec, plan, clock, take served), fn(
-        take job: (std.sim.net.Network, std.sim.world.Plan, Clock, Served[NetOp])) -> u64 waits {
-        let (take spec, p0, c, take port) = take job
+    let driver = task.spawn(tasks, bytes budget, (take net_spec, plan, clock, take served, tasks,
+        n), fn(take job: (std.sim.net.Network, std.sim.world.Plan, Clock, Served[NetOp], Tasks,
+        Net)) -> u64 waits {
+        let (take spec, p0, c, take port, t, link) = take job
         let mut p = p0
-        std.sim.net.serve(spec, mut p, c, take port)
+        std.sim.net.serve(t, link, spec, mut p, c, take port)
     })
     (n, take driver)
 }

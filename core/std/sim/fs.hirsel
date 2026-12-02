@@ -833,9 +833,33 @@ fn remove(mut fs: Fs, dir: u64, p: String, tree: bool, modified: i64, mut s: Ser
     let mut v = sim.fs_disk.revised(current(fs.nodes[base]), fs.sequence + 1, modified)
     let _ = map.remove(mut v.names, leaf)
     list.reserve(mut fs.nodes[base].history, 1)
+    // A tree removal also empties every directory it removes, as part of the
+    // same operation, so a handle still open on one of them finds nothing and
+    // a crash keeps or drops the whole removal as one change.
+    let mut emptied: List[u64] = list.new()
+    if tree {
+        list.push(mut emptied, node)
+        let mut i = 0u64
+        while i < list.len(emptied) {
+            for (_, child) in current(fs.nodes[emptied[i]]).names {
+                if fs.nodes[child].directory {
+                    list.push(mut emptied, child)
+                }
+            }
+            list.reserve(mut fs.nodes[emptied[i]].history, 1)
+            i += 1
+        }
+    }
     if answer(mut s, take c, Done) {
         fs.sequence = v.sequence
         edit(mut fs, base, take v)
+        for id in emptied {
+            if map.len(current(fs.nodes[id]).names) != 0 {
+                let mut cleared = sim.fs_disk.revised(current(fs.nodes[id]), fs.sequence, modified)
+                cleared.names = map.new()
+                edit(mut fs, id, take cleared)
+            }
+        }
     }
 }
 

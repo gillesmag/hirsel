@@ -562,12 +562,12 @@ fn reclaim_law_table(mut declarations: store.Declare) -> Result[store.Table[u64,
     store.finish(mut declarations, take table)
 }
 
-fn reclaim_law_net(take job: (Served[NetOp], Clock)) -> () waits {
-    let (take port, clock) = take job
+fn reclaim_law_net(take job: (Served[NetOp], Clock, Tasks, Net)) -> () waits {
+    let (take port, clock, tasks, link) = take job
     let network = std.sim.net.new(std.sim.net.Config(queue_bytes: 4096u64, fragment_bytes: 4096u64,
         latency_ns: 0u64))
     let mut plan = std.sim.world.plan(3704u64)
-    let _ = std.sim.net.serve(network, mut plan, clock, take port)
+    let _ = std.sim.net.serve(tasks, link, network, mut plan, clock, take port)
 }
 
 type ReclaimLaw {
@@ -792,7 +792,8 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, http_law_key(entries.t.exported[0u64]))
     let (link, take port) = provide.net(bytes 65536u64)
-    let network = task.spawn(tasks, bytes 1048576u64, (take port, time), reclaim_law_net)
+    let network = task.spawn(tasks, bytes 1048576u64, (take port, time, tasks, link),
+        reclaim_law_net)
     let (take listener, address) = result.unwrap(host.listen(link, Addr(ip: RECLAIM_LAW_SERVER,
         port: 0u16), 2u16))
     let serving = task.spawn(tasks, bytes 12582912u64, ReclaimLawServe(intake: ProvidedBound(

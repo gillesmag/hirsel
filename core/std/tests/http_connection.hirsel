@@ -1605,18 +1605,13 @@ fn http_client_round_trip(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     passed
 }
 
-type ResponseNetwork: send {
-    port: Served[NetOp],
-    clock: Clock,
-}
-
 fn response_clock(take input: sim.world.World) waits {
     let mut world = take input
     sim.world.run(mut world)
 }
 
-fn response_network(take input: ResponseNetwork) waits {
-    let ResponseNetwork(port: take port, clock) = take input
+fn response_network(take input: (Served[NetOp], Clock, Tasks, Net)) waits {
+    let (take port, clock, tasks, network) = take input
     let config = sim.net.Config(queue_bytes: 32768, fragment_bytes: 32768, latency_ns: 0)
     // Maximum draws make every simulated send and receive take its full offer.
     let mut draws: List[u64] = list.with_capacity(128)
@@ -1625,7 +1620,7 @@ fn response_network(take input: ResponseNetwork) waits {
     list.push(mut streams, take draws)
     let script = sim.world.Script(tail_seed: 0, streams: take streams)
     let mut plan = sim.world.plan_from(script, 0)
-    let _ = sim.net.serve(sim.net.new(config), mut plan, clock, take port)
+    let _ = sim.net.serve(tasks, network, sim.net.new(config), mut plan, clock, take port)
 }
 
 fn read_response_train(n: Net, c: Clock) -> bool waits {
@@ -1690,8 +1685,7 @@ fn http_client_direct_response_body(tasks: Tasks) -> bool waits {
     let (world, c) = sim.world.new(1, 0, 0)
     let (n, port) = provide.net(bytes 65536)
     let driver = task.spawn(tasks, bytes 65536, take world, response_clock)
-    let server = task.spawn(tasks, bytes 4194304, ResponseNetwork(port: take port, clock: c),
-        response_network)
+    let server = task.spawn(tasks, bytes 4194304, (take port, c, tasks, n), response_network)
     let passed = read_response_train(n, c)
     result.unwrap(task.join(take server))
     result.unwrap(task.join(take driver))

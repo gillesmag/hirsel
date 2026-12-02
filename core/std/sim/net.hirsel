@@ -34,6 +34,8 @@ type Link: send {
 
 const LINK_PATH: String = "sim-net-link"
 
+const ALARM_PATH: String = "sim-net-alarm"
+
 type Listening {
     addr: Addr,
     backlog: u64,
@@ -48,9 +50,19 @@ type Endpoint {
     reset: bool
 }
 
+// `outgoing` holds the bytes this end sent and its peer has not read; the
+// first `landed` of them have arrived, the rest are in flight.
 type Pipe {
     info: Endpoint,
-    outgoing: Bytes
+    outgoing: Bytes,
+    landed: u64
+}
+
+// Bytes sent on pipe `pipe` that arrive at `at`.
+type Flight {
+    at: u64,
+    pipe: u64,
+    count: u64
 }
 
 type State {
@@ -64,12 +76,20 @@ type State {
     tls_hellos: Map[u64, (Bytes, Bytes)],
     tls_results: Map[u64, Result[Handshake, TlsFailure]],
     ready_waiters: Map[u64, Call[NetOp]],
-    accept_waiters: Map[u64, Call[NetOp]]
+    accept_waiters: Map[u64, Call[NetOp]],
+    // In arrival order: every send waits the same latency and the clock never
+    // goes back, so arrivals join at the back.
+    flight: Deque[Flight]
 }
 
 /// The link's one-way propagation time.
 pub fn latency_ns(n: Network) -> u64 {
     n.config.latency_ns
+}
+
+/// Whether any link interruption is configured on `n`.
+pub fn interrupted(n: Network) -> bool {
+    list.len(n.partitions) != 0
 }
 
 pub fn new(config: Config) -> Network {
@@ -234,7 +254,7 @@ fn listen(mut state: State, wanted: Addr, backlog: u16, mut s: Served[NetOp], ta
 
 fn pipe(peer: u64, addr: Addr, room: u64) -> Pipe {
     Pipe(info: Endpoint(peer: peer, addr: addr, read_closed: false, write_closed: false,
-        reset: false), outgoing: list.with_capacity(room))
+        reset: false), outgoing: list.with_capacity(room), landed: 0)
 }
 
 fn connect(n: Network, mut state: State, addr: Addr, public: bool, now: u64, mut s: Served[NetOp],
@@ -400,9 +420,9 @@ fn receive(n: Network, mut state: State, mut plan: sim.world.Plan, id: u64, room
     let Some(local) = endpoint(state, id) else {
         return reject(mut s, take c, Reset)
     }
-    let limit: u64 = match map.get(state.pipes, local.peer) {
-        Some(source) => order.min(n.config.fragment_bytes, order.min(room, list.len(
-            source.outgoing))),
+    let (limit, flying): (u64, bool) = match map.get(state.pipes, local.peer) {
+        Some(source) => (order.min(n.config.fragment_bytes, order.min(room, source.landed)),
+            list.len(source.outgoing) != source.landed),
         None => return reject(mut s, take c, Reset)
     }
     let remote = option.unwrap(endpoint(state, local.peer))
@@ -414,7 +434,7 @@ fn receive(n: Network, mut state: State, mut plan: sim.world.Plan, id: u64, room
         Some(Break) => return reject(mut s, take c, Reset),
         None => ()
     }
-    if limit == 0 && room != 0 && !remote.write_closed {
+    if limit == 0 && room != 0 && (!remote.write_closed || flying) {
         return Some(take c)
     }
     let count = if limit == 0 {
@@ -429,6 +449,7 @@ fn receive(n: Network, mut state: State, mut plan: sim.world.Plan, id: u64, room
     if answer(mut s, take c, Count(count)) && count != 0 {
         let _ = map.update(mut state.pipes, local.peer, scoped fn(mut source: Pipe) {
             list.drop_prefix(mut source.outgoing, count)
+            source.landed -= count
         })
     }
     None
@@ -442,8 +463,8 @@ fn ready(n: Network, mut state: State, id: u64, now: u64, mut s: Served[NetOp], 
     let Some(local) = endpoint(state, id) else {
         return reject(mut s, take c, Reset)
     }
-    let queued: u64 = match map.get(state.pipes, local.peer) {
-        Some(source) => list.len(source.outgoing),
+    let (queued, flying): (u64, bool) = match map.get(state.pipes, local.peer) {
+        Some(source) => (source.landed, list.len(source.outgoing) != source.landed),
         None => return reject(mut s, take c, Reset)
     }
     let remote = option.unwrap(endpoint(state, local.peer))
@@ -458,7 +479,7 @@ fn ready(n: Network, mut state: State, id: u64, now: u64, mut s: Served[NetOp], 
         Some(Break) => return reject(mut s, take c, Reset),
         None => ()
     }
-    if queued == 0 && !remote.write_closed {
+    if queued == 0 && (!remote.write_closed || flying) {
         map.insert(mut state.ready_waiters, id, take c)
         return None
     }
@@ -466,9 +487,9 @@ fn ready(n: Network, mut state: State, id: u64, now: u64, mut s: Served[NetOp], 
     None
 }
 
-fn transmit(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock, id: u64,
-    prefix: u64, tail: u64, mut s: Served[NetOp], take c: Call[NetOp]) -> Option[Call[
-    NetOp]] waits {
+// A send is answered at once; its bytes arrive the link's latency later.
+fn transmit(n: Network, mut state: State, mut plan: sim.world.Plan, now: u64, id: u64, prefix: u64,
+    tail: u64, mut s: Served[NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] {
     let (local, queued): (Endpoint, u64) = match map.get(state.pipes, id) {
         Some(p) => (p.info, list.len(p.outgoing)),
         None => return reject(mut s, take c, Reset)
@@ -479,7 +500,7 @@ fn transmit(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock
     if remote.read_closed || remote.reset || local.reset {
         return reject(mut s, take c, Reset)
     }
-    match disrupted(n, local.addr.ip, remote.addr.ip, host.mono_ns(clock)) {
+    match disrupted(n, local.addr.ip, remote.addr.ip, now) {
         Some(Stall) => return Some(take c),
         Some(Break) => return reject(mut s, take c, Reset),
         None => ()
@@ -501,21 +522,42 @@ fn transmit(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock
         return reject(mut s, take c, Aborted)
     }
     let sent = 1 + sim.world.pick(mut plan, limit)
-    if n.config.latency_ns != 0 {
-        host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), n.config.latency_ns))
-        match disrupted(n, local.addr.ip, remote.addr.ip, host.mono_ns(clock)) {
-            Some(Stall) => return Some(take c),
-            Some(Break) => return reject(mut s, take c, Reset),
-            None => ()
-        }
-    }
+    let latency = n.config.latency_ns
     if answer(mut s, take c, Count(sent)) {
         let _ = map.update(mut state.pipes, id, scoped fn(mut dest: Pipe) {
             list.append(mut dest.outgoing, list.slice(data, 0, sent))
+            if latency == 0 {
+                dest.landed += sent
+            }
         })
-        wake_ready(n, mut state, local.peer, host.mono_ns(clock), mut s)
+        if latency == 0 {
+            wake_ready(n, mut state, local.peer, now, mut s)
+        } else {
+            deque.push_back(mut state.flight, Flight(at: int.saturating_add(now, latency), pipe: id,
+                count: sent))
+        }
     }
     None
+}
+
+// Lands every send whose arrival time has come and wakes its reader's readiness.
+fn land(n: Network, mut state: State, now: u64, mut s: Served[NetOp]) {
+    loop {
+        let due = match deque.front(state.flight) {
+            Some(next) => next.at <= now,
+            None => false
+        }
+        if !due {
+            break
+        }
+        let arrived = option.unwrap(deque.pop_front(mut state.flight))
+        let _ = map.update(mut state.pipes, arrived.pipe, scoped fn(mut p: Pipe) {
+            p.landed += arrived.count
+        })
+        if let Some(sender) = endpoint(state, arrived.pipe) {
+            wake_ready(n, mut state, sender.peer, now, mut s)
+        }
+    }
 }
 
 fn payload_name(c: Call[NetOp], field: u64, len: u64) -> Option[String] {
@@ -779,7 +821,7 @@ fn send_secret(n: Network, mut state: State, id: u64, now: u64, mut s: Served[Ne
 }
 
 fn attempt(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock, mut port: Served[
-    NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] waits {
+    NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] {
     match provide.net_op(c) {
         Connect(addr: addr, public: public) => connect(n, mut state, addr, public, host.mono_ns(
             clock), mut port, take c),
@@ -817,8 +859,8 @@ fn attempt(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock,
         Recv(socket: id, room: room, ..) => receive(n, mut state, mut plan, id, room, host.mono_ns(
             clock), mut port, take c),
         Ready(socket: id) => ready(n, mut state, id, host.mono_ns(clock), mut port, take c),
-        Send(socket: id, prefix: prefix, tail: tail) => transmit(n, mut state, mut plan, clock, id,
-            prefix, tail, mut port, take c),
+        Send(socket: id, prefix: prefix, tail: tail) => transmit(n, mut state, mut plan,
+            host.mono_ns(clock), id, prefix, tail, mut port, take c),
         Resolve(name: len, room: room) => {
             resolve(n, mut state.resolves, true, len, room, mut port, take c);
             None
@@ -871,21 +913,49 @@ fn same_waiter(old: NetOp, incoming: NetOp) -> bool {
     }
 }
 
+type Alarm: send {
+    network: Net,
+    clock: Clock,
+    at: u64
+}
+
+// Wakes the server at `at`, when sent bytes arrive.
+fn ring(take a: Alarm) waits {
+    host.sleep_until(a.clock, a.at)
+    let mut text = string.new()
+    string.push_u64(mut text, a.at)
+    let _ = host.connect_unix(a.network, text, ALARM_PATH, Never)
+}
+
 /// Serves a port until the run reaches quiescence with no pending timers.
-/// A clock driver must run alongside the link when latency is positive.
-pub fn serve(n: Network, mut plan: sim.world.Plan, clock: Clock, take served: Served[NetOp]) ->
-    u64 waits {
+/// `network` is the Net this port serves: when latency is positive, a timer
+/// task on `clock` dials it as bytes arrive, so a clock driver must run
+/// alongside. A send is answered at once and never holds up other calls.
+pub fn serve(tasks: Tasks, network: Net, n: Network, mut plan: sim.world.Plan, clock: Clock,
+    take served: Served[NetOp]) -> u64 waits {
     let mut net: Network = clone(n)
     let mut port = take served
     let ephemeral = sim.world.pick(mut plan, 64512)
     let mut state = State(next_id: 1, ephemeral: ephemeral, secret_sends: 0, resolves: map.new(),
         listeners: map.new(), pipes: map.new(), tls_hellos: map.new(), tls_results: map.new(),
-        ready_waiters: map.new(), accept_waiters: map.new())
+        ready_waiters: map.new(), accept_waiters: map.new(), flight: deque.new())
     let mut pending: Deque[Call[NetOp]] = deque.new()
-    while let Some(take incoming) = provide.next(mut port) {
+    let mut timers: Map[u64, Task[()]] = map.new()
+    loop {
+        if let Some(next) = deque.front(state.flight) {
+            let at = next.at
+            if !map.contains(timers, at) {
+                map.insert(mut timers, at, task.spawn(tasks, bytes 4096, Alarm(network, clock, at),
+                    ring))
+            }
+        }
+        let Some(take incoming) = provide.next(mut port) else {
+            break
+        }
+        land(net, mut state, host.mono_ns(clock), mut port)
         let op = provide.net_op(incoming)
         if let ConnectUnix(root, path) = op {
-            control(mut net, mut port, take incoming, root, path)
+            control(mut net, mut timers, mut port, take incoming, root, path)
             wake_all_ready(net, mut state, host.mono_ns(clock), mut port)
         } else {
             for _ in 0u64 .. deque.len(pending) {
@@ -994,13 +1064,23 @@ fn change(mut n: Network, text: String) -> bool {
     true
 }
 
-fn control(mut n: Network, mut port: Served[NetOp], take call: Call[NetOp], root: u64, path: u64) {
+fn control(mut n: Network, mut timers: Map[u64, Task[()]], mut port: Served[NetOp], take call: Call[
+    NetOp], root: u64, path: u64) waits {
     let c = take call
-    let applied = match (read_text(c, 0, root), read_text(c, 1, path)) {
-        (Some(text), Some(place)) => place == LINK_PATH && change(mut n, text),
-        _ => false,
+    let (Some(text), Some(place)) = (read_text(c, 0, root), read_text(c, 1, path)) else {
+        let _ = answer(mut port, take c, Failed(Denied))
+        return
     }
-    let error: NetError = if applied {
+    if place == ALARM_PATH {
+        let _ = answer(mut port, take c, Failed(Refused))
+        if let Ok(at) = int.parse_uint(text, 10) {
+            if let Some(take timer) = map.remove(mut timers, at) {
+                let _ = task.join(take timer)
+            }
+        }
+        return
+    }
+    let error: NetError = if place == LINK_PATH && change(mut n, text) {
         Refused
     } else {
         Denied

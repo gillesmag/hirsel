@@ -12,7 +12,9 @@ type Script: key + send =
 type Link: send {
     port: Served[NetOp],
     clock: Clock,
-    plan: std.sim.world.Plan
+    plan: std.sim.world.Plan,
+    tasks: Tasks,
+    network: Net
 }
 
 type Peer: send {
@@ -31,7 +33,7 @@ fn drive_clock(take input: std.sim.world.World) waits {
 }
 
 fn serve_link(take input: Link) waits {
-    let Link(port: take port, clock: clock, plan: take initial) = take input
+    let Link(port: take port, clock: clock, plan: take initial, tasks, network) = take input
     let mut plan = take initial
     // A five-byte frame header always spans fragments. The seed also varies
     // where sends and reads split the body and how much reaches the pipe.
@@ -42,7 +44,7 @@ fn serve_link(take input: Link) waits {
     std.sim.net.resolve_as(mut link, string.from(HOSTNAME), take addresses)
     std.sim.net.handshake_as(mut link, string.from(HOSTNAME), Ok(Handshake(protocol: Some(0),
         peer: (0, 0, 0, 0))))
-    let _ = std.sim.net.serve(link, mut plan, clock, take port)
+    let _ = std.sim.net.serve(tasks, network, link, mut plan, clock, take port)
 }
 
 fn send_all(mut writer: WriteHalf, data: Bytes) waits {
@@ -475,8 +477,8 @@ fn simulate(tasks: Tasks, seed: u64, script: Script, own_deadline: bool) waits {
     let plan = std.sim.world.detach(mut world)
     let timer = task.spawn(tasks, bytes 65536, take world, drive_clock)
     let (net, port) = provide.net(bytes 4096)
-    let link = task.spawn(tasks, bytes 4194304, Link(port: take port, clock: clock,
-        plan: take plan), serve_link)
+    let link = task.spawn(tasks, bytes 4194304, Link(port: take port, clock: clock, plan: take plan,
+        tasks, network: net), serve_link)
     let (listener, address) = result.unwrap(host.listen(net, std.net.localhost(0), 1))
     let server = task.spawn(tasks, bytes 262144, Peer(listener: take listener, script: script,
         own_deadline: own_deadline), peer)

@@ -471,7 +471,9 @@ fuzz and shrink counterexamples.
 type SimLink: send {
   port: Served[NetOp],
   clock: Clock,
-  plan: std.sim.world.Plan
+  plan: std.sim.world.Plan,
+  tasks: Tasks,
+  network: Net
 }
 
 fn drive_clock(take w: std.sim.world.World) waits {
@@ -480,11 +482,11 @@ fn drive_clock(take w: std.sim.world.World) waits {
 }
 
 fn serve_net(take link: SimLink) waits {
-  let SimLink(port: take port, clock: c, plan: take initial) = take link
+  let SimLink(port: take port, clock: c, plan: take initial, tasks, network) = take link
   let mut plan = take initial
   let cfg = std.sim.net.Config(queue_bytes: 64, fragment_bytes: 4, latency_ns: 1_000_000)
   let net_sim = std.sim.net.new(cfg)
-  let _ = std.sim.net.serve(net_sim, mut plan, c, take port)
+  let _ = std.sim.net.serve(tasks, network, net_sim, mut plan, c, take port)
 }
 
 fn send_all(mut wr: WriteHalf, data: Bytes) waits {
@@ -532,7 +534,7 @@ fn simulated_network_round_trip(tasks: Tasks, env: Env) -> Result[(), ()] waits 
   let (n, port) = provide.net(bytes 16384)
 
   let clock_task = task.spawn(tasks, bytes 65536, take world, drive_clock)
-  let net_task = task.spawn(tasks, bytes 262144, SimLink(port: take port, clock: c, plan: take plan), serve_net)
+  let net_task = task.spawn(tasks, bytes 262144, SimLink(port: take port, clock: c, plan: take plan, tasks, network: n), serve_net)
 
   let (listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 4))
   let peer = task.spawn(tasks, bytes 65536, take listener, echo_once)

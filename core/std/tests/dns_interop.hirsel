@@ -316,13 +316,16 @@ type TcpProvider: send {
     served: Served[NetOp],
     clock: Clock,
     plan: sim.world.Plan,
+    tasks: Tasks,
+    network: Net,
 }
 
 fn serve_tcp(take p: TcpProvider) waits {
-    let TcpProvider(served: take served, clock, plan: take source_plan) = take p
+    let TcpProvider(served: take served, clock, plan: take source_plan, tasks, network: link) =
+        take p
     let mut schedule = take source_plan
     let net = sim.net.new(sim.net.Config(queue_bytes: 4096, fragment_bytes: 512, latency_ns: 0))
-    let _ = sim.net.serve(net, mut schedule, clock, take served)
+    let _ = sim.net.serve(tasks, link, net, mut schedule, clock, take served)
 }
 
 fn drive_world(take initial: sim.world.World) waits {
@@ -387,7 +390,7 @@ fn coredns_truncated_txt_over_tcp_case(tasks: Tasks) -> Result[(), String] waits
     let timer = task.spawn(tasks, bytes 65536, take world, drive_world)
     let (network, take served) = provide.net(bytes 8192)
     let provider = task.spawn(tasks, bytes 4194304, TcpProvider(served: take served, clock: clock,
-        plan: take schedule), serve_tcp)
+        plan: take schedule, tasks, network), serve_tcp)
     let (take listener, addr) = result.unwrap(host.listen(network, RESOLVER, 1))
     let server = task.spawn(tasks, bytes 262144, take listener, tcp_peer)
     let mut reply: Bytes = list.with_capacity(65535)

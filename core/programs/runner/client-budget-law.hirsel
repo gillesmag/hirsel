@@ -148,11 +148,11 @@ fn budget_case(tasks: Tasks, c: Clock, net: Net, random: Random, route: BudgetRo
     }
 }
 
-fn budget_network(take job: (Served[NetOp], Clock)) waits {
-    let (take port, c) = take job
+fn budget_network(take job: (Served[NetOp], Clock, Tasks, Net)) waits {
+    let (take port, c, tasks, network) = take job
     let mut plan = std.sim.world.plan(3881u64)
     let config = std.sim.net.Config(queue_bytes: 8192u64, fragment_bytes: 8192u64, latency_ns: 0u64)
-    let _ = std.sim.net.serve(std.sim.net.new(config), mut plan, c, take port)
+    let _ = std.sim.net.serve(tasks, network, std.sim.net.new(config), mut plan, c, take port)
 }
 
 /// bug: adding a credential worker made the client spawn past its caller's allowance.
@@ -163,7 +163,7 @@ pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
     let (c, take hand) = provide.clock(0u64, 1000u64)
     let random = provide.random(3881u64)
     let (net, take port) = provide.net(bytes 65536u64)
-    let server = task.spawn(tasks, bytes 4194304u64, (take port, c), budget_network)
+    let server = task.spawn(tasks, bytes 4194304u64, (take port, c, tasks, net), budget_network)
     let source_cost = worker_cost(CredentialSource)
     if source_cost != WorkerBudget(tasks: 1u64, byte_count: option.unwrap(charge.task(bytes[()],
         CREDENTIAL_BYTES))) {

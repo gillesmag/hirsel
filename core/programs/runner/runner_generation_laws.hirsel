@@ -643,7 +643,8 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, http_law_key(placed_rows.t.exported[0u64]))
     let (link, take port) = provide.net(bytes 65536u64)
-    let network = task.spawn(tasks, bytes 1048576u64, (take port, time), reclaim_law_net)
+    let network = task.spawn(tasks, bytes 1048576u64, (take port, time, tasks, link),
+        reclaim_law_net)
     let (take listener, address) = result.unwrap(host.listen(link, Addr(ip: RECLAIM_LAW_SERVER,
         port: 0u16), 2u16))
     let (pool_to, pool_from): (Sender[SessionPool[WireSession[Clock]]], Receiver[SessionPool[

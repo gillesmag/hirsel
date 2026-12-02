@@ -562,13 +562,15 @@ type SimLink: send {
     clock: Clock,
     port: Served[NetOp],
     seed: u64,
+    tasks: Tasks,
+    network: Net,
 }
 
 fn serve_sim_link(take server: SimLink) waits {
-    let SimLink(clock: time, port: take port, seed) = take server
+    let SimLink(clock: time, port: take port, seed, tasks, network) = take server
     let config = sim.net.Config(queue_bytes: 2, fragment_bytes: 1, latency_ns: 10)
     let mut plan = sim.world.plan(seed)
-    let _ = sim.net.serve(sim.net.new(config), mut plan, time, take port)
+    let _ = sim.net.serve(tasks, network, sim.net.new(config), mut plan, time, take port)
 }
 
 type LateRead: send {
@@ -621,8 +623,8 @@ fn sim_read_withdrawal(tasks: Tasks, cancel: bool, seed: u64) -> bool waits {
     let (world, c) = sim.world.new(seed, 0, 0)
     let (network, port) = provide.net(bytes 4096)
     let driver = task.spawn(tasks, bytes 65536, take world, drive_sim_clock)
-    let server = task.spawn(tasks, bytes 65536, SimLink(clock: c, port: take port, seed),
-        serve_sim_link)
+    let server = task.spawn(tasks, bytes 65536, SimLink(clock: c, port: take port, seed, tasks,
+        network), serve_sim_link)
     let (listener, address) = result.unwrap(host.listen(network, net.localhost(0), 1))
     let mut l = take listener
     let client = result.unwrap(host.connect(network, address, Never))

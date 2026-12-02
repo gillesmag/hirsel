@@ -204,7 +204,7 @@ fn stream_seed(tasks: Tasks, seed: u64) waits {
     let timer = task.spawn(tasks, bytes 65536, take world, sim_clock)
     let (network, port) = provide.net(bytes 4096)
     let link = task.spawn(tasks, bytes 4194304, SimLink(port: take port, clock: clock,
-        plan: take plan), sim_link)
+        plan: take plan, tasks, network), sim_link)
     let (listener, address) = result.unwrap(host.listen(network, Addr(ip: LOOPBACK, port: 0), 1))
     let relay_task = task.spawn(tasks, bytes 8388608, StreamRelay(listener: take listener,
         local: address, seed: seed), stream_relay)
@@ -278,7 +278,9 @@ fn stream_seed(tasks: Tasks, seed: u64) waits {
 type SimLink: send {
     port: Served[NetOp],
     clock: Clock,
-    plan: std.sim.world.Plan
+    plan: std.sim.world.Plan,
+    tasks: Tasks,
+    network: Net
 }
 
 fn sim_clock(take input: std.sim.world.World) waits {
@@ -289,11 +291,11 @@ fn sim_clock(take input: std.sim.world.World) waits {
 /// Pipes of 64 bytes, at most 16 bytes per committed send or receive: every message is
 /// split, and a receive joins the end of one message to the start of the next.
 fn sim_link(take input: SimLink) waits {
-    let SimLink(port: take port, clock: clock, plan: take initial) = take input
+    let SimLink(port: take port, clock: clock, plan: take initial, tasks, network) = take input
     let mut plan = take initial
     let link = std.sim.net.new(std.sim.net.Config(queue_bytes: 64, fragment_bytes: 16,
         latency_ns: 0))
-    let _ = std.sim.net.serve(link, mut plan, clock, take port)
+    let _ = std.sim.net.serve(tasks, network, link, mut plan, clock, take port)
 }
 
 /// bug: a framer that frames ChannelData without its stream padding, takes the PROXY v2
