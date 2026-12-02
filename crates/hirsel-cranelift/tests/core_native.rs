@@ -6,6 +6,7 @@ include!("support/poison.rs");
 #[path = "support/providers.rs"]
 mod providers;
 include!("support/collection_cleanup.rs");
+include!("support/integer_simd.rs");
 #[test]
 fn map_placement_operations_match_fixed_key_vectors() {
     mod vectors {
@@ -69,7 +70,6 @@ fn native_allocator_refusals_are_reported_run_stops() {
         },
     );
 }
-
 #[test]
 fn compare_convert_sample_speed_matches_evaluator_through_c_abi() {
     let text = include_str!("../../hirsel-core-ir/samples/compare-convert.core");

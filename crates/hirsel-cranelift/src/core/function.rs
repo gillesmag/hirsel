@@ -64,6 +64,7 @@ pub(super) struct Function<'a, 'b, 'c> {
     record_dest: Option<Value>,
     /// By value: the constant an `Inst::Const` defines.
     pub constants: Vec<Option<u64>>,
+    pub put_lanes_scratch: Option<ir::StackSlot>,
     /// This function's core signature, for how its copies split.
     pub core_signature: &'c c::Signature,
     pub raise_blocks: Vec<PendingRaise>,
@@ -330,6 +331,7 @@ pub(super) fn emit(
         result_storage,
         record_dest,
         constants,
+        put_lanes_scratch: None,
         core_signature,
         raise_blocks: Vec::with_capacity(4),
         raise_lookup: Default::default(),

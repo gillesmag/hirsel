@@ -2,7 +2,7 @@ use super::float_simd::{reinterpret, ssa_type};
 use super::function::{Address, Function};
 use super::*;
 use cranelift_codegen::ir::{
-    MemFlagsData as MemFlags, StackSlotData, StackSlotKind, Value, condcodes::IntCC,
+    MemFlagsData as MemFlags, StackSlotData, StackSlotKind, Type, Value, condcodes::IntCC,
 };
 use hirsel_core_ids::native_import;
 
@@ -118,36 +118,6 @@ impl Function<'_, '_, '_> {
         }
     }
 
-    fn vector_slot(&mut self, shape: Vector) -> ir::StackSlot {
-        self.b.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot,
-            shape.size() as u32,
-            4,
-        ))
-    }
-
-    fn spill_vector(&mut self, v: ValueId) -> ir::StackSlot {
-        let Ty::Vector(shape) = self.body.values[v.index()] else {
-            unreachable!()
-        };
-        let slot = self.vector_slot(shape);
-        let low = self.vector_store_part(v, 0);
-        self.b.ins().stack_store(types::I64, low, slot, 0);
-        if shape.size() == 32 {
-            let high = self.vector_store_part(v, 1);
-            self.b.ins().stack_store(types::I64, high, slot, 16);
-        }
-        slot
-    }
-
-    fn fill_vector(&mut self, result: ValueId, slot: ir::StackSlot) {
-        let low = self.b.ins().stack_load(types::I64, types::I8X16, slot, 0);
-        self.set(result, low);
-        if two_halves(self.body.values[result.index()]) {
-            self.high[result.index()] = self.b.ins().stack_load(types::I64, types::I8X16, slot, 16);
-        }
-    }
-
     pub(super) fn simd(
         &mut self,
         result: ValueId,
@@ -174,11 +144,20 @@ impl Function<'_, '_, '_> {
             self.float_simd(result, op, first, second);
             return Ok(());
         }
+        let lane = Ty::Scalar(shape.lane());
+        let (signed, bits) = lane.int().unwrap();
+        let packet = match (op, bits) {
+            (MaddI16, _) | (_, 16) => types::I16X8,
+            (_, 8) => types::I8X16,
+            (_, 32) => types::I32X4,
+            (_, 64) => types::I64X2,
+            _ => unreachable!("integer packet lane"),
+        };
+        let wide = shape.size() == 32;
         match op {
             Cast => {
-                self.set(result, self.get(first));
-                if shape.size() == 32 {
-                    self.high[result.index()] = self.high[first.index()];
+                for part in 0..=usize::from(wide) {
+                    self.set_vector_part(result, part, self.vector_part(first, part));
                 }
                 return Ok(());
             }
@@ -186,17 +165,41 @@ impl Function<'_, '_, '_> {
                 self.swizzle(result, shape, first, second.unwrap());
                 return Ok(());
             }
-            MaddI16 | PackSaturating => {
-                self.narrowing(result, op, first, second.unwrap());
+            PackSaturating => {
+                self.pack_saturating(result, shape, first, second.unwrap());
+                return Ok(());
+            }
+            Any | Bitmask => {
+                let low = self.get(first);
+                let low = reinterpret(&mut self.b, packet, low);
+                let high = wide.then(|| self.vector_part(first, 1));
+                let high = high.map(|value| reinterpret(&mut self.b, packet, value));
+                let value = if op == Any {
+                    let low = self.b.ins().vany_true(low);
+                    if let Some(high) = high {
+                        let high = self.b.ins().vany_true(high);
+                        self.b.ins().bor(low, high)
+                    } else {
+                        low
+                    }
+                } else {
+                    let low = self.b.ins().vhigh_bits(types::I32, low);
+                    let low = self.b.ins().uextend(types::I64, low);
+                    if let Some(high) = high {
+                        let high = self.b.ins().vhigh_bits(types::I32, high);
+                        let high = self.b.ins().uextend(types::I64, high);
+                        let high = self.b.ins().ishl_imm(high, i64::from(128 / bits));
+                        self.b.ins().bor(low, high)
+                    } else {
+                        low
+                    }
+                };
+                self.set(result, value);
                 return Ok(());
             }
             _ => {}
         }
 
-        let lane = Ty::Scalar(shape.lane());
-        let lane_ty = ty(lane);
-        let width = shape.lane().size() as i32;
-        let (signed, bits) = lane.int().unwrap();
         let count = if matches!(op, Shl | Shr) {
             let count = self.get(second.unwrap());
             let invalid =
@@ -208,168 +211,198 @@ impl Function<'_, '_, '_> {
         } else {
             None
         };
-        let a = (op != Splat).then(|| self.spill_vector(first));
-        let b = second
-            .filter(|_| count.is_none())
-            .map(|v| self.spill_vector(v));
-        let output = (!matches!(op, Any | Bitmask)).then(|| self.vector_slot(shape));
-        let reduce_ty = ty(result_ty);
-        let mut reduction = if output.is_none() {
-            Some(self.b.ins().iconst(reduce_ty, 0))
-        } else {
-            None
-        };
-        for i in 0..shape.lanes() as i32 {
-            let offset = i * width;
-            let a = match a {
-                Some(slot) => self.b.ins().stack_load(types::I64, lane_ty, slot, offset),
-                None => self.get(first),
-            };
-            let b = b.map(|slot| self.b.ins().stack_load(types::I64, lane_ty, slot, offset));
-            let value = match op {
-                Splat => a,
-                WrappingAdd => self.b.ins().iadd(a, b.unwrap()),
-                WrappingSub => self.b.ins().isub(a, b.unwrap()),
-                WrappingMul => self.b.ins().imul(a, b.unwrap()),
-                MulhiI16 => {
-                    let a = self.b.ins().sextend(types::I32, a);
-                    let b = self.b.ins().sextend(types::I32, b.unwrap());
-                    let product = self.b.ins().imul(a, b);
-                    let high = self.b.ins().sshr_imm(product, 16);
-                    self.b.ins().ireduce(types::I16, high)
-                }
-                SaturatingAdd | SaturatingSub => {
-                    let arith = if op == SaturatingAdd {
-                        ArithOp::Add
-                    } else {
-                        ArithOp::Sub
-                    };
-                    self.arith(arith, ArithMode::Saturating, lane, a, b.unwrap())
-                        .0
-                }
-                Eq | Lt => {
-                    let compare = if op == Eq {
-                        CompareOp::Eq
-                    } else {
-                        CompareOp::Lt
-                    };
-                    let condition = self.compare(compare, lane, a, b.unwrap());
-                    let all = self.b.ins().iconst(lane_ty, -1);
-                    let zero = self.b.ins().iconst(lane_ty, 0);
-                    self.b.ins().select(condition, all, zero)
-                }
-                BitAnd => self.b.ins().band(a, b.unwrap()),
-                BitOr => self.b.ins().bor(a, b.unwrap()),
-                BitXor => self.b.ins().bxor(a, b.unwrap()),
-                BitNot => self.b.ins().bnot(a),
-                Shl => self.b.ins().ishl(a, count.unwrap()),
-                Shr if signed => self.b.ins().sshr(a, count.unwrap()),
-                Shr => self.b.ins().ushr(a, count.unwrap()),
-                Any => self.b.ins().icmp_imm_s(IntCC::NotEqual, a, 0),
-                Bitmask => {
-                    let top = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, a, 0);
-                    let bit = self.b.ins().iconst(types::I64, 1_i64 << i);
-                    let zero = self.b.ins().iconst(types::I64, 0);
-                    self.b.ins().select(top, bit, zero)
-                }
-                _ => unreachable!(),
-            };
-            if let Some(output) = output {
-                self.b.ins().stack_store(types::I64, value, output, offset);
+        for part in 0..=usize::from(wide) {
+            let value = if op == Splat {
+                let lane = self.get(first);
+                self.b.ins().splat(packet, lane)
             } else {
-                reduction = Some(self.b.ins().bor(reduction.unwrap(), value));
-            }
-        }
-        if let Some(output) = output {
-            self.fill_vector(result, output);
-        } else {
-            self.set(result, reduction.unwrap());
+                let input = self.vector_part(first, part);
+                let a = reinterpret(&mut self.b, packet, input);
+                let b = second.filter(|_| count.is_none()).map(|value| {
+                    let input = self.vector_part(value, part);
+                    reinterpret(&mut self.b, packet, input)
+                });
+                match op {
+                    WrappingAdd => self.b.ins().iadd(a, b.unwrap()),
+                    WrappingSub => self.b.ins().isub(a, b.unwrap()),
+                    WrappingMul => self.multiply_packet(packet, a, b.unwrap()),
+                    SaturatingAdd | SaturatingSub => {
+                        self.saturating_packet(a, b.unwrap(), bits, signed, op == SaturatingAdd)
+                    }
+                    Eq => self.b.ins().icmp(IntCC::Equal, a, b.unwrap()),
+                    Lt => {
+                        let condition = if signed {
+                            IntCC::SignedLessThan
+                        } else {
+                            IntCC::UnsignedLessThan
+                        };
+                        self.b.ins().icmp(condition, a, b.unwrap())
+                    }
+                    BitAnd => self.b.ins().band(a, b.unwrap()),
+                    BitOr => self.b.ins().bor(a, b.unwrap()),
+                    BitXor => self.b.ins().bxor(a, b.unwrap()),
+                    BitNot => self.b.ins().bnot(a),
+                    Shl => self.b.ins().ishl(a, count.unwrap()),
+                    Shr if signed => self.b.ins().sshr(a, count.unwrap()),
+                    Shr => self.b.ins().ushr(a, count.unwrap()),
+                    MaddI16 | MulhiI16 => self.signed_word_product(a, b.unwrap(), op),
+                    _ => unreachable!(),
+                }
+            };
+            let value = reinterpret(&mut self.b, types::I8X16, value);
+            self.set_vector_part(result, part, value);
         }
         Ok(())
     }
 
-    /// `simd.madd_i16` and `simd.pack_saturating`, whose result lanes differ
-    /// from their operands' lanes: one result lane at a time from the spilled
-    /// operands.
-    fn narrowing(&mut self, result: ValueId, op: SimdOp, first: ValueId, second: ValueId) {
-        let (Ty::Vector(from), Ty::Vector(to)) = (
-            self.body.values[first.index()],
-            self.body.values[result.index()],
-        ) else {
+    fn multiply_packet(&mut self, packet: Type, a: Value, b: Value) -> Value {
+        match packet {
+            types::I8X16 => {
+                let a_low = self.b.ins().uwiden_low(a);
+                let b_low = self.b.ins().uwiden_low(b);
+                let low = self.b.ins().imul(a_low, b_low);
+                let a_high = self.b.ins().uwiden_high(a);
+                let b_high = self.b.ins().uwiden_high(b);
+                let high = self.b.ins().imul(a_high, b_high);
+                let byte = self.b.ins().iconst(types::I16, 255);
+                let bytes = self.b.ins().splat(types::I16X8, byte);
+                let low = self.b.ins().band(low, bytes);
+                let high = self.b.ins().band(high, bytes);
+                self.b.ins().unarrow(low, high)
+            }
+            types::I64X2 => {
+                // Both targets have scalar 64-bit products. AArch64 has no
+                // two-lane 64-bit integer multiply.
+                let a0 = self.b.ins().extractlane(a, 0);
+                let a1 = self.b.ins().extractlane(a, 1);
+                let b0 = self.b.ins().extractlane(b, 0);
+                let b1 = self.b.ins().extractlane(b, 1);
+                let low = self.b.ins().imul(a0, b0);
+                let high = self.b.ins().imul(a1, b1);
+                let value = self.b.ins().splat(packet, low);
+                self.b.ins().insertlane(value, high, 1)
+            }
+            _ => self.b.ins().imul(a, b),
+        }
+    }
+
+    fn saturating_packet(
+        &mut self,
+        a: Value,
+        b: Value,
+        bits: u32,
+        signed: bool,
+        add: bool,
+    ) -> Value {
+        if bits <= 16 {
+            return match (signed, add) {
+                (true, true) => self.b.ins().sadd_sat(a, b),
+                (true, false) => self.b.ins().ssub_sat(a, b),
+                (false, true) => self.b.ins().uadd_sat(a, b),
+                (false, false) => self.b.ins().usub_sat(a, b),
+            };
+        }
+        // x86 has no saturating 32- or 64-bit packed add/subtract. Detect the
+        // carry, borrow, or signed overflow using a mask in the same lanes.
+        let sum = if add {
+            self.b.ins().iadd(a, b)
+        } else {
+            self.b.ins().isub(a, b)
+        };
+        if !signed {
+            return if add {
+                let carry = self.b.ins().icmp(IntCC::UnsignedLessThan, sum, a);
+                self.b.ins().bor(sum, carry)
+            } else {
+                let borrow = self.b.ins().icmp(IntCC::UnsignedLessThan, a, b);
+                let keep = self.b.ins().bnot(borrow);
+                self.b.ins().band(sum, keep)
+            };
+        }
+        let sign_bit = i64::from(bits - 1);
+        let different = self.b.ins().bxor(a, b);
+        let possible = if add {
+            self.b.ins().bnot(different)
+        } else {
+            different
+        };
+        let changed = self.b.ins().bxor(a, sum);
+        let overflow = self.b.ins().band(possible, changed);
+        let overflow = self.b.ins().sshr_imm(overflow, sign_bit);
+        let sign = self.b.ins().sshr_imm(a, sign_bit);
+        let packet = self.b.func.dfg.value_type(a);
+        let max = self
+            .b
+            .ins()
+            .iconst(packet.lane_type(), ((1u64 << sign_bit) - 1) as i64);
+        let max = self.b.ins().splat(packet, max);
+        let limit = self.b.ins().bxor(max, sign);
+        self.b.ins().bitselect(overflow, limit, sum)
+    }
+
+    fn signed_word_product(&mut self, a: Value, b: Value, op: SimdOp) -> Value {
+        let a_low = self.b.ins().swiden_low(a);
+        let b_low = self.b.ins().swiden_low(b);
+        let low = self.b.ins().imul(a_low, b_low);
+        let a_high = self.b.ins().swiden_high(a);
+        let b_high = self.b.ins().swiden_high(b);
+        let high = self.b.ins().imul(a_high, b_high);
+        if op == SimdOp::MaddI16 {
+            self.b.ins().iadd_pairwise(low, high)
+        } else {
+            let low = self.b.ins().sshr_imm(low, 16);
+            let high = self.b.ins().sshr_imm(high, 16);
+            self.b.ins().snarrow(low, high)
+        }
+    }
+
+    fn pack_saturating(&mut self, result: ValueId, shape: Vector, first: ValueId, second: ValueId) {
+        let Ty::Vector(from) = self.body.values[first.index()] else {
             unreachable!()
         };
-        let in_ty = ty(Ty::Scalar(from.lane()));
-        let out_ty = ty(Ty::Scalar(to.lane()));
-        let in_width = from.lane().size() as i32;
-        let out_width = to.lane().size() as i32;
-        let a = self.spill_vector(first);
-        let b = self.spill_vector(second);
-        let output = self.vector_slot(to);
-        for i in 0..to.lanes() as i32 {
-            let value = if op == SimdOp::MaddI16 {
-                let mut sum = None;
-                for k in [2 * i, 2 * i + 1] {
-                    let x = self.b.ins().stack_load(types::I64, in_ty, a, k * in_width);
-                    let y = self.b.ins().stack_load(types::I64, in_ty, b, k * in_width);
-                    let x = self.b.ins().sextend(types::I32, x);
-                    let y = self.b.ins().sextend(types::I32, y);
-                    let product = self.b.ins().imul(x, y);
-                    sum = Some(match sum {
-                        Some(sum) => self.b.ins().iadd(sum, product),
-                        None => product,
-                    });
-                }
-                sum.unwrap()
+        let input = match from.lane() {
+            Scalar::I16 => types::I16X8,
+            Scalar::I32 => types::I32X4,
+            _ => unreachable!(),
+        };
+        let wide = shape.size() == 32;
+        for part in 0..=usize::from(wide) {
+            let (low, high) = if wide {
+                let value = [first, second][part];
+                (self.vector_part(value, 0), self.vector_part(value, 1))
             } else {
-                let half = from.lanes() as i32;
-                let (slot, k) = if i < half { (a, i) } else { (b, i - half) };
-                let wide = self
-                    .b
-                    .ins()
-                    .stack_load(types::I64, in_ty, slot, k * in_width);
-                let (min, max) = match to.lane() {
-                    Scalar::I8 => (i64::from(i8::MIN), i64::from(i8::MAX)),
-                    Scalar::U8 => (0, i64::from(u8::MAX)),
-                    Scalar::I16 => (i64::from(i16::MIN), i64::from(i16::MAX)),
-                    Scalar::U16 => (0, i64::from(u16::MAX)),
-                    _ => unreachable!("a pack narrows to 8 or 16 bits"),
-                };
-                let min = self.b.ins().iconst(in_ty, min);
-                let max = self.b.ins().iconst(in_ty, max);
-                let low = self.b.ins().smax(wide, min);
-                let clamped = self.b.ins().smin(low, max);
-                self.b.ins().ireduce(out_ty, clamped)
+                (self.get(first), self.get(second))
             };
-            self.b
-                .ins()
-                .stack_store(types::I64, value, output, i * out_width);
+            let low = reinterpret(&mut self.b, input, low);
+            let high = reinterpret(&mut self.b, input, high);
+            let packed = match shape.lane() {
+                Scalar::I8 | Scalar::I16 => self.b.ins().snarrow(low, high),
+                Scalar::U8 | Scalar::U16 => self.b.ins().unarrow(low, high),
+                _ => unreachable!(),
+            };
+            let packed = reinterpret(&mut self.b, types::I8X16, packed);
+            self.set_vector_part(result, part, packed);
         }
-        self.fill_vector(result, output);
     }
 
     fn swizzle(&mut self, result: ValueId, shape: Vector, table: ValueId, indices: ValueId) {
-        let Ty::Vector(table_shape) = self.body.values[table.index()] else {
-            unreachable!()
-        };
-        let table = self.spill_vector(table);
-        let indices = self.spill_vector(indices);
-        let output = self.vector_slot(shape);
-        let base = self.b.ins().stack_addr(types::I64, table, 0);
-        let zero = self.b.ins().iconst(types::I8, 0);
-        for i in 0..shape.lanes() as i32 {
-            let index = self.b.ins().stack_load(types::I64, types::I8, indices, i);
-            let valid =
-                self.b
-                    .ins()
-                    .icmp_imm_u(IntCC::UnsignedLessThan, index, table_shape.lanes() as i64);
-            let safe = self.b.ins().select(valid, index, zero);
-            let offset = self.b.ins().uextend(types::I64, safe);
-            let addr = self.b.ins().iadd(base, offset);
-            let lane = self.b.ins().load(types::I8, MemFlags::new(), addr, 0);
-            let lane = self.b.ins().select(valid, lane, zero);
-            self.b.ins().stack_store(types::I64, lane, output, i);
+        let table_low = self.get(table);
+        let table_high =
+            two_halves(self.body.values[table.index()]).then(|| self.vector_part(table, 1));
+        for part in 0..=usize::from(shape.size() == 32) {
+            let index = self.vector_part(indices, part);
+            let low = self.b.ins().swizzle(table_low, index);
+            let value = if let Some(table_high) = table_high {
+                let offset = self.b.ins().iconst(types::I8, 16);
+                let offset = self.b.ins().splat(types::I8X16, offset);
+                let index = self.b.ins().isub(index, offset);
+                let high = self.b.ins().swizzle(table_high, index);
+                self.b.ins().bor(low, high)
+            } else {
+                low
+            };
+            self.set_vector_part(result, part, value);
         }
-        self.fill_vector(result, output);
     }
 
     pub(super) fn put_lanes(
@@ -378,23 +411,58 @@ impl Function<'_, '_, '_> {
         vector: ValueId,
         count: ValueId,
     ) -> Result<()> {
+        let Ty::Vector(shape) = self.body.values[vector.index()] else {
+            unreachable!()
+        };
+        if let Some(n) = self.constants[count.index()] {
+            if n == 0 {
+                return Ok(());
+            }
+            let to = self.addr(to);
+            if n == shape.size() {
+                self.store_vector(vector, to.into());
+                return Ok(());
+            }
+            return self.put_lanes_prefix(to, vector, self.get(count));
+        }
+
         let count = self.get(count);
         let nonzero = self.b.ins().icmp_imm_s(IntCC::NotEqual, count, 0);
         let write = self.b.create_block();
+        let full = self.b.create_block();
+        let prefix = self.b.create_block();
         let done = self.b.create_block();
         self.b.ins().brif(nonzero, write, &[], done, &[]);
         self.b.switch_to_block(write);
         let to = self.addr(to);
-        let from = self.spill_vector(vector);
-        let from = self.b.ins().stack_addr(types::I64, from, 0);
+        let entire =
+            self.b
+                .ins()
+                .icmp_imm_u(IntCC::Equal, count, i64::try_from(shape.size()).unwrap());
+        self.b.ins().brif(entire, full, &[], prefix, &[]);
+        self.b.switch_to_block(full);
+        self.store_vector(vector, to.into());
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(prefix);
+        self.put_lanes_prefix(to, vector, count)?;
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+        Ok(())
+    }
+
+    fn put_lanes_prefix(&mut self, to: Value, vector: ValueId, count: Value) -> Result<()> {
+        let slot = *self.put_lanes_scratch.get_or_insert_with(|| {
+            self.b
+                .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 32, 4))
+        });
+        let from = self.b.ins().stack_addr(types::I64, slot, 0);
+        self.store_vector(vector, from.into());
         self.c_call(
             native_import::memcpy,
             &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
             &[Ty::Ptr],
             &[to, from, count],
         )?;
-        self.b.ins().jump(done, &[]);
-        self.b.switch_to_block(done);
         Ok(())
     }
 }
