@@ -291,6 +291,7 @@ def python_gates(out, call, Raw, reads, root):
         ("test-check-file-lengths", "tools/test_check_file_lengths.py"),
         ("test-check-boundaries", "tools/test_check_boundaries.py"),
         ("test-pkg-nginx", "tools/tests/pkg_nginx.py"),
+        ("test-pkg-qualify", "deploy/pkg/test_qualify.py"),
         ("test-ignored-tests", "tools/tests/ignored_tests.py"),
         ("test-vopr-failure-groups", "core/tools/test_vopr_failure_groups.py"),
         ("test-vopr-nightly-receipt", "core/tools/test_vopr_nightly_receipt.py"),
