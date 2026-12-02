@@ -40,7 +40,7 @@ fn note(events: Sender[String], operation: String, id: String) waits {
 
 fn dns_event(take job: SteeringCa) waits {
     let mut records: List[AddressRecord] = list.new()
-    for (id, kind, ip) in[("one4", "A", "203.0.113.9"), ("one6", "AAAA", "2001:db8::9"), ("two4",
+    for (id, kind, ip) in [("one4", "A", "203.0.113.9"), ("one6", "AAAA", "2001:db8::9"), ("two4",
         "A", "203.0.113.10"), ("two6", "AAAA", "2001:db8::10")] {
         list.push(mut records, AddressRecord(id: string.from(id), kind: string.from(kind),
             ip: string.from(ip), present: false))
@@ -136,12 +136,12 @@ fn fleet_drain_withdraws_dns_first(network: Net, clock: Clock, random: Random, t
     let intents: store.Table[u64, bool] = clone(cl.dns_intents)
     let (to, from): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
     let (events, seen): (Sender[String], Receiver[String]) = channel.new(4u64)
-    let worker = task.spawn(tasks, bytes 1048576u64, SteeringCa(from: take from,
-        events: take events), dns_event)
+    let worker = task.spawn(tasks, bytes 1048576u64,
+        SteeringCa(from: take from, events: take events), dns_event)
     let token = result.unwrap(secret.seal(b"law-token", "redact(64)"))
-    let provider = certs.DnsProvider(api: Cloudflare(dns_cloudflare.Provider(
-        zone_id: "023e105f4ecef8ad9ca31a8372d0c353", address_zone: Some("example.org"),
-        token: take token, ttl: 60u32)), carrier: take to, clock: clock)
+    let api: certs.DnsApi = Cloudflare(dns_cloudflare.Provider(
+        zone_id: "023e105f4ecef8ad9ca31a8372d0c353", token: take token, ttl: 60u32))
+    let provider = result.unwrap(certs.address_provider(take api, "example.org", take to, clock))
     let mut one: List[Ip] = list.new()
     let mut two: List[Ip] = list.new()
     list.push(mut one, V4(203, 0, 113, 9))
@@ -151,8 +151,8 @@ fn fleet_drain_withdraws_dns_first(network: Net, clock: Clock, random: Random, t
     let mut hosts: List[steering.Edge] = list.new()
     list.push(mut hosts, steering.Edge(node: 1u64, addresses: take one))
     list.push(mut hosts, steering.Edge(node: 2u64, addresses: take two))
-    cl.control.dns = Some(result.unwrap(steering.attach(cl.db, take intents, "edge.example.org",
-        take provider, take hosts)))
+    cl.control.dns = Some(result.unwrap(
+        steering.attach(cl.db, take intents, "edge.example.org", take provider, take hosts)))
     let ready = host.mono_ns(clock)
     loop {
         if let Some(mut configured) = cl.control.dns {

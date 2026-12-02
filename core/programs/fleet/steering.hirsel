@@ -18,7 +18,7 @@ pub type Edge: send {
 
 pub type State {
     name: String,
-    provider: certs.DnsProvider,
+    provider: certs.AddressDnsProvider,
     edges: List[Edge],
     intents: store.Table[u64, bool],
     pending: Map[u64, bool],
@@ -34,7 +34,8 @@ pub fn declare(mut d: store.Declare) -> Result[store.Table[u64, bool], store.Err
 }
 
 pub fn attach(db: store.Db, take intents: store.Table[u64, bool], take name: String,
-    take provider: certs.DnsProvider, take edges: List[Edge]) -> Result[State, store.Error] waits {
+    take provider: certs.AddressDnsProvider, take edges: List[Edge]) -> Result[State,
+    store.Error] waits {
     let reader = store.reader(db, 1048576u64)?
     let snap = store.snapshot(db)
     let mut scan = store.scan(reader, snap, intents, Unbounded, Unbounded)?
@@ -98,7 +99,7 @@ fn remember(mut s: State, mut db: store.Db, node: u64, pending: bool) -> bool wa
 
 fn steer(mut s: State, i: u64, publish: bool) -> bool waits {
     let node = s.edges[i].node
-    let clock = s.provider.clock
+    let clock = certs.address_clock(s.provider)
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 3500u64))
     for ip in s.edges[i].addresses {
         if let Error(take error) = certs.set_address(s.provider, s.name, ip, publish, until) {

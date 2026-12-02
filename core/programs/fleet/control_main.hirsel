@@ -188,7 +188,8 @@ fn run_dns(take lane: DnsLane) waits {
 
 type DnsSteering {
     name: String,
-    api: certs.DnsApi,
+    provider: certs.AddressDnsProvider,
+    inbox: Receiver[certs.DnsExchange],
     edges: List[steering.Edge],
 }
 
@@ -217,7 +218,7 @@ fn edge_addresses(rows: List[runner.FleetDnsEdge]) -> Option[List[steering.Edge]
     Some(take edges)
 }
 
-fn dns_steering(encoded: String) -> Option[DnsSteering] {
+fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] {
     let mut raw: Bytes = list.new()
     if !std.hex.decode(mut raw, string.as_bytes(encoded)) {
         return None
@@ -228,20 +229,25 @@ fn dns_steering(encoded: String) -> Option[DnsSteering] {
     }
     let runner.FleetDnsGrant(zone: take zone, provider: take grant, edges: take rows) = take config
     let runner.DnsGrantSpec(label, name: take name, provider: take provider) = take grant
-    let (Ok(_), Ok(_)) = (std.dns.name(zone), std.dns.name(name)) else {
+    let Ok(_) = std.dns.name(name) else {
         return None
     }
     let edges = edge_addresses(rows)?
     let held = runner.dns_right(runner.secret_rights(), label)?
     let api: certs.DnsApi = match take provider {
-        Cloudflare(take zone_id) => Cloudflare(dns_cloudflare.Provider(zone_id: take zone_id,
-            address_zone: Some(take zone), token: take held, ttl: 60u32)),
+        Cloudflare(take zone_id) => Cloudflare(
+            dns_cloudflare.Provider(zone_id: take zone_id, token: take held, ttl: 60u32)),
         Route53(take hosted_zone, take access_key_id) => Route53(dns_route53.Provider(
-            hosted_zone: take hosted_zone, address_zone: Some(take zone),
+            hosted_zone: take hosted_zone,
             credentials: std.cred.from_secret(take access_key_id, take held, ""), ttl: 60u32,
             poll_ms: 200u64)),
     }
-    Some(DnsSteering(name: take name, api: take api, edges: take edges))
+    let (send, inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
+    let Ok(take scoped_provider) = certs.address_provider(take api, zone, take send, clock) else {
+        return None
+    }
+    Some(DnsSteering(name: take name, provider: take scoped_provider, inbox: take inbox,
+        edges: take edges))
 }
 
 pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, err: Stderr,
@@ -255,7 +261,7 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     }
     let mut dns: Option[DnsSteering] = None
     if let Some(encoded) = args.get(argv, 1u64) {
-        let Some(take configured) = dns_steering(encoded) else {
+        let Some(take configured) = dns_steering(encoded, c) else {
             return Error(refuse(err, "control", "invalid STATE/identity/dns.hcfg steering", 64u8))
         }
         dns = Some(take configured)
@@ -346,10 +352,8 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         },
     }
     let _dns = if let Some(take dns_start) = take dns {
-        let DnsSteering(name: take name, api: take api, edges: take edges) = take dns_start
-        let (send, inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
-            1u64)
-        let provider = certs.DnsProvider(api: take api, carrier: take send, clock: c)
+        let DnsSteering(name: take name, provider: take provider, inbox: take inbox,
+            edges: take edges) = take dns_start
         let Ok(take configured) = steering.attach(db, take intents, take name, take provider,
             take edges) else {
             return Error(refuse(err, "control", "cannot read Fleet DNS withdrawal intents", 74u8))

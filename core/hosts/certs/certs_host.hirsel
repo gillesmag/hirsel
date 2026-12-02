@@ -100,15 +100,15 @@ fn grants_of(take specs: List[runner.DnsGrantSpec], rights: List[runner.SecretRi
             continue
         }
         let api: certs.DnsApi = match take provider {
-            Cloudflare(take zone_id) => Cloudflare(dns_cloudflare.Provider(zone_id: take zone_id,
-                address_zone: None, token: take held, ttl: TTL)),
+            Cloudflare(take zone_id) => Cloudflare(
+                dns_cloudflare.Provider(zone_id: take zone_id, token: take held, ttl: TTL)),
             Route53(take hosted_zone, take access_key_id) => Route53(dns_route53.Provider(
-                hosted_zone: take hosted_zone, address_zone: None,
+                hosted_zone: take hosted_zone,
                 credentials: std.cred.from_secret(take access_key_id, take held, ""), ttl: TTL,
                 poll_ms: POLL_MS)),
         }
-        list.push(mut grants, certs.DnsGrant(entry: take name,
-            provider: certs.DnsProvider(api: take api, carrier: channel.sender(carrier), clock)))
+        list.push(mut grants,
+            certs.txt_grant(name, certs.txt_provider(take api, channel.sender(carrier), clock)))
     }
     take grants
 }
