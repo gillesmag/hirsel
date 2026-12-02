@@ -8,6 +8,7 @@ oracles are OpenSSL's s_client, the address the kernel gave its socket, RFC 8737
 acmeIdentifier layout and RFC 8555 §8.1's key authorisation, never Hirsel's decoder.
 """
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -41,7 +42,7 @@ TOKEN = 'evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA'
 AUTHORIZATION = TOKEN + '.NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs'
 
 
-def build(compiler, runtime, work):
+def build(compiler, runtime, work, only=None):
     built = {}
     net = ['Net=Listen 127.0.0.1/32 0-65535', 'Net=Connect 127.0.0.1/32 0-65535']
     host_net = (
@@ -58,6 +59,8 @@ def build(compiler, runtime, work):
         ('host', ['Clock', 'Random', 'Tasks', host_net], ['/proc/self/cwd/catalog'], '1073741824'),
     ]
     for entry, grants, dirs, root_limit in specs:
+        if only is not None and entry != only:
+            continue
         command = [str(compiler), 'build', str(ROOT / 'core/programs/wire'), '--libraries', str(ROOT / 'core'),
                    '--source-core', '--store', str(work / 'store'),
                    '--entry', 'hirsel.ai/wire@1/edge/' + entry, '--backend', 'cranelift', '--runtime', str(runtime),
@@ -210,6 +213,132 @@ def stream_routes_table(rows):
 def send_routes_order(control, serial, table):
     body = struct.pack('<BQ', 4, serial) + table
     control.sendall(struct.pack('<I', len(body)) + body)
+
+
+def http_default_routes_table(rows):
+    """Value-codec EdgeFeedHttp rows with a single unrestricted fallback policy."""
+    out = bytearray(struct.pack('<I', len(rows)))
+    for name, group in rows:
+        name, group = name.encode(), group.encode()
+        out.extend(struct.pack('<II', 1, len(name)) + name)
+        out.extend(struct.pack('<II', 0, len(group)) + group)
+        out.extend(struct.pack('<IIIBIIIIIIB', 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0))
+    return bytes(out)
+
+
+def wildcard_default_group(host_bin, work):
+    """Exercise the production ingress on plain HTTP, with separate Place streams."""
+    def frame(sock, body):
+        sock.sendall(struct.pack('<I', len(body)) + body)
+
+    def receive(sock):
+        def exact(size):
+            data = bytearray()
+            while len(data) < size:
+                part = sock.recv(size - len(data))
+                assert part, 'ingress closed its stream'
+                data.extend(part)
+            return bytes(data)
+
+        size, = struct.unpack('<I', exact(4))
+        return exact(size)
+
+    def attach(key, transfer, sockets):
+        place, front = socket.socketpair()
+        with front:
+            socket.send_fds(rights, [b'\x01\x01' + nonce + struct.pack('<Q', transfer)], [front.fileno()])
+        sockets.enter_context(place)
+        place.settimeout(5)
+        frame(place, struct.pack('<II', 0, 0))  # Routes([])
+        frame(control, struct.pack('<BQQQ', 1, transfer, 1, 4) + key)
+        assert receive(control) == struct.pack('<BQ', 1, transfer)
+        return place
+
+    def request(name, target):
+        client = socket.create_connection(http.getsockname(), timeout=5)
+        client.sendall(f'GET {target} HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n'.encode())
+        return client
+
+    def respond(client, place, path, body):
+        ready, _, _ = select.select([client, control, place], [], [], 5)
+        assert ready == [place], f'{path} did not reach its Place stream'
+        opening = receive(place)
+        tag, session, peer = struct.unpack_from('<IQI', opening)
+        assert tag == 0 and peer == 0, opening
+        method_len, = struct.unpack_from('<I', opening, 22)
+        target_len, = struct.unpack_from('<I', opening, 26 + method_len)
+        assert opening[26:26 + method_len] == b'GET', opening
+        assert opening[30 + method_len:30 + method_len + target_len] == path, opening
+        reply = (
+            b'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n' % len(body)
+            + body
+        )
+        frame(place, struct.pack('<IIQQI', 3, 1, session, len(reply), len(reply)) + reply)
+        assert receive(place) == struct.pack('<IQQ', 5, session, len(reply))
+        frame(place, struct.pack('<IQH', 4, session, 0))
+        with client.makefile('rb') as source:
+            assert source.read() == reply
+
+    with contextlib.ExitStack() as sockets:
+        rights, child_rights = map(sockets.enter_context, socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM))
+        control, child_control = map(sockets.enter_context, socket.socketpair())
+        rights.settimeout(5)
+        control.settimeout(5)
+        http = sockets.enter_context(socket.socket())
+        http.bind(('127.0.0.1', 0))
+        http.listen(8)
+        state = work / 'wildcard-ingress'
+        (state / 'catalog').mkdir(parents=True)
+        fds = (child_rights.fileno(), child_control.fileno(), http.fileno())
+        # Exec the ingress with the launcher's fixed descriptor slots and the same PID.
+        exec_ingress = """
+import fcntl, os, sys
+fds = [fcntl.fcntl(int(fd), fcntl.F_DUPFD_CLOEXEC, 10) for fd in sys.argv[2:]]
+for source, target in zip(fds, (3, 4, 6)):
+    os.dup2(source, target)
+os.environ['HIRSEL_INGRESS'] = f'{os.getppid()}:3:4:6'
+os.execv(sys.argv[1], [sys.argv[1], 'ingress'])
+"""
+        proc = subprocess.Popen(
+            [sys.executable, '-c', exec_ingress, str(host_bin), *map(str, fds)], cwd=state, pass_fds=fds,
+        )
+        sockets.callback(stop_process, proc)
+        child_rights.close()
+        child_control.close()
+        nonce = b'\x23' * 16
+        challenge = struct.pack('<I', proc.pid) + nonce
+        rights.send(b'\x01\x02' + challenge)
+        assert rights.recv(64) == b'\x01\x03' + challenge
+        proc.args[0] = str(host_bin)  # The bootstrap has exec'd the ingress.
+        room = attach(b'room', 1, sockets)
+        send_routes_order(control, 1, http_default_routes_table([
+            ('*.w.test', 'default'),
+            ('x.w.test', 'exact'),
+        ]))
+        with request('a.w.test', '/place/room/path?q=1') as client:
+            # A registration still crossing the directory queue may prompt a seek for room.
+            ready, _, _ = select.select([control, room, client], [], [], 5)
+            if control in ready:
+                assert receive(control) == struct.pack('<BQ', 5, 0) + b'room'
+                frame(control, struct.pack('<BQ', 3, 3) + b'room')
+            respond(client, room, b'/path?q=1', b'room')
+
+        with request('a.w.test', '/') as client:
+            assert receive(control) == struct.pack('<BQ', 5, 0) + b'default'
+            frame(control, struct.pack('<BQ', 3, 3) + b'default')
+            default = attach(b'default', 2, sockets)
+            respond(client, default, b'/', b'default')
+        with request('x.w.test', '/') as client:
+            assert receive(control) == struct.pack('<BQ', 5, 0) + b'exact'
+            frame(control, struct.pack('<BQ', 3, 3) + b'exact')
+            exact = attach(b'exact', 3, sockets)
+            respond(client, exact, b'/', b'exact')
+        for name in ('w.test', 'a.b.w.test', '*.w.test'):
+            with request(name, '/') as client:
+                with client.makefile('rb') as source:
+                    assert source.readline().startswith(b'HTTP/1.1 421 ')
+        assert not select.select([control, room, default, exact], [], [], 0)[0]
+    print('PASS wildcard_default_group', flush=True)
 
 
 def edge_feed_serial_and_gate(host_bin, lines, stream_port, work):
@@ -548,7 +677,14 @@ def main():
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, required=True)
     parser.add_argument('--toolchain', type=Path, help='installed hirsel binary for launcher assembly')
+    parser.add_argument('--only', choices=['wildcard_default_group'])
     args = parser.parse_args()
+    if args.only:
+        with tempfile.TemporaryDirectory(prefix='ingress-front-') as scratch:
+            work = Path(scratch)
+            host = build(args.compiler.resolve(), args.runtime.resolve(), work, only='host')['host']
+            wildcard_default_group(host, work)
+        return 0
     if os.environ.get('HIRSEL_WIRE_DOCKER_NETWORK') is None:
         return in_docker_loopback(ANCHOR)
     with tempfile.TemporaryDirectory(prefix='ingress-front-') as scratch:
@@ -573,6 +709,7 @@ def main():
             edge_feed_serial_and_gate(built['host'], lines, stream_port, work)
         finally:
             stop_process(listener)
+        wildcard_default_group(built['host'], work)
         hirsel = (args.toolchain.resolve() if args.toolchain else compiler)
         if (hirsel.parent / 'hirsel-core-toolchain.json').is_file():
             edge_feed_follows_catalog(hirsel, built['host'], work)

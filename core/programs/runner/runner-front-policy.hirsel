@@ -110,8 +110,8 @@ fn compile_edge_policy(p: EdgePolicy) -> Option[CompiledEdgePolicy] {
     }
     let mut fields: Map[String, ()] = map.new()
     for f in p.headers {
-        if !edge_field_allowed(string.as_bytes(f.name)) || !std.http1.valid_field(string.as_bytes(
-            f.name), string.as_bytes(f.value)) || map.contains(fields, f.name) {
+        if !edge_field_allowed(string.as_bytes(f.name)) || !std.http1.valid_field(
+            string.as_bytes(f.name), string.as_bytes(f.value)) || map.contains(fields, f.name) {
             return None
         }
         map.insert(mut fields, clone(f.name), ())
@@ -126,6 +126,7 @@ type EdgeBinding: send {
     routes: Arc[List[EdgeRoute]],
     sni: Option[String],
     owner: Bytes,
+    attached: bool,
 }
 
 fn edge_authority(raw: Bytes, head: std.http1.Head) -> Result[String, u16] {
@@ -161,6 +162,9 @@ fn edge_prefix_matches(prefix: Bytes, path: Bytes) -> bool {
 // Choose the hostname first. A wildcard fallback cannot serve an unmatched path on an exact host.
 fn edge_policy_route(routes: List[EdgeRoute], host_name: String, path: Bytes) -> Result[(u64, u64),
     u16] {
+    if std.string.starts_with(host_name, "*") {
+        return Error(421u16)
+    }
     let mut rank = 0u8
     let mut width = 0u64
     let mut selected: Option[(u64, u64)] = None
@@ -205,12 +209,16 @@ fn edge_policy_route(routes: List[EdgeRoute], host_name: String, path: Bytes) ->
     }
 }
 
-fn lease_binding(lease: Option[EdgeLease]) -> Option[EdgeBinding] {
+fn lease_binding(lease: Option[EdgeLease], attached: bool) -> Option[EdgeBinding] {
     if let Some(l) = lease {
-        return Some(EdgeBinding(routes: arc.share(l.binding.routes), sni: clone(l.binding.sni),
-            owner: clone(l.binding.owner)))
+        return Some(edge_binding(l, attached))
     }
     None
+}
+
+fn edge_binding(lease: EdgeLease, attached: bool) -> EdgeBinding {
+    EdgeBinding(routes: arc.share(lease.binding.routes), sni: clone(lease.binding.sni),
+        owner: clone(lease.binding.owner), attached)
 }
 
 type EdgeResponsePolicy: send {
@@ -219,7 +227,7 @@ type EdgeResponsePolicy: send {
     strip_cookie: bool,
 }
 
-type EdgeTarget: send = EdgeDirectoryPath | EdgeOwn | EdgePlace(Bytes)
+type EdgeTarget: send = EdgeDirectoryPath(Option[Bytes]) | EdgeOwn | EdgePlace(Bytes)
 
 type EdgeRequestPolicy: send {
     peer: Addr,
@@ -304,12 +312,18 @@ fn edge_request_policy(binding: EdgeBinding, raw: Bytes, head: std.http1.Head, p
     }
     let now = host.mono_ns(clock)
     let guard = edge_request_slot(routing, key, p, source.ip, now)?
-    let target: EdgeTarget = if binding.owner != key {
-        EdgePlace(clone(key))
-    } else if none(p.prefix) {
-        EdgeDirectoryPath
-    } else {
+    let attached = binding.attached && binding.owner == key
+    let target: EdgeTarget = if none(p.prefix) {
+        let destination: Option[Bytes] = if attached {
+            None
+        } else {
+            Some(clone(key))
+        }
+        EdgeDirectoryPath(take destination)
+    } else if attached {
         EdgeOwn
+    } else {
+        EdgePlace(clone(key))
     }
     let until: Until = match p.body_timeout_ms {
         Some(ms) => At(clock, std.clock.deadline_after_ms(now, ms)),
@@ -563,7 +577,13 @@ fn edge_response_headers(mut raw: Bytes, mut head: std.http1.Head, policy: EdgeR
 fn edge_front_target(policy: Option[EdgeRequestPolicy], uri: Bytes) -> FrontTarget {
     match policy {
         Some(p) => match p.target {
-            EdgeDirectoryPath => place_target(uri),
+            EdgeDirectoryPath(default) => match place_target(uri) {
+                OwnTarget => match default {
+                    Some(group) => PlaceTarget(clone(group), 0u64),
+                    None => OwnTarget,
+                },
+                take target => take target,
+            },
             EdgeOwn => OwnTarget,
             EdgePlace(group) => PlaceTarget(clone(group), 0u64),
         },

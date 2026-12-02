@@ -15,7 +15,7 @@ fn refuse_front_registrations(mut r: Rig, name: String) waits {
     let http: operator.Forward = Http(runner.edge_default_routes())
     let stream: operator.Forward = Stream
     let turn: operator.Forward = Turn(3600u32)
-    let forwards =[http, stream, turn]
+    let forwards = [http, stream, turn]
     for forward in forwards {
         let mut other = registration("other", "/other")
         other.listen = "127.0.0.1:8443"
@@ -52,12 +52,12 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     refuse_front_registrations(mut r, "audio.example")
     r.req = take d
     let mut genesis_events: List[launcher.Event] = list.new()
-    list.push(mut genesis_events, Admitted(r.a, image_two(), summary_of(1u64, 0u64,
-        launcher.no_grants()), ""))
+    list.push(mut genesis_events,
+        Admitted(r.a, image_two(), summary_of(1u64, 0u64, launcher.no_grants()), ""))
     feed(mut r, take genesis_events)
     assembled_new(mut r)
-    let web = group_with_front("web", "127.0.0.1:8080", front_with("web.example", Http(
-        runner.edge_default_routes())))
+    let web = group_with_front("web", "127.0.0.1:8080",
+        front_with("web.example", Http(runner.edge_default_routes())))
     let web_requests = must(add_group(mut r.h, web), "H1: valid HTTP group refused")
     pump(mut r, take web_requests)
     refuse_front_registrations(mut r, "web.example")
@@ -88,24 +88,48 @@ fn front_catalog_accepts_distinct_paths(c: Clock, rnd: Random) -> Result[(), ()]
     upload_policy.body_max = Some(65536u64)
     let mut paths: List[runner.EdgePolicy] = list.new()
     list.push(mut paths, take upload_policy)
-    let submit = group_with_front("submit", "127.0.0.1:8082", front_with("WEB.example", Http(clone(
-        paths))))
+    let submit = group_with_front("submit", "127.0.0.1:8082",
+        front_with("WEB.example", Http(clone(paths))))
     let reqs2 = must(add_group(mut r.h, submit), "distinct path registration")
     pump(mut r, take reqs2)
     let active_table = edge_routes_bytes(r.h)
-    let dup = group_with_front("duplicate", "127.0.0.1:8083", front_with("web.example", Http(clone(
-        paths))))
+    let dup = group_with_front("duplicate", "127.0.0.1:8083",
+        front_with("web.example", Http(clone(paths))))
     let Error(FrontConfig(NameTaken(_))) = add_group(mut r.h, dup) else {
         fail("repeated path admitted")
     }
     paths[0u64].body_timeout_ms = Some(0u64)
-    let bad = group_with_front("invalid", "127.0.0.1:8084", front_with("other.example", Http(
-        take paths)))
+    let bad = group_with_front("invalid", "127.0.0.1:8084",
+        front_with("other.example", Http(take paths)))
     let Error(FrontConfig(InvalidPolicy)) = add_group(mut r.h, bad) else {
         fail("invalid timeout admitted")
     }
     expect(!is_none(active_table) && active_table == edge_routes_bytes(r.h),
         "rejected edit changed the published table")
+    Ok(())
+}
+
+@test
+fn wildcard_front_names(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut wild = registration("wild", "/wild")
+    wild.listen = "127.0.0.1:8081"
+    wild.front = Some(front_with("*.W.Test", Http(runner.edge_default_routes())))
+    let _ = register_as(mut r, request_id(1u64), take wild)
+    expect(bind_then_admit(r, "wild"), "wildcard HTTP registration did not bind")
+    refuse_front_registrations(mut r, "*.w.test")
+    let exact = group_with_front("exact", "127.0.0.1:8082",
+        front_with("x.w.test", Http(runner.edge_default_routes())))
+    let reqs = must(add_group(mut r.h, exact), "exact name covered by a wildcard was refused")
+    pump(mut r, take reqs)
+    for name in ["*", "*.", "*.*.test", "x.*.test", "*.-w.test", "*.127.0.0.1", "*.w.test."] {
+        let bad = group_with_front("bad", "127.0.0.1:8083",
+            front_with(name, Http(runner.edge_default_routes())))
+        let Error(FrontConfig(InvalidName(reported))) = add_group(mut r.h, bad) else {
+            fail("malformed wildcard registered")
+        }
+        expect(reported == name, "wildcard refusal named the wrong name")
+    }
     Ok(())
 }
 
@@ -135,15 +159,15 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(list.len(decoded_initial) == 0u64, "A8a: initial edge routes table was not empty")
     // Unkeyed Http group name (contains a space, outside Place key alphabet) is refused
     // InvalidName; a Stream group with the same name is accepted.
-    let bad_http = group_with_front("bad name", "127.0.0.1:8081", front_with("bad.example", Http(
-        runner.edge_default_routes())))
+    let bad_http = group_with_front("bad name", "127.0.0.1:8081",
+        front_with("bad.example", Http(runner.edge_default_routes())))
     let Error(FrontConfig(InvalidName(named))) = add_group(mut r.h, bad_http) else {
         fail("A8a: Http front on a non-Place-key group name was not refused InvalidName")
     }
     expect(named == "bad name", "A8a: InvalidName did not report the group name")
     let mark0 = list.len(r.asked)
-    let ok_stream = group_with_front("bad name", "127.0.0.1:8081", front_with("stream.example",
-        Stream))
+    let ok_stream = group_with_front("bad name", "127.0.0.1:8081",
+        front_with("stream.example", Stream))
     let stream_reqs = must(add_group(mut r.h, ok_stream),
         "A8a: Stream front on a non-Place-key group name was refused")
     pump(mut r, take stream_reqs)
@@ -161,8 +185,8 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "A8a: adding a front:None group sent a spurious EdgeRoutes")
     // Adding an Http group and a Turn group each send updated EdgeRoutes with exact targets.
     let mark2 = list.len(r.asked)
-    let web = group_with_front("web", "127.0.0.1:8082", front_with("web.example", Http(
-        runner.edge_default_routes())))
+    let web = group_with_front("web", "127.0.0.1:8082",
+        front_with("web.example", Http(runner.edge_default_routes())))
     let reqs1 = must(add_group(mut r.h, web), "A8a: valid Http group refused")
     pump(mut r, take reqs1)
     let turn = group_with_front("turn", "127.0.0.1:5349", front_with("turn.example", Turn(3600u32)))
@@ -196,8 +220,8 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
         string.push(mut s, ".aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example")
         list.push(mut huge_names, take s)
     }
-    let huge = group_with_front("huge", "127.0.0.1:8089", operator.Front(names: take huge_names,
-        forward: Http(runner.edge_default_routes())))
+    let huge = group_with_front("huge", "127.0.0.1:8089",
+        operator.Front(names: take huge_names, forward: Http(runner.edge_default_routes())))
     let Error(FrontConfig(TableFull)) = add_group(mut r.h, huge) else {
         fail("A8a: oversized front table was not refused TableFull")
     }
@@ -252,9 +276,9 @@ fn edge_law_row(kek: Secret, issuer: std.x509_build.Issuer, r: Random, serial: u
     let mut sans: List[std.x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from("edge.test")))
     let mut leaf: Bytes = list.new()
-    result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, r, public, serial, string.from(
-        "edge.test"), sans, option.unwrap(std.time.from_unix_ms(0)), option.unwrap(
-        std.time.from_unix_ms(4102444800000))))
+    result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, r, public, serial,
+        string.from("edge.test"), sans, option.unwrap(std.time.from_unix_ms(0)),
+        option.unwrap(std.time.from_unix_ms(4102444800000))))
     let mut chain: Bytes = list.new()
     result.unwrap(std.pem.write(mut chain, Certificate, leaf, 65536))
     let mut blob: Bytes = list.with_capacity(256)
@@ -278,8 +302,9 @@ fn edge_handshake_never_gaps(n: Net, r: Random, tasks: Tasks) -> Result[(), u64]
     let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
         common_name: string.from("edge law CA"))
     let mut ca: Bytes = list.new()
-    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1, option.unwrap(std.time.from_unix_ms(
-        0)), option.unwrap(std.time.from_unix_ms(4102444800000))))
+    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1,
+        option.unwrap(std.time.from_unix_ms(0)),
+        option.unwrap(std.time.from_unix_ms(4102444800000))))
     let mut roots: Bytes = list.new()
     result.unwrap(std.pem.write(mut roots, Certificate, ca, 65536))
     let mut keks: List[std.https.Kek] = list.new()
