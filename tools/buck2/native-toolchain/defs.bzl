@@ -12,8 +12,14 @@ load("//tools/buck2:platforms.bzl", "budget_constraint", "test_budget_name", "te
 load("@toolchains//:apple.bzl", "APPLE_TARGETS")
 
 LIBRARIES = ["libSystem", "CoreFoundation", "Security"]
-DARWIN_SYMBOLS = {library: "root//:darwin-{}-symbols".format(library.lower()) for library in LIBRARIES}
+DARWIN_LIBRARIES = LIBRARIES + [
+    "AppKit", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreVideo", "Foundation",
+    "GameController", "IOKit", "Metal", "QuartzCore", "objc",
+]
+LINUX_LIBRARIES = ["glibc", "pipewire-0.3", "vulkan", "wayland-client", "xkbcommon"]
+DARWIN_SYMBOLS = {library: "root//:darwin-{}-symbols".format(library.lower()) for library in DARWIN_LIBRARIES}
 IOS_SYMBOLS = {library: "root//:ios-{}-symbols".format(library.lower()) for library in LIBRARIES}
+LINUX_SYMBOLS = {library: "root//:linux-{}-symbols".format(library) for library in LINUX_LIBRARIES}
 
 DEB_UNPACK = "//tools/buck2/native-toolchain:deb_unpack.py"
 
@@ -53,6 +59,7 @@ def _link_kit(ctx):
         "--apple-targets", apple_targets,
         [cmd_args("--darwin-symbols", cmd_args(library, "=", path, delimiter = "")) for library, path in sorted(ctx.attrs._darwin_symbols.items())],
         [cmd_args("--ios-symbols", cmd_args(library, "=", path, delimiter = "")) for library, path in sorted(ctx.attrs._ios_symbols.items())],
+        [cmd_args("--linux-symbols", cmd_args(library, "=", path, delimiter = "")) for library, path in sorted(ctx.attrs._linux_symbols.items())],
         "--pins", pins,
         "--output", output.as_output(),
         hidden = [ctx.attrs._deb_unpack],
@@ -74,6 +81,7 @@ link_kit = rule(impl = _link_kit, attrs = {
     "_deb_unpack": attrs.source(default = DEB_UNPACK),
     "_darwin_symbols": attrs.dict(attrs.string(), attrs.source(), default = DARWIN_SYMBOLS),
     "_ios_symbols": attrs.dict(attrs.string(), attrs.source(), default = IOS_SYMBOLS),
+    "_linux_symbols": attrs.dict(attrs.string(), attrs.source(), default = LINUX_SYMBOLS),
 })
 
 def _proof(ctx):
@@ -84,6 +92,8 @@ def _proof(ctx):
         ctx.attrs._ios_proof, ctx.attrs._link_kit_source, ios_targets,
         ctx.attrs._ios_runtimes[DefaultInfo].default_outputs[0],
         [ctx.attrs._ios_symbols[library] for library in LIBRARIES],
+        ctx.attrs._system_proof, ctx.attrs._system_fixture, ctx.attrs._sqlite,
+        ctx.attrs._glibc_symbols, ctx.attrs._xkb_symbols,
     )
     return [DefaultInfo(), ExternalRunnerTestInfo(
         type = "custom", command = [command], env = {"HIRSEL_PLATFORM_CAPTURE": "cold"}, labels = ["gate"],
@@ -100,6 +110,11 @@ _toolchain_proof = rule(impl = _proof, attrs = {
     "_link_kit_source": attrs.source(default = "//tools/buck2/native-toolchain:link-kit-source"),
     "_ios_runtimes": attrs.dep(default = "root//:hirsel-core-rt-ios-embed-archives"),
     "_ios_symbols": attrs.dict(attrs.string(), attrs.source(), default = IOS_SYMBOLS),
+    "_system_proof": attrs.source(default = "//tools/buck2/native-toolchain:system_proof.py"),
+    "_system_fixture": attrs.source(default = "root//:ffi-system-libraries-c"),
+    "_sqlite": attrs.source(default = "root//:ffi-system-sqlite-archive"),
+    "_glibc_symbols": attrs.source(default = LINUX_SYMBOLS["glibc"]),
+    "_xkb_symbols": attrs.source(default = LINUX_SYMBOLS["xkbcommon"]),
 })
 
 def toolchain_proof(name, tools, script, interpreter = "bash"):

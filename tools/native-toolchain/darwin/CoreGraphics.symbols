@@ -1,0 +1,21 @@
+{
+  "install_name": "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+  "floor": "26.0",
+  "symbols": {
+    "_CGAssociateMouseAndMouseCursorPosition": {"kind":"function"},
+    "_CGColorSpaceCreateWithName": {"kind":"function"},
+    "_CGColorSpaceRelease": {"kind":"function"},
+    "_CGDisplayBounds": {"kind":"function"},
+    "_CGDisplayCopyDisplayMode": {"kind":"function"},
+    "_CGDisplayModeGetRefreshRate": {"kind":"function"},
+    "_CGDisplayModeRelease": {"kind":"function"},
+    "_CGMainDisplayID": {"kind":"function"},
+    "_CGWarpMouseCursorPosition": {"kind":"function"},
+    "_kCGColorSpaceDisplayP3": {"kind":"object"},
+    "_kCGColorSpaceExtendedDisplayP3": {"kind":"object"},
+    "_kCGColorSpaceExtendedLinearSRGB": {"kind":"object"},
+    "_kCGColorSpaceExtendedSRGB": {"kind":"object"},
+    "_kCGColorSpaceITUR_2100_PQ": {"kind":"object"},
+    "_kCGColorSpaceSRGB": {"kind":"object"}
+  }
+}

@@ -1,22 +1,32 @@
-# Every CoreFoundation symbol a Hirsel program may import on aarch64-apple-darwin, one
-# Mach-O name per line, sorted. link_kit.py turns it into the kit's CoreFoundation.tbd.
-# Only Trust.System reaches it (the Keychain roots, DECISIONS D4); a program that
-# never reaches Trust.System drops the framework at link time (-dead_strip_dylibs).
-
-_CFArrayCreate
-_CFArrayGetCount
-_CFArrayGetValueAtIndex
-_CFDataGetBytePtr
-_CFDataGetLength
-_CFDictionaryGetValueIfPresent
-_CFEqual
-_CFNumberGetValue
-_CFRelease
-_CFRetain
-_CFStringCreateWithBytesNoCopy
-_CFStringGetBytes
-_CFStringGetCStringPtr
-_CFStringGetLength
-_kCFAllocatorDefault
-_kCFAllocatorNull
-_kCFTypeArrayCallBacks
+{
+  "install_name": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+  "floor": "26.0",
+  "symbols": {
+    "_CFArrayCreate": {"kind":"function"},
+    "_CFArrayGetCount": {"kind":"function"},
+    "_CFArrayGetValueAtIndex": {"kind":"function"},
+    "_CFDataGetBytePtr": {"kind":"function"},
+    "_CFDataGetLength": {"kind":"function"},
+    "_CFDictionaryGetValueIfPresent": {"kind":"function"},
+    "_CFEqual": {"kind":"function"},
+    "_CFNumberGetValue": {"kind":"function"},
+    "_CFRelease": {"kind":"function"},
+    "_CFRetain": {"kind":"function"},
+    "_CFStringCreateWithBytesNoCopy": {"kind":"function"},
+    "_CFStringGetBytes": {"kind":"function"},
+    "_CFStringGetCStringPtr": {"kind":"function"},
+    "_CFStringGetLength": {"kind":"function"},
+    "_NSDefaultRunLoopMode": {"kind":"object"},
+    "_NSRunLoopCommonModes": {"kind":"object"},
+    "_OBJC_CLASS_$_NSArray": {"kind":"object"},
+    "_OBJC_CLASS_$_NSData": {"kind":"object"},
+    "_OBJC_CLASS_$_NSDate": {"kind":"object"},
+    "_OBJC_CLASS_$_NSDictionary": {"kind":"object"},
+    "_OBJC_CLASS_$_NSRunLoop": {"kind":"object"},
+    "_OBJC_CLASS_$_NSURL": {"kind":"object"},
+    "___CFConstantStringClassReference": {"kind":"object"},
+    "_kCFAllocatorDefault": {"kind":"object"},
+    "_kCFAllocatorNull": {"kind":"object"},
+    "_kCFTypeArrayCallBacks": {"kind":"object"}
+  }
+}

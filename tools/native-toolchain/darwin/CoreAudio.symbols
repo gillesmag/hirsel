@@ -1,0 +1,12 @@
+{
+  "install_name": "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio",
+  "floor": "26.0",
+  "symbols": {
+    "_AudioObjectAddPropertyListener": {"kind":"function"},
+    "_AudioObjectGetPropertyData": {"kind":"function"},
+    "_AudioObjectGetPropertyDataSize": {"kind":"function"},
+    "_AudioObjectHasProperty": {"kind":"function"},
+    "_AudioObjectRemovePropertyListener": {"kind":"function"},
+    "_AudioObjectSetPropertyData": {"kind":"function"}
+  }
+}

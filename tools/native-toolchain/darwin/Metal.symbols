@@ -1,0 +1,18 @@
+{
+  "install_name": "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+  "floor": "26.0",
+  "symbols": {
+    "_MTLCreateSystemDefaultDevice": {"kind":"function"},
+    "_OBJC_CLASS_$_MTLBinaryArchiveDescriptor": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLComputePipelineDescriptor": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLDepthStencilDescriptor": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLFunctionConstantValues": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLHeapDescriptor": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLIndirectCommandBufferDescriptor": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLRenderPassDescriptor": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLRenderPipelineDescriptor": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLSamplerDescriptor": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLStencilDescriptor": {"kind":"object"},
+    "_OBJC_CLASS_$_MTLTextureDescriptor": {"kind":"object"}
+  }
+}

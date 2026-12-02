@@ -1,284 +1,300 @@
-# Every libSystem symbol a Hirsel program may import on aarch64-apple-darwin, one Mach-O
-# name per line, sorted. link_kit.py turns it into the kit's libSystem.tbd, so a name
-# left off is unlinkable. fsync and fdatasync never appear: Darwin durability is
-# fcntl(F_FULLFSYNC) (STORE-SPEC §3.3c). Each name must be in Zig's libSystem.tbd.
-_CCRandomGenerateBytes
-__NSGetArgc
-__NSGetArgv
-__NSGetEnviron
-__NSGetExecutablePath
-__Unwind_Backtrace
-__Unwind_DeleteException
-__Unwind_GetDataRelBase
-__Unwind_GetIP
-__Unwind_GetIPInfo
-__Unwind_GetLanguageSpecificData
-__Unwind_GetRegionStart
-__Unwind_GetTextRelBase
-__Unwind_RaiseException
-__Unwind_Resume
-__Unwind_SetGR
-__Unwind_SetIP
-___assert_rtn
-___error
-___stack_chk_fail
-___stack_chk_guard
-___stderrp
-___stdoutp
-__dyld_get_image_header
-__dyld_get_image_name
-__dyld_get_image_vmaddr_slide
-__dyld_image_count
-__exit
-__tlv_atexit
-__tlv_bootstrap
-_abort
-_accept
-_bind
-_bzero
-_calloc
-_chdir
-_chflags
-_chmod
-_chroot
-_clock_gettime
-_close
-_closedir
-_confstr
-_connect
-_csops
-_dirfd
-_dispatch_release
-_dispatch_semaphore_create
-_dispatch_semaphore_signal
-_dispatch_semaphore_wait
-_dispatch_time
-_dlsym
-_dup2
-_execvp
-_exit
-_exp
-_exp2
-_expm1
-_fchflags
-_fchmod
-_fclonefileat
-_fclose
-_fcntl
-_fdopendir
-_fflush
-_fileno
-_flock
-_fmod
-_fmodf
-_fopen
-_fork
-_fprintf
-_fputs
-_free
-_freeaddrinfo
-_freeifaddrs
-_fstat
-_fstatat
-_ftruncate
-_fwrite
-_gai_strerror
-_getaddrinfo
-_getcwd
-_getentropy
-_getenv
-_geteuid
-_getifaddrs
-_getpeereid
-_getpeername
-_getpid
-_getppid
-# Untied startup reads the process's resource limits to size the scheduler.
-_getrlimit
-_getsockname
-_getsockopt
-_gettimeofday
-_getuid
-_if_nametoindex
-_ioctl
-_isatty
-_kevent
-_kill
-_kqueue
-_linkat
-_listen
-_log
-_log10
-_log2
-_logf
-_longjmp
-_lseek
-_lstat
-_mach_continuous_time
-_mach_port_deallocate
-_mach_task_self_
-_mach_timebase_info
-_mach_vm_read_overwrite
-_madvise
-_malloc
-_memchr
-_memcmp
-_memcpy
-_memmove
-_memset
-_memset_pattern16
-_mincore
-_mkdir
-_mkdirat
-_mkdtemp
-_mmap
-_mprotect
-_munmap
-_nanosleep
-_open
-_openat
-_opendir
-# The runtime's one thread park (rt-kernel host::park) waits on its word here.
-_os_sync_wait_on_address
-_os_sync_wait_on_address_with_timeout
-_os_sync_wake_by_address_any
-_pause
-_perror
-_pipe
-_poll
-_posix_memalign
-_posix_spawn
-_posix_spawn_file_actions_adddup2
-_posix_spawn_file_actions_addfchdir
-_posix_spawn_file_actions_addfchdir_np
-_posix_spawn_file_actions_addopen
-_posix_spawn_file_actions_destroy
-_posix_spawn_file_actions_init
-_posix_spawnattr_destroy
-_posix_spawnattr_init
-_posix_spawnattr_setflags
-_posix_spawnattr_setpgroup
-_posix_spawnattr_setsigdefault
-_posix_spawnattr_setsigmask
-_posix_spawnp
-_pow
-_pread
-_proc_pid_rusage
-_proc_pidfdinfo
-_proc_pidinfo
-_pthread_attr_destroy
-_pthread_attr_getschedparam
-_pthread_attr_init
-_pthread_attr_setschedparam
-_pthread_attr_setschedpolicy
-_pthread_attr_setscope
-_pthread_attr_setstacksize
-_pthread_cond_broadcast
-_pthread_cond_destroy
-_pthread_cond_init
-_pthread_cond_signal
-_pthread_cond_timedwait
-# Rust's Condvar uses this relative wait to retire idle untied host threads.
-_pthread_cond_timedwait_relative_np
-_pthread_cond_wait
-_pthread_create
-_pthread_detach
-_pthread_fchdir_np
-_pthread_get_stackaddr_np
-_pthread_get_stacksize_np
-_pthread_jit_write_protect_np
-_pthread_jit_write_protect_supported_np
-_pthread_join
-_pthread_kill
-_pthread_mach_thread_np
-_pthread_mutex_destroy
-_pthread_mutex_init
-_pthread_mutex_lock
-_pthread_mutex_trylock
-_pthread_mutex_unlock
-_pthread_mutexattr_destroy
-_pthread_mutexattr_init
-_pthread_mutexattr_settype
-_pthread_once
-_pthread_self
-_pthread_setname_np
-_pthread_sigmask
-_pthread_threadid_np
-_ptrace
-_pwrite
-_pwritev
-_qsort
-_raise
-_read
-_readdir
-_readv
-_realloc
-_recv
-_recvmsg
-_rename
-_renameat
-_renameatx_np
-_rewinddir
-_rmdir
-_round
-_roundf
-_sched_yield
-_send
-_sendmsg
-_sendto
-_setgid
-_setgroups
-_setjmp
-_setpgid
-_setpriority
-_setrlimit
-_setsid
-_setsockopt
-_setuid
-_shutdown
-_sigaction
-_sigaddset
-_sigaltstack
-_sigdelset
-_sigemptyset
-_sigfillset
-_sigismember
-_signal
-_snprintf
-_socket
-_socketpair
-_stat
-_statfs
-_strcasecmp
-_strchr
-_strcmp
-_strcspn
-_strerror
-_strerror_r
-_strlen
-_strncmp
-_strncpy
-_strnlen
-_strrchr
-_strspn
-_sys_icache_invalidate
-_sysconf
-_sysctlbyname
-_tanh
-_task_threads
-_tcgetattr
-_tcsetattr
-_thread_get_state
-_thread_info
-_thread_resume
-_thread_suspend
-_tmpfile
-_unlink
-_unlinkat
-_unsetenv
-_usleep
-_vm_deallocate
-_vsnprintf
-_waitpid
-_write
-_writev
+{
+  "install_name": "/usr/lib/libSystem.B.dylib",
+  "floor": "26.0",
+  "symbols": {
+    "_CCRandomGenerateBytes": {"kind":"function"},
+    "__Block_copy": {"kind":"function"},
+    "__Block_object_assign": {"kind":"function"},
+    "__Block_object_dispose": {"kind":"function"},
+    "__Block_release": {"kind":"function"},
+    "__NSConcreteGlobalBlock": {"kind":"object"},
+    "__NSConcreteStackBlock": {"kind":"object"},
+    "__NSGetArgc": {"kind":"function"},
+    "__NSGetArgv": {"kind":"function"},
+    "__NSGetEnviron": {"kind":"function"},
+    "__NSGetExecutablePath": {"kind":"function"},
+    "__Unwind_Backtrace": {"kind":"function"},
+    "__Unwind_DeleteException": {"kind":"function"},
+    "__Unwind_GetDataRelBase": {"kind":"function"},
+    "__Unwind_GetIP": {"kind":"function"},
+    "__Unwind_GetIPInfo": {"kind":"function"},
+    "__Unwind_GetLanguageSpecificData": {"kind":"function"},
+    "__Unwind_GetRegionStart": {"kind":"function"},
+    "__Unwind_GetTextRelBase": {"kind":"function"},
+    "__Unwind_RaiseException": {"kind":"function"},
+    "__Unwind_Resume": {"kind":"function"},
+    "__Unwind_SetGR": {"kind":"function"},
+    "__Unwind_SetIP": {"kind":"function"},
+    "___assert_rtn": {"kind":"function"},
+    "___error": {"kind":"function"},
+    "___stack_chk_fail": {"kind":"function"},
+    "___stack_chk_guard": {"kind":"object"},
+    "___stderrp": {"kind":"object"},
+    "___stdoutp": {"kind":"object"},
+    "__dispatch_main_q": {"kind":"object"},
+    "__dyld_get_image_header": {"kind":"function"},
+    "__dyld_get_image_name": {"kind":"function"},
+    "__dyld_get_image_vmaddr_slide": {"kind":"function"},
+    "__dyld_image_count": {"kind":"function"},
+    "__exit": {"kind":"function"},
+    "__tlv_atexit": {"kind":"function"},
+    "__tlv_bootstrap": {"kind":"function"},
+    "_abort": {"kind":"function"},
+    "_accept": {"kind":"function"},
+    "_bind": {"kind":"function"},
+    "_bzero": {"kind":"function"},
+    "_calloc": {"kind":"function"},
+    "_chdir": {"kind":"function"},
+    "_chflags": {"kind":"function"},
+    "_chmod": {"kind":"function"},
+    "_chroot": {"kind":"function"},
+    "_clock_gettime": {"kind":"function"},
+    "_close": {"kind":"function"},
+    "_closedir": {"kind":"function"},
+    "_confstr": {"kind":"function"},
+    "_connect": {"kind":"function"},
+    "_csops": {"kind":"function"},
+    "_dirfd": {"kind":"function"},
+    "_dispatch_async": {"kind":"function"},
+    "_dispatch_data_create": {"kind":"function"},
+    "_dispatch_get_global_queue": {"kind":"function"},
+    "_dispatch_queue_create": {"kind":"function"},
+    "_dispatch_release": {"kind":"function"},
+    "_dispatch_semaphore_create": {"kind":"function"},
+    "_dispatch_semaphore_signal": {"kind":"function"},
+    "_dispatch_semaphore_wait": {"kind":"function"},
+    "_dispatch_set_target_queue": {"kind":"function"},
+    "_dispatch_sync": {"kind":"function"},
+    "_dispatch_time": {"kind":"function"},
+    "_dup2": {"kind":"function"},
+    "_execvp": {"kind":"function"},
+    "_exit": {"kind":"function"},
+    "_exp": {"kind":"function"},
+    "_exp2": {"kind":"function"},
+    "_expm1": {"kind":"function"},
+    "_fchflags": {"kind":"function"},
+    "_fchmod": {"kind":"function"},
+    "_fclonefileat": {"kind":"function"},
+    "_fclose": {"kind":"function"},
+    "_fcntl": {"kind":"function"},
+    "_fdopendir": {"kind":"function"},
+    "_fflush": {"kind":"function"},
+    "_fileno": {"kind":"function"},
+    "_flock": {"kind":"function"},
+    "_fmod": {"kind":"function"},
+    "_fmodf": {"kind":"function"},
+    "_fopen": {"kind":"function"},
+    "_fork": {"kind":"function"},
+    "_fprintf": {"kind":"function"},
+    "_fputs": {"kind":"function"},
+    "_free": {"kind":"function"},
+    "_freeaddrinfo": {"kind":"function"},
+    "_freeifaddrs": {"kind":"function"},
+    "_fstat": {"kind":"function"},
+    "_fstatat": {"kind":"function"},
+    "_ftruncate": {"kind":"function"},
+    "_fwrite": {"kind":"function"},
+    "_gai_strerror": {"kind":"function"},
+    "_getaddrinfo": {"kind":"function"},
+    "_getcwd": {"kind":"function"},
+    "_getentropy": {"kind":"function"},
+    "_getenv": {"kind":"function"},
+    "_geteuid": {"kind":"function"},
+    "_getifaddrs": {"kind":"function"},
+    "_getpeereid": {"kind":"function"},
+    "_getpeername": {"kind":"function"},
+    "_getpid": {"kind":"function"},
+    "_getppid": {"kind":"function"},
+    "_getrlimit": {"kind":"function"},
+    "_getsockname": {"kind":"function"},
+    "_getsockopt": {"kind":"function"},
+    "_gettimeofday": {"kind":"function"},
+    "_getuid": {"kind":"function"},
+    "_if_nametoindex": {"kind":"function"},
+    "_ioctl": {"kind":"function"},
+    "_isatty": {"kind":"function"},
+    "_kevent": {"kind":"function"},
+    "_kill": {"kind":"function"},
+    "_kqueue": {"kind":"function"},
+    "_linkat": {"kind":"function"},
+    "_listen": {"kind":"function"},
+    "_log": {"kind":"function"},
+    "_log10": {"kind":"function"},
+    "_log2": {"kind":"function"},
+    "_logf": {"kind":"function"},
+    "_longjmp": {"kind":"function"},
+    "_lseek": {"kind":"function"},
+    "_lstat": {"kind":"function"},
+    "_mach_absolute_time": {"kind":"function"},
+    "_mach_continuous_time": {"kind":"function"},
+    "_mach_port_deallocate": {"kind":"function"},
+    "_mach_task_self_": {"kind":"object"},
+    "_mach_timebase_info": {"kind":"function"},
+    "_mach_vm_read_overwrite": {"kind":"function"},
+    "_madvise": {"kind":"function"},
+    "_malloc": {"kind":"function"},
+    "_memchr": {"kind":"function"},
+    "_memcmp": {"kind":"function"},
+    "_memcpy": {"kind":"function"},
+    "_memmove": {"kind":"function"},
+    "_memset": {"kind":"function"},
+    "_memset_pattern16": {"kind":"function"},
+    "_mincore": {"kind":"function"},
+    "_mkdir": {"kind":"function"},
+    "_mkdirat": {"kind":"function"},
+    "_mkdtemp": {"kind":"function"},
+    "_mmap": {"kind":"function"},
+    "_mprotect": {"kind":"function"},
+    "_munmap": {"kind":"function"},
+    "_nanosleep": {"kind":"function"},
+    "_open": {"kind":"function"},
+    "_openat": {"kind":"function"},
+    "_opendir": {"kind":"function"},
+    "_os_sync_wait_on_address": {"kind":"function"},
+    "_os_sync_wait_on_address_with_timeout": {"kind":"function"},
+    "_os_sync_wake_by_address_any": {"kind":"function"},
+    "_os_unfair_lock_lock": {"kind":"function"},
+    "_os_unfair_lock_trylock": {"kind":"function"},
+    "_os_unfair_lock_unlock": {"kind":"function"},
+    "_pause": {"kind":"function"},
+    "_perror": {"kind":"function"},
+    "_pipe": {"kind":"function"},
+    "_poll": {"kind":"function"},
+    "_posix_memalign": {"kind":"function"},
+    "_posix_spawn": {"kind":"function"},
+    "_posix_spawn_file_actions_adddup2": {"kind":"function"},
+    "_posix_spawn_file_actions_addfchdir": {"kind":"function"},
+    "_posix_spawn_file_actions_addfchdir_np": {"kind":"function"},
+    "_posix_spawn_file_actions_addopen": {"kind":"function"},
+    "_posix_spawn_file_actions_destroy": {"kind":"function"},
+    "_posix_spawn_file_actions_init": {"kind":"function"},
+    "_posix_spawnattr_destroy": {"kind":"function"},
+    "_posix_spawnattr_init": {"kind":"function"},
+    "_posix_spawnattr_setflags": {"kind":"function"},
+    "_posix_spawnattr_setpgroup": {"kind":"function"},
+    "_posix_spawnattr_setsigdefault": {"kind":"function"},
+    "_posix_spawnattr_setsigmask": {"kind":"function"},
+    "_posix_spawnp": {"kind":"function"},
+    "_pow": {"kind":"function"},
+    "_pread": {"kind":"function"},
+    "_proc_pid_rusage": {"kind":"function"},
+    "_proc_pidfdinfo": {"kind":"function"},
+    "_proc_pidinfo": {"kind":"function"},
+    "_pthread_attr_destroy": {"kind":"function"},
+    "_pthread_attr_getschedparam": {"kind":"function"},
+    "_pthread_attr_init": {"kind":"function"},
+    "_pthread_attr_setschedparam": {"kind":"function"},
+    "_pthread_attr_setschedpolicy": {"kind":"function"},
+    "_pthread_attr_setscope": {"kind":"function"},
+    "_pthread_attr_setstacksize": {"kind":"function"},
+    "_pthread_cond_broadcast": {"kind":"function"},
+    "_pthread_cond_destroy": {"kind":"function"},
+    "_pthread_cond_init": {"kind":"function"},
+    "_pthread_cond_signal": {"kind":"function"},
+    "_pthread_cond_timedwait": {"kind":"function"},
+    "_pthread_cond_timedwait_relative_np": {"kind":"function"},
+    "_pthread_cond_wait": {"kind":"function"},
+    "_pthread_create": {"kind":"function"},
+    "_pthread_detach": {"kind":"function"},
+    "_pthread_fchdir_np": {"kind":"function"},
+    "_pthread_get_stackaddr_np": {"kind":"function"},
+    "_pthread_get_stacksize_np": {"kind":"function"},
+    "_pthread_jit_write_protect_np": {"kind":"function"},
+    "_pthread_jit_write_protect_supported_np": {"kind":"function"},
+    "_pthread_join": {"kind":"function"},
+    "_pthread_kill": {"kind":"function"},
+    "_pthread_mach_thread_np": {"kind":"function"},
+    "_pthread_main_np": {"kind":"function"},
+    "_pthread_mutex_destroy": {"kind":"function"},
+    "_pthread_mutex_init": {"kind":"function"},
+    "_pthread_mutex_lock": {"kind":"function"},
+    "_pthread_mutex_trylock": {"kind":"function"},
+    "_pthread_mutex_unlock": {"kind":"function"},
+    "_pthread_mutexattr_destroy": {"kind":"function"},
+    "_pthread_mutexattr_init": {"kind":"function"},
+    "_pthread_mutexattr_settype": {"kind":"function"},
+    "_pthread_once": {"kind":"function"},
+    "_pthread_self": {"kind":"function"},
+    "_pthread_setname_np": {"kind":"function"},
+    "_pthread_sigmask": {"kind":"function"},
+    "_pthread_threadid_np": {"kind":"function"},
+    "_ptrace": {"kind":"function"},
+    "_pwrite": {"kind":"function"},
+    "_pwritev": {"kind":"function"},
+    "_qsort": {"kind":"function"},
+    "_raise": {"kind":"function"},
+    "_read": {"kind":"function"},
+    "_readdir": {"kind":"function"},
+    "_readv": {"kind":"function"},
+    "_realloc": {"kind":"function"},
+    "_recv": {"kind":"function"},
+    "_recvmsg": {"kind":"function"},
+    "_rename": {"kind":"function"},
+    "_renameat": {"kind":"function"},
+    "_renameatx_np": {"kind":"function"},
+    "_rewinddir": {"kind":"function"},
+    "_rmdir": {"kind":"function"},
+    "_round": {"kind":"function"},
+    "_roundf": {"kind":"function"},
+    "_sched_yield": {"kind":"function"},
+    "_send": {"kind":"function"},
+    "_sendmsg": {"kind":"function"},
+    "_sendto": {"kind":"function"},
+    "_setgid": {"kind":"function"},
+    "_setgroups": {"kind":"function"},
+    "_setjmp": {"kind":"function"},
+    "_setpgid": {"kind":"function"},
+    "_setpriority": {"kind":"function"},
+    "_setrlimit": {"kind":"function"},
+    "_setsid": {"kind":"function"},
+    "_setsockopt": {"kind":"function"},
+    "_setuid": {"kind":"function"},
+    "_shutdown": {"kind":"function"},
+    "_sigaction": {"kind":"function"},
+    "_sigaddset": {"kind":"function"},
+    "_sigaltstack": {"kind":"function"},
+    "_sigdelset": {"kind":"function"},
+    "_sigemptyset": {"kind":"function"},
+    "_sigfillset": {"kind":"function"},
+    "_sigismember": {"kind":"function"},
+    "_signal": {"kind":"function"},
+    "_snprintf": {"kind":"function"},
+    "_socket": {"kind":"function"},
+    "_socketpair": {"kind":"function"},
+    "_stat": {"kind":"function"},
+    "_statfs": {"kind":"function"},
+    "_strcasecmp": {"kind":"function"},
+    "_strchr": {"kind":"function"},
+    "_strcmp": {"kind":"function"},
+    "_strcspn": {"kind":"function"},
+    "_strerror": {"kind":"function"},
+    "_strerror_r": {"kind":"function"},
+    "_strlen": {"kind":"function"},
+    "_strncmp": {"kind":"function"},
+    "_strncpy": {"kind":"function"},
+    "_strnlen": {"kind":"function"},
+    "_strrchr": {"kind":"function"},
+    "_strspn": {"kind":"function"},
+    "_sys_icache_invalidate": {"kind":"function"},
+    "_sysconf": {"kind":"function"},
+    "_sysctlbyname": {"kind":"function"},
+    "_tanh": {"kind":"function"},
+    "_task_threads": {"kind":"function"},
+    "_tcgetattr": {"kind":"function"},
+    "_tcsetattr": {"kind":"function"},
+    "_thread_get_state": {"kind":"function"},
+    "_thread_info": {"kind":"function"},
+    "_thread_resume": {"kind":"function"},
+    "_thread_suspend": {"kind":"function"},
+    "_tmpfile": {"kind":"function"},
+    "_unlink": {"kind":"function"},
+    "_unlinkat": {"kind":"function"},
+    "_unsetenv": {"kind":"function"},
+    "_usleep": {"kind":"function"},
+    "_vm_deallocate": {"kind":"function"},
+    "_vsnprintf": {"kind":"function"},
+    "_waitpid": {"kind":"function"},
+    "_write": {"kind":"function"},
+    "_writev": {"kind":"function"}
+  }
+}

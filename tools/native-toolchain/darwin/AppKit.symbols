@@ -1,0 +1,27 @@
+{
+  "install_name": "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+  "floor": "26.0",
+  "symbols": {
+    "_NSApp": {"kind":"object"},
+    "_NSApplicationDidBecomeActiveNotification": {"kind":"object"},
+    "_NSApplicationDidChangeScreenParametersNotification": {"kind":"object"},
+    "_NSApplicationDidResignActiveNotification": {"kind":"object"},
+    "_NSEventTrackingRunLoopMode": {"kind":"object"},
+    "_NSWindowDidChangeBackingPropertiesNotification": {"kind":"object"},
+    "_NSWindowDidChangeOcclusionStateNotification": {"kind":"object"},
+    "_NSWindowDidChangeScreenNotification": {"kind":"object"},
+    "_NSWindowDidEnterFullScreenNotification": {"kind":"object"},
+    "_NSWindowDidExitFullScreenNotification": {"kind":"object"},
+    "_NSWindowDidResizeNotification": {"kind":"object"},
+    "_NSWindowWillCloseNotification": {"kind":"object"},
+    "_OBJC_CLASS_$_NSApplication": {"kind":"object"},
+    "_OBJC_CLASS_$_NSColor": {"kind":"object"},
+    "_OBJC_CLASS_$_NSCursor": {"kind":"object"},
+    "_OBJC_CLASS_$_NSEvent": {"kind":"object"},
+    "_OBJC_CLASS_$_NSMenu": {"kind":"object"},
+    "_OBJC_CLASS_$_NSMenuItem": {"kind":"object"},
+    "_OBJC_CLASS_$_NSScreen": {"kind":"object"},
+    "_OBJC_CLASS_$_NSView": {"kind":"object"},
+    "_OBJC_CLASS_$_NSWindow": {"kind":"object"}
+  }
+}

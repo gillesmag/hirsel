@@ -1,0 +1,23 @@
+{
+  "install_name": "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+  "floor": "26.0",
+  "symbols": {
+    "_IOHIDDeviceClose": {"kind":"function"},
+    "_IOHIDDeviceCopyMatchingElements": {"kind":"function"},
+    "_IOHIDDeviceGetProperty": {"kind":"function"},
+    "_IOHIDDeviceGetValue": {"kind":"function"},
+    "_IOHIDDeviceOpen": {"kind":"function"},
+    "_IOHIDManagerClose": {"kind":"function"},
+    "_IOHIDManagerCopyDevices": {"kind":"function"},
+    "_IOHIDManagerCreate": {"kind":"function"},
+    "_IOHIDManagerOpen": {"kind":"function"},
+    "_IOHIDManagerRegisterDeviceMatchingCallback": {"kind":"function"},
+    "_IOHIDManagerRegisterDeviceRemovalCallback": {"kind":"function"},
+    "_IOHIDManagerScheduleWithRunLoop": {"kind":"function"},
+    "_IOHIDManagerSetDeviceMatchingMultiple": {"kind":"function"},
+    "_IOHIDManagerUnscheduleFromRunLoop": {"kind":"function"},
+    "_IOObjectRelease": {"kind":"function"},
+    "_IOPMAssertionCreateWithName": {"kind":"function"},
+    "_IOPMAssertionRelease": {"kind":"function"}
+  }
+}

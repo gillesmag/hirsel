@@ -191,15 +191,16 @@ impl CheckProduct {
         }
         let mut symbols = sealed.definitions(&Debit::unlimited())?;
         if let Some((runtime, identity, link, _)) = link {
-            symbols.check_tool_inputs(
-                runtime,
-                sealed.link_recipe(
+            let system = crate::tool_inputs::system::declared(target, modules.values());
+            let recipe = sealed
+                .link_recipe(
                     compiler,
                     link,
                     identity,
                     hirsel_core_layout::OutputKind::Executable,
-                ),
-            )?;
+                )
+                .with_system(&system)?;
+            symbols.check_tool_inputs(runtime, &recipe)?;
         }
         Ok((selected, sealed))
     }
@@ -218,8 +219,15 @@ impl CheckProduct {
         }
         let instances = reached.require()?;
         let cache = contained::PartCache::new(options, inputs.toolchain.image)?;
+        let modules = self.reached_foreign_modules(reached)?;
+        let is_place = options.output_kind == hirsel_core_layout::OutputKind::Executable
+            && self.reaches_place(instances);
+        if is_place {
+            let system = crate::tool_inputs::system::declared(&options.target, modules.values());
+            crate::tool_inputs::system::require_place(&options.target, &system)?;
+        }
         let (_, sealed) = self.check_foreign_archives(
-            &self.reached_foreign_modules(reached)?,
+            &modules,
             options.compiler,
             &options.target,
             Some((
@@ -229,9 +237,7 @@ impl CheckProduct {
                 &cache,
             )),
         )?;
-        if options.output_kind == hirsel_core_layout::OutputKind::Executable
-            && self.reaches_place(instances)
-        {
+        if is_place {
             sealed.require_place_p3(options.compiler, &inputs.recipe, inputs.toolchain.runtime)?;
         }
         Ok(sealed)

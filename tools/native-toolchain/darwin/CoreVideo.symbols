@@ -1,0 +1,14 @@
+{
+  "install_name": "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo",
+  "floor": "26.0",
+  "symbols": {
+    "_CVDisplayLinkCreateWithCGDisplay": {"kind":"function"},
+    "_CVDisplayLinkGetNominalOutputVideoRefreshPeriod": {"kind":"function"},
+    "_CVDisplayLinkRelease": {"kind":"function"},
+    "_CVDisplayLinkSetOutputCallback": {"kind":"function"},
+    "_CVDisplayLinkStart": {"kind":"function"},
+    "_CVDisplayLinkStop": {"kind":"function"},
+    "_CVGetCurrentHostTime": {"kind":"function"},
+    "_CVGetHostClockFrequency": {"kind":"function"}
+  }
+}

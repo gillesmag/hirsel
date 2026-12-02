@@ -657,6 +657,8 @@ mod tests {
             absent: vec![],
             directories: vec![],
             binaries: vec![],
+            system: Default::default(),
+            system_files: Default::default(),
             identity: ContentHash([0; 32]),
         };
         let link = Link::Driver(Path::new("clang").into());

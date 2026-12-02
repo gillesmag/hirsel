@@ -132,6 +132,9 @@ pub fn selected(recipe: &Recipe) -> Result<Option<ArchiveAudit>, AdmissionError>
     if !linux(&recipe.launch.target) {
         return Ok(None);
     }
+    let system =
+        crate::tool_inputs::system::declared(&recipe.launch.target, &recipe.foreign_modules);
+    crate::tool_inputs::system::require_place(&recipe.launch.target, &system)?;
     let mut selected = None;
     for leaf in recipe
         .foreign_modules

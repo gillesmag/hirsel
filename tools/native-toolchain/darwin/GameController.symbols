@@ -1,0 +1,12 @@
+{
+  "install_name": "/System/Library/Frameworks/GameController.framework/Versions/A/GameController",
+  "floor": "26.0",
+  "symbols": {
+    "_GCControllerDidConnectNotification": {"kind":"object"},
+    "_GCControllerDidDisconnectNotification": {"kind":"object"},
+    "_GCMouseDidConnectNotification": {"kind":"object"},
+    "_GCMouseDidDisconnectNotification": {"kind":"object"},
+    "_OBJC_CLASS_$_GCController": {"kind":"object"},
+    "_OBJC_CLASS_$_GCMouse": {"kind":"object"}
+  }
+}

@@ -438,6 +438,8 @@ fn link_recipe(
         absent: closure.absent,
         directories: closure.directories,
         binaries: closure.binaries,
+        system: SystemInputs::for_target(target),
+        system_files: BTreeMap::new(),
         identity,
     };
     write_record(&store, key, &recipe)?;

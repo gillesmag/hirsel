@@ -74,14 +74,32 @@ TARGETS = {
 # stopped exporting `__libc_memalign` from the loader.
 REMOVED = {("ld", "__libc_memalign")}
 
-# Each Darwin library the kit stubs and its install name. A program links all of them
-# with -dead_strip_dylibs, so a framework it never reaches leaves no load command.
+# The native runtime also uses CoreFoundation and Security for Trust.System.
+APPLE_RUNTIME_LIBRARIES = ("libSystem", "CoreFoundation", "Security")
 DARWIN_LIBRARIES = {
     "libSystem": "/usr/lib/libSystem.B.dylib",
-    "CoreFoundation": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
-    "Security": "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+    "objc": "/usr/lib/libobjc.A.dylib",
+    **{
+        name: f"/System/Library/Frameworks/{name}.framework/Versions/{letter}/{name}"
+        for letter, names in (
+            ("A", ("AudioToolbox", "CoreAudio", "CoreFoundation", "CoreGraphics",
+                   "CoreVideo", "GameController", "IOKit", "Metal", "QuartzCore", "Security")),
+            ("C", ("AppKit", "Foundation")),
+        )
+        for name in names
+    },
+}
+LINUX_LIBRARIES = {
+    "vulkan": "libvulkan.so.1",
+    "wayland-client": "libwayland-client.so.0",
+    "xkbcommon": "libxkbcommon.so.0",
+    "pipewire-0.3": "libpipewire-0.3.so.0",
 }
 DARWIN_BANNED = {"_fsync": "fcntl(F_FULLFSYNC)", "_fdatasync": "fcntl(F_FULLFSYNC)"}
+LOADER_NAMES = {"dlopen", "dlsym", "dlvsym", "dlmopen", "__libc_dlopen_mode", "__libc_dlsym"}
+# The compiler worker uses dlsym to resolve pinned guest exports. No foreign
+# archive's base list includes it.
+DARWIN_RUNTIME_EXPORTS = ("_dlsym",)
 
 CRT_FLAGS = ["-std=c11", "-O2", "-fPIC", "-DCRT_HAS_INITFINI_ARRAY", "-Wno-pedantic"]
 # LLVM's own static libunwind configuration (libunwind/CMakeLists.txt defaults
@@ -185,23 +203,47 @@ class Abilists:
         return f"GLIBC_{major}.{minor}" + (f".{patch}" if patch else "")
 
 
-def dynamic_symbols(readelf, library):
-    """{(name, version): (kind, size, binding, default)} of a library's public
-    versioned definitions (GLIBC_PRIVATE and version names excluded)."""
+def dynamic_symbols(readelf, library, glibc=False):
+    """Public dynamic definitions, excluding version-node markers."""
     printed = subprocess.check_output([str(readelf), "--dyn-syms", "--wide", str(library)], text=True, env=tool_env())
     found = {}
     for line in printed.splitlines():
         fields = line.split()
-        if len(fields) < 8 or not fields[0][:-1].isdigit() or fields[6] == "UND":
+        if (len(fields) < 8 or not fields[0][:-1].isdigit()
+                or fields[4] == "LOCAL" or fields[6] in ("UND", "ABS")):
             continue
         kind, size, binding, symbol = fields[3], int(fields[2], 0), fields[4], fields[7]
-        match = re.fullmatch(r"([^@]+)(@@?)(GLIBC_[0-9.]+)", symbol)
-        if not match or match[1] == match[3]:
+        name, at, version = symbol_version(symbol)
+        if glibc and not re.fullmatch(r"GLIBC_[0-9.]+", version):
             continue
-        name, at, version = match.groups()
         kind = {"FUNC": "function", "IFUNC": "function", "OBJECT": "object", "TLS": "tls"}[kind]
-        found[(name, version)] = (kind, size if kind != "function" else 0, binding, at == "@@")
+        found[(name, version)] = (kind, size if kind != "function" else 0, binding, at != "@")
     return found
+
+
+def symbol_version(spelling):
+    name, at, version = spelling.partition("@")
+    if version.startswith("@"):
+        return name, "@@", version[1:]
+    return name, at, version
+
+
+def elf_list_symbols(rows):
+    symbols = {}
+    for spelling, row in rows.items():
+        name, at, version = symbol_version(spelling)
+        kind = row["kind"]
+        size = row.get("size", 0)
+        if (not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name)
+                or name in LOADER_NAMES
+                or at and not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9.]*", version)
+                or kind not in ("function", "object")
+                or kind == "object" and (type(size) is not int or size <= 0)
+                or kind == "function" and size != 0
+                or (name, version) in symbols):
+            raise SystemExit(f"invalid ELF system symbol {spelling}: {row}")
+        symbols[(name, version)] = (kind, size, "GLOBAL", at != "@")
+    return symbols
 
 
 def stub_assembly(symbols, library):
@@ -209,21 +251,38 @@ def stub_assembly(symbols, library):
     placeholder definition per versioned symbol, named by `.symver`, with the
     real library's kind, size, binding and default version."""
     sections = {"function": [".text"], "object": [".data"], "tls": [".section .tbss,\"awT\",@nobits"]}
-    for (name, version), (kind, size, binding, default) in sorted(symbols.items()):
-        label = f"{name}_{version}"
+    for index, ((name, version), (kind, size, binding, default)) in enumerate(sorted(symbols.items())):
+        label = f"__hirsel_stub_symbol_{index}" if version else name
         lines = sections[kind]
         lines += [".balign 8", (".weak " if binding == "WEAK" else ".globl ") + label]
         if kind == "function":
             lines += [f".type {label}, %function"]
         else:
             lines += [f".type {label}, %{'tls_object' if kind == 'tls' else 'object'}", f".size {label}, {size}"]
-        lines += [f".symver {label}, {name}{'@@' if default else '@'}{version}, remove"]
+        if version:
+            lines += [f".symver {label}, {name}{'@@' if default else '@'}{version}, remove"]
         lines += [f"{label}: .quad 0" if kind == "function" else f"{label}: .zero {max(size, 1)}"]
     if library == "c":
         # As Zig: a strong reference keeps `_IO_stdin_used` in the dynamic
         # symbol table, so glibc does not assume a pre-2.1 FILE layout.
         sections["object"] += [".balign 8", ".globl _IO_stdin_used", ".quad _IO_stdin_used"]
     return "\n".join(sections["function"] + sections["object"] + sections["tls"]) + "\n"
+
+
+def elf_stub(clang, lld, readelf, triple, scratch, stub, symbols, library, versions):
+    assembly = scratch / f"{triple}-{stub.name}.s"
+    assembly.write_text(stub_assembly(symbols, library))
+    obj = assembly.with_suffix(".o")
+    run([clang, f"--target={triple}", "-c", assembly, "-o", obj])
+    script = scratch / f"{stub.name}.map"
+    script.write_text("".join(f"{version} {{ }};\n" for version in versions))
+    version_flag = [f"--version-script={script}"] if versions else []
+    run([lld, "-shared", f"-soname={stub.name}", *version_flag, "--build-id=none",
+         "-z", "noexecstack", "--hash-style=gnu", obj, "-o", stub])
+    exports = dynamic_symbols(readelf, stub)
+    if exports != symbols:
+        difference = set(exports.items()) ^ set(symbols.items())
+        raise SystemExit(f"{triple} {stub.name}: export ABI differs from its list: {sorted(difference)}")
 
 
 def cross_check(abilists, zig, index, ours, name):
@@ -241,18 +300,78 @@ def tbd_exports(text, platform):
     """Every symbol a TBD v4 file exports for the arm64 or arm64e platform."""
     found = set()
     item = re.compile(r"-\s*targets:\s*\[([^\]]*)\]((?:\s*[a-z-]+:\s*\[[^\]]*\])*)")
-    for targets, lists in item.findall(text):
+    for targets, lists in item.findall(text.partition("\nexports:")[2]):
         if not {t.strip() for t in targets.split(",")} & {f"arm64-{platform}", f"arm64e-{platform}"}:
             continue
         for kind, names in re.findall(r"([a-z-]+):\s*\[([^\]]*)\]", lists):
             if kind in ("symbols", "weak-symbols", "thread-local-symbols"):
                 found.update(name.strip().strip("'\"") for name in names.split(",") if name.strip())
+            elif kind == "objc-classes":
+                for name in names.split(","):
+                    name = name.strip().strip("'\"")
+                    if name:
+                        found.update((f"_OBJC_CLASS_$_{name}", f"_OBJC_METACLASS_$_{name}"))
     return found
+
+
+def sdk_exports(sdk, install_name, pending, seen=None):
+    """Public symbols from this install name and its private reexports."""
+    seen = set() if seen is None else seen
+    if install_name in seen:
+        return set()
+    seen.add(install_name)
+    path = (sdk / install_name.lstrip("/")).with_suffix(".tbd")
+    if not path.is_file():
+        return set()
+    text = path.read_text().split("\n--- ", 1)[0]
+    exports = tbd_exports(text, "macos")
+    pending = pending - exports
+    if not pending:
+        return exports
+    reexports = text.partition("\nreexported-libraries:")[2].split("\nexports:", 1)[0]
+    for names in re.findall(r"libraries:\s*\[([^\]]*)\]", reexports):
+        for name in names.split(","):
+            name = name.strip().strip("'\"")
+            if name.startswith("/System/Library/PrivateFrameworks/"):
+                exports.update(sdk_exports(sdk, name, pending, seen))
+                pending -= exports
+                if not pending:
+                    return exports
+    return exports
+
+
+def darwin_sdk_check(argv):
+    parser = argparse.ArgumentParser(description="Check desktop symbols against a macOS floor SDK.")
+    parser.add_argument("--sdk", type=Path, required=True)
+    parser.add_argument("--lists", type=Path, required=True)
+    args = parser.parse_args(argv)
+    for library, install_name in DARWIN_LIBRARIES.items():
+        if library in ("libSystem", "Security"):
+            continue
+        path = args.lists / f"{library}.symbols"
+        row = json.loads(path.read_text())
+        names = set(row["symbols"])
+        missing = names - sdk_exports(args.sdk, install_name, names)
+        if missing:
+            raise SystemExit(f"{path}: absent from the SDK install name and private reexports: {sorted(missing)}")
+    audio = "_AudioUnitRender"
+    run_loop = "_NSRunLoopCommonModes"
+    if (audio not in sdk_exports(args.sdk, DARWIN_LIBRARIES["AudioToolbox"], {audio})
+            or run_loop in sdk_exports(args.sdk, DARWIN_LIBRARIES["Foundation"], {run_loop})):
+        raise SystemExit("SDK ownership differs for AudioToolbox or Foundation")
+    print("macOS floor SDK: desktop symbols resolve through their public install names")
 
 
 def symbol_names(path):
     return [line for line in map(str.strip, Path(path).read_text().splitlines())
             if line and not line.startswith("#")]
+
+
+def system_list(path, library, identity, floor=None):
+    row = json.loads(path.read_text())
+    if row["install_name" if floor else "soname"] != identity or floor and row["floor"] != floor:
+        raise SystemExit(f"{path}: wrong install name or floor for {library}")
+    return row
 
 
 def darwin_library(library, names, zig_tbd, platform, install_name):
@@ -267,9 +386,12 @@ def darwin_library(library, names, zig_tbd, platform, install_name):
     if problems:
         raise SystemExit("\n".join(problems))
     listed = ", ".join(f"'{name}'" for name in names)
-    return (f"--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-{platform} ]\n"
+    text = (f"--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-{platform} ]\n"
             f"install-name: '{install_name}'\ncurrent-version: 1\nexports:\n"
             f"  - targets: [ arm64-{platform} ]\n    symbols: [ {listed} ]\n...\n")
+    if tbd_exports(text, platform) != set(names):
+        raise SystemExit(f"{library}: TBD exports differ from its symbol list")
+    return text
 
 
 def darwin_kit(output, allowlists, zig_tbd, apple):
@@ -278,14 +400,31 @@ def darwin_kit(output, allowlists, zig_tbd, apple):
     lists = "ios" if ios else "darwin"
     if ios:
         zig_tbd = None  # Zig has no iOS exports to check against.
-    if set(allowlists) != set(DARWIN_LIBRARIES):
-        raise SystemExit(f"{lists} symbol lists must name exactly {sorted(DARWIN_LIBRARIES)}")
+    libraries = APPLE_RUNTIME_LIBRARIES if ios else DARWIN_LIBRARIES
+    if set(allowlists) != set(libraries):
+        raise SystemExit(f"{lists} symbol lists must name exactly {sorted(libraries)}")
     target = output / apple["triple"]
     target.mkdir()
     platform = apple["platform_version_name"]
     files = {}
-    for library, install_name in DARWIN_LIBRARIES.items():
-        names = symbol_names(allowlists[library])
+    audited = {}
+    for library in libraries:
+        install_name = DARWIN_LIBRARIES[library]
+        path = allowlists[library]
+        if ios or library == "Security":
+            names = symbol_names(path)
+        else:
+            row = system_list(path, library, install_name, apple["floor"])
+            names = sorted(row["symbols"])
+            for name in names:
+                if (not re.fullmatch(r"_[a-zA-Z_0-9$]+", name)
+                        or name[1:] in LOADER_NAMES
+                        or row["symbols"][name]["kind"] not in ("function", "object")
+                        or name in audited):
+                    raise SystemExit(f"{path}: invalid or duplicated Darwin import {name}")
+                audited[name] = library
+            if library == "libSystem":
+                names = sorted([*names, *DARWIN_RUNTIME_EXPORTS])
         stub = target / f"{library}.tbd"
         if ios:
             # iOS frameworks have a flat bundle layout.
@@ -305,7 +444,10 @@ def darwin_kit(output, allowlists, zig_tbd, apple):
         "floor": apple["floor"],
         "llvm_triple": apple["llvm_triple"],
         "platform_version_name": platform,
-        "libraries": [f"{library}.tbd" for library in DARWIN_LIBRARIES],
+        "libraries": [f"{library}.tbd" for library in APPLE_RUNTIME_LIBRARIES],
+        "system": {} if ios else {
+            library: f"{library}.tbd" for library in libraries if library not in ("libSystem", "Security")
+        },
         "files": files,
     }
 
@@ -351,16 +493,28 @@ def main():
     parser.add_argument("--abilists", type=Path, required=True)
     parser.add_argument("--libunwind", type=Path, required=True)
     parser.add_argument("--compiler-rt", type=Path, required=True)
-    parser.add_argument("--darwin-symbols", action="append", required=True,
+    parser.add_argument("--darwin-symbols", action="append", type=str, required=True,
                         help="<library>=<allowlist>, once for each of DARWIN_LIBRARIES")
     parser.add_argument("--ios-symbols", action="append", required=True,
-                        help="<library>=<allowlist>, once for each of DARWIN_LIBRARIES")
+                        help="<library>=<exports>, once for each of APPLE_RUNTIME_LIBRARIES")
+    parser.add_argument("--linux-symbols", action="append", required=True,
+                        help="<library>=<allowlist>, including the glibc base list")
     parser.add_argument("--zig-libsystem", type=Path, required=True, help="Zig's libSystem.tbd")
     parser.add_argument("--apple-targets", type=Path, required=True)
     parser.add_argument("--deb", action="append", default=[], help="<role>:<arch>=<deb>")
     parser.add_argument("--pins", type=Path, required=True, help="the lock naming each input's URL")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    linux_symbols = {name: Path(path) for name, path in (spec.split("=", 1) for spec in args.linux_symbols)}
+    if set(linux_symbols) != set(LINUX_LIBRARIES) | {"glibc"}:
+        raise SystemExit("the Linux lists must name glibc and each supported system library")
+    glibc_list = json.loads(linux_symbols.pop("glibc").read_text())
+    if glibc_list["floor"] != ".".join(map(str, FLOOR[:2])) or set(glibc_list["targets"]) != set(TARGETS):
+        raise SystemExit("the glibc base list has the wrong floor or target set")
+    linux_lists = {
+        library: system_list(linux_symbols[library], library, soname)
+        for library, soname in LINUX_LIBRARIES.items()
+    }
     llvm = args.llvm.resolve()
     clang, ar, lld, readelf = (llvm / "bin" / tool for tool in ("clang", "llvm-ar", "ld.lld", "llvm-readelf"))
     os.environ["LD_LIBRARY_PATH"] = str(llvm / "lib")
@@ -460,25 +614,40 @@ def main():
             # Link-only stubs at the floor: the release's own dynamic symbol
             # tables, cross-checked against Zig's abilists.
             zig = abilists.symbols(target["zig"], FLOOR)
-            versions = "".join(f"{abilists.version_name(i)} {{ }};\n" for i in range(abilists.versions.index(FLOOR) + 1))
-            (scratch / "all.map").write_text(versions)
+            versions = [abilists.version_name(i) for i in range(abilists.versions.index(FLOOR) + 1)]
+            base = glibc_list["targets"][triple]
+            remaining_base = dict(base)
             for index, (library, sover) in enumerate(LIBRARIES):
                 soname = target["loader"] if library == "ld" else f"lib{library}.so.{sover}"
                 real = root / "lib" / target["multiarch"] / soname
-                symbols = dynamic_symbols(readelf, real)
+                symbols = dynamic_symbols(readelf, real, glibc=True)
                 cross_check(abilists, zig, index, symbols, f"{triple} {soname}")
-                assembly = scratch / f"{triple}-{library}.s"
-                assembly.write_text(stub_assembly(symbols, library))
-                obj = assembly.with_suffix(".o")
-                assemble = [clang, f"--target={target['clang']}", "-c", assembly, "-o", obj]
-                run(assemble)
                 stub = directory / "lib" / soname
-                link = [lld, "-shared", f"-soname={soname}", f"--version-script={scratch / 'all.map'}", "--build-id=none", "-z", "noexecstack", "--hash-style=gnu", obj, "-o", stub]
-                run(link)
-                if dynamic_symbols(readelf, stub) != symbols:
-                    raise SystemExit(f"{triple} {soname}: the stub does not define exactly the release's symbols")
+                elf_stub(clang, lld, readelf, target["clang"], scratch, stub,
+                         symbols, library, versions)
+                reviewed = elf_list_symbols(remaining_base.pop(soname, {}))
+                for key, (kind, size, _, default) in reviewed.items():
+                    if key not in symbols or (kind, size, default) != (*symbols[key][:2], symbols[key][3]):
+                        raise SystemExit(f"{triple} {soname}: {key} differs from glibc {glibc_list['floor']}")
                 record(f"lib/{soname}", source=f"libc6 {target['deb']}: lib/{target['multiarch']}/{soname}, public versions",
                        symbols=len(symbols), checked="abilists at GLIBC_2.28")
+            if remaining_base:
+                raise SystemExit(f"{triple}: glibc base list names unknown sonames {sorted(remaining_base)}")
+            system = {}
+            claimed = {spelling.split("@", 1)[0] for rows in base.values() for spelling in rows}
+            for library, row in linux_lists.items():
+                symbols = elf_list_symbols(row["symbols"])
+                names = {name for name, _ in symbols}
+                if claimed & names:
+                    raise SystemExit(f"{library}: overlaps other lists: {sorted(claimed & names)}")
+                claimed.update(names)
+                path = f"lib/{row['soname']}"
+                versions = sorted({version for _, version in symbols if version})
+                elf_stub(clang, lld, readelf, target["clang"], scratch, directory / path,
+                         symbols, library, versions)
+                system[library] = path
+                record(path, source=f"tools/native-toolchain/linux/{library}.symbols",
+                       floor=row["floor"], symbols=len(symbols))
             # LLVM crtbegin/crtend: __dso_handle and the init/fini array hooks,
             # against the floor's headers, never the invoking host's.
             floor_headers = ["-nostdlibinc", "-isystem", root / "usr/include" / target["multiarch"], "-isystem", root / "usr/include"]
@@ -518,6 +687,7 @@ def main():
                 "unwind": "libunwind.a",
                 "unwind_script": "libgcc_s.so",
                 "libraries": [f"lib/{sonames[library]}" for library in LINK_ORDER],
+                "system": system,
                 "nonshared": "libc_nonshared.a",
                 "end": ["crtendS.o", "crtn.o"],
                 "static": {
@@ -528,8 +698,10 @@ def main():
                 },
                 "files": files,
             }
-    allowlists = {"macos": dict(spec.split("=", 1) for spec in args.darwin_symbols),
-                  "ios": dict(spec.split("=", 1) for spec in args.ios_symbols)}
+    allowlists = {
+        family: {name: Path(path) for name, path in (spec.split("=", 1) for spec in rows)}
+        for family, rows in (("macos", args.darwin_symbols), ("ios", args.ios_symbols))
+    }
     zig_tbd = args.zig_libsystem.read_text()
     for apple in json.loads(args.apple_targets.read_text()).values():
         manifest["targets"][apple["triple"]] = darwin_kit(output, allowlists[apple["family"]], zig_tbd, apple)
@@ -539,5 +711,7 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["symbol-fixture"]:
         fixture_main(sys.argv[2:])
+    elif sys.argv[1:2] == ["darwin-sdk-check"]:
+        darwin_sdk_check(sys.argv[2:])
     else:
         main()

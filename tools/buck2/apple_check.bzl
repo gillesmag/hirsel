@@ -56,6 +56,8 @@ def apple_metadata_checks(targets):
         "sdk/client/http-subscribe.d.ts",
         "sdk/client/browser-dist/**",
         "sdk/client/protocol/**",
+        "tools/native-toolchain/darwin/*.symbols",
+        "tools/native-toolchain/linux/*.symbols",
         ".cargo/config*",
     ]) + [
         "Cargo.lock",

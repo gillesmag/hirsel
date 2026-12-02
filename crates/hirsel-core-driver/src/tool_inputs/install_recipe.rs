@@ -27,12 +27,13 @@ pub(crate) fn install_recipe(
     }
     #[derive(serde::Deserialize)]
     struct KitManifest {
-        targets: std::collections::BTreeMap<String, serde_json::Value>,
+        targets: BTreeMap<String, serde_json::Value>,
     }
     let manifest: KitManifest = serde_json::from_slice(&std::fs::read(kit.join("manifest.json"))?)
         .map_err(io::Error::other)?;
     let row = manifest.targets.get(target).cloned();
     let row = row.ok_or_else(|| io::Error::other("link kit has no installed target"))?;
+    let system = SystemInputs::for_target(target);
     let placed = format!("link/kit/{target}");
     let copy = |path: &str| -> io::Result<String> {
         let source = kit.join(target).join(kit_path(path)?);
@@ -50,6 +51,13 @@ pub(crate) fn install_recipe(
     };
     let target_kind =
         Target::from_triple(target).ok_or_else(|| io::Error::other("no installed link target"))?;
+    let stubs_by_name: BTreeMap<String, String> =
+        serde_json::from_value(row["system"].clone()).map_err(io::Error::other)?;
+    if !stubs_by_name.keys().eq(system.libraries.keys()) {
+        return Err(io::Error::other(
+            "link kit system stub names differ from the target lists",
+        ));
+    }
     let mut native_foreign = None;
     let args = match target_kind.os() {
         Os::Linux => {
@@ -78,7 +86,7 @@ pub(crate) fn install_recipe(
             let mut args = ["-arch", "arm64"]
                 .into_iter()
                 .chain(target_kind.apple().unwrap().platform_version_args())
-                .chain(["-adhoc_codesign", INPUT_MARKER])
+                .chain(["-adhoc_codesign", "-dead_strip_dylibs", INPUT_MARKER])
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
             args.extend(stubs(row)?);
@@ -86,12 +94,24 @@ pub(crate) fn install_recipe(
         }
         Os::Ios => stubs(row)?,
     };
+    let system = stubs_by_name
+        .into_iter()
+        .map(|(library, path)| {
+            if Path::new(&path).file_name().and_then(OsStr::to_str) != system.stub_name(&library) {
+                return Err(io::Error::other(format!(
+                    "link kit has the wrong stub for {library}"
+                )));
+            }
+            Ok((library, copy(&path)?))
+        })
+        .collect::<io::Result<_>>()?;
     crate::installation::install_file(linker, &root.join(INSTALLED_LINKER), 0o755)?;
     let relative = Path::new("link").join(format!("{target}.json"));
     let installed = InstalledRecipe {
         schema: INSTALLED_RECIPE_SCHEMA,
         target: target.into(),
         args,
+        system,
         native_foreign,
         archive_tools: archive_tools::install(archive_bin, root)?,
     };
@@ -150,12 +170,44 @@ pub(super) fn installed_toolchain(
         })
     };
     let mut recipe = resolve(&installed.args)?;
-    let native_foreign = installed
+    let mut native_foreign = installed
         .native_foreign
         .as_deref()
         .map(resolve)
         .transpose()?;
-    let archive = recorded(runtime, &host_tools()?)?;
+    if !installed.system.keys().eq(recipe.system.libraries.keys()) {
+        return Err(refused("names the wrong system stubs".into()));
+    }
+    let host_tools = host_tools()?;
+    let real_root = root.canonicalize()?;
+    let system_files: BTreeMap<_, _> = installed
+        .system
+        .iter()
+        .map(|(library, relative)| {
+            let path = root.join(kit_path(relative)?);
+            if path.file_name().and_then(OsStr::to_str) != recipe.system.stub_name(library) {
+                return Err(refused(format!("has the wrong system stub for {library}")));
+            }
+            let real = path.canonicalize().map_err(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    MissingInstalledLinkInput::at(&path)
+                } else {
+                    error
+                }
+            })?;
+            if !real.starts_with(&real_root) {
+                return Err(refused(
+                    "names a system stub outside the installation".into(),
+                ));
+            }
+            Ok((library.clone(), recorded(&path, &host_tools)?))
+        })
+        .collect::<io::Result<_>>()?;
+    let system_facts = system_files
+        .iter()
+        .map(|(name, file)| (name, &file.content))
+        .collect::<Vec<_>>();
+    let archive = recorded(runtime, &host_tools)?;
     let toolchain = Toolchain {
         image: ContentHash::of_parts(
             "hirsel.installed-toolchain-image.v3",
@@ -164,12 +216,18 @@ pub(super) fn installed_toolchain(
                 native_foreign.as_ref().map(|link| link.identity),
                 &archive.content,
                 &installed.archive_tools,
+                system_facts,
+                &recipe.system,
             ))?
             .as_slice()],
         ),
         runtime: runtime_identity(archive.content),
         environment: keyed_environment(&[]),
     };
+    if let Some(dynamic) = &mut native_foreign {
+        dynamic.system_files = system_files.clone();
+    }
+    recipe.system_files = system_files;
     recipe.native_foreign = native_foreign.map(Box::new);
     Ok((toolchain, recipe))
 }
@@ -258,6 +316,8 @@ fn resolve_operands(
         absent: closure.absent,
         directories: closure.directories,
         binaries: closure.binaries,
+        system: SystemInputs::for_target(target),
+        system_files: BTreeMap::new(),
         identity,
     })
 }

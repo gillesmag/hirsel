@@ -1,0 +1,26 @@
+{
+  "install_name": "/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox",
+  "floor": "26.0",
+  "symbols": {
+    "_AudioComponentFindNext": {"kind":"function"},
+    "_AudioComponentInstanceDispose": {"kind":"function"},
+    "_AudioComponentInstanceNew": {"kind":"function"},
+    "_AudioOutputUnitStart": {"kind":"function"},
+    "_AudioOutputUnitStop": {"kind":"function"},
+    "_AudioQueueAllocateBuffer": {"kind":"function"},
+    "_AudioQueueDispose": {"kind":"function"},
+    "_AudioQueueEnqueueBuffer": {"kind":"function"},
+    "_AudioQueueFlush": {"kind":"function"},
+    "_AudioQueueNewInput": {"kind":"function"},
+    "_AudioQueueNewOutput": {"kind":"function"},
+    "_AudioQueuePause": {"kind":"function"},
+    "_AudioQueueSetProperty": {"kind":"function"},
+    "_AudioQueueStart": {"kind":"function"},
+    "_AudioQueueStop": {"kind":"function"},
+    "_AudioUnitGetProperty": {"kind":"function"},
+    "_AudioUnitInitialize": {"kind":"function"},
+    "_AudioUnitRender": {"kind":"function"},
+    "_AudioUnitSetProperty": {"kind":"function"},
+    "_AudioUnitUninitialize": {"kind":"function"}
+  }
+}

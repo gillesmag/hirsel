@@ -460,6 +460,8 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
             absent: vec![],
             directories: vec![],
             binaries: vec![stub.clone()],
+            system: Default::default(),
+            system_files: Default::default(),
             identity: ContentHash::default(),
         };
         let link = |extra: &str| {

@@ -142,9 +142,9 @@ else:
     for key, pin in pins.items():
         if ":" in key:
             command.extend(("--deb", f"{key}={download(pin)}"))
-    for family in ("darwin", "ios"):
-        for library in ("libSystem", "CoreFoundation", "Security"):
-            command.extend((f"--{family}-symbols", f"{library}={native / family / (library + '.symbols')}"))
+    for family in ("darwin", "ios", "linux"):
+        for path in sorted((native / family).glob("*.symbols")):
+            command.extend((f"--{family}-symbols", f"{path.stem}={path}"))
     subprocess.run(command, check=True)
 PY
 

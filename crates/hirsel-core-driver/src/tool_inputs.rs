@@ -8,6 +8,7 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{ObjectFormat, Os, Target};
 use hirsel_host_tools::find_program;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -18,13 +19,15 @@ mod archive_tools;
 mod capture;
 mod install_recipe;
 mod kit_identity;
+pub(crate) mod system;
 pub(crate) use archive_tools::{tool_digest, tool_dir};
 pub(crate) use capture::LinkEditor;
 pub(crate) use install_recipe::install_recipe;
 use install_recipe::installed_toolchain;
 use kit_identity::INSTALLED_RECIPE_SCHEMA;
 pub(crate) use kit_identity::{INPUT_MARKER, INSTALLED_LINKER, link_closure, runtime_identity};
-const LINK_RECIPE_SCHEMA: u32 = 9;
+pub(crate) use system::SystemInputs;
+const LINK_RECIPE_SCHEMA: u32 = 10;
 const TOOLCHAIN_SCHEMA: u32 = 2;
 #[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq, Eq)]
 pub(crate) struct RecipeFile {
@@ -74,6 +77,8 @@ pub(crate) struct LinkRecipe {
     pub(crate) absent: Vec<PathBuf>,
     pub(crate) directories: Vec<PathBuf>,
     pub(crate) binaries: Vec<PathBuf>,
+    pub(crate) system: SystemInputs,
+    pub(crate) system_files: BTreeMap<String, RecipeFile>,
     pub(crate) identity: ContentHash,
 }
 
@@ -134,8 +139,12 @@ impl LinkRecipe {
                                     | "CoreFoundation.tbd"
                                     | "Security.tbd"
                             )
-                        ) || hirsel_host_tools::INSTALLED_LINKER_LIBRARY
-                            .is_some_and(|library| file.path.ends_with(library)))
+                        ) || self
+                            .system_files
+                            .values()
+                            .any(|stub| stub.path == file.path)
+                            || hirsel_host_tools::INSTALLED_LINKER_LIBRARY
+                                .is_some_and(|library| file.path.ends_with(library)))
             })
             && !self.args.iter().any(|arg| {
                 let name = arg.trim_start_matches('-').split('=').next().unwrap();
@@ -260,6 +269,7 @@ struct InstalledRecipe {
     schema: u32,
     target: String,
     args: Vec<String>,
+    system: BTreeMap<String, String>,
     archive_tools: std::collections::BTreeMap<String, ContentHash>,
 }
 /// A missing file or operand in the installed native link kit.
@@ -354,6 +364,8 @@ pub(crate) fn module_toolchain(target: &str) -> (Toolchain, LinkRecipe) {
         absent: Vec::new(),
         directories: Vec::new(),
         binaries: Vec::new(),
+        system: SystemInputs::for_target(target),
+        system_files: BTreeMap::new(),
         identity: image,
     };
     (

@@ -1,0 +1,24 @@
+{
+  "soname": "libxkbcommon.so.0",
+  "floor": "1.5.0",
+  "symbols": {
+    "xkb_context_new@@V_0.5.0": {"kind":"function"},
+    "xkb_context_unref@@V_0.5.0": {"kind":"function"},
+    "xkb_keymap_key_get_syms_by_level@@V_0.5.0": {"kind":"function"},
+    "xkb_keymap_key_repeats@@V_0.5.0": {"kind":"function"},
+    "xkb_keymap_mod_get_index@@V_0.5.0": {"kind":"function"},
+    "xkb_keymap_new_from_string@@V_0.5.0": {"kind":"function"},
+    "xkb_keymap_num_layouts@@V_0.5.0": {"kind":"function"},
+    "xkb_keymap_unref@@V_0.5.0": {"kind":"function"},
+    "xkb_keysym_to_utf32@@V_0.5.0": {"kind":"function"},
+    "xkb_keysym_to_utf8@@V_0.5.0": {"kind":"function"},
+    "xkb_state_key_get_one_sym@@V_0.5.0": {"kind":"function"},
+    "xkb_state_key_get_syms@@V_0.5.0": {"kind":"function"},
+    "xkb_state_key_get_utf32@@V_0.5.0": {"kind":"function"},
+    "xkb_state_key_get_utf8@@V_0.5.0": {"kind":"function"},
+    "xkb_state_new@@V_0.5.0": {"kind":"function"},
+    "xkb_state_unref@@V_0.5.0": {"kind":"function"},
+    "xkb_state_update_key@@V_0.5.0": {"kind":"function"},
+    "xkb_state_update_mask@@V_0.5.0": {"kind":"function"}
+  }
+}

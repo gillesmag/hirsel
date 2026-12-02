@@ -226,6 +226,8 @@ static const char abi[sizeof("hfl_other stack () -> i32\n") - 1] = "hfl_other st
         absent: vec![],
         directories: vec![],
         binaries: vec![],
+        system: Default::default(),
+        system_files: Default::default(),
         identity: ContentHash::default(),
     };
     let mut laws = vec![fixture.path().join("laws.o")];
@@ -579,11 +581,22 @@ fn a_relocated_installation_keys_the_same_toolchain() {
         if let Some(library) = hirsel_host_tools::INSTALLED_LINKER_LIBRARY {
             std::fs::write(root.join(library), b"linker library").unwrap();
         }
+        let inputs = SystemInputs::for_target(target);
+        let system = inputs
+            .libraries
+            .keys()
+            .map(|name| {
+                let path = format!("link/kit/{}", inputs.stub_name(name).unwrap());
+                std::fs::write(root.join(&path), name).unwrap();
+                (name.clone(), path)
+            })
+            .collect();
         let installed = InstalledRecipe {
             native_foreign: None,
             schema: INSTALLED_RECIPE_SCHEMA,
             target: target.into(),
             args: vec![crt.into(), INPUT_MARKER.into()],
+            system,
             archive_tools: Default::default(),
         };
         std::fs::write(&recipe, serde_json::to_vec(&installed).unwrap()).unwrap();
@@ -721,6 +734,8 @@ fn recipe(input: &Path) -> LinkRecipe {
         absent: vec![],
         directories: vec![],
         binaries: vec![],
+        system: Default::default(),
+        system_files: Default::default(),
         identity: ContentHash::of_bytes(b"recipe"),
     }
 }

@@ -523,14 +523,17 @@ impl Publication {
             }
         };
         let is_place = self.reaches_place();
+        let system =
+            crate::tool_inputs::system::declared(&options.target, &self.recipe.foreign_modules);
         if is_place && options.output_kind == OutputKind::Executable {
+            crate::tool_inputs::system::require_place(&options.target, &system)?;
             self.link_archives
                 .require_place_p3(options.compiler, &link, tools.runtime)?;
         }
         let link = self
             .link_archives
             .link_recipe(options.compiler, &link, tools.runtime, options.output_kind)
-            .clone();
+            .with_system(&system)?;
         let optimised = options.llvm_release();
         if optimised != std.is_some() {
             return Err(NativeStop::Entry(

@@ -291,10 +291,7 @@ the toolchain and part of its identity. The rule is the same on every target.
 - A list records the library's identity as the host loader knows it, its install name on
   Darwin and its soname on Linux, and a floor version. It holds only symbols that the floor
   version exports.
-- A symbol is in the list of the library that defines it under that library's own install
-  name or soname. So the lists of one target are disjoint, and a name is never an umbrella
-  that re-exports other libraries: a row declares `AppKit`, `Foundation` and `CoreGraphics`,
-  and `Cocoa` is not a system library.
+- A list holds the symbols its install name defines, together with those it re-exports from a private library: one the SDK does not ship as a public framework or library. A symbol that a public library defines is listed only under that library, never under a library that re-exports it.
 - Each target has a **base list**, its C library, which every archive may import from and
   no row declares: libSystem on Darwin, and on the Linux targets the glibc libraries that
   every image links. The Darwin base list holds the blocks runtime, the dispatch queues,

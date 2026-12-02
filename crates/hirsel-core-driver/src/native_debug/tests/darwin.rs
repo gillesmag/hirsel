@@ -109,6 +109,8 @@ fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
         absent: vec![],
         directories: vec![],
         binaries: vec![stub],
+        system: Default::default(),
+        system_files: Default::default(),
         identity: ContentHash::of_bytes(b"recipe"),
     };
     let entry = std::fs::read(compile(

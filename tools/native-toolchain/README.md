@@ -21,9 +21,8 @@ https://github.com/SamGalanakis/hirsel-lang/releases/tag/toolchain-llvm-23.1.5.
 
 - `build-static-lld DIR`, `lld-ports.patch`: build the toolchain image's
   `bin/ld.lld` (the lock's `static_lld` record). See below.
-- `darwin/<library>.symbols`: every symbol of libSystem, CoreFoundation or Security a
-  program may import on `aarch64-apple-darwin`; the link kit turns each into
-  `<library>.tbd`. See Link kit.
+- `darwin/<library>.symbols` and `linux/<library>.symbols`: the audited FFI-3 imports
+  for each supported library. See Link kit.
 - `build-libllvm DIR ARTIFACTS`, `engine_llvm.py`: build the compiler's engine libLLVM
   (the lock's `engine_llvm` record) and guard it. See below.
 
@@ -235,18 +234,24 @@ the SHA-256 of `ld.lld` and libLLVM; `digest` (the manifest's SHA-256) is the
 kit's identity and enters every build ID. The runtime archive's own
 `compiler_builtins` provides every compiler builtin, and the kit supplies the C unwind personality for static glibc.
 
-For `aarch64-apple-darwin` the kit holds one TBD v4 text stub per library, each
-exporting exactly the names in `darwin/<library>.symbols`, so an import off a list
-fails the link with its name: `libSystem.tbd` (install name
-`/usr/lib/libSystem.B.dylib`), and `CoreFoundation.tbd` and `Security.tbd` (their
-framework install names) for Trust.System's Keychain read (DECISIONS D4). A program
-links every stub with `-dead_strip_dylibs`, so a framework it never reaches leaves
-no load command. The kit refuses `fsync` and `fdatasync` in the list (Darwin durability is
-`fcntl(F_FULLFSYNC)`, STORE-SPEC §3.3c), and every name must be exported for arm64
-macOS by Zig's `lib/libc/darwin/libSystem.tbd` at the abilists commit. Zig ships no
-framework stubs, so the CoreFoundation and Security names are checked on the Mac day. Adding a
-name is a reviewed one-line change. No Apple file is shipped. The manifest row
-records the macOS floor (26.0). `:glibc_floor` unpacks the same `libc6` packages as
+Each desktop list names its install name or soname, floor and audited symbols.
+Darwin names use Mach-O spelling. A class reference lists its literal symbol,
+and does not implicitly admit a metaclass. ELF names use `@@` for the default
+version and `@` for a non-default version. ELF object rows give their size in bytes.
+An installed link names optional stubs only when a reached archive declares them.
+The libSystem and glibc runtime stubs also satisfy the runtime's own imports.
+The separate audited base list excludes entry points that load libraries by name.
+Security is a runtime input for Trust.System and has no audited list.
+
+Zig checks the generated libSystem names at macOS 26.0. To check AppKit and the
+other desktop lists against the floor SDK, including private reexports, use:
+
+```sh
+python3 tools/buck2/native-toolchain/link_kit.py darwin-sdk-check \
+  --sdk "$SDK" --lists tools/native-toolchain/darwin
+```
+
+`:glibc_floor` unpacks the same `libc6` packages as
 `<triple>/` loader and library directories for running executables at the
 floor through that loader (never a link input).
 

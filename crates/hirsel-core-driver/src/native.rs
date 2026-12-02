@@ -1,6 +1,7 @@
 //! Native products compose the checked body and the two engines directly.
 use super::*;
 use crate::store::Bare;
+use crate::tool_inputs::system::source_link;
 use hirsel_core_ir::Identity;
 use hirsel_core_ir::normal::EntryParameter;
 use hirsel_core_layout::{Layout, OutputKind, Recipe};
@@ -720,8 +721,7 @@ impl CheckProduct {
             } else {
                 vec![]
             };
-        let (runtime, kind) = (inputs.toolchain.runtime, options.output_kind);
-        let link = link_archives.link_recipe(options.compiler, &inputs.recipe, runtime, kind);
+        let link = source_link(&link_archives, inputs, options, &foreign_modules)?;
         link_objects(
             &entry_plan,
             &module_exports,
@@ -738,7 +738,7 @@ impl CheckProduct {
                 Ok((std::sync::Arc::new(map?), None))
             },
             inputs.toolchain.image,
-            link.clone(),
+            link,
             false,
             counters,
             record,

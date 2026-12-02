@@ -594,6 +594,8 @@ fn link_macho(
         absent: Vec::new(),
         directories: vec![],
         binaries: vec![],
+        system: Default::default(),
+        system_files: Default::default(),
         identity: hirsel_core_ids::ContentHash::of_bytes(b"recipe"),
     };
     crate::native::direct_link(

@@ -70,6 +70,8 @@ fn lld(dir: &Path, objects: &[&[u8]]) -> Vec<u8> {
         absent: Vec::new(),
         directories: vec![],
         binaries: vec![],
+        system: Default::default(),
+        system_files: Default::default(),
         identity: ContentHash::of_bytes(b"recipe"),
     };
     let image = dir.join("image");

@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub(crate) const INPUT_MARKER: &str = "__HIRSEL_LINK_INPUTS__";
-pub(crate) const INSTALLED_RECIPE_SCHEMA: u32 = 4;
+pub(crate) const INSTALLED_RECIPE_SCHEMA: u32 = 5;
 pub(crate) const INSTALLED_LINKER: &str = "bin/ld.lld";
 
 #[derive(serde::Deserialize)]
