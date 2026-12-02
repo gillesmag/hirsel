@@ -110,6 +110,7 @@ type FrontIn: codec + send =
     | Gone(u64)
     | GuardProbe(u64)
     | WriteLegOpened(u64, Option[u64])
+    | ReaderHoldFrom(PlaceCaller, store.ReaderHoldRequest)
 
 type FrontRelease: codec + send {
     auth_end: Option[u64],
@@ -142,6 +143,7 @@ type FrontOut: codec + send =
     | ReleaseExchange(u64)
     | GuardReply(u64, Option[bool])
     | OpenWriteLeg(u64)
+    | ReaderHold(store.ReaderHoldRequest)
 
 fn front_address(p: FrontPeer) -> Option[Addr] noalloc {
     match p {
@@ -288,8 +290,8 @@ fn receive_front(take job: FrontReceiver) waits {
                 let Ok(take stream) = front_virtual_socket(network) else {
                     continue
                 }
-                let notice = std.http_front.FrontNotice(session: id, responses: channel.sender(
-                    responses), acknowledge: acknowledge_front_decision)
+                let notice = std.http_front.FrontNotice(session: id,
+                    responses: channel.sender(responses), acknowledge: acknowledge_front_decision)
                 match front_address(remote) {
                     Some(peer) => {
                         let route = std.http_front.ExchangeTarget(method: take method,
@@ -304,8 +306,8 @@ fn receive_front(take job: FrontReceiver) waits {
                                 take exchange)) {
                                 return
                             },
-                            ReaderPlace(to, _) => if let Error(_) = channel.send(to, HttpOpen(
-                                take exchange)) {
+                            ReaderPlace(to, _) => if let Error(_) = channel.send(to,
+                                HttpOpen(take exchange)) {
                                 return
                             },
                             Shared(wire_routes, app, to) => {
@@ -370,6 +372,11 @@ fn receive_front(take job: FrontReceiver) waits {
             Hint(_) => {
                 if let ReaderPlace(_, tail) = view incoming {
                     let _ = channel.try_send(tail, Observe)
+                }
+            },
+            ReaderHoldFrom(take caller, take request) => {
+                if let Some(to) = front_admissions(incoming) {
+                    let _ = channel.try_send(to, Traffic(ReaderHoldFrom(take caller, take request)))
                 }
             },
             GuardProbe(id) => {
@@ -610,6 +617,7 @@ fn front_incoming(mut sessions: FrontSessions, take frame: FrontIn, output: Send
     match take frame {
         Open(..) => false,
         WriteLegOpened(..) => false,
+        ReaderHoldFrom(..) => false,
         AcceptParked(..) => false,
         GuardProbe(_) => false,
         Hint(_) => false,
@@ -809,8 +817,8 @@ fn serve_front(take job: FrontService) waits {
                                 return
                             }
                             sessions.last = id
-                            if front_net_reply(mut port, take dial, Socket(id, std.net.localhost(
-                                2u16))) {
+                            if front_net_reply(mut port, take dial,
+                                Socket(id, std.net.localhost(2u16))) {
                                 map.insert(mut sessions.rows, id, new_front_exchange(Local))
                             } else if !front_close(output, id) {
                                 return
@@ -934,8 +942,8 @@ fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, 
         output: take output, routes: take published, responses: take outgoing,
         maximum: frame_limit), write_front)
     let reading = task.spawn(tasks, bytes (input_bytes + 2u64 * frame_limit), FrontReceiver(
-        generation, input: take input, network, incoming: take recipient, responses: channel.sender(
-        responses), maximum: frame_limit), receive_front)
+        generation, input: take input, network, incoming: take recipient,
+        responses: channel.sender(responses), maximum: frame_limit), receive_front)
     Ok((take routes, FrontFence(network, generation, responses: take responses), FrontTasks(
         reading: take reading, writing: take writing, service: take service)))
 }

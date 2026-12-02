@@ -662,6 +662,66 @@ fn route_law_write_leg(n: Net, c: Clock, tasks: Tasks, role: RouteRole) -> Resul
     Ok(())
 }
 
+@test
+fn test_reader_hold_uses_live_front_registration(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let (take directory, take directory_task) = result.unwrap(front_directory(tasks, None))
+    let key = b"reader-hold-law"
+    let mut holder = route_law_place(n, c, tasks, directory, 1u64, Some(clone(key)), HolderRoute)
+    let mut replaced = route_law_place(n, c, tasks, directory, 2u64, Some(clone(key)), ReaderRoute)
+    let mut reader = route_law_place(n, c, tasks, directory, 3u64, Some(clone(key)), ReaderRoute)
+    let mut outside = route_law_place(n, c, tasks, directory, 4u64, Some(b"elsewhere"), HolderRoute)
+    let checkpoint = store.CheckpointTuple(seq: 17u64, epoch: 5u64, digest: 12u64)
+    let expected = store.ReaderHoldScope(store: store.StoreId(hi: 2u64, lo: 7u64), epoch: 5u64,
+        holder: store.StoreId(hi: 3u64, lo: 8u64), checkpoint)
+    let mut captures: List[store.CheckpointTuple] = list.with_capacity(1u64)
+    list.push(mut captures, checkpoint)
+    let request = store.ReaderHoldRequest(scope: expected, captures: take captures)
+    swap_law_send(mut replaced.output, ReaderHold(clone(request)))
+    swap_law_send(mut outside.output, ReaderHold(clone(request)))
+    swap_law_send(mut holder.output, ReaderHold(clone(request)))
+    let mut wide: List[store.CheckpointTuple] = list.with_capacity(167u64)
+    for i in 0u64 .. 167u64 {
+        list.push(mut wide, store.CheckpointTuple(seq: i, epoch: 5u64, digest: i))
+    }
+    swap_law_send(mut reader.output,
+        ReaderHold(store.ReaderHoldRequest(scope: expected, captures: take wide)))
+    swap_law_send(mut reader.output, ReaderHold(take request))
+    let due = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64))
+    let Some(ReaderHoldFrom(PlaceCaller(key: stamped, role: ReaderRoute, registration: 3u64),
+        accepted)) = next_front_input_until(mut holder.input, 4096u64, due) else {
+        fail("B-L4: no hold from the live reader registration")
+    }
+    if stamped != key || accepted.scope != expected || list.len(accepted.captures) != 1u64 ||
+        accepted.captures[0u64] != checkpoint {
+        fail("B-L4: the hold arrived under the wrong key or capture identity")
+    }
+    if let Some(_) = next_front_input_until(mut holder.input, 4096u64, due) {
+        fail("B-L4: a replaced reader or non-reader sent a hold")
+    }
+    route_law_crash(take outside)
+    route_law_crash(take replaced)
+    route_law_crash(take reader)
+    route_law_crash(take holder)
+    drop(take directory)
+    let _ = task.join(take directory_task)
+    Ok(())
+}
+
+fn next_front_input_until(mut source: FrontInput, maximum: u64, until: Until) -> Option[
+    FrontIn] waits {
+    let Mail(inbox) = view source else {
+        fail("expected local Front link")
+    }
+    let Ok(take raw) = conn.receive_until(inbox, until) else {
+        return None
+    }
+    if list.len(raw) < 4u64 || list.len(raw) - 4u64 > maximum {
+        fail("bad Front frame length")
+    }
+    decode_front_input(list.slice(raw, 4u64, list.len(raw)))
+}
+
 // Challenge events: 4 a challenge is registered under the token, 5 it is registered and
 // then cleared. Points: 0 before the request, 1 after the head began and before it is
 // complete. The token resolves when the head is complete, so a client gets the key

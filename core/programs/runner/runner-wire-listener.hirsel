@@ -409,6 +409,7 @@ type ServeTransport {
 
 type ServeDrain {
     events: Sender[LifeEvent],
+    head: Sender[HeadInput],
     window: Latest[Option[DrainWindow]],
     status: Latest[Status],
     idle: Option[u64],
@@ -534,8 +535,9 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
             calls: resume_wire_calls(take calls))
         row.service = Some(box.new(wire_service_callbacks(take context, events_enabled, None)))
     }
-    let served = serve_rows(take transport, Some(ServeDrain(events: take events, window: take drain,
-        status: take status, idle: idle, first_write: take first_write, report: report)), make,
+    let served = serve_rows(take transport, Some(ServeDrain(events: take events,
+        head: channel.sender(head_to), window: take drain, status: take status, idle: idle,
+        first_write: take first_write, report: report)), make,
         wire_allocator(take registered, n_place), take sessions, take announce, wire_park_service,
         resume)
     if let Some(take driver) = take limiter {
@@ -940,6 +942,14 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             HttpReserve(_) => fail("HTTP reservation reached a socket listener"),
             // The Front sends a session no more than its read credit and one end.
             FrontTraffic(take frame) => match take_front_traffic(take frame, front_taken) {
+                ReaderHoldFrom(caller, take request) => {
+                    if let ReaderRoute = caller.role {
+                        if let Some(control) = lifecycle {
+                            let _ = channel.try_send(control.head, HoldReaderCapture(
+                                box.new(ReaderHoldAdmission(request: take request))))
+                        }
+                    }
+                },
                 Messages(take spans, take data) => {
                     let mut at = 0u64
                     for (session, count) in spans {

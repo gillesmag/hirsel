@@ -4,6 +4,7 @@ pub type HeadInput: send =
     | RetireCaller(Caller)
     | HeadContinue
     | HintFront(Sender[Bytes])
+    | HoldReaderCapture(Box[ReaderHoldAdmission])
     | HeadClose
     | HeadFinish
     | TriggerWake(u64)
@@ -57,6 +58,10 @@ type HeadLoop {
     clock_due: bool,
     // The handle of the generation the head serves.
     serving: u64,
+}
+
+pub opaque type ReaderHoldAdmission: send {
+    request: store.ReaderHoldRequest,
 }
 
 type HeadWait = AwaitInput | AwaitHeld | HeadDone(bool)
@@ -203,6 +208,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             match next {
                 Some(RunRequests(_)) => (),
                 Some(OwnerLeft(_)) => (),
+                Some(HoldReaderCapture(_)) => (),
                 Some(SyncWake) => (),
                 None => (),
                 _ => {
@@ -271,6 +277,11 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 }
                 continue
             },
+            Some(HoldReaderCapture(take accepted_hold)) => {
+                let ReaderHoldAdmission(request: take request) = box.unbox(take accepted_hold)
+                let _ = store.request_reader_hold(mut head.db, request)
+                continue
+            },
             Some(RunRequests(take requests)) => {
                 let mut batch = take requests
                 let count = list.len(batch.items)
@@ -294,8 +305,8 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 let work = box.unbox(take boxed)
                 let host_result = channel.sender(work.result_to)
                 if let Some(control) = drain {
-                    if state.closed || !none(staged) || !none(drain_window(latest.read(
-                        control.window))) {
+                    if state.closed || !none(staged) || !none(
+                        drain_window(latest.read(control.window))) {
                         let _ = channel.try_send(host_result, Error(AttemptBusy))
                     } else if let Error(take why) = start_write_pause(mut state.pause, take work,
                         control) {
@@ -364,8 +375,8 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 while let Some(take queued) = deque.pop_front(mut state.waiting) {
                     let mut batch = take queued
                     while let Some(take item) = list.pop(mut batch.items) {
-                        head_arrival(mut head, take item, batch.to, state.closed, !none(
-                            state.pause) || state.resuming)?
+                        head_arrival(mut head, take item, batch.to, state.closed,
+                            !none(state.pause) || state.resuming)?
                     }
                 }
                 let _ = channel.try_send(host_result, head_snapshot(head.db))
