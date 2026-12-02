@@ -130,6 +130,27 @@ fn front_client_read(mut client: FrontClient, credit: u64, until: Until) -> Fron
     }
 }
 
+// A Place that reads past its request's end watches for the client's end, as a stream
+// does while it writes (std.stream's monitor). The Front then reads the socket: its end
+// ends the exchange, so the Place hears Closed(Lost) and frees what the exchange held.
+// Bytes that arrive instead begin the next request and stay buffered for it, so the
+// watch stops at the first and the pipeline holds at most one grant. An exchange that
+// may upgrade is left alone: what follows its 101 belongs to the upgraded protocol.
+fn front_watch_end(mut client: FrontClient, credit: u64) -> bool waits {
+    if client.can_upgrade || list.len(client.buffered) != 0u64 {
+        return true
+    }
+    let span = order.min(credit, std.wsock.RECEIVE_LOAN_BYTES)
+    if let Error(_) = list.try_reserve(mut client.buffered, span) {
+        return false
+    }
+    match host.recv_bounded(mut client.reader, mut client.buffered, span, Never) {
+        Ok(0u64) => false,
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
 // Called on Upgraded, after the client has received the complete 101 response.
 // The read half has always belonged to the Front. The tail precedes any later read.
 fn take_front_upgrade(take client: FrontClient) -> Option[(ReadHalf, Bytes)] {
@@ -449,7 +470,12 @@ fn read_front_exchange(take owned: FrontClient, orders: Receiver[ClientReadOrder
                 while credit > 0u64 {
                     match front_client_read(mut client, credit, Never) {
                         Gone => return ExchangeOver,
-                        EndOfRequest => break,
+                        EndOfRequest => {
+                            if !front_watch_end(mut client, credit) {
+                                return ExchangeOver
+                            }
+                            break
+                        },
                         Part(take data) => {
                             credit -= list.len(data)
                             if !front_deliver_part(events, session, take data) {

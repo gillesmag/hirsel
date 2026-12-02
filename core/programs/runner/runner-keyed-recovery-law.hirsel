@@ -305,28 +305,13 @@ fn front_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError]
         keys_max: 4, principal_keys_max: 4))
 }
 
-// Read the framed reply before advancing the manual recovery clock. The HTTP
-// server can still be waiting for its linger deadline after the response.
-fn front_retry_post(take job: (Net, Clock, Addr)) waits {
-    let (net, time, address) = take job
-    let body = b"{\"name\":\"big\"}"
-    let mut request = l15_request(0u32, 0u64, true)
-    request.body = Fixed(list.len(body))
-    let mut client = result.unwrap(std.http_client.dial(net, address, "a", time, request,
-        std.clock.deadline_after_ms(host.mono_ns(time), 4000u64)))
-    result.unwrap(std.http_client.write(mut client, body))
-    result.unwrap(std.http_client.finish_request(mut client, 4096u64))
-    let reply = std.http_client.head(client)
-    if std.http_client.status(reply) != 503u16 {
-        fail("the client retry of the refused front did not return 503")
-    }
-    for i in 0u64 .. std.http_client.field_count(reply) {
-        let (name, value) = option.unwrap(std.http_client.field_at(reply, i))
-        if (std.http1.equal_ascii(name, b"Idempotent-Outcome") && value == b"committed") ||
-            (std.http1.equal_ascii(name, b"Idempotent-Replayed") && value == b"true") {
-            fail("the client retry of the refused front was marked committed or replayed")
-        }
-    }
+// The front's client retry; the drive checks its status and flags.
+fn front_retry_post(take job: (Net, Clock, Addr, store.StreamId)) -> (u16, bool, bool,
+    Bytes) waits {
+    let (net, time, address, stream) = take job
+    let reply = http_law_post(net, time, address, "/old", b"token", stream, 0u64,
+        b"{\"name\":\"big\"}", 1000u32)
+    (reply.status, reply.committed, reply.replayed, clone(reply.body))
 }
 
 // Each step advances the manual clock to one recovery tick and lets the head
@@ -340,6 +325,7 @@ fn front_drive(take job: KeyedHorizonDrive) waits {
     let KeyedHorizonDrive(head: take head, publisher: take pub_to, clock: time,
         hand: take clock_hand, random, tasks, net) = take job
     let mut ticks = take clock_hand
+    let birth = host.wall_ms(time)
     // `clock.idle` waits for every other task to wait, which a live listener
     // never reports, so the ticks run with no HTTP tasks alive. Tick 1 runs
     // the front ("one" sorts before "other"): refusal 1, and it goes behind
@@ -360,12 +346,27 @@ fn front_drive(take job: KeyedHorizonDrive) waits {
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
     // The client's retry runs the same body: refusal 2, answered 503, and the
     // front goes behind "other" again.
-    let retry = task.spawn(tasks, bytes 1048576u64, (net, time, address), front_retry_post)
+    let retry = task.spawn(tasks, bytes 1048576u64, (net, time, address, http_law_stream(birth,
+        0u32)), front_retry_post)
     result.unwrap(channel.send(head, l15_head_request(waiting)))
-    match task.join(take retry) {
-        Ok(()) => (),
-        Error(Failed(causes)) => fail(http_law_cause(causes)),
-        Error(Cancelled(causes)) => fail(http_law_cause(causes)),
+    let Ok((status, committed, replayed, body)) = task.join(take retry) else {
+        fail("the client retry of the refused front failed")
+    }
+    if status != 503u16 || committed || replayed {
+        let mut text = string.from(
+            "a client retry of the refused front was not an uncommitted 503: ")
+        string.push_uint(mut text, int.widen(status), 10u32, 0u64, '0')
+        if committed {
+            string.push(mut text, " committed")
+        }
+        if replayed {
+            string.push(mut text, " replayed")
+        }
+        string.push(mut text, " ")
+        if let Ok(shown) = string.from_utf8(take body) {
+            string.push(mut text, shown)
+        }
+        fail(take text)
     }
     let _ = std.task.cancel_join(take server)
     let _ = std.task.cancel_join(take relay_task)
