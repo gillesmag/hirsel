@@ -71,7 +71,7 @@ def release(compiler, runtime, package, arguments, work, store, output):
 def train(compiler, runtime, work, profile):
     work.mkdir()
     env = shadow_environment(compiler) | dict(XDG_CACHE_HOME=str(work / 'cache'),
-                                               XDG_DATA_HOME=str(work / 'data'))
+                                             XDG_STATE_HOME=str(work / 'state'), XDG_DATA_HOME=str(work / 'data'))
     recorded = set()
 
     def workload(name, build):
@@ -101,7 +101,7 @@ def held_out(compilers, runtime, work):
         folder.mkdir()
         exe = shadow(LLVM.parent, compiler, folder / 'shadow')
         env = shadow_environment(exe) | dict(XDG_CACHE_HOME=str(folder / 'cache'),
-                                             XDG_DATA_HOME=str(folder / 'data'))
+                                            XDG_STATE_HOME=str(folder / 'state'), XDG_DATA_HOME=str(folder / 'data'))
         package = publish_std(exe, folder, env)
         before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
         text[side] = {}

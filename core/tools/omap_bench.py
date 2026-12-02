@@ -435,7 +435,8 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     env = os.environ | dict(HIRSEL_MEMORY_LIMIT='2G', HIRSEL_JOBS='1',
                             LD_LIBRARY_PATH=str(ROOT / 'tools/buck2/toolchains/llvm-files/lib'),
-                            XDG_CACHE_HOME=str(directory / 'cache'), XDG_DATA_HOME=str(directory / 'data'))
+                            XDG_CACHE_HOME=str(directory / 'cache'), XDG_STATE_HOME=str(directory / 'state'),
+                            XDG_DATA_HOME=str(directory / 'data'))
     compiler, runtime = args.compiler.resolve(), args.runtime.resolve()
     registry = args.registry or next((Path.home() / '.cargo/registry/src').glob('*/im-15.1.0')).parent
     if args.check_refusal:

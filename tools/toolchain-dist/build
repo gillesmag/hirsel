@@ -290,7 +290,8 @@ def fresh_witness(prefix):
                '--dir', '/work', '--chdir', '/work',
                '--ro-bind', '/bin/sh', '/bin/sh', '--ro-bind', str(prefix), relocated,
                '--setenv', 'PATH', relocated,
-               '--setenv', 'HOME', '/work', '--setenv', 'XDG_CACHE_HOME', '/work/cache']
+               '--setenv', 'HOME', '/work', '--setenv', 'XDG_CACHE_HOME', '/work/cache',
+               '--setenv', 'XDG_STATE_HOME', '/work/state']
     # Seed only the shared libraries that let the shell and compiler start.
     # In particular, the first root has no development files or linker scripts.
     libraries = set()
@@ -414,6 +415,7 @@ def build_training_prefix(output, options, work, jobs):
     scratch.mkdir(parents=True)
     # Keep profile counters from prefix setup out of the training raw directory and checkout.
     install_env = dict(os.environ, TMPDIR=str(scratch), XDG_CACHE_HOME=str(scratch / 'cache'),
+                       XDG_STATE_HOME=str(scratch / 'state'),
                        HIRSEL_JOBS=str(jobs), HIRSEL_MEMORY_LIMIT='6G',
                        LLVM_PROFILE_FILE=str(scratch / 'install-%m-%p.profraw'))
     output.mkdir(parents=True, exist_ok=True)

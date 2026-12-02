@@ -16,7 +16,8 @@ for pkg in toml media_bits jwtbind xml yaml tz; do
     esac
     cache="$out/$pkg-$mode"
     mkdir "$cache"
-    if ! XDG_CACHE_HOME="$cache" TMPDIR="$scratch" \
+    cache=$(cd "$cache" && pwd)
+    if ! XDG_CACHE_HOME="$cache" XDG_STATE_HOME="$scratch/state-$pkg-$mode" TMPDIR="$scratch" \
       "$hirsel" test "core/programs/$pkg" --libraries core --target aarch64-apple-darwin \
       "${flags[@]}" --link-only --json > "$cache/tests.json"; then
       cat "$cache/tests.json"

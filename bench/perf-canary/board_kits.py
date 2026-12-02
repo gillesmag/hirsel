@@ -115,6 +115,7 @@ def build_kit(name, inputs, kit, work):
     for directory in ("bench/awfy", "core/tools", "tools", "tools/tests"):
         sys.path.insert(0, str(source / directory))
     from measurement_artifacts import SHIPPING, sha256
+    from scratch_xdg import scratch_xdg
 
     llvm = source / "tools/buck2/toolchains/llvm-files"
     rust = inputs / "rustc"
@@ -127,11 +128,12 @@ def build_kit(name, inputs, kit, work):
         LD_LIBRARY_PATH=f"{llvm / 'engine'}:{llvm / 'lib'}",
         HIRSEL_CONFIG_EXPORTER=str(source / "config-exporter"),
         HIRSEL_JOBS="2", HIRSEL_MEMORY_LIMIT="2G",
-        XDG_CACHE_HOME=str(work / "cache"), XDG_DATA_HOME=str(work / "data"),
+        XDG_DATA_HOME=str(work / "data"),
         HOME=str(work), TMPDIR=str(work), CARGO_HOME=str(work / "cargo"),
         HIRSEL_PERF_CARGO=str(cargo), RUSTC=str(rustc),
         RUSTFLAGS="-C linker=cc",
         SOURCE_DATE_EPOCH="946684800", LC_ALL="C",
+        **scratch_xdg(work / "cache", work / "state"),
     )
     compiler = (inputs / "native-tools/hirsel").resolve(strict=True)
     runtime = inputs / "runtime/x86_64-unknown-linux-gnu/libhirsel_core_rt.a"

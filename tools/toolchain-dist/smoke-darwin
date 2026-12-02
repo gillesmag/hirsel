@@ -22,7 +22,7 @@ echo "macOS $version on $arch"
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/hirsel-release-smoke.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
-export XDG_CACHE_HOME="$scratch/cache"
+export XDG_CACHE_HOME="$scratch/cache" XDG_STATE_HOME="$scratch/state"
 unset HIRSEL_INSTALL_DIR SDKROOT DEVELOPER_DIR
 cd "$scratch"
 if [[ -n "$release" ]]; then

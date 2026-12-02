@@ -37,6 +37,7 @@ impl Run {
         command
             .current_dir(directory)
             .env("XDG_CACHE_HOME", self.directory.join("cache"))
+            .env("XDG_STATE_HOME", self.directory.join("state"))
             .env("XDG_RUNTIME_DIR", self.directory.join("run"));
         command
     }

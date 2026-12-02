@@ -46,7 +46,7 @@ def install_prefix(prefix):
 def exercise(hirsel, fixtures, workspace, work, suites):
     home = work / 'home'
     home.mkdir(parents=True)
-    env = dict(PATH=os.defpath, HOME=str(home), XDG_CACHE_HOME=str(home / 'cache'),
+    env = dict(PATH=os.defpath, HOME=str(home), XDG_CACHE_HOME=str(home / 'cache'), XDG_STATE_HOME=str(home / 'state'),
                TMPDIR=str(home), HIRSEL_JOBS='2')
 
     def command(*args, failure=None):

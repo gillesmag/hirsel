@@ -17,6 +17,9 @@ CAPPED = ROOT / "tools/capped"
 COMPILER = "//:hirsel-cli-bin-hirsel"
 RUNTIME = "//:core-driver-runtime-pic"
 
+sys.path.insert(0, str(ROOT / "core/tools"))
+from scratch_xdg import scratch_xdg
+
 
 def run(command, *, cwd=ROOT, capture=False, extra_env=None):
     env = {**os.environ, "HIRSEL_MEMORY_LIMIT": "2G", **(extra_env or {})}
@@ -26,7 +29,6 @@ def run(command, *, cwd=ROOT, capture=False, extra_env=None):
 
 def buck(profile, targets):
     if profile == "release" and "HIRSEL_PERF_ARTIFACTS" in os.environ:
-        sys.path.insert(0, str(ROOT / "core/tools"))
         from measurement_artifacts import dispatched_outputs
 
         return {label.removeprefix("root"): Path(path) for label, path in dispatched_outputs(targets).items()}
@@ -83,8 +85,8 @@ def native(tools, paths, output, entry, document, service=False):
                "--source-core", "--inputs", manifest, "--entry", entry,
                "--runtime", tools[RUNTIME], "--cc", PINNED_CC,
                "--store", paths / "native-build", "-o", output, "--grant", "Clock", "--grant", "Stdout"]
-    private_homes = {"XDG_DATA_HOME": str(paths / f"{output.name}-data"),
-                     "XDG_CACHE_HOME": str(paths / f"{output.name}-cache")}
+    private_homes = dict(XDG_DATA_HOME=str(paths / f"{output.name}-data"),
+                         **scratch_xdg(paths / f"{output.name}-cache", paths / f"{output.name}-state"))
     if service:
         directory = paths / "hirsel-db"
         directory.mkdir()

@@ -10,7 +10,7 @@ runtime=$(realpath "$7")
 work=$(mktemp -d "$PWD/checked-arm.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tmp" "$work/toolchain"
-export TMPDIR="$work/tmp" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data"
+export TMPDIR="$work/tmp" XDG_CACHE_HOME="$work/cache" XDG_STATE_HOME="$work/state" XDG_DATA_HOME="$work/data"
 export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
 tar -m -C "$work/toolchain" -xf "$base"
 cp "$packages"/*.hpkg "$work/toolchain/core-packages/"

@@ -16,6 +16,7 @@ ROOT = HERE.parents[1]
 MANIFEST_HASHES = ("manifest_sha256", "workload_sources_sha256", "std_sha256")
 sys.path.append(str(ROOT / "core/tools"))
 from langarena import inputs
+from scratch_xdg import scratch_xdg
 
 
 def llvm_path():
@@ -23,8 +24,8 @@ def llvm_path():
 
 
 def capped_env(out, limit="2G", jobs="1"):
-    return {**os.environ, "HIRSEL_MEMORY_LIMIT": limit, "HIRSEL_JOBS": jobs,
-            "XDG_DATA_HOME": str(out / "data"), "XDG_CACHE_HOME": str(out / "cache")}
+    return dict(os.environ, HIRSEL_MEMORY_LIMIT=limit, HIRSEL_JOBS=jobs,
+                XDG_DATA_HOME=str(out / "data"), **scratch_xdg(out / "cache", out / "state"))
 
 
 def sha256(path):

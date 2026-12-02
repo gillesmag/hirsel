@@ -166,7 +166,8 @@ def shadow_environment(compiler):
 def build(compiler, runtime, args, out, xdg, *, cpu=None, memory_limit='2G', capture_rss=False):
     out.mkdir(parents=True)
     env = shadow_environment(compiler) | dict(HIRSEL_MEMORY_LIMIT=memory_limit, HIRSEL_JOBS='1',
-                            XDG_CACHE_HOME=str(xdg / 'cache'), XDG_DATA_HOME=str(xdg / 'data'))
+                            XDG_CACHE_HOME=str(xdg / 'cache'), XDG_STATE_HOME=str(xdg / 'state'),
+                            XDG_DATA_HOME=str(xdg / 'data'))
     pre = ['taskset', '-c', str(cpu), 'perf', 'stat', '-x', ';', '-e', 'instructions:u',
            '-o', str(out / 'perf'), '--'] if cpu is not None else []
     executable = out / 'exe'

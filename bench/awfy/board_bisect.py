@@ -17,10 +17,9 @@ from receipt import INSTRUCTION_LIMIT
 ROOT = Path(__file__).resolve().parents[2]
 PREPARE = ("import runpy,sys; sys.path.insert(0, 'bench/awfy'); "
            "sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name='__main__')")
-# Each commit's build.py points XDG_CACHE_HOME and XDG_DATA_HOME into its image
-# directory. They hold that commit's compiled package products, about 2 GB, and
-# the screen stages only the linked images, so each prepare drops them.
-BUILD_STATE = ("cache", "data")
+# build.py keeps package products and the store key in the image directory.
+# Drop both before staging the linked images.
+BUILD_STATE = ("cache", "data", "state")
 
 
 def git(*args, cwd=ROOT):

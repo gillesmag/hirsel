@@ -509,7 +509,8 @@ def build(output, work, archives):
         shutil.rmtree(scratch)
     scratch.mkdir(parents=True)
     jobs = os.environ.get('HIRSEL_JOBS') or str(os.cpu_count() or 1)
-    install = dict(env, TMPDIR=str(scratch), XDG_CACHE_HOME=str(scratch / 'cache'), HIRSEL_JOBS=jobs)
+    install = dict(env, TMPDIR=str(scratch), XDG_CACHE_HOME=str(scratch / 'cache'),
+                   XDG_STATE_HOME=str(scratch / 'state'), HIRSEL_JOBS=jobs)
     run([compiler, 'core-product', '--install', output], env=install, stdout=subprocess.DEVNULL)
     run([compiler, 'std-product', '--install', output,
          *[option for slot, archive in archives.items() for option in (f'--{slot}', archive)],
@@ -576,7 +577,7 @@ def check(prefix, sequence=None, accept=None, relocation=None):
         run(['/bin/chmod', '-R', 'a-w', fresh])
         try:
             env = dict(PATH=f'{fresh}:/usr/bin:/bin', HOME=str(work), TMPDIR=str(work),
-                       XDG_CACHE_HOME=str(work / 'cache'))
+                       XDG_CACHE_HOME=str(work / 'cache'), XDG_STATE_HOME=str(work / 'state'))
             passed = subprocess.run(['/usr/bin/env', '-i', *[f'{name}={value}' for name, value in env.items()],
                                      '/bin/sh', '-c', sequence], cwd=work, capture_output=True, text=True)
             accept(passed, fresh)

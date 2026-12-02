@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "core/tools"))
 from omap_bench import (
     OutputReader, PhaseTimeout, counter_command, kill_process_group, measure, remaining, timeout_fields, wait_process,
 )
+from scratch_xdg import scratch_xdg
 
 
 class OracleMismatch(ValueError):
@@ -304,10 +305,11 @@ def places(row, bundle, raw, env, deadline_at, expired, _event):
     with (tempfile.TemporaryDirectory(prefix="hirsel-place-", dir="/var/tmp") as scratch,
           tempfile.TemporaryDirectory(prefix="cache-", dir=raw) as cache):
         tmp = Path(scratch)
+        place_env = dict(env, TMPDIR=scratch, XDG_DATA_HOME=str(tmp / "data"),
+                         **scratch_xdg(cache, tmp / "state"))
         run([sys.executable, ROOT / "bench/place-density/run.py", "--canary", mode,
              "--prepared", bundle / "place-recipe", "--hirsel", bundle / "place-toolchain/hirsel", output],
-            raw / "run", env | {"TMPDIR": scratch, "XDG_CACHE_HOME": cache,
-                                "XDG_DATA_HOME": str(tmp / "data")}, deadline_at, expired)
+            raw / "run", place_env, deadline_at, expired)
     result = json.loads(output.read_text())
     observed = validate_oracle(row, {key: result.get(key) for key in row["oracle"]})
     return result | {"completed_operations": row["operations"], "observed_oracle": observed}

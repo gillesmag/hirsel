@@ -26,6 +26,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "core/tools"))
 from operator_fixture import group_spec, pin_host, submit_fixture
 from bench_cpus import busy_percent, cpu_list, cpu_ticks, sibling_cpus
+from scratch_xdg import scratch_xdg
 from timing_shield import BOARD, REGIMES, RESERVED, cgroup, hold, in_timing_slice, local_host, scoped_command
 
 PLACES = 64
@@ -71,18 +72,20 @@ def publish(compiler, scratch, *, assembly_cache=None):
     source.mkdir()
     for name in ("hirsel.hcfg", "main.hirsel"):
         shutil.copyfile(HERE / name, source / name)
+    state = scratch / "state"
+    env = os.environ | scratch_xdg(scratch / "cache", state) if assembly_cache else None
     recipe = checked([
         compiler, "build", source, "--emit", "recipe", "--backend", "llvm", '--set', f"build.root_limit={ROOT_LIMIT}",
         '--set', f"place.n_place={1 << 20}", "--code-store", scratch / "code", "--store", scratch / "compile",
         "--dir", "live", "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry", "--grant", "Tasks",
         "--grant", "Process", "--grant", "Stderr", "--grant", "Net=Listen 127.0.0.1/32 0-65535",
-    ])
+    ], env=env)
     # Prepare the native objects before the first operator wait. Admission
     # still verifies the recipe and links its image from those objects.
     checked([
         compiler, "build", "--recipe", recipe, "--code-store", scratch / "code",
         "--release", "-o", scratch / "prepared",
-    ], env=os.environ | {"XDG_CACHE_HOME": str(assembly_cache)} if assembly_cache else None)
+    ], env=env | scratch_xdg(assembly_cache, state) if assembly_cache else None)
     return recipe
 
 

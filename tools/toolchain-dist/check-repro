@@ -140,7 +140,8 @@ def std_at(source, run, jobs):
     if source.is_dir():
         shutil.copytree(source, copy, symlinks=True)
         compiler = copy / 'hirsel'
-    env = dict(PATH=os.defpath, HOME=str(home), XDG_CACHE_HOME=str(home / 'cache'), TMPDIR=str(home),
+    env = dict(PATH=os.defpath, HOME=str(home), XDG_CACHE_HOME=str(home / 'cache'),
+               XDG_STATE_HOME=str(home / 'state'), TMPDIR=str(home),
                HIRSEL_JOBS=str(jobs), HIRSEL_MEMORY_LIMIT='8G')
     subprocess.run([compiler, 'std-product', '--store', run / 'store', '--target', STD_TARGET],
                    cwd=run, env=env, stdout=subprocess.DEVNULL, check=True)

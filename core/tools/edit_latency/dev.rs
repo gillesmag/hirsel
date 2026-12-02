@@ -287,6 +287,7 @@ pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>) {
     }
     command
         .env("XDG_CACHE_HOME", scratch.path().join("cache"))
+        .env("XDG_STATE_HOME", scratch.path().join("state"))
         .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
         .stdout(Stdio::piped())
         .stderr(File::create(&log).unwrap());

@@ -241,7 +241,8 @@ def seed_dev_cache(compiler, cache, env):
                  "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry",
                  "--grant", "Tasks", "--grant", "Process", "--grant", "Stderr",
                  "--grant", "Net=Listen 127.0.0.1/32 0-65535", "--output", work / "place"],
-                check=True, cwd=work, env=dict(env, XDG_CACHE_HOME=str(cache)),
+                check=True, cwd=work, env=dict(env, XDG_CACHE_HOME=str(cache),
+                                               XDG_STATE_HOME=str(Path(cache) / "state")),
             )
         shutil.move(dev / "compiler", Path(cache) / "compiler")
 

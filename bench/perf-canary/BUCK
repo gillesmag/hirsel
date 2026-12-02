@@ -42,6 +42,14 @@ http_archive(
     ]
 ]
 
+WORK_SH = """
+        set -eu
+        work="$PWD/$OUT.work"
+        mkdir "$work"
+        trap 'rm -rf "$work"' EXIT
+        export XDG_CACHE_HOME="$work/cache" XDG_STATE_HOME="$work/state" XDG_DATA_HOME="$work/data"
+"""
+
 NATIVE_TOOLS_REQUEST = SPECIAL_REQUESTS["native_tools"]
 
 # Every perf build and canary prebuild waits on the product builds: they run
@@ -49,12 +57,8 @@ NATIVE_TOOLS_REQUEST = SPECIAL_REQUESTS["native_tools"]
 genrule(
     name = "native-tools",
     srcs = {"tools": "//:fast-perf-canary-native-sources"},
-    cmd = """
-        set -eu
-        work="$PWD/$OUT.work"
-        mkdir "$work"
-        trap 'rm -rf "$work"' EXIT
-        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
+    cmd = WORK_SH + """
+        export TMPDIR="$work"
         export HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=2G
         mkdir "$work/lib"
         cp -L "$SRCDIR/tools/hirsel" "$work/hirsel"
@@ -76,14 +80,10 @@ genrule(
         "bench/hirsel.hcfg": "doc/hirsel.hcfg",
         "hirsel.hcfg": "doc/workspace.hcfg",
     },
-    cmd = """
-        set -eu
-        work="$PWD/$OUT.work"
-        mkdir "$work"
-        trap 'rm -rf "$work"' EXIT
+    cmd = WORK_SH + """
         cp -RL "$SRCDIR/programs/." "$work"
         cp -RL "$SRCDIR/bench" "$SRCDIR/hirsel.hcfg" "$work"
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         "$(location :native-tools)/hirsel" build "$work/bench" --release \
             --grant Clock --grant Stdout --dir . --set build.root_limit=268435456 \
             --store "$work/store-cache" -o "$OUT"
@@ -95,12 +95,8 @@ genrule(
 genrule(
     name = "omap-image",
     srcs = {"checkout": "//:fast-perf-canary-omap-sources"},
-    cmd = """
-        set -eu
-        work="$PWD/$OUT.work"
-        mkdir "$work"
-        trap 'rm -rf "$work"' EXIT
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+    cmd = WORK_SH + """
+        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         PYTHONPATH="$SRCDIR/checkout/core/tools" python3 -c '
 import os, sys
 from pathlib import Path
@@ -126,16 +122,12 @@ genrule(
         "checkout": "//:fast-perf-canary-place-sources",
         "toolchain": "//:fast-perf-canary-place-toolchain",
     },
-    cmd = """
-        set -eu
-        work="$PWD/$OUT.work"
-        mkdir "$work"
-        trap 'rm -rf "$work"' EXIT
+    cmd = WORK_SH + """
         base="$SRCDIR/toolchain/base.tar"
         packages="$SRCDIR/toolchain/packages"
         root="$work/toolchain"
         """ + INSTALLED_SH + """
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=3G
+        export HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=3G
         python3 "$SRCDIR/checkout/bench/place-density/run.py" --prepare \\
             --hirsel "$root/hirsel" "$work/prepared"
         """.format(PLACE_RECIPE_REQUEST[0]) + TAR_SH + """-I 'gzip -1 -n' -cf "$OUT" -C "$work/prepared" .
@@ -151,12 +143,8 @@ RUNNER_INPUTS_REQUEST = SPECIAL_REQUESTS["runner_inputs"]
 genrule(
     name = "packed-sdk",
     srcs = {"checkout": "//:fast-perf-canary-sdk-sources"},
-    cmd = """
-        set -eu
-        work="$PWD/$OUT.work"
-        mkdir "$work"
-        trap 'rm -rf "$work"' EXIT
-        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
+    cmd = WORK_SH + """
+        export TMPDIR="$work"
         export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         python3 "$SRCDIR/checkout/core/tools/sdk_package.py" "$(location :native-tools)/hirsel" \
             "$(location //:fast-perf-canary-pic-runtime)" "$(location //tools/buck2:sdk-node)" "$OUT" \
@@ -171,12 +159,8 @@ genrule(
 genrule(
     name = "runner-inputs",
     srcs = {"checkout": "//:fast-perf-canary-sdk-sources"},
-    cmd = """
-        set -eu
-        work="$PWD/$OUT.work"
-        mkdir "$work"
-        trap 'rm -rf "$work"' EXIT
-        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
+    cmd = WORK_SH + """
+        export TMPDIR="$work"
         export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
         python3 "$SRCDIR/checkout/bench/store-transfer/producer.py" --prepare-canary \
             --compiler "$(location :native-tools)/hirsel" \
@@ -198,12 +182,8 @@ genrule(
         "checkout": "//:fast-perf-canary-sdk-sources",
         "harness": "//:fast-perf-canary-store-harness",
     },
-    cmd = """
-        set -eu
-        work="$PWD/$OUT.work"
-        mkdir "$work"
-        trap 'rm -rf "$work"' EXIT
-        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
+    cmd = WORK_SH + """
+        export TMPDIR="$work"
         export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
         PYTHONPATH="$SRCDIR/harness/core/tools:$SRCDIR/checkout/core/tools" python3 -c '
 import os, sys
@@ -235,13 +215,9 @@ genrule(
 genrule(
     name = "vector-image",
     srcs = {"source": "//:fast-perf-canary-vector-sources"},
-    cmd = """
-        set -eu
-        work="$PWD/$OUT.work"
-        mkdir "$work"
-        trap 'rm -rf "$work"' EXIT
+    cmd = WORK_SH + """
         cp -RL "$SRCDIR/source" "$work/source"
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         "$(location :native-tools)/hirsel" build "$work/source" --release \
             --grant Clock --grant Stdout --set build.root_limit=268435456 \
             --store "$work/store" -o "$OUT"
@@ -253,12 +229,8 @@ genrule(
 genrule(
     name = "structures-image",
     srcs = {"checkout": "//:fast-perf-canary-structures-sources"},
-    cmd = """
-        set -eu
-        work="$PWD/$OUT.work"
-        mkdir "$work"
-        trap 'rm -rf "$work"' EXIT
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+    cmd = WORK_SH + """
+        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
         PYTHONPATH="$SRCDIR/checkout/bench/structures" python3 -c '
 import sys
 from pathlib import Path
