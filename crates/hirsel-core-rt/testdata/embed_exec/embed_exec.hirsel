@@ -136,10 +136,13 @@ fn mint_bind(_seed: PlaceSeed, _h: PlaceTables, _i: ()) -> Result[PlaceGrant, Ca
 
 fn bind_caller(_g: PlaceGrant, supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] {
-    if list.len(supplied) != 16u64 {
+    let n = list.len(supplied)
+    let mut token: Bytes = list.with_capacity(16u64)
+    if n != 39u64 || list.slice(supplied, 0u64, 7u64) != b"Bearer " || !std.hex.decode(mut token,
+        list.slice(supplied, 7u64, n)) {
         return Error(Rejected)
     }
-    let digest = std.sha256.hash(supplied)
+    let digest = std.sha256.hash(token)
     let mut subject: Bytes = list.with_capacity(16u64)
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])

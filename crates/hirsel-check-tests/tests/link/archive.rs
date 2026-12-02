@@ -461,10 +461,7 @@ fn write_peer_input(path: &Path, bytes: &[u8]) {
     let manifest: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     let entries = manifest["entries"].as_array().unwrap();
     let mut data = manifest_fingerprint(bytes).unwrap().to_vec();
-    for word in [0u32, 1, 16] {
-        data.extend(word.to_le_bytes());
-    }
-    data.extend(1..=16u8);
+    data.extend(0u32.to_le_bytes()); // Hello tag. The dial supplies the credential.
     data.extend((entries.len() as u32).to_le_bytes());
     for entry in entries {
         let identity = entry["identity"].as_array().unwrap();
