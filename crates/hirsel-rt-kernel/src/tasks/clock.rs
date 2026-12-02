@@ -6,6 +6,7 @@ pub fn monotonic_ns() -> u64 {
 
 /// One sample retires the entire due prefix of the timer heap. Only the
 /// resulting wakes reach a recorded scheduler, in readiness-then-timer order.
+/// The OS provider uses the same clock to decide whether a sleep is due.
 pub struct TimerSample(u64);
 
 impl TimerSample {

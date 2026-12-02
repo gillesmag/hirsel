@@ -1855,7 +1855,6 @@ fn s0_a_shield_holds_a_cancellation_until_after_it() {
 
 // ---- the OS provider's own callbacks: by identity, by pointer, forwarded ----
 
-/// One step of an OS-provider job.
 #[derive(Clone, Copy)]
 enum OsStep {
     Out(&'static [u8]),
@@ -1978,8 +1977,7 @@ unsafe fn spawn_os(context: *mut Context, site: u64, steps: &'static [OsStep]) -
 const OS_ONCE: u64 = 1;
 const OS_LATER: u64 = 2;
 const OS_CANCELLED: u64 = 3;
-/// Every OS operation kind the jobs reach, with sleeps already due, due
-/// later (Until, then a second wait) and cancelled while waiting.
+/// Exercise immediate, delayed and cancelled sleeps alongside host I/O.
 unsafe fn os_root(context: *mut Context, _: *mut Rec) {
     use hirsel_rt_host::provider::{MONO_NS, WALL_MS};
     const ONCE: &[OsStep] = &[
@@ -2001,15 +1999,17 @@ unsafe fn os_root(context: *mut Context, _: *mut Rec) {
         let once = spawn_os(context, OS_ONCE, ONCE);
         let later = spawn_os(context, OS_LATER, LATER);
         let cancelled = spawn_os(context, OS_CANCELLED, CANCELLED);
-        tick(context);
-        tick(context);
-        hirsel_core_cancel(context, cancelled);
-        assert!(!join(context, once));
-        assert!(!join(context, later));
-        assert!(join(context, cancelled));
+        // Freeze the clock so both future sleeps park before cancellation.
+        clock::with_sample(clock::monotonic_ns(), || {
+            tick(context);
+            tick(context);
+            hirsel_core_cancel(context, cancelled);
+            assert!(!join(context, once));
+            assert!(join(context, cancelled));
+        });
+        clock::with_sample(u64::MAX, || assert!(!join(context, later)));
     }
 }
-/// A provider that forwards every callback to the one it wraps.
 unsafe fn inner<'a>(state: *mut u8) -> &'a Provider {
     // SAFETY: the wrapper's state is the wrapped provider, pinned for the run.
     unsafe { &*state.cast::<Provider>() }

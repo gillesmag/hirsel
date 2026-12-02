@@ -6,7 +6,7 @@ HOST_TEST_BINARIES = ["hirsel-prof-unittest"]
 # The file issuer law exercises durable O_DIRECT and actual /dev/full
 # completions. The pool's tmpfs scratch cannot establish this contract.
 FILE_RING_TEST_CASES = {
-    "hirsel-core-rt-unittest": ["host::linux::file::tests::file_issuer_writes_and_reaps"],
+    "hirsel-core-rt-unittest": ["host::host::linux::file_tests::file_issuer_writes_and_reaps"],
 }
 
 # The io_uring iowait law measures a scratch systemd user scope's io.pressure.
@@ -183,7 +183,7 @@ OPENAT2_TEST_CASES = {
         "exec_slots_tests::exec_starts_a_child_while_the_program_holds_more_than_open_max_descriptors",
         "tape::tests::sync::every_s1_kind_recorded_on_the_os_replays_with_no_host",
         "tape::tests::filesystem_observations_survive_removing_the_recorded_directory",
-        "host::linux::file::tests::device_reader_reports_support_and_reads_unaligned_eof",
+        "host::host::linux::file_tests::device_reader_reports_support_and_reads_unaligned_eof",
     ] + [case for case in NATIVE_EXEC_TEST_CASES if case.startswith("provider_tests::")],
     "hirsel-test-runner-unittest": [
         "test_run::tests::two_dir_grants_pass_relative_and_inherited_directories",

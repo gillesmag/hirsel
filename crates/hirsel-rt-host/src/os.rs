@@ -584,7 +584,7 @@ unsafe fn sleep_wait(state: *mut u8, request: &Request) -> Wait {
     unsafe {
         let deadline = request.buffer.data.cast::<u64>().read_unaligned();
         let at = epoch(state).saturating_add(deadline);
-        if at <= hirsel_rt_kernel::tasks::clock::monotonic_ns() {
+        if hirsel_rt_kernel::tasks::clock::TimerSample::now().includes(at) {
             Wait::default()
         } else {
             Wait {
