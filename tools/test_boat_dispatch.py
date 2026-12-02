@@ -358,6 +358,21 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
             (credentials / "id_ed25519").write_text("fake credential\n")
             with self.assertRaisesRegex(ValueError, "local-only input in bundle"):
                 stage(cache, dispatcher["Input"](credentials, False))
+            # Dispatch a3817d9a (#1621): the compile kit's pinned windows-sys
+            # archive has a Win32 `Credentials` module directory. Secret names
+            # are the exact Unix conventions; extensions match in any case.
+            kit = root / "kit"
+            module = kit / "vendor/windows-sys-0.61.2/src/Windows/Win32/Security/Credentials"
+            module.mkdir(parents=True)
+            (module / "mod.rs").write_text("pub mod Credentials {}\n")
+            stage(cache, dispatcher["Input"](kit, False))
+            for secret in ("secrets/token", "credentials", "tls/SERVER.PEM", "state/Board.SQLite3"):
+                with self.subTest(secret=secret), tempfile.TemporaryDirectory() as tree:
+                    path = Path(tree) / "kit" / secret
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("fake credential\n")
+                    with self.assertRaisesRegex(ValueError, "local-only input in bundle"):
+                        stage(cache, dispatcher["Input"](Path(tree) / "kit", False))
 
             backend = FakeBoat(201)
             self.assertEqual(dispatch([[jobs[0]]] * 187, 60, root, backend, dry_run=True), 0)

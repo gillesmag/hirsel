@@ -93,14 +93,17 @@ def tree_files(root, destination):
 
 
 def check_input(path):
+    # Local names are the exact conventional spellings, so a cased module
+    # directory in a vendored crate (Win32 `Credentials`) is not one; file
+    # extensions are written in either case.
     for part in path.parts:
-        name = part.lower()
-        if (name in {".git", "buck-out", ".ssh", ".aws", ".gnupg", ".config", ".kube",
+        extension = part.lower()
+        if (part in {".git", "buck-out", ".ssh", ".aws", ".gnupg", ".config", ".kube",
                      ".netrc", ".git-credentials", ".npmrc", ".pypirc", "credentials", "secrets",
                      "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_xmss"}
-                or name == ".env" or name.startswith(".env.")
-                or name.endswith((".pem", ".key", ".p12", ".pfx", ".db", ".db-wal", ".db-shm"))
-                or ".sqlite" in name):
+                or part == ".env" or part.startswith(".env.")
+                or extension.endswith((".pem", ".key", ".p12", ".pfx", ".db", ".db-wal", ".db-shm"))
+                or ".sqlite" in extension):
             raise ValueError(f"local-only input in bundle: {path}")
 
 
