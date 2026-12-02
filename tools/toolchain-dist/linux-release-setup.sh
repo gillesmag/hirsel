@@ -15,13 +15,15 @@ if [[ ! -x "$toolchain_bin/rustc" || ! -x "$toolchain_bin/cargo" ]]; then
     aarch64) rustup_init_sha256="9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282" ;;
     *) echo "unsupported Linux architecture for rustup-init: $host_arch" >&2; return 1 ;;
   esac
-  rustup_init=$(mktemp)
+  # rustup-init picks its mode from argv[0], so the file must keep that name.
+  rustup_init_dir=$(mktemp -d)
+  rustup_init="$rustup_init_dir/rustup-init"
   curl --proto "=https" --tlsv1.2 -fsSL -o "$rustup_init" \
     "https://static.rust-lang.org/rustup/archive/${rustup_init_version}/${host_arch}-unknown-linux-gnu/rustup-init"
   echo "${rustup_init_sha256}  ${rustup_init}" | sha256sum --check
   chmod +x "$rustup_init"
   "$rustup_init" -y --no-modify-path --profile minimal --default-toolchain "$rust_version"
-  rm -f "$rustup_init"
+  rm -rf "$rustup_init_dir"
 fi
 cargo fetch --locked
 HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
