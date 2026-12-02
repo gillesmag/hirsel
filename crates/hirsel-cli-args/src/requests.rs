@@ -45,6 +45,11 @@ pub enum OpGetOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RegistryKeygenOption {
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegistryPublishOption {
     PublishWorkspace,
     SignerKey(String),

@@ -136,6 +136,12 @@ pub(super) fn run(
         Err(error) => {
             use hirsel_cli_args::ParseError;
             let name = hirsel_cli_args::command_path(&args);
+            if name == "registry keygen" {
+                return conclude(Outcome::Exit(crate::registry_publish::keygen::usage(
+                    &error.into_detail(),
+                    json,
+                )));
+            }
             if matches!(name, "version" | "upgrade") {
                 return conclude(Outcome::Exit(crate::operator_cli::upgrade::invalid_parse(
                     name, &args, error, json,
@@ -232,6 +238,9 @@ pub(super) fn run(
         Invocation::Coverage(request) => conclude(crate::coverage::run(request)?),
         Invocation::Lean(request) => {
             conclude(lean::run(compiler, request).map(|()| Outcome::Exit(0))?)
+        }
+        Invocation::RegistryKeygen(request) => {
+            conclude(Outcome::Exit(crate::registry_publish::keygen::run(request)))
         }
         Invocation::RegistryPublish(request) => {
             crate::registry_publish::run(request, |resolution, id, libraries| {

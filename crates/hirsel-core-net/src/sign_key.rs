@@ -19,6 +19,29 @@ pub struct Generated {
     pub public: Vec<u8>,
 }
 
+impl Generated {
+    /// RFC 7468 PEM of the private PKCS#8 document, with 64 base64 characters per line.
+    pub fn private_key_pem(&self) -> Zeroizing<String> {
+        use base64ct::{Base64, Encoding as _};
+
+        const BEGIN: &str = "-----BEGIN PRIVATE KEY-----\n";
+        const END: &str = "-----END PRIVATE KEY-----\n";
+        let encoded_len = Base64::encoded_len(&self.document);
+        // Reserve the entire PEM before encoding so no allocation containing key bytes moves.
+        let mut pem = Zeroizing::new(String::with_capacity(
+            BEGIN.len() + encoded_len + encoded_len.div_ceil(64) + END.len(),
+        ));
+        pem.push_str(BEGIN);
+        let mut line = Zeroizing::new([0u8; 64]);
+        for chunk in self.document.chunks(48) {
+            pem.push_str(Base64::encode(chunk, &mut line[..]).expect("48 bytes fit one PEM line"));
+            pem.push('\n');
+        }
+        pem.push_str(END);
+        pem
+    }
+}
+
 /// The document size `sign_key` makes for `alg`. Hirsel generates no RSA
 /// key: ring has no RSA key generation, so RS256 keys arrive sealed.
 pub fn document_len(alg: SignAlg) -> Option<usize> {

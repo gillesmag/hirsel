@@ -74,6 +74,7 @@ pub enum Invocation {
     Compiler(Request<CompilerOption>),
     Simple(Request<NoOption>),
     Lsp(Request<NoOption>),
+    RegistryKeygen(Request<RegistryKeygenOption>),
     RegistryPublish(Request<RegistryPublishOption>),
     Add(Request<AddOption>),
     Update(Request<UpdateOption>),

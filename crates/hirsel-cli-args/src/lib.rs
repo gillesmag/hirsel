@@ -229,8 +229,10 @@ commands! {
         [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
     "audit", "audit [DIR] [--since REV] [--locked] [--offline] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies, or what the workspace's own packages gained since a revision.";
         Audit(AuditOption), One: Setting as Repeatable, AuditSince as Once, PackageStore, Locked, Offline, Frozen, HELP, Json;
-    "registry", "registry <publish>", "Publish packages to their routed registry.";
+    "registry", "registry <keygen|publish>", "Create signing keys and publish packages to their routed registry.";
         Simple(NoOption), Namespace: HELP;
+    "registry keygen", "registry keygen PATH [--json]", "Create an ML-DSA-65 private key file and print its public identity.";
+        RegistryKeygen(RegistryKeygenOption), One: HELP, Json as Once;
     "registry publish", "registry publish [package-dir] [--workspace] [--key PATH | --agent-key FINGERPRINT] [options]", "Check, sign and upload library content to its routed registry.";
         RegistryPublish(RegistryPublishOption), One:
             PublishWorkspace, SignerKey as Once, SignerAgentKey as Once, PublishSourceCommit, PackageStore, Libraries, HELP;

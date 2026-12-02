@@ -38,6 +38,106 @@ const MLDSA65_SEED_PKCS8: [u8; 22] = [
     0x03, 0x12, 0x04, 0x22, 0x80, 0x20,
 ];
 
+#[test]
+fn keygen_creates_a_private_seed_file_and_reports_its_public_identity() {
+    use super::super::signer::keys::{Key, parse};
+    use hirsel_core_net::mldsa65;
+
+    let driver = hirsel_native_fixtures::workspace()
+        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
+        .canonicalize()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = "keys/owner.pem";
+    let key_file = dir.path().join(path);
+    let run = |options: &[&str]| {
+        std::process::Command::new(&driver)
+            .current_dir(dir.path())
+            .args(["registry", "keygen", path])
+            .args(options)
+            .output()
+            .unwrap()
+    };
+    let created = run(&["--json"]);
+    assert_eq!(created.status.code(), Some(0), "registry keygen failed");
+    assert_eq!(
+        fs::metadata(&key_file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let contents = fs::read_to_string(&key_file).unwrap();
+    let lines: Vec<_> = contents.lines().collect();
+    assert_eq!(lines.len(), 4);
+    assert!(lines[0] == "-----BEGIN PRIVATE KEY-----" && lines[3] == "-----END PRIVATE KEY-----");
+    assert_eq!(lines[1].len(), 64);
+    let body = lines[1..3].concat();
+    let der = BASE64.decode(&body).unwrap();
+    assert_eq!(der.len(), 54);
+    let seed = mldsa65::seed(&der).expect("RFC 9881 seed form");
+    let key = parse(contents.as_bytes(), path).unwrap();
+    assert!(matches!(key, Key::MlDsa65 { .. }));
+    let report: Value = serde_json::from_slice(&created.stdout).unwrap();
+    let public = BASE64
+        .decode(report["public_key"].as_str().unwrap())
+        .unwrap();
+    let fingerprint = BASE64.encode(Sha256::digest(&public));
+    assert!(
+        report
+            == json!({
+                "path": path, "algorithm": "ml-dsa-65", "public_key": BASE64.encode(&public),
+                "subject": key.subject(),
+                "fingerprint": format!("MLDSA65 SHA256:{}", fingerprint.trim_end_matches('=')),
+            })
+    );
+    assert!(mldsa65::verify_mldsa65(
+        &public,
+        MSG,
+        &key.sign("file", MSG).unwrap()
+    ));
+
+    let refused = run(&[]);
+    assert!(refused.status.code().is_some_and(|code| code != 0));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains(path));
+    assert!(fs::read(&key_file).unwrap() == contents.as_bytes());
+    for bytes in [
+        &created.stdout,
+        &created.stderr,
+        &refused.stdout,
+        &refused.stderr,
+    ] {
+        let stream = String::from_utf8_lossy(bytes);
+        assert!(!stream.contains("PRIVATE KEY"));
+        let compact: String = stream.split_ascii_whitespace().collect();
+        assert!(!compact.contains(&BASE64.encode(seed)));
+        assert!(!compact.contains(&body));
+    }
+    // Exercise the human form under a umask that removes the owner's write permission.
+    let other_path = "keys/second.pem";
+    let human = std::process::Command::new("sh")
+        .current_dir(dir.path())
+        .args(["-c", r#"umask 0277; exec "$@""#, "keygen-law"])
+        .arg(driver)
+        .args(["registry", "keygen", other_path])
+        .output()
+        .unwrap();
+    assert!(human.status.success() && human.stderr.is_empty());
+    let other_file = dir.path().join(other_path);
+    assert_eq!(
+        fs::metadata(&other_file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let other = parse(&fs::read(other_file).unwrap(), other_path)
+        .unwrap()
+        .subject();
+    assert_ne!(other, key.subject());
+    let other_public = BASE64.decode(other[1].as_str().unwrap()).unwrap();
+    let print = BASE64.encode(Sha256::digest(other_public));
+    let expected = format!(
+        "path: {other_path}\nalgorithm: ml-dsa-65\nfingerprint: MLDSA65 SHA256:{}\nsubject: {other}\n",
+        print.trim_end_matches('=')
+    );
+    assert!(human.stdout == expected.as_bytes());
+}
+
 // Catches a signer source whose proof the registry's verifier refuses: an ML-DSA-65 key derived
 // from the seed other than FIPS 204 does (its grant names ACVP's public key), a signature over
 // other bytes than the intent, SSHSIG framed, hashed or namespaced other than PROTOCOL.sshsig

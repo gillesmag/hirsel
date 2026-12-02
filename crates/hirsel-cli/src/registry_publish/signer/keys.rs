@@ -19,13 +19,17 @@ pub(crate) enum Key {
     },
 }
 
+pub(crate) fn mldsa65_subject(public: &[u8]) -> Value {
+    json!(["ml-dsa-65", BASE64.encode(public)])
+}
+
 impl Key {
     pub(crate) fn subject(&self) -> Value {
         match self {
             Self::Ed25519(pair) | Self::OpenSsh(pair) => {
                 json!(["ed25519", BASE64.encode(pair.public_key().as_ref())])
             }
-            Self::MlDsa65 { public, .. } => json!(["ml-dsa-65", BASE64.encode(public.as_slice())]),
+            Self::MlDsa65 { public, .. } => mldsa65_subject(public),
         }
     }
 
