@@ -790,7 +790,7 @@ pub fn new_data_rows() -> DataRows {
     DataRows(count_word: 0, first: take first, paths: [None, None], rest: list.new())
 }
 
-pub fn data_row_count(rows: DataRows) -> u64 {
+pub fn data_row_count(rows: DataRows) -> u64 noalloc {
     rows.count_word & (DATA_ROWS_CHUNKS - 1)
 }
 
@@ -802,11 +802,11 @@ pub fn mark_chunk_rows(mut rows: DataRows) {
     rows.count_word = rows.count_word | DATA_ROWS_CHUNKS
 }
 
-pub fn rows_ascending(rows: DataRows) -> bool {
+pub fn rows_ascending(rows: DataRows) -> bool noalloc {
     rows.count_word & DATA_ROWS_UNORDERED == 0
 }
 
-pub fn data_row(rows: DataRows, slot: u64) -> View[format.DataOp] in rows {
+pub fn data_row(rows: DataRows, slot: u64) -> View[format.DataOp] in rows noalloc {
     if slot < 2 {
         view rows.first[slot]
     } else {

@@ -110,7 +110,7 @@ fn end_attempt(take span: Option[AttemptSpan], r: TxnResult, committed: u64) {
 
 /// The scope of the attempt this transaction body runs in: its sink and the attempt's
 /// context. None for a body the Runner did not trace.
-pub fn tx_scope(tx: Tx) -> Option[std.telemetry.Scope] {
+pub fn tx_scope(tx: Tx) -> Option[std.telemetry.Scope] noalloc {
     match tx.sink {
         Some(t) => Some(std.telemetry.scope(t, tx.info.trace)),
         None => None,

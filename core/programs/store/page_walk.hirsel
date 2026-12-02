@@ -15,7 +15,7 @@ pub type Subtree {
     level: u8
 }
 
-fn kid(frame: WalkFrame, slot: u64) -> Arc[page_layout.Page] {
+fn kid(frame: WalkFrame, slot: u64) -> Arc[page_layout.Page] noalloc {
     option.unwrap(page_layout.child(frame.page, slot))
 }
 
@@ -66,7 +66,7 @@ pub fn seek(root: Arc[page_layout.Page], low: Bytes) -> Walk {
 }
 
 /// The child named by a collection-map row.
-pub fn collection(walk: Walk) -> Arc[page_layout.Page] {
+pub fn collection(walk: Walk) -> Arc[page_layout.Page] noalloc {
     let top = option.unwrap(list.last(walk.path))
     kid(top, top.slot)
 }
@@ -113,7 +113,7 @@ fn diff_key(walk: Walk) -> Option[Bytes] {
     Some(take found)
 }
 
-fn diff_leaf_slot(walk: Walk) -> bool {
+fn diff_leaf_slot(walk: Walk) -> bool noalloc {
     if let Some(top) = list.last(walk.path) {
         return !top.whole && page_layout.key_domain(page_layout.image_of(top.page)) != CollectionMap
     }
@@ -219,7 +219,7 @@ pub fn diff_position(mut left: Walk, mut right: Walk, mut out: Bytes, high: Opti
     }
 }
 
-pub fn subtree(walk: Walk) -> Option[Subtree] {
+pub fn subtree(walk: Walk) -> Option[Subtree] noalloc {
     let Some(top) = list.last(walk.path) else {
         return None
     }
@@ -243,7 +243,7 @@ pub fn subtree_high(walk: Walk, mut out: Bytes) -> bool {
     true
 }
 
-pub fn subtree_charge(walk: Walk) -> u64 {
+pub fn subtree_charge(walk: Walk) -> u64 noalloc {
     let Some(top) = list.last(walk.path) else {
         return 0
     }
@@ -251,7 +251,7 @@ pub fn subtree_charge(walk: Walk) -> u64 {
     charge
 }
 
-pub fn value(walk: Walk) -> Option[View[Bytes]] in walk {
+pub fn value(walk: Walk) -> Option[View[Bytes]] in walk noalloc {
     let Some(top) = list.last(walk.path) else {
         return None
     }
@@ -262,7 +262,7 @@ pub fn value(walk: Walk) -> Option[View[Bytes]] in walk {
     }
 }
 
-pub fn blob_stamp(walk: Walk) -> u64 {
+pub fn blob_stamp(walk: Walk) -> u64 noalloc {
     let Some(top) = list.last(walk.path) else {
         return 0
     }

@@ -28,7 +28,7 @@ pub type StagedValue: shareable + send =
     | PendingChunk(Arc[Bytes])
     | SealedChunk(Arc[DirectWrite])
 
-pub fn staged_bytes(value: StagedValue) -> View[Bytes] in value {
+pub fn staged_bytes(value: StagedValue) -> View[Bytes] in value noalloc {
     match value {
         PageValue(raw) => view raw,
         BlobBody(raw) => view raw,
@@ -37,7 +37,7 @@ pub fn staged_bytes(value: StagedValue) -> View[Bytes] in value {
     }
 }
 
-pub fn data_op_size(operation: DataOp, stream: bool) -> u64 {
+pub fn data_op_size(operation: DataOp, stream: bool) -> u64 noalloc {
     if let Some(_) = operation.trim {
         return 21
     }
@@ -148,11 +148,19 @@ pub type DiskHeader {
 pub const BINDING_BYTES: u64 = 33
 
 pub fn put_binding(mut out: Bytes, ctx: DiskContext, offset: u64) -> Result[(), Capacity] {
-    le(mut out, ctx.store.hi, 8)?
-    le(mut out, ctx.store.lo, 8)?
-    le(mut out, int.widen(ctx.role), 1)?
-    le(mut out, ctx.seq, 8)?
-    le(mut out, offset, 8)
+    list.reserve(mut out, BINDING_BYTES)
+    write_binding(mut out, ctx, offset)
+    Ok(())
+}
+
+fn write_binding(mut out: Bytes, ctx: DiskContext, offset: u64) noalloc {
+    let at = list.len(out)
+    assert(list.fill_within(mut out, BINDING_BYTES, 0u8))
+    list.set_word_le(mut out, at, ctx.store.hi)
+    list.set_word_le(mut out, at + 8, ctx.store.lo)
+    out[at + 16] = ctx.role
+    list.set_word_le(mut out, at + 17, ctx.seq)
+    list.set_word_le(mut out, at + 25, offset)
 }
 
 pub fn disk_check_start(ctx: DiskContext, offset: u64, head: Bytes) -> Result[std.check.Xxh3,
@@ -170,7 +178,7 @@ pub fn disk_check_start(ctx: DiskContext, offset: u64, head: Bytes) -> Result[st
 // payload[16..]. The binding goes past the payload, into capacity the caller
 // reserved, and is hashed from there, so sealing allocates nothing and needs no
 // allocation isolation when a commit seals its frame at the file end.
-pub fn seal_frame(mut out: Bytes, ctx: DiskContext, offset: u64) -> Result[(), Capacity] {
+pub fn seal_frame(mut out: Bytes, ctx: DiskContext, offset: u64) -> Result[(), Capacity] noalloc {
     seal_frame_at(mut out, 0, ctx, offset)
 }
 
@@ -184,15 +192,16 @@ pub fn frame_length(frame: DraftFrame) -> u64 noalloc {
 }
 
 pub fn seal_frame_at(mut out: Bytes, start: u64, ctx: DiskContext, offset: u64) -> Result[(),
-    Capacity] {
+    Capacity] noalloc {
     let end = list.len(out)
-    assert(list.capacity(out) - end >= BINDING_BYTES)
-    put_binding(mut out, ctx, offset)?
+    write_binding(mut out, ctx, offset)
     let mut state = std.check.start()
     std.check.add(mut state, out, end, end + BINDING_BYTES)
     std.check.add(mut state, out, start, start + 8)
     std.check.add(mut state, out, start + 16, end)
-    list.truncate(mut out, end)
+    for _ in 0u64 .. BINDING_BYTES {
+        let _ = list.pop(mut out)
+    }
     list.set_word_le(mut out, start + 8, std.check.finish(state))
     Ok(())
 }
@@ -520,7 +529,7 @@ pub fn history_number(mut key: String, n: u64) {
     string.push_u64(mut key, n)
 }
 
-// The frame buffer has room for the binding immediately after the frame.
+// Reserve room for the binding immediately after the frame.
 pub fn history_seal(mut raw_bytes: Bytes, context: DiskContext, at: u64, kind: u16) -> Result[(),
     Capacity] {
     let end = list.len(raw_bytes)
@@ -529,14 +538,8 @@ pub fn history_seal(mut raw_bytes: Bytes, context: DiskContext, at: u64, kind: u
     list.set_word_le(mut raw_bytes, at + 2, 1u16)
     let encoded: u32 = int.narrow(size)
     list.set_word_le(mut raw_bytes, at + 4, encoded)
-    put_binding(mut raw_bytes, context, at)?
-    let mut checksum = std.check.start()
-    std.check.add(mut checksum, raw_bytes, end, end + BINDING_BYTES)
-    std.check.add(mut checksum, raw_bytes, at, at + 8)
-    std.check.add(mut checksum, raw_bytes, at + 16, end)
-    list.truncate(mut raw_bytes, end)
-    list.set_word_le(mut raw_bytes, at + 8, std.check.finish(checksum))
-    Ok(())
+    list.reserve(mut raw_bytes, BINDING_BYTES)
+    seal_frame_at(mut raw_bytes, at, context, at)
 }
 
 pub fn history_append_header(mut raw_bytes: Bytes, context: DiskContext, epoch: u64, kind: u8) ->

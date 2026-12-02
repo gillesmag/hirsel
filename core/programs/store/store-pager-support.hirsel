@@ -168,11 +168,11 @@ fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64,
 }
 
 pub fn ordered_row(ops: pages.DataRows, order: format.DataOrder, slot_order: u64) -> View[
-    format.DataOp] in ops {
+    format.DataOp] in ops noalloc {
     pages.data_row(ops, ordered_slot(order, slot_order))
 }
 
-pub fn ordered_slot(order: format.DataOrder, slot_order: u64) -> u64 {
+pub fn ordered_slot(order: format.DataOrder, slot_order: u64) -> u64 noalloc {
     match order {
         InOrder => slot_order,
         ReversePair => 1 - slot_order,
@@ -347,11 +347,11 @@ pub type ParkQueue {
     drain: Option[Receiver[Result[TieredPointDelivery, types.Failure]]]
 }
 
-pub fn empty_park_queue() -> ParkQueue {
+pub fn empty_park_queue() -> ParkQueue noalloc {
     ParkQueue(entries: list.new(), next_id: 0, drain: None)
 }
 
-pub fn park_slot(q: ParkQueue, id: u64) -> Option[u64] {
+pub fn park_slot(q: ParkQueue, id: u64) -> Option[u64] noalloc {
     for k in 0u64 .. list.len(q.entries) {
         if q.entries[k].id == id {
             return Some(k)
@@ -378,7 +378,7 @@ pub fn revoke_entry(mut q: ParkQueue, k: u64, root: TieredPinRoot) {
     q.entries[k].ready = true
 }
 
-pub fn parked_in_flight(q: ParkQueue) -> bool {
+pub fn parked_in_flight(q: ParkQueue) -> bool noalloc {
     if let Some(_) = q.drain {
         return true
     }
@@ -390,7 +390,7 @@ pub fn parked_in_flight(q: ParkQueue) -> bool {
     false
 }
 
-pub fn first_unsent(q: ParkQueue) -> Option[u64] {
+pub fn first_unsent(q: ParkQueue) -> Option[u64] noalloc {
     for k in 0u64 .. list.len(q.entries) {
         if let Some(_) = q.entries[k].demand {
             return Some(k)
@@ -459,6 +459,6 @@ pub fn log_key(id: u32, seq: u64) -> Result[Bytes, types.Failure] {
     Ok(take key)
 }
 
-pub fn descriptor_bounds(descriptor: Bytes) -> pages.LogBoundsRep {
+pub fn descriptor_bounds(descriptor: Bytes) -> pages.LogBoundsRep noalloc {
     pages.LogBoundsRep(first: list.word_le(descriptor, 64), next: list.word_le(descriptor, 56))
 }

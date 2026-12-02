@@ -115,7 +115,7 @@ pub fn history_packet_header(mut raw: Bytes, ctx: format.DiskContext, epoch: u64
     types.capacity(format.history_seal(mut raw, ctx, 72, 0x00B0))
 }
 
-pub fn history_new_ref(seq: u64, epoch: u64, raw: Bytes) -> pages.HistoryRef {
+pub fn history_new_ref(seq: u64, epoch: u64, raw: Bytes) -> pages.HistoryRef noalloc {
     pages.HistoryRef(seq, epoch, len: list.len(raw), digest: std.check.xxh3(raw, 0, list.len(raw)))
 }
 

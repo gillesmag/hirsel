@@ -242,11 +242,11 @@ pub fn snapshot[T: shareable + send](blocks: Blocks[T]) -> Blocks[T] {
 }
 
 // Every interior node has room for RADIX children. The rightmost path may be partial.
-fn children_bytes() -> u64 {
+fn children_bytes() -> u64 noalloc {
     option.unwrap(charge.seq(bytes[Arc[u64]], RADIX))
 }
 
-pub fn storage(groups: u64, height: u64, node_bytes: u64, extra_leaf: u64) -> Option[u64] {
+pub fn storage(groups: u64, height: u64, node_bytes: u64, extra_leaf: u64) -> Option[u64] noalloc {
     let mut nodes = groups
     let header = charge.counted(node_bytes)?
     let mut total = int.checked_mul(groups, int.checked_add(header, extra_leaf)?)?
@@ -258,7 +258,7 @@ pub fn storage(groups: u64, height: u64, node_bytes: u64, extra_leaf: u64) -> Op
 }
 
 pub fn introduced[T: shareable + send](blocks: Blocks[T], previous: Blocks[T], extra_leaf: u64) ->
-    u64 {
+    u64 noalloc {
     let header = option.unwrap(charge.counted(bytes[Node[T]]))
     let copied = blocks.copied[0] * (header + extra_leaf) + blocks.copied[1] * (header +
         children_bytes())

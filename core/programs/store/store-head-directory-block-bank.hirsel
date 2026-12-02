@@ -19,7 +19,8 @@ fn row_group[I: plain + shareable + send](zero: I) -> RowGroup[I] noalloc {
     RowGroup(buckets: [zero; 256], links: [zero; 256], hashes: [zero; 256])
 }
 
-fn block_price[I: plain + shareable + send](bank: BlockBank[I], capacity: u64) -> Option[u64] {
+fn block_price[I: plain + shareable + send](bank: BlockBank[I], capacity: u64) -> Option[
+    u64] noalloc {
     let row_bytes = charge.counted(bytes[RowGroup[I]])?
     let row_groups = capacity / SLOT_GROUP
     let rows = directory_blocks.storage(row_groups, directory_blocks.height_for(row_groups),
@@ -173,7 +174,7 @@ pub fn replace_bank(mut current: Bank, take replacement: Replacement) -> u64 {
     }
 }
 
-pub fn introduced(bank: Bank) -> u64 {
+pub fn introduced(bank: Bank) -> u64 noalloc {
     match bank {
         NarrowBlocks(b) => b.introduced,
         WideBlocks(b) => b.introduced,

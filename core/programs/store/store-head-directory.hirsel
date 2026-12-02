@@ -70,7 +70,7 @@ fn wide_index(index: u64) -> u64 noalloc {
     index
 }
 
-fn credit_bytes(capacity: u64) -> Option[u64] {
+fn credit_bytes(capacity: u64) -> Option[u64] noalloc {
     if capacity == 0 {
         return Some(0)
     }
@@ -90,11 +90,11 @@ fn credit_bytes(capacity: u64) -> Option[u64] {
     int.checked_add(header, int.checked_add(rows, leaf_columns)?)
 }
 
-pub fn credit(rows: u64) -> Option[u64] {
+pub fn credit(rows: u64) -> Option[u64] noalloc {
     credit_bytes(capacity_for(rows)?)
 }
 
-fn flat_bytes(capacity: u64) -> Option[u64] {
+fn flat_bytes(capacity: u64) -> Option[u64] noalloc {
     let header = charge.counted(bytes[FlatRows])?
     int.checked_add(header, int.checked_mul(charge.seq(bytes[u32], capacity)?, 3)?)
 }
@@ -309,7 +309,7 @@ pub type Shape {
     rows: u64
 }
 
-pub fn shape_bytes(shape: Shape) -> Option[u64] {
+pub fn shape_bytes(shape: Shape) -> Option[u64] noalloc {
     let capacity = capacity_for(shape.rows)?
     if capacity == 0 {
         return Some(0)
@@ -365,7 +365,7 @@ pub type Location: key {
 
 // Resolve the key and capture its collection-relative route in the same descent.
 fn walk_position(root: Arc[page_layout.Page], key: Bytes, route: u64, depth: u64) -> Option[(View[
-    Arc[page_layout.Page]], u64, u64)] in root {
+    Arc[page_layout.Page]], u64, u64)] in root noalloc {
     let image = page_layout.image_of(root)
     if let Some(child) = page_layout.descend(image, key) {
         let Some(HotPage(next)) = page_layout.child_slot(root, child) else {
@@ -402,7 +402,7 @@ fn holds(bank: Bank, hash: u64) -> bool noalloc {
 // The bank answers only whether a key with this hash is in the head, and never
 // misses one that is. The descent from `root`, the key's collection, finds the row.
 pub fn lookup_hashed(bank: Bank, root: Arc[page_layout.Page], key: Bytes, hash: u64) -> Option[(
-    View[Arc[page_layout.Page]], u64, Location)] in root {
+    View[Arc[page_layout.Page]], u64, Location)] in root noalloc {
     if !holds(bank, hash) {
         return None
     }
@@ -411,8 +411,8 @@ pub fn lookup_hashed(bank: Bank, root: Arc[page_layout.Page], key: Bytes, hash: 
 }
 
 pub fn lookup(bank: Bank, root: Arc[page_layout.Page], collection: u32, key: Bytes) -> Option[(View[
-    Arc[page_layout.Page]], u64, Location)] in root {
-    lookup_hashed(bank, root, key, key_hash(collection, key, b""))
+    Arc[page_layout.Page]], u64, Location)] in root noalloc {
+    lookup_hashed(bank, root, key, key_hash(collection, key, string.as_bytes("")))
 }
 
 pub fn empty() -> Bank noalloc {
@@ -428,11 +428,11 @@ fn row_count(bank: Bank) -> u64 noalloc {
     }
 }
 
-pub fn reserved(bank: Bank) -> u64 {
+pub fn reserved(bank: Bank) -> u64 noalloc {
     option.unwrap(credit(row_count(bank)))
 }
 
-pub fn allocated(bank: Bank) -> u64 {
+pub fn allocated(bank: Bank) -> u64 noalloc {
     match bank {
         NarrowBlocks(b) => option.unwrap(block_price(b, directory_blocks.count(b.rows) *
             SLOT_GROUP)),
@@ -442,6 +442,6 @@ pub fn allocated(bank: Bank) -> u64 {
     }
 }
 
-pub fn walk_bytes() -> u64 {
+pub fn walk_bytes() -> u64 noalloc {
     option.unwrap(charge.seq(bytes[WalkFrame], WALK_FRAMES))
 }

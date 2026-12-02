@@ -199,7 +199,7 @@ pub fn encode_blob(mut out: Bytes, id: u64, value: Bytes) -> Result[(), Error] {
     Ok(())
 }
 
-pub fn decode_blob(take raw: Bytes) -> Result[Blob, Error] {
+pub fn decode_blob(take raw: Bytes) -> Result[Blob, Error] noalloc {
     let n = list.len(raw)
     if n <= bytes[u64] || n > bytes[u64] + VALUE_MAX {
         return Error(MalformedPage)
@@ -209,7 +209,9 @@ pub fn decode_blob(take raw: Bytes) -> Result[Blob, Error] {
         return Error(MalformedPage)
     }
     list.copy_within(mut raw, bytes[u64], 0, n - bytes[u64])
-    list.truncate(mut raw, n - bytes[u64])
+    for _ in 0u64 .. bytes[u64] {
+        let _ = list.pop(mut raw)
+    }
     Ok(Blob(stamp: id, value: take raw))
 }
 
@@ -230,7 +232,7 @@ pub fn key_domain(image: Image) -> Domain noalloc {
 }
 
 /// Whether a collection-map leaf names any Tiered collection.
-pub fn has_tiered_roots(image: Image) -> bool {
+pub fn has_tiered_roots(image: Image) -> bool noalloc {
     if image.domain != CollectionMap || level(image) != 0 {
         return false
     }
@@ -243,14 +245,17 @@ pub fn has_tiered_roots(image: Image) -> bool {
 }
 
 /// Return the Tiered root pointer, including an empty root's zero pointer.
-pub fn tiered_root_at(image: Image, slot: u64) -> Option[PagePtr] {
+pub fn tiered_root_at(image: Image, slot: u64) -> Option[PagePtr] noalloc {
     if image.domain != CollectionMap || level(image) != 0 || slot >= count(image) {
         return None
     }
     let at = entry_at(image, slot)
     let descriptor = at + 5 + u16_at(image.raw, at)
-    if result.unwrap(page_descriptor.fields(image.raw, descriptor, u16_at(image.raw, descriptor -
-        2))).residency == ResidentTiered {
+    let Ok(fields) = page_descriptor.fields(image.raw, descriptor, u16_at(image.raw, descriptor -
+        2)) else {
+        fail("unwrap of error")
+    }
+    if fields.residency == ResidentTiered {
         Some(ptr_at(image.raw, descriptor))
     } else {
         None
@@ -334,14 +339,14 @@ fn child_loose(slot: Slot) -> bool noalloc {
     }
 }
 
-pub fn child(page: Arc[Page], slot: u64) -> Option[Arc[Page]] {
+pub fn child(page: Arc[Page], slot: u64) -> Option[Arc[Page]] noalloc {
     let Some(edge) = child_slot(page, slot) else {
         return None
     }
     Some(arc.share(hot_child(edge)))
 }
 
-pub fn body(page: Arc[Page], at: u16) -> Option[Arc[Bytes]] {
+pub fn body(page: Arc[Page], at: u16) -> Option[Arc[Bytes]] noalloc {
     let Some(edge) = blob_slot(page, at) else {
         return None
     }
@@ -407,7 +412,7 @@ pub fn value_at(page: Arc[Page], slot: u64) -> Option[View[Bytes]] in page noall
     }
 }
 
-pub fn lookup(root: Arc[Page], key: Bytes) -> Option[View[Bytes]] in root {
+pub fn lookup(root: Arc[Page], key: Bytes) -> Option[View[Bytes]] in root noalloc {
     if let Some(slot) = descend(root.image, key) {
         return lookup(hot_child(root.kids[slot]), key)
     }
@@ -419,7 +424,7 @@ pub fn lookup(root: Arc[Page], key: Bytes) -> Option[View[Bytes]] in root {
     }
 }
 
-pub fn collection_child(root: Arc[Page], key: Bytes) -> Option[View[Arc[Page]]] in root {
+pub fn collection_child(root: Arc[Page], key: Bytes) -> Option[View[Arc[Page]]] in root noalloc {
     if let Some(slot) = descend(root.image, key) {
         return collection_child(hot_child(root.kids[slot]), key)
     }
@@ -432,7 +437,8 @@ pub fn collection_child(root: Arc[Page], key: Bytes) -> Option[View[Arc[Page]]] 
 }
 
 /// Find a collection descriptor and its root slot without resolving it.
-pub fn collection_slot(root: Arc[Page], key: Bytes) -> Option[(View[Slot], View[Bytes])] in root {
+pub fn collection_slot(root: Arc[Page], key: Bytes) -> Option[(View[Slot], View[
+    Bytes])] in root noalloc {
     if let Some(slot) = descend(root.image, key) {
         return collection_slot(hot_child(root.kids[slot]), key)
     }
@@ -448,7 +454,8 @@ pub fn collection_slot(root: Arc[Page], key: Bytes) -> Option[(View[Slot], View[
 
 /// Find a collection's root slot and its descriptor's residency byte (offset 53)
 /// in one map search, without building a descriptor view.
-pub fn collection_residency(root: Arc[Page], key: Bytes) -> Option[(View[Slot], u8)] in root {
+pub fn collection_residency(root: Arc[Page], key: Bytes) -> Option[(View[Slot],
+    u8)] in root noalloc {
     if let Some(slot) = descend(root.image, key) {
         return collection_residency(hot_child(root.kids[slot]), key)
     }
@@ -471,14 +478,14 @@ pub fn collection_residency(root: Arc[Page], key: Bytes) -> Option[(View[Slot], 
 }
 
 pub fn collection_entry(root: Arc[Page], key: Bytes) -> Option[(View[Arc[Page]], View[
-    Bytes])] in root {
+    Bytes])] in root noalloc {
     let Some((edge, descriptor)) = collection_slot(root, key) else {
         return None
     }
     Some((hot_child(edge), descriptor))
 }
 
-pub fn rank(root: Arc[Page], key: Bytes, inclusive: bool) -> u64 {
+pub fn rank(root: Arc[Page], key: Bytes, inclusive: bool) -> u64 noalloc {
     if let Some(slot) = descend(root.image, key) {
         let mut prior = 0u64
         for i in 0u64 .. slot {
@@ -737,7 +744,8 @@ fn head_word(b: Bytes, end: u64, width: u64) -> u64 noalloc {
 }
 
 // Return the first unequal words or an equal pair. The final word may overlap.
-fn probe_words(a: Bytes, at: u64, b: Bytes, bt: u64, width: u64, matched: u64) -> (u64, u64) {
+fn probe_words(a: Bytes, at: u64, b: Bytes, bt: u64, width: u64, matched: u64) -> (u64,
+    u64) noalloc {
     if width <= 8 {
         return (head_word(a, at + width, width), head_word(b, bt + width, width))
     }
@@ -754,7 +762,7 @@ fn probe_words(a: Bytes, at: u64, b: Bytes, bt: u64, width: u64, matched: u64) -
     }
 }
 
-fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) {
+fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
     let mut hi = (fields >> 16) & 65535
     let mut lo = first_key_slot(int.truncate(fields))
     if lo >= hi {
@@ -804,12 +812,12 @@ fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) {
 }
 
 /// In a leaf, the first slot at or above key and whether it equals key.
-pub fn search(image: Image, key: Bytes) -> (u64, bool) {
+pub fn search(image: Image, key: Bytes) -> (u64, bool) noalloc {
     search_slots(image.raw, key, list.word_le(image.raw, 0))
 }
 
 /// In a branch, the last slot at or below key. Slot zero is below every key.
-pub fn descend(image: Image, key: Bytes) -> Option[u64] {
+pub fn descend(image: Image, key: Bytes) -> Option[u64] noalloc {
     let fields: u64 = list.word_le(image.raw, 0)
     if fields & 255 == 0 {
         return None
@@ -855,7 +863,8 @@ fn leaf_cells_equal(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> bool n
 
 /// Skip equal rows in two resident leaves, returning the first differing slots
 /// and their key order, or None for the order when either leaf is exhausted.
-pub fn diff_leaves(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> (u64, u64, Option[Order]) {
+pub fn diff_leaves(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> (u64, u64, Option[
+    Order]) noalloc {
     let raw_a = view left.image.raw
     let raw_b = view right.image.raw
     let na = count(left.image)
@@ -1068,7 +1077,7 @@ fn first_key_slot(lvl: u8) -> u64 noalloc {
     }
 }
 
-fn prefix_of(rows: List[Entry], lvl: u8) -> u64 {
+fn prefix_of(rows: List[Entry], lvl: u8) -> u64 noalloc {
     let first = first_key_slot(lvl)
     let n = list.len(rows)
     if n <= first {
@@ -1078,13 +1087,13 @@ fn prefix_of(rows: List[Entry], lvl: u8) -> u64 {
     }
 }
 
-fn compressed(sum: u64, keys: u64, p: u64) -> u64 {
+fn compressed(sum: u64, keys: u64, p: u64) -> u64 noalloc {
     // The prefix is stored once, even when just one key takes it.
     HEADER + sum - (order.max(keys, 1) - 1) * p
 }
 
 // Sum of the live entry and slot widths with each key written in full.
-fn uncompressed_width(image: Image) -> u64 {
+fn uncompressed_width(image: Image) -> u64 noalloc {
     let n = count(image)
     let keyed = n - order.min(first_key_slot(level(image)), n)
     let mut sum = keyed * u16_at(image.raw, 4) + 2 * n
@@ -1095,7 +1104,7 @@ fn uncompressed_width(image: Image) -> u64 {
 }
 
 /// Canonical size for layout planning without allocating a canonical image.
-pub fn sealed_size(image: Image) -> u64 {
+pub fn sealed_size(image: Image) -> u64 noalloc {
     let n = count(image)
     let keyed = n - order.min(first_key_slot(level(image)), n)
     compressed(uncompressed_width(image), keyed, u16_at(image.raw, 4) + sealed_extension(image))
@@ -1119,19 +1128,6 @@ fn siblings_fit(left: Image, right: Image, divider: Bytes) -> bool {
         clone(divider)
     }
     legal(lvl, n, compressed(width, n - first, common_prefix(lo, hi)))
-}
-
-// The bytes the first and last keyed suffixes share, which sealing adds to the prefix.
-fn sealed_extension(image: Image) -> u64 {
-    let n = count(image)
-    let first = first_key_slot(level(image))
-    if n <= first {
-        return 0
-    }
-    let left = entry_at(image, first)
-    let right = entry_at(image, n - 1)
-    common_prefix(list.slice(image.raw, left + 2, left + 2 + u16_at(image.raw, left)), list.slice(
-        image.raw, right + 2, right + 2 + u16_at(image.raw, right)))
 }
 
 fn pack_entries(rows: List[Entry], lvl: u8, id: u64, domain: Domain) -> Result[Image, Error] {

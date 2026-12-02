@@ -17,7 +17,7 @@ pub fn bind_reply_room(mut tx: Tx, room: u64) {
     tx.reply_room = Some(room)
 }
 
-pub fn bound_reply_room(tx: Tx) -> Option[u64] {
+pub fn bound_reply_room(tx: Tx) -> Option[u64] noalloc {
     tx.reply_room
 }
 

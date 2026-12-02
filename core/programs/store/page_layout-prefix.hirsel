@@ -1,5 +1,5 @@
 // Common key prefixes of two byte strings and of two packed slots.
-pub fn common_prefix(a: Bytes, b: Bytes) -> u64 {
+pub fn common_prefix(a: Bytes, b: Bytes) -> u64 noalloc {
     let end = order.min(list.len(a), list.len(b))
     let mut n = 0u64
     while n < end && a[n] == b[n] limit end {
@@ -21,7 +21,7 @@ fn slot_key_byte(image: Image, incoming: Bytes, s: PackedSlot, i: u64) -> u8 noa
     }
 }
 
-fn slot_common_prefix(image: Image, incoming: Bytes, a: PackedSlot, b: PackedSlot) -> u64 {
+fn slot_common_prefix(image: Image, incoming: Bytes, a: PackedSlot, b: PackedSlot) -> u64 noalloc {
     let end = order.min(a.key_len, b.key_len)
     let mut n = 0u64
     while n < end && slot_key_byte(image, incoming, a, n) == slot_key_byte(image, incoming, b,
@@ -29,4 +29,17 @@ fn slot_common_prefix(image: Image, incoming: Bytes, a: PackedSlot, b: PackedSlo
         n += 1
     }
     n
+}
+
+// The bytes the first and last keyed suffixes share, which sealing adds to the prefix.
+fn sealed_extension(image: Image) -> u64 noalloc {
+    let n = count(image)
+    let first = first_key_slot(level(image))
+    if n <= first {
+        return 0
+    }
+    let left = entry_at(image, first)
+    let right = entry_at(image, n - 1)
+    common_prefix(list.slice(image.raw, left + 2, left + 2 + u16_at(image.raw, left)), list.slice(
+        image.raw, right + 2, right + 2 + u16_at(image.raw, right)))
 }

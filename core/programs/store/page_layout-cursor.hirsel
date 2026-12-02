@@ -26,7 +26,8 @@ pub fn leaf_key_matches(image: Image, slot: u64, key: Bytes) -> bool noalloc {
 }
 
 // Forward excludes the stop key. Reverse includes it.
-fn cursor_leaf_stop(image: Image, n: u64, stop: Option[Bytes], reverse: bool) -> (u64, bool) {
+fn cursor_leaf_stop(image: Image, n: u64, stop: Option[Bytes], reverse: bool) -> (u64,
+    bool) noalloc {
     let edge = if reverse {
         0u64
     } else {
@@ -204,7 +205,7 @@ pub fn cursor_next_key(mut cursor: Cursor, mut out: Bytes, leading: Bytes) -> Op
 }
 
 /// Borrow the value at a slot returned by `cursor_next_key` on this leaf.
-pub fn cursor_value(cursor: Cursor, slot: u64) -> Option[View[Bytes]] in cursor {
+pub fn cursor_value(cursor: Cursor, slot: u64) -> Option[View[Bytes]] in cursor noalloc {
     let Some(top) = list.last(cursor.path) else {
         return None
     }
