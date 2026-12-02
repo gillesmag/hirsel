@@ -29,10 +29,19 @@ pub type RestartSettings: cross {
     healthy_reset: Option[u64],
 }
 
-// `host.places.key_bytes` and `host.places.seed_bytes` (launch.md "What `ensure` supplies").
+// `host.places.publish.{cpu_seconds, memory_bytes, wall_ms}` (launch.md "Open classes", "Bounds").
+pub type PlacesPublishSettings: cross {
+    cpu_seconds: Option[u64],
+    memory_bytes: Option[u64],
+    wall_ms: Option[u64],
+}
+
+// `host.places.key_bytes`, `host.places.seed_bytes` and `host.places.publish.*`
+// (launch.md "What `ensure` supplies", "Open classes").
 pub type PlacesSettings: cross {
     key_bytes: Option[u64],
     seed_bytes: Option[u64],
+    publish: Option[PlacesPublishSettings],
 }
 
 // `host.fleet.listen` (fleet.md FLT-10): the UDP address of the Fleet link helper, which
@@ -79,3 +88,9 @@ pub const DEFAULT_EVENT_PAGE: u64 = 64
 pub const DEFAULT_PLACE_KEY_BYTES: u64 = 256
 
 pub const DEFAULT_PLACE_SEED_BYTES: u64 = 65536
+
+pub const DEFAULT_PLACE_PUBLISH_CPU_SECONDS: u64 = 120
+
+pub const DEFAULT_PLACE_PUBLISH_MEMORY_BYTES: u64 = 1073741824
+
+pub const DEFAULT_PLACE_PUBLISH_WALL_MS: u64 = 300000

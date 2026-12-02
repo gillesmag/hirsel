@@ -2,19 +2,15 @@
 //! tests, run by `hirsel test PACKAGE --frozen` on the same files and lock it publishes from,
 //! with the launcher's stores and its pass cache at `STATE/test-results`. The authority check
 //! refuses, before any test runs, a test granted anything beyond the gate's allow list.
-use super::{Compiler, Failure, Tree, wait_for_compile};
+use super::super::session::{PublishChild, PublishLimit, PublishLimits};
+use super::{Compiler, Failure, Tree, bounded};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Component, Path};
-use std::process::{Child, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
-
-/// The most bytes of a gate run's stderr the gate keeps for its diagnostics. The report
-/// itself is spooled to a file and read whole.
-const DIAGNOSTIC_BYTES: usize = 256 << 10;
 
 /// A gate run's verdict ("The verdict").
 #[derive(Debug, PartialEq, Eq)]
@@ -39,67 +35,6 @@ pub(super) fn scratch(state: &Path, tree: &Tree) -> io::Result<tempfile::TempDir
         fs::File::create_new(&path)?.write_all(bytes)?;
     }
     Ok(dir)
-}
-
-pub(super) fn omission(cap: usize) -> &'static str {
-    if cap >= "[omitted]".len() {
-        "[omitted]"
-    } else {
-        "~"
-    }
-}
-
-/// Wait for a child started in its own process group and keep at most `cap` bytes of each
-/// pipe, marking a cut. `None` is a cancelled run; a run still going at `deadline` is
-/// killed and is a `TimedOut` error.
-pub(in crate::launcher) fn collect(
-    mut child: Child,
-    cancel: &AtomicBool,
-    deadline: Option<Instant>,
-    stdout_cap: usize,
-    stderr_cap: usize,
-) -> Option<io::Result<(ExitStatus, Vec<u8>, Vec<u8>)>> {
-    let read = |pipe: Option<Box<dyn Read + Send>>, cap: usize| {
-        std::thread::spawn(move || {
-            let mut kept = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let mut chunk = [0; 8192];
-                let mut cut = false;
-                while let Ok(n @ 1..) = pipe.read(&mut chunk) {
-                    let room = cap.saturating_sub(kept.len());
-                    kept.extend_from_slice(&chunk[..n.min(room)]);
-                    cut |= n > room;
-                }
-                if cut {
-                    let marker = omission(cap).as_bytes();
-                    kept.truncate(cap - marker.len());
-                    kept.extend_from_slice(marker);
-                }
-            }
-            kept
-        })
-    };
-    let stdout = read(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-        stdout_cap,
-    );
-    let stderr = read(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-        stderr_cap,
-    );
-    let status = wait_for_compile(&mut child, cancel, deadline);
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
-    if cancel.load(Ordering::Relaxed) {
-        return None;
-    }
-    Some(status.map(|status| (status, stdout, stderr)))
 }
 
 /// The authority check ("before any test runs"): every test's run configuration in the
@@ -201,15 +136,18 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
 /// --frozen` over the tests' sources, then `hirsel test PACKAGE --frozen --json`, both in
 /// `source`, the publish scratch's tree, under the launcher's compiler and package stores
 /// and the pass cache `STATE/test-results`, read as a verdict. The test run's report is
-/// spooled to `report.json` beside `source`, never cut. A run still going at `deadline`
-/// is red. `None` is a cancelled run.
+/// spooled to `report.json` beside `source`, never cut. Both children are bounded by
+/// `limits` inside `deadline`. `None` is a cancelled run.
+#[expect(clippy::too_many_arguments, reason = "bounded law gate inputs")]
 pub(crate) fn gate(
     compiler: &Compiler,
     state: &Path,
     tree: &Tree,
     source: &Path,
+    limits: PublishLimits,
     cancel: &AtomicBool,
     deadline: Instant,
+    diagnostics_bytes: usize,
 ) -> Option<Result<Verdict, Failure>> {
     let unrun = |e: &dyn std::fmt::Display| Some(Err(Failure::Invalid(format!("law gate: {e}"))));
     let cache = state.join("test-results");
@@ -235,42 +173,35 @@ pub(crate) fn gate(
             .collect();
         let mut command = match compiler(&args) {
             Ok(command) => command,
-            Err(e) => return Some(Err(e)),
+            Err(e) => return Some(Err(Failure::Invalid(format!("law gate: {e}")))),
         };
-        if cancel.load(Ordering::Relaxed) {
-            return None;
-        }
-        command
-            .current_dir(source)
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(report.map_or_else(Stdio::piped, Stdio::from))
-            .stderr(Stdio::piped());
-        match command.spawn() {
-            Ok(child) => collect(
-                child,
-                cancel,
-                Some(deadline),
-                DIAGNOSTIC_BYTES,
-                DIAGNOSTIC_BYTES,
-            ),
-            Err(e) => Some(Err(e)),
-        }
+        command.current_dir(source);
+        let stdout_cap = match report {
+            Some(file) => {
+                command.stdout(Stdio::from(file));
+                None
+            }
+            None => Some(diagnostics_bytes),
+        };
+        bounded::run(
+            &mut command,
+            PublishChild::Gate,
+            limits,
+            cancel,
+            deadline,
+            stdout_cap,
+            diagnostics_bytes,
+            "law gate",
+        )
     };
     // `hirsel test` lists the tests of the modules that parse, and publish checks only the
     // program: a test source that does not check would drop its tests from the run unseen.
-    let late = || {
-        Some(Ok(Verdict::Red(vec![
-            "the tests had not all ended by the admission deadline".into(),
-        ])))
-    };
-    let (status, _, stderr) = match run("check", &[], None)? {
+    let checked = match run("check", &[], None)? {
         Ok(run) => run,
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => return late(),
-        Err(e) => return unrun(&e),
+        Err(why) => return Some(Err(why)),
     };
-    if !status.success() {
-        let stderr = String::from_utf8_lossy(&stderr);
+    if !checked.status.success() {
+        let stderr = String::from_utf8_lossy(&checked.stderr);
         return Some(Ok(Verdict::Red(vec![format!(
             "the package's tests do not check: {}",
             stderr.trim()
@@ -284,10 +215,9 @@ pub(crate) fn gate(
         Err(e) => return unrun(&e),
     };
     let more = ["--json".into(), "--test-cache".into(), path("test-results")];
-    let (_, _, stderr) = match run("test", &more, Some(report))? {
+    let tested = match run("test", &more, Some(report))? {
         Ok(run) => run,
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => return late(),
-        Err(e) => return unrun(&e),
+        Err(why) => return Some(Err(why)),
     };
     let report = match fs::File::open(&spool).and_then(|file| {
         let bytes = file.metadata()?.len();
@@ -296,61 +226,104 @@ pub(crate) fn gate(
         Ok(report) => report,
         Err(e) => return unrun(&e),
     };
-    Some(Ok(verdict(report, &String::from_utf8_lossy(&stderr))))
+    Some(verdict(
+        report,
+        &String::from_utf8_lossy(&tested.stderr),
+        limits,
+        diagnostics_bytes,
+    ))
 }
 
-/// Read a `hirsel test --json` report of `bytes` bytes, parsed. An unparseable report is a
-/// lost session when the resident compiler ended without an answer; otherwise no report
-/// is a run that did not start, and a report that is not JSON is red, saying where.
-fn verdict((bytes, report): (u64, serde_json::Result<serde_json::Value>), stderr: &str) -> Verdict {
+/// Read a `hirsel test --json` report of `bytes` bytes, parsed. A test child stopped by
+/// `hirsel_guard` (`EXIT_STATUS`) or `RLIMIT_CPU` (`SIGXCPU`) is a typed `Failure::Limited`
+/// for `PublishChild::Gate`. An unparseable report is a lost session when the resident
+/// compiler ended without an answer; otherwise no report is a run that did not start, and a
+/// report that is not JSON is red, saying where.
+fn verdict(
+    (bytes, report): (u64, serde_json::Result<serde_json::Value>),
+    stderr: &str,
+    limits: PublishLimits,
+    diagnostics_bytes: usize,
+) -> Result<Verdict, Failure> {
     let report = match report {
         Ok(report) => report,
-        Err(_) if stderr.contains("the server ended without an answer") => return Verdict::Lost,
+        Err(_) if stderr.contains("the server ended without an answer") => {
+            return Ok(Verdict::Lost);
+        }
         Err(_) if bytes == 0 => {
-            return Verdict::Red(vec![format!(
+            return Ok(Verdict::Red(vec![format!(
                 "the test run did not start: {}",
                 stderr.trim()
-            )]);
+            )]));
         }
         Err(e) => {
-            return Verdict::Red(vec![format!(
+            return Ok(Verdict::Red(vec![format!(
                 "the test run's report of {bytes} bytes is not JSON ({e}): {}",
                 stderr.trim()
-            )]);
+            )]));
         }
     };
     let Some(rows) = report["tests"].as_array() else {
-        return Verdict::Red(vec![format!(
+        return Ok(Verdict::Red(vec![format!(
             "the test run reported no tests: {}",
             stderr.trim()
-        )]);
+        )]));
     };
-    let red: Vec<String> = rows
-        .iter()
-        .filter(|row| row["passed"] != true)
-        .map(|row| {
-            let test = row["definition"].as_str().unwrap_or("a test");
-            let outcome = if row["timed_out"] == true {
-                "stopped at its deadline".to_owned()
-            } else if row["failure"]["kind"] == "stopped" {
-                format!(
-                    "did not start: {}",
-                    row["failure"]["detail"].as_str().unwrap_or("stopped")
-                )
-            } else {
-                match &row["status"] {
-                    serde_json::Value::Number(status) => format!("failed with status {status}"),
-                    _ => "stopped".to_owned(),
-                }
-            };
-            format!("{test}: {outcome}")
-        })
-        .collect();
+    let sigxcpu = format!("signal {}", libc::SIGXCPU);
+    let mut red = Vec::new();
+    for row in rows.iter().filter(|row| row["passed"] != true) {
+        let test = row["definition"].as_str().unwrap_or("a test");
+        if row["status"].as_i64() == Some(i64::from(hirsel_guard::EXIT_STATUS)) {
+            let mut detail = format!(
+                "law gate ({}): test {test} passed its {} byte memory limit",
+                PublishChild::Gate.label(),
+                limits.memory_bytes
+            );
+            bounded::truncate_diagnostic(&mut detail, diagnostics_bytes);
+            return Err(Failure::Limited(
+                PublishChild::Gate,
+                PublishLimit::Memory(limits.memory_bytes),
+                detail,
+            ));
+        }
+        if row["failure"]["kind"] == "signal"
+            && row["failure"]["detail"].as_str() == Some(sigxcpu.as_str())
+        {
+            let mut detail = format!(
+                "law gate ({}): test {test} passed its {} s CPU limit",
+                PublishChild::Gate.label(),
+                limits.cpu_seconds
+            );
+            bounded::truncate_diagnostic(&mut detail, diagnostics_bytes);
+            return Err(Failure::Limited(
+                PublishChild::Gate,
+                PublishLimit::Cpu(limits.cpu_seconds),
+                detail,
+            ));
+        }
+        let outcome = if row["timed_out"] == true {
+            "stopped at its deadline".to_owned()
+        } else if row["failure"]["kind"] == "stopped" {
+            format!(
+                "did not start: {}",
+                row["failure"]["detail"].as_str().unwrap_or("stopped")
+            )
+        } else {
+            match &row["status"] {
+                serde_json::Value::Number(status) => format!("failed with status {status}"),
+                _ => "stopped".to_owned(),
+            }
+        };
+        red.push(format!("{test}: {outcome}"));
+    }
     if red.is_empty() && (report["passed"] == true || rows.is_empty()) {
-        Verdict::Green
+        Ok(Verdict::Green)
     } else if red.is_empty() {
-        Verdict::Red(vec![format!("the test run failed: {}", stderr.trim())])
+        Ok(Verdict::Red(vec![format!(
+            "the test run failed: {}",
+            stderr.trim()
+        )]))
     } else {
-        Verdict::Red(red)
+        Ok(Verdict::Red(red))
     }
 }

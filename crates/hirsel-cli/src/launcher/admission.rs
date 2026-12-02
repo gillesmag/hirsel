@@ -16,9 +16,46 @@ pub(crate) enum Input {
     Recovered(Vec<u8>),
 }
 
+/// Resource bounds for one Source admission's build and law-gate children
+/// (launch.md "Open classes", "Bounds").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PublishLimits {
+    pub(crate) cpu_seconds: u64,
+    pub(crate) memory_bytes: u64,
+    pub(crate) wall_ms: u64,
+}
+
+/// Which child process of a Source publish reached a resource limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PublishChild {
+    Build,
+    Gate,
+}
+
+impl PublishChild {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Build => "build child",
+            Self::Gate => "law-gate child",
+        }
+    }
+}
+
+/// Which resource limit stopped a publish child, with its configured bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PublishLimit {
+    /// Processor time limit (`RLIMIT_CPU`), in seconds.
+    Cpu(u64),
+    /// Memory guard limit (`HIRSEL_MEMORY_LIMIT`), in bytes.
+    Memory(u64),
+    /// Wall-clock limit (process-group kill), in milliseconds.
+    Wall(u64),
+}
+
 /// The host's policy for one admission: whether the image records, the Foreign and Exec
-/// approvals, the group's working directory, the assembly the deploy would replace, and the
-/// package roots the group's source may link (launch.md "Package roots per group").
+/// approvals, the group's working directory, the assembly the deploy would replace, the
+/// package roots the group's source may link (launch.md "Package roots per group"), and
+/// optional Source publish child bounds overriding the host policy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Approvals {
     pub(crate) recording: bool,
@@ -27,6 +64,7 @@ pub(crate) struct Approvals {
     pub(crate) workdir: String,
     pub(crate) old: Option<Vec<u8>>,
     pub(crate) packages: Vec<[u8; 32]>,
+    pub(crate) publish: Option<PublishLimits>,
 }
 
 /// What the host compares before `Assemble`: the new and old root limits, the grant diff
@@ -61,13 +99,70 @@ pub(crate) enum Failure {
     Unassembled(String),
     /// The checker refused submitted source; its diagnostics.
     Uncompiled(String),
-    /// Compiling submitted source reached the toolchain's memory limit.
-    Exhausted(String),
+    /// A Source publish child reached its CPU, memory or wall-clock limit.
+    Limited(PublishChild, PublishLimit, String),
     /// The law gate's red verdict: each test that failed, stopped or did not start.
     Red(Vec<String>),
     /// The resident compiler's session was lost while the gate ran: never green and never
     /// a durable red.
     GateLost(String),
+    /// Assembly refused a packed Place whose import table violates PACK-7.
+    Pack7 {
+        row: u32,
+        symbol: String,
+        class: String,
+    },
+}
+
+impl Wire for PublishLimits {
+    fn put(&self, w: &mut Writer) {
+        w.u64(self.cpu_seconds);
+        w.u64(self.memory_bytes);
+        w.u64(self.wall_ms);
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            cpu_seconds: r.u64()?,
+            memory_bytes: r.u64()?,
+            wall_ms: r.u64()?,
+        })
+    }
+}
+
+impl Wire for PublishChild {
+    fn put(&self, w: &mut Writer) {
+        w.u32(match self {
+            Self::Build => 0,
+            Self::Gate => 1,
+        });
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Build,
+            1 => Self::Gate,
+            _ => return Err(malformed("publish child tag")),
+        })
+    }
+}
+
+impl Wire for PublishLimit {
+    fn put(&self, w: &mut Writer) {
+        let (tag, value) = match *self {
+            Self::Cpu(v) => (0, v),
+            Self::Memory(v) => (1, v),
+            Self::Wall(v) => (2, v),
+        };
+        w.u32(tag);
+        w.u64(value);
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Cpu(r.u64()?),
+            1 => Self::Memory(r.u64()?),
+            2 => Self::Wall(r.u64()?),
+            _ => return Err(malformed("publish limit tag")),
+        })
+    }
 }
 
 impl Wire for Input {

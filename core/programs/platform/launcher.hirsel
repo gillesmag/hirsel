@@ -30,7 +30,11 @@ pub type Group: codec + send {
 
 // A child's role. The store-holding roles take the group's next `gen`; the others are
 // keyed by their deploy attempt (§14.1).
-pub type Role: codec + send = Install(u64) | Serving(u64) | Describe(Attempt) | Preview(Attempt)
+pub type Role: codec + send =
+    Install(u64)
+    | Serving(u64)
+    | Describe(Attempt)
+    | Preview(Attempt)
     | Prepare(Attempt)
 
 // A child's identity, (group, incarnation, gen or attempt, role).
@@ -54,8 +58,12 @@ pub type Serve: codec + send {
 
 // What the child runs, by mode (launch.md "Child modes"). Preview carries OLD's entry
 // list; prepare carries the export name OLD answered.
-pub type Mode: codec + send = InstallMode(u64, InstallKind, Bytes) | ServingMode(u64, Serve)
-    | DescribeMode(Attempt) | PreviewMode(Attempt, Bytes) | PrepareMode(Attempt, String, Bytes)
+pub type Mode: codec + send =
+    InstallMode(u64, InstallKind, Bytes)
+    | ServingMode(u64, Serve)
+    | DescribeMode(Attempt)
+    | PreviewMode(Attempt, Bytes)
+    | PrepareMode(Attempt, String, Bytes)
 
 // A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
 // durable before this start, and the designated recording destination.
@@ -80,7 +88,10 @@ pub type Launch: codec + send {
 // which the launcher publishes with the normal checker and then admits as a publication
 // (launch.md "Publish and assemble"). A source's bool asks for the law gate (launch.md
 // "The law gate"): its tests run in the publish scratch after H and before H is admitted.
-pub type Input: codec + send = Attested(Bytes) | Publication(Bytes) | Source(Bytes, bool)
+pub type Input: codec + send =
+    Attested(Bytes)
+    | Publication(Bytes)
+    | Source(Bytes, bool)
     | Recovered(Bytes)
 
 // Submitted source: the files of a workspace whose root holds its `hirsel.hcfg` and
@@ -213,9 +224,24 @@ pub fn foreign_or_exec(grant: String) -> bool {
     string.starts_with(grant, "Foreign") || string.starts_with(grant, "Exec")
 }
 
+// Resource bounds for one Source admission's build and law-gate children
+// (launch.md "Open classes", "Bounds").
+pub type PublishLimits: codec + send {
+    cpu_seconds: u64,
+    memory_bytes: u64,
+    wall_ms: u64
+}
+
+// Which child process of a Source publish reached a resource limit.
+pub type PublishChild: codec + send = BuildChild | GateChild
+
+// Which resource limit stopped a publish child, with its configured bound.
+pub type PublishLimit: codec + send = CpuLimit(u64) | MemoryLimit(u64) | WallLimit(u64)
+
 // The host's policy for one admission: whether the image records, the approved Foreign
-// grants and Exec requests, the group's working directory, and the assembly a deploy
-// would replace.
+// grants and Exec requests, the group's working directory, the assembly a deploy
+// would replace, the package roots the group's source may link, and optional Source
+// publish child bounds overriding the host policy.
 pub type Approvals: codec + send {
     recording: bool,
     foreign: List[String],
@@ -224,14 +250,20 @@ pub type Approvals: codec + send {
     old: Option[Bytes],
     // The package roots the group may link (launch.md "Package roots per group"): a source
     // whose `hirsel.lock` binds another fails as that root's absence from the store does.
-    packages: List[Bytes]
+    packages: List[Bytes],
+    publish: Option[PublishLimits]
 }
 
 // One object the launcher needs, by kind and 32-byte hash.
 // BlobKey names a source file's bytes by SHA-256; only the host asks for it, on the operator
 // socket (launch.md "Source by content").
-pub type Wanted: codec + send = GroupKey(Bytes) | BodyKey(Bytes) | AnnexKey(Bytes) | ArchiveKey(
-    Bytes) | ValueKey(Bytes) | BlobKey(Bytes)
+pub type Wanted: codec + send =
+    GroupKey(Bytes)
+    | BodyKey(Bytes)
+    | AnnexKey(Bytes)
+    | ArchiveKey(Bytes)
+    | ValueKey(Bytes)
+    | BlobKey(Bytes)
 
 // A grant diff (launch.md "Publish and assemble"): the sorted grant lines a new recipe
 // holds that the old one lacks, and the sorted lines of the old one it drops. A line is one
@@ -272,13 +304,21 @@ pub type Green: codec + send {
 }
 
 // Why an admission ended: a policy refusal printed as is, an invalid input or release,
-// a failed assembly, submitted source the checker refused (its diagnostics), a compile
-// of submitted source that reached the toolchain's memory limit, a gated source whose
-// tests were not all green (one row per such test, with its outcome), or a gate whose
-// resident compiler session was lost: never green and never durable, the request is
-// admitted again (launch.md "The law gate" step 4).
-pub type Failure: codec + send = Denied(String) | Invalid(String) | Unassembled(String)
-    | Uncompiled(String) | Exhausted(String) | Red(List[String]) | GateLost(String)
+// a failed assembly, submitted source the checker refused (its diagnostics), a Source
+// publish child that reached its CPU, memory or wall-clock limit, a gated source whose
+// tests were not all green (one row per such test, with its outcome), a gate whose
+// resident compiler session was lost (never green and never durable, the request is
+// admitted again: launch.md "The law gate" step 4), or a packed Place assembly whose
+// import table violates PACK-7 (row index, symbol name, class name).
+pub type Failure: codec + send =
+    Denied(String)
+    | Invalid(String)
+    | Unassembled(String)
+    | Uncompiled(String)
+    | Limited(PublishChild, PublishLimit, String)
+    | Red(List[String])
+    | GateLost(String)
+    | Pack7(u32, String, String)
 
 // A cutover the launcher forwarded to OLD and still holds, by (OLD, attempt).
 pub type CutoverKey: codec + send {
@@ -286,49 +326,54 @@ pub type CutoverKey: codec + send {
     attempt: Attempt
 }
 
-pub type Request: codec + send = Hello
-// Hold the group's listener at this address, or bind it again after a launcher loss.
+pub type Request: codec + send =
+    Hello
+    // Hold the group's listener at this address, or bind it again after a launcher loss.
     | Bind(Group, String)
-// Close a removed group's listener.
-    | Close(Group) | Start(Launch)
-// Stop a child by identity: a drain for a serving child, an end for the others.
-    | Stop(Child) | Kill(Child)
-// The host has applied this child's end; the launcher forgets it.
+    // Close a removed group's listener.
+    | Close(Group)
+    | Start(Launch)
+    // Stop a child by identity: a drain for a serving child, an end for the others.
+    | Stop(Child)
+    | Kill(Child)
+    // The host has applied this child's end; the launcher forgets it.
     | Acknowledge(Child)
-// A command for a serving child's private endpoint (runner's host protocol).
-    | Command(Child, runner.HostCommand) | Retire(Group)
-// The attempt's pending row is durable or abandoned: end its reservation.
-    | Release(Attempt) | CollectBegin
-// The full root set: assembly record names.
+    // A command for a serving child's private endpoint (runner's host protocol).
+    | Command(Child, runner.HostCommand)
+    | Retire(Group)
+    // The attempt's pending row is durable or abandoned: end its reservation.
+    | Release(Attempt)
+    | CollectBegin
+    // The full root set: assembly record names.
     | Collect(List[Bytes])
-// Begin admitting an attempt for a group under the host's approvals.
+    // Begin admitting an attempt for a group under the host's approvals.
     | Admit(Group, Attempt, Input, Approvals, u64)
-// The next bounded chunk of an attested admission's exchange bytes.
+    // The next bounded chunk of an attested admission's exchange bytes.
     | AdmitData(Attempt, Bytes)
-// The attempt's input is complete; trailing or missing bytes fail it.
+    // The attempt's input is complete; trailing or missing bytes fail it.
     | AdmitEnd(Attempt)
-// Assemble the verified release after the host's checks.
+    // Assemble the verified release after the host's checks.
     | Assemble(Attempt)
-// The host's decision on this cutover is durable: forget its saved result.
+    // The host's decision on this cutover is durable: forget its saved result.
     | CutoverAck(Child, Attempt)
-// The host could not read its roots: end the fence, remove nothing, and apply the
-// releases it deferred. Answered `Collected(0)`.
+    // The host could not read its roots: end the fence, remove nothing, and apply the
+    // releases it deferred. Answered `Collected(0)`.
     | CollectAbort
-// Select the child for new Front sessions at this committed cut generation.
+    // Select the child for new Front sessions at this committed cut generation.
     | SelectServing(Child, u64)
-// Delete the store a `Delete` retirement owes, by the retired group's name and its store
-// directory (§14.5 "Removing a group", step 4). Answered `StoreDeleted` once nothing of the
-// store is left; a deletion that fails is answered with nothing, and the host asks again at
-// its next start.
+    // Delete the store a `Delete` retirement owes, by the retired group's name and its store
+    // directory (§14.5 "Removing a group", step 4). Answered `StoreDeleted` once nothing of the
+    // store is left; a deletion that fails is answered with nothing, and the host asks again at
+    // its next start.
     | DeleteStore(String, String)
-// The answer to `PlacesAsked` with the same child and number: one `places` reply frame
-// body, `tag ‖ payload` (RUNNER-SPEC §14.5 "The places relay").
+    // The answer to `PlacesAsked` with the same child and number: one `places` reply frame
+    // body, `tag ‖ payload` (RUNNER-SPEC §14.5 "The places relay").
     | PlacesAnswered(Child, u64, Bytes)
-// The answer to `PlaceSought` for this key.
+    // The answer to `PlaceSought` for this key.
     | PlaceFound(String, Finding)
-// Run the Fleet link helper `fleet_link` on this listen address for this node and
-// incarnation, with the enrolled seed's roster row (fleet.md FLT-10). The launcher ends a
-// helper of another incarnation first and leaves one of this incarnation running.
+    // Run the Fleet link helper `fleet_link` on this listen address for this node and
+    // incarnation, with the enrolled seed's roster row (fleet.md FLT-10). The launcher ends a
+    // helper of another incarnation first and leaves one of this incarnation running.
     | StartLink(String, u64, u64, Bytes)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
@@ -362,40 +407,55 @@ pub type ChildState: codec + send {
     store_accepted: bool
 }
 
-pub type Refusal: codec + send = Held | Retiring | UnknownGroup | Mismatch | Image(String) | Spawn(
-    String) | Unbuilt(String)
+pub type Refusal: codec + send =
+    Held
+    | Retiring
+    | UnknownGroup
+    | Mismatch
+    | Image(String)
+    | Spawn(String)
+    | Unbuilt(String)
 
 pub type Event: codec + send =
 // The answer to Hello: every child the launcher has, every readable cold listener, and
 // every cutover it still holds.
-Inventory(List[ChildState], List[Group], List[CutoverKey])
-// The answer to Start, and to a repeated Start with the same identity.
-    | Launched(Child, Phase) | Refused(Child, Refusal) | Ended(Child, End) | Arrived(Group) | Bound(
-    Group) | BindFailed(Group, String) | Closed(Group) | Retired(Group)
-// A serving child's private endpoint reply, or an install child's stdout result.
-    | Placed(Child, runner.HostReply) | Fenced | Collected(u64)
-// A describe or preview child's answer, read from its standard output after it exited 0
-// and before its `Ended`.
+    Inventory(List[ChildState], List[Group], List[CutoverKey])
+    // The answer to Start, and to a repeated Start with the same identity.
+    | Launched(Child, Phase)
+    | Refused(Child, Refusal)
+    | Ended(Child, End)
+    | Arrived(Group)
+    | Bound(Group)
+    | BindFailed(Group, String)
+    | Closed(Group)
+    | Retired(Group)
+    // A serving child's private endpoint reply, or an install child's stdout result.
+    | Placed(Child, runner.HostReply)
+    | Fenced
+    | Collected(u64)
+    // A describe or preview child's answer, read from its standard output after it exited 0
+    // and before its `Ended`.
     | Answered(Child, Bytes)
-// The objects an attested admission still needs; `last` marks the set's final part.
+    // The objects an attested admission still needs; `last` marks the set's final part.
     | Need(Attempt, List[Wanted], bool)
-// The release R is verified, with its summary and the confirmation text to show.
+    // The release R is verified, with its summary and the confirmation text to show.
     | Admitted(Attempt, Bytes, Summary, String)
-// Publication through the assembly record is synced: assembly name, image digest, fetch
-// and assembly times in nanoseconds. The launcher holds the attempt's reservation.
-    | Assembled(Attempt, Bytes, Bytes, u64, u64) | AdmissionFailed(Attempt, Failure)
-// OLD's answer to the cutover forwarded for this attempt, or Uncertain if OLD ended first.
-    | CutoverResult(Child, Attempt, runner.HostReply) | RecoveredAssembly(Attempt, Bytes, Bytes,
-    u64, u64, Bytes)
-// Nothing is left of the store `DeleteStore` named for this group.
+    // Publication through the assembly record is synced: assembly name, image digest, fetch
+    // and assembly times in nanoseconds. The launcher holds the attempt's reservation.
+    | Assembled(Attempt, Bytes, Bytes, u64, u64)
+    | AdmissionFailed(Attempt, Failure)
+    // OLD's answer to the cutover forwarded for this attempt, or Uncertain if OLD ended first.
+    | CutoverResult(Child, Attempt, runner.HostReply)
+    | RecoveredAssembly(Attempt, Bytes, Bytes, u64, u64, Bytes)
+    // Nothing is left of the store `DeleteStore` named for this group.
     | StoreDeleted(String)
-// A Hub child's `places` request: its number on the child's stream, the name of the
-// `Places` parameter at the frame's position, and the frame body as the child sent it.
+    // A Hub child's `places` request: its number on the child's stream, the name of the
+    // `Places` parameter at the frame's position, and the frame body as the child sent it.
     | PlacesAsked(Child, u64, String, Bytes)
-// No Place is live under this key while a Front exchange waits on it.
+    // No Place is live under this key while a Front exchange waits on it.
     | PlaceSought(String)
-// The link helper started for this incarnation ended; a helper that could not start ends
-// with status 127.
+    // The link helper started for this incarnation ended; a helper that could not start ends
+    // with status 127.
     | LinkEnded(u64, End)
 
 pub fn role_of(m: Mode) -> Role {

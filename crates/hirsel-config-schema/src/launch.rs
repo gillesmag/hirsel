@@ -292,6 +292,33 @@ pub const PLACE_SEED_BYTES: Number = Number {
     omitted: "",
     effect: "Bounds the seed of `places.ensure`. A longer seed is refused `Full(SeedBytes(n))` before the catalog is read.",
 };
+pub const PLACE_PUBLISH_CPU: Number = Number {
+    key: "host.places.publish.cpu_seconds",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(crate::host_v1::DEFAULT_PLACE_PUBLISH_CPU_SECONDS),
+    omitted: "",
+    effect: "Limits processor time (`RLIMIT_CPU`) per Source publish build child and law-gate child.",
+};
+pub const PLACE_PUBLISH_MEMORY: Number = Number {
+    key: "host.places.publish.memory_bytes",
+    unit: "bytes",
+    min: 1,
+    max: isize::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_PLACE_PUBLISH_MEMORY_BYTES),
+    omitted: "",
+    effect: "Bounds the memory (`HIRSEL_MEMORY_LIMIT`) of each Source publish build child and law-gate child.",
+};
+pub const PLACE_PUBLISH_WALL: Number = Number {
+    key: "host.places.publish.wall_ms",
+    unit: "milliseconds",
+    min: 1,
+    max: TIME_MS_MAX,
+    default: Some(crate::host_v1::DEFAULT_PLACE_PUBLISH_WALL_MS),
+    omitted: "",
+    effect: "Bounds the wall-clock time of each Source publish build child and law-gate child, inside `host.operator.admission_ms`. Expiry kills the child's whole process group.",
+};
 pub const REMOTE_DOWN_S: Number = Number {
     key: "host.remote.down_s",
     unit: "seconds",
@@ -635,6 +662,9 @@ pub const NUMERIC: &[Number] = &[
     PUBLICATION_GRACE,
     PLACE_KEY_BYTES,
     PLACE_SEED_BYTES,
+    PLACE_PUBLISH_CPU,
+    PLACE_PUBLISH_MEMORY,
+    PLACE_PUBLISH_WALL,
     RETENTION,
     REMOTE_DOWN_S,
     REMOTE_MISSING_S,

@@ -274,6 +274,30 @@ Accepts a `u64` in bytes from 1 through 4294967295. Defaults to 65536 bytes.
 
 Bounds the seed of `places.ensure`. A longer seed is refused `Full(SeedBytes(n))` before the catalog is read.
 
+<a id="host-places-publish-cpu-seconds"></a>
+
+## `host.places.publish.cpu_seconds`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 120 seconds.
+
+Limits processor time (`RLIMIT_CPU`) per Source publish build child and law-gate child.
+
+<a id="host-places-publish-memory-bytes"></a>
+
+## `host.places.publish.memory_bytes`
+
+Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 1073741824 bytes.
+
+Bounds the memory (`HIRSEL_MEMORY_LIMIT`) of each Source publish build child and law-gate child.
+
+<a id="host-places-publish-wall-ms"></a>
+
+## `host.places.publish.wall_ms`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 300000 milliseconds.
+
+Bounds the wall-clock time of each Source publish build child and law-gate child, inside `host.operator.admission_ms`. Expiry kills the child's whole process group.
+
 <a id="host-recording-retention-days"></a>
 
 ## `host.recording.retention_days`

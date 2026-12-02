@@ -6,7 +6,9 @@
 //! published by `hirsel publish` in a child process under the host's caches, and then
 //! admitted as that publication.
 use super::objects::Records;
-use super::session::{Approvals, Attempt, Failure, Grants, Green, Summary, Wire};
+use super::session::{
+    Approvals, Attempt, Failure, Grants, Green, PublishChild, PublishLimits, Summary,
+};
 use super::{Conn, Readiness};
 use hirsel_core_driver::code_admission::{
     AdmissionError, AdmissionLimits, AdmissionStore, AdmittedRelease, ControlConnection,
@@ -16,7 +18,7 @@ use hirsel_core_driver::code_admission::{
 use hirsel_core_driver::code_store::{CodeStore, PUBLISH_RECIPE_STAGE};
 use hirsel_core_driver::native::recipe_build::foreign_grant_lines;
 use hirsel_core_driver::native::recipe_grants::grant_units;
-use hirsel_core_driver::{AssemblyRecord, NativeOptions, Publication};
+use hirsel_core_driver::{AssemblyRecord, NativeOptions, NativeStop, Publication};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::release_recipe::Recipe;
@@ -24,14 +26,11 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
-
-type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The authority `new`'s grants give that `old`'s do not, and the authority they drop.
 pub(crate) fn grant_diff(old: Option<&Recipe>, new: &Recipe) -> Grants {
@@ -69,6 +68,7 @@ fn own_compiler() -> Compiler {
 pub(crate) struct Admission {
     pub(super) tree_limits: TreeLimits,
     diagnostics_bytes: u64,
+    publish_limits: PublishLimits,
     store: AdmissionStore,
     passes: Verdicts,
     code: CodeStore,
@@ -76,6 +76,9 @@ pub(crate) struct Admission {
     state: PathBuf,
     limits: AdmissionLimits,
     compiler: Compiler,
+    /// The compiler executable whose toolchain registration `assemble` reads; `None` uses
+    /// this process's own executable.
+    executable: Option<PathBuf>,
     /// The compiler identity a green gate names; `None` reads this executable's.
     toolchain: Option<ContentHash>,
     /// Held while a worker writes an assembly record and tells the loop, and while the
@@ -103,6 +106,11 @@ impl Admission {
         Ok(Self {
             tree_limits: TreeLimits::from(policy),
             diagnostics_bytes: policy.diagnostics_bytes,
+            publish_limits: PublishLimits {
+                cpu_seconds: policy.place_publish_cpu_seconds,
+                memory_bytes: policy.place_publish_memory_bytes,
+                wall_ms: policy.place_publish_wall_ms,
+            },
             passes: Default::default(),
             store: AdmissionStore::open(&code, staging)?,
             code: CodeStore::new(code),
@@ -110,6 +118,7 @@ impl Admission {
             state: state.to_owned(),
             limits,
             compiler: own_compiler(),
+            executable: None,
             toolchain: None,
             publish: Mutex::new(()),
         })
@@ -119,6 +128,13 @@ impl Admission {
     #[cfg(test)]
     pub(crate) fn compile_with(mut self, compiler: Compiler) -> Self {
         self.compiler = compiler;
+        self
+    }
+
+    /// This admission, discovering its toolchain installation beside `executable`.
+    #[cfg(test)]
+    pub(crate) fn executable(mut self, executable: PathBuf) -> Self {
+        self.executable = Some(executable);
         self
     }
 
@@ -436,63 +452,15 @@ pub(super) use submitted::tree;
 #[path = "protocol.rs"]
 pub(crate) mod protocol;
 
+#[path = "bounded.rs"]
+pub(super) mod bounded;
+
 #[path = "gate.rs"]
 pub(crate) mod gate;
 
 #[path = "envelope.rs"]
 mod envelope;
 pub(crate) use envelope::{launcher_envelope, read_envelope, write_envelope};
-
-/// The most diagnostic bytes a refused compile reports; the rest is cut and marked.
-
-/// Leave the group leader waitable until the group is killed, so its PID cannot be
-/// reused between observing its exit and signalling the remaining processes.
-/// A run still going at `deadline` is killed and is a `TimedOut` error.
-pub(super) fn wait_for_compile(
-    child: &mut Child,
-    cancel: &AtomicBool,
-    deadline: Option<Instant>,
-) -> io::Result<ExitStatus> {
-    let pid = child.id() as libc::pid_t;
-    let mut late = false;
-    while !cancel.load(Ordering::Relaxed) {
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            late = true;
-            break;
-        }
-        // SAFETY: waitid writes into a siginfo for our own child without reaping it.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let result = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-            )
-        };
-        if result == 0 {
-            if unsafe { info.si_pid() } != 0 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        } else {
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        }
-    }
-    // SAFETY: spawn put the unreaped child at the head of its own process group.
-    unsafe { libc::kill(-pid, libc::SIGKILL) };
-    let status = child.wait()?;
-    if late {
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "the run passed its deadline",
-        ));
-    }
-    Ok(status)
-}
 
 fn source_unit(tree: &Tree) -> String {
     let package = Path::new(&tree.package);
@@ -511,12 +479,12 @@ fn source_unit(tree: &Tree) -> String {
         )
 }
 
-/// Publish `tree` into the launcher's code store with `hirsel publish`, run on a fresh copy
-/// of the tree under the host's compiler and package stores, and return its recipe root.
-/// The recipe stays private until the compiler exits successfully and, when `gate` holds
-/// the tree's digest, the law gate is green on the same scratch; the green verdict is
-/// returned beside the root. The child inherits the toolchain's memory limit
-/// (`HIRSEL_MEMORY_LIMIT`). `None` is a cancelled compile.
+/// Publish `tree` into the launcher's code store with `hirsel build --emit recipe`, run on
+/// a fresh copy of the tree under the host's compiler and package stores, and return its
+/// recipe root. The recipe stays private until the compiler exits successfully and, when
+/// `gate` holds the tree's digest, the law gate is green on the same scratch; the green
+/// verdict is returned beside the root. Both children run under `approvals.publish` (or the
+/// host policy's `host.places.publish.*` limits). `None` is a cancelled compile.
 fn publish(
     ad: &Admission,
     tree: &Tree,
@@ -527,6 +495,10 @@ fn publish(
 ) -> Option<Result<(ContentHash, Option<Green>), Failure>> {
     let unrun =
         |e: &dyn std::fmt::Display| Some(Err(Failure::Invalid(format!("publish source: {e}"))));
+    let limits = match bounded::validate(approvals.publish.unwrap_or(ad.publish_limits)) {
+        Ok(limits) => limits,
+        Err(why) => return Some(Err(why)),
+    };
     if Instant::now() >= deadline {
         return unrun(&"the admission deadline passed");
     }
@@ -584,57 +556,41 @@ fn publish(
         Ok(command) => command,
         Err(e) => return unrun(&e),
     };
-    if cancel.load(Ordering::Relaxed) {
-        return None;
-    }
     let stage = dir.path().join("code");
     command
         .env(PUBLISH_RECIPE_STAGE, &stage)
-        .current_dir(&source)
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = match command.spawn() {
-        Ok(child) => child,
-        Err(e) => return unrun(&e),
-    };
-    let (status, stdout, stderr) = match gate::collect(
-        child,
+        .current_dir(&source);
+    let label = format!("publish source {}", source_unit(tree));
+    let built = match bounded::run(
+        &mut command,
+        PublishChild::Build,
+        limits,
         cancel,
-        Some(deadline),
-        65,
+        deadline,
+        Some(65),
         ad.diagnostics_bytes as usize,
+        &label,
     )? {
         Ok(run) => run,
-        Err(e) => return unrun(&e),
+        Err(why) => return Some(Err(why)),
     };
-    let stderr = String::from_utf8_lossy(&stderr);
+    let stderr = String::from_utf8_lossy(&built.stderr);
     let diagnostic = |mut text: String| {
-        let cap = ad.diagnostics_bytes as usize;
-        if text.len() > cap {
-            let marker = gate::omission(cap);
-            text.truncate(text.floor_char_boundary(cap - marker.len()));
-            text.push_str(marker);
-        }
+        bounded::truncate_diagnostic(&mut text, ad.diagnostics_bytes as usize);
         text
     };
-    match status.code() {
+    match built.status.code() {
         Some(0) => {}
-        Some(hirsel_guard::EXIT_STATUS) => {
-            return Some(Err(Failure::Exhausted(diagnostic(format!(
-                "publish source {}: {stderr}",
-                source_unit(tree)
-            )))));
-        }
         Some(_) => return Some(Err(Failure::Uncompiled(diagnostic(stderr.into_owned())))),
         None => {
             return Some(Err(Failure::Uncompiled(diagnostic(format!(
-                "the compiler ended by {status}\n{stderr}"
+                "the compiler ended by {}\n{stderr}",
+                built.status
             )))));
         }
     }
-    let root = stdout
+    let root = built
+        .stdout
         .strip_suffix(b"\n")
         .and_then(|line| std::str::from_utf8(line).ok())
         .and_then(|line| hirsel_core_driver::native::recipe_build::parse_root(line).ok());
@@ -646,7 +602,16 @@ fn publish(
     let green = match gate {
         None => None,
         Some(digest) => {
-            match gate::gate(&ad.compiler, &ad.state, tree, &source, cancel, deadline)? {
+            match gate::gate(
+                &ad.compiler,
+                &ad.state,
+                tree,
+                &source,
+                limits,
+                cancel,
+                deadline,
+                ad.diagnostics_bytes as usize,
+            )? {
                 Err(why) => return Some(Err(why)),
                 Ok(gate::Verdict::Red(rows)) => return Some(Err(Failure::Red(rows))),
                 Ok(gate::Verdict::Lost) => {
@@ -844,7 +809,7 @@ fn work(
             drop(note.1);
             None
         }
-        Err(error) => fail(Failure::Unassembled(error.to_string())),
+        Err(why) => fail(why),
     }
 }
 
@@ -872,6 +837,17 @@ fn summary(ad: &Admission, recipe: &Recipe, old: Option<&[u8]>) -> Result<Summar
     Ok(summary)
 }
 
+fn native_assembly_failure(error: NativeStop) -> Failure {
+    match error {
+        NativeStop::Pack7 { row, symbol, class } => Failure::Pack7 {
+            row,
+            symbol: symbol.to_owned(),
+            class: class.to_owned(),
+        },
+        other => Failure::Unassembled(crate::toolchain::diagnostic(&other)),
+    }
+}
+
 /// Publish the verified objects and recipe, assemble the image, and write the assembly
 /// record ("Durable publication" steps 1-3). The note is built and the record written
 /// under the publish lock; the guard ends after the loop has been told.
@@ -880,44 +856,53 @@ fn assemble<'a>(
     admitted: AdmittedRelease<'_, RuntimeRelease>,
     recording: bool,
     note: impl FnOnce(&AssemblyRecord) -> Note,
-) -> Result<(Note, std::sync::MutexGuard<'a, ()>), Error> {
+) -> Result<(Note, std::sync::MutexGuard<'a, ()>), Failure> {
+    let unassembled = |e: &dyn std::fmt::Display| Failure::Unassembled(e.to_string());
     let (verified, lease) = admitted.into_parts();
-    lease.publish(&ad.code, verified.recipe_bytes())?;
-    let publication = Publication::from_runtime(verified, &lease)?;
-    let audit = hirsel_core_driver::foreign_archive::late_load::selected(publication.recipe())?;
+    lease
+        .publish(&ad.code, verified.recipe_bytes())
+        .map_err(|e| unassembled(&e))?;
+    let publication = Publication::from_runtime(verified, &lease).map_err(|e| unassembled(&e))?;
+    let audit = hirsel_core_driver::foreign_archive::late_load::selected(publication.recipe())
+        .map_err(|e| unassembled(&e))?;
     let launch = &publication.recipe().launch;
-    let executable = hirsel_host_tools::compiler_executable()?;
-    crate::toolchain::native_target(&launch.target)?;
-    let installed = crate::toolchain::require_installation(&executable, "launcher assembly", "")?;
+    let executable = match &ad.executable {
+        Some(path) => path.clone(),
+        None => hirsel_host_tools::compiler_executable().map_err(|e| unassembled(&e))?,
+    };
+    crate::toolchain::native_target(&launch.target).map_err(Failure::Unassembled)?;
+    let installed = crate::toolchain::require_installation(&executable, "launcher assembly", "")
+        .map_err(|e| unassembled(&e))?;
     let flavour = hirsel_core_driver::installation::Flavour {
         record: recording,
         ..hirsel_core_driver::installation::Flavour::PLAIN
     };
-    let runtime = crate::toolchain::installed_runtime(&installed, &launch.target, flavour)?;
-    let link = crate::toolchain::installed_link(&installed, &launch.target)?;
-    let staging = tempfile::tempdir_in(ad.state.join("assemble"))?;
+    let runtime = crate::toolchain::installed_runtime(&installed, &launch.target, flavour)
+        .map_err(|e| unassembled(&e))?;
+    let link = crate::toolchain::installed_link(&installed, &launch.target)
+        .map_err(|e| unassembled(&e))?;
+    let staging = tempfile::tempdir_in(ad.state.join("assemble")).map_err(|e| unassembled(&e))?;
     let mut native = NativeOptions::development(
         hirsel_compiler_id::IDENTITY,
         launch.target.clone(),
         runtime,
         link,
         staging.path().join("image"),
-        hirsel_core_driver::store::collect::user()?,
+        hirsel_core_driver::store::collect::user().map_err(|e| unassembled(&e))?,
     );
     native.optimize = launch.backend == hirsel_core_ir::release_recipe::Backend::Llvm;
     native.recording = recording;
     let library = if native.optimize {
         installed
-            .product(hirsel_compiler_id::IDENTITY, "std")?
+            .product(hirsel_compiler_id::IDENTITY, "std")
+            .map_err(|e| unassembled(&e))?
             .map(|image| image.store_root())
     } else {
         None
     };
     // A recording serves in its own process, so only a plain Place gets a module.
+    // Check PACK-7 before assembling the standalone image so a violation refuses cleanly.
     let packed = (!recording && publication.serves_place()).then(|| publication.root());
-    let product = publication
-        .assemble_image(&native, Default::default(), library.as_deref())
-        .map_err(|e| crate::toolchain::diagnostic(&e))?;
     let module = packed
         .map(|root| {
             let mut native = native.clone();
@@ -925,20 +910,28 @@ fn assemble<'a>(
             hirsel_core_driver::native::recipe_build::packed_module(
                 &ad.code, root, &ad.limits, &native,
             )
-            .map_err(|e| crate::toolchain::diagnostic(&e))
+            .map_err(native_assembly_failure)
         })
         .transpose()?
         .flatten()
-        .map(|product| fs::read(product.executable))
+        .map(|product| fs::read(product.executable).map_err(|e| unassembled(&e)))
         .transpose()?;
-    let record = product.assembly.ok_or("assembly returned no record")?;
+    let product = publication
+        .assemble_image(&native, Default::default(), library.as_deref())
+        .map_err(native_assembly_failure)?;
+    let record = product
+        .assembly
+        .ok_or_else(|| Failure::Unassembled("assembly returned no record".into()))?;
     if let Some(audit) = audit {
-        audit.require_p3(hirsel_compiler_id::IDENTITY, record.link_closure)?;
+        audit
+            .require_p3(hirsel_compiler_id::IDENTITY, record.link_closure)
+            .map_err(|e| unassembled(&e))?;
     }
-    let image = fs::read(product.executable)?;
+    let image = fs::read(product.executable).map_err(|e| unassembled(&e))?;
     let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
     ad.records
-        .put_assembly(&record, &image, module.as_deref())?;
+        .put_assembly(&record, &image, module.as_deref())
+        .map_err(|e| unassembled(&e))?;
     drop(lease);
     Ok((note(&record), guard))
 }

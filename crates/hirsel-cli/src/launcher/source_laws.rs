@@ -14,9 +14,11 @@ use std::time::{Duration, Instant};
 #[path = "publication_laws.rs"]
 mod publication_laws;
 
+#[path = "publish_bounds_laws.rs"]
+mod publish_bounds_laws;
+
 enum Compile {
     Normal,
-    Capped,
     Held,
 }
 
@@ -58,16 +60,27 @@ fn source_tree_byte_and_content_limits_are_exact() {
         super::admit::source(&short, false, policy.into()),
         Err(Failure::Invalid(_))
     ));
+    let pipe_limits = PublishLimits {
+        cpu_seconds: 10,
+        memory_bytes: 512 << 20,
+        wall_ms: 10_000,
+    };
     for (cap, expected) in [(1, "~"), (10, "x[omitted]")] {
-        let child = Command::new("sh")
-            .args(["-c", "printf xxxxxxxxxxxxxxxxxxxx >&2"])
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let (_, _, stderr) = super::admit::gate::collect(child, &Default::default(), None, 65, cap)
-            .unwrap()
-            .unwrap();
-        assert_eq!(stderr, expected.as_bytes());
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf xxxxxxxxxxxxxxxxxxxx >&2"]);
+        let run = super::admit::bounded::run(
+            &mut command,
+            PublishChild::Build,
+            pipe_limits,
+            &Default::default(),
+            Instant::now() + Duration::from_secs(10),
+            Some(65),
+            cap,
+            "pipe cap law",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(run.stderr, expected.as_bytes());
     }
     let bounds = crate::launch_settings::HostPolicy::default().into();
     let exact_tree = padded_tree(5 << 20);
@@ -200,23 +213,9 @@ fn source_publishes_with_the_normal_checker() {
     let pids = root.join("pids");
     let marker = pids.clone();
     let compiler: super::Compiler = Arc::new(move |args: &[String]| {
-        let mut command = compile(args, Path::new("/"));
+        let command = compile(args, Path::new("/"));
         match *next.lock().unwrap() {
             Compile::Normal => Ok(command),
-            Compile::Capped => {
-                let inherited = std::env::var("HIRSEL_MEMORY_LIMIT").ok();
-                let inherited = inherited
-                    .as_deref()
-                    .map_or(hirsel_guard::DEFAULT_LIMIT, |cap| {
-                        hirsel_guard::parse_limit(cap.as_bytes()).unwrap()
-                    });
-                let cap = match hirsel_core_driver::host::HOST_TARGET.os() {
-                    hirsel_core_layout::Os::Linux => 8 << 20,
-                    hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => 32 << 20,
-                };
-                command.env("HIRSEL_MEMORY_LIMIT", inherited.min(cap).to_string());
-                Ok(command)
-            }
             Compile::Held => {
                 // Hold the command after a real publish creates the recipe. Keep a
                 // descendant alive too, so killing only the group leader fails the law.
@@ -255,12 +254,12 @@ fn source_publishes_with_the_normal_checker() {
     let mut rig = Rig { dir, launcher };
     rig.launcher.admit_with(admission).unwrap();
     rig.bind();
-    let admit = |rig: &mut Rig<Stores>, n: u64, bytes: Vec<u8>| {
+    let admit_with = |rig: &mut Rig<Stores>, n: u64, bytes: Vec<u8>, approvals: Approvals| {
         rig.ask(Request::Admit(
             group(),
             attempt(n),
             Input::Source(bytes, false),
-            Approvals::default(),
+            approvals,
             super::admit::fixture_deadline_ms(),
         ));
         // A cold compile of core takes longer than `until` waits.
@@ -276,6 +275,9 @@ fn source_publishes_with_the_normal_checker() {
         }
         rig.ask(Request::Release(attempt(n)));
         seen
+    };
+    let admit = |rig: &mut Rig<Stores>, n: u64, bytes: Vec<u8>| {
+        admit_with(rig, n, bytes, Approvals::default())
     };
     for n in [1, 2] {
         let answered = admit(&mut rig, n, tree());
@@ -326,11 +328,26 @@ fn source_publishes_with_the_normal_checker() {
         "();".repeat(1_300_000)
     );
     fs::write(app.join("main.hirsel"), large).unwrap();
-    *mode.lock().unwrap() = Compile::Capped;
-    let answered = admit(&mut rig, 6, tree());
+    let cap = match hirsel_core_driver::host::HOST_TARGET.os() {
+        hirsel_core_layout::Os::Linux => 8 << 20,
+        hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => 32 << 20,
+    };
+    let answered = admit_with(
+        &mut rig,
+        6,
+        tree(),
+        Approvals {
+            publish: Some(PublishLimits {
+                cpu_seconds: 60,
+                memory_bytes: cap,
+                wall_ms: 60_000,
+            }),
+            ..Approvals::default()
+        },
+    );
     assert!(
-        matches!(answered.as_slice(), [Event::AdmissionFailed(a, Failure::Exhausted(text))]
-            if *a == attempt(6) && text.contains("local/app@1/main/main")
+        matches!(answered.as_slice(), [Event::AdmissionFailed(a, Failure::Limited(PublishChild::Build, PublishLimit::Memory(got), text))]
+            if *a == attempt(6) && *got == cap && text.contains("local/app@1/main/main")
                 && text.contains("reached (HIRSEL_MEMORY_LIMIT)")),
         "a capped compile did not report exhaustion for local/app@1/main/main: {answered:?}"
     );
@@ -466,8 +483,16 @@ fn source_vectors() {
             "100000000807060504030201181716151413121103000000020000006e6f",
         ),
         (
-            Failure::Exhausted("om".into()),
-            "100000000807060504030201181716151413121104000000020000006f6d",
+            Failure::Limited(PublishChild::Build, PublishLimit::Memory(1024), "om".into()),
+            "10000000080706050403020118171615141312110400000000000000010000000004000000000000020000006f6d",
+        ),
+        (
+            Failure::Pack7 {
+                row: 7,
+                symbol: "sym".into(),
+                class: "launch".into(),
+            },
+            "100000000807060504030201181716151413121107000000070000000300000073796d060000006c61756e6368",
         ),
     ] {
         let shared = Attempt {
@@ -812,9 +837,24 @@ fn law_gate_reads_a_report_of_any_size() {
         };
         let cancel = AtomicBool::new(false);
         let deadline = Instant::now() + Duration::from_secs(120);
-        gate(&compiler, dir.path(), &tree, &source, &cancel, deadline)
-            .unwrap()
-            .unwrap()
+        let policy = crate::launch_settings::HostPolicy::default();
+        let limits = PublishLimits {
+            cpu_seconds: policy.place_publish_cpu_seconds,
+            memory_bytes: policy.place_publish_memory_bytes,
+            wall_ms: policy.place_publish_wall_ms,
+        };
+        gate(
+            &compiler,
+            dir.path(),
+            &tree,
+            &source,
+            limits,
+            &cancel,
+            deadline,
+            policy.diagnostics_bytes as usize,
+        )
+        .unwrap()
+        .unwrap()
     };
     let big = format!(
         r#"printf '{{"passed":true,"tests":[{{"definition":"t","passed":true,"pad":"'; head -c {pad} /dev/zero | tr '\0' a; printf '"}}]}}'"#

@@ -38,6 +38,37 @@ pub struct BlockingImport {
     pub runner_only: bool,
 }
 
+/// Human-readable class name for a PACK-7 import class.
+pub fn class_name(class: Class) -> &'static str {
+    match class {
+        Class::Pure => "pure",
+        Class::Metered => "metered",
+        Class::Task => "task",
+        Class::Provider => "provider",
+        Class::Foreign => "foreign",
+        Class::Exec => "exec",
+        Class::Launch => "launch",
+    }
+}
+
+/// Check that a module's complete import table fits the serving pool's PACK-7 mask
+/// (`Mask::PROVIDER`, `serving = true`).
+pub fn check_serving_pack7(module: &Module<'_>) -> Result<(), crate::NativeStop> {
+    for import in module.imports() {
+        if let Import::Row(row) = import
+            && !Mask::PROVIDER.admits_row(row, true)
+        {
+            let (symbol, class) = ROWS[row as usize];
+            return Err(crate::NativeStop::Pack7 {
+                row,
+                symbol,
+                class: class_name(class),
+            });
+        }
+    }
+    Ok(())
+}
+
 impl ModulePlacement {
     pub(crate) fn program(module: &Module<'_>, definition: &str) -> Self {
         let entry = module.entries().next().expect("linked Program root");
@@ -82,15 +113,7 @@ impl ModulePlacement {
                         Some(BlockingImport {
                             row,
                             symbol,
-                            class: match class {
-                                Class::Pure => "pure",
-                                Class::Metered => "metered",
-                                Class::Task => "task",
-                                Class::Provider => "provider",
-                                Class::Foreign => "foreign",
-                                Class::Exec => "exec",
-                                Class::Launch => "launch",
-                            },
+                            class: class_name(class),
                             runner_only: private_runner_row(row),
                         })
                     }

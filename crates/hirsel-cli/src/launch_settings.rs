@@ -56,6 +56,9 @@ pub(crate) struct HostPolicy {
     pub place_seed_bytes: u64,
     /// How many edge KEK generations `host.edge.kek` lists.
     pub edge_keks: u64,
+    pub place_publish_cpu_seconds: u64,
+    pub place_publish_memory_bytes: u64,
+    pub place_publish_wall_ms: u64,
 }
 
 /// `host.edge` as the launcher holds it: the sources it reads at every start of the
@@ -166,6 +169,7 @@ impl HostPolicy {
         if let Some(edge) = edge {
             check_edge(edge)?;
         }
+        let publish = places.and_then(|p| p.publish.as_ref());
         let policy = Self {
             admission_ms: number(ADMISSION_MS, operator.and_then(|s| s.admission_ms))?,
             cutover_pause_ms: number(CUTOVER_PAUSE_MS, operator.and_then(|s| s.cutover_pause_ms))?,
@@ -187,6 +191,15 @@ impl HostPolicy {
             place_key_bytes: number(PLACE_KEY_BYTES, places.and_then(|s| s.key_bytes))?,
             place_seed_bytes: number(PLACE_SEED_BYTES, places.and_then(|s| s.seed_bytes))?,
             edge_keks: edge.map_or(0, |edge| edge.kek.len() as u64),
+            place_publish_cpu_seconds: number(
+                PLACE_PUBLISH_CPU,
+                publish.and_then(|s| s.cpu_seconds),
+            )?,
+            place_publish_memory_bytes: number(
+                PLACE_PUBLISH_MEMORY,
+                publish.and_then(|s| s.memory_bytes),
+            )?,
+            place_publish_wall_ms: number(PLACE_PUBLISH_WALL, publish.and_then(|s| s.wall_ms))?,
         };
         if policy.backoff_first > policy.max {
             return Err("host.restart.backoff_first exceeds host.restart.max".into());
@@ -199,7 +212,7 @@ impl HostPolicy {
         Ok(policy)
     }
 
-    pub fn bootstrap_arguments(self) -> [u64; 17] {
+    pub fn bootstrap_arguments(self) -> [u64; 20] {
         [
             self.admission_ms,
             self.cutover_pause_ms,
@@ -218,6 +231,9 @@ impl HostPolicy {
             self.place_key_bytes,
             self.place_seed_bytes,
             self.edge_keks,
+            self.place_publish_cpu_seconds,
+            self.place_publish_memory_bytes,
+            self.place_publish_wall_ms,
         ]
     }
 }

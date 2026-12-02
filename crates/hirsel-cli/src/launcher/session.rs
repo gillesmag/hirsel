@@ -555,7 +555,9 @@ mod session_host;
 
 #[path = "admission.rs"]
 mod admission;
-pub(crate) use admission::{Approvals, Failure, Green, Input, Summary};
+pub(crate) use admission::{
+    Approvals, Failure, Green, Input, PublishChild, PublishLimit, PublishLimits, Summary,
+};
 
 #[path = "wanted.rs"]
 mod wanted;
@@ -628,6 +630,7 @@ session_wire!(Request, "request tag", w, r;
         w.bytes(approvals.workdir.as_bytes());
         w.option(&approvals.old, |w, old| w.bytes(old));
         put_roots(w, &approvals.packages);
+        w.option(&approvals.publish, |w, publish| publish.put(w));
         w.u64(*deadline_ms);
     } => Self::Admit(
         Group::get(r)?,
@@ -640,6 +643,7 @@ session_wire!(Request, "request tag", w, r;
             workdir: r.string()?,
             old: r.option(Reader::bytes)?,
             packages: get_roots(r)?,
+            publish: r.option(PublishLimits::get)?,
         },
         r.u64()?,
     ),
@@ -879,13 +883,26 @@ session_wire!(Event, "event tag", w, r;
             Failure::Invalid(why) => (1, why),
             Failure::Unassembled(why) => (2, why),
             Failure::Uncompiled(why) => (3, why),
-            Failure::Exhausted(why) => (4, why),
+            Failure::Limited(child, limit, detail) => {
+                w.u32(4);
+                child.put(w);
+                limit.put(w);
+                w.bytes(detail.as_bytes());
+                return;
+            }
             Failure::Red(rows) => {
                 w.u32(5);
                 w.strings(rows);
                 return;
             }
             Failure::GateLost(why) => (6, why),
+            Failure::Pack7 { row, symbol, class } => {
+                w.u32(7);
+                w.u32(*row);
+                w.bytes(symbol.as_bytes());
+                w.bytes(class.as_bytes());
+                return;
+            }
         };
         w.u32(tag);
         w.bytes(why.as_bytes());
@@ -896,9 +913,14 @@ session_wire!(Event, "event tag", w, r;
             1 => Failure::Invalid(r.string()?),
             2 => Failure::Unassembled(r.string()?),
             3 => Failure::Uncompiled(r.string()?),
-            4 => Failure::Exhausted(r.string()?),
+            4 => Failure::Limited(PublishChild::get(r)?, PublishLimit::get(r)?, r.string()?),
             5 => Failure::Red(r.strings()?),
             6 => Failure::GateLost(r.string()?),
+            7 => Failure::Pack7 {
+                row: r.u32()?,
+                symbol: r.string()?,
+                class: r.string()?,
+            },
             _ => return Err(malformed("admission failure tag")),
         },
     ),

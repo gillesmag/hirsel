@@ -201,10 +201,11 @@ fn session_vectors() {
                     workdir: "/w".into(),
                     old: Some((0..32).collect()),
                     packages: vec![[0xdd; 32]],
+                    publish: None,
                 },
                 0x0102_0304_0506_0708,
             ),
-            "0c00000001000000670300000000000000080706050403020118171615141312110000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc01010000000100000066010000000100000065020000002f770100000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd0807060504030201".into(),
+            "0c00000001000000670300000000000000080706050403020118171615141312110000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc01010000000100000066010000000100000065020000002f770100000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd000000000807060504030201".into(),
         ),
         (
             Request::Admit(
@@ -217,7 +218,7 @@ fn session_vectors() {
                 },
                 0x0102_0304_0506_0708,
             ),
-            "0c0000000100000067030000000000000008070605040302011817161514131211010000000100000001000000000000000000020000002f7700000000000000000807060504030201".into(),
+            "0c0000000100000067030000000000000008070605040302011817161514131211010000000100000001000000000000000000020000002f770000000000000000000000000807060504030201".into(),
         ),
         (
             Request::Admit(
@@ -226,11 +227,16 @@ fn session_vectors() {
                 Input::Source(vec![1], true),
                 Approvals {
                     workdir: "/w".into(),
+                    publish: Some(PublishLimits {
+                        cpu_seconds: 5,
+                        memory_bytes: 1024,
+                        wall_ms: 2000,
+                    }),
                     ..Approvals::default()
                 },
                 0x0102_0304_0506_0708,
             ),
-            "0c000000010000006703000000000000000807060504030201181716151413121102000000010000000101000000000000000000020000002f7700000000000000000807060504030201".into(),
+            "0c000000010000006703000000000000000807060504030201181716151413121102000000010000000101000000000000000000020000002f7700000000000000000100000005000000000000000004000000000000d0070000000000000807060504030201".into(),
         ),
         (
             Request::AdmitData(attempt(), vec![1, 2]),
@@ -470,6 +476,17 @@ fn session_vectors() {
         (
             Event::AdmissionFailed(attempt(), Failure::GateLost("x".into())),
             "1000000008070605040302011817161514131211060000000100000078",
+        ),
+        (
+            Event::AdmissionFailed(
+                attempt(),
+                Failure::Pack7 {
+                    row: 7,
+                    symbol: "sym".into(),
+                    class: "launch".into(),
+                },
+            ),
+            "100000000807060504030201181716151413121107000000070000000300000073796d060000006c61756e6368",
         ),
         (
             Event::CutoverResult(serving(), attempt(), HostReply::Installed(4, true)),

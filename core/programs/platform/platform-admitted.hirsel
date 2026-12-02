@@ -208,9 +208,10 @@ fn failure_class(why: launcher.Failure) -> operator.Class {
         Invalid(_) => InvalidClass,
         Unassembled(_) => UnassembledClass,
         Uncompiled(_) => UncompiledClass,
-        Exhausted(_) => ExhaustedClass,
+        Limited(_, _, _) => ExhaustedClass,
         Red(_) => RedClass,
         GateLost(_) => BusyClass,
+        Pack7(_, _, _) => DeniedClass,
     }
 }
 
@@ -220,7 +221,7 @@ fn failure_text(why: launcher.Failure) -> String {
         Invalid(w) => string.from(w),
         Unassembled(w) => string.from(w),
         Uncompiled(w) => string.from(w),
-        Exhausted(w) => string.from(w),
+        Limited(_, _, w) => string.from(w),
         Red(rows) => {
             let mut text = string.new()
             for row in rows {
@@ -232,6 +233,16 @@ fn failure_text(why: launcher.Failure) -> String {
             text
         },
         GateLost(w) => string.from(w),
+        Pack7(row, sym, cls) => {
+            let mut text = string.from("PACK-7: serving pool refuses import row ")
+            string.push_u64(mut text, int.widen(row))
+            string.push(mut text, " (")
+            string.push(mut text, sym)
+            string.push(mut text, ", class ")
+            string.push(mut text, cls)
+            string.push(mut text, ")")
+            take text
+        },
     }
 }
 
@@ -275,7 +286,8 @@ fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher
         None => false,
     }
     let approvals = launcher.Approvals(recording: recording, foreign: clone(foreign), exec: clone(
-        exec), workdir: string.from(g.workdir), old: take old, packages: clone(g.packages))
+        exec), workdir: string.from(g.workdir), old: take old, packages: clone(g.packages),
+        publish: None)
     let request: launcher.Request = Admit(group_of(name, g.incarnation), a, clone(input),
         take approvals, deadline_ms)
     let codec: std.codec.Codec[launcher.Request] = std.codec.of()
@@ -316,7 +328,7 @@ fn template_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launc
         },
     }
     let approvals = launcher.Approvals(recording: false, foreign: list.new(), exec: list.new(),
-        workdir: string.from(g.workdir), old: None, packages: clone(g.packages))
+        workdir: string.from(g.workdir), old: None, packages: clone(g.packages), publish: None)
     let request: launcher.Request = Admit(group_of(name, g.incarnation), a, Publication(
         take template), take approvals, deadline_ms)
     list.push(mut out, take request)

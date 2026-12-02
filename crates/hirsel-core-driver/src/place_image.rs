@@ -373,7 +373,20 @@ impl VerifiedRelease {
             Some(table),
             retained.as_deref_mut().map(|r| &mut r.layout),
         )
-        .map_err(NativeStop::Module)?
+        .map_err(|reason| {
+            if let Some(symbol_name) = reason.strip_prefix("the release reaches ")
+                && let Some(row) = hirsel_mod::row(symbol_name)
+                && !hirsel_mod::Mask::PROVIDER.admits_row(row, true)
+            {
+                let (symbol, class) = hirsel_mod::ROWS[row as usize];
+                return NativeStop::Pack7 {
+                    row,
+                    symbol,
+                    class: crate::native::placement::class_name(class),
+                };
+            }
+            NativeStop::Module(reason)
+        })?
         .encode();
         drop(phase);
         if let Some(reason) = retained.as_deref().and_then(|link| link.layout.refusal()) {
@@ -382,6 +395,7 @@ impl VerifiedRelease {
         }
         let phase = crate::meter::trace::span("Place parse and digest");
         let module = hirsel_mod::Module::parse(&image).map_err(|e| error(format!("{e:?}")))?;
+        crate::native::placement::check_serving_pack7(&module)?;
         let summary = crate::native::placement::ModulePlacement::place(&module, &placement);
         let identity = hirsel_mod::digest(&image);
         drop(phase);

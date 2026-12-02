@@ -2695,7 +2695,7 @@ templates and children the new line refuses.
 | Bound | Named by | Charged to | Over it |
 |---|---|---|---|
 | source of one publish | `host.operator.source_bytes` | the request | `Full(SourceBytes(n))` |
-| processor, memory and wall time of the build child and of the gate's test child | `host.places.publish.cpu_seconds`<!-- doc-ref: planned -->, `host.places.publish.memory_bytes`<!-- doc-ref: planned -->, `host.places.publish.wall_ms`<!-- doc-ref: planned -->, enforced as the caps of a `Compiler` worker are ([PACK-3](packing.md#worker-seats-and-caps)), inside `host.operator.admission_ms` | the request | `Full(Cpu)`, `Full(BuildMemory(n))`, `Full(Wall)` |
+| processor, memory and wall time of the build child and of the gate's test child | [`host.places.publish.cpu_seconds`](../launch-settings.md#host-places-publish-cpu-seconds), [`host.places.publish.memory_bytes`](../launch-settings.md#host-places-publish-memory-bytes), [`host.places.publish.wall_ms`](../launch-settings.md#host-places-publish-wall-ms), enforced as the caps of a `Compiler` worker are ([PACK-3](packing.md#worker-seats-and-caps)), inside `host.operator.admission_ms` | the request | `Full(Cpu)`, `Full(BuildMemory(n))`, `Full(Wall)` |
 | publishes at once | `host.places.publish.slots`<!-- doc-ref: planned -->, fewer than the launcher's admission slots, so one slot is never a Hub's | the host | `Busy`, with no queue |
 | publishes and upgrades over time | the tenant's deploy rate (`quotas`); a `publish` answered from the class row is not counted | the Hub's tenant | `Full(Rate)` |
 | one image | `host.places.image_bytes`<!-- doc-ref: planned --> | the request | `Full(ImageBytes(n))` |

@@ -446,3 +446,56 @@ unsafe fn failed(report: RawFd, errno: i32) -> ! {
         libc::_exit(127);
     }
 }
+
+fn lower_rlimit(resource: libc::__rlimit_resource_t, soft: u64, hard: u64) -> io::Result<()> {
+    let mut current = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes one initialized record.
+    if unsafe { libc::getrlimit(resource, &mut current) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let next = libc::rlimit {
+        rlim_cur: soft.min(current.rlim_cur),
+        rlim_max: hard.min(current.rlim_max),
+    };
+    // SAFETY: setrlimit reads one initialized record.
+    if unsafe { libc::setrlimit(resource, &next) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Apply kernel bounds to a Source publish child between `fork` and `exec`:
+/// `RLIMIT_CPU` (soft = `cpu_seconds`, hard = `cpu_seconds + 1`), zero core dumps,
+/// and parent-death `SIGKILL`.
+pub(crate) fn confine_publish_child(cpu_seconds: u64) -> io::Result<()> {
+    lower_rlimit(libc::RLIMIT_CPU, cpu_seconds, cpu_seconds.saturating_add(1))?;
+    lower_rlimit(libc::RLIMIT_CORE, 0, 0)?;
+    // SAFETY: prctl with PR_SET_PDEATHSIG reads one integer signal argument.
+    if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Whether child `pid` has exited, without reaping it.
+pub(crate) fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
+    // SAFETY: an all-zero siginfo is valid output storage for waitid.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: waitid inspects our own child without reaping it.
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if rc == 0 {
+        Ok(unsafe { info.si_pid() } != 0)
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
