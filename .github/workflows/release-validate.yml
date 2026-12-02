@@ -269,13 +269,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Fetch the exact source tag for the reproducibility build
+        run: git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
       - name: Fetch the published Linux archive and profiles
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir "$RUNNER_TEMP/release"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" \
-            -p "hirsel-$RELEASE_TAG-$TARGET.tar.gz"
+            -p SHA256SUMS -p "hirsel-$RELEASE_TAG-$TARGET.tar.gz"
+          (
+            cd "$RUNNER_TEMP/release"
+            archive="hirsel-$RELEASE_TAG-$TARGET.tar.gz"
+            row=$(awk -v asset="$archive" '$2 == asset || $2 == "*" asset {print; rows++} END {if (rows != 1) exit 1}' SHA256SUMS)
+            sha256sum --strict --check - <<< "$row"
+          )
           rustup toolchain install --no-self-update
           cargo fetch --locked
           HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)

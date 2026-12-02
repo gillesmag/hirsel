@@ -196,7 +196,9 @@ The command requires the exact-tag qualification artifact from the workflow atte
 successful host jobs. For a stable tag (no `-` suffix in its version) it also requires the
 attempt's successful `validate / repro` job, which rebuilds the tag in a fresh checkout from the
 published profiles and compares the bundle with the published x86_64 Linux archive member by
-member (`tools/toolchain-dist/check-repro`). A prerelease is signed without that job; its repro
+member (`tools/toolchain-dist/check-repro`). Validation fetches the source tag and
+verifies the downloaded archive against the published checksum before rebuilding.
+A prerelease can be signed before that job completes. Its repro
 result arrives after signing and does not block it. It refuses unless the payload it is about to sign equals the qualified
 payload in every field except `published_at`, and unless every host has a worker and a launcher. It downloads the published assets, checks them against GitHub's metadata
 and the qualified checksums, and uses `gh attestation verify` for every asset with the expected
