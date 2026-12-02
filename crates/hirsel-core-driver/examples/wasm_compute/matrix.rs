@@ -170,3 +170,82 @@ pub(super) fn eval(libraries: &Path, path: &str, expected: u64) -> Result<()> {
     println!("Eval checked {expected} common fixtures");
     Ok(())
 }
+
+pub(super) fn payer_scopes(checkout: &Path, kit: &super::ComputeKit, output: &Path) -> Result<()> {
+    use hirsel_core_contained::wasmtime::Config;
+    let work = tempfile::tempdir()?;
+    let libraries = checkout.join("core");
+    let mut request = CheckRequest::program(
+        &libraries.join("programs/wasm_laws"),
+        &libraries,
+        &work.path().join("store"),
+    )?;
+    request.entry = None;
+    let root = |name| DefPath::from_full(&format!("hirsel.ai/wasm_laws@1/compute/{name}")).unwrap();
+    let roots = [
+        "payer_scale",
+        "payer_promotion",
+        "payer_edges",
+        "payer_physical",
+    ]
+    .map(root);
+    let package = &roots[0].0.package;
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut meter = Meter::new(false);
+    let profile = super::ComputeProfile {
+        memory_pages: 8,
+        stack_bytes: 128 * 1024,
+        ..super::PROFILE
+    };
+    let (desc, binary) =
+        driver.compile_compute(request.clone(), package, &roots, kit, profile, &mut meter)?;
+    fs::write(output.join("payer-raw.wasm"), &binary)?;
+    let id = |name: &str| {
+        desc.exports
+            .iter()
+            .position(|e| e.definition.0.name == name)
+            .unwrap()
+    };
+    let mut raw =
+        super::Raw::with_engine(&binary, &Engine::new(Config::new().consume_fuel(true))?)?;
+    assert_eq!(raw.invoke(id("payer_promotion"), &[], 8, 1000)?, (0, 45));
+    assert_eq!(raw.invoke(id("payer_promotion"), &[], 7, 1000)?, (1, 3));
+    assert_eq!(raw.invoke(id("payer_edges"), &[0], 8, 1000)?, (0, 11));
+    assert_eq!(raw.invoke(id("payer_edges"), &[1], 8, 1000)?, (0, 41));
+    assert_eq!(raw.invoke(id("payer_edges"), &[1], 7, 1000)?, (0, 7));
+    assert_eq!(raw.invoke(id("payer_edges"), &[2], 8, 1000)?, (1, 1));
+    let (_, frame) = driver.compile_compute_abi(
+        request,
+        package,
+        &roots[1..],
+        None,
+        kit,
+        profile,
+        64,
+        &mut meter,
+    )?;
+    fs::write(output.join("payer-frame.wasm"), frame)?;
+    let mut cost = Vec::new();
+    for depth in [1, 16, 64] {
+        let mut fuel = [0; 2];
+        for scoped_exit in [0, 1] {
+            let before = raw.fuel()?;
+            assert_eq!(
+                raw.invoke(id("payer_scale"), &[depth, scoped_exit], 65536, 100000)?,
+                (0, 32 + 34 * depth)
+            );
+            fuel[scoped_exit as usize] = before - raw.fuel()?;
+        }
+        let extra = fuel[1] - fuel[0];
+        println!(
+            "payer-scale depth={depth} unscoped={} scoped={} delta={extra}",
+            fuel[0], fuel[1]
+        );
+        cost.push(extra);
+    }
+    assert_eq!(
+        cost, [cost[0]; 3],
+        "byte exit work grows with the live heap and lent chain"
+    );
+    Ok(())
+}

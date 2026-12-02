@@ -135,20 +135,30 @@ static unsigned enter_bytes(word bytes, word *available) {
     current_bytes = child;
     return 1;
 }
-static void handover(Payer *child, Payer *parent) {
+static void settle_payer(Payer *child, Payer *parent) {
     parent->room += child->room;
     child->room = 0;
+}
+static void retag_payer(Payer *child, Payer *parent) {
     for (Lent *p = lent; p; p=p->next) if (p->payer == child) p->payer = parent;
     for (Block *b = first_block(); b; b = next_block(b))
         if (b->live && b->payer == child) b->payer = parent;
 }
+static void handover(Payer *child, Payer *parent) {
+    settle_payer(child, parent);
+    retag_payer(child, parent);
+}
 
-static void leave_bytes(void) {
+static void leave_bytes_settled(unsigned retag) {
     Payer *child = current_bytes;
     current_bytes = child->parent;
-    handover(child, current_bytes);
+    if (retag) handover(child, current_bytes);
+    else settle_payer(child, current_bytes);
     physical_free(owner((addr)(uintptr_t)child));
 }
+
+static void leave_bytes(void) { leave_bytes_settled(1); }
+static void leave_bytes_empty(void) { leave_bytes_settled(0); }
 
 typedef struct {
     word charge;

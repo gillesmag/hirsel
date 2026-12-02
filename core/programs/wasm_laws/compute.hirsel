@@ -502,3 +502,91 @@ pub fn bitset_partner(wrong_set: bool) -> bool {
     }
     std.bitset.get(s, 3)
 }
+
+fn payer_leaf(scoped_exit: bool) -> u64 {
+    let mut total = 0u64
+    for i in 1 ..= 32u64 {
+        if scoped_exit {
+            let _ = bound bytes 8 {
+                total = i
+            }
+        } else {
+            total = i
+        }
+    }
+    total
+}
+
+fn payer_held(mut hole: Bytes, depth: u64, scoped_exit: bool) -> u64 {
+    if depth == 0 {
+        // Leave the first-fit allocator a hole before all the live blocks.
+        hole = list.new()
+        return payer_leaf(scoped_exit)
+    }
+    let heap: Bytes = list.with_capacity(33)
+    let mut frame: Bytes = list.new()
+    list.push(mut frame, 1)
+    let sum = payer_held(mut hole, depth - 1, scoped_exit)
+    // Keep a lent record as well as a disjoint heap block live during the call.
+    let old = exchange_payer_frame(mut frame)
+    sum + list.capacity(heap) + int.widen(old[0])
+}
+
+fn exchange_payer_frame(mut frame: Bytes) -> Bytes {
+    replace(mut frame, list.new())
+}
+
+pub fn payer_scale(depth: u64, scoped_exit: bool) -> u64 {
+    let mut hole: Bytes = list.with_capacity(128)
+    payer_held(mut hole, depth, scoped_exit)
+}
+
+pub fn payer_promotion() -> u64 {
+    let grant = bound bytes 8 {
+        // The helper has no byte scope and lends its frame backing to replace.
+        payer_owned_frame()
+    }
+    let mut promoted = result.unwrap(take grant)
+    let value: u64 = int.widen(promoted[0])
+    promoted = list.new()
+    let after: Bytes = list.with_capacity(8)
+    value + list.capacity(after) + list.len(promoted)
+}
+
+fn payer_owned_frame() -> Bytes {
+    let mut frame: Bytes = list.new()
+    list.push(mut frame, 37)
+    exchange_payer_frame(mut frame)
+}
+
+pub fn payer_edges(mode: u64) -> u64 {
+    let outer = bound bytes 8 {
+        match (bound bytes 8 {
+            if mode == 0 {
+                return 11
+            }
+            let values: Inline[u64, 1] =[41]
+            if mode != 1 {
+                return values[mode]
+            }
+            values[0]
+        }) {
+            Ok(value) => value,
+            Error(e) => e.available,
+        }
+    }
+    match outer {
+        Ok(value) => value,
+        Error(e) => e.available,
+    }
+}
+
+pub fn payer_physical(arg: u64) {
+    let held: Bytes = list.with_capacity(arg >> 1)
+    if arg & 1 != 0 {
+        let _ = bound bytes 0 {}
+    }
+    if list.capacity(held) != arg >> 1 {
+        fail("unexpected capacity")
+    }
+}

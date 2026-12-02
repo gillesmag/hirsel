@@ -61,7 +61,7 @@ pub(crate) fn for_each_successor(b: &Body, bi: usize, mut visit: impl FnMut(Bloc
     terminator_successors(b, bi, visit);
 }
 
-pub(super) fn terminator_successors(b: &Body, bi: usize, mut visit: impl FnMut(BlockId)) {
+pub(crate) fn terminator_successors(b: &Body, bi: usize, mut visit: impl FnMut(BlockId)) {
     let edge = |e: &EdgeId| b.edges[e.index()].target;
     match &b.terminators[bi] {
         Terminator::Jump(e) => visit(edge(e)),

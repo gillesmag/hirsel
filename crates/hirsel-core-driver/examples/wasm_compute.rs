@@ -41,6 +41,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         return matrix::check(&checkout, Path::new(artifact), Path::new(fixtures));
     }
+    if let [mode, output] = selector
+        && mode == "payer-scopes"
+    {
+        return matrix::payer_scopes(&checkout, &kit, Path::new(output));
+    }
     if selector == ["simd"] {
         return simd::check(&checkout, &kit);
     }
@@ -65,7 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, or matrix ARTIFACT FIXTURES"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
                 .into(),
         );
     }

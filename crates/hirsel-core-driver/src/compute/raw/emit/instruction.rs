@@ -464,7 +464,14 @@ impl Code<'_> {
                 self.registers.value(available)
             )
             .unwrap(),
-            Inst::LimitExit => writeln!(self.out, "leave_bytes();").unwrap(),
+            Inst::LimitExit => {
+                let exit = if self.empty_byte_exits.contains(&i) {
+                    "leave_bytes_empty();"
+                } else {
+                    "leave_bytes();"
+                };
+                writeln!(self.out, "{exit}").unwrap();
+            }
             Inst::Drop { ty, address, fail } => self.drop_value(i, ty, address, fail, &at)?,
             Inst::Call { call } => {
                 let call = &self.body.calls[call.index()];

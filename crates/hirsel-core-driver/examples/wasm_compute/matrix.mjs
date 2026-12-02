@@ -7,6 +7,10 @@ import {pathToFileURL} from 'node:url';
 import {fixtures, readDocGolden, runFixtures, toHex} from './fixtures.mjs';
 
 const [mode, sdkArg, fingerprintArg, workArg] = process.argv.slice(2);
+if (mode === 'payer-scopes') {
+    await payerScopes(await readFile(sdkArg));
+    process.exit(0);
+}
 const docGoldenArg = mode === 'consumer' ? process.argv[6] : process.argv[11];
 const sdk = resolve(sdkArg);
 const work = resolve(workArg);
@@ -120,4 +124,77 @@ async function matrix() {
     } finally {
         await new Promise((ready, reject) => server.close(error => error ? reject(error) : ready()));
     }
+}
+
+async function payerScopes(binary) {
+    const module = await WebAssembly.compile(binary);
+    function guest() {
+        const {exports: abi} = new WebAssembly.Instance(module);
+        const control = () => new Uint32Array(abi.memory.buffer, abi.hc_control(), 10);
+        return (entry, arg, bytes) => {
+            assert.equal(abi.hc_begin(entry, arg === undefined ? 0 : 8, bytes, 100000n, 0n, 0n), 0);
+            const view = new DataView(abi.memory.buffer);
+            if (arg !== undefined) view.setBigUint64(control()[2], arg, true);
+            switch (abi.hc_run()) {
+                case 0: {
+                    const [, phase, , , start, size] = control();
+                    assert.equal(phase, 2);
+                    assert.ok(size === 0 || size === 8);
+                    const value = size === 8 ? view.getBigUint64(start, true) : undefined;
+                    assert.equal(abi.hc_release(), 0);
+                    return {value};
+                }
+                case 2: {
+                    assert.equal(abi.hc_detail(0), 0);
+                    const [, phase, , , offset, , kind, site] = control();
+                    assert.equal(phase, 3);
+                    assert.notEqual(site, 0);
+                    const a = view.getBigUint64(offset + 8, true);
+                    const b = view.getBigUint64(offset + 16, true);
+                    assert.equal(abi.hc_detail(1), 6);
+                    assert.equal(abi.hc_release(), 0);
+                    return {kind, a, b};
+                }
+                case 3:
+                    assert.deepEqual([...control()], [2, 4, 0, 0, 0, 0, 32, 0, 0, 0]);
+                    assert.equal(abi.hc_release(), 4);
+                    assert.equal(abi.hc_begin(entry, 0, bytes, 100000n, 0n, 0n), 4);
+                    return {stop: 'HostMemory'};
+                default:
+                    assert.fail('unexpected framed status');
+            }
+        };
+    }
+
+    // Framed result encoding needs its own bytes. The raw runner tests promotion
+    // at 8 versus 7 bytes, and exact nested scope entry at 8 versus 7 bytes.
+    const [section] = WebAssembly.Module.customSections(module, 'hirsel.compute.v2');
+    const {descriptor: {entries}} = JSON.parse(new TextDecoder().decode(section));
+    const entryId = name => entries.find(({path}) => path[0] === 'compute' && path[1] === name).id;
+    const [promotion, edges, physical] =
+        ['payer_promotion', 'payer_edges', 'payer_physical'].map(entryId);
+    const call = guest();
+    assert.deepEqual(call(promotion, undefined, 64n), {value: 45n});
+    assert.deepEqual(call(edges, 0n, 64n), {value: 11n});
+    assert.deepEqual(call(edges, 1n, 64n), {value: 41n});
+    assert.deepEqual(call(edges, 2n, 64n), {kind: 2, a: 0n, b: 0n});
+
+    // Find the exact physical frontier in this artifact. Beyond it the list
+    // itself cannot fit. At it only the variant that enters a byte scope stops.
+    const fill = (size, bound) => guest()(physical, 2n * size + BigInt(bound), 0xffffffffffffffffn);
+    let room = 0n;
+    let refused = BigInt(new WebAssembly.Instance(module).exports.memory.buffer.byteLength);
+    while (refused - room > 1n) {
+        const mid = (room + refused) / 2n;
+        if (fill(mid, false).stop) refused = mid;
+        else room = mid;
+    }
+    assert.ok(room > 0n);
+    assert.deepEqual(fill(room, false), {value: undefined});
+    assert.deepEqual(fill(room + 1n, false), {stop: 'HostMemory'});
+    assert.deepEqual(fill(room, true), {stop: 'HostMemory'});
+    // The aligned block prefix is 40 bytes and the payer payload is 16 bytes.
+    assert.deepEqual(fill(room - 56n, true), {value: undefined});
+    assert.deepEqual(fill(room - 55n, true), {stop: 'HostMemory'});
+    console.log(`payer-scopes framed: payer fits after a payload of ${room - 56n}; one byte more stopped with HostMemory`);
 }

@@ -1123,6 +1123,7 @@
 hirsel_guard::install!();
 
 pub mod address;
+pub mod byte_scopes;
 pub mod capture;
 pub mod contain;
 pub mod coverage;
@@ -1147,7 +1148,6 @@ pub mod step_contexts;
 mod target;
 pub mod text;
 pub mod wf;
-
 pub use address::{CodeRow, builtin_address, code_addresses, code_revision, is_versioned_builtin};
 pub use hirsel_core_layout::{FuncRef, TypeRef, intern_shape};
 pub use ir::*;

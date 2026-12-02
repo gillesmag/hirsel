@@ -9,7 +9,14 @@ pub(super) struct Raw {
 }
 impl Raw {
     pub(super) fn new(bytes: &[u8]) -> Result<Self, Box<dyn Error>> {
-        let mut store = Store::new(&Engine::default(), ());
+        Self::with_engine(bytes, &Engine::default())
+    }
+
+    pub(super) fn with_engine(bytes: &[u8], engine: &Engine) -> Result<Self, Box<dyn Error>> {
+        let mut store = Store::new(engine, ());
+        if store.get_fuel().is_ok() {
+            store.set_fuel(u64::MAX)?;
+        }
         let module = Module::new(store.engine(), bytes)?;
         let instance = Instance::new(&mut store, &module, &[])?;
         let base = instance
@@ -43,6 +50,10 @@ impl Raw {
             .call(&mut self.store, (id as u32, bytes, steps, 0, 0))?;
         Ok((status, self.word(0)?))
     }
+    pub(super) fn fuel(&self) -> Result<u64, Box<dyn Error>> {
+        Ok(self.store.get_fuel()?)
+    }
+
     pub(super) fn word(&self, i: usize) -> Result<u64, Box<dyn Error>> {
         let mut word = [0; 8];
         self.memory
