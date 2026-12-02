@@ -1,0 +1,24 @@
+// library: std
+// Bug (Fank 10022): a parameter with a dependency alias's name wins as the head
+// of a dotted path in expressions (LANG-7), so `cron.parse(cron)` reads a field
+// of the opaque `String`. The refusal must name both the shadowing local and
+// the dependency alias it hides, with both causal spans.
+fn check(cron: String) -> u64 {
+    cron.parse(cron)
+}
+
+fn check_sub(std: String) -> u64 {
+    std.http.get
+}
+
+// expect: refuse PROG-2 at 7:5
+// expect: message PROG-2 at 7:5 | `String` is opaque outside its module: the local `cron` shadows the dependency alias `cron`, so `cron.parse` is a field of the local; rename the local to reach the dependency
+// expect: cause PROG-2 at 7:5 from 6:10 cron/cron
+// expect: refuse PROG-2 at 11:5
+// expect: message PROG-2 at 11:5 | `String` is opaque outside its module: the local `std` shadows the dependency alias `std`, so `std.http` is a field of the local; rename the local to reach the dependency
+// expect: cause PROG-2 at 11:5 from 10:14 std/http
+
+// fixture: source cron cron
+pub fn parse(_s: String) -> u64 {
+    0u64
+}

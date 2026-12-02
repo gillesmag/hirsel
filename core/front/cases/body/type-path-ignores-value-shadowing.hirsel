@@ -1,0 +1,45 @@
+// library: std
+// Bug (Fank 10033 item 3): a value parameter or local with the name of a
+// module or dependency alias captured a dotted path in type position, failing
+// with `incomplete: this type parameter is not built`. Types and values have
+// separate namespaces (LANG-7), so type paths resolve only through modules,
+// dependency packages and types.
+pub fn sized(std: u64, r: std.http.Request) -> u64 {
+    std
+}
+
+pub fn guarded(secret: u64, key: secret.Secret) -> u64 {
+    secret
+}
+
+pub fn local_mod(helper: u64, tag: helper.Tag) -> u64 {
+    helper
+}
+
+pub fn in_body() -> u64 {
+    let std = 1u64;
+    let a: Option[std.http.Request] = None;
+    let _ = a;
+    let secret = 2u64;
+    let b: Option[secret.Secret] = None;
+    let _ = b;
+    std + secret
+}
+
+pub fn in_closure(req: std.http.Request) -> u64 {
+    let f = fn(std: u64, r: std.http.Request) -> u64 {
+        std
+    };
+    f(7u64, req)
+}
+
+// expect: accept
+// fixture: source secret secret
+pub type Secret {
+    value: u64,
+}
+
+// fixture: source app helper
+pub type Tag {
+    id: u64,
+}

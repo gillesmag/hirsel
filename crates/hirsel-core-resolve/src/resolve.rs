@@ -600,115 +600,6 @@ impl<'a> Resolver<'a, '_> {
             self.missing(n)
         }
     }
-    fn module_path<const TYPE_CONTEXT: bool, const CONSTRUCT: bool>(
-        &mut self,
-        scope_package: PackageKey,
-        n: NodeId,
-        mut module: ModuleId,
-        mut tail: impl Iterator<Item = TokenId> + Clone,
-        last: TokenId,
-        projections: &mut Span,
-    ) -> Target {
-        let mut package_root = None;
-        if let Some(p) = self.index.path_package(module)
-            && let Some(root) = self.index.root_module(p)
-        {
-            let second = tail.clone().next().unwrap();
-            if self.name(second) == p.short {
-                let mut site = self.site(n);
-                site.span = self.item.token_span(second);
-                self.out.diagnostics.push(Refusal::new(
-                    "LANG-7",
-                    site,
-                    format!("name `{}` was not found", self.index.symbols.text(p.short)),
-                ));
-                return Target::Missing;
-            }
-            module = root;
-            package_root = Some(p.root);
-        }
-        while let Some(t) = tail.next() {
-            if t == last {
-                break;
-            }
-            let symbol = self.name(t);
-            let (scope, child) = if let Some(root) = package_root.take() {
-                (
-                    root,
-                    self.index
-                        .child(root, symbol)
-                        .or_else(|| self.index.child(module, symbol)),
-                )
-            } else {
-                (module, self.index.child(module, symbol))
-            };
-            self.record(
-                n,
-                Namespace::Value,
-                LookupScope::Children(scope),
-                symbol,
-                false,
-                child.map_or(LookupResult::Missing, |m| {
-                    LookupResult::Found(Target::Module(m))
-                }),
-            );
-            if let Some(child) = child {
-                module = child;
-                continue;
-            }
-            let value = self
-                .qualified_member(scope_package, n, module, t, Namespace::Value, false)
-                .unwrap_or_else(|| {
-                    self.missing_name(
-                        n,
-                        Some((
-                            t,
-                            NameScope::ModulePrefix {
-                                module: self.index.module_path(module),
-                                children_of: self.index.module_path(scope),
-                                namespace: if TYPE_CONTEXT {
-                                    Namespace::Type
-                                } else {
-                                    Namespace::Value
-                                },
-                            },
-                        )),
-                    )
-                });
-            if let Target::Definition(id) = value {
-                match self.index.get(id).kind {
-                    DefinitionKind::Function => return self.function_head(n, t, id),
-                    DefinitionKind::Constant => {
-                        *projections = Span {
-                            start: tail.next().unwrap().0,
-                            end: self.item.tree.node(n).origin.tokens.end,
-                        };
-                    }
-                    _ => {}
-                }
-            }
-            return value;
-        }
-        let ns = if TYPE_CONTEXT {
-            Namespace::Type
-        } else {
-            Namespace::Value
-        };
-        self.qualified_member(scope_package, n, module, last, ns, CONSTRUCT)
-            .unwrap_or_else(|| {
-                self.missing_name(
-                    n,
-                    Some((
-                        last,
-                        NameScope::ModuleMember {
-                            module: self.index.module_path(module),
-                            namespace: ns,
-                            constructor: CONSTRUCT,
-                        },
-                    )),
-                )
-            })
-    }
     fn foreign_use(&mut self, n: NodeId, name: TokenId, target: Target, callee: bool) -> Target {
         if !self.index.has_foreign_modules() {
             return target;
@@ -796,7 +687,9 @@ impl<'a> Resolver<'a, '_> {
         let target = if type_context && last.is_none() && builtin(name) {
             Target::Builtin(name)
         } else {
-            if let Some(target) = self.local_target(n, name, first_ns) {
+            if !(type_context && last.is_some())
+                && let Some(target) = self.local_target(n, name, first_ns)
+            {
                 if matches!(target, Target::Binder(_))
                     && let Some(p) = rest.clone().next()
                 {
@@ -807,7 +700,7 @@ impl<'a> Resolver<'a, '_> {
                 }
                 target
             } else if let Some(last) = last {
-                let (scope, first) = self.qualified_head(n, name);
+                let (scope, first) = self.qualified_head(n, name, type_context);
                 match first {
                     Some(Target::Module(module)) => self.module_path::<TYPE_CONTEXT, CONSTRUCT>(
                         scope,

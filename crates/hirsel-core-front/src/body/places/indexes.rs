@@ -80,13 +80,16 @@ impl Cx<'_, '_, '_> {
         let index = self.p.index;
         let from = self.p.modules[self.at.module as usize].id;
         let local = self.slot_name(at.place.slot);
+        let Some(head) = index.symbols.find(local) else {
+            return;
+        };
         let Some(module) = index.qualified_module(from, [local]) else {
             return;
         };
         let Some(symbol) = index.symbols.find(member) else {
             return;
         };
-        if index
+        let hidden_module = index
             .members_named(
                 from,
                 module,
@@ -95,16 +98,39 @@ impl Cx<'_, '_, '_> {
                 false,
             )
             .next()
-            .is_none()
-        {
+            .or_else(|| {
+                index
+                    .members_named(
+                        from,
+                        module,
+                        symbol,
+                        hirsel_core_resolve::Namespace::Type,
+                        true,
+                    )
+                    .next()
+            })
+            .map(|id| index.get(id).site.module)
+            .or_else(|| index.qualified_module(from, [local, member]));
+        let Some(hidden_module) = hidden_module else {
             return;
-        }
+        };
+        let (kind, reach) = if index.is_dependency_alias(from, head) {
+            ("dependency alias", "dependency")
+        } else {
+            ("module", "module")
+        };
         r.message = format!(
-            "{}: the local `{local}` shadows the module `{local}`, so `{local}.{member}` is a field of the local; rename the local to reach the module",
+            "{}: the local `{local}` shadows the {kind} `{local}`, so `{local}.{member}` is a field of the local; rename the local to reach the {reach}",
             r.message
         );
         r.causal
             .push(Cause::declared(self.declared_at(at.place.slot)));
+        r.causal.push(Cause::declared(hirsel_core_resolve::Site {
+            module: hidden_module,
+            source: None,
+            item: u32::MAX,
+            span: hirsel_core_syntax::Span::default(),
+        }));
     }
     /// A moving place written where a `View` of its type is expected, as in
     /// `Some(name)` against an `Option[View[String]]`: no conversion makes the

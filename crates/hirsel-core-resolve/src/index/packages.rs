@@ -16,6 +16,16 @@ impl NameIndex {
             .filter(move |&&(_, d)| d == package)
             .map(|&(alias, _)| self.symbols.text(alias))
     }
+    /// Whether `name` resolves as a dependency alias in `from`'s package
+    /// rather than a module of `from`'s own package.
+    pub fn is_dependency_alias(&self, from: ModuleId, name: Symbol) -> bool {
+        let p = &self.packages[self.module_package(from).0 as usize];
+        self.child(p.root, name).is_none()
+            && p.dependencies
+                .slice(&self.dependencies)
+                .iter()
+                .any(|&(alias, _)| alias == name)
+    }
     pub fn add_package(
         &mut self,
         name: Symbol,

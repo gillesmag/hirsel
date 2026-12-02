@@ -100,3 +100,15 @@ pub(super) fn run(
         failures.push(format!("fixed: the run left {report:?} in\n{text}"));
     }
 }
+
+#[test]
+fn shadowing_type_paths_and_alias_diagnostics() {
+    for name in [
+        "type-path-ignores-value-shadowing",
+        "diag-local-shadows-alias",
+        "diag-local-shadows-module",
+    ] {
+        let failures = super::run_case(&super::root().join(format!("cases/body/{name}.hirsel")));
+        assert!(failures.is_empty(), "{name}: {failures:#?}");
+    }
+}

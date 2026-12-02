@@ -73,7 +73,9 @@ so `.b` after a package name is never ambiguous. A package with no root module, 
 is reached only through its modules (`std.order.compare`). So a module may
 define a function with the name of a module, as an entry point `main` beside a module
 `main`, and in it `main.main(..)` calls the module's `main`. In a type position the last
-name of a path is a type (`path.Path`). So `fn f(c: char)` names the builtin type and `char.digit(c)` a module
+name of a path is a type (`path.Path`). A path in a type position resolves only through
+modules, dependency packages and types; a value local, parameter or constant never takes
+part. So `fn f(c: char)` names the builtin type and `char.digit(c)` a module
 member.
 
 A package module may have the name of a core module; it then **extends** it. In a module of
