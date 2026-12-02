@@ -6,6 +6,7 @@ pub type Product {
     runtime_slots: Map[String, Slot],
     sockets: Sockets,
     helpers: Map[String, Helper],
+    host_payload: Map[String, List[String]],
 }
 
 pub type Build {
@@ -22,6 +23,13 @@ pub type Host {
     runner: String,
     llvm_library: String,
     llvm_engine_dir: Option[String],
+    linux_floor: Option[LinuxFloor],
+}
+
+pub type LinuxFloor {
+    glibc: String,
+    interpreter: String,
+    shared_libraries: List[String],
 }
 
 pub type Target: codec {

@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import tarfile
+from product import HOST_INVENTORY, host_inventory, load
 
 HEX = r"[0-9a-f]{64}"
 TAG = r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?"
@@ -53,16 +54,23 @@ def checksums(body):
     return sums
 
 
-def targets(archive, tag, commit):
-    files = set()
+def targets(archive, tag, commit, host):
+    files = {}
     docs = {}
+    link = f"link/{host}.json"
+    product = load()
+    executables = {"hirsel", "bin/ld.lld", *product["host_payload"]["serving-pack"]}
+    identities = {}
     with tarfile.open(archive, "r|gz") as bundle:
         for entry in bundle:
             name = entry.name.removeprefix("./")
             if entry.isfile():
                 check(name not in files, f"duplicate archive member {name}")
-                files.add(name)
-                if name in ("hirsel-core-toolchain.json", "hirsel-build.json"):
+                files[name] = entry.mode
+                if name in executables:
+                    with bundle.extractfile(entry) as stream:
+                        identities[name] = hashlib.file_digest(stream, "sha256").digest()
+                if name in ("hirsel-core-toolchain.json", "hirsel-build.json", HOST_INVENTORY, link):
                     check(entry.size <= 4 << 20, f"oversized {name}")
                     docs[name] = decode(bundle.extractfile(entry).read())
     build = docs["hirsel-build.json"]
@@ -71,6 +79,11 @@ def targets(archive, tag, commit):
     check(build.get("version") == tag.removeprefix("v"), "archive stamps a different version")
     runtimes = docs["hirsel-core-toolchain.json"]["runtimes"]
     check(all(row["path"] in files for row in runtimes), "registered runtime absent from archive")
+    check(docs["hirsel-core-toolchain.json"]["links"][host] == link, "invalid registered link path")
+    check(docs[HOST_INVENTORY] == host_inventory(product, host, files, docs["hirsel-core-toolchain.json"], docs[link]),
+          "archive differs from its declared host inventory")
+    check(len(set(identities.values())) == len(executables),
+          "serving pack host, compiler and linker must be distinct binaries")
     return sorted({row["target"] for row in runtimes})
 
 
@@ -90,7 +103,7 @@ def hosts(tag, commit, directory, sums, qualified):
             assets.append(dict(role=role, host=host, name=helper, sha256=sums[helper]))
             used.add(helper)
         entries.append(dict(host=host, name=name, size=archive.stat().st_size, sha256=digest,
-                            targets=targets(archive, tag, commit), assets=assets))
+                            targets=targets(archive, tag, commit, host), assets=assets))
     return sorted(entries, key=lambda h: h["host"]), used
 
 

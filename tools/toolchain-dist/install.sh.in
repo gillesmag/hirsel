@@ -2,8 +2,6 @@
 set -eu
 umask 077
 
-# tools/toolchain-dist/build reads this assignment for the release gate.
-glibc_floor=2.28
 macos_floor=@MACOS_FLOOR@
 # bootstrap_tag=@BOOTSTRAP_TAG@
 bootstrap_url=https://github.com/hirsel-lang/hirsel/releases/download/@BOOTSTRAP_SEGMENT@

@@ -20,6 +20,7 @@ ASSET = 'hirsel-{tag}-{target}.tar.gz'
 FIXTURE_ASSET = 'hirsel-fixtures-{tag}-{target}.tar.gz'
 WORKER_ASSET = 'hirsel-install-{target}'
 LAUNCHER_ASSET = 'hirsel-launcher-{target}'
+HOST_INVENTORY = 'hirsel-host.json'
 
 # The build and its reproducibility replay use the same floor image.
 LINUX_IMAGES = {
@@ -50,6 +51,49 @@ def projected():
 def llvm_engine(host):
     library = Path(host['llvm_library'])
     return Path(host.get('llvm_engine_dir', library.parent)) / library.name
+
+
+def host_inventory(product, target, files, registration, recipe):
+    """Resolve the target's declared roles against regular archive members and modes."""
+    host = product['hosts'][target]
+    roles = {role: set(paths) for role, paths in product['host_payload'].items()}
+    pack, = roles['serving-pack']
+    if pack != 'libexec/hirsel/pack_host' or any(
+        pack in paths for role, paths in roles.items() if role != 'serving-pack'
+    ):
+        raise ValueError('serving-pack must name only its dedicated executable')
+    rows = [row for row in registration['runtimes'] if row['target'] == target]
+    runtimes = {(row['observation'], row['record'], row['embedded']): row['path'] for row in rows}
+    expected = {runtime_flavour(row) for row in runtime_slots(product, target).values()}
+    if len(rows) != len(expected) or runtimes.keys() != expected or len(set(runtimes.values())) != len(expected):
+        raise ValueError(f'{target}: incomplete host runtime archive inventory')
+    link = registration['links'][target]
+    kit = {path for path in files if path.startswith(f'link/kit/{target}/')}
+    operands = [*recipe['args'], *(recipe['native_foreign'] or []), *recipe['system'].values()]
+    required = {path for path in operands if path.startswith('link/kit/')}
+    if recipe['target'] != target or not required or not required <= kit:
+        raise ValueError(f'{target}: host link kit is missing registered operands')
+    roles['assembly'].update({link, registration['exec_helpers'][target], host['llvm_library'],
+                              *runtimes.values(), *kit})
+    for role, paths in roles.items():
+        for path in paths:
+            if path not in files:
+                raise ValueError(f'{role}: host payload is missing {path}')
+            if (path == 'hirsel' or path.startswith(('bin/', 'libexec/hirsel/'))
+                    or path.endswith('/hirsel-exec-helper')) and not files[path] & 0o100:
+                raise ValueError(f'{role}: {path} is not executable')
+    return dict(version=1, target=target, linux_floor=host.get('linux_floor'),
+                roles={role: sorted(paths) for role, paths in roles.items()})
+
+
+def inventory_at(product, target, prefix):
+    files = {path.relative_to(prefix).as_posix(): path.stat().st_mode
+             for path in prefix.rglob('*') if path.is_file() and not path.is_symlink()}
+    registration = json.loads((prefix / 'hirsel-core-toolchain.json').read_bytes())
+    if registration['links'][target] != f'link/{target}.json':
+        raise ValueError(f'{target}: invalid registered link path')
+    recipe = json.loads((prefix / registration['links'][target]).read_bytes())
+    return host_inventory(product, target, files, registration, recipe)
 
 
 def runtime_slots(product, target):
@@ -132,9 +176,12 @@ def installer(hosts, tag, release):
             raise ValueError(f'missing, empty or non-regular bootstrap worker: {worker}')
         with worker.open('rb') as stream:
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        floor = host.get('linux_floor')
+        loader_floor = f"            glibc_floor={shlex.quote(floor['glibc'])}\n" if floor else ''
         cases.append(f"        {shlex.quote(host['platform'])})\n"
                      f"            target={shlex.quote(target)}\n"
                      f"            worker_sha256={digest}\n"
+                     f"{loader_floor}"
                      '            ;;')
     return (template.replace('@HOSTS@', '\n'.join(cases))
             .replace('@MACOS_FLOOR@', shlex.quote(macos['floor']))

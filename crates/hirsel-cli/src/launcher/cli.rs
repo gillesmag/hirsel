@@ -243,7 +243,7 @@ pub(crate) fn run(
             state.clone(),
         )?;
         launcher.supervise_ingress(program.clone(), state.clone(), edge, keks);
-        launcher.supervise_pack_host(hirsel_host_tools::compiler_executable()?, state.clone());
+        launcher.supervise_pack_host(crate::operator_cli::installed("pack_host")?, state.clone());
         let operator = std::path::absolute(operator)?;
         let operator_name = operator
             .file_name()

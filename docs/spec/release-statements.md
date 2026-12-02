@@ -75,6 +75,24 @@ digits or underscores. The unique target triples include the host and describe t
 registrations in this archive. An absent requested host or target cannot be supplied by a
 different release.
 
+The archive digest also authenticates `hirsel-host.json`. Its version 1 inventory names the
+host triple, the Linux shared-library floor or null, and sorted file paths by role.
+The roles cover the platform and catalog, ingress, the serving pack host, certificates, Fleet,
+storage, and assembly. Assembly includes the compiler, linker and archive tools, the host
+link recipe and its kit, the registered host runtime archives and the Exec helper. The serving
+pack role contains only `libexec/hirsel/pack_host`, a dedicated executable. Its entry accepts
+launcher orders on a private stream. Packed execution refuses Compiler, Exec, and Foreign
+authority.
+
+The GNU/Linux floor is glibc 2.28 with the system libraries `libc.so.6`, `libdl.so.2`,
+`libgcc_s.so.1`, `libm.so.6`, `libpthread.so.0`, `librt.so.1`, `libstdc++.so.6` and
+`libz.so.1`. The loader path is `/lib64/ld-linux-x86-64.so.2` on x86-64 and
+`/lib/ld-linux-aarch64.so.1` on arm64. Qualification checks ELF dependencies and glibc
+symbol versions against the floor. Before publishing a generation, the installer checks
+the inventory and requires its files in the authenticated archive. Once installed, the
+host reads those files from its versioned prefix and can start with an empty state directory
+and no network downloads.
+
 Each helper asset has exactly `role`, `name`, `host` and `sha256`. Its host equals the enclosing
 host. A host can have at most one `worker` named `hirsel-install-<host>` and one `launcher`
 named `hirsel-launcher-<host>`. An empty array describes a historical archive without helpers.
@@ -203,7 +221,7 @@ result arrives after signing and does not block it. It refuses unless the payloa
 payload in every field except `published_at`, and unless every host has a worker and a launcher. It downloads the published assets, checks them against GitHub's metadata
 and the qualified checksums, and uses `gh attestation verify` for every asset with the expected
 repository, release workflow, tag ref and source commit. It checks each archive's source identity
-and bundled runtime inventory. Only then does it use the host-held signer to write the envelope
+and compares its host payload inventory with the product declaration. Only then does it use the host-held signer to write the envelope
 and print the payload digest. GitHub Actions publishes the assets, attestations and receipts.
 The operator supplies the signed record to the catalog producer.
 
@@ -222,8 +240,9 @@ Before signing, the host has done all of the following, in this order, for one c
    laws, including the program workspace and the package and SDK gates.
 3. Built each host bundle with `tools/toolchain-dist/build`, which compiles and runs a
    program on both native backends from a renamed prefix.
-4. Passed that tool's fresh-machine check on each bundle and its installer worker: the glibc
-   floor of every ELF file, then the fresh-machine sequence in an empty root.
+4. Passed that tool's fresh-machine check on each bundle and its installer worker. It checks
+   the ELF dependencies and glibc floor, then runs the CLI and starts a host in an empty root
+   without a network.
 5. Packed the release inventory, installed it from that directory with the installer worker
    in a clean container, and passed `tools/toolchain-dist/smoke`.
 6. Checked each archive's `hirsel-build.json` for the commit, an empty patch and the

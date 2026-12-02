@@ -76,8 +76,41 @@ def _link(archive, path, target):
     archive.addfile(link)
 
 
+def fixture_host(target):
+    loader = {"x86_64-unknown-linux-gnu": "/lib64/ld-linux-x86-64.so.2",
+              "aarch64-unknown-linux-gnu": "/lib/ld-linux-aarch64.so.1"}.get(target)
+    floor = dict(glibc="2.28", interpreter=loader, shared_libraries=[
+        "libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6",
+        "libpthread.so.0", "librt.so.1", "libstdc++.so.6", "libz.so.1",
+    ]) if loader else None
+    runtime = f"runtime/{target}/fixture/libhirsel_core_rt.a"
+    helper = f"runtime/{target}/fixture/hirsel-exec-helper"
+    link = f"link/{target}.json"
+    kit = f"link/kit/{target}/fixture"
+    llvm = "lib/libLLVM.so.23.1" if loader else "lib/libLLVM.23.1.dylib"
+    files = {"bin/llvm-ar": 0o755, "libexec/hirsel/pack_host": 0o755,
+             runtime: 0o644, helper: 0o755, link: 0o644, kit: 0o644}
+    roles = dict(assembly=sorted(["hirsel", "bin/ld.lld", "bin/llvm-ar", "hirsel-core-toolchain.json",
+                                  runtime, helper, link, kit, llvm]),
+                 certificates=["core-packages/acme-1.hpkg", "core-packages/certs-1.hpkg", "libexec/hirsel/certs_host"],
+                 fleet=["libexec/hirsel/fleet_control", "libexec/hirsel/fleet_link"],
+                 ingress=["core-packages/runner-1.hpkg", "hirsel"],
+                 platform=["core-packages/platform-1.hpkg", "hirsel"],
+                 storage=["core-packages/runner-1.hpkg", "core-packages/store-1.hpkg"],
+                 **{"serving-pack": ["libexec/hirsel/pack_host"]})
+    for role, paths in roles.items():
+        if role != "assembly":
+            files.update({path: 0o755 if path.startswith("libexec/") else 0o644
+                          for path in paths if path != "hirsel"})
+    inventory = dict(version=1, target=target, linux_floor=floor, roles=roles)
+    registration = dict(runtimes=[dict(path=runtime, target=target)],
+                        exec_helpers={target: helper}, links={target: link})
+    return inventory, registration, files
+
+
 def write_release(directory, version, targets=TARGETS, *, reported_version=None,
-                  reported_target=None, smoke_failure=False, omit=(), extra=None, inventory_members=0):
+                  reported_target=None, smoke_failure=False, omit=(), extra=None, inventory_members=0,
+                  edit_inventory=None):
     """Write the host archives and sums for one tag to an asset directory.
 
     `omit` drops members by path; `extra(archive)` appends raw members.
@@ -101,9 +134,15 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
             build = dict(synthetic=True, version=version, commit="0" * 40,
                          hirsel_sha256=hashlib.sha256(compiler).hexdigest())
             member("hirsel-build.json", json.dumps(build).encode())
-            registration = dict(version=9, prepared={}, synthetic=True, source_targets=[], runtimes=[],
+            inventory, registered, host_files = fixture_host(target)
+            if edit_inventory is not None:
+                edit_inventory(inventory)
+            member("hirsel-host.json", json.dumps(inventory).encode())
+            for path, mode in host_files.items():
+                member(path, f"Synthetic fixture for {path}\n".encode(), mode)
+            registration = dict(version=9, prepared={}, synthetic=True, source_targets=[],
                                 products={name: f"products/{name}" for name in ("core", "std")},
-                                exec_helpers={}, links={})
+                                **registered)
             member("hirsel-core-toolchain.json", json.dumps(registration).encode())
             for name in ("core", "std"):
                 member(f"products/{name}/SYNTHETIC", b"Test product.\n")

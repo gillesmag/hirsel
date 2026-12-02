@@ -32,7 +32,7 @@ def get_status(addr):
 
 
 def pack_host_pid(launcher):
-    [worker] = [pid for pid, argv in descendants(launcher.pid) if argv[1:2] == ["launcher-pack-host"]]
+    [worker] = [pid for pid, argv in descendants(launcher.pid) if argv and Path(argv[0]).name == "pack_host"]
     return worker
 
 

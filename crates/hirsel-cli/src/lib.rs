@@ -74,3 +74,6 @@ mod native {
 
 #[cfg(test)]
 use hirsel_test_platform::openat2_required;
+
+/// Enter the serving worker on the order stream installed by its launcher.
+pub use launcher::pack_host::run_worker as serve_packed_places;

@@ -306,6 +306,7 @@ def distribution_gates(out, call, Raw, reads, slots):
     for name in ("hirsel-toolchain", "hirsel-toolchain-dist"):
         out.append("\n" + call("hirsel_toolchain_bundle", name=name, base=f"//:{name}-base",
                                 helpers="//:toolchain-helpers",
+                                pack_host="//:hirsel-cli-bin-hirsel-pack-host",
                                 retain_helper="//:store-retain",
                                 prof_helper="//:hirsel-prof-bin-hirsel-prof",
                                 toolchain_packages="//:toolchain-packages",
@@ -360,6 +361,12 @@ def distribution_gates(out, call, Raw, reads, slots):
                             files_env={"HIRSEL_CONFIG_EXPORTER":"//:hirsel-config-export-bin-hirsel-config-export"},
                             data=["//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
                                   "//tools/toolchain-dist:product.hcfg", "tools/native-toolchain/apple-targets.json"]))
+    out.append("\n" + call("hirsel_script_test", name="test-host-dist-inventory", script="tools/tests/host_dist_inventory.py",
+                            needs_llvm=False,
+                            data=["//tools/toolchain-dist:product.py",
+                                  "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg",
+                                  "//tools/toolchain-dist:release_record.py"],
+                            files_env={"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}))
     out.append("\n" + call("hirsel_script_test", name="gate-distribution-notices", script="tools/tests/distribution_notices.py",
                             args=["--present", *adapted_citations_present(reads)],
                             data=["tools/tests/distribution_notices.py", TOOLCHAIN_MANIFEST, "//tools/toolchain-dist:build",

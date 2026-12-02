@@ -89,9 +89,9 @@ def product(path, compiler=None):
 
 
 def product_fields(data):
-    for field in ('hosts', 'runtime_targets', 'runtime_slots', 'helpers'):
+    for field in ('hosts', 'runtime_targets', 'runtime_slots', 'helpers', 'host_payload'):
         data[field] = dict(data[field])
-    for group, field in [('hosts', 'llvm_engine_dir'), ('runtime_targets', 'slots'),
+    for group, field in [('hosts', 'llvm_engine_dir'), ('hosts', 'linux_floor'), ('runtime_targets', 'slots'),
                          ('runtime_slots', 'crate_name'), ('helpers', 'package'),
                          ('helpers', 'source_workspace'), ('helpers', 'root_limit')]:
         for row in data[group].values():

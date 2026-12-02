@@ -8,7 +8,7 @@
 //! A candidate the head refuses is abandoned at once. A replacement whose grants
 //! differ from its head's is replaced cold: the head is stopped, and the new
 //! release starts under the child's identity once the head has ended.
-use super::super::pack_host::{Notice, ORDER_FD, Order, Stage, Start, Unstaged, WORKER};
+use super::super::pack_host::{Notice, ORDER_FD, Order, Stage, Start, Unstaged};
 use super::super::ready::WRITE;
 use super::super::secret_rights::SecretDelivery;
 use super::super::store_open::ServingOpen;
@@ -36,7 +36,7 @@ struct Running {
     _telemetry: Option<Lease>,
 }
 
-/// The pack host process of this executable, started with the first packed child.
+/// The serving pack host, started with the first packed child.
 pub(in crate::launcher) struct PackHost {
     program: PathBuf,
     cwd: PathBuf,
@@ -105,9 +105,9 @@ impl PackHost {
     fn start(&self, poll: &Readiness) -> io::Result<Running> {
         let (ours, theirs) = UnixStream::pair()?;
         let mut command = Command::new(&self.program);
-        command.arg(WORKER);
-        command.env_remove(super::super::bootstrap::OPERATOR_ENV);
-        spawn::clear_activation(&mut command);
+        for (key, _) in std::env::vars_os() {
+            command.env_remove(key);
+        }
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, 0),

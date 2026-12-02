@@ -8,5 +8,10 @@ pub(crate) const HOST: &str = if !cfg!(target_env = "gnu") {
 } else {
     "unsupported"
 };
+pub(crate) const LINUX_LOADER: Option<&str> = if cfg!(target_arch = "aarch64") {
+    Some("/lib/ld-linux-aarch64.so.1")
+} else {
+    Some("/lib64/ld-linux-x86-64.so.2")
+};
 /// Interactive bash on Linux reads `.bashrc`.
 pub(crate) const BASH_STARTUP: &str = ".bashrc";

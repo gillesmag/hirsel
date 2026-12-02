@@ -498,7 +498,8 @@ def declared_files(product):
     link_kit = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(link_kit)
     libraries = [f'{library}.tbd' for library in link_kit.DARWIN_LIBRARIES]
-    return [*('libexec/hirsel/' + path for path in toolchain_programs.installed(product)),
+    return [*product['host_payload']['serving-pack'],
+            *('libexec/hirsel/' + path for path in toolchain_programs.installed(product)),
             *('libexec/hirsel/darwin-foreign/' + path for path in darwin_foreign.installed(libraries))]
 
 
@@ -515,7 +516,7 @@ def check_declared(product=None, hosts=None):
 
 def check_bundle(bundle, sources, inventory, llvm_tree=None, *, bootstrap_tree=None):
     """Every shipped file is in exactly one `files` class, and each native file is its pin."""
-    allowed = set(sources['bundle_entries']) | OPTIONAL_ENTRIES | {'notices', 'hirsel-build.json', 'compute'}
+    allowed = set(sources['bundle_entries']) | OPTIONAL_ENTRIES | {'notices', 'hirsel-build.json', 'hirsel-host.json', 'compute'}
     present = {p.name for p in bundle.iterdir()}
     if present - allowed:
         raise ValueError(f'uninventoried bundle entries: {sorted(present - allowed)}')

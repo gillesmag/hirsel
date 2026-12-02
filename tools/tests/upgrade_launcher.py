@@ -120,6 +120,24 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     def install(home, *args, code=0, base=qualification, **env):
         return command([*base,"--as-worker","install","--prefix",home,"--no-modify-path",*args],code=code,**env)
     install(prefix,"--version",A)
+    for version, changes, reason in (
+        ("9.0.0", dict(omit=("libexec/hirsel/pack_host",)), "incomplete serving-pack host payload"),
+        ("9.0.1", dict(edit_inventory=lambda inventory: inventory["roles"]["serving-pack"].append("hirsel")),
+         "serving pack host overlaps another role"),
+        ("9.0.2", dict(omit=("hirsel-host.json",)), "release is missing hirsel-host.json"),
+    ):
+        sums = write_release(assets, version, (target,), **changes)
+        name = f"hirsel-v{version}-{target}.tar.gz"
+        image = assets / name
+        record = dict(records[A], tag=f"v{version}", sums_sha256=sha256(sums).hexdigest(),
+                      hosts=[dict(records[A]["hosts"][0], name=name, size=image.stat().st_size,
+                                  sha256=sha256(image.read_bytes()).hexdigest())])
+        _, envelope = signed(b"record", record, delegate)
+        (catalog / "tags" / f"v{version}.json").write_text(envelope)
+        refused = root / f"host-refused-{version}"
+        result = install(refused, "--version", version, code=1)
+        assert reason in result.stderr, result
+        assert not (refused / ".install/default.json").exists(), result
     assert installed.read_bytes() == launcher.read_bytes()
     production = command([installed,"--version"],code=1,HIRSEL_OFFLINE="1")
     assert "IntegrityFailure" in production.stderr and "unauthorized signer" in production.stderr, production

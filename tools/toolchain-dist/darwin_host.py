@@ -151,7 +151,7 @@ def file_class(relative):
     if relative == 'hirsel':
         return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, SYSTEM['CoreFoundation'], SYSTEM['Security']},
                     rpaths=[], init=None)
-    if relative in {'libexec/hirsel/store_retain', 'libexec/hirsel/prof'}:
+    if relative in {'libexec/hirsel/store_retain', 'libexec/hirsel/prof', 'libexec/hirsel/pack_host'}:
         # Host tools like the compiler: the system linker links their Rust
         # main against the SDK (toolchain_programs.link_darwin_host for the
         # receiver, cargo for the profiler), and their allocator may register
@@ -475,7 +475,8 @@ def build(output, work, archives):
     llvm = work / 'llvm'
     run([sys.executable, ROOT / 'tools/buck2/bootstrap_llvm.py', '--output', llvm], cwd=ROOT)
     env = cargo_env(work, llvm)
-    driver = ['--locked', '--profile', 'dist', '-p', 'hirsel-cli', '--bin', 'hirsel']
+    cli = ['--locked', '--profile', 'dist', '-p', 'hirsel-cli-bin']
+    driver = [*cli, '--bin', 'hirsel']
     # The libc crate asks for libiconv on Apple targets and the compiler uses no
     # name from it; the linker drops each library the image does not use.
     unused_dylibs = ['-C', 'link-arg=-Wl,-dead_strip_dylibs']
@@ -522,6 +523,11 @@ def build(output, work, archives):
     darwin_foreign.install(output / 'libexec/hirsel/darwin-foreign', kit,
                            native_tools / 'llvm-23.lock', native_tools / 'darwin', TARGET)
     shutil.copy2(profiler_image, output / 'libexec/hirsel/prof')
+    run(['cargo', 'rustc', *cli, '--bin', 'hirsel-pack-host', '--', *unused_dylibs],
+        cwd=ROOT, env=env)
+    pack_host = output / 'libexec/hirsel/pack_host'
+    shutil.copy2(work / 'target/dist/hirsel-pack-host', pack_host)
+    run(['/usr/bin/codesign', '--force', '--sign', '-', pack_host])
     programs = ROOT / 'tools/toolchain-dist/toolchain_programs.py'
     packages = hcfg.read(ROOT / 'core/programs/toolchain-packages.hcfg', 'toolchain_v1.Packages')['packages']
     run([sys.executable, programs, 'pack', compiler, ROOT / 'core/programs', output / 'core-packages', scratch / 'packs',

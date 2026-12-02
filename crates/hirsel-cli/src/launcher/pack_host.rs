@@ -15,7 +15,7 @@ pub(super) mod retirement_law;
 use super::session::{Child, Launch, Mode, Reader, Status, Wire, Writer, malformed};
 use crate::resident::wire::{read_message, write_message};
 use hirsel_core_driver::code_admission::{
-    NativeSemantics, VerifiedRelease, admit_local, limits::local_admission_limits,
+    NativeSemantics, VerifiedRelease, admit_local_serving, limits::local_admission_limits,
 };
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::recipe_build::ServingExecutor;
@@ -38,8 +38,6 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// The one argument that selects the pack host in this executable.
-pub(crate) const WORKER: &str = "launcher-pack-host";
 /// The pack host's end of the launcher's order stream.
 pub(super) const ORDER_FD: RawFd = 3;
 
@@ -351,7 +349,7 @@ pub(super) fn admit_packed(
     root: ContentHash,
 ) -> Result<(VerifiedRelease, LaunchPlan), Error> {
     let store = CodeStore::new(code);
-    let release = admit_local(
+    let release = admit_local_serving(
         compiler,
         &store,
         root,
@@ -714,14 +712,30 @@ fn same_grants(head: &LaunchPlan, next: &LaunchPlan) -> bool {
 
 /// The pack host's process: one pool, and the launcher's orders until its
 /// stream ends. The process's exit ends every Place it still serves.
-pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
+///
+/// # Safety
+///
+/// Call only at single-threaded process startup, with any telemetry descriptor
+/// transferred by the launcher and still unowned in this process.
+#[doc(hidden)]
+pub unsafe fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
+    // SAFETY: fcntl duplicates an open descriptor without taking ownership.
+    let order_fd = unsafe { libc::fcntl(ORDER_FD, libc::F_DUPFD_CLOEXEC, 0) };
+    if order_fd < 0 {
+        eprintln!("hirsel pack host: missing launcher order stream");
+        return 1;
+    }
+    // SAFETY: fcntl returned a newly owned descriptor.
+    let orders = UnixStream::from(unsafe { OwnedFd::from_raw_fd(order_fd) });
+    if let Err(error) = orders.peer_addr() {
+        eprintln!("hirsel pack host: invalid launcher order stream: {error}");
+        return 1;
+    }
     // SAFETY: the worker has started no thread yet.
     if let Err(error) = unsafe { hirsel_rt_kernel::telemetry::bootstrap() } {
         eprintln!("hirsel pack host: {error}");
         return 1;
     }
-    // SAFETY: the launcher starts this process with its order stream at this slot.
-    let orders = UnixStream::from(unsafe { OwnedFd::from_raw_fd(ORDER_FD) });
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let served = HostPool::scope(workers, POOL_BYTES, |pool| {
         let installer = hirsel_pack::start_serving(hirsel_pack::config(

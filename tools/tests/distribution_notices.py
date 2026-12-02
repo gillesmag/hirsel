@@ -185,8 +185,10 @@ class Notices(unittest.TestCase):
 
     def test_declared_helper_without_exactly_one_class_refuses_before_any_build(self):
         # Release run 46690824715 built for 98 minutes before an unclassified libexec file stopped it.
-        product = dict(helpers={'host': dict(embedded=True), 'tool': {}, 'store_retain': {}})
+        product = dict(helpers={'host': dict(embedded=True), 'tool': {}, 'store_retain': {}},
+                       host_payload={'serving-pack': ['libexec/hirsel/pack_host']})
         files = {'libexec/hirsel/tool': {}, 'libexec/hirsel/store_retain': {},
+                 'libexec/hirsel/pack_host': {},
                  'libexec/hirsel/.hirsel-debug/*.debug': {}, 'libexec/hirsel/darwin-foreign/*': {}}
         check = lambda: notices.check_declared(product, ['x86_64-unknown-linux-gnu'])
         with patch.object(notices, 'notice_sources', lambda target: (dict(files=files), None)):
@@ -343,13 +345,18 @@ class DistributionBuild(unittest.TestCase):
 
             def run(command, **options):
                 if command[:2] == ['cargo', 'rustc']:
-                    compiler = work / 'target/dist/hirsel'
+                    compiler = work / 'target/dist' / command[command.index('--bin') + 1]
                     compiler.parent.mkdir(parents=True, exist_ok=True)
                     compiler.touch()
+                elif command[:2] == ['cargo', 'build'] and '--bin' in command:
+                    binary = work / 'target' / target / 'dist' / command[command.index('--bin') + 1]
+                    binary.parent.mkdir(parents=True, exist_ok=True)
+                    binary.touch()
                 elif command[1] == 'std-product':
                     archives = {slot: Path(command[command.index(f'--{slot}') + 1]).read_bytes()
                                 for slot in flavours}
                     installed.extend(install(mac, archives))
+                    (mac / 'libexec/hirsel').mkdir(parents=True)
 
             args = [str(DIST / 'build'), '--host', target, '--output', str(mac),
                     '--work', str(work), '--runtime-archives', str(transfer)]
@@ -452,10 +459,11 @@ class GlibcBaseline(unittest.TestCase):
     def check(self, fixture):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory)
-            for relative in ('hirsel', 'lib/libLLVM.so.23.1', 'bin/ld.lld'):
+            for relative in ('hirsel', 'lib/libLLVM.so.23.1', 'bin/ld.lld', 'libexec/hirsel/pack_host'):
                 (prefix / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(self.FIXTURES / fixture, prefix / relative)
-            with contextlib.redirect_stdout(io.StringIO()):
+            with (contextlib.redirect_stdout(io.StringIO()),
+                  patch.object(self.build, 'HOST_TARGET', 'x86_64-unknown-linux-gnu')):
                 self.build.check_glibc(prefix)
 
     def test_weak_reference_only_in_symtab_passes(self):

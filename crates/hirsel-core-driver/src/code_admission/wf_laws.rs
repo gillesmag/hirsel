@@ -675,7 +675,7 @@ b3:
 
 fn admit_strict(fixture: &ReleaseFixture, limits: &AdmissionLimits) -> Result<(), AdmissionError> {
     fixture.admit_using(|store, root| {
-        super::admit_local_with_verifier(
+        super::admit_local_with_verifier::<true>(
             store,
             root,
             limits,

@@ -295,7 +295,7 @@ impl AdmissionStore {
                     }
                 } else {
                     let observed = Observe(semantics, RefCell::default());
-                    let mut verified = verify_release(
+                    let mut verified = verify_release::<true>(
                         root,
                         recipe_bytes,
                         recipe,

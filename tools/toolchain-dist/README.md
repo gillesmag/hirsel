@@ -190,8 +190,18 @@ file's hash. It has no timestamps, checkout paths or host identifiers. Notice
 collection checks that existing file bytes did not change; compiler identity,
 ordinary std products remain untouched. `hirsel-build.json` records the
 notice manifest hash and a canonical digest of the `core-packages` file map.
-The host loader, libc, libm, libgcc_s, libstdc++ and libz the compiler and
-libLLVM load are system dependencies and are not shipped.
+The build writes `hirsel-host.json` from `product.hcfg` and the target's installed
+registration. The archive digest in the release record signs this inventory too.
+It lists the platform and catalog, ingress, serving pack host, certificates, Fleet,
+storage, and assembly inputs. The assembly role owns the compiler, linker, kit and
+host runtime archives. The serving pack role names only `libexec/hirsel/pack_host`.
+The launcher starts it on a private order stream with no inherited compiler environment.
+
+Linux x86-64 and arm64 use glibc 2.28 and the system
+`libc.so.6`, `libdl.so.2`, `libgcc_s.so.1`, `libm.so.6`, `libpthread.so.0`,
+`librt.so.1`, `libstdc++.so.6` and `libz.so.1`.
+The x86-64 loader is `/lib64/ld-linux-x86-64.so.2`. The arm64 loader is
+`/lib/ld-linux-aarch64.so.1`. These paths and SONAMEs are part of the signed inventory.
 
 Every packaged build renames the prefix and uses the compiler there to create
 a project, compile a std-using program with both native backends, and check
@@ -199,11 +209,12 @@ both executables' stdout. It restores the prefix after both runs pass and
 removes the bundle on failure.
 
 Run `tools/toolchain-dist/build --check-fresh PREFIX` on a host with `readelf`
-and `bwrap`. The gate checks all bundled ELF version requirements against the
-installer's glibc 2.28 floor. It then mounts the bundle read-only in an empty
+and `bwrap`. The gate checks bundled ELF symbol versions, loaders, and shared
+library names against the declared floor. It then mounts the bundle read-only in an empty
 Linux root with just the loader and runtime libraries. From that root it runs
 `hirsel new demo && cd demo && hirsel test && hirsel run && hirsel build`, then
-executes `./program` and checks the package. The installation's link kit provides
+executes `./program` and checks the package. It also opens a host operator socket from an
+empty state directory in that network-isolated root. The installation's link kit provides
 the CRT and link-time libraries.
 
 ## The macOS bundle

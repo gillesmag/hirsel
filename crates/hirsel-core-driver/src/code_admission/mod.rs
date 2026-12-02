@@ -11,8 +11,10 @@ pub(crate) mod code_store;
 mod exchange;
 mod prepared;
 use crate::installation::PreparedObjects;
-pub use prepared::admit_local_installed;
+#[cfg(test)]
+use prepared::admit_local_with_verifier;
 use prepared::{HostInstallation, VerifyCore};
+pub use prepared::{admit_local, admit_local_installed, admit_local_serving};
 pub mod incident;
 pub mod limits;
 #[cfg(test)]
@@ -412,52 +414,6 @@ impl ReleaseLease<'_> {
     }
 }
 
-/// Verify the closure of a recipe explicitly selected by a local build caller.
-/// A local build reads no socket and owns the verified inputs it assembles.
-pub fn admit_local(
-    compiler: CompilerIdentity,
-    store: &CodeStore,
-    root: ContentHash,
-    limits: &AdmissionLimits,
-    semantics: &impl BackendSemantics,
-) -> Result<VerifiedRelease, AdmissionError> {
-    admit_local_with_verifier(
-        store,
-        root,
-        limits,
-        semantics,
-        HostInstallation::Current(compiler),
-        VerifyCore::Admission,
-    )
-}
-
-fn admit_local_with_verifier(
-    store: &CodeStore,
-    root: ContentHash,
-    limits: &AdmissionLimits,
-    semantics: &impl BackendSemantics,
-    host: HostInstallation,
-    verify_core: VerifyCore<'_>,
-) -> Result<VerifiedRelease, AdmissionError> {
-    let budget = budget(limits, None);
-    let held = budget.debit();
-    let bytes = read_recipe(store, root, limits.recipe_bytes, &held)?;
-    let recipe = Recipe::decode(&bytes, &held)?;
-    let prepared = host.resolve(&recipe, &held)?;
-    let listing = listed_objects(&recipe, limits, &held)?;
-    verify_release(
-        root,
-        bytes,
-        recipe,
-        &listing,
-        &held,
-        semantics,
-        verify_core,
-        prepared.as_ref(),
-        |kind, object, budget| read_stored_object(store, kind, object, budget),
-    )
-}
-
 impl AdmissionStore {
     fn admit_exchange<R>(
         &self,
@@ -528,7 +484,7 @@ impl AdmissionStore {
     }
 }
 
-fn verify_release(
+fn verify_release<const ASSEMBLY: bool>(
     root: ContentHash,
     recipe_bytes: Vec<u8>,
     recipe: Recipe,
@@ -598,7 +554,11 @@ fn verify_release(
         }
     }
     drop(core);
-    let link_archives = closure::verify_archives(&recipe, budget, load)?;
+    let link_archives = if ASSEMBLY {
+        closure::verify_archives(&recipe, budget, load)?
+    } else {
+        crate::foreign_archive::LinkArchives::default()
+    };
     budget.check()?;
     let next = frames.next;
     if let VerifyCore::Dev(prior) = verify_core {

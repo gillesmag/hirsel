@@ -11,6 +11,11 @@ name = "hirsel"
 path = "src/main.rs"
 test = false
 
+[[bin]]
+name = "hirsel-pack-host"
+path = "src/pack_host.rs"
+test = false
+
 [features]
 default = ["mimalloc"]
 mimalloc = ["dep:mimalloc", "hirsel-cli/mimalloc"]

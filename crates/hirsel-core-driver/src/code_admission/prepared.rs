@@ -77,6 +77,76 @@ impl VerifyCore<'_> {
     }
 }
 
+/// Verify the closure of a recipe explicitly selected by a local build caller.
+/// A local build reads no socket and owns the verified inputs it assembles.
+pub fn admit_local(
+    compiler: CompilerIdentity,
+    store: &CodeStore,
+    root: ContentHash,
+    limits: &AdmissionLimits,
+    semantics: &impl BackendSemantics,
+) -> Result<VerifiedRelease, AdmissionError> {
+    admit_local_with_verifier::<true>(
+        store,
+        root,
+        limits,
+        semantics,
+        HostInstallation::Current(compiler),
+        VerifyCore::Admission,
+    )
+}
+
+/// Verify an assembled serving closure. A pack host has no authority to
+/// compile or inspect foreign binaries, so refuse them before resolving inputs.
+pub fn admit_local_serving(
+    compiler: CompilerIdentity,
+    store: &CodeStore,
+    root: ContentHash,
+    limits: &AdmissionLimits,
+    semantics: &impl BackendSemantics,
+) -> Result<VerifiedRelease, AdmissionError> {
+    admit_local_with_verifier::<false>(
+        store,
+        root,
+        limits,
+        semantics,
+        HostInstallation::Current(compiler),
+        VerifyCore::Admission,
+    )
+}
+
+pub(super) fn admit_local_with_verifier<const ASSEMBLY: bool>(
+    store: &CodeStore,
+    root: ContentHash,
+    limits: &AdmissionLimits,
+    semantics: &impl BackendSemantics,
+    host: HostInstallation,
+    verify_core: VerifyCore<'_>,
+) -> Result<VerifiedRelease, AdmissionError> {
+    let budget = budget(limits, None);
+    let held = budget.debit();
+    let bytes = read_recipe(store, root, limits.recipe_bytes, &held)?;
+    let recipe = Recipe::decode(&bytes, &held)?;
+    if !ASSEMBLY && recipe.has_foreign() {
+        return Err(AdmissionError::Unsupported(
+            "foreign input in a serving pack",
+        ));
+    }
+    let prepared = host.resolve(&recipe, &held)?;
+    let listing = listed_objects(&recipe, limits, &held)?;
+    verify_release::<ASSEMBLY>(
+        root,
+        bytes,
+        recipe,
+        &listing,
+        &held,
+        semantics,
+        verify_core,
+        prepared.as_ref(),
+        |kind, object, budget| read_stored_object(store, kind, object, budget),
+    )
+}
+
 /// Admit disk objects with the installation selected by an embedding host.
 pub fn admit_local_installed(
     compiler: CompilerIdentity,
@@ -86,7 +156,7 @@ pub fn admit_local_installed(
     semantics: &impl BackendSemantics,
     installed: &Installed,
 ) -> Result<VerifiedRelease, AdmissionError> {
-    admit_local_with_verifier(
+    admit_local_with_verifier::<true>(
         store,
         root,
         limits,
@@ -132,7 +202,7 @@ impl AdmissionStore {
             None,
             |_| Ok(()),
             |root, bytes, recipe, reservation, held| {
-                verify_release(
+                verify_release::<true>(
                     root,
                     bytes,
                     recipe,

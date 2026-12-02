@@ -39,14 +39,17 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 import compute_smoke
 import notices
-from product import compiler_bolted, host_target, load, prebuilt_runtimes, runtime_flavour, runtime_slots
+from product import (HOST_INVENTORY, compiler_bolted, host_target, inventory_at, load,
+                     prebuilt_runtimes, runtime_flavour, runtime_slots)
 
 ROOT = Path(__file__).resolve().parents[2]
 BUCK = ROOT / '.buck2/bin/buck2'
@@ -62,9 +65,7 @@ COMPILER_BOLT = compiler_bolted(HOST_TARGET)
 
 
 def glibc_floor():
-    installer = (ROOT / 'tools/toolchain-dist/install.sh.in').read_text()
-    (floor,) = re.findall(r'^glibc_floor=(\d+\.\d+)$', installer, re.M)
-    return floor
+    return PRODUCT['hosts'][HOST_TARGET]['linux_floor']['glibc']
 
 
 def floor_link_host(local):
@@ -84,7 +85,7 @@ def floor_link_host(local):
 
 
 def check_glibc(prefix, worker=None):
-    required = {'hirsel', LINUX_LLVM, 'bin/ld.lld'}
+    required = {'hirsel', LINUX_LLVM, 'bin/ld.lld', 'libexec/hirsel/pack_host'}
     elfs = []
     for path in sorted(prefix.rglob('*')):
         if not path.is_file():
@@ -98,6 +99,36 @@ def check_glibc(prefix, worker=None):
             if candidate.read(4) == b'\x7fELF':
                 elfs.append((worker.name, worker))
     check_glibc_elfs(elfs, required)
+    check_shared_libraries(elfs)
+
+
+def check_shared_libraries(elfs):
+    """Check the ELF loader and DT_NEEDED entries against the published floor."""
+    failures = []
+    for relative, path in elfs:
+        if relative.startswith(('link/kit/', 'libexec/hirsel/.hirsel-debug/')):
+            continue
+        parts = Path(relative).parts
+        is_exec_helper = len(parts) == 4 and parts[0] == 'runtime' and parts[-1] == 'hirsel-exec-helper'
+        target = parts[1] if is_exec_helper else HOST_TARGET
+        floor = PRODUCT['hosts'][target]['linux_floor']
+        libraries = set(floor['shared_libraries'])
+        loader = Path(floor['interpreter']).name
+        facts = subprocess.check_output(['readelf', '--wide', '--program-headers', '--dynamic', path],
+                                        env=dict(os.environ, LC_ALL='C'), text=True)
+        needed = set(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', facts))
+        interpreters = set(re.findall(r'Requesting program interpreter: ([^\]]+)', facts))
+        extra = needed - libraries - {loader, Path(LINUX_LLVM).name}
+        if relative == 'libexec/hirsel/pack_host':
+            extra |= needed - libraries - {loader}
+            if re.search(r'\((?:RUNPATH|RPATH)\)', facts):
+                failures.append(f'{relative} carries a library search path')
+        if extra:
+            failures.append(f'{relative} needs undeclared shared libraries {sorted(extra)}')
+        if interpreters - {floor['interpreter']}:
+            failures.append(f'{relative} uses unexpected ELF interpreters {sorted(interpreters)}')
+    if failures:
+        raise SystemExit('\n'.join(failures))
 
 
 def check_glibc_elfs(elfs, required):
@@ -323,6 +354,34 @@ def fresh_witness(prefix):
         if len(header) != 16 or struct.unpack('<II4xI', header) != (0xfeedfacf, 0x0100000c, 2):
             raise ValueError('fresh root Darwin build did not produce an arm64 Mach-O executable')
     print('dist: fresh-root arm64 Mach-O build passed', flush=True)
+    with tempfile.TemporaryDirectory(prefix='hirsel-host-') as home:
+        work = Path(home)
+        shutil.copyfile(ROOT / 'tools/tests/fixtures/host-admission.hcfg', work / 'admission.hcfg')
+        # A mount visible to the witness lets it check the real operator
+        # socket while the launched host has neither a network nor a checkout.
+        with (work / 'host.log').open('w+') as log:
+            host = subprocess.Popen(
+                [*sandbox, *loader_files, '--bind', home, '/work', '--', f'{relocated}/hirsel',
+                 'host', '--state', '/work/state', '--admission', '/work/admission.hcfg',
+                 '--set', 'host.lifecycle=leader', '--set', 'host.max_places=4'],
+                stdout=log, stderr=log, env={},
+            )
+            try:
+                deadline = time.monotonic() + 30
+                while True:
+                    with socket.socket(socket.AF_UNIX) as peer:
+                        try:
+                            peer.connect(str(work / 'state/operator.sock'))
+                            break
+                        except (FileNotFoundError, ConnectionRefusedError):
+                            if host.poll() is not None or time.monotonic() >= deadline:
+                                log.seek(0)
+                                raise ValueError(f'fresh-root host did not open its operator socket:\n{log.read()}')
+                            time.sleep(0.05)
+            finally:
+                host.terminate()
+                host.wait()
+    print('dist: fresh-root host reached its operator socket', flush=True)
 
 
 # The fresh-machine sequence, run in an empty root on each host.
@@ -465,6 +524,8 @@ def train(output, work, options, cpu, profdata, jobs):
 
 def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None):
     try:
+        inventory = inventory_at(PRODUCT, HOST_TARGET, output)
+        (output / HOST_INVENTORY).write_text(json.dumps(inventory, sort_keys=True, indent=2) + '\n')
         if darwin_llvm is None:
             notices.collect(output, mode)
         else:

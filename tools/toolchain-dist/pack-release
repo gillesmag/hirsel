@@ -9,7 +9,8 @@ import sys
 import tempfile
 
 from fixture_dist import ROOT, sha256, stage
-from product import ASSET, FIXTURE_ASSET, bundled_runtimes, host_target, load, runtime_slots
+from product import (ASSET, FIXTURE_ASSET, HOST_INVENTORY, bundled_runtimes, host_target,
+                     inventory_at, load, runtime_slots)
 
 
 def main():
@@ -35,6 +36,8 @@ def main():
             or build['hirsel_sha256'] != sha256(prefix / 'hirsel')):
         parser.error('prefix must be built from this compiler commit with an unmodified compiler')
     bundled_runtimes(prefix, target, runtime_slots(product, target))
+    if json.loads((prefix / HOST_INVENTORY).read_bytes()) != inventory_at(product, target, prefix):
+        parser.error('prefix differs from its host inventory')
     installed = json.loads(subprocess.check_output([prefix / 'hirsel', 'env', '--json']))
     if installed['version'] != args.release.removeprefix('v') or installed['target'] != target:
         parser.error(f'{prefix}: expected release {args.release} on {target}')

@@ -23,9 +23,6 @@ fn compiler_worker(compiler: hirsel_core_ids::CompilerIdentity, args: &[String])
         }
         check_library::WORKER_ARG => Some(check_library::run_worker(compiler)),
         hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker()),
-        crate::launcher::pack_host::WORKER => {
-            Some(crate::launcher::pack_host::run_worker(compiler))
-        }
         hirsel_compiler::PUBLICATION_WORKER => {
             Some(hirsel_core_driver::native::recipe_build::run_publication_worker(compiler))
         }

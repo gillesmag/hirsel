@@ -150,7 +150,7 @@ impl DevFrames {
         store: &CodeStore,
         root: ContentHash,
     ) -> Result<VerifiedRelease, AdmissionError> {
-        admit_local_with_verifier(
+        super::prepared::admit_local_with_verifier::<true>(
             store,
             root,
             &limits::local_admission_limits(),

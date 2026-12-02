@@ -5,6 +5,6 @@ mod darwin;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
-pub(crate) use darwin::{BASH_STARTUP, HOST};
+pub(crate) use darwin::{BASH_STARTUP, HOST, LINUX_LOADER};
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{BASH_STARTUP, HOST};
+pub(crate) use linux::{BASH_STARTUP, HOST, LINUX_LOADER};

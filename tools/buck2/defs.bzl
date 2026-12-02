@@ -301,7 +301,7 @@ DIST_COMPILER_LINK_FLAGS = select({
 
 def hirsel_binary(name, bin_name, crate, crate_root, srcs, features, deps, manifest_dir, package_name, version, edition, build_script = None):
     link_flags = DIST_COMPILER_LINK_FLAGS if name == "hirsel-cli-bin-hirsel" else []
-    rpath = [] if package_name == "hirsel-distribution" else LLVM_RPATH
+    rpath = [] if package_name == "hirsel-distribution" or bin_name == "hirsel-pack-host" else LLVM_RPATH
     env = selects.apply(
         _compile_env(package_name, crate, version, build_script),
         lambda env: env | {"CARGO_BIN_NAME": bin_name},
@@ -1155,11 +1155,12 @@ def _toolchain_bundle_impl(ctx):
         fail("product.hcfg must name one embedded helper")
     ctx.actions.run(
         cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
-                 'base="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; packages="$3"; objcopy="$4"; retain="$5"; prof="$6"; host="$7"; shift 7; ' +
+                 'base="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; packages="$3"; objcopy="$4"; retain="$5"; prof="$6"; host="$7"; pack="$8"; shift 8; ' +
                  'export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
                  INSTALLED_SH + '; "$root/hirsel" toolchain-images "$root"; mkdir -p "$root/libexec/hirsel"; ' +
                  'for helper in "$@"; do cp -R "$helper/." "$root/libexec/hirsel/"; done; ' +
                  'cp "$retain" "$root/libexec/hirsel/store_retain"; cp "$prof" "$root/libexec/hirsel/prof"; ' +
+                 'cp "$pack" "$root/libexec/hirsel/pack_host"; ' +
                  '"$objcopy" --add-section ".hirsel_host=$host" "$root/hirsel"', "sh",
                  ctx.attrs.base[DefaultInfo].default_outputs[0], bundle.as_output(),
                  ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
@@ -1167,6 +1168,7 @@ def _toolchain_bundle_impl(ctx):
                  ctx.attrs.retain_helper[DefaultInfo].default_outputs[0],
                  ctx.attrs.prof_helper[DefaultInfo].default_outputs[0],
                  cmd_args(embedded[0], format = "{}/" + [name for name, embed in BUILT_HELPERS.items() if embed][0]),
+                 ctx.attrs.pack_host[DefaultInfo].default_outputs[0],
                  [helpers[name][DefaultInfo].default_outputs[0] for name, embed in BUILT_HELPERS.items() if not embed]),
         env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
         category = "toolchain_bundle",
@@ -1181,6 +1183,7 @@ hirsel_toolchain_bundle = rule(
     attrs = {
         "base": attrs.dep(),
         "helpers": attrs.dep(),
+        "pack_host": attrs.dep(),
         "retain_helper": attrs.dep(),
         "prof_helper": attrs.dep(),
         "toolchain_packages": attrs.dep(),

@@ -2,9 +2,8 @@
 //! attempt runs the code-admission verifier on a worker thread over a socket pair, so the
 //! state loop keeps serving child ends and fences while an upload or an assembly runs.
 //! The verifier, its reservations and the assembly path are those of local admission; only
-//! the byte transport is the session's `AdmitData` chunks. Submitted source is first
-//! published by `hirsel publish` in a child process under the host's caches, and then
-//! admitted as that publication.
+//! the byte transport is the session's `AdmitData` chunks. A bounded child publishes
+//! submitted source under the host's caches before admission.
 use super::objects::Records;
 use super::session::{
     Approvals, Attempt, Failure, Grants, Green, PublishChild, PublishLimits, Summary,
@@ -20,7 +19,6 @@ use hirsel_core_driver::native::recipe_build::foreign_grant_lines;
 use hirsel_core_driver::native::recipe_grants::grant_units;
 use hirsel_core_driver::{AssemblyRecord, NativeOptions, NativeStop, Publication};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::release_recipe::Recipe;
 use std::collections::BTreeSet;
 use std::fs::{self, File};

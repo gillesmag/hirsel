@@ -20,6 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod host_inventory;
+use host_inventory::{HOST_INVENTORY, HostInventory};
+
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(120);
 const SMOKE_OUTPUT: u64 = 64 * 1024;
 
@@ -40,6 +43,7 @@ struct Registration {
 #[derive(Deserialize)]
 struct RuntimeRow {
     path: PathBuf,
+    target: String,
 }
 
 /// The selected compiler interprets its own registration version. A directory
@@ -91,7 +95,11 @@ pub(crate) fn check_contents(tree: &OwnedFd, members: &[Member]) -> Result<()> {
     if *executable & 0o100 == 0 {
         return Err(Failure::integrity("release hirsel is not executable"));
     }
-    for name in ["hirsel-build.json", "hirsel-core-toolchain.json"] {
+    for name in [
+        "hirsel-build.json",
+        "hirsel-core-toolchain.json",
+        HOST_INVENTORY,
+    ] {
         if !matches!(index.get(Path::new(name)), Some(MemberKind::File { .. })) {
             return Err(missing(name));
         }
@@ -106,9 +114,12 @@ pub(crate) fn check_contents(tree: &OwnedFd, members: &[Member]) -> Result<()> {
         .map_err(fs("open release record"))?;
         let mut bytes = Vec::new();
         File::from(fd)
-            .take(1 << 20)
+            .take((1 << 20) + 1)
             .read_to_end(&mut bytes)
             .map_err(|error| Failure::filesystem("read release record", error))?;
+        if bytes.len() > 1 << 20 {
+            return Err(Failure::integrity(format!("oversized {name}")));
+        }
         Ok(bytes)
     };
     let build: BuildRecord = serde_json::from_slice(&read("hirsel-build.json")?)
@@ -147,7 +158,9 @@ pub(crate) fn check_contents(tree: &OwnedFd, members: &[Member]) -> Result<()> {
             return Err(missing(&display_path(path)));
         }
     }
-    Ok(())
+    let host: HostInventory = serde_json::from_slice(&read(HOST_INVENTORY)?)
+        .map_err(|_| Failure::integrity("malformed hirsel-host.json"))?;
+    host.check(&index, &registration)
 }
 
 /// Whether a walked member is the inventoried one. Directories match by

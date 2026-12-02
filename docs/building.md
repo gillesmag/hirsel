@@ -15,7 +15,7 @@ capabilities. The driver's internals are in
 
 ## The installation
 
-Install the toolchain on Linux x86_64 (glibc 2.28+) or macOS arm64 (Apple Silicon,
+Install the toolchain on Linux x86_64 or arm64 (glibc 2.28+) or macOS arm64 (Apple Silicon,
 macOS 26+) with `curl -fsSL https://hirsel.ai/install.sh | sh`.
 <!-- This command matches STANDALONE_INSTALLER in crates/hirsel-distribution/src/lib.rs. -->
 Re-run
@@ -40,6 +40,13 @@ kit and do **not** require host C development packages (`libc6-dev` / `libgcc-N-
 C development packages are only needed when linking with a custom `--cc` driver outside the
 bundled link kit. If any link input is missing, Hirsel names the first missing input before
 invoking the linker.
+
+Each signed target archive carries the host payload in the same versioned prefix. It
+includes the platform catalog, ingress, the dedicated serving pack host, the certificate
+and Fleet helpers, Store and Runner, and the inputs for bounded assembly jobs.
+`hirsel-host.json` lists the installed files by role and records the GNU/Linux loader
+and shared libraries the machine supplies. Host startup needs no downloads after
+the installer verifies and publishes the generation. See the [release contract](spec/release-statements.md#records).
 
 The toolchain packages are package archives in `core-packages/<name>-<major>.hpkg`: `store@1`
 and `runner@1`, and the WebRTC stack, `webrtc_sfu@1` with `turn@1`, `dtls@1`, `srtp@1`,

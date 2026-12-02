@@ -263,7 +263,7 @@ pub(super) fn verify_recipe_members(
             return Err(AdmissionError::Missing(key.hash));
         }
     }
-    verify_release(
+    verify_release::<true>(
         root,
         copy(recipe_bytes)?,
         recipe,
@@ -338,7 +338,7 @@ fn publication_entries(
     let listing = listed_objects(&recipe, limits, &held)?;
     let root_key = bundle_key(ObjectKind::Recipe, root);
     let mut entries: BTreeMap<Key, Vec<u8>> = BTreeMap::new();
-    let verified = verify_release(
+    let verified = verify_release::<true>(
         root,
         bytes,
         recipe,

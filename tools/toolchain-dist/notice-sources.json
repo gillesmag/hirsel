@@ -42,6 +42,12 @@
     "libexec/hirsel/pin_reader": {
       "contents": "the Hirsel offline pin reader, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/pack_host": {
+      "contents": "the dedicated serving entry of the compiler's runtime and pack loader crates"
+    },
+    "hirsel-host.json": {
+      "contents": "the host payload inventory and shared-library floor"
+    },
     "libexec/hirsel/fleet_sim": {
       "contents": "the Hirsel Fleet simulator, linked with the shipped runtime archive"
     },
