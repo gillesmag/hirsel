@@ -979,6 +979,11 @@ and a full relay or slot table follow B-7.
 
 **HTTP sessions.** Each generated bound request reserves a session slot before step 2 binds it. A verified or anonymous Caller then enters the application's connect hook before dispatch or deduplication. A connect hook that denies the Caller gives HTTP 403 with an empty body. A full session slot table gives 503 under B-7. A completed response releases its session through the disconnect hook. A promoted B-9 SSE stream keeps its session until the stream ends, including the wait for its first complete image. A later GET opens a new session, even over a reused connection. Raw application routes and HTTP-14 static assets create no managed session.
 
+Managed HTTP, SSE and joined one-shot reads enter through the Front. A delivery remains
+charged to its session through the Front's write report. Runner §3 defines publication-fence
+acceptance, Event octet acknowledgement, the binding check at every flush and the terminal
+Closed that retires a joined session.
+
 ### B-3: `HttpBinding` values
 
 `HttpBinding` declares `op`, method, path, entry key, field sources, mode, success and error
