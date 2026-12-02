@@ -73,8 +73,19 @@ impl Function<'_, '_, '_> {
             0,
         );
         let (hook, observed) = match reach.hook {
-            c::law::ReachHook::Assert { condition } => {
-                (hirsel_core_law_reach, (Scalar::Bool, self.get(condition)))
+            c::law::ReachHook::Condition {
+                condition,
+                inverted,
+            } => {
+                let mut value = self.get(condition);
+                if inverted {
+                    value = self.b.ins().bxor_imm(value, 1);
+                }
+                (hirsel_core_law_reach, (Scalar::Bool, value))
+            }
+            c::law::ReachHook::Constant { held } => {
+                let value = self.b.ins().iconst(types::I8, i64::from(held));
+                (hirsel_core_law_reach, (Scalar::Bool, value))
             }
             c::law::ReachHook::Loop { entered } => {
                 (hirsel_core_law_reach_loop, (Scalar::U64, self.get(entered)))

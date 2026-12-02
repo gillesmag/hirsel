@@ -102,11 +102,11 @@ impl Suite {
                 "file": row.file, "line": row.line, "col": row.col,
                 "tests": tests, "hits": hits,
             });
-            site[if is_loop(&row.key) {
-                "high_water"
-            } else {
-                "fails"
-            }] = second.into();
+            match row.kind {
+                "loop" => site["high_water"] = second.into(),
+                "unwrap" => {}
+                _ => site["fails"] = second.into(),
+            }
             sites.push(site);
             let definition = definitions.entry(row.definition.to_string()).or_default();
             definition.0 += 1;

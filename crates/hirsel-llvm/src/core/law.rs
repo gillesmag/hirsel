@@ -84,8 +84,16 @@ impl FunctionEmitter<'_> {
         });
         let site = self.load(&Type::I64, &Value::global(reach.symbol), 8);
         let (hook, observed) = match reach.hook {
-            hirsel_core_ir::law::ReachHook::Assert { .. } => {
-                (hirsel_core_law_reach, arg(Type::I8, condition.clone()))
+            hirsel_core_ir::law::ReachHook::Condition { inverted, .. } => {
+                let value = if inverted {
+                    self.bin(Binary::Xor, &Type::I8, condition, &int(1))
+                } else {
+                    condition.clone()
+                };
+                (hirsel_core_law_reach, arg(Type::I8, value))
+            }
+            hirsel_core_ir::law::ReachHook::Constant { held } => {
+                (hirsel_core_law_reach, arg(Type::I8, int(u8::from(held))))
             }
             hirsel_core_ir::law::ReachHook::Loop { entered } => (
                 hirsel_core_law_reach_loop,

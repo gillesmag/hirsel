@@ -482,8 +482,10 @@ impl CheckProduct {
     pub(super) fn reach(
         &self,
         options: &NativeOptions,
-    ) -> Option<&Arc<hirsel_core_ir::law::Tripwires>> {
+    ) -> Result<Option<&Arc<hirsel_core_ir::law::Tripwires>>, NativeStop> {
         (options.recording && options.output_kind == OutputKind::Executable)
-            .then_some(&self.tripwires)
+            .then(|| self.tripwires())
+            .transpose()
+            .map_err(Into::into)
     }
 }

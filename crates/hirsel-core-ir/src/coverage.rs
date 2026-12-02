@@ -415,6 +415,17 @@ pub fn edge(body: &Body, block: BlockId, arm: Arm) -> EdgeId {
     }
 }
 
+/// The first authored position in an arm's target block.
+pub(crate) fn arm_position(body: &Body, edge: EdgeId) -> Option<Anchor> {
+    let index = body.edges[edge.index()].target.index();
+    let target = &body.blocks[index];
+    let (start, len) = (target.insts.start as usize, target.insts.len as usize);
+    let first = (start..start + len).find_map(|i| body.inst_anchors.get(i).copied().flatten());
+    // An empty arm just jumps on. Its jump anchor doesn't name arm code.
+    let empty = first.is_none() && matches!(body.terminators[index], Terminator::Jump(_));
+    first.or(target.anchor).filter(|_| !empty)
+}
+
 /// A source range: byte offsets relative to the start of `definition`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Position {
@@ -486,25 +497,12 @@ fn rows(module: &Module, function: FuncId, sites: &Sites) -> Vec<SiteRow> {
                 decision: None,
                 target: None,
             },
-            (&None, &Kind::Arm { block, arm }) => {
-                let index = body.edges[edge(body, block, arm).index()].target.index();
-                let target = &body.blocks[index];
-                let (start, len) = (target.insts.start as usize, target.insts.len as usize);
-                let first =
-                    (start..start + len).find_map(|i| body.inst_anchors.get(i).copied().flatten());
-                // An empty arm, such as the `no` of an `if` without `else`,
-                // reaches a block with no source code of its own that only
-                // jumps on: it has no position ("The site map", `arm_line`).
-                let empty =
-                    first.is_none() && matches!(body.terminators[index], Terminator::Jump(_));
-                let first = first.or(target.anchor).filter(|_| !empty);
-                SiteRow {
-                    key: site.key.clone(),
-                    arm: Some(arm.to_string()),
-                    decision: site.anchor.map(position),
-                    target: first.map(position),
-                }
-            }
+            (&None, &Kind::Arm { block, arm }) => SiteRow {
+                key: site.key.clone(),
+                arm: Some(arm.to_string()),
+                decision: site.anchor.map(position),
+                target: arm_position(body, edge(body, block, arm)).map(position),
+            },
         })
         .collect()
 }

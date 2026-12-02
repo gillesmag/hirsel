@@ -61,7 +61,12 @@ fn bind_entries(
         .transpose()?
         .flatten();
     result.native_entry = entry.map(|e| crate::native::bind_entry(p, e));
-    result.tripwires = Arc::new(p.tripwires());
+    let mut fail_calls = BTreeMap::new();
+    result.tripwire_inventory = Arc::new(p.tripwires(|path, calls| {
+        fail_calls.insert(path.clone(), calls);
+    }));
+    result.fail_calls = Arc::new(fail_calls);
+    result.tripwires = Arc::default();
     for f in p.fns.base_len()..p.fns.len() {
         if p.fns[f].is_test {
             let path = p.fns[f].path.clone();

@@ -3,6 +3,26 @@ use super::*;
 use hirsel_core_ir::source::{ItemSource, SourceFile, SourceMap};
 
 impl CheckProduct {
+    /// A law build reads checked decision arms even for functions it never
+    /// emits. Ordinary builds need only the source positions.
+    pub(crate) fn tripwires(&self) -> io::Result<&std::sync::Arc<hirsel_core_ir::law::Tripwires>> {
+        self.tripwires
+            .get_or_init(|| {
+                let mut inventory = (*self.tripwire_inventory).clone();
+                for (path, calls) in &*self.fail_calls {
+                    if let Some(product) = self.definitions.get(path)
+                        && product.check.function.is_some()
+                    {
+                        let module = product.transient_ir().map_err(|error| error.to_string())?;
+                        inventory.define_fails(path.clone(), &module, calls.clone());
+                    }
+                }
+                Ok(std::sync::Arc::new(inventory))
+            })
+            .as_ref()
+            .map_err(|error| io::Error::other(error.as_str()))
+    }
+
     /// Demand only the source files named by native units. The published image
     /// has compact source rows, so this never loads a library file's syntax tree.
     pub fn native_sources(&self, items: &[DefPath]) -> io::Result<SourceMap> {
@@ -147,7 +167,8 @@ impl CheckProduct {
     /// Every tripwire of the request in dense index order, so a row's index is
     /// the site's index in an observed run's reach table.
     pub fn tripwire_rows(&self) -> io::Result<Vec<TripwireRow>> {
-        let definitions: Vec<&DefPath> = self.tripwires.sites().map(|(path, _)| path).collect();
+        let inventory = self.tripwires()?;
+        let definitions: Vec<&DefPath> = inventory.sites().map(|(path, _)| path).collect();
         let rows = self.source_rows(&definitions)?;
         let mut tests: BTreeSet<SourceId> = self
             .files
@@ -164,9 +185,9 @@ impl CheckProduct {
             .collect();
         let map = self.source_map(&rows)?;
         let positions = map.positions();
-        self.tripwires
+        inventory
             .sites()
-            .zip(self.tripwires.keys())
+            .zip(inventory.keys())
             .map(|((definition, site), key)| {
                 let (file, line, col) = positions
                     .position(definition, site.start)

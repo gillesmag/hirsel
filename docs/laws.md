@@ -320,7 +320,8 @@ other packages' runs.
 - `package`, and `tripwires` as `{reached, total}`;
 - `sites`: for each site of the package its `site`, `kind`, `definition`, `file`, `line`,
   `col`, the number of `tests` that reached it, and `hits` and `fails` summed over the
-  run (a `loop` site gives `high_water`, the most over the run, in place of `fails`);
+  run. A `loop` site gives `high_water`, the most over the run, in place of `fails`.
+  An `unwrap` site reports hits only;
 - `definitions`: for each definition with unreached tripwires its `total` and its
   `unreached` keys;
 - `reached_outside`: the keys of tripwires in other packages given as source that this

@@ -467,7 +467,7 @@ impl CheckProduct {
                     object_key,
                     instance,
                     &mut glue,
-                    self.reach(options),
+                    self.reach(options)?,
                 )
                 .map_err(|message| NativeStop::Emit {
                     definition: instance.definition.clone(),
@@ -705,7 +705,7 @@ impl CheckProduct {
         )?
         .with_place(self.place(instances, reached, options)?, options)?
         .with_store_teardown(options.store_teardown, instances.iter())
-        .with_reach(self.reach(options).map(|sites| &**sites))
+        .with_reach(self.reach(options)?.map(|sites| &**sites))
         .with_foreign(foreign_modules.values(), Some(&link_archives));
         let module_exports: Vec<&crate::PackExportDecl> =
             if options.output_kind == OutputKind::Module {

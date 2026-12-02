@@ -360,6 +360,10 @@ fn conformance_outcome(module: &Module, layouts: &[RecipeRow], ty: TypeId) -> Ve
 pub enum Tripwire {
     /// A direct call of core's `assert`.
     Assert,
+    /// A direct call of core's option or result `unwrap`.
+    Unwrap,
+    /// A source decision with an arm that goes directly into core's `fail`.
+    Fail,
     /// The `limit` of a limited loop (LANG-16).
     Loop,
 }
@@ -369,14 +373,15 @@ impl Tripwire {
     pub fn word(self) -> &'static str {
         match self {
             Self::Assert => "assert",
+            Self::Unwrap => "unwrap",
+            Self::Fail => "fail",
             Self::Loop => "loop",
         }
     }
 }
 
 /// One tripwire of a checked definition: its kind and the byte range, relative
-/// to the start of its item, of the source that wrote it. An `assert` site is
-/// the call; a loop site is its `limit` bound.
+/// to the start of its item, of the call, decision, or loop limit that wrote it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize)]
 pub struct TripwireSite {
     pub kind: Tripwire,
@@ -395,32 +400,66 @@ pub struct TripwireSite {
 /// definitions in path order, each definition's sites in source order with the
 /// kinds interleaved. [`Self::keys`] gives every site's key in index order.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize)]
-pub struct Tripwires(std::collections::BTreeMap<DefPath, Vec<TripwireSite>>);
+pub struct Tripwires {
+    sites: std::collections::BTreeMap<DefPath, Vec<TripwireSite>>,
+    fail_calls: std::collections::BTreeMap<DefPath, Vec<(u32, u32)>>,
+}
 
 impl Tripwires {
     /// Add sites of a definition. Bodies that share a definition path share
     /// its numbering, in source order.
     pub fn define(&mut self, definition: DefPath, sites: Vec<TripwireSite>) {
         if !sites.is_empty() {
-            let row = self.0.entry(definition).or_default();
+            let row = self.sites.entry(definition).or_default();
             row.extend(sites);
-            row.sort_by_key(|site| site.start);
+            row.sort_by_key(|site| (site.start, site.end, site.kind));
+        }
+    }
+
+    /// Add source decisions from a checked definition. Keep the resolved
+    /// calls so a native variant can identify its own failure edges.
+    pub fn define_fails(&mut self, definition: DefPath, module: &Module, calls: Vec<(u32, u32)>) {
+        let mut sites = std::collections::BTreeMap::new();
+        for body in module.functions.iter().filter_map(|row| row.body.as_ref()) {
+            for (index, block) in body.blocks.iter().enumerate() {
+                let Some(anchor) = block.anchor else { continue };
+                let Terminator::Branch { yes, no, .. } = body.terminators[index] else {
+                    continue;
+                };
+                if block.decision
+                    && module.items[anchor.item.index()] == definition
+                    && (fail_arm(body, yes, anchor, &calls) || fail_arm(body, no, anchor, &calls))
+                {
+                    sites.insert(
+                        (anchor.start, anchor.end),
+                        TripwireSite {
+                            kind: Tripwire::Fail,
+                            start: anchor.start,
+                            end: anchor.end,
+                        },
+                    );
+                }
+            }
+        }
+        if !sites.is_empty() {
+            self.fail_calls.insert(definition.clone(), calls);
+            self.define(definition, sites.into_values().collect());
         }
     }
 
     /// The number of sites, which is one past the last dense index.
     pub fn len(&self) -> usize {
-        self.0.values().map(Vec::len).sum()
+        self.sites.values().map(Vec::len).sum()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.sites.is_empty()
     }
 
     /// Every site's key, `PATH#KINDN`, in dense index order: `N` numbers the
     /// sites of that kind in the definition, from 1, in source order.
     pub fn keys(&self) -> impl Iterator<Item = String> + '_ {
-        self.0.iter().flat_map(|(definition, sites)| {
+        self.sites.iter().flat_map(|(definition, sites)| {
             sites.iter().enumerate().map(move |(row, site)| {
                 let ordinal = sites[..=row]
                     .iter()
@@ -434,7 +473,7 @@ impl Tripwires {
     /// Every site with its definition, in dense index order, so it zips with
     /// [`Self::keys`].
     pub fn sites(&self) -> impl Iterator<Item = (&DefPath, &TripwireSite)> + '_ {
-        self.0
+        self.sites
             .iter()
             .flat_map(|(definition, sites)| sites.iter().map(move |site| (definition, site)))
     }
@@ -443,32 +482,48 @@ impl Tripwires {
     /// entry unit of an observed build defines each as a `u64` holding the
     /// site's index.
     pub fn symbols(&self) -> impl Iterator<Item = String> + '_ {
-        self.0.iter().flat_map(|(definition, sites)| {
+        self.sites.iter().flat_map(|(definition, sites)| {
             sites
                 .iter()
-                .map(move |site| reach_symbol(definition, site.start))
+                .map(move |site| reach_symbol(definition, site.kind, site.start, site.end))
         })
     }
 
-    fn kind(&self, definition: &DefPath, start: u32, end: u32) -> Option<Tripwire> {
-        self.0
-            .get(definition)?
-            .iter()
-            .find(|site| site.start == start && site.end == end)
-            .map(|site| site.kind)
+    fn contains(&self, definition: &DefPath, kind: Tripwire, anchor: crate::Anchor) -> bool {
+        self.sites.get(definition).is_some_and(|sites| {
+            sites.contains(&TripwireSite {
+                kind,
+                start: anchor.start,
+                end: anchor.end,
+            })
+        })
     }
 }
 
-/// The data symbol that holds the dense index of the tripwire at `start` in
+fn fail_arm(
+    body: &Body,
+    edge: crate::EdgeId,
+    decision: crate::Anchor,
+    calls: &[(u32, u32)],
+) -> bool {
+    crate::coverage::arm_position(body, edge).is_some_and(|position| {
+        position.item == decision.item
+            && calls
+                .iter()
+                .any(|&(start, end)| start <= position.start && position.start < end)
+    })
+}
+
+/// The data symbol that holds the dense index of the tripwire at `start..end` in
 /// `definition`. A native unit names its site by where the source wrote it, so
 /// a cached unit keeps its code when another definition gains or loses a site.
-pub fn reach_symbol(definition: &DefPath, start: u32) -> String {
+pub fn reach_symbol(definition: &DefPath, kind: Tripwire, start: u32, end: u32) -> String {
     use std::fmt::Write;
     let mut symbol = String::from("hirsel_core_reach_");
     for byte in definition.fingerprint().0 {
         write!(symbol, "{byte:02x}").unwrap();
     }
-    write!(symbol, "_{start}").unwrap();
+    write!(symbol, "_{}_{start}_{end}", kind.word()).unwrap();
     symbol
 }
 
@@ -484,7 +539,9 @@ pub struct Reach {
 pub enum ReachHook {
     /// `hirsel_core_law_reach(site, condition)`: the condition is true when the
     /// tripwire holds.
-    Assert { condition: ValueId },
+    Condition { condition: ValueId, inverted: bool },
+    /// A reach-only evaluation, or a decision whose two arms both fail.
+    Constant { held: bool },
     /// `hirsel_core_law_reach_loop(site, entered)`: a limited loop's body entry,
     /// with the entries this run of the loop made before it. Every entry
     /// passes the check, including the one the limit refuses, so the observer
@@ -494,34 +551,47 @@ pub enum ReachHook {
 }
 
 /// The reach hook of the terminator of `block`, when the build observes reach
-/// and the block is one of its tripwires. Both kinds are a branch the front
-/// anchors at the site, whose `no` arm raises `Fail` at the same site: for an
-/// `assert` the call, for a limited loop the entry test `entered < limit`. A
-/// call of `assert` through a function value runs core's own body, which no
-/// site names, so it has no hook.
+/// and the block is one of its tripwires. Call and loop branches have a
+/// failure at the same anchor. Source decisions use the coverage arm anchors.
 pub fn reach(module: &Module, body: &Body, block: usize) -> Option<Reach> {
     let sites = module.law_reach.as_deref()?;
     let anchor = body.blocks[block].anchor?;
-    let Terminator::Branch { condition, no, .. } = body.terminators[block] else {
+    let Terminator::Branch { condition, yes, no } = body.terminators[block] else {
         return None;
     };
+    let definition = &module.items[anchor.item.index()];
+    if body.blocks[block].decision && sites.contains(definition, Tripwire::Fail, anchor) {
+        let calls = &sites.fail_calls[definition];
+        let hook = match (
+            fail_arm(body, yes, anchor, calls),
+            fail_arm(body, no, anchor, calls),
+        ) {
+            (true, true) => ReachHook::Constant { held: false },
+            (yes_fails, no_fails) if yes_fails || no_fails => ReachHook::Condition {
+                condition,
+                inverted: yes_fails,
+            },
+            _ => return None,
+        };
+        return Some(Reach {
+            symbol: reach_symbol(definition, Tripwire::Fail, anchor.start, anchor.end),
+            hook,
+        });
+    }
     let failure = body.edges[no.index()].target.index();
-    if body.blocks[failure].anchor != Some(anchor)
-        || !matches!(
-            body.terminators[failure],
-            Terminator::Raise {
-                cause: crate::RaiseCause::Fail(_) | crate::RaiseCause::Assert { .. },
-                ..
-            }
-        )
-    {
+    if body.blocks[failure].anchor != Some(anchor) {
         return None;
     }
-    let definition = &module.items[anchor.item.index()];
-    let hook =
-        match sites.kind(definition, anchor.start, anchor.end)? {
-            Tripwire::Assert => ReachHook::Assert { condition },
-            Tripwire::Loop => {
+    let (kind, hook) = match body.terminators[failure] {
+        Terminator::Raise {
+            cause: crate::RaiseCause::Unwrap(_),
+            ..
+        } => (Tripwire::Unwrap, ReachHook::Constant { held: true }),
+        Terminator::Raise {
+            cause: crate::RaiseCause::Fail(_) | crate::RaiseCause::Assert { .. },
+            ..
+        } => {
+            if sites.contains(definition, Tripwire::Loop, anchor) {
                 let entered = body.blocks[block].insts.get(&body.insts)?.iter().find_map(
                     |inst| match *inst {
                         crate::Inst::Compare {
@@ -533,11 +603,24 @@ pub fn reach(module: &Module, body: &Body, block: usize) -> Option<Reach> {
                         _ => None,
                     },
                 )?;
-                ReachHook::Loop { entered }
+                (Tripwire::Loop, ReachHook::Loop { entered })
+            } else {
+                (
+                    Tripwire::Assert,
+                    ReachHook::Condition {
+                        condition,
+                        inverted: false,
+                    },
+                )
             }
-        };
+        }
+        _ => return None,
+    };
+    if !sites.contains(definition, kind, anchor) {
+        return None;
+    }
     Some(Reach {
-        symbol: reach_symbol(definition, anchor.start),
+        symbol: reach_symbol(definition, kind, anchor.start, anchor.end),
         hook,
     })
 }

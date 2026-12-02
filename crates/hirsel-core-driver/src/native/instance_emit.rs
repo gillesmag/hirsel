@@ -41,7 +41,7 @@ impl CheckProduct {
             object_key,
             instance,
             &mut glue,
-            self.reach(options),
+            self.reach(options)?,
         )
         .map_err(|message| NativeStop::Emit {
             definition: instance.definition.clone(),

@@ -21,8 +21,23 @@ fn reach_hooks_name_the_sites_the_inventory_numbers() {
 }
 
 fn never(n: u64) -> u64 {
-    assert(n == 5u64)
+    option.unwrap(Some(n))
+}
+
+fn check_fail(n: u64) -> u64 {
+    if n > 3u64 { fail("big") }
     n
+}
+
+fn chosen(n: u64) -> u64 {
+    match n {
+        0u64 => fail("zero"),
+        _ => n,
+    }
+}
+
+fn bare() {
+    fail("unconditional")
 }
 
 fn guarded(n: u64) -> bool {
@@ -53,10 +68,24 @@ fn refused() -> bool {
     }
 }
 
+fn observed() -> bool {
+    let input: Result[u64, ()] = Ok(7u64)
+    let value = result.unwrap(input)
+    let big = match isolate(fn() -> u64 { check_fail(9u64) }) {
+        Ok(Error(_)) => true,
+        _ => false,
+    }
+    let zero = match isolate(fn() -> u64 { chosen(0u64) }) {
+        Ok(Error(_)) => true,
+        _ => false,
+    }
+    value == 7u64 && check_fail(1u64) == 1u64 && chosen(1u64) == 1u64 && big && zero
+}
+
 pub fn main() -> Result[(), Exit] {
     through(3u64)
     let ran = laps(9u64, 2u64) + laps(1u64, 9u64)
-    if checked(3u64) == 3u64 && guarded(3u64) && ran == 3u64 && refused() { Ok(()) } else { Error(Exit(status: 1)) }
+    if checked(3u64) == 3u64 && guarded(3u64) && ran == 3u64 && refused() && observed() { Ok(()) } else { Error(Exit(status: 1)) }
 }
 "#;
     // The inventory in dense index order: definitions by path, each one's
@@ -64,6 +93,12 @@ pub fn main() -> Result[(), Exit] {
     // `through` calls `assert` through a value, which is not a site. The last
     // column says whether the program's code can evaluate the site.
     let rows = [
+        (
+            "check_fail",
+            "n > 3u64",
+            "app@1/main/check_fail#fail1",
+            true,
+        ),
         (
             "checked",
             "assert(n < 1000u64)",
@@ -76,6 +111,7 @@ pub fn main() -> Result[(), Exit] {
             "app@1/main/checked#assert2",
             true,
         ),
+        ("chosen", "0u64", "app@1/main/chosen#fail1", true),
         (
             "guarded",
             "assert(n == 99u64)",
@@ -85,17 +121,37 @@ pub fn main() -> Result[(), Exit] {
         ("laps", "limit 4u64", "app@1/main/laps#loop1", true),
         (
             "never",
-            "assert(n == 5u64)",
-            "app@1/main/never#assert1",
+            "option.unwrap(Some(n))",
+            "app@1/main/never#unwrap1",
             false,
         ),
+        (
+            "observed",
+            "result.unwrap(input)",
+            "app@1/main/observed#unwrap1",
+            true,
+        ),
     ];
-    let symbol = |function: &str, call: &str| {
+    let symbol = |function: &str, call: &str, key: &str| {
         let item = REACH_SOURCE.find(&format!("fn {function}(")).unwrap();
-        let start = REACH_SOURCE.find(call).unwrap() - item;
+        let start = REACH_SOURCE[item..].find(call).unwrap();
+        let kind = match key
+            .rsplit_once('#')
+            .unwrap()
+            .1
+            .trim_end_matches(char::is_numeric)
+        {
+            "assert" => hirsel_core_ir::law::Tripwire::Assert,
+            "unwrap" => hirsel_core_ir::law::Tripwire::Unwrap,
+            "fail" => hirsel_core_ir::law::Tripwire::Fail,
+            "loop" => hirsel_core_ir::law::Tripwire::Loop,
+            kind => panic!("unexpected tripwire kind {kind}"),
+        };
         hirsel_core_ir::law::reach_symbol(
             &DefPath::from_full(&format!("app@1/main/{function}")).unwrap(),
+            kind,
             start as u32,
+            (start + call.len()) as u32,
         )
     };
     let reach_name = |name: &str| {
@@ -112,13 +168,24 @@ pub fn main() -> Result[(), Exit] {
             )
             .unwrap();
         assert!(product.accepted(), "{:?}", product.diagnostics);
+        let inventory = product.tripwires().unwrap();
+        let core_symbols: BTreeSet<_> = inventory
+            .sites()
+            .zip(inventory.symbols())
+            .filter(|((definition, _), _)| definition.package_is("core", "1"))
+            .map(|(_, symbol)| symbol)
+            .collect();
         assert_eq!(
-            product.tripwires.keys().collect::<Vec<_>>(),
+            inventory
+                .keys()
+                .filter(|key| key.starts_with("app@1/"))
+                .collect::<Vec<_>>(),
             rows.map(|(_, _, key, _)| key),
             "the inventory"
         );
         let options = NativeOptions {
             recording: true,
+            standalone: true,
             runtime: env_record_runtime(),
             ..native_options(backend, dir.path())
         };
@@ -133,14 +200,15 @@ pub fn main() -> Result[(), Exit] {
             hooks.extend(
                 file.symbols()
                     .filter(|symbol| symbol.is_undefined())
-                    .filter_map(|symbol| reach_name(symbol.name().unwrap())),
+                    .filter_map(|symbol| reach_name(symbol.name().unwrap()))
+                    .filter(|symbol| !core_symbols.contains(symbol)),
             );
         }
         assert_eq!(
             hooks,
             rows.iter()
                 .filter(|row| row.3)
-                .map(|(function, call, ..)| symbol(function, call))
+                .map(|(function, call, key, _)| symbol(function, call, key))
                 .collect(),
             "{backend:?}: the hooks"
         );
@@ -153,6 +221,9 @@ pub fn main() -> Result[(), Exit] {
             .filter(|symbol| symbol.is_definition())
             .filter_map(|symbol| {
                 let name = reach_name(symbol.name().unwrap())?;
+                if core_symbols.contains(&name) {
+                    return None;
+                }
                 let word = file
                     .sections()
                     .find_map(|section| section.data_range(symbol.address(), 8).ok().flatten())
@@ -165,7 +236,10 @@ pub fn main() -> Result[(), Exit] {
             rows.iter()
                 .enumerate()
                 .filter(|(_, row)| row.3)
-                .map(|(index, (function, call, ..))| (symbol(function, call), index as u64))
+                .map(|(index, (function, call, key, _))| (
+                    symbol(function, call, key),
+                    index as u64
+                ))
                 .collect(),
             "{backend:?}: the linked indexes"
         );
@@ -178,12 +252,17 @@ pub fn main() -> Result[(), Exit] {
         assert_eq!(status.code(), Some(0), "{backend:?}");
         // Three runs entered `laps`; the refused fifth entry is its high-water.
         let observed = std::fs::read_to_string(dir.path().join("laws")).unwrap();
-        assert!(
-            observed
-                .lines()
-                .any(|line| line == "reach\tapp@1/main/laps#loop1\t3\t5"),
-            "{backend:?}: {observed}"
-        );
+        for expected in [
+            "reach\tapp@1/main/laps#loop1\t3\t5",
+            "reach\tapp@1/main/check_fail#fail1\t2\t1",
+            "reach\tapp@1/main/chosen#fail1\t2\t1",
+            "reach\tapp@1/main/observed#unwrap1\t1\t0",
+        ] {
+            assert!(
+                observed.lines().any(|line| line == expected),
+                "{backend:?}: {observed}"
+            );
+        }
     }
 }
 

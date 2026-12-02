@@ -16,13 +16,14 @@ impl Program<'_> {
     /// and `assert` named as a function value is not a call of it. A loop site
     /// is the `limit` bound of a limited `loop` or `while` (LANG-16), the node
     /// lowering anchors the loop's entry test at; `forever` is not one.
-    pub fn tripwire_sites(&self, f: usize) -> Vec<TripwireSite> {
+    fn tripwire_sites(&self, f: usize) -> (Vec<TripwireSite>, Vec<(u32, u32)>) {
         let function = &self.fns[f];
         let Some(body) = function.body else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let tree = self.item(function.at).tree;
         let mut sites = Vec::new();
+        let mut fails = Vec::new();
         let mut pending = vec![body];
         while let Some(node) = pending.pop() {
             let children = tree.children(node);
@@ -54,26 +55,45 @@ impl Program<'_> {
             let Target::Definition(id) = resolved.target else {
                 continue;
             };
-            if let Some(Def::Fn(callee)) = self.by_definition[id.0 as usize]
-                && self.fns[callee as usize].path.is_core("core.assert")
-            {
-                let span = tree.node(node).origin.span;
-                sites.push(TripwireSite {
-                    kind: Tripwire::Assert,
-                    start: span.start,
-                    end: span.end,
-                });
-            }
+            let Some(Def::Fn(callee)) = self.by_definition[id.0 as usize] else {
+                continue;
+            };
+            let path = &self.fns[callee as usize].path;
+            let span = tree.node(node).origin.span;
+            let kind = if path.is_core("core.assert") {
+                Tripwire::Assert
+            } else if path.is_core("option.unwrap") || path.is_core("result.unwrap") {
+                Tripwire::Unwrap
+            } else {
+                if path.is_core("core.fail") {
+                    fails.push((span.start, span.end));
+                }
+                continue;
+            };
+            sites.push(TripwireSite {
+                kind,
+                start: span.start,
+                end: span.end,
+            });
         }
         sites.sort_by_key(|site| site.start);
-        sites
+        (sites, fails)
     }
 
-    /// The tripwires of every function this program defines, lowered or not.
-    pub fn tripwires(&self) -> Tripwires {
+    /// Direct tripwire sites in every checked function, and the explicit
+    /// `fail` calls that a source decision may guard.
+    pub fn tripwires(
+        &self,
+        mut fail_calls: impl FnMut(&hirsel_core_ids::DefPath, Vec<(u32, u32)>),
+    ) -> Tripwires {
         let mut all = Tripwires::default();
         for f in self.fns.base_len()..self.fns.len() {
-            all.define(self.fns[f].path.clone(), self.tripwire_sites(f));
+            let (sites, calls) = self.tripwire_sites(f);
+            let path = &self.fns[f].path;
+            all.define(path.clone(), sites);
+            if !calls.is_empty() {
+                fail_calls(path, calls);
+            }
         }
         all
     }
