@@ -180,10 +180,11 @@ pub type Replayed = Reproduced(Failure) | NoLongerFails
 pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed
 ```
 
-`replay` follows the tape from its initial state, evaluating the edge predicates and
-each state's enabled list as `explore` does. It stops at the first failure on the path
-and returns it. If an index is not below its list's length, or the tape ends early,
-`replay` raises `model: config: token does not fit this model at step I`.
+`replay` follows the tape from its initial state regardless of `b.depth`. It evaluates
+the edge predicates and each state's enabled list as `explore` does, returns the first
+failure on the path, and judges the final state if it reaches the end. If an index is
+not below its list's length, or the tape ends early, `replay` raises
+`model: config: token does not fit this model at step I`.
 
 The report is one line. The token comes first and is never cut:
 

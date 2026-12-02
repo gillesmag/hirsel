@@ -337,12 +337,36 @@ fn replay_repaired() -> bool {
 
 // expect: run replay_stuck() = true
 fn replay_stuck() -> bool {
-    let Reproduced(f) = model.replay(network(fn(s: Network) -> bool {
+    let Reproduced(network_stuck) = model.replay(network(fn(s: Network) -> bool {
         false
     }), model_bounds(), "AQAFAAAAAAA=") else {
         return false
     }
-    model.kind(f) == Stuck && model.depth(f) == 4
+    if model.kind(network_stuck) != Stuck || model.depth(network_stuck) != 4 {
+        return false
+    }
+    let mut m = counter(false)
+    m.actions = fn(state: u64, mut out: List[CounterAction]) {
+        if state < 3 {
+            list.push(mut out, Inc)
+        }
+    }
+    m.step = fn(state: u64, action: CounterAction) -> u64 {
+        state + 1
+    }
+    let mut b = model_bounds()
+    b.depth = 4
+    let Failed(original) = model.explore(m, b) else {
+        return false
+    }
+    if model.kind(original) != Stuck || model.depth(original) != 3 {
+        return false
+    }
+    b.depth = 3
+    let Reproduced(f) = model.replay(m, b, failure_token(original)) else {
+        return false
+    }
+    model.kind(f) == Stuck && model.depth(f) == 3
 }
 
 // expect: run replay_malformed() = true

@@ -595,9 +595,6 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
         }
     }
     let tip = list.len(links) - 1
-    if tip >= b.depth {
-        return NoLongerFails
-    }
     let gathered = with_replay_state(m.init[initial], current, scoped fn(state: S) -> Result[List[
         A], HandlerError] {
         enabled(m, b, state)
