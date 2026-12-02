@@ -640,8 +640,8 @@ def multicore_peer_pairs(args, siblings, env, report):
 
         hirsel = command("Hirsel")
         log = bins / f"hirsel-{name}.log"
-        built = next((json.loads(line)["result"] or {} for line in log.read_text().splitlines()
-                      if line.startswith("{")), {})
+        built = build.build_result(next((line for line in log.read_text().splitlines()
+                                        if line.startswith("{")), ""), log.read_text())
         native = built.get("native") or {}
         if not (built.get("accepted") and native.get("linked")
                 and Path(native["executable"]).resolve() == Path(hirsel["argv"][0]).resolve()):

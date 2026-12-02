@@ -77,8 +77,31 @@ def native_provenance(command, manifest, *, cwd=None):
     }
 
 
-def hirsel_build_evidence(path, check, manifest, image, cwd):
-    report = json.loads(path.read_text())["result"]
+def build_result(stdout, stderr=b""):
+    """The `result` of a `hirsel build --json` v1 document (docs/spec/cli.md,
+    "Building packages"). No document, or a null `result` (a request the CLI
+    could not make), refuses with the CLI's error and the tail of its stderr."""
+    tail = (stderr.decode(errors="replace") if isinstance(stderr, bytes) else stderr).strip()[-4000:]
+    stderr_note = f"\nstderr:\n{tail}" if tail else ""
+    try:
+        document = json.loads(stdout)
+    except ValueError as error:
+        raise ValueError(f"hirsel wrote no JSON document ({error}){stderr_note}") from None
+    if not isinstance(document, dict) or document.get("result") is None:
+        error = document.get("error") if isinstance(document, dict) else None
+        reason = f"{error.get('code')}: {error.get('detail')}" if isinstance(error, dict) else "no error"
+        raise ValueError(f"hirsel build made no result ({reason}){stderr_note}")
+    return document["result"]
+
+
+def build_result_file(path, stderr=None):
+    """`build_result` of the stdout a measured run saved beside its `stderr`."""
+    stderr = path.with_name("stderr") if stderr is None else stderr
+    return build_result(path.read_bytes(), stderr.read_bytes() if stderr.is_file() else b"")
+
+
+def hirsel_build_evidence(path, check, manifest, image, cwd, *, stderr=None):
+    report = build_result_file(path, stderr)
     ok = (report["accepted"] is True and report["stopped"] is None
           and not any(report[key] for key in ("diagnostics", "incomplete", "resources")))
     if check:
@@ -138,8 +161,8 @@ def native_objects(package_store):
     return objects
 
 
-def write_native_report(binary, stdout, provenance, *, path=None):
-    report = json.loads(stdout)["result"]
+def write_native_report(binary, stdout, provenance, *, path=None, stderr=b""):
+    report = build_result(stdout, stderr)
     report["measurement"] = provenance | {"image_sha256": sha256(binary)}
     target = path if path is not None else binary.with_name(f"{binary.name}-build.json")
     target.write_text(json.dumps(report) + "\n")
@@ -157,8 +180,8 @@ def whole_std_image(out, inputs, artifacts, env):
     )
     report = out / "release-std-build.json"
     report.write_bytes(result.stdout)
+    built = build_result(result.stdout)
     result.check_returncode()
-    built = json.loads(result.stdout)["result"]
     if built["accepted"] is not True or not built["image"]:
         raise ValueError(f"whole std image was not produced: {report}")
     return image

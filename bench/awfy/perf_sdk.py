@@ -119,7 +119,7 @@ def measure_phase(mode, sdk, kit, clang, raw):
     end = utc()
     if counters["status"] != "ok":
         raise ValueError(counters["status"])
-    work = build.hirsel_build_evidence(build_report, False, None, image, consumer)
+    work = build.hirsel_build_evidence(build_report, False, None, image, consumer, stderr=target / "stderr")
     sdk_package.verify_client(consumer)
     emitted = (generated / "manifest.json").read_bytes()
     cap = ROOT / "tools/capped"

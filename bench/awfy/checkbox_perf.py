@@ -16,6 +16,7 @@ from checkbox_server import CAP, ROOT, private_server
 
 sys.path.insert(0, str(ROOT / "core/tools"))
 from bench_cpus import sibling_cpus, smt_activity
+import build
 from measurement_artifacts import SHIPPING, check, sha256
 sys.path.insert(0, str(ROOT / "tools"))
 from perf_sr import SESSIONS, utc_now
@@ -43,7 +44,7 @@ def prepare(out, artifacts, *, libraries=ROOT / "core"):
              ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang", "--json"]
     with (out / "build.json").open("wb") as log:
         executable = qualify.build(artifacts["compiler"], out, libraries, flags=flags, stdout=log)
-    verdict = json.loads((out / "build.json").read_text())["result"]
+    verdict = build.build_result((out / "build.json").read_bytes())
     if not verdict["accepted"] or not verdict["native"]["linked"] or verdict.get("stopped"):
         raise ValueError("Checkbox shipping image was refused")
     sdk = qualify.generate(artifacts["compiler"], executable, out)

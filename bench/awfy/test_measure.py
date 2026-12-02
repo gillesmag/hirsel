@@ -86,7 +86,7 @@ class WorkloadMatching(unittest.TestCase):
 
             def compile_image(command, **kwargs):
                 Path(command[command.index("-o") + 1]).write_bytes(b"image")
-                return subprocess.CompletedProcess(command, 0, stdout=b"{}")
+                return subprocess.CompletedProcess(command, 0, stdout=json.dumps({"result": {"accepted": True}}).encode())
 
             argv = ["build.py", str(out), "--upstream", str(root),
                     "--artifacts", str(toolchain), "--hirsel-entries", "pool_index",
@@ -589,6 +589,49 @@ class PerfProducerLaw(unittest.TestCase):
                         if shard == "registry":
                             with self.assertRaisesRegex(ValueError, "Kiln reservation"):
                                 check_affinity(request | {"host": {"id": "boat-vm"}}, kit / "raw")
+
+    def test_registry_refuses_a_build_without_a_result_with_the_cli_error(self):
+        # Dispatch 0c5b6279 (i9 #1622): `build --json` printed a v1 document with
+        # a null `result` (docs/spec/cli.md, "Building packages") and the harness
+        # died on report["accepted"]. A missing report is a refused row carrying
+        # the CLI's error and stderr, never a crash or a pass.
+        import perf_registry
+
+        document = {"v": 1, "command": "build", "contract": "execute", "exit": 2, "result": None,
+                    "error": {"code": "InvalidInput", "detail": "entry grant Net is not admitted"}}
+
+        def run(command, target, **_):
+            target.mkdir(parents=True)
+            (target / "stdout").write_text(json.dumps(document) + "\n")
+            (target / "stderr").write_text("hirsel: grant refused before building\n")
+            return {"status": "exit:2"}
+
+        class Producer:
+            def __init__(self):
+                self.rows = []
+
+            def sample(self, key, engine, pins, start, end, path, values, reason=None):
+                self.rows.append((key, path, values, reason))
+
+        with tempfile.TemporaryDirectory() as temp:
+            toolchain = Path(temp) / "toolchain"
+            toolchain.mkdir()
+            (toolchain / "hirsel").write_bytes(b"fixture")
+            raw = Path(temp) / "raw"
+            raw.mkdir()
+            producer = Producer()
+            with (patch("perf_registry.os.sched_getaffinity", return_value={4, 6, 12, 14}),
+                  patch("perf_registry.sibling_cpus", return_value=[]),
+                  patch("perf_registry.sample", side_effect=run)):
+                perf_registry.registry_suite(producer, raw, lambda engine: {}, toolchain)
+            self.assertEqual([row[0] for row in producer.rows],
+                             ["compile/registry/dev/cold", "compile/registry/release/cold"])
+            for key, path, values, reason in producer.rows:
+                self.assertIsNone(values)
+                self.assertIn("InvalidInput: entry grant Net is not admitted", reason)
+                self.assertIn("grant refused before building", reason)
+                self.assertTrue(path.endswith("/cold/refusal.txt"))
+                self.assertEqual((raw / path.removeprefix("raw/")).read_text(), reason + "\n")
 
     def test_structures_rejects_repeat_checksum_and_preserves_the_metric_boundary(self):
         from perf_language import structures_metrics
