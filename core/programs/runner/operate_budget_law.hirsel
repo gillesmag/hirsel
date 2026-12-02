@@ -547,9 +547,12 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
         b"operator.Settings(store_template: Some(Settings(checkpoint_bytes: Some(1048576), journal_limit: Some(2000000))), stores: Some([(\"orders\", Settings(journal_limit: Some(1376336)))]))"
     let mut input_limits = recovery_settings_limits()
     input_limits.collection = 32
-    cfg.sizes = match operator.read_store(data, input_limits, "orders") {
+    cfg.sizes = match operator.read_store(data, input_limits, "orders", Directory) {
         Ok(take selected) => take selected,
-        Error(RequiredOwner(key: take field, ..)) => fail(take field),
+        Error(StoreSetting(detail, ..)) => match detail {
+            InstanceRequired(key, ..) => fail(clone(key)),
+            InvalidSetting(key, ..) => fail(clone(key)),
+        },
         Error(StoreData(report)) => {
             let mut text = string.new()
             std.data.push_report(mut text, report)

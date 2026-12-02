@@ -277,12 +277,14 @@ pub fn read(input: Bytes, limits: std.data.Limits, document: String, place: Stri
     resolve(settings, document, place, declared_places, now_ns)
 }
 
-pub type StoreRefusal = StoreData(std.data.Report) | RequiredOwner(binding: String, key: String)
+pub type StoreRefusal =
+    StoreData(std.data.Report)
+    | StoreSetting(binding: String, detail: store.SettingRefusal)
 
-/// Select the Store by its deployment binding before its opener binds the
-/// share, the recorded genesis settings and its authority.
-pub fn read_store(input: Bytes, limits: std.data.Limits, binding: String) -> Result[store.Settings,
-    StoreRefusal] {
+/// Validate the settings selected for this binding and Store kind. The opener
+/// still binds the share, the recorded genesis settings and its authority.
+pub fn read_store(input: Bytes, limits: std.data.Limits, binding: String, kind: store.Kind) ->
+    Result[store.Settings, StoreRefusal] {
     let witness: std.data.Witness[Settings] = std.data.witness("operator")
     let document = std.data.decode(witness, input, limits) ?=> StoreData
     let empty = store.default_settings()
@@ -297,8 +299,8 @@ pub fn read_store(input: Bytes, limits: std.data.Limits, binding: String) -> Res
         },
         None => empty,
     }
-    let selected_store = store.overlay_settings(instance, template) ?=> |take field| RequiredOwner(
-        binding: clone(binding), key: take field)
+    let selected_store = store.overlay_settings(kind, instance,
+        template) ?=> |take detail| StoreSetting(binding: clone(binding), detail: take detail)
     Ok(take selected_store)
 }
 

@@ -561,8 +561,8 @@ fn store_setting_refusals() -> Result[(), ()] {
         (b"store.Settings(archive: Some(ArchiveSettings(op_ms: Some(1))))", "store.archive.op_ms"),
     ] {
         let template = result.unwrap(read_settings(source, budget))
-        match overlay_settings(default_settings(), template) {
-            Error(field) if field == key => (),
+        match overlay_settings(Directory, default_settings(), template) {
+            Error(InstanceRequired(key: field, source: Template)) if field == key => (),
             _ => fail("template supplied an owner-only archive field"),
         }
     }
@@ -572,7 +572,7 @@ fn store_setting_refusals() -> Result[(), ()] {
     let template = result.unwrap(read_settings(
         b"store.Settings(archive: Some(ArchiveSettings(tick_ms: Some(7), hold_bytes: Some(8))), snapshot: Some(SnapshotSettings(lease_ms: Some(9))))",
         budget))
-    let overlaid = result.unwrap(overlay_settings(instance, template))
+    let overlaid = result.unwrap(overlay_settings(bucket_kind, instance, template))
     let resolved = option.unwrap(result.unwrap(granted_archive(overlaid.archive, Some(3))))
     let lifetime = snapshot_fields(overlaid.snapshot)
     if resolved.tick_ms != 5 || resolved.op_ms != 4 || resolved.hold_bytes != Some(8u64) ||
@@ -582,6 +582,36 @@ fn store_setting_refusals() -> Result[(), ()] {
     match granted_archive(overlaid.archive, Some(2)) {
         Error(Missing(key)) if key == "store.archive.binding" => (),
         _ => fail("archive binding accepted another sink's grant"),
+    }
+    let bad_maintenance = result.unwrap(read_settings(
+        b"store.Settings(resident_limit: Some(1048575))", budget))
+    let good_maintenance = result.unwrap(read_settings(
+        b"store.Settings(resident_limit: Some(4194304))", budget))
+    match overlay_settings(Memory, bad_maintenance, good_maintenance) {
+        Error(InvalidSetting(key, source: Instance)) if key == "store.resident_limit" => (),
+        _ => fail("an invalid Store instance value did not name its source"),
+    }
+    match overlay_settings(Memory, default_settings(), bad_maintenance) {
+        Error(InvalidSetting(key, source: Template)) if key == "store.resident_limit" => (),
+        _ => fail("an invalid Store template value did not name its source"),
+    }
+    let bad = result.unwrap(read_settings(
+        b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(0))))", budget))
+    let good = result.unwrap(read_settings(
+        b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(65536))))", budget))
+    let sibling = result.unwrap(read_settings(
+        b"store.Settings(journal: Some(JournalSettings(small_groups: Some(64))))", budget))
+    match overlay_settings(Directory, bad, good) {
+        Error(InvalidSetting(key, source: Instance)) if key == "store.journal.bulk_bytes" => (),
+        _ => fail("an invalid instance journal field did not name its source"),
+    }
+    match overlay_settings(Directory, sibling, bad) {
+        Error(InvalidSetting(key, source: Template)) if key == "store.journal.bulk_bytes" => (),
+        _ => fail("an invalid template journal field did not name its source"),
+    }
+    let overridden = result.unwrap(overlay_settings(Directory, good, bad))
+    if journal_fields(overridden.journal).bulk_bytes != Some(65536u64) {
+        fail("an overridden Store template value blocked a valid instance value")
     }
     let cases: Inline[(Kind, Bytes), 24] =[
         (directory_kind,

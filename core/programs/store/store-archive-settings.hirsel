@@ -5,15 +5,16 @@ fn snapshot_fields(input: Option[SnapshotSettings]) -> SnapshotSettings {
     }
 }
 
-fn overlay_snapshot(instance: Option[SnapshotSettings], template: Option[SnapshotSettings]) ->
-    Option[SnapshotSettings] {
+fn overlay_snapshot(mut sources: Map[String, SettingSource], instance: Option[SnapshotSettings],
+    template: Option[SnapshotSettings]) -> Option[SnapshotSettings] {
     if let (None, None) = (instance, template) {
         return None
     }
     let own = snapshot_fields(instance)
     let base = snapshot_fields(template)
-    Some(SnapshotSettings(lease_ms: overlay_field(own.lease_ms, base.lease_ms),
-        lease_generations: overlay_field(own.lease_generations, base.lease_generations)))
+    Some(SnapshotSettings(lease_ms: overlay_field(mut sources, "store.snapshot.lease_ms",
+        own.lease_ms, base.lease_ms), lease_generations: overlay_field(mut sources,
+        "store.snapshot.lease_generations", own.lease_generations, base.lease_generations)))
 }
 
 fn archive_fields(input: Option[ArchiveSettings]) -> ArchiveSettings {
@@ -24,23 +25,22 @@ fn archive_fields(input: Option[ArchiveSettings]) -> ArchiveSettings {
     }
 }
 
-fn overlay_archive(instance: Option[ArchiveSettings], template: Option[ArchiveSettings]) -> Result[
-    Option[ArchiveSettings], String] {
-    if let None = template {
-        return Ok(instance)
+fn overlay_archive(mut sources: Map[String, SettingSource], instance: Option[ArchiveSettings],
+    template: Option[ArchiveSettings]) -> Result[Option[ArchiveSettings], SettingRefusal] {
+    if let (None, None) = (instance, template) {
+        return Ok(None)
     }
     let base = archive_fields(template)
-    if base.binding != None {
-        return Error("store.archive.binding")
-    }
-    if base.op_ms != None {
-        return Error("store.archive.op_ms")
-    }
     let own = archive_fields(instance)
-    Ok(Some(ArchiveSettings(probe_deadline_ns: overlay_field(own.probe_deadline_ns,
-        base.probe_deadline_ns), binding: own.binding, op_ms: own.op_ms, tick_ms: overlay_field(
-        own.tick_ms, base.tick_ms), hold_bytes: overlay_field(own.hold_bytes, base.hold_bytes),
-        task_bytes: overlay_field(own.task_bytes, base.task_bytes))))
+    let archive_binding = owner_field(mut sources, "store.archive.binding", own.binding,
+        base.binding)?
+    let op_ms = owner_field(mut sources, "store.archive.op_ms", own.op_ms, base.op_ms)?
+    Ok(Some(ArchiveSettings(probe_deadline_ns: overlay_field(mut sources,
+        "store.archive.probe_deadline_ns", own.probe_deadline_ns, base.probe_deadline_ns),
+        binding: archive_binding, op_ms: op_ms, tick_ms: overlay_field(mut sources,
+        "store.archive.tick_ms", own.tick_ms, base.tick_ms), hold_bytes: overlay_field(mut sources,
+        "store.archive.hold_bytes", own.hold_bytes, base.hold_bytes), task_bytes: overlay_field(
+        mut sources, "store.archive.task_bytes", own.task_bytes, base.task_bytes))))
 }
 
 type ArchivePolicy: send {

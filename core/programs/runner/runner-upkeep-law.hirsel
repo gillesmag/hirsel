@@ -212,8 +212,9 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
         "store.scrub.max_rate_bps"), (
         b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(slice_bytes: Some(1))))))",
         "store.scrub.slice_bytes")] {
-        match operator.read_store(template, store_limits, "orders") {
-            Error(RequiredOwner(binding, key: field)) if binding == "orders" && field == key => (),
+        match operator.read_store(template, store_limits, "orders", Directory) {
+            Error(StoreSetting(binding, detail: InstanceRequired(key: field,
+                source: Template))) if binding == "orders" && field == key => (),
             Error(StoreData(report)) => {
                 let mut text = string.new()
                 std.data.push_report(mut text, report)

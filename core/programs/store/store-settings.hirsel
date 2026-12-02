@@ -502,19 +502,46 @@ fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
     None
 }
 
-fn overlay_field[T: plain](instance: Option[T], template: Option[T]) -> Option[T] {
-    match instance {
-        Some(value) => Some(value),
-        None => template
+/// `Unassigned` means neither configuration supplied the refused key.
+pub type SettingSource = Instance | Template | Unassigned
+
+pub type SettingRefusal =
+    InstanceRequired(key: String, source: SettingSource)
+    | InvalidSetting(key: String, source: SettingSource)
+
+fn overlay_field[T: plain](mut sources: Map[String, SettingSource], key: String, instance: Option[
+    T], template: Option[T]) -> Option[T] {
+    let source = if let Some(_) = instance {
+        Instance
+    } else {
+        Template
     }
+    let selected = match instance {
+        Some(value) => Some(value),
+        None => template,
+    }
+    if let Some(_) = selected {
+        map.insert(mut sources, clone(key), source)
+    }
+    selected
 }
 
-fn overlay_repair(instance: Option[ScrubRepairSettings], template: Option[ScrubRepairSettings]) ->
-    Option[ScrubRepairSettings] {
+fn owner_field[T: plain](mut sources: Map[String, SettingSource], key: String, instance: Option[T],
+    template: Option[T]) -> Result[Option[T], SettingRefusal] {
+    if let Some(_) = template {
+        return Error(InstanceRequired(key: clone(key), source: Template))
+    }
+    Ok(overlay_field(mut sources, key, instance, None))
+}
+
+fn overlay_repair(mut sources: Map[String, SettingSource], instance: Option[ScrubRepairSettings],
+    template: Option[ScrubRepairSettings]) -> Option[ScrubRepairSettings] {
     let own = repair_fields(instance)
     let base = repair_fields(template)
-    let merged = ScrubRepairSettings(round_bytes: overlay_field(own.round_bytes, base.round_bytes),
-        round_ops: overlay_field(own.round_ops, base.round_ops), round_ms: overlay_field(
+    let merged = ScrubRepairSettings(round_bytes: overlay_field(mut sources,
+        "store.scrub.repair.round_bytes", own.round_bytes, base.round_bytes),
+        round_ops: overlay_field(mut sources, "store.scrub.repair.round_ops", own.round_ops,
+        base.round_ops), round_ms: overlay_field(mut sources, "store.scrub.repair.round_ms",
         own.round_ms, base.round_ms))
     if merged.round_bytes == None && merged.round_ops == None && merged.round_ms == None {
         None
@@ -525,79 +552,111 @@ fn overlay_repair(instance: Option[ScrubRepairSettings], template: Option[ScrubR
 
 /// Instance fields override only the fields they supply. Omitted genesis
 /// fields stay omitted until the opener has selected the Store.
-pub fn overlay_settings(instance: Settings, template: Settings) -> Result[Settings, String] {
+pub fn overlay_settings(kind: Kind, instance: Settings, template: Settings) -> Result[Settings,
+    SettingRefusal] {
+    let mut sources: Map[String, SettingSource] = map.new()
     let own = scrub_fields(instance.scrub)
     let base = scrub_fields(template.scrub)
-    if base.target_ms != None {
-        return Error("store.scrub.target_ms")
-    }
-    if base.min_rate_bps != None {
-        return Error("store.scrub.min_rate_bps")
-    }
-    if base.max_rate_bps != None {
-        return Error("store.scrub.max_rate_bps")
-    }
-    if base.slice_bytes != None {
-        return Error("store.scrub.slice_bytes")
-    }
-    let scrub = ScrubSettings(target_ms: own.target_ms, min_rate_bps: own.min_rate_bps,
-        max_rate_bps: own.max_rate_bps, slice_bytes: own.slice_bytes, round_history: overlay_field(
-        own.round_history, base.round_history), repair: overlay_repair(own.repair, base.repair))
+    let target_ms = owner_field(mut sources, "store.scrub.target_ms", own.target_ms,
+        base.target_ms)?
+    let min_rate_bps = owner_field(mut sources, "store.scrub.min_rate_bps", own.min_rate_bps,
+        base.min_rate_bps)?
+    let max_rate_bps = owner_field(mut sources, "store.scrub.max_rate_bps", own.max_rate_bps,
+        base.max_rate_bps)?
+    let slice_bytes = owner_field(mut sources, "store.scrub.slice_bytes", own.slice_bytes,
+        base.slice_bytes)?
+    let scrub = ScrubSettings(target_ms, min_rate_bps, max_rate_bps, slice_bytes,
+        round_history: overlay_field(mut sources, "store.scrub.round_history", own.round_history,
+        base.round_history), repair: overlay_repair(mut sources, own.repair, base.repair))
     let j = journal_fields(instance.journal)
     let base_j = journal_fields(template.journal)
-    Ok(Settings(
-        tiered_pager_queue: overlay_field(instance.tiered_pager_queue, template.tiered_pager_queue),
-        transfer: match overlay_field(frame_batch_setting(instance), frame_batch_setting(
-            template)) {
+    let selected = Settings(
+        tiered_pager_queue: overlay_field(mut sources, "store.tiered_pager_queue",
+            instance.tiered_pager_queue, template.tiered_pager_queue),
+        transfer: match overlay_field(mut sources, "store.transfer.frame_batch",
+            frame_batch_setting(instance), frame_batch_setting(template)) {
             Some(n) => Some(TransferSettings(frame_batch: Some(n))),
             None => None,
         },
         journal: match (instance.journal, template.journal) {
             (None, None) => None,
-            _ => Some(JournalSettings(bulk_bytes: overlay_field(j.bulk_bytes, base_j.bulk_bytes),
-                small_groups: overlay_field(j.small_groups, base_j.small_groups),
-                lock_poll_ns: overlay_field(j.lock_poll_ns, base_j.lock_poll_ns))),
+            _ => Some(JournalSettings(bulk_bytes: overlay_field(mut sources,
+                "store.journal.bulk_bytes", j.bulk_bytes, base_j.bulk_bytes),
+                small_groups: overlay_field(mut sources, "store.journal.small_groups",
+                j.small_groups, base_j.small_groups), lock_poll_ns: overlay_field(mut sources,
+                "store.journal.lock_poll_ns", j.lock_poll_ns, base_j.lock_poll_ns))),
         },
         scrub: match (instance.scrub, template.scrub) {
             (None, None) => None,
             _ => Some(scrub),
         },
-        resident_limit: overlay_field(instance.resident_limit, template.resident_limit),
-        journal_limit: overlay_field(instance.journal_limit, template.journal_limit),
-        checkpoint_bytes: overlay_field(instance.checkpoint_bytes, template.checkpoint_bytes),
-        pack_bytes: overlay_field(instance.pack_bytes, template.pack_bytes),
-        group_bytes: overlay_field(instance.group_bytes, template.group_bytes),
-        group_commits: overlay_field(instance.group_commits, template.group_commits),
-        lock_wait_ms: overlay_field(instance.lock_wait_ms, template.lock_wait_ms),
-        cache_bytes: overlay_field(instance.cache_bytes, template.cache_bytes),
-        writer_pin_bytes: overlay_field(instance.writer_pin_bytes, template.writer_pin_bytes),
-        dirty_bytes: overlay_field(instance.dirty_bytes, template.dirty_bytes),
-        pager_task_bytes: overlay_field(instance.pager_task_bytes, template.pager_task_bytes),
-        readers: overlay_field(instance.readers, template.readers),
-        limits: match instance.limits {
-            Some(l) => Some(l),
-            None => template.limits
-        },
-        create: overlay_field(instance.create, template.create),
-        head_directory_bytes: overlay_field(instance.head_directory_bytes,
-            template.head_directory_bytes),
-        free_budget: overlay_field(instance.free_budget, template.free_budget),
-        probe_budget: overlay_field(instance.probe_budget, template.probe_budget),
-        compact_permille: overlay_field(instance.compact_permille, template.compact_permille),
-        claim_ms: overlay_field(instance.claim_ms, template.claim_ms),
-        head_poll_ms: overlay_field(instance.head_poll_ms, template.head_poll_ms),
-        checkpoint_entries: overlay_field(instance.checkpoint_entries, template.checkpoint_entries),
-        retained_checkpoints: overlay_field(instance.retained_checkpoints,
-            template.retained_checkpoints),
-        reader_hold_bytes: overlay_field(instance.reader_hold_bytes, template.reader_hold_bytes),
-        snapshot: overlay_snapshot(instance.snapshot, template.snapshot),
-        archive: overlay_archive(instance.archive, template.archive)?,
-        stream_retention_ms: overlay_field(instance.stream_retention_ms,
-            template.stream_retention_ms),
-        streams_per_caller_max: overlay_field(instance.streams_per_caller_max,
-            template.streams_per_caller_max),
-        streams_max: overlay_field(instance.streams_max, template.streams_max),
-    ))
+        resident_limit: overlay_field(mut sources, "store.resident_limit", instance.resident_limit,
+            template.resident_limit),
+        journal_limit: overlay_field(mut sources, "store.journal_limit", instance.journal_limit,
+            template.journal_limit),
+        checkpoint_bytes: overlay_field(mut sources, "store.checkpoint_bytes",
+            instance.checkpoint_bytes, template.checkpoint_bytes),
+        pack_bytes: overlay_field(mut sources, "store.pack_bytes", instance.pack_bytes,
+            template.pack_bytes),
+        group_bytes: overlay_field(mut sources, "store.group_bytes", instance.group_bytes,
+            template.group_bytes),
+        group_commits: overlay_field(mut sources, "store.group_commits", instance.group_commits,
+            template.group_commits),
+        lock_wait_ms: overlay_field(mut sources, "store.lock_wait_ms", instance.lock_wait_ms,
+            template.lock_wait_ms),
+        cache_bytes: overlay_field(mut sources, "store.cache_bytes", instance.cache_bytes,
+            template.cache_bytes),
+        writer_pin_bytes: overlay_field(mut sources, "store.writer_pin_bytes",
+            instance.writer_pin_bytes, template.writer_pin_bytes),
+        dirty_bytes: overlay_field(mut sources, "store.dirty_bytes", instance.dirty_bytes,
+            template.dirty_bytes),
+        pager_task_bytes: overlay_field(mut sources, "store.pager_task_bytes",
+            instance.pager_task_bytes, template.pager_task_bytes),
+        readers: overlay_field(mut sources, "store.readers", instance.readers, template.readers),
+        limits: overlay_field(mut sources, "store.limits", instance.limits, template.limits),
+        create: overlay_field(mut sources, "store.create", instance.create, template.create),
+        head_directory_bytes: overlay_field(mut sources, "store.head_directory_bytes",
+            instance.head_directory_bytes, template.head_directory_bytes),
+        free_budget: overlay_field(mut sources, "store.free_budget", instance.free_budget,
+            template.free_budget),
+        probe_budget: overlay_field(mut sources, "store.probe_budget", instance.probe_budget,
+            template.probe_budget),
+        compact_permille: overlay_field(mut sources, "store.compact_permille",
+            instance.compact_permille, template.compact_permille),
+        claim_ms: overlay_field(mut sources, "store.claim_ms", instance.claim_ms,
+            template.claim_ms),
+        head_poll_ms: overlay_field(mut sources, "store.head_poll_ms", instance.head_poll_ms,
+            template.head_poll_ms),
+        checkpoint_entries: overlay_field(mut sources, "store.checkpoint_entries",
+            instance.checkpoint_entries, template.checkpoint_entries),
+        retained_checkpoints: overlay_field(mut sources, "store.retained_checkpoints",
+            instance.retained_checkpoints, template.retained_checkpoints),
+        reader_hold_bytes: overlay_field(mut sources, "store.reader_hold_bytes",
+            instance.reader_hold_bytes, template.reader_hold_bytes),
+        snapshot: overlay_snapshot(mut sources, instance.snapshot, template.snapshot),
+        archive: overlay_archive(mut sources, instance.archive, template.archive)?,
+        stream_retention_ms: overlay_field(mut sources, "store.stream_retention_ms",
+            instance.stream_retention_ms, template.stream_retention_ms),
+        streams_per_caller_max: overlay_field(mut sources, "store.streams_per_caller_max",
+            instance.streams_per_caller_max, template.streams_per_caller_max),
+        streams_max: overlay_field(mut sources, "store.streams_max", instance.streams_max,
+            template.streams_max),
+    )
+    if let Some(take key) = invalid_store_setting(kind, selected) {
+        // An explicit StoreLimits value supplies all three of its fields.
+        let source_key = if key == "store.limits.frame" || key == "store.limits.value" || key ==
+            "store.limits.meta" {
+            "store.limits"
+        } else {
+            clone(key)
+        }
+        let source = match map.get(sources, source_key) {
+            Some(source) => clone(source),
+            None => Unassigned,
+        }
+        return Error(InvalidSetting(key: take key, source: source))
+    }
+    Ok(take selected)
 }
 
 fn genesis_stream_limit(o: OpenPlan) -> u64 {
