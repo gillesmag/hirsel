@@ -273,6 +273,18 @@ pkg_v1.Package(
             Dir("."),
         ],
         runs: [
+            ("runner@1/runner/test_wire_session", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Tasks,
+                    Telemetry,
+                    Stdout,
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
             ("runner@1/runner_calls/test_fixture_granted", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_frame_argument_decodes_once", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_subscription_drops_expired_row", TestRun(root_limit: Some(1342177280))),

@@ -49,7 +49,7 @@ type WireState: send {
     hello_want: Option[WindowWant],
     call_credits: Deque[CreditParts],
     active_credit: Option[CreditParts],
-    announced: Option[CreditUpdate],
+    announced: Option[Arc[CreditUpdate]],
     head: Option[HeadLease],
     plan_call: bool,
     timers: Map[u64, WindowDeadline],
@@ -64,7 +64,7 @@ type WireState: send {
     check: Option[u64],
     sending_done: List[Done],
     sending_local: List[LocalDone],
-    join: Option[PubIn],
+    join: Option[Box[Join]],
     sending_complete: bool,
     posts: List[HeadIn],
     batching: bool,
@@ -262,6 +262,13 @@ type Handshake: send =
     | Flushing(caller: Caller, entries: List[(Bytes, Known)])
     | Open(caller: Caller, entries: List[(Bytes, Known)])
 
+type WireServiceConfig {
+    frame_max: u64,
+    max_subs: u64,
+    budget: u64,
+    quota_fixed: u64
+}
+
 pub opaque type WireSession[G: send]: send {
     room_link: Option[RoomLink],
     anonymous: Caller,
@@ -270,7 +277,7 @@ pub opaque type WireSession[G: send]: send {
     head: WireHead,
     clock: Clock,
     tasks: Tasks,
-    config: WireConfig,
+    config: WireServiceConfig,
     target: String,
     digest: Arc[Bytes],
     n_place: u64,
@@ -339,7 +346,7 @@ fn wire_plan_local[G: send, H: shareable + inert + send](s: WireSession[G], r: R
         return Ok(LocalRefusal(id, Refused(Deadline)))
     }
     if let Some(check) = argument_check(r, key) {
-        if let Some(take refusal) = validate_argument(check, arg, s.config.socket.max_frame) {
+        if let Some(take refusal) = validate_argument(check, arg, s.config.frame_max) {
             return Ok(LocalRefusal(id, Refused(take refusal)))
         }
     }
@@ -387,7 +394,9 @@ fn wire_service_with_head[G: send](random: Random, take session_wire: Option[Bin
     let retirement = wire_retirement(head, anonymous)
     let context: WireSession[G] = WireSession(room_link: None, anonymous: take anonymous,
         wire: take session_wire, grants: take grants, head: take head, clock: clock, tasks: tasks,
-        config: clone(config), target: take target, digest: take digest, n_place: 0u64,
+        config: WireServiceConfig(frame_max: config.socket.max_frame, max_subs: config.max_subs,
+        budget: config.budget, quota_fixed: wire_fixed_pool_bytes(config) - config.budget +
+        config.n_granted), target: take target, digest: take digest, n_place: 0u64,
         place_generation: 0u64, me: None, publisher: None, handshake: AwaitHello,
         session_reply_max: DEFAULT_REPLY_MAX, launches: list.new(), pending: list.new(),
         held: map.new(), local_inflight: map.new(), refusals: 0u64, last: 0u64, generation: 0u64,
@@ -546,7 +555,7 @@ fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r
     let key_copy = take copied_entry
     list.push(mut entries, take key_copy)
     let context = admitted(take caller, None, take entries, at, host.mono_ns(s.clock),
-        s.config.budget, s.config.socket.max_frame)
+        s.config.budget, s.config.frame_max)
     let want = CallWant(key: take key, stream: stream, p: p, arg: take arg,
         deadline_ms: deadline_ms)
     match prepare(r, context, take want) {
@@ -896,7 +905,7 @@ fn wire_accept_hello[G: send, H: shareable + inert + send](mut s: WireSession[G]
         list.push(mut entries, wire_known_entry(r, take key))
     }
     s.session_reply_max = reply_slots_max(reply_bounds)
-    if done_frame_reserve(s.session_reply_max) + BATCH_HEADER_BYTES > s.config.socket.max_frame {
+    if done_frame_reserve(s.session_reply_max) + BATCH_HEADER_BYTES > s.config.frame_max {
         return Error(1009u16)
     }
     s.handshake = Placing(caller: take caller, entries: take entries, next: 0u64)
@@ -1012,11 +1021,15 @@ fn wire_place_frame[G: send](mut s: WireSession[G], mut work: WireWork) -> Resul
                     Some(window) => latest.read(window),
                     None => return Error(1011u16),
                 }
-                work.state.announced = Some(CreditUpdate(sequence: 0u64, epoch: current.epoch,
-                    grant: current.grant, refusal: None, observed: current.observed,
-                    reclaim_head: current.reclaim_head, restore: None))
+                work.state.announced = if none(current.refusal) && none(current.restore) {
+                    Some(arc.share(current))
+                } else {
+                    Some(arc.new(CreditUpdate(sequence: 0u64, epoch: current.epoch,
+                        grant: current.grant, refusal: None, observed: current.observed,
+                        reclaim_head: current.reclaim_head, restore: None)))
+                }
                 return Ok(Some(Welcome(take for_welcome, current.epoch, current.grant, int.narrow(
-                    s.config.socket.max_frame), s.config.budget, clone(s.digest), clone(s.target),
+                    s.config.frame_max), s.config.budget, clone(s.digest), clone(s.target),
                     s.n_place, sample.now_ms, sample.retention_ms)))
             }
             let index = next - 1u64
@@ -1045,13 +1058,16 @@ fn wire_credit_frame(mut work: WireWork) -> Option[Frame] {
         Some(window) => latest.read(window),
         None => return None,
     }
-    let previous = work.state.announced?
+    let Some(take previous) = replace(mut work.state.announced, None) else {
+        return None
+    }
     if let Some(restored) = current.restore {
         if previous.restore != Some(restored) {
             let grant = credit_with_share(current.grant, restored.share)
-            work.state.announced = Some(CreditUpdate(sequence: previous.sequence,
-                epoch: current.epoch, grant, refusal: previous.refusal, observed: current.observed,
-                reclaim_head: current.reclaim_head, restore: current.restore))
+            let next = CreditUpdate(sequence: previous.sequence, epoch: current.epoch, grant,
+                refusal: previous.refusal, observed: current.observed,
+                reclaim_head: current.reclaim_head, restore: current.restore)
+            work.state.announced = Some(arc.new(next))
             return Some(Credit(current.epoch, grant))
         }
     }
@@ -1059,14 +1075,15 @@ fn wire_credit_frame(mut work: WireWork) -> Option[Frame] {
         if previous.sequence != current.sequence {
             let mut announced = copy_credit_update(current)
             announced.grant = previous.grant
-            work.state.announced = Some(announced)
+            work.state.announced = Some(arc.new(announced))
             return Some(WindowRefused(current.epoch, head, maximum))
         }
     }
     if previous.grant != current.grant {
-        work.state.announced = Some(copy_credit_update(current))
+        work.state.announced = Some(arc.share(current))
         return Some(Credit(current.epoch, current.grant))
     }
+    work.state.announced = Some(take previous)
     None
 }
 

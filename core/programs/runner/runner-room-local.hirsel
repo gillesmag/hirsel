@@ -189,7 +189,8 @@ fn local_enter[S: codec, M: codec](handle: RoomHandle, random: Random, key: Byte
     let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(handle.config) +
         handle.config.n_granted)
     let mut quota = subscription_room(limit, handle.config.max_subs, handle.config.budget,
-        wire_subscription_frame_limit(handle.config, DEFAULT_REPLY_MAX)) ?=> |c| Short(c)
+        wire_subscription_frame_limit(handle.config.socket.max_frame,
+        DEFAULT_REPLY_MAX)) ?=> |c| Short(c)
     let subscriber: Caller = clone(handle.caller)
     let mut input = subscription_hold(mut quota, take subscriber, clone(key),
         take arg) ?=> |c| Short(c)

@@ -154,7 +154,8 @@ fn room_law_funded(clock: Clock, random: Random, tasks: Tasks, net: Net, peers: 
     let exact = option.unwrap(room_relay_bytes(place, 1u64, peers, spokes, ROOM_ARGS_MAX))
     config.n_relay = exact - 1u64
     let one_short = plan_rooms(reg, config)
-    if let Error(cap) = room_serving_bytes(config, sessions, one_short, 0u64, true) {
+    if let Error(cap) = room_serving_bytes(config, bytes[Service[WireSession[()]]], sessions,
+        one_short, 0u64, true) {
         if cap.requested != exact || cap.available != exact - 1u64 {
             return Error(5u64)
         }

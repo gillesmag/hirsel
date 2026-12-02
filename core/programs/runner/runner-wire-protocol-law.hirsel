@@ -131,7 +131,8 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let time_answers = task.spawn(tasks, bytes 4096u64, ProtocolTimeAnswers(requests: take requests,
         clock: clock), protocol_answer_time)
     // The serving bytes, plus room for the task's own registry and closures.
-    let allowance = result.unwrap(serve_wire_bytes(config, 1u64, 0u64)) + 1048576u64
+    let allowance = result.unwrap(serve_wire_bytes(config, bytes[Service[WireSession[()]]], 1u64,
+        0u64)) + 1048576u64
     let job = ProtocolServing(listener: take listener, tasks, clock, random, post: take pub_input,
         head: take head, config: clone(config))
     let mut request: Bytes = clone(

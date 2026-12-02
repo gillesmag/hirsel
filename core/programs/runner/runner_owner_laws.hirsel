@@ -1,9 +1,5 @@
-// §3 "Repair", the owner's take: an owner that takes Update 1 also takes the Updates queued
-// behind it, in order, up to its batch capacity (1+q = 5) in one delivery job. The first
-// other event ends the run and is held, not lost, and every take counts once toward the
-// drain wake. Hand-derived: with the run at 3 of 5, taking Updates 2 and 3 and then `Dropped`
-// is three takes, so the run wraps once (one wake) and ends at 1; Update 4 stays queued. A
-// full backlog takes four more Updates and leaves the fifth queued.
+// With three of five events already taken, Updates 2 and 3 and Dropped cause one drain
+// wake. Dropped is held and Update 4 stays queued. A full batch takes four more Updates.
 pub fn law_owner_takes_queued() -> bool {
     let mut mail: Deque[WireEvent] = deque.new()
     deque.push_back(mut mail, queued_update(2u64))
@@ -12,11 +8,15 @@ pub fn law_owner_takes_queued() -> bool {
     deque.push_back(mut mail, queued_update(4u64))
     let mut updates: List[Update] = list.new()
     list.push(mut updates, Update(version: 1u64, content: None, outcomes: list.new(), exact: false))
-    let mut held: Option[WireEvent] = None
+    let mut held: Option[Box[WireEvent]] = None
     let mut run = 3u64
     let wakes = wire_take_queued(mut mail, mut run, 5u64, mut updates, mut held)
     let held_sent = match take held {
-        Some(WireEvent(e: Dropped)) => true,
+        Some(take queued_event) => if let WireEvent(e: Dropped) = box.unbox(take queued_event) {
+            true
+        } else {
+            false
+        },
         _ => false
     }
     let left = match deque.pop_front(mut mail) {
@@ -29,7 +29,7 @@ pub fn law_owner_takes_queued() -> bool {
     }
     let mut full: List[Update] = list.new()
     list.push(mut full, Update(version: 1u64, content: None, outcomes: list.new(), exact: false))
-    let mut kept: Option[WireEvent] = None
+    let mut kept: Option[Box[WireEvent]] = None
     let mut at = 0u64
     let _ = wire_take_queued(mut mail, mut at, 5u64, mut full, mut kept)
     let rest = match deque.pop_front(mut mail) {

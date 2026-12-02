@@ -1,4 +1,4 @@
-fn hold_in_owner_quota(take previous: OwnerQuota, config: WireConfig, maximum: u64,
+fn hold_in_owner_quota(take previous: OwnerQuota, config: WireServiceConfig, maximum: u64,
     take caller: Caller, take key: Bytes, take arg: Bytes) -> (OwnerQuota, Result[SubscriptionInput,
     ()]) {
     let mut quota: Option[SubscriptionRoom] = match take previous {
@@ -19,14 +19,13 @@ fn hold_in_owner_quota(take previous: OwnerQuota, config: WireConfig, maximum: u
     (take after, take held)
 }
 
-fn owner_subscription_hold(mut held_quota: Option[SubscriptionRoom], config: WireConfig,
+fn owner_subscription_hold(mut held_quota: Option[SubscriptionRoom], config: WireServiceConfig,
     maximum: u64, take caller: Caller, take key: Bytes, take arg: Bytes) -> Result[
     SubscriptionInput, ()] {
     if let None = held_quota {
-        let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(config) +
-            config.n_granted)
+        let limit = int.saturating_sub(WIRE_SESSION_CEILING, config.quota_fixed + config.budget)
         match subscription_room(limit, config.max_subs, config.budget,
-            wire_subscription_frame_limit(config, maximum)) {
+            wire_subscription_frame_limit(config.frame_max, maximum)) {
             Ok(take quota) => {
                 held_quota = Some(take quota)
             },
@@ -105,7 +104,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
         return Error(1002u16)
     }
     s.next_sub = fresh + 1u64
-    let available = wire_group_allowance(s.config, s.session_reply_max)
+    let available = wire_group_allowance(s.config.frame_max, s.session_reply_max)
     if available < COMPLETE_HEADER_BYTES {
         return Ok(SubscriptionRefusal(sub, Refused(Budget(Room(requested: COMPLETE_HEADER_BYTES,
             available: available)))))
@@ -160,7 +159,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
             codec: (registered.codecs)(), bounds: registered.bounds)),
         None => None,
     }
-    let config: WireConfig = clone(s.config)
+    let config = s.config
     let previous = replace(mut s.subscription_room, NoQuota)
     let (take room_after, take held) = hold_in_owner_quota(take previous, config,
         s.session_reply_max, take caller, take key, take arg)
@@ -231,7 +230,7 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
             taken: Some(latest.handle(taken)), first: take first, http_credit: None)
     }
     // v2.22: the owner's loop sends the Join with a waiting send (§3); it holds no sub yet.
-    work.state.join = Some(Joined(take join))
+    work.state.join = Some(box.new(take join))
     work.state.fence = Some(take fence)
     s.progress = Some(take token)
     s.taken = Some(take taken)

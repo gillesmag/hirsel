@@ -370,8 +370,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         WireSession[G]]]) = channel.new(1u64)
     let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to)?
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let wire_total = room_serving_bytes(wire_config, limit, rooms, wire_owner_bind_bytes(
-        supplied_wire), listen_sockets(listen)) ?=> hosting_shortage
+    let wire_total = room_serving_bytes(wire_config, bytes[Service[WireSession[G]]], limit, rooms,
+        wire_owner_bind_bytes(supplied_wire), listen_sockets(listen)) ?=> hosting_shortage
     let serving_total = add_place_bytes(wire_total, app_bytes) ?=> hosting_shortage
     let serve_slots = session_inbox_capacity(limit, rooms.session_hooks)
     // The supervisor allocates this channel before the serving task starts.
@@ -1330,14 +1330,14 @@ type FenceSet: send {
     b: Arc[Fence]
 }
 
-// `Joined`'s reservation: the session's two fence spares and one more round spare. A refusal
-// admits nothing and the join is answered with id 0.
-fn fence_reserve(mut rounds: RoundRegister, take root: Latest[Fence]) -> Result[FenceSet,
+// A join reserves two fence spares and ensures the round has room for its writer.
+fn fence_reserve(mut rounds: RoundRegister, take root: Latest[Fence], live: u64) -> Result[FenceSet,
     Capacity] {
     let a = arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64))
     let b = arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64))
-    let spare = arc.new(std.http.ReleaseRound(at: 0u64))
-    list.push(mut rounds.spares, take spare)
+    if list.len(rounds.spares) <= live {
+        list.push(mut rounds.spares, arc.new(std.http.ReleaseRound(at: 0u64)))
+    }
     let current = latest.read(root)
     Ok(FenceSet(root: take root, current: take current, a: take a, b: take b))
 }
@@ -1376,7 +1376,7 @@ fn fence_advance(mut fences: FenceSet, b: u64) -> bool {
 
 // Publishes R = at from an unshared spare, the old current becoming that spare, and frees
 // spares beyond one per joined session plus one, keeping every shared spare and one unshared
-// one. False only if no spare is unshared and no Arc can be made.
+// one.
 fn round_advance(mut rounds: RoundRegister, at: u64, live: u64) -> bool {
     let mut chosen: Option[u64] = None
     let mut i = 0u64

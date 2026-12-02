@@ -150,14 +150,70 @@ fn row_port(id: u64, to: Sender[ServeInput]) -> WirePort {
     RowInbox(id, channel.sender(to))
 }
 
+// Wakes carry no heap payload and need no admission even when the sender is out of room.
+type WireNudge: send =
+    CreditReady
+    | GrantRooms
+    | JoinedPublisher
+    | Retire
+    | Drain
+    | Renew(u64)
+    | Written
+    | Gone
+    | OpenDecided
+
+fn nudge_event(nudge: WireNudge) -> WireInput {
+    match nudge {
+        CreditReady => CreditWake,
+        GrantRooms => RegrantRoom,
+        JoinedPublisher => JoinReady,
+        Retire => RetireWire,
+        Drain => DrainWake,
+        Renew(generation) => RenewWire(generation),
+        Written => Sent,
+        Gone => FrontGone(PeerLost),
+        OpenDecided => Decided,
+    }
+}
+
+fn wire_nudge(staged: WireEvent) -> Option[WireNudge] {
+    match staged.e {
+        CreditWake => Some(CreditReady),
+        RegrantRoom => Some(GrantRooms),
+        JoinReady => Some(JoinedPublisher),
+        _ => None,
+    }
+}
+
 fn port_try(port: WirePort, take sent: WireEvent) -> Result[(), SendError[WireEvent]] {
     match port {
         OwnInbox(to) => channel.try_send(to, take sent),
-        RowInbox(id, to) => match channel.try_send(to, RowEvent(id, take sent)) {
-            Ok(()) => Ok(()),
-            Error(Full(RowEvent(_, take back))) => Error(Full(take back)),
-            Error(Closed(RowEvent(_, take back))) => Error(Closed(take back)),
-            Error(_) => fail("runner: a row event came back as another message"),
+        RowInbox(id, to) => {
+            if let Some(nudge) = wire_nudge(sent) {
+                return match channel.try_send(to, RowNudge(id, nudge)) {
+                    Ok(()) => Ok(()),
+                    Error(Full(_)) => Error(Full(take sent)),
+                    Error(Closed(_)) => Error(Closed(take sent)),
+                }
+            }
+            // Admit the box before moving the payload. On a bounce the producer keeps
+            // exactly the event it offered, including any owed Outcomes and credit.
+            let envelope_bytes = option.unwrap(charge.boxed(bytes[WireEvent]))
+            let allocated: Result[Box[WireEvent], Capacity] = bound bytes envelope_bytes {
+                box.new(wire_event(CreditWake))
+            }
+            let Ok(take spare) = take allocated else {
+                return Error(Full(take sent))
+            }
+            let mut envelope = take spare
+            let WireEvent(e: take input) = take sent
+            envelope.e = take input
+            match channel.try_send(to, RowEvent(id, take envelope)) {
+                Ok(()) => Ok(()),
+                Error(Full(RowEvent(_, take back))) => Error(Full(box.unbox(take back))),
+                Error(Closed(RowEvent(_, take back))) => Error(Closed(box.unbox(take back))),
+                Error(_) => fail("runner: a row event came back as another message"),
+            }
         },
         NotedInbox(to, note, value) => {
             let sent_event = channel.try_send(to, take sent)
@@ -170,9 +226,9 @@ fn port_try(port: WirePort, take sent: WireEvent) -> Result[(), SendError[WireEv
 fn port_send(port: WirePort, take sent: WireEvent) -> Result[(), Closed[WireEvent]] waits {
     match port {
         OwnInbox(to) => channel.send(to, take sent),
-        RowInbox(id, to) => match channel.send(to, RowEvent(id, take sent)) {
+        RowInbox(id, to) => match channel.send(to, RowEvent(id, box.new(take sent))) {
             Ok(()) => Ok(()),
-            Error(Closed(RowEvent(_, take back))) => Error(Closed(take back)),
+            Error(Closed(RowEvent(_, take back))) => Error(Closed(box.unbox(take back))),
             Error(_) => fail("runner: a row event came back as another message"),
         },
         NotedInbox(to, note, value) => {
@@ -204,7 +260,7 @@ type WireInput: send =
     | Control(u8, Box[std.websocket.Control])
     | Sent
     | Dropped
-    | ReadClosed(CloseCause, Box[std.websocket.Control], Option[Box[std.wsock.Reader]])
+    | ReadClosed(CloseCause, Box[std.websocket.Control])
     | FrontGone(CloseCause)
     | Ended(u16)
     | DrainWake
@@ -219,9 +275,24 @@ type WirePacket: send =
     | Ponged
     | PeerClosed(Box[std.websocket.Control])
 
+type WireLoopLimits: shareable + send {
+    max_frame: u64,
+    idle_ms: u64,
+    close_ms: u64,
+    budget: u64,
+    service_bytes: u64
+}
+
+type WireStepChannel[C: send] {
+    to: Sender[WireStepJob[C]],
+    from: Receiver[WireStepJob[C]]
+}
+
 // What a Place's sessions share in its session task: the §3.1 ledger and the sessions it
 // tells of a grant, the frame encoder, and the Registry's allocator.
 type WireShared[C: send] {
+    steps: Option[WireStepChannel[C]],
+    limits: Arc[WireLoopLimits],
     ledger: PlaceCredit,
     owners: Map[u64, CreditOwner],
     settling: Map[(u64, u64), ()],
@@ -764,11 +835,16 @@ fn wire_shared[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, sessi
         c.n_granted)
     let initial = CreditAmount(calls: 0u64, byte_count: window.byte_count)
     let encoder = std.wsock.outbound(Server, c.socket, None)?
-    Ok(WireShared(ledger: place_credit(initial, 0u64, backing, session_backing), owners: map.new(),
-        settling: map.new(), encoder: encoder, sessions, maximum: wire_window_item(
-        c.socket.max_frame, window.byte_count), frame_max: c.socket.max_frame, clock: clock,
-        service_bytes: wire_service_job_bytes(c), window, releases: take releases,
-        reuse: take reuse, relay: take relay, allocate: take allocate))
+    let (step_to, step_from): (Sender[WireStepJob[C]], Receiver[WireStepJob[C]]) = channel.new(1u64)
+    let limits = arc.new(WireLoopLimits(max_frame: c.socket.max_frame, idle_ms: c.socket.idle_ms,
+        close_ms: c.socket.close_ms, budget: c.budget, service_bytes: wire_service_job_bytes(c)))
+    Ok(WireShared(steps: Some(WireStepChannel(to: take step_to, from: take step_from)),
+        limits: take limits, ledger: place_credit(initial, 0u64, backing, session_backing),
+        owners: map.new(), settling: map.new(), encoder: encoder, sessions,
+        maximum: wire_window_item(c.socket.max_frame, window.byte_count),
+        frame_max: c.socket.max_frame, clock: clock, service_bytes: wire_service_job_bytes(c),
+        window, releases: take releases, reuse: take reuse, relay: take relay,
+        allocate: take allocate))
 }
 
 // What the session has at the Front until its Sent: a whole frame, with the

@@ -25,7 +25,7 @@ pub fn law_serving_budget() -> bool {
         WIRE_OWNER_LIMIT)) else {
         return false
     }
-    if cap < open || (cap - open) / (WIRE_OWNER_LIMIT - opening) > 4096u64 {
+    if cap < open || cap - open > 4096u64 * (WIRE_OWNER_LIMIT - opening) {
         return false
     }
     if let Ok(_) = serving_bytes(config, WIRE_OWNER_LIMIT + 1u64) {
@@ -587,8 +587,169 @@ fn fragmented_credit_at_floor() -> bool {
     decoded == payload && cost == available && list.len(items) == 1u64 && list.len(local) == 0u64
 }
 
+fn idle_wire_length(take payload: Bytes) -> Result[u64, Capacity] {
+    let length = list.len(payload)
+    let marker: u64 = int.widen(payload[length - 1u64])
+    Ok(length * 256u64 + marker)
+}
+
+fn idle_wire_connect(mut tx: store.Tx, h: Qh, _who: Caller, _id: SessionId) -> Result[(),
+    ConnectRefusal] {
+    let before = match result.unwrap(store.fetch(tx, h.t, 0u64)) {
+        Some(count) => count,
+        None => 0u64,
+    }
+    if before % 2u64 != 0u64 {
+        return Error(Denied)
+    }
+    result.unwrap(store.put(mut tx, h.t, 0u64, before + 1u64))
+    Ok(())
+}
+
+fn idle_wire_disconnect(mut tx: store.Tx, h: Qh, _who: Caller, _id: SessionId, _why: CloseCause) ->
+    Result[(), store.Error] {
+    let Some(before) = store.fetch(tx, h.t, 0u64)? else {
+        return Error(Changed("idle Wire cleanup without admission"))
+    }
+    if before % 2u64 == 0u64 {
+        return Error(Changed("idle Wire cleanup ran twice"))
+    }
+    store.put(mut tx, h.t, 0u64, before + 1u64)
+}
+
+fn idle_wire_hooks(tx: store.Tx, h: Qh, take _arg: u32) -> Result[Answer[()], Capacity] {
+    table_answer("data", h.t, Included(0u64), Included(0u64))
+}
+
+fn idle_wire_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+    compute(mut r, code.describe(idle_wire_length), 524288u64, DEFAULT_STEPS)?
+    query(mut r, code.describe(idle_wire_hooks), law_query_slots()?, 65536u64, DEFAULT_STEPS)
+}
+
+fn idle_wire_hooked_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+    idle_wire_place(mut r)?
+    on_connect(mut r, code.describe(idle_wire_connect), 65536u64, DEFAULT_STEPS)?
+    on_disconnect(mut r, code.describe(idle_wire_disconnect), 65536u64, DEFAULT_STEPS)
+}
+
+fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: Telemetry,
+    hooks: bool) waits {
+    let mut session = wire_defaults(262144u64, std.http_origin.native_origin())
+    session.n_pool = 8388608u64
+    session.socket.max_frame = wire_socket_frame_floor()
+    session.socket.pending_max = 1u64
+    let frame = session.socket.max_frame
+    let place = if hooks {
+        code.describe(idle_wire_hooked_place)
+    } else {
+        code.describe(idle_wire_place)
+    }
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(2097152u64)
+    let cfg: PlaceConfig[(), Qh, ()] = PlaceConfig(startup: None, backing: memory_backing(),
+        sizes: take sizes, selection: Current(0u64), place, n_place: 1048576u64,
+        schema: code.describe(subs_data), session: take session, max_sessions: 1u64,
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
+        0u16)), net, tasks, clock, random, telemetry: sink, stop: Stop(lag_ms: 0u64,
+        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
+        members: None)
+    let wired = result.unwrap(fixture.start(take cfg, 5000u64))
+    let view_entry = fixture.query_entry(code.describe(idle_wire_hooks), result.unwrap(
+        law_query_slots()))
+    let call_entry = fixture.compute_entry(code.describe(idle_wire_length))
+    // The Bytes codec contributes its four-byte length before the call argument.
+    let length = frame - CALL_FRAME_HEADER_BYTES - CALL_ITEM_HEADER_BYTES - 4u64
+    for seat in 1u64 .. 3u64 {
+        let mut peer = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), None,
+            5000u64))
+        let sub = result.unwrap(fixture.subscribe(mut peer, view_entry, 0u32, 5000u64))
+        let seen = result.unwrap(fixture.seen_at(mut peer, sub, 0u64, 5000u64))
+        if hooks {
+            let codec: std.codec.Codec[u64] = std.codec.of()
+            if list.len(seen.rows) != 1u64 {
+                fail("the joined seat did not receive the hook row")
+            }
+            let Some(value) = view seen.rows[0u64].value else {
+                fail("the joined seat received a removed hook row")
+            }
+            if result.unwrap(std.codec.decode(codec, value)) != seat * 2u64 - 1u64 {
+                fail("the joined seat did not observe its connect and prior disconnect hooks")
+            }
+        } else if list.len(seen.rows) != 0u64 {
+            fail("the seat without hooks observed a hook write")
+        }
+        for unit in 1u64 .. 4u64 {
+            let marker = seat * 7u64 + unit
+            let mut input: Bytes = list.with_capacity(length)
+            list.fill(mut input, length, int.narrow(marker))
+            let reply = result.unwrap(fixture.call(mut peer, call_entry, take input, 5000u32))
+            if let Returned(value) = reply.answer {
+                if value != length * 256u64 + marker {
+                    fail("joined Wire seat changed the outcome of a maximal call")
+                }
+            } else {
+                fail("joined Wire seat lost the outcome of a maximal call")
+            }
+        }
+        fixture.close(take peer)
+    }
+    if let Ok(Stopped(None)) = fixture.end(take wired, 5000u64) {} else {
+        fail("joined Wire seats did not settle on shutdown")
+    }
+}
+
+fn idle_wire_bounce() {
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(1u64)
+    let seat = row_port(1u64, to)
+    result.unwrap(port_try(seat, wire_event(CreditWake)))
+    let mut owed: List[DeliveryRow] = list.with_capacity(1u64)
+    list.push(mut owed, DeliveryRow(stream: b"idle-wire", p: 7u64, outcome: Immediate(Returned(
+        b"owed outcome")), credit: None))
+    let Bounced(Notice(e: Updated(Update(version: 11u64, outcomes: take returned, ..)))) = offer(
+        seat, update(11u64, None, take owed)) else {
+        fail("the publisher did not recover its offer from a full serve inbox")
+    }
+    {
+        let DeliveryRow(stream: stream, p: 7u64, outcome: Immediate(Returned(value)), ..) =
+            returned[0u64] else {
+            fail("the full serve inbox lost the publisher's named outcome")
+        }
+        if stream != b"idle-wire" || value != b"owed outcome" {
+            fail("the full serve inbox changed the publisher's named outcome")
+        }
+    }
+    let _ = result.unwrap(channel.try_receive(inbox))
+    if let Took = offer(seat, update(11u64, None, take returned)) {} else {
+        fail("the publisher could not retry its bounced offer")
+    }
+}
+
 @test
-fn test_wire_session(tasks: Tasks, clock: Clock) -> Result[(), ()] waits {
+fn test_wire_session(tasks: Tasks, clock: Clock, random: Random, net: Net, sink: Telemetry,
+    out: Stdout) -> Result[(), ()] waits {
+    let c = wire_defaults(65536u64, std.http_origin.native_origin())
+    let opening = c.socket.pending_max
+    let initial = result.unwrap(serving_bytes(c, opening))
+    let full = result.unwrap(serving_bytes(c, WIRE_OWNER_LIMIT))
+    let mut report = string.from("Serve inbox bytes per slot ")
+    string.push_u64(mut report, bytes[ServeInput])
+    string.push(mut report, "\nServing reservation bytes per seat after the opening window ")
+    string.push_u64(mut report, (full - initial) / (WIRE_OWNER_LIMIT - opening))
+    string.push(mut report,
+        "\nWire row, step state, service, publisher slot, credit peer and update bytes ")
+    for size in[bytes[WireRow[()]], bytes[WireState], bytes[Service[WireSession[()]]],
+        bytes[Joiner], bytes[CreditPeer], bytes[CreditUpdate]] {
+        string.push_u64(mut report, size)
+        string.push(mut report, " ")
+    }
+    string.push(mut report, "\n")
+    result.unwrap(stdout.write(out, report))
+    if bytes[ServeInput] > 32u64 {
+        fail("the idle Wire seat reserves more than 32 bytes per serve inbox slot")
+    }
+    idle_wire_cycle(clock, random, tasks, net, sink, false)
+    idle_wire_cycle(clock, random, tasks, net, sink, true)
+    idle_wire_bounce()
     if idle_floor_fifo() && parked_share_blocks_head() && raise_bytes_first() &&
         large_head_release() && credit_head_demands() && fragmented_credit_at_floor() &&
         law_serving_budget() && law_subscription_room_refunded() {

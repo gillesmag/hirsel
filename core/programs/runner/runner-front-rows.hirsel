@@ -467,9 +467,8 @@ fn front_row_credit(mut group: FrontGroup, session: u64, grant: u64, out: Sender
 // end. A framed session's one Closed follows when it goes: the peer's code, Slow
 // when the wait ran out, else Lost. On an Echoing row the frame is the echo, and the
 // connection ends once it is written. Code 0 drops a Live row's transport at once. A
-// row already closing keeps what it owes the peer: the Place's row ending closes its
-// virtual socket with code 0 behind its own Close, and the close deadline, the peer's
-// end or the writer's end finishes the connection.
+// row already closing keeps what it owes the peer. The close deadline, the peer's end
+// or the writer's end finishes the connection.
 fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender[FrontIn]) ->
     bool waits {
     let Some(id) = front_connection_of(group, session) else {

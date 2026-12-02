@@ -126,7 +126,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
             0u64, Budget(Room(requested: 9u64, available: 8u64))))
     }
     if let Error(1008u16) = wire_preflight(0x100000001u64, 8u64, 8u64, false, credit_available(book,
-        epoch), s.config.socket.max_frame) {} else {
+        epoch), s.config.frame_max) {} else {
         return false
     }
     let mut retained = 0u64
@@ -146,7 +146,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         return false
     }
     if let Error(1008u16) = wire_preflight(0x100000001u64, 8u64, 8u64, false, credit_available(book,
-        epoch), s.config.socket.max_frame) {} else {
+        epoch), s.config.frame_max) {} else {
         return false
     }
     // The unused head halves returned at refusal. The row halves survive Reset until Sent.

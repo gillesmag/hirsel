@@ -395,7 +395,7 @@ fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Op
     }
     let WireOutput(frame: take pending_frame, encoded: take packed_done, tapes: take tapes,
         marks: take marks, check: check, generations: take instances, external: source) =
-        continue_outcomes(mut work.state.output, take selected, s.config.socket.max_frame)?
+        continue_outcomes(mut work.state.output, take selected, s.config.frame_max)?
     let f = if work.state.splice {
         work.state.packing = take tapes
         work.state.encoded = take packed_done
@@ -578,7 +578,7 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
             },
         }
     }
-    let allowance = wire_group_allowance(s.config, s.session_reply_max)
+    let allowance = wire_group_allowance(s.config.frame_max, s.session_reply_max)
     let requested = cached_groups_size(live_groups)
     if requested > allowance {
         if list.len(live_complete) == 0u64 {

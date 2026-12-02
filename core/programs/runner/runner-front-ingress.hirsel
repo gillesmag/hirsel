@@ -1258,16 +1258,25 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             }
             true
         },
-        Close(session, code) => {
-            if session == 0u64 || session > group.last_session {
-                return false
-            }
-            if let Some((stream, take inbox)) = map.remove(mut group.draining_work, session) {
-                let _ = channel.try_send(inbox, H2WorkDone(stream))
-            }
-            front_place_close(mut group, session, code, out)
+        Close(session, code) => front_finish_exchange(mut group, session, code, out),
+        ReleaseExchange(session) => {
+            // Framed was queued before the Place dropped its virtual writer. The
+            // actual Wire session now ends only on its own Close or a transport end.
+            map.contains(group.rows, session) || front_finish_exchange(mut group, session, 0u16,
+                out)
         },
     }
+}
+
+fn front_finish_exchange(mut group: FrontGroup, session: u64, code: u16, out: Sender[FrontIn]) ->
+    bool waits {
+    if session == 0u64 || session > group.last_session {
+        return false
+    }
+    if let Some((stream, take inbox)) = map.remove(mut group.draining_work, session) {
+        let _ = channel.try_send(inbox, H2WorkDone(stream))
+    }
+    front_place_close(mut group, session, code, out)
 }
 
 type FrontPermit: send = AcceptAt(u64) | ReleaseListener(Sender[Listener])

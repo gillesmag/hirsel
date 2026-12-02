@@ -96,7 +96,7 @@ fn hosted_head_bytes[G: send, H: shareable + inert + send, S: send](n_publisher:
 }
 
 pub fn serving_bytes(c: WireConfig, owners: u64) -> Result[u64, Capacity] {
-    room_serving_bytes(c, owners, no_rooms(), 0u64, true)
+    room_serving_bytes(c, bytes[Service[WireSession[()]]], owners, no_rooms(), 0u64, true)
 }
 
 fn listen_sockets(l: Listen) -> bool {
@@ -120,36 +120,53 @@ fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u
     } else {
         0u64
     }
-    let channels = add_place_bytes(pending, inbox)?
+    let steps = option.unwrap(charge.channel(bytes[WireStepJob[()]], 1u64))
+    let limits = option.unwrap(charge.counted(bytes[WireLoopLimits]))
+    let relay = option.unwrap(charge.channel(bytes[()], 1u64))
+    let channels = add_place_bytes(add_place_bytes(pending, inbox)?, steps + limits + relay)?
     let tasks = add_place_bytes(add_place_bytes(charged_task(SERVE_TRANSPORT_BYTES), refusals)?,
         charged_task(0u64))?
     let fixed = add_place_bytes(add_place_bytes(state, channels)?, tasks)?
     add_place_bytes(fixed, c.n_service)
 }
 
-// What the serving task holds for `owners` seated sessions: each idle session's boxed row,
-// its socket halves, service and step channel, and the owner, seat, deadline, ready and row
-// tables sized for every owner. A session's working set while it runs is the pool's.
-fn session_rows_bytes(owners: u64) -> Result[u64, Capacity] {
-    let each = option.unwrap(charge.boxed(bytes[WireRow[()]])) + option.unwrap(charge.boxed(
-        bytes[std.wsock.Reader])) + option.unwrap(charge.boxed(bytes[std.wsock.Writer])) +
-        option.unwrap(charge.boxed(bytes[Service[()]])) + option.unwrap(charge.channel(
-        bytes[WireStepJob[()]], 1u64))
-    let ids = option.unwrap(charge.map(bytes[u64], bytes[u64], owners))
-    let tables = option.unwrap(charge.map(bytes[u64], bytes[SessionTask[()]], owners)) + 3u64 *
-        ids + 2u64 * option.unwrap(charge.seq(bytes[(u64, u64)], owners)) + option.unwrap(
-        charge.seq(bytes[u64], owners)) + option.unwrap(charge.seq(bytes[RowSlot[()]], owners))
-    add_place_bytes(owners * each, tables)
+// Each idle seat owns a row, its step state and its service. The cap also funds the
+// owner, seat, deadline, ready and row tables. The pool funds the active step.
+fn session_rows_bytes(owners: u64, service_bytes: u64) -> Result[u64, Capacity] {
+    let Some(service) = charge.boxed(service_bytes) else {
+        return Error(Capacity(requested: service_bytes, available: 18446744073709551608u64))
+    }
+    let each = add_place_bytes(option.unwrap(charge.boxed(bytes[WireRow[()]])) + option.unwrap(
+        charge.boxed(bytes[WireState])), service)?
+    let Some(seated) = int.checked_mul(owners, each) else {
+        return Error(Capacity(requested: each, available: 18446744073709551615u64 / owners))
+    }
+    // Map.reserve grows an empty map to the requested count, with four slots as its minimum.
+    let map_capacity = if owners == 0u64 {
+        0u64
+    } else {
+        order.max(owners, 4u64)
+    }
+    let indices = option.unwrap(charge.map(bytes[u64], bytes[u32], map_capacity))
+    let heap = option.unwrap(charge.seq(bytes[(u64, u64)], owners))
+    let seats = option.unwrap(charge.map(bytes[u64], bytes[u64], map_capacity))
+    let ownership = option.unwrap(charge.map(bytes[u64], bytes[SessionTask[()]], map_capacity))
+    // Pool uses a tagged slot with a generation word. The ready deque doubles.
+    let rows = option.unwrap(charge.seq(bytes[RowSlot[()]] + 16u64, owners))
+    let ready = option.unwrap(charge.seq(bytes[u64], 2u64 * owners))
+    let tables = ownership + seats + rows + ready + 2u64 * (indices + heap)
+    add_place_bytes(seated, tables)
 }
 
 // The upgrade tasks in flight: one owner floor for each session that holds a pending
 // token, never more than the pool's tokens.
 fn opening_bytes(c: WireConfig, owners: u64) -> u64 {
-    order.min(owners, c.socket.pending_max) * WIRE_OWNER_FLOOR
+    let opening = option.unwrap(charge.boxed(bytes[WireOpening[()]]))
+    order.min(owners, c.socket.pending_max) * (WIRE_OWNER_FLOOR + opening)
 }
 
-fn room_serving_bytes(c: WireConfig, owners: u64, rooms: RoomPlan, bind_term: u64, sockets: bool) ->
-    Result[u64, Capacity] {
+fn room_serving_bytes(c: WireConfig, service_bytes: u64, owners: u64, rooms: RoomPlan,
+    bind_term: u64, sockets: bool) -> Result[u64, Capacity] {
     if c.n_granted > WIRE_SESSION_CEILING {
         return Error(Capacity(requested: c.n_granted, available: WIRE_SESSION_CEILING))
     }
@@ -165,7 +182,8 @@ fn room_serving_bytes(c: WireConfig, owners: u64, rooms: RoomPlan, bind_term: u6
             return Error(Capacity(requested: short.value, available: short.limit))
         }
     }
-    let rows = add_place_bytes(session_rows_bytes(owners)?, opening_bytes(c, owners))?
+    let rows = add_place_bytes(session_rows_bytes(owners, service_bytes)?, opening_bytes(c,
+        owners))?
     let floors = add_place_bytes(owners * (c.n_granted + bind_term + rooms.owner_bytes), rows)?
     let supervisor = serve_supervisor_bytes(c, owners, sockets)?
     let overhead = order.min(supervisor, WIRE_OVERHEAD)
@@ -267,8 +285,8 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceCo
     Result[u64, Capacity] {
     let head = head_bytes(n_publisher, p.grants, rooms, p.wire)?
     let funded_head = add_place_bytes(head, claims)?
-    let serving = room_serving_bytes(wire_config, p.max_sessions, rooms, wire_owner_bind_bytes(
-        p.wire), listen_sockets(p.listen))?
+    let serving = room_serving_bytes(wire_config, bytes[Service[WireSession[G]]], p.max_sessions,
+        rooms, wire_owner_bind_bytes(p.wire), listen_sockets(p.listen))?
     let tasks = add_place_bytes(funded_head, serving)?
     let local = add_place_bytes(tasks, place_http_server_bytes(p.http)?)?
     let hosted = add_place_bytes(local, host_control_bytes(n_place, !none(p.startup))?)?

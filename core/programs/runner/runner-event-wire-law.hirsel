@@ -136,7 +136,7 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
     let time = owner.clock
     let mut shared = result.unwrap(wire_shared(owner.tasks, owner.config, time,
         wire_connection_pool_bytes(owner.config, window), 1u64, window, to, take allocate))
-    let mut row = result.unwrap(wire_row_open(take owner, 1u64, false))
+    let mut row = result.unwrap(wire_row_open(take owner, 1u64, false, mut shared))
     row.st.work.state.round = Some(take register)
     row.st.work.state.fence = Some(take fence)
     row.st.hello_seen = true
@@ -155,7 +155,7 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
             4u64, 6u64 + i, owed)))
     }
     row.st.service = Some(take service)
-    row.st.done = Some(wire_event(JoinReady))
+    row.st.done = Some(box.new(wire_event(JoinReady)))
     let mut effects: Deque[ServeInput] = deque.new()
     loop {
         match wire_row_run(mut row, mut shared, mut effects) {
@@ -167,7 +167,10 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
             None => Never,
         }
         match channel.receive_until(inbox, limit) {
-            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.st.mail, take arrived),
+            Ok(RowNudge(_, nudge)) => deque.push_back(mut row.st.mail, wire_event(nudge_event(
+                nudge))),
+            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.st.mail, box.unbox(
+                take arrived)),
             Ok(CreditsBack(take batch)) => shared_released(mut shared, take batch),
             Ok(_) => {},
             Error(Empty) => {},
@@ -237,7 +240,7 @@ fn event_law_front(take job: EventLawFront) waits {
                 let Ok(ToPlace(Sent(_))) = channel.receive(reports) else {
                     break
                 }
-                if let Error(_) = channel.send(seat, RowEvent(1u64, wire_event(Sent))) {
+                if let Error(_) = channel.send(seat, RowNudge(1u64, Written)) {
                     break
                 }
             },
@@ -449,7 +452,8 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
         true))) else {
         return Error("failed to take private frame")
     }
-    let out = result.unwrap(std.wsock.outbound(Server, service.context.config.socket, None))
+    let out = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
+        std.http_origin.native_origin()), None))
     let packet = result.unwrap(encode_published_frame(out, frame, work.state.packing))
     let held = option.unwrap(charge.seq(bytes[u8], list.capacity(packet)))
     if held_external_bytes(work.state.sending) != held || owner_output_budget(service.context) !=
@@ -522,7 +526,7 @@ fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
     let time = owner.clock
     let mut shared = result.unwrap(wire_shared(owner.tasks, owner.config, time,
         wire_connection_pool_bytes(owner.config, window), 1u64, window, to, take allocate))
-    let mut row = result.unwrap(wire_row_open(take owner, 1u64, false))
+    let mut row = result.unwrap(wire_row_open(take owner, 1u64, false, mut shared))
     row.st.hello_seen = true
     for n in 0u64 .. 7u64 {
         deque.push_back(mut row.st.mail, wire_event(LatestRead(Some(LatestPosition(store.StreamId(
@@ -535,7 +539,10 @@ fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
             _ => break,
         }
         match channel.receive(inbox) {
-            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.st.mail, take arrived),
+            Ok(RowNudge(_, nudge)) => deque.push_back(mut row.st.mail, wire_event(nudge_event(
+                nudge))),
+            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.st.mail, box.unbox(
+                take arrived)),
             Ok(CreditsBack(take batch)) => shared_released(mut shared, take batch),
             Ok(_) => {},
             Error(_) => break,

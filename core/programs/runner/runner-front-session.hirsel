@@ -123,6 +123,7 @@ type FrontOut: codec + send =
     | ResumeAccept(u64)
     | Unit(u64, Option[u64], Bytes)
     | Advanced(store.Position)
+    | ReleaseExchange(u64)
 
 fn front_address(p: FrontPeer) -> Option[Addr] {
     match p {
@@ -642,14 +643,14 @@ fn front_socket(mut sessions: FrontSessions, id: u64, output: Sender[Bytes], mut
                 let _ = replace(mut row.writing, None)
             }
             if row.read_closed && row.write_closed {
-                return front_close(output, id)
+                return queue_front_output(output, ReleaseExchange(id))
             }
             // The Front reads a client only to its request's end, so no later byte can
             // reach a Place that has released its write half: that release ends the
             // exchange, and a read the Place still holds ends now. The id retires.
             if row.write_closed && !row.disconnected {
                 front_disconnected(mut port, mut row)
-                return front_close(output, id)
+                return queue_front_output(output, ReleaseExchange(id))
             }
         },
         Ready(..) => {

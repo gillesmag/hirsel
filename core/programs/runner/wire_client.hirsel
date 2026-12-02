@@ -825,8 +825,8 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net,
     }
     let mut funded: runner.WireConfig = clone(config)
     funded.n_pool = order.min(funded.n_pool, 3145728u64)
-    let serving = match runner.serve_wire_bytes(funded, 1u64, runner.bind_owner_bytes(
-        session_wire)) {
+    let serving = match runner.serve_wire_bytes(funded, bytes[runner.Service[runner.WireSession[
+        G]]], 1u64, runner.bind_owner_bytes(session_wire)) {
         Ok(total) => total,
         Error(cap) => return Error(Transport(Allocation(cap)))
     }
