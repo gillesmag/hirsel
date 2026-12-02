@@ -109,6 +109,7 @@ pub type Capability: codec = Args | Compiler | Clock | Random | Tasks | Stdin | 
 pub type Build: codec {
     root_limit: Option[u64],
     recording: Option[bool],
+    workers: Option[u32],
 }
 
 pub type Place: codec {

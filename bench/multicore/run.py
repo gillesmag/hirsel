@@ -201,7 +201,7 @@ def sample_env(width, language, *, shipping_units=False):
         "RAYON_NUM_THREADS": str(width),
     }
     if shipping_units and language == "Hirsel":
-        env.update(HIRSEL_UNTIED=str(width), HIRSEL_XSTATS="1")
+        env.update(HIRSEL_XSTATS="1")
     return env
 
 

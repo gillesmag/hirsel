@@ -711,13 +711,14 @@ pub fn main(tasks: Tasks, c: Clock) -> Result[(), Exit] waits {
         "Clock",
         "--set",
         "build.root_limit=268435456",
+        "--set",
+        "build.workers=4",
         "--mem",
         "--out",
         profile.to_str().unwrap(),
     ]
     .map(str::to_owned);
     let out = hirsel_native_fixtures::process::tape_request_command(&args, dir.path())
-        .env("HIRSEL_UNTIED", "4")
         .env("HIRSEL_PROFILE_CHUNK_BYTES", "4194304")
         .output()
         .unwrap();

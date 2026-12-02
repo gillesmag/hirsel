@@ -102,7 +102,6 @@ fn plan_derivation_and_envelope_refusal() {
             "units::plan::tests::refuse_tight_nproc",
             "--ignored",
         ])
-        .env("HIRSEL_UNTIED", "16")
         .env_remove("HIRSEL_NETWORK_SETTINGS")
         .output()
         .unwrap();
@@ -124,12 +123,72 @@ fn refuse_tight_nproc() {
     };
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &limit) }, 0);
     // Startup must refuse the thread budget before the root runs.
-    let workers = hirsel_rt_kernel::units::workers().unwrap();
     std::process::exit(i32::from(hirsel_rt_kernel::units::launch(
         1,
-        workers,
+        16,
         64 * MIB as u64,
         2,
         &|| panic!("a root ran under an impossible startup envelope"),
     )));
+}
+
+const DERIVED_CPUS: &str = "HIRSEL_TEST_DERIVED_CPUS";
+const DERIVED_LANES: &str = "HIRSEL_TEST_DERIVED_LANES";
+
+/// Derived count follows the CPUs the process may use (CONC-15):
+/// a child confined to `c` CPUs with `p` pinned lanes starts `max(1, c - p)`
+/// workers and reports that count in its pool receipt.
+#[test]
+fn derived_count_follows_allowed_cpus() {
+    assert_eq!(hirsel_rt_kernel::units::resolve_workers(8, 0), 8);
+    assert_eq!(hirsel_rt_kernel::units::resolve_workers(8, 3), 8);
+    use hirsel_rt_kernel::host::sys::{AFFINITY, allowed_cpu_count};
+    let available = allowed_cpu_count();
+    assert!(available >= 1);
+    let cases: &[(usize, usize)] = if AFFINITY {
+        &[(1, 0), (4, 0), (4, 1), (1, 1)]
+    } else {
+        &[(available, 0), (available, 1), (available, available)]
+    };
+    for &(cpus, lanes) in cases {
+        if AFFINITY && cpus > available {
+            continue;
+        }
+        let expected = cpus.saturating_sub(lanes).max(1);
+        let outcome = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "units::plan::tests::derived_count_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(DERIVED_CPUS, cpus.to_string())
+            .env(DERIVED_LANES, lanes.to_string())
+            .env("HIRSEL_XSTATS", "1")
+            .env_remove("HIRSEL_NETWORK_SETTINGS")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&outcome.stderr);
+        assert!(
+            outcome.status.success(),
+            "({cpus}, {lanes}): {:?}\n{stderr}",
+            outcome.status
+        );
+        let receipt = format!("untied-stats workers={expected} ");
+        assert!(
+            stderr.lines().any(|line| line.starts_with(&receipt)),
+            "({cpus}, {lanes}) expected `{receipt}` in:\n{stderr}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "runs confined to a CPU subset under derived_count_follows_allowed_cpus"]
+fn derived_count_child() {
+    let cpus: usize = std::env::var(DERIVED_CPUS).unwrap().parse().unwrap();
+    let lanes: usize = std::env::var(DERIVED_LANES).unwrap().parse().unwrap();
+    hirsel_rt_kernel::host::sys::confine_to_cpus(cpus);
+    let workers = hirsel_rt_kernel::units::resolve_workers(0, lanes);
+    let status = hirsel_rt_kernel::units::launch(1, workers, 64 * MIB as u64, 2, &|| 0);
+    assert_eq!(status, 0);
 }

@@ -176,18 +176,14 @@ pub fn run(rounds: u64) -> [u64; 2] {
     out
 }
 
-/// `units_lang <thread|pool> <rounds>`: prints `ns=<per round trip>`.
+/// `units_lang <rounds> [workers]`: prints `ns=<per round trip>`.
 #[doc(hidden)]
-pub fn pingpong(pool: bool, rounds: u64) -> u8 {
+pub fn pingpong(workers: usize, rounds: u64) -> u8 {
     let once = || {
         let [n, ns] = run(rounds);
         assert_eq!(n, rounds);
         eprintln!("units_lang n={n} ns={}", ns / n.max(1));
         0
     };
-    if !pool {
-        return once();
-    }
-    let w = crate::units::workers().expect("set HIRSEL_UNTIED to the worker count");
-    crate::units::launch(1, w, 0, 0, &once)
+    crate::units::launch(1, workers, 0, 0, &once)
 }

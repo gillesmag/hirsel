@@ -50,7 +50,8 @@ def main():
         manifest = Path(tmp) / 'inputs.json'
         manifest.write_text(json.dumps(corpus))
         cmd = [args.hirsel, 'build', '--inputs', manifest, '--entry', 'store@1/store/' + entry,
-               '--source-core', '--source-std', '--set', 'build.root_limit=1073741824', '-o', args.output]
+               '--source-core', '--source-std', '--set', 'build.root_limit=1073741824',
+               '--set', 'build.workers=2', '-o', args.output]
         if dir_grant:
             cmd.extend(['--dir', '.'])
         for grant in grants:

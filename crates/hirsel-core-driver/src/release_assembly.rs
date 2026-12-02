@@ -590,6 +590,11 @@ impl Publication {
             ),
         )?;
         if is_place {
+            if options.workers.is_some() {
+                return Err(NativeStop::Entry(
+                    "build.workers is unavailable for Places".into(),
+                ));
+            }
             hirsel_config_schema::launch::PLACE_BYTES
                 .check(self.recipe.launch.n_place)
                 .map_err(NativeStop::Entry)?;
@@ -599,6 +604,7 @@ impl Publication {
             )
             .map_err(NativeStop::Entry)?;
         }
+        options.check_workers()?;
         let address = self
             .recipe
             .serve()
@@ -625,7 +631,8 @@ impl Publication {
             && let Some(cas) = options.link_slots()
         {
             let key = assembly.key(&options)?;
-            if let Some(binary) = crate::native_debug::detached::slots::load(cas, key)? {
+            let slot_key = options.slot_key(key)?;
+            if let Some(binary) = crate::native_debug::detached::slots::load(cas, slot_key)? {
                 return link::deliver(
                     &binary,
                     &options,
@@ -638,7 +645,7 @@ impl Publication {
                     },
                 );
             }
-            assembly.early_miss = Some(key);
+            assembly.early_miss = Some(slot_key);
         }
         let sources_digest = source_bindings(
             std.as_ref(),

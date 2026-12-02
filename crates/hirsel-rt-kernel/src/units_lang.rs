@@ -4,7 +4,7 @@
 //! Each run of a task scheduler is one unit. Its ledger context (`LangUnit`)
 //! lives beside the scheduler; the unit's port readies the scheduler, which
 //! takes every arrival at a scheduler turn (`pump`) and wakes the tasks that
-//! wait on it. A helper unit is a run of its own on its own OS thread.
+//! wait on it. Helper units run on the unit pool beside their spawner.
 //!
 //! Byte accounting has one authority: the program's limits (`limit.rs`).
 //! A connection's or helper's charge is a `Held` admitted from the creating

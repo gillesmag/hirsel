@@ -106,8 +106,8 @@ def build_hirsel(compiler, runtime, cc, out, manifest, profile, host, env, *,
     argv = [*launcher, compiler, 'build', '--inputs', manifest,
             '--source-core', '--source-std', '--entry', 'store@1/store/disk_bench_main',
             '--backend', 'llvm' if profile == 'release' else 'cranelift', '--runtime', runtime,
-            '--dir', host, '--set', 'build.root_limit=1073741824', '--store', out / 'objects',
-            '--cc', cc, '-o', binary, '--json']
+            '--dir', host, '--set', 'build.root_limit=1073741824', '--set', 'build.workers=1',
+            '--store', out / 'objects', '--cc', cc, '-o', binary, '--json']
     for grant in ('Clock', 'Random', 'Tasks', 'Stdout'):
         argv += ['--grant', grant]
     if profile == 'release':
@@ -556,7 +556,7 @@ def main():
     if args.check_burst:
         for profile in profiles:
             try:
-                row = burst_sample(out / (profile + suffix), host, out, env | {'HIRSEL_UNTIED': '1'},
+                row = burst_sample(out / (profile + suffix), host, out, env,
                                    97, 1, 1, deadlines['RB'], check=args.check_burst)
             except ValueError as error:
                 print(error, file=sys.stderr)
@@ -570,9 +570,6 @@ def main():
             print(f'{row["tag"]}: verified {row["verified_updates"]} acknowledged updates '
                   f'and {row["verified_reopened_rows"]} reopened rows', flush=True)
     if args.measure:
-        # One pool worker: the bench body's spawned unit runs on the pool, so its file ops take the
-        # slot ring (STORE-SPEC §3.3b) instead of running inline on a tied thread.
-        env |= {'HIRSEL_UNTIED': '1'}
         rows = []
         samples = out / f'samples{suffix}{"-fsync" if args.fsync else ""}.json'
 

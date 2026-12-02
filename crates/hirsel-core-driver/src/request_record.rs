@@ -31,6 +31,7 @@ pub struct Request {
     /// while its executable's link slot beside it passes its check.
     cas: PathBuf,
     native: bool,
+    workers: Option<u32>,
 }
 /// The memory limits a request runs under.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -59,6 +60,7 @@ impl Request {
         variant: (bool, bool, bool),
         native: Option<&mut NativeOptions>,
     ) -> io::Result<Self> {
+        let workers = native.as_ref().and_then(|options| options.workers);
         let native = match native {
             Some(options) => {
                 let observed = crate::tool_inputs::toolchain(
@@ -74,6 +76,7 @@ impl Request {
         Ok(Self {
             tuple: encode(&(command, variant, native.as_ref().map(|(_, tuple)| tuple)))?,
             native: native.is_some(),
+            workers,
             cas: native.map_or_else(crate::store::collect::user, |(cas, _)| Ok(cas))?,
         })
     }
@@ -118,6 +121,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         root_limit,
         default_place_root,
         stack_reserve,
+        workers,
         place_allowance,
         instance_limit,
         directories,
@@ -164,6 +168,9 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
     }
     if *stack_reserve != hirsel_core_layout::stack::RESERVATION {
         tuple.extend(encode(&("hirsel.stack-reserve.v1", stack_reserve))?);
+    }
+    if let Some(workers) = workers {
+        tuple.extend(encode(&("hirsel.build-workers.v1", workers))?);
     }
     if let Some(scope) = coverage {
         tuple.extend(encode(&(hirsel_core_ir::coverage::KEY_TAG, scope))?);
@@ -324,7 +331,8 @@ pub(crate) fn lookup(
     let executable = match &value.native {
         None => None,
         Some(native) if request.native => {
-            match crate::native_debug::detached::slots::load(&request.cas, native.identity)? {
+            let slot_key = crate::native::image_slot_key(native.identity, request.workers)?;
+            match crate::native_debug::detached::slots::load(&request.cas, slot_key)? {
                 Some(binary) => Some(binary),
                 None => return Ok(Err(Miss::Executable)),
             }

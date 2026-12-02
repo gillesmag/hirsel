@@ -488,6 +488,19 @@ pub fn cpu() -> u32 {
     u32::MAX
 }
 
+/// The count of CPUs this process may run on when it starts.
+/// Darwin has no affinity masks, so this is `available_parallelism`.
+#[inline]
+pub fn allowed_cpu_count() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
+}
+
+/// Whether this host confines a process to a CPU subset (affinity masks).
+pub const AFFINITY: bool = false;
+
+/// Darwin has no affinity masks: the process keeps every CPU.
+pub fn confine_to_cpus(_n: usize) {}
+
 /// The CPUs this process may run on, for tests that pin one child per CPU.
 /// Darwin has no affinity masks, so this is every CPU.
 #[cfg(feature = "unit-check")]

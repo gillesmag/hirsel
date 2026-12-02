@@ -142,6 +142,7 @@ pub(super) fn validate_target_and_flags(
             output == OutputKind::StaticLibrary && flags.recording_build.unwrap_or(false),
             "build.recording",
         ),
+        (flags.workers.is_some(), "build.workers"),
         (flags.release_manifest.is_some(), "--manifest"),
         (
             flags.logical_charge_report.is_some(),

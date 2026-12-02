@@ -54,6 +54,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let mut options = native_options(Backend::Cranelift, dir.path());
     options.root_limit = ROOT_LIMIT;
+    options.workers = Some(1);
     options.runtime = env_record_runtime();
     options.recording = true;
     options.grant_mask = ["Tasks", "Stdout"]
@@ -62,7 +63,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let program = product.build(&entry, &options).unwrap().executable;
     let tape_path = dir.path().join("recorded.tape");
     let recorded = std::process::Command::new(&program)
-        .env("HIRSEL_UNTIED", "1")
         .env("HIRSEL_RECORD", &tape_path)
         .output()
         .unwrap();
@@ -95,7 +95,6 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let replayed = std::process::Command::new(&program)
         .args(["--hirsel-replay-recording", "same"])
         .arg(edited)
-        .env("HIRSEL_UNTIED", "1")
         .env_remove("HIRSEL_RECORD")
         .env_remove("HIRSEL_XSTATS")
         .output()

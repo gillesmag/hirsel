@@ -582,3 +582,68 @@ fn development_link_recapture_preserves_the_observed_recipe() {
         }
     }
 }
+
+#[test]
+fn build_workers_is_absent_from_identity_and_refuses_invalid_or_embedded() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+fn echo(take n: u64) -> u64 { n + 1 }
+pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
+    let h = result.unwrap(task.spawn_unit(tasks, bytes 4096, 6u64, echo))
+    if result.unwrap(task.join(take h)) == 7 { Ok(()) } else { Error(Exit(status: 3)) }
+}
+"#;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut base = native_options(Backend::Cranelift, dir.path());
+    base.grant_mask = 1 << grant_kind("Tasks").unwrap();
+
+    let mut opts_none = base.clone();
+    opts_none.output = dir.path().join("prog-none");
+    let built_none = product.build(&entry, &opts_none).unwrap();
+
+    let mut opts1 = base.clone();
+    opts1.workers = Some(1);
+    opts1.output = dir.path().join("prog-1");
+    let built1 = product.build(&entry, &opts1).unwrap();
+
+    let mut opts8 = base.clone();
+    opts8.workers = Some(8);
+    opts8.output = dir.path().join("prog-8");
+    let built8 = product.build(&entry, &opts8).unwrap();
+
+    assert_eq!(built_none.identity, built1.identity);
+    assert_eq!(built1.identity, built8.identity);
+    assert_eq!(built1.compiled, 0);
+    assert_eq!(built8.compiled, 0);
+
+    for (prog, expected) in [(&built1.executable, 1usize), (&built8.executable, 8usize)] {
+        let out = Command::new(prog).env("HIRSEL_XSTATS", "1").output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        assert!(
+            stderr.lines().any(|line| line.starts_with(&format!("untied-stats workers={expected} "))),
+            "expected workers={expected} in:\n{stderr}"
+        );
+    }
+
+    for invalid in [0u32, 1025u32] {
+        let mut opts = base.clone();
+        opts.workers = Some(invalid);
+        opts.output = dir.path().join(format!("prog-bad-{invalid}"));
+        assert!(product.build(&entry, &opts).is_err(), "accepted {invalid}");
+    }
+
+    let mut embedded = base.clone();
+    embedded.output_kind = OutputKind::StaticLibrary;
+    embedded.workers = Some(2);
+    embedded.output = dir.path().join("libprog.a");
+    assert!(product.build(&entry, &embedded).is_err());
+}

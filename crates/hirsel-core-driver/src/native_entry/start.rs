@@ -303,6 +303,10 @@ pub(super) fn emit(
         (abi::OS_CONFIG_PLACE, place),
         (abi::OS_CONFIG_COMPILER_OPS, compiler_ops),
         (abi::OS_CONFIG_STDIN_SECRET_OPS, stdin_secret_ops),
+        (
+            abi::OS_CONFIG_WORKERS,
+            f.constant(u64::from(plan.workers.unwrap_or(0))),
+        ),
     ] {
         f.store(value, config, offset);
     }

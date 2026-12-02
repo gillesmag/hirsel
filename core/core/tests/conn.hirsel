@@ -3,7 +3,6 @@
 // content, round8(len × size(elem)) per buffer; a unit admits 256 + size(R) + 32 + n
 // from its spawner, then x's content against n. Loops repeat a law under a bound
 // with no slack, so a refund that never comes fails a later iteration.
-// test-env: HIRSEL_UNTIED=4
 fn owned(s: String) -> String {
     string.from(s)
 }

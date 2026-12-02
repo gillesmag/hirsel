@@ -106,8 +106,8 @@ pub(crate) fn debug_alias(content: &[u8]) -> ContentHash {
 pub fn selection(hash: ContentHash) -> String {
     hash.to_string()
 }
-pub(crate) use options::environment;
 use options::{emit_bound, emit_unit, environment_key};
+pub(crate) use options::{environment, image_slot_key};
 /// A build's native inputs: its toolchain and link recipe, and for a
 /// Cranelift development build the instance records its walk reads.
 pub(crate) struct NativeInputs {
@@ -1161,8 +1161,8 @@ fn link_objects(
             key("hirsel.core-executable.v11", &(build, entry_plan))?,
         ),
     };
-    let already_missed =
-        assembly.as_ref().and_then(|assembly| assembly.early_miss) == Some(link_key);
+    let slot_key = options.slot_key(link_key)?;
+    let already_missed = assembly.as_ref().and_then(|a| a.early_miss) == Some(slot_key);
     let assembly = assembly.map(|assembly| assembly.identity);
     if options.output_kind == OutputKind::Module {
         return module::pack(
@@ -1207,7 +1207,7 @@ fn link_objects(
     use crate::native_debug::detached::{NativeImage, slots};
     use crate::native_entry::live_site_words;
     let cached = match options.link_slots() {
-        Some(cas) if !already_missed => slots::load(cas, link_key)?,
+        Some(cas) if !already_missed => slots::load(cas, slot_key)?,
         _ => None,
     };
     let (binary, linked) = if let Some(binary) = cached {
@@ -1234,7 +1234,7 @@ fn link_objects(
         let private_variants = objects.iter().map(|o| o.private_variants).sum();
         // A slab program has no detached debug file (CS-1).
         let mut binary = NativeImage::new(Arc::new(script), Vec::new(), private_variants);
-        slots::keep(options.link_slots(), link_key, &mut binary)?;
+        slots::keep(options.link_slots(), slot_key, &mut binary)?;
         (binary, true)
     } else {
         let _phase = crate::meter::trace::span("executable link");
@@ -1509,7 +1509,7 @@ fn link_objects(
         };
         let private_variants = objects.iter().map(|o| o.private_variants).sum();
         let mut binary = NativeImage::new(bytes, debug, private_variants);
-        slots::keep(options.link_slots(), link_key, &mut binary)?;
+        slots::keep(options.link_slots(), slot_key, &mut binary)?;
         (binary, true)
     };
     // The reach record names the link key; an output failure leaves both reusable.

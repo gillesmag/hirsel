@@ -379,28 +379,50 @@ fn standalone_helper_replays_served_udp_admission() {
     let runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(runtime);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut request = source_request(SERVED_UDP_HELPER, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
+        let mut base = native_options(backend, dir.path());
+        base.runtime = runtime.clone();
+        base.recording = true;
+        base.grant_mask = ["Net", "Tasks", "Stdout"]
+            .iter()
+            .fold(0, |m, g| m | 1 << grant_kind(g).unwrap());
+        base.net_rules =
+            vec![hirsel_core_net::GrantRule::parse("UdpSend 127.0.0.1/32 1-65535").unwrap()];
+        let mut rec_opts = base.clone();
+        rec_opts.workers = Some(1);
+        rec_opts.output = dir.path().join(format!("udp-helper-rec-{backend:?}"));
+        let rec_prog = product.build(&entry, &rec_opts).unwrap().executable;
+        let mut rep_opts = base;
+        rep_opts.workers = Some(4);
+        rep_opts.output = dir.path().join(format!("udp-helper-rep-{backend:?}"));
+        let rep_prog = product.build(&entry, &rep_opts).unwrap().executable;
         for (recorded, replayed, expected) in [("0", "1", "reserved"), ("1", "0", "exhausted")] {
-            let envs = [
-                ("HIRSEL_TEST_UDP_EXHAUSTED", recorded),
-                ("HIRSEL_UNTIED", "1"),
-            ];
-            let tape = rl9_record_configured(
-                SERVED_UDP_HELPER,
-                dir.path(),
-                expected,
-                (backend, expected),
-                &["Net", "Tasks", "Stdout"],
-                |options| {
-                    options.runtime = runtime.clone();
-                    options.net_rules = vec![
-                        hirsel_core_net::GrantRule::parse("UdpSend 127.0.0.1/32 1-65535").unwrap(),
-                    ];
-                },
-                &envs,
+            let tape = dir.path().join(format!("{expected}-{backend:?}.tape"));
+            let output = Command::new(&rec_prog)
+                .env("HIRSEL_TEST_UDP_EXHAUSTED", recorded)
+                .env("HIRSEL_RECORD", &tape)
+                .output()
+                .unwrap();
+            assert_eq!(
+                (
+                    output.status.code(),
+                    String::from_utf8(output.stdout).unwrap().as_str()
+                ),
+                (Some(0), expected),
+                "{backend:?} {expected}: {}",
+                String::from_utf8_lossy(&output.stderr)
             );
             for unit in ["root.0", "root"] {
-                let output = Command::new(tape.with_extension(""))
+                let output = Command::new(&rep_prog)
                     .args([
                         "--hirsel-replay-recording",
                         "same",
@@ -409,7 +431,6 @@ fn standalone_helper_replays_served_udp_admission() {
                     ])
                     .env_remove("HIRSEL_RECORD")
                     .env("HIRSEL_TEST_UDP_EXHAUSTED", replayed)
-                    .env("HIRSEL_UNTIED", "4")
                     .output()
                     .unwrap();
                 assert_eq!(

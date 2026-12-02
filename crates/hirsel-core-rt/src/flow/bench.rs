@@ -66,10 +66,9 @@ fn pipeline(stages: usize, items: u64, rounds: u64) -> u64 {
     sum
 }
 
-/// Runs once on the calling thread, or as the root unit of a
-/// `HIRSEL_UNTIED`-worker pool.
+/// Runs once on the calling thread, or as the root unit of a worker pool.
 #[doc(hidden)]
-pub fn pool_pipeline(pool: bool, stages: usize, items: u64, rounds: u64) -> u8 {
+pub fn pool_pipeline(workers: Option<usize>, stages: usize, items: u64, rounds: u64) -> u8 {
     let once = || {
         let start = std::time::Instant::now();
         let sum = pipeline(stages, items, rounds);
@@ -81,9 +80,8 @@ pub fn pool_pipeline(pool: bool, stages: usize, items: u64, rounds: u64) -> u8 {
         );
         0
     };
-    if !pool {
+    let Some(w) = workers else {
         return once();
-    }
-    let w = hirsel_rt_kernel::units::workers().expect("set HIRSEL_UNTIED to the worker count");
+    };
     hirsel_rt_kernel::units::launch(1, w, 0, 0, &once)
 }

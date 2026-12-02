@@ -209,10 +209,11 @@ fn u4d_helper_streams_replay_as_units() {
     }
 }
 
-/// Recording and replay run on `HIRSEL_UNTIED` workers as an ordinary run
-/// does (CONC-15: worker-count independence, docs/recording.md). A run
-/// recorded at 1 worker replays `Sealed` at 4, and one recorded at 4
-/// replays `Sealed` at 1, each with the recorded output and the same three
+/// Recording and replay run on `build.workers` workers as an ordinary run
+/// does (CONC-15: worker-count independence, docs/recording.md). Two builds,
+/// `build.workers=1` and `build.workers=8`, have one identity and share their
+/// compiled objects; recording with each build and replaying each tape with
+/// both builds yields `Sealed` with identical outputs and the same three
 /// streams (`root`, `root.0`, `root.0.0`): which worker runs a unit is not a
 /// recorded observation.
 #[test]
@@ -220,9 +221,9 @@ fn u4d_helper_streams_replay_as_units() {
 fn u5_replays_at_another_worker_count() {
     crate::openat2_required::require();
 
-    let run = |program: &Path, argv: &[&str], record: Option<&Path>, workers: &str| {
+    let run = |program: &Path, argv: &[&str], record: Option<&Path>| {
         let mut cmd = std::process::Command::new(program);
-        cmd.args(argv).env("HIRSEL_UNTIED", workers);
+        cmd.args(argv);
         match record {
             Some(path) => cmd.env("HIRSEL_RECORD", path),
             None => cmd.env_remove("HIRSEL_RECORD"),
@@ -234,7 +235,7 @@ fn u5_replays_at_another_worker_count() {
         .unwrap();
         assert!(
             !timed_out,
-            "{program:?} at {workers} workers exceeded 120 seconds: {output:?}"
+            "{program:?} exceeded 120 seconds: {output:?}"
         );
         (
             output.status.code(),
@@ -260,14 +261,39 @@ fn u5_replays_at_another_worker_count() {
             .iter()
             .fold(0, |m, g| m | 1 << grant_kind(g).unwrap());
         options.cas = dir.path().join(format!("u5w-store-{backend:?}"));
-        options.output = dir.path().join(format!("u5w-{backend:?}"));
-        let program = product.build(&entry, &options).unwrap().executable;
-        for (recorded, replayed) in [("1", "4"), ("4", "1")] {
-            let at = format!("{backend:?} recorded at {recorded}, replayed at {replayed}");
+
+        let mut opts1 = options.clone();
+        opts1.workers = Some(1);
+        opts1.output = dir.path().join(format!("u5w-{backend:?}-1"));
+        let built1 = product.build(&entry, &opts1).unwrap();
+
+        let mut opts8 = options.clone();
+        opts8.workers = Some(8);
+        opts8.output = dir.path().join(format!("u5w-{backend:?}-8"));
+        let built8 = product.build(&entry, &opts8).unwrap();
+
+        assert_eq!(
+            built1.identity, built8.identity,
+            "{backend:?}: build.workers must not change executable identity"
+        );
+        assert_eq!(
+            built8.compiled, 0,
+            "{backend:?}: builds differing only in build.workers must share compiled content"
+        );
+        let builds = [(1u32, &built1.executable), (8u32, &built8.executable)];
+        for (recorded, rec_prog) in builds {
             let path = dir.path().join(format!("u5w-{backend:?}-{recorded}.tape"));
-            let (code, out, err) = run(&program, &[], Some(&path), recorded);
-            assert_eq!((code, out.as_str()), (Some(0), "workers"), "{at}: {err}");
-            let frames = unit_streams(&path, &at, &["root", "root.0", "root.0.0"]);
+            let (code, out, err) = run(rec_prog, &[], Some(&path));
+            assert_eq!(
+                (code, out.as_str()),
+                (Some(0), "workers"),
+                "{backend:?} recorded at {recorded}: {err}"
+            );
+            let frames = unit_streams(
+                &path,
+                &format!("{backend:?} recorded at {recorded}"),
+                &["root", "root.0", "root.0.0"],
+            );
             for (_, frames) in &frames {
                 assert_eq!(
                     frames.first(),
@@ -276,24 +302,27 @@ fn u5_replays_at_another_worker_count() {
                         task: 0,
                         slice: false
                     }),
-                    "{at}"
+                    "{backend:?} recorded at {recorded}"
                 );
             }
             let tape = path.to_str().unwrap();
-            let argv = ["--hirsel-replay-recording", "same", tape];
-            let (code, out, err) = run(&program, &argv, None, replayed);
-            assert_eq!(
-                (code, out.as_str(), err.as_str()),
-                (Some(0), "", ""),
-                "{at}: {frames:#?}"
-            );
-            for helper in ["root.0", "root.0.0"] {
-                let argv = ["--hirsel-replay-recording", "same", tape, helper];
+            for (replayed, rep_prog) in builds {
+                let at = format!("{backend:?} recorded at {recorded}, replayed at {replayed}");
+                let argv = ["--hirsel-replay-recording", "same", tape];
+                let (code, out, err) = run(rep_prog, &argv, None);
                 assert_eq!(
-                    run(&program, &argv, None, replayed),
-                    (Some(0), String::new(), String::new()),
-                    "{at} {helper}"
+                    (code, out.as_str(), err.as_str()),
+                    (Some(0), "", ""),
+                    "{at}: {frames:#?}"
                 );
+                for helper in ["root.0", "root.0.0"] {
+                    let argv = ["--hirsel-replay-recording", "same", tape, helper];
+                    assert_eq!(
+                        run(rep_prog, &argv, None),
+                        (Some(0), String::new(), String::new()),
+                        "{at} {helper}"
+                    );
+                }
             }
         }
         // A helper whose replay diverges ends there while the others run to
@@ -324,7 +353,7 @@ fn u5_replays_at_another_worker_count() {
             "same",
             corrupt.to_str().unwrap(),
         ];
-        let (code, out, err) = run(&program, &argv, None, "1");
+        let (code, out, err) = run(&built1.executable, &argv, None);
         assert_eq!(
             (code, out.as_str()),
             (Some(1), ""),

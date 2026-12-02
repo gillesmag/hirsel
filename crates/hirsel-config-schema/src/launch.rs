@@ -62,6 +62,15 @@ pub const STACK_RESERVE: Number = Number {
     omitted: "",
     effect: "Sets the virtual size of each task stack above its guard page. A value that is not a whole number of target pages refuses the build. The minimum holds FAIL-17's allowance, cleanup margin, two frames at the ceiling and the engine's calls. Each mapped stack counts against `RLIMIT_AS`, so the address-space limit divided by this value bounds the concurrent task stacks. The value contributes to the executable's identity.",
 };
+pub const BUILD_WORKERS: Number = Number {
+    key: "build.workers",
+    unit: "workers",
+    min: 1,
+    max: 1024,
+    default: None,
+    omitted: "Defaults to max(1, C - P), where C is the CPUs the process may run on when it starts and P is the pinned foreign interfaces in its reach.",
+    effect: "Sets the worker count of a standalone executable's unit pool. Absent from the executable's identity, the recipe and every pass key. Refused for embedded images and Places.",
+};
 /// The task stack reserve a build of a target whose pages are `page` bytes maps.
 pub fn stack_reserve(value: Option<u64>, page: u64) -> Result<u64, String> {
     let bytes = STACK_RESERVE.check(value.or(STACK_RESERVE.default).unwrap())?;
@@ -602,6 +611,7 @@ pub const NUMERIC: &[Number] = &[
     SCHEMA_DEPTH,
     BUILD_ROOT,
     STACK_RESERVE,
+    BUILD_WORKERS,
     TEST_ROOT,
     TEST_RUN_ROOT,
     PLACE_BYTES,

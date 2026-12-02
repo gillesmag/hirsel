@@ -1,5 +1,5 @@
 //! Round trips over the unit connection path on the untied pool.
-//! Usage: HIRSEL_UNTIED=<workers> units_conn <ready|parked> <warm> <n> <size>
+//! Usage: units_conn <ready|parked> <warm> <n> <size> [workers]
 // The plain system allocator, as under the runtime archive's standalone
 // allocator; the guard's checking allocator only in debug builds.
 #[cfg(debug_assertions)]
@@ -14,8 +14,18 @@ fn main() {
         "parked" => true,
         m => panic!("mode {m}: ready or parked"),
     };
+    let workers = hirsel_rt_kernel::units::resolve_workers(
+        a.get(5).map_or(0, |s| s.parse::<u64>().expect("workers")),
+        0,
+    );
     std::process::exit(
-        hirsel_rt_kernel::units::ledger::bench::conn_pingpong(parked, num(2), num(3), num(4))
-            .into(),
+        hirsel_rt_kernel::units::ledger::bench::conn_pingpong(
+            workers,
+            parked,
+            num(2),
+            num(3),
+            num(4),
+        )
+        .into(),
     );
 }

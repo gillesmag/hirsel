@@ -598,12 +598,10 @@ pub struct OwnThread {
     _alt: Option<crate::fiber::Alternate>,
     #[cfg(feature = "prof")]
     _worker_profile: prof::Worker,
-    _children: stop::UnitThreads,
 }
 
 impl OwnThread {
     pub(crate) fn enter() -> Result<Self, crate::run_stop::Stop> {
-        let _children = stop::UnitThreads::enter();
         #[cfg(feature = "prof")]
         let _worker_profile = prof::Worker::enter();
         crate::fiber::arm_embedded().map_err(crate::run_stop::Stop::from)?;
@@ -611,7 +609,6 @@ impl OwnThread {
             _alt: crate::fiber::Alternate::install_if_needed()?,
             #[cfg(feature = "prof")]
             _worker_profile,
-            _children,
         })
     }
 }

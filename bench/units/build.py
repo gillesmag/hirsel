@@ -29,6 +29,8 @@ def main():
            "--grant", "Tasks", "--grant", "Clock",
            "--grant", "Stderr", '--set', f"build.root_limit={os.environ.get('UNITS_LIMIT', '1073741824')}",
            "--debug-lines", "on", "--json", "-o", out / case]
+    if os.environ.get("UNITS_WORKERS"):
+        cmd += ["--set", f"build.workers={os.environ['UNITS_WORKERS']}"]
     # Grant Net and a directory only to a program whose entry takes them.
     text = src.read_text()
     if "Net" in text:

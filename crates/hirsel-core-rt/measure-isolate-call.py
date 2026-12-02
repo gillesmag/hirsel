@@ -126,7 +126,7 @@ def measure_pair(exe, arms, n, env):
     return stable_sample(collect)
 
 
-def build_program(hirsel, runtime, source, engine, output, env, limit, grants=(), runner=False):
+def build_program(hirsel, runtime, source, engine, output, env, limit, grants=(), runner=False, workers=None):
     private_runtime = output.parent / 'runtime'
     private_runtime.mkdir(mode=0o700, exist_ok=True)
     command = [CAPPED, 'timeout', '300', 'env', f'XDG_RUNTIME_DIR={private_runtime}',
@@ -148,6 +148,8 @@ def build_program(hirsel, runtime, source, engine, output, env, limit, grants=()
                 '--store', str(output.with_suffix('.store')), '--backend', engine, '-o', str(output)]
     for grant in grants:
         command += ['--grant', grant]
+    if workers is not None:
+        command += ['--set', f'build.workers={workers}']
     if engine == 'llvm':
         command.append('--release')
     subprocess.run(command, env=env, check=True)
@@ -216,7 +218,7 @@ def wait_parked(pid):
 
 def parked_sample(exe, shape, count, env):
     command = [CAPPED, 'sh', '-c', 'echo "$$"; exec "$@"', 'sh', exe, str(shape), str(count)]
-    with subprocess.Popen(command, env=dict(env, HIRSEL_UNTIED='4', HIRSEL_JOBS='4'),
+    with subprocess.Popen(command, env=dict(env, HIRSEL_JOBS='4'),
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True) as proc:
         pid = proc.stdout.readline().strip()
@@ -469,7 +471,8 @@ def main():
                     fixture, limit, grants, measure = fixtures[item]
                     exe = tmp / f'{fixture}-{engine}'
                     build_program(hirsel, runtime, CRATE / 'measure' / fixture, engine,
-                                  exe, env, limit, grants, runner=item == 'parked')
+                                  exe, env, limit, grants, runner=item == 'parked',
+                                  workers=4 if item == 'parked' else None)
                     row = measure(engine, exe, env)
                 result[item][engine] = row
                 save()

@@ -456,8 +456,7 @@ fn disk_bench_unit(take u: DiskBenchUnit) -> Result[(), Exit] waits {
 }
 
 // The body runs in one spawned unit, as checkbox's shipping_benchmark runs its app, so the
-// binary links the units runner; under HIRSEL_UNTIED=W its file ops take the slot ring
-// (STORE-SPEC §3.3b) instead of running inline on a tied thread.
+// binary links the units runner and its file ops take the slot ring (STORE-SPEC §3.3b).
 pub fn disk_bench_main(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Args) ->
     Result[(), Exit] waits {
     let u = DiskBenchUnit(d: d, c: c, r: r, tasks: tasks, out: out, argv: argv)

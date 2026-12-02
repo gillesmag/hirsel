@@ -40,7 +40,6 @@ use crate::tasks::timers::{Positions, Timer, TimerHeap};
 pub use stop::run_root;
 pub use stop::{
     UnitGroup, host_operation, on_host_stack, run_root_contained, run_root_with_unit_contained,
-    spawn_unit_thread,
 };
 pub mod transfer;
 use crate::readiness::{

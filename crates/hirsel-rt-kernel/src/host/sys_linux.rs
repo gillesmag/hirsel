@@ -346,6 +346,51 @@ pub fn cpu() -> u32 {
     unsafe { libc::sched_getcpu() as u32 }
 }
 
+/// The count of CPUs this process may run on when it starts (`sched_getaffinity`).
+#[inline]
+pub fn allowed_cpu_count() -> usize {
+    // SAFETY: zeroed is the empty set; the call fills it.
+    let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set) };
+    if rc == 0 {
+        let count = unsafe { libc::CPU_COUNT(&set) };
+        if count > 0 {
+            return count as usize;
+        }
+    }
+    std::thread::available_parallelism().map_or(1, usize::from)
+}
+
+/// Whether this host confines a process to a CPU subset (affinity masks).
+pub const AFFINITY: bool = true;
+
+/// Confine this process to the first `n` CPUs it may run on, for tests of the
+/// derived worker count. Panics if fewer than `n` are allowed.
+pub fn confine_to_cpus(n: usize) {
+    // SAFETY: zeroed is the empty set; sched_getaffinity fills `current`, and
+    // sched_setaffinity reads `subset`, both of the size passed.
+    unsafe {
+        let mut current: libc::cpu_set_t = std::mem::zeroed();
+        assert_eq!(
+            libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut current),
+            0
+        );
+        let mut subset: libc::cpu_set_t = std::mem::zeroed();
+        let mut picked = 0;
+        for cpu in 0..libc::CPU_SETSIZE as usize {
+            if picked < n && libc::CPU_ISSET(cpu, &current) {
+                libc::CPU_SET(cpu, &mut subset);
+                picked += 1;
+            }
+        }
+        assert_eq!(picked, n);
+        assert_eq!(
+            libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &subset),
+            0
+        );
+    }
+}
+
 /// The CPUs this process may run on, for tests that pin one child per CPU.
 #[cfg(feature = "unit-check")]
 #[inline]

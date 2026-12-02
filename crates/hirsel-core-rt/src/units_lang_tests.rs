@@ -5,7 +5,14 @@ use super::bench::run;
 /// when its inbox closes, and every byte both admitted is refunded.
 #[test]
 fn units_lang_echo() {
-    assert_eq!(run(64)[0], 64);
+    if hirsel_test_platform::process::run_isolated("units_lang::tests::units_lang_echo") {
+        return;
+    }
+    let status = hirsel_rt_kernel::units::launch(1, 2, 0, 0, &|| {
+        assert_eq!(run(64)[0], 64);
+        0
+    });
+    assert_eq!(status, 0);
 }
 
 /// Run inside the directory law's single-worker pool. Each join completes

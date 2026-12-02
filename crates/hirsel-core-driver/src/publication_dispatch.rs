@@ -195,6 +195,7 @@ fn module_options(
         root_limit: 0,
         default_place_root: None,
         stack_reserve: hirsel_core_layout::stack::RESERVATION,
+        workers: None,
         place_allowance: None,
         instance_limit: 0,
         directories: Vec::new(),

@@ -1,5 +1,5 @@
 //! Where a recording or replay starts: the operator's pinned replay
-//! arguments, and the unit pool when `HIRSEL_UNTIED` is set.
+//! arguments, and the unit pool for programs that reach `task.spawn_unit`.
 use super::*;
 
 /// `--hirsel-replay-recording MODE PATH [UNIT]`: the replay the operator CLI
@@ -27,8 +27,8 @@ pub(super) fn pinned_replay(input: &OsConfig) -> Option<(Vec<u8>, u64, Option<Ve
 }
 
 /// A recording or replay of a program that spawns units runs its root on
-/// `HIRSEL_UNTIED` workers when that is set, as its ordinary run does, and
-/// its helpers then run on the pool beside it; else on this thread.
+/// the unit pool (`build.workers`, or `max(1, C - P)` when omitted), as its
+/// ordinary run does, and its helpers run on the pool beside it.
 /// # Safety
 /// `input` is pinned for the run.
 pub(super) unsafe fn on_pool(
@@ -44,9 +44,10 @@ pub(super) unsafe fn on_pool(
     struct Pinned(*const OsConfig);
     // SAFETY: the caller pins the configuration for the launch.
     unsafe impl Sync for Pinned {}
-    if units && let Some(w) = hirsel_rt_kernel::units::workers() {
+    if units {
         // SAFETY: the caller pins the configuration for the launch.
         let config = unsafe { &*input };
+        let w = hirsel_rt_kernel::units::resolve_workers(config.workers, 0);
         let input = Pinned(input);
         hirsel_rt_kernel::units::launch(1, w, config.root_limit, config.stderr_fd, &move || {
             let (Root(run), Pinned(input)) = (root, &input);

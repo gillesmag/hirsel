@@ -393,7 +393,7 @@ def journal(row, bundle, raw, env, deadline_at, expired, event):
                     env, deadline_at, expired).strip()
         if mount.split()[0] == "tmpfs":
             raise RuntimeError("journal canary requires the durable benchmark filesystem")
-        sample = measure([bundle / "store-journal", phase, "0"], raw, env | {"HIRSEL_UNTIED": "1"},
+        sample = measure([bundle / "store-journal", phase, "0"], raw, env,
                          "phase", row["oracle"].get("done"), host_directory=work, events=event,
                          unshielded=True, deadline_s=remaining(deadline_at, expired),
                          phase=phase, canary=True)
@@ -687,7 +687,7 @@ def store_ladder(row, bundle, out, env, deadline_at, emit):
             missing[n] = "group deadline reached"
             break
         sample = sized_rung(bundle / "store-journal", store_root, raw,
-                            env | {"HIRSEL_UNTIED": "1"}, operation, n,
+                            env, operation, n,
                             deadline_at - current, env["HIRSEL_CANARY_EVENT"])
         key = str(n)
         (raw / f"{n}.json").write_text(json.dumps(sample, indent=2) + "\n")

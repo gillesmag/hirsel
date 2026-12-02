@@ -50,6 +50,7 @@ pub(super) struct CompilerFlags {
     pub(super) root_limit: Option<u64>,
     pub(super) schema_limits: Option<hirsel_data::SchemaLimits>,
     pub(super) stack_reserve: Option<u64>,
+    pub(super) workers: Option<u32>,
     pub(super) emulator: Option<PathBuf>,
     pub(super) sysroot: Option<PathBuf>,
     pub(super) target: String,
@@ -381,6 +382,11 @@ impl CompilerFlags {
         } else {
             settings::BUILD_ROOT
         })?;
+        if matches!(command, "build" | "run" | "tape replay" | "test") {
+            flags.workers = settings
+                .number(settings::BUILD_WORKERS)?
+                .map(|workers| workers as u32);
+        }
         if matches!(command, "build" | "run") {
             flags.n_place = settings.number(settings::PLACE_BYTES)?;
             flags.stack_reserve = settings
@@ -455,6 +461,47 @@ pub(super) fn refuse_for_recipes(
         return Err("build.stack.reserve_bytes is unavailable for recipes".into());
     }
     Ok(())
+}
+
+/// `build.workers` from the flags or the workspace app's launch settings, for
+/// the commands that start a unit pool; refused for recipes and embedded images.
+pub(super) fn workers(
+    command: &str,
+    app: &Option<hirsel_pkg::package_dir::PackageDir>,
+    workers: Option<u32>,
+    emit_recipe: bool,
+    output_kind: OutputKind,
+) -> Result<Option<u32>, String> {
+    use crate::launch_settings as settings;
+    let workers = match app {
+        Some(app) if matches!(command, "build" | "run" | "tape replay" | "test") => {
+            settings::merge(settings::BUILD_WORKERS.key, workers, app.launch.workers)?
+        }
+        _ => workers,
+    };
+    if emit_recipe && workers.is_some() {
+        return Err("build.workers is unavailable for recipes".into());
+    }
+    if output_kind != OutputKind::Executable && workers.is_some() {
+        return Err("build.workers is unavailable for embedded images".into());
+    }
+    Ok(workers)
+}
+
+/// The recipe's backend, refusing a `--backend` that differs from it.
+pub(super) fn recipe_backend(
+    recipe: hirsel_core_ir::release_recipe::Backend,
+    flag: Option<Backend>,
+) -> Result<Backend, String> {
+    use hirsel_core_ir::release_recipe::Backend as RecipeBackend;
+    let backend = match recipe {
+        RecipeBackend::Cranelift => Backend::Cranelift,
+        RecipeBackend::Llvm => Backend::Llvm,
+    };
+    if flag.is_some_and(|flag| flag != backend) {
+        return Err("--backend differs from the recipe".into());
+    }
+    Ok(backend)
 }
 
 pub(super) fn foreign_arguments(

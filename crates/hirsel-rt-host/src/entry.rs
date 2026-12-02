@@ -871,12 +871,13 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
 ) -> u8 {
     #[cfg(feature = "prof")]
     let _profile = hirsel_rt_kernel::prof::Run::start();
-    if UNITS && let Some(w) = hirsel_rt_kernel::units::workers() {
+    if UNITS {
         struct Shared<T>(T);
         // SAFETY: the caller pins the configuration and tables for the whole launch.
         unsafe impl<T> Sync for Shared<T> {}
         // SAFETY: the root unit borrows the pinned tables until its run returns.
         let (config, shared) = unsafe { (&*input, Shared((&*input, parameter_names, sources))) };
+        let w = hirsel_rt_kernel::units::resolve_workers(config.workers, 0);
         return hirsel_rt_kernel::units::launch(
             1,
             w,

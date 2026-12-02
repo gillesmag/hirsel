@@ -1,4 +1,4 @@
-// The session server on units. Run under HIRSEL_UNTIED=W so its units share
+// The session server on units. Build with build.workers=W (or pin to W CPUs) so its units share
 // W pool workers.
 //
 // For A1, k=0 runs one unit per connection and uses timed commit batches.

@@ -1,5 +1,5 @@
 //! Round trips between pool units 0 and 1 over two connections, through the
-//! entry points, on the untied pool (`HIRSEL_UNTIED=<workers>`). Unit 0 sends
+//! entry points, on the untied pool. Unit 0 sends
 //! a block of `size` bytes to unit 1, which receives it and sends the same
 //! value back. A ready receiver polls its port; a parked one waits, so every
 //! crossing wakes it.
@@ -18,9 +18,8 @@ static PEER: [AtomicPtr<Client>; 2] = [const { AtomicPtr::new(null_mut()) }; 2];
 /// Run `warm` then `n` timed round trips; prints
 /// `conn_<ready|parked> n=<n> ns=<total> check=<n>` to stderr from unit 0.
 #[doc(hidden)]
-pub fn conn_pingpong(parked: bool, warm: u64, n: u64, size: u64) -> u8 {
-    let w = super::super::workers().expect("set HIRSEL_UNTIED to the worker count");
-    super::super::launch(2, w, 0, 0, &|| {
+pub fn conn_pingpong(workers: usize, parked: bool, warm: u64, n: u64, size: u64) -> u8 {
+    super::super::launch(2, workers, 0, 0, &|| {
         // SAFETY: runs on pool units 0 and 1, one body each.
         unsafe { body(parked, warm, n, size) }
     })

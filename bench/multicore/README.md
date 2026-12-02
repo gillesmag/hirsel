@@ -190,7 +190,8 @@ workload's seed interval. A wrong receipt fails the sample.
 | `checkbox` | One Returned toggle under `wire-load converge` with 64 clients, 200 toggles per client and pace 1,000. Grain stays native to the checkbox application. The checksum is the sum of bytes of the final board. The loader checks each subscriber and the fresh snapshot against the XOR oracle and the runner checks the receipt against the prescribed input bits. |
 
 Build with the release compiler and shipping runtime archive. The runner
-sets `HIRSEL_UNTIED` to the selected width and checks the unit pool receipt.
+pins the binary to the selected width's CPUs (so omitted `build.workers`
+derives that worker count) and checks the unit pool receipt.
 The ports use connections between units and join owned helpers. Arc hub
 keeps its shared allocation and all 16 tasks inside one unit because an Arc
 cannot cross units. The checkbox fixture runs the existing application in

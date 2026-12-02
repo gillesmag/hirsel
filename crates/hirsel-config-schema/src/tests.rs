@@ -127,11 +127,20 @@ fn launch_settings_law() {
             assert_eq!(&doc[span.start as usize..span.end as usize], key);
         }
     }
-    let input = read("build:Some(Build(root_limit:Some(33554432)))").unwrap();
+    let input = read("build:Some(Build(root_limit:Some(33554432), workers:Some(4)))").unwrap();
+    let build = input.build.unwrap();
     assert_eq!(
-        launch::BUILD_ROOT.check(input.build.unwrap().root_limit.unwrap()),
+        launch::BUILD_ROOT.check(build.root_limit.unwrap()),
         Ok(33554432)
     );
+    assert_eq!(
+        launch::BUILD_WORKERS.check(u64::from(build.workers.unwrap())),
+        Ok(4)
+    );
+    assert_eq!(launch::BUILD_WORKERS.check(1), Ok(1));
+    assert_eq!(launch::BUILD_WORKERS.check(1024), Ok(1024));
+    assert!(launch::BUILD_WORKERS.check(0).is_err());
+    assert!(launch::BUILD_WORKERS.check(1025).is_err());
     assert_eq!(
         launch::root_limit(None, RootLimit::Development),
         Ok(67108864)

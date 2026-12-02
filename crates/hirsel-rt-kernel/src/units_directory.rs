@@ -339,7 +339,7 @@ impl Job {
 }
 
 pub enum SpawnErr {
-    NotPooled(Job),
+    NotPooled,
     Exhausted {
         live: usize,
         max_units: u32,
@@ -351,7 +351,7 @@ pub enum SpawnErr {
 /// changing LIVE, allocating a record or publishing runnable work.
 pub fn spawn_job(job: Job) -> Result<(), SpawnErr> {
     if !untied() || cur().is_null() {
-        return Err(SpawnErr::NotPooled(job));
+        return Err(SpawnErr::NotPooled);
     }
     let p = pool();
     // SAFETY: the caller is the running Unit until it yields.
@@ -437,8 +437,8 @@ fn publish_job(
 pub fn spawn_language_job(job: Job) {
     match spawn_job(job) {
         Ok(()) => {}
-        Err(SpawnErr::NotPooled(job)) => {
-            crate::tasks::spawn_unit_thread(job);
+        Err(SpawnErr::NotPooled) => {
+            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitsNotPooled"));
         }
         Err(SpawnErr::Exhausted {
             live,

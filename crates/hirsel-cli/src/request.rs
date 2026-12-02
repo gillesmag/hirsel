@@ -119,6 +119,7 @@ fn run_compiler_request(
         output_path,
         mut root_limit,
         stack_reserve,
+        mut workers,
         emulator,
         sysroot,
         mut target,
@@ -278,6 +279,7 @@ fn run_compiler_request(
             settings::merge(settings::RECORDING, recording_build, app.launch.recording)?;
     }
     flags::refuse_for_recipes(emit_recipe, output_kind, recording_build, stack_reserve)?;
+    workers = flags::workers(command, &workspace_app, workers, emit_recipe, output_kind)?;
     let default_place_root = flags::place_root(command, release, root_limit, n_place)?;
     let replay_plan = replay_command
         .then(|| flags::replay_plan(replay_tape, diagnose, &grants, &run_args))
@@ -398,7 +400,6 @@ fn run_compiler_request(
         )
     };
     if let Some(publication) = stored_recipe {
-        use hirsel_core_ir::release_recipe::Backend as RecipeBackend;
         let root = publication.root();
         let recipe = publication.recipe();
         let mut options = NativeOptions::development(
@@ -413,18 +414,13 @@ fn run_compiler_request(
         options.require_entry_grants = output_kind == OutputKind::Executable;
         options.standalone = standalone;
         options.remote = remote.clone();
-        options.backend = match recipe.launch.backend {
-            RecipeBackend::Cranelift => Backend::Cranelift,
-            RecipeBackend::Llvm => Backend::Llvm,
-        };
-        if backend.is_some_and(|backend| backend != options.backend) {
-            return Err("--backend differs from the recipe".into());
-        }
+        options.backend = flags::recipe_backend(recipe.launch.backend, backend)?;
         options.optimize =
             release || (matches!(options.backend, Backend::Llvm) && backend.is_none());
         options.debug_lines = debug_lines.unwrap_or(options.debug_lines);
         options.logical_charge_report = logical_charge_report;
         options.recording = needs_recording;
+        options.workers = workers;
         let recipe = release_manifest.as_ref().map(|_| recipe.clone());
         let library = installed_std
             .as_ref()
@@ -692,6 +688,7 @@ fn run_compiler_request(
             options.default_place_root = default_place_root.filter(|_| replay_plan.is_none());
             options.place_allowance = n_place;
             options.stack_reserve = stack_reserve.unwrap_or(options.stack_reserve);
+            options.workers = workers;
             options.apply_grants(&grants);
             if !test_command {
                 options.bind_exec()?;

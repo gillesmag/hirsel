@@ -743,9 +743,9 @@ fn control() -> Result[(), ()] { Ok(()) }
             .env("XDG_CACHE_HOME", law.path("cache"));
         cmd.env_remove("LD_LIBRARY_PATH");
         if live {
-            cmd.env("HIRSEL_UNTIED", "2");
+            cmd.env("HIRSEL_TAPE_ORDER_ONLY", "1");
         } else {
-            cmd.env_remove("HIRSEL_UNTIED");
+            cmd.env_remove("HIRSEL_TAPE_ORDER_ONLY");
         }
         let out = cmd.output().unwrap();
         assert!(

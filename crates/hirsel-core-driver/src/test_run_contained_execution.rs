@@ -157,46 +157,53 @@ fn contained_calls_run_in_the_tasks_own_instance() {
         (least..=least + 1_030).contains(&n)
     };
     for &engine in ContainedExecution::engines() {
-        let image = law.path(&format!("image-{engine}"));
-        let request = [
-            "build",
-            "wasm_laws",
-            "--backend",
-            engine,
-            "--target",
-            execution.target,
-            "--libraries",
-            law.libraries.to_str().unwrap(),
-            "--store",
-            law.path("build").to_str().unwrap(),
-            "--package-store",
-            law.path("packages").to_str().unwrap(),
-            "-o",
-            image.to_str().unwrap(),
-            "--grant",
-            "Foreign=hirsel.ai/wasm_laws@1/laws/Box",
-            "--grant",
-            "Tasks",
-            "--grant",
-            "Stdout",
-            "--set",
-            "build.root_limit=268435456",
-        ]
-        .into_iter()
-        .chain(execution.link_args(&execution.runtime))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-        let (status, output, error) =
-            hirsel_native_fixtures::process::tape_request(&request, law.dir.path());
-        assert_eq!(status, Some(0), "{engine}: build\n{output}\n{error}");
-        let run = |mode: &str, threads: &str| {
-            let command = execution.runner.command(&image);
+        let build_image = |workers: &str| {
+            let image = law.path(&format!("image-{engine}-{workers}"));
+            let workers_arg = format!("build.workers={workers}");
+            let request = [
+                "build",
+                "wasm_laws",
+                "--backend",
+                engine,
+                "--target",
+                execution.target,
+                "--libraries",
+                law.libraries.to_str().unwrap(),
+                "--store",
+                law.path("build").to_str().unwrap(),
+                "--package-store",
+                law.path("packages").to_str().unwrap(),
+                "-o",
+                image.to_str().unwrap(),
+                "--grant",
+                "Foreign=hirsel.ai/wasm_laws@1/laws/Box",
+                "--grant",
+                "Tasks",
+                "--grant",
+                "Stdout",
+                "--set",
+                "build.root_limit=268435456",
+                "--set",
+                &workers_arg,
+            ]
+            .into_iter()
+            .chain(execution.link_args(&execution.runtime))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+            let (status, output, error) =
+                hirsel_native_fixtures::process::tape_request(&request, law.dir.path());
+            assert_eq!(status, Some(0), "{engine}: build\n{output}\n{error}");
+            image
+        };
+        let image = build_image("1");
+        let image_two = build_image("2");
+        let run = |mode: &str, binary: &Path| {
+            let command = execution.runner.command(binary);
             Command::new("timeout")
                 .arg("120s")
                 .arg(command.get_program())
                 .args(command.get_args())
                 .arg(mode)
-                .env("HIRSEL_UNTIED", threads)
                 .current_dir(law.dir.path())
                 .output()
                 .unwrap()
@@ -219,7 +226,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
         for (mode, lines) in &expected {
             let runs = if *mode == "bisect" { 3 } else { 1 };
             for _ in 0..runs {
-                let out = run(mode, "1");
+                let out = run(mode, &image);
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 assert!(
                     out.status.success(),
@@ -235,7 +242,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
             }
         }
         // FW28: a guest fault on one thread beside a Hirsel overflow on another.
-        let out = run("signals", "2");
+        let out = run("signals", &image_two);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(
@@ -331,6 +338,8 @@ pub fn main(f: Foreign[laws.Box], tasks: Tasks, argv: Args, out: Stdout) -> Resu
             "Tasks",
             "--set",
             "build.root_limit=268435456",
+            "--set",
+            "build.workers=1",
         ]
         .map(str::to_owned);
         let (status, output, error) =
@@ -346,10 +355,7 @@ pub fn main(f: Foreign[laws.Box], tasks: Tasks, argv: Args, out: Stdout) -> Resu
             ),
         ] {
             let mut command = Command::new(&image);
-            command
-                .arg(mode)
-                .env("HIRSEL_UNTIED", "1")
-                .current_dir(law.dir.path());
+            command.arg(mode).current_dir(law.dir.path());
             // SAFETY: `setrlimit` is async-signal-safe and caps only this child.
             unsafe {
                 command.pre_exec(move || {
@@ -450,6 +456,8 @@ fn contained_tests_record_and_replay() {
             law.path("packages").to_str().unwrap(),
             "--grant",
             "Foreign=hirsel.ai/wasm_laws@1/laws/Other",
+            "--set",
+            "build.workers=2",
         ]
         .into_iter()
         .chain(execution.link_args(runtime))
@@ -468,9 +476,8 @@ fn contained_tests_record_and_replay() {
             );
         }
         argv.extend(args.iter().map(|s| (*s).to_owned()));
-        let mut command =
+        let command =
             hirsel_native_fixtures::process::tape_request_command(&argv, law.dir.path());
-        command.env("HIRSEL_UNTIED", "2");
         hirsel_native_fixtures::process::tape_request_output(command)
     };
     let replay = ["--replay", "--expect-verdict", "Sealed"];

@@ -83,7 +83,6 @@ pub unsafe fn run_root_with_unit_contained(
     group: UnitGroup,
     #[cfg(feature = "record")] after_dispatch: Option<&mut dyn FnMut(u8) -> u8>,
 ) -> Result<u8, crate::run_stop::EndReason> {
-    let _children = (!crate::units::on_unit()).then(UnitThreads::enter);
     // SAFETY: forwarded caller contract.
     let ended = unsafe {
         super::run_root_scheduler(
@@ -107,70 +106,9 @@ pub unsafe fn run_root_with_unit_contained(
     }
     #[cfg(feature = "record")]
     if let Some(finish) = after_dispatch {
-        // The launcher collects verdicts before joining tied helper threads.
-        // A diverged helper publishes its verdict and then stays parked.
         return ended.map(finish);
     }
     ended
-}
-
-type Worker = std::thread::JoinHandle<()>;
-
-struct Children {
-    workers: crate::installed::Installed<Vec<Worker>>,
-    join: fn(&mut Vec<Worker>),
-}
-
-thread_local! {
-    static UNIT_THREADS: std::cell::RefCell<Option<Children>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Dedicated Unit workers inherit their parent's execution. A scheduler joins
-/// its own children before returning the configuration and foreign-call state.
-pub(super) struct UnitThreads(Option<Children>);
-
-impl UnitThreads {
-    pub(super) fn enter() -> Self {
-        Self(UNIT_THREADS.take())
-    }
-}
-
-impl Drop for UnitThreads {
-    fn drop(&mut self) {
-        let children = UNIT_THREADS.replace(std::mem::take(&mut self.0));
-        if let Some(mut children) = children {
-            (children.join)(&mut children.workers);
-        }
-    }
-}
-
-pub fn spawn_unit_thread(job: crate::units::Job) {
-    let generation = crate::run_stop::current_execution();
-    let handle = std::thread::Builder::new()
-        .name("hirsel-unit".into())
-        .spawn(move || {
-            // SAFETY: the parent scheduler joins this worker before its execution leaves.
-            let _scope = generation.map(|g| unsafe { crate::run_stop::ExecutionScope::enter(g) });
-            // A thread's own run never leaves its dispatcher on a park.
-            let _ = job.turn();
-        })
-        .unwrap_or_else(|_| crate::run_stop::raise(Stop::from_static(b"HostThreads")));
-    UNIT_THREADS.with_borrow_mut(|threads| {
-        let children = threads.get_or_insert_with(|| Children {
-            workers: crate::installed::Installed::new(Vec::new()),
-            join: |workers| join_workers(workers.drain(..)),
-        });
-        join_workers(children.workers.extract_if(.., |child| child.is_finished()));
-        children.workers.push(handle);
-    });
-}
-
-fn join_workers(workers: impl Iterator<Item = Worker>) {
-    for worker in workers {
-        if worker.join().is_err() {
-            crate::run_stop::record(Stop::from_static(b"WorkerPanic"));
-        }
-    }
 }
 
 /// Run non-suspending OS code off the language fiber.

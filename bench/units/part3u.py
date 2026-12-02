@@ -63,10 +63,6 @@ def side_cmd(side, par, rec, k=None):
             pins = SERVER_LIST[:k] + ([SERVER_LIST[k]] if k < len(SERVER_LIST) else [])
             env["HIRSEL_UNIT_CPUS"] = ",".join(map(str, pins))
         return [exe] + base + ["1"], env, SERVER, k
-    if side.endswith("-ns"):
-        # Attribution variant (marked): no idle spin (HIRSEL_UNTIED_SPIN_US=0).
-        argv, env, cpus, nports = side_cmd(side.removesuffix("-ns"), par, rec)
-        return argv, env | {"HIRSEL_UNTIED_SPIN_US": "0"}, cpus, nports
     if side.endswith("-rh"):
         # Attribution variant (marked): process retention headroom raised from
         # 48 MiB to 1 GiB, so per-unit tape buffers no longer crowd out the
@@ -79,7 +75,7 @@ def side_cmd(side, par, rec, k=None):
         argv, env, cpus, nports = side_cmd("untied", par, rec)
         return argv, env | {"HIRSEL_TAPE_ORDER_ONLY": "1"}, cpus, nports
     if side == "untied":
-        env |= {"HIRSEL_UNTIED": os.environ.get("P3_UW", "8"), "HIRSEL_UNITS": str(PARTITIONS + 1),
+        env |= {"HIRSEL_UNITS": str(PARTITIONS + 1),
                 "HIRSEL_FRONT": str(PORT), "HIRSEL_XSTATS": "1"}
         env |= json.loads(os.environ.get("P3_UENV", "{}"))
         return [UBIN_REC if rec else UBIN] + base + ["2"], env, SERVER, 1

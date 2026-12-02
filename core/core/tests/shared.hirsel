@@ -5,7 +5,6 @@
 // the node is 64) holding one 1 MiB buffer (1048576). Each law repeats under a
 // bound with no slack, so a copy, a second charge or a refund that never comes
 // fails it.
-// test-env: HIRSEL_UNTIED=4
 fn reader(take s: Shared[List[u8]]) -> u64 {
     list.len(s)
 }

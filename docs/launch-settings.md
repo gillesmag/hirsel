@@ -82,6 +82,14 @@ Accepts a `u64` in bytes from 16515072 through 9223372036854775807. Defaults to 
 
 Sets the virtual size of each task stack above its guard page. A value that is not a whole number of target pages refuses the build. The minimum holds FAIL-17's allowance, cleanup margin, two frames at the ceiling and the engine's calls. Each mapped stack counts against `RLIMIT_AS`, so the address-space limit divided by this value bounds the concurrent task stacks. The value contributes to the executable's identity.
 
+<a id="build-workers"></a>
+
+## `build.workers`
+
+Accepts a `u64` in workers from 1 through 1024. Defaults to max(1, C - P), where C is the CPUs the process may run on when it starts and P is the pinned foreign interfaces in its reach.
+
+Sets the worker count of a standalone executable's unit pool. Absent from the executable's identity, the recipe and every pass key. Refused for embedded images and Places.
+
 <a id="tests-root-limit"></a>
 
 ## `tests.root_limit`

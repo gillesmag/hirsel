@@ -3,6 +3,22 @@ use super::{
     *,
 };
 
+/// How long an idle worker spins before it parks.
+const IDLE_SPIN_NS: u64 = 5_000;
+
+/// Resolve the worker pool count: an explicit `build.workers` count is used
+/// as given; zero (omitted) derives `max(1, C - P)` from the CPUs this
+/// process may run on when it starts and its `P` pinned foreign lanes.
+pub fn resolve_workers(configured: u64, pinned_lanes: usize) -> usize {
+    if configured != 0 {
+        usize::try_from(configured).expect("configured workers fits usize")
+    } else {
+        crate::host::sys::allowed_cpu_count()
+            .saturating_sub(pinned_lanes)
+            .max(1)
+    }
+}
+
 /// Run `run` as `k` root units (a program has one; the reference bench two) on
 /// `w` workers; the worst status wins.
 pub fn launch(
@@ -45,7 +61,7 @@ fn try_launch(
     }
     let _reservation = reserve_pool()?;
     let (plan, pollers) = prepare_pool(k, w, root_limit)?;
-    launch_planned(plan, pollers, run, env::idle_spin_ns())
+    launch_planned(plan, pollers, run, IDLE_SPIN_NS)
 }
 
 fn prepare_pool(
@@ -138,7 +154,7 @@ fn with_workers<R>(
         changed.notify_all();
         result.map(|()| body())
     })
-    .map_err(|error| format!("untied workers ({w} requested): {error}"))?;
+    .map_err(|error| format!("workers ({w} requested): {error}"))?;
     drop(memory_thread);
     // Every recording block is in its file before the run reports.
     #[cfg(feature = "record")]
@@ -163,7 +179,7 @@ impl HostPool {
     ) -> Result<R, String> {
         let _reservation = reserve_pool()?;
         let (plan, pollers) = prepare_pool(0, workers, root_limit)?;
-        with_workers(plan, pollers, &[], env::idle_spin_ns(), || {
+        with_workers(plan, pollers, &[], IDLE_SPIN_NS, || {
             pool().units.open_admission();
             let host = Self { _private: () };
             serve(&host)

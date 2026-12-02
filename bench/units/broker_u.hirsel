@@ -1,6 +1,6 @@
 // One broker, with workers making two synchronous requests per turn.
 // Arguments: <conn|conn-reuse|conn-local|conn-units|channel|channel-reuse>
-// <turns> <workers> <payload bytes>. HIRSEL_UNTIED controls pool workers.
+// <turns> <workers> <payload bytes>. build.workers controls pool workers.
 // conn places the broker in a helper unit and all requesting tasks in the
 // root unit. conn-units gives each requester its own unit in the same pool.
 // conn-local keeps the conn transport and runs all tasks in the root unit.

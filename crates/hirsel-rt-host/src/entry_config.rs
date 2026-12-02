@@ -109,6 +109,8 @@ pub struct OsConfig {
     pub places_ops: *const super::startup::PlacesOperations,
     /// Installed by the native linker exactly when `place` is nonzero.
     pub place_ops: *const super::launch_options::PlaceOperations,
+    /// Configured `build.workers` count, or 0 when omitted to derive `max(1, C - P)`.
+    pub workers: u64,
 }
 impl OsConfig {
     pub(crate) fn with_default_operations(&self) -> Self {

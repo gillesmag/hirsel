@@ -108,14 +108,12 @@ def sample(args, shape, label, profile):
         "HIRSEL_NETWORK_SETTINGS": str(config),
         "HIRSEL_UDP_MEASURE_CLOCK": "1",
     }
-    env.pop("HIRSEL_UNTIED", None)
-    rx_env = env | {"HIRSEL_UNTIED": "3"} if shape == "group" else env
     rx_cpu = "17-19" if shape == "group" else "17"
     processes = []
     pipes = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
     perf_path = args.output / (label + (".perf" if profile else ".csv"))
     try:
-        rx = child(rx_cpu, args.load, shape, port, env=rx_env, stdin=subprocess.PIPE, **pipes)
+        rx = child(rx_cpu, args.load, shape, port, env=env, stdin=subprocess.PIPE, **pipes)
         processes.append(rx)
         clock_schedule(rx, stop)
         ready(rx)

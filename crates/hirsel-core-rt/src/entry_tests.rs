@@ -4,27 +4,6 @@ use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, cause, entry::*, isolate, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
 
-#[test]
-fn invalid_untied_worker_count_refuses_startup() {
-    const CASE: &str = "entry_tests::invalid_untied_worker_count_refuses_startup";
-    const CHILD: &str = "HIRSEL_TEST_UNTIED_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        let _ = hirsel_rt_kernel::units::workers();
-        return;
-    }
-    for value in ["abc", "0"] {
-        let output = hirsel_test_platform::process::command()
-            .args(["--exact", CASE, "--nocapture"])
-            .env(CHILD, "1")
-            .env("HIRSEL_UNTIED", value)
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(2), "{value}: {stderr}");
-        assert!(stderr.contains("HIRSEL_UNTIED"), "{value}: {stderr}");
-    }
-}
-
 fn launch_config(launch: &hirsel_core_ids::launch::Metadata) -> Config {
     unsafe extern "C" fn diagnostic(_: *mut u8, _: *const u8, _: usize) {
         panic!("launch identity emitted a diagnostic");
@@ -286,6 +265,7 @@ fn describe_launch_skips_directory_grants_and_owns_only_transport_fds() {
         loaders: std::ptr::null(),
         places_ops: std::ptr::null(),
         place_ops: std::ptr::null(),
+        workers: 0,
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: View {
@@ -401,6 +381,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         loaders: std::ptr::null(),
         places_ops: std::ptr::null(),
         place_ops: std::ptr::null(),
+        workers: 0,
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: hirsel_rt_kernel::process::View {
@@ -550,6 +531,7 @@ fn c_constructor_refuses_missing_grants_bad_descriptors_and_invalid_argv_before_
         loaders: std::ptr::null(),
         places_ops: std::ptr::null(),
         place_ops: std::ptr::null(),
+        workers: 0,
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: hirsel_rt_kernel::process::View {
@@ -663,6 +645,7 @@ fn c_u64_capability_operands_feed_host_requests_and_ok_is_initialized() {
         loaders: std::ptr::null(),
         places_ops: std::ptr::null(),
         place_ops: std::ptr::null(),
+        workers: 0,
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: hirsel_rt_kernel::process::View {
@@ -873,6 +856,7 @@ fn broken_pipe_child() {
             loaders: std::ptr::null(),
             places_ops: std::ptr::null(),
             place_ops: std::ptr::null(),
+            workers: 0,
             cred_grants: std::ptr::null(),
             cred_grants_len: 0,
             target: hirsel_rt_kernel::process::View {

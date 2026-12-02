@@ -79,8 +79,6 @@ def run(row, out, host, assets, cpu, reserved_cpus):
         argv = [binary, workload]
     tag = row.replace("/", "-")
     env = os.environ | {"HIRSEL_MEMORY_LIMIT": "2G", "HIRSEL_JOBS": "1"}
-    if detail:
-        env["HIRSEL_UNTIED"] = "1"
 
     existing = set(grant.glob("store-law-*"))
     before = None

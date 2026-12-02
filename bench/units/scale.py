@@ -222,7 +222,7 @@ class Runner:
             twin = self.scratch / "software/twin" if cell.get("software_sha") else self.bin / "twin"
             argv = [twin, *base, 8, SYNCS, self.store]
         elif side.startswith("untied"):
-            env |= {"HIRSEL_UNTIED": "8", "HIRSEL_XSTATS": "1"}
+            env |= {"HIRSEL_XSTATS": "1"}
             if cell.get("software_sha"):
                 env["HIRSEL_SHA256"] = "portable"
             if side == "untied (1 GiB)":

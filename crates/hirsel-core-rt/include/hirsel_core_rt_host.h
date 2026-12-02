@@ -281,6 +281,8 @@ typedef struct {
     const HirselCorePlacesOperations *places_ops;
     /* Set to &hirsel_core_os_place_ops exactly when place is nonzero. */
     const HirselCorePlaceOperations *place_ops;
+    /* Configured build.workers count, or 0 when omitted to derive max(1, C - P). */
+    uint64_t workers;
 } HirselCoreOsConfig;
 typedef struct HirselCoreOsProcess HirselCoreOsProcess;
 typedef struct { HirselCoreOsProcess *process; HirselCoreIoError error; } HirselCoreOpenProcess;

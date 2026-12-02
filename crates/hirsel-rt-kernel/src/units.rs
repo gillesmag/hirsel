@@ -1,7 +1,7 @@
-//! The unit pool (CONC-15). For a program that can reach `task.spawn_unit`,
-//! `HIRSEL_UNTIED=W` runs its root and helper units on W worker threads;
-//! without it a helper runs on its own OS thread (units_lang.rs). A unit is one
-//! order of events: its entry chain, scheduler, tasks, reactor and budget live
+//! The unit pool (CONC-15). A standalone executable that can reach
+//! `task.spawn_unit` runs its root and helper units on a pool of `build.workers`
+//! worker threads (or `max(1, C - P)` when omitted). A unit is one order of
+//! events: its entry chain, scheduler, tasks, reactor and budget live
 //! on its own stack and heap records. Units meet only through connections
 //! (units_lang.rs over the ledger, units_ledger.rs). A socket can move as an
 //! owned item over a connection.
@@ -25,9 +25,6 @@ pub(crate) use memory::{Memory, SharedMemory};
 pub mod directory;
 use directory::{UnitDirectory, create_unit};
 pub use directory::{admit_root, spawn_job, spawn_language_job};
-#[path = "units_env.rs"]
-pub mod env;
-pub use env::workers;
 #[cfg(feature = "unit-check")]
 #[path = "units_check.rs"]
 pub mod check;
@@ -41,7 +38,7 @@ pub use host_calls::{HostCall, off_slot};
 pub mod launch;
 #[path = "units_ledger.rs"]
 pub mod ledger;
-pub use launch::{HostPool, launch};
+pub use launch::{HostPool, launch, resolve_workers};
 #[path = "units_plan.rs"]
 pub mod plan;
 pub use crate::unit::untied;
@@ -104,8 +101,8 @@ pub(crate) fn spin() -> bool {
 
 // ================================================================== untied
 //
-// The pool: `HIRSEL_UNTIED=W` runs the root unit, and every helper unit made
-// later, on W worker threads. A unit is one order of events: its run
+// The pool: runs the root unit, and every helper unit made later, on the
+// configured or derived worker threads. A unit is one order of events: its run
 // (scheduler, tasks, reactor, budget) lives in heap records, and a worker runs
 // a turn of it on a stack from the pool's stock until it has nothing runnable
 // or its slice ends. A helper whose tasks all gave their stacks back ends the

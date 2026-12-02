@@ -157,6 +157,9 @@ pub(crate) struct Plan<'a> {
     /// keeps every other program's link key.
     #[serde(skip_serializing_if = "default_stack_reserve")]
     stack_reserve: u64,
+    /// `build.workers`: absent from the executable's identity, recipe and pass keys.
+    #[serde(skip)]
+    pub(super) workers: Option<u32>,
     grant_mask: u64,
     net_rules: &'a [hirsel_core_net::GrantRule],
     unix_roots: &'a std::collections::BTreeMap<String, String>,
@@ -393,6 +396,16 @@ impl<'a> Plan<'a> {
                 "a capture build is an optimized LLVM build".into(),
             ));
         }
+        if let Some(workers) = options.workers {
+            hirsel_config_schema::launch::BUILD_WORKERS
+                .check(u64::from(workers))
+                .map_err(NativeStop::Entry)?;
+            if options.output_kind != hirsel_core_layout::OutputKind::Executable {
+                return Err(NativeStop::Entry(
+                    "build.workers is unavailable for embedded images".into(),
+                ));
+            }
+        }
         let exec = options
             .exec_grants
             .iter()
@@ -423,6 +436,7 @@ impl<'a> Plan<'a> {
             cleanup,
             root_limit: launch.root_limit,
             stack_reserve: options.stack_reserve,
+            workers: options.workers,
             grant_mask: launch.grant_mask,
             net_rules: &launch.net_rules,
             unix_roots: &launch.unix_roots,
@@ -486,6 +500,11 @@ impl<'a> Plan<'a> {
         self.place = place;
         self.activation = activation;
         self.root_limit = options.launch_root(place);
+        if place && options.workers.is_some() {
+            return Err(NativeStop::Entry(
+                "build.workers is unavailable for Places".into(),
+            ));
+        }
         if let Some(bytes) = options.place_allowance {
             hirsel_config_schema::launch::check_place_budget(bytes, self.root_limit)
                 .map_err(NativeStop::Entry)?;

@@ -3,6 +3,20 @@ use super::*;
 #[path = "placement.rs"]
 pub mod placement;
 
+/// The link-slot key under which an executable's bytes are stored.
+/// `build.workers` is absent from the executable's identity, so two builds that
+/// differ only in it share one identity and all compiled objects while keeping
+/// distinct linked binaries in their slots.
+pub(crate) fn image_slot_key(
+    identity: ContentHash,
+    workers: Option<u32>,
+) -> io::Result<ContentHash> {
+    match workers {
+        None => Ok(identity),
+        Some(workers) => key("hirsel.core-executable-workers.v1", &(identity, workers)),
+    }
+}
+
 /// Where a native link's link editor and its argv come from.
 #[derive(Clone, Debug)]
 pub enum Link {
@@ -72,6 +86,8 @@ pub struct NativeOptions {
     pub default_place_root: Option<u64>,
     /// `build.stack.reserve_bytes`: the bytes each task stack maps above its guard.
     pub stack_reserve: u64,
+    /// `build.workers`: standalone executable unit pool worker count, or `None` to derive `max(1, C - P)`.
+    pub workers: Option<u32>,
     pub place_allowance: Option<u64>,
     pub instance_limit: usize,
     pub directories: Vec<String>,
@@ -154,6 +170,28 @@ impl NativeOptions {
         matches!(self.backend, Backend::Llvm) && self.optimize
     }
 
+    /// The link-slot key under which this build's executable bytes are stored.
+    pub(crate) fn slot_key(&self, identity: ContentHash) -> io::Result<ContentHash> {
+        image_slot_key(identity, self.workers)
+    }
+
+    /// Refuse a `build.workers` outside its range or on an image that is not a
+    /// standalone executable.
+    pub(crate) fn check_workers(&self) -> Result<(), NativeStop> {
+        let Some(workers) = self.workers else {
+            return Ok(());
+        };
+        hirsel_config_schema::launch::BUILD_WORKERS
+            .check(u64::from(workers))
+            .map_err(NativeStop::Entry)?;
+        if self.output_kind != OutputKind::Executable {
+            return Err(NativeStop::Entry(
+                "build.workers is unavailable for embedded images".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn bind_exec(&mut self) -> Result<(), NativeStop> {
         self.exec_grants
             .iter_mut()
@@ -188,6 +226,7 @@ impl NativeOptions {
             root_limit: hirsel_config_schema::launch::DEVELOPMENT_ROOT,
             default_place_root: None,
             stack_reserve: hirsel_core_layout::stack::RESERVATION,
+            workers: None,
             place_allowance: None,
             instance_limit: DEFAULT_INSTANCE_LIMIT,
             recording: false,

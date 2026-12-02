@@ -171,7 +171,6 @@ fn return_listener(take listener: Listener) -> Listener {
     take listener
 }
 
-// test-env: HIRSEL_UNTIED=4
 fn serve_crossed_socket(take ready: Client[Client[Socket]]) waits {
     let (sockets, incoming): (Client[Socket], Inbox[Socket]) = result.unwrap(conn.new(1, bytes 0))
     result.unwrap(conn.send(ready, take sockets))

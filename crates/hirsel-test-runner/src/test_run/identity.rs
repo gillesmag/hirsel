@@ -105,8 +105,7 @@ pub(super) fn live_reason(
             || name.starts_with("DYLD_")
             || matches!(
                 name.as_ref(),
-                "HIRSEL_UNTIED"
-                    | "HIRSEL_OPERATOR_FD"
+                "HIRSEL_OPERATOR_FD"
                     | "HIRSEL_LAUNCH_IMAGE"
                     | "HIRSEL_PROFILE"
                     | "HIRSEL_PROFILE_MEM"
