@@ -133,7 +133,7 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
     let mut waiting: List[Replies] = list.new()
     keep_answers(mut waiting, take answers)
     b.reads = failing_reads(problem, phase)
-    let mut owes: List[Owe] = list.new()
+    let mut owes = owes_new()
     let at = if phase == SubscribeRead {
         publish_wire_subscription(mut b, mut joined, mut owes, 1u64, 1u32, 2u64, failed_read_sub())
         if latest.read(register).at != a || release_load(register, owner.fence, a) {
@@ -165,7 +165,7 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
         serial: 1u64)) {
         return false
     }
-    settle(mut b.subs, mut joined, mut waiting, take owes, at)
+    settle(mut b.subs, mut joined, mut waiting, owe_rows(take owes), at)
     if !failed_read_reset(owner, at) {
         return false
     }

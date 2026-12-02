@@ -14,11 +14,11 @@ fn fixture_owed_group(sub: u32, complete: bool, rows: List[SubRow]) -> OwedGroup
 }
 
 fn terminal_age_owe(task: u64, at: u64, sub: u32) -> List[Owe] {
-    let mut updates: List[Owe] = list.new()
+    let mut updates = owes_new()
     let row = owe(mut updates, task, at)
-    owe_law_push_ended(mut updates[row], TerminalUpdate(sub: sub, generation: 1u64, version: at,
-        outcome: Refused(Overloaded), over: None))
-    take updates
+    owe_law_push_ended(mut updates.rows[row], TerminalUpdate(sub: sub, generation: 1u64,
+        version: at, outcome: Refused(Overloaded), over: None))
+    owe_rows(take updates)
 }
 
 fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool) -> Result[(),
@@ -37,11 +37,11 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
         unend(mut joined[0u64].ended, 1u32)
     }
     let _ = result.unwrap(channel.try_receive(inbox))
-    let mut fresh: List[Owe] = list.new()
+    let mut fresh = owes_new()
     let fresh_index = owe(mut fresh, 1u64, 9u64)
-    owe_law_stamp(mut fresh[fresh_index], 3u32, 1u64)
-    owe_law_push_group(mut fresh[fresh_index], fixture_owed_group(3u32, true, list.new()))
-    settle(mut active, mut joined, mut waiting, take fresh, 9u64)
+    owe_law_stamp(mut fresh.rows[fresh_index], 3u32, 1u64)
+    owe_law_push_group(mut fresh.rows[fresh_index], fixture_owed_group(3u32, true, list.new()))
+    settle(mut active, mut joined, mut waiting, owe_rows(take fresh), 9u64)
     let message = result.unwrap(channel.try_receive(inbox))
     let Notice(e: Updated(take pending)) = publisher_notice(take message) else {
         return Error("missing owner update")
@@ -117,15 +117,15 @@ fn test_repair_complete_follows_delta(tasks: Tasks, clock: Clock, random: Random
     list.push(mut stale, SubRow(sub: 3u32, key: b"stale", value: Some(b"old")))
     let mut image: List[SubRow] = list.new()
     list.push(mut image, SubRow(sub: 3u32, key: b"kept", value: Some(b"new")))
-    let mut owes: List[Owe] = list.new()
+    let mut owes = owes_new()
     let row = owe(mut owes, 1u64, 9u64)
-    owe_law_stamp(mut owes[row], 3u32, 1u64)
-    owe_law_push_group(mut owes[row], fixture_owed_group(3u32, false, stale))
+    owe_law_stamp(mut owes.rows[row], 3u32, 1u64)
+    owe_law_push_group(mut owes.rows[row], fixture_owed_group(3u32, false, stale))
     let mut fresh = empty_owe(1u64, 9u64)
     owe_law_stamp(mut fresh, 3u32, 1u64)
     owe_law_push_group(mut fresh, fixture_owed_group(3u32, true, image))
-    merge_owe(mut owes[row], take fresh)
-    settle(mut active, mut joined, mut waiting, take owes, 9u64)
+    merge_owe(mut owes.rows[row], take fresh)
+    settle(mut active, mut joined, mut waiting, owe_rows(take owes), 9u64)
     let message = result.unwrap(channel.try_receive(inbox))
     let Notice(e: Updated(take pending)) = publisher_notice(take message) else {
         return Error("missing owner update")

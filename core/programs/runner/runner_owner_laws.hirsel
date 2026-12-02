@@ -227,7 +227,7 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
         closed: None, ended: list.new(), reset: None, mark: None, identity: None, fence: None,
         due: false, progress: None, progressed: false, taken: None, handed: 0u64,
         http_credit: None))
-    let mut owes: List[Owe] = list.new()
+    let mut owes = owes_new()
     for sub in 0u32 .. 9u32 {
         let wire_slot = if sub < 8u32 {
             0u32

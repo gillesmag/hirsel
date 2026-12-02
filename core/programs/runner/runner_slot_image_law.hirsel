@@ -325,7 +325,7 @@ fn image_law_one(take owing: List[Owe]) -> Owe {
 fn image_law_cover_round(mut b: Board[(), ImageLawHandles], db: store.Db) -> List[Owe] waits {
     b.newest = Some(store.snapshot(db))
     let mut fenced = Fenced(sessions: map.new())
-    let updates = round(mut b, mut fenced)
+    let updates = owe_rows(round(mut b, mut fenced))
     if map.len(fenced.sessions) != 0u64 {
         fail("cover-only update fenced a session")
     }
@@ -473,7 +473,7 @@ fn image_law_bounds_and_cell(clock: Clock, random: Random) -> Result[(), String]
     image_law_write(mut db, h, AdvanceEmpty)
     board.newest = Some(store.snapshot(db))
     let mut marks = Fenced(sessions: map.new())
-    let delta = round(mut board, mut marks)
+    let delta = owe_rows(round(mut board, mut marks))
     let version = published_version(board.base)
     fence_round(mut joined, take marks, version, mut rounds)
     if version <= base || latest.read(rounds.round).at != version || latest.read(

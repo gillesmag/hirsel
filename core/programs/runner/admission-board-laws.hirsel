@@ -192,15 +192,15 @@ fn test_removal_waits_for_writer(tasks: Tasks, clock: Clock, random: Random) -> 
 }
 
 fn repair_offer(mut b: Board[(), Qh], mut joined: List[Joiner]) -> u64 waits {
-    let mut owes: List[Owe] = list.new()
+    let mut owes = owes_new()
     repair(mut b, mut joined, mut owes)
     let mut offered = 0u64
-    for o in owes {
+    for o in owes.rows {
         offered += list.len(owe_completes(owe_content_view(o)))
     }
     let mut waiting: List[Replies] = list.new()
     let at = published_version(b.base)
-    settle(mut b.subs, mut joined, mut waiting, take owes, at)
+    settle(mut b.subs, mut joined, mut waiting, owe_rows(take owes), at)
     offered
 }
 

@@ -56,7 +56,7 @@ fn event_revoke_and_regrant(clock: Clock, random: Random) -> Result[(), String] 
         let exact = apply_event_audience(topics, mut board.subs, mut owes, joined, take tail, at,
             1048576u64)
         fence_round(mut joined, take fenced, at, mut rounds)
-        settle_selected(mut board.subs, mut joined, mut waiting, take owes, at, exact)
+        settle_selected(mut board.subs, mut joined, mut waiting, owe_rows(take owes), at, exact)
         if i == 0u64 {
             let ended = gap_law_receive(owner.from)
             let Some(outcome) = view ended.content else {

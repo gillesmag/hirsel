@@ -1,7 +1,7 @@
 // A plain publisher has unit state. Event publishers retain their topic index
 // for the lifetime of the subscription that paid for each membership.
 fn plain_join[G: send, H: shareable + inert + send](mut _mode: (), mut b: Board[G, H],
-    mut joined: List[Joiner], mut owes: List[Owe], who: u64, sub: u32, generation: u64,
+    mut joined: List[Joiner], mut owes: Owes, who: u64, sub: u32, generation: u64,
     take input: SubscriptionInput) waits {
     publish_wire_subscription(mut b, mut joined, mut owes, who, sub, generation, take input)
 }
@@ -82,15 +82,16 @@ fn index_admitted(mut topics: EventTopics, all: Subscriptions, who: u64, sub: u3
 }
 
 fn event_join[G: send, H: shareable + inert + send](mut topics: EventTopics, mut b: Board[G, H],
-    mut joined: List[Joiner], mut owes: List[Owe], who: u64, sub: u32, generation: u64,
+    mut joined: List[Joiner], mut owes: Owes, who: u64, sub: u32, generation: u64,
     take input: SubscriptionInput) waits {
     event_leave(mut topics, b.subs, who, sub)
     publish_wire_subscription(mut b, mut joined, mut owes, who, sub, generation, take input)
     if let Error(problem) = index_admitted(mut topics, b.subs, who, sub) {
         let _ = remove_sub(mut b.subs, who, sub)
-        let index = list.len(owes) - 1u64
-        let _ = list.set(mut owes, index, empty_owe(who, published_version(b.base)))
-        append_terminal(mut owes[index], sub, generation, Refused(Budget(capacity_room(problem))))
+        let index = list.len(owes.rows) - 1u64
+        let _ = list.set(mut owes.rows, index, empty_owe(who, published_version(b.base)))
+        append_terminal(mut owes.rows[index], sub, generation, Refused(Budget(capacity_room(
+            problem))))
     }
 }
 

@@ -124,10 +124,10 @@ fn plan_staged[G: send, H: shareable + inert + send](b: Board[G, H], newest: sto
 }
 
 fn install_staged[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: Fenced,
-    take released: store.Snapshot, take prepared: StagedRound) -> List[Owe] {
+    take released: store.Snapshot, take prepared: StagedRound) -> Owes {
     let StagedRound(version: version, fenced: take hits, views: take plans, ..) = take prepared
     fenced = take hits
-    let mut owes: List[Owe] = list.new()
+    let mut owes = owes_new()
     for take planned in plans {
         let ViewRound(key: take key, members: take members, update: take progress) = take planned
         apply_view_round(mut b.subs, mut owes, mut fenced, take key, members, version,

@@ -528,16 +528,15 @@ fn stamp_rows(mut generations: List[(u32, u64)], sub: u32, generation: u64) {
     }
 }
 
-fn owe(mut owes: List[Owe], who: u64, version: u64) -> u64 {
-    let mut i = 0u64
-    while i < list.len(owes) {
-        if owes[i].session == who {
-            return i
-        }
-        i += 1u64
+// The index of the session's owe, made empty at `version` if the round owes it nothing yet.
+fn owe(mut owes: Owes, who: u64, version: u64) -> u64 {
+    owes.compared += 1u64
+    if let Some(k) = map.get(owes.at, who) {
+        return k
     }
-    list.push(mut owes, empty_owe(who, version))
-    i
+    let k = list.len(owes.rows)
+    owes_push(mut owes, empty_owe(who, version))
+    k
 }
 
 fn run_query[G: send, H: shareable + inert + send](r: Registry[G, H], h: H, access: PublisherReads,
@@ -742,13 +741,13 @@ fn project_changes[G: send, H: shareable + inert + send](b: Board[G, H], key: By
 
 // A session Reset ends all its subscriptions, whose read sets stay as ended entries, and
 // replaces its owed content.
-fn reset_session(mut subs: Subscriptions, mut owes: List[Owe], who: u64, version: u64) {
+fn reset_session(mut subs: Subscriptions, mut owes: Owes, who: u64, version: u64) {
     end_session(mut subs, who)
     let k = owe(mut owes, who, version)
-    owes[k] = reset_owe(who, version, false)
+    owes.rows[k] = reset_owe(who, version, false)
 }
 
-fn reset_subscriptions(mut subs: Subscriptions, mut owes: List[Owe], version: u64) {
+fn reset_subscriptions(mut subs: Subscriptions, mut owes: Owes, version: u64) {
     let mut indexed: List[u64] = list.with_capacity(map.len(subs.by_session))
     for (who, _) in subs.by_session {
         list.push(mut indexed, who)
@@ -942,9 +941,9 @@ fn rebase_routes(subs: Subscriptions) -> List[(u64, bool)] {
 // G2: one round from the base to the newest snapshot released.
 // `fenced` gets every session with a read-set hit, found before any sub is advanced or ended;
 // a lost diff fences them all.
-fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: Fenced) -> List[
-    Owe] waits {
-    let mut owes: List[Owe] = list.new()
+fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: Fenced) ->
+    Owes waits {
+    let mut owes = owes_new()
     let Some(take newest) = replace(mut b.newest, None) else {
         return take owes
     }
@@ -959,10 +958,10 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
             reset_subscriptions(mut b.subs, mut owes, version)
             let failed = read_failed(problem)
             let mut i = 0u64
-            while i < list.len(owes) {
-                map.insert(mut fenced.sessions, owes[i].session, ())
+            while i < list.len(owes.rows) {
+                map.insert(mut fenced.sessions, owes.rows[i].session, ())
                 if failed {
-                    if let Reset(mut reset) = owes[i].body {
+                    if let Reset(mut reset) = owes.rows[i].body {
                         reset.reasons = reset.reasons | READ_RESET
                     }
                 }
@@ -994,8 +993,8 @@ fn live_instance(subs: Subscriptions, id: SubId) -> Option[(u64, bool, u64)] {
     }
 }
 
-fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fenced,
-    take key: ViewKey, members: List[SubId], version: u64, take progress: SubUpdate) {
+fn apply_view_round(mut subs: Subscriptions, mut owes: Owes, mut fenced: Fenced, take key: ViewKey,
+    members: List[SubId], version: u64, take progress: SubUpdate) {
     match take progress {
         Rows(None) => (),
         Rows(Some(take group)) => {
@@ -1030,7 +1029,7 @@ fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fe
                     },
                     Error(f) => {
                         let k = owe(mut owes, id.who, version)
-                        end_round_sub(mut subs, mut owes[k], id, generation, Refused(Budget(
+                        end_round_sub(mut subs, mut owes.rows[k], id, generation, Refused(Budget(
                             capacity_room(f))))
                     },
                 }
@@ -1053,7 +1052,7 @@ fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fe
                     continue
                 }
                 let k = owe(mut owes, id.who, version)
-                end_round_sub(mut subs, mut owes[k], id, generation, clone(why))
+                end_round_sub(mut subs, mut owes.rows[k], id, generation, clone(why))
             }
         },
         EndRead(why, take reads) => {
@@ -1067,10 +1066,10 @@ fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fe
                 match view_admit(subs, id, size, new_routes) {
                     Ok(ViewAdmission(serial: next, charge: charge)) => {
                         move_subscription(mut subs, id, next, charge, false)
-                        append_terminal(mut owes[k], id.sub, generation, clone(why))
+                        append_terminal(mut owes.rows[k], id.sub, generation, clone(why))
                     },
-                    Error(problem) => end_round_sub(mut subs, mut owes[k], id, generation, Refused(
-                        Budget(capacity_room(problem)))),
+                    Error(problem) => end_round_sub(mut subs, mut owes.rows[k], id, generation,
+                        Refused(Budget(capacity_room(problem)))),
                 }
             }
             if let Ok(next) = new_routes {
@@ -1084,7 +1083,7 @@ fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fe
                 }
                 let k = owe(mut owes, id.who, version)
                 reset_session(mut subs, mut owes, id.who, version)
-                if let Reset(mut reset) = owes[k].body {
+                if let Reset(mut reset) = owes.rows[k].body {
                     reset = reset_reasons(reset_gap(reset), failed)
                 }
             }

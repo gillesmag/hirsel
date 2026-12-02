@@ -52,10 +52,10 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
     }
     for i in 0u64 .. 2u64 {
         let base = store.main_commit_version(db)
-        let mut owes: List[Owe] = list.new()
+        let mut owes = owes_new()
         let exact = apply_event_audience(topics, mut board.subs, mut owes, joined, gap_law_tail(
             int.narrow(65u64 + i)), base, 1048576u64)
-        settle_selected(mut board.subs, mut joined, mut waiting, take owes, base, exact)
+        settle_selected(mut board.subs, mut joined, mut waiting, owe_rows(take owes), base, exact)
         let update_fast = gap_law_receive(fast.from)
         let Some(content) = view update_fast.content else {
             return Error("fast owner lost event")
@@ -161,9 +161,9 @@ fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] wait
     for n in 1u64 .. count + 2u64 {
         let input = result.unwrap(subscription_hold(mut quota, law_caller(1u64), clone(key),
             b"\x07"))
-        let mut owes: List[Owe] = list.new()
+        let mut owes = owes_new()
         event_join(mut topics, mut board, mut joined, mut owes, 1u64, int.narrow(n), n, take input)
-        let body = owe_content_view(owes[0u64])
+        let body = owe_content_view(owes.rows[0u64])
         if n <= count {
             if list.len(owe_completes(body)) != 1u64 {
                 return Error("funded instance refused")
@@ -177,14 +177,14 @@ fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] wait
             }
         }
     }
-    let mut batch: List[Owe] = list.new()
+    let mut batch = owes_new()
     let at = published_version(board.base)
     let exact = apply_event_audience(topics, mut board.subs, mut batch, joined, gap_law_tail(65u8),
         at, 1048576u64)
-    if !map.contains(exact, 1u64) || list.len(owe_content_view(batch[0u64]).groups) != count {
+    if !map.contains(exact, 1u64) || list.len(owe_content_view(batch.rows[0u64]).groups) != count {
         return Error("largest admitted duplicate fanout lost a group")
     }
-    for group in owe_content_view(batch[0u64]).groups {
+    for group in owe_content_view(batch.rows[0u64]).groups {
         if !event_law_occurrence(group, 0u32, b"A") {
             return Error("wrong duplicate occurrence")
         }

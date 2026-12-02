@@ -200,7 +200,7 @@ fn budget_projection_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u6
     set(mut db, h.t, 0, prior_member + 1)
     b.newest = Some(store.snapshot(db))
     let mut fenced = Fenced(sessions: map.new())
-    let member_round = round(mut b, mut fenced)
+    let member_round = owe_rows(round(mut b, mut fenced))
     if !map.contains(fenced.sessions, 1u64) || list.len(member_round) != 0 {
         return false
     }
@@ -225,12 +225,12 @@ fn budget_run_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) -> b
     let mut fenced = Fenced(sessions: map.new())
     set(mut db, h.t, 1, 101)
     b.newest = Some(store.snapshot(db))
-    if list.len(round(mut b, mut fenced)) != 0 || map.contains(fenced.sessions, 1u64) {
+    if list.len(owe_rows(round(mut b, mut fenced))) != 0 || map.contains(fenced.sessions, 1u64) {
         return false
     }
     set(mut db, h.t, input.member, 102)
     b.newest = Some(store.snapshot(db))
-    list.len(round(mut b, mut fenced)) == 0 && map.contains(fenced.sessions, 1u64)
+    list.len(owe_rows(round(mut b, mut fenced))) == 0 && map.contains(fenced.sessions, 1u64)
 }
 
 fn budget_cover_trial(db: store.Db, h: Qh, base: store.Snapshot, newest: store.Snapshot,
@@ -247,7 +247,7 @@ fn budget_cover_trial(db: store.Db, h: Qh, base: store.Snapshot, newest: store.S
     }
     b.newest = Some(clone(newest))
     let mut fenced = Fenced(sessions: map.new())
-    let delta = round(mut b, mut fenced)
+    let delta = owe_rows(round(mut b, mut fenced))
     let mut failed_sessions: u64 = 0
     let mut other_group = false
     for owed in delta {
@@ -315,7 +315,7 @@ fn budget_cover_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) ->
     set(mut db, h.t, 0, prior_member + 1)
     b.newest = Some(store.snapshot(db))
     let mut fenced = Fenced(sessions: map.new())
-    let _ = round(mut b, mut fenced)
+    let _ = owe_rows(round(mut b, mut fenced))
     map.contains(fenced.sessions, 1u64) && map.contains(fenced.sessions, 2u64)
 }
 

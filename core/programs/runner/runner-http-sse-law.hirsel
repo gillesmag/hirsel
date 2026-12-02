@@ -201,16 +201,16 @@ fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute] {
 }
 
 fn sse_law_render_rows(to: WirePort, at: u64, complete: bool, take rows: List[Row]) waits {
-    let mut frames: List[Owe] = list.new()
+    let mut frames = owes_new()
     let index = owe(mut frames, 1u64, at)
     let packed = if complete {
         pack_complete(b"", rows)
     } else {
         pack_delta(false, b"", rows, list.new())
     }
-    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: complete,
+    owe_law_push_group(mut frames.rows[index], OwedGroup(sub: 0u32, complete: complete,
         payload: result.unwrap(take packed)))
-    result.unwrap(port_send(to, wire_event(FromRunner(update(at, Some(list.remove(mut frames,
+    result.unwrap(port_send(to, wire_event(FromRunner(update(at, Some(list.remove(mut frames.rows,
         index)), list.new())))))
 }
 
@@ -744,11 +744,11 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
             due: false, progress: None, progressed: false, taken: None, handed: 0u64,
             http_credit: None))
         let JoinSubscribe(sub, generation, input: take staged_input) = take first
-        let mut owes: List[Owe] = list.new()
+        let mut owes = owes_new()
         publish_wire_subscription(mut board, mut joined, mut owes, id, sub, generation,
             take staged_input)
         let mut replies: List[Replies] = list.new()
-        settle(mut board.subs, mut joined, mut replies, take owes, version)
+        settle(mut board.subs, mut joined, mut replies, owe_rows(take owes), version)
         if map.len(board.subs.by_session) != 2u64 || list.len(joined) != 2u64 {
             fail("L9p missing live subscription")
         }
@@ -814,20 +814,20 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
     result.unwrap(channel.send(answer, Admit(who: 1u64, round: take register)))
     result.unwrap(port_send(events, wire_event(JoinReady)))
-    let mut frames: List[Owe] = list.new()
+    let mut frames = owes_new()
     let index = owe(mut frames, 1u64, 1u64)
-    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: true, payload: arc.new(
-        std.http.copy_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00"))))
-    result.unwrap(port_send(events, wire_event(FromRunner(update(1u64, Some(list.remove(mut frames,
-        index)), list.new())))))
+    owe_law_push_group(mut frames.rows[index], OwedGroup(sub: 0u32, complete: true,
+        payload: arc.new(std.http.copy_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00"))))
+    result.unwrap(port_send(events, wire_event(FromRunner(update(1u64, Some(list.remove(
+        mut frames.rows, index)), list.new())))))
     result.unwrap(std.http_client.finish_request(mut client, 65536u64))
     if sse_law_event(mut client) != sse_law_vector(empty, 1u64) {
         fail("L16 slow client missed initial Batch")
     }
     let terminal = owe(mut frames, 1u64, 2u64)
-    frames[terminal].body = Reset(reset_reasons(false, false))
-    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(mut frames,
-        terminal)), list.new())))))
+    frames.rows[terminal].body = Reset(reset_reasons(false, false))
+    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
+        mut frames.rows, terminal)), list.new())))))
     let until = std.clock.deadline_after_ms(host.mono_ns(c), 1001u64)
     host.sleep_until(c, until)
     let mut partial: Bytes = list.with_capacity(4096u64)
@@ -942,13 +942,13 @@ fn sse_law_retire_requests(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
         let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
         result.unwrap(channel.send(answer, Admit(who: 1u64, round: take register)))
         result.unwrap(port_send(events, wire_event(JoinReady)))
-        let mut owed: List[Owe] = list.new()
+        let mut owed = owes_new()
         let index = owe(mut owed, 1u64, 1u64)
-        owe_law_push_ended(mut owed[index], TerminalUpdate(sub: 0u32, generation: 1u64,
+        owe_law_push_ended(mut owed.rows[index], TerminalUpdate(sub: 0u32, generation: 1u64,
             version: 1u64, outcome: Refused(Overloaded), over: None))
         sse_law_fill_publisher(to)
         result.unwrap(port_send(events, wire_event(FromRunner(update(1u64, Some(list.remove(
-            mut owed, index)), list.new())))))
+            mut owed.rows, index)), list.new())))))
         result.unwrap(std.http_client.finish_request(mut read, 4096u64))
         if std.http_client.status(std.http_client.head(read)) != 503u16 {
             fail("L9p failed read did not finish")
@@ -981,7 +981,7 @@ fn sse_law_fill_publisher(to: PublisherPost) {
 }
 
 fn sse_expiry_batch(events: WirePort, version: u64, complete: bool) waits {
-    let mut frames: List[Owe] = list.new()
+    let mut frames = owes_new()
     let index = owe(mut frames, 1u64, version)
     // A complete is an empty value and no rows; a delta adds its empty occurrence list.
     let payload = if complete {
@@ -989,10 +989,10 @@ fn sse_expiry_batch(events: WirePort, version: u64, complete: bool) waits {
     } else {
         b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     }
-    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: complete, payload: arc.new(
-        std.http.copy_bytes(payload))))
-    let _ = port_send(events, wire_event(FromRunner(update(version, Some(list.remove(mut frames,
-        index)), list.new()))))
+    owe_law_push_group(mut frames.rows[index], OwedGroup(sub: 0u32, complete: complete,
+        payload: arc.new(std.http.copy_bytes(payload))))
+    let _ = port_send(events, wire_event(FromRunner(update(version, Some(list.remove(
+        mut frames.rows, index)), list.new()))))
 }
 
 @test
@@ -1002,7 +1002,7 @@ fn test_sse_repair_batch(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         65536u64)
     let mut client = sse_law_dial(n, c, addr, "/events", false)
     let events = sse_expiry_complete(from, mut client, B9_EMPTY, 1u64)
-    let mut frames: List[Owe] = list.new()
+    let mut frames = owes_new()
     let index = owe(mut frames, 1u64, 2u64)
     let mut stale: List[Row] = list.new()
     list.push(mut stale, Row(slot: 1u16, key: b"\x00\x00\x00\x02\x02\x00\x00\x00", value: Some(
@@ -1011,12 +1011,12 @@ fn test_sse_repair_batch(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
     list.push(mut kept, Row(slot: 0u16, key: b"\x00\x00\x00\x01\x01\x00\x00\x00", value: Some(b"")))
     let delta = result.unwrap(pack_delta(false, b"", stale, list.new()))
     let complete = result.unwrap(pack_complete(b"", kept))
-    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: false,
+    owe_law_push_group(mut frames.rows[index], OwedGroup(sub: 0u32, complete: false,
         payload: take delta))
-    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: true,
+    owe_law_push_group(mut frames.rows[index], OwedGroup(sub: 0u32, complete: true,
         payload: take complete))
-    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(mut frames,
-        index)), list.new())))))
+    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
+        mut frames.rows, index)), list.new())))))
     if sse_law_event(mut client) != sse_law_vector(B9_REPAIR, 2u64) {
         fail("a repair in the same batch must follow the stale delta")
     }
@@ -1129,12 +1129,12 @@ fn sse_law_ended_vector(c: Clock, r: Random, tasks: Tasks, n: Net, vectors: SseL
     let mut client = sse_law_dial(n, c, addr, "/events", false)
     let version = 9007199254740993u64
     let events = sse_expiry_complete(from, mut client, vectors.empty, version)
-    let mut frames: List[Owe] = list.new()
+    let mut frames = owes_new()
     let index = owe(mut frames, 1u64, version)
-    owe_law_push_ended(mut frames[index], TerminalUpdate(sub: 0u32, generation: 1u64,
+    owe_law_push_ended(mut frames.rows[index], TerminalUpdate(sub: 0u32, generation: 1u64,
         version: version, outcome: Refused(Deadline), over: None))
     result.unwrap(port_send(events, wire_event(FromRunner(update(version, Some(list.remove(
-        mut frames, index)), list.new())))))
+        mut frames.rows, index)), list.new())))))
     if sse_law_event(mut client) != string.as_bytes(vectors.ended) || sse_law_body(mut client) !=
         b"" {
         fail("L16 Ended must end after one complete event")

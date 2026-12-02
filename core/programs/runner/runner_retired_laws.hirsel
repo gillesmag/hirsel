@@ -668,7 +668,7 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     set(mut db, t, 2u64, 2u64)
     b.newest = Some(store.snapshot(db))
     let mut at_c = Fenced(sessions: map.new())
-    let mut owes_c = round(mut b, mut at_c)
+    let mut owes_c = owe_rows(round(mut b, mut at_c))
     let (full_to, _full_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
@@ -709,30 +709,31 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     set(mut db, t, 0u64, 5u64)
     b.newest = Some(store.snapshot(db))
     let mut at_b = Fenced(sessions: map.new())
-    let owes_b = round(mut b, mut at_b)
+    let owes_b = owe_rows(round(mut b, mut at_b))
     let b_fences = map.len(at_b.sessions) == 4u64 && map.contains(at_b.sessions, 1u64) &&
         map.contains(at_b.sessions, 2u64) && map.contains(at_b.sessions, 3u64) && map.contains(
         at_b.sessions, 4u64)
     set(mut db, t, 0u64, 6u64)
     b.newest = Some(store.snapshot(db))
     let mut again = Fenced(sessions: map.new())
-    let owes_again = round(mut b, mut again)
+    let owes_again = owe_rows(round(mut b, mut again))
     let kept = map.len(again.sessions) == 4u64 && map.contains(again.sessions, 1u64) &&
         map.contains(again.sessions, 2u64) && map.contains(again.sessions, 3u64) && map.contains(
         again.sessions, 4u64) && list.len(owes_again) == 0u64
-    let mut idle: List[Owe] = list.new()
+    let mut idle = owes_new()
     repair(mut b, mut joined, mut idle)
     let _ = channel.try_send(progressed, ())
-    let mut fixed: List[Owe] = list.new()
+    let mut fixed = owes_new()
     repair(mut b, mut joined, mut fixed)
-    let image = list.len(fixed) == 1u64 && fixed[0].session == 4u64 && fixed[0].version ==
-        published_version(b.base) && list.len(owe_completes(owe_content_view(fixed[0]))) == 1u64 &&
-        owe_completes(owe_content_view(fixed[0]))[0] == 1u32 && list.len(owe_content_view(
-        fixed[0]).ended) == 0u64 && !owe_is_reset(fixed[0]) && list.len(owe_content_view(
-        fixed[0]).rows) == 2u64 && owe_content_view(fixed[0]).rows[0].sub == 1u32 &&
-        owe_content_view(fixed[0]).rows[1].sub == 1u32 && !joined[0].due
+    let image = list.len(fixed.rows) == 1u64 && fixed.rows[0].session == 4u64 &&
+        fixed.rows[0].version == published_version(b.base) && list.len(owe_completes(
+        owe_content_view(fixed.rows[0]))) == 1u64 && owe_completes(owe_content_view(
+        fixed.rows[0]))[0] == 1u32 && list.len(owe_content_view(fixed.rows[0]).ended) == 0u64 &&
+        !owe_is_reset(fixed.rows[0]) && list.len(owe_content_view(fixed.rows[0]).rows) == 2u64 &&
+        owe_content_view(fixed.rows[0]).rows[0].sub == 1u32 && owe_content_view(
+        fixed.rows[0]).rows[1].sub == 1u32 && !joined[0].due
     bounced == 1u64 && marked && ended == 3u64 && c_fences && b_fences && list.len(owes_b) ==
-        0u64 && kept && list.len(idle) == 0u64 && image
+        0u64 && kept && list.len(idle.rows) == 0u64 && image
 }
 
 // publisher_trap_open: a publisher that traps publishes R = u64::MAX before it goes, so the

@@ -2203,14 +2203,14 @@ fn reset_waiting(joined: List[Joiner], owner: u64) -> bool {
 }
 
 fn publish_wire_subscription[G: send, H: shareable + inert + send](mut b: Board[G, H],
-    mut joined: List[Joiner], mut owes: List[Owe], who: u64, sub: u32, generation: u64,
+    mut joined: List[Joiner], mut owes: Owes, who: u64, sub: u32, generation: u64,
     take input: SubscriptionInput) waits {
     if let Some(i) = joiner(joined, who) {
         unend(mut joined[i].ended, sub)
         if !reserve_sub_room_grants(mut joined[i], input) {
             let at = published_version(b.base)
             let k = owe(mut owes, who, at)
-            append_terminal(mut owes[k], sub, generation, Refused(Overloaded))
+            append_terminal(mut owes.rows[k], sub, generation, Refused(Overloaded))
             return
         }
         let next = at_base_generation(mut b, who, sub, generation, take input)
@@ -2218,7 +2218,7 @@ fn publish_wire_subscription[G: send, H: shareable + inert + send](mut b: Board[
             retire_read_failure(mut joined[i])
             end_session(mut b.subs, who)
         }
-        list.push(mut owes, take next)
+        owes_push(mut owes, take next)
     }
 }
 
@@ -2420,7 +2420,7 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
 // complete. Removing the sub drops its old read set: any commit since that read set's run
 // that hit it has fenced the session, and if none did the rerun reads the same keys.
 fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: List[Joiner],
-    mut owes: List[Owe]) waits {
+    mut owes: Owes) waits {
     let at = published_version(b.base)
     let mut i = 0u64
     while i < list.len(joined) {
@@ -2445,12 +2445,12 @@ fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: 
                 if owe_read_failed(fresh) {
                     retire_read_failure(mut joined[i])
                     reset_session(mut b.subs, mut owes, who, at)
-                    if let Reset(mut reset) = owes[k].body {
+                    if let Reset(mut reset) = owes.rows[k].body {
                         reset.reasons = reset.reasons | READ_RESET
                     }
                     break
                 }
-                merge_owe(mut owes[k], take fresh)
+                merge_owe(mut owes.rows[k], take fresh)
             }
         }
         i += 1u64
@@ -2876,5 +2876,5 @@ fn holds(c: Client, keys: List[Bytes], who: u64, sub: u32, row0: Option[u8], row
 fn step[G: send, H: shareable + inert + send](mut b: Board[G, H], db: store.Db) -> List[Owe] waits {
     b.newest = Some(store.snapshot(db))
     let mut fenced = Fenced(sessions: map.new())
-    round(mut b, mut fenced)
+    owe_rows(round(mut b, mut fenced))
 }

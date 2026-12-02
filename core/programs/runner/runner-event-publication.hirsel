@@ -245,8 +245,8 @@ fn add_event_group(mut owed: OweContent, sub: u32, generation: u64, limit: u64, 
     true
 }
 
-fn apply_event_audience(index: EventTopics, mut subs: Subscriptions, mut owes: List[Owe],
-    joined: List[Joiner], take tail: Arc[Emission], version: u64, staging: u64) -> Map[u64, ()] {
+fn apply_event_audience(index: EventTopics, mut subs: Subscriptions, mut owes: Owes, joined: List[
+    Joiner], take tail: Arc[Emission], version: u64, staging: u64) -> Map[u64, ()] {
     let mut exact: Map[u64, ()] = map.new()
     if map.len(index.links) == 0u64 {
         return take exact
@@ -260,7 +260,7 @@ fn apply_event_audience(index: EventTopics, mut subs: Subscriptions, mut owes: L
         }
         if joined[owner].due {
             reset_session(mut subs, mut owes, who, version)
-            if let Reset(mut reset) = owes[k].body {
+            if let Reset(mut reset) = owes.rows[k].body {
                 reset.reasons = reset.reasons | GAP_RESET
             }
             continue
@@ -270,7 +270,7 @@ fn apply_event_audience(index: EventTopics, mut subs: Subscriptions, mut owes: L
             let Some((generation, limit)) = event_instance_bounds(subs, who, sub) else {
                 continue
             }
-            let ok = if let Content(mut content) = owes[k].body {
+            let ok = if let Content(mut content) = owes.rows[k].body {
                 let built = bound bytes staging {
                     let records = selected_occurrences(ordered, mask, session.visible)
                     add_event_group(mut content, sub, generation, limit, records)

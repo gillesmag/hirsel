@@ -46,7 +46,7 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
     set(mut db, h.t, 0u64, 1u64)
     b.newest = Some(store.snapshot(db))
     let mut fences = Fenced(sessions: map.new())
-    let changes = round(mut b, mut fences)
+    let changes = owe_rows(round(mut b, mut fences))
     if map.len(fences.sessions) != 2u64 {
         return Error("the due view skipped its shared refresh")
     }
@@ -177,10 +177,10 @@ fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits
         let mut fenced = Fenced(sessions: map.new())
         let dues = if version == 1u64 {
             b.newest = Some(take newest)
-            round(mut b, mut fenced)
+            owe_rows(round(mut b, mut fenced))
         } else {
             let prepared = option.unwrap(stage_round(b, newest, 1048576u64))
-            install_staged(mut b, mut fenced, take newest, take prepared)
+            owe_rows(install_staged(mut b, mut fenced, take newest, take prepared))
         }
         if list.len(dues) != 3u64 || map.len(fenced.sessions) != 0u64 {
             return Error("cover change altered admission or missed a recipient")
@@ -377,6 +377,41 @@ fn test_caller_cover_projection_differential(c: Clock, r: Random, tasks: Tasks) 
                 }
             }
         }
+    }
+    Ok(())
+}
+
+// S15-F3: a round finds each session's owe with one lookup. A Reset of every subscription
+// (a generation switch or a failed read) owes each of S = 512 sessions once, so its S lookups
+// compare at most S owes; a scan from the first owe compares S(S - 1)/2 = 130816. A later
+// lookup of a session already owed finds its owe and adds none.
+@test
+fn reset_owes_each_session_with_one_lookup() -> Result[(), u64] {
+    let sessions = 512u64
+    let mut subs = subscriptions()
+    for who in 1u64 .. sessions + 1u64 {
+        map.insert(mut subs.by_session, who, map.new())
+    }
+    let mut owes = owes_new()
+    reset_subscriptions(mut subs, mut owes, 7u64)
+    if list.len(owes.rows) != sessions {
+        return Error(1u64)
+    }
+    for o in owes.rows {
+        let Reset(_) = o.body else {
+            return Error(2u64)
+        }
+        if o.version != 7u64 {
+            return Error(2u64)
+        }
+    }
+    if owes.compared > sessions {
+        return Error(3u64)
+    }
+    let k = owe(mut owes, 300u64, 9u64)
+    if owes.rows[k].session != 300u64 || owes.rows[k].version != 7u64 || list.len(owes.rows) !=
+        sessions {
+        return Error(4u64)
     }
     Ok(())
 }

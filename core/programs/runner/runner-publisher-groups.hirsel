@@ -103,14 +103,15 @@ fn complete_group(limit: u64, value: Bytes, projected: List[Row]) -> Result[Arc[
     pack_complete(value, projected)
 }
 
-fn deliver_round_group(mut subs: Subscriptions, mut owes: List[Owe], id: SubId, version: u64,
+fn deliver_round_group(mut subs: Subscriptions, mut owes: Owes, id: SubId, version: u64,
     generation: u64, limit: u64, projected: List[Row], packed: Result[Arc[Bytes], Capacity]) {
     let k = owe(mut owes, id.who, version)
     match packed {
-        Ok(body) => if !append_round_group(mut owes[k], id, generation, projected, body, limit) {
+        Ok(body) => if !append_round_group(mut owes.rows[k], id, generation, projected, body,
+            limit) {
             reset_session(mut subs, mut owes, id.who, version)
         },
-        Error(problem) => end_round_sub(mut subs, mut owes[k], id, generation, Refused(Budget(
+        Error(problem) => end_round_sub(mut subs, mut owes.rows[k], id, generation, Refused(Budget(
             capacity_room(problem)))),
     }
 }

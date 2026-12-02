@@ -87,6 +87,33 @@ fn empty_owe(session: u64, version: u64) -> Owe {
     Owe(session: session, version: version, body: Content(empty_owe_content()))
 }
 
+// A round's owes in the order first owed. `at` finds each session's first owe, so a round
+// that owes S sessions finds them with S lookups, not a scan per lookup (audit S15-F3).
+// `compared` counts the owes a lookup compares.
+type Owes: send {
+    rows: List[Owe],
+    at: Map[u64, u64],
+    compared: u64
+}
+
+fn owes_new() -> Owes {
+    Owes(rows: list.new(), at: map.new(), compared: 0u64)
+}
+
+// Appends an owe. A session already owed keeps its first owe as the one `owe` finds.
+fn owes_push(mut owes: Owes, take next: Owe) {
+    let k = list.len(owes.rows)
+    if !map.contains(owes.at, next.session) {
+        map.insert(mut owes.at, next.session, k)
+    }
+    list.push(mut owes.rows, take next)
+}
+
+fn owe_rows(take owes: Owes) -> List[Owe] {
+    let Owes(rows: take rows, ..) = take owes
+    take rows
+}
+
 fn reset_owe(session: u64, version: u64, failed: bool) -> Owe {
     Owe(session: session, version: version, body: Reset(reset_reasons(false, failed)))
 }
@@ -124,8 +151,8 @@ fn merge_owe(mut into: Owe, take from: Owe) {
     let prior = replace(mut into.body, Reset(reset_reasons(false, false)))
     into.body = match take prior {
         Reset(reset) => match take incoming {
-            Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons,
-                over: first_over(reset.over, add.over))),
+            Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons, over: first_over(
+                reset.over, add.over))),
             _ => Reset(take reset),
         },
         Content(content0) => match take incoming {

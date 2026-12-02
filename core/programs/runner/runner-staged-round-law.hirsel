@@ -101,7 +101,7 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks, trace
         return Error("Release changed the staged version")
     }
     let mut fenced = Fenced(sessions: map.new())
-    let owes = install_staged(mut b, mut fenced, take snapshot, take prepared)
+    let owes = owe_rows(install_staged(mut b, mut fenced, take snapshot, take prepared))
     fence_round(mut joined, take fenced, v, mut rounds)
     if latest.read(visible).at != v || release_load(visible, owner.fence, a) {
         return Error("Release omitted the fence")

@@ -40,7 +40,7 @@ fn apply_all(mut c: Client, take owes: List[Owe]) -> bool {
 
 fn step_held[G: send, H: shareable + inert + send](mut b: Board[G, H]) -> List[Owe] waits {
     let mut fenced = Fenced(sessions: map.new())
-    round(mut b, mut fenced)
+    owe_rows(round(mut b, mut fenced))
 }
 
 pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
@@ -213,7 +213,7 @@ pub fn law_range_reruns(c: Clock, r: Random) -> bool waits {
     }
     b.newest = Some(store.snapshot(db))
     let mut fenced = Fenced(sessions: map.new())
-    let projected = round(mut b, mut fenced)
+    let projected = owe_rows(round(mut b, mut fenced))
     // Both read sets hit. The prefix moves its cover from key 3 to key 2.
     // The exhausted cursor still covers key 8, so its unit result and rows send no group.
     if map.len(fenced.sessions) != 2 || !map.contains(fenced.sessions, 1u64) || !map.contains(

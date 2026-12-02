@@ -61,7 +61,7 @@ fn publisher_of[G: send, H: shareable + inert + send](take r: Registry[G, H], ta
 fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Registry[G, H],
     take h: Arc[H], take read_handle: store.Reader, take base: PublisherBase, take from: Receiver[
     PublisherMessage[E]], take register: RoundRegister, staging: u64, take selected: T,
-    subscribe: fn(mut T, mut Board[G, H], mut List[Joiner], mut List[Owe], u64, u32, u64,
+    subscribe: fn(mut T, mut Board[G, H], mut List[Joiner], mut Owes, u64, u32, u64,
     take SubscriptionInput) waits, unsubscribe: fn(mut T, mut Subscriptions, u64, u32), left: fn(
     mut T, mut Subscriptions, mut List[Joiner], u64), leaving: fn(mut T, Subscriptions, u64),
     settle_round: fn(mut T, mut Board[G, H], mut List[Joiner], mut List[Replies], take List[Owe],
@@ -103,7 +103,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 continue
             },
         }
-        let mut owes: List[Owe] = list.new()
+        let mut owes = owes_new()
         match take e {
             RebindReader(take funded) => {
                 b.read_handle = box.unbox(take funded)
@@ -265,7 +265,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
         repair(mut b, mut joined, mut owes)
         stage_room_grants(b.subs, mut joined, at)
         wake_room_grants(mut joined)
-        settle_round(mut mode, mut b, mut joined, mut waiting, take owes, at)
+        settle_round(mut mode, mut b, mut joined, mut waiting, owe_rows(take owes), at)
         tell_relay(mut relay, at)
     }
 }
@@ -286,14 +286,15 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: Even
     fence_round(mut joined, take fenced, at, mut rounds)
     wake_room_grants(mut joined)
     sweep_retiring(mut b.subs, mut joined, mut topics, event_forget)
-    let mut repairs: List[Owe] = list.new()
+    let mut repairs = owes_new()
     repair(mut b, mut joined, mut repairs)
-    for take restored in repairs {
+    for take restored in owe_rows(take repairs) {
         let k = owe(mut owes, restored.session, at)
-        merge_owe(mut owes[k], take restored)
+        merge_owe(mut owes.rows[k], take restored)
     }
-    http_project_owes(mut b, mut owes)
-    settle_retiring(mut b.subs, mut joined, mut waiting, take owes, at, exact, event_recipient,
+    let mut owed = owe_rows(take owes)
+    http_project_owes(mut b, mut owed)
+    settle_retiring(mut b.subs, mut joined, mut waiting, take owed, at, exact, event_recipient,
         scoped fn(all: Subscriptions, who: u64) {
         event_forget(mut topics, all, who)
     })

@@ -188,7 +188,7 @@ fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
     law_set(mut db, mut model, h.t, 1u64, 6u64)
     b.newest = Some(store.snapshot(db))
     let mut fences = Fenced(sessions: map.new())
-    let elided = round(mut b, mut fences)
+    let elided = owe_rows(round(mut b, mut fences))
     if list.len(elided) != 2u64 || map.len(fences.sessions) != 2u64 {
         return Error("an equal value did not retain its row groups and fences")
     }
@@ -261,7 +261,7 @@ fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
     law_set(mut db, mut model, h.t, 0u64, 7u64)
     b.newest = Some(store.snapshot(db))
     let mut same_fences = Fenced(sessions: map.new())
-    let unchanged = round(mut b, mut same_fences)
+    let unchanged = owe_rows(round(mut b, mut same_fences))
     if list.len(unchanged) != 0u64 || map.len(same_fences.sessions) != 2u64 {
         return Error("empty delta must be skipped while the hit fences both sessions")
     }

@@ -241,25 +241,25 @@ fn slot_payload_size(value_len: u64, projected: List[Row]) -> u64 {
 
 fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u64, sub: u32,
     at: u64) -> Owe waits {
-    let mut owes: List[Owe] = list.new()
+    let mut owes = owes_new()
     let _ = owe(mut owes, who, at)
     let rows = match row_log() {
         Ok(take output) => take output,
         Error(problem) => {
             if let Some(entry) = sub_at(b.subs, who, sub) {
-                append_terminal(mut owes[0u64], sub, entry.generation, Refused(Budget(capacity_room(
-                    problem))))
+                append_terminal(mut owes.rows[0u64], sub, entry.generation, Refused(Budget(
+                    capacity_room(problem))))
             }
             end_entry(mut b.subs, who, sub)
-            return list.remove(mut owes, 0u64)
+            return list.remove(mut owes.rows, 0u64)
         },
     }
     let (id, generation, take current_image, frame_limit, take projected) = {
         let Some(entry) = sub_at(b.subs, who, sub) else {
-            return list.remove(mut owes, 0u64)
+            return list.remove(mut owes.rows, 0u64)
         }
         if !entry.live {
-            return list.remove(mut owes, 0u64)
+            return list.remove(mut owes.rows, 0u64)
         }
         let shared = option.unwrap(map.get(b.subs.indexed, entry.routes))
         let Some(image) = shared.image else {
@@ -275,7 +275,7 @@ fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u
             match complete_group(frame_limit, current_image.value, materialized) {
                 Ok(take packed) => {
                     clear_due(mut b.subs, id)
-                    if let Content(mut content) = owes[0u64].body {
+                    if let Content(mut content) = owes.rows[0u64].body {
                         content.rows = wire_rows(take materialized, sub)
                         content.group_bytes = 8u64 + list.len(packed)
                         list.push(mut content.groups, OwedGroup(sub: sub, complete: true,
@@ -284,23 +284,23 @@ fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u
                         stamp_rows(mut content.generations, sub, generation)
                     }
                 },
-                Error(problem) => end_round_sub(mut b.subs, mut owes[0u64], id, generation, Refused(
-                    Budget(capacity_room(problem)))),
+                Error(problem) => end_round_sub(mut b.subs, mut owes.rows[0u64], id, generation,
+                    Refused(Budget(capacity_room(problem)))),
             }
         },
-        Error(Stopped(take why)) => end_round_sub(mut b.subs, mut owes[0u64], id, generation,
+        Error(Stopped(take why)) => end_round_sub(mut b.subs, mut owes.rows[0u64], id, generation,
             take why),
-        Error(Faulted(take why, _)) => end_round_sub(mut b.subs, mut owes[0u64], id, generation,
-            take why),
+        Error(Faulted(take why, _)) => end_round_sub(mut b.subs, mut owes.rows[0u64], id,
+            generation, take why),
         Error(Lost(problem, _)) => {
             reset_session(mut b.subs, mut owes, who, at)
-            if let Reset(mut reset) = owes[0u64].body {
+            if let Reset(mut reset) = owes.rows[0u64].body {
                 reset = reset_reasons(reset_gap(reset), read_failed(problem))
             }
         },
         Error(_) => reset_session(mut b.subs, mut owes, who, at),
     }
-    list.remove(mut owes, 0u64)
+    list.remove(mut owes.rows, 0u64)
 }
 
 fn clear_due(mut subs: Subscriptions, id: SubId) {

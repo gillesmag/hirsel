@@ -159,7 +159,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         fail("L56: the released Position does not name the effect")
     }
     let mut fenced = Fenced(sessions: map.new())
-    let owes = install_staged(mut b, mut fenced, take image, take prepared)
+    let owes = owe_rows(install_staged(mut b, mut fenced, take image, take prepared))
     fence_round(mut joined, take fenced, 6, mut rounds)
     let mut waiting: List[Replies] = list.new()
     keep_answers(mut waiting, take answers)
