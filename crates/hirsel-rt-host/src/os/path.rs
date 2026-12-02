@@ -135,45 +135,49 @@ fn names(directory: &OwnedFd) -> io::Result<Vec<CString>> {
     listed
 }
 pub(super) fn remove_tree(fd: i32, name: &CString) -> io::Result<()> {
-    // Descriptor-based walk; never follow a leaf link. Each directory is listed
-    // through its own descriptor, and every child open is relative to its pinned
-    // parent.
-    let root = beneath(
-        fd,
-        name.as_bytes(),
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
-    )?;
-    let mut work = vec![(root, None::<(OwnedFd, CString)>)];
-    while let Some((directory, finish)) = work.pop() {
-        if let Some((parent, leaf)) = finish {
+    // Descriptor-based depth-first walk; never follow a leaf link. Only the
+    // directories on the current path are open, one descriptor each, and every
+    // child open is relative to its pinned parent.
+    struct Level {
+        directory: OwnedFd,
+        leaf: CString,
+        rest: Vec<CString>,
+    }
+    let open = |parent: i32, leaf: &CString| {
+        beneath(
+            parent,
+            leaf.as_bytes(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+        )
+    };
+    let root = open(fd, name)?;
+    let mut path = vec![Level {
+        rest: names(&root)?,
+        directory: root,
+        leaf: name.clone(),
+    }];
+    while let Some(level) = path.last_mut() {
+        let Some(child) = level.rest.pop() else {
+            let done = path.pop().unwrap();
+            drop(done.directory);
+            let parent = path.last().map_or(fd, |level| level.directory.as_raw_fd());
             // SAFETY: children have been removed; no final link is followed.
             syscall(
-                unsafe { libc::unlinkat(parent.as_raw_fd(), leaf.as_ptr(), libc::AT_REMOVEDIR) }
-                    as isize,
+                unsafe { libc::unlinkat(parent, done.leaf.as_ptr(), libc::AT_REMOVEDIR) } as isize,
             )?;
             continue;
-        }
-        let mut children = Vec::new();
-        for child in names(&directory)? {
-            let opened = beneath(
-                directory.as_raw_fd(),
-                child.as_bytes(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
-            );
-            match opened {
-                Ok(opened) => children.push((opened, directory.try_clone()?, child)),
-                Err(error) if matches!(error.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => {
-                    remove(directory.as_raw_fd(), &child)?
-                }
-                Err(error) => return Err(error),
+        };
+        match open(level.directory.as_raw_fd(), &child) {
+            Ok(directory) => path.push(Level {
+                rest: names(&directory)?,
+                directory,
+                leaf: child,
+            }),
+            Err(error) if matches!(error.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => {
+                remove(level.directory.as_raw_fd(), &child)?
             }
-        }
-        for (child, parent, leaf) in children {
-            work.push((child.try_clone()?, Some((parent, leaf))));
-            work.push((child, None));
+            Err(error) => return Err(error),
         }
     }
-    // SAFETY: remove only the named root, without following a replacement link.
-    syscall(unsafe { libc::unlinkat(fd, name.as_ptr(), libc::AT_REMOVEDIR) } as isize)?;
     Ok(())
 }
