@@ -718,3 +718,58 @@ fn test_preview_publish_manifest_after_packs(c: Clock, tasks: Tasks) -> Result[(
     }
     Ok(())
 }
+
+// A branch id names a head, not a position: dropping an earlier head
+// compacts the head list, and a Preview of a later branch still finds it.
+@test
+fn test_preview_branch_after_dropped_head(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
+    let sim = df_complete_expired_sim(tasks, c, 39761)
+    let checked = preview_dropped_head_law(d, sim, r, tasks)
+    let _ = std.sim.bucket.finish(take sim)
+    checked
+}
+
+fn preview_dropped_head_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[
+    (), DeployError] waits {
+    let src = disk_test_directory(d)
+    let opts = archive_hold_options(true)
+    let mut db = deploy_result(open_funded(tasks, src, sim.time, r, opts))?
+    let parent = db.store
+    let rows = deploy_result(archive_hold_table(mut db))?
+    let written = deploy_result(archive_hold_put(mut db, rows, 1, 0x71, 31))?
+    deploy_result(durable(mut db, written))?
+    let base = snapshot(db)
+    let (gone, gone_born) = deploy_result(fork(mut db, "gone", base))?
+    deploy_result(durable(mut db, gone_born))?
+    let (kept, kept_born) = deploy_result(fork(mut db, "kept", base))?
+    deploy_result(durable(mut db, kept_born))?
+    let dropped = deploy_result(delete_branch(mut db, gone))?
+    deploy_result(durable(mut db, dropped))?
+    let bind_ticket = deploy_result(bind_archive_hold(mut db, 42, Some(8388608)))?
+    deploy_result(durable(mut db, bind_ticket))?
+    deploy_result(close(take db))?
+    let mut sink = deploy_result(arch_law_sink_client(sim, tasks, 39762, RESTORE_LAW_PREFIX))?
+    let due = std.object.deadline_after_ms(sink, DF_OP_MS)
+    let _ = deploy_result(failure_result_from_rep(history.archive_step_directory(r, src,
+        store_key_to_rep(parent), 42, false, mut sink, due)))?
+    let RestorePresent(point) = deploy_result(plan_archive_restore(mut sink, parent, Version(
+        kept.id, version(base)), DF_OP_MS))? else {
+        fail("missing archived branch boundary")
+    }
+    if point.branch != kept.id {
+        fail("the plan chose another branch")
+    }
+    let child = StoreId(hi: 39763, lo: 1)
+    let hold = result.unwrap(preview_admit(mut sink, child, point.token, PreviewSettings(
+        until_ms: 18446744073709551615u64), DF_OP_MS))
+    let to = disk_test_directory(d)
+    match mount_preview_directory_funded(tasks, std.object.opener(sink), hold, point, to,[9; 16],
+        sim.time, r, opts, DF_OP_MS) {
+        Ok(done) => if done.child != child {
+            fail("the Preview mounted another child")
+        },
+        Error(_) => fail("a Preview of a branch after a dropped head refused"),
+    }
+    Ok(())
+}
