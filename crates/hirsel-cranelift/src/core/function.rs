@@ -33,6 +33,7 @@ pub(super) struct Function<'a, 'b, 'c> {
     pub object: &'b mut ObjectModule,
     pub body: &'c Body,
     pub input: &'c c::Module,
+    pub failures: &'c c::failure::Failures,
     pub instance: &'c InstanceKey,
     pub layouts: &'c [hirsel_core_layout::RecipeRow],
     pub values: Vec<Value>,
@@ -63,7 +64,7 @@ pub(super) struct Function<'a, 'b, 'c> {
     pub result_storage: Option<Value>,
     record_dest: Option<Value>,
     /// By value: the constant an `Inst::Const` defines.
-    pub constants: Vec<Option<u64>>,
+    pub constants: &'c [Option<u64>],
     pub put_lanes_scratch: Option<ir::StackSlot>,
     /// This function's core signature, for how its copies split.
     pub core_signature: &'c c::Signature,
@@ -85,11 +86,12 @@ pub(super) struct Function<'a, 'b, 'c> {
 pub(super) fn emit(
     object: &mut ObjectModule,
     mut b: FunctionBuilder<'_>,
-    function: &c::Function,
+    id: FuncId,
     signature: &abi::Signature,
     tables: &super::Tables<'_>,
     coverage: Option<&super::coverage::Record>,
 ) -> Result<()> {
+    let function = &tables.input.functions[id.index()];
     let body = function.body.as_ref().unwrap();
     let (input, layouts, signatures, functions, statics) = (
         tables.input,
@@ -206,13 +208,13 @@ pub(super) fn emit(
         })
         .collect();
     let order = cfg::order(body);
-    let constants = c::failure::constants(body);
+    let constants = &tables.failures.constants[id.index()];
     let core_signature = &input.signatures[function.signature.index()];
     let returns = if let Some(t) = core_signature.dest
         && body.slots.contains(&PlaceTy::Declared(t))
     {
         let (size, _) = super::place::storage(input, layouts, PlaceTy::Declared(t))?;
-        c::extent::ReturnSlots::new(body, &input.signatures, t, size, &constants, &order)
+        c::extent::ReturnSlots::new(body, &input.signatures, t, size, constants, &order)
     } else {
         Default::default()
     };
@@ -303,6 +305,7 @@ pub(super) fn emit(
         object,
         body,
         input,
+        failures: tables.failures,
         instance: &input.instances[function.instance.index()],
         layouts,
         values,
@@ -941,21 +944,7 @@ impl Function<'_, '_, '_> {
                     results.push(value)
                 });
                 let status = results.pop().unwrap();
-                let infallible =
-                    match call.callee {
-                        Callee::Direct(f) => self.input.functions[f.index()]
-                            .body
-                            .as_ref()
-                            .is_some_and(|body| {
-                                body.insts.is_empty()
-                                    && body
-                                        .terminators
-                                        .iter()
-                                        .all(|t| matches!(t, Terminator::Return(_)))
-                            }),
-                        _ => false,
-                    };
-                if !infallible {
+                if !self.failures.call_is_infallible(call.callee) {
                     self.call_failure(status, call.fail)?;
                 }
                 if signature.record.is_some() {

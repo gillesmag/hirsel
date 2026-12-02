@@ -348,6 +348,7 @@ fn reachable_functions(module: &Module, exports: &[Identity]) -> BTreeSet<FuncId
 pub(super) fn emit_worklist(
     module: &Module,
     recipes: &[RecipeRow],
+    failures: &failure::Failures,
     exports: &[Identity],
     out: &mut String,
 ) -> Result<bool> {
@@ -412,18 +413,35 @@ pub(super) fn emit_worklist(
         return Ok(false);
     }
 
-    out.push_str(
-        "typedef struct { unsigned kind, aux; addr at; word index, limit; } DropItem;\n\
-         typedef struct {\n\
+    let track_status = !plan.counted_types.is_empty()
+        || !plan.env_types.is_empty()
+        || plan
+            .types
+            .iter()
+            .any(|t| !failures.drop_is_mechanical(TypeId(t.0)));
+    // Keep the activation footprint: a proof about returned status does not
+    // change the guest's stack allowance or physical memory reserve.
+    let status_field = if track_status { "failed" } else { "reserved" };
+
+    let zero_status = if track_status { "d->failed = 0; " } else { "" };
+    let merge_status = if track_status {
+        "if (frame->pc == 1) { d->failed |= invocation.failed; invocation.failed = 0; frame->pc = 0; }"
+    } else {
+        ""
+    };
+    write!(
+        out,
+        "typedef struct {{ unsigned kind, aux; addr at; word index, limit; }} DropItem;\n\
+         typedef struct {{\n\
              Frame header;\n\
-             unsigned failed;\n\
+             unsigned {status_field};\n\
              DropItem inline_items[16];\n\
              DropItem *items;\n\
              size_t len, cap;\n\
-         } DropFrame;\n\
-         static void drop_push(DropFrame *d, DropItem item) {\n\
+         }} DropFrame;\n\
+         static void drop_push(DropFrame *d, DropItem item) {{\n\
              if (stopped()) return;\n\
-             if (d->len == d->cap) {\n\
+             if (d->len == d->cap) {{\n\
                  size_t next_cap = d->cap * 2;\n\
                  DropItem *next = physical_alloc((word)next_cap * sizeof(DropItem), _Alignof(DropItem), 0);\n\
                  if (!next) return;\n\
@@ -432,29 +450,30 @@ pub(super) fn emit_worklist(
                  if (d->items) physical_free(owner((addr)(uintptr_t)d->items));\n\
                  d->items = next;\n\
                  d->cap = next_cap;\n\
-             }\n\
+             }}\n\
              (d->items ? d->items : d->inline_items)[d->len++] = item;\n\
-         }\n\
+         }}\n\
          static void drop_step(Frame *frame);\n\
-         static void enter_drop(addr at, unsigned ty, word site) {\n\
+         static void enter_drop(addr at, unsigned ty, word site) {{\n\
              DropFrame *d = (DropFrame *)push(drop_step, FRAME_STRIDE(sizeof(DropFrame)), site);\n\
              if (!d) return;\n\
-             d->failed = 0; d->items = 0; d->len = 0; d->cap = 16;\n\
-             drop_push(d, (DropItem){0u, ty, at, 0, 0});\n\
-         }\n\
-         static void enter_release(addr node, unsigned ty, word site) {\n\
+             {zero_status}d->items = 0; d->len = 0; d->cap = 16;\n\
+             drop_push(d, (DropItem){{0u, ty, at, 0, 0}});\n\
+         }}\n\
+         static void enter_release(addr node, unsigned ty, word site) {{\n\
              DropFrame *d = (DropFrame *)push(drop_step, FRAME_STRIDE(sizeof(DropFrame)), site);\n\
              if (!d) return;\n\
-             d->failed = 0; d->items = 0; d->len = 0; d->cap = 16;\n\
-             drop_push(d, (DropItem){15u, ty, node, 0, 0});\n\
-         }\n\
-         static void drop_step(Frame *frame) {\n\
+             {zero_status}d->items = 0; d->len = 0; d->cap = 16;\n\
+             drop_push(d, (DropItem){{15u, ty, node, 0, 0}});\n\
+         }}\n\
+         static void drop_step(Frame *frame) {{\n\
              DropFrame *d = (DropFrame *)frame;\n\
-             if (frame->pc == 1) { d->failed |= invocation.failed; invocation.failed = 0; frame->pc = 0; }\n\
-             while (d->len > 0 && !stopped()) {\n\
+             {merge_status}\n\
+             while (d->len > 0 && !stopped()) {{\n\
                  DropItem item = (d->items ? d->items : d->inline_items)[--d->len];\n\
-                 switch (item.kind) {\n",
-    );
+                 switch (item.kind) {{\n",
+    )
+    .unwrap();
 
     // DROP_VALUE
     writeln!(out, "case {DROP_VALUE}u: switch (item.aux) {{").unwrap();
@@ -838,9 +857,10 @@ pub(super) fn emit_worklist(
               }}\n\
               if (d->items) physical_free(owner((addr)(uintptr_t)d->items));\n\
               if (stopped()) return;\n\
-              invocation.failed = d->failed;\n\
+              invocation.failed = {};\n\
               pop(frame);\n\
-          }}\n"
+          }}\n",
+        if track_status { "d->failed" } else { "0" }
     )
     .unwrap();
 
@@ -861,13 +881,15 @@ impl Code<'_> {
         }
         writeln!(
             self.out,
-            "frame->pc = {}; enter_drop({}, {}u, {site}); return;\nresume{i}: if (invocation.failed) {{ {} }}",
+            "frame->pc = {}; enter_drop({}, {}u, {site}); return;\nresume{i}: ;",
             i + 1,
             self.registers.address(address),
             ty.0,
-            failure(fail)
         )
         .unwrap();
+        if !self.failures.drop_is_mechanical(ty) {
+            writeln!(self.out, "if (invocation.failed) {{ {} }}", failure(fail)).unwrap();
+        }
         Ok(())
     }
 

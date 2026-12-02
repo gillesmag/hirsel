@@ -5,6 +5,14 @@ use hirsel_core_ir::{AllocPlace, Body, Callee, HostOp, Inst, Module, RtOp, Termi
 enum Runtime {
     Plain,
     Map,
+    /// The generated operation can branch to a language-failure successor.
+    MayFail,
+}
+
+/// Operations outside the model have no failure proof. Other effects such as
+/// physical allocation failure set an engine stop, which the dispatcher checks.
+pub(super) fn may_return_failure(op: RtOp) -> bool {
+    !matches!(runtime(op), Ok(Runtime::Plain | Runtime::Map))
 }
 
 pub(super) fn uses_map_key(module: &Module) -> bool {
@@ -34,11 +42,9 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::CauseValue
         | RtOp::IsolateEnter
         | RtOp::IsolateLeave
-        | RtOp::IsolateCatch
         | RtOp::StepEnter
         | RtOp::StepLeave
         | RtOp::StepCatch
-        | RtOp::WorkSteps
         | RtOp::ZeroBytes
         | RtOp::ByteCapacity { .. }
         | RtOp::GlueMark
@@ -56,7 +62,6 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::Xxh3Short
         | RtOp::Xxh3Stripes
         | RtOp::DestId
-        | RtOp::Argon2id
         | RtOp::Ed25519Verify
         | RtOp::P256Verify
         | RtOp::P256VerifyDer
@@ -65,6 +70,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::RsaVerifyPkcs1Sha256
         | RtOp::RsaVerifyPssSha256
         | RtOp::Host(HostOp::NetClass) => Ok(Runtime::Plain),
+        RtOp::IsolateCatch | RtOp::WorkSteps | RtOp::Argon2id => Ok(Runtime::MayFail),
         RtOp::MapHashBytes
         | RtOp::MapHashWord
         | RtOp::MapHashStart

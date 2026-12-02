@@ -4,6 +4,7 @@ mod clang_abi;
 mod foreign_attrs;
 mod host_abi;
 mod memory_tests;
+mod status;
 
 use hirsel_core_eval as eval;
 use hirsel_core_ir::{text, wf};
@@ -1616,39 +1617,6 @@ fn terminal_results_forward_without_abandoning_cleanup_or_local_arguments() {
             )
             .is_none()
     );
-}
-
-#[test]
-fn infallible_direct_calls_keep_the_external_and_indirect_failure_abi() {
-    let module = text::parse(include_str!("../../tests/core_runtime/infallible.core")).unwrap();
-    let err = wf::module(&module).expect_err("unmetered mutual recursion must fail admission");
-    assert!(err.contains("cycle without a metering charge"), "{err}");
-    // This backend test exercises failure analysis on a recursive component with
-    // no source of failure. An admitted recursive component would have a Step.
-    assert_eq!(
-        failure::Failures::new(&module).may_fail,
-        [false, false, true, true, true]
-    );
-    let ir = emit_ir(&module).unwrap();
-    assert!(ir.contains(&format!(
-        "call i64 @{}.infallible",
-        symbol(&module, FuncId(1))
-    )));
-    let mut unknown = module.clone();
-    unknown.functions[1].body = None;
-    assert!(failure::Failures::new(&unknown).may_fail.iter().all(|f| *f));
-    let mut cases = vec![];
-    for f in [0, 1, 4] {
-        for n in [0, 5, 100] {
-            cases.push((FuncId(f), vec![n]));
-        }
-    }
-    for f in [2, 3] {
-        for n in [0, 1, 63, 64, u64::MAX] {
-            cases.push((FuncId(f), vec![7, n]));
-        }
-    }
-    agree(&module, &cases);
 }
 
 #[test]

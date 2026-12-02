@@ -72,7 +72,7 @@ impl Analyses {
             .batch_steps
             .then(|| inlining::CallbackSites::new(module, &step_variants));
         let descriptors = Descriptors::new(module, &items);
-        let failures = failure::Failures::new(module);
+        let failures = failure::Failures::with_recipes(module, recipes, |_| false);
         let called_in_loop = empty::called_in_loop(module);
         let noreturn = module
             .functions

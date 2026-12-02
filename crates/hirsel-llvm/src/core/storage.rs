@@ -1023,10 +1023,8 @@ impl FunctionEmitter<'_> {
             }
             Inst::Drop { address, ty, fail } => {
                 let p = self.address(address);
-                // A scalar sequence has no element cleanup. With no finalizer,
-                // capacity zero makes its complete drop empty (FORM Compact
-                // data). Read it here so the caller's carrier role survives;
-                // generic drop glue has no activation-specific alias scope.
+                // Without a finalizer, a scalar sequence at zero capacity has
+                // empty cleanup. Read capacity here to preserve the carrier role.
                 let scopes = self.aliases.as_ref().and_then(|a| a.carrier(address));
                 let guard = match scopes {
                     Some(scopes)
@@ -1068,8 +1066,10 @@ impl FunctionEmitter<'_> {
                         ..CallAttrs::default()
                     },
                 );
-                let failed = self.cmp(Predicate::Ne, &Type::I8, &failed, &int(0));
-                self.branch_failure(&failed, fail, None);
+                if !self.failures.drop_is_mechanical(ty) {
+                    let failed = self.cmp(Predicate::Ne, &Type::I8, &failed, &int(0));
+                    self.branch_failure(&failed, fail, None);
+                }
                 if let Some(done) = guard {
                     self.br(done);
                     self.block(done);

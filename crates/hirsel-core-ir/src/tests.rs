@@ -797,3 +797,67 @@ b0(v0: u64):
         "acyclic chain past depth budget must be refused by the budget"
     );
 }
+
+#[test]
+fn injected_native_entry_failure_reaches_direct_callers() {
+    let mut module = text::parse(
+        "core v1
+sig g0 = (ptr) -> ()
+inst n0 = store@1/store/teardown_hook [] []
+inst n1 = test@0/status/call_hook [] []
+fn f0 = n0 g0 {
+b0(v0: ptr):
+  return
+}
+fn f1 = n1 g0 {
+b0(v0: ptr):
+  call f0 g0 (v0)
+  return
+}
+",
+    )
+    .unwrap();
+    assert_eq!(
+        crate::failure::Failures::new(&module).may_fail,
+        [false, false]
+    );
+    module.store_teardown = true;
+    assert_eq!(
+        crate::failure::Failures::new(&module).may_fail,
+        [true, true]
+    );
+}
+
+#[test]
+fn mechanical_drop_proof_stops_at_handles_and_finalizers() {
+    let mut module = text::parse(
+        r#"core v1
+type t0 = own "List" { items: seq u64 }
+type t1 = own "Aggregate" { list: t0, more: array 2 t0 }
+type t2 = resource "Finalized" drop f0 { id: u64 }
+type t3 = own "FinalizedSequence" { items: seq t2 }
+type t4 = own "HeldValue" { handle: held }
+type t5 = own "UnknownClosure" { callback: ownfn }
+type t6 = own "store@1/store/Db" { items: seq u8 }
+sig g0 = (ptr) -> ()
+inst n0 = test@0/status/finalize [] []
+fn f0 = n0 g0 {
+b0(v0: ptr):
+  step
+  return
+}
+"#,
+    )
+    .unwrap();
+    let recipes = hirsel_core_layout::compute(&module.types).unwrap();
+    let proof = crate::failure::Failures::with_recipes(&module, &recipes, |_| false);
+    assert_eq!(
+        proof.mechanical_drops,
+        [true, true, false, false, false, false, true]
+    );
+    assert!(proof.may_fail[0]);
+    assert!(!proof.drop_is_mechanical(TypeId(7)));
+    module.store_teardown = true;
+    let proof = crate::failure::Failures::with_recipes(&module, &recipes, |_| false);
+    assert!(!proof.drop_is_mechanical(TypeId(6)));
+}

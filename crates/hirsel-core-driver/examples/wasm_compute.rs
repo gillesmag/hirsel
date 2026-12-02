@@ -46,6 +46,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         return matrix::payer_scopes(&checkout, &kit, Path::new(output));
     }
+    if selector == ["status"] {
+        numeric::status(&kit)?;
+        return exercise(&checkout, &kit, "status", &STATUS_ROOTS);
+    }
     if selector == ["simd"] {
         return simd::check(&checkout, &kit);
     }
@@ -70,7 +74,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
                 .into(),
         );
     }
@@ -94,6 +98,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "spin",
             ],
         ),
+        ("status", &STATUS_ROOTS),
         ("captured closure", &["captured"]),
         ("box and bitset", &["cell_box", "bitset_partner"]),
     ];
@@ -184,6 +189,8 @@ fn abi(checkout: &Path, kit: &ComputeKit, native: &Path) -> Result<(), Box<dyn E
     }
     Ok(())
 }
+
+const STATUS_ROOTS: [&str; 2] = ["allocate_twice", "ordered_noalloc_cleanup"];
 
 const ROOTS: &[&str] = &[
     "fused32",
@@ -426,6 +433,30 @@ fn exercise(
                 (0, 2)
             );
             calls += 2005;
+        }
+        "status" => {
+            run("allocate_twice", &[16384], 100, (0, 32768))?;
+            run("allocate_twice", &[16385], 100, (1, 6))?;
+            run("ordered_noalloc_cleanup", &[1, 0], 100, (0, 59))?;
+            run("ordered_noalloc_cleanup", &[0, 0], 100, (1, 2))?;
+            run("ordered_noalloc_cleanup", &[1, 1], 100, (1, 1))?;
+            let ordered = desc
+                .exports
+                .iter()
+                .position(|e| e.definition.0.name == "ordered_noalloc_cleanup")
+                .unwrap();
+            // FAIL-8 drops a whole record in reverse declaration order.
+            assert_eq!(raw.invoke(ordered, &[0, 1], 65536, 100)?, (1, 1));
+            let sites = raw.cause_sites(&[1, 2])?;
+            assert_eq!(
+                raw.site_path(sites[0])?,
+                "hirsel.ai/wasm_laws@1/compute/IndexedDrop"
+            );
+            assert_eq!(
+                raw.site_path(sites[1])?,
+                "hirsel.ai/wasm_laws@1/compute/OnDrop"
+            );
+            calls += 1;
         }
         "captured closure" => run("captured", &[5], 100, (0, 12))?,
         "box and bitset" => {

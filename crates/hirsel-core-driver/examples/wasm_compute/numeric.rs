@@ -128,3 +128,28 @@ b0(v0: f64, v1: f64, v2: f64):
     println!("external compiler and unresolved fma both refused");
     Ok(())
 }
+
+pub(super) fn status(kit: &ComputeKit) -> Result<(), Box<dyn Error>> {
+    use hirsel_core_ir::FuncId;
+
+    let fixture = include_str!("../../src/compute/raw/emit/tests/status.core");
+    let mut module = text::parse(fixture).map_err(|e| format!("{e:?}"))?;
+    let entries = [FuncId(3), FuncId(4), FuncId(5), FuncId(9)];
+    let roots = entries.map(|f| module.identity(module.functions[f.index()].instance));
+    for f in [6, 7, 8] {
+        module.functions[f].body = None;
+    }
+    let bytes = hirsel_core_driver::compute::link_module(&module, &roots, kit, PROFILE)?;
+    let mut raw = Raw::new(&bytes)?;
+    assert_eq!(raw.invoke(0, &[3, 5], 0, 8)?, (0, 1));
+    assert_eq!(raw.invoke(0, &[5, 3], 0, 8)?, (0, 0));
+    assert_eq!(raw.invoke(1, &[8, 2], 0, 8)?, (0, 4));
+    assert_eq!(raw.invoke(1, &[8, 0], 0, 8)?, (1, 2));
+    assert_eq!(raw.invoke(2, &[3, 5], 0, 8)?, (0, 1));
+    assert_eq!(raw.invoke(3, &[5, 3], 0, 8)?, (0, 0));
+    println!(
+        "6 closed call status probes passed in {} Wasm bytes",
+        bytes.len()
+    );
+    Ok(())
+}

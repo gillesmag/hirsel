@@ -316,3 +316,189 @@ fn typed_sequence_projections_emit_only_the_memory_offset() {
         }
     }
 }
+
+#[test]
+fn closed_calls_and_drops_keep_only_unproved_status_branches() {
+    struct Shape<'a> {
+        callers: &'a [String],
+        rows: RefCell<Vec<(usize, usize, usize, usize, usize, usize)>>,
+    }
+    impl profile::Observer for Shape<'_> {
+        type Span = ();
+        fn enter(&self, _: &'static str) {}
+        fn compile(
+            &self,
+            object: &ObjectModule,
+            function: cranelift_module::FuncId,
+            isa: &dyn cranelift_codegen::isa::TargetIsa,
+            context: &mut cranelift_codegen::Context,
+        ) -> cranelift_codegen::CodegenResult<()> {
+            let name = object
+                .declarations()
+                .get_function_decl(function)
+                .name
+                .as_deref();
+            let shape = self
+                .callers
+                .iter()
+                .position(|caller| Some(caller.as_str()) == name)
+                .map(|caller| {
+                    let func = &context.func;
+                    let blocks = func.layout.blocks().count();
+                    let mut calls = 0;
+                    let mut branches = 0;
+                    let mut merges = 0;
+                    for inst in func
+                        .layout
+                        .blocks()
+                        .flat_map(|b| func.layout.block_insts(b))
+                    {
+                        let opcode = func.dfg.insts[inst].opcode();
+                        calls += usize::from(opcode.is_call());
+                        branches += usize::from(opcode == ir::Opcode::Brif);
+                        merges += usize::from(opcode == ir::Opcode::Bor);
+                    }
+                    (caller, blocks, calls, branches, merges)
+                });
+            profile::Observer::compile(&(), object, function, isa, context)?;
+            if let Some((caller, blocks, calls, branches, merges)) = shape {
+                let bytes = context.compiled_code().unwrap().code_buffer().len();
+                self.rows
+                    .borrow_mut()
+                    .push((caller, blocks, calls, branches, merges, bytes));
+            }
+            Ok(())
+        }
+    }
+
+    let module = text::parse(
+        r#"core v1
+type t0 = own "List" { items: seq u64 }
+type t1 = own "Pair" { a: t0, b: t0 }
+type t2 = resource "Finalized" drop f10 { items: seq u64 }
+sig g0 = (u64, u64) -> (bool)
+sig g1 = (u64, u64) -> (u64)
+sig g2 = (ptr, u64, u64) -> (bool)
+sig g3 = () -> ()
+sig g4 = (ptr) -> ()
+sig g5 = (&take t1, u64) -> (u64)
+sig g6 = (&take t2, u64) -> (u64)
+inst n0 = test@0/status/less [] []
+inst n1 = test@0/status/divide [] []
+inst n2 = test@0/status/import [] []
+inst n3 = test@0/status/call_less [] []
+inst n4 = test@0/status/call_divide [] []
+inst n5 = test@0/status/call_import [] []
+inst n6 = test@0/status/call_indirect [] []
+inst n7 = test@0/status/call_pack [] []
+inst n8 = test@0/status/drop_pair [] []
+inst n9 = test@0/status/drop_finalized [] []
+inst n10 = test@0/status/finalize [] []
+fn f0 = n0 g0 {
+b0(v0: u64, v1: u64):
+  stack_check
+  v2: bool = lt v0, v1
+  return v2
+}
+fn f1 = n1 g1 {
+b0(v0: u64, v1: u64):
+  v2: u64 = div v0, v1
+  return v2
+}
+fn f2 = n2 g0 extern
+fn f3 = n3 g0 {
+b0(v0: u64, v1: u64):
+  v2: bool = call f0 g0 (v0, v1)
+  return v2
+}
+fn f4 = n4 g1 {
+b0(v0: u64, v1: u64):
+  v2: u64 = call f1 g1 (v0, v1)
+  return v2
+}
+fn f5 = n5 g0 {
+b0(v0: u64, v1: u64):
+  v2: bool = call f2 g0 (v0, v1)
+  return v2
+}
+fn f6 = n6 g2 {
+b0(v0: ptr, v1: u64, v2: u64):
+  v3: bool = call v0 g0 (v1, v2)
+  return v3
+}
+fn f7 = n7 g4 {
+b0(v0: ptr):
+  call export.v0 g3 ()
+  return
+}
+fn f8 = n8 g5 {
+  addr a0 = v0 : t1
+b0(v0: ptr, v1: u64):
+  address a0
+  drop a0 t1
+  return v1
+}
+fn f9 = n9 g6 {
+  addr a0 = v0 : t2
+b0(v0: ptr, v1: u64):
+  address a0
+  drop a0 t2
+  return v1
+}
+fn f10 = n10 g4 {
+b0(v0: ptr):
+  raise bounds
+}
+"#,
+    )
+    .unwrap();
+    let symbols = module.link_symbols();
+    let mut callers = symbols[3..10]
+        .iter()
+        .map(|name| format!("{name}.body"))
+        .collect::<Vec<_>>();
+    callers.extend((0..=2).map(|i| format!("hirsel.core.drop.{i}")));
+    let observer = Shape {
+        callers: &callers,
+        rows: RefCell::default(),
+    };
+    let object = emit_object_profiled(
+        &module,
+        &hirsel_core_layout::compute(&module.types).unwrap(),
+        &Options {
+            target: "x86_64-unknown-linux-gnu",
+            optimize: false,
+            debug_lines: false,
+        },
+        hirsel_core_ids::ContentHash([0; 32]),
+        &observer,
+    )
+    .unwrap();
+    assert!(!object.bytes.is_empty());
+    let mut rows = observer.rows.into_inner();
+    rows.sort_unstable();
+    eprintln!(
+        "callers (index, CLIF blocks, calls, conditional branches, status merges, code bytes): {rows:?}"
+    );
+    assert_eq!(rows.len(), 10);
+    assert_eq!(
+        rows[..7]
+            .iter()
+            .map(|row| (row.0, row.2, row.3))
+            .collect::<Vec<_>>(),
+        [
+            (0, 1, 0),
+            (1, 1, 1),
+            (2, 1, 1),
+            (3, 1, 1),
+            (4, 1, 1),
+            (5, 1, 0),
+            (6, 1, 1)
+        ]
+    );
+    assert_eq!(
+        rows[8].4, 0,
+        "the mechanical pair does not merge child statuses"
+    );
+    assert_ne!(rows[9].4, 0, "the finalizer status still propagates");
+}

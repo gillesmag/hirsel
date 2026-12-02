@@ -383,8 +383,10 @@ impl Function<'_, '_, '_> {
                     let glue = self.calls.reference(self.object, &mut self.b, glue);
                     let site = self.site()?;
                     let call = self.b.ins().call(glue, &[at, site]);
-                    let status = self.b.inst_results(call)[0];
-                    self.call_failure(status, fail)?;
+                    if !self.failures.drop_is_mechanical(ty) {
+                        let status = self.b.inst_results(call)[0];
+                        self.call_failure(status, fail)?;
+                    }
                 }
             }
             Inst::Share { node, kind } => {

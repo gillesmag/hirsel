@@ -494,7 +494,20 @@ impl Code<'_> {
                     }
                     _ => return Err(io::Error::other("unavailable compute call")),
                 };
-                writeln!(self.out,"frame->pc = {}; {enter}({at}); return;\nresume{i}: if (invocation.failed) {{ {} }}",i+1,failure(call.fail)).unwrap();
+                writeln!(
+                    self.out,
+                    "frame->pc = {}; {enter}({at}); return;\nresume{i}: ;",
+                    i + 1
+                )
+                .unwrap();
+                if !self.failures.call_is_infallible(call.callee) {
+                    writeln!(
+                        self.out,
+                        "if (invocation.failed) {{ {} }}",
+                        failure(call.fail)
+                    )
+                    .unwrap();
+                }
                 for (k, id) in results.iter().enumerate() {
                     writeln!(
                         self.out,

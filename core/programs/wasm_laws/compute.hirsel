@@ -137,17 +137,18 @@ pub fn captured(n: u64) -> u64 {
     }, 7)
 }
 
+fn consume_u32_list(take values: List[u32]) noalloc {}
+
 pub fn allocate_twice(capacity: u64) -> u64 {
-    let first = {
-        let values: List[u32] = list.with_capacity(capacity)
-        list.capacity(values)
-    }
+    let values: List[u32] = list.with_capacity(capacity)
+    let first = list.capacity(values)
+    consume_u32_list(take values)
     let second: List[u32] = list.with_capacity(capacity)
     first + list.capacity(second)
 }
 
 pub fn checked_index(i: u64) -> u64 {
-    let values: Inline[u64, 2] =[37, 53]
+    let values: Inline[u64, 2] = [37, 53]
     values[i]
 }
 
@@ -180,13 +181,34 @@ pub fn step_isolate(n: u64) -> u64 {
 
 resource type OnDrop {
     divisor: u64
-} drop(r) {
+} drop(r) noalloc {
     let _ = 7u64 / r.divisor
 }
 
 pub fn cleanup_failure(i: u64, divisor: u64) -> u64 {
     let guard = result.unwrap(OnDrop(divisor: divisor))
     checked_index(i) + guard.divisor
+}
+
+resource type IndexedDrop {
+    index: u64
+} drop(r) noalloc {
+    let values: Inline[u64, 1] = [41]
+    let _ = values[r.index]
+}
+
+type DropPair {
+    dividing: OnDrop,
+    indexed: IndexedDrop
+}
+
+fn consume_pair(take pair: DropPair) noalloc {}
+
+pub fn ordered_noalloc_cleanup(divisor: u64, index: u64) -> u64 {
+    let dividing = result.unwrap(OnDrop(divisor: divisor))
+    let indexed = result.unwrap(IndexedDrop(index: index))
+    consume_pair(DropPair(dividing: take dividing, indexed: take indexed))
+    59
 }
 
 pub fn reserve(n: u64) -> u64 {
@@ -383,27 +405,27 @@ pub fn m6_fail(tally: Tally, how: u64, take extra: List[u64]) -> Bytes {
 fn digest_budget(op: u64, cap: u64) -> bool {
     let input =
         b"01234567012345670123456701234567012345670123456701234567012345670123456701234567012345670123456701234567012345670123456701234567"
-    let key: Inline[u8, 192] =[0; 192]
+    let key: Inline[u8, 192] = [0; 192]
     let attempt = bound bytes 0 {
         match (bound steps cap {
             match op {
                 0 => {
-                    let mut sha256_state: Inline[u32, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
+                    let mut sha256_state: Inline[u32, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
                     sha256.blocks(mut sha256_state, input, 0, 2)
                     sha256_state[0] != 0
                 },
                 1 => {
-                    let mut sha512_state: Inline[u64, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
+                    let mut sha512_state: Inline[u64, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
                     sha512.blocks(mut sha512_state, input, 0, 1)
                     sha512_state[0] != 0
                 },
                 2 => {
-                    let mut sha1_state: Inline[u32, 5] =[0, 0, 0, 0, 0]
+                    let mut sha1_state: Inline[u32, 5] = [0, 0, 0, 0, 0]
                     sha1.blocks(mut sha1_state, input)
                     sha1_state[0] != 0
                 },
                 3 => {
-                    let mut sha1_state: Inline[u32, 5] =[0, 0, 0, 0, 0]
+                    let mut sha1_state: Inline[u32, 5] = [0, 0, 0, 0, 0]
                     sha1.compress(mut sha1_state, input, 0, 2)
                     sha1_state[0] != 0
                 },
@@ -413,7 +435,7 @@ fn digest_budget(op: u64, cap: u64) -> bool {
                 7 => crc64nvme.combine(1, 2, 128) != 0,
                 8 => check.xxh3_short(input) != 0,
                 _ => {
-                    let mut stripes: Inline[u64, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
+                    let mut stripes: Inline[u64, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
                     check.xxh3_stripes(mut stripes, input, key, 3)
                     stripes[0] != 0
                 },
@@ -431,7 +453,7 @@ fn digest_budget(op: u64, cap: u64) -> bool {
 
 pub fn digest_accounting() -> u64 {
     // One call step, plus the work table's charge for a 128-byte input.
-    let steps: Inline[u64, 10] =[2, 5, 2, 2, 2, 2, 1, 1, 1, 2]
+    let steps: Inline[u64, 10] = [2, 5, 2, 2, 2, 2, 1, 1, 1, 2]
     for op in 0u64 .. 10 {
         let exact = steps[op]
         if !digest_budget(op, exact) || digest_budget(op, exact - 1) {
@@ -565,7 +587,7 @@ pub fn payer_edges(mode: u64) -> u64 {
             if mode == 0 {
                 return 11
             }
-            let values: Inline[u64, 1] =[41]
+            let values: Inline[u64, 1] = [41]
             if mode != 1 {
                 return values[mode]
             }

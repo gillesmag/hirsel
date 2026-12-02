@@ -122,6 +122,7 @@ pub enum TestHooks {
 
 pub(super) struct Tables<'a> {
     input: &'a c::Module,
+    failures: &'a c::failure::Failures,
     layouts: &'a [hirsel_core_layout::RecipeRow],
     signatures: &'a [abi::Signature],
     private: &'a [Option<(abi::Signature, cranelift_module::FuncId)>],
@@ -698,6 +699,7 @@ fn emit(
     let native = c::extent::forward_moves(native, layouts);
     let native = c::specialize_stack_leaves(native, layouts);
     let input = native.as_ref();
+    let failures = c::failure::Failures::with_recipes(input, layouts, |_| false);
     let target = Target::from_triple(options.target)
         .ok_or_else(|| Error::Target(format!("{}: not a Hirsel target", options.target)))?;
     let c_abi = target.c_abi();
@@ -846,6 +848,7 @@ fn emit(
         ($funcs:expr, $unwind:expr) => {
             Tables {
                 input,
+                failures: &failures,
                 layouts,
                 signatures: &signatures,
                 private: &private,
@@ -909,7 +912,14 @@ fn emit(
         context.func.signature = sig.clif.clone();
         let builder = FunctionBuilder::new(&mut context.func, builder_context);
         let record = coverage::declare(&mut object, input, c::FuncId(index as u32), format)?;
-        function::emit(&mut object, builder, f, sig, &tables, record.as_ref())?;
+        function::emit(
+            &mut object,
+            builder,
+            FuncId(index as u32),
+            sig,
+            &tables,
+            record.as_ref(),
+        )?;
         if let Some(record) = record {
             fragment.add(input, c::FuncId(index as u32), &record.sites);
         }

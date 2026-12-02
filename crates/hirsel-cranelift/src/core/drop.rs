@@ -5,6 +5,7 @@ use cranelift_codegen::ir::{MemFlagsData, Value, condcodes::IntCC};
 use hirsel_core_layout::{FieldTy, Layout, Recipe, RecipeRow, Repr, TypeRef, charge, field_size};
 use std::collections::BTreeSet;
 mod buffer;
+mod ordinary;
 mod resume;
 use resume::plan_type;
 
@@ -496,6 +497,7 @@ impl Glues {
             caller_site: site.0,
             caller_site_owner: site.1,
             failed,
+            track_status: resume || !tables.failures.drop_is_mechanical(TypeId(index as u32)),
             calls: calls::Calls::new(tables, 0),
             point: resume.then(Vec::new),
             rank: Some(0),
@@ -573,6 +575,7 @@ pub(super) struct Glue<'a, 'b, 'c> {
     pub(super) caller_site: Value,
     pub(super) caller_site_owner: Value,
     failed: Value,
+    track_status: bool,
     calls: calls::Calls<'c>,
     /// In fixed resume glue, the cursor after each suspension point numbered
     /// so far (None inside an array), in the order hirsel_core_layout::frames
@@ -601,7 +604,7 @@ impl Glue<'_, '_, '_> {
             let before = self.b.ins().load(types::I8, flags, list, at);
             let after = self.b.ins().bor(before, status);
             self.b.ins().store(flags, after, list, at);
-        } else {
+        } else if self.track_status {
             self.failed = self.b.ins().bor(self.failed, status);
         }
     }
@@ -705,44 +708,6 @@ impl Glue<'_, '_, '_> {
         let id = self.glues.fixed[t.index()].unwrap()[usize::from(counted)];
         let reference = self.object.declare_data_in_func(id, self.b.func);
         self.b.ins().symbol_value(types::I64, reference)
-    }
-    fn fields(&mut self, base: Value, index: usize) -> Result<()> {
-        let recipe = &self.tables.layouts[index];
-        let Some(drop) = &recipe.drop else {
-            return Ok(());
-        };
-        let Layout::Fixed(fixed) = &recipe.layout else {
-            return Ok(());
-        };
-        if let Some(tag) = fixed.tag {
-            let value = super::case::case_value(&mut self.b, &tag, base, MemFlagsData::trusted());
-            let done = self.b.create_block();
-            self.b.append_block_param(done, types::I8);
-            let incoming = self.failed;
-            for (i, row) in drop.fields.iter().enumerate() {
-                self.failed = incoming;
-                let yes = self.b.create_block();
-                let no = self.b.create_block();
-                let test = self.b.ins().icmp_imm_s(IntCC::Equal, value, i as i64);
-                self.b.ins().brif(test, yes, &[], no, &[]);
-                self.b.switch_to_block(yes);
-                for f in row {
-                    let at = self.at(base, f.offset);
-                    self.field(at, &f.ty)?;
-                }
-                self.b.ins().jump(done, &[self.failed.into()]);
-                self.b.switch_to_block(no);
-            }
-            self.b.ins().jump(done, &[incoming.into()]);
-            self.b.switch_to_block(done);
-            self.failed = self.b.block_params(done)[0];
-        } else {
-            for f in &drop.fields[0] {
-                let at = self.at(base, f.offset);
-                self.field(at, &f.ty)?;
-            }
-        }
-        Ok(())
     }
     fn field(&mut self, at: Value, t: &FieldTy) -> Result<()> {
         match t {
@@ -960,51 +925,5 @@ impl Glue<'_, '_, '_> {
     fn round8(&mut self, n: Value) -> Value {
         let n = self.b.ins().iadd_imm_s(n, 7);
         self.b.ins().band_imm_s(n, -8)
-    }
-    fn element_needs_drop(&self, e: &FieldTy) -> bool {
-        match e {
-            FieldTy::Inline(t) => self.tables.layouts[t.index()].drop.is_some(),
-            FieldTy::Array(e, n) => *n != 0 && self.element_needs_drop(e),
-            FieldTy::Scalar(_)
-            | FieldTy::Vector(_)
-            | FieldTy::RegionRef(_)
-            | FieldTy::Fn
-            | FieldTy::Borrow
-            | FieldTy::View(_)
-            | FieldTy::Locator(_) => false,
-            _ => true,
-        }
-    }
-    fn array(&mut self, base: Value, e: &FieldTy, len: Value) -> Result<()> {
-        // Buffer ownership still requires its free/refund, but an element
-        // without a drop operation needs no visit in an unoptimized loop.
-        if !self.element_needs_drop(e) {
-            return Ok(());
-        }
-        let head = self.b.create_block();
-        let body = self.b.create_block();
-        let done = self.b.create_block();
-        self.b.append_block_param(head, types::I64);
-        self.b.append_block_param(head, types::I8);
-        self.b.append_block_param(done, types::I8);
-        let zero = self.icon(0);
-        self.b.ins().jump(head, &[zero.into(), self.failed.into()]);
-        self.b.switch_to_block(head);
-        let i = self.b.block_params(head)[0];
-        self.failed = self.b.block_params(head)[1];
-        let more = self.b.ins().icmp(IntCC::UnsignedLessThan, i, len);
-        self.b
-            .ins()
-            .brif(more, body, &[], done, &[self.failed.into()]);
-        self.b.switch_to_block(body);
-        let stride = field_size(&self.tables.input.types, self.tables.layouts, e).0;
-        let off = self.b.ins().imul_imm_s(i, stride as i64);
-        let at = self.b.ins().iadd(base, off);
-        self.field(at, e)?;
-        let next = self.b.ins().iadd_imm_s(i, 1);
-        self.b.ins().jump(head, &[next.into(), self.failed.into()]);
-        self.b.switch_to_block(done);
-        self.failed = self.b.block_params(done)[0];
-        Ok(())
     }
 }

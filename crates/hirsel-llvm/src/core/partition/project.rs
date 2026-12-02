@@ -246,6 +246,12 @@ impl Projection {
             },
             failures: failure::Failures {
                 may_fail: by(&analyses.failures.may_fail),
+                mechanical_drops: map
+                    .types
+                    .old
+                    .iter()
+                    .map(|&old| analyses.failures.drop_is_mechanical(TypeId(old)))
+                    .collect(),
                 // By value of each body the partition defines.
                 constants: order
                     .iter()

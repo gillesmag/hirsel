@@ -142,6 +142,7 @@ impl Frames {
 struct Code<'a> {
     module: &'a Module,
     recipes: &'a [RecipeRow],
+    failures: &'a failure::Failures,
     function: FuncId,
     body: &'a Body,
     registers: &'a Registers,
@@ -421,6 +422,11 @@ pub(super) fn program(
     frames: &Frames,
 ) -> Result<String> {
     let recipes = &frames.recipes;
+    let failures = failure::Failures::with_recipes(
+        module,
+        recipes,
+        crate::compute::operations::may_return_failure,
+    );
     let mut out = format!(
         "#define STACK_BYTES {}u\n#define FRAME_ALIGN {FRAME_ALIGN}u\n",
         profile.stack_bytes
@@ -513,7 +519,7 @@ pub(super) fn program(
     }
 
     static_code::emit(module, revisions, &mut out)?;
-    let has_drops = cleanup::emit_worklist(module, recipes, exports, &mut out)?;
+    let has_drops = cleanup::emit_worklist(module, recipes, &failures, exports, &mut out)?;
     let transparent = payer::transparent_functions(module, recipes);
     for (i, (fun, layout)) in module.functions.iter().zip(&frames.layouts).enumerate() {
         if let Some(layout) = layout {
@@ -521,6 +527,7 @@ pub(super) fn program(
             Code {
                 module,
                 recipes,
+                failures: &failures,
                 function: FuncId(i as u32),
                 body,
                 registers: &layout.registers,
@@ -580,3 +587,6 @@ switch(id) {{").unwrap();
     writeln!(out,"default: return 3; }}\nwhile (invocation.top && !stopped()) invocation.top->resume(invocation.top);\nif (stopped()) return invocation.status;\nif (causes.head) {{ Cell *c = causes.head; raw_words[0]=cell_kind(c); raw_words[1]=c->value[3]; raw_words[2]=c->value[0]; raw_words[3]=c->value[1]; raw_words[4]=(uintptr_t)c; }} else __builtin_memcpy(raw_words,exchange,sizeof(exchange));\nreturn invocation.status; }}").unwrap();
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests;

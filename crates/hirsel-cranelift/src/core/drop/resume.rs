@@ -797,6 +797,7 @@ impl Glues {
             caller_site,
             caller_site_owner,
             failed,
+            track_status: true,
             calls: calls::Calls::new(tables, 0),
             point: None,
             rank: None,
