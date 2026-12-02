@@ -26,7 +26,9 @@ fn http_script_answer(position: u64) -> Outcome {
 
 fn http_status_script(req: std.http.Request, _scratch: Region, mut _body: std.http.Responder,
     state: HttpStatusScript) -> Result[std.http.Outcome, std.http.HandlerError] {
-    let (_, position) = option.unwrap(http_request_identity(req))
+    let Some((_, position)) = http_request_identity(req) else {
+        return Ok(Reply(http_identity_refusal()?))
+    }
     let bytes_out = relay_encode(http_script_answer(position))
     let response = http_render_stream(req, state.binding, state.reply, RelayOutcome(
         payload: take bytes_out, replayed: position == 14u64, expires: None, at: None), None,
@@ -92,6 +94,13 @@ fn test_l14(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
             fail("L14 status, response JSON or header differs from B-7")
         }
         position += 1u64
+    }
+    let repeated = http_law_request_with("POST", n, c, addr, "/status", b"", stream, 0u64, b"",
+        1000u32, None, b"Idempotency-Key: \"00000000000000000000000000000000.0\"\r\n")
+    if repeated.status != 400u16 || repeated.body != string.as_bytes(
+        "{\"refused\":\"idempotency_key\",\"expected\":\"\\\"<32 hex t‖n>.<p>\\\"\"}") ||
+        repeated.committed || !none(repeated.retry_after) {
+        fail("L14 repeated Idempotency-Key was not refused via http_request_identity")
     }
     let _ = std.task.cancel_join(take server)
     Ok(())

@@ -314,7 +314,9 @@ fn http_has_op(bindings: List[HttpDescribe], op: String) -> bool {
     false
 }
 
-fn http_request_identity(req: std.http.Request) -> Option[(StreamId, u64)] {
+/// The stored-call `(StreamId, position)` carried by `req`'s `Idempotency-Key` field. Answers
+/// `None` when the key is missing, repeated or malformed.
+pub fn http_request_identity(req: std.http.Request) -> Option[(StreamId, u64)] {
     if let Some(_) = std.http.field_at(req, b"idempotency-key", 1u64) {
         return None
     }
@@ -328,8 +330,8 @@ fn http_request_identity(req: std.http.Request) -> Option[(StreamId, u64)] {
 pub const HTTP_IDENTITY_FORMAT: String = "\"<32 hex t‖n>.<p>\""
 
 /// The 400 for a missing, repeated or malformed `Idempotency-Key`: `{"refused":"idempotency_key",
-/// "expected":"\"<32 hex t‖n>.<p>\""}`. A handler that reads the key with `http_identity` answers
-/// its `None` with this reply.
+/// "expected":"\"<32 hex t‖n>.<p>\""}`. A handler that reads the key with `http_request_identity`
+/// or `http_identity` answers its `None` with this reply.
 pub fn http_identity_refusal() -> Result[std.http.Response, std.http.HandlerError] {
     let mut body_text = string.from("{\"refused\":\"idempotency_key\",\"expected\":")
     std.json.push_quoted(mut body_text, HTTP_IDENTITY_FORMAT)
