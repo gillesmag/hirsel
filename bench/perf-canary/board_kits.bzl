@@ -4,9 +4,7 @@ load("//tools/buck2:exec_sizes.bzl", "SPECIAL_REQUESTS")
 load("//tools/buck2:platforms.bzl", "special_budget")
 
 # Peer builds run two jobs. A kit with a measured request (action-sizes.json
-# `board_<kit>`) asks for it. The others fall back to `board_peer_build`: the
-# awfy and langarena kits build under tools/capped, whose new session hides
-# the build from the workers' usage sampling.
+# `board_<kit>`) asks for it. The others fall back to `board_peer_build`.
 _BUILD = special_budget("board_peer_build")
 _GOOSE = "d5ae5bbda990923fa4129f969c7f853c20d4d1e6"
 _RESID = "0ab89f373829776d3ea285bfb25f3f1505d7be35"

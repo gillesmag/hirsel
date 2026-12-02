@@ -6369,6 +6369,14 @@
       "cpu_count": 4,
       "memory_kb": 4194304
     },
+    "board_awfy": {
+      "cpu_count": 1,
+      "cpu_seconds": 34.48,
+      "memory_kb": 524288,
+      "pss_peak_kb": 377415,
+      "samples": 1,
+      "wall_seconds": 58.535
+    },
     "board_checkbox": {
       "cpu_count": 2,
       "cpu_seconds": 1396.5,
@@ -6376,6 +6384,14 @@
       "pss_peak_kb": 1742848,
       "samples": 2,
       "wall_seconds": 1174
+    },
+    "board_langarena": {
+      "cpu_count": 1,
+      "cpu_seconds": 87.76,
+      "memory_kb": 655360,
+      "pss_peak_kb": 516510,
+      "samples": 1,
+      "wall_seconds": 201.542
     },
     "board_peer_build": {
       "cpu_count": 2,

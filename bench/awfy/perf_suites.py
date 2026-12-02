@@ -120,7 +120,7 @@ def prepare(args):
             hirsel_entries=entries, goose_entries=entries)
         build.rust(inputs, matched=True)
         build.goose(inputs, matched=True)
-        build.hirsel(inputs, matched=True, clang=build.llvm_path() / "bin/clang")
+        build.hirsel(inputs, matched=True, clang=build.llvm_path() / "bin/clang", launcher=())
         for name in ("rebench.conf", "benchmarks/JavaScript/json.js"):
             path = kit / "upstream" / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -147,7 +147,7 @@ def prepare(args):
         shutil.copyfile(checkout["langarena"] / "run.js", out / "run.js")
         tasks = receipt.read(out / "run.js")
         arena.build_hirsel(out, artifacts, tasks, env, directory_grant=".",
-                           clang=build.llvm_path() / "bin/clang")
+                           clang=build.llvm_path() / "bin/clang", launcher=())
         identities["arena"] = record_runtime_suite("arena", out, None, shipping, config=out / "run.js")
         track.update({str(path.relative_to(kit)): build.sha256(path) for path in out.iterdir()
                       if path.is_file() and (path.name == "run.js" or os.access(path, os.X_OK))})
