@@ -988,11 +988,10 @@ fn room_decode_capacity_reports_loss(c: Clock, random: Random, tasks: Tasks, net
     Ok(())
 }
 
-// MEM-20: Desk, Seats and MsgBlocks keep the owner's record when they move to
-// the relay. The owner's reservation must hold eight subs of the funded
-// 300-peer room, the Desk, the MsgBlocks and one maximum-size decode.
-// The law's own isolate adds one 32-byte cause cell (MEM-24). Private seats
-// are charged to the roster, so spokes leave the reservation unchanged.
+// MEM-20: Desk, Seats and MsgBlocks keep the owner's record when they move to the relay. The
+// owner's reservation must hold eight subs of the funded 300-peer room, the Desk, the MsgBlocks and
+// one maximum-size decode. The law's own isolate adds one 32-byte cause cell (MEM-24). Private
+// seats are charged to the roster, so spokes leave the reservation unchanged.
 @test
 fn room_session_charge_covers_maximum_session() -> Result[(), u64] {
     let bounds = RoomBounds(peers: 300u32, spokes: 0u32, state: STATE_MAX, message: MESSAGE_MAX)
@@ -1146,8 +1145,7 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
     Ok(())
 }
 
-// The reader holds its write half while it reads: the Front ends an exchange whose
-// Place releases the write half.
+// The reader keeps its write half while it reads: the Front ends an exchange its Place half-closes.
 fn probe_then_read_front_twice(take stream: Socket) -> Result[Bytes, NetError] waits {
     let (take source, take held) = net.split(take stream)
     let mut input = take source
@@ -1162,13 +1160,11 @@ fn probe_then_read_front_twice(take stream: Socket) -> Result[Bytes, NetError] w
     Ok(take data)
 }
 
-// A readiness probe is granted one byte. The Recv that follows finds only that
-// byte queued and must grant the rest of its room (8 - 1 queued = 7), or every
-// later byte of a message crosses the Front behind its own probe. The second
-// probe-split Recv finds 6 bytes still granted and must grant nothing: the
-// host's reader takes no grant until it has spent the last, and its order queue
-// holds three, so grants issued over outstanding credit pile up until the host
-// drops the client.
+// A readiness probe is granted one byte. The Recv that follows finds only that byte queued and must
+// grant the rest of its room (8 - 1 queued = 7), or every later byte of a message crosses the Front
+// behind its own probe. The second probe-split Recv finds 6 bytes still granted and must grant
+// nothing: the host's reader takes no grant until it has spent the last, and its order queue holds
+// three, so grants issued over outstanding credit pile up until the host drops the client.
 @test
 fn front_read_after_a_probe_grants_the_rest_of_its_room(tasks: Tasks) -> Result[(), u64] waits {
     let (network, take port) = provide.net(bytes 131072u64)
@@ -1641,8 +1637,7 @@ fn framed_law_client(mut law: FramedLaw, n: Net) -> (u64, ReadHalf, WriteHalf) w
     (session, take reader, take writer)
 }
 
-// The client's Hello, delivered to the Place. The Front refuses a Call that arrives
-// before it, so a law about the grant opens with one.
+// The client's Hello. The Front refuses a Call that arrives before it, so grant laws open with one.
 fn framed_law_hello(mut law: FramedLaw, session: u64, mut writer: WriteHalf) waits {
     result.unwrap(host.send_pair(mut writer, framed_law_frame(130u8, b"\x00\x00\x00\x00"), b"",
         Never))
@@ -1738,10 +1733,9 @@ fn front_malformed_message_drops_only_its_session(n: Net, c: Clock, tasks: Tasks
     Ok(())
 }
 
-// Law 5: the Front runs the receive preflight against the grant the Place issued.
-// A Call that claims more calls than the grant is refused with 1008 on its first
-// fragment, before the rest is sent. A grant repeated after a Call spent it buys
-// no second Call.
+// Law 5: the Front runs the receive preflight against the grant the Place issued. A Call that
+// claims more calls than the grant is refused with 1008 on its first fragment, before the rest is
+// sent. A grant repeated after a Call spent it buys no second Call.
 @test
 fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Tasks) -> Result[(),
     u64] waits {
