@@ -41,3 +41,16 @@ pub fn check_merge_page[K, V](mut db: store.Db, s: Text[K, V]) -> Result[(), sto
     }
     Ok(())
 }
+
+// The encoded value bytes of every `.scores` row.
+pub fn score_bytes[K, V](tx: store.Tx, s: Text[K, V]) -> Result[u64, store.Error] {
+    let codec: std.codec.Codec[Scores] = std.codec.of()
+    let mut total = 0u64
+    let mut cursor = store.range(tx, s.derived.scores, Unbounded, Unbounded)?
+    while let Some((_, value)) = store.next_in(tx, mut cursor)? {
+        let mut out: Bytes = list.new()
+        std.codec.encode(codec, mut out, value) ?=> |_| MigrationFault
+        total += list.len(out)
+    }
+    Ok(total)
+}

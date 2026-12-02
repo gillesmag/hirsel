@@ -30,6 +30,215 @@ type Block: codec + send {
     frontier: List[(u64, u64)]
 }
 
+// One posting block's (tf, length) pairs in key order, frame-of-reference
+// bitpacked after Kosha's bitpack.rs. The posting index gives the block's
+// posting count, at most BLOCK_POSTINGS, so it is not stored. Either
+//   b_tf: u8, b_len: u8 (each 0 to 64), base: varint, then one little-endian
+//   bitstream of every tf - 1 at b_tf bits followed by every length - base
+//   at b_len bits, where base is the block's least length,
+// or, when it is smaller (short blocks, outliers), the escape
+//   ESCAPED, then every tf - 1 and then every length as LEB128 varints.
+// tf - 1 wraps, so every u64 pair round-trips. Length stays in the block
+// rather than once per (generation, row): a row's length lives in its
+// mention, and reading it there costs a lookup per scored posting.
+type Scores: codec + send {
+    packed: Bytes
+}
+
+const BLOCK_POSTINGS: u64 = 64
+
+const ESCAPED: u8 = 255u8
+
+fn bit_width(x: u64) -> u64 {
+    let zeros: u64 = int.widen(int.leading_zeros(x))
+    64 - zeros
+}
+
+fn low_mask(width: u64) -> u64 {
+    if width >= 64 {
+        0xffffffffffffffffu64
+    } else {
+        (1u64 << width) - 1
+    }
+}
+
+fn varint_size(x: u64) -> u64 {
+    if x == 0 {
+        1
+    } else {
+        (bit_width(x) + 6) / 7
+    }
+}
+
+fn put_varint(mut out: Bytes, x: u64) {
+    let mut rest = x
+    while rest >= 128 {
+        list.push(mut out, int.truncate((rest & 127) | 128))
+        rest = rest >> 7
+    }
+    list.push(mut out, int.truncate(rest))
+}
+
+fn take_varint(b: Bytes, mut at: u64) -> Result[u64, store.Error] {
+    let mut value = 0u64
+    let mut shift = 0u32
+    loop {
+        if at >= list.len(b) || shift > 63 {
+            return Error(MigrationFault)
+        }
+        let byte: u64 = int.widen(b[at])
+        at += 1
+        value = value | int.wrapping_shl(byte & 127, shift)
+        if byte < 128 {
+            return Ok(value)
+        }
+        shift += 7
+    }
+}
+
+// Appends the low `width` bits of `value` to the bitstream whose last
+// `pending` bits (fewer than eight) wait in `acc`.
+fn put_bits(mut out: Bytes, mut acc: u64, mut pending: u64, value: u64, width: u64) {
+    let mut rest = value
+    let mut left = width
+    while left > 0 {
+        let room = 8 - pending
+        let step = if left < room {
+            left
+        } else {
+            room
+        }
+        acc = acc | ((rest & low_mask(step)) << pending)
+        pending += step
+        rest = rest >> step
+        left -= step
+        if pending == 8 {
+            list.push(mut out, int.truncate(acc))
+            acc = 0
+            pending = 0
+        }
+    }
+}
+
+// The `width`-bit value at bit `bit` of the bitstream that starts at byte `at`.
+fn get_bits(b: Bytes, at: u64, bit: u64, width: u64) -> u64 {
+    if width == 0 {
+        return 0
+    }
+    let byte_at = at + bit / 8
+    let off = bit % 8
+    if off + width <= 64 && byte_at + 8 <= list.len(b) {
+        let word: u64 = list.word_le(b, byte_at)
+        return (word >> off) & low_mask(width)
+    }
+    let mut value = 0u64
+    let mut got = 0u64
+    let mut pos = bit
+    while got < width {
+        let byte: u64 = int.widen(b[at + pos / 8])
+        let skip = pos % 8
+        let step = if width - got < 8 - skip {
+            width - got
+        } else {
+            8 - skip
+        }
+        value = value | (((byte >> skip) & low_mask(step)) << got)
+        got += step
+        pos += step
+    }
+    value
+}
+
+fn encode_scores(n: u64, tfs: Inline[u64, 64], lengths: Inline[u64, 64]) -> Scores {
+    let mut tf_bits = 0u64
+    let mut base = 0xffffffffffffffffu64
+    let mut escaped = 1u64
+    for i in 0u64 .. n {
+        let tf_less = int.wrapping_sub(tfs[i], 1u64)
+        tf_bits = tf_bits | tf_less
+        if lengths[i] < base {
+            base = lengths[i]
+        }
+        escaped += varint_size(tf_less) + varint_size(lengths[i])
+    }
+    let mut length_bits = 0u64
+    for i in 0u64 .. n {
+        length_bits = length_bits | (lengths[i] - base)
+    }
+    let b_tf = bit_width(tf_bits)
+    let b_len = bit_width(length_bits)
+    let packed = 2 + varint_size(base) + (n * (b_tf + b_len) + 7) / 8
+    let mut out: Bytes = list.with_capacity(if escaped < packed {
+        escaped
+    } else {
+        packed
+    })
+    if escaped < packed {
+        list.push(mut out, ESCAPED)
+        for i in 0u64 .. n {
+            put_varint(mut out, int.wrapping_sub(tfs[i], 1u64))
+        }
+        for i in 0u64 .. n {
+            put_varint(mut out, lengths[i])
+        }
+        return Scores(packed: take out)
+    }
+    list.push(mut out, int.truncate(b_tf))
+    list.push(mut out, int.truncate(b_len))
+    put_varint(mut out, base)
+    let mut acc = 0u64
+    let mut pending = 0u64
+    for i in 0u64 .. n {
+        put_bits(mut out, mut acc, mut pending, int.wrapping_sub(tfs[i], 1u64), b_tf)
+    }
+    for i in 0u64 .. n {
+        put_bits(mut out, mut acc, mut pending, lengths[i] - base, b_len)
+    }
+    if pending > 0 {
+        list.push(mut out, int.truncate(acc))
+    }
+    Scores(packed: take out)
+}
+
+// Decodes a block of `n` postings into the caller's buffers.
+fn decode_scores(s: Scores, n: u64, mut tfs: Inline[u64, 64], mut lengths: Inline[u64, 64]) ->
+    Result[(), store.Error] {
+    let b = view s.packed
+    if n > BLOCK_POSTINGS || list.len(b) == 0 {
+        return Error(MigrationFault)
+    }
+    if b[0] == ESCAPED {
+        let mut at = 1u64
+        for i in 0u64 .. n {
+            tfs[i] = int.wrapping_add(take_varint(b, mut at)?, 1u64)
+        }
+        for i in 0u64 .. n {
+            lengths[i] = take_varint(b, mut at)?
+        }
+        return Ok(())
+    }
+    if list.len(b) < 2 {
+        return Error(MigrationFault)
+    }
+    let b_tf: u64 = int.widen(b[0])
+    let b_len: u64 = int.widen(b[1])
+    let mut at = 2u64
+    let base = take_varint(b, mut at)?
+    if b_tf > 64 || b_len > 64 || list.len(b) < at + (n * (b_tf + b_len) + 7) / 8 {
+        return Error(MigrationFault)
+    }
+    let mut bit = 0u64
+    for i in 0u64 .. n {
+        tfs[i] = int.wrapping_add(get_bits(b, at, bit, b_tf), 1u64)
+        bit += b_tf
+    }
+    for i in 0u64 .. n {
+        lengths[i] = int.wrapping_add(base, get_bits(b, at, bit, b_len))
+        bit += b_len
+    }
+    Ok(())
+}
+
 // A key's first eight bytes as a big-endian word, zero-padded. Heads order
 // as their keys do wherever they differ, so a query compares most keys as
 // one integer and reads the bytes only when two heads are equal.
@@ -52,7 +261,7 @@ fn key_head(raw: Bytes) -> u64 {
 type Derived[K, V]: shareable + send {
     blocks: store.Table[(u32, String, Bytes), Block],
     postings: store.Postings[(u32, String), K],
-    scores: store.Table[(u32, String, Bytes), Bytes],
+    scores: store.Table[(u32, String, Bytes), Scores],
     mentions: store.Table[(u32, Bytes), Mention],
     primary: std.codec.Key[K],
     terms: StaticFn[fn(K, V) -> Result[Terms, Capacity]]
@@ -172,7 +381,8 @@ pub fn declare[K, V](mut d: store.Declare, mut t: store.TableDecl[K, V], name: S
     let block_key: std.codec.Key[(u32, String, Bytes)] = std.codec.key_of()
     let block_value: std.codec.Codec[Block] = std.codec.of()
     let blocks = sub_table(mut d, name, ".blocks", block_key, take block_value)?
-    let scores = sub_table(mut d, name, ".scores", block_key, std.codec.of_bytes())?
+    let score_value: std.codec.Codec[Scores] = std.codec.of()
+    let scores = sub_table(mut d, name, ".scores", block_key, take score_value)?
     let mention_key: std.codec.Key[(u32, Bytes)] = std.codec.key_of()
     let mention_value: std.codec.Codec[Mention] = std.codec.of()
     let mut mentioned = store.declare_table(mut d, suffixed(name, ".mentions"), mention_key,
@@ -271,6 +481,7 @@ fn mention_terms(m: Mention) -> List[String] {
 
 // Projector runs visit distinct keys in order. Score pairs follow set bits
 // in that order, and the separate header can skip a block without loading them.
+// A block holds at most BLOCK_POSTINGS keys, so each append repacks a bounded block.
 fn append_score[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, term: String, raw: Bytes,
     tf: u64, length: u64) -> Result[(), store.Error] {
     let key = (g, string.from(term), store.posting_base(env.postings, raw)?)
@@ -278,13 +489,20 @@ fn append_score[K, V](mut tx: store.Tx, env: Derived[K, V], g: u32, term: String
         Some(Block(count: n, frontier: take pairs, ..)) => (n, take pairs),
         None => (0u64, list.new()),
     }
-    let mut scores = match store.fetch(tx, env.scores, key)? {
-        Some(take held) => take held,
-        None => list.new(),
+    if count >= BLOCK_POSTINGS {
+        return Error(MigrationFault)
     }
-    list.put_word_le(mut scores, tf)
-    list.put_word_le(mut scores, length)
-    store.put(mut tx, env.scores, key, scores)?
+    let mut tfs: Inline[u64, 64] =[0u64; 64]
+    let mut lengths: Inline[u64, 64] =[0u64; 64]
+    if count > 0 {
+        let Some(held) = store.fetch(tx, env.scores, key)? else {
+            return Error(MigrationFault)
+        }
+        decode_scores(held, count, mut tfs, mut lengths)?
+    }
+    tfs[count] = tf
+    lengths[count] = length
+    store.put(mut tx, env.scores, key, encode_scores(count + 1, tfs, lengths))?
     store.put(mut tx, env.blocks, key, Block(last: clone(raw), count: count + 1,
         frontier: with_pair(take frontier, tf, length)))
 }

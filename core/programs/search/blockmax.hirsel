@@ -24,7 +24,8 @@ type Cursor {
     bounded: bool,
     loaded: bool,
     keys: List[Bytes],
-    scores: Bytes,
+    tfs: Inline[u64, 64],
+    lengths: Inline[u64, 64],
     pos: u64,
     stop: u64,
     head: u64
@@ -46,8 +47,8 @@ fn term_cursor[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String) -> Resul
             frontier_at: frontier_at, count: block.count, head: key_head(block.last)))
     }
     Ok(Cursor(headers: take headers, last_keys: take last_keys, frontiers: take frontiers, at: 0,
-        maximum: 0.0, bounded: false, loaded: false, keys: list.new(), scores: list.new(), pos: 0,
-        stop: 0, head: 0))
+        maximum: 0.0, bounded: false, loaded: false, keys: list.new(), tfs: [0u64; 64],
+        lengths: [0u64; 64], pos: 0, stop: 0, head: 0))
 }
 
 fn last_key(c: Cursor, i: u64) -> View[Bytes] in c {
@@ -173,10 +174,7 @@ fn set_pos(mut c: Cursor, p: u64) {
 
 // The current posting's contribution.
 fn posting_contribution(scoring: Scoring, weight: f64, c: Cursor) -> f64 {
-    let pairs = view c.scores
-    let tf: u64 = list.word_le(pairs, c.pos * 16)
-    let length: u64 = list.word_le(pairs, c.pos * 16 + 8)
-    contribution(scoring.params, length_norm(scoring, length), weight, tf)
+    contribution(scoring.params, length_norm(scoring, c.lengths[c.pos]), weight, c.tfs[c.pos])
 }
 
 // Reads the cursor's block if it is not read, and sets `stop` to its first
@@ -203,7 +201,7 @@ fn load[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String, mut c: Cursor, 
     let Some(take scores) = store.fetch(tx, s.derived.scores, (g, clone(term), take base))? else {
         return Error(MigrationFault)
     }
-    c.scores = take scores
+    decode_scores(scores, list.len(c.keys), mut c.tfs, mut c.lengths)?
     c.loaded = true
     let from = match low {
         Some(after) => first_after(c, 0, key_head(after), after),

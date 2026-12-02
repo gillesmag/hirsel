@@ -37,7 +37,7 @@ Its analyzer must use the same `stop_words` that `declare` receives, because
   changes in the same transaction as the row. The store records the
   revision of `terms`, so a changed analyzer, row codec or default rebuilds
   it at the next `Migrate`.
-- `name`, a projector over the table, with `name.mentions` recording each generation's row analyses and delete masks. Its Store posting index `name.postings` groups member keys by generation and term. For integer keys it packs up to 64 keys under one base. `name.blocks` stores the last key, count and scoring frontier at each base. `name.scores` stores each member's term frequency and token count in key order. A query reads the header before deciding whether it needs that block's keys and scores.
+- `name`, a projector over the table, with `name.mentions` recording each generation's row analyses and delete masks. Its Store posting index `name.postings` groups member keys by generation and term. For integer keys it packs up to 64 keys under one base. `name.blocks` stores the last key, count and scoring frontier at each base. `name.scores` stores each member's term frequency and token count in key order, one bitpacked entry per block (about 1.7 bytes a posting on prose, against 16 for raw words). A query reads the header before deciding whether it needs that block's keys and scores.
 
 The application or the runner's head steps the projector with
 `store.project_step(mut db, name, limits)` (STORE-SPEC §1.14 "Driving").
@@ -184,3 +184,9 @@ Each query scores every row in the unprojected tail. Projector steps move those 
   that stop mid-pass and mid-merge, rebuilds, filters and `k` from 0 to 129.
   Each query, inside the writing transaction or through a look, must equal
   the same brute-force ranking exactly.
+- `packed_scores_rank_parity` projects 150 rows that carry their own
+  analyses, with term frequencies 1 to 10^6, token counts 1 to 10^9, ties
+  and a partial last block for every term, and checks each query against a
+  brute-force BM25 over those analyses, scores and key order exactly.
+- `packed_scores_size` projects 4,096 prose rows and requires `name.scores`
+  to take at most a quarter of the raw layout's 16 bytes per posting.

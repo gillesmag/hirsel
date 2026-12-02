@@ -952,3 +952,270 @@ fn snippet_stop_words() -> Result[(), ()] {
     expect_snippet(stop_the(), "the fox", "the the the cat sat on a mat by the fox", 7, "…fox")
     Ok(())
 }
+
+// A row that carries its own analysis: a token count and distinct terms
+// with their frequencies, so a law reaches frequencies and lengths no text
+// it could tokenize would.
+type Analyzed: codec + send {
+    length: u64,
+    terms: List[(String, u64)]
+}
+
+fn analyzed_terms(_id: u64, row: Analyzed) -> Result[search.Terms, Capacity] {
+    let mut parts: search.Terms = list.new()
+    list.push(mut parts, (Corpus, row.length))
+    for (term, tf) in row.terms {
+        list.push(mut parts, (Posting(clone(term), tf, row.length), 1u64))
+    }
+    Ok(take parts)
+}
+
+fn open_analyzed(clock: Clock, random: Random) -> (store.Db, store.Table[u64, Analyzed],
+    search.Text[u64, Analyzed]) waits {
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
+    let mut d = result.unwrap(store.declare(db, Migrate))
+    let row_codec: std.codec.Codec[Analyzed] = std.codec.of()
+    let mut decl = result.unwrap(store.declare_table(mut d, "docs", std.codec.key_u64(), row_codec))
+    let text = result.unwrap(search.declare(mut d, mut decl, "body", list.new(), code.describe(
+        analyzed_terms)))
+    let docs = result.unwrap(store.finish(mut d, take decl))
+    let _ = result.unwrap(store.seal(mut db, take d))
+    (take db, docs, take text)
+}
+
+fn project_idle(mut db: store.Db) waits {
+    loop {
+        match store.project_step(mut db, "body", store.Limits(rows: 256, byte_limit: 1048576)) {
+            Ok(Idle) => break,
+            Ok(_) => {},
+            Error(_) => fail("search law: a projector step failed"),
+        }
+    }
+}
+
+// Brute-force BM25 (k1 = 1.2, b = 0.75) over analyzed rows: N, the length
+// sum and each query term's document frequency over the rows, each row's
+// terms in query order, then score descending and key ascending.
+fn analyzed_ranking(rows: List[Analyzed], query: List[String]) -> List[(u64, f64)] {
+    let mut total = 0u64
+    for row in rows {
+        total += row.length
+    }
+    let n: f64 = float.from_int(list.len(rows))
+    let sum: f64 = float.from_int(total)
+    let mean = sum / n
+    let mut weights: List[f64] = list.new()
+    for term in query {
+        let mut df = 0u64
+        for row in rows {
+            for (held, _) in row.terms {
+                if held == term {
+                    df += 1
+                }
+            }
+        }
+        let found: f64 = float.from_int(df)
+        let absent: f64 = float.from_int(list.len(rows) - df)
+        list.push(mut weights, float.log1p((absent + 0.5) / (found + 0.5)))
+    }
+    let mut ranking: List[(u64, f64)] = list.new()
+    for key in 0u64 .. list.len(rows) {
+        let row = view rows[key]
+        let size: f64 = float.from_int(row.length)
+        let norm = 1.0 - 0.75 + 0.75 * (size / mean)
+        let mut score: f64 = 0.0
+        let mut matched = false
+        for i in 0u64 .. list.len(query) {
+            for (held, tf) in row.terms {
+                if held == query[i] {
+                    matched = true
+                    let frequency: f64 = float.from_int(tf)
+                    score += weights[i] * (frequency / (frequency / 2.2 + (1.2 / 2.2) * norm))
+                }
+            }
+        }
+        if matched {
+            list.push(mut ranking, (key, score))
+        }
+    }
+    std.list.sort(mut ranking, scoped fn(a: (u64, f64), b: (u64, f64)) -> Order {
+        if float.gt(a.1, b.1) || (float.eq(a.1, b.1) && a.0 < b.0) {
+            Less
+        } else if float.eq(a.1, b.1) && a.0 == b.0 {
+            Equal
+        } else {
+            Greater
+        }
+    })
+    take ranking
+}
+
+// Rows over four terms whose frequencies and lengths reach both ends of
+// their ranges: tf 1 and 10^6, lengths 1 to 10^9, runs of equal pairs that
+// tie, and 150 keys, so the last posting block of every term is partial.
+// The first block's lengths sit just under 10^9 and `delta`'s frequencies
+// just under 10^6, so it packs wide values over a large base; outliers
+// elsewhere leave other blocks cheaper as varints.
+fn extreme_rows() -> List[Analyzed] {
+    let mut rows: List[Analyzed] = list.new()
+    let mut state = 99u64
+    for key in 0u64 .. 150 {
+        let pick = draw(mut state)
+        let length = if key < 64 {
+            1000000000u64 - key % 5
+        } else {
+            match key % 7 {
+                0 => 1u64,
+                1 => 1000000000u64,
+                2 => 999999999u64,
+                3 => 4096u64,
+                4 => 1 + pick % 1000000000,
+                5 => 17u64,
+                _ => 1 + pick % 300,
+            }
+        }
+        let tf = match (key / 3) % 5 {
+            0 => 1u64,
+            1 => 1000000u64,
+            2 => 1 + pick % 16,
+            3 => 999999u64,
+            _ => 2u64,
+        }
+        let mut terms: List[(String, u64)] = list.new()
+        if key % 2 == 0 || key >= 64 && key < 128 {
+            list.push(mut terms, (string.from("alpha"), tf))
+        }
+        if key % 3 != 1 {
+            list.push(mut terms, (string.from("beta"), 1 + (pick >> 20) % 4))
+        }
+        if key < 64 {
+            list.push(mut terms, (string.from("delta"), 999990 + key % 8))
+        }
+        if key >= 140 {
+            list.push(mut terms, (string.from("gamma"), tf))
+        }
+        list.push(mut rows, Analyzed(length: length, terms: take terms))
+    }
+    take rows
+}
+
+/// bug: a packed posting block that loses a high bit of a frequency or a
+/// length, shifts a lane across a partial block, or decodes a stale block,
+/// scores a row differently or ranks equal scores out of key order.
+/// oracle: brute-force BM25 over the rows' own analyses, ties in key order.
+@test
+fn packed_scores_rank_parity(clock: Clock, random: Random) -> Result[(), ()] waits {
+    let (take opened, docs, text) = open_analyzed(clock, random)
+    let mut db = take opened
+    let rows = extreme_rows()
+    let held: List[Analyzed] = clone(rows)
+    let loaded = result.unwrap(store.run(mut db, None, (store.copy_env(docs), take held), fn(mut tx,
+        input) -> Result[(), store.Error] {
+        for key in 0u64 .. list.len(input.1) {
+            store.put(mut tx, input.0, key, clone(input.1[key]))?
+        }
+        Ok(())
+    }))
+    if let Committed(_) = loaded {} else {
+        fail("search parity: the rows did not commit")
+    }
+    project_idle(mut db)
+    let queries: Inline[String, 5] =[string.from("alpha"), string.from("alpha beta"), string.from(
+        "gamma alpha"), string.from("beta gamma alpha"), string.from("delta beta")]
+    for q in queries {
+        let mut terms: List[String] = list.new()
+        for take word in search.tokenize(search.tokenizer(list.new()), q) {
+            list.push(mut terms, take word)
+        }
+        let ranking = analyzed_ranking(rows, terms)
+        for k in[1u64, 7u64, 64u64, 200u64] {
+            let read_handle = result.unwrap(store.reader(db, 0u64))
+            let q_text: String = clone(q)
+            let looked = result.unwrap(store.look(read_handle, store.snapshot(db), None, (
+                store.copy_env(text), take q_text, k), fn(tx, input) -> Found {
+                search.query(tx, input.0, input.1, input.2, search.defaults(), scoped fn(
+                    _id: u64) -> bool {
+                    true
+                })
+            }))
+            let Seen(take seen) = take looked else {
+                fail("search parity: the look did not run")
+            }
+            let found: Found = clone(seen.value)
+            let Ok(hits) = take found else {
+                fail("search parity: a query failed")
+            }
+            if !exact(hits, ranking, k) {
+                fail("search parity: packed scores rank differently from brute-force BM25")
+            }
+        }
+    }
+    result.unwrap(store.close(take db))
+    Ok(())
+}
+
+// Text over a 400-word vocabulary drawn with a skew toward its head, 8 to
+// 160 words long, so frequencies are small and lengths spread.
+fn draw_prose(mut state: u64) -> String {
+    let letters: Inline[String, 20] =[string.from("a"), string.from("b"), string.from("c"),
+        string.from("d"), string.from("e"), string.from("f"), string.from("g"), string.from("h"),
+        string.from("i"), string.from("j"), string.from("k"), string.from("l"), string.from("m"),
+        string.from("n"), string.from("o"), string.from("p"), string.from("q"), string.from("r"),
+        string.from("s"), string.from("u")]
+    let mut body = string.from("")
+    for i in 0u64 .. 8 + draw(mut state) % 153 {
+        if i > 0 {
+            string.push(mut body, " ")
+        }
+        let rank = (draw(mut state) % 400) * (draw(mut state) % 400) / 400
+        string.push(mut body, letters[rank / 20])
+        string.push(mut body, letters[rank % 20])
+    }
+    take body
+}
+
+/// bug: posting scores stored as raw 8-byte frequency and length words
+/// (16 bytes a posting) instead of packed per posting block.
+/// oracle: the corpus's posting count, from the law's own analysis; the
+/// raw layout costs 16 bytes per posting, and packed blocks a quarter of
+/// that at most.
+@test
+fn packed_scores_size(clock: Clock, random: Random) -> Result[(), ()] waits {
+    let (take opened, docs, text) = open_docs(clock, random, stop_the())
+    let mut db = take opened
+    let mut state = 7u64
+    let mut postings = 0u64
+    for batch in 0u64 .. 32 {
+        let mut bodies: List[String] = list.new()
+        for _ in 0u64 .. 128 {
+            let body = draw_prose(mut state)
+            postings += list.len(search.analyze(search.tokenizer(stop_the()), body)) - 1
+            list.push(mut bodies, take body)
+        }
+        let wrote = result.unwrap(store.run(mut db, None, (store.copy_env(docs), take bodies,
+            batch), fn(mut tx, input) -> Result[(), store.Error] {
+            for i in 0u64 .. list.len(input.1) {
+                store.put(mut tx, input.0, input.2 * 128 + i, doc(input.1[i], true))?
+            }
+            Ok(())
+        }))
+        if let Committed(_) = wrote {} else {
+            fail("search size: a batch did not commit")
+        }
+    }
+    project_idle(mut db)
+    let counted = result.unwrap(store.run(mut db, None, store.copy_env(text), fn(mut tx, t) ->
+        Result[u64, store.Error] {
+        search.score_bytes(tx, t)
+    }))
+    let Committed(take done) = take counted else {
+        fail("search size: the count did not commit")
+    }
+    let stored = done.value
+    if stored == 0 || stored * 4 > postings * 16 {
+        fail("search size: posting scores take more than a quarter of the raw 16 bytes per posting")
+    }
+    result.unwrap(store.close(take db))
+    Ok(())
+}
