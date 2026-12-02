@@ -1,7 +1,7 @@
 //! Laws for pipelined exec acknowledgement (perf #7) and indexed child/group state (perf #9).
 use super::session::tests::serve_fixture as serve;
 use super::session::{Child, Event, Group, Launch, Mode, Phase, Refusal, Request, Role};
-use super::{Image, ImageFile, Images, Launcher, Lifecycle};
+use super::{Artifact, Image, ImageFile, Images, Launcher, Lifecycle};
 use std::collections::BTreeSet;
 use std::fs;
 use std::net::TcpStream;
@@ -22,13 +22,15 @@ impl Images for TestImages {
             .clone();
         let recording = path.file_name().is_some_and(|name| name == "recording");
         Ok(Image {
-            path,
+            artifact: Artifact::Executable {
+                path,
+                file: ImageFile::Script,
+                place: None,
+            },
             services: Default::default(),
-            executable: ImageFile::Script,
             digest: [assembly[0]; 32],
             assembly,
             n_place: 1 << 16,
-            packed: None,
             prefix: Vec::new(),
             recording,
             edge: None,

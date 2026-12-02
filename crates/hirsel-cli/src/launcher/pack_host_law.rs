@@ -66,18 +66,25 @@ tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
 order()
 "#;
 
-/// Images whose assemblies 0 and 2 have a Place module.
+/// Images whose assemblies 0 and 2 have a Place module. Assembly 2 has no executable,
+/// so only the pack host can serve it.
 struct Modules(Scripts);
 
 impl Images for Modules {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
         let mut image = self.0.resolve(assembly)?;
-        if assembly[0] % 2 == 0 {
-            image.packed = Some(super::PackedRelease {
-                code: PathBuf::new(),
-                root: hirsel_core_ids::ContentHash(assembly),
-                module: image.path.clone(),
-            });
+        let super::Artifact::Executable { path, place, .. } = &mut image.artifact else {
+            unreachable!("a script is a linked image")
+        };
+        let release = super::PackedRelease {
+            code: PathBuf::new(),
+            root: hirsel_core_ids::ContentHash(assembly),
+            module: path.clone(),
+        };
+        match assembly[0] {
+            0 => *place = Some(release),
+            2 => image.artifact = super::Artifact::Packed(release),
+            _ => {}
         }
         Ok(image)
     }

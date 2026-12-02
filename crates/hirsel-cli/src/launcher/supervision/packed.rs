@@ -166,7 +166,7 @@ impl PackHost {
         let Mode::Serving(_, serve) = &launch.mode else {
             unreachable!("a packed start is a serving launch")
         };
-        let packed = image.packed.as_ref().expect("a packed image");
+        let packed = image.place().expect("a packed image");
         std::fs::create_dir_all(&scratch)?;
         let (ours, theirs) = UnixStream::pair()?;
         let (front, place) = UnixStream::pair()?;
@@ -245,7 +245,7 @@ impl ChildSupervisor {
     ) -> Option<(Launch, Image)> {
         let packs = matches!(launch.mode, Mode::Serving(..))
             && launch.recording.is_none()
-            && image.packed.is_some()
+            && image.place().is_some()
             && !image.services.resolver.needed()
             && !launch
                 .args
@@ -304,8 +304,7 @@ impl ChildSupervisor {
         let (order, cold) = match image {
             Some(image) => {
                 let packed = image
-                    .packed
-                    .as_ref()
+                    .place()
                     .ok_or("the staged release serves in a dedicated process")?;
                 let order = Order::Stage(Box::new(Stage {
                     child: child.clone(),

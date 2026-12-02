@@ -12,7 +12,7 @@
 use super::session::{Child, Launch, Mode, Reader, Status, Wire, Writer, malformed};
 use crate::resident::wire::{read_message, write_message};
 use hirsel_core_driver::code_admission::{
-    NativeSemantics, admit_local, limits::local_admission_limits,
+    NativeSemantics, VerifiedRelease, admit_local, limits::local_admission_limits,
 };
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::recipe_build::ServingExecutor;
@@ -332,6 +332,37 @@ impl Held {
     }
 }
 
+/// Admit the release at `root` from the code store at `code` and take its launch plan,
+/// for a release whose launch plan a pool Execution can serve.
+pub(super) fn admit_packed(
+    code: &std::path::Path,
+    root: ContentHash,
+) -> Result<(VerifiedRelease, LaunchPlan), Error> {
+    let store = CodeStore::new(code);
+    let release = admit_local(
+        hirsel_compiler_id::IDENTITY,
+        &store,
+        root,
+        &local_admission_limits(),
+        &NativeSemantics,
+    )?;
+    // The plan takes every grant field from the admitted recipe.
+    let plan = release
+        .launch_plan(&NativeOptions::development(
+            hirsel_compiler_id::IDENTITY,
+            String::new(),
+            PathBuf::new(),
+            Link::Driver(PathBuf::new()),
+            PathBuf::new(),
+            PathBuf::new(),
+        ))
+        .map_err(|stop| stop.to_string())?;
+    if release.serving_executor(&plan) != ServingExecutor::Packed {
+        return Err("the release serves in a dedicated process".into());
+    }
+    Ok((release, plan))
+}
+
 struct Host<'a> {
     pool: &'a HostPool,
     installer: &'static hirsel_code::ServingInstaller,
@@ -348,28 +379,7 @@ impl Host<'_> {
         root: ContentHash,
         module: &std::path::Path,
     ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage), Error> {
-        let store = CodeStore::new(code);
-        let release = admit_local(
-            hirsel_compiler_id::IDENTITY,
-            &store,
-            root,
-            &local_admission_limits(),
-            &NativeSemantics,
-        )?;
-        // The plan takes every grant field from the admitted recipe.
-        let plan = release
-            .launch_plan(&NativeOptions::development(
-                hirsel_compiler_id::IDENTITY,
-                String::new(),
-                PathBuf::new(),
-                Link::Driver(PathBuf::new()),
-                PathBuf::new(),
-                PathBuf::new(),
-            ))
-            .map_err(|stop| stop.to_string())?;
-        if release.serving_executor(&plan) != ServingExecutor::Packed {
-            return Err("the release serves in a dedicated process".into());
-        }
+        let (release, plan) = admit_packed(code, root)?;
         let recipe = release.serving_recipe()?.ok_or("the release is no Place")?;
         let bytes = std::fs::read(module)?;
         let image = PackedImage::open(self.installer, &recipe, &bytes, hirsel_mod::digest(&bytes))

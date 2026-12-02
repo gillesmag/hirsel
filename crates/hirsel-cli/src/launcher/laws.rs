@@ -29,16 +29,18 @@ impl Images for Scripts {
             .ok_or("no such image")?
             .clone();
         Ok(Image {
-            path,
+            artifact: super::Artifact::Executable {
+                path,
+                file: super::ImageFile::Script,
+                place: None,
+            },
             services: hirsel_launch::Services {
                 compiler: self.compiler == Some(assembly[0]),
                 ..Default::default()
             },
-            executable: super::ImageFile::Script,
             digest: [assembly[0]; 32],
             assembly,
             n_place: 1 << 16,
-            packed: None,
             prefix: Vec::new(),
             recording: false,
             edge: None,
@@ -216,7 +218,10 @@ fn launch_identity_is_the_verified_image() {
     impl Images for SwapImage {
         fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
             let image = self.stores.resolve(assembly)?;
-            fs::rename(&self.replacement, &image.path).unwrap();
+            let super::Artifact::Executable { path, .. } = &image.artifact else {
+                unreachable!("the store resolves a linked image")
+            };
+            fs::rename(&self.replacement, path).unwrap();
             Ok(image)
         }
 

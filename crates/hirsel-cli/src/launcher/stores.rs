@@ -2,7 +2,7 @@
 //! assembly records with their images. Each is named by the hash of its own content, so
 //! keeping them is caching, not state (launch.md "The launcher").
 use super::objects::Records;
-use super::{Image, ImageFile, Images};
+use super::{Artifact, Image, ImageFile, Images};
 use hirsel_core_driver::code_admission::ObjectKey;
 use hirsel_core_driver::code_store::{CodeStore, ObjectKind};
 use hirsel_core_ids::ContentHash;
@@ -49,10 +49,12 @@ impl Stores {
         let n_place = hirsel_launch::allowance(&edge.program)
             .ok_or_else(|| failed(io::Error::other("the helper states no Place allowance")))?;
         Ok(Image {
-            packed: None,
-            path: edge.program.clone(),
             services: hirsel_launch::read_services(&file).map_err(failed)?,
-            executable: ImageFile::Verified(file),
+            artifact: Artifact::Executable {
+                path: edge.program.clone(),
+                file: ImageFile::Verified(file),
+                place: None,
+            },
             digest: hash.finish(),
             assembly: super::CERTS_ASSEMBLY,
             n_place,
@@ -85,7 +87,7 @@ impl Stores {
             .records
             .open_image(record.digest)
             .map_err(|e| format!("image: {e}"))?;
-        let packed = self
+        let place = self
             .records
             .module(record.identity)
             .map_err(|e| format!("module: {e}"))?
@@ -97,13 +99,15 @@ impl Stores {
         let declared = hirsel_launch::read_services(&verified)
             .map_err(|error| format!("image launch config: {error}"))?;
         Ok(Image {
-            packed,
-            path: self.records.image_path(record.digest),
             services: hirsel_launch::Services {
                 resolver: hirsel_core_driver::native_entry::resolver::from_recipe(&recipe),
                 ..declared
             },
-            executable: ImageFile::Verified(verified),
+            artifact: Artifact::Executable {
+                path: self.records.image_path(record.digest),
+                file: ImageFile::Verified(verified),
+                place,
+            },
             digest: record.digest.0,
             assembly: record.identity.0,
             n_place: recipe.launch.n_place,

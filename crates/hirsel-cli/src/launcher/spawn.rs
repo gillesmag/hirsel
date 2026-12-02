@@ -1,6 +1,6 @@
 use super::ready::Readiness;
 use super::session::{InstallKind, Launch, Mode, Selection, Status};
-use super::{Conn, Image, ImageFile, above_launch_slots, cgroup, wait_pid};
+use super::{Artifact, Conn, Image, ImageFile, above_launch_slots, cgroup, wait_pid};
 use hirsel_core_ids::{hex, launch::LAUNCH_IMAGE_ENV};
 use std::collections::BTreeMap;
 use std::ffi::{CString, OsStr};
@@ -233,8 +233,13 @@ pub(super) fn spawn_child(
         Some(edge) => edge.state.as_path(),
         None => Path::new(&launch.workdir),
     };
+    let Artifact::Executable { path, file, .. } = &image.artifact else {
+        return Err(io::Error::other(
+            "the release has no executable: only a pack host serves it",
+        ));
+    };
     let n_place = format!("--hirsel-n-place={}", image.n_place);
-    let mut command = Command::new(&image.path);
+    let mut command = Command::new(path);
     let mut slots: Vec<(OwnedFd, RawFd)> = Vec::new();
     let mut endpoint = None;
     let mut front = None;
@@ -394,7 +399,7 @@ pub(super) fn spawn_child(
             .env_remove("HIRSEL_RECORD")
             .env_remove("HIRSEL_RECORD_ID");
     }
-    match &image.executable {
+    match file {
         ImageFile::Verified(file) => {
             let slot = IMAGE_FD;
             slots.push((above_launch_slots(file.as_raw_fd())?, slot));

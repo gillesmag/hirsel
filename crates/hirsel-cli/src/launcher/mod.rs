@@ -97,8 +97,7 @@ pub(super) const STAGING_BYTES: u64 = 512 << 20;
 
 /// What the launcher runs for an assembly record: its image and the recipe's launch words.
 pub(crate) struct Image {
-    pub(crate) path: PathBuf,
-    executable: ImageFile,
+    artifact: Artifact,
     services: hirsel_launch::Services,
     pub(crate) digest: [u8; 32],
     /// The assembly this image was resolved from.
@@ -107,11 +106,60 @@ pub(crate) struct Image {
     recording: bool,
     /// The recipe's runtime prefix words (`--hirsel-exec=` approvals).
     pub(crate) prefix: Vec<String>,
-    /// Set for an assembly a pack host can serve.
-    packed: Option<PackedRelease>,
     /// Set for the `certs@1` host: where it runs and the `host.edge` sources its secret
     /// rights are read from at each serving start.
     edge: Option<Arc<EdgeHost>>,
+}
+
+/// The code an image runs.
+enum Artifact {
+    /// A linked executable at `path`, verified against the image digest. One with a
+    /// Place module may serve in a pack host instead of its own process.
+    Executable {
+        path: PathBuf,
+        file: ImageFile,
+        place: Option<PackedRelease>,
+    },
+    /// A Place release with no executable, which only a pack host serves.
+    Packed(PackedRelease),
+}
+
+impl Image {
+    /// A Place release that only a pack host serves: admitted from the code store at
+    /// `code` exactly as the pack host admits it, with the launch services its plan
+    /// needs. Its digest is its Place module's, which the pack host installs it under.
+    pub(crate) fn packed(
+        code: PathBuf,
+        root: hirsel_core_ids::ContentHash,
+        module: PathBuf,
+        assembly: [u8; 32],
+    ) -> Result<Self, String> {
+        let (release, plan) =
+            pack_host::admit_packed(&code, root).map_err(|error| error.to_string())?;
+        let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
+        if services.resolver.needed() {
+            return Err("the release needs the launcher's resolver in its own process".into());
+        }
+        let bytes = std::fs::read(&module).map_err(|e| format!("module: {e}"))?;
+        Ok(Self {
+            digest: hirsel_mod::digest(&bytes).0,
+            n_place: release.recipe().launch.n_place,
+            artifact: Artifact::Packed(PackedRelease { code, root, module }),
+            services,
+            assembly,
+            recording: false,
+            prefix: Vec::new(),
+            edge: None,
+        })
+    }
+
+    /// Where a pack host finds the release, for an image one can serve.
+    fn place(&self) -> Option<&PackedRelease> {
+        match &self.artifact {
+            Artifact::Executable { place, .. } => place.as_ref(),
+            Artifact::Packed(place) => Some(place),
+        }
+    }
 }
 
 /// The installation's `certs_host` helper as the launcher runs it (certs.md CERT-9).
