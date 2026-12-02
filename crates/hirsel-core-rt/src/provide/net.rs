@@ -2,7 +2,7 @@ use super::*;
 
 impl Port {
     fn admits_grant(&self, handle: u64) -> bool {
-        !self.withdrawn && (handle == self.root || self.grants.contains(&handle))
+        self.withdrawn.is_none() && (handle == self.root || self.grants.contains(&handle))
     }
 
     pub(super) fn stale(&self, request: &Request) -> bool {
@@ -257,34 +257,50 @@ fn release_socket(provider: &Provider, key: u64) -> bool {
         return true;
     };
     let mut p = lock(port);
-    let Some(&id) = p.keys.get(&(key & !3)) else {
-        return true;
-    };
-    let stamp = p.next_id;
-    let Some(h) = p.handles.get_mut(&id) else {
-        return true;
-    };
-    let slot = if key & 3 == 2 && h.kind != Kind::PipeWrite {
-        h.write.as_mut()
-    } else {
-        Some(&mut h.state)
-    };
-    let marked = match slot {
-        Some(s) if *s == State::Live => {
-            *s = State::Released(stamp);
-            true
-        }
-        _ => false,
-    };
-    let gone = h.state != State::Live && h.write.is_none_or(|w| w != State::Live);
-    if gone {
-        p.keys.remove(&(key & !3));
-    }
+    let (gone, marked) = p.release_socket(key);
     if marked {
-        p.next_id += 1;
         ready_servers(p);
     }
     gone
+}
+
+impl Port {
+    /// The port side of `release_socket`: whether the caller now holds no
+    /// part of `key`'s socket, and whether a `Released` was queued.
+    pub(super) fn release_socket(&mut self, key: u64) -> (bool, bool) {
+        if let Some(whole) = &mut self.withdrawn {
+            // Withdrawal forgot every key; only a split socket's first half
+            // leaves its caller holding the other.
+            return (!whole.remove(&(key & !3)), false);
+        }
+        let Some(&id) = self.keys.get(&(key & !3)) else {
+            return (true, false);
+        };
+        let stamp = self.next_id;
+        let Some(h) = self.handles.get_mut(&id) else {
+            return (true, false);
+        };
+        let slot = if key & 3 == 2 && h.kind != Kind::PipeWrite {
+            h.write.as_mut()
+        } else {
+            Some(&mut h.state)
+        };
+        let marked = match slot {
+            Some(s) if *s == State::Live => {
+                *s = State::Released(stamp);
+                true
+            }
+            _ => false,
+        };
+        let gone = h.state != State::Live && h.write.is_none_or(|w| w != State::Live);
+        if gone {
+            self.keys.remove(&(key & !3));
+        }
+        if marked {
+            self.next_id += 1;
+        }
+        (gone, marked)
+    }
 }
 
 /// Register a narrowed grant only on the generation that authorized its parent.
@@ -319,7 +335,7 @@ fn track_derived_word(
 ) {
     if let Some(port) = net_port(provider) {
         let mut p = lock(port);
-        if !p.withdrawn && (p.keys.contains_key(&handle) || p.grants.contains(&handle)) {
+        if p.withdrawn.is_none() && (p.keys.contains_key(&handle) || p.grants.contains(&handle)) {
             p.derived_words.push(words());
         } else {
             drop(p);

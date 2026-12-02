@@ -211,3 +211,13 @@ pub(super) fn unix_reply(reply: UnixReply) -> (u64, Option<Kind>) {
         UnixReply::Packet => (R_PACKET, None),
     }
 }
+
+/// The entries of ALPN wire bytes, each a length byte then its protocol.
+fn alpn_count(mut wire: &[u8]) -> u64 {
+    let mut count = 0;
+    while let Some((&len, rest)) = wire.split_first() {
+        wire = rest.get(usize::from(len)..).unwrap_or_default();
+        count += 1;
+    }
+    count
+}

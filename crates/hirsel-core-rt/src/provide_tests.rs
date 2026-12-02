@@ -116,7 +116,7 @@ fn a_withdrawn_port_settles_its_calls_and_answers_bounds_but_to_a_close() {
     assert!(retired.is_empty());
     {
         let p = lock(port);
-        assert!(p.withdrawn && p.sealed);
+        assert!(p.withdrawn.is_some() && p.sealed);
         assert_eq!(p.used, 0, "the room is free");
         assert!(p.handles.is_empty() && p.keys.is_empty() && p.servers.is_empty());
         let tag = WITHDRAWN.error.tag;
@@ -146,6 +146,38 @@ fn a_withdrawn_port_settles_its_calls_and_answers_bounds_but_to_a_close() {
         (STEP_DONE, WITHDRAWN.error.tag)
     );
     lock(port).calls = Calls::default();
+}
+
+/// A caller holding both halves of a split served socket when its port is
+/// withdrawn still holds one after dropping the other. Reporting the first
+/// half gone drops the socket's route, so the second half's drop reaches the
+/// reactor's socket table with a port key and panics there (lane 9124: the
+/// registry's server withdrew under a client's open connection).
+#[test]
+fn a_withdrawn_ports_split_socket_is_gone_only_with_its_last_half() {
+    let split = PORT_KEYS | (3 << 2);
+    let whole = PORT_KEYS | (4 << 2);
+    let mut port = Port {
+        vocab: Vocab::Net,
+        ..Port::default()
+    };
+    port.handles.insert(
+        3,
+        Handle {
+            write: Some(State::Live),
+            ..handle(Kind::Socket, State::Live)
+        },
+    );
+    port.handles.insert(4, handle(Kind::Socket, State::Live));
+    port.keys.extend([(split, 3), (whole, 4)]);
+    let _ = port.withdraw();
+    assert_eq!(
+        port.release_socket(split | 2),
+        (false, false),
+        "the read half is still held"
+    );
+    assert_eq!(port.release_socket(split | 1), (true, false));
+    assert_eq!(port.release_socket(whole), (true, false));
 }
 
 /// A call issued after an earlier one was forgotten reuses its storage but

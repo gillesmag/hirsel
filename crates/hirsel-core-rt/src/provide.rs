@@ -46,7 +46,7 @@ use hirsel_rt_kernel::{Context, cause, causes, cell::owns, provider::*};
 use net::net_port;
 use replies::{answer, unix_reply};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ptr,
     sync::{Mutex, MutexGuard, OnceLock},
 };
@@ -69,16 +69,16 @@ struct ProcessCell {
 struct Port {
     vocab: Vocab,
     root: u64,
-    grants: std::collections::BTreeSet<u64>,
+    grants: BTreeSet<u64>,
     first_call: u64,
     derived_words: Vec<host_file::CellWords>,
     denials: hirsel_rt_host::net::Counts,
     /// Cleaning the `Served` end seals the port: every unsettled and later
     /// call completes as `sealed` answers.
     sealed: bool,
-    /// Its limit ended (MEM-24): sealed, every call settled and every
-    /// operation but a close failing with Bounds.
-    withdrawn: bool,
+    /// Its limit ended (MEM-24), with the keys of split sockets the caller still
+    /// holds whole: sealed, calls settled, all but a close failing with Bounds.
+    withdrawn: Option<BTreeSet<u64>>,
     /// The outcome a sealed port gives: `Closed` for Dir and the streams.
     closed: Outcome,
     /// The order of calls and Released notices: a call's id is its stamp.
@@ -599,7 +599,7 @@ fn done(outcome: Outcome) -> Step {
 /// `None` once quiescence woke this wait, or register and stay pending.
 fn next_step(state: *mut u8, port: &Mutex<Port>, handle: u64, token: u64) -> Step {
     let mut port = lock(port);
-    if port.withdrawn || port.root != handle {
+    if port.withdrawn.is_some() || port.root != handle {
         return done(WITHDRAWN);
     }
     let queued = port.queued();
@@ -784,7 +784,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
                 .query(until, token)
             } == Due::Passed;
             let mut p = lock(port);
-            if p.withdrawn || p.stale(request) {
+            if p.withdrawn.is_some() || p.stale(request) {
                 drop(p);
                 unsafe { retire_deadline(until, token) };
                 return done(if operation == CLOSE {
@@ -1360,16 +1360,6 @@ pub unsafe extern "C" fn hirsel_core_port_fill(
     }
 }
 
-/// The entries of ALPN wire bytes, each a length byte then its protocol.
-fn alpn_count(mut wire: &[u8]) -> u64 {
-    let mut count = 0;
-    while let Some((&len, rest)) = wire.split_first() {
-        wire = rest.get(usize::from(len)..).unwrap_or_default();
-        count += 1;
-    }
-    count
-}
-
 /// `provide.reply`'s commit: settle the call with the reply's tag and words
 /// and ready its caller. `value` 1 is Withdrawn: the call was settled first,
 /// or its caller has a cancellation pending that it observes (NOTES 16). A
@@ -1414,7 +1404,8 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         call.held = false;
     }
     let (own, root) = registry.resolve(served);
-    let foreign = own.state != provider.state || root != p.root || id < p.first_call || p.withdrawn;
+    let foreign =
+        own.state != provider.state || root != p.root || id < p.first_call || p.withdrawn.is_some();
     let notice = !foreign && is_notice(p.vocab, p.calls[&id].words[0]);
     if notice {
         // A Released notice needs no reply; `Done` acknowledges it.

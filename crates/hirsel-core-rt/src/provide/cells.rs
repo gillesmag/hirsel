@@ -275,7 +275,7 @@ impl Port {
         BTreeMap<u64, hirsel_rt_host::udp_net::served::Retirement>,
     ) {
         self.sealed = true;
-        self.withdrawn = true;
+        self.withdrawn = Some(BTreeSet::new());
         let ids: Vec<u64> = self.calls.keys().copied().collect();
         let mut tokens: Vec<u64> = ids
             .iter()
@@ -294,8 +294,18 @@ impl Port {
             words.retire();
         }
         self.grants.clear();
-        self.handles = BTreeMap::new();
-        self.keys = BTreeMap::new();
+        let handles = std::mem::take(&mut self.handles);
+        self.withdrawn = Some(
+            std::mem::take(&mut self.keys)
+                .into_iter()
+                .filter(|(_, id)| {
+                    handles
+                        .get(id)
+                        .is_some_and(|h| h.state == State::Live && h.write == Some(State::Live))
+                })
+                .map(|(key, _)| key)
+                .collect(),
+        );
         self.used = 0;
         (tokens, std::mem::take(&mut self.udp_retired))
     }
