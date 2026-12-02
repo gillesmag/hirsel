@@ -393,9 +393,11 @@ impl Machine<'_> {
                 ok(a[0] & !3, 0)
             }
             HostOp::NetJoin => vec![a[0], 1, 0, a[1]],
-            HostOp::UdpOpen | HostOp::UdpRecv | HostOp::UdpSend | HostOp::UdpFillPackets => {
-                error(1)
-            }
+            HostOp::UdpOpen
+            | HostOp::UdpRecv
+            | HostOp::UdpTryRecv
+            | HostOp::UdpSend
+            | HostOp::UdpFillPackets => error(1),
             // The evaluator's world has no poller to share a receive on.
             HostOp::SharedReceive
             | HostOp::SharedAdd

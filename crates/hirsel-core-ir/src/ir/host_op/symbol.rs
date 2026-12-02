@@ -43,6 +43,7 @@ impl HostOp {
             Self::UdpBind => native_import::hirsel_core_host_udp_bind,
             Self::UdpBindGroup => native_import::hirsel_core_host_udp_bind_group,
             Self::UdpRecv => native_import::hirsel_core_host_udp_recv,
+            Self::UdpTryRecv => native_import::hirsel_core_host_udp_try_recv,
             Self::UdpSend => native_import::hirsel_core_host_udp_send,
             Self::UdpLocalAddr => native_import::hirsel_core_host_udp_local_addr,
             Self::NetNarrowUnix => native_import::hirsel_core_net_narrow_unix,

@@ -199,6 +199,7 @@ host_ops! {
     SEED_READ = 197,
     /// PACK-3 `evaluate`: run a guest's export on the hook executor.
     COMPILER_EVALUATE = 198,
+    UDP_TRY_RECV = 202,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep
@@ -253,5 +254,5 @@ pub fn unix_operation(op: u8) -> bool {
 }
 
 pub fn udp_operation(op: u8) -> bool {
-    (UDP_OPEN..=UDP_LOCAL_ADDR).contains(&op)
+    (UDP_OPEN..=UDP_LOCAL_ADDR).contains(&op) || op == UDP_TRY_RECV
 }

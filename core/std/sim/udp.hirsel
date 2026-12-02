@@ -444,7 +444,9 @@ fn transmit(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
     }
 }
 
-fn receive(mut state: State, id: u64, room: u64, entries: u64, mut port: Served[NetOp],
+// A waiting receive (`udp_recv`) parks an empty one in `pending`; a try-receive answers
+// `UdpPackets(0)` at once.
+fn receive(mut state: State, id: u64, room: u64, entries: u64, waits: bool, mut port: Served[NetOp],
     take call: Call[NetOp]) {
     let mut c = take call
     let count: u64 = match map.get(state.sockets, id) {
@@ -454,11 +456,11 @@ fn receive(mut state: State, id: u64, room: u64, entries: u64, mut port: Served[
             return
         }
     }
-    if count == 0 {
+    if count == 0 && waits {
         map.insert(mut state.pending, id, take c)
         return
     }
-    if answer(mut port, take c, UdpPackets(count)) {
+    if answer(mut port, take c, UdpPackets(count)) && count != 0 {
         let _ = map.update(mut state.sockets, id, scoped fn(mut socket: Socket) {
             let total = list.len(socket.queue)
             for at in count .. total {
@@ -578,7 +580,7 @@ fn drain(mut state: State, now: u64, mut port: Served[NetOp]) {
         for id in ready {
             let call = option.unwrap(map.remove(mut state.pending, id))
             if let UdpRecv(room: room, entries: entries, ..) = provide.net_op(call) {
-                receive(mut state, id, room, entries, mut port, take call)
+                receive(mut state, id, room, entries, true, mut port, take call)
             }
         }
     }
@@ -603,8 +605,10 @@ fn incoming(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
             id, data, count, mut port, take call),
         UdpRecv(socket: id, room: room, entries: entries) => {
             let _ = map.remove(mut state.pending, id)
-            receive(mut state, id, room, entries, mut port, take call)
+            receive(mut state, id, room, entries, true, mut port, take call)
         },
+        UdpTryRecv(socket: id, room: room, entries: entries) => receive(mut state, id, room,
+            entries, false, mut port, take call),
         UdpLocal(socket: id) => {
             let reply = match map.get(state.sockets, id) {
                 Some(socket) => Address(option.unwrap(map.get(state.bindings,

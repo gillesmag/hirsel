@@ -32,6 +32,7 @@ pub fn carries_payload(op: u8) -> bool {
             | UDP_BIND
             | UDP_BIND_GROUP
             | UDP_RECV
+            | UDP_TRY_RECV
             | UDP_LOCAL_ADDR
             | PORT_NEXT
     )

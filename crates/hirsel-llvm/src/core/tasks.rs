@@ -96,6 +96,7 @@ impl FunctionEmitter<'_> {
             | HostOp::UdpBind
             | HostOp::UdpBindGroup
             | HostOp::UdpRecv
+            | HostOp::UdpTryRecv
             | HostOp::UdpSend
             | HostOp::UdpLocalAddr
             | HostOp::NetNarrowUnix

@@ -88,7 +88,7 @@ pub unsafe fn arguments(request: &Request) -> Args {
             }
         }
         match request.operation {
-            UDP_RECV => Args::of(&header).buffered([input.room, input.entries]),
+            UDP_RECV | UDP_TRY_RECV => Args::of(&header).buffered([input.room, input.entries]),
             UDP_SEND => {
                 put_varint(&mut header, input.room);
                 put_varint(&mut header, input.entries);
@@ -128,7 +128,7 @@ pub unsafe fn record(request: &Request, output: &mut Out, handles: Vec<u64>) {
                 put_address(&mut output.payload, call.endpoint);
                 call.served.ids = handles;
             }
-            UDP_RECV => {
+            UDP_RECV | UDP_TRY_RECV => {
                 let bytes = &*call.bytes;
                 let packets = &*call.packets;
                 output.written = (bytes.len - call.tape_start.0) as u64;
@@ -216,10 +216,18 @@ pub unsafe fn replay(
                 }
                 Ok(0)
             }
-            UDP_RECV => {
+            UDP_RECV | UDP_TRY_RECV => {
                 let [room, entries] = replay_capacity.ok_or(Corrupt)?;
                 let count = usize::try_from(out.value).map_err(|_| Corrupt)?;
                 let total = usize::try_from(out.written).map_err(|_| Corrupt)?;
+                if request.operation == UDP_TRY_RECV && count == 0 {
+                    // An empty try-receive delivered nothing and carries nothing.
+                    return if total == 0 && out.payload.is_empty() {
+                        Ok(0)
+                    } else {
+                        Err(Corrupt)
+                    };
+                }
                 let metadata = count.checked_mul(RECORD_BYTES).ok_or(Corrupt)?;
                 let (records, bytes) = out.payload.split_at_checked(metadata).ok_or(Corrupt)?;
                 if bytes.len() != total {

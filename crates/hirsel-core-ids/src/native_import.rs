@@ -149,6 +149,7 @@ macro_rules! native_imports {
             hirsel_core_host_udp_open Provider,
             hirsel_core_host_udp_recv Provider,
             hirsel_core_host_udp_send Provider,
+            hirsel_core_host_udp_try_recv Provider,
             hirsel_core_host_zero_at Provider,
             hirsel_core_hostfile_drop Provider,
             hirsel_core_inbox_drop Task,

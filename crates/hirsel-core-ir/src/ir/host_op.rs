@@ -111,6 +111,7 @@ pub enum HostOp {
     UdpBind = hirsel_core_ids::host_op::UDP_BIND as isize,
     UdpBindGroup = hirsel_core_ids::host_op::UDP_BIND_GROUP as isize,
     UdpRecv = hirsel_core_ids::host_op::UDP_RECV as isize,
+    UdpTryRecv = hirsel_core_ids::host_op::UDP_TRY_RECV as isize,
     UdpSend = hirsel_core_ids::host_op::UDP_SEND as isize,
     UdpLocalAddr = hirsel_core_ids::host_op::UDP_LOCAL_ADDR as isize,
     NetNarrowUnix = hirsel_core_ids::host_op::NET_NARROW_UNIX as isize,
@@ -423,6 +424,7 @@ impl HostOp {
         HostOp::UdpBind,
         HostOp::UdpBindGroup,
         HostOp::UdpRecv,
+        HostOp::UdpTryRecv,
         HostOp::UdpSend,
         HostOp::UdpLocalAddr,
         HostOp::NetNarrowUnix,
@@ -517,6 +519,7 @@ impl HostOp {
             HostOp::UdpRecv | HostOp::UdpSend => {
                 (vec![V(u64_), V(p), V(p), V(u8_), V(u64_), V(u64_)], outcome)
             }
+            HostOp::UdpTryRecv => (vec![V(u64_), V(p), V(p)], outcome),
             HostOp::RecvBounded => (
                 vec![V(u64_), V(p), V(u64_), V(u8_), V(u64_), V(u64_)],
                 outcome,

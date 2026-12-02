@@ -136,7 +136,7 @@ pub unsafe fn inputs(r: &Request) -> Input {
             (u64::from(n.get()), u64::from(steer == Steer::Quic))
         });
         let (room, entries) = match r.operation {
-            UDP_RECV => (
+            UDP_RECV | UDP_TRY_RECV => (
                 (*call.bytes).capacity - (*call.bytes).len,
                 (*call.packets).capacity - (*call.packets).len,
             ),

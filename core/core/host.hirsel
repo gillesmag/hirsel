@@ -211,6 +211,13 @@ pub fn udp_bind_group(n: Net, a: Addr, opts: UdpOptions, members: u16, steer: St
 pub fn udp_recv(mut s: UdpSocket, mut buf: Bytes, mut out: List[UdpPacket], until: Until) -> Result[
     u64, NetError] waits
 
+// Drains the datagrams already queued for `s` into `buf` and `out` with `udp_recv`'s batch,
+// bounds and step rules. It never parks and never arms readiness: it returns `Ok(0)` when
+// nothing is queued, and also when the poller turn's UDP budget is spent before a read. It
+// `waits` only because a served Net supplies the answer, as `udp_local_addr` does (NET-1).
+pub fn udp_try_recv(mut s: UdpSocket, mut buf: Bytes, mut out: List[UdpPacket]) -> Result[u64,
+    NetError] waits
+
 pub fn udp_send(mut s: UdpSocket, data: Bytes, pkts: List[UdpTx], until: Until) -> Result[u64,
     NetError] waits
 

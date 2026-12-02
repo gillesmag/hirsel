@@ -87,6 +87,7 @@ impl HostOp {
             | Self::UdpBind
             | Self::UdpBindGroup
             | Self::UdpRecv
+            | Self::UdpTryRecv
             | Self::UdpSend
             | Self::UdpLocalAddr
             | Self::NetNarrowUnix

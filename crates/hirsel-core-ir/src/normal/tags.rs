@@ -706,6 +706,7 @@ tags!(HostOp {
     215 => TlsVerifiedName,
     216 => SecretSignKeyFromSeed,
     217 => TlsConnectPresenting,
+    218 => UdpTryRecv,
 });
 
 tags!(RaiseCause {

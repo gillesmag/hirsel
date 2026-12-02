@@ -467,6 +467,46 @@ fn udp_pool_charge_outlives_its_helper(n: Net, _clock: Clock, tasks: Tasks) -> b
     endpoint.ip == net.LOCALHOST_V4 && endpoint.port != 0
 }
 
+// Bug caught: udp_try_recv parking or arming readiness on an empty queue (the case never
+// returns), or dropping, duplicating or reordering the datagrams already queued.
+// expect: run udp_try_recv_drains_without_waiting(network) = true
+fn udp_try_recv_drains_without_waiting(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
+    let opts = UdpOptions(slots: 8, slot_bytes: 1536)
+    let (take socket, addr) = result.unwrap(host.udp_bind(n, net.localhost(0), opts))
+    let mut receiver = take socket
+    let mut sender = result.unwrap(host.udp_open(n, false, opts))
+    let mut data: Bytes = list.with_capacity(8)
+    let mut packets: List[UdpPacket] = list.with_capacity(4)
+    if result.unwrap(host.udp_try_recv(mut receiver, mut data, mut packets)) != 0 || list.len(
+        packets) != 0 {
+        return false
+    }
+    let mut payload: Bytes = list.with_capacity(3)
+    let mut tx: List[UdpTx] = list.with_capacity(3)
+    for i in 0u64 .. 3u64 {
+        list.push(mut payload, int.truncate(i + 1))
+        list.push(mut tx, UdpTx(to: addr, at: i, len: 1, ecn: 0))
+    }
+    let until = At(clock, host.mono_ns(clock) + 5000000000u64)
+    if result.unwrap(host.udp_send(mut sender, payload, tx, until)) != 3 {
+        return false
+    }
+    let mut first: List[UdpPacket] = list.with_capacity(1)
+    if result.unwrap(host.udp_recv(mut receiver, mut data, mut first, until)) != 1 || data[0] !=
+        1u8 {
+        return false
+    }
+    let mut drained: u64 = 0
+    for _ in 0u64 .. 1000000u64 {
+        drained += result.unwrap(host.udp_try_recv(mut receiver, mut data, mut packets))
+        if drained == 2 {
+            break
+        }
+    }
+    drained == 2 && list.len(data) == 3 && data[1] == 2u8 && data[2] == 3u8 && result.unwrap(
+        host.udp_try_recv(mut receiver, mut data, mut packets)) == 0
+}
+
 type UdpSettlement =
     ReplyAndReuse
     | RoomDebited

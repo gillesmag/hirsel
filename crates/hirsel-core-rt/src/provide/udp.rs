@@ -9,11 +9,13 @@ const BIND: u64 = 22;
 pub(super) const RECV: u64 = 23;
 pub(super) const SEND: u64 = 24;
 const LOCAL: u64 = 25;
+/// `NetOp::UdpTryRecv`, after the stream and TLS rows (26 to 28).
+pub(super) const TRY_RECV: u64 = 29;
 pub(super) const SOCKETS: u64 = 17;
 const PACKETS: u64 = 18;
 
 pub(super) fn operation(op: u64) -> bool {
-    (OPEN..=LOCAL).contains(&op)
+    (OPEN..=LOCAL).contains(&op) || op == TRY_RECV
 }
 
 pub(super) fn packet_charge(count: usize) -> u64 {
@@ -48,10 +50,11 @@ impl Port {
                     input.steer,
                 ];
             }
-            UDP_RECV | UDP_SEND | UDP_LOCAL_ADDR => {
+            UDP_RECV | UDP_TRY_RECV | UDP_SEND | UDP_LOCAL_ADDR => {
                 let id = self.socket(r.handle, Kind::Udp)?;
                 let op = match r.operation {
                     UDP_RECV => RECV,
+                    UDP_TRY_RECV => TRY_RECV,
                     UDP_SEND => SEND,
                     _ => LOCAL,
                 };
@@ -109,7 +112,10 @@ pub(super) fn answer(p: &Port, call: &PortCall, tag: u64, w: [u64; 6]) -> Option
             }
             out.value = w[0];
         }
-        (RECV, PACKETS) => {
+        // A try-receive's server answers at once, with zero packets when none are queued.
+        (TRY_RECV, PACKETS)
+            if w[0] == 0 && call.staged_packets.is_empty() && call.staged.is_empty() => {}
+        (RECV | TRY_RECV, PACKETS) => {
             // SAFETY: answer holds the port lock and the live call pins its request.
             let valid =
                 unsafe { served::valid(&*call.request, &call.staged_packets, call.staged.len()) };
@@ -183,7 +189,8 @@ fn deliver(
             PACKETS => {
                 outcome.value =
                     served::deliver_receive(request, &call.staged_packets, &call.staged);
-                return outcome.value == 0;
+                // A try-receive never waits, so a batch ingress discarded settles as Ok(0).
+                return outcome.value == 0 && call.words[0] == RECV;
             }
             _ => {}
         }
@@ -235,7 +242,7 @@ pub unsafe extern "C" fn hirsel_core_udp_fill_packets(
             || root != p.root
             || call.finished
             || call.answer.is_some()
-            || call.words[0] != RECV
+            || !matches!(call.words[0], RECV | TRY_RECV)
         {
             return Outcome::default();
         }

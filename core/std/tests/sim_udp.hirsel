@@ -152,6 +152,35 @@ fn loss_rate(tasks: Tasks) waits {
     result.unwrap(task.join(take server))
 }
 
+// Bug caught: a served try-receive parked on an empty queue (the run deadlocks), or a
+// try-receive dropped, duplicated or reordered queued datagrams instead of draining them.
+fn try_receive(tasks: Tasks) waits {
+    let (network, clock, take server) = start(tasks, sim.udp.defaults(), 9107, list.new())
+    let (take socket, to) = result.unwrap(host.udp_bind(network, Addr(ip: loopback, port: 4002),
+        normal))
+    let mut receiver = take socket
+    let mut sender = result.unwrap(host.udp_open(network, false, normal))
+    let mut data: Bytes = list.with_capacity(8)
+    let mut packets: List[UdpPacket] = list.with_capacity(1)
+    assert(result.unwrap(host.udp_try_recv(mut receiver, mut data, mut packets)) == 0u64)
+    assert(list.len(packets) == 0)
+    batch(mut sender, to, 3)
+    assert(result.unwrap(host.udp_recv(mut receiver, mut data, mut packets, At(clock, 100))) ==
+        1u64)
+    assert(data[0] == 0u8)
+    let mut rest: Bytes = list.with_capacity(8)
+    let mut more: List[UdpPacket] = list.with_capacity(4)
+    assert(result.unwrap(host.udp_try_recv(mut receiver, mut rest, mut more)) == 2u64)
+    assert(list.len(rest) == 2 && rest[0] == 1u8 && rest[1] == 2u8)
+    let UdpPacket(at: second_at, ecn: second_ecn, ..) = more[1]
+    assert(second_at == 1 && second_ecn == 2u8)
+    assert(result.unwrap(host.udp_try_recv(mut receiver, mut rest, mut more)) == 0u64)
+    assert(list.len(more) == 2)
+    let _ = take sender
+    let _ = take receiver
+    result.unwrap(task.join(take server))
+}
+
 fn ingress_grant(tasks: Tasks) waits {
     let (network, clock, take server) = start(tasks, sim.udp.defaults(), 3, list.new())
     let a = Addr(ip: loopback, port: 41000)
@@ -295,6 +324,7 @@ fn udp_network_laws(tasks: Tasks) -> bool waits {
     assert(hex.decode(mut long, string.as_bytes("8000000000088394c8f03e515708")))
     assert(sim.udp.steer_member(Quic, 8, Addr(ip: loopback, port: 443), long) == 0u16)
     loss_rate(tasks)
+    try_receive(tasks)
     ingress_grant(tasks)
     rebinding(tasks)
     capture_law(tasks)

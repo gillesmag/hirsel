@@ -44,6 +44,7 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
             "u64", "u8", "u64", "u64", "u16", "u32", "u32", "u16", "u32", "ptr",
         ],
         HostOp::UdpRecv | HostOp::UdpSend => &["u64", "ptr", "ptr", "u8", "u64", "u64"],
+        HostOp::UdpTryRecv => &["u64", "ptr", "ptr"],
         HostOp::UdpLocalAddr => &["u64"],
         HostOp::NetNarrowUnix => &["u64", "u8", "ptr", "ptr"],
         HostOp::AdmitModule => &["u64", "u64", "ptr", "ptr"],

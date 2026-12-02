@@ -301,6 +301,7 @@ pub fn writes(op: u8) -> bool {
             | NEXT_ENTRIES
             | DATAGRAM_RECV
             | UDP_RECV
+            | UDP_TRY_RECV
             | PORT_NEXT
     )
 }
@@ -485,12 +486,12 @@ impl Out {
                 .ok()
                 .and_then(|count| count.checked_add(1))
                 .ok_or(Corrupt),
-            op::UDP_RECV if self.status == OK => usize::try_from(self.value)
+            op::UDP_RECV | op::UDP_TRY_RECV if self.status == OK => usize::try_from(self.value)
                 .ok()
                 .and_then(|count| count.checked_mul(36))
                 .and_then(|records| records.checked_add(usize::try_from(self.written).ok()?))
                 .ok_or(Corrupt),
-            op::UDP_RECV => Ok(0),
+            op::UDP_RECV | op::UDP_TRY_RECV => Ok(0),
             op::DATAGRAM_RECV | op::RECV_BOUNDED | op::RESOLVE | op::STDIN_READ => Ok(0),
             op::RANDOM | op::NEXT_ENTRIES => usize::try_from(self.written).map_err(|_| Corrupt),
             _ => Ok(self.payload.len()),

@@ -75,6 +75,7 @@ impl HostOp {
             HostOp::UdpBind => "host_udp_bind",
             HostOp::UdpBindGroup => "host_udp_bind_group",
             HostOp::UdpRecv => "host_udp_recv",
+            HostOp::UdpTryRecv => "host_udp_try_recv",
             HostOp::UdpSend => "host_udp_send",
             HostOp::UdpLocalAddr => "host_udp_local_addr",
             HostOp::NetNarrowUnix => "net_narrow_unix",

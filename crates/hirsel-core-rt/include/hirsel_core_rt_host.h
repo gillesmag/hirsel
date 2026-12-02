@@ -342,6 +342,8 @@ HirselCoreAddressOutcome hirsel_core_host_udp_bind(HirselCoreContext *, uint64_t
 HirselCoreAddressOutcome hirsel_core_host_udp_bind_group(HirselCoreContext *, uint64_t net, uint8_t, uint64_t, uint64_t, uint16_t, uint32_t, uint32_t, uint16_t members, uint32_t steer, HirselCoreBuffer *out, uint64_t);
 HirselCoreAddressOutcome hirsel_core_host_udp_local_addr(HirselCoreContext *, uint64_t key, uint64_t);
 HirselCoreHostOutcome hirsel_core_host_udp_recv(HirselCoreContext *, uint64_t key, HirselCoreBuffer *bytes, HirselCoreBuffer *packets, uint8_t, uint64_t, uint64_t, uint64_t);
+/* UDP try-receive: drains queued datagrams without waiting (Ok(0) when none). */
+HirselCoreHostOutcome hirsel_core_host_udp_try_recv(HirselCoreContext *, uint64_t key, HirselCoreBuffer *bytes, HirselCoreBuffer *packets, uint64_t);
 HirselCoreHostOutcome hirsel_core_host_udp_send(HirselCoreContext *, uint64_t key, const HirselCoreBuffer *bytes, const HirselCoreBuffer *packets, uint8_t, uint64_t, uint64_t, uint64_t);
 HirselCoreHostOutcome hirsel_core_udp_fill_packets(HirselCoreContext *, uint64_t served_key, uint64_t call_key, const HirselCoreBuffer *packets, uint64_t);
 HirselCoreHostOutcome hirsel_core_exec_narrow(HirselCoreContext *, uint64_t exec, uint32_t, const HirselCoreBuffer *name, const HirselCoreBuffer *argument, uint64_t);

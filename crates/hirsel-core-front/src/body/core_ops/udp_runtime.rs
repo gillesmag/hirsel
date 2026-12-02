@@ -10,7 +10,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let u64_ = Ty::Scalar(Scalar::U64);
-        let key = if matches!(op, HostOp::UdpRecv | HostOp::UdpSend | HostOp::UdpLocalAddr) {
+        let key = if matches!(
+            op,
+            HostOp::UdpRecv | HostOp::UdpTryRecv | HostOp::UdpSend | HostOp::UdpLocalAddr
+        ) {
             self.runtime_key(vals[0]?, n)
         } else {
             vals[0]?
@@ -43,6 +46,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 operands.extend([vals[1]?, vals[2]?]);
                 operands.extend(self.net_until(self.p.fns[f].params[3].ty, vals[3]?, n)?);
             }
+            HostOp::UdpTryRecv => operands.extend([vals[1]?, vals[2]?]),
             HostOp::UdpLocalAddr => {}
             _ => unreachable!(),
         }
@@ -55,7 +59,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             ok,
             n,
             |cx, to, ty| match op {
-                HostOp::UdpRecv | HostOp::UdpSend => {
+                HostOp::UdpRecv | HostOp::UdpTryRecv | HostOp::UdpSend => {
                     cx.runtime_case_payload(to, 0, ty, Some(value), n);
                 }
                 _ => {

@@ -565,6 +565,7 @@ operations! {
     ("host", "udp_bind", Lane::Runtime(Kernel::Net(HostOp::UdpBind)), "B", "media-w0-udp-build-2280", false),
     ("host", "udp_bind_group", Lane::Runtime(Kernel::Net(HostOp::UdpBindGroup)), "B", "media-w0-udp-build-2280", false),
     ("host", "udp_recv", Lane::Runtime(Kernel::Net(HostOp::UdpRecv)), "B", "media-w0-udp-build-2280", false),
+    ("host", "udp_try_recv", Lane::Runtime(Kernel::Net(HostOp::UdpTryRecv)), "B", "udp-game-primitives-9107", false),
     ("host", "udp_send", Lane::Runtime(Kernel::Net(HostOp::UdpSend)), "B", "media-w0-udp-build-2280", false),
     ("host", "udp_local_addr", Lane::Runtime(Kernel::Net(HostOp::UdpLocalAddr)), "B", "media-w0-udp-build-2280", false),
     ("sha1", "compress", Lane::Value, "A", "sha1-hardware", false),

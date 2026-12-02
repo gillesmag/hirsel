@@ -476,9 +476,8 @@ fn call_room(vocab: Vocab, words: &[u64; 9]) -> u64 {
     }
     match (vocab, words[0]) {
         (Vocab::Exec, exec::RECV) => words[2].min(words[3]),
-        (Vocab::Net, NET_RECV | NET_RESOLVE | NET_HELLO | SERVED_DATAGRAM_RECV | udp::RECV) => {
-            words[2]
-        }
+        (Vocab::Net, NET_RECV | NET_RESOLVE | NET_HELLO | SERVED_DATAGRAM_RECV) => words[2],
+        (Vocab::Net, udp::RECV | udp::TRY_RECV) => words[2],
         (Vocab::Net, NET_VERIFY) => words[5],
         _ => 0,
     }

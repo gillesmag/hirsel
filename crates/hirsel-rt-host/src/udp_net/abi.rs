@@ -140,6 +140,19 @@ pub unsafe extern "C" fn hirsel_core_host_udp_recv(
 }
 
 /// # Safety
+/// Context, socket, and writable output carriers remain live through delivery.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_host_udp_try_recv(
+    context: *mut Context,
+    key: u64,
+    bytes: *mut Buffer,
+    packets: *mut Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe { existing(context, key, UDP_TRY_RECV, bytes, packets, 0, 0, 0, site) }.outcome()
+}
+
+/// # Safety
 /// Context, socket, and borrowed input carriers remain live through delivery.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]

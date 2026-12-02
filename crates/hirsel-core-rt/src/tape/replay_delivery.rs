@@ -162,7 +162,7 @@ pub(super) unsafe fn replay_out(
         {
             return Err(Fault::Corrupt);
         }
-        if op == UDP_RECV && ok {
+        if matches!(op, UDP_RECV | UDP_TRY_RECV) && ok {
             space
                 .ok_or(Fault::Corrupt)?
                 .require([out.written, out.value])?;

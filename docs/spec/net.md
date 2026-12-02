@@ -854,6 +854,7 @@ pub fn udp_open(n: Net, v6: bool, opts: UdpOptions) -> Result[UdpSocket, NetErro
 pub fn udp_bind(n: Net, a: Addr, opts: UdpOptions) -> Result[(UdpSocket, Addr), NetError] waits
 pub fn udp_bind_group(n: Net, a: Addr, opts: UdpOptions, members: u16, steer: Steer, mut out: List[UdpSocket]) -> Result[Addr, NetError] waits
 pub fn udp_recv(mut s: UdpSocket, mut buf: Bytes, mut out: List[UdpPacket], until: Until) -> Result[u64, NetError] waits
+pub fn udp_try_recv(mut s: UdpSocket, mut buf: Bytes, mut out: List[UdpPacket]) -> Result[u64, NetError] waits
 pub fn udp_send(mut s: UdpSocket, data: Bytes, pkts: List[UdpTx], until: Until) -> Result[u64, NetError] waits
 pub fn udp_local_addr(s: UdpSocket) -> Result[Addr, NetError] waits
 ```
@@ -873,8 +874,8 @@ another unit, so one unit per core can own its socket. It is move-only and never
 - `udp_open` makes a socket of one family that the kernel binds to an ephemeral port at its
   first send, as a TCP connect takes an ephemeral local port with no `Listen` rule. It needs
   no `UdpBind` rule. An IPv6 socket is `IPV6_V6ONLY`. The socket becomes **receiving** when
-  a `udp_send` on it returns `Ok(k)` with `k ≥ 1`. Before that, `udp_recv` and
-  `udp_local_addr` return `Denied` before issue, even after a send that failed or committed
+  a `udp_send` on it returns `Ok(k)` with `k ≥ 1`. Before that, `udp_recv`, `udp_try_recv`
+  and `udp_local_addr` return `Denied` before issue, even after a send that failed or committed
   nothing (Linux may already have bound a port, `af_inet.c:850-852`). It then receives under
   the ingress rule of NET-15.
 - `udp_bind` needs a `UdpBind` rule (NET-15). It returns the socket, which is receiving at
@@ -947,6 +948,14 @@ capacities bound the batch, as `host.resolve` does (NET-11), and a receive write
 `Denied` before issue. Otherwise, with `out` spare capacity 0, it returns `Ok(0)` at once,
 takes nothing from the queue and does not wait. Every other receive delivers at least one
 datagram or returns an error.
+
+**Trying a receive.** `udp_try_recv` delivers the datagrams already queued for the socket
+without waiting. It never parks its task and never arms socket readiness. Its batch, its
+bounds, its checks and its steps are `udp_recv`'s, and it reads and filters the kernel queue
+under the same poller-turn budget. When no datagram is queued, or the turn's budget is spent
+before a read can start, it returns `Ok(0)` at once and takes nothing from the queue. So a
+program that drains its sockets once per tick, as a game server does, can call it on every
+socket and never waits on one that is quiet.
 
 The kernel may coalesce datagrams with `UDP_GRO`. The host delivers such a coalesce as its
 individual datagrams. A **record** is one message the host takes from the kernel, of aggregate
@@ -1265,7 +1274,7 @@ A physical ceiling across processes is operator policy, set through the kernel's
 **Steps.** Each operation is one call step ([MEM-30](budgets.md#mem-30-step-bounds)), and a
 UDP batch takes further steps, all taken from the call's arguments before issue:
 
-- `udp_recv` takes one **entry step** for each 64 entries, or part of 64, of `out`'s spare
+- `udp_recv` and `udp_try_recv` take one **entry step** for each 64 entries, or part of 64, of `out`'s spare
   capacity. It also takes one **byte step** for each 16 KiB, or part of 16 KiB, of
   `min(r, e × (slot_bytes − 256))`, where `r` is `buf`'s spare capacity and `e` is `out`'s
   spare entries. That is the most it can deliver.
@@ -1348,7 +1357,8 @@ the spare capacities of `buf` and `out`, the packets and their bytes for a send,
 deadline. A delivery holds one of:
 
 - the new ordinals and bound endpoint, including the port selected for a port-zero bind;
-- the delivered datagrams (peer, length, truncation, ECN and appended bytes);
+- the delivered datagrams (peer, length, truncation, ECN and appended bytes), or, for a
+  `udp_try_recv` that found nothing queued, `Ok(0)` with no datagram;
 - `k`;
 - the endpoint a `udp_local_addr` returns, since creation recorded port 0 for an opened
   socket and a send delivers only `k`;
@@ -1386,7 +1396,7 @@ each UDP direction, as served Unix does (NET-14); intersecting it with a concret
 the concrete rule. Its port receives these calls in addition to NET-14's:
 
 ```hirsel core
-pub type UdpNetOp = UdpOpen(v6: bool, slots: u32, slot_bytes: u32) | UdpBind(addr: Addr, slots: u32, slot_bytes: u32, members: u16, steer: Steer) | UdpRecv(socket: u64, room: u64, entries: u64) | UdpSend(socket: u64, data: u64, pkts: u64) | UdpLocal(socket: u64)
+pub type UdpNetOp = UdpOpen(v6: bool, slots: u32, slot_bytes: u32) | UdpBind(addr: Addr, slots: u32, slot_bytes: u32, members: u16, steer: Steer) | UdpRecv(socket: u64, room: u64, entries: u64) | UdpSend(socket: u64, data: u64, pkts: u64) | UdpLocal(socket: u64) | UdpTryRecv(socket: u64, room: u64, entries: u64)
 pub type UdpNetReply = UdpSockets(first: u64, count: u16, addr: Addr) | UdpPackets(count: u64)
 pub type UdpStaged = UdpStaged(peer: Addr, len: u64, appended: u64, ecn: u8)
 pub fn fill_packets(mut s: Served[NetOp], mut c: Call[NetOp], take p: List[UdpStaged]) -> u64
@@ -1429,7 +1439,10 @@ caller changes. After validation, the caller's runtime silently discards and cou
 peer outside an opened socket's `UdpSend` rules, using the same check as the host. It
 appends the remaining packets and their bytes in order. When none remain, it queues the
 same receive again with its original deadline and cancellation state. The reply succeeds
-and settles its staging in either case. A `Count` reply to `UdpSend` above its packet count
+and settles its staging in either case. `UdpTryRecv` is staged and answered as `UdpRecv`,
+except that its server answers at once: `UdpPackets(0)` with nothing staged is its reply
+when nothing is queued, and a batch the caller's runtime discards entirely settles it with
+`Ok(0)` instead of queueing it again. A `Count` reply to `UdpSend` above its packet count
 fails validation the same way. A
 `UdpSockets(first, count, addr)` reply answers `UdpOpen` or `UdpBind` and passes the creation
 validator above. `count` must be 1 for `UdpOpen` and equal the request's `members` for

@@ -1439,7 +1439,7 @@ unsafe fn replay(
         Frame::Op { args, .. } | Frame::Issue { args, .. } => args.recorded_spare(),
         _ => None,
     };
-    if !matches!(op, CRED_FETCH | UDP_RECV) && recorded.is_some_and(|spare| spare[1] != 0) {
+    if !matches!(op, CRED_FETCH | UDP_RECV | UDP_TRY_RECV) && recorded.is_some_and(|s| s[1] != 0) {
         return Err(Fault::Corrupt);
     }
     let space = ReadSpace::for_issue(recorded, args.recorded_spare(), rep.taken)?;
@@ -1450,7 +1450,7 @@ unsafe fn replay(
         if secret::inline_sink(op).is_some()
             || matches!(op, EXEC_SPAWN | EXEC_SIGNAL)
             || (unix_operation(op) && !unix::can_park(op))
-            || (udp_operation(op) && !matches!(op, UDP_RECV | UDP_SEND))
+            || (udp_operation(op) && !matches!(op, UDP_RECV | UDP_TRY_RECV | UDP_SEND))
             || (op == CLOSE
                 && matches!(
                     r.mode,
@@ -1466,7 +1466,7 @@ unsafe fn replay(
         // frame is the divergence `complete` would report.
         let parks = matches!(
             op,
-            SYNC | SYNC_DIR | RESOLVE | CRED_FETCH | UDP_RECV | UDP_SEND
+            SYNC | SYNC_DIR | RESOLVE | CRED_FETCH | UDP_RECV | UDP_TRY_RECV | UDP_SEND
         );
         if (parks || stream_wait(op) || unix::can_park(op)) && !tasks::has_provider_task() {
             if !matches!(rep.peek()?, Frame::Done { gap, task: t, .. }

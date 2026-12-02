@@ -476,6 +476,19 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64) -> Step {
                 Err(problem) => transport(problem),
             });
         }
+        if request.operation == UDP_TRY_RECV {
+            // A try-receive delivers what is queued now: it never parks and never arms
+            // readiness, so an empty queue or a spent poller turn answers Ok(0).
+            return complete(loop {
+                match call.receive(resource, &mut files.sockets) {
+                    Ok(Received::Batch(n)) => break count(n),
+                    Ok(Received::Empty | Received::BudgetExhausted) => break count(0),
+                    Err(problem) if problem.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(problem) if problem.kind() == io::ErrorKind::WouldBlock => break count(0),
+                    Err(problem) => break transport(problem),
+                }
+            });
+        }
         let sending = request.operation == UDP_SEND;
         let waiters = &run_state(files.registry.run_grants()).waiters;
         resource.cancel_waiter(sending, token, waiters);
@@ -845,7 +858,7 @@ unsafe fn existing(
                 ..Outcome::default()
             })
         };
-        if operation == UDP_RECV {
+        if matches!(operation, UDP_RECV | UDP_TRY_RECV) {
             let entries = (*packets).capacity - (*packets).len;
             if entries == 0 {
                 return fail(Outcome::default());
