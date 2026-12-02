@@ -135,6 +135,11 @@ commands! {
     #[first_day]
     "deploy", "deploy [DIR [--source ROOT] | --recipe R] --spec SPEC [--create] [--plan] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
         [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, GroupSpec as Once, Create as Once, Plan as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
+    #[first_day]
+    "publish", "publish [DIR] [--workspace] [--key PATH | --agent-key FINGERPRINT] [--json] [--dry-run] [--no-recovery --yes]", "Check, sign and publish a library to its routed registry, enrolling an unclaimed scope.";
+        Publish(PublishOption), One:
+            PublishWorkspace, SignerKey as Once, SignerAgentKey as Once, PublishSourceCommit as Once, PackageStore, Libraries, HELP,
+            Json as Once, RegistryDryRun as Once, RegistryYes as Once, PublishNoRecovery as Once;
 
     "version", "version [--json]", "Show the running Hirsel installation.";
         [Version] Version(VersionOption), None: HELP, Json as Once;
@@ -229,13 +234,10 @@ commands! {
         [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
     "audit", "audit [DIR] [--since REV] [--locked] [--offline] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies, or what the workspace's own packages gained since a revision.";
         Audit(AuditOption), One: Setting as Repeatable, AuditSince as Once, PackageStore, Locked, Offline, Frozen, HELP, Json;
-    "registry", "registry <keygen|publish>", "Create signing keys and publish packages to their routed registry.";
+    "registry", "registry <keygen>", "Manage signing keys for the registry.";
         Simple(NoOption), Namespace: HELP;
     "registry keygen", "registry keygen PATH [--json]", "Create an ML-DSA-65 private key file and print its public identity.";
         RegistryKeygen(RegistryKeygenOption), One: HELP, Json as Once;
-    "registry publish", "registry publish [package-dir] [--workspace] [--key PATH | --agent-key FINGERPRINT] [options]", "Check, sign and upload library content to its routed registry.";
-        RegistryPublish(RegistryPublishOption), One:
-            PublishWorkspace, SignerKey as Once, SignerAgentKey as Once, PublishSourceCommit, PackageStore, Libraries, HELP;
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP, Output;
     "prepare-closure", "prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N", "Verify an archive and prepare its libraries for guest compilation.";

@@ -88,6 +88,9 @@ pub struct Release {
     root: Root,
     facts: Hash,
     time: u64,
+    generation: u64,
+    signer: Value,
+    intent: Hash,
 }
 
 impl Release {
@@ -118,6 +121,18 @@ impl Release {
 
     pub fn index(&self) -> u64 {
         self.index
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn signer(&self) -> &Value {
+        &self.signer
+    }
+
+    pub fn intent_digest(&self) -> Hash {
+        self.intent
     }
 
     pub fn time(&self) -> u64 {
@@ -303,12 +318,16 @@ impl Checkpoint {
         let root = Root(json_digest(root).ok_or(Error::Entry)?);
         let facts = json_digest(facts).ok_or(Error::Entry)?;
         let time = time.as_str().and_then(decimal).ok_or(Error::Entry)?;
+        let generation = generation
+            .as_str()
+            .and_then(decimal)
+            .filter(|generation| *generation > 0)
+            .ok_or(Error::Entry)?;
         if tag != "release"
             || !scoped(name)
             || decimal(major) != Some(u64::from(version.major))
             || !description.is_string()
             || !(source.is_null() || source.as_str().is_some_and(git_object_name))
-            || generation.as_str().and_then(decimal).is_none_or(|n| n == 0)
             || json_digest(compiler).is_none()
             || compressed_bytes
                 .as_str()
@@ -331,6 +350,9 @@ impl Checkpoint {
             root,
             facts,
             time,
+            generation,
+            signer: auth[0].clone(),
+            intent: json_digest(&auth[1]).ok_or(Error::Entry)?,
         })
     }
 }

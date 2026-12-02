@@ -237,10 +237,29 @@ pub fn bootstrap(request: &Bootstrap<'_>, authority: &Authority<'_>) -> Result<B
     })
 }
 
+pub use hirsel_cli_args::agent_contract::invocation as registry_invocation;
+
 pub fn run() -> Result<i32> {
     let published = crate::ReleaseSource::published();
     let authority = Authority::production(&published);
-    run_with(&authority, env::args_os().skip(1).collect())
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let registry = registry_invocation(&args);
+    match run_with(&authority, args) {
+        Err(failure) if let Some(json) = registry => Ok(registry_failure(json, failure)),
+        outcome => outcome,
+    }
+}
+
+/// Keep startup failures in the same machine contract as the selected compiler.
+pub fn registry_failure(json: bool, failure: Failure) -> i32 {
+    use hirsel_cli_args::agent_contract::{self, Refusal};
+    let refusal = match failure.code {
+        Code::InvalidInput | Code::UnsupportedInlineToolchain => Refusal::usage(failure.detail),
+        Code::IntegrityFailure => Refusal::trust(failure.detail),
+        Code::Busy | Code::Unavailable => Refusal::retry("busy", failure.detail, 1),
+        _ => Refusal::internal(failure.detail),
+    };
+    agent_contract::render(json, Err(refusal))
 }
 
 pub fn run_with(authority: &Authority<'_>, arguments: Vec<std::ffi::OsString>) -> Result<i32> {

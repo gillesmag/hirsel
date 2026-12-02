@@ -1,4 +1,5 @@
-use super::{Failure, METADATA_LIMIT, decimal, hex, now};
+use super::{Failure, METADATA_LIMIT, Result as AgentResult, decimal, hex, now, trust};
+use hirsel_cli_args::agent_contract::{self, Refusal};
 use hirsel_config_schema::registry::{DEFAULT_UPLOAD_FRAME_BYTES, DEFAULT_UPLOAD_TOTAL_BYTES};
 use hirsel_pkg::package_content::{CONTENT_LIMIT, Id, Root};
 use hirsel_pkg::package_manifest::name::Version;
@@ -115,14 +116,16 @@ pub(super) fn submit(
     root: Root,
     metadata: &Value,
     (roots, frames): (&[Root], &mut Frames),
-) -> Result<Receipt, Failure> {
+    proof: &str,
+) -> AgentResult<Receipt> {
     let mut bytes = vec![0; 4];
-    serde_json::to_writer(&mut bytes, metadata)?;
+    serde_json::to_writer(&mut bytes, metadata).map_err(Refusal::internal)?;
     let length = bytes.len() - 4;
     if length > METADATA_LIMIT {
-        return Err(
-            format!("submission metadata is {length} bytes, limit {METADATA_LIMIT} bytes").into(),
-        );
+        return Err(Refusal::refused(
+            "too-large",
+            format!("submission metadata is {length} bytes, limit {METADATA_LIMIT} bytes"),
+        ));
     }
     bytes[..4].copy_from_slice(&(length as u32).to_be_bytes());
     let size = bytes.len() as u64
@@ -139,7 +142,7 @@ pub(super) fn submit(
     let agent = store
         .transport
         .agent()
-        .ok_or("registry publication needs network access")?;
+        .ok_or_else(|| Refusal::usage("registry publication needs network access"))?;
     let origin = client.route().origin();
     let response = agent
         .post(format!("{origin}/v1/submit"))
@@ -151,30 +154,55 @@ pub(super) fn submit(
         .http_status_as_error(false)
         .build()
         .send(ureq::SendBody::from_reader(&mut body))
-        .map_err(|_| format!("{origin}: submit transport failed; the commit may be uncertain"))?;
+        .map_err(|_| {
+            Refusal::retry(
+                "busy",
+                format!("{origin}: submit transport failed; the commit may be uncertain"),
+                1,
+            )
+        })?;
     let status = response.status().as_u16();
+    let retry_after = agent_contract::retry_after(
+        response
+            .headers()
+            .get("retry-after")
+            .and_then(|value| value.to_str().ok()),
+    );
     let mut reply = Vec::new();
     response
         .into_body()
         .as_reader()
         .take(REPLY_LIMIT as u64 + 1)
         .read_to_end(&mut reply)
-        .map_err(|_| format!("{origin}: could not read submit reply (HTTP {status})"))?;
+        .map_err(|_| {
+            Refusal::retry(
+                "busy",
+                format!("{origin}: could not read submit reply (HTTP {status})"),
+                retry_after,
+            )
+        })?;
     // A front layer's 413 page can exceed the writer's reply bound; only its head is quoted.
     if status == 413 {
-        return Err(size_refusal(&origin, size, &reply).into());
+        return Err(Refusal::refused(
+            "too-large",
+            size_refusal(&origin, size, &reply, proof),
+        ));
     }
     if reply.len() > REPLY_LIMIT {
-        return Err(format!("{origin}: oversized submit reply (HTTP {status})").into());
+        return Err(trust(format!(
+            "{origin}: oversized submit reply (HTTP {status})"
+        )));
     }
     if status != 200 {
-        return Err(submit_refusal(&origin, status, &reply).into());
+        return Err(submit_refusal(&origin, status, &reply, retry_after, proof));
     }
-    let bad = || format!("{origin}: invalid registry submission receipt");
+    let bad = || trust(format!("{origin}: invalid registry submission receipt"));
     let row: (String, String, String, Option<String>) =
         serde_json::from_slice(&reply).map_err(|_| bad())?;
-    if serde_json::to_vec(&row)? != reply || row.3.as_deref() != Some(&*hex(&root.0)) {
-        return Err(bad().into());
+    if serde_json::to_vec(&row).map_err(Refusal::internal)? != reply
+        || row.3.as_deref() != Some(&*hex(&root.0))
+    {
+        return Err(bad());
     }
     let (checkpoint_origin, index, head_size, _) = row;
     let index = decimal(&index).ok_or_else(bad)?;
@@ -191,7 +219,13 @@ pub(super) fn submit(
 /// Registry §3: a 403, 409 or 422 body is `[code,message]` with one of the codes listed for its
 /// status, a 422 may instead be `["min-hirsel",required,registry_version]`, and 500 and 503 are
 /// `["internal"]` and one of `["unavailable"]`, `["busy"]`, or `["rate-limited"]`.
-fn submit_refusal(origin: &dyn std::fmt::Display, status: u16, reply: &[u8]) -> String {
+fn submit_refusal(
+    origin: &dyn std::fmt::Display,
+    status: u16,
+    reply: &[u8],
+    retry_after: u64,
+    proof: &str,
+) -> Refusal {
     let codes: &[&str] = match status {
         403 => &[
             "authority",
@@ -202,40 +236,87 @@ fn submit_refusal(origin: &dyn std::fmt::Display, status: u16, reply: &[u8]) -> 
         ],
         409 => &["label-conflict", "stale-generation", "predecessor"],
         422 => &["invalid", "no-owner", "owner-must-be-key", "check-failed"],
-        500 | 503 => {
-            let code = match (status, reply) {
-                (500, br#"["internal"]"#) => "internal",
-                (503, br#"["unavailable"]"#) => "unavailable",
-                (503, br#"["busy"]"#) => "busy",
-                (503, br#"["rate-limited"]"#) => "rate-limited",
-                _ => return format!("{origin}: invalid submit refusal (HTTP {status})"),
+        500 => return Refusal::internal(format!("{origin}: registry submit failed (HTTP 500)")),
+        503 => {
+            let (code, message) = match reply {
+                br#"["rate-limited"]"# => ("rate-limited", "registry rate limit"),
+                br#"["busy"]"# => ("busy", "registry busy"),
+                _ => ("busy", "registry unavailable"),
             };
-            return format!("{origin}: {code} (HTTP {status})");
+            return Refusal::retry(
+                code,
+                format!("{origin}: {message} (HTTP 503); the commit may be uncertain"),
+                retry_after,
+            );
         }
-        _ => return format!("{origin}: unexpected submit HTTP {status}"),
+        429 => {
+            if let Ok((tag, budget, limit)) =
+                serde_json::from_slice::<(String, String, String)>(reply)
+                && tag == "quota"
+                && matches!(
+                    budget.as_str(),
+                    "releases"
+                        | "bytes-day"
+                        | "bytes-total"
+                        | "frame"
+                        | "scopes-subject"
+                        | "scopes-global"
+                )
+                && decimal(&limit).is_some()
+            {
+                return Refusal::refused(
+                    "quota",
+                    format!("{origin}: registry {budget} quota exceeded"),
+                )
+                .field("budget", budget.into())
+                .field("limit", limit.into());
+            }
+            return Refusal::retry(
+                "rate-limited",
+                format!("{origin}: registry rate limit"),
+                retry_after,
+            );
+        }
+        _ => return trust(format!("{origin}: unexpected submit HTTP {status}")),
     };
     if let Ok((code, message)) = serde_json::from_slice::<(String, String)>(reply)
-        && codes.contains(&code.as_str())
+        && let Some(&known) = codes.iter().find(|known| **known == code)
     {
-        return format!("{origin}: {code}: {message:?} (HTTP {status})");
+        let message = redact(&message, proof);
+        return Refusal::refused(known, format!("{origin}: {message} (HTTP {status})"));
     }
     if status == 422
         && let Ok((tag, required, running)) =
             serde_json::from_slice::<(String, String, String)>(reply)
         && tag == "min-hirsel"
+        && let (Some(required), Some(running)) = (
+            hirsel_core_ids::hirsel_version::Core::parse(&required),
+            hirsel_core_ids::hirsel_version::HirselVersion::from_release(Some(&running))
+                .filter(|version| version.as_str() == running),
+        )
     {
-        return format!(
-            "{origin}: min-hirsel: the package needs Hirsel {required:?}, the registry runs {running:?} (HTTP 422)"
+        return Refusal::refused(
+            "min-hirsel",
+            format!(
+                "{origin}: the package needs Hirsel {required}, the registry runs {running} (HTTP 422)"
+            ),
         );
     }
-    format!("{origin}: invalid submit refusal (HTTP {status})")
+    trust(format!("{origin}: invalid submit refusal (HTTP {status})"))
+}
+
+fn redact(text: &str, proof: &str) -> String {
+    text.replace(proof, "[redacted]")
 }
 
 /// A writer refusal names its limit as `["too-large",key,decimal]`. A 413 from a layer in front
 /// of the writer (edge, proxy or HTTP server) carries its own body, which is quoted.
-fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8]) -> String {
+fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8], proof: &str) -> String {
     if let Ok((tag, key, limit)) = serde_json::from_slice::<(String, String, String)>(reply)
         && tag == "too-large"
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'_')
         && !key.is_empty()
         && let Some(limit) = decimal(&limit)
     {
@@ -243,7 +324,13 @@ fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8]) -> Stri
             "{origin}: submission is {size} bytes; {key} limit {limit} exceeded (HTTP 413)"
         );
     }
-    let head = &reply[..reply.len().min(200)];
+    let redacted = redact(&String::from_utf8_lossy(reply), proof);
+    let prefix = &redacted.as_bytes()[..redacted.len().min(200)];
+    let head = if proof.len() > prefix.len() && proof.as_bytes().starts_with(prefix) {
+        b"[redacted]"
+    } else {
+        prefix
+    };
     format!(
         "{origin}: submission is {size} bytes; refused for size before the registry writer (HTTP 413, body {:?})",
         String::from_utf8_lossy(head)
@@ -251,19 +338,22 @@ fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8]) -> Stri
 }
 
 impl Receipt {
-    fn covering_head(&self, client: &Client<'_>) -> Result<Checkpoint, Failure> {
+    pub(super) fn covering_head(&self, client: &Client<'_>) -> AgentResult<Checkpoint> {
         let origin = client.route().origin().to_string();
         let authority = origin.strip_prefix("https://").expect("HTTPS route");
         if self.checkpoint_origin != format!("{authority}/log") {
-            return Err(format!("{origin}: receipt names the wrong checkpoint origin").into());
+            return Err(trust(format!(
+                "{origin}: receipt names the wrong checkpoint origin"
+            )));
         }
-        let head = now()
-            .and_then(|time| client.release_checkpoint(time))
-            .map_err(|error| -> Failure { error })?;
+        let time = now().map_err(Refusal::internal)?;
+        let head = client.release_checkpoint(time).map_err(trust)?;
         if head.size() < self.head_size {
-            return Err(
-                format!("{origin}: registry has not exposed the receipt's covering head").into(),
-            );
+            return Err(Refusal::retry(
+                "busy",
+                format!("{origin}: registry has not exposed the receipt's covering head"),
+                1,
+            ));
         }
         Ok(head)
     }
@@ -274,7 +364,7 @@ impl Receipt {
         id: &Id,
         version: &Version,
         root: Root,
-    ) -> Result<Release, Failure> {
+    ) -> AgentResult<Release> {
         let head = self.covering_head(client)?;
         let release = client
             .release(
@@ -287,7 +377,7 @@ impl Receipt {
                     facts: None,
                 },
             )
-            .map_err(|error| -> Failure { error })?;
+            .map_err(trust)?;
         Ok(release)
     }
 }

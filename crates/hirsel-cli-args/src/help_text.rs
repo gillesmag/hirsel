@@ -284,7 +284,11 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             "config export" => {
                 json!({"type":"finite","contract":"read","required":["FILE","--json"],"wire":"config"})
             }
-            "registry publish" => json!({"type":"finite","contract":"submit"}),
+            "publish" => json!({
+                "type":"finite","contract":"submit",
+                "--dry-run":{"contract":"plan","effect":"none"},
+                "exit_codes":[0,1,2,3,4,5,6,7],
+            }),
             "build" => {
                 json!({"type":"finite","wire":"compiler","--emit recipe":{"type":"finite","v":1,"contract":"execute"}})
             }

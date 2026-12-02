@@ -27,6 +27,10 @@ pub(crate) mod process {
         std::io::stdout().write_all(CHILD_MARK.as_bytes()).unwrap();
         std::io::stdout().flush().unwrap();
         std::io::stderr().write_all(CHILD_MARK.as_bytes()).unwrap();
+        if std::env::var_os("REQUEST_CHILD_NO_STDIN").is_some() {
+            // SAFETY: this isolated request owns its inherited stdin descriptor.
+            unsafe { libc::close(libc::STDIN_FILENO) };
+        }
         crate::request::main(hirsel_compiler_id::IDENTITY, args)
     }
 }

@@ -50,7 +50,11 @@ pub enum RegistryKeygenOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RegistryPublishOption {
+pub enum PublishOption {
+    RegistryDryRun,
+    RegistryYes,
+    PublishNoRecovery,
+    Json,
     PublishWorkspace,
     SignerKey(String),
     SignerAgentKey(String),

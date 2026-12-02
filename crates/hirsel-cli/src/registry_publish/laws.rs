@@ -11,16 +11,33 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::{fs::PermissionsExt, process::CommandExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
+mod agents;
 mod signers;
 
 const ORDER: [&str; 4] = ["base", "left", "right", "root"];
 const SOURCE: &str = "0123456789012345678901234567890123456789";
 const CA: &[u8] = include_bytes!("../../../hirsel-core-rt/testdata/tls/sts-ca.pem");
+
+#[test]
+fn publish_agent_exits_without_stdin_or_a_terminal() {
+    let fixture = Fixture::new();
+    let refusal = |args: &[&str], exit, code| {
+        let output = fixture.run("recipe", args);
+        assert_eq!(output.0, Some(exit), "{output:?}");
+        let report: Value = serde_json::from_str(&output.1).expect("one JSON object on stdout");
+        assert_eq!(report["ok"], false, "{report}");
+        assert_eq!(report["code"], code, "{report}");
+    };
+    refusal(&["publish", "--json", "--generation", "1"], 2, "usage");
+    refusal(&["publish", "--json", "--key"], 2, "usage");
+    refusal(&["registry", "publish", "--json"], 2, "usage");
+}
 
 #[test]
 fn diamond_workspace_retries_the_middle_upload() {
@@ -35,11 +52,11 @@ fn diamond_workspace_retries_the_middle_upload() {
     assert!(
         failed
             .2
-            .contains("committed: fixture.test/base@1, fixture.test/left@1"),
+            .contains(r#"committed: ["fixture.test/base@1","fixture.test/left@1"]"#),
         "{failed:?}"
     );
     assert!(
-        failed.2.contains("unattempted: fixture.test/root@1"),
+        failed.2.contains(r#"unattempted: ["fixture.test/root@1"]"#),
         "{failed:?}"
     );
     let before = peer.state.lock().unwrap().snapshot();
@@ -214,10 +231,10 @@ fn single_publish_and_recipe_publish_use_distinct_commands() {
     assert_eq!(hash.len(), 64, "{recipe:?}");
     assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()), "{recipe:?}");
     assert_eq!(peer.state.lock().unwrap().snapshot().0, ["base"]);
-    let help = fixture.run("recipe", &["help", "registry", "publish", "--json"]);
+    let help = fixture.run("recipe", &["help", "publish", "--json"]);
     assert_eq!(help.0, Some(0), "{help:?}");
     let help: Value = serde_json::from_str(&help.1).unwrap();
-    assert_eq!(help["result"]["name"], "registry publish");
+    assert_eq!(help["result"]["name"], "publish");
     assert!(
         help["result"]["options"]
             .as_array()
@@ -372,6 +389,13 @@ impl Fixture {
     /// Routes the scope to `peer` and binds it to `signing.pem` as owner and `grants`, in
     /// registry.md's grant-set order.
     fn configure_grants(&self, peer: &Peer, mut grants: Vec<Value>) {
+        self.route_to(peer);
+        grants.push(json!(["owner", self.owner]));
+        grants.sort_by_key(|grant| serde_json::to_vec(&grant[1]).unwrap());
+        peer.state.lock().unwrap().rows.push(scope_bind(&grants));
+    }
+
+    fn route_to(&self, peer: &Peer) {
         let conf = self.dir.path().join("config/hirsel");
         fs::create_dir_all(&conf).unwrap();
         fs::write(
@@ -379,9 +403,6 @@ impl Fixture {
             route("fixture.test/*", &peer.authority, true, 42),
         )
         .unwrap();
-        grants.push(json!(["owner", self.owner]));
-        grants.sort_by_key(|grant| serde_json::to_vec(&grant[1]).unwrap());
-        peer.state.lock().unwrap().rows.push(scope_bind(&grants));
     }
 
     fn publish(&self, dir: &str, extra: &[&str]) -> (Option<i32>, String, String) {
@@ -391,7 +412,7 @@ impl Fixture {
         self.publish_as(dir, &args, &[])
     }
 
-    /// `registry publish` with `extra` and only the signer sources `env` adds.
+    /// `publish` with `extra` and only the signer sources `env` adds.
     fn publish_as(
         &self,
         dir: &str,
@@ -400,7 +421,6 @@ impl Fixture {
     ) -> (Option<i32>, String, String) {
         let store = self.dir.path().join("store");
         let mut args = vec![
-            "registry",
             "publish",
             "--source-commit",
             SOURCE,
@@ -428,6 +448,15 @@ impl Fixture {
         let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
         let mut command =
             request_command_at(&std::env::current_exe().unwrap(), &args, &root.join(dir));
+        // SAFETY: setsid is async-signal-safe in the forked child.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         for inherited in [
             "HTTPS_PROXY",
             "https_proxy",
@@ -445,6 +474,7 @@ impl Fixture {
             command.env_remove(inherited);
         }
         command
+            .env("REQUEST_CHILD_NO_STDIN", "1")
             .env("SSL_CERT_FILE", root.join("ca.pem"))
             .env_remove("SSL_CERT_DIR")
             .env("XDG_CONFIG_HOME", root.join("config"))
@@ -470,456 +500,4 @@ impl Fixture {
     }
 }
 
-type Committed = BTreeMap<String, (u64, Root)>;
-
-#[derive(Default)]
-struct State {
-    connections: usize,
-    posts: Vec<String>,
-    /// Each authorized submission's subject, intent bytes and proof.
-    signed: Vec<(Value, Vec<u8>, String)>,
-    /// Each GitHub token request's audience and authorization, and the token minted.
-    tokens: Vec<(String, String, String)>,
-    committed: Committed,
-    intent: BTreeMap<String, Vec<u8>>,
-    rows: Vec<Vec<u8>>,
-    frames: BTreeMap<String, Vec<u8>>,
-    misdirect_hint: bool,
-    fail: bool,
-}
-
-impl State {
-    fn snapshot(&self) -> (Vec<String>, Committed) {
-        (self.posts.clone(), self.committed.clone())
-    }
-
-    /// The scope's generation and grants.
-    fn scope(&self) -> Option<(u64, Vec<Value>)> {
-        let mut state = None;
-        for row in &self.rows {
-            let row: Value = serde_json::from_slice(row).unwrap();
-            match row[0].as_str().unwrap() {
-                "scope-bind" => state = Some((1, row[2].as_array().unwrap().clone())),
-                "release" => {}
-                tag => panic!("unexpected release-log entry {tag}"),
-            }
-        }
-        state
-    }
-
-    /// A GitHub Actions token for the requested audience, claiming registry.md's example job.
-    fn token(&mut self, query: &str, authorization: String) -> (u16, Vec<u8>) {
-        let audience = query
-            .strip_prefix("api-version=2.0&audience=")
-            .map(percent_decoded)
-            .unwrap_or_else(|| panic!("unexpected token request {query}"));
-        let token = jws(&json!({
-            "iss": "https://token.actions.githubusercontent.com",
-            "aud": audience,
-            "repository": "acme/build",
-            "repository_id": "123",
-            "workflow_ref": "acme/build/.github/workflows/publish.yml@refs/tags/release-12",
-            "environment": "release",
-        }));
-        self.tokens.push((audience, authorization, token.clone()));
-        (
-            200,
-            serde_json::to_vec(&json!({"count": 1, "value": token})).unwrap(),
-        )
-    }
-
-    fn post(&mut self, authority: &str, mut body: &[u8]) -> (u16, Vec<u8>) {
-        let metadata = item(&mut body);
-        let parsed: [Value; 5] = serde_json::from_slice(metadata).unwrap();
-        assert_eq!(metadata, serde_json::to_vec(&parsed).unwrap());
-        let [intent, subject, proof, frame_roots, children] = parsed;
-        let signed = serde_json::to_vec(&intent).unwrap();
-        assert_eq!(intent[6][0], "publish-v3");
-        let member = intent[6][1]
-            .as_str()
-            .unwrap()
-            .strip_prefix("fixture.test/")
-            .unwrap()
-            .strip_suffix("@1")
-            .unwrap()
-            .to_owned();
-        let Some((generation, grants)) = self.scope() else {
-            return (403, br#"["authority","no grant"]"#.to_vec());
-        };
-        // registry.md §1's publish row: an owner, or a publisher for every package or this one.
-        let permitted = grants.iter().any(|grant| {
-            grant[1] == subject
-                && (grant[0] == "owner"
-                    || grant[2].is_null()
-                    || grant[2].as_array().unwrap().contains(&json!(member)))
-        });
-        if intent[4] != generation.to_string() || !permitted {
-            return (403, br#"["authority","no grant"]"#.to_vec());
-        }
-        let proof = proof.as_str().unwrap().to_owned();
-        if subject[0] == "ed25519"
-            && let Some(signature) = hirsel_pkg::registry_verify::decode_base64(&proof)
-            && signature.len() == 64
-        {
-            let key =
-                hirsel_pkg::registry_verify::decode_base64(subject[1].as_str().unwrap()).unwrap();
-            UnparsedPublicKey::new(&ED25519, &key)
-                .verify(&signed, &signature)
-                .unwrap();
-        }
-        self.signed
-            .push((subject.clone(), signed.clone(), proof.clone()));
-        let member = member.as_str();
-        let frame = item(&mut body);
-        assert!(
-            body.is_empty(),
-            "logged dependencies should not be uploaded again"
-        );
-        let size = zstd_safe::get_frame_content_size(frame).unwrap().unwrap();
-        let mut expanded = vec![0; size as usize];
-        assert_eq!(
-            zstd_safe::decompress(expanded.as_mut_slice(), frame).unwrap(),
-            size as usize
-        );
-        let (root, library) =
-            hirsel_pkg::package_content::Library::read_frame(frame, Some(frame.len() as u64))
-                .unwrap();
-        assert_eq!(library.encoded.as_ref(), expanded);
-        assert_eq!(root, Root::of(&expanded));
-        let digest = hirsel_core_ids::hex::encode(&root.0);
-        let content = Content::decode_as(&bytes::Bytes::copy_from_slice(&expanded), false).unwrap();
-        assert_eq!(content.id.to_string(), format!("fixture.test/{member}@1"));
-        assert_eq!(content.version.to_string(), "1.2.3");
-        assert_eq!(frame_roots, json!([digest]));
-        assert_eq!(
-            intent,
-            json!([
-                "hirsel-intent-v1",
-                format!("https://{authority}"),
-                "publish",
-                "fixture.test",
-                generation.to_string(),
-                digest,
-                [
-                    "publish-v3",
-                    format!("fixture.test/{member}@1"),
-                    "1.2.3",
-                    "0.4.4",
-                    intent[6][4].as_str().expect("description text"),
-                    SOURCE,
-                    null,
-                    match member {
-                        "base" => json!([]),
-                        "left" | "right" => json!([["base", []]]),
-                        "root" => json!([["left", ["Clock", "Net"]], ["right", []]]),
-                        _ => panic!("unexpected member {member}"),
-                    }
-                ],
-            ])
-        );
-        let description = intent[6][4].clone();
-        let intent = signed;
-        if let Some(prior) = self.intent.insert(member.to_owned(), intent.clone()) {
-            assert_eq!(prior, intent, "retry changed authorized bytes");
-        }
-
-        let direct = match member {
-            "base" => &[][..],
-            "left" | "right" => &["base"][..],
-            "root" => &["left", "right"][..],
-            _ => panic!("unexpected member {member}"),
-        };
-        let closure = if member == "root" {
-            &["base", "left", "right"][..]
-        } else {
-            direct
-        };
-        assert_eq!(content.bindings.len(), direct.len());
-        for dep in direct {
-            let (id, binding) = &content.bindings[*dep];
-            assert_eq!(id.to_string(), format!("fixture.test/{dep}@1"));
-            assert!(
-                matches!(binding, Binding::Floor { tested, minor: 2, patch: 3 }
-                if *tested == self.committed[*dep].1),
-                "{member} -> {dep}"
-            );
-        }
-        let expected = closure
-            .iter()
-            .map(|dep| {
-                let (index, root) = self.committed[*dep];
-                (
-                    root,
-                    json!([
-                        format!("fixture.test/{dep}@1"),
-                        "1.2.3",
-                        hirsel_core_ids::hex::encode(&root.0),
-                        index.to_string()
-                    ]),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        assert_eq!(children, json!(expected.into_values().collect::<Vec<_>>()));
-        self.posts.push(member.to_owned());
-        if member == "right" && self.fail {
-            self.fail = false;
-            return (503, b"[\"unavailable\"]".to_vec());
-        }
-        let index = if let Some((index, prior)) = self.committed.get(member) {
-            assert_eq!(*prior, root);
-            *index
-        } else {
-            let index = self.rows.len() as u64;
-            self.committed.insert(member.to_owned(), (index, root));
-            self.frames.insert(digest.clone(), frame.to_vec());
-            self.rows.push(
-                serde_json::to_vec(&json!([
-                    "release",
-                    content.id.to_string(),
-                    "1.2.3",
-                    "0.4.4",
-                    digest,
-                    description,
-                    SOURCE,
-                    "100",
-                    generation.to_string(),
-                    "aa".repeat(32),
-                    "bb".repeat(32),
-                    frame.len().to_string(),
-                    if subject[0] == "oidc" {
-                        json!([
-                            subject,
-                            hirsel_core_ids::hex::encode(&Sha256::digest(&intent)),
-                            hirsel_core_ids::hex::encode(&Sha256::digest(&proof)),
-                            null
-                        ])
-                    } else {
-                        json!([
-                            subject,
-                            hirsel_core_ids::hex::encode(&Sha256::digest(&intent)),
-                            null,
-                            proof
-                        ])
-                    },
-                ]))
-                .unwrap(),
-            );
-            index
-        };
-        (
-            200,
-            serde_json::to_vec(&json!([
-                format!("{authority}/log"),
-                index.to_string(),
-                (index + 1).to_string(),
-                digest
-            ]))
-            .unwrap(),
-        )
-    }
-
-    fn get(&self, authority: &str, path: &str) -> (u16, Vec<u8>) {
-        if path == "/status/checkpoint" {
-            return (200, note(authority, Log::Status, 0, merkle(&[]), None));
-        }
-        if path == "/versions/fixture.test/base" {
-            let (index, _) = self.committed["base"];
-            let index = index + u64::from(self.misdirect_hint);
-            return (
-                200,
-                serde_json::to_vec(&json!([[
-                    "1.2.3",
-                    "0.4.4",
-                    index.to_string(),
-                    (index + 1).to_string()
-                ]]))
-                .unwrap(),
-            );
-        }
-        if let Some(root) = path
-            .strip_prefix("/c/")
-            .and_then(|p| p.strip_suffix(".zst"))
-        {
-            return (200, self.frames[root].clone());
-        }
-        let count = self.rows.len();
-        if path == "/log/checkpoint" {
-            return (
-                200,
-                note(
-                    authority,
-                    Log::Release,
-                    count as u64,
-                    merkle(&self.rows),
-                    None,
-                ),
-            );
-        }
-        if let Some(size) = path
-            .strip_prefix("/log/heads/")
-            .and_then(|size| size.parse::<usize>().ok())
-            && size <= count
-        {
-            return (
-                200,
-                note(
-                    authority,
-                    Log::Release,
-                    size as u64,
-                    merkle(&self.rows[..size]),
-                    None,
-                ),
-            );
-        }
-        for size in 1..=count {
-            if path == format!("/log/tile/entries/000.p/{size}") {
-                return (200, bundle(&self.rows[..size]));
-            }
-            if path == format!("/log/tile/0/000.p/{size}") {
-                return (
-                    200,
-                    self.rows[..size]
-                        .iter()
-                        .flat_map(|row| merkle(std::slice::from_ref(row)))
-                        .collect(),
-                );
-            }
-        }
-        panic!("unexpected GET {path}");
-    }
-}
-
-fn item<'a>(body: &mut &'a [u8]) -> &'a [u8] {
-    let (length, tail) = body.split_at(4);
-    let (item, tail) = tail.split_at(u32::from_be_bytes(length.try_into().unwrap()) as usize);
-    *body = tail;
-    item
-}
-
-struct Peer {
-    authority: String,
-    state: Arc<Mutex<State>>,
-    stop: Option<mpsc::Sender<()>>,
-    worker: Option<thread::JoinHandle<()>>,
-}
-
-impl Peer {
-    fn start() -> Self {
-        let cert = include_bytes!("../../../hirsel-core-rt/testdata/tls/sts.pem");
-        let key = include_bytes!("../../../hirsel-core-rt/testdata/tls/sts.key.pem");
-        let config = Arc::new(
-            rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![CertificateDer::from_pem_slice(cert).unwrap()],
-                PrivateKeyDer::from_pem_slice(key).unwrap(),
-            )
-            .unwrap(),
-        );
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let authority = format!("localhost:{}", listener.local_addr().unwrap().port());
-        let serve_authority = authority.clone();
-        let state = Arc::new(Mutex::new(State {
-            fail: true,
-            ..State::default()
-        }));
-        let serve_state = state.clone();
-        let (stop, stopped) = mpsc::channel();
-        let worker = thread::spawn(move || {
-            loop {
-                match listener.accept() {
-                    Ok((socket, _)) => {
-                        let mut state = serve_state.lock().unwrap();
-                        state.connections += 1;
-                        serve(socket, &config, &serve_authority, &mut state).unwrap();
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        if stopped.recv_timeout(Duration::from_millis(5))
-                            != Err(mpsc::RecvTimeoutError::Timeout)
-                        {
-                            break;
-                        }
-                    }
-                    Err(error) => panic!("{error}"),
-                }
-            }
-        });
-        Self {
-            authority,
-            state,
-            stop: Some(stop),
-            worker: Some(worker),
-        }
-    }
-}
-
-impl Drop for Peer {
-    fn drop(&mut self) {
-        self.stop.take();
-        let result = self.worker.take().unwrap().join();
-        if !thread::panicking() {
-            result.unwrap();
-        }
-    }
-}
-
-fn serve(
-    socket: TcpStream,
-    config: &Arc<rustls::ServerConfig>,
-    authority: &str,
-    state: &mut State,
-) -> std::io::Result<()> {
-    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-    socket.set_nonblocking(false)?;
-    let connection = rustls::ServerConnection::new(config.clone()).unwrap();
-    let mut stream = BufReader::new(rustls::StreamOwned::new(connection, socket));
-    let mut line = String::new();
-    stream.read_line(&mut line)?;
-    let request = line.clone();
-    let mut size = 0;
-    let mut content_type = String::new();
-    let mut authorization = String::new();
-    loop {
-        line.clear();
-        if stream.read_line(&mut line)? == 0 || line == "\r\n" {
-            break;
-        }
-        let (name, value) = line.split_once(':').unwrap();
-        match name.to_ascii_lowercase().as_str() {
-            "content-length" => size = value.trim().parse().unwrap(),
-            "content-type" => content_type = value.trim().to_owned(),
-            "authorization" => authorization = value.trim().to_owned(),
-            _ => {}
-        }
-    }
-    let (status, response) = if request == "POST /v1/submit HTTP/1.1\r\n" {
-        assert_eq!(content_type, "application/octet-stream");
-        let mut body = vec![0; size];
-        stream.read_exact(&mut body)?;
-        state.post(authority, &body)
-    } else {
-        let path = request
-            .strip_prefix("GET ")
-            .unwrap()
-            .split_once(' ')
-            .unwrap()
-            .0;
-        match path.strip_prefix("/token?") {
-            Some(query) => state.token(query, authorization),
-            None => state.get(authority, path),
-        }
-    };
-    let stream = stream.get_mut();
-    write!(
-        stream,
-        "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        response.len()
-    )?;
-    stream.write_all(&response)?;
-    stream.flush()
-}
+include!("laws/peer.rs");

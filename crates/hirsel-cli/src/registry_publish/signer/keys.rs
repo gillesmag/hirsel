@@ -24,6 +24,11 @@ pub(crate) fn mldsa65_subject(public: &[u8]) -> Value {
 }
 
 impl Key {
+    pub(in crate::registry_publish) fn mldsa65(seed: [u8; 32]) -> Self {
+        let public = hirsel_core_net::mldsa65::public(&seed);
+        Self::MlDsa65 { seed, public }
+    }
+
     pub(crate) fn subject(&self) -> Value {
         match self {
             Self::Ed25519(pair) | Self::OpenSsh(pair) => {
@@ -88,11 +93,7 @@ fn pem(text: &str, label: &str) -> Option<Vec<u8>> {
 fn pkcs8(der: &[u8]) -> Option<Key> {
     // RFC 9881's seed form exactly (tls.md's signing keys).
     if let Some(seed) = hirsel_core_net::mldsa65::seed(der) {
-        let public = hirsel_core_net::mldsa65::public(seed);
-        return Some(Key::MlDsa65 {
-            seed: *seed,
-            public,
-        });
+        return Some(Key::mldsa65(*seed));
     }
     Ed25519KeyPair::from_pkcs8_maybe_unchecked(der)
         .ok()

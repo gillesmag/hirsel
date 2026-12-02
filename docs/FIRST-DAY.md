@@ -68,11 +68,11 @@ Approve only after checking the plan. Review any later held stage before decidin
 
 ## Publish a library
 
-Create a library with `hirsel new mylib --lib`, enter `mylib`, and set a scoped package name in `hirsel.hcfg`. Make the signing key available to your SSH agent.
+Create a library with `hirsel new mylib --lib`, enter `mylib`, and set a scoped package name in `hirsel.hcfg`. For an enrolled scope, make your publisher or owner key available to the CLI.
 
 ```sh
 hirsel test
-hirsel registry publish   # Use an enrolled scope where you hold a publisher or owner grant.
+hirsel publish
 ```
 
-See the [registry CLI reference](spec/cli.md#registry-publication-and-routing) for scope and signing requirements.
+On the first publish to an unclaimed scope, follow the proof instructions if Hirsel asks you to verify control of the scope. See the [registry CLI reference](spec/cli.md#registry-publication-and-routing) for enrollment, recovery and signing details.

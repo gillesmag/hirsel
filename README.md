@@ -89,6 +89,13 @@ In another terminal in `app`, run `hirsel dev token` and paste the token into th
 
 `hirsel new --lib` creates a library. Follow the [first-day guide](docs/FIRST-DAY.md) to add a library, develop a Place and deploy it. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy`, or across a Fleet with `hirsel fleet deploy` ([CLI spec](docs/spec/cli.md)).
 
+### Publish a library
+
+Give the package a scoped name in `hirsel.hcfg`, such as `github.com/acme/json`.
+From the package directory, run `hirsel publish --json`. Use `--dry-run` to print
+the plan before signing. See the [CLI contract](docs/spec/cli.md#agent-contract)
+for scope enrollment, recovery files, and the verified release receipt.
+
 ## What's included
 
 - **[std](core/std/API-INDEX.md)** — files, HTTP, JSON, codecs, crypto, simulation, and property testing.

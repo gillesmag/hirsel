@@ -13,6 +13,7 @@ pub(super) mod ssh;
 
 use super::{Failure, hex};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use hirsel_cli_args::agent_contract::Refusal;
 use hirsel_pkg::registry_verify::{Action, Grant, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -192,6 +193,11 @@ impl Signers {
         match (key, agent_key) {
             (Some(_), Some(_)) => return Err("give --key or --agent-key, not both".into()),
             (Some(path), None) => {
+                if path.trim_start().starts_with("-----BEGIN ") {
+                    return Err(
+                        "--key takes a file path; use HIRSEL_SIGNING_KEY for PEM text".into(),
+                    );
+                }
                 let text = read_file(Path::new(&path))?;
                 signers
                     .environment
@@ -227,7 +233,8 @@ impl Signers {
                 {
                     value.into_encoded_bytes()
                 } else {
-                    read_file(Path::new(&value))?
+                    read_file(Path::new(&value))
+                        .map_err(|_| format!("{var}: cannot read the configured key file"))?
                 };
                 signers
                     .environment
@@ -255,9 +262,7 @@ impl Signers {
                 },
             });
         }
-        signers.store = absolute("XDG_DATA_HOME")
-            .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
-            .map(|data| data.join("hirsel/keys"));
+        signers.store = data_home().map(|data| data.join("hirsel/keys"));
         // An absent or unreachable agent only means it offers no candidate.
         if let Some(socket) = agent_socket()
             && let Ok(keys) = agent::identities(&socket)
@@ -279,6 +284,19 @@ impl Signers {
             }
         }
         Ok(signers)
+    }
+
+    pub(super) fn enrollment_subjects(&self) -> Vec<Value> {
+        self.environment
+            .iter()
+            .chain(&self.local)
+            .filter_map(|candidate| match &candidate.signer {
+                Signer::Key(key) => Some(key.subject()),
+                Signer::Agent(key) => Some(key.subject.clone()),
+                _ => None,
+            })
+            .filter(|subject| matches!(subject[0].as_str(), Some("ed25519" | "sk-ed25519")))
+            .collect()
     }
 
     /// The key-store file for `scope`, read once: mode 0600 and a PEM key.
@@ -339,9 +357,13 @@ impl Signers {
         let digest = Sha256::digest(&bytes).to_vec();
         self.load_scoped(intent.scope)?;
         let mut minted = None;
+        let permits_workload = grants
+            .iter()
+            .any(|grant| grant.subject[0] == "oidc" && grant.permits(action));
         for candidate in self.ordered(intent.scope) {
             if let Signer::GitHub { endpoint, workload } = &mut candidate.signer
                 && workload.is_none()
+                && permits_workload
             {
                 let http = http.ok_or("a GitHub Actions token needs network access")?;
                 let token = endpoint.token(http, &audience)?;
@@ -359,25 +381,22 @@ impl Signers {
                 .iter()
                 .map(|candidate| format!("\n  {}", candidate.describe()))
                 .collect::<String>();
-            return Err(if tried.is_empty() {
-                format!("{}: no signer found", intent.scope).into()
+            let message = if tried.is_empty() {
+                format!("{}: no signer found", intent.scope)
             } else {
                 format!(
                     "{}: no signer holds a grant permitting {}; tried:{tried}",
                     intent.scope, intent.action
                 )
-                .into()
-            });
+            };
+            return Err(Refusal::refused("role", message).into());
         };
         let candidate = &mut *candidates[index];
         let report = format!(
             "{} ({}), {} of {}",
             ssh::fingerprint(&grant.subject),
             candidate.source,
-            match grant.role {
-                Role::Owner => "owner",
-                Role::Publisher { .. } => "publisher",
-            },
+            role_name(&grant.role),
             intent.scope
         );
         let proof = match &mut candidate.signer {
@@ -401,6 +420,36 @@ impl Signers {
             report,
         })
     }
+}
+
+/// A non-key-list genesis is signed by the newly created owner.
+pub(super) fn sign_genesis_owner(
+    key: &keys::Key,
+    intent: &Intent<'_>,
+    path: &Path,
+) -> Result<Signed, Failure> {
+    let subject = key.subject();
+    Ok(Signed {
+        report: format!(
+            "{} ({}), owner of {}",
+            ssh::fingerprint(&subject),
+            path.display(),
+            intent.scope
+        ),
+        subject,
+        proof: BASE64.encode(key.sign(ssh::NAMESPACE, &serde_json::to_vec(&intent.value())?)?),
+    })
+}
+
+pub(super) fn role_name(role: &Role) -> &'static str {
+    match role {
+        Role::Owner => "owner",
+        Role::Publisher { .. } => "publisher",
+    }
+}
+
+pub(super) fn data_home() -> Option<PathBuf> {
+    absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
 }
 
 fn absolute(var: &str) -> Option<PathBuf> {

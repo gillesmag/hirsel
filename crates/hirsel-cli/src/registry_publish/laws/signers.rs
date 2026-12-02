@@ -513,9 +513,9 @@ fn a_gitlab_token_signs_one_intent() {
     );
     assert!(
         published.0 != Some(0)
-            && published.2.contains(
-                "fixture.test/left@1: fixture.test: no signer holds a grant permitting publish"
-            ),
+            && published
+                .2
+                .contains("no signer holds a grant permitting publish"),
         "{published:?}"
     );
     {

@@ -1421,7 +1421,7 @@ packages between a Git revision and the working tree (section 12).
 | `hirsel vendor import [DIR] --archive FILE --package-store STORE` | verifies a closure archive against `hirsel.lock` and installs it as a new package store (section 7) |
 | `hirsel pack [DIR] --output FILE` | makes the checked offline archive of the member at DIR (section 6) |
 | `hirsel prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N` | verifies and copies the archive for guest compilation (section 7) |
-| `hirsel publish [--workspace]`<!-- doc-ref: planned --> | see [registry publication](registry.md#5-client-selection-and-transport) |
+| `hirsel publish [DIR] [--workspace]` | see [registry publication](registry.md#5-client-selection-and-transport) |
 | `hirsel inspect DIR\|ARCHIVE.hpkg\|DEPENDENCY` | prints the selected package's public interface by default |
 | `hirsel new NAME` | writes `NAME/hirsel.hcfg`, its sources, its tests and its first lock |
 | `hirsel add SOURCE` | binds one dependency in a manifest and updates the lock |
@@ -1432,7 +1432,7 @@ packages between a Git revision and the working tree (section 12).
 Inspect a dependency by its alias from the package that declares it.
 An archive supplies its head package and verified dependency closure.
 
-`--locked`, `--offline`, `--frozen` and `--package-store DIR` apply to `check`, `build`, `publish`, `run`,
+`--locked`, `--offline`, `--frozen` and `--package-store DIR` apply to `check`, `build`, `run`,
 `test`, `inspect`, `replay`, `sdk`, `lock`, `fetch`, `pack` and `audit`, when the command is given a
 package directory. Section 8 defines lock checking and input-mode refusals.
 Executable recipes follow [Launch](launch.md#release-recipe-and-host-assembly).

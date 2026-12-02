@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[derive(Clone)]
 pub struct PackageStore {
     path: PathBuf,
+    read_only_cache: Option<PathBuf>,
     frame_workers: Option<usize>,
     pub transport: Transport,
     routes: Arc<OnceLock<Result<Routes, String>>>,
@@ -48,6 +49,7 @@ impl PackageStore {
                 .join("packages"),
         };
         Ok(Self {
+            read_only_cache: None,
             frame_workers: None,
             transport,
             routes: Arc::new(OnceLock::new()),
@@ -55,6 +57,13 @@ impl PackageStore {
             path,
             session: crate::package_git::Session::default(),
         })
+    }
+
+    /// Keep a command's writes in a scratch store while retaining its normal
+    /// package cache and prior authenticated registry checkpoints for reads.
+    pub fn with_temporary_cache(mut self, scratch: PathBuf) -> Self {
+        self.read_only_cache = Some(std::mem::replace(&mut self.path, scratch));
+        self
     }
 
     pub fn read(&self, root: Root) -> io::Result<Entry> {
@@ -66,6 +75,18 @@ impl PackageStore {
     /// Independent captures may finish out of order. The resolver consumes their results
     /// in graph order, including I/O and validation errors.
     pub fn read_batch(&self, roots: &[Root]) -> BTreeMap<Root, io::Result<Entry>> {
+        let mut entries = self.read_batch_at(&self.path, roots);
+        if let Some(cache) = &self.read_only_cache {
+            let missing: Vec<_> = entries
+                .iter()
+                .filter_map(|(root, entry)| matches!(entry, Ok(Entry::Missing)).then_some(*root))
+                .collect();
+            entries.extend(self.read_batch_at(cache, &missing));
+        }
+        entries
+    }
+
+    fn read_batch_at(&self, path: &Path, roots: &[Root]) -> BTreeMap<Root, io::Result<Entry>> {
         let workers = if roots.len() < 4 {
             1
         } else {
@@ -73,12 +94,12 @@ impl PackageStore {
         };
         let chunk = roots.len().div_ceil(workers).max(4);
         if roots.len() <= chunk {
-            return read_entries(&self.path, roots);
+            return read_entries(path, roots);
         }
         std::thread::scope(|scope| {
             let workers: Vec<_> = roots
                 .chunks(chunk)
-                .map(|roots| scope.spawn(|| read_entries(&self.path, roots)))
+                .map(|roots| scope.spawn(|| read_entries(path, roots)))
                 .collect();
             workers
                 .into_iter()
@@ -131,7 +152,16 @@ impl PackageStore {
         let Some(source @ SourceLocation::Git(_)) = source else {
             return Ok(true);
         };
-        match fs::read(self.path.join(commit_path(&source.to_string()))) {
+        let relative = commit_path(&source.to_string());
+        let record = fs::read(self.path.join(&relative)).or_else(|error| {
+            if let Some(cache) = &self.read_only_cache
+                && error.kind() == io::ErrorKind::NotFound
+            {
+                return fs::read(cache.join(relative));
+            }
+            Err(error)
+        });
+        match record {
             Ok(bytes) => Ok(bytes == root.0),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
@@ -227,12 +257,10 @@ impl PackageStore {
     ) -> Result<crate::registry_fetch::Client<'a>, String> {
         let routes = self.routes()?;
         let route = select(routes)?;
-        Ok(crate::registry_fetch::Client::new(
-            routes,
-            route,
-            &self.transport,
-            &self.path,
-        ))
+        Ok(
+            crate::registry_fetch::Client::new(routes, route, &self.transport, &self.path)
+                .with_read_only_cache(self.read_only_cache.as_deref()),
+        )
     }
 
     /// This store and its clones belong to one resolver request. Frame workers

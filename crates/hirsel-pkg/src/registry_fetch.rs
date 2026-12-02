@@ -28,6 +28,7 @@ pub struct Client<'a> {
     route: &'a Route,
     transport: &'a Transport,
     cache: &'a Path,
+    read_only_cache: Option<&'a Path>,
 }
 
 pub fn now() -> Result<u64> {
@@ -50,7 +51,13 @@ impl<'a> Client<'a> {
             route,
             transport,
             cache,
+            read_only_cache: None,
         }
+    }
+
+    pub(crate) fn with_read_only_cache(mut self, cache: Option<&'a Path>) -> Self {
+        self.read_only_cache = cache;
+        self
     }
 
     pub fn route(&self) -> &Route {
@@ -483,16 +490,15 @@ impl<'a> Client<'a> {
 
     fn log(&self, log: Log) -> LogCache<'_> {
         let origin = Sha256::digest(self.route.origin().to_string());
-        let directory = self
-            .cache
-            .join("registry")
+        let path = PathBuf::from("registry")
             .join(hex(&origin))
             .join(log.prefix())
             .join(hex(&self.route.trust_digest()));
         LogCache {
             client: self,
             log,
-            directory,
+            directory: self.cache.join(&path),
+            read_only_directory: self.read_only_cache.map(|cache| cache.join(path)),
         }
     }
 
@@ -576,6 +582,7 @@ struct LogCache<'a> {
     client: &'a Client<'a>,
     log: Log,
     directory: PathBuf,
+    read_only_directory: Option<PathBuf>,
 }
 
 impl LogCache<'_> {
@@ -595,8 +602,15 @@ impl LogCache<'_> {
     }
 
     fn saved(&self) -> Result<Option<(Checkpoint, Vec<u8>)>> {
-        let path = self.directory.join("verified");
-        let Some(payload) = read_optional(&path, u64::MAX)? else {
+        let mut path = self.directory.join("verified");
+        let mut payload = read_optional(&path, u64::MAX)?;
+        if payload.is_none()
+            && let Some(cache) = &self.read_only_directory
+        {
+            path = cache.join("verified");
+            payload = read_optional(&path, u64::MAX)?;
+        }
+        let Some(payload) = payload else {
             return Ok(None);
         };
         let invalid = || format!("{}: invalid verified registry state", path.display());
@@ -686,7 +700,14 @@ impl LogCache<'_> {
     }
 
     fn cached(&self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
-        read_checked(&self.directory.join("objects").join(path), limit)
+        let relative = Path::new("objects").join(path);
+        if let Some(bytes) = read_checked(&self.directory.join(&relative), limit)? {
+            return Ok(Some(bytes));
+        }
+        match &self.read_only_directory {
+            Some(cache) => read_checked(&cache.join(relative), limit),
+            None => Ok(None),
+        }
     }
 
     fn store_object(&self, path: &str, bytes: &[u8]) -> io::Result<()> {

@@ -23,6 +23,9 @@ flags! {
     Approve ["--approve"] "FILE" => "Write an approval for the saved plan to a new file and submit it.";
     DecisionFile ["--decision"] "FILE|-" => "Read a host_v1.Decision document from a file or standard input.";
     Context ["--context"] "NAME|/FILE" => "Select a trusted workstation context or absolute job pin file.";
+    RegistryDryRun ["--dry-run"] => "Check and plan the registry operation without signing or publishing.";
+    RegistryYes ["--yes"] => "Allow an operation that leaves one owner or removes the signing owner.";
+    PublishNoRecovery ["--no-recovery"] => "Leave out the recovery owner at enrollment.";
     PublishWorkspace ["--workspace"] => "Publish all workspace members, dependency-first.";
     SignerKey ["--key"] "PATH" => "Sign with this key alone: a Hirsel key-store PKCS#8 file or an OpenSSH private key file.";
     SignerAgentKey ["--agent-key"] "FINGERPRINT" => "Sign with this ssh-agent key alone, named by its SHA256: fingerprint.";

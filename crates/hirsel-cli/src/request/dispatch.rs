@@ -1,6 +1,6 @@
 use super::output::admit_target;
 use super::*;
-use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption};
+use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption, agent_contract};
 #[path = "compute.rs"]
 mod compute;
 #[path = "workspace.rs"]
@@ -142,6 +142,10 @@ pub(super) fn run(
                     json,
                 )));
             }
+            if agent_contract::is_command(name) {
+                let error = agent_contract::Refusal::usage(error.into_detail());
+                return conclude(Outcome::Exit(agent_contract::render(json, Err(error))));
+            }
             if matches!(name, "version" | "upgrade") {
                 return conclude(Outcome::Exit(crate::operator_cli::upgrade::invalid_parse(
                     name, &args, error, json,
@@ -185,6 +189,16 @@ pub(super) fn run(
     };
     let invocation = match action {
         hirsel_cli_args::Action::Help(help) => {
+            if json
+                && let Some(command) = help
+                && agent_contract::is_command(command.name)
+            {
+                let guide = serde_json::json!({"ok":true,"verb":command.name,"help":hirsel_cli_args::describe(command),"warnings":[]});
+                return conclude(Outcome::Exit(agent_contract::render(
+                    true,
+                    Ok((guide, Vec::new())),
+                )));
+            }
             return conclude(Outcome::Exit(operator_cli::finite::schema_help(help, json)));
         }
         hirsel_cli_args::Action::Version => {
@@ -242,12 +256,12 @@ pub(super) fn run(
         Invocation::RegistryKeygen(request) => {
             conclude(Outcome::Exit(crate::registry_publish::keygen::run(request)))
         }
-        Invocation::RegistryPublish(request) => {
-            crate::registry_publish::run(request, |resolution, id, libraries| {
-                check_registry_member(compiler, resolution, id, libraries)
-            })?;
-            conclude(Outcome::Exit(0))
-        }
+        Invocation::Publish(request) => conclude(Outcome::Exit(agent_contract::render(
+            json,
+            crate::registry_publish::run(request, |resolution, id, libraries, scratch| {
+                check_registry_member(compiler, resolution, id, libraries, scratch)
+            }),
+        ))),
         Invocation::Add(request) => {
             conclude(Outcome::Exit(crate::package_add::run(compiler, request)?))
         }
@@ -605,48 +619,75 @@ fn check_registry_member(
     resolution: &hirsel_pkg::package_resolve::Resolution,
     id: &hirsel_pkg::package_content::Id,
     libraries: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+    scratch: Option<&Path>,
+) -> agent_contract::Result<()> {
+    use agent_contract::Refusal;
     let manifest = &resolution.workspace.members[id].manifest_path;
+    let refused = || {
+        Refusal::refused(
+            "check-failed",
+            format!("publish: {} does not check", manifest.display()),
+        )
+    };
     let check = hirsel_cli_args::COMMANDS
         .iter()
         .find(|spec| spec.name == "check")
         .unwrap();
+    let mut options = Vec::new();
+    if let Some(path) = libraries {
+        options.push(Opt::Libraries(path.to_owned()));
+    }
+    if let Some(path) = scratch {
+        options.push(Opt::Store(
+            path.join("compiler").to_string_lossy().into_owned(),
+        ));
+    }
     let invocation = Request {
         command: check,
         positional: Some(manifest.parent().unwrap().to_string_lossy().into_owned()),
-        options: libraries
-            .map(|path| Opt::Libraries(path.to_owned()))
-            .into_iter()
-            .collect(),
+        options,
         arguments: Vec::new(),
         typed: Vec::new(),
     };
-    let app = resolution.package_dir(
-        id,
-        true,
-        hirsel_core_driver::installation::installed_packages,
-    )?;
-    match run_compiler_request(
-        compiler,
-        invocation,
-        check.name,
-        OutputKind::Executable,
-        false,
-        None,
-        None,
-        PackageInput::Captured(app),
-        None,
-        None,
-        None,
-        None,
-    ) {
-        Ok(Outcome::Exit(0)) => Ok(()),
-        other => {
-            if let Err(error) = other {
+    let app = resolution
+        .package_dir(
+            id,
+            true,
+            hirsel_core_driver::installation::installed_packages,
+        )
+        .map_err(|error| Refusal::refused("check-failed", error))?;
+    let (checked, printed) = hirsel_guard::output::capture(|| {
+        match run_compiler_request(
+            compiler,
+            invocation,
+            check.name,
+            OutputKind::Executable,
+            false,
+            None,
+            None,
+            PackageInput::Captured(app),
+            None,
+            None,
+            None,
+            None,
+        ) {
+            Ok(outcome) => Ok(outcome),
+            Err(error) => {
                 report_request_error(error.as_ref());
+                Err(refused())
             }
-            Err(format!("registry publish: {} does not check", manifest.display()).into())
         }
+    });
+    for bytes in [&printed.err, &printed.out] {
+        eprint!("{}", String::from_utf8_lossy(bytes));
+    }
+    match checked {
+        Ok(Ok(Outcome::Exit(0))) => Ok(()),
+        Ok(Err(refusal)) => Err(refusal),
+        Ok(Ok(_)) => Err(refused()),
+        Err(_) => Err(Refusal::internal(
+            "the publish check terminated unexpectedly",
+        )),
     }
 }
 
