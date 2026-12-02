@@ -1234,7 +1234,7 @@ fn link_objects(
         let private_variants = objects.iter().map(|o| o.private_variants).sum();
         // A slab program has no detached debug file (CS-1).
         let mut binary = NativeImage::new(Arc::new(script), Vec::new(), private_variants);
-        binary.publish(&store, link_key)?;
+        slots::keep(options.link_slots(), link_key, &mut binary)?;
         (binary, true)
     } else {
         let _phase = crate::meter::trace::span("executable link");
