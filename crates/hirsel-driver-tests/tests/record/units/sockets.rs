@@ -49,9 +49,9 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 /// `Listen 127.0.0.0/8 0-65535` and `Connect 127.0.0.0/8 1-65535`.
 /// - A socket's snapshot is tag 2: direction (ACCEPT 1), the peer as the
 ///   ACCEPT delivered it (19 bytes: family 0 for IPv4, `hi` 0 and `lo`
-///   127.0.0.1 as `u64`s, the port), TLS 0 and state 0 (no receive on it
-///   yet). An item or entry holding one is 8 plain bytes (the zeroed word)
-///   and one handle part.
+///   127.0.0.1 as `u64`s, the port), the bound local port from LISTEN,
+///   TLS 0 and state 0 (no receive on it yet). An item or entry holding one
+///   is 8 plain bytes (the zeroed word) and one handle part.
 /// - After g GRANT frames the root's LISTEN makes g+1, its CONNECT g+2 and
 ///   its ACCEPT g+3. The first connection takes g+4 and g+5; the socket it
 ///   refuses comes back as g+3, so the root's stream names it without a
@@ -101,16 +101,6 @@ fn rl9_accepted_socket_crosses() {
         }
         found
     };
-    let socket = |peer: &[u8], ordinal: u8| -> Vec<u8> {
-        [
-            vec![8],
-            vec![0; 8],
-            vec![1, 1, 2, ordinal, 1],
-            peer.to_vec(),
-            vec![0, 0],
-        ]
-        .concat()
-    };
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let path = rl9_record_net(
@@ -128,9 +118,24 @@ fn rl9_accepted_socket_crosses() {
             .iter()
             .filter(|f| matches!(f, Frame::Grant { .. }))
             .count() as u8;
+        let listens = outs(root, op::LISTEN);
+        assert_eq!(listens.len(), 1, "{backend:?}: one listen");
+        let local = &listens[0].1.payload[17..19];
+        assert_ne!(local, [0, 0], "{backend:?}: assigned local port");
         let accepts = outs(root, op::ACCEPT);
         assert_eq!(accepts.len(), 1, "{backend:?}: one accept");
-        let peer = accepts[0].1.payload.clone();
+        let peer = &accepts[0].1.payload;
+        let socket = |ordinal: u8| {
+            [
+                &[8][..],
+                &[0; 8],
+                &[1, 1, 2, ordinal, 1],
+                peer.as_slice(),
+                local,
+                &[0, 0],
+            ]
+            .concat()
+        };
         let mut loopback = vec![0];
         loopback.extend_from_slice(&0u64.to_le_bytes());
         loopback.extend_from_slice(&0x7f00_0001u64.to_le_bytes());
@@ -139,7 +144,7 @@ fn rl9_accepted_socket_crosses() {
             loopback[..],
             "{backend:?}: the peer is 127.0.0.1"
         );
-        let canonical = Value::decode(&socket(&peer, 0)).unwrap().canonical();
+        let canonical = Value::decode(&socket(0)).unwrap().canonical();
         let sends: Vec<_> = root
             .iter()
             .filter_map(|f| match f {
@@ -175,7 +180,7 @@ fn rl9_accepted_socket_crosses() {
         assert_eq!(
             takes,
             [
-                [vec![0, g + 6], socket(&peer, g + 8)].concat(),
+                [vec![0, g + 6], socket(g + 8)].concat(),
                 [vec![4, g + 9, 0, 8, 2], vec![0; 7], vec![0, 0, 0]].concat(),
             ],
             "{backend:?}: the item take names g+8; the end take keeps no survivor"
@@ -183,7 +188,7 @@ fn rl9_accepted_socket_crosses() {
         let entry = streams[1].0.as_ref().expect("a helper entry");
         assert_eq!(
             entry.body().value.bytes(),
-            socket(&peer, 1).as_slice(),
+            socket(1).as_slice(),
             "{backend:?}: entry"
         );
         let reads: Vec<_> = outs(&streams[1].1, op::RECV_BOUNDED)

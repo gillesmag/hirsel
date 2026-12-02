@@ -423,8 +423,12 @@ fn snapshot(c: &mut Cursor<'_>, kind: u8) -> Result<bool, Corrupt> {
             return Ok(true);
         }
         2 => {
-            tag(c, 1)?;
+            let accepted = tag(c, 1)? == 1;
             address(c)?;
+            let local = u16::from_le_bytes(c.fixed()?);
+            if !accepted && local != 0 {
+                return Err(Corrupt);
+            }
             if tag(c, 1)? == 1 {
                 super::tls_connect_payload(c.bytes()?)?;
             }
