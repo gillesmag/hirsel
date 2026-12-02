@@ -21,7 +21,15 @@ class MemoryReport(unittest.TestCase):
                             str(ROOT / 'crates/hirsel-core-rt/testdata/memory_report.c'), str(archive),
                             '-lgcc_s', '-lpthread', '-ldl', '-lm', '-lrt', '-lutil', '-o', str(binary)], check=True)
             run = subprocess.run([binary], capture_output=True, check=True)
+            refused = subprocess.run([binary, 'below-startup'], capture_output=True, check=True)
             self.assertEqual(run.stderr, b'')
+            self.assertEqual(refused.stderr, b"not started: the root limit is below main's startup charge of 288 bytes\n")
+            refused_report = json.loads(refused.stdout)
+            self.assertEqual([refused_report[x] for x in [
+                'peak_root_reserved_bytes', 'peak_charged_bytes', 'charged_bytes',
+                'retained_bytes', 'slack_bytes',
+            ]], [0, 0, 0, 0, 0])
+            self.assertEqual([p['name'] for p in refused_report['phases']], ['run_start', 'run_end'])
             report = json.loads(run.stdout)
             self.assertEqual(report['metric_version'], 2)
             self.assertEqual(report['peak_root_reserved_bytes'], 296)
@@ -66,7 +74,7 @@ pub fn caught() -> Result[(), Exit] {
             for engine in ['llvm', 'cranelift']:
                 for entry, limit, expected, peak in [
                     ('main', 4096, 0, 288), ('code', 4096, 7, 288),
-                    ('main', 0, 103, 0), ('caught', 4096, 0, 320),
+                    ('main', 0, 2, 0), ('caught', 4096, 0, 320),
                 ]:
                     outcomes = []
                     for observed in [False, True]:
@@ -82,6 +90,18 @@ pub fn caught() -> Result[(), Exit] {
                         if observed:
                             args += ['--logical-charge-report', str(report_path)]
                         build = subprocess.run(args, capture_output=True, text=True)
+                        if limit == 0:
+                            self.assertEqual(build.returncode, expected, build.stdout + build.stderr)
+                            self.assertEqual(build.stderr, '')
+                            response = json.loads(build.stdout)
+                            self.assertEqual(response['outcome'], {'effect': 'none', 'kind': 'Invalid'})
+                            self.assertEqual(response['error']['code'], 'InvalidInput')
+                            self.assertEqual(response['error']['detail'],
+                                             'build.root_limit: 0 is outside 288 through 18446744073709551615')
+                            self.assertFalse(binary.exists())
+                            self.assertFalse(report_path.exists())
+                            outcomes.append(response)
+                            continue
                         self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
                         run = subprocess.run([binary], capture_output=True)
                         self.assertEqual(run.returncode, expected, run.stderr)

@@ -81,7 +81,6 @@ pub(super) fn build(
         None if sdk => return Err("sdk ts requires --output DIR".into()),
         None => "program.wasm".into(),
     };
-    let kit = kit(&installed()?)?;
     let dir = Path::new(directory.as_deref().unwrap_or("."));
     let workspace = Workspace::discover(dir)?;
     if roots.is_empty()
@@ -109,6 +108,7 @@ pub(super) fn build(
         .map(|written| definition_path::resolve(written, &request))
         .collect::<std::io::Result<Vec<_>>>()?;
     let state = resolve_state(state, &request)?;
+    let kit = kit(&installed()?)?;
     if let Some((lock, workspace)) = pending_lock {
         lock.commit(&workspace)?;
     }

@@ -53,8 +53,7 @@ fn slice3_rejects_retired_commands_and_declares_their_replacements() {
         }
     }
     for args in [
-        &["publish", "--help"][..],
-        &["dry-run", "--help"],
+        &["dry-run", "--help"][..],
         &["primer"],
         &["tapes", "check", "--help"],
         &[
@@ -74,6 +73,7 @@ fn slice3_rejects_retired_commands_and_declares_their_replacements() {
     ] {
         assert!(parse(args).is_err(), "accepted retired form {args:?}");
     }
+    assert!(parse(&["publish", "--help"]).is_ok());
     for args in [
         &["build", ".", "--emit", "recipe", "--code-store", "code"][..],
         &["store", "rehearse", "state", "--release", "program"],

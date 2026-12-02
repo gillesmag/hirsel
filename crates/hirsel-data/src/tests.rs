@@ -85,21 +85,20 @@ fn checked_data_laws() {
 }
 
 #[test]
-fn proposal_host_and_guest_values_and_error_spans_agree() {
+fn host_and_guest_structure_preserve_values_and_error_spans() {
     let grants = include_str!("../../hirsel-config-schema/schemas/grants.hirsel");
     let package = include_str!("../../hirsel-config-schema/schemas/pkg_v1.hirsel");
     let host = include_str!("../../hirsel-config-schema/schemas/host_v1.hirsel");
     let package = format!("{package}\n{grants}");
     let policy = include_str!("../../../core/programs/runner/edge-policy-schema.hirsel");
-    let host = format!("{host}\n{policy}\n{grants}");
+    let settings = include_str!("../../../core/programs/platform/host-settings.hirsel");
+    let host = format!("{host}\n{settings}\n{policy}\n{grants}");
+    let user = include_str!("../../hirsel-config-schema/schemas/user_v1.hirsel");
+    let user = format!("{user}\n{grants}");
     let schemas = [
         ("pkg_v1", "Package", package.as_str()),
         ("pkg_v1", "Workspace", package.as_str()),
-        (
-            "user_v1",
-            "Config",
-            include_str!("../../hirsel-config-schema/schemas/user_v1.hirsel"),
-        ),
+        ("user_v1", "Config", user.as_str()),
         ("host_v1", "Group", host.as_str()),
         (
             "orders_v1",
@@ -108,6 +107,10 @@ fn proposal_host_and_guest_values_and_error_spans_agree() {
         ),
     ]
     .map(|(module, root, source)| Descriptor::lower(module, source, root).unwrap());
+    assert!(
+        schemas[0].hooked().is_some(),
+        "Package declares a validation hook"
+    );
     let docs: [&[u8]; 5] = [
         include_bytes!("../../hirsel-config-schema/fixtures/app/hirsel.hcfg"),
         include_bytes!("../../hirsel-config-schema/fixtures/hirsel.hcfg"),
@@ -118,13 +121,23 @@ fn proposal_host_and_guest_values_and_error_spans_agree() {
     for (i, doc) in docs.into_iter().enumerate() {
         for (j, schema) in schemas.iter().enumerate() {
             let limits = Limits::default();
-            let host = decode(doc, &[schema], limits).map(|d| d.value);
+            let host = structure(doc, &[schema], limits).map(|d| d.value);
             let guest =
                 read::guest_with_budget(doc, schema, limits, &mut |_| Ok(()), |value, _| {
                     value.projection()
                 });
             assert_eq!(guest, host, "document {i}, schema {j}");
             assert_eq!(host.is_ok(), i == j);
+            let admitted = decode(doc, &[schema], limits).map(|d| d.value);
+            if i == j && schema.hooked().is_some() {
+                let report = admitted.unwrap_err();
+                assert_eq!(report.outcome, Outcome::Invalid);
+                assert_eq!(report.issues.len(), 1);
+                assert_eq!(report.issues[0].code, "data.structure");
+                assert!(report.issues[0].message.contains("carries no rule image"));
+            } else {
+                assert_eq!(admitted, host, "document {i}, schema {j}");
+            }
         }
     }
 }

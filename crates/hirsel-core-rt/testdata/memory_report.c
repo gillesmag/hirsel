@@ -23,9 +23,11 @@ static uint8_t entry(HirselCoreContext *ctx, const HirselCoreProcessConfig *cfg,
 static void diagnostic(void *state, const uint8_t *data, size_t len) {
     (void)state; fwrite(data, 1, len, stderr);
 }
-int main(void) {
-    HirselCoreProcessConfig cfg = {.root_limit=4096, .diagnostic=diagnostic};
-    assert(hirsel_core_run(&cfg, entry)==0);
+int main(int argc, char **argv) {
+    bool below_startup = argc == 2 && strcmp(argv[1], "below-startup") == 0;
+    assert(argc == 1 || below_startup);
+    HirselCoreProcessConfig cfg = {.root_limit=below_startup ? 0 : 4096, .diagnostic=diagnostic};
+    assert(hirsel_core_run(&cfg, entry)==(below_startup ? 103 : 0));
     size_t len;
     const uint8_t *report = hirsel_core_memory_report(&len);
     assert(fwrite(report,1,len,stdout)==len);
