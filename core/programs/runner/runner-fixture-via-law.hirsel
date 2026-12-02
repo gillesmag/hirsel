@@ -125,3 +125,139 @@ fn fixture_via_unrecovered(clock: Clock, random: Random, tasks: Tasks, net: Net,
     let _ = fixture.end(take f, 5000u64)
     Ok(())
 }
+
+// An available row stores twice the number of items left. Its low bit marks a live lease.
+type QueueOp: codec + send = Load(u64, u64) | Claim(u64) | Complete(u64, u64)
+
+type QueueReply: codec + key + send = Done | Work(u64) | Idle
+
+fn queue_call(mut tx: store.Tx, h: Hd, p: Scope, take op: QueueOp) -> Result[QueueReply, u32] {
+    if p.who != subject_caller(2u8) {
+        return Error(2u32)
+    }
+    match op {
+        Load(k, count) => {
+            store.put(mut tx, h.t, k, count * 2u64) ?=> |_e| 1u32
+            Ok(Done)
+        },
+        Claim(k) => {
+            let Some(state) = store.fetch(tx, h.t, k) ?=> |_e| 1u32 else {
+                return Ok(Idle)
+            }
+            if state == 0u64 {
+                return Ok(Idle)
+            }
+            if state % 2u64 != 0u64 {
+                return Error(3u32)
+            }
+            store.put(mut tx, h.t, k, state + 1u64) ?=> |_e| 1u32
+            Ok(Work(state / 2u64))
+        },
+        Complete(k, lease) => {
+            let state = store.fetch(tx, h.t, k) ?=> |_e| 1u32
+            if lease == 0u64 || state != Some(lease * 2u64 + 1u64) {
+                return Error(3u32)
+            }
+            store.put(mut tx, h.t, k, (lease - 1u64) * 2u64) ?=> |_e| 1u32
+            Ok(Done)
+        },
+    }
+}
+
+type QueueBody = StaticFn[fn(mut store.Tx, Hd, Scope, take QueueOp) -> Result[QueueReply, u32]]
+
+fn queue_run() -> fn(mut store.Tx, Hd, runner.Caller, take QueueOp, QueueBody) -> Result[QueueReply,
+    u32] {
+    scope_adapter
+}
+
+fn queue_place(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.with_reply_max(mut r, 40960u64, scoped fn(mut reg: Calls) -> Result[(),
+        runner.RegisterError] {
+        runner.transact_via_unrecovered(mut reg, code.describe(queue_call), code.describe(
+            queue_call), scope_adapter, 4194304u64, runner.DEFAULT_STEPS)
+    })
+}
+
+fn queue_expect(mut c: client.Client, e: client.Callee[QueueOp, Result[QueueReply, u32]],
+    take op: QueueOp, expected: QueueReply) waits {
+    let why = match client.call(mut c, e, clone(op), 2000u32) {
+        Ok(client.Replied(answer: Returned(Ok(got)), ..)) if got == expected => return,
+        Ok(client.Replied(answer: Returned(Error(code)), ..)) => "body refusal \(code)",
+        Ok(client.Replied(answer: Refused(_), ..)) => "Runner refused the call",
+        Error(LocallyUnknown) => "LocallyUnknown after send",
+        Error(Deadline(_)) => "deadline expired",
+        _ => "unexpected reply or client error",
+    }
+    match op {
+        Load(k, count) => fail("Load(\(k), \(count)): \(why)"),
+        Claim(k) => match expected {
+            Idle => fail("Idle Claim(\(k)): \(why)"),
+            Work(lease) => fail("Work Claim(\(k), \(lease)): \(why)"),
+            _ => fail("unexpected Claim oracle"),
+        },
+        Complete(k, lease) => fail("Complete(\(k), \(lease)): \(why)"),
+    }
+}
+
+/// bug: A Directory session stops receiving Outcomes when a Claim immediately follows Complete.
+/// oracle: Each lease counts down once, Complete acknowledges that lease and the first Claim after the last Complete returns Idle within its deadline.
+@test
+fn directory_claim_complete_rounds(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    net: Net, trace_sink: Telemetry) -> Result[(), ()] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let mut config = managed_settings(dir, clock, random, tasks, net, std.net.localhost(0u16),
+        runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), trace_sink)
+    config.sizes.group_commits = None
+    config.sizes.group_bytes = None
+    config.place = code.describe(queue_place)
+    config.wire = Some(runner.wire(code.describe(one_byte_caller), 4096u64, 65536u64))
+    let (running, stop, phases, status) = start_managed(tasks, take config, false)
+    loop {
+        match channel.receive(phases) {
+            Ok(Ready) => break,
+            Ok(Starting(_)) => (),
+            _ => fail("queue round: Directory failed to open"),
+        }
+    }
+    let wanted = result.unwrap(client.entry_keys(code.describe(queue_place)))
+    let mut c = result.unwrap(client.client_at(tasks, client.worker_cost(SocketWithProvider), net,
+        clock, random, wanted, std.wsock.defaults(std.http_origin.native_origin()), managed_address(
+        latest.read(status)), b"127.0.0.1", Provider(fn() -> Option[Bytes] {
+        Some(b"\x02")
+    }), None, 5000u64))
+    let e = client.unrecovered_via_entry(code.describe(queue_call), queue_run())
+    for batch in 0u64 .. 3u64 {
+        let count = match batch {
+            0u64 => 5u64,
+            1u64 => 8u64,
+            _ => 32u64
+        }
+        if batch == 2u64 {
+            for i in 0u64 .. count {
+                queue_expect(mut c, e, Load(i, 1u64), Done)
+            }
+        } else {
+            queue_expect(mut c, e, Load(0u64, count), Done)
+        }
+        for i in 0u64 .. count {
+            let (k, lease) = if batch == 2u64 {
+                (i, 1u64)
+            } else {
+                (0u64, count - i)
+            }
+            queue_expect(mut c, e, Claim(k), Work(lease))
+            queue_expect(mut c, e, Complete(k, lease), Done)
+            if batch == 2u64 && i % 2u64 == 1u64 {
+                std.clock.sleep_ns(clock, 10000000u64)
+            }
+        }
+        queue_expect(mut c, e, Claim(0u64), Idle)
+    }
+    client.close(take c)
+    result.unwrap(channel.send(stop, ()))
+    let _ = result.unwrap(result.unwrap(task.join(take running)))
+    result.unwrap(std.dir.remove_all(parent, name))
+    Ok(())
+}

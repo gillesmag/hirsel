@@ -328,6 +328,10 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
             _ => return Error(Missing("unrecovered transaction")),
         }
         match take ran {
+            // A skipped commit returns the last write's ticket and produces no sync notice.
+            // If that write is durable, order the answer behind any outstanding publication.
+            Committed(store.Done(value: take value, ticket: ticket, info: None,
+                ..)) if store.ticket_acknowledged(hd.db, ticket)? => (take value, None),
             Committed(store.Done(value: take value, ticket: ticket, ..)) => (take value, Some(
                 ticket)),
             Aborted(store.Undone(value: take value, ticket: ticket)) => (take value, ticket),
