@@ -8,11 +8,17 @@ fn launch(take program: String, mode: String) -> Launch {
         list.push(mut args, string.into_bytes(string.from(mode)))
     }
     Launch(program: take program, args: take args, env: list.new(), dir: "work", path: "",
-        stdin: Piped, stdout: Piped, stderr: Discard)
+        io: Streams(stdin: Piped, stdout: Piped, stderr: Discard))
 }
 
 pub fn main(e: Exec, n: Net) -> Result[(), Exit] waits {
     let narrowed = result.unwrap(exec.narrow(e, Form(program: "cat", form: list.new())))
+    let terminal = Launch(program: "cat", args: list.new(), env: list.new(), dir: "work", path: "",
+        io: Terminal(size: TermSize(cols: 80, rows: 24)))
+    match exec.spawn(narrowed, terminal) {
+        Error(Denied) => {},
+        _ => return Error(Exit(status: 10)),
+    }
     let copy_launch = launch("cat", "")
     let Spawned(proc, stdin, stdout, _) = result.unwrap(std.process.spawn(narrowed, copy_launch))
     let mut input = option.unwrap(take stdin)

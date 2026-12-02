@@ -3,7 +3,7 @@ pub type Policy {
     profiles: Map[String, Profile],
 }
 
-pub type Profile {
+pub type Profile: codec {
     image: String,
     sha256: String,
     argv0: String,
@@ -11,8 +11,9 @@ pub type Profile {
     args: List[List[Arg]],
     env: Map[String, EnvValue],
     dirs: Map[String, String],
+    terminal: bool = false,
 }
 
-pub type Arg = Lit(String) | Any | Rest
+pub type Arg: codec = Lit(String) | Any | Rest
 
-pub type EnvValue = Fixed(String) | Caller
+pub type EnvValue: codec = Fixed(String) | Caller

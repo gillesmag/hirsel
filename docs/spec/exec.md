@@ -136,7 +136,9 @@ designates a set of launch profiles. A profile has these parts:
 - `argv0`;
 - a list of **argument forms**;
 - environment rules;
-- a set of **cwd labels**, each mapping to an absolute host directory.
+- a set of **cwd labels**, each mapping to an absolute host directory;
+- a `terminal` permission, which defaults to `false`. A `Terminal` launch requires this
+  permission in the effective grant. A `Streams` launch works with either setting.
 
 A profile file is an `exec_v1.Policy` containing named `Profile` records.
 
@@ -167,20 +169,22 @@ EXEC-4 refuses makes the run not start ([CAP-4](capabilities.md#cap-4-entry-gran
 its one line names the profile and the cause. A script runs through its interpreter's
 profile, with the script path as a literal argument, and that path is outside the pin.
 
-The **policy digest** of a grant is the SHA-256 of `"hirsel.exec-policy.v1"` followed by the
+The **policy digest** of a grant is the SHA-256 of `"hirsel.exec-policy.v2"` followed by the
 granted profiles in bytewise order of name. Each profile is encoded as its name, image path,
 pin, `argv0`, forms, fixed keys with their values, caller-settable keys and labels with their
 directories, sorted where they are sets. Every variable field carries a `u32` little-endian
 length, and every list carries a `u32` little-endian count. The count of granted profiles
 follows the domain string. The pin is 32 raw bytes. Each form token starts with a byte
 (`0` for a literal, `1` for `Any`, `2` for `Rest`). Only a literal carries a length and
-bytes. The digest covers everything a spawn can depend on. Printing it in place of the
+bytes. After the directories of each selected profile comes one byte for its terminal
+permission, 0 for false or 1 for true. An enabled profile's approval line ends in
+`, terminal`. The digest covers everything a spawn can depend on. Printing it in place of the
 fixed values keeps those values off the approval line.
 
 ```hirsel core
 pub opaque type Exec
 pub type ArgToken = Lit(Bytes) | Any | Rest
-pub type ExecRule = Programs(names: String) | Form(program: String, form: List[ArgToken]) | EnvKeys(program: String, keys: String) | Dirs(program: String, labels: String)
+pub type ExecRule = Programs(names: String) | Form(program: String, form: List[ArgToken]) | EnvKeys(program: String, keys: String) | Dirs(program: String, labels: String) | NoTerminal(program: String)
 
 pub fn narrow(e: Exec, r: ExecRule) -> Result[Exec, RuleError]
 ```
@@ -195,6 +199,11 @@ exception is `Programs`, which keeps exactly the listed profiles.
   fixed key and its value is kept unchanged, so a narrowed launch can never lose a value the
   operator fixed.
 - `Dirs` keeps the named profile's listed labels.
+- `NoTerminal(program)` clears the named profile's terminal permission. An empty name or a
+  name containing comma or NUL gives `Invalid`. On a universal served grant this creates a
+  streams-only exception for that name. Other names retain both modes. The permission fits
+  in the fixed 8 bytes per profile, so `NoTerminal("git")` on a universal grant costs
+  80 bytes after rounding. Repeating the rule gives the same logical grant and charge.
 
 **Form intersection.** A form is a required prefix of literal and `Any` tokens and an optional
 trailing `Rest`. It admits argument lists of exactly its prefix's length, or, with `Rest`, of
@@ -263,15 +272,15 @@ Laws:
 ```hirsel core
 pub opaque resource type Proc
 pub type Stdio = Discard | Piped
+
+pub type ChildIo = Streams(stdin: Stdio, stdout: Stdio, stderr: Stdio) | Terminal(size: TermSize)
 pub type Launch {
     program: String,
     args: List[Bytes],
     env: List[(String, Bytes)],
     dir: String,
     path: String,
-    stdin: Stdio,
-    stdout: Stdio,
-    stderr: Stdio
+    io: ChildIo
 }
 pub type Spawned = Spawned(Proc, Option[WriteHalf], Option[ReadHalf], Option[ReadHalf])
 pub type ExecError = Denied | TimedOut | Aborted | Other(u32)
@@ -364,7 +373,7 @@ from a served Exec (EXEC-8).
 
 ```hirsel
 fn status(e: Exec, out: Stdout, until: Until) -> Result[u64, ExecError] waits {
-  let l = Launch(program: "git", args: list.new(), env: list.new(), dir: "work", path: "", stdin: Discard, stdout: Piped, stderr: Discard)
+  let l = Launch(program: "git", args: list.new(), env: list.new(), dir: "work", path: "", io: Streams(stdin: Discard, stdout: Piped, stderr: Discard))
   let Spawned(p, _, o, _) = exec.spawn(e, l)?
   let mut buf: Bytes = list.with_capacity(4096)
   let mut read = option.unwrap(take o)
@@ -663,7 +672,7 @@ narrows it, and EXEC-2 gives the logical grant and the rule-storage charge of ea
 its remainder and universal parts included.
 
 ```hirsel core
-pub type ExecOp = Spawn(program: u64, args: u64, env: u64, dir: u64, path: u64, stdin: Stdio, stdout: Stdio, stderr: Stdio) | Await(proc: u64) | Signal(proc: u64, signal: Signal) | Recv(pipe: u64, room: u64, max: u64) | Send(pipe: u64, prefix: u64, tail: u64) | Released(id: u64, part: Part)
+pub type ExecOp = Spawn(program: u64, args: u64, env: u64, dir: u64, path: u64, io: ChildIo) | Await(proc: u64) | Signal(proc: u64, signal: Signal) | Recv(pipe: u64, room: u64, max: u64) | Send(pipe: u64, prefix: u64, tail: u64) | Released(id: u64, part: Part)
 pub type ExecReply = Done | Failed(ExecError) | IoFailed(NetError) | Count(u64) | Started(proc: u64, stdin: u64, stdout: u64, stderr: u64) | Ended(Termination)
 
 pub fn exec(bytes n: u64) -> (Exec, Served[ExecOp])

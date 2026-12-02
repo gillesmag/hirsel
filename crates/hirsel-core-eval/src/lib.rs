@@ -2991,10 +2991,9 @@ impl Machine<'_> {
 
     fn exec_narrow(&mut self, t: &Task, a: &[u64]) -> Vec<u64> {
         use hirsel_core_net::exec::{ArgToken, ExecRule, Form, Names};
-        let Some((c, parent)) = self.host.world.exec_grants.get(&a[0]) else {
+        let Some(&(c, ref parent)) = self.host.world.exec_grants.get(&a[0]) else {
             std::panic::resume_unwind(Box::new(RunStop("NativeExec")));
         };
-        let c = *c;
         let text = |at| std::str::from_utf8(self.carrier_bytes(at)).unwrap();
         let name = text(a[2]);
         let names = || Names::parse(text(a[3]));
@@ -3017,6 +3016,7 @@ impl Machine<'_> {
             }
             2 => names().map(|keys| ExecRule::EnvKeys(name.to_owned(), keys)),
             3 => names().map(|labels| ExecRule::Dirs(name.to_owned(), labels)),
+            4 => Some(ExecRule::NoTerminal(name.to_owned())),
             _ => unreachable!(),
         };
         let Some(rules) = rule.and_then(|rule| parent.narrow(&rule)) else {

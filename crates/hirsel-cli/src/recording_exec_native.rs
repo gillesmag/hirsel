@@ -24,7 +24,7 @@ fn exec_child_records_its_own_replayable_output() {
     std::fs::write(child.join("main.hirsel"), source).unwrap();
     std::fs::write(parent.join("main.hirsel"), r#"
 pub fn main(e: Exec) -> Result[(), Exit] waits {
-    let launch = Launch(program: "child", args: list.new(), env: list.new(), dir: "work", path: "", stdin: Discard, stdout: Discard, stderr: Discard)
+    let launch = Launch(program: "child", args: list.new(), env: list.new(), dir: "work", path: "", io: Streams(stdin: Discard, stdout: Discard, stderr: Discard))
     let Spawned(proc, _, _, _) = result.unwrap(exec.spawn(e, launch))
     let mut child = take proc
     match result.unwrap(exec.wait(mut child, Never)) {

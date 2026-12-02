@@ -31,7 +31,7 @@ fn run_until_escalates_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time,
         port: take port), sim.exec.serve)
     let l = Launch(program: "stubborn", args: list.new(), env: list.new(), dir: "work", path: "",
-        stdin: Discard, stdout: Discard, stderr: Discard)
+        io: Streams(stdin: Discard, stdout: Discard, stderr: Discard))
     let Spawned(take proc, _, _, _) = result.unwrap(exec.spawn(e, l))
     let mut child = take proc
     host.stopped(parent)
@@ -79,7 +79,7 @@ fn run_until_exits_early_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time,
         port: take port), sim.exec.serve)
     let l = Launch(program: "input", args: list.new(), env: list.new(), dir: "work", path: "",
-        stdin: Piped, stdout: Discard, stderr: Discard)
+        io: Streams(stdin: Piped, stdout: Discard, stderr: Discard))
     let Spawned(take proc, take stdin, _, _) = result.unwrap(exec.spawn(e, l))
     let input = option.unwrap(take stdin)
     let closer = task.spawn(tasks, bytes 0, CloseAt(stdin: take input, time, at), close_at)
@@ -115,8 +115,9 @@ fn output_drains_past_limits_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let server = task.spawn(tasks, bytes 4096, sim.exec.Server(program: take program, time: time,
         port: take port), sim.exec.serve)
     let l = Launch(program: "report", args: list.new(), env: list.new(), dir: "work", path: "",
-        stdin: Piped, stdout: Piped, stderr: Piped)
-    let captured = result.unwrap(exec.output(tasks, e, l, bytes cap, bytes 0, Never))
+        io: Streams(stdin: Piped, stdout: Piped, stderr: Piped))
+    let streams = result.unwrap(exec.narrow(e, NoTerminal(program: "report")))
+    let captured = result.unwrap(exec.output(tasks, streams, l, bytes cap, bytes 0, Never))
     let report = result.unwrap(task.join(take server))
     let exited = match captured.termination {
         Exited(0) => true,

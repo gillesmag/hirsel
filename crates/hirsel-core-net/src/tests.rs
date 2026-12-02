@@ -294,6 +294,7 @@ fn exec_narrowing_matches_both_grants_and_charges_the_result() {
                 ["CALLER".into()].into(),
                 ["work".into()].into(),
                 ["FIXED".into()].into(),
+                true,
             ),
         )]))
     };
@@ -309,7 +310,7 @@ fn exec_narrowing_matches_both_grants_and_charges_the_result() {
                 .unwrap();
             for args in &inputs {
                 assert_eq!(
-                    narrowed.permits("git", args, &["CALLER"], "work"),
+                    narrowed.permits("git", args, &["CALLER"], "work", false),
                     admits(left, args) && admits(right, args),
                     "{left:?} and {right:?} for {args:?}",
                 );
@@ -324,7 +325,10 @@ fn exec_narrowing_matches_both_grants_and_charges_the_result() {
     for name in ["git", "other"] {
         for args in &inputs {
             for label in ["work", "other"] {
-                assert_eq!(deny.permits(name, args, &["CALLER"], label), name != "git");
+                assert_eq!(
+                    deny.permits(name, args, &["CALLER"], label, false),
+                    name != "git"
+                );
             }
         }
     }
@@ -332,7 +336,7 @@ fn exec_narrowing_matches_both_grants_and_charges_the_result() {
         !deny
             .narrow(&ExecRule::Programs(names("git")))
             .unwrap()
-            .permits("git", &[], &[], "work")
+            .permits("git", &[], &[], "work", false)
     );
     assert_eq!(deny.charge(), Some(56)); // 32 + 8 remainder + 8 + 3, rounded.
     let narrow = parent
@@ -345,9 +349,9 @@ fn exec_narrowing_matches_both_grants_and_charges_the_result() {
     let fixed = host(&[Rest])
         .narrow(&ExecRule::EnvKeys(program(), names("")))
         .unwrap();
-    assert!(fixed.permits("git", &[], &[], "work"));
-    assert!(!fixed.permits("git", &[], &["FIXED"], "work"));
-    assert!(!fixed.permits("git", &[], &["CALLER"], "work"));
+    assert!(fixed.permits("git", &[], &[], "work", false));
+    assert!(!fixed.permits("git", &[], &["FIXED"], "work", false));
+    assert!(!fixed.permits("git", &[], &["CALLER"], "work", false));
     assert_eq!(fixed.charge(), Some(80)); // 32 + 11 + 16 + 8 + 12, rounded.
 }
 
@@ -518,4 +522,109 @@ fn write_half_shutdown_does_not_close_read_owner() {
     assert_eq!(sockets.len(), 1);
     sockets.release(r);
     assert!(sockets.is_empty());
+}
+
+#[test]
+fn exec_policy_terminal_digest_vectors() {
+    use crate::exec::Request;
+    let read = |names: &str, a: &str, b: &str, extra: &str| {
+        let request = Request::parse(&format!("policy {names}")).unwrap();
+        let profile = |name, terminal| {
+            format!(
+                r#"("{name}", Profile(image: "/bin/t", sha256: "{}", argv0: "t", args: [[]], env: [], dirs: [("work", "/tmp")]{terminal}))"#,
+                "00".repeat(32)
+            )
+        };
+        let source = format!(
+            "exec_v1.Policy(profiles: [{}, {}, {}])",
+            profile("b", b),
+            profile("extra", extra),
+            profile("a", a)
+        );
+        request
+            .read_from(std::path::Path::new("."), Ok(source))
+            .unwrap()
+    };
+    let both_false = "54e1fbb01157e2aa3d580e83067906ad7592c15f3ec03b5581e2abfdca3b5df9";
+    let b_true = "a40cfd4171e14c91fe0871da083cb3dac2e66ce7f49f6ac23d05def88628932e";
+    for (names, a, b, extra, expected) in [
+        ("a,b", "", "", "", both_false),
+        (
+            "b,a",
+            ", terminal: false",
+            "",
+            ", terminal: true",
+            both_false,
+        ),
+        ("a,b", "", ", terminal: true", "", b_true),
+    ] {
+        let policy = read(names, a, b, extra);
+        let rules = policy.rules();
+        assert!(rules.permits("a", &[], &[], "work", false));
+        assert!(!rules.permits("a", &[], &[], "work", true));
+        assert_eq!(
+            rules.permits("b", &[], &[], "work", true),
+            expected == b_true
+        );
+        let narrowed = rules
+            .narrow(&crate::exec::ExecRule::NoTerminal("missing".into()))
+            .unwrap();
+        assert_eq!(narrowed.charge(), rules.charge());
+        assert!(!narrowed.permits("missing", &[], &[], "work", false));
+        assert_eq!(hirsel_core_ids::hex::encode(&policy.digest), expected);
+    }
+}
+
+#[test]
+fn exec_policy_key_order_preserves_the_digest() {
+    let request = crate::exec::Request::parse("policy t").unwrap();
+    let digest = |env, dirs| {
+        let source = format!(
+            r#"exec_v1.Policy(profiles: [("t", Profile(image: "/bin/t", sha256: "{}", argv0: "t", args: [[]], env: [{env}], dirs: [{dirs}], terminal: true))])"#,
+            "00".repeat(32)
+        );
+        request
+            .read_from(std::path::Path::new("."), Ok(source))
+            .unwrap()
+            .digest
+    };
+    assert_eq!(
+        digest(
+            r#"("AA", Caller), ("BB", Fixed("b")), ("CC", Caller)"#,
+            r#"("x", "/x"), ("y", "/y")"#
+        ),
+        digest(
+            r#"("CC", Caller), ("AA", Caller), ("BB", Fixed("b"))"#,
+            r#"("y", "/y"), ("x", "/x")"#
+        ),
+    );
+}
+
+#[test]
+fn exec_terminal_narrowing_preserves_the_universal_remainder() {
+    use crate::exec::{ExecRule, ExecRules, Names};
+    let parent = ExecRules::universal();
+    let no_tty = ExecRule::NoTerminal("git".into());
+    let programs = ExecRule::Programs(Names::parse("git,other").unwrap());
+    let first = parent.narrow(&no_tty).unwrap();
+    let twice = first.narrow(&no_tty).unwrap();
+    assert_eq!(first.charge(), Some(80));
+    assert_eq!(twice.charge(), Some(80));
+    for rules in [
+        first.narrow(&programs).unwrap(),
+        parent.narrow(&programs).unwrap().narrow(&no_tty).unwrap(),
+        twice,
+    ] {
+        assert!(rules.permits("git", &[], &[], "work", false));
+        assert!(!rules.permits("git", &[], &[], "work", true));
+        assert!(rules.permits("other", &[], &[], "work", true));
+    }
+    for name in ["", "git,other", "git\0"] {
+        assert!(parent.narrow(&ExecRule::NoTerminal(name.into())).is_none());
+    }
+    let empty = ExecRule::Dirs("git".into(), Names::parse("").unwrap());
+    let denied = parent.narrow(&empty).unwrap().narrow(&no_tty).unwrap();
+    assert!(!denied.permits("git", &[], &[], "work", false));
+    assert!(denied.permits("other", &[], &[], "work", true));
+    assert_eq!(denied.charge(), Some(56));
 }

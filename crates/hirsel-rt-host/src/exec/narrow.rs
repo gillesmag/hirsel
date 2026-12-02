@@ -65,6 +65,7 @@ pub unsafe extern "C" fn hirsel_core_exec_narrow(
             1 => form(&*argument).map(|form| ExecRule::Form(name.to_owned(), form)),
             2 => parse().map(|keys| ExecRule::EnvKeys(name.to_owned(), keys)),
             3 => parse().map(|labels| ExecRule::Dirs(name.to_owned(), labels)),
+            4 => Some(ExecRule::NoTerminal(name.to_owned())),
             _ => unreachable!(),
         };
         let Some(rule) = rule else { return DENIED };

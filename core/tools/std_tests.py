@@ -50,7 +50,7 @@ def main():
         result = subprocess.run(
             [args.compiler, 'test', '--inputs', scratch / 'inputs.json', '--runtime', runtime,
              '--store', scratch / 'store', '--test-cache', scratch / 'test-cache',
-             '-o', scratch / 'programs', '--backend', args.backend,
+             '-o', scratch / 'programs', '--backend', args.backend, '--grant', 'Tasks',
              # The annotation harness's default root limit (std_contracts.py).
              '--set', f'tests.root_limit={64 << 20}', *exact, '--json'],
             stdout=subprocess.PIPE, text=True)

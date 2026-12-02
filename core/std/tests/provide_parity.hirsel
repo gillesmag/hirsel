@@ -977,8 +977,8 @@ type ExecAttempt: send {
 }
 
 fn exec_launch(stdin: Stdio, stdout: Stdio, stderr: Stdio) -> Launch {
-    Launch(program: "parity", args: list.new(), env: list.new(), dir: "work", path: "",
-        stdin: stdin, stdout: stdout, stderr: stderr)
+    Launch(program: "parity", args: list.new(), env: list.new(), dir: "work", path: "", io: Streams(
+        stdin: stdin, stdout: stdout, stderr: stderr))
 }
 
 fn exec_client(take request: ExecAttempt) -> u64 waits {
@@ -1037,8 +1037,8 @@ fn exec_parity_server(take s: Served[ExecOp]) -> u64 waits {
             None => return releases,
             Some(take call) => {
                 let response: ExecReply = match provide.exec_op(call) {
-                    Spawn(stdin: Piped, stdout: Piped, stderr: Piped, program: _, args: _, env: _,
-                        dir: _, path: _) => {
+                    Spawn(io: Streams(stdin: Piped, stdout: Piped, stderr: Piped), program: _,
+                        args: _, env: _, dir: _, path: _) => {
                         let first = next
                         next += 4
                         Started(proc: first, stdin: first + 1, stdout: first + 2, stderr: first + 3)
@@ -1316,9 +1316,10 @@ fn exec_narrow_client(take input: (Exec, u64)) -> bool {
     let (e, room) = take input
     let mut form: List[ArgToken] = list.with_capacity(1)
     list.push(mut form, Lit(exec_bytes("status")))
+    let streams = result.unwrap(exec.narrow(e, NoTerminal(program: "git")))
     let rule = Form(program: "git", form: take form)
     let attempted = bound bytes room {
-        match exec.narrow(e, rule) {
+        match exec.narrow(streams, rule) {
             Ok(_) => true,
             _ => false
         }
@@ -1429,7 +1430,7 @@ fn exec_payload_client(take e: Exec) -> bool waits {
     list.push(mut env, ("Z", exec_bytes("last")))
     list.push(mut env, ("A", exec_bytes("first")))
     let launch = Launch(program: "parity", args: take args, env: take env, dir: "work", path: "sub",
-        stdin: Discard, stdout: Discard, stderr: Piped)
+        io: Streams(stdin: Discard, stdout: Discard, stderr: Piped))
     match exec.spawn(e, launch) {
         Error(Other(99)) => true,
         _ => false
@@ -1460,8 +1461,8 @@ fn exec_spawn_payloads(tasks: Tasks) -> bool waits {
     let caller = task.spawn(tasks, bytes 512, e, exec_payload_client)
     let call = option.unwrap(provide.next(mut port))
     let fields = match provide.exec_op(call) {
-        Spawn(program: 6, args: 6, env: 27, dir: 4, path: 3, stdin: Discard, stdout: Discard,
-            stderr: Piped) => true,
+        Spawn(program: 6, args: 6, env: 27, dir: 4, path: 3, io: Streams(stdin: Discard,
+            stdout: Discard, stderr: Piped)) => true,
         _ => false
     }
     let mut program: Bytes = list.with_capacity(6)

@@ -163,8 +163,7 @@ pub type CredError =
 pub opaque resource type Proc
 
 pub type ExecOp =
-    Spawn(program: u64, args: u64, env: u64, dir: u64, path: u64, stdin: Stdio, stdout: Stdio,
-        stderr: Stdio)
+    Spawn(program: u64, args: u64, env: u64, dir: u64, path: u64, io: ChildIo)
     | Await(proc: u64)
     | Signal(proc: u64, signal: Signal)
     | Recv(pipe: u64, room: u64, max: u64)
@@ -181,15 +180,15 @@ pub type ExecReply =
 
 pub type Stdio = Discard | Piped
 
+pub type ChildIo = Streams(stdin: Stdio, stdout: Stdio, stderr: Stdio) | Terminal(size: TermSize)
+
 pub type Launch {
     program: String,
     args: List[Bytes],
     env: List[(String, Bytes)],
     dir: String,
     path: String,
-    stdin: Stdio,
-    stdout: Stdio,
-    stderr: Stdio
+    io: ChildIo
 }
 
 pub type Spawned = Spawned(Proc, Option[WriteHalf], Option[ReadHalf], Option[ReadHalf])
@@ -207,6 +206,7 @@ pub type ExecRule =
     | Form(program: String, form: List[ArgToken])
     | EnvKeys(program: String, keys: String)
     | Dirs(program: String, labels: String)
+    | NoTerminal(program: String)
 
 pub type SecretError = Invalid | Capacity(Capacity)
 

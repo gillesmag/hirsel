@@ -98,6 +98,7 @@ pub struct Profile {
     pub fixed: BTreeMap<String, String>,
     pub caller_keys: Vec<String>,
     pub dirs: BTreeMap<String, String>,
+    pub terminal: bool,
 }
 
 fn ascii_hex(s: &str) -> Option<[u8; 32]> {
@@ -175,6 +176,7 @@ impl Profile {
             fixed,
             caller_keys,
             dirs: raw.dirs.into_iter().collect(),
+            terminal: raw.terminal,
         })
     }
 
@@ -201,7 +203,9 @@ impl Profile {
         for key in &self.caller_keys {
             text(digest, key.as_bytes())?;
         }
-        map(digest, &self.dirs)
+        map(digest, &self.dirs)?;
+        digest.update(&[u8::from(self.terminal)]);
+        Some(())
     }
 }
 
@@ -245,7 +249,7 @@ impl Policy {
             }
         }
         let mut digest = Context::new(&SHA256);
-        digest.update(b"hirsel.exec-policy.v1");
+        digest.update(b"hirsel.exec-policy.v2");
         count(&mut digest, profiles.len()).ok_or("too many Exec profiles")?;
         for name in names {
             if !profiles.contains_key(name) {
@@ -273,6 +277,7 @@ impl Policy {
                             profile.caller_keys.iter().cloned().collect(),
                             profile.dirs.keys().cloned().collect(),
                             profile.fixed.keys().cloned().collect(),
+                            profile.terminal,
                         ),
                     )
                 })

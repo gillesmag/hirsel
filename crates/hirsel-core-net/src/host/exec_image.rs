@@ -216,7 +216,7 @@ impl Policy {
                 PinnedImage::open(&spec).map_err(|cause| format!("Exec[{name:?}]: {cause}"))?;
             let field = |s: &str| s.escape_default().to_string();
             lines.push(format!(
-                "exec: {}: image {}, sha256 {}, interpreter {}, policy {}\n",
+                "exec: {}: image {}, sha256 {}, interpreter {}, policy {}{}\n",
                 field(&name),
                 field(&spec.image),
                 hirsel_core_ids::hex::encode(&spec.pin),
@@ -230,6 +230,7 @@ impl Policy {
                         .collect(),
                 ),
                 hirsel_core_ids::hex::encode(&self.digest),
+                if spec.terminal { ", terminal" } else { "" },
             ));
             profiles.insert(name, PinnedProfile { spec, image });
         }

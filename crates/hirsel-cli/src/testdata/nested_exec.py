@@ -43,7 +43,7 @@ with socket.socket() as listener:
         let mut args: List[Bytes] = list.new()
 {push_args}
         let launch = Launch(program: "cli", args: take args,
-            env: list.new(), dir: "work", path: "", stdin: Discard, stdout: Discard, stderr: Discard)
+            env: list.new(), dir: "work", path: "", io: Streams(stdin: Discard, stdout: Discard, stderr: Discard))
         let Spawned(take child, _, _, _) = result.unwrap(std.process.spawn(e, launch))
         let mut proc = take child
         let _ = std.process.wait(mut proc, Never)

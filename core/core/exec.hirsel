@@ -5,11 +5,16 @@ pub fn spawn(e: Exec, l: Launch) -> Result[Spawned, ExecError] waits {
     if target.os == (Ios : target.Os) {
         target.unsupported("iOS apps cannot create processes")
     } else {
-        spawn_raw(e, l)
+        match l.io {
+            Streams(stdin: stdin, stdout: stdout, stderr: stderr) => spawn_raw(e, l.program, l.args,
+                l.env, l.dir, l.path, stdin, stdout, stderr),
+            Terminal(size: _) => Error(Denied),
+        }
     }
 }
 
-fn spawn_raw(e: Exec, l: Launch) -> Result[Spawned, ExecError] waits
+fn spawn_raw(e: Exec, program: String, args: List[Bytes], env: List[(String, Bytes)], dir: String,
+    path: String, stdin: Stdio, stdout: Stdio, stderr: Stdio) -> Result[Spawned, ExecError] waits
 
 pub fn wait(mut p: Proc, until: Until) -> Result[Termination, ExecError] waits {
     if target.os == (Ios : target.Os) {

@@ -126,7 +126,27 @@ fn exec_unix_recording_replays_without_host_resources() {
         String::from_utf8_lossy(&recorded.stderr)
     );
     let sealed = std::fs::read(&tape).unwrap();
-    assert!(rl8_root_frames(&tape).iter().any(|frame| {
+    let frames = rl8_root_frames(&tape);
+    let spawns = frames
+        .iter()
+        .filter(|frame| {
+            matches!(
+                frame,
+                hirsel_tape_format::Frame::Issue {
+                    op: hirsel_tape_format::op::EXEC_SPAWN,
+                    ..
+                } | hirsel_tape_format::Frame::Op {
+                    op: hirsel_tape_format::op::EXEC_SPAWN,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(
+        spawns, 4,
+        "only the four permitted stream launches reach the tape"
+    );
+    assert!(frames.iter().any(|frame| {
         matches!(frame, hirsel_tape_format::Frame::Grant { args: Some(bytes), .. }
             if bytes.len() > hirsel_tape_format::MAX_LEN
                 && hirsel_tape_format::exec_snapshot_rules(bytes).is_ok())

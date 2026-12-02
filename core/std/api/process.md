@@ -11,7 +11,7 @@ holds an `Exec` grant runs alone in its own OS process.
 [Grant and profile format](../../../docs/spec/exec.md#exec-2-launch-profiles-and-narrowing).
 
 `std.process.spawn(e, launch)` checks the supplied grant, including any
-restrictions applied with `exec.narrow`. Set every field of `Launch`:
+restrictions applied with `exec.narrow`. Its `Launch` argument has the following fields.
 
 - `program` selects a profile by name. `args` holds literal argument bytes after
   the profile's fixed `argv0`.
@@ -22,7 +22,9 @@ restrictions applied with `exec.narrow`. Set every field of `Launch`:
   Other paths must resolve beneath it without traversing a symlink. Relative
   policy filenames use the launch working directory. Image paths and the
   directories named by cwd labels are absolute.
-- Each of `stdin`, `stdout` and `stderr` takes `Piped` or `Discard`.
+- `io` selects the child's I/O. Use `Streams(stdin: Discard, stdout: Piped, stderr: Discard)`
+  to capture stdout alone. Each stream accepts `Piped` or `Discard`. Providers currently
+  refuse `Terminal(size: ...)` before issuing a spawn.
 
 Success returns `Spawned(proc, stdin, stdout, stderr)`. Piped stdin is a
 `WriteHalf`. Piped stdout and stderr are separate `ReadHalf` values. Use

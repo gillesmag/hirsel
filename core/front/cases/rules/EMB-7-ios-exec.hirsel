@@ -4,7 +4,7 @@
 // expect: on aarch64-apple-ios-sim refuses PROG-6: main.main reaches target.unsupported("iOS apps cannot create processes") for target aarch64-apple-ios-sim, through process.spawn → exec.spawn
 pub fn main(e: Exec) -> Result[(), Exit] waits {
     let launch = Launch(program: "child", args: list.new(), env: list.new(), dir: "work", path: "",
-        stdin: Discard, stdout: Discard, stderr: Discard)
+        io: Streams(stdin: Discard, stdout: Discard, stderr: Discard))
     let _ = std.process.spawn(e, launch)
     Ok(())
 }

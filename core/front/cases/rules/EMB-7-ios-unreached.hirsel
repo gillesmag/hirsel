@@ -4,7 +4,7 @@
 pub fn main(e: Exec, n: Net) -> Result[(), Exit] waits {
     if target.os != (Ios : target.Os) {
         let launch = Launch(program: "child", args: list.new(), env: list.new(), dir: "work",
-            path: "", stdin: Discard, stdout: Discard, stderr: Discard)
+            path: "", io: Streams(stdin: Discard, stdout: Discard, stderr: Discard))
         let _ = exec.spawn(e, launch)
         let _ = host.connect_unix(n, "work", "socket", Never)
     }

@@ -134,6 +134,7 @@ pub enum ExecRule {
     Form(String, Form),
     EnvKeys(String, Names),
     Dirs(String, Names),
+    NoTerminal(String),
 }
 
 #[derive(Clone)]
@@ -177,6 +178,7 @@ pub struct ProfileRules {
     keys: Selection<BTreeSet<String>>,
     labels: Selection<BTreeSet<String>>,
     fixed: Arc<BTreeSet<String>>,
+    terminal: bool,
 }
 
 impl ProfileRules {
@@ -185,12 +187,14 @@ impl ProfileRules {
         keys: BTreeSet<String>,
         labels: BTreeSet<String>,
         fixed: BTreeSet<String>,
+        terminal: bool,
     ) -> Self {
         Self {
             forms: Selection::Only(forms),
             keys: Selection::Only(keys),
             labels: Selection::Only(labels),
             fixed: Arc::new(fixed),
+            terminal,
         }
     }
 
@@ -200,6 +204,7 @@ impl ProfileRules {
             keys: Selection::Any,
             labels: Selection::Any,
             fixed: Arc::default(),
+            terminal: true,
         }
     }
 
@@ -247,7 +252,14 @@ impl ExecRules {
         }
     }
 
-    pub fn permits(&self, program: &str, args: &[&[u8]], keys: &[&str], label: &str) -> bool {
+    pub fn permits(
+        &self,
+        program: &str,
+        args: &[&[u8]],
+        keys: &[&str],
+        label: &str,
+        terminal: bool,
+    ) -> bool {
         let mut seen = BTreeSet::new();
         if !valid_name(program)
             || !valid_name(label)
@@ -256,9 +268,9 @@ impl ExecRules {
         {
             return false;
         }
-        self.profiles
-            .get(program)
-            .map_or(self.remainder, |rules| rules.permits(args, keys, label))
+        self.profiles.get(program).map_or(self.remainder, |rules| {
+            (!terminal || rules.terminal) && rules.permits(args, keys, label)
+        })
     }
 
     pub fn narrow(&self, rule: &ExecRule) -> Option<Self> {
@@ -280,7 +292,8 @@ impl ExecRules {
             }
             ExecRule::Form(program, _)
             | ExecRule::EnvKeys(program, _)
-            | ExecRule::Dirs(program, _) => (program, rule),
+            | ExecRule::Dirs(program, _)
+            | ExecRule::NoTerminal(program) => (program, rule),
         };
         if !valid_name(program) {
             return None;
@@ -308,6 +321,7 @@ impl ExecRules {
                 }
                 ExecRule::EnvKeys(_, keys) => profile.keys.intersect(keys),
                 ExecRule::Dirs(_, labels) => profile.labels.intersect(labels),
+                ExecRule::NoTerminal(_) => profile.terminal = false,
                 ExecRule::Programs(_) => unreachable!(),
             }
         }
@@ -322,6 +336,7 @@ impl ExecRules {
                     BTreeSet::new(),
                     BTreeSet::new(),
                     BTreeSet::new(),
+                    false,
                 );
             }
         } else {
@@ -375,7 +390,7 @@ impl LogicalLaunch<'_> {
             return false;
         }
         let keys: Vec<_> = self.env.iter().map(|(key, _)| *key).collect();
-        rules.permits(self.program, &self.args, &keys, self.dir)
+        rules.permits(self.program, &self.args, &keys, self.dir, false)
     }
 }
 

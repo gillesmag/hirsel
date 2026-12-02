@@ -187,9 +187,12 @@ pub fn serve(take server: Server) -> Report waits {
     let mut awaiting: Option[Call[ExecOp]] = None
     while let Some(take call) = provide.next(mut port) {
         match provide.exec_op(call) {
-            Spawn(program: n, stdin: stdin, stdout: stdout, stderr: stderr, args: _, env: _, dir: _,
-                path: _) => start(program, mut state, stdin, stdout, stderr, n, mut port,
-                take call),
+            Spawn(program: n, io: Streams(stdin: stdin, stdout: stdout, stderr: stderr), args: _,
+                env: _, dir: _, path: _) => start(program, mut state, stdin, stdout, stderr, n,
+                mut port, take call),
+            Spawn(io: Terminal(size: _), ..) => {
+                let _ = answer(mut port, take call, Failed(Denied))
+            },
             Await(proc: _) => {
                 awaiting = Some(take call)
             },

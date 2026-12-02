@@ -13,6 +13,17 @@ from std_native import Contract, discover, first_stop, observation, owner, wrapp
 
 
 class Walker(unittest.TestCase):
+    def test_exec_policy_terminal_digest_vectors(self):
+        from std_native import exec_fixture_digest
+
+        image = b'/bin/t', bytes(32), b't', b'/tmp'
+        for terminal, expected in [
+            (False, '54e1fbb01157e2aa3d580e83067906ad7592c15f3ec03b5581e2abfdca3b5df9'),
+            (True, 'a40cfd4171e14c91fe0871da083cb3dac2e66ce7f49f6ac23d05def88628932e'),
+        ]:
+            profiles = [(b'b', *image, terminal), (b'a', *image, False)]
+            self.assertEqual(exec_fixture_digest(profiles), expected)
+
     def test_typescript_partner_runs_without_a_flag_and_missing_node_fails(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

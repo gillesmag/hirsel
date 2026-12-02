@@ -18,8 +18,8 @@ fn place_schema(mut d: store.Declare) -> Result[PlaceTables, store.Error] {
 fn close_child(take child: Proc) {}
 
 fn launch(take program: String, take args: List[Bytes], stdin: Stdio) -> Launch {
-    Launch(program: program, args: args, env: list.new(), dir: "work", path: "", stdin: stdin,
-        stdout: Discard, stderr: Discard)
+    Launch(program: program, args: args, env: list.new(), dir: "work", path: "", io: Streams(
+        stdin: stdin, stdout: Discard, stderr: Discard))
 }
 
 fn sleeper() -> List[Bytes] {

@@ -606,6 +606,47 @@ fn exec_startup_binds_the_policy_and_pins_the_image() {
         ),
     );
 
+    let enabled = policy.replace("argv0:", "terminal: true, argv0:");
+    std::fs::write(&profile, &enabled).unwrap();
+    let enabled = request.load().unwrap();
+    assert_ne!(enabled.digest, expected);
+    let digest = hirsel_core_ids::hex::encode(&enabled.digest);
+    let (_, lines) = enabled.pin_images().unwrap();
+    assert_eq!(
+        lines,
+        [format!(
+            "exec: git: image {}, sha256 {pin}, interpreter {}, policy {digest}, terminal\n",
+            image.display(),
+            interpreter.map_or("none", |name| name.to_str().unwrap()),
+        )]
+    );
+
+    // The v1 build binding for this fixed profile must fail before even opening /bin/t.
+    let old_policy = format!(
+        r#"exec_v1.Policy(profiles: [("git", Profile(image: "/bin/t", sha256: "{}", argv0: "t", args: [[]], env: [], dirs: [("work", "/tmp")]))])"#,
+        "00".repeat(32)
+    );
+    std::fs::write(&profile, old_policy).unwrap();
+    options.exec_grants[0].policy = Some(
+        hirsel_core_ids::hex::decode(
+            "1bd3102549472261bd4bb9842e77b67071ab8310f3c0ed45178eca808f2a5c72",
+        )
+        .unwrap()
+        .try_into()
+        .unwrap(),
+    );
+    options.output = dir.path().join("v1-exec-launch");
+    let old = product.build(&main, &options).unwrap();
+    let mut command = Command::new(old.executable);
+    options.exec_grants[0].approve(&mut command);
+    assert_not_started(
+        &command.output().unwrap(),
+        &format!(
+            "not started: Exec[git] policy `{}`: launch policy digest differs from the build binding\n",
+            profile.display()
+        ),
+    );
+
     let spec = &loaded.profiles["git"];
     let pinned = PinnedImage::open(spec).unwrap();
     let canonical = CString::new(

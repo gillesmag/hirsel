@@ -175,6 +175,19 @@ def loopback_grants(case):
         rules += (LIVE_TLS_CASES[case.name],)
     return ['--grant', 'Net=' + ';'.join(rules), '--grant', 'Clock', '--grant', 'Tasks']
 
+def exec_fixture_digest(profiles):
+    """Encode the fixture profiles: one empty argument form, no env, one work directory."""
+    def field(data):
+        return struct.pack('<I', len(data)) + data
+
+    digest = hashlib.sha256(b'hirsel.exec-policy.v2' + struct.pack('<I', len(profiles)))
+    for name, image, pin, argv0, work, terminal in sorted(profiles):
+        digest.update(field(name) + field(image) + pin + field(argv0))
+        digest.update(struct.pack('<IIIII', 1, 0, 0, 0, 1))
+        digest.update(field(b'work') + field(work) + bytes([terminal]))
+    return digest.hexdigest()
+
+
 def exec_fixture(scratch, host):
     """Pin a host executable with a known exit and derive its EXEC-1 approval."""
     image = Path('/usr/bin/true').resolve()
@@ -185,14 +198,8 @@ def exec_fixture(scratch, host):
                       f'sha256: "{pin.hexdigest()}", argv0: "true", args: [[]], env: [], '
                       f'dirs: [("work", {json.dumps(str(host))})]))])')
 
-    def field(data):
-        return struct.pack('<I', len(data)) + data
-
-    # One profile, one empty form, no environment keys, one directory.
-    canonical = (b'hirsel.exec-policy.v1' + struct.pack('<I', 1)
-                 + field(b'parity') + field(os.fsencode(image)) + pin.digest() + field(b'true')
-                 + struct.pack('<IIIII', 1, 0, 0, 0, 1) + field(b'work') + field(os.fsencode(host)))
-    digest = hashlib.sha256(canonical).hexdigest()
+    digest = exec_fixture_digest([(b'parity', os.fsencode(image), pin.digest(), b'true',
+                                   os.fsencode(host), False)])
     interpreter = b'none'
     start = struct.unpack_from('<Q', contents, 32)[0]
     stride, count = struct.unpack_from('<HH', contents, 54)

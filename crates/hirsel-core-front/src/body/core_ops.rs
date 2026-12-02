@@ -1903,8 +1903,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let tag = self.net_case(at, n);
         let op = RtOp::Host(HostOp::ExecNarrow);
         let join = self.new_block(&op.signature().results);
-        for case in 0..4 {
-            let next = if case != 3 {
+        for case in 0..5 {
+            let next = if case != 4 {
                 let matches = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, case, n)?;
                 let yes = self.new_block(&[]);
                 let no = self.new_block(&[]);
@@ -1915,7 +1915,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 None
             };
             let name = self.net_read_case(ty, at, case as u32, 0, n)?;
-            let arg = if case == 0 {
+            let arg = if matches!(case, 0 | 4) {
                 name
             } else {
                 self.net_read_case(ty, at, case as u32, 1, n)?
@@ -1994,12 +1994,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }];
         match op {
             HostOp::ExecSpawn => {
-                let (_, launch) = self.runtime_place(operand_ty, vals[1], n)?;
-                for index in 0..5 {
-                    args.push(self.net_read_field(operand_ty, launch, index, n)?);
+                for value in &vals[1..6] {
+                    args.push((*value)?);
                 }
-                for index in 5..8 {
-                    let (_, stream) = self.net_field(operand_ty, launch, index, n)?;
+                for (index, &value) in vals.iter().enumerate().skip(6) {
+                    let ty = self.p.fns[function].params[index].ty;
+                    let (_, stream) = self.runtime_place(ty, value, n)?;
                     args.push(self.exec_tag(stream, n));
                 }
             }

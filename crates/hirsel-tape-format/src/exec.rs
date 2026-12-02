@@ -62,7 +62,7 @@ pub fn exec_snapshot_rules(bytes: &[u8]) -> Result<ExecRules, Corrupt> {
         }
         result.insert(
             name.to_owned(),
-            ProfileRules::host(forms, keys, dirs, fixed),
+            ProfileRules::host(forms, keys, dirs, fixed, false),
         );
     }
     if !c.done() {

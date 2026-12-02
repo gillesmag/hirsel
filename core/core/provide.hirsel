@@ -266,8 +266,8 @@ pub fn exec_op(c: Call[ExecOp]) -> ExecOp {
     let a = word(c, 1)
     let b = word(c, 2)
     if t == 0 {
-        Spawn(program: a, args: b, env: word(c, 3), dir: word(c, 4), path: word(c, 5), stdin: stdio(
-            word(c, 6)), stdout: stdio(word(c, 7)), stderr: stdio(word(c, 8)))
+        Spawn(program: a, args: b, env: word(c, 3), dir: word(c, 4), path: word(c, 5), io: Streams(
+            stdin: stdio(word(c, 6)), stdout: stdio(word(c, 7)), stderr: stdio(word(c, 8))))
     } else if t == 1 {
         Await(proc: a)
     } else if t == 2 {
