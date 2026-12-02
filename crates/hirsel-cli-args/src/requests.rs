@@ -64,6 +64,11 @@ pub enum PublishOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RegistryAdminOption {
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddOption {
     Setting(String),
     PackagePlan,

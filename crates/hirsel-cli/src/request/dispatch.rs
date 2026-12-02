@@ -256,6 +256,10 @@ pub(super) fn run(
         Invocation::RegistryKeygen(request) => {
             conclude(Outcome::Exit(crate::registry_publish::keygen::run(request)))
         }
+        Invocation::RegistryAdmin(request) => conclude(Outcome::Exit(agent_contract::render(
+            json,
+            crate::registry_publish::admin::scope(request),
+        ))),
         Invocation::Publish(request) => conclude(Outcome::Exit(agent_contract::render(
             json,
             crate::registry_publish::run(request, |resolution, id, libraries, scratch| {

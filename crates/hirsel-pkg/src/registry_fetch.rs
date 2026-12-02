@@ -282,6 +282,17 @@ impl<'a> Client<'a> {
             .map_err(Into::into)
     }
 
+    /// Replay one scope's authority changes and releases from authenticated entry bundles.
+    pub fn scope_history(
+        &self,
+        head: &Checkpoint,
+        scope: &str,
+    ) -> Result<crate::registry_verify::ScopeHistory> {
+        self.release_log(head)?
+            .prove(|objects| head.scope_history(scope, |path| objects.read(path)))
+            .map_err(Into::into)
+    }
+
     pub fn release_from_hint(&self, head: &Checkpoint, name: &str, hint: &Hint) -> Result<Release> {
         self.require_name(name)?;
         let log = self.release_log(head)?;

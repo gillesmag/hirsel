@@ -207,11 +207,66 @@ impl Checkpoint {
             {
                 let row = entry_json(entry)?;
                 if let Some(binding) = scope_binding_row(&row, scope)? {
-                    return Ok(Some(binding));
+                    return Ok(Some(binding.binding));
                 }
             }
         }
         Ok(None)
+    }
+
+    pub(crate) fn scope_history(
+        &self,
+        scope: &str,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+    ) -> Result<ScopeHistory, Error> {
+        if self.log() != Log::Release {
+            return Err(Error::Origin);
+        }
+        let mut history = ScopeHistory::default();
+        for bundle in 0..self.size().div_ceil(tiles::WIDTH) {
+            let bytes = tiles::included_bundle(self.size(), self.root(), bundle, &mut read)?;
+            for (offset, entry) in tiles::bundle_entries(&bytes, self.size(), bundle)?
+                .into_iter()
+                .enumerate()
+            {
+                let index = bundle * tiles::WIDTH + offset as u64;
+                let row = entry_json(entry)?;
+                if let Some(change) = scope_binding_row(&row, scope)? {
+                    let generation = history
+                        .changes
+                        .last()
+                        .map_or(0, |previous| previous.binding.generation);
+                    if generation.checked_add(1) != Some(change.binding.generation) {
+                        return Err(Error::Entry);
+                    }
+                    if generation == 0 {
+                        history.initial_grants_wire = change.grants_wire.clone();
+                    }
+                    history.changes.push(ScopeChange {
+                        binding: change.binding,
+                        index,
+                        time: change.time,
+                        evidence: change.evidence,
+                    });
+                } else if row[0] == "release"
+                    && let Some((name, _)) = row[1].as_str().and_then(|id| id.rsplit_once('@'))
+                    && name
+                        .rsplit_once('/')
+                        .is_some_and(|(owner, _)| owner == scope)
+                {
+                    if history
+                        .changes
+                        .last()
+                        .map(|change| change.binding.generation)
+                        != row[8].as_str().and_then(decimal)
+                    {
+                        return Err(Error::Entry);
+                    }
+                    history.releases.push(self.parse_release(index, &row)?);
+                }
+            }
+        }
+        Ok(history)
     }
 
     pub(crate) fn single_bundle(&self) -> bool {
@@ -395,6 +450,28 @@ pub struct ScopeBinding {
     pub grants: Vec<Grant>,
 }
 
+/// The authority changes and releases included in one verified checkpoint for a scope.
+#[derive(Default)]
+pub struct ScopeHistory {
+    pub changes: Vec<ScopeChange>,
+    pub releases: Vec<Release>,
+    pub initial_grants_wire: Value,
+}
+
+pub struct ScopeChange {
+    pub binding: ScopeBinding,
+    pub index: u64,
+    pub time: u64,
+    pub evidence: Option<Hash>,
+}
+
+struct DecodedBinding<'a> {
+    binding: ScopeBinding,
+    time: u64,
+    evidence: Option<Hash>,
+    grants_wire: &'a Value,
+}
+
 /// One grant of a committed grant set (registry.md §1): a subject and its role.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
@@ -497,45 +574,53 @@ fn grant(value: &Value) -> Option<Grant> {
     })
 }
 
-fn scope_binding_row(row: &Value, scope: &str) -> Result<Option<ScopeBinding>, Error> {
+fn scope_binding_row<'a>(row: &'a Value, scope: &str) -> Result<Option<DecodedBinding<'a>>, Error> {
     let fields = row.as_array().map(Vec::as_slice).ok_or(Error::Entry)?;
-    let valid_row = |time: &Value, auth: &Value| {
-        registry_scope(scope) && time.as_str().and_then(decimal).is_some() && valid_auth(auth)
-    };
-    match fields {
-        [tag, row_scope, grants, enrollment_digest, time, auth]
+    let (generation, grants, time, auth, evidence) = match fields {
+        [tag, row_scope, grants, digest, time, auth]
             if tag == "scope-bind" && row_scope == scope =>
         {
-            match grant_set(grants) {
-                Some(grants)
-                    if valid_row(time, auth) && json_digest(enrollment_digest).is_some() =>
-                {
-                    Ok(Some(ScopeBinding {
-                        generation: 1,
-                        grants,
-                    }))
-                }
-                _ => Err(Error::Entry),
-            }
+            (
+                1,
+                grants,
+                time,
+                auth,
+                Some(json_digest(digest).ok_or(Error::Entry)?),
+            )
         }
         [tag, row_scope, old_generation, grants, time, auth]
             if tag == "scope-rebind" && row_scope == scope =>
         {
-            let old = old_generation
+            let generation = old_generation
                 .as_str()
                 .and_then(decimal)
-                .filter(|generation| *generation > 0)
+                .filter(|old| *old > 0)
+                .and_then(|old| old.checked_add(1))
                 .ok_or(Error::Entry)?;
-            match grant_set(grants) {
-                Some(grants) if valid_row(time, auth) => Ok(Some(ScopeBinding {
-                    generation: old.checked_add(1).ok_or(Error::Entry)?,
-                    grants,
-                })),
-                _ => Err(Error::Entry),
-            }
+            (generation, grants, time, auth, None)
         }
-        _ => Ok(None),
+        [tag, row_scope, ..]
+            if matches!(tag.as_str(), Some("scope-bind" | "scope-rebind"))
+                && row_scope == scope =>
+        {
+            return Err(Error::Entry);
+        }
+        _ => return Ok(None),
+    };
+    if !registry_scope(scope) || !valid_auth(auth) {
+        return Err(Error::Entry);
     }
+    let time = time.as_str().and_then(decimal).ok_or(Error::Entry)?;
+    let binding = ScopeBinding {
+        generation,
+        grants: grant_set(grants).ok_or(Error::Entry)?,
+    };
+    Ok(Some(DecodedBinding {
+        binding,
+        time,
+        evidence,
+        grants_wire: grants,
+    }))
 }
 
 /// A subject's wire value (registry.md §1): `["ml-dsa-65",key]`, `["ed25519",key]`,

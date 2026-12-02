@@ -230,8 +230,10 @@ commands! {
         [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
     "audit", "audit [DIR] [--since REV] [--locked] [--offline] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies, or what the workspace's own packages gained since a revision.";
         Audit(AuditOption), One: Setting as Repeatable, AuditSince as Once, PackageStore, Locked, Offline, Frozen, HELP, Json;
-    "registry", "registry <keygen>", "Manage signing keys for the registry.";
+    "registry", "registry COMMAND", "Administer and inspect registry scopes.";
         Simple(NoOption), Namespace: HELP;
+    "registry scope", "registry scope SCOPE [--json]", "Show a registry scope's verified grants, proof and history.";
+        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once;
     "registry keygen", "registry keygen PATH [--json]", "Create an ML-DSA-65 private key file and print its public identity.";
         RegistryKeygen(RegistryKeygenOption), One: HELP, Json as Once;
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";

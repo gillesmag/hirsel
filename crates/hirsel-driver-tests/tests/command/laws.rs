@@ -736,3 +736,45 @@ fn net_socket_served_by_receiving_unit() {
 fn noalloc_admits_nothing() {
     run_std_contract("noalloc:noalloc_admits_nothing", "120");
 }
+
+#[test]
+fn registry_admin_completes_without_stdin_or_a_terminal() {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cases: &[(&[&str], i32, bool, Option<&str>)] = &[
+        (&["scope", "--help"], 0, true, None),
+        (&["scope", "../invalid"], 2, false, Some("usage")),
+    ];
+    let mut failures = Vec::new();
+    for (words, exit, ok, code) in cases {
+        let args = ["registry"]
+            .into_iter()
+            .chain(words.iter().copied())
+            .chain(["--json"])
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut command = super::hirsel(&args, dir.path());
+        command.stdin(Stdio::null());
+        // Start a session without a controlling terminal and close descriptor 0 after stdio setup.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 || libc::close(0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let (status, stdout, stderr) = super::capture(command);
+        let object = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&stdout);
+        let contract = object.as_ref().is_ok_and(|object| {
+            object.get("ok").and_then(serde_json::Value::as_bool) == Some(*ok)
+                && object.get("code").and_then(serde_json::Value::as_str) == *code
+        });
+        if status != Some(*exit) || !contract {
+            failures.push(format!("{args:?} exited {status:?}: {stdout}{stderr}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
