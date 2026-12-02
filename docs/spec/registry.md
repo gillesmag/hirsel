@@ -220,7 +220,8 @@ The scope's spelling selects its channels. There is no reserved list.
 
 - **DNS.** Query TXT for `_hirsel.HOST` through both of the registry's configured
   DNS-over-HTTPS resolvers, using `std.doh` (RFC 8484) and `std.dns` (RFC 1035). The channel
-  proves the scope when both answers contain a character-string equal to the line. When
+  concatenates the character-strings within each TXT record in wire order. Both answers
+  must contain a complete TXT record equal to the enrollment line. When
   exactly one does, the enrollment refuses with `enrollment-refused`. The refusal message
   gives both resolver hosts and the SHA-256 of each DNS response. When neither does, the registry
   checks HTTPS.
@@ -275,7 +276,8 @@ channel holds the line `hirsel-forge=<kind>`, a
 `HOST/TENANT` genesis treats HOST as a forge of that kind with `api_base` `https://HOST` and no
 `oidc` issuer, and archives the declaration with the evidence. A HOST without a row or a
 declaration is a plain domain. A forge declaration affects genesis proofs only. It never
-selects a route, a trust pin or content.
+selects a route, a trust pin or content. Each resolver must agree on the forge kind.
+Distinct declarations in one DNS answer refuse regardless of record order.
 
 **Fetches.** Every genesis fetch uses the public-only `Net` narrow with system-trust TLS, port
 443 only, no redirects, a 5 second deadline, at most one concurrent fetch per host, and a body
@@ -301,10 +303,8 @@ evidence array `[channel,list,account,enrollment,fetches]`, stored at `e/<digest
 
 ### After genesis
 
-Read the folded release log and the first-bind reservation at `s/<scope>`. The first
-successful reservation fixes the enrollment. On `Exists`, read it and use only its grant set
-until the first bind commits. A losing enrollment with a different grant set refuses.
-Afterward use only the logged generation. An owner of the current generation signs a
+Read the folded release log. The first committed scope bind fixes the enrollment. A
+concurrent enrollment for an already bound scope refuses. An owner of the current generation signs a
 `scope-rebind` from that generation to the complete next grant set; the generation increases
 by one and releases keep their original spelling. An owner may remove or demote its own grant.
 
@@ -366,8 +366,8 @@ the last check passes**:
    or publish check, including attempts whose lookup or check later fails.
 6. Verify any required genesis proof. Unproved external claims use a bounded lookup lane.
 7. Reserve a scope position and body bytes, then read the frames and run §2 admission.
-8. Recheck the parent, grant, quotas, and deny snapshot before making any reservation or
-   writing evidence for the commit.
+8. Recheck the relevant scope, label, grants, quotas and deny policy against the current
+   verified fold before writing evidence for the commit.
 
 Steps 1 to 3 make no outbound requests. The registry refuses invalid signatures without
 retaining compressed frames or assigning a scope position. It can discard the remaining body
@@ -809,13 +809,10 @@ For the authority over exported copies, see [CAC-3](launch.md#store-holds).
 
 Use a bucket with strongly consistent per-key reads, conditional creation and strong ETags.
 Writers read the bucket directly. One witnessed checkpoint CAS publishes a nonempty batch in
-one log. Search, listings, label reservations, and the existence of a blob or a cosignature
-are insufficient to acknowledge it.
+one log. Acknowledgement requires proof of inclusion in the committed log.
 
 | Bucket key | Contents and writer |
 |---|---|
-| `s/<scope>` | Immutable reservation containing the exact initial scope-bind entry bytes. A rebind appends to the release log; lookup folds from this initial set. |
-| `l/<identity>/<version>` | Immutable reservation, lowercase hex P followed by the lowercase hex SHA-256 of the intent, without a separator or newline. A committed release leaf must match it. |
 | `c/<P>.zst` | One package frame, indexed by its uncompressed library root. Fresh retrieval of taken-down content is disabled. |
 | `e/<digest>` | Immutable public evidence or compiler facts. Expired tokens here are raw compact JWS, other evidence has the canonical encoding in §§1–3. |
 | `log/pending/<N>`, `status/pending/<N>` | Private, immutable winning proposal at parent size N (ungrouped decimal). |
@@ -823,8 +820,8 @@ are insufficient to acknowledge it.
 | `log/checkpoint`, `status/checkpoint` | Current signed checkpoint, including required cosignatures. Initialize a signed empty head by conditional creation. |
 | `log/heads/<size>`, `status/heads/<size>` | First quorum envelope for a batch ending at size, immutable. It becomes a publication-time receipt only after inclusion in the committed history. |
 
-At the origin, expose the two C2SP prefixes, content and public evidence. Keep reservations
-and pending private. For `/deny/<scope>.json`, derive a JSON array of
+At the origin, expose the two C2SP prefixes, content and public evidence. Keep pending
+proposals private. For `/deny/<scope>.json`, derive a JSON array of
 `["scope",scope,reason]` and `["subject",subject,reason]` rows from the active deny policy and
 the scope's grants at the verified release checkpoint. Serve a strong validator for the exact
 body and send `Cache-Control: no-store` on both positive and negative responses. A bind or
@@ -845,52 +842,45 @@ registry. These paths carry no protocol meaning, and clients must not depend on 
    capture the parent and authenticated child history, check the Zstd and C limits and P,
    and run §2. Check that the header's identity, version and minimum equal the intent's. Check all row
    sizes, the signer's grant and role, quotas, generation, label conflicts and state
-   transition, in the order of §1, before
-   accepting any durable reservation. A refused admission writes nothing. Freeze the entry
+   transition in the order of §1. A refused admission writes nothing. Freeze the entry
    bytes, timestamp and public evidence. For a status change first read the status parent, then authenticate against the
    committed release and scope generation read during this admission. Retain that status
    parent through step 3 or restart admission. A rebind overlapping
    an already admitted status operation can follow that authorization read; a later request
    must use the new generation. A retry at a different status parent needs fresh admission.
-1. **Reserve.** For first use, store the public evidence referenced by the initial bind, then
-   conditionally create the scope reservation *before* the label. This lets another writer
-   finish the reserved bind even if its creator never uploads a frame.
-   A losing enrollment re-reads the reservation and refuses a different set. For publication
-   `store_no_clobber(l/<identity>/<version>,P || intent_digest)`; on `Exists` fetch and compare. A difference in either field
-   is a permanent label conflict. Identical fields permit authenticated retry. If already committed,
-   return its original inclusion receipt. An existing reservation alone never reports
-   success. To return
-   an original receipt on an idempotent retry, look up and verify inclusion before any blob
-   PUT. A status change or rebind needs no new label. Never mutate the initial reservation
-   to implement a rebind.
+1. **Store bind evidence.** For first use, conditionally create the public evidence
+   referenced by the proposed scope bind. For an idempotent retry, verify inclusion and
+   return the original locator before any blob PUT.
 2. **Store input.** With `store_no_clobber` install the verified frame(s) and public evidence
    required for this batch. On `Exists` verify the expanded root and frame limits (two valid
    compressions may differ); for a digest-addressed sidecar verify its bytes. Before step 3,
-   a dead writer may leave only private reservations, unreferenced content or hints with no
-   valid proof. The same-root publisher can resume with its inputs. No log slot is held and
-   unrelated releases can proceed. No helper is required to invent missing upload bytes.
+   a dead writer may leave unreferenced content or evidence. The scope and label remain
+   available until a proposal wins the pending slot. A helper can finish the saved proposal
+   using only the durable inputs.
 3. **Choose the next leaves.** Read the signed parent and strong ETag together from the
    destination log. Against that exact committed state recheck uniqueness, scope generation,
    status predecessor, admission validity and the single use of a fixed-audience token (§1).
-   An `enroll` batches the saved scope-bind alone. A first publish batches the saved
-   scope-bind then release, in that order, in **one** CAS. If another authorized first publisher has the
-   same reservation, it can commit that initial bind with its own release. Later operations
-   cite the resulting generation. The proposal at `pending/<N>` has bytes
+   An `enroll` proposes its authenticated scope bind as one leaf. A first publish proposes
+   its scope bind followed by its release in **one** CAS. Later operations cite the resulting
+   generation. The proposal at `pending/<N>` has bytes
    `["hirsel-pending-v1",checkpoint_origin,N,parent_tree_hash,[base64(E),…]]`,
    where the hash is hex and the last list is nonempty. Every required input is durable
    before `store_no_clobber` chooses this slot. On `Exists` read the winner. If its
    (origin,N,hash) still equals the current parent, **finish those exact bytes** at steps
    4–6, even on behalf of another request. No re-encoding, clock reading, renewed bearer
    or lease is needed to help. If the parent has advanced, check whether one's operation
-   is already included. Otherwise re-admit it at the new parent. A stale writer cannot reuse
-   its earlier authorization decision at the next slot.
+   is already included. Otherwise recheck the affected scope, label, token, roots, quotas
+   and deny policy at the new parent. A nonconflicting proposal can reuse its verified
+   proof and compiler result while both remain applicable.
 4. **Materialize.** From the committed prefix and the saved batch derive the unique new
    entry bundle(s), partial/full hash tiles and checkpoint text. Write each new immutable
    object with `store_no_clobber`; on `Exists` verify byte equality. A mismatch is a hard
    integrity failure. No mutable tile can point a client at another successor.
 5. **Witness.** Sign the candidate checkpoint text with the log's deterministic Ed25519
    signature. Submit to each configured witness with its last known size and consistency
-   proof. Verify every returned cosignature. On a protocol `409 text/x.tlog.size`, parse the
+   proof. Each POST uses the absolute commit deadline. Verify every returned cosignature
+   with the configured maximum age and 15 seconds of forward clock skew. On a protocol
+   `409 text/x.tlog.size`, parse the
    returned size. If behind the candidate, resubmit from that size with a consistency proof.
    If at the candidate size, resubmit the **same signed head** with old size equal to candidate
    and an empty proof. Only a verified success signature counts. If ahead, re-read the
@@ -915,6 +905,9 @@ expanded root, or witnessed ancestry as appropriate. If absent, retry the same c
 creation; if still at the parent, retry the same conditional CAS. Readback unavailability
 leaves the caller unacknowledged. Never substitute an unconditional PUT or a bucket listing.
 A helper handles each log independently, including after a crash between witness responses.
+On startup, read the signed checkpoints, fold the C2SP entry bundles, and verify each
+reconstructed root before installing its fold. Read pending proposals only at the current
+parents.
 A heartbeat races on the current checkpoint's ETag by the same rules, so cannot roll it back.
 
 **G14 fault matrix.** Use persisted bucket bytes and each witness's independent accepted
@@ -922,12 +915,12 @@ A heartbeat races on the current checkpoint's ETag by the same rules, so cannot 
 
 | Interrupt or race | Required result after recovery |
 |---|---|
-| Death after admission, either reservation or blob PUT (0–2) | No premature acknowledgement. Other labels can commit; authenticated retry completes the reserved root. |
+| Death after admission, evidence or blob PUT (0–2) | The writer leaves no scope or label claim. Another authorized intent can use the same scope or version. |
 | Death after pending, any tile/bundle or either witness reply (3–5) | Another writer finishes the winner byte-for-byte with no original request, including equal-size 409 resubmission. |
 | Death immediately before/after checkpoint CAS or after commit before reply (6) | Zero or one committed operation, exactly one after retry, one consistent history containing every acknowledged operation. |
 | Lose response on each conditional PUT with the write applied and with it absent | Readback distinguishes the outcomes or leaves the caller unacknowledged. |
 | Two writers at one parent, one resuming a full publish late; concurrent heartbeat | No overwrite, duplicate leaf or stale acknowledgement. Both nonconflicting requests can finish. |
-| 100 contenders with distinct roots for one label; concurrent enrollment/rebind | Exactly one winning root and immutable label, one valid scope history. A removed grant cannot win at a later release parent. |
+| 100 contenders with distinct roots for one label; concurrent enrollment/rebind | Exactly one committed root for the label and one valid scope history. A removed grant cannot win at a later release parent. |
 | Terminal takedown versus delayed frame PUT; interruption before cleanup | The committed denial and deletion marker survive retries. A fresh fetch gets the logged reason. |
 | Crash after terminal status commit, before CDN purge | The edge can still hold the frame. Reconciliation withdraws it and purges its URL before the takedown completes. |
 | CDN refuses the purge or its reply is lost | Cleanup remains incomplete. Reconciliation repeats the purge until the CDN confirms removal. A fresh edge fetch then returns HTTP 410. |
@@ -974,8 +967,8 @@ manifest declares none; no command-line text replaces it.
 The client reads the scope's current generation before signing: at a verified release-log
 checkpoint, the newest `scope-bind` or `scope-rebind` entry for the scope. `scope-bind`
 starts generation 1; after a rebind the current generation is its `old_generation` plus one.
-A scope with no bind in the log and no reservation is unclaimed: the publish carries
-enrollment at generation zero. For a registry-derived tested dependency, encode a floor only after checking
+A scope with no bind in the log is unclaimed. The publish carries enrollment at generation
+zero. For a registry-derived tested dependency, encode a floor only after checking
 a stable child release's inclusion and matching its C. Prerelease and unlogged Git/URL/archive
 dependencies use exact pins. The publisher builds those C bytes *before* computing P, compressing and
 obtaining root-bound authorization. Deliver the head and the exact-pin unlogged closure
@@ -1007,7 +1000,7 @@ transient failures. A 403, 409 or 422 body is `[code,message]` with a
 UTF-8 message and one of these codes: 403 `authority` (no grant, or a proof that does not
 verify), `role`, `token-reused`, `enrollment-refused` or `denied`; 409 `label-conflict`
 (including publishing a taken-down root), `stale-generation` (including a scope already bound
-or reserved under another enrollment) or `predecessor` (including a status change after a
+under another enrollment) or `predecessor` (including a status change after a
 terminal takedown); 422 `invalid`, `no-owner`, `owner-must-be-key` or
 `check-failed` (a §2 `Rejected` or `Unsupported`).
 Every 413 from the writer is `["too-large",limit,decimal_value]`. `limit` names the setting
