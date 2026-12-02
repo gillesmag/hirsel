@@ -25,17 +25,11 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
             continue;
         }
         let (name, _) = module.split_once('/').unwrap();
-        if !matches!(name, "core" | "std")
-            && !repo()
-                .join("core/programs")
-                .join(name)
-                .join("hirsel.hcfg")
-                .is_file()
-        {
+        let Some(id) = library_id(name) else {
             failures.push(format!("{}: unknown package {name}", fence.location()));
             continue;
-        }
-        roots.insert(library_id(name), name);
+        };
+        roots.insert(id, name);
         modules.insert(module);
     }
     if !failures.is_empty() {

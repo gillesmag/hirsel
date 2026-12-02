@@ -133,7 +133,8 @@ TEST_DATA = {
     "hirsel-core-front-unittest": ["core/front/**", "core/core/**", "core/std/**", "core/programs/m1/**"],
     "hirsel-core-program-tests-unittest": [
         "core/front/**", "core/core/**", "core/std/**", "core/programs/m1/**",
-        "core/programs/hirsel.lock", "core/vendor/**",
+        "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel",
+        "core/programs/**/*.a", "core/programs/**/*.wasm",
         "crates/hirsel-core-front/src/testdata/**", "crates/hirsel-core-rt/fixtures/order/step-bounds.hirsel",
         "crates/hirsel-config-schema/schemas/**", "crates/hirsel-config-schema/fixtures/**",
         "docs/gated-documents.txt", "skills/hirsel/SKILL.md", "crates/hirsel-cli/src/scaffold/AGENTS.md", "docs/building.md",
@@ -144,13 +145,6 @@ TEST_DATA = {
         "core/programs/rtp_jitter/README.md",
         "core/programs/runner/RUNNER-SPEC.md", "core/programs/search/README.md",
         "core/programs/store/MODULES.md", "core/programs/store/STORE-SPEC.md",
-        *[f"core/programs/{package}/{pattern}"
-          for package in ("acme", "auth", "dns_cloudflare", "dns_route53", "dtls", "effect", "lease_directory",
-                          "media_bits", "moq", "platform", "quic", "replay", "rtp", "rtp_jitter", "runner", "search",
-                          "sframe", "srtp", "store", "stun_ice", "telemetry", "tenants", "turn", "webrtc_sfu",
-                          "webtransport")
-          for pattern in ("*.hirsel", "hirsel.hcfg")],
-        "core/programs/webrtc_sfu/cascade/*.hirsel",
     ],
     "hirsel-core-program-tests-test-cranelift_source": ["core/front/**", "core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-core-program-tests-test-cranelift_source_aarch64": [

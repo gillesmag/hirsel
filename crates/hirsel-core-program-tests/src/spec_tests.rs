@@ -272,7 +272,8 @@ fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) ->
                 .find(|&library| library == name)
                 .unwrap_or_else(|| panic!("{location}: {name} is not a fence library"));
             let modules = path.split('/').map(str::to_owned).collect::<Vec<_>>();
-            let id = library_id(library);
+            let id = library_id(library)
+                .unwrap_or_else(|| panic!("{location}: unknown package {library}"));
             let host = load_libraries([id.clone()])
                 .into_iter()
                 .find(|manifest| manifest.package == id)
@@ -436,7 +437,7 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         };
         let pkg = if let Some((name, host)) = &fence.context {
             assert_eq!(fences.len(), 1, "a package-context fence is checked alone");
-            let pkg = library_id(name);
+            let pkg = library_id(name).unwrap();
             let module = format!("{}@{}/{}", pkg.name, pkg.version, host.modules.join("/"));
             origins.insert(module, fence);
             let file = source.file;
@@ -444,6 +445,7 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
             hosted = Some((
                 pkg,
                 ModuleSource {
+                    captured: None,
                     file,
                     ..host.clone()
                 },
@@ -455,7 +457,10 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         } else {
             let name = package(&sample);
             let mut dependencies = vec![core.clone()];
-            dependencies.extend(fence.libraries.iter().map(|&library| library_id(library)));
+            dependencies.extend(fence.libraries.iter().map(|&library| {
+                library_id(library)
+                    .unwrap_or_else(|| panic!("{}: unknown package {library}", fence.location()))
+            }));
             libraries.extend(dependencies.iter().skip(1).cloned());
             packages.push(PackageManifest {
                 namespace: None,
@@ -699,6 +704,7 @@ fn check_all<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
 
 #[test]
 fn every_live_spec_fence_checks_its_claim() {
+    hirsel_core_eval::validate::install();
     let spec = repo().join("docs/spec");
     let mut paths = fs::read_dir(&spec)
         .unwrap()
