@@ -5,6 +5,7 @@ import gzip
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import http.client
 import json
+import os
 from pathlib import Path
 import ssl
 import struct
@@ -18,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from history import History, digest
+import linux
 from log_writes import DISCARD, FLUSH, FUA, MARK, cases, entries, replay
 from recover import verify_copy
 from relay import running
@@ -228,6 +230,107 @@ class RelayTests(unittest.TestCase):
                 origin.shutdown()
                 origin.server_close()
                 t.join()
+
+
+class LinuxControllerTests(unittest.TestCase):
+    def _run_controller(self, guest_code, *, filesystems='delalloc', faults='flakey-drop'):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            guest = root / 'stub_guest.py'
+            guest.write_text(guest_code)
+            receipts = root / 'receipts'
+            env = os.environ | {
+                'HIRSEL_CHAOS_RECEIPTS': str(receipts),
+                'HIRSEL_CHAOS_DRIVER': '/bin/true',
+                'HIRSEL_CHAOS_FILESYSTEMS': filesystems,
+                'HIRSEL_CHAOS_FAULTS': faults,
+            }
+            proc = subprocess.run(
+                [sys.executable, str(HERE / 'linux.py'), sys.executable, str(guest)],
+                env=env, capture_output=True, text=True,
+            )
+            ndjson = receipts / 'linux.ndjson'
+            rows = [json.loads(line) for line in ndjson.read_text().splitlines()] if ndjson.is_file() else []
+            return proc.returncode, proc.stderr, rows
+
+    def test_all_incomplete_setup_rows_exit_nonzero(self):
+        guest = '''
+import json, sys
+for line in sys.stdin:
+    action, *args = json.loads(line)
+    if action == 'setup':
+        reply = {'ok': {'reason': f'unavailable dm-{args[1]}'}}
+    else:
+        reply = {'ok': {}}
+    print(json.dumps(reply), flush=True)
+'''
+        code, stderr, rows = self._run_controller(guest, filesystems='delalloc xfs', faults='flakey-drop dust-pack')
+        self.assertNotEqual(code, 0, stderr)
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(all(row['status'] == 'incomplete' for row in rows))
+
+    def test_mixed_pass_and_incomplete_witness_exits_nonzero(self):
+        guest = '''
+import json, sys
+current_fault = None
+for line in sys.stdin:
+    action, *args = json.loads(line)
+    if action == 'setup':
+        current_fault = args[1]
+        reply = {'ok': {'base': 1}}
+    elif action == 'tx':
+        op = args[0]
+        reply = {'ok': f'ACK {op + 1} {op} 0 0\\n' if op in (1, 2) else ''}
+    elif action == 'arm':
+        reply = {'ok': ['dropped'] if current_fault == 'flakey-drop' else []}
+    elif action == 'cold':
+        reply = {'ok': {'cases': []} if current_fault == 'log-writes' else {}}
+    elif action == 'image':
+        reply = {'ok': {}}
+    elif action == 'dump':
+        reply = {'ok': 'TX 2 1 0 0\\nTX 3 2 0 0\\nKEY 1 1\\nKEY 2 2\\nKEY 4 2\\nKEY 5 3\\nHEAD 3\\n'}
+    elif action == 'witness':
+        reply = {'ok': []}
+    else:
+        reply = {'ok': {}}
+    print(json.dumps(reply), flush=True)
+'''
+        code, stderr, rows = self._run_controller(guest, filesystems='delalloc', faults='flakey-drop log-writes space-rename')
+        self.assertNotEqual(code, 0, stderr)
+        statuses = {row['scheduled']: row['status'] for row in rows}
+        self.assertEqual(statuses, {'flakey-drop': 'pass', 'log-writes': 'incomplete', 'space-rename': 'incomplete'})
+
+    def test_empty_selection_exits_nonzero(self):
+        guest = 'import sys\nsys.stdin.read()\n'
+        code, stderr, rows = self._run_controller(guest, filesystems='delalloc', faults='')
+        self.assertNotEqual(code, 0, stderr)
+        self.assertEqual(rows, [])
+
+    def test_all_passing_rows_exit_zero(self):
+        guest = '''
+import json, sys
+for line in sys.stdin:
+    action, *args = json.loads(line)
+    if action == 'setup':
+        reply = {'ok': {'base': 1}}
+    elif action == 'tx':
+        op = args[0]
+        reply = {'ok': f'ACK {op + 1} {op} 0 0\\n'}
+    elif action == 'arm':
+        reply = {'ok': ['drop-witness']}
+    elif action == 'cold':
+        reply = {'ok': {}}
+    elif action == 'image':
+        reply = {'ok': {}}
+    elif action == 'dump':
+        reply = {'ok': 'TX 2 1 0 0\\nTX 3 2 0 0\\nKEY 1 1\\nKEY 2 2\\nKEY 4 2\\nKEY 5 3\\nHEAD 3\\n'}
+    else:
+        reply = {'ok': {}}
+    print(json.dumps(reply), flush=True)
+'''
+        code, stderr, rows = self._run_controller(guest, filesystems='delalloc', faults='flakey-drop')
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual([row['status'] for row in rows], ['pass'])
 
 
 if __name__ == '__main__':

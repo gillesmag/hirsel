@@ -16,7 +16,9 @@ FAULTS = ('log-writes', 'flakey-drop', 'flakey-eio', 'space-journal', 'space-pac
 def qualify(call, fs, fault, directory, hirsel):
     name = fs + '-' + fault
     results = directory / 'linux.ndjson'
+    emitted = []
     def emit(status, **fields):
+        emitted.append((status, fields.get('reason', '')))
         with results.open('a') as out:
             print(json.dumps(dict(law='D6' if fault == 'damage-D6' else 'N1',
                                   row=name, scheduled=fault, status=status, **fields)), file=out, flush=True)
@@ -24,7 +26,7 @@ def qualify(call, fs, fault, directory, hirsel):
         init = call('setup', fs, fault)
         if 'reason' in init:
             emit('incomplete', native=[], reason=init['reason'])
-            return
+            return 'incomplete', init['reason']
         history = History(directory / (name + '.history'), init['base'])
         def tx(op, ambiguous=False, crash=False):
             history.invoke(op)
@@ -86,6 +88,10 @@ def qualify(call, fs, fault, directory, hirsel):
             if not native and fault == 'space-rename':
                 extra['reason'] = 'renameat over existing MANIFEST succeeded without ENOSPC'
             emit('pass' if native else 'incomplete', native=native, **extra, **oracle)
+        incomplete = [reason or 'missing native witness' for status, reason in emitted if status != 'pass']
+        if not emitted or incomplete:
+            return 'incomplete', '; '.join(incomplete) or 'no results emitted'
+        return 'pass', ''
     except Exception as e:
         emit('fail', reason=str(e))
         raise
@@ -97,6 +103,11 @@ def main():
     directory = Path(os.environ['HIRSEL_CHAOS_RECEIPTS']).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     hirsel = Path(os.environ['HIRSEL_CHAOS_DRIVER']).resolve()
+    filesystems = os.getenv('HIRSEL_CHAOS_FILESYSTEMS', 'delalloc nodelalloc xfs').split()
+    faults = os.getenv('HIRSEL_CHAOS_FAULTS', ' '.join(FAULTS)).split()
+    if not filesystems or not faults:
+        print('linux chaos: empty filesystem or fault selection', file=sys.stderr)
+        return 2
     with subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as p:
         def call(*args):
             p.stdin.write(json.dumps(args) + '\n')
@@ -109,19 +120,29 @@ def main():
                 raise ValueError(reply['error'])
             return reply['ok']
         failures = []
+        incompletes = []
         try:
-            for fs in os.getenv('HIRSEL_CHAOS_FILESYSTEMS', 'delalloc nodelalloc xfs').split():
-                for fault in os.getenv('HIRSEL_CHAOS_FAULTS', ' '.join(FAULTS)).split():
+            for fs in filesystems:
+                for fault in faults:
                     try:
-                        qualify(call, fs, fault, directory, hirsel)
+                        status, reason = qualify(call, fs, fault, directory, hirsel)
+                        if status != 'pass':
+                            incompletes.append((fs, fault, reason))
                     except Exception as e:
                         failures.append((fs, fault, str(e)))
         finally:
             p.stdin.close()
         require(p.wait() == 0, 'guest command failed')
         for failure in failures:
-            print(*failure, file=sys.stderr)
-        return int(bool(failures))
+            print('fail', *failure, file=sys.stderr)
+        for incomplete in incompletes:
+            print('incomplete', *incomplete, file=sys.stderr)
+        if failures:
+            return 1
+        # Every requested (fs, fault) row must qualify with a native witness; any incomplete row fails the gate.
+        if incompletes:
+            return 2
+        return 0
 
 
 if __name__ == '__main__':
