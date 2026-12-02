@@ -20,6 +20,7 @@ pub(crate) mod own_flow;
 mod own_names;
 pub(crate) mod places;
 mod raised;
+mod roots;
 mod simd;
 mod written;
 
@@ -364,31 +365,6 @@ impl Ctx<'_> {
             _ => Err(format!("a{}: case of a record", a.0)),
         }
     }
-    /// The place `a` names within its allocation: the root (a slot or an
-    /// incoming pointer) and every step from it, following bases through
-    /// addresses and `pointer` results. `None` past a `deref` step, which leaves
-    /// for another allocation, or at a pointer of unknown origin.
-    fn root(&self, mut a: AddressId) -> Option<(AddressBase, Vec<Step>)> {
-        let mut path = Vec::new();
-        loop {
-            let info = self.b.addresses.get(a.index())?;
-            let steps = info.steps.get(&self.b.pools.steps).unwrap_or_default();
-            if steps.iter().any(|s| matches!(s, Step::Deref)) {
-                return None;
-            }
-            path.splice(0..0, steps.iter().copied());
-            a = match info.base {
-                AddressBase::Address(x) => x,
-                AddressBase::Value(v) if !self.views.iter().any(|&(w, _)| w == v) => {
-                    match self.pointers.get(&v) {
-                        Some(&x) => x,
-                        None => return Some((info.base, path)),
-                    }
-                }
-                base => return Some((base, path)),
-            };
-        }
-    }
     /// A write through `a`: never into this body's own `view` or `take`
     /// parameter's place. A callee consumes a `take` place by reading it into its
     /// own slot or by dropping it in place, and writes it no other way.
@@ -551,6 +527,7 @@ fn body_with_layouts(
         }
         places::address(m, b, &mut ats, i, a, |_, _, _| {}).map_err(Error::Invalid)?;
     }
+    c.chains(&scratch)?;
     // Entry parameters follow the signature.
     let entry: Vec<Ty> = c
         .vals(b.blocks[0].params)

@@ -687,3 +687,113 @@ b0(v0: i32):
     assert!(!private[&FuncId(2)]);
     assert!(!implied(&[FuncId(0), FuncId(1)])[&FuncId(1)]);
 }
+
+/// Bug (S02-F1): `wf::Ctx::root` chased `Inst::Pointer` chains before the
+/// dominance check with no visited set and no `Debit` charge, so a cyclic
+/// pointer chain hung (or grew `path` without bound) in the budgeted verifier,
+/// and a long acyclic chain was walked uncharged. Oracle: CoreIR places are
+/// acyclic (a pointer's value is defined after the address it is taken from),
+/// and every verifier walk answers to the `Debit` depth limit.
+#[test]
+fn wf_pointer_root_refuses_cycles_and_charges_depth_budget() {
+    use crate::decode::{DecodeBudget, DecodeLimit, DecodeLimits};
+    use std::time::{Duration, Instant};
+
+    let run_bounded = |name: &'static str, module: Module, depth: usize| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let limits = DecodeLimits {
+                bytes: 1 << 20,
+                members: usize::MAX,
+                slots: usize::MAX,
+                depth,
+                deadline: Some(Instant::now() + Duration::from_secs(2)),
+            };
+            let budget = DecodeBudget::new(limits);
+            let result = wf::module_with_budget(&module, &budget.debit());
+            budget
+                .debit()
+                .charge_bytes(limits.bytes)
+                .expect("all wf scratch is released");
+            let _ = tx.send(result);
+        });
+        rx.recv_timeout(Duration::from_secs(3))
+            .unwrap_or_else(|_| panic!("{name}: wf::module_with_budget hung past budget"))
+    };
+
+    // Self-pointer cycle: a0 = v1, v1 = pointer a0, store a0, v0.
+    let self_cycle = load(
+        "self-cycle",
+        "core v1
+sig g0 = (u64) -> (u64)
+inst n0 = p@0/m/f [] []
+fn f0 = n0 g0 {
+  addr a0 = v1 : u64
+b0(v0: u64):
+  v1: ptr = pointer a0
+  store a0, v0
+  return v0
+}
+",
+    );
+    assert!(
+        matches!(
+            run_bounded("self-cycle", self_cycle, 64),
+            Err(wf::Error::Invalid(ref msg)) if msg.contains("cyclic pointer base")
+        ),
+        "self-pointer cycle must be refused as ill-formed"
+    );
+
+    // Two-instruction pointer cycle with a byte step (would OOM-grow `path`
+    // without cycle detection): a0 = v1 byte v0, a1 = v2, v1 = pointer a1, v2 = pointer a0.
+    let two_cycle = load(
+        "two-cycle",
+        "core v1
+sig g0 = (u64) -> (u64)
+inst n0 = p@0/m/f [] []
+fn f0 = n0 g0 {
+  addr a0 = v1 byte v0 : u64
+  addr a1 = v2 : u64
+b0(v0: u64):
+  v1: ptr = pointer a1
+  v2: ptr = pointer a0
+  store a0, v0
+  return v0
+}
+",
+    );
+    assert!(
+        matches!(
+            run_bounded("two-cycle", two_cycle, 64),
+            Err(wf::Error::Invalid(ref msg)) if msg.contains("cyclic pointer base")
+        ),
+        "two-instruction pointer cycle must be refused as ill-formed"
+    );
+
+    // Long acyclic pointer chain past the depth budget: valid under an
+    // unlimited budget, refused with DecodeLimit::Depth under a tight budget.
+    let chain_len = 24usize;
+    let mut text = String::from(
+        "core v1\nsig g0 = (u64) -> (u64)\ninst n0 = p@0/m/f [] []\nfn f0 = n0 g0 {\n  slot s0 = u64\n  addr a0 = s0 : u64\n",
+    );
+    for i in 1..=chain_len {
+        text.push_str(&format!("  addr a{i} = v{i} : u64\n"));
+    }
+    text.push_str("b0(v0: u64):\n  live s0\n  address a0\n");
+    for i in 1..=chain_len {
+        text.push_str(&format!(
+            "  v{i}: ptr = pointer a{}\n  address a{i}\n",
+            i - 1
+        ));
+    }
+    text.push_str(&format!(
+        "  store a{chain_len}, v0\n  dead s0\n  return v0\n}}\n"
+    ));
+    let long_chain = load("long-chain", &text);
+    wf::module(&long_chain).expect("acyclic chain is well-formed without a tight depth cap");
+    assert_eq!(
+        run_bounded("long-chain", long_chain, 8),
+        Err(wf::Error::Limit(DecodeLimit::Depth)),
+        "acyclic chain past depth budget must be refused by the budget"
+    );
+}
