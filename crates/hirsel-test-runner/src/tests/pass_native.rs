@@ -592,6 +592,66 @@ fn two(e: Env) -> Result[(), ()] {
     assert_eq!(run("4"), serial);
 }
 
+/// Law (cli.md, "Test selection and scheduling"): `-j N` runs up to N
+/// instances at once, counting each seed of one test as its own instance.
+/// The oracle: instances run one at a time take, together, no less wall time
+/// than the sum of their own runs, so a request that ends sooner than that sum
+/// ran its seeds at once. Each seed sleeps for most of its run, so even a slow
+/// build leaves the concurrent request well below the sum.
+/// Bug: a request selecting one test decided it ran alone and launched its
+/// seeds one at a time.
+#[test]
+fn test_cli_runs_the_seeds_of_one_test_at_once() {
+    let law = PackageLaw::new();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
+    law.manifest(
+        "app",
+        "local/app",
+        "1.0.0",
+        r#"sources: [("main.hirsel", "main")], dependencies: [],
+tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Clock], runs: [])),"#,
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"
+@test
+fn sleeps(c: Clock) -> Result[(), ()] waits {
+    host.sleep_until(c, host.mono_ns(c) + 10000000000u64)
+    Ok(())
+}
+"#,
+    );
+    let args = [
+        "test",
+        "app",
+        "--sim",
+        "--seeds",
+        "3",
+        "-j",
+        "3",
+        "--test-timeout",
+        "120",
+        "--json",
+    ];
+    let started = std::time::Instant::now();
+    let (status, stdout, stderr) = driver.run(&law, &args);
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(status, Some(0), "{stdout}\n{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let runs = report["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["wall_ms"].as_f64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(runs.len(), 3, "{report}");
+    let serial: f64 = runs.iter().sum();
+    assert!(
+        elapsed < serial,
+        "the request took {elapsed} ms, no less than its runs one at a time ({serial} ms): {report}"
+    );
+}
+
 /// Law (cli.md, "Test rounds and explanation"): `--explain` stores its snapshot under the
 /// digest it prints, and `--since DIGEST` reports the one leaf whose module
 /// changed (its body, and its annex: a leaf's site positions are read from

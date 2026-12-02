@@ -521,7 +521,6 @@ impl TestSession {
             product,
             options,
             runs,
-            tests,
             instances,
             engines,
             corpus,
@@ -582,7 +581,7 @@ impl TestSession {
                 .collect();
             Snapshot::new(&prepare, leaves, tests)
         });
-        let serial = tests.len() <= 1
+        let serial = units.len() <= 1
             || *replay
             || corpus.is_some()
             || (options.recording && !prepare.laws && !prepare.debug)
