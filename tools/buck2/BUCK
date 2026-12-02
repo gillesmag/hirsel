@@ -79,6 +79,24 @@ http_archive(
     visibility = ["PUBLIC"],
 )
 
+# Pinned hirsel-lang/h3@15c92089 and its hirsel-lang/realtime@ac056974 QUIC dependency for
+# //:core-qns-prep (E-qns QUIC/H3 interop runner prep gate).
+http_archive(
+    name = "qns-h3-src",
+    urls = ["https://github.com/hirsel-lang/h3/archive/15c92089c6ce052b0ad4a674e322cf483080f7c7.tar.gz"],
+    sha256 = "554accbd72affb3a1e79e9a98a0960b171da1d489d2eb415dc6ee122528a8930",
+    strip_prefix = "h3-15c92089c6ce052b0ad4a674e322cf483080f7c7",
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "qns-quic-src",
+    urls = ["https://github.com/hirsel-lang/realtime/archive/ac056974ad1b940643b3399718de7e2515e4c01d.tar.gz"],
+    sha256 = "ba6fac56182d1d35201b37d69f08c9c31dc6a15f3c7bc877680eaf782026d34e",
+    strip_prefix = "realtime-ac056974ad1b940643b3399718de7e2515e4c01d",
+    visibility = ["PUBLIC"],
+)
+
 declare_platforms(
     name = "platforms",
     constraints = ["prelude//os:linux", "prelude//cpu:" + HOST_CPU],

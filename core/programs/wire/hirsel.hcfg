@@ -11,6 +11,8 @@ pkg_v1.Package(
         ("migration.hirsel", "migration"),
         ("edge.hirsel", "edge"),
         ("h2spec.hirsel", "h2spec"),
+        ("edge_latency.hirsel", "edge_latency"),
+        ("qns_h3.hirsel", "qns_h3"),
     ],
     dependencies: [
         ("runner_fixtures", Path(package: "hirsel.ai/runner_fixtures", major: 1,

@@ -1,0 +1,228 @@
+// Edge Front HTTPS (H2 + optional H3) static-asset server for tools/tests/edge_latency_gate.py.
+// Runs runner.serve_edge_https (TLS 1.3, ALPN ["h2", "http/1.1"]) and, when invoked with
+// protocol `h3`, mounts runner.serve_edge_h3 (1189b64c) on the exact same IP:port over UDP,
+// sharing one Edge, FrontDirectory, and std.assets.from_dir Place router.
+//
+// Usage: edge-latency-serve [BIND_IP [h2|h3]]
+// Directory grants, in order: assets_dir, meta_dir.
+// Writes `leaf.der` into meta_dir before printing `listening <port>` so Chromium can trust
+// the fixture leaf via `--ignore-certificate-errors-spki-list` with HTTP cache and QUIC intact.
+fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
+    let mut l = take line
+    string.push(mut l, "\n")
+    match stdout.write(out, l) {
+        Ok(()) => Ok(()),
+        Error(_) => Error(()),
+    }
+}
+
+fn serve_asset(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    files: std.assets.Manifest) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    Ok(Reply(std.assets.respond(req, files)?))
+}
+
+fn serve_root(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    _files: std.assets.Manifest) -> Result[std.http.Outcome, std.http.HandlerError] {
+    let mut reply = std.http.response(302, b"", false)?
+    std.http.header(mut reply, b"location", b"/index.html")?
+    Ok(Reply(take reply))
+}
+
+fn edge_for_localhost(r: Random, clock: Clock, meta_dir: Dir) -> Option[runner.Edge] waits {
+    let mut raw: Bytes = list.with_capacity(32u64)
+    host.random(r, mut raw)
+    let Ok(take kek) = secret.seal(take raw, "wrap") else {
+        return None
+    }
+    let v = provide.random(5209)
+    let mut ca_public: Bytes = list.with_capacity(65u64)
+    let Ok(take ca_key) = secret.sign_key(P256, v, "sign(p256)", mut ca_public) else {
+        return None
+    }
+    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("edge-latency fixture CA"))
+    let mut leaf_public: Bytes = list.with_capacity(65u64)
+    let Ok(take leaf_key) = secret.sign_key(P256, v, "tls_serve sign(p256)", mut leaf_public) else {
+        return None
+    }
+    let mut sans: List[std.x509_build.San] = list.new()
+    list.push(mut sans, Dns(string.from("localhost")))
+    let start = std.time.from_unix_ms(0)?
+    let end = std.time.from_unix_ms(4102444800000)?
+    let mut leaf: Bytes = list.new()
+    if let Error(_) = std.x509_build.leaf_p256(mut leaf, issuer, v, leaf_public, 2, string.from(
+        "localhost"), sans, start, end) {
+        return None
+    }
+    if let Error(_) = std.file.write(meta_dir, "leaf.der", leaf) {
+        return None
+    }
+    let mut chain: Bytes = list.new()
+    if let Error(_) = std.pem.write(mut chain, Certificate, leaf, 65536u64) {
+        return None
+    }
+    let mut wrapped: Bytes = list.with_capacity(256u64)
+    if let Error(_) = secret.wrap(kek, leaf_key, mut wrapped) {
+        return None
+    }
+    let mut keks: List[std.https.Kek] = list.new()
+    list.push(mut keks, std.https.Kek(generation: 1u32, key: secret.share(kek)))
+    let e = runner.front_edge(std.https.edge(take keks))
+    let row = std.https.Row(name: string.from("localhost"), chain: take chain,
+        key_wrap: take wrapped, kek_gen: 1u32, not_after_ns: 4102444800000000000u64)
+    if let Error(_) = std.https.install(runner.edge_certificates(e), take row, r, host.wall_ms(
+        clock) * 1000000u64) {
+        return None
+    }
+    let mut routes: List[runner.EdgeRoute] = list.new()
+    let mut names: List[String] = list.new()
+    list.push(mut names, string.from("localhost"))
+    list.push(mut routes, runner.EdgeRoute(names: take names, forward: EdgeHttp(clone(
+        b"edge_latency"), runner.edge_default_routes())))
+    runner.publish_edge_routes(e, take routes)
+    Some(take e)
+}
+
+type Dispatch: send {
+    arrivals: Receiver[runner.EdgeArrival],
+    control: runner.FrontControl,
+}
+
+fn dispatch(take job: Dispatch) waits {
+    let Dispatch(arrivals: take arrivals, control: take control) = take job
+    while let Ok(take arrival) = channel.receive(arrivals) {
+        let runner.EdgeArrival(protocol, reader: take r, writer: take w, peer, accepted,
+            stop: take stop, h2_stop: take h2_stop, alt_svc: take alt_svc, lease: take lease,
+            prior: take prior, ..) = take arrival
+        let _ = match protocol {
+            EdgeHttp1 => runner.hand_front_client(control, take r, take w, peer, accepted,
+                take stop, take alt_svc, take lease, take prior),
+            EdgeHttp2 => runner.hand_front_h2_client(control, take r, take w, peer, accepted,
+                take h2_stop, take alt_svc, take lease),
+        }
+    }
+}
+
+fn run_https(take job: (Listener, runner.Edge, runner.FrontDirectory, Sender[runner.EdgeArrival],
+    Net, Random, Clock, Tasks)) waits {
+    let (take l, take e, take directory, take handoff, n, r, clock, tasks) = take job
+    runner.serve_edge_https(take l, e, directory, handoff, runner.edge_limits(), None, n, r, clock,
+        tasks)
+}
+
+fn run_h3(take job: (UdpSocket, runner.Edge, runner.FrontDirectory, runner.EdgeH3Limits, Random,
+    Clock, Tasks)) waits {
+    let (take sock, take e, take directory, limits, r, clock, tasks) = take job
+    runner.serve_edge_h3(take sock, e, directory, limits, None, r, clock, tasks)
+}
+
+fn run_place(take job: (std.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
+    std.router.Router[std.assets.Manifest], std.assets.Manifest)) -> Result[(),
+    std.http.ServeError] waits {
+    let (take front, clock, tasks, err, take cfg, take routes, take manifest) = take job
+    std.http.serve(Sessions(take front), clock, tasks, err, take cfg, take routes, take manifest)
+}
+
+fn bind_ip(a: Args) -> Option[Ip] {
+    match args.get(a, 0u64) {
+        Some(text) => match std.net.parse_ip(string.from(text)) {
+            Ok(ip) => Some(ip),
+            Error(_) => None,
+        },
+        None => Some(std.net.LOCALHOST_V4),
+    }
+}
+
+fn want_h3(a: Args) -> bool {
+    match args.get(a, 1u64) {
+        Some(text) => string.from(text) == "h3",
+        None => false,
+    }
+}
+
+// Serves until killed; writes `leaf.der` into meta_dir and `listening <port>` to stdout.
+pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
+    assets_dir: Dir, meta_dir: Dir) -> Result[(), ()] waits {
+    let Some(ip) = bind_ip(a) else {
+        return Error(())
+    }
+    let enable_h3 = want_h3(a)
+    let Ok(take manifest) = std.assets.from_dir(assets_dir, list.new()) else {
+        return Error(())
+    }
+    let Some(take e) = edge_for_localhost(r, clock, meta_dir) else {
+        return Error(())
+    }
+    let Ok((take directory, _directory_task)) = runner.front_directory(tasks, None) else {
+        return Error(())
+    }
+    let mut cfg = std.http.defaults()
+    cfg.sockets_max = 256u64
+    cfg.conns_max = 256u64
+    cfg.ip_sockets_max = 256u64
+    cfg.http_max = 256u64
+    let funding = runner.FrontFunding(frame_limit: 32768u64, row_bytes: 16356u64,
+        group_bytes: 67108864u64, reader_bytes: 262144u64, writer_bytes: 262144u64,
+        service_bytes: 4194304u64)
+    let routing = runner.front_routing(directory, 1u64, Some(clone(b"edge_latency")), HolderRoute)
+    let Ok((take control, take front, take _owner)) = runner.local_edge_front_routed(tasks, clock,
+        cfg, funding, take routing) else {
+        return Error(())
+    }
+    let mut built: std.router.Builder[std.assets.Manifest] = std.router.builder()
+    if let Error(_) = std.router.add(mut built, "GET", "/", std.router.raw(serve_root)) {
+        return Error(())
+    }
+    if let Error(_) = std.router.add(mut built, "GET", "/{path...}", std.router.raw(serve_asset)) {
+        return Error(())
+    }
+    if let Error(_) = std.router.add(mut built, "HEAD", "/{path...}", std.router.raw(serve_asset)) {
+        return Error(())
+    }
+    let Ok(take routes) = std.router.build(take built) else {
+        return Error(())
+    }
+    let place = task.spawn(tasks, bytes 67108864u64, (take front, clock, tasks, err, clone(cfg),
+        take routes, take manifest), run_place)
+    let Ok((take https, address)) = host.listen(n, Addr(ip: ip, port: 0u16), 128u16) else {
+        return Error(())
+    }
+    let mut h3_task: Option[Task[()]] = None
+    if enable_h3 {
+        let Ok((take udp_sock, _)) = host.udp_bind(n, address, UdpOptions(slots: 64u32,
+            slot_bytes: 2048u32, recv_bytes: 0u32, send_bytes: 0u32)) else {
+            let _ = log(out, string.from("udp_bind failed"))
+            return Error(())
+        }
+        let mut h3_limits = runner.edge_h3_limits()
+        h3_limits.connections_max = 32u32
+        h3_limits.unvalidated_max = 16u32
+        let Some(h3_bytes) = runner.edge_h3_task_bytes(h3_limits) else {
+            let _ = log(out, string.from("edge_h3_task_bytes failed"))
+            return Error(())
+        }
+        h3_task = Some(task.spawn(tasks, bytes h3_bytes, (take udp_sock, runner.share_edge(e),
+            runner.share_directory(directory), h3_limits, r, clock, tasks), run_h3))
+        // Let serve_edge_h3 sync certificates and publish Alt-Svc before signaling readiness.
+        host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 20000000u64))
+    }
+    let (handoff, arrivals): (Sender[runner.EdgeArrival], Receiver[runner.EdgeArrival]) =
+        channel.new(64u64)
+    let dispatching = task.spawn(tasks, bytes 262144u64, Dispatch(arrivals: take arrivals,
+        control: take control), dispatch)
+    let Some(https_bytes) = runner.edge_https_task_bytes(runner.edge_limits()) else {
+        return Error(())
+    }
+    let serving = task.spawn(tasks, bytes https_bytes, (take https, take e, runner.share_directory(
+        directory), take handoff, n, r, clock, tasks), run_https)
+    let mut ready = string.from("listening ")
+    string.push_u64(mut ready, int.widen(address.port))
+    log(out, take ready)?
+    let _ = task.join(take serving)
+    if let Some(take h3_serving) = take h3_task {
+        let _ = task.join(take h3_serving)
+    }
+    let _ = task.join(take dispatching)
+    let _ = task.join(take place)
+    Ok(())
+}

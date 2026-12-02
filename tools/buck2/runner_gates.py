@@ -103,3 +103,19 @@ def runner_gates(out, call, Raw):
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
                                        "HIRSEL_H2SPEC": "//tools/buck2:h2spec[h2spec]"},
                             data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + ']) + ["tools/tests/h2spec_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))
+    # E-qns QUIC/HTTP/3 interop runner gate: live runner.serve_edge_h3 (`http3`) + QUIC hq-interop cases.
+    out.append("\n" + call("hirsel_script_test", name="core-qns-prep", script="tools/tests/qns_gate.py",
+                            host=True,
+                            args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-qns-prep/hirsel", "--mode", "prep"],
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                       "HIRSEL_QNS_H3_SRC": "//tools/buck2:qns-h3-src",
+                                       "HIRSEL_QNS_QUIC_SRC": "//tools/buck2:qns-quic-src"},
+                            data=Raw('glob(["core/core/**", "core/std/**", "tools/qns/**", ' + WORKSPACE + '], exclude = ["core/std/tests/**"]) + ["tools/tests/qns_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py", "//tools/toolchain-dist:hcfg.py"]')))
+    # E-latency 168-ESM-module Edge Front latency gate prep check (A1 preload + TLS/H2 + H3 asset serve).
+    out.append("\n" + call("hirsel_script_test", name="core-edge-latency-prep", script="tools/tests/edge_latency_gate.py",
+                            host=True,
+                            args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-edge-latency-prep/hirsel", "--mode", "prep"],
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
+                            data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + '], exclude = ["core/std/tests/**"]) + ["core/tools/http_assets.py", "core/tools/http_assets_js.py", "tools/tests/edge_latency_fixture.py", "tools/tests/edge_latency_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))

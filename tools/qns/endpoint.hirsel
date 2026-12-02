@@ -1,0 +1,773 @@
+// Hirsel QUIC + HTTP/3 endpoint for the QUIC Interop Runner (E-qns, wired against h3@15c92089).
+//
+// Roles and arguments:
+//   endpoint server TESTCASE CHAIN_COUNT
+//     Binds 0.0.0.0:443 (qns container contract), serves /www using /hq/cert-*.der & /hq/key.der.
+//     Supports `handshake`, `transfer`, `multiplexing`, `retry` (HTTP/0.9 over `hq-interop`)
+//     and `http3` (RFC 9114 HTTP/3 over `h3` via hirsel.ai/h3@15c92089).
+//   endpoint server-local TESTCASE CHAIN_COUNT
+//     Binds 127.0.0.1:0, prints `listening <port>`, and serves the same cases for local/CI gates.
+//   endpoint client-local TESTCASE PORT PIN NAME [NAME...]
+//     Loopback verification client exercising `handshake`, `transfer`, `multiplexing`, `retry`,
+//     and `http3` against `server-local`, writing replies into /downloads.
+//
+// Directory grants, in order: /www, /downloads, /hq.
+const SECOND: u64 = 1000000000
+
+const ALPN_HQ: String = "hq-interop"
+
+const ALPN_H3: String = "h3"
+
+const MTU: u16 = 1200
+
+const WINDOW: u64 = 4194304
+
+const STREAM_WINDOW: u64 = 1048576
+
+const SEND_BYTES: u64 = 4194304
+
+const CHUNK: u64 = 65536
+
+// QNS `multiplexing` requires initial_max_streams_bidi <= 1000 while still servicing
+// thousands of sequential/concurrent streams via MAX_STREAMS credit replenishment.
+const MAX_STREAMS_BIDI: u64 = 100
+
+type HqExchange {
+    c: quic.ConnectionHandle,
+    s: Option[quic.StreamId],
+    name: String,
+    request: Bytes,
+    body: Bytes,
+    sent: u64,
+    writing: bool,
+    done: bool,
+    received: bool,
+}
+
+type H3Session {
+    c: quic.ConnectionHandle,
+    conn: h3.Connection,
+}
+
+type H3ClientExchange {
+    id: Option[quic.StreamId],
+    name: String,
+    status: u16,
+    body_left: u64,
+    body: Bytes,
+    done: bool,
+}
+
+fn argument(a: Args, i: u64) -> String {
+    let Some(v) = args.get(a, i) else {
+        fail("missing argument")
+    }
+    string.from(v)
+}
+
+fn say(out: Stdout, text: String) waits {
+    let mut line = string.from(text)
+    string.push(mut line, "\n")
+    let _ = stdout.write(out, line)
+}
+
+fn server_transport(is_h3: bool) -> quic.TransportConfig {
+    let mut alpn: List[String] = list.with_capacity(1)
+    if is_h3 {
+        list.push(mut alpn, ALPN_H3)
+    } else {
+        list.push(mut alpn, ALPN_HQ)
+    }
+    let uni: u64 = if is_h3 {
+        4
+    } else {
+        0
+    }
+    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: WINDOW,
+        initial_max_stream_data: STREAM_WINDOW, max_streams_bidi: MAX_STREAMS_BIDI,
+        max_streams_uni: uni, max_datagram_frame: 0, send_bytes: SEND_BYTES,
+        flow: quic.flow_defaults(), alpn: take alpn, client_pins: None)
+}
+
+fn client_transport(is_h3: bool) -> quic.TransportConfig {
+    let mut alpn: List[String] = list.with_capacity(1)
+    if is_h3 {
+        list.push(mut alpn, ALPN_H3)
+    } else {
+        list.push(mut alpn, ALPN_HQ)
+    }
+    let uni: u64 = if is_h3 {
+        4
+    } else {
+        0
+    }
+    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: WINDOW,
+        initial_max_stream_data: STREAM_WINDOW, max_streams_bidi: 0, max_streams_uni: uni,
+        max_datagram_frame: 0, send_bytes: SEND_BYTES, flow: quic.flow_defaults(), alpn: take alpn,
+        client_pins: None)
+}
+
+fn endpoint_config(r: Random, retry: bool) -> quic.EndpointConfig {
+    let mut reset: Bytes = list.with_capacity(32)
+    host.random(r, mut reset)
+    let mut token: Bytes = list.with_capacity(32)
+    host.random(r, mut token)
+    quic.EndpointConfig(member: 0, members: 1, cid: quic.cid_defaults(), max_mtu: MTU,
+        retry: quic.retry_defaults(if retry {
+        Always
+    } else {
+        Never
+    }), ack: quic.ack_defaults(), path: quic.path_defaults(), reset_key: result.unwrap(secret.seal(
+        take reset, "mac")), token_key: result.unwrap(secret.seal(take token, "kdf")),
+        limits: quic.EndpointLimits(connections: 1024, unvalidated: 1024, datagram_bytes: 0))
+}
+
+fn identity(hq: Dir, count: u64) -> quic.handshake.Identity waits {
+    let mut chain: List[Bytes] = list.with_capacity(count)
+    for i in 0u64 .. count {
+        let mut name = string.from("cert-")
+        string.push(mut name, "\(i).der")
+        let mut cert: Bytes = list.new()
+        result.unwrap(std.file.read(hq, mut cert, name))
+        list.push(mut chain, take cert)
+    }
+    let mut key_der: Bytes = list.new()
+    result.unwrap(std.file.read(hq, mut key_der, "key.der"))
+    let key = result.unwrap(secret.seal(take key_der, "tls_serve"))
+    Identity(chain: take chain, key: take key, alg: P256)
+}
+
+fn pins(text: String) -> List[quic.handshake.Pin] {
+    let mut digest: Bytes = list.new()
+    assert(std.hex.decode(mut digest, string.as_bytes(text)))
+    let mut d: Inline[u8, 32] =[0; 32]
+    for i in 0u64 .. 32 {
+        d[i] = digest[i]
+    }
+    let mut out: List[quic.handshake.Pin] = list.with_capacity(1)
+    list.push(mut out, Cert(d))
+    take out
+}
+
+fn safe_file_name(raw: Bytes) -> Option[String] {
+    let n = list.len(raw)
+    if n < 2 || raw[0] != b'/' {
+        return None
+    }
+    let mut end = 1u64
+    while end < n && raw[end] != b'?' && raw[end] != b'\r' && raw[end] != b'\n' && raw[end] !=
+        b' ' {
+        if raw[end] == b'/' || raw[end] == b'\\' {
+            return None
+        }
+        end += 1
+    }
+    if end == 1 {
+        return None
+    }
+    let name_bytes: Bytes = clone(list.slice(raw, 1, end))
+    if name_bytes == b"." || name_bytes == b".." {
+        return None
+    }
+    match string.from_utf8(take name_bytes) {
+        Ok(name) => Some(take name),
+        Error(_) => None,
+    }
+}
+
+fn hq_requested(request: Bytes) -> Option[String] {
+    if !list.starts_with(request, b"GET ") {
+        return None
+    }
+    safe_file_name(list.slice(request, 4, list.len(request)))
+}
+
+fn find_hq(exchanges: List[HqExchange], c: quic.ConnectionHandle, s: quic.StreamId) -> Option[u64] {
+    for i in 0u64 .. list.len(exchanges) {
+        if exchanges[i].c == c && exchanges[i].s == Some(s) {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn read_all_hq(mut e: quic.Endpoint, c: quic.ConnectionHandle, s: quic.StreamId, mut buf: Bytes,
+    mut into: Bytes) -> Result[bool, quic.QuicError] {
+    while true {
+        list.clear(mut buf)
+        let fin = quic.read(mut e, c, s, mut buf)?
+        list.append(mut into, buf)
+        if fin {
+            return Ok(true)
+        }
+        if list.len(buf) == 0 {
+            return Ok(false)
+        }
+    }
+    Ok(false)
+}
+
+fn write_pending_hq(mut e: quic.Endpoint, mut exchanges: List[HqExchange]) {
+    for i in 0u64 .. list.len(exchanges) {
+        if !exchanges[i].writing {
+            continue
+        }
+        let Some(s) = exchanges[i].s else {
+            continue
+        }
+        let c = exchanges[i].c
+        let size = list.len(exchanges[i].body)
+        while exchanges[i].writing {
+            let at = exchanges[i].sent
+            let end = order.min(size, at + CHUNK)
+            let written = quic.write(mut e, c, s, list.slice(exchanges[i].body, at, end), end ==
+                size)
+            match written {
+                Ok(n) => {
+                    exchanges[i].sent += n
+                    if n == end - at && end == size {
+                        exchanges[i].writing = false
+                        exchanges[i].done = true
+                    } else if n < end - at {
+                        break
+                    }
+                },
+                Error(_) => {
+                    exchanges[i].writing = false
+                    exchanges[i].done = true
+                },
+            }
+        }
+    }
+}
+
+fn bind_udp(n: Net, out: Stdout, local: bool, port: u16) -> (UdpSocket, u16) waits {
+    let addr = if local {
+        std.net.localhost(port)
+    } else {
+        std.net.unspecified(port)
+    }
+    match host.udp_bind(n, addr, UdpOptions(slots: 64, slot_bytes: 2048, recv_bytes: 0,
+        send_bytes: 0)) {
+        Ok((take socket, local_addr)) => (take socket, local_addr.port),
+        Error(_) => {
+            say(out, "UDP bind failed")
+            fail("UDP bind failed")
+        },
+    }
+}
+
+fn find_h3(sessions: List[H3Session], c: quic.ConnectionHandle) -> Option[u64] {
+    for i in 0u64 .. list.len(sessions) {
+        if sessions[i].c == c {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn event_connection(ev: quic.Event) -> quic.ConnectionHandle {
+    match ev {
+        Connected(c: c, ..) => c,
+        Opened(c, _) => c,
+        Readable(c, _) => c,
+        Writable(c, _) => c,
+        Acked(c, _) => c,
+        Reset(c: c, ..) => c,
+        Stopped(c, _, _) => c,
+        Datagram(c, _) => c,
+        Closed(c, _) => c,
+    }
+}
+
+fn h3_field(name: String, value: String) -> h3.qpack.Field {
+    h3.qpack.Field(name: string.into_bytes(string.from(name)), value: string.into_bytes(string.from(
+        value)))
+}
+
+fn serve_h3_request(mut session: H3Session, mut e: quic.Endpoint, www: Dir, sid: quic.StreamId,
+    req: h3.message.Request, out: Stdout) waits {
+    let is_get = req.method == b"GET" || req.method == b"HEAD"
+    let mut fields: List[h3.qpack.Field] = list.new()
+    if !is_get {
+        let _ = h3.respond(mut session.conn, mut e, sid, 405, fields, true)
+        let _ = h3.release(mut session.conn, mut e, sid)
+        return
+    }
+    let name_opt = match req.path {
+        Some(raw_path) => safe_file_name(raw_path),
+        None => None,
+    }
+    let Some(name) = name_opt else {
+        let _ = h3.respond(mut session.conn, mut e, sid, 404, fields, true)
+        let _ = h3.release(mut session.conn, mut e, sid)
+        return
+    }
+    let mut body: Bytes = list.new()
+    match std.file.read(www, mut body, name) {
+        Ok(()) => {
+            let n = list.len(body)
+            let mut len_str = string.new()
+            string.push_u64(mut len_str, n)
+            list.push(mut fields, h3_field("content-type", "application/octet-stream"))
+            list.push(mut fields, h3_field("content-length", take len_str))
+            let head_only = req.method == b"HEAD" || n == 0
+            if let Ok(()) = h3.respond(mut session.conn, mut e, sid, 200, fields, head_only) {
+                if !head_only {
+                    let payload = quic.payload_whole(shared.new(take body))
+                    let _ = h3.send_data(mut session.conn, mut e, sid, take payload, true)
+                }
+            }
+        },
+        Error(_) => {
+            say(out, "h3 404")
+            list.push(mut fields, h3_field("content-length", "0"))
+            let _ = h3.respond(mut session.conn, mut e, sid, 404, fields, true)
+        },
+    }
+    let _ = h3.release(mut session.conn, mut e, sid)
+}
+
+fn serve_h3(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, count: u64,
+    local: bool) -> Result[(), Exit] waits {
+    let id = identity(hq, count)
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: Some(take id),
+        transport: server_transport(true)))
+    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), take profiles))
+    let (take sock, bound_port) = bind_udp(n, out, local, if local {
+        0
+    } else {
+        443
+    })
+    let mut socket = take sock
+    let mut ready = string.from("listening ")
+    string.push_u64(mut ready, int.widen(bound_port))
+    say(out, take ready)
+    let mut sessions: List[H3Session] = list.new()
+    let mut events: List[quic.Event] = list.new()
+    let mut h3_events: List[h3.Event] = list.new()
+    while true {
+        if let Error(_) = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock) +
+            SECOND) {
+            say(out, "udp error")
+        }
+        // Start H3 sessions on Connected before dispatching connection events.
+        for ev in events {
+            if let Connected(c: c, ..) = ev {
+                if find_h3(sessions, c) == None {
+                    if let Ok(take conn) = h3.start(mut e, c, false, h3.defaults()) {
+                        list.push(mut sessions, H3Session(c: c, conn: take conn))
+                        say(out, "h3 connected")
+                    }
+                }
+            }
+        }
+        // Feed each session its own QUIC events by moving them without cloning PayloadSlice.
+        let mut sidx = 0u64
+        while sidx < list.len(sessions) {
+            let cid = sessions[sidx].c
+            let mut mine: List[quic.Event] = list.new()
+            let mut closed = false
+            let mut eidx = 0u64
+            while eidx < list.len(events) {
+                if event_connection(events[eidx]) == cid {
+                    let ev = list.remove(mut events, eidx)
+                    if let Closed(..) = ev {
+                        closed = true
+                    } else {
+                        list.push(mut mine, take ev)
+                    }
+                } else {
+                    eidx += 1
+                }
+            }
+            if list.len(mine) > 0 {
+                list.clear(mut h3_events)
+                let _ = h3.receive(mut sessions[sidx].conn, mut e, mine, mut h3_events)
+                for hev in h3_events {
+                    match hev {
+                        Requested(sid, req) => serve_h3_request(mut sessions[sidx], mut e, www, sid,
+                            req, out),
+                        Cancelled(sid, _) => {
+                            let _ = h3.release(mut sessions[sidx].conn, mut e, sid)
+                        },
+                        _ => (),
+                    }
+                }
+            }
+            if closed {
+                let _ = list.swap_remove(mut sessions, sidx)
+            } else {
+                sidx += 1
+            }
+        }
+        list.clear(mut events)
+    }
+    Ok(())
+}
+
+fn serve_hq(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, testcase: String,
+    count: u64, local: bool) -> Result[(), Exit] waits {
+    let id = identity(hq, count)
+    let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
+    list.push(mut profiles, quic.ListenerProfile(identity: Some(take id),
+        transport: server_transport(false)))
+    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, testcase == "retry"),
+        take profiles))
+    let (take sock, bound_port) = bind_udp(n, out, local, if local {
+        0
+    } else {
+        443
+    })
+    let mut socket = take sock
+    let mut ready = string.from("listening ")
+    string.push_u64(mut ready, int.widen(bound_port))
+    say(out, take ready)
+    let mut exchanges: List[HqExchange] = list.new()
+    let mut events: List[quic.Event] = list.new()
+    let mut buf: Bytes = list.with_capacity(CHUNK)
+    while true {
+        if let Error(_) = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock) +
+            SECOND) {
+            say(out, "udp error")
+        }
+        for event in events {
+            match event {
+                Connected(..) => say(out, "connected"),
+                Opened(c, s) => {
+                    if find_hq(exchanges, c, s) == None {
+                        list.push(mut exchanges, HqExchange(c: c, s: Some(s), name: "",
+                            request: b"", body: b"", sent: 0, writing: false, done: false,
+                            received: false))
+                    }
+                },
+                Readable(c, s) => {
+                    if find_hq(exchanges, c, s) == None {
+                        list.push(mut exchanges, HqExchange(c: c, s: Some(s), name: "",
+                            request: b"", body: b"", sent: 0, writing: false, done: false,
+                            received: false))
+                    }
+                    let i = option.unwrap(find_hq(exchanges, c, s))
+                    if exchanges[i].received {
+                        continue
+                    }
+                    if let Ok(true) = read_all_hq(mut e, c, s, mut buf, mut exchanges[i].request) {
+                        match hq_requested(exchanges[i].request) {
+                            Some(name) => {
+                                match std.file.read(www, mut exchanges[i].body, name) {
+                                    Ok(()) => {},
+                                    Error(_) => say(out, "no such file"),
+                                }
+                            },
+                            None => say(out, "bad request"),
+                        }
+                        exchanges[i].received = true
+                        exchanges[i].writing = true
+                    }
+                },
+                Closed(c, _) => {
+                    let mut i = list.len(exchanges)
+                    while i > 0 {
+                        i -= 1
+                        if exchanges[i].c == c {
+                            let _ = list.swap_remove(mut exchanges, i)
+                        }
+                    }
+                },
+                _ => (),
+            }
+        }
+        list.clear(mut events)
+        write_pending_hq(mut e, mut exchanges)
+        let mut i = list.len(exchanges)
+        while i > 0 {
+            i -= 1
+            if exchanges[i].done {
+                let _ = list.swap_remove(mut exchanges, i)
+            }
+        }
+    }
+    Ok(())
+}
+
+fn find_h3_client(exchanges: List[H3ClientExchange], id: quic.StreamId) -> Option[u64] {
+    for i in 0u64 .. list.len(exchanges) {
+        if exchanges[i].id == Some(id) {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn client_h3(n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, port: u16, pin: String,
+    names: List[String]) -> Result[(), Exit] waits {
+    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), list.new()))
+    let (take sock, _) = bind_udp(n, out, true, 0)
+    let mut socket = take sock
+    let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), std.net.localhost(port),
+        "localhost", pins(pin), None, client_transport(true)))
+    let mut exchanges: List[H3ClientExchange] = list.with_capacity(list.len(names))
+    for name in names {
+        list.push(mut exchanges, H3ClientExchange(id: None, name: string.from(name), status: 0,
+            body_left: 0, body: b"", done: false))
+    }
+    let mut h3_conn: Option[h3.Connection] = None
+    let mut left = list.len(names)
+    let mut events: List[quic.Event] = list.new()
+    let mut h3_events: List[h3.Event] = list.new()
+    let mut buf: Bytes = list.with_capacity(CHUNK)
+    while left > 0 {
+        if let Error(_) = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock) +
+            SECOND) {
+            say(out, "udp error")
+            return Error(Exit(status: 1))
+        }
+        for ev in events {
+            match ev {
+                Connected(..) => {
+                    if let None = h3_conn {
+                        h3_conn = Some(result.unwrap(h3.start(mut e, c, true, h3.defaults())))
+                    }
+                },
+                Closed(..) => {
+                    say(out, "closed early")
+                    return Error(Exit(status: 1))
+                },
+                _ => (),
+            }
+        }
+        if let Some(mut conn) = h3_conn {
+            list.clear(mut h3_events)
+            if let Error(_) = h3.receive(mut conn, mut e, events, mut h3_events) {
+                say(out, "h3 receive error")
+                return Error(Exit(status: 1))
+            }
+            for hev in h3_events {
+                match hev {
+                    Responded(sid, resp) => {
+                        if let Some(i) = find_h3_client(exchanges, sid) {
+                            exchanges[i].status = resp.status
+                        }
+                    },
+                    Body(sid, chunk_len) => {
+                        if let Some(i) = find_h3_client(exchanges, sid) {
+                            exchanges[i].body_left += chunk_len
+                        }
+                    },
+                    Finished(sid) => {
+                        if let Some(i) = find_h3_client(exchanges, sid) {
+                            if !exchanges[i].done {
+                                exchanges[i].done = true
+                                left -= 1
+                            }
+                        }
+                    },
+                    Cancelled(..) => {
+                        say(out, "h3 cancelled")
+                        return Error(Exit(status: 1))
+                    },
+                    _ => (),
+                }
+            }
+            for i in 0u64 .. list.len(exchanges) {
+                let Some(sid) = exchanges[i].id else {
+                    continue
+                }
+                while !exchanges[i].done && exchanges[i].body_left > 0 {
+                    list.clear(mut buf)
+                    let mut more: List[h3.Event] = list.new()
+                    match h3.read_data(mut conn, mut e, sid, mut buf, mut more) {
+                        Ok(0) => {
+                            for m in more {
+                                match m {
+                                    Body(bsid, bn) => {
+                                        if let Some(bi) = find_h3_client(exchanges, bsid) {
+                                            exchanges[bi].body_left += bn
+                                        }
+                                    },
+                                    Finished(fsid) => {
+                                        if let Some(fi) = find_h3_client(exchanges, fsid) {
+                                            if !exchanges[fi].done {
+                                                exchanges[fi].done = true
+                                                left -= 1
+                                            }
+                                        }
+                                    },
+                                    _ => (),
+                                }
+                            }
+                            break
+                        },
+                        Ok(got) => {
+                            list.append(mut exchanges[i].body, buf)
+                            exchanges[i].body_left -= got
+                            for m in more {
+                                match m {
+                                    Body(bsid, bn) => {
+                                        if let Some(bi) = find_h3_client(exchanges, bsid) {
+                                            exchanges[bi].body_left += bn
+                                        }
+                                    },
+                                    Finished(fsid) => {
+                                        if let Some(fi) = find_h3_client(exchanges, fsid) {
+                                            if !exchanges[fi].done {
+                                                exchanges[fi].done = true
+                                                left -= 1
+                                            }
+                                        }
+                                    },
+                                    _ => (),
+                                }
+                            }
+                        },
+                        Error(code) => {
+                            let mut msg = string.from("h3 read_data error ")
+                            string.push_u64(mut msg, code)
+                            say(out, take msg)
+                            return Error(Exit(status: 1))
+                        },
+                    }
+                }
+            }
+            for i in 0u64 .. list.len(exchanges) {
+                if exchanges[i].id == None {
+                    let mut path = string.from("/")
+                    string.push(mut path, exchanges[i].name)
+                    let mut fields: List[h3.qpack.Field] = list.with_capacity(4)
+                    list.push(mut fields, h3_field(":method", "GET"))
+                    list.push(mut fields, h3_field(":scheme", "https"))
+                    list.push(mut fields, h3_field(":authority", "localhost"))
+                    list.push(mut fields, h3_field(":path", take path))
+                    match h3.request(mut conn, mut e, fields, true) {
+                        Ok(sid) => {
+                            exchanges[i].id = Some(sid)
+                        },
+                        Error(_) => break,
+                    }
+                }
+            }
+        }
+        list.clear(mut events)
+    }
+    for x in exchanges {
+        let mut line = string.from("status ")
+        string.push(mut line, x.name)
+        string.push(mut line, " ")
+        string.push_u64(mut line, int.widen(x.status))
+        say(out, take line)
+        if x.status == 200 {
+            if let Error(_) = std.file.write(downloads, x.name, x.body) {
+                return Error(Exit(status: 1))
+            }
+        }
+    }
+    quic.close(mut e, c, 0, b"")
+    let _ = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock))
+    Ok(())
+}
+
+fn client_hq(n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, port: u16, pin: String,
+    names: List[String]) -> Result[(), Exit] waits {
+    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), list.new()))
+    let (take sock, _) = bind_udp(n, out, true, 0)
+    let mut socket = take sock
+    let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), std.net.localhost(port),
+        "localhost", pins(pin), None, client_transport(false)))
+    let mut exchanges: List[HqExchange] = list.with_capacity(list.len(names))
+    for name in names {
+        let mut request = string.from("GET /")
+        string.push(mut request, name)
+        string.push(mut request, "\r\n")
+        list.push(mut exchanges, HqExchange(c: c, s: None, name: string.from(name), request: b"",
+            body: string.into_bytes(take request), sent: 0, writing: false, done: false,
+            received: false))
+    }
+    let mut connected = false
+    let mut left = list.len(names)
+    let mut events: List[quic.Event] = list.new()
+    let mut buf: Bytes = list.with_capacity(CHUNK)
+    while left > 0 {
+        if let Error(_) = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock) +
+            SECOND) {
+            say(out, "udp error")
+            return Error(Exit(status: 1))
+        }
+        for event in events {
+            match event {
+                Connected(..) => {
+                    connected = true
+                },
+                Readable(rc, s) => {
+                    if let Some(i) = find_hq(exchanges, rc, s) {
+                        if exchanges[i].received {
+                            continue
+                        }
+                        match read_all_hq(mut e, rc, s, mut buf, mut exchanges[i].request) {
+                            Ok(true) => {
+                                if let Error(_) = std.file.write(downloads, exchanges[i].name,
+                                    exchanges[i].request) {
+                                    return Error(Exit(status: 1))
+                                }
+                                exchanges[i].received = true
+                                left -= 1
+                            },
+                            Ok(_) => (),
+                            Error(_) => return Error(Exit(status: 1)),
+                        }
+                    }
+                },
+                Closed(..) => {
+                    say(out, "closed early")
+                    return Error(Exit(status: 1))
+                },
+                _ => (),
+            }
+        }
+        list.clear(mut events)
+        if connected {
+            for i in 0u64 .. list.len(exchanges) {
+                if exchanges[i].s == None {
+                    match quic.open(mut e, c, true) {
+                        Ok(s) => {
+                            exchanges[i].s = Some(s)
+                            exchanges[i].writing = true
+                        },
+                        Error(_) => break,
+                    }
+                }
+            }
+            write_pending_hq(mut e, mut exchanges)
+        }
+    }
+    quic.close(mut e, c, 0, b"")
+    let _ = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock))
+    Ok(())
+}
+
+pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, downloads: Dir,
+    hq: Dir) -> Result[(), Exit] waits {
+    let role = argument(a, 0)
+    let testcase = argument(a, 1)
+    if role == "server" || role == "server-local" {
+        let count: u64 = result.unwrap(int.parse(argument(a, 2)))
+        let local = role == "server-local"
+        if testcase == "http3" {
+            return serve_h3(n, clock, r, out, www, hq, count, local)
+        }
+        return serve_hq(n, clock, r, out, www, hq, testcase, count, local)
+    }
+    if role == "client-local" {
+        let port: u16 = result.unwrap(int.parse(argument(a, 2)))
+        let pin = argument(a, 3)
+        let mut names: List[String] = list.new()
+        for i in 4u64 .. args.len(a) {
+            list.push(mut names, argument(a, i))
+        }
+        if testcase == "http3" {
+            return client_h3(n, clock, r, out, downloads, port, pin, names)
+        }
+        return client_hq(n, clock, r, out, downloads, port, pin, names)
+    }
+    Error(Exit(status: 2))
+}

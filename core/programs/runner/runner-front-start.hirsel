@@ -138,22 +138,21 @@ type EdgeFrontStart: send {
     clock: Clock,
     config: std.http.Config,
     limits: GroupLimits,
+    routing: Option[FrontRouting],
 }
 
 fn run_edge_front(take seed: EdgeFrontStart) -> Result[(), NetError] waits {
     let EdgeFrontStart(link: take link, commands: take commands, tasks, clock, config: take cfg,
-        limits) = take seed
+        limits, routing: take routing) = take seed
     run_front_group(RoutedOnly, take link, tasks, clock, take cfg, limits, Some(take commands),
-        None)
+        take routing)
 }
 
-/// Start a local host's Front with no listener of its own: it serves only the connections
-/// an edge hands it through the returned control (`hand_front_client`,
-/// `hand_front_h2_client`). As with `local_http_front`, only the exchange receiver and the
-/// route publication sender enter the HTTP Place.
-pub fn local_edge_front(tasks: Tasks, clock: Clock, config: std.http.Config,
-    funding: FrontFunding) -> Result[(FrontControl, std.http_front.Front, LocalHttpFront),
-    StartError] {
+/// Start a local host's Front with no listener of its own, optionally registered in a
+/// `FrontDirectory` via `routing` so `serve_edge_h3` can resolve routes to it directly.
+pub fn local_edge_front_routed(tasks: Tasks, clock: Clock, config: std.http.Config,
+    funding: FrontFunding, take routing: Option[FrontRouting]) -> Result[(FrontControl,
+    std.http_front.Front, LocalHttpFront), StartError] {
     let (take control, take commands) = front_group_control(config.sockets_max)
     let (take to_place, take from_front) = front_link_inbox(
         funding.frame_limit) ?=> hosting_shortage
@@ -163,7 +162,7 @@ pub fn local_edge_front(tasks: Tasks, clock: Clock, config: std.http.Config,
         reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes, scratch: 4u64 *
         funding.frame_limit)
     let job = EdgeFrontStart(link: LocalLink(take from_place, take to_place),
-        commands: take commands, tasks, clock, config: clone(config), limits)
+        commands: take commands, tasks, clock, config: clone(config), limits, routing: take routing)
     let group = task.try_spawn(tasks, bytes funding.group_bytes, take job, run_edge_front) ?=> |(
         cap, _)| hosting_shortage(cap)
     let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[std.http_front.Exchange]) =
@@ -172,6 +171,16 @@ pub fn local_edge_front(tasks: Tasks, clock: Clock, config: std.http.Config,
         take to_front), tasks, 1u64, config.sockets_max, funding, Router(take to))?
     let http = std.http_front.Front(routes: take routes, exchanges: take exchanges)
     Ok((take control, take http, LocalHttpFront(group: take group, sessions: take sessions)))
+}
+
+/// Start a local host's Front with no listener of its own: it serves only the connections
+/// an edge hands it through the returned control (`hand_front_client`,
+/// `hand_front_h2_client`). As with `local_http_front`, only the exchange receiver and the
+/// route publication sender enter the HTTP Place.
+pub fn local_edge_front(tasks: Tasks, clock: Clock, config: std.http.Config,
+    funding: FrontFunding) -> Result[(FrontControl, std.http_front.Front, LocalHttpFront),
+    StartError] {
+    local_edge_front_routed(tasks, clock, config, funding, None)
 }
 
 type ProvidedFrontStart: send {

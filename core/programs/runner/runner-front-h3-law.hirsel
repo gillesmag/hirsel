@@ -18,7 +18,8 @@ type H3SimEnv {
     clock_driver: Task[()],
 }
 
-fn h3_sim_env(tasks: Tasks, seed: u64, delay_ns: u64) -> H3SimEnv {
+fn h3_sim_env_cfg(tasks: Tasks, seed: u64, delay_ns: u64, loss_ppm: u64, reorder_ppm: u64) ->
+    H3SimEnv {
     let (take initial, clock) = std.sim.world.new(seed, 1000000u64, 1700000000000u64)
     let mut world = take initial
     let plan = std.sim.world.detach(mut world)
@@ -30,9 +31,21 @@ fn h3_sim_env(tasks: Tasks, seed: u64, delay_ns: u64) -> H3SimEnv {
     })
     let mut ucfg = std.sim.udp.defaults()
     ucfg.delay_ns = delay_ns
+    if loss_ppm > 0u64 {
+        ucfg.loss = std.sim.udp.Loss(good_to_bad: 0u64, bad_to_good: 0u64, good_loss: loss_ppm,
+            bad_loss: loss_ppm)
+    }
+    if reorder_ppm > 0u64 {
+        ucfg.reorder = reorder_ppm
+        ucfg.reorder_ns = 1500000u64
+    }
     let (udp_net, take udp_driver) = std.sim.udp.start(tasks, take ucfg, take plan, take world,
         clock, list.new(), 1048576u64)
     H3SimEnv(clock, udp_net, udp_driver: take udp_driver, clock_driver: take clock_driver)
+}
+
+fn h3_sim_env(tasks: Tasks, seed: u64, delay_ns: u64) -> H3SimEnv {
+    h3_sim_env_cfg(tasks, seed, delay_ns, 0u64, 0u64)
 }
 
 fn h3_sim_env_stop(take env: H3SimEnv) waits {
@@ -783,10 +796,34 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
 }
 
 // ---------------------------------------------------------------------------------------
-// Law 3: A4 work-bounded QUIC stream credit under a seeded reset adversary.
-fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] waits {
-    let cap = 4u64
-    let env = h3_sim_env(tasks, 301420u64 + seed, 500000u64)
+// Law 3: A4 work-bounded QUIC stream credit under a seeded reset & MadeYouReset adversary.
+fn h3_provoked_headers(kind: u64) -> Bytes {
+    let mut fields: List[h3.qpack.Field] = list.with_capacity(5u64)
+    list.push(mut fields, h3_law_field(b":method", b"GET"))
+    list.push(mut fields, h3_law_field(b":scheme", b"https"))
+    list.push(mut fields, h3_law_field(b":authority", b"web.test"))
+    list.push(mut fields, h3_law_field(b":path", b"/work"))
+    if kind % 2u64 == 0u64 {
+        list.push(mut fields, h3_law_field(b"Upper", b"bad"))
+    } else {
+        list.push(mut fields, h3_law_field(b"connection", b"keep-alive"))
+    }
+    h3.stream.headers(fields)
+}
+
+fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, bool), String] waits {
+    let cap = 1u64 + (seed % 5u64)
+    let loss_ppm = if seed % 2u64 == 1u64 {
+        10000u64
+    } else {
+        0u64
+    }
+    let reorder_ppm = if seed % 2u64 == 1u64 {
+        40000u64
+    } else {
+        0u64
+    }
+    let env = h3_sim_env_cfg(tasks, 301420u64 + seed, 500000u64, loss_ppm, reorder_ppm)
     let clock = env.clock
     let n = env.udp_net
     let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
@@ -823,7 +860,7 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] wait
         socket: take udp_sock, edge: share_edge(e), directory: share_directory(directory), limits,
         stop: Some(take stop_rx), r: provide.random(301430u64 + seed), clock, tasks),
         run_h3_law_server)
-    let deadline = int.saturating_add(host.mono_ns(clock), 5000000000u64)
+    let deadline = int.saturating_add(host.mono_ns(clock), 10000000000u64)
     let web_pin = option.unwrap(map.get(pins, string.from("web.test")))
     let Ok(take c0) = h3_law_connect(n, clock, provide.random(301440u64 + seed), server_addr,
         string.from("web.test"), web_pin, 16u64, deadline) else {
@@ -831,62 +868,230 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] wait
     }
     let mut client = take c0
     let mut rng = int.wrapping_add(int.wrapping_mul(seed + 1u64, 0x9e3779b97f4a7c15u64), 30140u64)
-    // Open `cap` streams, reset them immediately (Rapid Reset), then verify QUIC MAX_STREAMS
-    // blocks new streams until the Place handlers actually finish and release!
-    let mut blocked_while_held = false
-    let mut rounds = 0u64
-    let mut opened_total = 0u64
-    while rounds < 4u64 {
-        let mut burst_ids: List[quic.StreamId] = list.new()
-        let mut k = 0u64
-        while k < cap {
-            let path = if k == 0u64 && (h2_lcg_next(mut rng) % 2u64 == 0u64) {
-                b"/honest"
-            } else {
-                b"/work"
-            }
+    let mut hit_limit = false
+    let mut saw_provoked_reset = false
+    let mut provoked_ids: Map[u64, ()] = map.new()
+    let mut live_work: List[quic.StreamId] = list.new()
+    let mut honest_live: Map[u64, ()] = map.new()
+    let mut honest_bodies: Map[u64, Bytes] = map.new()
+    let steps = 16u64 + (h2_lcg_next(mut rng) % 12u64)
+    for st in 0u64 .. steps {
+        let action = h2_lcg_next(mut rng) % 6u64
+        if action == 0u64 {
+            // Honest request interleaved into the storm.
             match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
-                path, list.new()), true) {
+                b"/honest", list.new()), true) {
                 Ok(id) => {
-                    list.push(mut burst_ids, id)
-                    opened_total += 1u64
-                    k += 1u64
+                    map.insert(mut honest_live, h3_stream_key(id), ())
                 },
-                Error(_) => {
-                    h3_law_drive_step(mut client, clock, 2000000u64)?
+                Error(Transport(Limit)) => {
+                    hit_limit = true
                 },
+                Error(_) => {},
+            }
+        } else if action == 1u64 {
+            // Rapid Reset: send HEADERS then immediate RESET_STREAM + STOP_SENDING.
+            match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
+                b"/work", list.new()), true) {
+                Ok(id) => {
+                    let _ = quic.reset(mut client.ep, client.handle, id,
+                        h3.wire.H3_REQUEST_CANCELLED, 0u64)
+                    let _ = quic.stop(mut client.ep, client.handle, id,
+                        h3.wire.H3_REQUEST_CANCELLED)
+                },
+                Error(Transport(Limit)) => {
+                    hit_limit = true
+                },
+                Error(_) => {},
+            }
+        } else if action == 2u64 {
+            // Work stream left running, or late-cancelled via RESET_STREAM or STOP_SENDING.
+            match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
+                b"/work", list.new()), true) {
+                Ok(id) => list.push(mut live_work, id),
+                Error(Transport(Limit)) => {
+                    hit_limit = true
+                },
+                Error(_) => {},
+            }
+        } else if action == 3u64 && list.len(live_work) > 0u64 {
+            // Late cancel of an in-flight stream (RESET_STREAM-only, STOP_SENDING-only, or both).
+            let idx = h2_lcg_next(mut rng) % list.len(live_work)
+            let id = list.remove(mut live_work, idx)
+            let mode = h2_lcg_next(mut rng) % 3u64
+            if mode == 0u64 || mode == 2u64 {
+                let _ = quic.reset(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED,
+                    0u64)
+            }
+            if mode == 1u64 || mode == 2u64 {
+                let _ = quic.stop(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED)
+            }
+        } else if action == 4u64 {
+            // Provoked server reset (MadeYouReset-class): malformed HEADERS on raw bidi stream.
+            match quic.open(mut client.ep, client.handle, true) {
+                Ok(id) => {
+                    let _ = quic.write(mut client.ep, client.handle, id, h3_provoked_headers(st),
+                        true)
+                    map.insert(mut provoked_ids, h3_stream_key(id), ())
+                },
+                Error(Limit) => {
+                    hit_limit = true
+                },
+                Error(_) => {},
+            }
+        } else {
+            // Fill to cap and assert immediate extra open hits QUIC Limit while work is held.
+            for _ in 0u64 .. cap {
+                match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
+                    b"/work", list.new()), true) {
+                    Ok(id) => list.push(mut live_work, id),
+                    Error(Transport(Limit)) => {
+                        hit_limit = true
+                        break
+                    },
+                    Error(_) => break,
+                }
+            }
+            if let Error(Transport(Limit)) = h3.request(mut client.h, mut client.ep,
+                h3_law_req_fields(b"GET", b"web.test", b"/work", list.new()), true) {
+                hit_limit = true
             }
         }
-        // Let the server admit all `cap` streams into Place handlers.
-        for _ in 0u64 .. 4u64 {
-            h3_law_drive_step(mut client, clock, 1000000u64)?
+        let pause_ms = 1u64 + (h2_lcg_next(mut rng) % 3u64)
+        h3_law_drive_step(mut client, clock, pause_ms * 1000000u64)?
+        while list.len(client.events) > 0u64 {
+            let ev = list.remove(mut client.events, 0u64)
+            match take ev {
+                Body(sid, avail) => {
+                    let k = h3_stream_key(sid)
+                    let mut chunk: Bytes = match map.remove(mut honest_bodies, k) {
+                        Some(take b) => take b,
+                        None => list.new(),
+                    }
+                    let _ = h3_law_drain_body(mut client, sid, avail, mut chunk)
+                    map.insert(mut honest_bodies, k, take chunk)
+                },
+                Finished(sid) => {
+                    let k = h3_stream_key(sid)
+                    if let Some(_) = map.remove(mut honest_live, k) {
+                        match map.get(honest_bodies, k) {
+                            Some(got) if got == b"ok" => {},
+                            _ => return Error(h2_law_why(
+                                "interleaved honest H3 stream got wrong body", seed, k)),
+                        }
+                    }
+                },
+                _ => {},
+            }
         }
-        // Reset every stream in the burst while handlers are still running (2..20 ms).
-        for id in burst_ids {
-            let _ = quic.reset(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED, 0u64)
-            let _ = quic.stop(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED)
+        for rev in client.raw {
+            if let Reset(s: rsid, ..) = rev {
+                if map.contains(provoked_ids, h3_stream_key(rsid)) {
+                    saw_provoked_reset = true
+                }
+            }
         }
-        h3_law_drive_step(mut client, clock, 1000000u64)?
-        // Immediately attempting another stream MUST fail with Limit while handlers are live!
-        if let Error(Transport(Limit)) = h3.request(mut client.h, mut client.ep, h3_law_req_fields(
-            b"GET", b"web.test", b"/work", list.new()), true) {
-            blocked_while_held = true
-        }
-        // Drive until handler work finishes and QUIC grants fresh MAX_STREAMS credit.
-        for _ in 0u64 .. 20u64 {
-            h3_law_drive_step(mut client, clock, 2000000u64)?
-        }
-        rounds += 1u64
+        list.clear(mut client.raw)
     }
-    if !blocked_while_held {
-        return Error("A4 credit returned before handler work finished after reset")
+    // Cancel any remaining attack work streams and wait for all live handlers to drain.
+    for id in live_work {
+        let _ = quic.reset(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED, 0u64)
+        let _ = quic.stop(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED)
     }
-    // After the reset storm settles, an honest request must succeed with 200 "ok" (no credit leak).
-    let (honest_st, _, honest_body) = h3_law_exchange(mut client, clock, h3_law_req_fields(b"GET",
-        b"web.test", b"/honest", list.new()), b"", int.saturating_add(host.mono_ns(clock),
-        2000000000u64))?
-    if honest_st != 200u16 || honest_body != b"ok" {
-        return Error("honest H3 request failed after reset storm")
+    let drain_by = int.saturating_add(host.mono_ns(clock), 2000000000u64)
+    for _ in 0u64 .. 40u64 {
+        h3_law_drive_step(mut client, clock, 5000000u64)?
+        while list.len(client.events) > 0u64 {
+            let ev = list.remove(mut client.events, 0u64)
+            match take ev {
+                Body(sid, avail) => {
+                    let k = h3_stream_key(sid)
+                    let mut chunk: Bytes = match map.remove(mut honest_bodies, k) {
+                        Some(take b) => take b,
+                        None => list.new(),
+                    }
+                    let _ = h3_law_drain_body(mut client, sid, avail, mut chunk)
+                    map.insert(mut honest_bodies, k, take chunk)
+                },
+                Finished(sid) => {
+                    let k = h3_stream_key(sid)
+                    if let Some(_) = map.remove(mut honest_live, k) {
+                        match map.get(honest_bodies, k) {
+                            Some(got) if got == b"ok" => {},
+                            _ => return Error(h2_law_why("storm honest H3 stream got wrong body",
+                                seed, k)),
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        for rev in client.raw {
+            if let Reset(s: rsid, ..) = rev {
+                if map.contains(provoked_ids, h3_stream_key(rsid)) {
+                    saw_provoked_reset = true
+                }
+            }
+        }
+        list.clear(mut client.raw)
+        if map.len(honest_live) == 0u64 && host.mono_ns(clock) >= drain_by {
+            break
+        }
+    }
+    if map.len(honest_live) != 0u64 {
+        return Error(h2_law_why("interleaved honest H3 streams did not finish", seed, map.len(
+            honest_live)))
+    }
+    // Zero-credit-leak proof: open `cap` concurrent honest streams simultaneously after the
+    // storm; even 1 leaked credit causes the cap-th stream to block on Limit.
+    let mut post_ids: List[u64] = list.new()
+    let mut post_done: Map[u64, ()] = map.new()
+    let mut post_bodies: Map[u64, Bytes] = map.new()
+    let post_by = int.saturating_add(host.mono_ns(clock), 4000000000u64)
+    while list.len(post_ids) < cap {
+        if host.mono_ns(clock) >= post_by {
+            return Error(h2_law_why("A4 credit leaked: could not open cap honest H3 streams", seed,
+                list.len(post_ids)))
+        }
+        match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
+            b"/honest", list.new()), true) {
+            Ok(id) => list.push(mut post_ids, h3_stream_key(id)),
+            Error(Transport(Limit)) => {
+                h3_law_drive_step(mut client, clock, 5000000u64)?
+            },
+            Error(_) => return Error(h2_law_why("post-storm honest H3 request failed", seed, cap)),
+        }
+    }
+    while map.len(post_done) < cap {
+        if host.mono_ns(clock) >= post_by {
+            return Error(h2_law_why("post-storm honest H3 streams did not all finish", seed,
+                map.len(post_done)))
+        }
+        h3_law_drive_step(mut client, clock, 5000000u64)?
+        while list.len(client.events) > 0u64 {
+            let ev = list.remove(mut client.events, 0u64)
+            match take ev {
+                Body(sid, avail) => {
+                    let k = h3_stream_key(sid)
+                    let mut chunk: Bytes = match map.remove(mut post_bodies, k) {
+                        Some(take b) => take b,
+                        None => list.new(),
+                    }
+                    let _ = h3_law_drain_body(mut client, sid, avail, mut chunk)
+                    map.insert(mut post_bodies, k, take chunk)
+                },
+                Finished(sid) => {
+                    map.insert(mut post_done, h3_stream_key(sid), ())
+                },
+                _ => {},
+            }
+        }
+    }
+    for k in post_ids {
+        match map.get(post_bodies, k) {
+            Some(got) if got == b"ok" => {},
+            _ => return Error(h2_law_why("post-storm honest H3 stream got wrong body", seed, k)),
+        }
     }
     let _ = channel.try_send(stop_tx, int.saturating_add(host.mono_ns(clock), 100000000u64))
     let _ = task.join(take server)
@@ -896,29 +1101,46 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] wait
     let _ = take directory
     let _ = task.cancel_join(take dir_task)
     h3_sim_env_stop(take env)
-    let Ok(A4PlaceReport(peak_live, opened, breached)) = report else {
+    let Ok(A4PlaceReport(peak_live, opened: _, breached)) = report else {
         return Error("A4 mock Place task failed")
     }
     if breached || peak_live > cap {
         return Error(h2_law_why("A4 live handler work exceeded configured cap", seed, peak_live))
     }
-    if opened < opened_total {
-        return Error(h2_law_why("A4 mock Place observed fewer requests than admitted", seed,
-            opened))
-    }
-    Ok(())
+    Ok((peak_live == cap, hit_limit, saw_provoked_reset))
 }
 
-/// bug: an HTTP/3 reset flood returns QUIC MAX_STREAMS credit before Place handler work
-/// releases, allowing live handler work to exceed `max_streams_bidi`, or leaks credit so
-/// later honest requests stall.
-/// oracle: the mock Place's own live-handler counter vs `max_streams_bidi = 4` across 4
-/// seeded reset storms.
+/// bug: an HTTP/3 reset or provoked-error flood returns QUIC MAX_STREAMS credit before
+/// Place handler work releases, allowing live handler work to exceed `max_streams_bidi`,
+/// or leaks credit so a full post-storm `cap` burst stalls.
+/// oracle: the mock Place's own live-handler counter vs `max_streams_bidi = 1..5` across
+/// 16 seeded storms (with UDP loss & reordering on odd seeds) plus non-vacuity checks.
 @test
 fn front_h3_a4_credit_follows_work_under_reset_adversary(r: Random, tasks: Tasks) -> Result[(),
     String] waits {
-    for seed in 0u64 .. 4u64 {
-        run_h3_a4_seed(tasks, r, seed)?
+    let mut reached_cap = false
+    let mut saw_limit = false
+    let mut saw_provoked = false
+    for seed in 0u64 .. 16u64 {
+        let (cap_hit, lim_hit, prov_hit) = run_h3_a4_seed(tasks, r, seed)?
+        if cap_hit {
+            reached_cap = true
+        }
+        if lim_hit {
+            saw_limit = true
+        }
+        if prov_hit {
+            saw_provoked = true
+        }
+    }
+    if !reached_cap {
+        return Error("A4 H3 sweep was vacuous: never reached configured stream cap")
+    }
+    if !saw_limit {
+        return Error("A4 H3 sweep was vacuous: never hit QUIC MAX_STREAMS limit while work held")
+    }
+    if !saw_provoked {
+        return Error("A4 H3 sweep was vacuous: never observed a provoked server reset")
     }
     Ok(())
 }
@@ -1131,15 +1353,35 @@ fn front_h3_priority_update_and_early_preservation(r: Random, tasks: Tasks) -> R
 }
 
 // ---------------------------------------------------------------------------------------
-// Law 5: RFC 9114 §5.2 graceful `GOAWAY` drain under `Stop(D)`.
+// Law 5: RFC 9114 §5.2 graceful `GOAWAY` drain under `Stop(D)` (including UDP loss/reorder).
 fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] waits {
-    let budget_ns = if seed % 2u64 == 0u64 {
-        800000000u64
+    let budget_ns = if seed % 3u64 == 0u64 {
+        700000000u64
+    } else if seed % 3u64 == 1u64 {
+        1200000000u64
     } else {
-        1600000000u64
+        2000000000u64
     }
     let has_straggler = (seed / 2u64) % 2u64 == 1u64
-    let env = h3_sim_env(tasks, 301460u64 + seed, 2000000u64)
+    let body_size = if seed % 3u64 == 0u64 {
+        64u64
+    } else if seed % 3u64 == 1u64 {
+        4096u64
+    } else {
+        16384u64
+    }
+    let reverse_answers = (seed / 4u64) % 2u64 == 1u64
+    let loss_ppm = if seed % 2u64 == 1u64 {
+        10000u64
+    } else {
+        0u64
+    }
+    let reorder_ppm = if seed % 2u64 == 1u64 {
+        40000u64
+    } else {
+        0u64
+    }
+    let env = h3_sim_env_cfg(tasks, 301460u64 + seed, 2000000u64, loss_ppm, reorder_ppm)
     let clock = env.clock
     let n = env.udp_net
     let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
@@ -1186,7 +1428,8 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
         socket: take udp_sock, edge: share_edge(e), directory: share_directory(directory), limits,
         stop: Some(take stop_rx), r: provide.random(301470u64 + seed), clock, tasks),
         run_h3_law_server)
-    let setup_by = int.saturating_add(host.mono_ns(clock), 2000000000u64)
+    let alt_handle = Some(edge_alt_svc_handle(e))
+    let setup_by = int.saturating_add(host.mono_ns(clock), 4000000000u64)
     let web_pin = option.unwrap(map.get(pins, string.from("web.test")))
     let Ok(take c0) = h3_law_connect(n, clock, provide.random(301480u64 + seed), server_addr,
         string.from("web.test"), web_pin, 16u64, setup_by) else {
@@ -1231,7 +1474,10 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     if goaways[0u64] != h3.wire.MAX_VARINT - 3u64 {
         return Error("Phase 1 H3 GOAWAY was not MAX_VARINT - 3")
     }
-    // Open stream 8 between Phase 1 and Phase 2 (must still be accepted!).
+    if !none(edge_alt_svc_value(alt_handle)) {
+        return Error("Alt-Svc was not cleared when Stop(D) began draining")
+    }
+    // Open stream 8 between Phase 1 and Phase 2 (in-flight grace window).
     let s8 = result.unwrap(quic.open(mut client.ep, client.handle, true))
     let _ = result.unwrap(quic.write(mut client.ep, client.handle, s8, h3.stream.headers(
         h3_law_req_fields(b"GET", b"web.test", drain_uri(8u32), list.new())), true))
@@ -1256,36 +1502,37 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
         return Error(h2_law_why("Phase 2 H3 GOAWAY cutoff out of expected range [8, 12]", seed,
             cutoff))
     }
-    // Send a raw stream at `id >= cutoff` (stream 12) -> MUST be rejected H3_REQUEST_REJECTED
-    // and MUST NEVER reach the Place!
+    // Send two raw streams at id >= cutoff (stream 12 and stream 16): BOTH MUST be rejected
+    // with H3_REQUEST_REJECTED (0x010b) and MUST NEVER reach the Place!
     let s12 = result.unwrap(quic.open(mut client.ep, client.handle, true))
-    assert(h3_stream_key(s12) >= cutoff)
+    let s16 = result.unwrap(quic.open(mut client.ep, client.handle, true))
+    assert(h3_stream_key(s12) >= cutoff && h3_stream_key(s16) >= cutoff)
     let _ = result.unwrap(quic.write(mut client.ep, client.handle, s12, h3.stream.headers(
         h3_law_req_fields(b"GET", b"web.test", drain_uri(int.truncate(h3_stream_key(s12))),
         list.new())), true))
-    // Wait for s12 rejection on the wire.
-    while !map.contains(rejected, h3_stream_key(s12)) {
+    let _ = result.unwrap(quic.write(mut client.ep, client.handle, s16, h3.stream.headers(
+        h3_law_req_fields(b"GET", b"web.test", drain_uri(int.truncate(h3_stream_key(s16))),
+        list.new())), true))
+    while !map.contains(rejected, h3_stream_key(s12)) || !map.contains(rejected, h3_stream_key(
+        s16)) {
         if host.mono_ns(clock) >= deadline {
-            return Error("stream >= GOAWAY cutoff was not refused with H3_REQUEST_REJECTED")
+            return Error("streams >= GOAWAY cutoff were not refused with H3_REQUEST_REJECTED")
         }
         h3_law_drive_step(mut client, clock, 2000000u64)?
         for ev in client.raw {
             if let Reset(s: sid, code: code, ..) = ev {
-                if sid == s12 {
+                if sid == s12 || sid == s16 {
                     map.insert(mut rejected, h3_stream_key(sid), code)
                 }
             }
         }
     }
-    if h3_map_u64(rejected, h3_stream_key(s12)) != Some(h3.wire.H3_REQUEST_REJECTED) {
+    if h3_map_u64(rejected, h3_stream_key(s12)) != Some(h3.wire.H3_REQUEST_REJECTED) || h3_map_u64(
+        rejected, h3_stream_key(s16)) != Some(h3.wire.H3_REQUEST_REJECTED) {
         return Error("stream >= GOAWAY cutoff did not receive H3_REQUEST_REJECTED (0x010b)")
     }
-    // Answer streams < cutoff (skipping stream 4 if `has_straggler` is true).
+    // Answer streams < cutoff (optionally in reverse order, skipping stream 4 for straggler).
     let mut to_answer: List[u32] = list.new()
-    list.push(mut to_answer, 0u32)
-    if !has_straggler {
-        list.push(mut to_answer, 4u32)
-    }
     if cutoff > 8u64 {
         while !map.contains(place.sessions, 8u32) && host.mono_ns(clock) < deadline {
             h3_law_drive_step(mut client, clock, 2000000u64)?
@@ -1296,12 +1543,27 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
         if !map.contains(place.sessions, 8u32) {
             return Error("stream 8 below cutoff never reached Place")
         }
-        list.push(mut to_answer, 8u32)
+    }
+    if reverse_answers {
+        if cutoff > 8u64 {
+            list.push(mut to_answer, 8u32)
+        }
+        if !has_straggler {
+            list.push(mut to_answer, 4u32)
+        }
+        list.push(mut to_answer, 0u32)
+    } else {
+        list.push(mut to_answer, 0u32)
+        if !has_straggler {
+            list.push(mut to_answer, 4u32)
+        }
+        if cutoff > 8u64 {
+            list.push(mut to_answer, 8u32)
+        }
     }
     for id32 in to_answer {
-        drain_answer(events, mut place, id32, 4096u64, deadline, seed)?
+        drain_answer(events, mut place, id32, body_size, deadline, seed)?
     }
-    // Receive exact bodies for streams 0 and 4 (unless straggler) via client h3.
     let mut want_done: List[u32] = list.new()
     list.push(mut want_done, 0u32)
     if !has_straggler {
@@ -1342,14 +1604,12 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     }
     for id32 in want_done {
         let k: u64 = int.widen(id32)
-        let expected_body = drain_body(id32, 4096u64)
+        let expected_body = drain_body(id32, body_size)
         match map.get(bodies, k) {
             Some(got_body) if got_body == expected_body => {},
             _ => return Error(h2_law_why("stream below GOAWAY cutoff got wrong body", seed, k)),
         }
     }
-    // If stream 8 was raw-opened (not tracked by client.h), drain its bytes on QUIC so the
-    // server sees ACKs and reaches quiescence before D!
     if cutoff > 8u64 {
         let mut s8_fin = false
         while !s8_fin && host.mono_ns(clock) < deadline {
@@ -1365,22 +1625,23 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
             return Error("stream 8 below GOAWAY cutoff did not finish before D")
         }
     }
-    // Keep driving the client briefly so ACKs for the final stream reach the server and
-    // let it observe `h3.quiescent` + send CONNECTION_CLOSE before D when there is no straggler.
     if !has_straggler {
-        let mut peer_closed = false
-        while !peer_closed && host.mono_ns(clock) < deadline {
+        let mut close_code: Option[u64] = None
+        while none(close_code) && host.mono_ns(clock) < deadline {
             h3_law_drive_step(mut client, clock, 5000000u64)?
             for rev in client.raw {
-                if let Closed(c, _) = rev {
+                if let Closed(c, Application(code: code)) = rev {
                     if c == client.handle {
-                        peer_closed = true
+                        close_code = Some(code)
                     }
                 }
             }
         }
+        if close_code != Some(h3.wire.H3_NO_ERROR) {
+            return Error(h2_law_why("drained H3 connection did not close with H3_NO_ERROR", seed,
+                0u64))
+        }
     }
-    // Wait for serve_edge_h3 to finish draining and exit by D.
     let _ = task.join(take server)
     let ended_at = host.mono_ns(clock)
     if ended_at > int.saturating_add(deadline, 260000000u64) {
@@ -1390,16 +1651,25 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
         return Error(h2_law_why("drained H3 server waited until hard deadline D", seed, ended_at -
             stop_at))
     }
-    // Verify Place NEVER received an Open for any stream >= cutoff!
     while let Ok(take ev) = channel.try_receive(events) {
         let _ = drain_place_note(mut place, take ev)
     }
+    let mut seen_opens: Map[u64, u64] = map.new()
     for opened in place.opens {
         let opened64: u64 = int.widen(opened)
         if opened64 >= cutoff {
             return Error(h2_law_why("stream >= H3 GOAWAY cutoff reached Place handler", seed,
                 opened64))
         }
+        let prev = match h3_map_u64(seen_opens, opened64) {
+            Some(v) => v,
+            None => 0u64,
+        }
+        if prev > 0u64 {
+            return Error(h2_law_why("stream below GOAWAY cutoff reached Place more than once", seed,
+                opened64))
+        }
+        map.insert(mut seen_opens, opened64, prev + 1u64)
     }
     let _ = take client
     let _ = take place
@@ -1411,15 +1681,15 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     Ok(())
 }
 
-/// bug: on Stop(D) an HTTP/3 request below the final GOAWAY cutoff is dropped, one at or
-/// above the cutoff reaches a Place handler or is not refused `H3_REQUEST_REJECTED`, or
-/// the H3 edge acceptor outlives D.
+/// bug: on Stop(D) an HTTP/3 request below the final GOAWAY cutoff is dropped or duplicated,
+/// one at or above the cutoff reaches a Place handler or is not refused `H3_REQUEST_REJECTED`,
+/// `Alt-Svc` remains advertised during drain, or the H3 edge acceptor outlives D.
 /// oracle: RFC 9114 §5.2 against the Place's own record of opened streams and exact bodies,
-/// with and without stragglers.
+/// across 16 seeds varying D, payload size, answer order, stragglers, and UDP loss/reordering.
 @test
 fn front_h3_edge_stop_drains_at_goaway_boundary(r: Random, tasks: Tasks) -> Result[(),
     String] waits {
-    for seed in 0u64 .. 4u64 {
+    for seed in 0u64 .. 16u64 {
         run_h3_drain_seed(tasks, r, seed)?
     }
     Ok(())
