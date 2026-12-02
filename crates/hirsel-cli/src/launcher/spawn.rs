@@ -478,6 +478,18 @@ pub(super) fn spawn_child(
             let selection = match kind {
                 InstallKind::Genesis => 0,
                 InstallKind::Standalone(activation) => *activation,
+                InstallKind::Class {
+                    activation,
+                    store: (hi, lo),
+                    binding,
+                } => {
+                    command.arg(format!("--hirsel-store-id={hi:016x}{lo:016x}"));
+                    command.arg(format!(
+                        "--hirsel-install-predecessor={}",
+                        hex::encode(binding)
+                    ));
+                    *activation
+                }
             };
             command.args(&image.prefix).arg(&n_place);
             launch_arguments(
@@ -486,9 +498,10 @@ pub(super) fn spawn_child(
                 &launch.args,
             );
             command.env("HIRSEL_HOST_PID", host_pid.to_string());
-            install_target = Some(selection.max(1));
-            // HostReply::InstallRefused(WrongVersion) is the largest answer.
-            answer = Some((tempfile::tempfile()?, 16));
+            let class_install = matches!(kind, InstallKind::Class { .. });
+            install_target = Some(if class_install { 0 } else { selection.max(1) });
+            // A class install can refuse a mismatched 32-byte predecessor.
+            answer = Some((tempfile::tempfile()?, if class_install { 44 } else { 16 }));
         }
     }
     let null = File::options().read(true).write(true).open("/dev/null")?;

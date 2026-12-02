@@ -463,7 +463,7 @@ impl LaunchOptions<'_> {
             || (!self.wake && (self.idle_ms.is_some() || self.witness.is_some()))
             || (self.store_id.is_some() && (self.describe_mode || preparing))
             || (self.install_predecessor.is_some()
-                && (self.store_id.is_none() || !self.dev_store || self.install_child.is_some()))
+                && (self.store_id.is_none() || (self.dev_store == self.install_child.is_some())))
             || (self.dev_store
                 && (self.wake || self.describe_mode || preparing || directories == 0))
         {

@@ -11,7 +11,7 @@ pub type ClassId: codec + send {
 
 // The approved facts of a class line. `prefix` is the host's store prefix: a child's
 // workdir and store are `<prefix>/<PlaceKey>`.
-pub type ClassLine: send {
+pub type ClassLine: codec + send {
     template: operator.ClassTemplate,
     grants: List[String],
     children: u32,
@@ -27,7 +27,17 @@ type ClassEnd: codec + send = Dropped | WithHub(Disposition)
 // line"): the assembly a child names, and the executor its launch plan selects.
 pub type ClassImage: codec + send {
     assembly: Bytes,
-    executor: Executor
+    executor: Executor,
+    digest: Bytes,
+    target: String,
+    n_place: u64,
+    selection: ClassSelection,
+}
+
+type ClassSelection: codec + send {
+    revision: launcher.Attempt,
+    root_limit: u64,
+    binding: Bytes,
 }
 
 // A dedicated executor names the grant kind of the template that selects it.
@@ -52,7 +62,10 @@ type ClassRow: codec + send {
     // admitted images in published.
     image: Option[ClassImage],
     published: List[HeldTemplate],
-    template_clock: u64
+    template_clock: u64,
+    // The operator approved this replacement. The previous image stays rooted until
+    // the replacement passes admission and describe.
+    pending: Option[(Bytes, ClassLine)]
 }
 
 type ChildKey {
@@ -270,7 +283,7 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(line), store.copy_env(
             secret), store.copy_env(t)), fn(mut tx, env) -> Result[(), Refused] {
             let harness: Option[ClassImage] = match env.1 .template {
-                FixedTemplate(r) => Some(ClassImage(assembly: clone(r), executor: Packed)),
+                FixedTemplate(r) => Some(harness_class_image(r)),
                 OpenTemplate(_) => None,
             }
             class_put(mut tx, env.3, env.0, env.1, env.2, harness)
@@ -301,7 +314,7 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
     let mut row = ClassRow(template: clone(line.template), grants: clone(line.grants),
         children: line.children, count: 0u32, memory: line.memory, retire: line.retire,
         prefix: string.from(line.prefix), secret: clone(secret), draining: 0u32, ending: None,
-        image: clone(built), published: list.new(), template_clock: 0u64)
+        image: clone(built), published: list.new(), template_clock: 0u64, pending: None)
     if let Some(old) = st(store.fetch(tx, t.classes, class))? {
         if let Some(_) = old.ending {
             return Error(Retiring)
@@ -311,11 +324,55 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
         row.draining = old.draining
         row.template_clock = old.template_clock
         class_keep_templates(mut tx, t, class, hub.tenant, old, mut row)?
-        if is_none(built) && plan_bytes(old.template) == plan_bytes(line.template) {
+        if is_none(built) && same_class_template(old, line) {
             row.image = clone(old.image)
         }
     }
     st(store.put(mut tx, t.classes, class, row))
+}
+
+fn harness_class_image(assembly: Bytes) -> ClassImage {
+    ClassImage(assembly: clone(assembly), executor: Packed, digest: clone(assembly), target: "t",
+        n_place: 1u64, selection: ClassSelection(revision: launcher.Attempt(hi: 0u64, lo: 0u64),
+        root_limit: 0u64, binding: clone(assembly)))
+}
+
+fn same_class_template(c: ClassRow, line: ClassLine) -> bool {
+    plan_bytes(c.template) == plan_bytes(line.template) && c.grants == line.grants
+}
+
+// The decision owns the replacement while its admission checks the recipe. A failed
+// admission leaves the previous approved template and its children intact.
+fn stage_class(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secret: Bytes,
+    request: Bytes) -> Result[(), Refused] {
+    if let Some(found) = st(store.fetch(tx, t.classes, class))? {
+        let mut c = found
+        if !is_none(c.ending) {
+            return Error(Retiring)
+        }
+        if !is_open(line.template) && !same_class_template(c, line) {
+            check_fixed_cutovers(tx, t, class)?
+            c.pending = Some((clone(request), clone(line)))
+            return st(store.put(mut tx, t.classes, class, c))
+        }
+    }
+    class_put(mut tx, t, class, line, secret, None)
+}
+
+fn discard_class_replacements(mut tx: store.Tx, t: Tables, hub: String, request: Bytes) -> Result[
+    (), Refused] {
+    for (class, found) in hub_classes(tx, t, hub)? {
+        let mut c: ClassRow = clone(found)
+        let ours = match view c.pending {
+            Some((id, _)) => id == request,
+            None => false,
+        }
+        if ours {
+            c.pending = None
+            st(store.put(mut tx, t.classes, class, c))?
+        }
+    }
+    Ok(())
 }
 
 // A class row as its document line.
@@ -624,6 +681,9 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
             if let Some(_) = place_store(store.fetch(tx, env.3 .name_generations, place))? {
                 return Error(Declined(PlaceGone))
             }
+            if !is_none(c.pending) {
+                return Error(Declined(PlaceUnavailable(Busy(0u64))))
+            }
             if c.count >= c.children {
                 return Error(Declined(PlaceFull(ClassBound(c.children))))
             }
@@ -647,8 +707,11 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
             if let Some(template_at) = chosen {
                 template_touch(mut c, template_at)
                 g.class_template = clone(env.4)
-                place_store(store.put(mut tx, env.3 .groups, place, clone(g)))?
+            } else if let Some(built) = view c.image {
+                g.class_root_limit = built.selection.root_limit
+                g.class_binding = clone(built.selection.binding)
             }
+            place_store(store.put(mut tx, env.3 .groups, place, clone(g)))?
             c.count += 1u32
             place_store(store.put(mut tx, env.3 .classes, env.0, c))?
             place_store(store.put(mut tx, env.3 .class_children, at, ChildRow(key: clone(env.1),

@@ -325,7 +325,7 @@ fn admission_deadline(h: Host, now: Now) -> Option[u64] noalloc {
 // one template's admission opened or d failed.
 fn template_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
     added: launcher.Grants, deadline_ms: u64, mut out: List[launcher.Request]) -> bool waits {
-    let (class, template) = match unassembled_class(h, name) {
+    let (class, template) = match unassembled_class(h, name, d) {
         Ok(Some(found)) => found,
         Ok(None) => return false,
         Error(e) => {
@@ -348,7 +348,8 @@ fn template_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launc
 
 // The first live fixed class of Hub `hub` whose template has no image, and that template. An
 // open class has no template to admit at approval.
-fn unassembled_class(h: Host, hub: String) -> Result[Option[(ClassId, Bytes)], Refused] waits {
+fn unassembled_class(h: Host, hub: String, request: Bytes) -> Result[Option[(ClassId, Bytes)],
+    Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
     let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
         hub: string.from(hub), param: string.new())), Unbounded))?
@@ -356,9 +357,18 @@ fn unassembled_class(h: Host, hub: String) -> Result[Option[(ClassId, Bytes)], R
         if k.hub != hub {
             break
         }
-        if let FixedTemplate(r) = c.template {
-            if is_none(c.ending) && is_none(c.image) {
-                return Ok(Some((clone(k), clone(r))))
+        if !is_none(c.ending) {
+            continue
+        }
+        if let Some((id, line)) = c.pending {
+            if id == request {
+                if let FixedTemplate(recipe) = line.template {
+                    return Ok(Some((clone(k), clone(recipe))))
+                }
+            }
+        } else if is_none(c.image) {
+            if let FixedTemplate(recipe) = c.template {
+                return Ok(Some((clone(k), clone(recipe))))
             }
         }
     }
@@ -381,6 +391,26 @@ fn template_admitted(mut h: Host, name: String, take d: Admitting, class: ClassI
     } else if display != "" {
         why =
             "the template of Places `\(class.param)` needs an approval its class line cannot carry"
+    } else if let Ok(Some(line)) = class_record(h, class) {
+        let (grants, memory): (List[String], Option[u64]) = match line.pending {
+            Some((_, next)) => (clone(next.grants), next.memory),
+            None => (clone(line.grants), line.memory),
+        }
+        for grant in summary.grants.added {
+            if grant != "Dir=." && grant != "Seed" && !list.any(grants, fn(g: String) -> bool {
+                g == grant
+            }) {
+                why = "the template of Places `\(class.param)` uses an unapproved grant: \(grant)"
+                break
+            }
+        }
+        if let Some(limit) = memory {
+            if summary.root_limit > limit {
+                why = "the template of Places `\(class.param)` exceeds its memory allowance"
+            }
+        }
+    } else {
+        why = "the class of the template has ended"
     }
     let mut v = vol_read(h, name)
     if why != "" {
@@ -451,19 +481,28 @@ fn template_described(mut h: Host, c: launcher.Child, said: Option[Bytes], why: 
     let Some(summary) = summaries else {
         return false
     }
-    let fault = match said {
+    let cause = match said {
         Some(reply) => match runner.decode_description(reply) {
-            Ok(_) => None,
-            Error(_) => Some("its answer is not a Describe"),
+            Ok(description) => {
+                let Ok(binding) = runner.identity_digest(description) else {
+                    fail_request(mut h, d.request, InvalidClass,
+                        "the template has no release identity")
+                    list.push(mut out, Release(d.attempt))
+                    return true
+                }
+                let built = ClassImage(assembly: clone(key), executor: executor_of(
+                    summary.grants.added), digest: clone(description.digest), target: string.from(
+                    summary.target), n_place: summary.n_place, selection: ClassSelection(
+                    revision: d.attempt, root_limit: summary.root_limit, binding: take binding))
+                let mut v = vol_read(h, name)
+                v.admit = None
+                vol_put(mut h, name, take v)
+                template_assembled(mut h, name, d, class, built, now, mut out)
+                return true
+            },
+            Error(_) => "its answer is not a Describe",
         },
-        None => Some("it ended without an answer: \(why)"),
-    }
-    let Some(cause) = fault else {
-        let mut v = vol_read(h, name)
-        v.admit = None
-        vol_put(mut h, name, take v)
-        template_assembled(mut h, name, d, class, key, summary, now, mut out)
-        return true
+        None => "it ended without an answer: \(why)",
     }
     let text = "the template of Places `\(class.param)` failed its describe check: \(cause)"
     let mut adm = take d
@@ -475,15 +514,15 @@ fn template_described(mut h: Host, c: launcher.Child, said: Option[Bytes], why: 
     vol_put(mut h, name, take v)
     list.push(mut out, Release(a))
     fail_request(mut h, request, InvalidClass, text)
+    retry_queue(mut h, now, mut out)
     true
 }
 
 // Class `class`'s template is assembled as `key` and described. One commit records the
 // class's image, with the executor the template's own grants select, and gives request d a
 // fresh attempt; the template's reservation then ends and d's admission opens as at its Begin.
-fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, key: Bytes,
-    summary: launcher.Summary, now: Now, mut out: List[launcher.Request]) waits {
-    let built = ClassImage(assembly: clone(key), executor: executor_of(summary.grants.added))
+fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, built: ClassImage,
+    now: Now, mut out: List[launcher.Request]) waits {
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(built), store.copy_env(
@@ -496,8 +535,15 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, k
             if !is_none(c.ending) {
                 return Error(Retiring)
             }
-            c.image = Some(clone(env.1))
-            st(store.put(mut tx, env.3 .classes, env.0, c))?
+            if let Some((id, line)) = c.pending {
+                if id != env.2 {
+                    return Error(Missing("class approval"))
+                }
+                class_put(mut tx, env.3, env.0, line, c.secret, Some(clone(env.1)))?
+            } else {
+                c.image = Some(clone(env.1))
+                st(store.put(mut tx, env.3 .classes, env.0, c))?
+            }
             let Some(pending) = st(store.fetch(tx, env.3 .requests, env.2))? else {
                 return Error(Missing("request"))
             }
@@ -519,6 +565,9 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, k
             return
         },
     }
+    roll_live_class(mut h, Some(clone(class)), mut out)
+    retry_queue(mut h, now, mut out)
+    due_wakes(mut h, now, mut out)
     let Ok(Some(g)) = group_row(h, name) else {
         fail_request(mut h, d.request, UnknownGroupClass, "the group was removed")
         return

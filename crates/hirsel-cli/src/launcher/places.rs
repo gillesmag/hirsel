@@ -72,7 +72,8 @@ pub(super) fn read_child_outputs(
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 <= bound {
             if let Some(target) = install_target {
-                if let Some(reply) = install_reply(&bytes, status, Some(target)) {
+                if let Some(reply) = install_reply(&bytes, status, (target != 0).then_some(target))
+                {
                     saved_install = Some(reply.clone());
                     events.push(Event::Placed(child.clone(), reply));
                 }

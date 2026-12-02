@@ -74,6 +74,10 @@ fn refused(mut h: Host, c: launcher.Child, why: launcher.Refusal, now: Now, mut 
     let Some(_) = current(h, c) else {
         return
     }
+    if let Install(gen) = c.role {
+        cold_class_ended(mut h, c.group.name, gen, now)
+        return
+    }
     let Serving(gen) = c.role else {
         helper_done(mut h, c, false, refusal_text(why), mut out);
         return

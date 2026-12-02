@@ -3,10 +3,15 @@ use super::{Attempt, Reader, Role, Wire, Writer, malformed};
 use hirsel_core_ids::launch::MAX_MOVE_ENVELOPE;
 use std::io;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InstallKind {
     Genesis,
     Standalone(u64),
+    Class {
+        activation: u64,
+        store: (u64, u64),
+        binding: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,11 +151,22 @@ impl Wire for Mode {
             Self::Install(g, kind, envelope) => {
                 w.u32(0);
                 w.u64(*g);
-                match *kind {
+                match kind {
                     InstallKind::Genesis => w.u32(0),
                     InstallKind::Standalone(activation) => {
                         w.u32(1);
-                        w.u64(activation);
+                        w.u64(*activation);
+                    }
+                    InstallKind::Class {
+                        activation,
+                        store,
+                        binding,
+                    } => {
+                        w.u32(2);
+                        w.u64(*activation);
+                        w.u64(store.0);
+                        w.u64(store.1);
+                        w.bytes(binding);
                     }
                 }
                 w.bytes(envelope);
@@ -196,6 +212,11 @@ impl Wire for Mode {
                 match r.u32()? {
                     0 => InstallKind::Genesis,
                     1 => InstallKind::Standalone(r.u64()?),
+                    2 => InstallKind::Class {
+                        activation: r.u64()?,
+                        store: (r.u64()?, r.u64()?),
+                        binding: r.bytes()?,
+                    },
                     _ => return Err(malformed("install kind tag")),
                 },
                 decode_envelope(r)?,

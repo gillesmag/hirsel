@@ -336,6 +336,8 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
     }
     let health: operator.Health = if !h.binds_sent {
         UnknownHealth
+    } else if !is_none(v.class_install) {
+        StartingHealth
     } else {
         match v.run {
             Some(run) => match run.phase {
@@ -369,7 +371,9 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
     }
     Ok(operator.Workload(group: group_of(name, g.incarnation), observed_at: h.observed_ms,
         age_ms: 0u64, activation: g.activation, assembly: clone(g.assembly), generation: generation,
-        store_id: store_id, health: health, operation: take operation))
+        store_id: store_id, health: health, operation: take operation,
+        class_rollouts: class_rollouts(h, snap, name)?, template_failure: template_failure(h, snap,
+        name, g)?))
 }
 
 fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[GroupRow,

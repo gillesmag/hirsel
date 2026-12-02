@@ -129,7 +129,7 @@ pub fn timers(h: Host) -> Timers waits {
         let mut rows = take scanned
         while let Ok(Some((k, _))) = store.next(read_handle, mut rows) {
             if let None = queued_at(h, k.name) {
-                if due_template_held(h, k.name) {
+                if due_template_held(h, k.name) && !class_wake_failed(h, k.name) {
                     wall = Some(k.at)
                     break
                 }
@@ -151,7 +151,7 @@ pub fn timers(h: Host) -> Timers waits {
                 Some(m) => at < m,
                 None => true
             }
-            if earlier && due_template_held(h, name) {
+            if earlier && due_template_held(h, name) && !class_wake_failed(h, name) {
                 mono = Some(at)
             }
         }
@@ -180,7 +180,7 @@ fn due_wakes(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
                 break
             }
             if let None = queued_at(h, k.name) {
-                if due_template_held(h, k.name) {
+                if due_template_held(h, k.name) && !class_wake_failed(h, k.name) {
                     list.push(mut due, clone(k))
                 }
             }

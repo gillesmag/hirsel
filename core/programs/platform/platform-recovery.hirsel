@@ -329,7 +329,13 @@ fn select_release(mut tx: store.Tx, t: Tables, mut g: GroupRow, d: DeployRow, ac
     g.activation = activation
     // NEW's source becomes the installed manifest, which roots its blobs.
     if new {
-        g.source = installed_source(tx, t, d.request)?
+        if let Some(request) = d.request {
+            g.source = installed_source(tx, t, request)?
+        }
+        if let Some(selection) = d.class_rollout {
+            g.class_root_limit = selection.root_limit
+            g.class_binding = clone(selection.binding)
+        }
     }
     let active: Bytes = clone(g.assembly)
     drop_retained(mut g, active)
@@ -836,6 +842,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
         interrupted(mut h, name)
         let mut v = vol_read(h, name)
         v.run = None
+        v.class_install = None
         v.cut = None
         v.prep = None
         v.reprobe = false
@@ -850,6 +857,11 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
         let Some(group) = current(h, c) else {
             stop_or_ack(c, s.phase, mut out);
             continue
+        }
+        if let Install(gen) = c.role {
+            if is_cold_class_install(h, c.group.name, gen) {
+                continue
+            }
         }
         let Serving(gen) = c.role else {
             stop_or_ack(c, s.phase, mut out);
@@ -969,6 +981,8 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
     }
     // An ending class goes on from its index (launch.md "Retiring the Hub or a class").
     let _ = classes_drive(mut h, None, mut out)
+    resume_class_drops(mut h, now, mut out)
+    roll_live_class(mut h, None, mut out)
     ask_deletions(h, mut out)
     for g in readable {
         let _ = wake_cause(mut h, g.name, Arrival, now, mut out)

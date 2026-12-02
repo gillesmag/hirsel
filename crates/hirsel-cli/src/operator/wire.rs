@@ -1,7 +1,7 @@
 //! Value codec field types used by the generated operator bindings.
 use super::{
-    ClassCount, ClassLine, EntryLine, LifecycleEvent, NodeAssignment, NodeReservation,
-    StackApproval, StackDependency, StackReceipt, StackRoot, Workload,
+    ClassCount, ClassLine, ClassRollout, EntryLine, LifecycleEvent, NodeAssignment,
+    NodeReservation, StackApproval, StackDependency, StackReceipt, StackRoot, Workload,
 };
 use crate::launcher::session::{Reader, Wire, Writer, get_roots, malformed, put_roots};
 use hirsel_config_schema::host_v1::{EdgeField, EdgePeer, EdgePolicy, EdgeRate};
@@ -124,6 +124,7 @@ list!(NodeReservation);
 list!(NodeAssignment);
 list!(ClassCount);
 list!(ClassLine);
+list!(ClassRollout);
 
 macro_rules! bounded_list {
     ($element:ty, $limit:expr) => {

@@ -593,13 +593,11 @@ fn store_launch[G: send, H: shareable + inert + send, S: send, A: shareable + se
     } else {
         p.n_place
     }
-    // Only dev launches a predecessor install, and it releases (RUNNER-SPEC v2.74 G1).
-    let install = match launch.install {
-        Some(version) => Some(InstallAt(version, fate.none())),
-        None => match launch.predecessor {
-            Some(_) => Some(InstallFrom(places.Fates(all: Some(Release), entries: list.new()))),
-            None => None
-        },
+    let install = match (launch.install, launch.predecessor) {
+        (Some(version), Some(_)) => Some(ClassInstall(version)),
+        (Some(version), None) => Some(InstallAt(version, fate.none())),
+        (None, Some(_)) => Some(InstallFrom(places.Fates(all: Some(Release), entries: list.new()))),
+        (None, None) => None,
     }
     store_op_header(launch.store_op)?
     let sized_store = reserve_place_store(shape, settings, p, n_place, kept, true, scoped fn(

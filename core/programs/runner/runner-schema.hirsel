@@ -1,3 +1,12 @@
+// Reopen selects the Store's current activation, or genesis on an empty Store.
+pub type Selection: send =
+    Current(u64)
+    | Reopen
+    | Install(places.Fates)
+    | InstallAt(u64, places.Fates)
+    | InstallFrom(places.Fates)
+    | ClassInstall(u64)
+
 fn open_place_schema[H: shareable + inert + send](mut db: store.Db, schema: StaticFn[fn(
     mut store.Declare) -> Result[H, store.Error]]) -> Result[H, store.Error] waits {
     let mut declaration = store.declare(db, Open)?
@@ -83,6 +92,10 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
                 return Error(InstallVersion(next))
             }
             None
+        },
+        ClassInstall(version) => {
+            return install_class(mut db, take registration, schema, n_place, fields, predecessor,
+                version)
         },
         InstallFrom(_) => {
             let Some(expected) = view predecessor else {
@@ -211,6 +224,52 @@ fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg:
     let stage = store.stage_current_layout(db) ?=> Store
     commit_registered(mut db, take stage, InstallFrom(clone(fates)), reg, h, Some(take current),
         description, record, expiry)
+}
+
+fn install_class[G: send, H: shareable + inert + send](mut db: store.Db, take registration: Result[
+    Registry[G, H], RegisterError], schema: StaticFn[fn(mut store.Declare) -> Result[H,
+    store.Error]], n_place: u64, fields: ServingFields, predecessor: Option[Bytes],
+    expected: u64) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
+    let Some(anchor) = view predecessor else {
+        return Error(IdentityUnknown)
+    }
+    let Some(prior) = activation_result(release_record(db, expected))? else {
+        return Error(IdentityUnknown)
+    }
+    if prior.binding != anchor {
+        return Error(PredecessorChanged(clone(prior.binding)))
+    }
+    let reg = (take registration) ?=> Place
+    let (take description, take record) = activation_of(reg, n_place, list.new(), release_image(
+        fields)) ?=> Place
+    let release: Bytes = clone(record.release)
+    let latest = activation_result(activation_version(db))?
+    if latest != expected {
+        let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
+        let table = store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(),
+            codec) ?=> Store
+        let reader = store.reader(db, store.READER_PIN_MIN) ?=> Store
+        let mut rows = store.scan(reader, store.snapshot(db), table, Excluded(expected),
+            Unbounded) ?=> Store
+        let Some((version, installed)) = store.next(reader, mut rows) ?=> Store else {
+            return Error(IdentityUnknown)
+        }
+        if version != latest || installed.binding != record.binding || installed.digest !=
+            record.digest {
+            return Error(PredecessorChanged(clone(installed.binding)))
+        }
+    }
+    let h = open_place_schema(mut db, schema) ?=> Migrate
+    if latest == expected {
+        check_live_session_contract(db, reg) ?=> Store
+        let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
+            reg.t.exported)) ?=> Store)?
+        let stage = store.stage_current_layout(db) ?=> Store
+        let current = activation_result(current_description(db))?
+        let _ = commit_registered(mut db, take stage, InstallFrom(fate.none()), reg, h, current,
+            description, record, expiry)?
+    }
+    Ok((take reg, take h, take release))
 }
 
 fn commit_registered[G: send, H: shareable + inert + send](mut db: store.Db,
@@ -415,6 +474,7 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: shareable +
     let typed = match selection {
         InstallAt(_, _) => true,
         InstallFrom(_) => true,
+        ClassInstall(_) => true,
         _ => false
     }
     if typed && !persistent {

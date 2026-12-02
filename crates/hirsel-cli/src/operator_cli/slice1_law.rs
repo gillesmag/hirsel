@@ -178,6 +178,8 @@ fn workload(observed_at: u64, age_ms: u64) -> Answer {
         store_id: None,
         health: operator::Health::Serving,
         operation: None,
+        class_rollouts: Vec::new(),
+        template_failure: None,
     })
 }
 

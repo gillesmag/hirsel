@@ -505,6 +505,10 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
             return
         },
     }
+    if !subject_still_current(h, proposal) {
+        fail_request(mut h, d, ConflictClass, "the Hub changed after the class decision")
+        return
+    }
     if !refresh_class_approval(mut h, conn, d, proposal, g, spec.classes) {
         return
     }
@@ -525,7 +529,8 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(d), deadline, store.copy_env(t), store.copy_env(
-            classes), store.copy_env(name)), fn(mut tx, env) -> Result[launcher.Attempt, Refused] {
+            classes), store.copy_env(name)), fn(mut tx, env) -> Result[(launcher.Attempt, bool),
+            Refused] {
             let Some(found) = st(store.fetch(tx, env.2 .requests, env.0))? else {
                 return Error(Missing("request"))
             }
@@ -534,27 +539,33 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
                     return Error(Busy(0u64))
                 }
             }
+            let mut dropping = false
             for (k, _) in hub_classes(tx, env.2, env.4)? {
                 if !list.any(env.3, fn(c: (ClassId, ClassLine, Bytes)) -> bool {
                     c.0 .param == k.param
                 }) {
                     let _ = end_classes(mut tx, env.2, env.4, Some(string.from(k.param)), Dropped)?
+                    dropping = true
                 }
             }
             for (class, line, secret) in env.3 {
-                class_put(mut tx, env.2, class, line, secret, None)?
+                stage_class(mut tx, env.2, class, line, secret, env.0)?
             }
             let mut row = found
             let a = fresh_attempt(mut tx, env.2)?
             row.attempt = a
             row.deadline_ms = env.1
-            row.status = Open
+            row.status = if dropping {
+                DrainingClasses
+            } else {
+                Open
+            }
             st(store.put(mut tx, env.2 .requests, env.0, row))?
-            Ok(a)
+            Ok((a, dropping))
         })
     }
-    let a = match decided(mut h, take made) {
-        Ok(a) => a,
+    let (a, dropping) = match decided(mut h, take made) {
+        Ok(pair) => pair,
         Error(Busy(_)) => {
             let _ = map.remove(mut h.owners, d)
             refuse(mut h, conn, BusyClass, "a cutover is still using the previous class line")
@@ -570,8 +581,12 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
         fail_request(mut h, d, class_of(e), refused_text(e))
         return
     }
-    open_input(mut h, name, g, d, a, input, gate, foreign, exec, launcher.no_grants(), deadline,
-        now, mut out)
+    if dropping {
+        resume_class_drop(mut h, name, now, mut out)
+    } else {
+        open_input(mut h, name, g, d, a, input, gate, foreign, exec, launcher.no_grants(), deadline,
+            now, mut out)
+    }
 }
 
 // A registering group's catalog row: no assembly yet, activation 0.
@@ -587,7 +602,79 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         recovery: None, store_id: None, store_claim: None, claim_attempt: list.new(),
         moved: list.new(), incarnation: incarnation, retiring: None, args: clone(spec.args),
         record: clone(spec.record), packages: clone(spec.packages), source: None, class: None,
-        class_template: None)
+        class_template: None, class_root_limit: 0u64, class_binding: list.new())
+}
+
+// A drop records its approval before retiring any child. The Hub's own deploy
+// starts only after the final child retires and its class row is gone.
+fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.Request]) waits {
+    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let Ok(Some(d)) = store.get(reader, store.snapshot(h.db), h.t.active, hub) else {
+        return
+    }
+    let Ok(Some(proposal)) = request_row(h, d) else {
+        return
+    }
+    let dropping = match proposal.status {
+        DrainingClasses => true,
+        _ => false,
+    }
+    if !dropping {
+        return
+    }
+    let Ok(ending) = ending_classes(h, Some(string.from(hub))) else {
+        return
+    }
+    if list.len(ending) != 0u64 {
+        return
+    }
+    let Some(deadline) = admission_deadline(h, now) else {
+        fail_request(mut h, d, InvalidClass, "host.operator.admission_ms exceeds the clock")
+        return
+    }
+    let Ok(Some(g)) = group_row(h, hub) else {
+        return
+    }
+    let Some((input, gate, foreign, exec)) = admission_ask(proposal.begin) else {
+        fail_request(mut h, d, StoreClass, "the recorded request does not decode")
+        return
+    }
+    let mut row = proposal
+    row.status = Open
+    row.deadline_ms = deadline
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(row)), fn(
+            mut tx, env) -> Result[(), Refused] {
+            st(store.put(mut tx, env.0 .requests, env.1, env.2))
+        })
+    }
+    if let Ok(()) = decided(mut h, take made) {
+        if !is_none(owner_of(h, d)) {
+            open_input(mut h, hub, g, d, row.attempt, input, gate, foreign, exec,
+                launcher.no_grants(), deadline, now, mut out)
+        }
+    }
+}
+
+fn resume_class_drops(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
+    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let snap = store.snapshot(h.db)
+    let Ok(take active) = store.scan(reader, snap, h.t.active, Unbounded, Unbounded) else {
+        return
+    }
+    let mut rows = take active
+    let mut hubs: List[String] = list.new()
+    while let Ok(Some((hub, d))) = store.next(reader, mut rows) {
+        if let Ok(Some(row)) = store.get(reader, snap, h.t.requests, d) {
+            if let DrainingClasses = row.status {
+                list.push(mut hubs, string.from(hub))
+            }
+        }
+    }
+    for hub in hubs {
+        resume_class_drop(mut h, hub, now, mut out)
+    }
 }
 
 // Records request d's terminal phase and ends it as the group's active request.
@@ -627,7 +714,9 @@ fn put_deploy(mut tx: store.Tx, t: Tables, name: String, row: DeployRow, class: 
         _ => None,
     }
     if let Some(p) = done {
-        finish_request(mut tx, t, name, row.request, p)?
+        if let Some(d) = row.request {
+            finish_request(mut tx, t, name, d, p)?
+        }
     }
     stack_deploy_receipt(mut tx, t, name, row)?
     st(store.put(mut tx, t.deploys, name, row))

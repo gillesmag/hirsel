@@ -41,14 +41,14 @@ pub fn hand_install_catalog(dir: Dir, c: Clock, rnd: Random, tasks: Tasks, argv:
                 let attempt = fresh_attempt(mut tx, call_env.2)?
                 let hosted_binding = Binding(identity: clone(call_env.0 .hosted),
                     n_place: 1048576u64)
-                let d = DeployRow(request: list.new(), attempt: attempt, assembly: clone(
-                    call_env.0 .new), image: list.new(), old_assembly: clone(g.assembly),
-                    old_binding: Some(clone(hosted_binding)), old_claim: None, binding: Some(
-                    take hosted_binding), new_retained: false, digest: bytes_of(32u64, 9u8),
-                    release: list.new(), activation: 10u64, old: w.gen, candidate: w.gen + 1u64,
-                    outcome: Failed("not installed after recovery"), cutover_pause_ms: 2000u64,
-                    describe: list.new(), retry_of: None, fetch_ns: None, assemble_ns: None,
-                    preview: operator.no_preview())
+                let d = DeployRow(request: None, class_rollout: None, attempt: attempt,
+                    assembly: clone(call_env.0 .new), image: list.new(), old_assembly: clone(
+                    g.assembly), old_binding: Some(clone(hosted_binding)), old_claim: None,
+                    binding: Some(take hosted_binding), new_retained: false, digest: bytes_of(32u64,
+                    9u8), release: list.new(), activation: 10u64, old: w.gen, candidate: w.gen +
+                    1u64, outcome: Failed("not installed after recovery"),
+                    cutover_pause_ms: 2000u64, describe: list.new(), retry_of: None, fetch_ns: None,
+                    assemble_ns: None, preview: operator.no_preview())
                 g.activation = 3u64
                 retain_release(mut g, d.assembly)
                 g.recovery = Some(Unmatched(attempt, 11u64, clone(call_env.0 .bare), Some(

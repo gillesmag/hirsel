@@ -100,7 +100,10 @@ fn check_narrowing_cutovers(tx: store.Tx, t: Tables, class: ClassId, dropped: Li
             Undecided(_) => (),
             _ => continue,
         }
-        let Some(request) = st(store.fetch(tx, t.requests, deploy.request))? else {
+        let Some(d) = view deploy.request else {
+            continue
+        }
+        let Some(request) = st(store.fetch(tx, t.requests, d))? else {
             continue
         }
         if let Hub(_, previous) = view request.principal {
@@ -344,8 +347,11 @@ fn start_upgrade(mut h: Host, name: String, d: Bytes, row: RequestRow, goal: Hel
     Ok(())
 }
 
-fn select_upgrade(mut tx: store.Tx, t: Tables, name: String, mut g: GroupRow, d: Bytes,
-    new: bool) -> Result[(), Refused] {
+fn select_upgrade(mut tx: store.Tx, t: Tables, name: String, mut g: GroupRow, request: Option[
+    Bytes], new: bool) -> Result[(), Refused] {
+    let Some(d) = view request else {
+        return Ok(())
+    }
     let Some(row) = st(store.fetch(tx, t.requests, d))? else {
         return Ok(())
     }

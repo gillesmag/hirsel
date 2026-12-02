@@ -1348,7 +1348,8 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                         store_id: None, store_claim: None, claim_attempt: list.new(),
                         moved: list.new(), incarnation: 1000000u64 + i, retiring: None,
                         args: list.new(), record: None, packages: list.new(), source: None,
-                        class: None, class_template: None)
+                        class: None, class_template: None, class_root_limit: 0u64,
+                        class_binding: list.new())
                     st(store.put(mut tx, call_env.3 .groups, name, g))?
                     let at: Option[u64] = if i < call_env.0 {
                         Some(T0 + 10u64)

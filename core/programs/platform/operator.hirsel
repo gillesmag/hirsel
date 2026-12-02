@@ -383,6 +383,15 @@ pub type OperationObservation: codec + send {
     phase: OperationPhase
 }
 
+pub type ClassRollout: codec + send {
+    param: String,
+    recipe: Bytes,
+    assembly: Option[Bytes],
+    moved: u32,
+    pending: u32,
+    failed: u32,
+}
+
 pub type Workload: codec + send {
     group: launcher.Group,
     observed_at: u64,
@@ -392,7 +401,9 @@ pub type Workload: codec + send {
     generation: Option[u64],
     store_id: Option[CatalogStore],
     health: Health,
-    operation: Option[OperationObservation]
+    operation: Option[OperationObservation],
+    class_rollouts: List[ClassRollout],
+    template_failure: Option[String],
 }
 
 pub type EventPosition: codec + send {

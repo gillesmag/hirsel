@@ -239,7 +239,8 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(
         activation: spec.activation, retained: list.new(), recovery: None, store_id: expected_id,
         store_claim: take store_claim, claim_attempt: take claim_attempt, moved: list.new(),
         incarnation: meta.next_incarnation, retiring: None, args: clone(spec.args), record: clone(
-        spec.record), packages: list.new(), source: None, class: clone(class), class_template: None)
+        spec.record), packages: list.new(), source: None, class: clone(class), class_template: None,
+        class_root_limit: 0u64, class_binding: list.new())
     meta.next_incarnation += 1u64
     st(store.put(mut tx, t.meta, 0u64, meta))?
     st(store.put(mut tx, t.name_generations, spec.name, g.incarnation))?
@@ -283,7 +284,7 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         store_claim: Some((max, (max, clone(widest)))), claim_attempt: take widest,
         moved: list.new(), incarnation: max, retiring: Some(Delete), args: clone(spec.args),
         record: clone(spec.record), packages: list.new(), source: None, class: None,
-        class_template: None)
+        class_template: None, class_root_limit: 0u64, class_binding: list.new())
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
     let stores: std.codec.Codec[String] = std.codec.of()

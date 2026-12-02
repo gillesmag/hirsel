@@ -114,7 +114,13 @@ fn row_json(row: &Workload, authority: u128) -> Value {
         "operation":row.operation.as_ref().map(|o| json!({
             "id":format!("host/{authority:032x}/{}", hex::encode(&o.request)),
             "phase":phase_name(o.phase)
-        }))
+        })),
+        "class_rollouts":row.class_rollouts.iter().map(|class| json!({
+            "param":class.param, "recipe":hex::encode(&class.recipe),
+            "assembly":class.assembly.as_ref().map(|assembly| hex::encode(assembly)),
+            "moved":class.moved, "pending":class.pending, "failed":class.failed
+        })).collect::<Vec<_>>(),
+        "template_failure":row.template_failure
     })
 }
 

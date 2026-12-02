@@ -472,6 +472,7 @@ fn stack_allow(h: Host, id: Bytes, canonical: Option[Bytes], approval: bool) -> 
                 }
                 None
             },
+            DrainingClasses => return Ok(None),
             Held(facts) => Some(digest_of(plan_bytes(deploy_plan(h, id, r, facts)))),
         },
         None => None,
@@ -667,7 +668,10 @@ fn stack_record_job(mut h: Host, digest: Bytes, id: Bytes, selection: operator.S
 
 fn stack_deploy_receipt(mut tx: store.Tx, t: Tables, name: String, d: DeployRow) -> Result[(),
     Refused] {
-    let Some(found) = st(store.fetch(tx, t.stack_members, d.request))? else {
+    let Some(request) = view d.request else {
+        return Ok(())
+    }
+    let Some(found) = st(store.fetch(tx, t.stack_members, request))? else {
         return Ok(())
     }
     let mut member = found
@@ -682,7 +686,7 @@ fn stack_deploy_receipt(mut tx: store.Tx, t: Tables, name: String, d: DeployRow)
         member.candidate = Some(operator.StackSelection(incarnation: g.incarnation,
             activation: d.activation, assembly: clone(d.assembly), generation: Some(d.candidate)))
     }
-    st(store.put(mut tx, t.stack_members, d.request, member))
+    st(store.put(mut tx, t.stack_members, request, member))
 }
 
 fn stack_installed_receipt(mut tx: store.Tx, t: Tables, name: String, id: Bytes, row: RequestRow,

@@ -657,7 +657,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
                 }
             }
             let (marked, gen) = mark_dirty(mut tx, call_env.3, call_env.0)?
-            let mut g = marked
+            let mut g = fleet_class_start(mut tx, call_env.3, call_env.0, take marked, gen == 1u64)?
             if list.compare_bytes(g.moved, call_env.4) != Equal {
                 g.moved = clone(call_env.4)
                 st(store.put(mut tx, call_env.3 .groups, call_env.0, clone(g)))?

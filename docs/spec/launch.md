@@ -2321,10 +2321,11 @@ narrowings, over the `places` stream), the harness provider of `hirsel dev` and
 dedicated or packed Hub and for each install and prepare child (RUNNER-SPEC §14.5 "The
 places relay"), the class line of a deploy, and its template's admission at
 approval with the executor note, the nesting refusal and the describe check, the seed a
-class child is granted at each start, the Front's Place route of a class child, and the
-open line of a deploy (its allow list, its preview line, its hold on change and the refusal
-of a change between a recipe and `Open`). Open classes support `publish`, `on` and live-child
-`upgrade` over the `places` stream. The harness answers as for a fixed class.
+class child is granted at each start, the Front's Place route of a class child, fixed
+class template rollout, and the open line of a deploy (its allow list, its preview line, its
+hold on change and the refusal of a change between a recipe and `Open`). Open classes support
+`publish`, `on` and live-child `upgrade` over the `places` stream. Class lines support
+`retire: Delete`. The harness answers as for a fixed class.
 `hirsel.ai/tenants@1` records each directory row's template (TEN-2) and rolls out template changes
 (TEN-8). See "Open classes" for the cold-child wake still to build.*
 
@@ -2553,10 +2554,16 @@ and the template can change in one submission under one decision.
 - A template whose grants or executor differ from the approved line holds for a decision.
   One that keeps them proceeds.
 - After approval each child moves to the new template by the ordinary deploy steps of a
-  group: a live child now, a cold child at its next wake and before it serves. No fleet
-  of cold children is woken for a rollout.
-- A child whose install fails stays on the old template, keeps serving and is reported.
-  The class reports how many children have moved.
+  group: a live child runs a hot deploy. At its next wake a cold child with a Store
+  installs the approved release against that Store's selected predecessor before
+  serving. A child's first wake selects the approved release for genesis.
+- A live child whose install fails keeps serving its old template. A failed cold wake
+  leaves the stored selection in place and the Front route unavailable. The fixed class's
+  approval names recipe and grants. An install that also needs a migration or held-run
+  decision reports the refusal for that child.
+- Workload status for the Hub reports the approved recipe, the assembly once described,
+  and counts of moved, pending and failed children. The child's workload status reports
+  its failure for that approval. These facts survive a host restart.
 - **No child ever starts under a recipe or grants that no decision approved for its
   class**, and none starts under a superseded template after it has moved.
 - The Hub tolerates children on both templates during a rollout. Wire answers a call to

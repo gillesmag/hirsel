@@ -724,6 +724,11 @@ fn asked_assemble(r: Rig, a: launcher.Attempt) -> bool {
 fn approve_hub(mut r: Rig, d: Bytes, name: String, template: Bytes) -> launcher.Attempt waits {
     let mut line = repos_class()
     line.template = FixedTemplate(clone(template))
+    approve_class_hub(mut r, d, name, template, take line)
+}
+
+fn approve_class_hub(mut r: Rig, d: Bytes, name: String, template: Bytes,
+    take line: operator.ClassLine) -> launcher.Attempt waits {
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, take line)
     let _ = propose(mut r, d, hub_with_class(name, take lines))
@@ -752,7 +757,7 @@ fn template_built(mut r: Rig, a: launcher.Attempt, key: Bytes) waits {
     let Some(c) = template_describer(r, a, key) else {
         fail("L2: an assembled class template was not described")
     }
-    helper_answers(mut r, c, describe_answer())
+    helper_answers(mut r, c, result.unwrap(runner.encode_describe(describe_of(key))))
 }
 
 fn template_assembles(mut r: Rig, a: launcher.Attempt, key: Bytes) waits {
@@ -822,10 +827,14 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L2: the Hub's own admission did not follow its template's assembly")
     // Dedicated: a template binding a Secret (red when the executor is constant Packed).
     let secret_t = bytes_of(32u64, 23u8)
-    let secret_a = approve_hub(mut r, request_id(42u64), "vault", clone(secret_t))
     let mut sealed: List[String] = list.new()
     list.push(mut sealed, "Clock")
     list.push(mut sealed, "Secret=TOKEN read")
+    let mut vault_line = repos_class()
+    vault_line.template = FixedTemplate(clone(secret_t))
+    vault_line.grants = clone(sealed)
+    let secret_a = approve_class_hub(mut r, request_id(42u64), "vault", clone(secret_t),
+        take vault_line)
     template_grants(mut r, secret_a, clone(secret_t), take sealed)
     template_built(mut r, secret_a, bytes_of(32u64, 24u8))
     expect(class_image_is(r, "vault", bytes_of(32u64, 24u8), "Secret"),
@@ -1144,6 +1153,14 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(class_held && admits(r) == held_before,
         "L2: a redeploy that changes an open line did not hold at a class decision")
+    let Some(AwaitDecision(open_update)) = status_of(mut r, more_d) else {
+        fail("L2: no decision for the changed open class")
+    }
+    let _ = decide_with(mut r, more_d, take open_update, Approve(runner.fate.none()))
+    let grown = class_rows(r, "grown")
+    expect(list.len(grown) == 1u64 && is_none(grown[0u64].1 .pending) && plan_bytes(
+        grown[0u64].1 .template) == plan_bytes(open_class(3000u32).template) && admits(r) ==
+        held_before + 1u64, "L2: the open class change waited for a fixed image")
     // Recipe to Open and back (red when the reshape is shown as an ordinary change).
     live_hub(mut r, "fixed")
     live_open_hub(mut r, "unfixed")
@@ -1435,4 +1452,278 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     expect(open_place_answer(r, hub, 7u64) == Some(bytes_of(1u64, 4u8)) && asked_of(r, 2u64) ==
         1u64 && old_row.activation == 1u64 && old_row.class_template == Some(bytes_of(32u64, 81u8)),
         "a formerly allowed target cleared after its template and grant were revoked")
+}
+
+fn rollout_child(mut r: Rig, hub: launcher.Child, n: u64, key: String) -> String waits {
+    let mut events: List[launcher.Event] = list.new()
+    list.push(mut events, PlacesAsked(clone(hub), n, "repos", ensure_request(key, "seed",
+        list.new())))
+    feed(mut r, take events)
+    for q in r.asked {
+        if let PlacesAnswered(c, id, reply) = q {
+            if id == n && launcher.same_child(c, hub) {
+                expect(list.len(reply) > 43u64 && reply[0u64] == 0u8 && reply[1u64] == 1u8,
+                    "R4: the Hub's ensure did not create its child")
+                return result.unwrap(string.from_utf8(clone(list.slice(reply, 10u64, 43u64))))
+            }
+        }
+    }
+    fail("R4: no answer to the Hub's ensure")
+}
+
+fn observe_workload(mut r: Rig, group: String) -> operator.Workload waits {
+    r.conns += 1u64
+    let conn = r.conns
+    send(mut r, conn, WorkloadAsk(string.from(group), None))
+    for reply in got_on(r, conn) {
+        if let WorkloadAnswer(observed) = reply {
+            return clone(observed)
+        }
+    }
+    fail("R4: no workload status")
+}
+
+fn expect_progress(mut r: Rig, assembly: Bytes, moved: u32, pending: u32, failed: u32) waits {
+    let hub = observe_workload(mut r, "hub")
+    expect(list.len(hub.class_rollouts) == 1u64, "R4: no fixed class rollout status")
+    let rollout = view hub.class_rollouts[0u64]
+    expect(rollout.param == "repos" && rollout.assembly == Some(clone(assembly)) && rollout.moved ==
+        moved && rollout.pending == pending && rollout.failed == failed,
+        "R4: incorrect class progress")
+}
+
+fn child_prepare(mut r: Rig, old: launcher.Child, assembly: Bytes) waits {
+    let mut found: Option[launcher.Attempt] = None
+    for l in r.sent {
+        if l.group.name == old.group.name {
+            if let DescribeMode(a) = l.mode {
+                found = Some(a)
+            }
+        }
+    }
+    let Some(a) = found else {
+        fail("R4: approval did not start preparing a live child")
+    }
+    helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), preview_answer(assembly,
+        release_two()))
+    old_says(mut r, old, PlaceExported(1u64, "export-1"))
+    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())), plan_bytes(
+        operator.no_triggers()))
+    old_says(mut r, old, PlaceImported(clone(assembly), runner.ImportedMigration(digest: digest_of(
+        list.new()), changes: list.new())))
+}
+
+fn selected_for_serving(r: Rig, c: launcher.Child) -> bool {
+    for q in r.asked {
+        if let SelectServing(selected, _) = q {
+            if launcher.same_child(c, selected) {
+                return true
+            }
+        }
+        if let Command(selected, HostStoreAccepted) = q {
+            if launcher.same_child(c, selected) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn started_under(r: Rig, group: String, assembly: Bytes) -> bool {
+    for l in r.sent {
+        if l.group.name == group {
+            if let ServingMode(_, _) = l.mode {
+                if l.assembly == assembly {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+// L2's rollout arm observes the operator decision, launcher Starts and Front wake.
+@test
+fn class_rollout_approved_template(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 8u64)
+    live_hub(mut r, "hub")
+    op_wake(mut r, "hub")
+    let hub = last(r, "hub")
+    let live = rollout_child(mut r, hub, 1u64, "live")
+    let sibling = rollout_child(mut r, hub, 2u64, "sibling")
+    let cold = rollout_child(mut r, hub, 3u64, "cold")
+    let sleeping = rollout_child(mut r, hub, 4u64, "sleeping")
+    let old_image = bytes_of(32u64, 13u8)
+    for name in[string.from(live), string.from(sibling), string.from(sleeping)] {
+        expect(found_waking(sought_as(mut r, name)), "R4: the original child did not wake")
+        answer_opened(mut r, name, 1u64)
+        expect(started_under(r, name, old_image), "L2: old wake did not use the approved image")
+    }
+    idle_stop(mut r, sleeping, None)
+    expect(is_clean(r, sleeping), "R4: the child with a store did not stop cold")
+    let wrong = request_id(79u64)
+    let direct = redeploy(mut r, wrong, hub_with_class(live, list.new()))
+    expect(errored(r, direct, DeniedClass), "L2: a deploy bypassed the Hub's class decision")
+    let mut line = repos_class()
+    let recipe = bytes_of(32u64, 21u8)
+    line.template = FixedTemplate(clone(recipe))
+    list.insert(mut line.grants, 1u64, "Random")
+    let grants: List[String] = clone(line.grants)
+    let mut lines: List[operator.ClassLine] = list.new()
+    list.push(mut lines, take line)
+    let changed = hub_with_class("hub", take lines)
+    let rejected_d = request_id(80u64)
+    let _ = redeploy(mut r, rejected_d, clone(changed))
+    let Some(AwaitDecision(rejected_show)) = status_of(mut r, rejected_d) else {
+        fail("L2: a changed template did not hold")
+    }
+    let _ = decide_with(mut r, rejected_d, take rejected_show, Refuse)
+    expect(is_failed(status_of(mut r, rejected_d), DeniedClass) && class_image_is(r, "hub",
+        old_image, "") && is_clean(r, cold), "L2: a refused template changed a child or the class")
+    let wrong_grants = request_id(82u64)
+    let _ = redeploy(mut r, wrong_grants, clone(changed))
+    let Some(AwaitDecision(grants_show)) = status_of(mut r, wrong_grants) else {
+        fail("L2: no decision for the recipe with undeclared authority")
+    }
+    let _ = decide_with(mut r, wrong_grants, take grants_show, Approve(runner.fate.none()))
+    let Some((rejected_attempt, Publication(_))) = last_admit(r) else {
+        fail("L2: the verifier did not see the recipe")
+    }
+    let mut unapproved: List[String] = clone(grants)
+    list.push(mut unapproved, "Env=TOKEN")
+    template_grants(mut r, rejected_attempt, recipe, take unapproved)
+    expect(is_failed(status_of(mut r, wrong_grants), InvalidClass) && !asked_assemble(r,
+        rejected_attempt) && class_image_is(r, "hub", old_image, ""),
+        "L2: an unapproved grant reached assembly or replaced the class")
+    let approved = request_id(81u64)
+    let _ = redeploy(mut r, approved, take changed)
+    let Some(AwaitDecision(shown)) = status_of(mut r, approved) else {
+        fail("L2: the resubmitted template did not hold")
+    }
+    let _ = decide_with(mut r, approved, take shown, Approve(runner.fate.none()))
+    let Some((a, Publication(wanted))) = last_admit(r) else {
+        fail("R4: the approved template did not admit")
+    }
+    expect(wanted == recipe, "L2: approval admitted another recipe")
+    let building = observe_workload(mut r, "hub")
+    expect(list.len(building.class_rollouts) == 1u64 && building.class_rollouts[0u64].recipe ==
+        recipe && is_none(building.class_rollouts[0u64].assembly) &&
+        building.class_rollouts[0u64].pending == 4u32,
+        "R4: assembly status reported the old target")
+    template_grants(mut r, a, recipe, take grants)
+    let new_image = bytes_of(32u64, 22u8)
+    template_built(mut r, a, new_image)
+    expect(is_clean(r, cold) && list.len(gens(r, cold)) == 0u64 && is_clean(r, sleeping) &&
+        list.len(gens(r, sleeping)) == 1u64, "R4: rollout woke a cold child")
+    expect_progress(mut r, new_image, 0u32, 4u32, 0u32)
+    let old_live = last(r, live)
+    let old_sibling = last(r, sibling)
+    child_prepare(mut r, old_sibling, new_image)
+    answer(mut r, old_sibling, PlaceRefused("ExportMismatch"))
+    let failed = observe_workload(mut r, sibling)
+    expect(failed.assembly == old_image, "R4: failed child left its old assembly")
+    expect(failed.template_failure == Some("ExportMismatch"), "R4: the refusal was not recorded")
+    expect(match failed.health {
+        ServingHealth => true,
+        _ => false
+    }, "R4: failed child did not keep serving its old assembly")
+    child_prepare(mut r, old_live, new_image)
+    answer(mut r, old_live, PlaceInstalled(2u64, true))
+    answer_opened(mut r, live, 2u64)
+    let now_live = observe_workload(mut r, live)
+    expect(now_live.assembly == new_image && selected_for_serving(r, last(r, live)),
+        "R4: the other live child did not finish its deploy")
+    expect_progress(mut r, new_image, 1u32, 2u32, 1u32)
+    expect(found_waking(sought_as(mut r, cold)) && started_under(r, cold, new_image) &&
+        !started_under(r, cold, old_image), "L2: a cold wake started the superseded template")
+    expect_progress(mut r, new_image, 2u32, 1u32, 1u32)
+    let mut again = restart(take r, 8u64)
+    expect_progress(mut again, new_image, 2u32, 1u32, 1u32)
+    expect(found_waking(sought_as(mut again, sleeping)), "R4: no wake for the existing Store")
+    let mut installed: Option[launcher.Child] = None
+    for l in again.sent {
+        if l.group.name == sleeping {
+            match l.mode {
+                InstallMode(gen, ClassInstall(1u64, 1u64, 2u64, binding), _) => {
+                    expect(l.assembly == new_image && list.len(binding) == 32u64,
+                        "L2: the cold install did not bind the approved assembly and predecessor")
+                    installed = Some(launcher.Child(group: clone(l.group), role: Install(gen)))
+                },
+                ServingMode(_, _) => fail("L2: a cold child served before the approved install"),
+                _ => (),
+            }
+        }
+    }
+    let Some(installer) = installed else {
+        fail("R4: the existing cold Store was not installed")
+    }
+    let mut handed = restart(take again, 8u64)
+    expect_progress(mut handed, new_image, 2u32, 1u32, 1u32)
+    let mut installed_events: List[launcher.Event] = list.new()
+    list.push(mut installed_events, Placed(clone(installer), PlaceInstalled(2u64, false)))
+    for e in launcher.end(mut handed.f, installer, Code(0i32), None) {
+        list.push(mut installed_events, clone(e))
+    }
+    feed(mut handed, take installed_events)
+    expect(started_under(handed, sleeping, new_image) && !started_under(handed, sleeping,
+        old_image), "R4: the persisted cold install did not serve only the approved assembly")
+    answer_opened(mut handed, sleeping, 2u64)
+    expect_progress(mut handed, new_image, 3u32, 0u32, 1u32)
+    idle_stop(mut handed, sleeping, None)
+    expect(found_waking(sought_as(mut handed, sleeping)), "R4: the moved child did not wake again")
+    let next = last(handed, sleeping)
+    let mut last_assembly: Bytes = list.new()
+    for l in handed.sent {
+        if l.group.name == sleeping && launcher.same_child(next, launcher.Child(group: clone(
+            l.group), role: launcher.role_of(l.mode))) {
+            last_assembly = clone(l.assembly)
+        }
+    }
+    expect(last_assembly == new_image, "L2: a moved child restarted the superseded template")
+    let due = T0 + 1u64
+    let before_due = list.len(gens(handed, sibling))
+    finish(mut handed, old_sibling, Code(0i32), Some(Some(due)))
+    expect(timers(handed.h).wall_ms != Some(due), "R4: the wake timer rearmed on a failed rollout")
+    at_wall(mut handed, due)
+    expect(is_clean(handed, sibling) && list.len(gens(handed, sibling)) == before_due,
+        "L2: a due wake restarted a child whose approved template failed")
+    Ok(())
+}
+
+@test
+fn class_drop_drains_before_hub_deploy(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    live_hub(mut r, "hub")
+    op_wake(mut r, "hub")
+    let hub = last(r, "hub")
+    let alive = rollout_child(mut r, hub, 1u64, "live")
+    let cold = rollout_child(mut r, hub, 2u64, "cold")
+    expect(found_waking(sought_as(mut r, alive)), "R3: no live child to drain")
+    let child = last(r, alive)
+    let request = request_id(85u64)
+    let before = admits(r)
+    let _ = redeploy(mut r, request, hub_with_class("hub", list.new()))
+    let Some(AwaitDecision(shown)) = status_of(mut r, request) else {
+        fail("R3: dropping a class did not hold")
+    }
+    expect(list.len(shown.classes) == 1u64 && shown.classes[0u64].param == "repos" &&
+        shown.classes[0u64].children == 2u32 && has_group(r, cold) && has_group(r, alive),
+        "R3: the hold did not report both children or changed them")
+    let added = rollout_child(mut r, hub, 3u64, "new")
+    let _ = decide_with(mut r, request, take shown, Approve(runner.fate.none()))
+    let Some(AwaitDecision(updated)) = status_of(mut r, request) else {
+        fail("R3: approval removed a class after its child count changed")
+    }
+    expect(list.len(updated.classes) == 1u64 && updated.classes[0u64].children == 3u32 && has_group(
+        r, added), "R3: the renewed decision did not report the new child")
+    let _ = decide_with(mut r, request, take updated, Approve(runner.fate.none()))
+    expect(admits(r) == before && has_group(r, alive) && !has_group(r, cold) && found_unregistered(
+        sought_as(mut r, alive)),
+        "R3: the Hub deploy began before the old class's children drained")
+    finish(mut r, child, Code(0i32), None)
+    expect(!has_group(r, alive) && list.len(class_rows(r, "hub")) == 0u64 && admits(r) == before +
+        1u64 && has_group(r, "hub"),
+        "R3: the Hub's deploy did not follow the child and class retirement")
+    Ok(())
 }

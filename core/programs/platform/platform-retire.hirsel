@@ -36,6 +36,12 @@ fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes,
         refuse(mut h, conn, ConflictClass, "retirement subject changed")
         return
     }
+    if let Ok(Some(row)) = group_row(h, subject.name) {
+        if !is_none(row.class) {
+            refuse(mut h, conn, DeniedClass, "remove the Place class child through its Hub")
+            return
+        }
+    }
     let input: operator.Input = PublicationInput(clone(subject.assembly))
     let mut facts = decision_of(input, None, RetirementStage(disposal), launcher.no_grants(),
         operator.no_triggers())
@@ -148,6 +154,7 @@ fn finish_retire(mut h: Host, grp: launcher.Group, now: Now, mut out: List[
     if let Some(class) = g.class {
         if class_ending(h, class) {
             let _ = class_drive(mut h, class, mut out)
+            resume_class_drop(mut h, class.hub, now, mut out)
         }
     }
     retry_queue(mut h, now, mut out)
