@@ -29,10 +29,12 @@ const KEY_CAPACITY: u8 = 4;
 pub enum KeyOp<'a> {
     Wrap(&'a Secret),
     Unwrap {
+        kek_designation: u64,
+        cache: &'a crate::os_tls::Cache,
         blob: &'a [u8],
         uses: &'a SecretPolicy,
-        /// The opened bytes, when the key was read; never on replay.
-        plain: std::cell::Cell<Option<Zeroizing<Vec<u8>>>>,
+        /// The opened bytes and unwrap-cache identity id, when live; never on replay.
+        plain: std::cell::Cell<Option<(Arc<SecretBytes>, u64)>>,
     },
     Sign {
         alg: SignAlg,
@@ -147,13 +149,34 @@ pub unsafe fn key_issue(request: &mut Request) -> Outcome {
                     Err(failure) => key_failure(failure),
                 };
             }
-            KeyOp::Unwrap { blob, uses, plain } => {
+            KeyOp::Unwrap {
+                kek_designation,
+                cache,
+                blob,
+                uses,
+                plain,
+            } => {
+                let blob_sha256: [u8; 32] =
+                    crate::os_tls::sha256(blob).as_ref().try_into().unwrap();
+                let uses_text = uses.text();
+                if let Some(hit) = cache.lookup_unwrap(*kek_designation, blob_sha256, &uses_text) {
+                    plain.set(Some(hit));
+                    return Outcome::default();
+                }
                 let mut out = Zeroizing::new(Vec::new());
                 return match key_wrap::unwrap_into(key, blob, &mut out)
                     .and_then(|bound| key_wrap::within(uses, bound))
                 {
                     Ok(()) => {
-                        plain.set(Some(out));
+                        cache.record_kek_unwrap();
+                        let entry = cache.insert_unwrap(
+                            *kek_designation,
+                            blob_sha256,
+                            uses_text.into_boxed_str(),
+                            Arc::new(SecretBytes::new(out)),
+                            super::next_designation(),
+                        );
+                        plain.set(Some(entry));
                         Outcome::default()
                     }
                     Err(failure) => key_failure(failure),
@@ -267,7 +290,7 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
 ) -> Outcome {
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
-        let kek = resolve(context, kek);
+        let (kek_designation, kek) = resolve_designation(context, kek);
         if !kek.policy.uses().permits(SecretUse::WRAP) {
             return key_error(KEY_DENIED);
         }
@@ -290,9 +313,13 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
                 return error;
             }
         };
+        let run = (*host_file::files(context)).registry.run_grants();
+        let cache = crate::os_tls::Cache::run(run);
         let args = KeyRequest {
             key: &kek,
             op: KeyOp::Unwrap {
+                kek_designation,
+                cache,
                 blob,
                 uses: &requested,
                 plain: std::cell::Cell::new(None),
@@ -305,6 +332,7 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
         let KeyOp::Unwrap { plain, .. } = args.op else {
             unreachable!()
         };
+        let plain = plain.into_inner();
         let (stream, ordinal) = super::next_in_unit(true);
         let origin = Origin {
             made: Made::Unwrapped {
@@ -313,23 +341,23 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
             },
             stream,
         };
-        let mut secrets = (*host_file::files(context))
-            .registry
-            .run_grants()
-            .secrets()
-            .lock()
-            .unwrap();
-        let value = secrets.push(
-            Secret::new(
-                origin,
-                requested,
-                plain
-                    .into_inner()
-                    .map(|bytes| Arc::new(SecretBytes::new(bytes))),
-                Some(ChargeCell::new(charge)),
+        let mut secrets = run.secrets().lock().unwrap();
+        let value = match plain {
+            Some((bytes, identity_id)) => secrets.push_unwrapped(
+                Secret::new(
+                    origin,
+                    requested,
+                    Some(bytes),
+                    Some(ChargeCell::new(charge)),
+                ),
+                None,
+                identity_id,
             ),
-            None,
-        );
+            None => secrets.push(
+                Secret::new(origin, requested, None, Some(ChargeCell::new(charge))),
+                None,
+            ),
+        };
         Outcome {
             value,
             ..Outcome::default()

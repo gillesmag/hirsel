@@ -36,7 +36,7 @@ const MAX_PAYLOAD: usize = MAX_WIRE - HEADER;
 const BULK: usize = Settings::DEFAULT.committed_ciphertext;
 const FREE_BULK: usize = 2;
 
-pub use cache::Cache;
+pub use cache::{Cache, ServerStats, UNWRAP_CACHE_CAP};
 pub(crate) use client_auth::Presenting;
 
 pub(crate) enum Handshake {

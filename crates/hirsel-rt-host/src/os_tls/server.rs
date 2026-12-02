@@ -426,18 +426,25 @@ impl Signer for ServerSigner {
     }
 }
 
-/// Holds the key for the one handshake it was built for. rustls asks once
-/// per ClientHello, twice after a HelloRetryRequest, so every call answers
-/// the same key; `Handshake::finish` clears it, so the parsed key drops when
-/// the handshake ends, never with the configuration the connection keeps
-/// after it (TLS-9).
+/// Resolves a cached `CertifiedKey` through a weak reference so releasing a
+/// designation drops the parsed key immediately even if an established
+/// connection still holds `Arc<ServerConfig>` (TLS-9).
 #[derive(Debug)]
-pub(crate) struct Single(std::sync::Mutex<Option<Arc<CertifiedKey>>>);
+pub(crate) struct CachedCert(std::sync::Weak<CertifiedKey>);
 
-impl ResolvesServerCert for Single {
+impl ResolvesServerCert for CachedCert {
     fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        self.0.lock().unwrap().clone()
+        self.0.upgrade()
     }
+}
+
+static PROVIDER: std::sync::OnceLock<Arc<rustls::crypto::CryptoProvider>> =
+    std::sync::OnceLock::new();
+
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    PROVIDER
+        .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
+        .clone()
 }
 
 /// The chain and key `accept` was given, with the key checked against the
@@ -513,11 +520,11 @@ fn leaf_spki(leaf: &[u8]) -> Option<&[u8]> {
 /// and no secret extraction (TLS-9). A client certificate is requested only
 /// with `client`, and then required.
 pub(crate) fn config(
-    single: Arc<Single>,
+    resolver: Arc<dyn ResolvesServerCert>,
     alpn: Vec<Vec<u8>>,
     client: Option<ClientCheck>,
 ) -> Result<Arc<ServerConfig>, Outcome> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = provider();
     let verifier: Arc<dyn ClientCertVerifier> = match client {
         None => WebPkiClientVerifier::no_client_auth(),
         Some(ClientCheck {
@@ -538,7 +545,7 @@ pub(crate) fn config(
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(server_error)?
         .with_client_cert_verifier(verifier)
-        .with_cert_resolver(single);
+        .with_cert_resolver(resolver);
     config.session_storage = Arc::new(NoServerSessionStorage {});
     config.send_tls13_tickets = 0;
     config.alpn_protocols = alpn;
@@ -707,24 +714,28 @@ impl SecureStream for ServerStream {
 /// The server's work between issue and delivery of `TLS_ACCEPT`.
 pub(crate) struct Handshake {
     pub(crate) stream: ServerStream,
-    key: Arc<Single>,
+    /// Keeps the cached key alive for an in-flight handshake even if the
+    /// designation is released concurrently; dropped when the handshake ends.
+    _certified: Arc<CertifiedKey>,
 }
 
 impl Handshake {
-    /// The finished stream; the key is gone from the configuration it keeps.
+    /// The finished stream; this handshake's strong reference to the key drops.
     pub(crate) fn finish(self) -> ServerStream {
-        drop(self.key.0.lock().unwrap().take());
         self.stream
     }
 }
 
-/// Load, check and start: `Err` is the delivered failure, after its alert.
-/// Loading a key and building a configuration can take milliseconds of CPU,
-/// so the caller runs this off the slot.
+/// Resolve or compile the server identity for `(designation, leaf SHA-256)`
+/// and start the handshake: `Err` is the delivered failure, after its alert.
+/// Signing and cache-miss key loading run off the slot.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn start(
+    cache: &super::Cache,
     fd: i32,
     accepted: Accepted,
     chain: Vec<CertificateDer<'static>>,
+    designation: u64,
     document: &[u8],
     alpn: Vec<Vec<u8>>,
     client: Option<ClientCheck>,
@@ -733,22 +744,64 @@ pub(crate) fn start(
         send_alert(fd, &INTERNAL_ERROR);
         tls_failure(8, 0)
     };
-    let key = match ServerKey::load(document) {
-        Ok(key) => key,
-        Err(KeyLoad::Invalid) => return Err(refuse_key()),
-        Err(KeyLoad::Random(reason)) => hirsel_rt_kernel::run_stop::raise(
-            hirsel_rt_kernel::run_stop::Stop::from_bytes(reason.as_bytes()),
-        ),
-    };
-    let Some(certified) = certified(chain, key) else {
+    let Some(leaf) = chain.first() else {
         return Err(refuse_key());
     };
-    let key = Arc::new(Single(std::sync::Mutex::new(Some(certified))));
-    let config = config(key.clone(), alpn, client)?;
-    match accepted.into_connection(config) {
+    let leaf_sha256: [u8; 32] = sha256(leaf.as_ref()).as_ref().try_into().unwrap();
+    let plain_accept = client.is_none();
+    let (certified, server_config) = if let Some((certified, cached_config)) =
+        cache.lookup_server_identity(designation, leaf_sha256, &chain, &alpn, plain_accept)
+    {
+        let server_config = match cached_config {
+            Some(server_config) => server_config,
+            None => {
+                cache.record_server_config_build();
+                let resolver = Arc::new(CachedCert(Arc::downgrade(&certified)));
+                let server_config = config(resolver, alpn.clone(), client)?;
+                if plain_accept {
+                    cache.remember_server_config(
+                        designation,
+                        leaf_sha256,
+                        &certified,
+                        alpn,
+                        server_config.clone(),
+                    );
+                }
+                server_config
+            }
+        };
+        (certified, server_config)
+    } else {
+        cache.record_server_pkcs8_parse();
+        let key = match ServerKey::load(document) {
+            Ok(key) => key,
+            Err(KeyLoad::Invalid) => return Err(refuse_key()),
+            Err(KeyLoad::Random(reason)) => hirsel_rt_kernel::run_stop::raise(
+                hirsel_rt_kernel::run_stop::Stop::from_bytes(reason.as_bytes()),
+            ),
+        };
+        let Some(compiled) = certified(chain, key) else {
+            return Err(refuse_key());
+        };
+        let certified = cache.intern_server_cert(designation, leaf_sha256, compiled);
+        cache.record_server_config_build();
+        let resolver = Arc::new(CachedCert(Arc::downgrade(&certified)));
+        let server_config = config(resolver, alpn.clone(), client)?;
+        if plain_accept {
+            cache.remember_server_config(
+                designation,
+                leaf_sha256,
+                &certified,
+                alpn,
+                server_config.clone(),
+            );
+        }
+        (certified, server_config)
+    };
+    match accepted.into_connection(server_config) {
         Ok(connection) => Ok(Handshake {
             stream: ServerStream::new(connection),
-            key,
+            _certified: certified,
         }),
         Err((error, alert)) => {
             write_alert(fd, alert);

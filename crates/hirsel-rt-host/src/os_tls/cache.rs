@@ -1,18 +1,23 @@
 use super::protocol_error;
 use crate::host_file::{RunGrants, RunPart};
-use hirsel_core_net::TlsTrust;
+use hirsel_core_net::{TlsTrust, secret_aead::SecretBytes};
 use hirsel_rt_kernel::provider::Outcome;
 use rustls::{
-    ClientConfig, NamedGroup, RootCertStore,
+    ClientConfig, NamedGroup, RootCertStore, ServerConfig,
     client::{
         ClientSessionStore, Resumption, Tls12ClientSessionValue, Tls12Resumption,
         Tls13ClientSessionValue,
     },
-    pki_types::ServerName,
+    pki_types::{CertificateDer, ServerName},
+    sign::CertifiedKey,
 };
 use std::{
+    collections::{HashMap, HashSet},
     io::Write,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// Reserve the upper bound for an opaque rustls TCP TLS 1.3 session. The
@@ -50,10 +55,224 @@ struct TrustedRoots {
     store: Arc<RootCertStore>,
 }
 
+/// Maximum distinct ALPN preference lists cached per server identity.
+const MAX_SERVER_ALPN_CONFIGS: usize = 16;
+
+/// Fixed per-run entry cap for the `secret.unwrap` LRU cache.
+/// 4,096 entries covers a large multi-tenant edge (4,096 distinct installed
+/// certificates/keys) while bounding cached plaintext memory to ~1-2 MiB
+/// (typical P-256/Ed25519 PKCS#8 is ~64-140 B; RSA-2048 is ~1.2 KiB).
+pub const UNWRAP_CACHE_CAP: usize = 4096;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct UnwrapKey {
+    kek_designation: u64,
+    blob_sha256: [u8; 32],
+    uses: Box<str>,
+}
+
+struct UnwrapNode {
+    key: UnwrapKey,
+    bytes: Arc<SecretBytes>,
+    identity_id: u64,
+    prev: Option<usize>,
+    next: Option<usize>,
+}
+
+/// Bounded O(1) LRU cache for `secret.unwrap` keyed by
+/// `(KEK designation, SHA-256 of wrapped blob, canonical uses string)`.
+struct UnwrapLru {
+    cap: usize,
+    nodes: Vec<Option<UnwrapNode>>,
+    free: Vec<usize>,
+    by_key: HashMap<UnwrapKey, usize>,
+    identities: HashSet<u64>,
+    head: Option<usize>,
+    tail: Option<usize>,
+}
+
+impl Default for UnwrapLru {
+    fn default() -> Self {
+        Self::new(UNWRAP_CACHE_CAP)
+    }
+}
+
+impl UnwrapLru {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            nodes: Vec::new(),
+            free: Vec::new(),
+            by_key: HashMap::new(),
+            identities: HashSet::new(),
+            head: None,
+            tail: None,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.by_key.len()
+    }
+
+    fn has_identity(&self, identity_id: u64) -> bool {
+        self.identities.contains(&identity_id)
+    }
+
+    fn link_front(&mut self, idx: usize) {
+        let old_head = self.head;
+        {
+            let node = self.nodes[idx].as_mut().unwrap();
+            node.prev = None;
+            node.next = old_head;
+        }
+        if let Some(old) = old_head {
+            self.nodes[old].as_mut().unwrap().prev = Some(idx);
+        } else {
+            self.tail = Some(idx);
+        }
+        self.head = Some(idx);
+    }
+
+    fn unlink(&mut self, idx: usize) {
+        let (prev, next) = {
+            let node = self.nodes[idx].as_mut().unwrap();
+            let pair = (node.prev, node.next);
+            node.prev = None;
+            node.next = None;
+            pair
+        };
+        match prev {
+            Some(p) => self.nodes[p].as_mut().unwrap().next = next,
+            None => self.head = next,
+        }
+        match next {
+            Some(n) => self.nodes[n].as_mut().unwrap().prev = prev,
+            None => self.tail = prev,
+        }
+    }
+
+    fn move_to_front(&mut self, idx: usize) {
+        if self.head == Some(idx) {
+            return;
+        }
+        self.unlink(idx);
+        self.link_front(idx);
+    }
+
+    fn remove_slot(&mut self, idx: usize) -> UnwrapNode {
+        self.unlink(idx);
+        let node = self.nodes[idx].take().unwrap();
+        self.by_key.remove(&node.key);
+        self.identities.remove(&node.identity_id);
+        self.free.push(idx);
+        node
+    }
+
+    fn get(
+        &mut self,
+        kek_designation: u64,
+        blob_sha256: [u8; 32],
+        uses: &str,
+    ) -> Option<(Arc<SecretBytes>, u64)> {
+        let key = UnwrapKey {
+            kek_designation,
+            blob_sha256,
+            uses: uses.into(),
+        };
+        let &idx = self.by_key.get(&key)?;
+        self.move_to_front(idx);
+        let node = self.nodes[idx].as_ref().unwrap();
+        Some((node.bytes.clone(), node.identity_id))
+    }
+
+    /// Insert or return an existing entry. Returns `(entry, evicted_nodes)`.
+    fn insert(
+        &mut self,
+        kek_designation: u64,
+        blob_sha256: [u8; 32],
+        uses: Box<str>,
+        bytes: Arc<SecretBytes>,
+        identity_id: u64,
+    ) -> ((Arc<SecretBytes>, u64), Vec<UnwrapNode>) {
+        let key = UnwrapKey {
+            kek_designation,
+            blob_sha256,
+            uses,
+        };
+        if let Some(&idx) = self.by_key.get(&key) {
+            self.move_to_front(idx);
+            let node = self.nodes[idx].as_ref().unwrap();
+            return ((node.bytes.clone(), node.identity_id), Vec::new());
+        }
+        let mut evicted = Vec::new();
+        while self.by_key.len() >= self.cap {
+            let Some(tail) = self.tail else { break };
+            evicted.push(self.remove_slot(tail));
+        }
+        let node = UnwrapNode {
+            key: key.clone(),
+            bytes: bytes.clone(),
+            identity_id,
+            prev: None,
+            next: None,
+        };
+        let idx = match self.free.pop() {
+            Some(slot) => {
+                self.nodes[slot] = Some(node);
+                slot
+            }
+            None => {
+                self.nodes.push(Some(node));
+                self.nodes.len() - 1
+            }
+        };
+        self.by_key.insert(key, idx);
+        self.identities.insert(identity_id);
+        self.link_front(idx);
+        ((bytes, identity_id), evicted)
+    }
+
+    fn evict_kek(&mut self, kek_designation: u64) -> Vec<UnwrapNode> {
+        let doomed: Vec<usize> = self
+            .by_key
+            .iter()
+            .filter_map(|(key, &idx)| (key.kek_designation == kek_designation).then_some(idx))
+            .collect();
+        doomed
+            .into_iter()
+            .map(|idx| self.remove_slot(idx))
+            .collect()
+    }
+}
+
+/// Compiled server TLS identity cached per `(identity id, leaf SHA-256)`.
+/// Evicted immediately when the identity's designation or backing unwrap entry
+/// is released (TLS-9).
+struct ServerIdentity {
+    leaf_sha256: [u8; 32],
+    certified: Arc<CertifiedKey>,
+    configs: Vec<(Vec<Vec<u8>>, Arc<ServerConfig>)>,
+}
+
+/// Host counters for server TLS identity caching and KEK unwraps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ServerStats {
+    pub pkcs8_parses: u64,
+    pub config_builds: u64,
+    pub cache_hits: u64,
+    pub kek_unwraps: u64,
+    pub unwrap_cache_hits: u64,
+    pub unwrap_cache_evictions: u64,
+    pub unwrap_cache_entries: usize,
+    pub cached_identities: usize,
+}
+
 #[derive(Default)]
 struct Entries {
     roots: Vec<TrustedRoots>,
     clients: Vec<(Arc<RootCertStore>, Arc<ClientConfig>)>,
+    servers: HashMap<u64, Vec<ServerIdentity>>,
+    unwraps: UnwrapLru,
 }
 
 pub struct Cache {
@@ -61,6 +280,12 @@ pub struct Cache {
     pub(crate) system: OnceLock<Result<Arc<RootCertStore>, i32>>,
     entries: Mutex<Entries>,
     budget: Arc<Mutex<Budget>>,
+    server_pkcs8_parses: AtomicU64,
+    server_config_builds: AtomicU64,
+    server_cache_hits: AtomicU64,
+    kek_unwraps: AtomicU64,
+    unwrap_cache_hits: AtomicU64,
+    unwrap_cache_evictions: AtomicU64,
 }
 
 impl RunPart for Cache {
@@ -88,6 +313,12 @@ impl Cache {
                 used: 0,
                 refused: 0,
             })),
+            server_pkcs8_parses: AtomicU64::new(0),
+            server_config_builds: AtomicU64::new(0),
+            server_cache_hits: AtomicU64::new(0),
+            kek_unwraps: AtomicU64::new(0),
+            unwrap_cache_hits: AtomicU64::new(0),
+            unwrap_cache_evictions: AtomicU64::new(0),
         }
     }
 
@@ -96,7 +327,7 @@ impl Cache {
         Self::new(Ok(settings))
     }
 
-    pub(crate) fn run(run: &RunGrants) -> &Self {
+    pub fn run(run: &RunGrants) -> &Self {
         let part: &dyn std::any::Any = &**run
             .tls
             .get_or_init(|| Box::new(Self::new(hirsel_core_net::tls::Settings::configured())));
@@ -230,6 +461,198 @@ impl Cache {
 
     pub fn refusals(&self) -> u64 {
         self.budget.lock().unwrap().refused
+    }
+
+    pub fn server_stats(&self) -> ServerStats {
+        let entries = self.entries.lock().unwrap();
+        let cached_identities = entries.servers.values().map(Vec::len).sum();
+        let unwrap_cache_entries = entries.unwraps.len();
+        ServerStats {
+            pkcs8_parses: self.server_pkcs8_parses.load(Ordering::Relaxed),
+            config_builds: self.server_config_builds.load(Ordering::Relaxed),
+            cache_hits: self.server_cache_hits.load(Ordering::Relaxed),
+            kek_unwraps: self.kek_unwraps.load(Ordering::Relaxed),
+            unwrap_cache_hits: self.unwrap_cache_hits.load(Ordering::Relaxed),
+            unwrap_cache_evictions: self.unwrap_cache_evictions.load(Ordering::Relaxed),
+            unwrap_cache_entries,
+            cached_identities,
+        }
+    }
+
+    pub(crate) fn record_kek_unwrap(&self) {
+        self.kek_unwraps.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_server_pkcs8_parse(&self) {
+        self.server_pkcs8_parses.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_server_config_build(&self) {
+        self.server_config_builds.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Look up a cached `secret.unwrap` result by `(kek_designation, blob_sha256, canonical_uses)`.
+    pub(crate) fn lookup_unwrap(
+        &self,
+        kek_designation: u64,
+        blob_sha256: [u8; 32],
+        uses: &str,
+    ) -> Option<(Arc<SecretBytes>, u64)> {
+        let hit = self
+            .entries
+            .lock()
+            .unwrap()
+            .unwraps
+            .get(kek_designation, blob_sha256, uses)?;
+        self.unwrap_cache_hits.fetch_add(1, Ordering::Relaxed);
+        Some(hit)
+    }
+
+    /// Insert an unwrapped secret into the bounded LRU cache. Evicted entries
+    /// drop their `Arc<SecretBytes>` (zeroizing once no live holder remains)
+    /// and evict any compiled server identity tied to them.
+    pub(crate) fn insert_unwrap(
+        &self,
+        kek_designation: u64,
+        blob_sha256: [u8; 32],
+        uses: Box<str>,
+        bytes: Arc<SecretBytes>,
+        identity_id: u64,
+    ) -> (Arc<SecretBytes>, u64) {
+        let (entry, evicted_nodes, evicted_servers) = {
+            let mut entries = self.entries.lock().unwrap();
+            let (entry, evicted_nodes) =
+                entries
+                    .unwraps
+                    .insert(kek_designation, blob_sha256, uses, bytes, identity_id);
+            let mut evicted_servers = Vec::new();
+            for node in &evicted_nodes {
+                if let Some(removed) = entries.servers.remove(&node.identity_id) {
+                    evicted_servers.push(removed);
+                }
+            }
+            (entry, evicted_nodes, evicted_servers)
+        };
+        if !evicted_nodes.is_empty() {
+            self.unwrap_cache_evictions
+                .fetch_add(evicted_nodes.len() as u64, Ordering::Relaxed);
+        }
+        drop(evicted_servers);
+        drop(evicted_nodes);
+        entry
+    }
+
+    /// Evict host caches when the last holder of a Secret designation drops:
+    /// - Always evicts any unwrap-cache entries unwrapped under `designation`
+    ///   (when it was a KEK) and their compiled server identities.
+    /// - Evicts `identity_id`'s server identity unless it is still backed by a
+    ///   live unwrap-cache entry under an active KEK.
+    pub(crate) fn on_secret_released(
+        &self,
+        designation: u64,
+        identity_id: u64,
+        unwrap_cached: bool,
+    ) {
+        let (evicted_nodes, mut evicted_servers) = {
+            let mut entries = self.entries.lock().unwrap();
+            let evicted_nodes = entries.unwraps.evict_kek(designation);
+            let mut evicted_servers = Vec::new();
+            for node in &evicted_nodes {
+                if let Some(removed) = entries.servers.remove(&node.identity_id) {
+                    evicted_servers.push(removed);
+                }
+            }
+            if (!unwrap_cached || !entries.unwraps.has_identity(identity_id))
+                && let Some(removed) = entries.servers.remove(&identity_id)
+            {
+                evicted_servers.push(removed);
+            }
+            (evicted_nodes, evicted_servers)
+        };
+        evicted_servers.clear();
+        drop(evicted_servers);
+        drop(evicted_nodes);
+    }
+
+    /// Look up a cached server identity by `(designation, leaf_sha256)` with
+    /// exact chain equality. Returns the compiled `CertifiedKey` and, when
+    /// `want_config` is true, any cached `ServerConfig` for `alpn`.
+    pub(crate) fn lookup_server_identity(
+        &self,
+        designation: u64,
+        leaf_sha256: [u8; 32],
+        chain: &[CertificateDer<'static>],
+        alpn: &[Vec<u8>],
+        want_config: bool,
+    ) -> Option<(Arc<CertifiedKey>, Option<Arc<ServerConfig>>)> {
+        let entries = self.entries.lock().unwrap();
+        let entry = entries
+            .servers
+            .get(&designation)?
+            .iter()
+            .find(|entry| entry.leaf_sha256 == leaf_sha256 && entry.certified.cert == chain)?;
+        self.server_cache_hits.fetch_add(1, Ordering::Relaxed);
+        let config = want_config
+            .then(|| {
+                entry
+                    .configs
+                    .iter()
+                    .find(|(protocols, _)| protocols.as_slice() == alpn)
+                    .map(|(_, config)| config.clone())
+            })
+            .flatten();
+        Some((entry.certified.clone(), config))
+    }
+
+    /// Intern a freshly compiled `CertifiedKey` under `(designation, leaf_sha256)`.
+    /// If a concurrent miss already cached the same identity, returns that canonical `Arc`.
+    pub(crate) fn intern_server_cert(
+        &self,
+        designation: u64,
+        leaf_sha256: [u8; 32],
+        certified: Arc<CertifiedKey>,
+    ) -> Arc<CertifiedKey> {
+        let mut entries = self.entries.lock().unwrap();
+        let bucket = entries.servers.entry(designation).or_default();
+        if let Some(existing) = bucket.iter().find(|entry| {
+            entry.leaf_sha256 == leaf_sha256 && entry.certified.cert == certified.cert
+        }) {
+            return existing.certified.clone();
+        }
+        bucket.push(ServerIdentity {
+            leaf_sha256,
+            certified: certified.clone(),
+            configs: Vec::new(),
+        });
+        certified
+    }
+
+    /// Cache a plain `ServerConfig` (no client auth) for `certified` + `alpn`.
+    pub(crate) fn remember_server_config(
+        &self,
+        designation: u64,
+        leaf_sha256: [u8; 32],
+        certified: &Arc<CertifiedKey>,
+        alpn: Vec<Vec<u8>>,
+        config: Arc<ServerConfig>,
+    ) {
+        let mut entries = self.entries.lock().unwrap();
+        let Some(bucket) = entries.servers.get_mut(&designation) else {
+            return;
+        };
+        let Some(entry) = bucket.iter_mut().find(|entry| {
+            entry.leaf_sha256 == leaf_sha256 && Arc::ptr_eq(&entry.certified, certified)
+        }) else {
+            return;
+        };
+        if entry.configs.len() < MAX_SERVER_ALPN_CONFIGS
+            && !entry
+                .configs
+                .iter()
+                .any(|(protocols, _)| *protocols == alpn)
+        {
+            entry.configs.push((alpn, config));
+        }
     }
 }
 

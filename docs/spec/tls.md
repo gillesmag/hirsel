@@ -812,6 +812,12 @@ admits `round_up_8(pattern_bytes + len + 32)` before issue, as `seal` does, wher
 the plaintext length the blob's header implies (0 for a blob too short for one). A failure
 refunds it. On success it is the new secret's seal charge: it is refunded when the last
 designation of the unwrapped bytes is released, and the bytes are zeroed then.
+The host keeps opened bytes in a bounded per-run cache keyed by the KEK's designation, the
+blob's SHA-256 and the canonical `uses` text, so a repeated unwrap of the same blob under the
+same designation opens nothing and parses nothing; it still answers a new designation and
+admits its own charge. A cache entry, and any compiled `tls.accept` identity built from it
+(TLS-9), is released when the KEK's designation is released or the entry is evicted, and the
+bytes are zeroed once neither the cache nor any designation holds them.
 
 `sign(key, alg, r, msg, mut out)` appends the signature of `msg` to the spare of `out` and answers its
 length. The key's bytes are a PKCS#8 private key (RFC 5958), given by the grant or the

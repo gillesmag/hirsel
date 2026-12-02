@@ -35,8 +35,17 @@ use hirsel_core_net::{
 pub use kdf::hirsel_core_secret_derive_hmac_sha256;
 use std::{
     io::Read,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+
+static NEXT_DESIGNATION: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_designation() -> u64 {
+    NEXT_DESIGNATION.fetch_add(1, Ordering::Relaxed)
+}
 use zeroize::{Zeroize, Zeroizing};
 
 /// A designation (recording.md, "Designations across units"): what made it,
@@ -159,6 +168,7 @@ pub struct Secret {
 pub struct Granted {
     pub record: SecretGrant,
     pub secret: Secret,
+    pub designation: u64,
 }
 
 #[unsafe(no_mangle)]
@@ -247,6 +257,7 @@ impl Granted {
                 None,
             ),
             record,
+            designation: next_designation(),
         })
     }
 }
@@ -331,6 +342,13 @@ impl TlsWrite {
 
 pub struct Entry {
     pub secret: Secret,
+    /// Unique monotonic id for this designation, used for KEK invalidation.
+    pub designation: u64,
+    /// Host identity cache key: equals `designation` for direct designations,
+    /// or the backing unwrap-cache entry's stable id for cached unwraps.
+    pub identity_id: u64,
+    /// Whether `identity_id` is backed by an active `secret.unwrap` LRU entry.
+    pub unwrap_cached: bool,
     /// `None` for a grant registered by the launcher, which is never released.
     holders: Option<u64>,
     /// What `narrow` or `provide.secret` admitted for this designation.
@@ -353,8 +371,12 @@ impl host_file::RunPart for Mutex<Secrets> {
 
 impl Secrets {
     pub fn register(&mut self, secret: Secret) -> u64 {
+        let designation = next_designation();
         self.insert(Entry {
             secret,
+            designation,
+            identity_id: designation,
+            unwrap_cached: false,
             holders: None,
             charge: None,
         })
@@ -377,8 +399,28 @@ impl Secrets {
     }
 
     pub fn push(&mut self, secret: Secret, charge: Option<Charge>) -> u64 {
+        let designation = next_designation();
         self.insert(Entry {
             secret,
+            designation,
+            identity_id: designation,
+            unwrap_cached: false,
+            holders: Some(1),
+            charge: charge.map(ChargeCell::new),
+        })
+    }
+
+    pub(crate) fn push_unwrapped(
+        &mut self,
+        secret: Secret,
+        charge: Option<Charge>,
+        identity_id: u64,
+    ) -> u64 {
+        self.insert(Entry {
+            secret,
+            designation: next_designation(),
+            identity_id,
+            unwrap_cached: true,
             holders: Some(1),
             charge: charge.map(ChargeCell::new),
         })
@@ -486,17 +528,16 @@ pub unsafe extern "C" fn hirsel_core_secret_drop(context: *mut Context, handle: 
         return;
     }
     // SAFETY: the run's grants outlive its units.
-    let result = unsafe {
-        (*host_file::files(context))
-            .registry
-            .run_grants()
-            .secrets()
-            .lock()
-            .unwrap()
-            .try_release(handle)
-    };
+    let run = unsafe { (*host_file::files(context)).registry.run_grants() };
+    let result = run.secrets().lock().unwrap().try_release(handle);
     match result {
-        Ok(entry) => drop(entry),
+        Ok(Some(entry)) => {
+            if let Some(cache) = crate::os_tls::Cache::existing(run) {
+                cache.on_secret_released(entry.designation, entry.identity_id, entry.unwrap_cached);
+            }
+            drop(entry);
+        }
+        Ok(None) => {}
         Err(stop) => hirsel_rt_kernel::run_stop::raise(stop),
     }
 }
@@ -531,7 +572,7 @@ pub unsafe extern "C" fn hirsel_core_secret_share(context: *mut Context, handle:
     handle
 }
 
-pub unsafe fn resolve(context: *const Context, handle: u64) -> Secret {
+pub unsafe fn resolve_designation(context: *const Context, handle: u64) -> (u64, Secret) {
     unsafe {
         if handle & DYNAMIC_GRANT != 0 {
             let mut secrets = (*host_file::files(context))
@@ -541,7 +582,7 @@ pub unsafe fn resolve(context: *const Context, handle: u64) -> Secret {
                 .lock()
                 .unwrap();
             match secrets.try_entry(handle) {
-                Ok(entry) => entry.secret.clone(),
+                Ok(entry) => (entry.designation, entry.secret.clone()),
                 Err(stop) => {
                     drop(secrets);
                     hirsel_rt_kernel::run_stop::raise(stop);
@@ -549,9 +590,36 @@ pub unsafe fn resolve(context: *const Context, handle: u64) -> Secret {
             }
         } else {
             let grant = hirsel_core_capability_handle(context, handle) as *const Granted;
-            (*grant).secret.clone()
+            ((*grant).designation, (*grant).secret.clone())
         }
     }
+}
+
+pub unsafe fn resolve_identity(context: *const Context, handle: u64) -> (u64, Secret) {
+    unsafe {
+        if handle & DYNAMIC_GRANT != 0 {
+            let mut secrets = (*host_file::files(context))
+                .registry
+                .run_grants()
+                .secrets()
+                .lock()
+                .unwrap();
+            match secrets.try_entry(handle) {
+                Ok(entry) => (entry.identity_id, entry.secret.clone()),
+                Err(stop) => {
+                    drop(secrets);
+                    hirsel_rt_kernel::run_stop::raise(stop);
+                }
+            }
+        } else {
+            let grant = hirsel_core_capability_handle(context, handle) as *const Granted;
+            ((*grant).designation, (*grant).secret.clone())
+        }
+    }
+}
+
+pub unsafe fn resolve(context: *const Context, handle: u64) -> Secret {
+    unsafe { resolve_designation(context, handle).1 }
 }
 
 /// A new designation of `secret`, charged as `narrow` charges, to the

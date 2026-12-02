@@ -125,9 +125,22 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
             let chain = std::mem::take(&mut state.chain);
             let alpn = std::mem::take(&mut state.alpn);
             let client = state.client.take();
+            let designation = state.key_designation;
+            let cache = crate::os_tls::Cache::run(&*state.run);
             let started = hirsel_rt_kernel::units::off_slot(
                 hirsel_rt_kernel::units::HostCall::Bounded,
-                move || server::start(fd, *accepted, chain, &document[..], alpn, client),
+                move || {
+                    server::start(
+                        cache,
+                        fd,
+                        *accepted,
+                        chain,
+                        designation,
+                        &document[..],
+                        alpn,
+                        client,
+                    )
+                },
             );
             match started {
                 Ok(handshake) => state.handshake = Some(handshake),

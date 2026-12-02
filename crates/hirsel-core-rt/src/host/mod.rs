@@ -78,6 +78,7 @@ mod runner_bindings {
 mod secret {
     use hirsel_rt_host::secret::*;
     mod import_tests;
+    mod unwrap_cache_tests;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     mod key {
         use hirsel_rt_host::secret::key::*;

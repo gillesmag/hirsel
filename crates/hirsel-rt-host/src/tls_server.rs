@@ -147,6 +147,10 @@ pub struct AcceptState {
     pub accepted: Option<Box<rustls::server::Accepted>>,
     /// The key's designation: its bytes (none on replay), origin and policy.
     pub key: crate::secret::Secret,
+    /// Unique monotonic id of `key`'s designation for host identity caching.
+    pub key_designation: u64,
+    /// The run's grants, pinned through delivery, for `os_tls::Cache`.
+    pub(crate) run: *const crate::host_file::RunGrants,
     pub chain: Vec<CertificateDer<'static>>,
     pub alpn: Vec<Vec<u8>>,
     pub handshake: Option<crate::os_tls::server::Handshake>,
@@ -549,7 +553,7 @@ unsafe fn accept(
             net::hirsel_core_socket_drop(context, key);
             return crate::provider::withdrawn(context, site);
         }
-        let key_secret = crate::secret::resolve(context, secret);
+        let (key_designation, key_secret) = crate::secret::resolve_identity(context, secret);
         if !key_secret.policy.uses().permits(SecretUse::TLS_SERVE) {
             return refuse(context, key, DENIED);
         }
@@ -586,6 +590,8 @@ unsafe fn accept(
         let mut state = AcceptState {
             accepted: record.and_then(|record| record.accepted),
             key: key_secret,
+            key_designation,
+            run,
             chain: entries
                 .iter()
                 .map(|entry| CertificateDer::from(entry.to_vec()))

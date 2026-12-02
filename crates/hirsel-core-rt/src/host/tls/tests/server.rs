@@ -669,6 +669,166 @@ fn tls_server_loopback_laws() {
     );
 }
 
+/// Per-identity server TLS cache law (TLS-9): catches per-accept PKCS#8 parses,
+/// ServerConfig rebuilds, KEK unwraps on accept, stale cache hits after
+/// designation release (including slot reuse), and mismatched-leaf cache hits.
+fn identity_cache_laws(run: &mut Run, server: &Server) {
+    let stats = |run: &Run| {
+        hirsel_rt_host::os_tls::Cache::run(run.files.registry.run_grants()).server_stats()
+    };
+    let leaf = fixture("alpha.der");
+    let beta_leaf = fixture("beta.der");
+    let http = b"http/1.1".as_slice();
+
+    // Unwrap once under a KEK (as std.https.install does), never on accept.
+    let kek = run.seal_secret(&[0x5au8; 32], b"wrap");
+    let raw_key = run.serving_key("alpha", b"tls_serve");
+    let mut blob = vec![0u8; 512];
+    let mut blob_buf = Buffer {
+        data: blob.as_mut_ptr(),
+        len: 0,
+        capacity: blob.len(),
+    };
+    let wrapped = unsafe {
+        hirsel_rt_host::secret::key::hirsel_core_secret_wrap(
+            &raw mut *run.context,
+            kek,
+            raw_key,
+            &raw mut blob_buf,
+            30,
+        )
+    };
+    assert_eq!(wrapped.error, IoError::OK);
+    blob.truncate(blob_buf.len);
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, raw_key);
+    }
+
+    let accept_once = |run: &mut Run, handle: u64| {
+        let client = client(server.port, Some("alpha.test"), &[http]);
+        let key = run.take(server, &client);
+        let hello = run.hello(key);
+        assert_eq!(hello.error, IoError::OK);
+        let accepted = run.serve(hello.value, &[&leaf], handle, &[http]);
+        assert_eq!(accepted.error, IoError::OK);
+        let sent = unsafe {
+            hirsel_core_host_send_pair(
+                &raw mut *run.context,
+                accepted.value | 2,
+                &input(b"hi"),
+                &input(b""),
+                0,
+                0,
+                0,
+                32,
+            )
+        };
+        assert_eq!((sent.error, sent.value), (IoError::OK, 2));
+        run.release_halves(accepted.value);
+        let (protocol, got, received) = client.peer.join().unwrap().unwrap();
+        assert_eq!(protocol.as_deref(), Some(http));
+        assert_eq!(got, leaf);
+        assert_eq!(received, b"hi");
+    };
+
+    let unwrap_once = |run: &mut Run| {
+        let unwrapped = unsafe {
+            hirsel_rt_host::secret::key::hirsel_core_secret_unwrap(
+                &raw mut *run.context,
+                kek,
+                &input(&blob),
+                &input(b"tls_serve"),
+                31,
+            )
+        };
+        assert_eq!(unwrapped.error, IoError::OK);
+        unwrapped.value
+    };
+
+    // Edge flow (`std.https.accept`): each accept calls `secret.unwrap`, `tls.accept`,
+    // and drops its temporary Secret. Accept #1 does 1 KEK unwrap + 1 PKCS#8 parse +
+    // 1 ServerConfig build; Accept #2 does 0 KEK unwraps, 0 PKCS#8 parses, 0 config builds.
+    let s0 = stats(run);
+    let temp1 = unwrap_once(run);
+    accept_once(run, temp1);
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, temp1);
+    }
+    let s1 = stats(run);
+    assert_eq!(s1.kek_unwraps - s0.kek_unwraps, 1);
+    assert_eq!(s1.unwrap_cache_hits - s0.unwrap_cache_hits, 0);
+    assert_eq!(s1.pkcs8_parses - s0.pkcs8_parses, 1);
+    assert_eq!(s1.config_builds - s0.config_builds, 1);
+    assert_eq!(s1.cache_hits - s0.cache_hits, 0);
+    assert_eq!(s1.cached_identities, s0.cached_identities + 1);
+
+    let temp2 = unwrap_once(run);
+    accept_once(run, temp2);
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, temp2);
+    }
+    let s2 = stats(run);
+    assert_eq!(s2.kek_unwraps - s1.kek_unwraps, 0);
+    assert_eq!(s2.unwrap_cache_hits - s1.unwrap_cache_hits, 1);
+    assert_eq!(s2.pkcs8_parses - s1.pkcs8_parses, 0);
+    assert_eq!(s2.config_builds - s1.config_builds, 0);
+    assert_eq!(s2.cache_hits - s1.cache_hits, 1);
+    assert_eq!(s2.cached_identities, s1.cached_identities);
+
+    // Mismatched leaf under the unwrapped identity must miss and refuse as Tls(Key).
+    let temp3 = unwrap_once(run);
+    refused(run, server, &[&beta_leaf], temp3, tls_failure(8, 0));
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, temp3);
+    }
+
+    // Dropping the KEK immediately evicts both the unwrap cache and the compiled server identity.
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, kek);
+    }
+    assert_eq!(stats(run).unwrap_cache_entries, s0.unwrap_cache_entries);
+    assert_eq!(stats(run).cached_identities, s0.cached_identities);
+
+    // Direct designation (non-unwrapped): first accept compiles once, shared holder hits,
+    // dropping extra holder keeps entry alive, last holder drop evicts immediately, and
+    // slot reuse under a fresh designation recompiles instead of hitting stale cache.
+    let direct = run.serving_key("alpha", b"tls_serve");
+    let d0 = stats(run);
+    accept_once(run, direct);
+    let d1 = stats(run);
+    assert_eq!(d1.pkcs8_parses - d0.pkcs8_parses, 1);
+    assert_eq!(d1.config_builds - d0.config_builds, 1);
+    assert_eq!(d1.cached_identities, d0.cached_identities + 1);
+
+    let shared =
+        unsafe { hirsel_rt_host::secret::hirsel_core_secret_share(&raw mut *run.context, direct) };
+    accept_once(run, shared);
+    let d2 = stats(run);
+    assert_eq!(d2.pkcs8_parses - d1.pkcs8_parses, 0);
+    assert_eq!(d2.config_builds - d1.config_builds, 0);
+    assert_eq!(d2.cache_hits - d1.cache_hits, 1);
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, shared);
+    }
+    assert_eq!(stats(run).cached_identities, d1.cached_identities);
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, direct);
+    }
+    assert_eq!(stats(run).cached_identities, d0.cached_identities);
+
+    let fresh = run.serving_key("alpha", b"tls_serve");
+    let d3 = stats(run);
+    accept_once(run, fresh);
+    let d4 = stats(run);
+    assert_eq!(d4.pkcs8_parses - d3.pkcs8_parses, 1);
+    assert_eq!(d4.config_builds - d3.config_builds, 1);
+    assert_eq!(d4.cache_hits - d3.cache_hits, 0);
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, fresh);
+    }
+    assert_eq!(stats(run).cached_identities, d0.cached_identities);
+}
+
 #[test]
 fn tls_server_loopback_child() {
     if std::env::var_os("TLS_SERVER_LOOPBACK_CHILD").is_none() {
@@ -679,6 +839,7 @@ fn tls_server_loopback_child() {
     let baseline = fds();
     hello_authority(&mut run);
     handshakes(&mut run, &server);
+    identity_cache_laws(&mut run, &server);
     tl21(&mut run, &server);
     client_certificates(&mut run, &server);
     presenting_client(&mut run, &server);
