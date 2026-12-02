@@ -38,6 +38,12 @@ exports:
   (`box_traps.s`);
 - `fill(f, mut b: Bytes) -> u64`, which writes `0xAB` to each byte, and `sum(f, b: Bytes) ->
   u64`;
+- `typed_words` checks the byte spacing and element counts of a 3-byte prefix, a sliced
+  `List[u32]`, an exclusive `List[u32]` and an empty `List[u64]`. It adds the three source
+  words to the destination, clears a word in the guest source copy, and returns their sum;
+- `write_float_loans` writes raw NaN bits, a negative zero and a finite number into exclusive
+  `List[f32]` and `List[f64]` loans. `read_float_loans` reads each element's bits on a later
+  call;
 - `nan32(f) -> f32`, which returns `f32.reinterpret_i32(0x7fa00001)`, a NaN that no float
   operator made (`box_traps.s`);
 - `div_bits(f, a: f64, b: f64) -> u64`, which executes `f64.div` of `a` by `b` in the guest,
@@ -73,6 +79,7 @@ manifests.
 | **FW3** an OS import | a module that reaches a clock, a file or randomness | A module importing `wasi_snapshot_preview1.path_open` is refused with `imports wasi_snapshot_preview1.path_open, which is not a null import`. So is `env.getenv`. `box.wasm`, which imports `clock_time_get`, is admitted, and `clock(f)` returns 52 (`ENOSYS`, WASI preview 1). |
 | **FW4** a header that disagrees with its module | an export of the wrong type, or ABI text that does not bind | Exporting `hwl_fill` as `[i32] -> [i64]` is refused with `… exports hwl_fill as [i32] -> [i64], but its header gives [i32 i32] -> [i64]`. A module with no `hirsel_abi` section is refused with `has no ABI text`. A header with `waits` is refused with FFI-12's text. |
 | **FW5** loans are copies | a loan passed by pointer, copied back after a trap, or measured by capacity | `b = list.with_capacity(16)` filled to 4 zeros: `fill(f, mut b)` returns 4, `list.len(b)` is 4, and every byte is `0xAB`. `c` is the bytes 0..11: `sum(f, list.slice(c, 4, 8))` returns 22. An empty `b` gives `fill` 0. With `d` of four zeros, `fill_trap(f, mut d)` fails with `Fail("contained trap: unreachable")`, and `d` is still four zeros. |
+| **FW5** typed loans | count or copy by element instead of byte, misalign a loan, or deliver a NaN payload | Three sliced words sum to 60,006. The guest sees 4 nonzero 8-aligned addresses spaced at offsets 0, 8, 24 and 40, including the empty loan. The source word stays 10,001. The length-3 destination with capacity 8 reads back 1,010,001, 1,020,002 and 1,030,003. A later guest call reads the copied-back float bits as `0x7fc00000`, `0x80000000`, `0x7ff8000000000000` and `0x4022000000000000`. |
 | **FW6** a loan area outside memory | a write past linear memory into host memory | In a fresh task, `set_area(f, 1)`, then `sum(f, b)` with a 16-byte `b` fails with `Fail("contained loan area out of bounds")`. Then `count(f)` returns 2 (`set_area` and itself): `sum` was never entered, and the instance was not discarded. |
 | **FW7** a step bound around contained code | fuel not tied to `bound steps`, or tied to wall time | `bound steps 1000 { spin(f, 10⁹) }` returns `Error(OutOfTime(steps: 1000))`. `bound steps 10⁶ { spin(f, 10) }` returns `Ok(10)`. In one build, `spin(f, n)` for n = 10⁴ takes the same steps on 3 runs: read with a step bound searched by bisection, and compared only within the build. |
 | **FW8** fuel and traps are deterministic per build | a count read from leftover fuel that varies by run at a trap | `trap(f, 7)` (integer division by zero) after a fixed prologue: the bisected smallest `n` with `bound steps n { trap(f, 7) }` failing with the trap, not `OutOfTime`, is the same on 3 runs of one build. |

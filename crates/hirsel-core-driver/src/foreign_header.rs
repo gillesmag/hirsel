@@ -434,7 +434,7 @@ pub fn header(
                         c_params.push(format!("const {c} *{name}_ptr"));
                         abi_params.push(format!("list {}", element.name()));
                     }
-                    // FFI-12: a contained loan's length is a linear-memory size.
+                    // FFI-12: a contained loan passes a wasm32 element count.
                     let len = if *contained { "uint32_t" } else { "uint64_t" };
                     c_params.push(format!("{len} {name}_len"));
                 }

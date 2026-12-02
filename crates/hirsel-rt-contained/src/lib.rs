@@ -36,7 +36,10 @@ use std::{
 };
 
 mod exit_text;
+mod loans;
 mod slots;
+
+use loans::{ArgumentType, LoanLayout, is_loan, loan_bytes, round8};
 
 /// The calling task's live instances, one per contained module.
 #[derive(Default)]
@@ -511,41 +514,17 @@ unsafe fn host<T>(site: u64, call: impl FnOnce() -> T) -> T {
     }
 }
 
-fn round8(len: u64) -> u64 {
-    len.div_ceil(8) * 8
-}
-
 /// The packed argument types.
 ///
 /// # Safety
 /// The descriptor's type row has `count` entries.
-unsafe fn types(call: &Call) -> &[u8] {
+unsafe fn types(call: &Call) -> &[ArgumentType] {
     if call.count == 0 {
         &[]
     } else {
         // SAFETY: as above.
-        unsafe { std::slice::from_raw_parts(call.types, call.count) }
+        unsafe { std::slice::from_raw_parts(call.types.cast(), call.count) }
     }
-}
-
-fn is_loan(ty: u8) -> bool {
-    matches!(ty, abi::CONTAINED_ARG_VIEW | abi::CONTAINED_ARG_MUT)
-}
-
-/// The loan area's size, or `None` past `2^32 − 8` (FFI-12 Loans).
-///
-/// # Safety
-/// The argument words have one row per type.
-unsafe fn loan_total(types: &[u8], arguments: *const Argument) -> Option<u64> {
-    let mut total = 0u64;
-    for (i, &ty) in types.iter().enumerate() {
-        if is_loan(ty) {
-            // SAFETY: as above.
-            let len = unsafe { (*arguments.add(i))[1] };
-            total = total.checked_add(round8(len))?;
-        }
-    }
-    (total <= (1 << 32) - 8).then_some(total)
 }
 
 /// Ask the module for its loan area and copy the loans in. The outer
@@ -557,14 +536,14 @@ unsafe fn lend(
     context: *mut Context,
     live: &mut Live,
     module: &Module,
-    types: &[u8],
+    types: &[ArgumentType],
     arguments: *const Argument,
-    total: u64,
+    layout: LoanLayout,
     site: u64,
 ) -> Result<Result<u32, &'static [u8]>, Stop> {
-    if !types.iter().any(|&ty| is_loan(ty)) {
+    let Some(last_offset) = layout.last_offset else {
         return Ok(Ok(0));
-    }
+    };
     // SAFETY: the descriptor names a static export name.
     let name = unsafe {
         std::str::from_utf8_unchecked(std::slice::from_raw_parts(
@@ -577,7 +556,7 @@ unsafe fn lend(
         .get_func(&mut live.store, name)
         .expect("an admitted module exports its loan area");
     let mut area = [Val::I32(0)];
-    let total_word = [Val::I32(total as u32 as i32)];
+    let total_word = [Val::I32(layout.total as i32)];
     // SAFETY: as above.
     unsafe {
         metered!(
@@ -592,20 +571,17 @@ unsafe fn lend(
     };
     let area = area as u32;
     let size = live.memory.data_size(&live.store) as u64;
-    if area == 0 || area % 8 != 0 || u64::from(area) + total > size {
+    let base = u64::from(area);
+    if area == 0
+        || area % 8 != 0
+        || base + layout.total > size
+        || base + last_offset > u64::from(u32::MAX)
+    {
         return Ok(Err(b"contained loan area out of bounds"));
     }
     let memory = live.memory.data_mut(&mut live.store);
-    let mut at = area as usize;
-    for (i, &ty) in types.iter().enumerate() {
-        if is_loan(ty) {
-            // SAFETY: the Hirsel loan is live for its length.
-            let [pointer, len] = unsafe { *arguments.add(i) };
-            let bytes = unsafe { std::slice::from_raw_parts(pointer as *const u8, len as usize) };
-            memory[at..at + bytes.len()].copy_from_slice(bytes);
-            at += round8(len) as usize;
-        }
-    }
+    // SAFETY: the loan area has been checked and the Hirsel ranges are pinned.
+    unsafe { loans::copy_in(memory, area, types, arguments) };
     Ok(Ok(area))
 }
 
@@ -634,16 +610,20 @@ unsafe fn enter(
     context: *mut Context,
     live: &mut Live,
     call: &Call,
-    types: &[u8],
+    types: &[ArgumentType],
     arguments: *const Argument,
     area: u32,
     site: u64,
 ) -> Result<u64, Stop> {
     let mut params = Vec::with_capacity(types.len() + 2);
-    let mut at = area;
-    for (i, &ty) in types.iter().enumerate() {
-        // SAFETY: one argument row per type.
-        let [word, second] = unsafe { *arguments.add(i) };
+    let mut at = u64::from(area);
+    for (i, &[ty, element]) in types.iter().enumerate() {
+        // SAFETY: every row has its first word initialized. The slot leaves
+        // the second word of a scalar alone.
+        let (row, word) = unsafe {
+            let row = arguments.add(i).cast::<u64>();
+            (row, row.read())
+        };
         match ty {
             abi::CONTAINED_ARG_U8 | abi::CONTAINED_ARG_U16 | abi::CONTAINED_ARG_U32 => {
                 params.push(Val::I32(word as u32 as i32));
@@ -654,11 +634,16 @@ unsafe fn enter(
             abi::CONTAINED_ARG_I64 => params.push(Val::I64(word as i64)),
             abi::CONTAINED_ARG_F32 => params.push(Val::F32(canonical_f32(word as u32))),
             abi::CONTAINED_ARG_F64 => params.push(Val::F64(canonical_f64(word))),
-            abi::CONTAINED_ARG_VIEW | abi::CONTAINED_ARG_MUT => {
-                params.extend([Val::I32(at as i32), Val::I32(second as u32 as i32)]);
-                at += round8(second) as u32;
+            ty if is_loan(ty) => {
+                // SAFETY: a loan's second word is its element count.
+                let len = unsafe { row.add(1).read() };
+                params.extend([Val::I32(at as i32), Val::I32(len as i32)]);
+                at += round8(loan_bytes(element, len));
             }
-            abi::CONTAINED_ARG_HANDLE => params.push(Val::I32(second as u32 as i32)),
+            abi::CONTAINED_ARG_HANDLE => {
+                // SAFETY: operand preflight resolved the handle into its second word.
+                params.push(Val::I32(unsafe { row.add(1).read() } as i32));
+            }
             _ => unreachable!("contained argument type"),
         }
     }
@@ -690,24 +675,9 @@ unsafe fn enter(
         Some(_) => unreachable!("an admitted export's result type"),
     };
     let memory = live.memory.data(&live.store);
-    let mut at = area as usize;
-    for (i, &ty) in types.iter().enumerate() {
-        if is_loan(ty) {
-            // SAFETY: the Hirsel loan is live for its length, and an
-            // exclusive one is writable.
-            let [pointer, len] = unsafe { *arguments.add(i) };
-            if ty == abi::CONTAINED_ARG_MUT && len != 0 {
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        memory[at..at + len as usize].as_ptr(),
-                        pointer as *mut u8,
-                        len as usize,
-                    );
-                }
-            }
-            at += round8(len) as usize;
-        }
-    }
+    // SAFETY: the checked linear-memory ranges remain valid because Wasm cannot
+    // shrink memory. The Hirsel destinations are still pinned and exclusive.
+    unsafe { loans::copy_back(memory, area, types, arguments) };
     Ok(bits)
 }
 
@@ -756,28 +726,11 @@ unsafe fn stopped(
     1
 }
 
-/// One step per 16 KiB, or part, of each loan copied in, and again of each
-/// exclusive loan copied back (FFI-13 Steps).
-///
-/// # Safety
-/// As [`loan_total`].
-unsafe fn copy_steps(types: &[u8], arguments: *const Argument) -> u64 {
-    let mut steps = 0;
-    for (i, &ty) in types.iter().enumerate() {
-        if is_loan(ty) {
-            // SAFETY: as above.
-            let chunks = unsafe { (*arguments.add(i))[1] }.div_ceil(16 << 10);
-            steps += chunks * if ty == abi::CONTAINED_ARG_MUT { 2 } else { 1 };
-        }
-    }
-    steps
-}
-
 /// The contained call. Zero on success, with the result written; one on
 /// failure, with the cause recorded unless `quiet`.
 ///
 /// # Safety
-/// As `hirsel_core_contained_call`.
+/// As `hirsel_core_contained_call_v2`.
 unsafe fn call(
     context: *mut Context,
     call: &Call,
@@ -815,11 +768,11 @@ unsafe fn call(
             }
             1
         };
-        let Some(total) = loan_total(types, arguments) else {
+        let Some(layout) = LoanLayout::new(types, arguments) else {
             operands.rollback();
             return refuse(b"contained loans exceed linear memory");
         };
-        if !steps::take_many(context, copy_steps(types, arguments), site) {
+        if !steps::take_many(context, layout.steps, site) {
             operands.rollback();
             return 1;
         }
@@ -831,7 +784,7 @@ unsafe fn call(
             },
         };
         operands.instance = live.id;
-        let area = match lend(context, &mut live, module, types, arguments, total, site) {
+        let area = match lend(context, &mut live, module, types, arguments, layout, site) {
             Ok(Ok(area)) => area,
             Ok(Err(text)) => {
                 operands.rollback();
@@ -904,7 +857,7 @@ pub static hirsel_core_contained_ops: Operations = Operations { release, end_tas
 /// remain live and pinned through the call. The result word is an
 /// exclusive destination, written only on success.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_contained_call(
+pub unsafe extern "C" fn hirsel_core_contained_call_v2(
     context: *mut Context,
     descriptor: *const Call,
     arguments: *mut Argument,

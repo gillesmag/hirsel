@@ -528,12 +528,38 @@ fn fuel(f: Foreign[laws.Box], out: Stdout) waits {
     say(out, "FW29 after")
 }
 
+fn typed_loans(f: Foreign[laws.Box], out: Stdout) waits {
+    let prefix = zeros(3)
+    let mut src: List[u32] = list.with_capacity(5)
+    for n in[11u32, 10001u32, 20002u32, 30003u32, 99u32] {
+        list.push(mut src, n)
+    }
+    let mut dst: List[u32] = list.with_capacity(8)
+    list.fill(mut dst, 3, 1000000)
+    let empty: List[u64] = list.new()
+    number(out, "typed view", native.typed_words(f, prefix, list.slice(src, 1, 4), mut dst, empty))
+    assert(src[1] == 10001)
+    assert(list.len(dst) == 3)
+    assert(dst[0] == 1010001 && dst[1] == 1020002 && dst[2] == 1030003)
+    let mut narrow: List[f32] = list.with_capacity(2)
+    let mut wide: List[f64] = list.with_capacity(2)
+    list.fill(mut narrow, 2, 1.0)
+    list.fill(mut wide, 2, 1.0)
+    native.write_float_loans(f, mut narrow, mut wide)
+    assert(native.read_float_loans(f, narrow, wide, 0) == 0x7fc00000)
+    assert(native.read_float_loans(f, narrow, wide, 1) == 0x80000000)
+    assert(native.read_float_loans(f, narrow, wide, 2) == 0x7ff8000000000000)
+    assert(native.read_float_loans(f, narrow, wide, 3) == 0x4022000000000000)
+}
+
 pub fn main(f: Foreign[laws.Box], tasks: Tasks, argv: Args, out: Stdout) -> Result[(), Exit] waits {
     let Some(mode) = args.get(argv, 0) else {
         return Error(Exit(status: 3))
     }
     if mode == "loans" {
         loans(f, tasks, out)
+    } else if mode == "typed_loans" {
+        typed_loans(f, out)
     } else if mode == "area" {
         area(f, out)
     } else if mode == "stack" {

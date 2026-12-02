@@ -21,7 +21,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
     );
     let execution = ContainedExecution::new(&law);
     let trap = |x: &str| format!("contained trap: {x}");
-    let expected: [(&str, Vec<String>); 10] = [
+    let expected: [(&str, Vec<String>); 11] = [
         (
             "loans",
             [
@@ -40,6 +40,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
             .map(str::to_owned)
             .to_vec(),
         ),
+        ("typed_loans", vec!["typed view 60006".into()]),
         (
             "area",
             vec![
@@ -476,8 +477,7 @@ fn contained_tests_record_and_replay() {
             );
         }
         argv.extend(args.iter().map(|s| (*s).to_owned()));
-        let command =
-            hirsel_native_fixtures::process::tape_request_command(&argv, law.dir.path());
+        let command = hirsel_native_fixtures::process::tape_request_command(&argv, law.dir.path());
         hirsel_native_fixtures::process::tape_request_output(command)
     };
     let replay = ["--replay", "--expect-verdict", "Sealed"];

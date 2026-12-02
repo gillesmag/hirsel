@@ -404,8 +404,7 @@ impl Program<'_> {
                         p.site,
                         "a contained function takes no Dir",
                     )),
-                    (AbiType::List { element, .. }, Mode::View | Mode::Mut, false)
-                        if !contained || element == Scalar::U8 => {}
+                    (AbiType::List { .. }, Mode::View | Mode::Mut, false) => {}
                     (AbiType::Dir | AbiType::Scalar(_), Mode::View, false) => {}
                     _ if p.ty == ERROR => {}
                     _ => refusals.push(refusal(

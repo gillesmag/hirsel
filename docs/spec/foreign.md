@@ -968,8 +968,9 @@ loan parameters, the run first calls `<prefix>loan_area(n)` on the
 instance. `n` is the sum, over the loans, of each loan's bytes rounded up to 8, and it is at most
 `2^32 − 8`. A larger total fails the call before anything runs, with `Fail("contained loans
 exceed linear memory")`. The returned address `a` must be nonzero, a multiple of 8, and satisfy
-`a + n` ≤ the memory's current size. Otherwise the call fails with `Fail("contained loan area
-out of bounds")` and the function is never entered. The loans are laid out in parameter order
+`a + n` ≤ the memory's current size. Every loan's start address must also fit in 32 bits,
+including an empty loan at the end of the area. Otherwise the call fails with
+`Fail("contained loan area out of bounds")` and the function is never entered. The loans are laid out in parameter order
 from `a`, each at an offset that is a multiple of 8. Each loan's bytes are copied in, and the
 function is called with each loan's address and its length in elements. An empty loan gets the address of its
 own place in the layout, which is nonzero, with length 0. When the function returns normally,

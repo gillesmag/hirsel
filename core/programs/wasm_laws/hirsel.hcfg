@@ -17,7 +17,7 @@ pkg_v1.Package(
         ("native", Contained(
             symbols: "hwl_",
             file: "box.wasm",
-            sha256: "7cc2fda99816cff1b0dd5f581cf3817d2bc8b69bd9a4d284e8f5e3787ab2f496",
+            sha256: "730c36b6e293da5af47592b14110c70c172c162b409ddce34f598e5f955bf913",
         )),
     ]),
     tests: Some(Tests(

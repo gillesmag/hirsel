@@ -140,7 +140,7 @@ pub(super) fn emit(
             ),
             Route::Contained(module) => (
                 contained_call(object, index, function, &parsed, module, release, &kinds)?,
-                "hirsel_core_contained_call",
+                "hirsel_core_contained_call_v2",
             ),
         };
         calls.push(descriptor);
@@ -215,22 +215,34 @@ fn contained_kind(object: &mut ObjectModule, id: DataId, release: DataId) -> Res
     object.define_data(id, &data).map_err(error)
 }
 
-/// FFI-12's argument type for one packed argument.
-fn argument_type(argument: Argument<'_>) -> u8 {
+fn scalar_argument_type(scalar: Scalar) -> u8 {
+    match scalar {
+        Scalar::Bool | Scalar::U8 => abi::CONTAINED_ARG_U8,
+        Scalar::U16 => abi::CONTAINED_ARG_U16,
+        Scalar::Char | Scalar::U32 => abi::CONTAINED_ARG_U32,
+        Scalar::I8 => abi::CONTAINED_ARG_I8,
+        Scalar::I16 => abi::CONTAINED_ARG_I16,
+        Scalar::I32 => abi::CONTAINED_ARG_I32,
+        Scalar::I64 | Scalar::U64 => abi::CONTAINED_ARG_I64,
+        Scalar::F32 => abi::CONTAINED_ARG_F32,
+        Scalar::F64 => abi::CONTAINED_ARG_F64,
+    }
+}
+
+/// FFI-12's packed argument type, with the element's scalar tag for a loan.
+fn argument_type(argument: Argument<'_>) -> [u8; 2] {
     match argument {
-        Argument::Scalar(Scalar::Bool | Scalar::U8) => abi::CONTAINED_ARG_U8,
-        Argument::Scalar(Scalar::U16) => abi::CONTAINED_ARG_U16,
-        Argument::Scalar(Scalar::Char | Scalar::U32) => abi::CONTAINED_ARG_U32,
-        Argument::Scalar(Scalar::I8) => abi::CONTAINED_ARG_I8,
-        Argument::Scalar(Scalar::I16) => abi::CONTAINED_ARG_I16,
-        Argument::Scalar(Scalar::I32) => abi::CONTAINED_ARG_I32,
-        Argument::Scalar(Scalar::I64 | Scalar::U64) => abi::CONTAINED_ARG_I64,
-        Argument::Scalar(Scalar::F32) => abi::CONTAINED_ARG_F32,
-        Argument::Scalar(Scalar::F64) => abi::CONTAINED_ARG_F64,
-        Argument::List { mutable: false, .. } => abi::CONTAINED_ARG_VIEW,
-        Argument::List { mutable: true, .. } => abi::CONTAINED_ARG_MUT,
-        Argument::Handle { .. } => abi::CONTAINED_ARG_HANDLE,
-        Argument::Dir => unreachable!("refused before"),
+        Argument::Scalar(scalar) => [scalar_argument_type(scalar), 0],
+        Argument::List { element, mutable } => [
+            if mutable {
+                abi::CONTAINED_ARG_MUT
+            } else {
+                abi::CONTAINED_ARG_VIEW
+            },
+            scalar_argument_type(element),
+        ],
+        Argument::Handle { .. } => [abi::CONTAINED_ARG_HANDLE, 0],
+        Argument::Dir => unreachable!("a contained header admits no Dir"),
     }
 }
 
@@ -246,7 +258,7 @@ fn contained_call(
 ) -> Result<DataId> {
     let count = parsed.arguments().count();
     let params = parameters(object, index, parsed, kinds)?;
-    let types: Vec<u8> = parsed.arguments().map(argument_type).collect();
+    let types: Vec<u8> = parsed.arguments().flat_map(argument_type).collect();
     let types = data::bytes(
         object,
         None,

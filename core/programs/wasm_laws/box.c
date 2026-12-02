@@ -65,6 +65,50 @@ uint64_t hwl_sum(const uint8_t *b_ptr, uint32_t b_len) {
     return sum;
 }
 
+uint64_t hwl_typed_words(const uint8_t *prefix_ptr, uint32_t prefix_len,
+                         const uint32_t *src_ptr, uint32_t src_len,
+                         uint32_t *dst_ptr, uint32_t dst_len,
+                         const uint64_t *empty_ptr, uint32_t empty_len) {
+    bump();
+    uintptr_t base = (uintptr_t)prefix_ptr;
+    if (prefix_len != 3 || src_len != 3 || dst_len != 3 || empty_len != 0 ||
+        base == 0 || base % 8 != 0 || (uintptr_t)src_ptr != base + 8 ||
+        (uintptr_t)dst_ptr != base + 24 || (uintptr_t)empty_ptr != base + 40) {
+        return UINT64_MAX;
+    }
+    for (uint32_t i = 0; i < dst_len; i++) dst_ptr[i] += src_ptr[i];
+    uint64_t sum = src_ptr[0] + src_ptr[1] + src_ptr[2] + prefix_ptr[2];
+    uint32_t zero = 0;
+    __builtin_memcpy((uint8_t *)src_ptr, &zero, sizeof zero);
+    return sum;
+}
+
+void hwl_write_float_loans(float *narrow_ptr, uint32_t narrow_len,
+                           double *wide_ptr, uint32_t wide_len) {
+    bump();
+    if (narrow_len != 2 || wide_len != 2) __builtin_trap();
+    uint32_t narrow = 0xffa00001u;
+    uint64_t wide = 0x7ff8dead00000001ull;
+    __builtin_memcpy(narrow_ptr, &narrow, sizeof narrow);
+    __builtin_memcpy(wide_ptr, &wide, sizeof wide);
+    narrow_ptr[1] = -0.0f;
+    wide_ptr[1] = 9.0;
+}
+
+uint64_t hwl_read_float_loans(const float *narrow_ptr, uint32_t narrow_len,
+                              const double *wide_ptr, uint32_t wide_len, uint32_t pick) {
+    bump();
+    if (narrow_len != 2 || wide_len != 2) __builtin_trap();
+    if (pick < 2) {
+        uint32_t bits;
+        __builtin_memcpy(&bits, narrow_ptr + pick, sizeof bits);
+        return bits;
+    }
+    uint64_t bits;
+    __builtin_memcpy(&bits, wide_ptr + (pick - 2), sizeof bits);
+    return bits;
+}
+
 uint64_t hwl_fill_trap(uint8_t *b_ptr, uint32_t b_len) {
     bump();
     for (uint32_t i = 0; i < b_len; i++) ((volatile uint8_t *)b_ptr)[i] = 0xAB;
