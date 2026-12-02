@@ -392,7 +392,7 @@ pub fn twice(n: u64) -> u64 {
         }
     }
     if let Some(starter) = &place {
-        std::fs::create_dir_all(directory.join("web"))?;
+        std::fs::create_dir_all(directory.join("web/dist"))?;
         starter.write_key(directory)?;
     }
     for (name, source) in required {
