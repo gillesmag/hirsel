@@ -397,10 +397,7 @@ pub(in crate::tape) fn due(
         let own = super::stream(live);
         let is_refund = matches!(
             live.replayer.as_mut().unwrap().peek(),
-            Ok(Frame::Take { body, .. }) if matches!(
-                body.arrival(),
-                Arrival::Refund(_) | Arrival::SharedReady(_) | Arrival::SharedTaken(..)
-            )
+            Ok(Frame::Take { body, .. }) if body.arrival().own_site()
         );
         // Refund takes are consumed at mailbox drains (`refund_due`) and a
         // shared receive's at its own sites (`shared`), not unit pumps.
@@ -578,7 +575,10 @@ pub(in crate::tape) fn due(
                 };
                 return Some(Due::Settlement { id, outcome });
             }
-            Arrival::Refund(_) | Arrival::SharedReady(_) | Arrival::SharedTaken(..) => {
+            Arrival::Refund(_)
+            | Arrival::SharedReady(_)
+            | Arrival::SharedTaken(..)
+            | Arrival::SharedSent(..) => {
                 unreachable!("handled at their own sites")
             }
         };

@@ -84,6 +84,11 @@ impl HostOp {
                     | HostOp::SharedAdd
                     | HostOp::SharedRemove
                     | HostOp::SharedTake
+                    | HostOp::SharedAddWriter
+                    | HostOp::SharedRemoveWriter
+                    | HostOp::SharedSend
+                    | HostOp::SharedCommit
+                    | HostOp::SharedWritable
                     | HostOp::PlacesNarrow
                     | HostOp::SeedRead
             )

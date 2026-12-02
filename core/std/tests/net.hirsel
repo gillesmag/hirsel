@@ -297,6 +297,257 @@ fn shared_receive_takes_each_socket_in_order(n: Net, _clock: Clock, _tasks: Task
     }
 }
 
+fn follows_pattern(piece: Bytes, at: u64) -> bool {
+    let mut i = 0u64
+    while i < list.len(piece) {
+        let want: u8 = int.truncate((at + i) % 65536 % 251)
+        if piece[i] != want {
+            return false
+        }
+        i = i + 1
+    }
+    true
+}
+
+// NET-20: a lent write half reports the prefix it committed, and a blocked send is
+// owed one wake that a full note channel delays and never drops. Oracle: the peer
+// reads exactly the committed count of a position-derived pattern, in order.
+// expect: run shared_send_wake_outlives_a_full_note_channel(network) = true
+fn shared_send_wake_outlives_a_full_note_channel(n: Net, clock: Clock, _tasks: Tasks) ->
+    bool waits {
+    let (listening, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let mut listener = take listening
+    let (notes, noted): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let mut shared = result.unwrap(host.shared_receive(notes, 7))
+    let quiet = result.unwrap(host.connect(n, addr, Never))
+    let (_, lent) = net.split(result.unwrap(net.accept_from(mut listener, result.unwrap(
+        net.local_addr(quiet)), Never)))
+    result.unwrap(host.shared_add_writer(mut shared, take lent, 2))
+    let mut chunk: Bytes = list.with_capacity(65536)
+    let mut i = 0u64
+    while i < 65536 {
+        list.push(mut chunk, int.truncate(i % 251))
+        i = i + 1
+    }
+    let mut committed = 0u64
+    let mut blocked = false
+    while !blocked {
+        match host.shared_send(mut shared, 2, list.slice(chunk, committed % 65536, 65536), chunk) {
+            Ok(0) => return false,
+            Ok(count) => {
+                committed = committed + count
+            },
+            Error(TimedOut) => {
+                blocked = true
+            },
+            Error(_) => return false,
+        }
+    }
+    match host.shared_writable(mut shared) {
+        Error(TimedOut) => {},
+        _ => return false,
+    }
+    // The holder's queue is full of its other work when the room appears.
+    match channel.try_send(notes, 9) {
+        Ok(()) => {},
+        Error(_) => return false,
+    }
+    let (read, _) = net.split(take quiet)
+    let mut r = take read
+    let mut read_so_far = 0u64
+    while read_so_far < committed {
+        let mut piece: Bytes = list.with_capacity(65536)
+        let count = result.unwrap(host.recv_bounded(mut r, mut piece, 65536, Never))
+        if count == 0 || !follows_pattern(piece, read_so_far) {
+            return false
+        }
+        read_so_far = read_so_far + count
+    }
+    host.sleep_until(clock, host.mono_ns(clock) + 50000000u64)
+    match channel.receive(noted) {
+        Ok(9) => {},
+        _ => return false,
+    }
+    match channel.receive_until(noted, At(clock, host.mono_ns(clock) + 5000000000u64)) {
+        Ok(7) => {},
+        _ => return false,
+    }
+    match (host.shared_writable(mut shared), host.shared_writable(mut shared)) {
+        (Ok((2, 0)), Error(TimedOut)) => {},
+        _ => return false,
+    }
+    match host.shared_send(mut shared, 2, list.slice(chunk, committed % 65536, 65536), b"") {
+        Ok(0) => return false,
+        Ok(count) => {
+            committed = committed + count
+        },
+        Error(_) => return false,
+    }
+    result.unwrap(host.shared_remove_writer(mut shared, 2))
+    let mut ended = false
+    while !ended {
+        let mut piece: Bytes = list.with_capacity(65536)
+        let count = result.unwrap(host.recv_bounded(mut r, mut piece, 65536, Never))
+        if !follows_pattern(piece, read_so_far) {
+            return false
+        }
+        read_so_far = read_so_far + count
+        ended = count == 0
+    }
+    read_so_far == committed
+}
+
+type PatternReader: send {
+    n: Net,
+    address: Addr,
+    roots: Bytes,
+    c: Clock,
+    go: Receiver[()]
+}
+
+// Reads the TLS stream to its close_notify once released. Returns the byte count, or
+// u64 max when a byte is out of place.
+fn pattern_reader(take job: PatternReader) -> u64 waits {
+    let PatternReader(n, address, roots: take roots, c, go: take go) = take job
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 20000))
+    let socket = result.unwrap(host.connect(n, address, until))
+    let none: List[String] = list.new()
+    let (take input, take output, _) = result.unwrap(tls.connect(n, take socket, "ws.test", Roots(
+        take roots), none, until))
+    let mut reader = take input
+    let _held = take output
+    result.unwrap(channel.receive(go))
+    let mut read_so_far = 0u64
+    loop {
+        let mut piece: Bytes = list.with_capacity(65536)
+        let count = result.unwrap(host.recv_bounded(mut reader, mut piece, 65536, until))
+        if count == 0 {
+            return read_so_far
+        }
+        if !follows_pattern(piece, read_so_far) {
+            return 0xffffffffffffffff
+        }
+        read_so_far = read_so_far + count
+    }
+}
+
+// The next wake of the lent half `key`, waiting for the note when none is due.
+fn shared_wake(mut shared: SharedReceive, noted: Receiver[u64], key: u64, c: Clock) -> bool waits {
+    loop {
+        match host.shared_writable(mut shared) {
+            Ok((woke, 0)) => return woke == key,
+            Error(TimedOut) => {
+                let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 20000))
+                match channel.receive_until(noted, until) {
+                    Ok(7) => {},
+                    _ => return false,
+                }
+            },
+            _ => return false,
+        }
+    }
+}
+
+// NET-20, TLS-2: a TLS write half lent to a shared receive commits each plaintext byte
+// once, across waits, through shared_send's prefixes and shared_commit's all-or-wait.
+// Oracle: the peer reads exactly the holder's cursor of a position-derived pattern. The
+// CA is websocket_over_tls's, drawn from the same seeded Random, so the loopback Tls rule
+// pins the same PEM (std_native.py LIVE_TLS_CASES).
+// expect: run shared_tls_send_commits_each_byte_once(network) = true
+fn shared_tls_send_commits_each_byte_once(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let v = provide.random(6455)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
+    let issuer = x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("wss law CA"))
+    let mut ca: Bytes = list.new()
+    result.unwrap(x509_build.ca_p256(mut ca, issuer, v, 1, option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000))))
+    let mut roots: Bytes = list.new()
+    result.unwrap(pem.write(mut roots, Certificate, ca, 65536))
+    let mut public: Bytes = list.with_capacity(65)
+    let key = result.unwrap(secret.sign_key(P256, v, "tls_serve sign(p256)", mut public))
+    let mut sans: List[x509_build.San] = list.new()
+    list.push(mut sans, Dns(string.from("ws.test")))
+    let mut leaf: Bytes = list.new()
+    result.unwrap(x509_build.leaf_p256(mut leaf, issuer, v, public, 2, string.from("ws.test"), sans,
+        option.unwrap(time.from_unix_ms(0)), option.unwrap(time.from_unix_ms(4102444800000))))
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take leaf)
+    let (take listener, address) = result.unwrap(host.listen(n, net.localhost(0), 1))
+    let mut listening = take listener
+    let (release, go): (Sender[()], Receiver[()]) = channel.new(1)
+    let peer = task.spawn(tasks, bytes 1048576, PatternReader(n, address, roots: take roots, c,
+        go: take go), pattern_reader)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 20000))
+    let (socket, _) = result.unwrap(host.accept(mut listening, Never))
+    let hello = result.unwrap(tls.hello(take socket, Never))
+    let none: List[String] = list.new()
+    let (take _r, take w, _) = result.unwrap(tls.accept(take hello, chain, key, none, until))
+    let (notes, noted): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let mut shared = result.unwrap(host.shared_receive(notes, 7))
+    result.unwrap(host.shared_add_writer(mut shared, take w, 4))
+    let mut chunk: Bytes = list.with_capacity(65536)
+    let mut i = 0u64
+    while i < 65536 {
+        list.push(mut chunk, int.truncate(i % 251))
+        i = i + 1
+    }
+    let mut cursor = 0u64
+    let mut turn = 0u64
+    // The peer reads nothing until the first wait, and 4 MiB follow it.
+    let mut end = 0xffffffffffffffffu64
+    while cursor < end {
+        let at = cursor % 65536
+        turn = turn + 1
+        let wanted = if turn % 2 == 0 {
+            let to = if at + 1000 < 65536 {
+                at + 1000
+            } else {
+                65536
+            }
+            match host.shared_commit(mut shared, 4, list.slice(chunk, at, to), b"") {
+                Ok(()) => Ok(to - at),
+                Error(e) => Error(e),
+            }
+        } else {
+            match host.shared_send(mut shared, 4, list.slice(chunk, at, 65536), chunk) {
+                Ok(0) => return false,
+                other => other,
+            }
+        }
+        match wanted {
+            Ok(count) => {
+                cursor = cursor + count
+            },
+            Error(TimedOut) => {
+                if end == 0xffffffffffffffff {
+                    end = cursor + 4194304
+                    result.unwrap(channel.send(release, ()))
+                }
+                if !shared_wake(mut shared, noted, 4, c) {
+                    return false
+                }
+            },
+            Error(_) => return false,
+        }
+    }
+    // An empty send is Ok(0) only once every committed record has left the slot.
+    loop {
+        match host.shared_send(mut shared, 4, b"", b"") {
+            Ok(0) => break,
+            Error(TimedOut) => {
+                if !shared_wake(mut shared, noted, 4, c) {
+                    return false
+                }
+            },
+            _ => return false,
+        }
+    }
+    result.unwrap(host.shared_remove_writer(mut shared, 4))
+    result.unwrap(task.join(take peer)) == cursor
+}
+
 // expect: run udp_gro_first_truncates(network) = true
 fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let target = Addr(ip: V4(192, 0, 2, 7), port: 443)

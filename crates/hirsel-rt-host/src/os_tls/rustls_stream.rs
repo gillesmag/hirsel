@@ -194,6 +194,52 @@ impl RustlsStream {
     }
 }
 
+impl crate::net::Commit for RustlsStream {
+    fn commit(&mut self, fd: i32, prefix: &[u8], tail: &[u8]) -> Option<Outcome> {
+        if let Some(error) = self.write_error {
+            return Some(error);
+        }
+        // The slot holds one record, sealed only once it is empty.
+        let len = prefix.len() + tail.len();
+        if len > RECORD {
+            return Some(os_net::oversize(RECORD as u32));
+        }
+        let mut socket = SocketIo(fd);
+        let mut committed = 0;
+        let result = (|| {
+            if !self.tx.flush(&mut socket).map_err(transport)? {
+                return Ok(false);
+            }
+            if len != 0 {
+                let joined;
+                let record = match (prefix, tail) {
+                    (bytes, []) | ([], bytes) => bytes,
+                    _ => {
+                        joined = [prefix, tail].concat();
+                        &joined
+                    }
+                };
+                self.encode(Some(record))?;
+                committed = len;
+                self.tx.flush(&mut socket).map_err(transport)?;
+            }
+            Ok(true)
+        })();
+        match result {
+            Ok(false) => None,
+            Ok(true) => Some(count(committed)),
+            Err(error) => {
+                self.write_error = Some(error);
+                Some(if committed == 0 {
+                    error
+                } else {
+                    count(committed)
+                })
+            }
+        }
+    }
+}
+
 impl SecureStream for RustlsStream {
     fn receive(&mut self, fd: i32, plaintext: &mut [u8]) -> Option<Outcome> {
         if plaintext.is_empty() {

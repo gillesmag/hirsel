@@ -14,14 +14,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             HostOp::SharedReceive
             | HostOp::SharedAdd
             | HostOp::SharedRemove
-            | HostOp::SharedTake => self.runtime_shared(op, vals, result, n),
+            | HostOp::SharedTake
+            | HostOp::SharedAddWriter
+            | HostOp::SharedRemoveWriter
+            | HostOp::SharedSend
+            | HostOp::SharedCommit
+            | HostOp::SharedWritable => self.runtime_shared(op, vals, result, n),
             HostOp::NetClass => self.runtime_net_class(f, vals, result, n),
             HostOp::NetDenials => self.runtime_net_denials(vals, result, n),
             _ => return None,
         })
     }
 
-    /// NET-20: the shared receive's four non-waiting operations.
+    /// NET-20: the shared receive's non-waiting operations.
     fn runtime_shared(
         &mut self,
         op: HostOp,
@@ -33,7 +38,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let operands = match op {
             // The sender is borrowed; the run time keeps its own.
             HostOp::SharedReceive => vec![self.runtime_handle(vals[0]?, n), vals[1]?],
-            HostOp::SharedAdd => {
+            HostOp::SharedAdd | HostOp::SharedAddWriter => {
                 let operands = vec![
                     self.runtime_key(vals[0]?, n),
                     self.runtime_key(vals[1]?, n),
@@ -43,9 +48,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.consume(vals[1], n);
                 operands
             }
-            HostOp::SharedRemove | HostOp::SharedTake => {
+            HostOp::SharedRemove | HostOp::SharedRemoveWriter | HostOp::SharedTake => {
                 vec![self.runtime_key(vals[0]?, n), vals[1]?]
             }
+            // The bytes are borrowed for the call: the run time keeps none.
+            HostOp::SharedSend | HostOp::SharedCommit => {
+                vec![self.runtime_key(vals[0]?, n), vals[1]?, vals[2]?, vals[3]?]
+            }
+            HostOp::SharedWritable => vec![self.runtime_key(vals[0]?, n)],
             _ => unreachable!(),
         };
         let args = operands.into_iter().map(Arg::Value).collect::<Vec<_>>();
@@ -63,8 +73,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     return;
                 };
                 match op {
-                    HostOp::SharedReceive => cx.runtime_store(payload, &[], u, value, n),
-                    HostOp::SharedTake => {
+                    HostOp::SharedReceive | HostOp::SharedSend => {
+                        cx.runtime_store(payload, &[], u, value, n);
+                    }
+                    HostOp::SharedTake | HostOp::SharedWritable => {
                         cx.runtime_store(payload, &[Step::Field(0)], u, value, n);
                         cx.runtime_store(payload, &[Step::Field(1)], u, written, n);
                     }

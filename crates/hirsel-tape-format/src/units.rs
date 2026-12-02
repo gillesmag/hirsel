@@ -45,6 +45,32 @@ pub enum Arrival<'a> {
     /// NET-20: one take from the shared receive of that ordinal: the
     /// socket's name there and what was taken. Taken in the operation.
     SharedTaken(u64, u64, Taken<'a>),
+    /// NET-20: one answer on a write half lent to the shared receive of that
+    /// ordinal: the half's name there and what it got. Taken in the operation.
+    SharedSent(u64, u64, Sent),
+}
+
+impl Arrival<'_> {
+    /// Whether a replay takes this arrival at the site that asks for it, not
+    /// at a unit's general take.
+    pub fn own_site(&self) -> bool {
+        matches!(
+            self,
+            Self::Refund(_) | Self::SharedReady(_) | Self::SharedTaken(..) | Self::SharedSent(..)
+        )
+    }
+}
+
+/// What a lent write half answered. A send that would block is not written:
+/// it took nothing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Sent {
+    /// A send or commit took this many of the offered bytes.
+    Committed(u64),
+    /// A send or commit failed with this errno and took nothing.
+    Failed(u32),
+    /// The half's wake was taken, with the bytes a pending send committed.
+    Woke(u64),
 }
 
 /// What one take from a shared receive got.
@@ -594,6 +620,16 @@ fn read_arrival<'a>(c: &mut Cursor<'a>) -> Result<Arrival<'a>, Corrupt> {
                 _ => return Err(Corrupt),
             },
         ),
+        11 => Arrival::SharedSent(
+            c.varint()?,
+            c.varint()?,
+            match c.u8()? {
+                0 => Sent::Committed(c.varint()?),
+                1 => Sent::Failed(c.u32()?),
+                2 => Sent::Woke(c.varint()?),
+                _ => return Err(Corrupt),
+            },
+        ),
         _ => return Err(Corrupt),
     })
 }
@@ -687,6 +723,25 @@ impl TakeBody {
                     Taken::Failed(errno) => {
                         out.push(2);
                         out.extend_from_slice(&errno.to_le_bytes());
+                    }
+                }
+            }
+            Arrival::SharedSent(set, key, sent) => {
+                out.push(11);
+                put_varint(&mut out, *set);
+                put_varint(&mut out, *key);
+                match sent {
+                    Sent::Committed(n) => {
+                        out.push(0);
+                        put_varint(&mut out, *n);
+                    }
+                    Sent::Failed(errno) => {
+                        out.push(1);
+                        out.extend_from_slice(&errno.to_le_bytes());
+                    }
+                    Sent::Woke(n) => {
+                        out.push(2);
+                        put_varint(&mut out, *n);
                     }
                 }
             }

@@ -101,6 +101,18 @@ pub fn shared_remove(mut s: SharedReceive, key: u64) -> Result[(), NetError]
 
 pub fn shared_take(mut s: SharedReceive, mut buf: Bytes) -> Result[(u64, u64), NetError]
 
+pub fn shared_add_writer(mut s: SharedReceive, take w: WriteHalf, key: u64) -> Result[(), NetError]
+
+pub fn shared_remove_writer(mut s: SharedReceive, key: u64) -> Result[(), NetError]
+
+pub fn shared_send(mut s: SharedReceive, key: u64, prefix: Bytes, tail: Bytes) -> Result[u64,
+    NetError]
+
+pub fn shared_commit(mut s: SharedReceive, key: u64, prefix: Bytes, tail: Bytes) -> Result[(),
+    NetError]
+
+pub fn shared_writable(mut s: SharedReceive) -> Result[(u64, u64), NetError]
+
 pub fn connect_unix(n: Net, root: String, path: String, until: Until) -> Result[Socket,
     NetError] waits {
     if target.os == (Ios : target.Os) {

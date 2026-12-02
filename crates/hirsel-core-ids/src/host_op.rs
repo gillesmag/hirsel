@@ -200,6 +200,13 @@ host_ops! {
     /// PACK-3 `evaluate`: run a guest's export on the hook executor.
     COMPILER_EVALUATE = 198,
     UDP_TRY_RECV = 202,
+    /// NET-20: the write halves lent to a shared receive, one send or
+    /// all-or-wait commit on one, and the next half that can go on.
+    SHARED_ADD_WRITER = 203,
+    SHARED_REMOVE_WRITER = 204,
+    SHARED_SEND = 205,
+    SHARED_COMMIT = 206,
+    SHARED_WRITABLE = 207,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

@@ -74,6 +74,11 @@ impl HostOp {
             | Self::SharedAdd
             | Self::SharedRemove
             | Self::SharedTake
+            | Self::SharedAddWriter
+            | Self::SharedRemoveWriter
+            | Self::SharedSend
+            | Self::SharedCommit
+            | Self::SharedWritable
             | Self::UnixConnect
             | Self::UnixListen
             | Self::UnixAccept

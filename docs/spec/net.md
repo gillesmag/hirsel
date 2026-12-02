@@ -1725,23 +1725,30 @@ A group's receive rate is bounded by its one intake core.
 
 ### NET-20: Shared receives
 
-A `SharedReceive` takes the bytes of many stream sockets through one holder, so that no
-task waits per socket. It is an opaque resource of `core`, neither `send` nor crossable,
-and its operations are in `host`. None of them waits.
+A `SharedReceive` takes the bytes of many stream sockets, and sends on the write halves
+lent to it, through one holder, so that no task waits per socket. It is an opaque resource
+of `core`, neither `send` nor crossable, and its operations are in `host`. None of them
+waits.
 
 ```hirsel signatures core/host
 pub fn shared_receive(tx: Sender[u64], note: u64) -> Result[SharedReceive, NetError]
 pub fn shared_add(mut s: SharedReceive, take r: ReadHalf, key: u64) -> Result[(), NetError]
 pub fn shared_remove(mut s: SharedReceive, key: u64) -> Result[(), NetError]
 pub fn shared_take(mut s: SharedReceive, mut buf: Bytes) -> Result[(u64, u64), NetError]
+pub fn shared_add_writer(mut s: SharedReceive, take w: WriteHalf, key: u64) -> Result[(), NetError]
+pub fn shared_remove_writer(mut s: SharedReceive, key: u64) -> Result[(), NetError]
+pub fn shared_send(mut s: SharedReceive, key: u64, prefix: Bytes, tail: Bytes) -> Result[u64, NetError]
+pub fn shared_commit(mut s: SharedReceive, key: u64, prefix: Bytes, tail: Bytes) -> Result[(), NetError]
+pub fn shared_writable(mut s: SharedReceive) -> Result[(u64, u64), NetError]
 ```
 
 `shared_receive` makes an empty shared receive that keeps its own sender of `tx`'s channel
 until it is dropped. `shared_add` gives it the read half `r` under the name `key`. The
-half is consumed whatever the result: on an error it is closed. A half of a TLS stream, of
-a served socket, of a process pipe or of a datagram socket, and a name the shared receive
-already holds, are refused with `Other(EINVAL)`. Bytes that reached the socket before the
-add are taken like any others.
+half is consumed whatever the result: on an error it is closed. A half of a served socket,
+of a process pipe or of a datagram socket, and a name the shared receive already holds,
+are refused with `Other(EINVAL)`. Bytes that reached the socket before the add are taken
+like any others. A TLS stream's read half gives its decrypted application bytes, and its
+failures are those of a TLS receive ([TLS-2](tls.md#tls-2-io-and-effects)).
 
 `shared_take` appends one piece to `buf` and returns `(key, n)`: `n > 0` bytes of the
 socket named `key`, at most `buf`'s spare room, or `n = 0` when that socket finished, by
@@ -1754,17 +1761,49 @@ take the result is `Error(TimedOut)`, and with no spare room in `buf` it is
 `shared_remove` closes the read half named `key` and forgets the name; bytes received on
 it and not yet taken are dropped. It returns `Ok(())` for a socket that was live or ended
 by its peer, the failure for a socket that failed, and `Error(Other(ENOENT))` for a name
-the shared receive does not hold. Dropping the `SharedReceive` closes every read half it
+the shared receive does not hold. Dropping the `SharedReceive` closes every half it
 holds and drops its sender.
 
+**Lent write halves.** `shared_add_writer` lends the write half `w` under the name `key`.
+Write names are apart from read names, so one socket's two halves may share a name. The
+half is consumed whatever the result, and the refusals are those of `shared_add`. Every
+operation on a name the shared receive has not been lent returns `Error(Other(ENOENT))`.
+
+`shared_send` attempts `prefix` then `tail` once and returns `Ok(n)`: the first `n` bytes
+of the two are committed to the stream, in order, and no later byte is. When nothing can
+be committed now it returns `Error(TimedOut)`: nothing was committed, no byte of the
+caller's buffers is kept, and the half is owed one wake. Any other error is terminal for
+the half. On a TLS stream a committed byte is sealed into the session's ciphertext slot
+and is never sealed again ([TLS-2](tls.md#tls-2-io-and-effects)); the shared receive
+moves committed ciphertext to the socket at the half's later writable edges without
+waking the holder. A send of two empty buffers commits nothing: it returns `Ok(0)` when
+no committed ciphertext is left to move and `Error(TimedOut)`, with a wake owed, until
+then.
+
+`shared_commit` is the guarded all-or-wait form for a TLS stream. It returns `Ok(())`
+when all of `prefix` and `tail` were sealed, `Error(TimedOut)` with nothing sealed and a
+wake owed when they do not fit the slot now, and `Error(Oversize(max))` when they could
+never fit an empty slot, where `max` is the most that could. On a plain half it returns
+`Error(Other(EINVAL))`.
+
+`shared_writable` returns `(key, n)` for the next owed wake, in the order the wakes came
+due: the half named `key` can make progress again. `n` is `0` for a socket. Readiness is
+checked at the moment a send blocks, so room that appeared during the attempt is a wake.
+A half is owed at most one wake however many attempts blocked, and none after its
+removal. With no wake due the result is `Error(TimedOut)`.
+
+`shared_remove_writer` forgets the name and closes the write half, as dropping it would:
+an owed wake is discarded, and a half later lent under the same name starts with none.
+
 **The note.** The holder learns that there is something to take from the channel: the
-scheduler sends `note` on it between tasks when a take would return a piece
-([CONC-10](tasks.md#conc-10-event-order)). After one publication it sends no more until a
-take has returned `Error(TimedOut)`, so a holder that takes until then misses nothing and
-is never noted twice for the same pieces. A full channel delays the note to a later
-scheduler turn; it is never dropped. A shared receive that still holds an unfinished
-socket and whose channel has a receiver is an outside wait: the run is not deadlocked
-while its holder waits for the note.
+scheduler sends `note` on it between tasks when a take would return a piece or
+`shared_writable` a wake ([CONC-10](tasks.md#conc-10-event-order)). After one publication
+it sends no more until a take or `shared_writable` has returned `Error(TimedOut)`, so a
+holder that drains both until then misses nothing and is never noted twice for the same
+pieces or wakes. A full channel delays the note to a later scheduler turn; it is never
+dropped. A shared receive that still holds an unfinished socket or a lent half that is
+owed a wake, and whose channel has a receiver, is an outside wait: the run is not
+deadlocked while its holder waits for the note.
 
 **Datapaths.** On io_uring each socket has one multishot receive over the ring's provided
 buffers. The kernel picks a buffer only when bytes arrive, so an idle socket holds none,
@@ -1786,10 +1825,12 @@ refusal. In-process dials feed the same decoder through their own reader, and so
 sockets of a provided Net, which no shared receive takes.
 [Runner session and credit rules](../../core/programs/runner/RUNNER-SPEC.md#3-sessions-principals-and-frames)
 
-**Recording.** The publication of the note and each take that returned a piece are inputs
-([shared wake and shared take](../recording.md)). A replay adds no socket to a poller and
-reads none: it publishes each note where the recording did and returns each recorded
-piece.
+**Recording.** The publication of the note, each take that returned a piece, each send or
+commit that returned a committed count or a terminal error, and each wake
+`shared_writable` returned are inputs
+([shared wake, shared take and shared send](../recording.md)). A replay adds no socket to
+a poller and reads and writes none: it publishes each note where the recording did and
+returns each recorded piece, count, error and wake.
 
 ### Shared receive laws
 

@@ -5,7 +5,7 @@
 use super::super::super::*;
 use super::super::{Group, point, recording};
 use super::{replaying, take_at};
-use format::{Arrival, TakeBody, Taken};
+use format::{Arrival, Sent, TakeBody, Taken};
 use hirsel_rt_host::recording::Piece;
 
 /// The scheduler published the wake of the shared receive `set`.
@@ -113,6 +113,47 @@ pub(crate) fn taken_due(group: Group, set: u64) -> Option<(u64, Piece, Frame)> {
             Taken::Failed(errno) => Piece::Failed(errno),
         };
         Some((key, piece, frame))
+    })
+    .flatten()
+}
+
+/// A lent write half `key` of the shared receive `set` answered `sent`.
+#[unsafe(export_name = "hirsel_rt_recording_shared_sent")]
+pub(crate) fn sent(group: Option<Group>, set: u64, key: u64, sent: Sent) {
+    recording(group, |live| {
+        live.take(
+            point(false),
+            TakeBody::encode(&Arrival::SharedSent(set, key, sent)),
+        );
+    });
+}
+
+/// The answer due at this in-operation take point, if the stream's next
+/// frame is one `wanted` of `set`: the half's name and what it got. None is a
+/// send that would block or a wake that was not there, which the recording
+/// did not write.
+#[unsafe(export_name = "hirsel_rt_recording_shared_sent_due")]
+pub(crate) fn sent_due(
+    group: Group,
+    set: u64,
+    wanted: fn(u64, Sent) -> bool,
+) -> Option<(u64, Sent, Frame)> {
+    if !group.due_before_turn() {
+        return None;
+    }
+    replaying(Some(group), |live| {
+        let frame = due(
+            live,
+            false,
+            |a| matches!(a, Arrival::SharedSent(of, key, sent) if *of == set && wanted(*key, *sent)),
+        )?;
+        let Frame::Take { body, .. } = &frame else {
+            unreachable!()
+        };
+        let Arrival::SharedSent(_, key, sent) = body.arrival() else {
+            unreachable!()
+        };
+        Some((key, sent, frame))
     })
     .flatten()
 }

@@ -218,3 +218,121 @@ fn a_removed_socket_returns_its_buffers() {
     }
     assert_eq!(sockets.shared_buffers_out(), 0);
 }
+
+fn drain(peer: &mut TcpStream, into: &mut Vec<u8>) {
+    use std::io::Read;
+    let mut buffer = [0; 65536];
+    loop {
+        match peer.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => into.extend(&buffer[..n]),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+            Err(e) => panic!("the peer's read failed: {e}"),
+        }
+    }
+}
+
+/// A lent write half never waits. The socket takes a prefix of a pair and
+/// then nothing; the blocked half is named once when its peer has read,
+/// however many edges that made; room that was there before the interest is a
+/// wake too; the peer receives exactly the committed prefixes, in order; and
+/// a wake left queued by a returned half does not name the next socket in
+/// its slot.
+fn a_lent_half_reports_its_progress_and_one_wake(mut sockets: Sockets) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let set = sockets.shared_open();
+    let (socket, mut peer) = pair();
+    peer.set_nonblocking(true).unwrap();
+    let key = sockets.insert(socket.into()).unwrap();
+    let (read, write) = sockets.split(key);
+    sockets.shared_lend(set, write, 5).unwrap();
+    let sent = pattern(32 << 20, 9);
+    let mut received = Vec::new();
+
+    let SharedSent::Committed(mut cursor) =
+        sockets.shared_send(write, &sent[..1000], &sent[1000..])
+    else {
+        panic!("an empty socket took nothing");
+    };
+    assert!(
+        1000 < cursor && cursor < sent.len(),
+        "the pair's first write committed {cursor}"
+    );
+    loop {
+        match sockets.shared_send(write, &sent[cursor..], &[]) {
+            SharedSent::Committed(n) => cursor += n,
+            SharedSent::Blocked => break,
+            SharedSent::Failed(errno) => panic!("errno {errno}"),
+        }
+    }
+    for _ in 0..5 {
+        turn(&mut sockets);
+    }
+    assert_eq!(sockets.shared_writable(set), None, "a full socket woke");
+
+    while received.len() < cursor {
+        assert!(std::time::Instant::now() < deadline);
+        drain(&mut peer, &mut received);
+        turn(&mut sockets);
+    }
+    for _ in 0..5 {
+        turn(&mut sockets);
+    }
+    assert_eq!(sockets.shared_writable(set), Some(5));
+    assert_eq!(sockets.shared_writable(set), None, "one block, two wakes");
+    assert!(
+        received == sent[..cursor],
+        "the prefix is not what was sent"
+    );
+
+    // The socket has room and its edge is spent: only asking it finds that.
+    sockets.shared_arm(write);
+    assert_eq!(sockets.shared_writable(set), Some(5));
+
+    while cursor < sent.len() {
+        assert!(std::time::Instant::now() < deadline);
+        match sockets.shared_send(write, &sent[cursor..], &[]) {
+            SharedSent::Committed(n) => cursor += n,
+            SharedSent::Blocked => {
+                while sockets.shared_writable(set) != Some(5) {
+                    assert!(std::time::Instant::now() < deadline);
+                    drain(&mut peer, &mut received);
+                    turn(&mut sockets);
+                }
+            }
+            SharedSent::Failed(errno) => panic!("errno {errno}"),
+        }
+    }
+    while received.len() < sent.len() {
+        assert!(std::time::Instant::now() < deadline);
+        drain(&mut peer, &mut received);
+        turn(&mut sockets);
+    }
+    assert!(received == sent, "bytes were lost, repeated or reordered");
+
+    for _ in 0..5 {
+        turn(&mut sockets);
+    }
+    sockets.shared_arm(write);
+    sockets.shared_unlend(write);
+    sockets.release(read);
+    assert_eq!(sockets.waiting, 0, "a returned half is still wanted");
+    let (socket, _peer) = pair();
+    let key = sockets.insert(socket.into()).unwrap();
+    let (_read, next) = sockets.split(key);
+    assert_eq!(next as u32, write as u32, "the slot was not reused");
+    sockets.shared_lend(set, next, 6).unwrap();
+    assert_eq!(sockets.shared_writable(set), None, "a stale wake named it");
+    assert_eq!(
+        sockets.shared_send(next, b"x", &[]),
+        SharedSent::Committed(1)
+    );
+}
+
+#[test]
+fn a_lent_half_reports_its_progress_and_one_wake_on_each_backend() {
+    a_lent_half_reports_its_progress_and_one_wake(Sockets::default());
+    let mut sockets = Sockets::default();
+    sockets.poller = Some(Poller::new_readiness().unwrap());
+    a_lent_half_reports_its_progress_and_one_wake(sockets);
+}

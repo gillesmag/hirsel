@@ -221,6 +221,11 @@ impl FunctionEmitter<'_> {
             | HostOp::SharedAdd
             | HostOp::SharedRemove
             | HostOp::SharedTake
+            | HostOp::SharedAddWriter
+            | HostOp::SharedRemoveWriter
+            | HostOp::SharedSend
+            | HostOp::SharedCommit
+            | HostOp::SharedWritable
             | HostOp::NetJoin => {
                 let symbol = if rec.is_some() {
                     op.returnable_symbol()

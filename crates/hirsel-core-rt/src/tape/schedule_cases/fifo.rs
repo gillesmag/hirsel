@@ -297,6 +297,100 @@ fn fifo_completion_keeps_its_side_of_the_silent_checkpoint() {
 struct Shared {
     live: bool,
     taken: Vec<(u64, Vec<u8>)>,
+    /// Each answer of the lent half, in order: whether it succeeded and its
+    /// committed count or woken name.
+    sent: Vec<(bool, u64)>,
+    /// What the lent half's peer read, in a live run.
+    peer: Vec<u8>,
+}
+
+/// The byte a lent half's stream carries at `at`.
+fn lent_byte(at: usize) -> u8 {
+    (at % 65536 % 251) as u8
+}
+
+/// Lend a write half as `3`, send until it blocks, take its one wake once the
+/// peer has read, then send again and remove it.
+unsafe fn lend_and_send(
+    context: *mut Context,
+    case: &mut Shared,
+    set: u64,
+    receiver: *mut Channel,
+) {
+    use hirsel_rt_host::net::*;
+    use hirsel_rt_kernel::provider::IoError;
+    use std::{io::Read, os::fd::OwnedFd, os::unix::net::UnixStream};
+    // SAFETY: as for the root.
+    unsafe {
+        // A replay has no sockets: the half is only a name.
+        let mut half = (3u64 << 2) | 2;
+        let mut peer = None;
+        if case.live {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            peer = Some(theirs);
+            let key = (*(*context).host_files.open())
+                .insert(OwnedFd::from(ours))
+                .unwrap();
+            let split = hirsel_core_net_split(context, key, 0);
+            hirsel_core_socket_drop(context, split.value);
+            half = split.written;
+        }
+        assert_eq!(
+            hirsel_core_host_shared_add_writer(context, set, half, 3, 0).error,
+            IoError::OK
+        );
+        let chunk: Vec<u8> = (0..65536).map(lent_byte).collect();
+        let part = |from: usize, to: usize| Buffer {
+            data: chunk[from..].as_ptr().cast_mut(),
+            len: to - from,
+            capacity: to - from,
+        };
+        let mut total = 0usize;
+        loop {
+            let got = hirsel_core_host_shared_send(
+                context,
+                set,
+                3,
+                &part(total % 65536, 65536),
+                &part(0, 65536),
+                0,
+            );
+            case.sent.push((got.error == IoError::OK, got.value));
+            if got.error != IoError::OK {
+                break;
+            }
+            total += got.value as usize;
+        }
+        // Nothing is owed while the peer has read nothing.
+        assert!(hirsel_core_host_shared_writable(context, set, 0).error != IoError::OK);
+        if let Some(peer) = &mut peer {
+            case.peer.resize(total, 0);
+            peer.read_exact(&mut case.peer).unwrap();
+        }
+        let mut note = 0u64;
+        assert!(hirsel_core_receive(context, receiver, (&raw mut note).cast(), 0).transferred);
+        assert_eq!(note, 7);
+        for _ in 0..2 {
+            let woke = hirsel_core_host_shared_writable(context, set, 0);
+            case.sent.push((woke.error == IoError::OK, woke.value));
+        }
+        let got = hirsel_core_host_shared_send(
+            context,
+            set,
+            3,
+            &part(total % 65536, total % 65536 + 1),
+            &part(0, 0),
+            0,
+        );
+        case.sent.push((got.error == IoError::OK, got.value));
+        assert_eq!(
+            hirsel_core_host_shared_remove_writer(context, set, 3, 0).error,
+            IoError::OK
+        );
+        if let Some(mut peer) = peer {
+            peer.read_to_end(&mut case.peer).unwrap();
+        }
+    }
 }
 
 unsafe extern "C" fn shared_root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
@@ -329,6 +423,7 @@ unsafe extern "C" fn shared_root(context: *mut Context, _: *mut u8, input: *mut 
                 IoError::OK
             );
         }
+        lend_and_send(context, case, set, queue.receiver);
         let mut ended = 0;
         for stage in 0.. {
             if ended == 2 {
@@ -369,7 +464,7 @@ unsafe extern "C" fn shared_root(context: *mut Context, _: *mut u8, input: *mut 
     }
 }
 
-fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Vec<(u64, Vec<u8>)>) {
+fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Shared) {
     let mut store = Store::default();
     if let Some(bytes) = bytes {
         store.files.insert(b"t".to_vec(), bytes.to_vec());
@@ -388,6 +483,8 @@ fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Vec<(u64, Vec<
     let mut case = Shared {
         live: bytes.is_none(),
         taken: Vec::new(),
+        sent: Vec::new(),
+        peer: Vec::new(),
     };
     let mut input = &raw mut case;
     let mut files = host_file::Files::default();
@@ -411,15 +508,29 @@ fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Vec<(u64, Vec<
         .unwrap();
     }
     let result = tape.end(&ending());
-    (store, result, case.taken)
+    (store, result, case)
 }
 
 /// NET-20: a replay holds no socket, and takes each socket's bytes and end in
-/// the recorded order.
+/// the recorded order. A lent half's committed counts and its one wake replay
+/// as recorded, and its live peer read exactly the bytes those counts cover.
 #[test]
 fn shared_receive_replays_each_socket_in_order() {
-    let (store, result, recorded) = run_shared(None);
+    let (store, result, live) = run_shared(None);
     assert_eq!(result, Ok(()));
+    let (wake, sends) = (live.sent.len() - 3, live.sent.len() - 1);
+    assert_eq!(live.sent[wake..], [(true, 3), (false, 0), (true, 1)]);
+    assert!(!live.sent[wake - 1].0, "the half blocked before its wake");
+    let committed: u64 = live.sent[..wake - 1].iter().map(|(_, n)| n).sum();
+    assert!(live.sent[..wake - 1].iter().all(|(ok, n)| *ok && *n > 0));
+    assert_eq!(live.peer.len() as u64, committed + live.sent[sends].1);
+    assert!(
+        live.peer
+            .iter()
+            .enumerate()
+            .all(|(at, b)| *b == lent_byte(at))
+    );
+    let recorded = live.taken;
     for (name, sent) in [(1, &b"b"[..]), (2, b"ac")] {
         let pieces: Vec<_> = recorded.iter().filter(|(key, _)| *key == name).collect();
         let (end, bytes) = pieces.split_last().unwrap();
@@ -435,7 +546,8 @@ fn shared_receive_replays_each_socket_in_order() {
     }
     let (_, result, replayed) = run_shared(Some(store.file()));
     assert_eq!(result, Ok(()));
-    assert_eq!(replayed, recorded);
+    assert_eq!(replayed.taken, recorded);
+    assert_eq!(replayed.sent, live.sent);
 }
 
 /// The sender waits for each receive to enter before publishing. A recorded

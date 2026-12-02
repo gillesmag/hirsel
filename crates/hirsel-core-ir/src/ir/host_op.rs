@@ -210,6 +210,11 @@ pub enum HostOp {
     SharedAdd = hirsel_core_ids::host_op::SHARED_ADD as isize,
     SharedRemove = hirsel_core_ids::host_op::SHARED_REMOVE as isize,
     SharedTake = hirsel_core_ids::host_op::SHARED_TAKE as isize,
+    SharedAddWriter = hirsel_core_ids::host_op::SHARED_ADD_WRITER as isize,
+    SharedRemoveWriter = hirsel_core_ids::host_op::SHARED_REMOVE_WRITER as isize,
+    SharedSend = hirsel_core_ids::host_op::SHARED_SEND as isize,
+    SharedCommit = hirsel_core_ids::host_op::SHARED_COMMIT as isize,
+    SharedWritable = hirsel_core_ids::host_op::SHARED_WRITABLE as isize,
     /// CAP-5: one request to the launcher's `places` service.
     PlacesCall = hirsel_core_ids::host_op::PLACES_CALL as isize,
     /// CAP-7: a narrower `Places` designation.
@@ -407,6 +412,11 @@ impl HostOp {
         HostOp::SharedAdd,
         HostOp::SharedRemove,
         HostOp::SharedTake,
+        HostOp::SharedAddWriter,
+        HostOp::SharedRemoveWriter,
+        HostOp::SharedSend,
+        HostOp::SharedCommit,
+        HostOp::SharedWritable,
         HostOp::PlacesCall,
         HostOp::PlacesNarrow,
         HostOp::SeedRead,
@@ -721,8 +731,14 @@ impl HostOp {
             | HostOp::StdoutSize
             | HostOp::StderrSize => (vec![V(u64_)], outcome),
             HostOp::ExecSignal => (vec![V(u64_), V(u8_)], outcome),
-            HostOp::CallWord | HostOp::CallSecret | HostOp::NetJoin | HostOp::SharedRemove => {
-                (vec![V(u64_), V(u64_)], outcome)
+            HostOp::CallWord
+            | HostOp::CallSecret
+            | HostOp::NetJoin
+            | HostOp::SharedRemove
+            | HostOp::SharedRemoveWriter => (vec![V(u64_), V(u64_)], outcome),
+            HostOp::SharedWritable => (vec![V(u64_)], outcome),
+            HostOp::SharedSend | HostOp::SharedCommit => {
+                (vec![V(u64_), V(u64_), V(p), V(p)], outcome)
             }
             HostOp::SharedReceive => (vec![V(p), V(u64_)], outcome),
             HostOp::CallPayload
@@ -752,7 +768,8 @@ impl HostOp {
             | HostOp::ScheduleSframeRatchet => (vec![V(u64_); 2], outcome),
             HostOp::ScheduleSframeOpener
             | HostOp::ScheduleSframeSendOverlaps
-            | HostOp::SharedAdd => (vec![V(u64_); 3], outcome),
+            | HostOp::SharedAdd
+            | HostOp::SharedAddWriter => (vec![V(u64_); 3], outcome),
             HostOp::SharedTake => (vec![V(u64_), V(p)], outcome),
             HostOp::ScheduleSframeSealer => (vec![V(u64_); 4], outcome),
             HostOp::ScheduleFinished | HostOp::ScheduleVerifyFinished => {

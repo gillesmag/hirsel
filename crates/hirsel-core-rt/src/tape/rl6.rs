@@ -1,6 +1,6 @@
 use hirsel_tape_format::{
     Arrival, Cause, CauseDetail, Corrupt, Credit, Decoder, Encoder, Frame, HelperOutcome, Index,
-    ReadError, Settlement, Stop, TakePoint, Taken, Value, block, xxh3,
+    ReadError, Sent, Settlement, Stop, TakePoint, Taken, Value, block, xxh3,
 };
 use std::convert::Infallible;
 
@@ -236,6 +236,15 @@ fn take_cases() {
             &[10, 3, 7, 2, 104, 0, 0, 0],
             Arrival::SharedTaken(3, 7, Taken::Failed(104)),
         ),
+        (
+            &[11, 3, 7, 0, 5],
+            Arrival::SharedSent(3, 7, Sent::Committed(5)),
+        ),
+        (
+            &[11, 3, 7, 1, 32, 0, 0, 0],
+            Arrival::SharedSent(3, 7, Sent::Failed(32)),
+        ),
+        (&[11, 3, 7, 2, 0], Arrival::SharedSent(3, 7, Sent::Woke(0))),
         (
             &[9, 2, 48, 0, 0, 0, 0, 0, 0, 0],
             Arrival::Refund(Credit {

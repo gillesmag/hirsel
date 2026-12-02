@@ -329,6 +329,15 @@ The halves from `tls.connect` are ordinary halves. The rules of
   above. A later send flushes committed ciphertext before processing its own input.
   Drop makes the nonblocking attempt below. The caller advances its plaintext input
   by the returned count.
+- **Guarded commit.** A write half lent to a shared receive
+  ([NET-20](net.md#net-20-shared-receives)) is sent without waiting. `host.shared_send`
+  commits a prefix as `host.send_pair` does and returns its length at once, without
+  waiting for the ciphertext to reach the socket. `host.shared_commit` commits all of its
+  input or none of it: it seals every byte into the slot's free room, or seals nothing
+  and reports that the caller must wait, or refuses an input that an empty slot could
+  not hold. A byte either call reported as committed is in exactly one record. A retry
+  after a wait starts from the caller's own cursor and reseals nothing, because a wait
+  committed nothing.
 - **Both directions.** A receive in one task and a send in another can proceed
   concurrently on the same session. The next callback able to write sends any
   required protocol response, including a key update.

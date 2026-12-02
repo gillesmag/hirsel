@@ -621,6 +621,8 @@ struct Record {
     home: usize,
     /// Its read half belongs to a shared receive.
     shared: Option<shared::Member>,
+    /// Its write half is lent to a shared receive's holder.
+    lent: Option<shared::Writer>,
 }
 struct Slot {
     generation: u32,
@@ -751,6 +753,7 @@ impl Sockets {
             zero_copy: None,
             home: 0,
             shared: None,
+            lent: None,
         })?;
         Some(key | direction)
     }
@@ -780,6 +783,7 @@ impl Sockets {
         let record = slot.record.take().unwrap();
         self.live -= 1;
         self.waiting -= record.waiters.iter().flatten().count();
+        debug_assert!(record.lent.is_none());
         // The shared poller sends only 16 generation bits.
         if slot.generation < u32::from(u16::MAX) {
             slot.generation += 1;
@@ -912,7 +916,7 @@ pub use socket_send::SocketSend;
 mod dispatch;
 use dispatch::Edges;
 mod shared;
-pub use shared::SharedTaken;
+pub use shared::{SharedSent, SharedTaken};
 
 impl Sockets {
     pub fn release(&mut self, key: u64) -> bool {

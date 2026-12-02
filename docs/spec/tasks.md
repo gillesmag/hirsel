@@ -270,8 +270,9 @@ queued item at that poll.
 
 A shared receive ([NET-20](net.md#net-20-shared-receives)) adds one event kind: the
 publication of its note. The scheduler publishes it between tasks, at one point of the
-order, as it applies a wake, and a `host.shared_take` observes what that order gives it.
-When the note is published and what each take returns are inputs
+order, as it applies a wake, and a `host.shared_take`, `host.shared_send`,
+`host.shared_commit` or `host.shared_writable` observes what that order gives it. When the
+note is published and what each of them returns are inputs
 ([CAP-8](capabilities.md#cap-8-the-replay-point)).
 
 A wake of a waiting provider operation (its deadline reached, its provider readying it, or a

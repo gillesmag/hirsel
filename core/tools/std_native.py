@@ -140,6 +140,8 @@ LIVE_TLS_CASES = {
     # The same CA, built in the same order from the same seed.
     'http_connection:http_connect_tls_lease':
         'Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
+    'net:shared_tls_send_commits_each_byte_once':
+        'Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
     # HTTP-18 client identity: servers on 127.0.0.1 and 127.0.0.2 under that CA, and the
     # TLS-9 fixture CA (crates/hirsel-core-rt/testdata/tls/server/ca.pem) for alpha.test.
     **{f'http_fetch:{law}': ';'.join((
@@ -152,7 +154,8 @@ LIVE_TLS_CASES = {
 def unit_socket_case(case):
     return case.name in ('net:socket_served_by_receiving_unit', 'net:inbox_seal_closes_socket',
                          'net:public_connect_preflight_host',
-                         'net:shared_receive_takes_each_socket_in_order', *LIVE_UDP_CASES,
+                         'net:shared_receive_takes_each_socket_in_order',
+                         'net:shared_send_wake_outlives_a_full_note_channel', *LIVE_UDP_CASES,
                          *LIVE_TLS_CASES)
 
 

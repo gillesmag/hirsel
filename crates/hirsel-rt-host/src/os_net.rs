@@ -104,6 +104,14 @@ pub(crate) fn error(code: i32) -> Outcome {
         ..Outcome::default()
     }
 }
+/// `Oversize(max)`: more than can ever be taken at once.
+pub(crate) fn oversize(max: u32) -> Outcome {
+    Outcome {
+        error: IoError { tag: 12, code: max },
+        ..Outcome::default()
+    }
+}
+
 pub fn signal(tag: u8) -> Outcome {
     Outcome {
         error: IoError { tag, code: 0 },

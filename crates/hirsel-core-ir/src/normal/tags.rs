@@ -706,6 +706,11 @@ tags!(HostOp {
     216 => SecretSignKeyFromSeed,
     217 => TlsConnectPresenting,
     218 => UdpTryRecv,
+    219 => SharedAddWriter,
+    220 => SharedRemoveWriter,
+    221 => SharedSend,
+    222 => SharedCommit,
+    223 => SharedWritable,
 });
 
 tags!(RaiseCause {

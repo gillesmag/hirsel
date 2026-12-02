@@ -735,6 +735,65 @@ enum ReadEnd {
     Transport(Outcome),
 }
 
+impl<D: Side> crate::net::Commit for Records<D> {
+    fn commit(&mut self, fd: i32, prefix: &[u8], tail: &[u8]) -> Option<Outcome> {
+        let mut socket = SocketIo(fd);
+        let records = || {
+            [prefix, tail]
+                .into_iter()
+                .flat_map(|part| part.chunks(RECORD))
+        };
+        // The slot's cost of the whole input, with each key update it meets.
+        let mut seq = self.tx_key.seq;
+        let mut needed = 0;
+        for record in records() {
+            if seq >= self.tx_limit - 1 {
+                needed += KEY_UPDATE_WIRE;
+                seq = 0;
+            }
+            needed += CONTROL_OVERHEAD + record.len();
+            seq += 1;
+        }
+        let room = self.tx.capacity - CONTROL_HEADROOM;
+        if needed > room {
+            let room = room - KEY_UPDATE_WIRE;
+            let max = room - (room / RECORD + 2) * CONTROL_OVERHEAD;
+            return Some(os_net::oversize(max as u32));
+        }
+        let mut committed = 0;
+        let result = (|| {
+            // Committed ciphertext drains first, and an empty slot holds
+            // every input that passed the bound above.
+            if !self.flush(&mut socket)? {
+                return Ok(false);
+            }
+            self.tx.choose(None);
+            for record in records() {
+                if self.tx_key.seq >= self.tx_limit - 1 {
+                    self.update_tx()?;
+                }
+                self.tx.seal(&mut self.tx_key, APPLICATION, record)?;
+            }
+            committed = prefix.len() + tail.len();
+            self.flush(&mut socket)?;
+            Ok(true)
+        })();
+        match result {
+            Ok(false) => None,
+            Ok(true) => Some(count(committed)),
+            Err(error) => {
+                // Records sealed before a failure never leave the slot.
+                self.write_end = Some(error);
+                Some(if committed == 0 {
+                    error
+                } else {
+                    count(committed)
+                })
+            }
+        }
+    }
+}
+
 impl<D: Side> SecureStream for Records<D> {
     fn receive(&mut self, fd: i32, destination: &mut [u8]) -> Option<Outcome> {
         if destination.is_empty() {

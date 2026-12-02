@@ -6,7 +6,7 @@ use hirsel_core_net::exec::ExecRules;
 use hirsel_rt_kernel::provider::Provider;
 use hirsel_rt_kernel::recording::{Retirement, group::Group};
 use hirsel_rt_kernel::unit::sockets::{Snapshot, VisitSnapshot};
-use hirsel_tape_format::{Frame, Taken};
+use hirsel_tape_format::{Frame, Sent, Taken};
 use std::sync::Arc;
 
 unsafe extern "Rust" {
@@ -85,6 +85,19 @@ unsafe extern "Rust" {
     /// The take of `set` due at this in-operation take point.
     #[link_name = "hirsel_rt_recording_shared_taken_due"]
     pub safe fn shared_taken_due(group: Group, set: u64) -> Option<(u64, Piece, Frame)>;
+
+    /// A lent write half `key` of the shared receive `set` answered `sent`.
+    #[link_name = "hirsel_rt_recording_shared_sent"]
+    pub safe fn shared_sent(group: Option<Group>, set: u64, key: u64, sent: Sent);
+
+    /// The answer of `set` that `wanted` accepts, due at this in-operation
+    /// take point.
+    #[link_name = "hirsel_rt_recording_shared_sent_due"]
+    pub safe fn shared_sent_due(
+        group: Group,
+        set: u64,
+        wanted: fn(u64, Sent) -> bool,
+    ) -> Option<(u64, Sent, Frame)>;
 
     /// End the replay `Diverged(Take)` for a shared receive's `TAKE` that
     /// could not apply.

@@ -82,11 +82,15 @@ impl Sockets {
                 sets.readable(member, key);
             }
         }
-        if (failed || flags.is_writable())
-            && let Some(token) = r.waiters[1].take()
-        {
-            **waiting -= 1;
-            ready(token);
+        if failed || flags.is_writable() {
+            if let Some(token) = r.waiters[1].take() {
+                **waiting -= 1;
+                ready(token);
+            }
+            if let Some(writer) = r.lent.as_mut() {
+                let key = (u64::from(slot.generation) << 34) | ((index as u64) << 2) | 2;
+                sets.writable(writer, key, waiting);
+            }
         }
     }
     /// Poll only returned registrations while holding the driver token

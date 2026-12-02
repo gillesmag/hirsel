@@ -403,7 +403,12 @@ impl Machine<'_> {
             HostOp::SharedReceive
             | HostOp::SharedAdd
             | HostOp::SharedRemove
-            | HostOp::SharedTake => error(1),
+            | HostOp::SharedTake
+            | HostOp::SharedAddWriter
+            | HostOp::SharedRemoveWriter
+            | HostOp::SharedSend
+            | HostOp::SharedCommit
+            | HostOp::SharedWritable => error(1),
             HostOp::UdpBind | HostOp::UdpBindGroup | HostOp::UdpLocalAddr => {
                 vec![0, 1, 0, 0, 0, 0, 0, 0]
             }

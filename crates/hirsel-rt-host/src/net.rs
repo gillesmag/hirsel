@@ -149,7 +149,7 @@ impl AddressOutcome {
 /// the registration tag its send completions ready.
 pub(crate) type ZeroCopy = Option<(std::sync::Arc<hirsel_core_net::Poller>, u64)>;
 
-pub trait SecureStream: Send {
+pub trait SecureStream: Send + Commit {
     fn receive(&mut self, fd: i32, plaintext: &mut [u8]) -> Option<Outcome>;
     /// RECV_READY: Some once the next receive has plaintext, end of stream
     /// or an error to report, None while it would wait.

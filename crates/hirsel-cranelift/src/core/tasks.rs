@@ -348,6 +348,11 @@ impl Function<'_, '_, '_> {
                     | HostOp::SharedAdd
                     | HostOp::SharedRemove
                     | HostOp::SharedTake
+                    | HostOp::SharedAddWriter
+                    | HostOp::SharedRemoveWriter
+                    | HostOp::SharedSend
+                    | HostOp::SharedCommit
+                    | HostOp::SharedWritable
                     | HostOp::ExecSpawn
                     | HostOp::ExecWait
                     | HostOp::ExecSignal

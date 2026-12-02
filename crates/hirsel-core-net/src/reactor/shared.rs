@@ -10,6 +10,10 @@
 //! readable edge and a take reads it without waiting; a member that filled
 //! the caller's buffer goes to the back of the queue, so a socket that always
 //! has bytes cannot keep the others from being read.
+//!
+//! The holder also sends without waiting on the write halves lent to it. A
+//! send that would block arms the half, and the half's next writable edge
+//! queues its name once, however many edges follow.
 use super::*;
 use std::collections::VecDeque;
 
@@ -24,6 +28,37 @@ pub(super) struct Member {
     done: bool,
     /// Its multishot receive, on an io_uring poller.
     receive: Option<u64>,
+    /// Its bytes pass through a session the holder keeps: a take names the
+    /// readable socket and reads nothing.
+    layered: bool,
+}
+
+/// A socket's write half, lent to the holder of a shared receive.
+pub(super) struct Writer {
+    set: u32,
+    /// The holder's name for the socket.
+    user: u64,
+    /// A send would block: its next writable edge is wanted.
+    armed: bool,
+    /// In the set's writable queue.
+    queued: bool,
+}
+
+impl Writer {
+    /// A writable or failed edge of the write half `key`. An edge nobody
+    /// armed is not a wake, and a queued one is not queued again.
+    fn writable(&mut self, key: u64, sets: &mut [Option<Set>], waiting: &mut usize) {
+        if self.armed && !self.queued {
+            self.armed = false;
+            self.queued = true;
+            *waiting -= 1;
+            sets[self.set as usize]
+                .as_mut()
+                .unwrap()
+                .writable
+                .push_back(key);
+        }
+    }
 }
 
 impl Member {
@@ -44,6 +79,8 @@ impl Member {
 struct Set {
     /// Read halves to try, oldest edge first.
     ready: VecDeque<u64>,
+    /// Write halves whose blocked send can go on, oldest edge first.
+    writable: VecDeque<u64>,
     #[cfg(target_os = "linux")]
     arrivals: Arc<uring::recv::Arrivals>,
 }
@@ -58,6 +95,7 @@ pub(super) struct Sets {
 
 struct Operations {
     readable: fn(&mut Member, u64, &mut [Option<Set>]),
+    writable: fn(&mut Writer, u64, &mut [Option<Set>], &mut usize),
     close_all: fn(&mut Sockets),
     release_entries: fn(&mut Vec<Option<Set>>),
 }
@@ -66,6 +104,11 @@ impl Sets {
     pub(super) fn readable(&mut self, member: &mut Member, key: u64) {
         let operations = self.operations.unwrap();
         (operations.readable)(member, key, &mut self.entries);
+    }
+
+    pub(super) fn writable(&mut self, writer: &mut Writer, key: u64, waiting: &mut usize) {
+        let operations = self.operations.unwrap();
+        (operations.writable)(writer, key, &mut self.entries, waiting);
     }
 }
 
@@ -96,6 +139,24 @@ pub enum SharedTaken {
         key: u64,
         errno: i32,
     },
+    /// A layered socket is readable: the holder reads `socket` through its
+    /// session, then requeues it if the session may hold more.
+    Readable {
+        key: u64,
+        socket: u64,
+    },
+}
+
+/// One send on a lent write half. It never waits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SharedSent {
+    /// The socket took this prefix of the offered bytes.
+    Committed(usize),
+    /// The socket took nothing. The half is armed: its name is queued when
+    /// the socket can take bytes again.
+    Blocked,
+    /// The socket failed with `errno` and took nothing.
+    Failed(i32),
 }
 
 fn slot_of(key: u64) -> usize {
@@ -107,6 +168,7 @@ impl Sockets {
     pub fn shared_open(&mut self) -> u32 {
         self.sets.operations = Some(&Operations {
             readable: Member::readable,
+            writable: Writer::writable,
             close_all: Self::shared_close_all,
             release_entries: |entries| drop(std::mem::take(entries)),
         });
@@ -131,6 +193,13 @@ impl Sockets {
             if member.is_some_and(|member| member.set == set) {
                 self.shared_remove(key);
             }
+            let writer = self.slots[index]
+                .record
+                .as_ref()
+                .and_then(|r| r.lent.as_ref());
+            if writer.is_some_and(|writer| writer.set == set) {
+                self.shared_unlend(key ^ 3);
+            }
         }
         self.sets.entries[set as usize] = None;
     }
@@ -152,6 +221,22 @@ impl Sockets {
     /// Give the read half `key` to `set` under the name `user`. Bytes already
     /// received on it are taken first.
     pub fn shared_add(&mut self, set: u32, key: u64, user: u64) -> io::Result<()> {
+        self.shared_add_member(set, key, user, false)
+    }
+
+    /// As `shared_add`, for a read half whose bytes the holder reads through
+    /// its own session: a take answers `Readable` and reads nothing.
+    pub fn shared_add_layered(&mut self, set: u32, key: u64, user: u64) -> io::Result<()> {
+        self.shared_add_member(set, key, user, true)
+    }
+
+    fn shared_add_member(
+        &mut self,
+        set: u32,
+        key: u64,
+        user: u64,
+        layered: bool,
+    ) -> io::Result<()> {
         assert_eq!(key & 3, 1, "a shared receive takes a read half");
         self.register(key)?;
         let mut member = Member {
@@ -160,9 +245,10 @@ impl Sockets {
             queued: false,
             done: false,
             receive: None,
+            layered,
         };
         #[cfg(target_os = "linux")]
-        {
+        if !layered {
             let index = slot_of(key);
             let tag =
                 Self::registration_tag(self.shared_unit(), index, self.slots[index].generation);
@@ -246,7 +332,7 @@ impl Sockets {
         if !set.arrivals.queue().is_empty() {
             return true;
         }
-        !set.ready.is_empty()
+        !set.ready.is_empty() || !set.writable.is_empty()
     }
 
     /// Take the next available piece from `set` into `out`, which is not
@@ -339,6 +425,10 @@ impl Sockets {
             let fd = record.fd.as_raw_fd();
             let member = record.shared.as_mut().unwrap();
             let key = member.user;
+            if member.layered {
+                member.queued = false;
+                return SharedTaken::Readable { key, socket };
+            }
             // SAFETY: a live socket and a writable buffer of `out.len()`.
             let n =
                 unsafe { libc::recv(fd, out.as_mut_ptr().cast(), out.len(), libc::MSG_DONTWAIT) };
@@ -372,6 +462,136 @@ impl Sockets {
                 }
             }
         }
+    }
+
+    /// The holder read the layered read half `socket` and its session may
+    /// hold more: it is taken again after every member queued behind it.
+    pub fn shared_requeue(&mut self, socket: u64) {
+        let member = self.record_mut(socket).shared.as_mut().unwrap();
+        if !member.queued && !member.done {
+            member.queued = true;
+            let set = member.set as usize;
+            self.sets.entries[set]
+                .as_mut()
+                .unwrap()
+                .ready
+                .push_back(socket);
+        }
+    }
+
+    /// The holder took the end or failure of the layered read half `socket`.
+    pub fn shared_finish(&mut self, socket: u64) {
+        self.record_mut(socket).shared.as_mut().unwrap().done = true;
+    }
+
+    /// Lend the write half `key` to the holder of `set` under the name
+    /// `user`.
+    pub fn shared_lend(&mut self, set: u32, key: u64, user: u64) -> io::Result<()> {
+        assert_eq!(key & 3, 2, "a shared receive is lent a write half");
+        self.register(key)?;
+        self.record_mut(key).lent = Some(Writer {
+            set,
+            user,
+            armed: false,
+            queued: false,
+        });
+        Ok(())
+    }
+
+    /// Take the write half `key` back and close it. Its queued name is
+    /// forgotten, so a later socket in its slot is never named by it. Returns
+    /// whether the socket's last half closed.
+    pub fn shared_unlend(&mut self, key: u64) -> bool {
+        let Some(writer) = self.record_mut(key).lent.take() else {
+            return false;
+        };
+        if writer.armed {
+            self.waiting -= 1;
+        }
+        if writer.queued {
+            let set = self.sets.entries[writer.set as usize].as_mut().unwrap();
+            set.writable.retain(|&queued| queued != key);
+        }
+        self.release(key)
+    }
+
+    /// Want the next writable edge of the lent write half `key`. The socket
+    /// is asked once more after the interest is in place, so room that was
+    /// freed in between is a wake too.
+    pub fn shared_arm(&mut self, key: u64) {
+        let record = self.slots[slot_of(key)].record.as_mut().unwrap();
+        let fd = record.fd.as_raw_fd();
+        let writer = record.lent.as_mut().unwrap();
+        if writer.queued {
+            return;
+        }
+        if !writer.armed {
+            writer.armed = true;
+            self.waiting += 1;
+        }
+        let mut poll = libc::pollfd {
+            fd,
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: one live descriptor, asked without waiting.
+        if unsafe { libc::poll(&mut poll, 1, 0) } > 0 {
+            (self.sets.operations.unwrap().writable)(
+                writer,
+                key,
+                &mut self.sets.entries,
+                &mut self.waiting,
+            );
+        }
+    }
+
+    /// Send `prefix` then `tail` on the lent write half `key` without
+    /// waiting. Nothing of either slice is kept past the call.
+    pub fn shared_send(&mut self, key: u64, prefix: &[u8], tail: &[u8]) -> SharedSent {
+        let fd = self.record(key).fd.as_raw_fd();
+        let flags = libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT;
+        loop {
+            // SAFETY: a live socket; sendmsg reads both slices before it
+            // returns and keeps no pointer.
+            let n = unsafe {
+                if prefix.is_empty() || tail.is_empty() {
+                    let bytes = if prefix.is_empty() { tail } else { prefix };
+                    libc::send(fd, bytes.as_ptr().cast(), bytes.len(), flags)
+                } else {
+                    let mut parts = [prefix, tail].map(|slice| libc::iovec {
+                        iov_base: slice.as_ptr().cast_mut().cast(),
+                        iov_len: slice.len(),
+                    });
+                    let mut message: libc::msghdr = std::mem::zeroed();
+                    message.msg_iov = parts.as_mut_ptr();
+                    message.msg_iovlen = parts.len() as _;
+                    libc::sendmsg(fd, &message, flags)
+                }
+            };
+            if n >= 0 {
+                return SharedSent::Committed(n as usize);
+            }
+            match io::Error::last_os_error().raw_os_error().unwrap_or(0) {
+                libc::EINTR => {}
+                libc::EAGAIN => {
+                    self.shared_arm(key);
+                    return SharedSent::Blocked;
+                }
+                errno => return SharedSent::Failed(errno),
+            }
+        }
+    }
+
+    /// The name of the next lent write half whose blocked send can go on.
+    pub fn shared_writable(&mut self, set: u32) -> Option<u64> {
+        let key = self.sets.entries[set as usize]
+            .as_mut()
+            .unwrap()
+            .writable
+            .pop_front()?;
+        let writer = self.record_mut(key).lent.as_mut().unwrap();
+        writer.queued = false;
+        Some(writer.user)
     }
 
     /// Receive buffers of this registry's ring that are out of it.
