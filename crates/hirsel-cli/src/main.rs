@@ -3,7 +3,28 @@ hirsel_guard::install!(mimalloc::MiMalloc: mimalloc::MiMalloc);
 #[cfg(not(feature = "mimalloc"))]
 hirsel_guard::install!();
 
+#[cfg(feature = "mimalloc")]
+unsafe extern "C" {
+    /// mimalloc's public API, linked by the `mimalloc` crate.
+    fn mi_option_set(option: libc::c_int, value: libc::c_long);
+}
+
+/// `mi_option_page_commit_on_demand` (mimalloc v3 `mimalloc.h`).
+#[cfg(feature = "mimalloc")]
+const PAGE_COMMIT_ON_DEMAND: libc::c_int = 40;
+
 fn main() {
+    // The memory limit counts every writable page, touched or not (Linux
+    // RLIMIT_DATA), and mimalloc commits a whole page, up to 4 MiB, when it
+    // opens one. Committing on demand keeps the count near resident memory: a
+    // release build of `platform_main` counted 1.99 GiB at 1.13 GiB resident
+    // before, 1.60 GiB after. mimalloc reads its options before `main`, so
+    // this sets the option rather than its default.
+    #[cfg(feature = "mimalloc")]
+    // SAFETY: no other thread exists yet; setting an option does not allocate.
+    unsafe {
+        mi_option_set(PAGE_COMMIT_ON_DEMAND, 1)
+    };
     // Every write to stdout or stderr meets a reader that may close early
     // (`hirsel explain --list | head`). Rust's startup ignores SIGPIPE, which
     // turns each such write into a panic; the default action ends the process
