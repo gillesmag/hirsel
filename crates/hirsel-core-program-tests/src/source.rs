@@ -170,7 +170,7 @@ impl SourceProgram {
                 let mut m = module.clone();
                 let recipes = hirsel_core_layout::compute(&m.types).unwrap();
                 let imports = contracts.imports(&m, &m.link_symbols());
-                specialize_view_unit(&mut m, &recipes, &imports);
+                specialize_view_unit(&mut m, &recipes, &imports, None);
                 hirsel_core_ir::wf::specialized_unit(&m, &imports).unwrap();
                 m
             })

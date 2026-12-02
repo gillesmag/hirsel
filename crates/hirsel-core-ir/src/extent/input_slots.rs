@@ -220,7 +220,7 @@ pub(super) fn forward_body(
 }
 
 /// Every derived address of this formal is used only to access its bytes.
-fn read_only(b: &Body, signatures: &[Signature], formal: ValueId) -> bool {
+pub(super) fn read_only(b: &Body, signatures: &[Signature], formal: ValueId) -> bool {
     let from = provenance_with_result(b, signatures, Some(formal));
     let names_formal = |u: usize| from[u].contains(&(b.slots.len() as u32));
     let n = b.values.len();

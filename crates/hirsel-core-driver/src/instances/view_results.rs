@@ -1,14 +1,13 @@
 //! A development object needs the bodies of precisely the accessors whose
 //! result conventions it imports. Follow those imports through recursive calls.
 use super::*;
-use hirsel_core_ir::extent::{ViewContracts, ViewImports};
+use hirsel_core_ir::extent::{ViewContracts, ViewImports, result_contract_candidate};
 use hirsel_core_materialize::{Unit, children_for_functions};
 
 fn imports(module: &Module) -> impl Iterator<Item = FuncId> + '_ {
     module.functions.iter().enumerate().filter_map(|(i, f)| {
         let sig = &module.signatures[f.signature.index()];
-        (f.body.is_none() && sig.dest.is_some() && !sig.anchors.is_empty())
-            .then_some(FuncId(i as u32))
+        (f.body.is_none() && result_contract_candidate(sig)).then_some(FuncId(i as u32))
     })
 }
 
@@ -108,7 +107,7 @@ impl CheckProduct {
 pub(crate) fn defines_view(module: &Module) -> bool {
     module.functions.iter().any(|f| {
         let signature = &module.signatures[f.signature.index()];
-        f.body.is_some() && signature.dest.is_some() && !signature.anchors.is_empty()
+        f.body.is_some() && result_contract_candidate(signature)
     })
 }
 

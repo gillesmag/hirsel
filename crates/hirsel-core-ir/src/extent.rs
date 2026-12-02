@@ -23,10 +23,11 @@ pub use input_slots::forward_inputs;
 pub use moves::{MOVE_BYTES, forward_moves};
 mod operands;
 pub(crate) mod projections;
+mod taken_results;
 mod view_results;
 pub use view_results::{
-    ViewContracts, ViewImports, ViewUses, specialize as specialize_view_results,
-    specialize_unit as specialize_view_unit,
+    ViewContracts, ViewImports, ViewUses, result_contract_candidate,
+    specialize as specialize_view_results, specialize_unit as specialize_view_unit,
 };
 pub(crate) use view_results::{check_view_returns, projected_summaries};
 mod return_slots;

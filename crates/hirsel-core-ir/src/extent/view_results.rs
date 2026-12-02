@@ -5,10 +5,10 @@ use super::*;
 use hirsel_core_layout::{FieldTy, Layout, RecipeRow, Repr, TypeRef};
 
 #[derive(Clone, Debug)]
-struct Return {
+pub(super) struct Return {
     block: usize,
-    publish: usize,
-    source: AddressId,
+    pub(super) publish: usize,
+    pub(super) source: AddressId,
 }
 
 /// A pointer cast may name a carrier row only if that row holds exactly the
@@ -70,14 +70,24 @@ pub(crate) fn typed_projection(
 }
 
 fn returns(m: &Module, recipes: &[RecipeRow], f: &Function) -> Option<Vec<Return>> {
-    let b = f.body.as_ref()?;
+    if m.signatures[f.signature.index()].anchors.is_empty() {
+        return None;
+    }
+    publications(m, recipes, f, f.body.as_ref()?)
+}
+
+pub(super) fn publications(
+    m: &Module,
+    recipes: &[RecipeRow],
+    f: &Function,
+    b: &Body,
+) -> Option<Vec<Return>> {
     let sig = &m.signatures[f.signature.index()];
     let t = sig.dest?;
     let Layout::Fixed(layout) = &recipes[t.index()].layout else {
         return None;
     };
-    if sig.anchors.is_empty()
-        || !sig.results.is_empty()
+    if !sig.results.is_empty()
         || sig.never
         || f.pack_export
         || layout.size <= native_layout::REGISTER_RECORD_BYTES
@@ -179,7 +189,7 @@ fn lower_returns(b: &mut Body, returns: Vec<Return>) {
     );
 }
 
-fn remove_instructions(b: &mut Body, omit: impl Fn(usize, &Inst) -> bool) {
+pub(super) fn remove_instructions(b: &mut Body, omit: impl Fn(usize, &Inst) -> bool) {
     let old = std::mem::take(&mut b.insts);
     let anchors = std::mem::take(&mut b.inst_anchors);
     for block in &mut b.blocks {
@@ -340,7 +350,7 @@ fn apply(m: &mut Module, plans: Vec<Option<Vec<Return>>>, imported: &ViewImports
     let mut changes = vec![None; m.functions.len()];
     for (i, (change, returns)) in changes.iter_mut().zip(plans).enumerate() {
         let f = &m.functions[i];
-        if returns.is_none() && !imported.contains_key(&FuncId(i as u32)) {
+        if returns.is_none() && !imported.views.contains_key(&FuncId(i as u32)) {
             continue;
         }
         let mut sig = m.signatures[f.signature.index()].clone();
@@ -393,7 +403,7 @@ fn infer(m: &Module, imported: &ViewImports) -> Vec<Option<Vec<Arm>>> {
     let candidates: Vec<_> = (0..summaries.len())
         .filter(|&i| summaries[i].is_some())
         .collect();
-    for (&id, arms) in imported {
+    for (&id, arms) in &imported.views {
         summaries[id.index()] = Some(arms.clone());
     }
     loop {
@@ -472,17 +482,45 @@ fn infer(m: &Module, imported: &ViewImports) -> Vec<Option<Vec<Arm>>> {
 
 /// A separate caller imports the defining instance's all-return-path proof.
 /// Type ids in these arms belong to the caller's signature table.
-pub type ViewImports = std::collections::BTreeMap<FuncId, Vec<Arm>>;
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ViewImports {
+    views: std::collections::BTreeMap<FuncId, Vec<Arm>>,
+    pub(super) taken: std::collections::BTreeMap<FuncId, usize>,
+}
+impl ViewImports {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.views.is_empty() && self.taken.is_empty()
+    }
+}
+
+/// The defining body selects a private convention only for these signatures.
+pub fn result_contract_candidate(sig: &Signature) -> bool {
+    sig.dest.is_some() && (!sig.anchors.is_empty() || taken_results::candidate(sig))
+}
 
 /// Resolve the contracts of the units that define the accessor bodies.
 /// Link symbols identify the closed type arguments of each instance.
 #[derive(Default)]
-pub struct ViewContracts(std::collections::BTreeMap<String, Vec<(usize, bool)>>);
+pub struct ViewContracts {
+    views: std::collections::BTreeMap<String, Vec<(usize, bool)>>,
+    taken: std::collections::BTreeMap<String, usize>,
+}
 
 impl ViewContracts {
     pub fn resolve(mut joined: Module) -> Result<Self, String> {
         let recipes = hirsel_core_layout::compute(&joined.types).map_err(|e| format!("{e:?}"))?;
-        specialize(&mut joined, &recipes);
+        let taken = joined
+            .functions
+            .iter()
+            .zip(joined.link_symbols())
+            .filter_map(|(f, name)| {
+                Some((name, taken_results::private_body(&joined, &recipes, f)?.0))
+            })
+            .collect();
+        specialize_views(&mut joined, &recipes, &ViewImports::new());
         let summaries = projected_summaries(&joined);
         let contracts = joined
             .link_symbols()
@@ -498,7 +536,10 @@ impl ViewContracts {
                 ))
             })
             .collect();
-        Ok(Self(contracts))
+        Ok(Self {
+            views: contracts,
+            taken,
+        })
     }
 
     pub fn imports(&self, module: &Module, symbols: &[String]) -> ViewImports {
@@ -506,18 +547,25 @@ impl ViewContracts {
     }
 
     pub fn bind(&self, uses: &ViewUses) -> ViewImports {
-        uses.0
+        let views = uses
+            .0
             .iter()
             .filter_map(|(id, ty, symbol)| {
                 let arms = self
-                    .0
+                    .views
                     .get(symbol)?
                     .iter()
                     .map(|&(formal, indirect)| (formal, PlaceTy::Declared(*ty), indirect))
                     .collect();
                 Some((*id, arms))
             })
-            .collect()
+            .collect();
+        let taken = uses
+            .0
+            .iter()
+            .filter_map(|(id, _, symbol)| Some((*id, *self.taken.get(symbol)?)))
+            .collect();
+        ViewImports { views, taken }
     }
 }
 
@@ -535,7 +583,7 @@ impl ViewUses {
                 .enumerate()
                 .filter_map(|(i, (f, symbol))| {
                     let sig = &module.signatures[f.signature.index()];
-                    if f.body.is_some() || sig.anchors.is_empty() {
+                    if f.body.is_some() || !result_contract_candidate(sig) {
                         return None;
                     }
                     Some((FuncId(i as u32), sig.dest?, symbol.clone()))
@@ -546,12 +594,22 @@ impl ViewUses {
 }
 
 pub fn specialize(m: &mut Module, recipes: &[RecipeRow]) {
-    specialize_unit(m, recipes, &ViewImports::new());
+    specialize_unit(m, recipes, &ViewImports::new(), None);
 }
 
-pub fn specialize_unit(m: &mut Module, recipes: &[RecipeRow], imported: &ViewImports) {
+pub fn specialize_unit(
+    m: &mut Module,
+    recipes: &[RecipeRow],
+    imported: &ViewImports,
+    symbols: Option<&mut Vec<String>>,
+) {
+    specialize_views(m, recipes, imported);
+    taken_results::specialize(m, recipes, imported, symbols);
+}
+
+fn specialize_views(m: &mut Module, recipes: &[RecipeRow], imported: &ViewImports) {
     let mut plans: Vec<_> = m.functions.iter().map(|f| returns(m, recipes, f)).collect();
-    if imported.is_empty() && plans.iter().all(Option::is_none) {
+    if imported.views.is_empty() && plans.iter().all(Option::is_none) {
         return;
     }
     // Analyze tentative pointer results together. This lets a caller forward

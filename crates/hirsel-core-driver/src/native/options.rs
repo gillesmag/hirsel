@@ -404,7 +404,7 @@ pub(super) fn emit_unit(
 
 pub(super) fn emit_bound(
     module: &Module,
-    (symbols, imported): (Vec<String>, &hirsel_core_ir::extent::ViewImports),
+    (mut symbols, imported): (Vec<String>, &hirsel_core_ir::extent::ViewImports),
     options: &NativeOptions,
     object_key: ContentHash,
     instance: &Identity,
@@ -422,7 +422,12 @@ pub(super) fn emit_bound(
     shared.coverage = options.coverage.clone();
     shared.external_call_sites = !options.foreign_grants.is_empty();
     let recipes = hirsel_core_layout::compute(&shared.types).map_err(|e| format!("{e:?}"))?;
-    hirsel_core_ir::extent::specialize_view_unit(&mut shared, &recipes, imported);
+    hirsel_core_ir::extent::specialize_view_unit(
+        &mut shared,
+        &recipes,
+        imported,
+        Some(&mut symbols),
+    );
     let Module {
         functions,
         signatures,

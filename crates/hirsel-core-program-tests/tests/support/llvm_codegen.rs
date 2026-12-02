@@ -855,6 +855,56 @@ static {result_ty} measured(void *ctx, uint64_t seed, uint64_t site) {{
     }
 }
 
+/// A private take-return entry may delay publication only if every normal
+/// return selects the same input. A failing callee still owns its failure site.
+#[test]
+fn conditional_record_returns_preserve_the_selected_owner() {
+    let source = r#"
+type Packet { words: Inline[u64, 29] }
+fn choose(take a: Packet, take b: Packet, which: u64) -> Packet {
+    if which == 0 || which == 3 { return take a }
+    if which == 1 { return take b }
+    fail("choice")
+}
+fn second(take a: Packet, take b: Packet, which: u64) -> Packet {
+    if which == 3 { fail("second") }
+    take b
+}
+fn run(which: u64) -> u64 {
+    let a = Packet(words: [13u64; 29])
+    let b = Packet(words: [41u64; 29])
+    let c = choose(take a, take b, which)
+    let other = Packet(words: [27u64; 29])
+    let result = second(take other, take c, which)
+    result.words[28]
+}
+"#;
+    let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
+    let entry = names["run"];
+    let cases = [0, 1, 2, 3].map(|which| Case {
+        function: entry,
+        args: vec![which],
+        limit: u64::MAX,
+        injection: None,
+    });
+    let target = Target::X86_64Linux;
+    for (mode, object) in [
+        (
+            Optimization::None,
+            program.cranelift_object(target.triple(), false, false, false),
+        ),
+        (
+            Optimization::Speed,
+            program.llvm_program(target, false, false, &[entry]),
+        ),
+    ] {
+        let reports = execute_object(&program, &cases, "", "", mode, Some(object));
+        assert_eq!(reports[0].outcome, eval::Outcome::Returned(vec![13]));
+        assert_eq!(reports[1].outcome, eval::Outcome::Returned(vec![41]));
+        super::check_native_reports(&program, &program.sites, &cases, reports, true);
+    }
+}
+
 #[test]
 fn projected_record_result_keeps_its_anchor() {
     let source = r#"

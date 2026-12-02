@@ -185,7 +185,7 @@ struct UnitIndex {
     schema: u32,
     units: BTreeMap<ContentHash, ContentHash>,
 }
-const UNIT_INDEX_SCHEMA: u32 = 5;
+const UNIT_INDEX_SCHEMA: u32 = 6;
 
 /// Where a publication's unit memos come from and go: its index's key, the
 /// index as read, and the code store its bodies are in.
