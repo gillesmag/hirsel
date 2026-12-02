@@ -627,3 +627,55 @@ fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
     }
     Ok(())
 }
+
+// The recipient may receive its signed genesis assignment after a removal fence,
+// even when the group named by the assignment did not exist at fence time.
+@test
+fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
+    let mut config = settings(Some(4u64), Some(1000u64))
+    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    let db = result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let (take opened, _) = must(open(take db, rnd, config), "open")
+    let mut h = take opened
+    let mut setup: List[launcher.Request] = list.new()
+    reconcile(mut h, list.new(), list.new(), list.new(), now, mut setup)
+    let _ = turned(mut h, take setup)
+    must(enroll(mut h, 7u64, join_seed()), "enroll")
+    let mut message = b"hirsel fleet genesis fence v1\x00"
+    for word in [1u64, 7u64, 1u64, 2u64] {
+        list.put_word_le(mut message, word)
+    }
+    let sig = fleet_signed_by_key(rnd, message)
+    let mut frame: Bytes = list.new()
+    list.put_word_le(mut frame, 34u32)
+    for word in [1u64, 7u64, 1u64, 2u64] {
+        list.put_word_le(mut frame, word)
+    }
+    list.put_word_le(mut frame, 64u32)
+    list.append(mut frame, sig)
+    let _ = link_asked(mut h, 30u64, frame, now)
+    let group = NewGroup(name: "a", tenant: "t", workdir: "a", author: Trusted,
+        listen: "127.0.0.1:0", front: None, store: string.new(), memory: None, assembly: image(),
+        activation: 1u64, args: list.new(), record: None)
+    let _ = must(add_group(mut h, group), "register")
+    let ask: operator.Ask = AssignAsk("a", 1u64, 7u64, 1u64, 1u64, signed_a_7_1_1())
+    let requests = link_asked(mut h, 31u64, operator.ask_bytes(ask), now)
+    for req in requests {
+        if let Start(_) = req {
+            fail("an outstanding genesis assignment launched after the Place fence")
+        }
+    }
+    let mut stale = false
+    for sent in outgoing(mut h, now.mono_ns) {
+        if sent.conn == 31u64 {
+            if let ErrorAnswer(ConflictClass, why) = sent.answer {
+                stale = why == "a stale assignment generation"
+            }
+        }
+    }
+    expect(stale && must(group_place(h, "a"), "read assignment") == None,
+        "the catalog did not refuse the signed genesis assignment at the Place floor")
+    Ok(())
+}

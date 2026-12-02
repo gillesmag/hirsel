@@ -25,6 +25,14 @@ pub fn link_asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launche
 fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: List[
     launcher.Request]) waits {
     match ask {
+        FenceGenesisAsk(place, node, incarnation, generation, sig) => {
+            let observed: Result[operator.Answer, Refused] = match fence_genesis(mut h, place, node,
+                incarnation, generation, sig) {
+                Ok(()) => node_view(h),
+                Error(e) => Error(clone(e)),
+            }
+            answer_observation(mut h, conn, take observed)
+        },
         RegistrationAsk(cursor) => {
             let observed = next_registration(h, cursor)
             answer_observation(mut h, conn, take observed)
@@ -243,6 +251,7 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             let observed = historical(h, name, incarnation, activation)
             answer_observation(mut h, conn, take observed)
         },
+        FenceGenesisAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         NodeAsk => fleet_operator(mut h, conn, ask, now, mut out),
         AssignAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
