@@ -12,26 +12,21 @@ pub opaque type SubscriptionInput: send {
     caller: Caller
 }
 
-resource type SubscriptionLease: send {
-    refund: Sender[u64],
-    charge: u64,
+type SubscriptionLease: send {
+    debit: Arc[u64],
     ledger: u64,
     frame_limit: u64,
     // The HTTP JSON envelope renders this subscription's row keys through `key_json`, so the
     // publisher re-encodes them in K's value codec (http.md B-11). Every other reader, a route
     // renderer included, gets the ordered Store key.
     json_keys: bool
-} drop(lease) {
-    let _ = channel.try_send(lease.refund, lease.charge)
 }
 
 type SubscriptionRoom: send {
-    to: Sender[u64],
-    from: Receiver[u64],
+    debits: List[Arc[u64]],
     slots: u64,
     limit: u64,
     held: u64,
-    used: u64,
     ledger: u64,
     frame_limit: u64,
 }
@@ -48,9 +43,25 @@ fn subscription_room(limit: u64, max_subs: u64, ledger: u64, frame_limit: u64) -
     if slot_capacity == 0u64 {
         return Error(Capacity(requested: 72u64, available: limit))
     }
-    let (to, from): (Sender[u64], Receiver[u64]) = channel.new(slot_capacity)
-    Ok(SubscriptionRoom(to: take to, from: take from, slots: slot_capacity, limit: limit - (64u64 +
-        slot_capacity * 8u64), held: 0u64, used: 0u64, ledger: ledger, frame_limit: frame_limit))
+    Ok(SubscriptionRoom(debits: list.new(), slots: slot_capacity, limit: limit - (64u64 +
+        slot_capacity * 8u64), held: 0u64, ledger: ledger, frame_limit: frame_limit))
+}
+
+// An input keeps a share until its key, argument and Caller have been dropped.
+fn subscription_refunds(mut quota: SubscriptionRoom) {
+    let mut at = 0u64
+    while at < list.len(quota.debits) {
+        if let Some(_) = arc.with_unique(mut quota.debits[at], scoped fn(mut _amount: u64) {}) {
+            let returned = list.swap_remove(mut quota.debits, at)
+            let amount: u64 = returned
+            quota.held -= amount
+        } else {
+            at += 1u64
+        }
+    }
+    if list.len(quota.debits) == 0u64 {
+        quota.debits = list.new()
+    }
 }
 
 fn subscription_hold(mut quota: SubscriptionRoom, take caller: Caller, take key: Bytes,
@@ -60,36 +71,33 @@ fn subscription_hold(mut quota: SubscriptionRoom, take caller: Caller, take key:
 
 fn subscription_hold_for(mut quota: SubscriptionRoom, take caller: Caller, take key: Bytes,
     take arg: Bytes, json_keys: bool) -> Result[SubscriptionInput, Capacity] {
-    while let Ok(charge) = channel.try_receive(quota.from) {
-        quota.held -= charge
-        quota.used -= 1u64
-    }
-    // Include the lease record. One refund fits for every issued lease.
+    subscription_refunds(mut quota)
+    // The fixed input term covers the lease, the counted debit and its list entry.
     let charge = wire_round(list.capacity(key)) + wire_round(list.capacity(arg)) + wire_round(
         list.capacity(caller.subject)) + 64u64
     let available = quota.limit - quota.held
-    if quota.used == quota.slots || charge > available {
+    if list.len(quota.debits) == quota.slots || charge > available {
         return Error(Capacity(requested: charge, available: available))
     }
-    let lease = match SubscriptionLease(refund: channel.sender(quota.to), charge: charge,
-        ledger: quota.ledger, frame_limit: quota.frame_limit, json_keys: json_keys) {
-        Ok(take l) => take l,
-        Error((c, _)) => return Error(c)
-    }
+    let debit = arc.new(charge)
+    let lease = SubscriptionLease(debit: arc.share(debit), ledger: quota.ledger,
+        frame_limit: quota.frame_limit, json_keys: json_keys)
+    list.reserve(mut quota.debits, 1u64)
+    list.push(mut quota.debits, take debit)
     quota.held += charge
-    quota.used += 1u64
     Ok(SubscriptionInput(freshness: None, grants: None, room: Some(take lease), key: take key,
         arg: take arg, caller: take caller))
 }
 
 // A live sub has its Cover. An ended entry (§3 "Ended entries") has none: it no longer runs,
 // but its read set stays indexed and its input stays charged until the owner retires it.
+// Only a populated slot holds the subscription input.
 // `due` (§3 "Repair"): a full owner inbox bounced content of this live sub. Its hits still
 // fence, its diffs stop, and on its owner's progress one full `complete` replaces it.
 type Sub {
     serial: u64,
     generation: u64,
-    input: SubscriptionInput,
+    input: Box[SubscriptionInput],
     routes: u64,
     charge: u64,
     live: bool,
@@ -128,7 +136,7 @@ type Route {
 type Subscriptions {
     by_session: Map[u64, Map[u32, Sub]],
     views: Map[ViewKey, u64],
-    indexed: Map[u64, SharedView],
+    indexed: Map[u64, Box[SharedView]],
     root: Option[Box[Route]],
     serial: u64
 }
@@ -710,6 +718,7 @@ fn add_subscription(mut subs: Subscriptions, who: u64, sub: u32, generation: u64
         Some(_) => true,
         None => false
     }
+    let saved = box.new(take input)
     let routes = match take sharing {
         Some((take key, take image)) => match shared_view_serial(subs.views, key) {
             Some(existing) => existing,
@@ -722,7 +731,7 @@ fn add_subscription(mut subs: Subscriptions, who: u64, sub: u32, generation: u64
         None => index_view(mut subs, None, take failed_reads)?,
     }
     let inserted = put_sub(mut subs, id, Sub(serial: id.serial, generation: generation,
-        input: take input, routes: routes, charge: charge, live: live, due: false))
+        input: take saved, routes: routes, charge: charge, live: live, due: false))
     if let Error(problem) = inserted {
         drop_empty_view(mut subs, routes)
         return Error(problem)

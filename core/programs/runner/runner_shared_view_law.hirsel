@@ -8,9 +8,9 @@ fn shared_law_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
     query(mut r, code.describe(shared_count_query), law_query_slots()?, 65536u64, DEFAULT_STEPS)
 }
 
-fn shared_input(key: Bytes, limit: u64, issuer: u8, refund: Sender[u64]) -> SubscriptionInput {
-    let lease = result.unwrap(SubscriptionLease(refund: channel.sender(refund), charge: 64u64,
-        ledger: limit, frame_limit: 262144u64, json_keys: false))
+fn shared_input(key: Bytes, limit: u64, issuer: u8) -> SubscriptionInput {
+    let lease = SubscriptionLease(debit: arc.new(64u64), ledger: limit, frame_limit: 262144u64,
+        json_keys: false)
     SubscriptionInput(freshness: None, grants: None, room: Some(take lease), key: clone(key),
         arg: no_arg(), caller: store.Caller(issuer: issuer, subject: list.new()))
 }
@@ -22,7 +22,6 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
     set(mut db, h.t, 0u64, 0u64)
     set(mut db, h.t, 1u64, 9u64)
     let key = query_key(code.describe(shared_count_query))
-    let (refund, _returned): (Sender[u64], Receiver[u64]) = channel.new(8u64)
     let mut registered = result.unwrap(placed(code.describe(shared_law_place), 1048576u64))
     result.unwrap(bind_query_slots(mut registered, h))
     let mut b = Board(r: take registered, h: arc.new(clone(h)), read_handle: result.unwrap(
@@ -30,9 +29,8 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
         newest: None, subs: subscriptions())
     // The tight ledger holds exactly the first image (72 B). RUNNER-SPEC §3 "The HTTP ledger":
     // the ledger charges the view bytes alone; the lease's 64 B input charge is the room's.
-    let first = at_base_generation(mut b, 1u64, 10u32, 1u64, shared_input(key, 72u64, 1u8, refund))
-    let joined = at_base_generation(mut b, 2u64, 20u32, 1u64, shared_input(key, 65536u64, 2u8,
-        refund))
+    let first = at_base_generation(mut b, 1u64, 10u32, 1u64, shared_input(key, 72u64, 1u8))
+    let joined = at_base_generation(mut b, 2u64, 20u32, 1u64, shared_input(key, 65536u64, 2u8))
     if list.len(owe_completes(owe_content_view(first))) != 1u64 || list.len(owe_completes(
         owe_content_view(joined))) != 1u64 {
         return Error("joining a plain view did not complete")
@@ -79,8 +77,7 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
     if !rejected {
         return Error("a larger read image did not charge the subscriber")
     }
-    let current = at_base_generation(mut b, 3u64, 30u32, 1u64, shared_input(key, 65536u64, 3u8,
-        refund))
+    let current = at_base_generation(mut b, 3u64, 30u32, 1u64, shared_input(key, 65536u64, 3u8))
     if list.len(owe_completes(owe_content_view(current))) != 1u64 || list.len(owe_content_view(
         current).rows) != 1u64 {
         return Error("join did not get the refreshed image")
@@ -247,7 +244,7 @@ fn projection_frames(mut peer: ProjectionPeer, outbound: std.wsock.Outbound) -> 
         while let Some(take frame) = result.unwrap(wire_event_step(mut peer.wire, mut peer.work,
             WPoll(true))) {
             list.push(mut frames, result.unwrap(encode_published_frame(outbound, frame,
-                peer.work.state.packing)))
+                peer.work.state.writes.packing)))
             let _ = result.unwrap(wire_event_step(mut peer.wire, mut peer.work, WSent))
         }
     }
@@ -320,7 +317,7 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
         connection.seat.joined = Some(who)
         list.push(mut connection.seat.subs, (1u32, 1u64))
         let mut work = wire_work()
-        work.state.splice = true
+        work.state.retained.splice = true
         list.push(mut peers, ProjectionPeer(who, notices: take notices, wire: take connection,
             work: take work))
     }

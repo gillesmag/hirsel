@@ -132,15 +132,85 @@ fn owe_is_reset(o: Owe) -> bool {
     }
 }
 
+// ---- The publisher, on its one inbox. A Release with a snapshot runs one G2 round to it
+// and moves the base there. Each owner's diff or Reset travels with all its
+// owed answers in one update (G1). A Release without a snapshot carries commitless
+// answers at the base (V3). A Subscribe runs at the base (G3), in its place among Releases.
+//
+// The publisher never blocks on a session (L23): every send to an owner is a try_send. A
+// closed inbox drops that session's subs. A full one marks each live sub whose content did
+// not fit due for repair (§3 "Repair"), with no Ended and no Reset: `due` says some sub of
+// the session is due. On the owner's progress the publisher reruns each due sub at its base
+// and sends its whole image as a `complete`. A bounced Ended (or Reset) and bounced answers
+// wait until the inbox takes them, retried at the current base with any new content.
+// v2.22: `handed` counts the `complete`s the owner's inbox took, and `taken` is the owner's
+// count of those it no longer holds unsent; a due session is repaired only when they agree.
+type Joiner {
+    grants: Option[Box[RoomGrantPublisher]],
+    who: u64,
+    slots: List[Arc[()]],
+    to: WirePort,
+    closed: Option[Receiver[()]],
+    pending: Option[Box[JoinPending]],
+    mark: Option[Receiver[()]],
+    identity: Option[Latest[OwnerNumber]],
+    fence: Option[FenceSet],
+    due: bool,
+    progress: Option[Receiver[()]],
+    progressed: bool,
+    taken: Option[Latest[Taken]],
+    handed: u64,
+    http_credit: Option[Box[HttpBatchCredit]]
+}
+
+type JoinPending: send {
+    ended: List[TerminalUpdate],
+    reset: Option[OweReset],
+}
+
+fn joiner_reset(j: Joiner) -> Option[OweReset] {
+    if let Some(owed) = j.pending {
+        owed.reset
+    } else {
+        None
+    }
+}
+
+fn unend_joiner(mut j: Joiner, sub: u32) {
+    if let Some(mut owed) = j.pending {
+        unend(mut owed.ended, sub)
+    }
+}
+
+fn take_joiner_ends(mut j: Joiner) -> List[TerminalUpdate] {
+    if let Some(mut owed) = j.pending {
+        return replace(mut owed.ended, list.new())
+    }
+    list.new()
+}
+
+fn keep_joiner_ends(mut j: Joiner, take ended: List[TerminalUpdate]) {
+    if list.len(ended) == 0u64 {
+        return
+    }
+    if let Some(mut owed) = j.pending {
+        for take outcome in ended {
+            list.push(mut owed.ended, take outcome)
+        }
+    } else {
+        j.pending = Some(box.new(JoinPending(ended: take ended, reset: None)))
+    }
+}
+
 fn joiner_is_reset(j: Joiner) -> bool {
-    match j.reset {
+    match joiner_reset(j) {
         Some(_) => true,
         None => false,
     }
 }
 
 fn joiner_read_failed(j: Joiner) -> bool {
-    match j.reset {
+    match joiner_reset(j) {
         Some(reset) => reset_failed(reset),
         None => false,
     }
@@ -205,7 +275,7 @@ fn owe_over(o: Owe) -> Option[ReadOver] {
 }
 
 fn joiner_over(j: Joiner) -> Option[ReadOver] {
-    match j.reset {
+    match joiner_reset(j) {
         Some(reset) => reset.over,
         None => None,
     }
@@ -228,7 +298,7 @@ fn gap_owe(o: Owe) -> bool {
 }
 
 fn gap_waiting(j: Joiner) -> bool {
-    match j.reset {
+    match joiner_reset(j) {
         Some(reset) => reset_gap(reset),
         _ => false
     }

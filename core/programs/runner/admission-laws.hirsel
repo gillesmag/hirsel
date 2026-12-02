@@ -104,7 +104,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     }
     result.unwrap(wire_update(mut s, mut work, Update(version: 7u64, content: None,
         outcomes: take answers, exact: false, slot: None)))
-    if wire_units(s) != 5u64 || list.len(work.state.output) != 1u64 {
+    if wire_units(s) != 5u64 || list.len(work.state.writes.output) != 1u64 {
         return false
     }
     // Five additional credited Calls fail V1. Attach the real credit parts to their rows.
@@ -120,7 +120,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         if !credit_arrived(mut book, epoch, item) {
             return false
         }
-        work.state.active_credit = Some(credit_parts(release, epoch, int.widen(stream),
+        work.state.requests.active_credit = Some(credit_parts(release, epoch, int.widen(stream),
             item.byte_count, DEFAULT_REPLY_MAX))
         result.unwrap(wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: int.widen(stream)),
             0u64, Budget(Room(requested: 9u64, available: 8u64))))
@@ -130,7 +130,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         return false
     }
     let mut retained = 0u64
-    for o in work.state.output {
+    for o in work.state.writes.output {
         if let Batch(_, _, _, _, ds, _) = o.frame {
             for d in ds {
                 retained += wire_done_size(d.outcome)
@@ -140,9 +140,9 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if retained != 41200u64 {
         return false
     }
-    result.unwrap(wire_reset(mut s, mut work.state.output, 7u64))
+    result.unwrap(wire_reset(mut s, mut work.state.writes.output, 7u64))
     let reset = result.unwrap(wire_step(mut s, mut work, WPoll(true)))
-    if wire_units(s) != 5u64 || s.seat.refusals != 5u64 {
+    if wire_units(s) != 5u64 || s.calls.refusals != 5u64 {
         return false
     }
     if let Error(1008u16) = wire_preflight(0x100000001u64, 8u64, 8u64, false, credit_available(book,
@@ -201,8 +201,8 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         Error(Empty) => true,
         _ => false
     }
-    let freed = wire_units(s) == 0u64 && s.seat.refusals == 0u64 && list.len(work.state.output) ==
-        0u64
+    let freed = wire_units(s) == 0u64 && s.calls.refusals == 0u64 && list.len(
+        work.state.writes.output) == 0u64
     let legacy = result.unwrap(w3c_bytes(8173u32))
     let mut unfit: List[DeliveryRow] = list.new()
     list.push(mut unfit, DeliveryRow(stream: list.new(), p: 0u64, outcome: Immediate(Returned(
@@ -212,7 +212,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         Error(1009u16) => true,
         _ => false
     }
-    let unchanged = s.seat.last == 7u64 && list.len(work.state.output) == 0u64
+    let unchanged = s.seat.last == 7u64 && list.len(work.state.writes.output) == 0u64
     let mut released_rows: Map[u64, ()] = map.new()
     for _ in 5u64 .. 10u64 {
         if let Ok(CallReleased(part)) = channel.try_receive(returned) {
@@ -233,7 +233,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     }
     let readmitted = match wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64,
         Overloaded) {
-        Ok(()) => s.seat.refusals == 1u64,
+        Ok(()) => s.calls.refusals == 1u64,
         Error(_) => false,
     }
     preserved && freed && no_head && refused_legacy && unchanged && readmitted
@@ -265,8 +265,8 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if wire_can_read(s) {
         return false
     }
-    work.state.window = Some(new_credit_update())
-    work.state.stream_time = Some(box.new(StreamTime(now_ms: host.wall_ms(clock),
+    work.state.retained.window = Some(new_credit_update())
+    work.state.opening.stream_time = Some(box.new(StreamTime(now_ms: host.wall_ms(clock),
         retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64, caller_max: 256u64,
         position: store.Position(store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32,
         version: 0u64))))
@@ -321,7 +321,7 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         _ => return false
     }
     let digest = store.request_digest(entry, old)
-    map.insert(mut s.seat.held, slot_key(named, 2u64), WireHeld(stream: store.StreamId(t: 0u64,
+    map.insert(mut s.calls.held, slot_key(named, 2u64), WireHeld(stream: store.StreamId(t: 0u64,
         n: 1u64), p: 2u64, digest: digest, forwarded: true, queued: 0u64, owed: list.new()))
     let mismatched = wire_check_live(s, single_call(store.StreamId(t: 0u64, n: 1u64), 2u64, 0u32,
         10u32, take changed)) == Some(1008u16)
@@ -350,8 +350,8 @@ pub fn law_join_cleanup() -> bool {
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 7u64, slots: result.unwrap(
         reserve_publication_slots()), to: wire_port(take to), closed: Some(take closed),
-        ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
-        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+        pending: None, mark: None, identity: None, fence: None, due: false, progress: None,
+        progressed: false, taken: None, handed: 0u64, http_credit: None))
     let _ = take lease
     let mut subs = subscriptions()
     let mut waiting: List[Replies] = list.new()
@@ -624,7 +624,7 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random, trace_sin
             return false
         }
     }
-    if map.len(rig.work.state.timers) != 5u64 {
+    if map.len(rig.work.state.requests.timers) != 5u64 {
         return false
     }
     for _ in 0u64 .. 5u64 {
@@ -1018,8 +1018,8 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
         let mut done: List[Done] = list.new()
         list.push(mut done, Done(stream: store.StreamId(t: 0u64, n: 3u64), p: p, outcome: Refused(
             NoEntry)))
-        wire_queue_checked(mut work.state.output, Batch(4u64, Holder, 0u64, take whole, take done,
-            list.new()), list.new(), list.new(), Some(4u64))
+        wire_queue_checked(mut work.state.writes.output, Batch(4u64, Holder, 0u64, take whole,
+            take done, list.new()), list.new(), list.new(), Some(4u64))
         let taken = match result.unwrap(wire_take_output(owner, mut work)) {
             Some(Batch(_, _, _, _, _, _)) => true,
             _ => false,
@@ -1035,7 +1035,7 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
         }
         wire_sent(mut owner, mut work)
         ok = ok && taken && dropped && reset && !owner.seat.reset_seen && list.len(
-            work.state.output) == 0u64
+            work.state.writes.output) == 0u64
     }
     let _ = take requests
     ok

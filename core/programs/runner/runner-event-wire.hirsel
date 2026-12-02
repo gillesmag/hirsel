@@ -35,9 +35,9 @@ fn charge_held_frame(mut accounting: Box[EventSessionBudget], size: u64) noalloc
 fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take input: ServiceInput) ->
     Result[Option[Frame], u16] {
     if let WPoll(true) = input {
-        if has_retired_event(work.state.output, s.seat.subs) {
+        if has_retired_event(work.state.writes.output, s.seat.subs) {
             let version = s.seat.last
-            wire_reset_rows(mut s, mut work.state.output, version, list.new(), list.new(),
+            wire_reset_rows(mut s, mut work.state.writes.output, version, list.new(), list.new(),
                 list.new())?
         }
     }
@@ -59,14 +59,14 @@ fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
     s.budget = budget
     stepped?
     if let Some(frame) = view selected {
-        let size = wire_output_size(frame) + cached_groups_size(work.state.packing) +
-            encoded_done_bytes(work.state.encoded)
+        let size = wire_output_size(frame) + cached_groups_size(work.state.writes.packing) +
+            encoded_done_bytes(work.state.writes.encoded)
         // Server encode_parts reserves payload + 14 before it writes either header.
         let held = option.unwrap(charge.seq(bytes[u8], size + 14u64))
         if let EventQuota(mut accounting) = s.seat.subscription_room {
             charge_held_frame(mut accounting, held)
         }
-        list.push(mut work.state.sending, WireMark(kind: EventStorage(held), credit: None))
+        list.push(mut work.state.writes.sending, WireMark(kind: EventStorage(held), credit: None))
     }
     Ok(take selected)
 }
@@ -131,8 +131,8 @@ fn finish_event_prefix[C: send](mut st: WireRow[C], shared: WireShared[C], take 
     let packet = match take selected {
         None => take original,
         Some(take reset) => {
-            let groups = replace(mut st.work.state.packing, list.new())
-            let rows = replace(mut st.work.state.encoded, list.new())
+            let groups = replace(mut st.work.state.writes.packing, list.new())
+            let rows = replace(mut st.work.state.writes.encoded, list.new())
             shared_pack(shared, take reset, take groups, take rows)?
         },
     }
@@ -141,7 +141,7 @@ fn finish_event_prefix[C: send](mut st: WireRow[C], shared: WireShared[C], take 
     }
     let mut suffix: Bytes = list.with_capacity(list.len(packet) - 1u64)
     list.append(mut suffix, list.slice(packet, 1u64, list.len(packet)))
-    st.unit = Some(Whole(take report))
+    st.turn.output.unit = Some(Whole(take report))
     wire_hand_unit(mut st, take suffix, false)
     Ok(())
 }

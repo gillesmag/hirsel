@@ -506,9 +506,9 @@ fn wire_room_open(hooks: RoomHooks, take link: RoomLink, id: RoomSession, owner:
 
 fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
     take request: RoomRequest, take prepared: SubscriptionInput) -> Result[(), u16] {
-    if let None = work.state.rooms {
+    if let None = work.state.retained.rooms {
         let Some(take link) = copy_configured_room_link(s.room_link) else {
-            wire_end(mut s, mut work.state.output, sub, Refused(Overloaded))
+            wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded))
             return Ok(())
         }
         let owner = wire_me(s)
@@ -517,23 +517,24 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
         let hooks = (link.hooks)()
         match wire_room_open(hooks, take link, id, owner) {
             Ok(take room_owner_state) => {
-                work.state.rooms = Some(take room_owner_state)
+                work.state.retained.rooms = Some(take room_owner_state)
             },
             Error(cap) => {
-                wire_end(mut s, mut work.state.output, sub, Refused(Budget(capacity_room(cap))));
+                wire_end(mut s, mut work.state.writes.output, sub, Refused(Budget(capacity_room(
+                    cap))));
                 return Ok(())
             },
         }
     }
-    let mut owned = option.unwrap(replace(mut work.state.rooms, None))
+    let mut owned = option.unwrap(replace(mut work.state.retained.rooms, None))
     let caller: Caller = clone(prepared.caller)
     let hooks = (owned.link.hooks)()
     let installed = (hooks.join)(mut owned, sub, s.seat.sub_generation + 1u64, take request,
         take caller)
     let grants = RoomGrants(root: latest.handle(owned.grants), hooks: owned.link.hooks)
-    work.state.rooms = Some(take owned)
+    work.state.retained.rooms = Some(take owned)
     if let Error(take refusal) = take installed {
-        wire_end(mut s, mut work.state.output, sub, Refused(take refusal))
+        wire_end(mut s, mut work.state.writes.output, sub, Refused(take refusal))
         return Ok(())
     }
     let mut input = take prepared
@@ -544,7 +545,7 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
 }
 
 fn wire_room_sync[G: send](s: WireSession[G], mut work: WireWork) {
-    if let Some(mut rooms) = work.state.rooms {
+    if let Some(mut rooms) = work.state.retained.rooms {
         let pending = match s.seat.subscription {
             Some((sub, _)) => Some(sub),
             None => None
@@ -574,13 +575,13 @@ fn wire_room_state[G: send](s: WireSession[G], mut work: WireWork, sub: u32, val
     if let None = sub_generation(s.seat.subs, sub) {
         return wire_check_room_input(s, sub)
     }
-    let Some(take previous) = replace(mut work.state.rooms, None) else {
+    let Some(take previous) = replace(mut work.state.retained.rooms, None) else {
         return Error(1002u16)
     }
     let mut rooms = take previous
     let hooks = (rooms.link.hooks)()
     let handled = (hooks.set)(mut rooms, sub, value)
-    work.state.rooms = Some(take rooms)
+    work.state.retained.rooms = Some(take rooms)
     handled
 }
 
@@ -594,7 +595,7 @@ fn room_owner_set_input(mut rooms: RoomOwner, sub: u32, value: Option[Bytes]) ->
 fn wire_room_message[G: send](s: WireSession[G], mut work: WireWork, sub: u32, to: Option[u32],
     value: Bytes) -> Result[(), u16] {
     // A session without a room owner holds no send credit.
-    let Some(take previous) = replace(mut work.state.rooms, None) else {
+    let Some(take previous) = replace(mut work.state.retained.rooms, None) else {
         return Error(1002u16)
     }
     let mut rooms = take previous
@@ -608,12 +609,12 @@ fn wire_room_message[G: send](s: WireSession[G], mut work: WireWork, sub: u32, t
         let hooks = (rooms.link.hooks)()
         handled = (hooks.send)(mut rooms, named, to, value)
     }
-    work.state.rooms = Some(take rooms)
+    work.state.retained.rooms = Some(take rooms)
     handled
 }
 
 fn wire_room_credit(mut work: WireWork) -> Option[Frame] {
-    if let Some(mut rooms) = work.state.rooms {
+    if let Some(mut rooms) = work.state.retained.rooms {
         let hooks = (rooms.link.hooks)()
         if let Some(total) = (hooks.credit)(mut rooms) {
             return Some(SendCredit(total))
@@ -630,7 +631,7 @@ fn copy_configured_room_link(link: Option[RoomLink]) -> Option[RoomLink] {
 }
 
 fn wire_room_drain(mut work: WireWork) {
-    if let Some(mut rooms) = work.state.rooms {
+    if let Some(mut rooms) = work.state.retained.rooms {
         let hooks = (rooms.link.hooks)()
         (hooks.drain)(mut rooms)
     }
@@ -642,7 +643,7 @@ fn room_owner_pass(mut rooms: RoomOwner) {
 }
 
 fn wire_room_bell(work: WireWork, token: RoomBell) {
-    if let Some(rooms) = work.state.rooms {
+    if let Some(rooms) = work.state.retained.rooms {
         let hooks = (rooms.link.hooks)()
         (hooks.ring)(rooms, token)
     }
@@ -650,68 +651,68 @@ fn wire_room_bell(work: WireWork, token: RoomBell) {
 
 fn wire_room_done(take work: WireWork) -> () waits {
     let mut done = take work
-    if let Some(take rooms) = replace(mut done.state.rooms, None) {
+    if let Some(take rooms) = replace(mut done.state.retained.rooms, None) {
         let hooks = (rooms.link.hooks)()
         (hooks.finish)(box.unbox(take rooms))
     }
 }
 
 fn wire_room_sent[C: send](mut st: WireRow[C], take buffer: Box[RoomLiveBuffer]) {
-    st.busy = false
-    st.room_pass = None
-    if let Some(rooms) = st.work.state.rooms {
+    st.transport.busy = false
+    st.turn.output.room_pass = None
+    if let Some(rooms) = st.work.state.retained.rooms {
         let _ = channel.try_send(rooms.link.relay, Back(rooms.id, take buffer))
     }
 }
 
 fn wire_room_pass[C: send](mut st: WireRow[C]) -> Option[WireEvent] {
-    let left = st.room_pass?
+    let left = st.turn.output.room_pass?
     if left == 0u64 {
         return None
     }
-    match wire_take_mail(mut st.mail) {
+    match wire_take_mail(mut st.transport.mail) {
         Some(take received_event) => {
-            st.room_pass = Some(left - 1u64)
-            if wire_taken(mut st.run, SESSION_OUTPUT_C) {
+            st.turn.output.room_pass = Some(left - 1u64)
+            if wire_taken(mut st.transport.run, SESSION_OUTPUT_C) {
                 let _ = wire_owner_step(mut st, WDrained)
             }
             Some(take received_event)
         },
         _ => {
-            st.room_pass = Some(0u64);
+            st.turn.output.room_pass = Some(0u64);
             Some(wire_event(RoomPassDone))
         },
     }
 }
 
 fn wire_room_offer[C: send](mut st: WireRow[C]) -> bool waits {
-    let held = match st.work.state.rooms {
+    let held = match st.work.state.retained.rooms {
         Some(rooms) => list.len(rooms.fills),
         None => 0u64
     }
     if held == 0u64 {
-        st.room_pass = None;
+        st.turn.output.room_pass = None;
         return false
     }
-    if st.room_pass != Some(0u64) {
-        if let None = st.room_pass {
-            st.room_pass = Some(SESSION_OUTPUT_C);
+    if st.turn.output.room_pass != Some(0u64) {
+        if let None = st.turn.output.room_pass {
+            st.turn.output.room_pass = Some(SESSION_OUTPUT_C);
             return true
         }
         return false
     }
-    let mut owner = option.unwrap(replace(mut st.work.state.rooms, None))
+    let mut owner = option.unwrap(replace(mut st.work.state.retained.rooms, None))
     let hooks = (owner.link.hooks)()
     let selected = (hooks.live)(mut owner)
-    st.work.state.rooms = Some(take owner)
+    st.work.state.retained.rooms = Some(take owner)
     let Some(take framed) = take selected else {
-        st.room_pass = None;
+        st.turn.output.room_pass = None;
         return false
     }
-    st.busy = true
+    st.transport.busy = true
     let mut data: Bytes = list.with_capacity(list.len(framed.data))
     list.append(mut data, framed.data)
-    st.unit = Some(RoomUnit(take framed))
+    st.turn.output.unit = Some(RoomUnit(take framed))
     wire_hand_unit(mut st, take data, true)
-    !none(st.done)
+    !none(st.turn.output.done)
 }

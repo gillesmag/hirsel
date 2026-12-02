@@ -103,9 +103,16 @@ fn hosted_head_bytes[G: send, H: shareable + inert + send, S: send](n_publisher:
     Ok(head_bytes(n_publisher, grants, rooms, supplied) ?=> hosting_shortage)
 }
 
+// Price the parked payload and the optional box for calls still in flight.
+fn parked_wire_service_bytes(seat_bytes: u64, calls: u64) -> u64 {
+    seat_bytes + option.unwrap(charge.boxed(calls))
+}
+
 pub fn serving_bytes(c: WireConfig, owners: u64) -> Result[u64, Capacity] {
-    room_serving_bytes(c, bytes[Service[WireSession[()]]], Some(bytes[Option[WireServiceSeat[()]]]),
-        owners, no_rooms(), 0u64, true)
+    let parked = parked_wire_service_bytes(bytes[Option[ParkedWireService[()]]],
+        bytes[WireCallState[()]])
+    room_serving_bytes(c, bytes[Service[WireSession[()]]], Some(parked), owners, no_rooms(), 0u64,
+        true)
 }
 
 fn listen_sockets(l: Listen) -> bool {
@@ -117,8 +124,10 @@ fn listen_sockets(l: Listen) -> bool {
 
 fn place_wire_serving_bytes[G: send](c: WireConfig, owners: u64, rooms: RoomPlan, supplied: Option[
     Wire[G]], listen: Listen) -> Result[u64, Capacity] {
-    room_serving_bytes(c, bytes[Service[WireSession[G]]], Some(bytes[Option[WireServiceSeat[G]]]),
-        owners, rooms, wire_owner_bind_bytes(supplied), listen_sockets(listen))
+    let parked = parked_wire_service_bytes(bytes[Option[ParkedWireService[G]]], bytes[WireCallState[
+        G]])
+    room_serving_bytes(c, bytes[Service[WireSession[G]]], Some(parked), owners, rooms,
+        wire_owner_bind_bytes(supplied), listen_sockets(listen))
 }
 
 // What serve_sockets spends beside its owners, pool and relay: its state, the
@@ -165,7 +174,15 @@ fn session_rows_bytes(owners: u64, parked: u64, service: u64) -> Result[u64, Cap
     let rows = option.unwrap(charge.seq(bytes[RowSlot[(), ()]] + 16u64 + parked, owners))
     let ready = option.unwrap(charge.seq(bytes[u64], 2u64 * owners))
     let tables = ownership + seats + rows + ready + 2u64 * (indices + heap)
-    add_place_bytes(seated, tables)
+    // A seat can have opening, request and output work pending at the same time.
+    let pending = option.unwrap(charge.boxed(bytes[WireOpeningProgress])) + option.unwrap(
+        charge.boxed(bytes[WireParkedRequest])) + option.unwrap(charge.boxed(
+        bytes[WireWriteProgress]))
+    let transport = option.unwrap(charge.boxed(bytes[WireOpeningTurn])) + option.unwrap(
+        charge.boxed(bytes[WireRequestTurn])) + option.unwrap(charge.boxed(bytes[WireOutputTurn])) +
+        option.unwrap(charge.boxed(bytes[WireDeferredTurn])) + option.unwrap(charge.boxed(
+        bytes[WireBindingTurn]))
+    add_place_bytes(seated, tables + owners * (pending + transport))
 }
 
 // The upgrade tasks in flight: one owner floor for each session that holds a pending

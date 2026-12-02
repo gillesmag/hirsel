@@ -197,13 +197,14 @@ fn passing_held[C: send, S: send](owners: Map[u64, SessionTask[C, S]]) -> bool n
 
 // A row's place in the pool. The row is out of it while it runs.
 type RowSlot[C: send, S: send] {
-    row: Option[(WireRow[C], S)],
+    row: Option[(ParkedWireRow[C], S)],
     in_message_batch: bool
 }
 
 fn row_take[C: send, S: send](mut rows: std.pool.Pool[RowSlot[C, S]], h: std.pool.Id[RowSlot[C,
-    S]]) -> Option[(WireRow[C], S)] {
-    match std.pool.update(mut rows, h, fn(mut cell: RowSlot[C, S]) -> Option[(WireRow[C], S)] {
+    S]]) -> Option[(ParkedWireRow[C], S)] {
+    match std.pool.update(mut rows, h, fn(mut cell: RowSlot[C, S]) -> Option[(ParkedWireRow[C],
+        S)] {
         cell.in_message_batch = false
         replace(mut cell.row, None)
     }) {
@@ -213,7 +214,7 @@ fn row_take[C: send, S: send](mut rows: std.pool.Pool[RowSlot[C, S]], h: std.poo
 }
 
 fn row_put[C: send, S: send](mut rows: std.pool.Pool[RowSlot[C, S]], h: std.pool.Id[RowSlot[C, S]],
-    take row: WireRow[C], take parked_service: S) {
+    take row: ParkedWireRow[C], take parked_service: S) {
     let mut holder = Some((take row, take parked_service))
     let _ = std.pool.update(mut rows, h, fn(mut cell: RowSlot[C, S]) {
         cell.row = replace(mut holder, None)
@@ -229,7 +230,7 @@ fn deliver_row_event[C: send, S: send](owners: Map[u64, SessionTask[C, S]], mut 
     let delivered = std.pool.update(mut rows, handle, fn(mut row_cell: RowSlot[C, S]) {
         if let Some((mut row, _)) = row_cell.row {
             if let Some(take carried) = replace(mut holder, None) {
-                deque.push_back(mut row.mail, take carried)
+                deque.push_back(mut row.transport.mail, take carried)
             }
         }
     })
@@ -412,7 +413,7 @@ type ServeDrain {
     status: Latest[Status],
     idle: Option[u64],
     first_write: Option[Sender[u64]],
-    report: Option[Stderr]
+    report: Option[Stderr],
 }
 
 fn serve_closing(lifecycle: Option[ServeDrain], clock: Clock) -> bool {
@@ -514,9 +515,10 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: shareable + send](ta
         let (limits, take owner) = start_admission_owner(tasks, clock, limit)
         (Some(new_session_owners(head_to, limits, tasks)), Some(take owner))
     }
-    let resume: scoped[view] fn(mut WireRow[WireSession[G]], take Option[WireServiceSeat[G]]) = fn(
-        mut row: WireRow[WireSession[G]], take parked_service: Option[WireServiceSeat[G]]) {
-        let Some(take wire_seat) = take parked_service else {
+    let resume: scoped[view] fn(mut WireRow[WireSession[G]], take Option[ParkedWireService[G]]) =
+        fn(mut row: WireRow[WireSession[G]], take parked_service: Option[ParkedWireService[G]]) {
+        let Some(ParkedWireService(seat: take wire_seat, calls: take calls)) =
+            take parked_service else {
             return
         }
         let grants = copy_call_grants(session_grants)
@@ -527,7 +529,8 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: shareable + send](ta
         let context: WireSession[G] = WireSession(room_link: take configured_room_link,
             wire: copy_bind_grant(session_wire), grants: take grants, head: LifecycleHead(
             channel.sender(head_to)), origin: arc.share(origin), budget: config.budget, me: Some(
-            copy_port(row.to)), publisher: Some(share_post(row.pub_to)), seat: take wire_seat)
+            copy_port(row.transport.to)), publisher: Some(share_post(row.transport.pub_to)),
+            seat: take wire_seat, calls: resume_wire_calls(take calls))
         row.service = Some(box.new(wire_service_callbacks(take context, events_enabled, None)))
     }
     let served = serve_rows(take transport, Some(ServeDrain(events: take events, window: take drain,
@@ -648,7 +651,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
     let mut ready: Deque[u64] = deque.new()
     // Each waiting row's binding expiry in wall milliseconds, and one wall alarm at the
     // earliest: a wall clock that moves alone completes no monotonic deadline (B-9).
-    let mut wall_due = serve_deadlines(limit)
+    let mut wall_due = serve_deadlines(0u64)
     let mut wall_alarm: Option[(u64, Task[()])] = None
     let mut refusing: Map[u64, Task[()]] = map.new()
     let mut serial = 0u64
@@ -677,7 +680,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             let Some((take seated_row, take saved_service)) = row_take(mut rows, handle) else {
                 continue
             }
-            let mut row = take seated_row
+            let mut row = resume_wire_row(take seated_row)
             resume_service(mut row, take saved_service)
             match wire_row_run(mut row, mut shared, mut effects) {
                 Waiting => {
@@ -685,12 +688,17 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                         Some((at, _)) => deadline_set(mut due, id, at),
                         None => deadline_remove(mut due, id),
                     }
-                    match row.auth_end {
-                        Some(end) => deadline_set(mut wall_due, id, end),
+                    match row.transport.auth_end {
+                        Some(end) => {
+                            if list.capacity(wall_due.heap) == 0u64 {
+                                wall_due = serve_deadlines(limit)
+                            }
+                            deadline_set(mut wall_due, id, end)
+                        },
                         None => deadline_remove(mut wall_due, id),
                     }
                     let parked_service = park_service(mut row)
-                    row_put(mut rows, handle, take row, take parked_service)
+                    row_put(mut rows, handle, park_wire_row(take row), take parked_service)
                 },
                 _ => {
                     deadline_remove(mut due, id)
@@ -701,6 +709,11 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 },
             }
         }
+        // Only bound seats with a wall expiry use this heap.
+        if list.len(wall_due.heap) == 0u64 && list.capacity(wall_due.heap) != 0u64 {
+            wall_due = serve_deadlines(0u64)
+        }
+        ready = deque.new()
         let next_wall = match deadline_first(wall_due) {
             Some((end, _)) => Some(end),
             None => None,
@@ -775,9 +788,12 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             Some(take queued) => take queued,
             None => match deque.pop_front(mut effects) {
                 Some(take owed) => take owed,
-                None => match serve_next(inbox, time, mut due) {
-                    Some(take received) => take received,
-                    None => return Ok(abandoned),
+                None => {
+                    effects = deque.new()
+                    match serve_next(inbox, time, mut due) {
+                        Some(take received) => take received,
+                        None => return Ok(abandoned),
+                    }
                 },
             },
         }
@@ -876,8 +892,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     Ok(take opened_row) => {
                         let mut row = take opened_row
                         let parked_service = park_service(mut row)
-                        let at_row = std.pool.insert(mut rows, RowSlot(row: Some((take row,
-                            take parked_service)), in_message_batch: false))
+                        let at_row = std.pool.insert(mut rows, RowSlot(row: Some((park_wire_row(
+                            take row), take parked_service)), in_message_batch: false))
                         if let Some(take joined) = map.remove(mut owners, id) {
                             let mut seated_task = take joined
                             seated_task.row = Some(at_row)
@@ -982,7 +998,9 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                     let previous = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C, S]) ->
                         Option[Task[()]] {
                         if let Some((mut row, _)) = cell.row {
-                            return replace(mut row.front_probe, None)
+                            if let Some(mut binding) = row.turn.binding {
+                                return replace(mut binding.front_probe, None)
+                            }
                         }
                         None
                     })
@@ -1100,6 +1118,9 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                             } else {
                                 PeerLost
                             },
+                        }
+                        if map.len(tracked.reasons) == 0u64 {
+                            tracked.reasons = map.new()
                         }
                         finish_session_owner(mut tracked, id, reason, to)
                     }

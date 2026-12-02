@@ -737,8 +737,8 @@ fn test_wire_session(tasks: Tasks, clock: Clock, random: Random, net: Net, sink:
     string.push(mut report, "\nServing reservation bytes per seat after the opening window ")
     string.push_u64(mut report, (full - initial) / (WIRE_OWNER_LIMIT - opening))
     string.push(mut report,
-        "\nWire row, embedded progress, parked service state, active service, publisher slot, credit peer and update bytes ")
-    for size in[bytes[WireRow[()]], bytes[WireProgress], bytes[Option[WireServiceSeat[()]]],
+        "\nParked Wire row, active progress, parked service state, active service, publisher slot, credit peer and update bytes ")
+    for size in[bytes[ParkedWireRow[()]], bytes[WireProgress], bytes[Option[ParkedWireService[()]]],
         bytes[Service[WireSession[()]]], bytes[Joiner], bytes[CreditPeer], bytes[CreditUpdate]] {
         string.push_u64(mut report, size)
         string.push(mut report, " ")
@@ -756,6 +756,9 @@ fn test_wire_session(tasks: Tasks, clock: Clock, random: Random, net: Net, sink:
     }
     string.push(mut report, "\n")
     result.unwrap(stdout.write(out, report))
+    if bytes[ParkedWireRow[()]] > 755u64 {
+        fail("the parked Wire transport row exceeds 755 bytes")
+    }
     if bytes[ServeInput] > 32u64 {
         fail("the idle Wire seat reserves more than 32 bytes per serve inbox slot")
     }

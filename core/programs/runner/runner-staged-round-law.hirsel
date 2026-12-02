@@ -206,7 +206,7 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
     let mut owner = take fresh
     owner.seat.handshake = Open(caller: law_caller(1u64), entries: list.new())
     let mut work = wire_work()
-    work.state.splice = true
+    work.state.retained.splice = true
     let (events, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let reply_to = channel.sender(events)
     let (told, admission): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
@@ -241,7 +241,7 @@ fn staged_packet(mut peer: StagedOwner, take notice: Notice) -> (u64, Bytes) {
     }
     let out = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
         std.http_origin.native_origin()), None))
-    let packed = result.unwrap(encode_published_frame(out, frame, peer.work.state.packing))
+    let packed = result.unwrap(encode_published_frame(out, frame, peer.work.state.writes.packing))
     (version, take packed)
 }
 
@@ -730,7 +730,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let req_digest = store.request_digest(b"f5", b"")
     let held_entry = WireHeld(stream: sid, p: 0u64, digest: req_digest, forwarded: true,
         queued: 0u64, owed: take owed_list)
-    map.insert(mut peer.owner.seat.held, take held_slot, take held_entry)
+    map.insert(mut peer.owner.calls.held, take held_slot, take held_entry)
     let reply_payload: Bytes = clone(b"2")
     let who = option.unwrap(peer.owner.seat.joined)
     law_port(mut hd, who, peer.to)
@@ -759,7 +759,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let out_ws = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
         std.http_origin.native_origin()), None))
     let actual_bytes = result.unwrap(encode_published_frame(out_ws, out_frame,
-        peer.work.state.packing))
+        peer.work.state.writes.packing))
     result.unwrap(channel.send(rec_cmds, ()))
     if result.unwrap(host.send_pair(mut socket, actual_bytes, b"", Never)) != list.len(
         actual_bytes) {
@@ -772,7 +772,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let expected_ws = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
         std.http_origin.native_origin()), None))
     let expected_bytes = result.unwrap(encode_published_frame(expected_ws, Batch(v, Holder, 0u64,
-        list.new(), take expected_rows, list.new()), peer.work.state.packing))
+        list.new(), take expected_rows, list.new()), peer.work.state.writes.packing))
     if recorded_bytes != expected_bytes {
         return Error("L91 F5: socket bytes did not equal the reply-only frame")
     }

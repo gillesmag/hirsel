@@ -1,0 +1,238 @@
+// One session's row in the Place's session task.
+type WireRowWithWork[C: send, W, T] {
+    transport: WireTransport,
+    service: Option[Box[Service[C]]],
+    work: W,
+    turn: T,
+}
+
+type WireTransport {
+    id: u64,
+    hooked: bool,
+    end_reported: bool,
+    session_work: Option[SessionWork],
+    ready: bool,
+    window_lease: Option[CreditEpoch],
+    credit_sent: Option[Arc[CreditUpdate]],
+    credit_end: Option[u64],
+    reclaim_ns: u64,
+    c: Arc[WireLoopLimits],
+    clock: Clock,
+    tasks: Tasks,
+    pub_to: PublisherPost,
+    to: WirePort,
+    mail: Deque[WireEvent],
+    idle: bool,
+    read_have: u64,
+    read_lent: u64,
+    probing: bool,
+    heard_by: u64,
+    read_over: bool,
+    encoder: std.wsock.Outbound,
+    hello_seen: bool,
+    auth_end: Option[u64],
+    post_retry: Option[u64],
+    run: u64,
+    busy: bool,
+    closing: bool,
+    renewing: Option[u16],
+    close_armed: bool,
+    read_closed: bool,
+    write_closed: bool,
+    close_at: Option[u64],
+    expired: bool,
+    front: FrontPort
+}
+
+type WireTurn[C: send] {
+    steps: Option[WireStepChannel[C]],
+    opening: WireOpeningTurn,
+    requests: WireRequestTurn,
+    output: WireOutputTurn,
+    deferred: WireDeferredTurn,
+    binding: WireBindingTurn
+}
+
+type WireParkedTurn {
+    opening: Option[Box[WireOpeningTurn]],
+    requests: Option[Box[WireRequestTurn]],
+    output: Option[Box[WireOutputTurn]],
+    deferred: Option[Box[WireDeferredTurn]],
+    binding: Option[Box[WireBindingTurn]]
+}
+
+type WireOpeningTurn {
+    opening: Option[Box[HelloHeld]],
+    lease: Option[std.wsock.Pending],
+    hello_at: Option[u64],
+    hello_refusal: Option[WireOpenRefusal],
+    deciding: bool
+}
+
+type WireRequestTurn {
+    running: WireTasks,
+    queued: Deque[WireQueued],
+    write_fault: Option[std.wsock.Error],
+    flush_posts: List[PubIn],
+    flush_open: bool,
+    flushed: bool
+}
+
+type WireOutputTurn {
+    first_write: Option[Sender[u64]],
+    done: Option[Box[WireEvent]],
+    unit: Option[WireSending],
+    control: Option[Bytes],
+    room_pass: Option[u64],
+    credit_write: Option[Arc[CreditUpdate]]
+}
+
+type WireDeferredTurn {
+    held: Option[Box[WireEvent]],
+    held_credit: bool,
+    deferred: List[(Frame, u64, Deque[CreditParts], Option[WireScratch])]
+}
+
+type WireBindingTurn {
+    auth_guard: Option[std.stream_watch.Guard],
+    auth_watch: Option[std.stream_watch.Polled],
+    auth_close: Option[CloseCause],
+    front_probe: Option[Task[()]],
+    auth_tick: u64
+}
+
+type WireOpenRefusal = LongSubject(u64, u64) | OldBookmark(u64)
+
+fn wire_open_refusal(why: WireOpenRefusal) -> Frame {
+    match why {
+        LongSubject(limit, actual) => SubjectTooLong(limit, actual),
+        OldBookmark(version) => Reset(version, Holder, 0u64, list.new(), list.new()),
+    }
+}
+
+type WireRow[C: send] = WireRowWithWork[C, WireWork, WireTurn[C]]
+
+type ParkedWireRow[C: send] = WireRowWithWork[C, WireParkedWork, WireParkedTurn]
+
+fn park_wire_row[C: send](take row: WireRow[C]) -> ParkedWireRow[C] {
+    let WireRowWithWork(transport: take transport, service: take service, work: take work,
+        turn: take turn) = take row
+    WireRowWithWork(transport: take transport, service: take service, work: park_wire_work(
+        take work), turn: park_wire_turn(take turn))
+}
+
+fn resume_wire_row[C: send](take row: ParkedWireRow[C]) -> WireRow[C] {
+    let WireRowWithWork(transport: take transport, service: take service, work: take work,
+        turn: take turn) = take row
+    WireRowWithWork(transport: take transport, service: take service, work: resume_wire_work(
+        take work), turn: resume_wire_turn(take turn))
+}
+
+fn wire_opening_turn(take lease: Option[std.wsock.Pending], hello_at: Option[u64]) ->
+    WireOpeningTurn {
+    WireOpeningTurn(opening: None, lease: take lease, hello_at: hello_at, hello_refusal: None,
+        deciding: false)
+}
+
+fn wire_requests_turn() -> WireRequestTurn {
+    WireRequestTurn(running: wire_tasks(), queued: deque.new(), write_fault: None,
+        flush_posts: list.new(), flush_open: false, flushed: false)
+}
+
+fn wire_output_turn(take first_write: Option[Sender[u64]]) -> WireOutputTurn {
+    WireOutputTurn(first_write: take first_write, done: None, unit: None, control: None,
+        room_pass: None, credit_write: None)
+}
+
+fn wire_deferred_turn() -> WireDeferredTurn {
+    WireDeferredTurn(held: None, held_credit: false, deferred: list.new())
+}
+
+fn wire_binding_turn() -> WireBindingTurn {
+    WireBindingTurn(auth_guard: None, auth_watch: None, auth_close: None, front_probe: None,
+        auth_tick: 0u64)
+}
+
+// A parked row stores only obligations that survive its last turn.
+fn park_wire_turn[C: send](take turn: WireTurn[C]) -> WireParkedTurn {
+    let WireTurn(steps: _, opening: take opening_work, requests: take requests_work,
+        output: take output_work, deferred: take deferred_work, binding: take binding_work) =
+        take turn
+    let opening = if !none(opening_work.opening) || !none(opening_work.lease) || !none(
+        opening_work.hello_at) || !none(opening_work.hello_refusal) || opening_work.deciding {
+        Some(box.new(take opening_work))
+    } else {
+        None
+    }
+    let requests = if !none(requests_work.running.asking) || !none(requests_work.running.reading) ||
+        map.len(requests_work.running.granted) != 0u64 || deque.len(requests_work.queued) != 0u64 ||
+        !none(requests_work.write_fault) || list.len(requests_work.flush_posts) != 0u64 ||
+        requests_work.flush_open {
+        Some(box.new(take requests_work))
+    } else {
+        None
+    }
+    let output = if !none(output_work.first_write) || !none(output_work.done) || !none(
+        output_work.unit) || !none(output_work.control) || !none(output_work.room_pass) || !none(
+        output_work.credit_write) {
+        Some(box.new(take output_work))
+    } else {
+        None
+    }
+    let deferred = if !none(deferred_work.held) || deferred_work.held_credit || list.len(
+        deferred_work.deferred) != 0u64 {
+        Some(box.new(take deferred_work))
+    } else {
+        None
+    }
+    let binding = if !none(binding_work.auth_guard) || !none(binding_work.auth_watch) || !none(
+        binding_work.auth_close) || !none(binding_work.front_probe) {
+        Some(box.new(take binding_work))
+    } else {
+        None
+    }
+    WireParkedTurn(opening: take opening, requests: take requests, output: take output,
+        deferred: take deferred, binding: take binding)
+}
+
+fn resume_wire_turn[C: send](take turn: WireParkedTurn) -> WireTurn[C] {
+    let WireParkedTurn(opening: take opening_work, requests: take requests_work,
+        output: take output_work, deferred: take deferred_work, binding: take binding_work) =
+        take turn
+    let opening = match take opening_work {
+        Some(take active_opening) => box.unbox(take active_opening),
+        None => wire_opening_turn(None, None),
+    }
+    let requests = match take requests_work {
+        Some(take active_requests) => box.unbox(take active_requests),
+        None => wire_requests_turn(),
+    }
+    let output = match take output_work {
+        Some(take active_output) => box.unbox(take active_output),
+        None => wire_output_turn(None),
+    }
+    let deferred = match take deferred_work {
+        Some(take active_deferred) => box.unbox(take active_deferred),
+        None => wire_deferred_turn(),
+    }
+    let binding = match take binding_work {
+        Some(take active_binding) => box.unbox(take active_binding),
+        None => wire_binding_turn(),
+    }
+    WireTurn(steps: None, opening: take opening, requests: take requests, output: take output,
+        deferred: take deferred, binding: take binding)
+}
+
+// A bound Hello whose session the head is deciding (on_connect). The owner takes its
+// other events meanwhile; the Hello deadline bounds the wait.
+type HelloHeld {
+    identity: Result[Caller, BindRefusal],
+    auth_end: Option[u64],
+    guard: Option[std.stream_watch.Guard],
+    waiting: Receiver[SessionDecision],
+    active: Sender[()],
+}
+
+// What one step of the owner's loop asks of it: go on with this frame (if
+// any), start the next event, or leave the loop with this result.
+type WireStep = Go(Option[Frame]) | Again | Stop(Result[(), std.wsock.Error])

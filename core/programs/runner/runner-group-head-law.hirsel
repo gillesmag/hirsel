@@ -362,7 +362,7 @@ pub fn law_group_deadline_in_flight(tasks: Tasks, clock: Clock, random: Random,
         return false
     }
     let mut generation = 0u64
-    for (g, _) in rig.work.state.timers {
+    for (g, _) in rig.work.state.requests.timers {
         generation = g
     }
     let WireEvent(e: take expiry) = wire_deadline_notice(mut rig.work, generation)

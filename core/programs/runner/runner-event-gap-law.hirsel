@@ -195,8 +195,9 @@ fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] wait
     let Some(lease) = view last.room else {
         return Error("missing refund lease")
     }
-    if map.len(topics.links) + map.len(topics.members) != 0u64 || quota.used != 1u64 ||
-        quota.held != lease.charge {
+    let charged: u64 = lease.debit
+    if map.len(topics.links) + map.len(topics.members) != 0u64 || list.len(quota.debits) != 1u64 ||
+        quota.held != charged {
         return Error("retirement retained index members or subscription charges")
     }
     result.unwrap(store.close(take db))

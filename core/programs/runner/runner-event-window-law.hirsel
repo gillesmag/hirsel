@@ -395,7 +395,7 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
     let mut owed: List[WireOwed] = list.new()
     list.push(mut owed, WireOwed(generation: 1u64, reply: list.with_capacity(DEFAULT_REPLY_MAX),
         credit: None))
-    map.insert(mut service.context.seat.held, slot_key(wire_stream(law_caller(1u64), first), 0u64),
+    map.insert(mut service.context.calls.held, slot_key(wire_stream(law_caller(1u64), first), 0u64),
         WireHeld(stream: first, p: 0u64, digest: store.request_digest(key, b"\x00"),
         forwarded: true, queued: 0u64, owed: take owed))
     let mut stalled: Option[(WireCheck, List[(u32, u64)], Frame)] = None

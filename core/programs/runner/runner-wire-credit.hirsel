@@ -317,6 +317,9 @@ fn wire_scratch_release(mut book: PlaceCredit, epoch: u64, amount: u64) {
     book.scratch -= amount
     if rest == 0u64 {
         let _ = map.remove(mut book.reader_scratch, epoch)
+        if book.scratch == 0u64 {
+            book.reader_scratch = map.new()
+        }
     } else {
         map.insert(mut book.reader_scratch, epoch, rest)
     }
@@ -606,6 +609,10 @@ fn credit_raises(mut book: PlaceCredit) -> List[(u64, CallCredit)] {
                 map.insert(mut book.peers, epoch, take peer)
             },
         }
+    }
+    if book.waiters == 0u64 {
+        book.head_waiting = deque.new()
+        book.plain_waiting = deque.new()
     }
     take grants
 }

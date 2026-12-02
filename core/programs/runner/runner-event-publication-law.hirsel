@@ -39,7 +39,7 @@ fn board_local(mut hd: Head[(), Qh], mut peer: StagedOwner, clock: Clock, identi
     let req = LocalRequest(id, clock, deadline: 18446744073709551615u64, origin: Wire(None),
         caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value), lease: latest.new(
         arc.new(HeadLife(active: true))), identity: latest.handle(identity), seed: None)
-    map.insert(mut peer.owner.seat.local_inflight, id, None)
+    map.insert(mut peer.owner.calls.local_inflight, id, None)
     let port = Some(copy_port(peer.to))
     execute_local(mut hd, take req, port, false) ?=> |_| "head failed emitting call"
     Ok(())
@@ -278,7 +278,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         let outbound = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
             std.http_origin.native_origin()), None))
         let bytes_out = result.unwrap(encode_published_frame(outbound, frame,
-            peer.work.state.packing))
+            peer.work.state.writes.packing))
         result.unwrap(channel.send(commands, ()))
         if result.unwrap(host.send_pair(mut socket, bytes_out, b"", Never)) != list.len(bytes_out) {
             return Error("partial socket write")
@@ -517,7 +517,8 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     }
     let outbound = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
         std.http_origin.native_origin()), None))
-    let packet = result.unwrap(encode_published_frame(outbound, frame, peer.work.state.packing))
+    let packet = result.unwrap(encode_published_frame(outbound, frame,
+        peer.work.state.writes.packing))
     result.unwrap(channel.send(commands, ()))
     if result.unwrap(host.send_pair(mut socket, packet, b"", Never)) != list.len(packet) {
         fail("partial reset")

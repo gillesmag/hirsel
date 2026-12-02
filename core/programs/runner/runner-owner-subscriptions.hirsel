@@ -85,7 +85,7 @@ fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
         list.reserve(mut s.seat.pub_subs, 1u64)
         let sent = try_input(wire_publisher(s), WireSubscribed(who, sub, generation, take input))
         if let Error(_) = take sent {
-            wire_end(mut s, mut work.state.output, sub, Refused(Overloaded));
+            wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded));
             return
         }
         list.push(mut s.seat.pub_subs, sub)
@@ -181,7 +181,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
 fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
     take input: SubscriptionInput) -> Result[(), u16] {
     if wire_admission_closed(work, s.origin.clock) {
-        wire_end(mut s, mut work.state.output, sub, Refused(Overloaded))
+        wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded))
         return Ok(())
     }
     if let Some(_) = s.seat.joined {
@@ -193,18 +193,18 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
-    if let None = work.state.head {
+    if let None = work.state.retained.head {
         match head_lease(copy_wire_head(s.head)) {
             Ok(take h) => {
-                work.state.head = Some(take h)
+                work.state.retained.head = Some(take h)
             },
             Error(_) => {
-                wire_end(mut s, mut work.state.output, sub, Refused(Overloaded));
+                wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded));
                 return Ok(())
             },
         }
     }
-    let identity = match work.state.head {
+    let identity = match work.state.retained.head {
         Some(h) => latest.handle(h.identity),
         None => fail("runner: missing head lease")
     }
@@ -225,7 +225,7 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
         let lease = match WireJoinLease(closing: take closing, publisher: wire_publisher(s)) {
             Ok(take l) => take l,
             Error(_) => {
-                wire_end(mut s, mut work.state.output, sub, Refused(Overloaded));
+                wire_end(mut s, mut work.state.writes.output, sub, Refused(Overloaded));
                 return Ok(())
             }
         }
@@ -235,14 +235,14 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
             taken: Some(latest.handle(taken)), first: take first, http_credit: None)
     }
     // v2.22: the owner's loop sends the Join with a waiting send (§3); it holds no sub yet.
-    work.state.join = Some(box.new(take join))
-    work.state.fence = Some(take fence)
+    work.state.writes.join = Some(box.new(take join))
+    work.state.retained.fence = Some(take fence)
     s.seat.progress = Some(take token)
     s.seat.taken = Some(take taken)
     s.seat.completes = 0u64
     s.seat.told_taken = 0u64
     // A fresh join can wait for its id while an old terminal frame is queued.
-    wire_prune_output(mut s, mut work.state.output, Some(sub))
+    wire_prune_output(mut s, mut work.state.writes.output, Some(sub))
     s.seat.joining = Some(take hear)
     s.seat.subscription = Some((sub, generation))
     Ok(())
@@ -287,7 +287,7 @@ fn wire_leave[G: send](mut s: WireSession[G]) {
 // it left and a WireSubscribed for each it deferred. Sending is the row's (wire_flush_post).
 fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) -> List[PubIn] {
     let mut owed: List[PubIn] = list.new()
-    if let Some(_) = work.state.check {
+    if let Some(_) = work.state.writes.check {
         return take owed
     }
     s.seat.holding = false

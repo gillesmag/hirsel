@@ -1973,38 +1973,6 @@ type Held =
     | EventSealed(Box[PendingEvent])
     | Loose(Release)
 
-// ---- The publisher, on its one inbox. A Release with a snapshot runs one G2 round to it
-// and moves the base there. Each owner's diff or Reset travels with all its
-// owed answers in one update (G1). A Release without a snapshot carries commitless
-// answers at the base (V3). A Subscribe runs at the base (G3), in its place among Releases.
-//
-// The publisher never blocks on a session (L23): every send to an owner is a try_send. A
-// closed inbox drops that session's subs. A full one marks each live sub whose content did
-// not fit due for repair (§3 "Repair"), with no Ended and no Reset: `due` says some sub of
-// the session is due. On the owner's progress the publisher reruns each due sub at its base
-// and sends its whole image as a `complete`. A bounced Ended (or Reset) and bounced answers
-// wait until the inbox takes them, retried at the current base with any new content.
-// v2.22: `handed` counts the `complete`s the owner's inbox took, and `taken` is the owner's
-// count of those it no longer holds unsent; a due session is repaired only when they agree.
-type Joiner {
-    grants: Option[Box[RoomGrantPublisher]],
-    who: u64,
-    slots: List[Arc[()]],
-    to: WirePort,
-    closed: Option[Receiver[()]],
-    ended: List[TerminalUpdate],
-    reset: Option[OweReset],
-    mark: Option[Receiver[()]],
-    identity: Option[Latest[OwnerNumber]],
-    fence: Option[FenceSet],
-    due: bool,
-    progress: Option[Receiver[()]],
-    progressed: bool,
-    taken: Option[Latest[Taken]],
-    handed: u64,
-    http_credit: Option[Box[HttpBatchCredit]]
-}
-
 // One try_send to an owner: taken, bounced back by a full inbox, or shut.
 type Offered = Took | Bounced(Notice) | Shut
 
@@ -2062,7 +2030,7 @@ fn publish_wire_subscription[G: send, H: shareable + inert + send](mut b: Board[
     mut joined: List[Joiner], mut owes: Owes, who: u64, sub: u32, generation: u64,
     take input: SubscriptionInput) waits {
     if let Some(i) = joiner(joined, who) {
-        unend(mut joined[i].ended, sub)
+        unend_joiner(mut joined[i], sub)
         if !reserve_sub_room_grants(mut joined[i], input) {
             let at = published_version(b.base)
             let k = owe(mut owes, who, at)
@@ -2149,7 +2117,7 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
         } else {
             take empty
         }
-        let old = replace(mut joined[i].ended, list.new())
+        let old = take_joiner_ends(mut joined[i])
         if joiner_is_reset(joined[i]) || owe_is_reset(next) || !owe_frame_fits(next) {
             let failed = owe_read_failed(next) || joiner_read_failed(joined[i])
             let gap = gap_owe(next) || gap_waiting(joined[i])
@@ -2164,7 +2132,7 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                 }
             }
         }
-        joined[i].reset = None
+        joined[i].pending = None
         let (take recipient, take rows) = match reply_bucket(waiting, owner) {
             Some(k) => {
                 let Replies(recipient: take r, rows: take rows) = list.remove(mut waiting, k)
@@ -2216,8 +2184,8 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                         end_session(mut subs, who)
                         joined[i].progressed = false
                         joined[i].due = false
-                        joined[i].ended = list.new()
-                        joined[i].reset = Some(reset_reasons(true, false))
+                        joined[i].pending = Some(box.new(JoinPending(ended: list.new(), reset: Some(
+                            reset_reasons(true, false)))))
                     } else {
                         overloaded(mut subs, mut joined[i], take o)
                     }
@@ -2254,12 +2222,11 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
     match take body {
         Reset(reset) => {
             let failed = reset_failed(reset) || joiner_read_failed(j)
-            j.reset = Some(bounced_reset(reset, j, failed))
-            j.ended = list.new()
+            j.pending = Some(box.new(JoinPending(ended: list.new(), reset: Some(bounced_reset(reset,
+                j, failed)))))
         },
         Content(take content) => {
             if joiner_is_reset(j) {
-                j.ended = list.new()
                 return
             }
             let OweContent(groups: take groups, ended: take ended, ..) = take content
@@ -2268,9 +2235,7 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
                     j.due = true
                 }
             }
-            for take x in take ended {
-                list.push(mut j.ended, take x)
-            }
+            keep_joiner_ends(mut j, take ended)
         },
     }
 }
@@ -2375,6 +2340,9 @@ fn forget(mut subs: Subscriptions, mut joined: List[Joiner], who: u64) {
     if let Some(j) = joiner(joined, who) {
         revoke_room_grants(mut joined[j])
         let _ = list.remove(mut joined, j)
+        if list.len(joined) == 0u64 {
+            joined = list.new()
+        }
     }
 }
 

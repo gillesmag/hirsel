@@ -218,10 +218,11 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 let reserved = reserve_join(mut rounds, take fence, list.len(joined) + 1u64)
                 match take reserved {
                     Ok((take seats, take fences)) => {
+                        list.reserve(mut joined, 1u64)
                         minted += 1u64
                         list.push(mut joined, Joiner(grants: None, who: minted, slots: take seats,
-                            to: take to, closed: take closed, ended: list.new(), reset: None,
-                            mark: take mark, identity: take id, fence: take fences, due: false,
+                            to: take to, closed: take closed, pending: None, mark: take mark,
+                            identity: take id, fence: take fences, due: false,
                             progress: take progress, progressed: false, taken: take taken,
                             handed: 0u64, http_credit: take http_credit))
                         let _ = channel.try_send(told, Admit(who: minted, round: latest.handle(

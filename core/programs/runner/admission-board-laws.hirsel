@@ -137,7 +137,7 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
     // The writer holds a content unit. RUNNER-SPEC §3 "Subscription instances"
     // requires a fresh, strictly increasing id for a successor, and "The owner
     // asks for removal" posts deferred successors only after the removals.
-    work.state.check = Some(4u64)
+    work.state.writes.check = Some(4u64)
     let unsubscribed = match wire_step(mut owner, mut work, WClient(Unsubscribe(8u32), 0u64)) {
         Ok(_) => true,
         Error(_) => false
@@ -162,7 +162,7 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
         _ => false,
     } && held_quiet(from)
     // A Reset made while the writer holds a unit keeps the session joined until it is sent.
-    work.state.check = Some(5u64)
+    work.state.writes.check = Some(5u64)
     let reset: ServicePlan = ResumeReset
     let reset_made = match wire_step(mut owner, mut work, WPrepared(box.new(take reset))) {
         Ok(_) => true,
@@ -261,10 +261,9 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 7u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take to_owner), closed: None, ended: list.new(),
-        reset: None, mark: None, identity: None, fence: None, due: false, progress: Some(
-        take progress), progressed: false, taken: Some(take register), handed: 0u64,
-        http_credit: None))
+        reserve_publication_slots()), to: wire_port(take to_owner), closed: None, pending: None,
+        mark: None, identity: None, fence: None, due: false, progress: Some(take progress),
+        progressed: false, taken: Some(take register), handed: 0u64, http_credit: None))
     // The first repair: due, and the owner drained.
     let _ = mark_due(mut b.subs, 7u64, 1u32)
     joined[0].due = true
@@ -347,7 +346,7 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
         Ok(_) => true,
         Error(_) => false
     }
-    let not_refused_full = wire_no_end(work.state.output)
+    let not_refused_full = wire_no_end(work.state.writes.output)
     let draining = task.spawn(tasks, bytes 1048576u64, BurstDrain(from: take from_pub,
         back: take back_to), burst_drain)
     wire_join_send(mut work, to_pub)
@@ -381,7 +380,7 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
         Ok(_) => true,
         Error(_) => false
     }
-    let not_refused = wire_no_end(work.state.output)
+    let not_refused = wire_no_end(work.state.writes.output)
     let generation = match take carried {
         Some(take f) => if f.sub == 1u32 {
             f.generation

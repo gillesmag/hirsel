@@ -45,8 +45,8 @@ fn index_view(mut subs: Subscriptions, take image: Option[Arc[Viewed]], take fai
         Some(current) => stage_routes(serial, Some(current.covers), clone(current.reads))?,
         None => stage_routes(serial, None, take failed_reads)?,
     }
-    map.insert(mut subs.indexed, serial, SharedView(key: None, image: take image, routes: take keys,
-        subscribers: map.new(), live: 0u64))
+    map.insert(mut subs.indexed, serial, box.new(SharedView(key: None, image: take image,
+        routes: take keys, subscribers: map.new(), live: 0u64)))
     install_routes(mut subs.root, take nodes)
     Ok(serial)
 }
@@ -54,13 +54,13 @@ fn index_view(mut subs: Subscriptions, take image: Option[Arc[Viewed]], take fai
 fn publish_view(mut subs: Subscriptions, serial: u64, take key: ViewKey) {
     map.insert(mut subs.views, clone(key), serial)
     let mut pending_key = Some(take key)
-    let _ = map.update(mut subs.indexed, serial, scoped fn(mut current: SharedView) {
+    let _ = map.update(mut subs.indexed, serial, scoped fn(mut current: Box[SharedView]) {
         current.key = replace(mut pending_key, None)
     })
 }
 
 fn join_view(mut subs: Subscriptions, serial: u64, id: SubId, live: bool) {
-    let _ = map.update(mut subs.indexed, serial, scoped fn(mut current: SharedView) {
+    let _ = map.update(mut subs.indexed, serial, scoped fn(mut current: Box[SharedView]) {
         map.insert(mut current.subscribers, id.serial, id)
         if live {
             current.live += 1u64
@@ -85,7 +85,7 @@ fn drop_empty_view(mut subs: Subscriptions, serial: u64) -> bool {
 }
 
 fn leave_view(mut subs: Subscriptions, serial: u64, subscriber: u64, live: bool) {
-    let _ = map.update(mut subs.indexed, serial, scoped fn(mut current: SharedView) {
+    let _ = map.update(mut subs.indexed, serial, scoped fn(mut current: Box[SharedView]) {
         let _ = map.remove(mut current.subscribers, subscriber)
     })
     if !drop_empty_view(mut subs, serial) && live {
@@ -100,9 +100,9 @@ fn remove_live(mut subs: Subscriptions, serial: u64) {
     }
 }
 
-fn remove_live_routes(mut indexed: Map[u64, SharedView], mut root: Option[Box[Route]],
+fn remove_live_routes(mut indexed: Map[u64, Box[SharedView]], mut root: Option[Box[Route]],
     serial: u64) -> Option[Option[ViewKey]] {
-    map.update(mut indexed, serial, scoped fn(mut current: SharedView) -> Option[ViewKey] {
+    map.update(mut indexed, serial, scoped fn(mut current: Box[SharedView]) -> Option[ViewKey] {
         current.live -= 1u64
         if current.live != 0u64 {
             return None

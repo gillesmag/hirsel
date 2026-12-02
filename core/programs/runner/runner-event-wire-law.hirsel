@@ -56,10 +56,10 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         let mut work = wire_work()
         service.context.seat.last = 8u64
         list.push(mut service.context.seat.subs, (1u32, 4u64))
-        work.state.check = Some(7u64)
+        work.state.writes.check = Some(7u64)
         let mut owed_local: List[LocalDone] = list.with_capacity(1u64)
         list.push(mut owed_local, LocalDone(id: 22u64, outcome: Returned(b"owed")))
-        work.state.sending_rows = Some(box.new(WireSendingRows(done: list.new(),
+        work.state.writes.sending_rows = Some(box.new(WireSendingRows(done: list.new(),
             local: take owed_local)))
         let register = latest.new(arc.new(std.http.ReleaseRound(at: 7u64)))
         let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
@@ -140,14 +140,14 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
     let mut shared = result.unwrap(wire_shared(owner.tasks, owner.config, time,
         wire_connection_pool_bytes(owner.config, window), 1u64, window, to, take allocate))
     let mut row = result.unwrap(wire_row_open(take owner, 1u64, false, mut shared))
-    row.work.state.round = Some(take register)
-    row.work.state.fence = Some(take fence)
-    row.hello_seen = true
-    row.auth_end = Some(10u64)
+    row.work.state.retained.round = Some(take register)
+    row.work.state.retained.fence = Some(take fence)
+    row.transport.hello_seen = true
+    row.transport.auth_end = Some(10u64)
     let mut service = option.unwrap(replace(mut row.service, None))
     service.context.seat.joined = Some(7u64)
     list.push(mut service.context.seat.subs, (1u32, 4u64))
-    map.insert(mut service.context.seat.local_inflight, 22u64, None)
+    map.insert(mut service.context.calls.local_inflight, 22u64, None)
     for i in 0u64 .. 2u64 {
         let owed = if i == 1u64 {
             Some(22u64)
@@ -158,7 +158,7 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
             6u64 + i, owed)))
     }
     row.service = Some(take service)
-    row.done = Some(box.new(wire_event(JoinReady)))
+    row.turn.output.done = Some(box.new(wire_event(JoinReady)))
     let mut effects: Deque[ServeInput] = deque.new()
     loop {
         match wire_row_run(mut row, mut shared, mut effects) {
@@ -170,8 +170,10 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
             None => Never,
         }
         match channel.receive_until(inbox, limit) {
-            Ok(RowNudge(_, nudge)) => deque.push_back(mut row.mail, wire_event(nudge_event(nudge))),
-            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.mail, box.unbox(take arrived)),
+            Ok(RowNudge(_, nudge)) => deque.push_back(mut row.transport.mail, wire_event(
+                nudge_event(nudge))),
+            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.transport.mail, box.unbox(
+                take arrived)),
             Ok(CreditsBack(take batch)) => shared_released(mut shared, take batch),
             Ok(_) => {},
             Error(Empty) => {},
@@ -449,7 +451,7 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
         tasks, wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     enable_event_wire(mut service)
     let mut work = wire_work()
-    work.state.splice = true
+    work.state.retained.splice = true
     service.context.seat.joined = Some(7u64)
     list.push(mut service.context.seat.subs, (1u32, 1u64))
     let _ = result.unwrap(wire_event_step(mut service.context, mut work, WRunner(Notice(e: Updated(
@@ -460,10 +462,10 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     }
     let out = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
         std.http_origin.native_origin()), None))
-    let packet = result.unwrap(encode_published_frame(out, frame, work.state.packing))
+    let packet = result.unwrap(encode_published_frame(out, frame, work.state.writes.packing))
     let held = option.unwrap(charge.seq(bytes[u8], list.capacity(packet)))
-    if held_external_bytes(work.state.sending) != held || owner_output_budget(service.context) !=
-        service.context.budget - held {
+    if held_external_bytes(work.state.writes.sending) != held || owner_output_budget(
+        service.context) != service.context.budget - held {
         return Error("held charge differs from encoded buffer capacity")
     }
     // The next event fits the empty queue by itself. Keeping the first frame at
@@ -473,15 +475,15 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
         return Error("sample")
     }
     let charge = BATCH_HEADER_BYTES + cached_charge(owe_content_view(sample).groups)
-    service.context.budget = held + wire_queued_bytes(work.state.output) + charge - 1u64
-    map.insert(mut service.context.seat.local_inflight, 22u64, None)
+    service.context.budget = held + wire_queued_bytes(work.state.writes.output) + charge - 1u64
+    map.insert(mut service.context.calls.local_inflight, 22u64, None)
     let _ = result.unwrap(wire_event_step(mut service.context, mut work, WRunner(Notice(e: Updated(
         event_budget_update(1u32, 1u64, 11u64, Some(22u64)))))))
     if !service.context.seat.reset_seen {
         return Error("first byte overrun did not count")
     }
     {
-        let reset = view work.state.output[0u64].frame
+        let reset = view work.state.writes.output[0u64].frame
         if let Reset(11u64, _, _, _, replies) = reset {
             if list.len(replies) != 1u64 {
                 return Error("counted reset lost the outcome")
@@ -508,7 +510,7 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     let _ = result.unwrap(wire_event_step(mut service.context, mut work, WSent))
     service.context.seat.joined = Some(7u64)
     list.push(mut service.context.seat.subs, (2u32, 2u64))
-    service.context.budget = wire_queued_bytes(work.state.output) + charge - 1u64
+    service.context.budget = wire_queued_bytes(work.state.writes.output) + charge - 1u64
     if let Error(1008u16) = wire_event_step(mut service.context, mut work, WRunner(Notice(
         e: Updated(event_budget_update(2u32, 2u64, 12u64, None))))) {} else {
         return Error("second counted overrun did not close 1008")
@@ -533,10 +535,10 @@ fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
     let mut shared = result.unwrap(wire_shared(owner.tasks, owner.config, time,
         wire_connection_pool_bytes(owner.config, window), 1u64, window, to, take allocate))
     let mut row = result.unwrap(wire_row_open(take owner, 1u64, false, mut shared))
-    row.hello_seen = true
+    row.transport.hello_seen = true
     for n in 0u64 .. 7u64 {
-        deque.push_back(mut row.mail, wire_event(LatestRead(Some(LatestPosition(store.StreamId(
-            t: 0u64, n: n), None)))))
+        deque.push_back(mut row.transport.mail, wire_event(LatestRead(Some(LatestPosition(
+            store.StreamId(t: 0u64, n: n), None)))))
     }
     let mut effects: Deque[ServeInput] = deque.new()
     loop {
@@ -545,8 +547,10 @@ fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
             _ => break,
         }
         match channel.receive(inbox) {
-            Ok(RowNudge(_, nudge)) => deque.push_back(mut row.mail, wire_event(nudge_event(nudge))),
-            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.mail, box.unbox(take arrived)),
+            Ok(RowNudge(_, nudge)) => deque.push_back(mut row.transport.mail, wire_event(
+                nudge_event(nudge))),
+            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.transport.mail, box.unbox(
+                take arrived)),
             Ok(CreditsBack(take batch)) => shared_released(mut shared, take batch),
             Ok(_) => {},
             Error(_) => break,

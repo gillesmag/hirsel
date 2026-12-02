@@ -1,6 +1,6 @@
 fn wire_units[G: send](s: WireSession[G]) -> u64 noalloc {
     let mut units = 0u64
-    for (_, h) in s.seat.held {
+    for (_, h) in s.calls.held {
         let live = list.len(h.owed) + h.queued
         units += if h.forwarded && live == 0u64 {
             1u64
@@ -8,7 +8,7 @@ fn wire_units[G: send](s: WireSession[G]) -> u64 noalloc {
             live
         }
     }
-    units += list.len(s.seat.pending)
+    units += list.len(s.calls.pending)
     units
 }
 
@@ -43,14 +43,14 @@ fn wire_queue_external(mut work: WireWork, max_frame: u64, budget: u64, take fra
     if wire_output_size(frame) > max_frame {
         return Error(Protocol(1009u16))
     }
-    if list.len(work.state.output) >= SESSION_OUTPUT_C || wire_queued_bytes(work.state.output) +
-        wire_output_charge(frame, false) > int.saturating_sub(budget, held_external_bytes(
-        work.state.sending)) {
+    if list.len(work.state.writes.output) >= SESSION_OUTPUT_C || wire_queued_bytes(
+        work.state.writes.output) + wire_output_charge(frame, false) > int.saturating_sub(budget,
+        held_external_bytes(work.state.writes.sending)) {
         return Error(Busy)
     }
     let item = WireOutput(frame: take frame, encoded: list.new(), tapes: list.new(),
         marks: list.new(), generations: list.new(), external: External, check: check)
-    list.push(mut work.state.output, take item)
+    list.push(mut work.state.writes.output, take item)
     Ok(())
 }
 
@@ -67,13 +67,13 @@ fn wire_queue_checked(mut output: List[WireOutput], take frame: Frame, take mark
 
 fn wire_refused[G: send](mut s: WireSession[G], mut work: WireWork, stream: StreamId, p: u64,
     take why: Refusal) -> Result[(), u16] {
-    s.seat.refusals += 1u64
+    s.calls.refusals += 1u64
     let mut done: List[Done] = list.new()
     list.push(mut done, Done(stream: stream, p: p, outcome: Refused(take why)))
     let mut marks: List[WireMark] = list.new()
     list.push(mut marks, WireMark(kind: V1, credit: wire_owner_credit(mut work)))
     let version = s.seat.last
-    wire_queue(mut work.state.output, Batch(version, Holder, 0u64, list.new(), take done,
+    wire_queue(mut work.state.writes.output, Batch(version, Holder, 0u64, list.new(), take done,
         list.new()), take marks, list.new())
     Ok(())
 }
@@ -84,22 +84,22 @@ fn wire_row(mut work: WireWork, key: Bytes, stream: StreamId, p: u64, version: u
     list.push(mut done, Done(stream: stream, p: p, outcome: take outcome))
     let mut marks: List[WireMark] = list.new()
     list.push(mut marks, WireMark(kind: Unit(clone(key)), credit: take credit))
-    wire_queue(mut work.state.output, Batch(version, Holder, 0u64, list.new(), take done,
+    wire_queue(mut work.state.writes.output, Batch(version, Holder, 0u64, list.new(), take done,
         list.new()), take marks, list.new())
 }
 
 fn wire_local_reply[G: send](mut s: WireSession[G], mut work: WireWork, id: u64,
     take outcome: Outcome) -> Result[(), u16] {
-    if map.contains(s.seat.local_inflight, id) {
+    if map.contains(s.calls.local_inflight, id) {
         return Error(1008u16)
     }
-    map.insert(mut s.seat.local_inflight, id, None)
+    map.insert(mut s.calls.local_inflight, id, None)
     let mut done: List[LocalDone] = list.with_capacity(1u64)
     list.push(mut done, LocalDone(id, outcome: take outcome))
     let mut marks: List[WireMark] = list.with_capacity(1u64)
     list.push(mut marks, WireMark(kind: LocalUnit(id), credit: wire_owner_credit(mut work)))
-    wire_queue(mut work.state.output, Batch(s.seat.last, Holder, 0u64, list.new(), list.new(),
-        take done), take marks, list.new())
+    wire_queue(mut work.state.writes.output, Batch(s.seat.last, Holder, 0u64, list.new(),
+        list.new(), take done), take marks, list.new())
     Ok(())
 }
 
@@ -389,42 +389,42 @@ fn continuation_unit(take frame: Frame, take stream: List[Done], take local: Lis
 
 fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Option[Frame], u16] {
     let selected = loop {
-        if list.len(work.state.output) == 0u64 {
+        if list.len(work.state.writes.output) == 0u64 {
             return Ok(None)
         }
-        let next = list.remove(mut work.state.output, 0u64)
+        let next = list.remove(mut work.state.writes.output, 0u64)
         if let Some(take current) = wire_current_output(s.seat.subs, take next) {
             break take current
         }
     }
     let WireOutput(frame: take pending_frame, encoded: take packed_done, tapes: take tapes,
         marks: take marks, check: check, generations: take instances, external: source) =
-        continue_outcomes(mut work.state.output, take selected, s.origin.frame_max)?
-    let f = if work.state.splice {
-        work.state.packing = take tapes
-        work.state.encoded = take packed_done
+        continue_outcomes(mut work.state.writes.output, take selected, s.origin.frame_max)?
+    let f = if work.state.retained.splice {
+        work.state.writes.packing = take tapes
+        work.state.writes.encoded = take packed_done
         take pending_frame
     } else {
         materialize_frame(materialize_outcomes(take pending_frame, take packed_done), tapes)
     }
-    work.state.sending = take marks
+    work.state.writes.sending = take marks
     if source == EventRound && !none(check) {
-        list.push(mut work.state.sending, WireMark(kind: EventInstances(take instances),
+        list.push(mut work.state.writes.sending, WireMark(kind: EventInstances(take instances),
             credit: None))
     }
-    work.state.check = check
-    work.state.sending_rows = None
-    let complete = wire_carries_complete(f, work.state.packing)
-    work.state.sending_complete = complete
+    work.state.writes.check = check
+    work.state.writes.sending_rows = None
+    let complete = wire_carries_complete(f, work.state.writes.packing)
+    work.state.writes.sending_complete = complete
     if let Some(_) = check {
         if let Batch(_, _, _, _, done, local) = f {
-            let done_rows: List[Done] = if list.len(work.state.encoded) != 0u64 {
-                materialize_done(clone(work.state.encoded))
+            let done_rows: List[Done] = if list.len(work.state.writes.encoded) != 0u64 {
+                materialize_done(clone(work.state.writes.encoded))
             } else {
                 clone(done)
             }
             if list.len(done_rows) != 0u64 || list.len(local) != 0u64 {
-                work.state.sending_rows = Some(box.new(WireSendingRows(done: take done_rows,
+                work.state.writes.sending_rows = Some(box.new(WireSendingRows(done: take done_rows,
                     local: clone(local))))
             }
         }
@@ -441,8 +441,8 @@ type WireSendingRows: send {
 // the owner holds goes; every Outcome row, the dropped unit's included, rides in one Reset
 // that never counts toward the protocol-error close.
 fn wire_dropped[G: send](mut s: WireSession[G], mut work: WireWork) -> Result[(), u16] {
-    let marks = replace(mut work.state.sending, list.new())
-    let (take done, take local) = match replace(mut work.state.sending_rows, None) {
+    let marks = replace(mut work.state.writes.sending, list.new())
+    let (take done, take local) = match replace(mut work.state.writes.sending_rows, None) {
         Some(take rows) => {
             let WireSendingRows(done: take stream_rows, local: take connection_rows) = box.unbox(
                 take rows)
@@ -450,38 +450,38 @@ fn wire_dropped[G: send](mut s: WireSession[G], mut work: WireWork) -> Result[()
         },
         None => (list.new(), list.new()),
     }
-    work.state.check = None
-    work.state.sending_complete = false
+    work.state.writes.check = None
+    work.state.writes.sending_complete = false
     let version = s.seat.last
-    wire_reset_rows(mut s, mut work.state.output, version, take done, take local, take marks)
+    wire_reset_rows(mut s, mut work.state.writes.output, version, take done, take local, take marks)
 }
 
 fn wire_sent[G: send](mut s: WireSession[G], mut work: WireWork) {
-    work.state.check = None
-    work.state.sending_complete = false
-    work.state.sending_rows = None
-    let marks = replace(mut work.state.sending, list.new())
+    work.state.writes.check = None
+    work.state.writes.sending_complete = false
+    work.state.writes.sending_rows = None
+    let marks = replace(mut work.state.writes.sending, list.new())
     for take mark in take marks {
         let WireMark(kind: take kind, credit: take _returned) = take mark
         let key = match take kind {
             EventInstances(_) => continue,
             EventStorage(_) => continue,
             V1 => {
-                s.seat.refusals -= 1u64;
+                s.calls.refusals -= 1u64;
                 continue
             },
             LocalUnit(id) => {
-                let _ = map.remove(mut s.seat.local_inflight, id)
+                let _ = map.remove(mut s.calls.local_inflight, id)
                 continue
             },
             Unit(take key) => take key,
             WriteUnit(take key) => take key,
         }
-        if let Some(take found) = map.remove(mut s.seat.held, key) {
+        if let Some(take found) = map.remove(mut s.calls.held, key) {
             let mut h = take found
             h.queued -= 1u64
             if h.forwarded || h.queued != 0u64 || list.len(h.owed) != 0u64 {
-                map.insert(mut s.seat.held, take key, take h)
+                map.insert(mut s.calls.held, take key, take h)
             }
         }
     }
@@ -491,9 +491,10 @@ fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Upd
     u16] {
     let mut completed: List[u64] = list.new()
     // The output leaves the boxed state for the call, which reads the drain beside it.
-    let mut output = replace(mut work.state.output, list.new())
-    let result = wire_stage_update(mut s, mut output, mut completed, work.state.drain, take upd)
-    work.state.output = take output
+    let mut output = replace(mut work.state.writes.output, list.new())
+    let result = wire_stage_update(mut s, mut output, mut completed, work.state.retained.drain,
+        take upd)
+    work.state.writes.output = take output
     for id in completed {
         wire_clear_deadline(mut work, id)
     }
@@ -513,8 +514,8 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
     for take answer in answers {
         match take answer {
             LocalDelivery(id, take outcome, _) => {
-                if let Some(take credit) = map.remove(mut s.seat.local_inflight, id) {
-                    map.insert(mut s.seat.local_inflight, id, None)
+                if let Some(take credit) = map.remove(mut s.calls.local_inflight, id) {
+                    map.insert(mut s.calls.local_inflight, id, None)
                     list.push(mut local, LocalDone(id, outcome: unpack_outcome(take outcome)))
                     list.push(mut local_marks, WireMark(kind: LocalUnit(id), credit: take credit))
                 }
@@ -675,7 +676,7 @@ fn wire_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: 
         }
     }
     let key = slot_key(told.stream, told.p)
-    if let Some(take found) = map.remove(mut s.seat.held, key) {
+    if let Some(take found) = map.remove(mut s.calls.held, key) {
         let mut h = take found
         h.forwarded = false
         let owed = replace(mut h.owed, list.new())
@@ -707,7 +708,7 @@ fn wire_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: 
             list.push(mut marks, WireMark(kind: take mark, credit: take credit))
         }
         if h.queued != 0u64 {
-            map.insert(mut s.seat.held, take key, take h)
+            map.insert(mut s.calls.held, take key, take h)
         }
     }
     Ok(())

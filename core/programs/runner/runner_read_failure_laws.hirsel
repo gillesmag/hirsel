@@ -44,8 +44,8 @@ fn failed_read_owner(mut joined: List[Joiner], mut rounds: RoundRegister, who: u
     let fences = result.unwrap(fence_reserve(mut rounds, latest.handle(root), 1u64))
     list.push(mut joined, Joiner(grants: None, who: who, slots: result.unwrap(
         reserve_publication_slots()), to: wire_port(channel.sender(to)), closed: None,
-        ended: list.new(), reset: None, mark: None, identity: Some(take identity), fence: Some(
-        take fences), due: false, progress: None, progressed: false, taken: None, handed: 0u64,
+        pending: None, mark: None, identity: Some(take identity), fence: Some(take fences),
+        due: false, progress: None, progressed: false, taken: None, handed: 0u64,
         http_credit: None))
     FailedReadOwner(from: take from, fence: take root, to: wire_port(take to))
 }

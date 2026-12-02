@@ -494,13 +494,14 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
         Overloaded), over: None))
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take l_to), closed: None, ended: list.new(),
-        reset: None, mark: Some(take l_mark), identity: None, fence: None, due: false,
-        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+        reserve_publication_slots()), to: wire_port(take l_to), closed: None, pending: None,
+        mark: Some(take l_mark), identity: None, fence: None, due: false, progress: None,
+        progressed: false, taken: None, handed: 0u64, http_credit: None))
     list.push(mut joined, Joiner(grants: None, who: 2u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take m_to), closed: None, ended: take ended,
-        reset: None, mark: Some(take m_mark), identity: None, fence: None, due: false,
-        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+        reserve_publication_slots()), to: wire_port(take m_to), closed: None, pending: Some(box.new(
+        JoinPending(ended: take ended, reset: None))), mark: Some(take m_mark), identity: None,
+        fence: None, due: false, progress: None, progressed: false, taken: None, handed: 0u64,
+        http_credit: None))
     let mut outcomes: List[DeliveryRow] = list.new()
     list.push(mut outcomes, DeliveryRow(stream: no_arg(), p: 0u64, outcome: Immediate(Refused(
         Overloaded)), credit: None))
@@ -818,9 +819,9 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 4u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take full_to), closed: None, ended: list.new(),
-        reset: None, mark: None, identity: None, fence: None, due: false, progress: Some(
-        take progress), progressed: false, taken: None, handed: 0u64, http_credit: None))
+        reserve_publication_slots()), to: wire_port(take full_to), closed: None, pending: None,
+        mark: None, identity: None, fence: None, due: false, progress: Some(take progress),
+        progressed: false, taken: None, handed: 0u64, http_credit: None))
     let mut bounced = 0u64
     let mut i = 0u64
     while i < list.len(owes_c) {
@@ -834,7 +835,7 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
             i += 1u64
         }
     }
-    let marked = joined[0].due && list.len(joined[0].ended) == 0u64
+    let marked = joined[0].due && none(joined[0].pending)
     let mut ended = 0u64
     for o in owes_c {
         if o.session == 2u64 && owe_is_reset(o) {

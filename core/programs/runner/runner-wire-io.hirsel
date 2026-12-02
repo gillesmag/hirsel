@@ -188,7 +188,7 @@ fn nudge_event(nudge: WireNudge) -> WireInput noalloc {
         Renew(generation) => RenewWire(generation),
         Written => Sent,
         Gone => FrontGone(PeerLost),
-        OpenDecided => Decided,
+        OpenDecided => Decided(None),
     }
 }
 
@@ -268,7 +268,7 @@ type WireInput: send =
     | LatestRead(Option[Frame])
     | JoinReady
     | HeadRetry
-    | Decided
+    | Decided(Option[SessionDecision])
     | HelloExpired
     | AuthExpired
     | AuthRevoked
@@ -435,12 +435,12 @@ fn wire_apply_call_input[C: send](mut service: Box[Service[C]], mut work: WireWo
     let apply_input = service.step
     let plan = match take input {
         BatchInput(take frame, at, take parts) => {
-            work.state.call_credits = take parts
+            work.state.requests.call_credits = take parts
             let immediate = apply_input(mut service.context, mut work, WClient(take frame, at))?
-            if !work.state.plan_call {
+            if !work.state.requests.plan_call {
                 return Ok((take immediate, deque.new()))
             }
-            work.state.plan_call = false
+            work.state.requests.plan_call = false
             allocate(mut service.context, PlanCall)?
         },
         BatchPlans(take pending) => PlannedCalls(take pending, true),
@@ -631,6 +631,9 @@ fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditR
                 let _ = credit_publish_raises(mut shared.ledger, shared.owners, true)
             },
         }
+    }
+    if map.len(shared.settling) == 0u64 {
+        shared.settling = map.new()
     }
     list.clear(mut batch)
     let _ = channel.try_send(shared.reuse, take batch)
@@ -897,8 +900,8 @@ type WireCheck: send {
 fn wire_unit(work: WireWork, take frame: Bytes, check: Option[u64], report_writes: bool) ->
     WireUnit {
     let checked = match check {
-        Some(version) => match work.state.round {
-            Some(register) => match work.state.fence {
+        Some(version) => match work.state.retained.round {
+            Some(register) => match work.state.retained.fence {
                 Some(fence) => Some(WireCheck(version: version, round: latest.handle(register),
                     fence: latest.handle(fence))),
                 None => fail("runner: a content unit without its fence"),
@@ -909,7 +912,7 @@ fn wire_unit(work: WireWork, take frame: Bytes, check: Option[u64], report_write
     }
     let mut write_ack = false
     if report_writes {
-        for mark in work.state.sending {
+        for mark in work.state.writes.sending {
             if let WriteUnit(_) = mark.kind {
                 write_ack = true;
                 break

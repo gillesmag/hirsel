@@ -1087,10 +1087,10 @@ fn auth_refusal(check: Option[std.stream_watch.Guard], c: Clock, end: Option[u64
 // Latches the end of the binding: once it is revoked or at its expiry the session
 // closes with 4402 or 4401 and no further data frame is admitted or written.
 fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
-    if st.closing {
+    if st.transport.closing {
         return false
     }
-    match auth_refusal(st.auth_guard, st.clock, st.auth_end) {
+    match auth_refusal(st.turn.binding.auth_guard, st.transport.clock, st.transport.auth_end) {
         Some((code, _)) => {
             wire_owner_refuse(mut st, code)
             true
@@ -1106,31 +1106,33 @@ fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
 // already begun (`starts_frame` false) cannot be followed by a Close, so the session
 // ends there with that cause alone.
 fn wire_hand_unit[C: send](mut st: WireRow[C], take data: Bytes, starts_frame: bool) waits {
-    if let Some((code, _)) = auth_refusal(st.auth_guard, st.clock, st.auth_end) {
+    if let Some((code, _)) = auth_refusal(st.turn.binding.auth_guard, st.transport.clock,
+        st.transport.auth_end) {
         if !starts_frame {
-            st.done = Some(box.new(wire_event(Ended(code))));
+            st.turn.output.done = Some(box.new(wire_event(Ended(code))));
             return
         }
-        st.unit = None
-        st.credit_write = None
-        st.busy = false
+        st.turn.output.unit = None
+        st.turn.output.credit_write = None
+        st.transport.busy = false
         let refused: WireInput = if code == 4402u16 {
             AuthRevoked
         } else {
             AuthExpired
         }
-        st.done = Some(box.new(wire_event(take refused)));
+        st.turn.output.done = Some(box.new(wire_event(take refused)));
         return
     }
-    let guarded = std.stream_watch.guarded(st.auth_guard)
+    let guarded = std.stream_watch.guarded(st.turn.binding.auth_guard)
     // The Front rechecks while it holds this unit. The Place still checks input
     // and handoff, and starts a fresh idle probe once the unit is sent.
     if guarded {
-        st.auth_watch = None
+        st.turn.binding.auth_watch = None
     }
-    let release = FrontRelease(auth_end: st.auth_end, guarded, starts_frame)
-    if !queue_front_output(st.front.output, Unit(st.front.session, release, take data)) {
-        st.done = Some(box.new(wire_event(Ended(1001u16))))
+    let release = FrontRelease(auth_end: st.transport.auth_end, guarded, starts_frame)
+    if !queue_front_output(st.transport.front.output, Unit(st.transport.front.session, release,
+        take data)) {
+        st.turn.output.done = Some(box.new(wire_event(Ended(1001u16))))
     }
 }
 
@@ -1161,15 +1163,18 @@ fn answer_wire_front_probe(take check: WireFrontProbe) waits {
 
 // This uses the row's bind-child room after Hello. The listener can keep serving
 // other rows while the authority reader answers or the probe times out.
-fn wire_front_probe[C: send](mut row: WireRow[C]) {
-    let Some(take guard) = std.stream_watch.copy_guard(row.auth_guard) else {
-        return
-    }
-    let job = WireFrontProbe(port: FrontPort(session: row.front.session, output: channel.sender(
-        row.front.output)), clock: row.clock, auth_end: row.auth_end, auth_close: row.auth_close,
-        guard: Some(take guard))
-    if let Ok(take checking) = task.try_spawn(row.tasks, bytes std.stream_watch.PROBE_BYTES,
-        take job, answer_wire_front_probe) {
-        row.front_probe = Some(take checking)
+fn wire_front_probe[C: send](mut row: ParkedWireRow[C]) {
+    if let Some(mut binding) = row.turn.binding {
+        let Some(take guard) = std.stream_watch.copy_guard(binding.auth_guard) else {
+            return
+        }
+        let job = WireFrontProbe(port: FrontPort(session: row.transport.front.session,
+            output: channel.sender(row.transport.front.output)), clock: row.transport.clock,
+            auth_end: row.transport.auth_end, auth_close: binding.auth_close, guard: Some(
+            take guard))
+        if let Ok(take checking) = task.try_spawn(row.transport.tasks,
+            bytes std.stream_watch.PROBE_BYTES, take job, answer_wire_front_probe) {
+            binding.front_probe = Some(take checking)
+        }
     }
 }

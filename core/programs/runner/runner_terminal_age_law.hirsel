@@ -27,15 +27,15 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     let mut joined: List[Joiner] = list.new()
     let _ = channel.try_send(to, wire_event(FromRunner(update(6u64, None, list.new()))))
     list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take to), closed: None, ended: list.new(),
-        reset: None, mark: None, identity: None, fence: None, due: false, progress: None,
-        progressed: false, taken: None, handed: 0u64, http_credit: None))
+        reserve_publication_slots()), to: wire_port(take to), closed: None, pending: None,
+        mark: None, identity: None, fence: None, due: false, progress: None, progressed: false,
+        taken: None, handed: 0u64, http_credit: None))
     let mut active = subscriptions()
     let mut waiting: List[Replies] = list.new()
     settle(mut active, mut joined, mut waiting, terminal_age_owe(1u64, 7u64, 1u32), 7u64)
     settle(mut active, mut joined, mut waiting, terminal_age_owe(1u64, 9u64, 2u32), 9u64)
     if replaced {
-        unend(mut joined[0u64].ended, 1u32)
+        unend_joiner(mut joined[0u64], 1u32)
     }
     let _ = result.unwrap(channel.try_receive(inbox))
     let mut fresh = owes_new()
@@ -65,7 +65,7 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     let mut batch_seen = false
     let mut fresh_end_seen = false
     let mut old_end_seen = false
-    for item in work.state.output {
+    for item in work.state.writes.output {
         match item.frame {
             Batch(9u64, _, _, _, _, _) => {
                 if item.check != Some(9u64) || list.len(item.tapes) != 1u64 ||
@@ -110,9 +110,9 @@ fn test_repair_complete_follows_delta(tasks: Tasks, clock: Clock, random: Random
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
-        reserve_publication_slots()), to: wire_port(take to), closed: None, ended: list.new(),
-        reset: None, mark: None, identity: None, fence: None, due: false, progress: None,
-        progressed: false, taken: None, handed: 0u64, http_credit: None))
+        reserve_publication_slots()), to: wire_port(take to), closed: None, pending: None,
+        mark: None, identity: None, fence: None, due: false, progress: None, progressed: false,
+        taken: None, handed: 0u64, http_credit: None))
     let mut active = subscriptions()
     let mut waiting: List[Replies] = list.new()
     let mut stale: List[SubRow] = list.new()
@@ -142,7 +142,7 @@ fn test_repair_complete_follows_delta(tasks: Tasks, clock: Clock, random: Random
     list.push(mut owner.seat.subs, (3u32, 1u64))
     result.unwrap(wire_update(mut owner, mut work, take pending))
     let mut sent: List[Group] = list.new()
-    for item in work.state.output {
+    for item in work.state.writes.output {
         let Batch(9u64, _, _, take groups, _, _) = materialize_frame(clone(item.frame),
             item.tapes) else {
             return Error("unexpected frame")
@@ -188,11 +188,8 @@ fn terminal_law_quota_used(mut quota: OwnerQuota) -> u64 {
         return 0u64
     }
     let mut room_quota = take pen
-    while let Ok(charge) = channel.try_receive(room_quota.from) {
-        room_quota.held -= charge
-        room_quota.used -= 1u64
-    }
-    let used = room_quota.used
+    subscription_refunds(mut room_quota)
+    let used = list.len(room_quota.debits)
     quota = PlainQuota(take room_quota)
     used
 }

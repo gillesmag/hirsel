@@ -105,7 +105,7 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     list.push(mut ctx.seat.subs, (7u32, 1u64))
     list.push(mut ctx.seat.pub_subs, 7u32)
     let mut work = wire_work()
-    work.state.check = Some(10u64)
+    work.state.writes.check = Some(10u64)
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Unsubscribe(7u32), 0u64)))
     if !list.contains(ctx.seat.pub_subs, 7u32) {
         return Error(1u64)
@@ -228,8 +228,8 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
         reserve_publication_slots()), to: wire_port(channel.sender(owner_to)), closed: None,
-        ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
-        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+        pending: None, mark: None, identity: None, fence: None, due: false, progress: None,
+        progressed: false, taken: None, handed: 0u64, http_credit: None))
     let mut owes = owes_new()
     for sub in 0u32 .. 9u32 {
         let wire_slot = if sub < 8u32 {
