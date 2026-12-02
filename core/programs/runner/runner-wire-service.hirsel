@@ -399,8 +399,8 @@ fn wire_post_local[G: send](mut s: WireSession[G], mut work: WireWork, id: u64, 
         None => fail("runner: missing head lease"),
     }
     let seed = made ?=> |_| 1013u16
-    let req = LocalRequest(id, clock: s.origin.clock, deadline: deadline, credit: take head_credit,
-        caller: take caller, key: take key, arg: take arg, work: None, lease: live, identity,
+    let req = LocalRequest(id, clock: s.origin.clock, deadline: deadline, origin: Wire(
+        take head_credit), caller: take caller, key: take key, arg: take arg, lease: live, identity,
         seed: take seed)
     map.insert(mut s.seat.local_inflight, id, take owner_credit)
     list.push(mut work.state.posts, LocalRequested(take req))

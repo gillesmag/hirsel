@@ -945,9 +945,20 @@ The runner's generated handler takes opaque connection state `HttpConnection[G, 
 reaches it through `runner.http_app(conn) -> View[A] in conn`. The
 matched route tag selects the registered binding and its entry for admission (B-2).
 An application-defined managed handler receives a request-scoped `runner.Ctx`.
-`ctx.caller` returns the admitted Caller. The route declares which entries `ctx.call`
-may call, which queries `ctx.read` may read and which queries `ctx.subscribe` may
-subscribe to. A call outside its list returns `Refused(NotAllowed)` before forwarding.
+`ctx.caller` returns the admitted Caller. The route declares which entries `calls`
+may invoke (`Compute`, `Recovered`, `Unrecovered` or `Participating` `Transact` entries),
+which queries `ctx.read` may read and which queries `ctx.subscribe` may
+subscribe to. A call outside its list, or after binding expiry or revocation, returns
+`Refused(NotAllowed)` before forwarding. `ctx.call` takes a `CallWant` carrying a
+client-supplied `Idempotency-Key` identity (`runner.http_request_identity` /
+`runner.http_identity_refusal`) for `Recovered` (or `Compute`) entries and returns
+`Refused(NotAllowed)` for `Unrecovered` or `Participating` entries.
+`ctx.call_unrecovered(context, key, arg, deadline_ms)` (`runner.context_call_unrecovered`)
+invokes an `Unrecovered`, `Participating` or `Compute` entry without a client retry
+identity, forwarding `Transact` entries through the HTTP relay as H5 local calls (no
+recovery row, durable-before-reply in group commit order, `Failed(Gone)`, `Refused` and
+`InDoubt` preserved), and returns `Refused(NotAllowed)` for `Recovered` entries so a
+recovered entry never silently falls back to unrecovered dispatch.
 Only the runner holds managed-store write authority. A handler writes through a transact
 entry, with no `Db`, `Tx`, `Head` or Place grants.
 
@@ -1218,7 +1229,10 @@ owed by the head.
 For a held Stream position an equal digest joins locally as a separately owed send. Another
 digest gives `RequestMismatch` immediately. While owed, a send gets `Abandoned` if its
 deadline fires first, or the head's answer when the publisher delivers Told in V3/V4 order.
-Duplicate admission sets B-7's replay marker. K-5 owns keyed send identity.
+Duplicate admission sets B-7's replay marker. K-5 owns keyed send identity. An unrecovered
+managed-handler call (`ctx.call_unrecovered`) reserves its own relay position without
+joining other sends, forwards as an H5 local request with no Store stream row, and delivers
+its `Outcome` through `Told` in H3/V3/V4 order.
 
 Handover into the send's own one-slot reply channel never waits. A closed channel discards
 the delivery. At handover cancel the timer before joining it. `Cancelled` releases its send

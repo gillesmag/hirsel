@@ -17,7 +17,8 @@ fn dev_vector_description(which: u64) -> Describe {
     let result_schema = result.unwrap(encode_query_schema(b"value schema", take schemas))
     let result_fp = std.codec.fingerprint_of(result_schema)
     let entry_shape = Described(kind: Query, identity: b"example/query", args: b"request",
-        result: take result_schema, recovery: None, reply_max: DEFAULT_REPLY_MAX, reads: Some(Primary))
+        result: take result_schema, recovery: None, reply_max: DEFAULT_REPLY_MAX, reads: Some(
+        Primary))
     let mut exported: List[Exported] = list.new()
     list.push(mut exported, Exported(described: take entry_shape, args_fp: 11u64,
         result_fp: result_fp, revision: dev_vector_bytes(3u8)))
@@ -236,10 +237,10 @@ fn incident_ordinary_requests(clock: Clock, inbox: Sender[HeadInput], replies: W
         copy_port(replies))
     result.unwrap(channel.send(inbox, RunRequests(take recovered)))
     let local = LocalRequest(id: 1u64, clock: clock, deadline: 18446744073709551615u64,
-        credit: None, caller: take caller, key: incident_request_key(entries.t.exported[1u64]),
-        arg: incident_request_arg(41u64), work: None, lease: latest.new(arc.new(HeadLife(
-        active: true))), identity: latest.new(arc.new(OwnerNumber(number: 0u64))), seed: Some(
-        arc.new(OwnerNumber(number: 0u64))))
+        origin: Wire(None), caller: take caller, key: incident_request_key(
+        entries.t.exported[1u64]), arg: incident_request_arg(41u64), lease: latest.new(arc.new(
+        HeadLife(active: true))), identity: latest.new(arc.new(OwnerNumber(number: 0u64))),
+        seed: Some(arc.new(OwnerNumber(number: 0u64))))
     let mut items: List[HeadIn] = list.new()
     list.push(mut items, LocalRequested(take local))
     result.unwrap(channel.send(inbox, RunRequests(Requests(to: Some(copy_port(replies)),

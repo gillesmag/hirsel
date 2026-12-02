@@ -3,9 +3,16 @@ pub fn caller(context: runner.Ctx) -> runner.Caller {
     runner.context_caller(context)
 }
 
-/// Calls an entry named by the matched route.
+/// Calls a recovered or compute entry named by the matched route.
 pub fn call(context: runner.Ctx, take want: runner.CallWant) -> runner.Outcome waits {
     runner.context_call(context, take want)
+}
+
+/// Calls an unrecovered, participating or compute entry named by the matched route
+/// without a client retry identity (H5).
+pub fn call_unrecovered(context: runner.Ctx, take key: Bytes, take arg: Bytes, deadline_ms: u32) ->
+    runner.Outcome waits {
+    runner.context_call_unrecovered(context, take key, take arg, deadline_ms)
 }
 
 /// Reads an allowed query through the managed publisher.

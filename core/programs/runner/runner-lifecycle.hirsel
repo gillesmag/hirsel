@@ -817,9 +817,11 @@ fn tag_wire_request(mut queued: HeadIn, work: SessionWork) {
             req.origin = Hooked(box.new((take credit, copy_session_work(work))))
         },
         LocalRequested(mut req) => {
-            if none(req.work) {
-                req.work = Some(copy_session_work(work))
+            let credit = match req.origin {
+                Wire(mut part) => replace(mut part, None),
+                _ => return,
             }
+            req.origin = Hooked(box.new((take credit, copy_session_work(work))))
         },
     }
 }

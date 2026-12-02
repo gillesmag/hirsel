@@ -33,6 +33,7 @@ type RelayEvent: send =
     | RelayTold(u64, RelayOutcome)
     | RelayEnd(Bytes, Sender[()])
     | SessionAsk(Box[(Send, Sender[RelayResult], Box[RelaySession])])
+    | LocalAsk(LocalSend, Sender[RelayResult], Option[Box[RelaySession]])
 
 type RelayRecipient: send {
     to: Sender[RelayEvent],
@@ -54,7 +55,7 @@ type RelayPosition {
     stream: store.StreamKey,
     position: u64,
     digest: store.RequestDigest,
-    keyed: bool
+    stream_join: bool
 }
 
 // Allocate the work link in the sending request's reservation. A relay position
@@ -257,6 +258,33 @@ fn relay_call_with_work(r: Relay, take send: Send, clock: Clock, tasks: Tasks,
     }
 }
 
+fn relay_call_local_with_work(r: Relay, take send: LocalSend, clock: Clock, tasks: Tasks,
+    handler_deadline: u64, work: Option[SessionWork]) -> RelayDelivery waits {
+    let (to, from): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
+    let deadline = std.clock.alarm(tasks, clock, handler_deadline, to, HandlerExpired)
+    let session = match work {
+        Some(tag) => Some(box.new(RelaySession(work: copy_session_work(tag), next: None))),
+        None => None,
+    }
+    if let Error(_) = channel.try_send(r.credit, ()) {
+        return RefusedBeforePost(Overloaded)
+    }
+    if let Error(_) = channel.try_send(r.inbox, LocalAsk(take send, take to, take session)) {
+        return RefusedBeforePost(Overloaded)
+    }
+    let done = channel.receive(from)
+    let now = host.mono_ns(clock)
+    let _ = std.task.cancel_join(take deadline)
+    if now >= handler_deadline {
+        return Unanswered(Deadline)
+    }
+    match take done {
+        Ok(Delivered(take outcome)) => Answered(take outcome),
+        Ok(HandlerExpired) => Unanswered(Deadline),
+        Error(_) => Unanswered(Overloaded),
+    }
+}
+
 // A resumed retire can find its first end still queued. Waiting for an end
 // credit cannot consume Ask capacity, and publication after the credit does
 // not allocate or wait.
@@ -314,6 +342,9 @@ fn relay_refund(message: RelayEvent, ask: Receiver[()], ends: Receiver[()]) {
         RelayAsk(..) => {
             let _ = channel.try_receive(ask)
         },
+        LocalAsk(..) => {
+            let _ = channel.try_receive(ask)
+        },
         RelayEnd(..) => {
             let _ = channel.try_receive(ends)
         },
@@ -328,6 +359,8 @@ fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
             let (take send, take reply, take work) = box.unbox(take item)
             relay_ask(mut state, take send, take reply, Some(take work))
         },
+        LocalAsk(take send, take reply, take work) => relay_ask_local(mut state, take send,
+            take reply, take work),
         RelayEnd(_, ack) => {
             let _ = channel.try_send(ack, ())
         },
@@ -401,7 +434,8 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
     for p in s.positions {
         if p.stream.caller == send.stream.caller {
             principal_positions += 1u64
-            if none(send.claim) && !p.keyed && p.position == send.p && p.stream == send.stream {
+            if none(send.claim) && p.stream_join && p.position == send.p && p.stream ==
+                send.stream {
                 if p.digest != send.digest {
                     relay_refuse(reply, RequestMismatch);
                     return
@@ -453,7 +487,77 @@ fn relay_forward(mut s: RelayState, id: u64, sent: Send, session: Option[Session
     list.push(mut items, prepared_request(s.owner, take seed, take owned, Relayed(take receiver)))
     if let Posted = try_head(s.owner.head, Requests(to: None, items: take items)) {
         list.push(mut s.positions, RelayPosition(id: id, stream: clone(sent.stream),
-            position: sent.p, digest: sent.digest, keyed: !none(sent.claim)))
+            position: sent.p, digest: sent.digest, stream_join: none(sent.claim)))
+        return true
+    }
+    false
+}
+
+fn relay_ask_local(mut s: RelayState, take send: LocalSend, take reply: Sender[RelayResult],
+    take work: Option[Box[RelaySession]]) {
+    if list.len(send.key) > s.key_max {
+        relay_refuse(reply, NoEntry);
+        return
+    }
+    if host.mono_ns(s.clock) >= send.deadline {
+        relay_refuse(reply, Deadline);
+        return
+    }
+    let mut vacancy: Option[u64] = None
+    for i in 0u64 .. list.len(s.sends) {
+        if let Vacant = s.sends[i] {
+            vacancy = Some(i);
+            break
+        }
+    }
+    let Some(index) = vacancy else {
+        relay_refuse(reply, Overloaded);
+        return
+    }
+    let mut principal_positions = 0u64
+    for p in s.positions {
+        if p.stream.caller == send.caller {
+            principal_positions += 1u64
+        }
+    }
+    if list.len(s.positions) == s.config.positions_max || principal_positions >= s.principal_max ||
+        list.len(send.arg) > s.config.arg_max {
+        relay_refuse(reply, Overloaded)
+        return
+    }
+    s.generation += 1u64
+    let id = s.generation
+    let session = match work {
+        Some(node) => Some(node.work.id),
+        None => None,
+    }
+    if !relay_forward_local(mut s, id, send, session) {
+        relay_refuse(reply, Overloaded);
+        return
+    }
+    if let Some(take node) = take work {
+        let mut link = take node
+        link.next = map.remove(mut s.session_work, id)
+        map.insert(mut s.session_work, id, take link)
+    }
+    let alarm = std.clock.alarm(s.tasks, s.clock, send.deadline, s.inbox, RelayExpired(id))
+    let _ = list.set(mut s.sends, index, Active(id, id, take reply, take alarm))
+}
+
+fn relay_forward_local(mut s: RelayState, id: u64, sent: LocalSend, session: Option[SessionId]) ->
+    bool {
+    let seed = result.unwrap(owner_seed(s.owner))
+    let receiver = RelayRecipient(to: channel.sender(s.inbox), position: id,
+        backing: list.with_capacity(sent.reply_max), session)
+    let owned = LocalSend(caller: clone(sent.caller), key: std.http.copy_bytes(sent.key),
+        arg: std.http.copy_bytes(sent.arg), deadline: sent.deadline, reply_max: sent.reply_max)
+    let mut items: List[HeadIn] = list.with_capacity(1u64)
+    list.push(mut items, prepared_local_request(s.owner, s.clock, id, take seed, take owned,
+        Relayed(take receiver)))
+    if let Posted = try_head(s.owner.head, Requests(to: None, items: take items)) {
+        list.push(mut s.positions, RelayPosition(id: id, stream: store.StreamKey(caller: clone(
+            sent.caller), id: store.StreamId(t: 0u64, n: 0u64)), position: 0u64,
+            digest: store.request_digest(b"", b""), stream_join: false))
         return true
     }
     false

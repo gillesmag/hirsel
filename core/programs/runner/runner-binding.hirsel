@@ -819,6 +819,14 @@ pub opaque type Send: send {
     reply_max: u64,
 }
 
+type LocalSend: send {
+    caller: Caller,
+    key: Bytes,
+    arg: Bytes,
+    deadline: u64,
+    reply_max: u64,
+}
+
 pub fn prepare[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted,
     take want: CallWant) -> Result[Send, Refusal] {
     let CallWant(key: take key, stream: stream_id, p: p, arg: take arg, deadline_ms: relative) =
@@ -882,6 +890,11 @@ fn prepare_send(a: Admitted, reply_max: u64, take key: Bytes, stream_id: StreamI
         reply_max)
 }
 
+fn prepare_local_send(a: Admitted, reply_max: u64, take key: Bytes, take arg: Bytes,
+    deadline: u64) -> LocalSend {
+    LocalSend(caller: clone(a.caller), key: take key, arg: take arg, deadline: deadline, reply_max)
+}
+
 fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take prepared: Send,
     take from: Origin) -> HeadIn {
     let stream = if none(prepared.claim) {
@@ -895,6 +908,15 @@ fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take 
         key: take key, arg: take arg, digest: digest, deadline: deadline, claim: take claim,
         origin: take from, live: latest.handle(lease.live), identity: latest.handle(lease.identity),
         seed: take seed))
+}
+
+fn prepared_local_request(lease: HeadLease, clock: Clock, id: u64, take seed: Option[Arc[
+    OwnerNumber]], take prepared: LocalSend, take from: Origin) -> HeadIn {
+    let LocalSend(caller: take caller, key: take key, arg: take arg, deadline: deadline, ..) =
+        take prepared
+    LocalRequested(LocalRequest(id: id, clock: clock, deadline: deadline, origin: take from,
+        caller: take caller, key: take key, arg: take arg, lease: latest.handle(lease.live),
+        identity: latest.handle(lease.identity), seed: take seed))
 }
 
 fn stream_time(head: Sender[HeadInput], bookmark: Option[store.Position]) -> Option[

@@ -496,3 +496,431 @@ fn app_http_starts_on_a_host_made_activation(c: Clock, r: Random, tasks: Tasks, 
         _ => fail("the Place did not stop in order"),
     }
 }
+
+fn unrec_http_read(mut tx: store.Tx, h: SseLawTables, _caller: Caller, take _arg: ()) -> Result[u32,
+    String] {
+    match store.fetch(tx, h.option_rows, 10u32) {
+        Ok(Some(Some(total))) => Ok(total),
+        Ok(_) => Ok(0u32),
+        Error(_) => Error("read_error"),
+    }
+}
+
+fn unrec_http_add(mut tx: store.Tx, h: SseLawTables, _caller: Caller, take delta: u32) -> Result[
+    u32, String] {
+    if delta == 0u32 {
+        return Error("zero_delta")
+    }
+    let current = match store.fetch(tx, h.option_rows, 10u32) {
+        Ok(Some(Some(total))) => total,
+        Ok(_) => 0u32,
+        Error(_) => return Error("read_error"),
+    }
+    let next = current + delta
+    store.put(mut tx, h.option_rows, 10u32, Some(next)) ?=> |_| "write_error"
+    Ok(next)
+}
+
+fn unrec_http_revoke(mut tx: store.Tx, h: SseLawTables, _caller: Caller, take _arg: ()) -> Result[
+    (), String] {
+    store.put(mut tx, h.unit_rows, 99u32, ()) ?=> |_| "write_error"
+    Ok(())
+}
+
+fn unrec_http_recovered_add(mut tx: store.Tx, h: SseLawTables, _caller: Caller, take delta: u32) ->
+    Result[u32, String] {
+    let current = match store.fetch(tx, h.option_rows, 10u32) {
+        Ok(Some(Some(total))) => total,
+        Ok(_) => 0u32,
+        Error(_) => return Error("read_error"),
+    }
+    let next = current + delta
+    store.put(mut tx, h.option_rows, 10u32, Some(next)) ?=> |_| "write_error"
+    Ok(next)
+}
+
+fn unrec_http_compute(take value: u32) -> Result[u32, Capacity] {
+    Ok(value * 2u32)
+}
+
+fn unrec_http_watch_mint(_seed: (), h: SseLawTables, _request: ()) -> Result[SseLawTables,
+    Capacity] {
+    Ok(clone(h))
+}
+
+fn unrec_http_watch_bind(_h: SseLawTables, credential: Bytes) -> Result[BindAnswer[WatchedCaller],
+    BindRefusal] {
+    if list.len(credential) == 0u64 {
+        return Ok(Anonymous)
+    }
+    if credential == b"token" || credential == b"Bearer token" {
+        return Ok(Named(WatchedCaller(binding: BoundCaller(caller: store.Caller(issuer: 7u8,
+            subject: b"A"), expires_at_ms: None), key: b"A")))
+    }
+    Error(Rejected)
+}
+
+fn unrec_http_watch_live(h: SseLawTables, reader: store.Reader, snap: store.Snapshot, key: Bytes) ->
+    bool waits {
+    if key != b"A" {
+        return false
+    }
+    if let Ok(None) = store.get(reader, snap, h.unit_rows, 99u32) {
+        return true
+    }
+    false
+}
+
+fn unrec_http_place(mut r: Registry[SseLawTables, SseLawTables]) -> Result[(), RegisterError] {
+    query(mut r, code.describe(sse_law_query), sse_law_views(), 65536u64, DEFAULT_STEPS)?
+    transact_unrecovered(mut r, code.describe(unrec_http_read), 65536u64, DEFAULT_STEPS)?
+    transact_unrecovered(mut r, code.describe(unrec_http_add), 65536u64, DEFAULT_STEPS)?
+    transact_unrecovered(mut r, code.describe(unrec_http_revoke), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(unrec_http_recovered_add), 65536u64, DEFAULT_STEPS)?
+    compute(mut r, code.describe(unrec_http_compute), 65536u64, DEFAULT_STEPS)
+}
+
+fn unrec_http_read_key() -> Bytes {
+    client.entry_key(client.unrecovered_entry(code.describe(unrec_http_read)))
+}
+
+fn unrec_http_add_key() -> Bytes {
+    client.entry_key(client.unrecovered_entry(code.describe(unrec_http_add)))
+}
+
+fn unrec_http_revoke_key() -> Bytes {
+    client.entry_key(client.unrecovered_entry(code.describe(unrec_http_revoke)))
+}
+
+fn unrec_http_recovered_key() -> Bytes {
+    client.entry_key(client.transact_entry(code.describe(unrec_http_recovered_add)))
+}
+
+fn unrec_http_compute_key() -> Bytes {
+    client.entry_key(client.compute_entry(code.describe(unrec_http_compute)))
+}
+
+fn unrec_encode_u32(value: u32) -> Bytes {
+    let codec: std.codec.Codec[u32] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut out, value))
+    take out
+}
+
+fn unrec_decode_total(raw: Bytes) -> Result[u32, String] {
+    let codec: std.codec.Codec[Result[u32, String]] = std.codec.of()
+    result.unwrap(std.codec.decode(codec, raw))
+}
+
+fn unrec_http_session_get(_req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
+    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let outcome = ctx.call_unrecovered(context, unrec_http_read_key(), list.new(), 1000u32)
+    let Returned(raw) = outcome else {
+        return std.http.empty_reply(500u16, false)
+    }
+    let Ok(total) = unrec_decode_total(raw) else {
+        return std.http.empty_reply(500u16, false)
+    }
+    let body = string.from("<p>total=\(total)</p>")
+    let mut reply = std.http.response(200u16, string.into_bytes(take body), false)?
+    std.http.header(mut reply, b"content-type", b"text/html; charset=utf-8")?
+    let header_value = string.from("\(total)")
+    std.http.header(mut reply, b"x-total", string.into_bytes(take header_value))?
+    Ok(Reply(take reply))
+}
+
+fn unrec_http_form_post(_req: std.http.Request, _scratch: Region, mut resp: std.http.Responder,
+    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let mut body: Bytes = list.new()
+    let Ok(()) = std.http.read_body(mut resp, mut body) else {
+        return std.http.empty_reply(400u16, false)
+    }
+    let Some(parsed) = http_law_decimal(body) else {
+        return std.http.empty_reply(400u16, false)
+    }
+    let delta: u32 = int.narrow(parsed)
+    let outcome = ctx.call_unrecovered(context, unrec_http_add_key(), unrec_encode_u32(delta),
+        1000u32)
+    let Returned(raw) = outcome else {
+        return std.http.empty_reply(500u16, false)
+    }
+    match unrec_decode_total(raw) {
+        Ok(total) => {
+            let text = string.from("total=\(total)")
+            Ok(Reply(std.http.response(201u16, string.into_bytes(take text), false)?))
+        },
+        Error(why) => Ok(Reply(std.http.response(422u16, string.into_bytes(take why), false)?)),
+    }
+}
+
+fn unrec_http_compute_get(_req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
+    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let outcome = ctx.call_unrecovered(context, unrec_http_compute_key(), unrec_encode_u32(21u32),
+        1000u32)
+    let Returned(raw) = outcome else {
+        return std.http.empty_reply(500u16, false)
+    }
+    let codec: std.codec.Codec[u32] = std.codec.of()
+    let doubled = result.unwrap(std.codec.decode(codec, raw))
+    let text = string.from("\(doubled)")
+    Ok(Reply(std.http.response(200u16, string.into_bytes(take text), false)?))
+}
+
+fn unrec_http_recovered_post(req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
+    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let Some(identity) = http_request_identity(req) else {
+        return Ok(Reply(http_identity_refusal()?))
+    }
+    let outcome = ctx.call(context, CallWant(key: unrec_http_recovered_key(), stream: identity.0,
+        p: identity.1, arg: unrec_encode_u32(5u32), deadline_ms: 1000u32))
+    let Returned(raw) = outcome else {
+        return std.http.empty_reply(500u16, false)
+    }
+    let Ok(total) = unrec_decode_total(raw) else {
+        return std.http.empty_reply(500u16, false)
+    }
+    let text = string.from("recovered=\(total)")
+    Ok(Reply(std.http.response(201u16, string.into_bytes(take text), false)?))
+}
+
+fn unrec_http_recovered_wrong_mode(_req: std.http.Request, _scratch: Region,
+    mut _resp: std.http.Responder, context: Ctx) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
+    let status = match ctx.call_unrecovered(context, unrec_http_recovered_key(), unrec_encode_u32(
+        100u32), 1000u32) {
+        Refused(NotAllowed) => 403u16,
+        _ => 500u16,
+    }
+    std.http.empty_reply(status, false)
+}
+
+fn unrec_http_unrecovered_wrong_mode(req: std.http.Request, _scratch: Region,
+    mut _resp: std.http.Responder, context: Ctx) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
+    let Some(identity) = http_request_identity(req) else {
+        return Ok(Reply(http_identity_refusal()?))
+    }
+    let status = match ctx.call(context, CallWant(key: unrec_http_add_key(), stream: identity.0,
+        p: identity.1, arg: unrec_encode_u32(100u32), deadline_ms: 1000u32)) {
+        Refused(NotAllowed) => 403u16,
+        _ => 500u16,
+    }
+    std.http.empty_reply(status, false)
+}
+
+fn unrec_http_undeclared(_req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
+    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let status = match ctx.call_unrecovered(context, unrec_http_read_key(), list.new(), 1000u32) {
+        Refused(NotAllowed) => 403u16,
+        _ => 500u16,
+    }
+    std.http.empty_reply(status, false)
+}
+
+fn unrec_http_revoke_then_call(_req: std.http.Request, _scratch: Region,
+    mut _resp: std.http.Responder, context: Ctx) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
+    let first = ctx.call_unrecovered(context, unrec_http_revoke_key(), list.new(), 1000u32)
+    let Returned(_) = first else {
+        return std.http.empty_reply(500u16, false)
+    }
+    let status = match ctx.call_unrecovered(context, unrec_http_add_key(), unrec_encode_u32(50u32),
+        1000u32) {
+        Refused(NotAllowed) => 403u16,
+        _ => 500u16,
+    }
+    std.http.empty_reply(status, false)
+}
+
+fn unrec_http_app(cfg: std.http.Config) -> PlaceHttp[SseLawTables, SseLawTables, ()] {
+    let raw: std.router.Builder[HttpConnection[SseLawTables, SseLawTables, ()]] =
+        std.router.builder()
+    PlaceHttp(raw: take raw, app: (), managed: list.new(), http: clone(cfg), err: http_law_log(),
+        relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
+        server_bytes: Some(16777216u64), state_bytes: Some(2097152u64), request_bytes: Some(
+        65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64), stream_queue: Some(
+        4u64))
+}
+
+fn unrec_http_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: PlaceHttp[SseLawTables,
+    SseLawTables, ()], trace_sink: Telemetry) -> PlaceConfig[SseLawTables, SseLawTables, (), ()] {
+    let mint = Mint(seed: (), mint: unrec_http_watch_mint, mint_bytes: 65536u64,
+        mint_steps: DEFAULT_STEPS)
+    PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
+        selection: Current(0u64), place: code.describe(unrec_http_place),
+        n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(sse_law_schema),
+        session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
+        proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(std.net.localhost(
+        0u16)), net: n, tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(lag_ms: 1u64,
+        grace_ms: 2000u64), wire: Some(watched_wire(code.describe(unrec_http_watch_bind),
+        code.describe(unrec_http_watch_live), 65536u64, DEFAULT_STEPS)), grants: Some(Grants(
+        attempt: None, call: None, claim: None, bind: Some(take mint))), triggers: None, idle: None,
+        http: Some(take app), members: None)
+}
+
+fn unrec_http_route(method: String, path: String, handler: fn(std.http.Request, Region,
+    mut std.http.Responder, Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits,
+    take calls: List[Bytes], body_max: Option[u64]) -> HttpHandlerRoute {
+    HttpHandlerRoute(method: string.from(method), path: string.from(path), handler,
+        calls: take calls, reads: list.new(), subscriptions: list.new(), renderer: None,
+        stream_bytes: None, arg_max: 4096u64, body_max, steps: None)
+}
+
+/// bug: managed HTTP handlers (`HttpHandlerRoute.calls`) refused `Unrecovered` `Transact` entries
+/// with `BindError(..., Mode)` and lacked an identity-less `Ctx` call path, forcing headerless
+/// browser `GET` SSR/session and `POST` form routes to fake `StreamId`s or fail registration.
+/// oracle: RUNNER-SPEC §1.2/H5 & docs/spec/http.md B-1/B-8: `HttpHandlerRoute.calls` admits
+/// `Unrecovered` `Transact` entries via `ctx.call_unrecovered` (no `Idempotency-Key`, no recovery
+/// stream row, durable-before-reply), while `Recovered` entries still refuse missing
+/// `Idempotency-Key` (`http_identity_refusal`) and refuse `ctx.call_unrecovered` (`NotAllowed`),
+/// `ctx.call` refuses `Unrecovered` (`NotAllowed`), undeclared/revoked calls return `NotAllowed`,
+/// `Query` in `calls` still fails `BindError(..., Mode)`, and generated `Stream` bindings still
+/// refuse `Unrecovered` with `BindError(..., Mode)`.
+@test
+fn app_http_managed_unrecovered_calls(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    // Generated HTTP Stream binding still refuses Unrecovered entries with BindError(..., Mode).
+    let mut check_reg: Registry[SseLawTables, SseLawTables] = registry()
+    result.unwrap(unrec_http_place(mut check_reg))
+    let generated_refusal = bind(mut check_reg, HttpBinding(op: "add", method: Post, path: "/add",
+        entry: unrec_http_add_key(), fields: list.new(), mode: Stream, ok_status: 201u16,
+        error_status: 422u16, body_max: 64u64, arg_max: 4096u64, deadline_ms: 1000u64,
+        steps: DEFAULT_STEPS))
+    if let Error(InvalidBinding(BindError(op: "add", check: Mode))) = generated_refusal {} else {
+        fail("generated Stream HttpBinding accepted an Unrecovered entry")
+    }
+    // Query entry in HttpHandlerRoute.calls still fails with BindError(..., Mode).
+    let mut bad_app = unrec_http_app(app_http_law_http())
+    let mut bad_calls: List[Bytes] = list.new()
+    list.push(mut bad_calls, app_http_law_query_key())
+    list.push(mut bad_app.managed, unrec_http_route("GET", "/bad-query", unrec_http_session_get,
+        take bad_calls, Some(0u64)))
+    if let Error(Start(Route(BindError(op: "/bad-query", check: Mode)))) = fixture.start(
+        unrec_http_config(c, r, tasks, n, take bad_app, trace_sink), 5000u64) {} else {
+        fail("HttpHandlerRoute.calls did not refuse a Query entry with Mode")
+    }
+    // Live Place with headerless GET/POST Unrecovered, Compute, Recovered, and revocation routes.
+    let mut app = unrec_http_app(app_http_law_http())
+    let mut read_calls: List[Bytes] = list.new()
+    list.push(mut read_calls, unrec_http_read_key())
+    list.push(mut app.managed, unrec_http_route("GET", "/session", unrec_http_session_get,
+        take read_calls, Some(0u64)))
+    let mut add_calls: List[Bytes] = list.new()
+    list.push(mut add_calls, unrec_http_add_key())
+    list.push(mut app.managed, unrec_http_route("POST", "/form", unrec_http_form_post, clone(
+        add_calls), Some(64u64)))
+    list.push(mut app.managed, unrec_http_route("POST", "/unrecovered-via-recovered",
+        unrec_http_unrecovered_wrong_mode, take add_calls, Some(0u64)))
+    let mut compute_calls: List[Bytes] = list.new()
+    list.push(mut compute_calls, unrec_http_compute_key())
+    list.push(mut app.managed, unrec_http_route("GET", "/compute", unrec_http_compute_get,
+        take compute_calls, Some(0u64)))
+    let mut rec_calls: List[Bytes] = list.new()
+    list.push(mut rec_calls, unrec_http_recovered_key())
+    list.push(mut app.managed, unrec_http_route("POST", "/recovered", unrec_http_recovered_post,
+        clone(rec_calls), Some(0u64)))
+    list.push(mut app.managed, unrec_http_route("POST", "/recovered-via-unrecovered",
+        unrec_http_recovered_wrong_mode, take rec_calls, Some(0u64)))
+    list.push(mut app.managed, unrec_http_route("GET", "/undeclared", unrec_http_undeclared,
+        list.new(), Some(0u64)))
+    let mut revoke_calls: List[Bytes] = list.new()
+    list.push(mut revoke_calls, unrec_http_revoke_key())
+    list.push(mut revoke_calls, unrec_http_add_key())
+    list.push(mut app.managed, unrec_http_route("POST", "/revoke-then-call",
+        unrec_http_revoke_then_call, take revoke_calls, Some(0u64)))
+    let served = result.unwrap(fixture.start(unrec_http_config(c, r, tasks, n, take app,
+        trace_sink), 5000u64))
+    let addr = app_http_law_addr(served)
+    // 1. Headerless GET SSR/session route (named + anonymous) without Idempotency-Key.
+    let initial = http_law_exchange(n, c, addr,
+        b"GET /session HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if initial.status != 200u16 || initial.body != b"<p>total=0</p>" {
+        fail("headerless GET unrecovered route did not return initial HTML")
+    }
+    let anon = http_law_exchange(n, c, addr,
+        b"GET /session HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    if anon.status != 200u16 || anon.body != b"<p>total=0</p>" {
+        fail("anonymous headerless GET unrecovered route failed")
+    }
+    // 2. Headerless POST form route twice without Idempotency-Key + domain error rollback.
+    let post1 = http_law_exchange(n, c, addr,
+        b"POST /form HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nContent-Length: 1\r\nConnection: close\r\n\r\n7")
+    if post1.status != 201u16 || post1.body != b"total=7" {
+        fail("first headerless POST unrecovered form call did not commit")
+    }
+    let post2 = http_law_exchange(n, c, addr,
+        b"POST /form HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nContent-Length: 1\r\nConnection: close\r\n\r\n3")
+    if post2.status != 201u16 || post2.body != b"total=10" {
+        fail("second headerless POST unrecovered form call did not execute independently")
+    }
+    let domain_err = http_law_exchange(n, c, addr,
+        b"POST /form HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nContent-Length: 1\r\nConnection: close\r\n\r\n0")
+    if domain_err.status != 422u16 || domain_err.body != b"zero_delta" {
+        fail("headerless POST unrecovered domain error was not returned cleanly")
+    }
+    let after_forms = http_law_exchange(n, c, addr,
+        b"GET /session HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if after_forms.status != 200u16 || after_forms.body != b"<p>total=10</p>" {
+        fail("headerless GET unrecovered route did not observe durable POST commits")
+    }
+    // 3. Headerless Compute via ctx.call_unrecovered.
+    let computed = http_law_exchange(n, c, addr,
+        b"GET /compute HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if computed.status != 200u16 || computed.body != b"42" {
+        fail("headerless Compute call via ctx.call_unrecovered failed")
+    }
+    // 4. Recovered entry still refuses missing Idempotency-Key (http_identity_refusal)
+    // and never silently falls back to unrecovered dispatch.
+    let missing_key = http_law_exchange(n, c, addr,
+        b"POST /recovered HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if missing_key.status != 400u16 || missing_key.body != string.as_bytes(
+        "{\"refused\":\"idempotency_key\",\"expected\":\"\\\"<32 hex t‖n>.<p>\\\"\"}") {
+        fail("Recovered managed route did not refuse missing Idempotency-Key")
+    }
+    let wrong_unrec = http_law_exchange(n, c, addr,
+        b"POST /recovered-via-unrecovered HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if wrong_unrec.status != 403u16 {
+        fail("ctx.call_unrecovered did not refuse a Recovered entry with NotAllowed")
+    }
+    // 5. ctx.call refuses an Unrecovered entry with NotAllowed (never writes a stream row).
+    let stream = http_law_stream(host.wall_ms(c), 1u32)
+    let wrong_rec = http_law_post(n, c, addr, "/unrecovered-via-recovered", b"token", stream, 0u64,
+        b"", 1000u32)
+    if wrong_rec.status != 403u16 {
+        fail("ctx.call did not refuse an Unrecovered entry with NotAllowed")
+    }
+    // Real Recovered call at p = 0 succeeds and replays cleanly, proving zero stream leakage.
+    let rec_first = http_law_post(n, c, addr, "/recovered", b"token", stream, 0u64, b"", 1000u32)
+    if rec_first.status != 201u16 || rec_first.body != b"recovered=15" {
+        fail("Recovered managed call at p=0 failed after unrecovered calls")
+    }
+    let rec_retry = http_law_post(n, c, addr, "/recovered", b"token", stream, 0u64, b"", 1000u32)
+    if rec_retry.status != 201u16 || rec_retry.body != b"recovered=15" {
+        fail("Recovered managed call retry did not replay saved reply")
+    }
+    // 6. Undeclared Unrecovered call is refused NotAllowed.
+    let undeclared = http_law_exchange(n, c, addr,
+        b"GET /undeclared HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if undeclared.status != 403u16 {
+        fail("undeclared unrecovered call was not refused NotAllowed")
+    }
+    // 7. Revoked watched binding refuses subsequent ctx.call_unrecovered inside the same handler
+    // with NotAllowed, and subsequent requests fail auth with 401.
+    let revoked_mid = http_law_exchange(n, c, addr,
+        b"POST /revoke-then-call HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if revoked_mid.status != 403u16 {
+        fail("revoked binding did not refuse mid-handler ctx.call_unrecovered with NotAllowed")
+    }
+    let after_revoke_total = http_law_exchange(n, c, addr,
+        b"GET /session HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    if after_revoke_total.status != 200u16 || after_revoke_total.body != b"<p>total=15</p>" {
+        fail("refused calls unexpectedly mutated Store state")
+    }
+    let revoked_next = http_law_exchange(n, c, addr,
+        b"GET /session HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if revoked_next.status != 401u16 {
+        fail("revoked credential was not rejected on next managed HTTP request")
+    }
+    app_http_law_end(take served)
+    Ok(())
+}

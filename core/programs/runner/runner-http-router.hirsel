@@ -457,6 +457,12 @@ fn http_relay_send[G: send, H: shareable + inert + send, A: shareable + send](st
     relay_call_with_work(state.relay, take sent, state.clock, state.tasks, deadline, work)
 }
 
+fn http_relay_send_local[G: send, H: shareable + inert + send, A: shareable + send](
+    state: HttpConnection[G, H, A], take sent: LocalSend, deadline: u64, work: Option[
+    SessionWork]) -> RelayDelivery waits {
+    relay_call_local_with_work(state.relay, take sent, state.clock, state.tasks, deadline, work)
+}
+
 fn http_bound_read[G: send, H: shareable + inert + send, A: shareable + send](req: std.http.Request,
     resp: std.http.Responder, state: HttpConnection[G, H, A], plan: HttpQueryPlan,
     context: Admitted, take key: Bytes, take arg: Bytes, at_least: u64) -> Result[std.http.Response,

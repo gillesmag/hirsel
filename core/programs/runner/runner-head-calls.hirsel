@@ -270,12 +270,9 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     let mut request = take q
     let owner = owner_number(mut hd, request.identity, mut request.seed)
     note_port(mut hd.ports, owner, to, request.lease)
-    let LocalRequest(id: id, clock: clock, deadline: deadline, credit: take credit,
-        caller: take caller, key: take key, arg: take arg, work: take work, ..) = take request
-    let tagged: Option[SessionId] = match work {
-        Some(tag) => Some(tag.id),
-        None => None,
-    }
+    let LocalRequest(id: id, clock: clock, deadline: deadline, origin: take origin,
+        caller: take caller, key: take key, arg: take arg, ..) = take request
+    let sent_by = reply_session(hd.r, origin)
     if !closed && host.mono_ns(clock) < deadline {
         reserve_event_turn(mut hd, key)?
     }
@@ -291,7 +288,6 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                     return Error(Missing("unrecovered transaction"))
                 }
                 let handles = arc.share(hd.h)
-                let sent_by = hooked_session(hd.r, tagged)
                 store.run_draft_scoped(mut hd.db, Some(s), scoped fn(mut draft: store.BodyDraft,
                     writes: store.WriteIndexes) -> Result[Outcome, Outcome] {
                     run(mut draft, writes, handles, caller, sent_by, arg)
@@ -304,7 +300,6 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                 // H6: one read per logical call. Store retries inside `run` reuse it.
                 let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
                 let handles = arc.share(hd.h)
-                let sent_by = hooked_session(hd.r, tagged)
                 store.run_draft_scoped(mut hd.db, Some(s), scoped fn(mut draft: store.BodyDraft,
                     writes: store.WriteIndexes) -> Result[Outcome, Outcome] {
                     (run.go)(mut draft, writes, handles, caller, sent_by, stamp, session, arg)
@@ -317,11 +312,11 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                         return Error(Missing("takeover session"))
                     }
                     let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
-                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, hooked_session(hd.r,
-                        tagged), stamp, session, take arg)?
+                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, sent_by, stamp,
+                        session, take arg)?
                 } else {
-                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, hooked_session(hd.r,
-                        tagged), 0u64, b"", take arg)?
+                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, sent_by, 0u64, b"",
+                        take arg)?
                 }
                 unpack_event_local(take ran, take before, mut emitted)
             },
@@ -354,8 +349,16 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     if let Some(written) = ticket {
         hd.last = Some(written)
     }
-    drop(take work)
-    let answer = CallAnswer(owner, LocalDelivery(id, Immediate(take outcome), take credit))
+    let answer = match take origin {
+        Wire(take credit) => CallAnswer(owner, LocalDelivery(id, Immediate(take outcome),
+            take credit)),
+        Hooked(take item) => {
+            let (take credit, _) = box.unbox(take item)
+            CallAnswer(owner, LocalDelivery(id, Immediate(take outcome), take credit))
+        },
+        Relayed(take recipient) => RelayAnswer(RelayDone(recipient: take recipient,
+            outcome: Immediate(take outcome), replayed: false, expires: None)),
+    }
     if let Some(_) = hd.last {
         list.push(mut hd.group, LocalReply(take answer))
         if let Some(take surviving) = take tail {

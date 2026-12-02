@@ -302,6 +302,7 @@ pkg_v1.Package(
             ("runner@1/runner/app_http_refuses_sse_handoff_over_budget", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/app_http_uses_place_retry_delays", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/app_http_attenuates_managed_handlers", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/app_http_managed_unrecovered_calls", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/http_renderer_rows_carry_ordered_store_keys", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/lifecycle_stream_cancellation", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/http_stream_route_round_trip", TestRun(root_limit: Some(1342177280))),
