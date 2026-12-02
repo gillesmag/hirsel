@@ -14,4 +14,8 @@ variant and at a value nested more than 256 deep, or `Stopped(e)` when `visit` r
 `Error(e)`. `skip_value` walks with no visitor. [Typed JSON](json.md)'s `write_walked`,
 `sim.trace` and `doc` fields are its callers.
 
+The walker itself allocates no heap storage. For each Map entry it compares the key
+bytes in place against earlier entries. A Map with all distinct keys can require
+quadratically many comparisons. A visitor passed to `walk` may allocate on its own.
+
 [Value codec contract](codec.md)

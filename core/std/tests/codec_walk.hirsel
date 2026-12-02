@@ -92,9 +92,10 @@ fn walk_atom_nan_string_and_map_keys() -> bool {
         cf64, unhex("000000000000f87f"), 0) && check_walk_parity(cf64, unhex("0000000000000080"),
         0) && check_walk_parity(cf64, unhex("000000000000f07f"), 0)
     // Non-canonical f32 NaNs: signaling, negative quiet, payload quiet, at offsets 0 and 1.
-    let bad_f32 = check_walk_parity(cf32, unhex("0100807f"), 2000) && check_walk_parity(cf32, unhex(
-        "0000c0ff"), 2000) && check_walk_parity(cf32, unhex("0100c07f"), 2000) && check_walk_parity(
-        pair32, unhex("2a 0100807f"), 2001) && check_walk_parity(pair32, unhex("2a 0000c0ff"), 2001)
+    let bad_f32 = check_walk_parity(cf32, unhex("0100807f"), 2000) && check_walk_parity(cf32,
+        unhex("0000c0ff"), 2000) && check_walk_parity(cf32, unhex("0100c07f"), 2000) &&
+        check_walk_parity(pair32, unhex("2a 0100807f"), 2001) && check_walk_parity(pair32,
+        unhex("2a 0000c0ff"), 2001)
     // Non-canonical f64 NaNs: signaling, negative quiet, payload quiet, at offsets 0 and 1.
     let bad_f64 = check_walk_parity(cf64, unhex("010000000000f07f"), 2000) && check_walk_parity(
         cf64, unhex("000000000000f8ff"), 2000) && check_walk_parity(cf64, unhex("010000000000f87f"),
@@ -254,12 +255,12 @@ fn write_walked_depth_parity() -> bool {
     //    20 Pairs (60) + 2 Steps (4) + Done (0) = 64 containers -> Ok.
     //    21 Pairs (63) + 1 Step (2) + Done (0) = 65 containers -> DepthLimit.
     //    21 Pairs (63) + Pair([], 0) (+2 at depth 63 = 65) -> DepthLimit.
-    let fork_64 = check_walked_vs_typed(c_fork, f_fork, build_fork_pairs(20, build_fork_steps(2,
-        Done)), true)
-    let fork_65 = check_walked_vs_typed(c_fork, f_fork, build_fork_pairs(21, build_fork_steps(1,
-        Done)), false)
-    let fork_63_plus_2 = check_walked_vs_typed(c_fork, f_fork, build_fork_pairs(21, Pair(list.new(),
-        0)), false)
+    let fork_64 = check_walked_vs_typed(c_fork, f_fork,
+        build_fork_pairs(20, build_fork_steps(2, Done)), true)
+    let fork_65 = check_walked_vs_typed(c_fork, f_fork,
+        build_fork_pairs(21, build_fork_steps(1, Done)), false)
+    let fork_63_plus_2 = check_walked_vs_typed(c_fork, f_fork,
+        build_fork_pairs(21, Pair(list.new(), 0)), false)
     // 4. Map (WalkMap = +1 outer, +1 per entry):
     //    Each Node is {"Node":[...]} with its one entry's [...]: 20 outer + base = 20*3 + 2 = 62.
     //    Wrapped in 2 Lists -> 64 containers (Ok); wrapped in 3 Lists -> 65 (DepthLimit);
@@ -276,4 +277,26 @@ fn write_walked_depth_parity() -> bool {
     let map_65_self = check_walked_vs_typed(c_map, f_map, build_map_step(21), false)
     opt_64 && opt_67 && unit_64 && unit_65 && fork_64 && fork_65 && fork_63_plus_2 && map_64 &&
         map_65_list && map_65_self
+}
+
+// expect: run walk_map_keys_without_allocation() = true
+fn walk_map_keys_without_allocation() -> bool {
+    let c: codec.Codec[Map[String, Map[u8, ()]]] = codec.of()
+    let s = result.unwrap(codec.describe(c))
+    let valid = unhex(
+        "03000000 01000000 61 01000000 07 02000000 6162 00000000 01000000 62 01000000 08")
+    let duplicate = unhex(
+        "03000000 01000000 61 01000000 07 02000000 6162 00000000 01000000 61 01000000 08")
+    let truncated = unhex("03000000 01000000 61 01000000 07 02000000 6162 00000000 01000000 61")
+    let unit: codec.Codec[Map[(), ()]] = codec.of()
+    let u = result.unwrap(codec.describe(unit))
+    let zero_width = unhex("ffffffff")
+    match (bound bytes 0 {
+        skip_outcome(s, valid) == 0 && walk_outcome(s, valid) == 0 && skip_outcome(s, duplicate) ==
+            4024 && walk_outcome(s, truncated) == 4024 && skip_outcome(u, zero_width) == 4004 &&
+            walk_outcome(u, zero_width) == 4004
+    }) {
+        Ok(x) => x,
+        Error(_) => false,
+    }
 }

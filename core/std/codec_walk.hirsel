@@ -36,23 +36,19 @@ const WALK_DEPTH: u64 = 256
 /// can be read without its type. Removed record fields take no bytes and are not visited.
 pub fn walk[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, visit: scoped fn(
     Step) -> Result[(), E]) -> Result[(), Walked[E]] {
-    walk_at(s, expr, at, b, mut pos, visit, 0)
+    walk_at(s, expr, at, b, mut pos, visit, 0, true)
 }
 
 /// Skips one value of the type at `at` in `expr`, checked as `walk` checks it.
 pub fn skip_value(s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64) -> Result[(),
     codec.DecodeError] {
-    match walk(s, expr, at, b, mut pos, scoped fn(_step: Step) -> Result[(), ()] {
+    unvisited(walk(s, expr, at, b, mut pos, scoped fn(_step: Step) -> Result[(), ()] {
         Ok(())
-    }) {
-        Ok(()) => Ok(()),
-        Error(Malformed(e)) => Error(e),
-        Error(Stopped(())) => fail("a skip never stops"),
-    }
+    }))
 }
 
 fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, visit: scoped fn(
-    Step) -> Result[(), E], depth: u64) -> Result[(), Walked[E]] {
+    Step) -> Result[(), E], depth: u64, check_keys: bool) -> Result[(), Walked[E]] {
     let op = expr[at]
     if op <= 13 {
         let start = pos
@@ -78,24 +74,22 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
             }
             visit(Items(n)) ?=> Stopped
             for _ in 0u64 .. n {
-                walk_at(s, expr, child, b, mut pos, visit, depth + 1)?
+                walk_at(s, expr, child, b, mut pos, visit, depth + 1, check_keys)?
             }
         },
         15 => {
             let n: u64 = int.widen(codec.take_u32(b, mut pos) ?=> Malformed)
             let value = codec.schema_next(expr, child)
             visit(Pairs(n)) ?=> Stopped
-            let mut keys: Map[Bytes, ()] = map.new()
-            for _ in 0u64 .. n {
+            let first = pos
+            for i in 0u64 .. n {
                 let key_at = pos
-                walk_at(s, expr, child, b, mut pos, visit, depth + 1)?
-                let mut key: Bytes = list.new()
-                let _ = list.append(mut key, list.slice(b, key_at, pos))
-                if map.contains(keys, key) {
+                walk_at(s, expr, child, b, mut pos, visit, depth + 1, check_keys)?
+                if check_keys && has_earlier_key(s, expr, child, value, b, first, i, key_at, pos,
+                    depth + 1) ?=> Malformed {
                     return Error(Malformed(Duplicate(key_at)))
                 }
-                map.insert(mut keys, take key, ())
-                walk_at(s, expr, value, b, mut pos, visit, depth + 1)?
+                walk_at(s, expr, value, b, mut pos, visit, depth + 1, check_keys)?
             }
         },
         16 => {
@@ -105,7 +99,7 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
                 return Ok(())
             }
             visit(Present) ?=> Stopped
-            walk_at(s, expr, child, b, mut pos, visit, depth + 1)?
+            walk_at(s, expr, child, b, mut pos, visit, depth + 1, check_keys)?
         },
         17 => {
             let tag = codec.take_tag(b, mut pos, 2) ?=> Malformed
@@ -116,23 +110,51 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
             } else {
                 codec.schema_next(expr, child)
             }
-            walk_at(s, expr, item, b, mut pos, visit, depth + 1)?
+            walk_at(s, expr, item, b, mut pos, visit, depth + 1, check_keys)?
         },
         18 => {
             let n = codec.schema_word(expr, child)
             visit(Group(n)) ?=> Stopped
             let mut item = child + 4
             for _ in 0u64 .. n {
-                walk_at(s, expr, item, b, mut pos, visit, depth + 1)?
+                walk_at(s, expr, item, b, mut pos, visit, depth + 1, check_keys)?
                 item = codec.schema_next(expr, item)
             }
         },
         19 => return walk_definition(s, codec.schema_word(expr, child), b, mut pos, visit, depth +
-            1),
+            1, check_keys),
         _ => return Error(Malformed(Invalid(pos)))
     }
     visit(Close) ?=> Stopped
     Ok(())
+}
+
+// Revisit the boundaries of validated entries with an empty visitor and no duplicate
+// checks. Compare encoded key bytes in place.
+fn has_earlier_key(s: codec.Schema, expr: Bytes, key: u64, value: u64, b: Bytes, first: u64,
+    count: u64, lo: u64, hi: u64, depth: u64) -> Result[bool, codec.DecodeError] {
+    let mut at = first
+    let candidate = list.slice(b, lo, hi)
+    let ignore = scoped fn(_step: Step) -> Result[(), ()] {
+        Ok(())
+    }
+    for _ in 0u64 .. count {
+        let start = at
+        unvisited(walk_at(s, expr, key, b, mut at, ignore, depth, false))?
+        if list.slice(b, start, at) == candidate {
+            return Ok(true)
+        }
+        unvisited(walk_at(s, expr, value, b, mut at, ignore, depth, false))?
+    }
+    Ok(false)
+}
+
+fn unvisited(result: Result[(), Walked[()]]) -> Result[(), codec.DecodeError] {
+    match result {
+        Ok(()) => Ok(()),
+        Error(Malformed(e)) => Error(e),
+        Error(Stopped(())) => fail("a skip never stops"),
+    }
 }
 
 // Whether every encoding of the type at `at` is zero bytes: (), and tuples and records
@@ -181,10 +203,10 @@ fn zero_width(s: codec.Schema, expr: Bytes, at: u64, depth: u64) -> bool noalloc
 }
 
 fn walk_definition[E](s: codec.Schema, def: u64, b: Bytes, mut pos: u64, visit: scoped fn(Step) ->
-    Result[(), E], depth: u64) -> Result[(), Walked[E]] {
+    Result[(), E], depth: u64, check_keys: bool) -> Result[(), Walked[E]] {
     let def_bytes = codec.schema_definition(s, def)
     if def_bytes[0] == 2 {
-        return walk_at(s, def_bytes, 1, b, mut pos, visit, depth)
+        return walk_at(s, def_bytes, 1, b, mut pos, visit, depth, check_keys)
     }
     let n = codec.schema_word(def_bytes, 1)
     let mut at = 5u64
@@ -203,7 +225,7 @@ fn walk_definition[E](s: codec.Schema, def: u64, b: Bytes, mut pos: u64, visit: 
             let item = label + 4 + codec.schema_word(def_bytes, label)
             if def_bytes[at] == 0 {
                 visit(Field(def, label)) ?=> Stopped
-                walk_at(s, def_bytes, item, b, mut pos, visit, depth)?
+                walk_at(s, def_bytes, item, b, mut pos, visit, depth, check_keys)?
             }
             at = codec.schema_next(def_bytes, item)
         }
@@ -229,7 +251,7 @@ fn walk_definition[E](s: codec.Schema, def: u64, b: Bytes, mut pos: u64, visit: 
     at += 4
     visit(Variant(def, label, width)) ?=> Stopped
     for _ in 0u64 .. width {
-        walk_at(s, def_bytes, at, b, mut pos, visit, depth)?
+        walk_at(s, def_bytes, at, b, mut pos, visit, depth, check_keys)?
         at = codec.schema_next(def_bytes, at)
     }
     visit(Close) ?=> Stopped
