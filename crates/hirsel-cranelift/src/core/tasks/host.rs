@@ -81,7 +81,8 @@ impl Function<'_, '_, '_> {
             7
         } else if matches!(op, HostOp::Stat | HostOp::StatFile) {
             outputs[4] = values[5];
-            5
+            outputs[5] = values[6];
+            6
         } else {
             n
         }

@@ -56,6 +56,28 @@ pub struct Request {
     pub site: u64,
 }
 impl Request {
+    /// Appends the inode to a STAT or STAT_FILE request's result carrier.
+    /// Returns false if the carrier does not offer eight spare bytes.
+    ///
+    /// # Safety
+    /// The caller pins the carrier and grants write access to its spare bytes.
+    pub unsafe fn write_stat_inode(&mut self, inode: u64) -> bool {
+        let buffer = &mut self.buffer;
+        if buffer.capacity.saturating_sub(buffer.len) < size_of::<u64>() {
+            return false;
+        }
+        // SAFETY: eight writable bytes start after the initialized prefix.
+        unsafe {
+            buffer
+                .data
+                .add(buffer.len)
+                .cast::<[u8; 8]>()
+                .write(inode.to_le_bytes())
+        };
+        buffer.len += size_of::<u64>();
+        true
+    }
+
     /// # Safety
     /// The positioned request pins eight readable bytes at `path`.
     #[inline]

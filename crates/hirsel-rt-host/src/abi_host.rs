@@ -37,6 +37,7 @@ use hirsel_rt_kernel::cause;
 /// Read, read_at, next_entries and mkdtemp can change carrier length.
 /// Outcome is value@0, error-tag@8, code@12, written@16, status@24 and kind@25.
 /// Stat uses value for size and written for signed modification nanoseconds.
+/// Its separate return layout also exposes the inode from the result carrier.
 pub use crate::host_ops::{
     hirsel_core_host_at, hirsel_core_host_op, hirsel_core_host_rename,
     hirsel_core_host_sleep_until, hirsel_core_host_sleep_until_wall, hirsel_core_host_stat,

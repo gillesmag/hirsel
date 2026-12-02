@@ -407,15 +407,13 @@
 //!   uint64_t args)`.
 //! - `rt.args_get` → `const HirselCoreBuffer *hirsel_core_args_get(const
 //!   HirselCoreContext *, uint64_t args, uint64_t index)`.
-//! - every `HostOp` → `HirselCoreHostOutcome hirsel_core_host_op(HirselCoreContext
-//!   *, uint8_t operation, uint64_t handle, HirselCoreBuffer *operand, uint8_t
-//!   mode, uint64_t site)`, with [`HostOp::code`], the row's handle, its carrier
-//!   pointer (null when it has none) and `mode` (0 when it has none).
-//!   `HirselCoreHostOutcome` is the row's results then the status, laid out as
-//!   the Native ABI's result struct; a clock row keeps `value` and the status,
-//!   `host_random` the status alone. The entry resolves the provider: `open` and the
-//!   directory and stream operations by the capability handle, the file
-//!   operations by the `HostFile`'s retained provider.
+//! - Host rows pass the operation code, handle, operand (null when absent), mode
+//!   (zero when absent), and site to the context-first C entry. Its ordinary
+//!   outcome supplies values and status. Clocks keep value, random keeps status.
+//!   The entry resolves the provider by the Dir or stream capability or by the
+//!   issuing provider retained in a `HostFile`.
+//! - `hirsel_core_host_stat` appends the inode to the ordinary C outcome. The
+//!   Stat rows expose it after the file kind.
 //!
 //! # Maps (FORM v1b)
 //!

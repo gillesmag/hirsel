@@ -146,6 +146,10 @@ pub(super) unsafe fn record_out(
     } else if ok && matches!(r.operation, STAT | STAT_FILE) {
         out.payload.push(o.kind);
         out.payload.extend_from_slice(&o.written.to_le_bytes());
+        // SAFETY: a successful STAT initialized eight inode bytes in its result carrier.
+        out.payload.extend_from_slice(unsafe {
+            std::slice::from_raw_parts(r.buffer.data.add(before), r.buffer.len - before)
+        });
     } else if ok && unix_reply == Some(UnixReply::Packet) {
         out.payload.push(o.kind);
         if r.buffer.len > before {

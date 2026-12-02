@@ -125,6 +125,11 @@ such as `inputSchema.properties.q.x-mcp-header`. A bad definition never hides
 the valid ones, and it is never dropped silently.
 A notice callback can stop the current SSE stream by returning false.
 
+Pass a tool catalog to `server.serve` alongside the server configuration.
+The catalog builds a fixed snapshot once and shares it across requests.
+For a watched file, `tools/list`, `tools/call` and subscriptions read the
+same snapshot. The catalog reloads when the file's metadata changes.
+
 The package covers discovery, tool listing and calls, resource listing
 and reads, progress, cancellation, tool-list subscriptions and bearer
 admission as an OAuth protected resource. Prompts, sampling, elicitation,

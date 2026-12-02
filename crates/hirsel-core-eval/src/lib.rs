@@ -204,7 +204,7 @@ pub struct MapObservation {
 ///   Handles keep their file and independent cursor across namespace changes.
 ///   Listings snapshot direct entries in the model's deterministic order.
 ///   File mtime is the model clock at creation or last write. Directory
-///   metadata is kind Directory, size and mtime zero.
+///   metadata is kind Directory, size and mtime zero. Each node has a stable inode.
 ///   No model operation introduces symbolic links.
 ///
 /// - Nothing is ever cancelled.
@@ -524,13 +524,6 @@ impl World {
             Some(Node::File(_)) => Err((DENIED, 0)),
             None => Err((NOT_FOUND, 0)),
         }
-    }
-
-    fn new_dir(&mut self, key: DirKey) -> u64 {
-        let dir = DIR_BASE + self.directories;
-        self.directories += 1;
-        self.nodes.insert(key, Node::Dir(dir));
-        dir
     }
 
     fn children(&self, dir: u64) -> impl Iterator<Item = (&DirKey, &Node)> {
@@ -2676,7 +2669,7 @@ impl Machine<'_> {
                 self.store(out + 8, 8, len + staged.len() as u64);
             }
         }
-        let mut row = port_outcome(vocab, op, answer);
+        let mut row = provide::port_reply_outcome(vocab, op, answer, a[6]);
         if (vocab, op) == (Vocab::Exec, exec::SPAWN) {
             row[4..7].copy_from_slice(&pipes);
         }

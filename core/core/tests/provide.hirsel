@@ -343,10 +343,8 @@ fn dir_client(take d: Dir) -> bool waits {
                 _ => false
             }
             let stat = match host.stat_file(mut file) {
-                Ok(s) => s.size == 7 && s.modified_ns == -1 && match s.kind {
-                    File => true,
-                    _ => false
-                },
+                Ok(Stat(kind: File, size, modified_ns, inode)) => size == 7 && modified_ns == -1 &&
+                    inode == 4294967297,
                 _ => false
             }
             let closed = match host.close(take file) {
@@ -425,7 +423,8 @@ fn dir_echo(tasks: Tasks) -> bool waits {
                 StatFile(file) => file == 5,
                 _ => false
             }
-            let ok = answer(mut served, take call, Stat(Stat(kind: File, size: 7, modified_ns: -1)))
+            let ok = answer(mut served, take call, Stat(Stat(kind: File, size: 7, modified_ns: -1,
+                inode: 4294967297)))
             op && ok
         },
         None => false

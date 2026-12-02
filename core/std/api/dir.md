@@ -90,28 +90,24 @@ None of these operations waits after issue
 ## Metadata
 
 ```
-pub type Stat { kind: Kind, size: u64, modified_ns: i64 }
+pub type Stat { kind: Kind, size: u64, modified_ns: i64, inode: u64 }
 pub fn host.stat(d: Dir, p: String) -> Result[Stat, IoError] waits
 pub fn host.stat_file(mut f: HostFile) -> Result[Stat, IoError] waits
 pub fn dir.stat(d: Dir, p: String) -> Result[Stat, IoError] waits
 pub fn file.stat(mut f: HostFile) -> Result[Stat, IoError] waits
 ```
 
-`stat` reports `p`'s kind, its size in bytes, and its modification time in nanoseconds
-since 1970 (negative before 1970, as Go's `UnixNano`). It does not follow a final symbolic
-link, the same as the kinds a listing reports. `host.stat_file` reports the open file
-(`fstat`), so a `read_at` loop can learn the length of what it holds. The size of a
-directory or a symbolic link is whatever the host reports. Permissions, ownership, inode
-numbers and access or change times are not reported. Hirsel has no operation that acts on
-them, and capability authority replaces permission bits as the access check.
+`stat` reports the kind, size in bytes, modification time in nanoseconds since 1970, and
+filesystem inode of the named entry. A final symbolic link is reported by its own kind, size,
+modification time and inode. `host.stat_file` reports the open file. Use the inode to detect
+replacement within a filesystem. A filesystem may reuse an inode after deletion.
 
 - **Authority.** `d`, or the open file.
 - **Failures.** `NotFound` when `p` is absent. `Denied` when `p` is not a valid path or
   leaves `d`. `Closed` for a closed handle. `Other(errno)`.
 - **Charging.** Nothing is admitted.
-- **Replay.** Issue: `d`'s or the file's ordinal, and `p`. Delivery: the three fields, or
-  the error. A replay supplies the recorded times, so a replayed run sees the same
-  `modified_ns`.
+- **Replay.** Issue: `d`'s or the file's ordinal, and `p`. Delivery: the four fields or
+  the error. A replay supplies the recorded modification time and inode.
 
 ## Listing below a path
 

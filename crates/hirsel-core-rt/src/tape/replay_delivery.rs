@@ -297,13 +297,15 @@ pub(super) unsafe fn replay_out(
         }
     } else if matches!(op, STAT | STAT_FILE) {
         if ok {
-            let [kind, time @ ..] = out.payload.as_slice() else {
-                return Err(Fault::Corrupt);
-            };
-            if *kind > 3 {
+            let &[kind, words @ ..] =
+                <&[u8; 17]>::try_from(out.payload.as_slice()).map_err(|_| Fault::Corrupt)?;
+            let (time, inode) = words.split_at(8);
+            let inode = u64::from_le_bytes(inode.try_into().map_err(|_| Fault::Corrupt)?);
+            // SAFETY: the STAT request pins its writable result carrier.
+            if kind > 3 || !unsafe { r.write_stat_inode(inode) } {
                 return Err(Fault::Corrupt);
             }
-            o.kind = *kind;
+            o.kind = kind;
             o.written = u64::from_le_bytes(time.try_into().map_err(|_| Fault::Corrupt)?);
         } else if !out.payload.is_empty() {
             return Err(Fault::Corrupt);

@@ -841,7 +841,7 @@ impl HostOp {
             HostOp::Stat | HostOp::StatFile => {
                 let mut metadata = outcome;
                 metadata[3] = Ty::Scalar(Scalar::I64);
-                metadata.push(u8_);
+                metadata.extend([u8_, u64_]);
                 let params = if op == HostOp::Stat {
                     vec![V(u64_), V(p)]
                 } else {

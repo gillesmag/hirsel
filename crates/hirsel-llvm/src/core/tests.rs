@@ -2113,15 +2113,14 @@ fn provider_samples_match_the_hand_oracle_and_every_closed_row_emits() {
             .unwrap()
             .verify()
             .unwrap();
-        // HirselCoreSpawnOutcome is a 32-byte HirselCoreHostOutcome and three u64 pipes.
-        let storage = if op.address_outcome() || op == HostOp::ExecSpawn {
-            "sret([56 x i8])"
-        } else if op.handshake_outcome() {
-            "sret([64 x i8])"
-        } else {
-            "sret([32 x i8])"
+        let size = match op {
+            op if op.address_outcome() || op == HostOp::ExecSpawn => 56,
+            op if op.handshake_outcome() => 64,
+            HostOp::Stat | HostOp::StatFile => 40,
+            _ => 32,
         };
-        assert!(ir.contains(storage), "{}: {storage}", op.name());
+        let storage = format!("sret([{size} x i8])");
+        assert!(ir.contains(&storage), "{}: {storage}", op.name());
         // Every provider row branches on its failure status.
         assert!(ir.contains("icmp ne i8"), "{} status", op.name());
     }

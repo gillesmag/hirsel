@@ -187,7 +187,7 @@ fn paths_cannot_escape_grants_and_tree_drop_never_follows_links() {
     assert_eq!(f.simple(OPEN_DIR, dir, b"name", 0).error.tag, 2);
     // The final link is itself metadata inside the grant. Following it would
     // report the external file size or refuse the confined lookup.
-    let link = f.simple(STAT, dir, b"name", 0);
+    let (link, _) = f.call(STAT, dir, b"name", 0, &mut [0; 8], 0);
     assert_eq!(
         (link.error, link.kind, link.value),
         (IoError::OK, 2, 12),

@@ -408,14 +408,15 @@ fn serve_weather_with[App: send, Ctx: send](take job: LiveServer, tools: fn() ->
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
     let identity = rpc.Identity(name: string.from("ExampleServer"), version: string.from("1.0.0"))
-    let state = server.Server(identity: take identity, origins: list.new(), tools: Fixed(tools),
-        resources: list.new(), event_max: 4096, producer_bytes: 65536, producer_steps: 1000000,
-        challenge: string.from("Bearer"))
+    let state = server.Server(identity: take identity, origins: list.new(), resources: list.new(),
+        event_max: 4096, producer_bytes: 65536, producer_steps: 1000000, challenge: string.from(
+        "Bearer"))
+    let source = result.unwrap(server.fixed(SIM_MEMORY, SIM_MEMORY, tools))
     let mut routes: std.router.Builder[server.Endpoint[App, Ctx]] = std.router.builder()
     result.unwrap(server.mount(mut routes, "/mcp", 8192, 262144, server.handle))
     result.unwrap(server.serve(take listeners, clock, tasks, discard_diagnostics(), live_config(),
-        result.unwrap(std.router.build(take routes)), take state, take registry, 4096, make, verify,
-        Some(take stop)))
+        result.unwrap(std.router.build(take routes)), take state, take source, take registry, 4096,
+        make, verify, Some(take stop)))
 }
 
 type WirePeer {

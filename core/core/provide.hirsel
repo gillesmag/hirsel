@@ -353,7 +353,8 @@ pub fn dir_reply(r: DirReply) -> Reply[DirOp] {
             }
             words(4, w, 0, 0)
         },
-        Stat(s) => words(5, kind_word(s.kind), s.size, int.truncate(s.modified_ns)),
+        Stat(s) => Reply(tag: 5, w0: kind_word(s.kind), w1: s.size, w2: int.truncate(s.modified_ns),
+            w3: s.inode, w4: 0, w5: 0),
         File(id) => words(6, id, 0, 0),
         Dir(id) => words(7, id, 0, 0),
         Entries(id) => words(8, id, 0, 0),

@@ -48,6 +48,12 @@ static HirselCoreHostOutcome legacy_issue(void *state,HirselCoreHostRequest *r) 
         } else if(op==37 || op==38) {
             require(r->buffer.data==operand_bytes && r->buffer.len==3 && r->buffer.capacity==64);
             require(r->path!=NULL && r->path_len==8 && !memcmp(r->path,"\x08\x07\x06\x05\x04\x03\x02\x01",8));
+        } else if(op==46 || op==47) {
+            require(r->buffer.data!=NULL && r->buffer.len==0 && r->buffer.capacity==8);
+            require(r->path==(op==46 ? operand_bytes : NULL));
+            require(r->path_len==(op==46 ? 3 : 0));
+            for (unsigned i=0;i<8;i++) r->buffer.data[i]=(uint8_t)(0x38-i);
+            r->buffer.len=8;
         } else {
             require(r->buffer.data==(has_operand(op) ? operand_bytes : NULL));
             require(r->buffer.len==(has_operand(op) && op!=18 ? 3 : 0));

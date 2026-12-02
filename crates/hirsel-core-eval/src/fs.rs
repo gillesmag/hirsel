@@ -19,6 +19,7 @@ const FILE_PAGE: u64 = 4096;
 
 #[derive(Default)]
 pub(super) struct ModelFile {
+    pub(super) inode: u64,
     pub(super) len: u64,
     pub(super) modified_ns: u64,
     pub(super) pages: BTreeMap<u64, Box<[u8; FILE_PAGE as usize]>>,

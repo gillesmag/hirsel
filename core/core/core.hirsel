@@ -470,7 +470,8 @@ pub type Kind = File | Directory | Symlink | Other
 pub type Stat {
     kind: Kind,
     size: u64,
-    modified_ns: i64
+    modified_ns: i64,
+    inode: u64
 }
 
 pub type OpenMode = Read | Write | Append | CreateNew | ReadWrite | Durable | Direct | ReadDevice

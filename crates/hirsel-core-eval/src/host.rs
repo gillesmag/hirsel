@@ -140,8 +140,9 @@ impl Machine<'_> {
         let ok = |value: u64, written: u64| vec![value, 0, 0, written];
         let error = |e: u64| vec![0, e, 0, 0];
         let resolve = |(tag, code)| vec![0, tag, code, 0];
-        let stat = |kind: u64, size: u64, time: u64| vec![size, 0, 0, time, kind];
-        let stat_error = |(tag, code)| vec![0, tag, code, 0, 0];
+        let stat =
+            |kind: u64, size: u64, time: u64, inode: u64| vec![size, 0, 0, time, kind, inode];
+        let stat_error = |(tag, code)| vec![0, tag, code, 0, 0, 0];
         let file = |h: u64| (h - FILE_BASE) as usize;
         // Every operation but a clock read is a cancellation point at entry
         // (native provider `drive`, `cancellation_point`).
@@ -560,20 +561,13 @@ impl Machine<'_> {
                     }
                     (Some(_), 3) => return Ok(error(EXISTS)),
                     (Some(Node::File(file)), _) => Arc::clone(file),
-                    (None, _) => {
-                        let file = Arc::new(Mutex::new(ModelFile {
-                            modified_ns: w.clock.min(i64::MAX as u64),
-                            ..ModelFile::default()
-                        }));
-                        w.nodes.insert(key, Node::File(Arc::clone(&file)));
-                        file
-                    }
+                    (None, _) => w.new_file(key),
                 };
                 if matches!(mode, 1 | MODE_DURABLE | MODE_DIRECT) {
-                    *file.lock().unwrap() = ModelFile {
-                        modified_ns: w.clock.min(i64::MAX as u64),
-                        ..ModelFile::default()
-                    };
+                    let mut file = file.lock().unwrap();
+                    file.modified_ns = w.clock.min(i64::MAX as u64);
+                    file.pages.clear();
+                    file.len = 0;
                 }
                 w.files.push(Some(OpenFile {
                     file,
@@ -645,10 +639,10 @@ impl Machine<'_> {
                     Err(e) => return Ok(stat_error(e)),
                 };
                 match self.host.world.nodes.get(&key) {
-                    Some(Node::Dir(_)) => stat(1, 0, 0),
+                    Some(Node::Dir(dir)) => stat(1, 0, 0, *dir),
                     Some(Node::File(f)) => {
                         let f = f.lock().unwrap();
-                        stat(0, f.len, f.modified_ns)
+                        stat(0, f.len, f.modified_ns, f.inode)
                     }
                     None => stat_error((NOT_FOUND, 0)),
                 }
@@ -656,7 +650,7 @@ impl Machine<'_> {
             HostOp::StatFile => {
                 if let Some(f) = &self.host.world.files[file(a[0])] {
                     let f = f.file.lock().unwrap();
-                    stat(0, f.len, f.modified_ns)
+                    stat(0, f.len, f.modified_ns, f.inode)
                 } else {
                     stat_error((CLOSED, 0))
                 }
@@ -873,14 +867,7 @@ impl Machine<'_> {
                         if op == HostOp::Mkdtemp {
                             return Ok(ok(self.host.world.new_dir(key), 0));
                         }
-                        let file = Arc::new(Mutex::new(ModelFile {
-                            modified_ns: self.host.world.clock.min(i64::MAX as u64),
-                            ..ModelFile::default()
-                        }));
-                        self.host
-                            .world
-                            .nodes
-                            .insert(key, Node::File(Arc::clone(&file)));
+                        let file = self.host.world.new_file(key);
                         self.host.world.files.push(Some(OpenFile {
                             file,
                             at: 0,
@@ -895,5 +882,25 @@ impl Machine<'_> {
             }
             HostOp::Sync | HostOp::SyncDir | HostOp::ZeroExtension => ok(0, 0),
         })
+    }
+}
+
+impl World {
+    fn new_file(&mut self, key: DirKey) -> Arc<Mutex<ModelFile>> {
+        let file = Arc::new(Mutex::new(ModelFile {
+            // File and directory inodes have separate ranges.
+            inode: self.files.len() as u64 | (1 << 63),
+            modified_ns: self.clock.min(i64::MAX as u64),
+            ..ModelFile::default()
+        }));
+        self.nodes.insert(key, Node::File(Arc::clone(&file)));
+        file
+    }
+
+    pub(super) fn new_dir(&mut self, key: DirKey) -> u64 {
+        let dir = DIR_BASE + self.directories;
+        self.directories += 1;
+        self.nodes.insert(key, Node::Dir(dir));
+        dir
     }
 }

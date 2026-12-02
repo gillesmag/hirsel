@@ -868,9 +868,12 @@ pub(super) fn port_closed(vocab: Vocab, op: u64) -> [u64; 5] {
 /// A port outcome shaped as the host model's row for the call's operation:
 /// a Stat's carries the kind, a Net Listen's or Accept's an address.
 pub(super) fn port_outcome(vocab: Vocab, op: u64, v: [u64; 5]) -> Vec<u64> {
+    port_reply_outcome(vocab, op, v, 0)
+}
+pub(super) fn port_reply_outcome(vocab: Vocab, op: u64, v: [u64; 5], inode: u64) -> Vec<u64> {
     match (vocab, op) {
         (Vocab::Dir, op) if matches!(DirOp::from_word(op), Some(DirOp::Stat | DirOp::StatFile)) => {
-            v.to_vec()
+            [&v[..], &[if v[1] == 0 { inode } else { 0 }]].concat()
         }
         (Vocab::Net, 2 | 3 | 6 | NET_PRESENT | NET_VERIFY | NET_LOCAL_ADDR | NET_PEER_ADDR) => {
             [&v[..4], &[0; 4]].concat()

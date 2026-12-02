@@ -78,9 +78,10 @@ fn serve_game(take job: (LiveServer, Sender[(Player, u32)])) waits {
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
     let game = server.Server(identity: rpc.Identity(name: "ExampleServer", version: "1.0.0"),
-        origins: list.new(), tools: Fixed(game_tools), resources: list.new(), event_max: 4096,
-        producer_bytes: 65536, producer_steps: 1000000, challenge: string.from("Bearer"))
-    let (take tools, _catalog) = result.unwrap(server.catalog(tasks, game))
+        origins: list.new(), resources: list.new(), event_max: 4096, producer_bytes: 65536,
+        producer_steps: 1000000, challenge: string.from("Bearer"))
+    let source = result.unwrap(server.fixed(SIM_MEMORY, SIM_MEMORY, game_tools))
+    let (take tools, _catalog) = result.unwrap(server.catalog(tasks, take source))
     let state = arc.new(take game)
     let mut routes: std.router.Builder[GameConnection] = std.router.builder()
     result.unwrap(server.mount(mut routes, "/mcp", 8192, 262144, mcp_route))

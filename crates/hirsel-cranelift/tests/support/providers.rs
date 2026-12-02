@@ -481,7 +481,14 @@ fn every_host_row_preserves_c_fields_and_status() {
                 Outcome::Returned(if matches!(op, HostOp::Random | HostOp::Stopped) {
                     vec![]
                 } else if matches!(op, HostOp::Stat | HostOp::StatFile) {
-                    vec![0x1011121314151617, 5, 0x89abcdef, 0xa122232425262728, 0x9a]
+                    vec![
+                        0x1011121314151617,
+                        5,
+                        0x89abcdef,
+                        0xa122232425262728,
+                        0x9a,
+                        0x3132333435363738,
+                    ]
                 } else if op.waits() {
                     vec![0x1011121314151617, 5, 0x89abcdef, 0x2122232425262728]
                 } else {

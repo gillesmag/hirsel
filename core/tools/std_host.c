@@ -80,7 +80,8 @@ ssize_t __wrap_getrandom(void *buffer, size_t len, unsigned flags) {
 static void observe_before_rename(HirselCoreContext *ctx, uint64_t site, const char *phase) {
     if (!probe_name) return;
     HirselCoreBuffer target = {(uint8_t *)probe_name, strlen(probe_name), 0};
-    HirselCoreHostOutcome stat = __real_hirsel_core_host_op(ctx, Stat, probe_dir, &target, 0, site);
+    HirselCoreHostOutcome stat =
+        hirsel_core_host_stat(ctx, Stat, probe_dir, &target, 0, site).outcome;
     if (stat.status || stat.error.tag > 1) _exit(103);
     if (!stat.error.tag) {
         saw_target = 1;

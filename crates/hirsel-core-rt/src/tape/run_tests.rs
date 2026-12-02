@@ -170,7 +170,7 @@ pub(in crate::tape) fn check_launch_replay() {
     assert_eq!(replayed, recorded);
     assert_eq!(
         std::fs::read_to_string(root.join("stderr")).unwrap(),
-        "replay: refused: unsupported tape format 11 (expected 23)\n"
+        format!("replay: refused: unsupported tape format 11 (expected {FORMAT})\n")
     );
     assert_eq!(std::fs::read(root.join("describe")).unwrap(), b"describe\n");
 }

@@ -174,12 +174,32 @@ pub unsafe extern "C" fn hirsel_core_host_op(
     mode: u8,
     site: u64,
 ) -> Outcome {
+    // SAFETY: the checked row provides the live operand.
+    unsafe { host_op(context, op, handle, operand, mode, site, None) }
+}
+
+unsafe fn host_op(
+    context: *mut Context,
+    op: u8,
+    handle: u64,
+    operand: *mut Buffer,
+    mode: u8,
+    site: u64,
+    stat: Option<&mut [u8; 8]>,
+) -> Outcome {
     // SAFETY: FORM supplies the operation-specific operands; copy the carrier so
     // immutable path/write/argv carriers are never mutably borrowed or rewritten.
     unsafe {
         let buffer = carrier(operand);
         let mode = if op == MKSTEMP { 3 } else { mode }; // CreateNew
         let mut request = request(op, mode, site, buffer);
+        if let Some(inode) = stat {
+            request.buffer = Buffer {
+                data: inode.as_mut_ptr(),
+                len: 0,
+                capacity: inode.len(),
+            };
+        }
         let outcome = match op {
             READ | WRITE | CLOSE | TRY_LOCK | TRY_LOCK_SHARED | UNLOCK | SYNC | NEXT_ENTRIES
             | STAT_FILE => hirsel_core_host_file(context, handle, &mut request),
@@ -248,7 +268,13 @@ pub unsafe extern "C" fn hirsel_core_host_op(
     }
 }
 
-/// Metadata rows expose the outcome's kind byte as an additional FORM result.
+#[repr(C)]
+pub struct StatOutcome {
+    pub outcome: Outcome,
+    pub inode: u64,
+}
+
+/// Metadata rows expose the kind and inode as additional FORM results.
 ///
 /// # Safety
 /// The checked row supplies a Dir and path, or a live HostFile and null operand.
@@ -260,9 +286,14 @@ pub unsafe extern "C" fn hirsel_core_host_stat(
     operand: *mut Buffer,
     mode: u8,
     site: u64,
-) -> Outcome {
-    // SAFETY: the two stat rows use the common provider calling convention.
-    unsafe { hirsel_core_host_op(context, op, handle, operand, mode, site) }
+) -> StatOutcome {
+    let mut inode = [0; 8];
+    // SAFETY: the checked stat row supplies the live operand; the extra carrier is pinned.
+    let outcome = unsafe { host_op(context, op, handle, operand, mode, site, Some(&mut inode)) };
+    StatOutcome {
+        outcome,
+        inode: u64::from_le_bytes(inode),
+    }
 }
 
 /// Positioned I/O carries its offset in the request's eight-byte path operand.

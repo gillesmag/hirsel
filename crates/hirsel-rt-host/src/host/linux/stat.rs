@@ -7,15 +7,24 @@ use std::{
     os::fd::{AsRawFd, BorrowedFd},
 };
 
-pub fn stat(fd: BorrowedFd<'_>) -> io::Result<Outcome> {
+pub fn stat(fd: BorrowedFd<'_>) -> io::Result<(Outcome, u64)> {
     if hirsel_rt_kernel::units::uses_file_ring() {
-        let st = statx_fd(fd, libc::STATX_TYPE | libc::STATX_SIZE | libc::STATX_MTIME)?;
-        return stat_outcome(
-            st.stx_size,
-            i128::from(st.stx_mtime.tv_sec),
-            i128::from(st.stx_mtime.tv_nsec),
-            u32::from(st.stx_mode),
-        );
+        let st = statx_fd(
+            fd,
+            libc::STATX_TYPE | libc::STATX_SIZE | libc::STATX_MTIME | libc::STATX_INO,
+        )?;
+        if st.stx_mask & libc::STATX_INO == 0 {
+            return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+        }
+        return Ok((
+            stat_outcome(
+                st.stx_size,
+                i128::from(st.stx_mtime.tv_sec),
+                i128::from(st.stx_mtime.tv_nsec),
+                u32::from(st.stx_mode),
+            )?,
+            st.stx_ino,
+        ));
     }
     fstat(fd)
 }

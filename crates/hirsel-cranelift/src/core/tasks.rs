@@ -378,7 +378,15 @@ impl Function<'_, '_, '_> {
                     HostOp::Stat | HostOp::StatFile => self.c_call(
                         op.io_symbol(),
                         &[P, K, U, P, K, U],
-                        &[U, K, Ty::Scalar(Scalar::U32), Ty::Scalar(Scalar::I64), K, K],
+                        &[
+                            U,
+                            K,
+                            Ty::Scalar(Scalar::U32),
+                            Ty::Scalar(Scalar::I64),
+                            K,
+                            K,
+                            U,
+                        ],
                         &[self.context, code, args[0], operand, mode, site],
                     )?,
                     HostOp::Open

@@ -186,6 +186,10 @@ pub(super) fn answer(
         }
         R_LOCKED => out.value = (w[0] != 0) as u64,
         R_STAT => {
+            // SAFETY: the live STAT call pins the caller's writable result carrier.
+            if !unsafe { (*call.request).write_stat_inode(w[3]) } {
+                return None;
+            }
             out.kind = w[0].min(3) as u8;
             out.value = w[1];
             out.written = w[2];

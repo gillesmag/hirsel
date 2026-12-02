@@ -99,8 +99,8 @@ HirselCoreHostOutcome __wrap_hirsel_core_host_at(HirselCoreContext *ctx,uint8_t 
     cancel_wait(ctx);
     return __real_hirsel_core_host_at(ctx,op,handle,at,data,site);
 }
-extern HirselCoreHostOutcome __real_hirsel_core_host_stat(HirselCoreContext*,uint8_t,uint64_t,HirselCoreBuffer*,uint8_t,uint64_t);
-HirselCoreHostOutcome __wrap_hirsel_core_host_stat(HirselCoreContext *ctx,uint8_t op,uint64_t handle,HirselCoreBuffer *data,uint8_t mode,uint64_t site) {
+extern HirselCoreStatOutcome __real_hirsel_core_host_stat(HirselCoreContext*,uint8_t,uint64_t,HirselCoreBuffer*,uint8_t,uint64_t);
+HirselCoreStatOutcome __wrap_hirsel_core_host_stat(HirselCoreContext *ctx,uint8_t op,uint64_t handle,HirselCoreBuffer *data,uint8_t mode,uint64_t site) {
     cancel_wait(ctx);
     return __real_hirsel_core_host_stat(ctx,op,handle,data,mode,site);
 }
@@ -232,6 +232,7 @@ static HirselCoreStep issue(void *state,HirselCoreHostRequest *r,uint64_t token)
     if(!out.error.tag) {
         if(r->operation==1 || r->operation==37) r->buffer.len+=(size_t)out.value;
         if(r->operation==18 || r->operation==45) r->buffer.len+=(size_t)out.written;
+        if(r->operation==47) r->buffer.len+=8;
     }
     if(bl7.enabled) {
         if(r->operation==12 && r->buffer.len==7 && !memcmp(r->buffer.data,"RELEASE",7)) {

@@ -176,7 +176,7 @@ pub(super) fn provider_source(op: HostOp) -> String {
     } else if op == HostOp::ExecSpawn {
         &["u64", "u8", "u32", "u64", "u64", "u64", "u64"]
     } else if matches!(op, HostOp::Stat | HostOp::StatFile) {
-        &["u64", "u8", "u32", "i64", "u8"]
+        &["u64", "u8", "u32", "i64", "u8", "u64"]
     } else if !matches!(op, HostOp::WallMs | HostOp::MonoNs | HostOp::BootNs) {
         &["u64", "u8", "u32", "u64"]
     } else {

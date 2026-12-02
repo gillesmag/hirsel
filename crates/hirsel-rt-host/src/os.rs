@@ -276,16 +276,22 @@ impl OsProvider {
                     .ok_or_else(|| io::Error::from_raw_os_error(libc::EBADF))?;
                 drop(listing);
             }
-            STAT => {
-                let root = self.directory(request.handle);
-                let fd = beneath(root, path, host::path::LEAF_HANDLE)?;
-                let result = host::stat(fd.as_fd());
-                let _ = close_file(fd);
-                return result;
-            }
-            STAT_FILE => {
-                // SAFETY: the issuing unit's open handle keeps the descriptor live.
-                return host::stat(unsafe { BorrowedFd::borrow_raw(self.file(request.handle)) });
+            STAT | STAT_FILE => {
+                let (outcome, inode) = if request.operation == STAT {
+                    let root = self.directory(request.handle);
+                    let fd = beneath(root, path, host::path::LEAF_HANDLE)?;
+                    let result = host::stat(fd.as_fd());
+                    let _ = close_file(fd);
+                    result?
+                } else {
+                    // SAFETY: the issuing unit's open handle keeps the descriptor live.
+                    host::stat(unsafe { BorrowedFd::borrow_raw(self.file(request.handle)) })?
+                };
+                // SAFETY: STAT pins the caller's result carrier through delivery.
+                if !unsafe { request.write_stat_inode(inode) } {
+                    return Err(io::Error::from_raw_os_error(libc::EINVAL));
+                }
+                return Ok(outcome);
             }
             READ | READ_AT => {
                 let fd = self.file(request.handle);

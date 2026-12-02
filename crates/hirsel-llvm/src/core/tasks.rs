@@ -64,7 +64,7 @@ impl FunctionEmitter<'_> {
             results.extend([U; 3]);
         } else if matches!(op, HostOp::Stat | HostOp::StatFile) {
             results[3] = Ty::Scalar(Scalar::I64);
-            results.push(K);
+            results.extend([K, U]);
         }
         let mut values = match op {
             HostOp::Connect

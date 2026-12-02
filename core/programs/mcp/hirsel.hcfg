@@ -43,6 +43,8 @@ pkg_v1.Package(
                 ".")])))),
             ("mcp@1/laws/dynamic_catalog_reloads_only_on_change", TestRun(grant_change: Some(
                 ReplaceDirs([Dir(".")])))),
+            ("mcp@1/laws/fixed_catalog_builds_once", TestRun(grant_change: Some(
+                ReplaceDirs([Dir(".")])))),
         ],
     )),
 )

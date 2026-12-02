@@ -680,8 +680,8 @@ Outcome: success.
   The listing is a mechanical resource whose finalizer closes its descriptor. `host.next_entries(mut h, mut buf)` appends whole records
   (kind byte, `u16` little-endian name length, name), never `.` or `..`, in host order, and
   `Ok(0)` when exhausted. It fails with `Bounds` before issue when `buf` has less than 258
-  bytes spare. `host.stat(d, p)` and `host.stat_file(mut f)` report kind, size and
-  modification nanoseconds without following a final symbolic link. `host.read_at` and
+  bytes spare. `host.stat(d, p)` and `host.stat_file(mut f)` report kind, size,
+  modification nanoseconds and inode without following a final symbolic link. `host.read_at` and
   `host.write_at` read and write at an offset without moving the cursor, with `host.read`'s
   and `host.write`'s partial results. `read_at` needs a readable handle and `write_at` a
   writable one that is not `Append`, or they give `Denied` with no host effect

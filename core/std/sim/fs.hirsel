@@ -413,13 +413,13 @@ fn written_error(e: IoError) -> DirReply {
     WriteFailed(WriteError(written: 0, error: e))
 }
 
-fn stat(node: Inode) -> DirReply {
+fn stat(node: Inode, id: u64) -> DirReply {
     let v = current(node)
     Stat(Stat(kind: if node.directory {
         Directory
     } else {
         File
-    }, size: list.len(sim.fs_disk.visible(v)), modified_ns: v.modified))
+    }, size: list.len(sim.fs_disk.visible(v)), modified_ns: v.modified, inode: id))
 }
 
 // Answers a stat, reporting a size that differs from the written bytes.
@@ -430,7 +430,7 @@ fn stat_reply(mut fs: Fs, mut session: Session, node: u64, mut s: Served[DirOp],
     if damaged {
         damaged_read(mut fs, mut session, node, "stat", 0, 0)
     }
-    if !answer(mut s, take c, stat(fs.nodes[node])) && damaged {
+    if !answer(mut s, take c, stat(fs.nodes[node], node)) && damaged {
         undelivered(mut fs, mut session, node, "stat")
     }
 }

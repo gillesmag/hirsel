@@ -17,16 +17,19 @@ pub(crate) fn file_stat(fd: BorrowedFd<'_>) -> io::Result<libc::stat> {
 }
 
 /// STAT's Outcome from `fstat`.
-pub fn fstat(fd: BorrowedFd<'_>) -> io::Result<Outcome> {
+pub fn fstat(fd: BorrowedFd<'_>) -> io::Result<(Outcome, u64)> {
     let st = file_stat(fd)?;
     let size =
         u64::try_from(st.st_size).map_err(|_| io::Error::from_raw_os_error(libc::EOVERFLOW))?;
-    stat_outcome(
-        size,
-        i128::from(st.st_mtime),
-        i128::from(st.st_mtime_nsec),
-        st.st_mode,
-    )
+    Ok((
+        stat_outcome(
+            size,
+            i128::from(st.st_mtime),
+            i128::from(st.st_mtime_nsec),
+            st.st_mode,
+        )?,
+        st.st_ino,
+    ))
 }
 
 pub(crate) fn stat_outcome(

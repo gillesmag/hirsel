@@ -72,15 +72,16 @@ fn serve_bearer(take job: (LiveServer, jwtbind.PublicGrant)) waits {
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
     let mut state = server.Server(identity: rpc.Identity(name: "ExampleServer", version: "1.0.0"),
-        origins: list.new(), tools: Fixed(whoami_tools), resources: list.new(), event_max: 4096,
-        producer_bytes: 65536, producer_steps: 1000000, challenge: string.from("Bearer"))
+        origins: list.new(), resources: list.new(), event_max: 4096, producer_bytes: 65536,
+        producer_steps: 1000000, challenge: string.from("Bearer"))
+    let source = result.unwrap(server.fixed(SIM_MEMORY, SIM_MEMORY, whoami_tools))
     let mut routes: std.router.Builder[server.Endpoint[server.Bearer[(), store.Caller],
         store.Caller]] = std.router.builder()
     result.unwrap(server.mount_bearer(mut routes, mut state, grant, 8192, 262144, server.handle,
         server.protected_resource))
     result.unwrap(server.serve(take listeners, clock, tasks, discard_diagnostics(), live_config(),
-        result.unwrap(std.router.build(take routes)), take state, take registry, 4096, fn() ->
-        server.Bearer[(), store.Caller] {
+        result.unwrap(std.router.build(take routes)), take state, take source, take registry, 4096,
+        fn() -> server.Bearer[(), store.Caller] {
         server.Bearer(grant: jwtbind.share_public(grant), app: (), admit: seat)
     }, server.bearer, Some(take stop)))
 }

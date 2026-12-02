@@ -31,8 +31,8 @@ fn counted_tools(directory: Dir, path: String) -> List[server.Tool[()]] waits {
     take tools
 }
 
-fn write_catalog(directory: Dir, text: String) waits {
-    let mut file = result.unwrap(std.file.open(directory, CATALOG_FILE, Write))
+fn write_catalog(directory: Dir, path: String, text: String) waits {
+    let mut file = result.unwrap(std.file.open(directory, path, Write))
     result.unwrap(std.file.write_all(mut file, string.as_bytes(text)))
     result.unwrap(std.file.close(take file))
 }
@@ -44,8 +44,8 @@ fn load_count(directory: Dir) -> u64 waits {
     }
 }
 
-fn serve_catalog(take job: (LiveServer, Dir)) waits {
-    let (take live, directory) = take job
+fn serve_catalog(take job: (LiveServer, server.Catalog[()])) waits {
+    let (take live, take source) = take job
     let LiveServer(listener: take listener, clock, tasks, registry: take registry,
         stop: take stop) = take live
     let mut listeners: List[Listener] = list.new()
@@ -53,15 +53,13 @@ fn serve_catalog(take job: (LiveServer, Dir)) waits {
     let mut origins: List[String] = list.new()
     list.push(mut origins, string.from("http://mcp.local"))
     let state = server.Server(identity: rpc.Identity(name: "catalog", version: "1"),
-        origins: take origins, tools: Dynamic(server.Watched(directory, path: string.from(
-        CATALOG_FILE), poll_ms: 10, catalog_bytes: CATALOG_MEMORY, arguments_bytes: CATALOG_MEMORY,
-        load: counted_tools)), resources: list.new(), event_max: 4096, producer_bytes: 65536,
+        origins: take origins, resources: list.new(), event_max: 4096, producer_bytes: 65536,
         producer_steps: 1000000, challenge: string.from("Bearer"))
     let mut routes: std.router.Builder[server.Endpoint[(), ()]] = std.router.builder()
     result.unwrap(server.mount(mut routes, "/mcp", 8192, 262144, server.handle))
     result.unwrap(server.serve(take listeners, clock, tasks, discard_diagnostics(), live_config(),
-        result.unwrap(std.router.build(take routes)), take state, take registry, 4096, fn() {}, fn(
-        _token: Option[String], _app: ()) -> Option[server.Admitted[()]] {
+        result.unwrap(std.router.build(take routes)), take state, take source, take registry, 4096,
+        fn() {}, fn(_token: Option[String], _app: ()) -> Option[server.Admitted[()]] {
         Some(server.Admitted(principal: list.new(), value: ()))
     }, Some(take stop)))
 }
@@ -70,7 +68,7 @@ fn serve_catalog(take job: (LiveServer, Dir)) waits {
 fn rewrite_on_ack(take job: (Dir, Receiver[()])) waits {
     let (directory, take ready) = take job
     if let Ok(()) = channel.receive(ready) {
-        write_catalog(directory, "first second")
+        write_catalog(directory, CATALOG_FILE, "first second")
     }
 }
 
@@ -94,15 +92,13 @@ fn lists_tool(body: String, name: String) -> bool {
     false
 }
 
-/// bug: every tools/call and tools/list reloads the dynamic tool file, and the list_changed
-/// watch keeps its own copy and reloads it on every poll.
-/// oracle: the loader counts its own runs in a file; an unchanged tool file is loaded once for
-/// any number of calls, and one rewrite costs exactly one more load, shared by the watch, the
-/// next tools/call and the next tools/list.
-@test
-fn dynamic_catalog_reloads_only_on_change(n: Net, c: Clock, tasks: Tasks, directory: Dir) -> Result[
-    (), ()] waits {
-    write_catalog(directory, "first")
+fn watched_catalog(directory: Dir) -> server.Catalog[()] {
+    server.dynamic(server.Watched(directory, path: string.from(CATALOG_FILE), poll_ms: 10,
+        load: counted_tools), CATALOG_MEMORY, CATALOG_MEMORY)
+}
+
+fn start_catalog(n: Net, c: Clock, tasks: Tasks, take config: server.Catalog[()]) -> (
+    client.Endpoint, client.Session, Sender[u64], Task[()], Task[()]) waits {
     let (listener, address) = result.unwrap(host.listen(n, std.net.localhost(0), 4))
     let mut authority = string.from("127.0.0.1:")
     string.push_u64(mut authority, int.widen(address.port))
@@ -111,11 +107,21 @@ fn dynamic_catalog_reloads_only_on_change(n: Net, c: Clock, tasks: Tasks, direct
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1)
     let live = LiveServer(listener: take listener, clock: c, tasks, registry: take registry,
         stop: take stopping)
-    let running = task.spawn(tasks, bytes 16777216, (take live, directory), serve_catalog)
+    let running = task.spawn(tasks, bytes 16777216, (take live, take config), serve_catalog)
     let peer = client.Endpoint(address: std.net.localhost(address.port), authority: take authority,
         target: string.from("/mcp"), origin: string.from("http://mcp.local"), security: Plain)
     let session = result.unwrap(client.connect(n, c, peer, None, rpc.Identity(name: "law",
         version: "1"), CATALOG_MEMORY, 65536, std.clock.deadline_after_ms(host.mono_ns(c), 5000)))
+    (take peer, take session, take stop, take running, take owner)
+}
+
+/// One rewrite costs exactly one more load, shared by the watch, tools/call and tools/list.
+@test
+fn dynamic_catalog_reloads_only_on_change(n: Net, c: Clock, tasks: Tasks, directory: Dir) -> Result[
+    (), ()] waits {
+    write_catalog(directory, CATALOG_FILE, "first")
+    let (take peer, take session, stop, running, owner) = start_catalog(n, c, tasks,
+        watched_catalog(directory))
     for _ in 0u64 .. 8 {
         let body = catalog_call(n, c, peer, session, "tools/call", "{\"name\":\"first\"}")
         if std.string.find(body, 0, "answered") == None {
@@ -167,6 +173,68 @@ fn dynamic_catalog_reloads_only_on_change(n: Net, c: Clock, tasks: Tasks, direct
     if load_count(directory) != 2 {
         fail("catalog law: one rewrite did not cost exactly one shared reload")
     }
+    result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000)))
+    result.unwrap(task.join(take running))
+    result.unwrap(task.join(take owner))
+    Ok(())
+}
+
+fn serve_catalog_disk(take mount: (Clock, Served[DirOp])) waits {
+    let (frozen, take port) = take mount
+    let mut image = std.sim.fs.new()
+    let mut plan = std.sim.world.plan(0)
+    std.sim.fs.serve(mut image, mut plan, frozen, take port)
+}
+
+@test
+fn fixed_catalog_builds_once(n: Net, c: Clock, tasks: Tasks, directory: Dir) -> Result[(),
+    ()] waits {
+    write_catalog(directory, CATALOG_FILE, "first")
+    let fixed = result.unwrap(server.fixed(CATALOG_MEMORY, CATALOG_MEMORY, fn() -> List[server.Tool[
+        ()]] waits {
+        counted_tools(directory, CATALOG_FILE)
+    }))
+    let (take peer, take session, stop, running, owner) = start_catalog(n, c, tasks, take fixed)
+    let before = catalog_call(n, c, peer, session, "tools/list", "{}")
+    assert(lists_tool(before, "first") && !lists_tool(before, "second"))
+    assert(load_count(directory) == 1)
+    write_catalog(directory, CATALOG_FILE, "first second")
+    for _ in 0u64 .. 8 {
+        let body = catalog_call(n, c, peer, session, "tools/call", "{\"name\":\"first\"}")
+        assert(std.string.find(body, 0, "answered") != None)
+        let listing = catalog_call(n, c, peer, session, "tools/list", "{}")
+        assert(lists_tool(listing, "first") && !lists_tool(listing, "second"))
+    }
+    assert(load_count(directory) == 1)
+    result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000)))
+    result.unwrap(task.join(take running))
+    result.unwrap(task.join(take owner))
+    Ok(())
+}
+
+@test
+fn catalog_reloads_after_same_size_and_mtime_rename(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let (directory, take port) = provide.dir(bytes 65536)
+    let (frozen, _hand) = provide.clock(1000, 0)
+    let _disk = task.spawn(tasks, bytes 1048576, (frozen, take port), serve_catalog_disk)
+    write_catalog(directory, CATALOG_FILE, "first       ")
+    write_catalog(directory, "replacement.txt", "first second")
+    let (take peer, take session, stop, running, owner) = start_catalog(n, c, tasks,
+        watched_catalog(directory))
+    let before = catalog_call(n, c, peer, session, "tools/list", "{}")
+    assert(lists_tool(before, "first") && !lists_tool(before, "second"))
+    assert(load_count(directory) == 1)
+    let old = result.unwrap(std.dir.stat(directory, CATALOG_FILE))
+    result.unwrap(host.rename(directory, "replacement.txt", CATALOG_FILE))
+    let replaced = result.unwrap(std.dir.stat(directory, CATALOG_FILE))
+    assert(old.size == replaced.size && old.modified_ns == replaced.modified_ns)
+    assert(old.inode != replaced.inode)
+    let after = catalog_call(n, c, peer, session, "tools/list", "{}")
+    if !lists_tool(after, "first") || !lists_tool(after, "second") {
+        fail("catalog law: rename over the tool file served the old listing")
+    }
+    assert(load_count(directory) == 2)
     result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000)))
     result.unwrap(task.join(take running))
     result.unwrap(task.join(take owner))

@@ -60,6 +60,6 @@ fn locked() -> DirReply {
 }
 
 fn prelude_stat() -> Stat {
-    let s = Stat(kind: Directory, size: 2, modified_ns: 0)
+    let s = Stat(kind: Directory, size: 2, modified_ns: 0, inode: 1)
     s
 }

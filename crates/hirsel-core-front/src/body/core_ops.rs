@@ -1569,10 +1569,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.consume(vals[0], n);
         }
         let stat = matches!(op, HostOp::Stat | HostOp::StatFile);
-        let (value, error, code, written, kind) = if stat {
-            let [value, error, code, time, kind] =
+        let (value, error, code, written, metadata) = if stat {
+            let [value, error, code, time, kind, inode] =
                 self.runtime_outputs(RtOp::Host(op), &args[..len], n)?;
-            (value, error, code, time, Some(kind))
+            (value, error, code, time, Some([kind, value, time, inode]))
         } else {
             let [value, error, code, written] =
                 self.runtime_row(RtOp::Host(op), &args[..len], n)?;
@@ -1604,7 +1604,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     if let Some(at) =
                         cx.runtime_field(to, &[Step::CaseField { case: 0, field: 0 }], ty, n)
                     {
-                        cx.runtime_stat(ty, at, kind.unwrap(), value, written, n);
+                        cx.runtime_stat(ty, at, metadata.unwrap(), n);
                     }
                 }
                 HostOp::TryLock | HostOp::TryLockShared | HostOp::ZeroExtension => {

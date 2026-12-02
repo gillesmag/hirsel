@@ -92,7 +92,7 @@ pub fn bearer[App: send, Ctx: send](token: Option[String], site: Bearer[App, Ctx
 /// document at the well-known path RFC 9728 §3.1 derives from it. Sets the server's 401 challenge
 /// to `Bearer resource_metadata="<metadata URL>"`. `handler` delegates to `handle` and `metadata`
 /// to `protected_resource`, each with the connection's endpoint; use `bearer` as its verifier.
-pub fn mount_bearer[S: send, Ctx: send](mut routes: std.router.Builder[S], mut state: Server[Ctx],
+pub fn mount_bearer[S: send](mut routes: std.router.Builder[S], mut state: Server,
     grant: jwtbind.PublicGrant, body_max: u64, stream_bytes: u64, handler: fn(std.http.Request,
     Region, mut std.http.Responder, S) -> Result[std.http.Outcome, std.http.HandlerError] waits,
     metadata: fn(std.http.Request, Region, mut std.http.Responder, S) -> Result[std.http.Outcome,

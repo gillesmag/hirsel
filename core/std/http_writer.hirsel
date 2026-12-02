@@ -128,7 +128,7 @@ pub type FileSpan: send {
 
 fn span_version(mut source: HostFile, span: FileSpan) -> bool waits {
     match file.stat(mut source) {
-        Ok(Stat(kind: File, size, modified_ns)) => size == span.size && modified_ns ==
+        Ok(Stat(kind: File, size, modified_ns, ..)) => size == span.size && modified_ns ==
             span.modified_ns,
         _ => false,
     }

@@ -1545,9 +1545,9 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
     };
     let file_path = world.join("child/data");
     let data = std::fs::File::create(&file_path).unwrap();
-    let before_epoch = std::time::UNIX_EPOCH - std::time::Duration::from_secs(2);
-    data.set_times(std::fs::FileTimes::new().set_modified(before_epoch))
+    data.set_modified(std::time::UNIX_EPOCH - std::time::Duration::from_secs(2))
         .unwrap();
+    let inode = std::os::unix::fs::MetadataExt::ino(&data.metadata().unwrap()).to_le_bytes();
     drop(data);
     std::fs::create_dir(world.join("child/other")).unwrap();
     let stdout = std::fs::File::create(root.join("stdout")).unwrap();
@@ -1594,7 +1594,7 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
                 open_dir,
                 first,
                 last,
-                plain(dir, STAT, 0, b"data"),
+                call(dir, STAT, 0, b"data", &mut Vec::with_capacity(8), false),
                 open_file,
                 call(
                     file,
@@ -1612,7 +1612,7 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
                     &mut Vec::with_capacity(8),
                     false,
                 ),
-                plain(file, STAT_FILE, 0, &[]),
+                spare(file, STAT_FILE, &[], 8),
                 plain(file, CLOSE, 0, &[]),
             ];
             let temp = spare(dir, MKSTEMP, b"temp-", 37);
@@ -1632,14 +1632,10 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
             .iter()
             .all(|o| o.status == 0 && o.error == IoError::OK)
     );
-    assert_eq!(recorded[1].value, 2);
-    assert_eq!(recorded[2].value, 0);
+    assert_eq!((recorded[1].value, recorded[2].value), (2, 0));
+    let path_stat = &recorded[3];
     assert_eq!(
-        (
-            recorded[3].kind,
-            recorded[3].value,
-            recorded[3].written as i64
-        ),
+        (path_stat.kind, path_stat.value, path_stat.written as i64),
         (0, 0, -2_000_000_000)
     );
     assert_eq!(
@@ -1647,6 +1643,10 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
         (1, &[0, 0, b'Z'][..])
     );
     assert_eq!((recorded[7].kind, recorded[7].value), (0, 5));
+    assert_eq!(
+        [&recorded[3].bytes[..], &recorded[7].bytes[..]],
+        [&inode; 2]
+    );
     let temp = &recorded[9].bytes;
     let suffix = temp.strip_prefix(b"temp-").unwrap();
     assert!((1..=32).contains(&suffix.len()) && suffix.iter().all(u8::is_ascii_alphanumeric));

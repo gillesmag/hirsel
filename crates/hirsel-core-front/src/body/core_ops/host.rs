@@ -39,9 +39,7 @@ impl Cx<'_, '_, '_> {
         &mut self,
         ty: TyId,
         at: AddressId,
-        kind: ValueId,
-        size: ValueId,
-        modified_ns: ValueId,
+        [kind, size, modified_ns, inode]: [ValueId; 4],
         n: NodeId,
     ) {
         let Some((_, tag)) = self.net_field(ty, at, 0, n) else {
@@ -55,6 +53,7 @@ impl Cx<'_, '_, '_> {
             modified_ns,
             n,
         );
+        self.runtime_store(at, &[Step::Field(3)], Ty::Scalar(Scalar::U64), inode, n);
         let join = self.new_block(&[]);
         for case in 0..3 {
             let Some(matches) = self.runtime_compare(Ty::Scalar(Scalar::U8), kind, case as u64, n)

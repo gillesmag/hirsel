@@ -395,9 +395,15 @@ fn slot_ring_open_stat_and_close_need_no_helper() {
     let directory = File::open(granted).unwrap();
     let (by_path, by_handle, link, escape, close, closed) = slot_file_fixture(directory, |f| {
         let file = f.open(b"file", 0);
-        let by_path = f.simple(STAT, f.dir, b"file", 0);
-        let by_handle = f.simple(STAT_FILE, file, b"", 0);
-        let link = f.simple(STAT, f.dir, b"escape", 0);
+        let mut path_inode = [0; 8];
+        let mut handle_inode = [0; 8];
+        let mut link_inode = [0; 8];
+        let (by_path, path_bytes) = f.call(STAT, f.dir, b"file", 0, &mut path_inode, 0);
+        let (by_handle, handle_bytes) = f.call(STAT_FILE, file, b"", 0, &mut handle_inode, 0);
+        let (link, link_bytes) = f.call(STAT, f.dir, b"escape", 0, &mut link_inode, 0);
+        assert_eq!((path_bytes, handle_bytes, link_bytes), (8, 8, 8));
+        assert_eq!(path_inode, handle_inode);
+        assert_ne!(path_inode, link_inode);
         let escape = f.simple(OPEN, f.dir, b"escape", 0);
         let fd = f.os.file_descriptor(file);
         let close = f.simple(CLOSE, file, b"", 0);

@@ -58,16 +58,20 @@ void hirsel_core_ready(uint64_t token);
 HirselCoreHostOutcome hirsel_core_host(HirselCoreContext *, const HirselCoreProvider *, HirselCoreHostRequest *);
 /* FORM #50: outcome layout value@0, error.tag@8, error.code@12, written@16,
    status@24 (failure convention 3c242a8a), kind@25. Stat returns size in value,
-   signed modification nanoseconds in written, and the file kind in kind. error 0 succeeds; 1..5 are IoError
+   signed modification nanoseconds in written, and the file kind in kind. The
+   provider appends the inode to the request buffer as eight little-endian bytes.
+   error 0 succeeds; 1..5 are IoError
    case + 1. Clock rows ignore status and use value; waiting rows can fail with
    Cancelled. Mkdtemp, Mkstemp, positioned I/O and NextEntries can also fail with Bounds.
    Read, ReadAt, Mkdtemp, Mkstemp and NextEntries can update operand.len; data and
    capacity never change. Capacity 0 borrows storage (even if len > 0).
-   No row admits or grows/frees carrier storage. Null operand for no operand. */
+   No row admits or grows/frees carrier storage. Null operand for no operand.
+   Call hirsel_core_host_stat for Stat and StatFile. */
 HirselCoreHostOutcome hirsel_core_host_op(HirselCoreContext *, uint8_t op, uint64_t handle, HirselCoreBuffer *operand, uint8_t mode, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_io(HirselCoreContext *, uint8_t op, uint64_t handle, HirselCoreBuffer *operand, uint8_t mode, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_clock(HirselCoreContext *, uint8_t op, uint64_t handle, HirselCoreBuffer *operand, uint8_t mode, uint64_t site);
-HirselCoreHostOutcome hirsel_core_host_stat(HirselCoreContext *, uint8_t op, uint64_t handle, HirselCoreBuffer *operand, uint8_t mode, uint64_t site);
+typedef struct { HirselCoreHostOutcome outcome; uint64_t inode; } HirselCoreStatOutcome;
+HirselCoreStatOutcome hirsel_core_host_stat(HirselCoreContext *, uint8_t op, uint64_t handle, HirselCoreBuffer *operand, uint8_t mode, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_at(HirselCoreContext *, uint8_t op, uint64_t handle, uint64_t at, HirselCoreBuffer *operand, uint64_t site);
 /* Shared sets: receive from a channel into a set, add or remove a named
    half, and take the next ready member into operand. */
