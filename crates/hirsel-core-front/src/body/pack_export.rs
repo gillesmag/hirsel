@@ -72,12 +72,16 @@ impl Emitter {
         if !super::pack_witness::pack_outputs_admitted(p, t, callable, |_| false) {
             return None;
         }
-        self.pack_signature(p, t, callable)
+        self.pack_signature(p, t, callable).ok()
     }
 
     /// Offline Replay links its factory and callbacks together. Its release annex
     /// binds the source and ABI digest without making the factory loadable.
-    pub fn replay_factory_digest(&mut self, p: &Program, callable: TyId) -> Option<ContentHash> {
+    pub fn replay_factory_digest(
+        &mut self,
+        p: &Program,
+        callable: TyId,
+    ) -> Result<ContentHash, super::pack_witness::PackWitnessError> {
         self.pack_signature(p, &mut Local::new(&p.types), callable)
             .map(|(_, digest, _)| digest)
     }
@@ -87,18 +91,22 @@ impl Emitter {
         p: &Program,
         t: &mut impl TyRead,
         callable: TyId,
-    ) -> Option<(Signature, ContentHash, bool)> {
+    ) -> Result<(Signature, ContentHash, bool), super::pack_witness::PackWitnessError> {
         let TyKind::Fn(parameters, result, waits, Callable::Plain) = t.kind(callable).clone()
         else {
-            return None;
+            return Err(super::pack_witness::PackWitnessError {
+                ty: crate::identity::closed_type_text(&p.decls, t, callable),
+                reason: super::pack_witness::PackWitnessReason::NotPlainCallable,
+            });
         };
-        let spelling = crate::identity::closed_type_text(&p.decls, t, callable)?;
         let mut parts = Vec::with_capacity(parameters.len() + 2);
         for &(_, ty) in &parameters {
-            parts.push(self.held_type_hash(p, t, ty)?);
+            parts.push(self.held_type_hash_checked(p, t, ty)?);
         }
-        parts.push(self.held_type_hash(p, t, result)?);
-        let adapter = self.pack_call_signature(p, t, &parameters, result)?;
+        parts.push(self.held_type_hash_checked(p, t, result)?);
+        let spelling = crate::identity::closed_type_text(&p.decls, t, callable)
+            .ok_or_else(|| super::pack_witness::non_closed_error(&p.decls, t, None, callable))?;
+        let adapter = self.pack_call_signature_checked(p, t, &parameters, result)?;
         parts.push(hirsel_core_ir::normal::abi_signature(
             &self.module,
             &adapter,
@@ -107,7 +115,7 @@ impl Emitter {
             "hirsel.pack-export.v1",
             std::iter::once(spelling.as_bytes()).chain(parts.iter().map(|h| h.0.as_slice())),
         );
-        Some((adapter, digest, waits.waits))
+        Ok((adapter, digest, waits.waits))
     }
 
     /// A typed handle already carries the admission proof. A call needs the
@@ -119,16 +127,31 @@ impl Emitter {
         parameters: &[(Mode, TyId)],
         result: TyId,
     ) -> Option<Signature> {
+        self.pack_call_signature_checked(p, t, parameters, result)
+            .ok()
+    }
+
+    fn pack_call_signature_checked(
+        &mut self,
+        p: &Program,
+        t: &mut impl TyRead,
+        parameters: &[(Mode, TyId)],
+        result: TyId,
+    ) -> Result<Signature, super::pack_witness::PackWitnessError> {
+        let no_abi = |t: &mut _, ty| super::pack_witness::PackWitnessError {
+            ty: crate::identity::closed_type_text(&p.decls, t, ty),
+            reason: super::pack_witness::PackWitnessReason::NoAbiRepresentation,
+        };
         let mut params = Vec::new();
         for &(mode, ty) in parameters {
-            let rep = self.rep(p, t, ty).ok()?;
+            let rep = self.rep(p, t, ty).map_err(|_| no_abi(t, ty))?;
             match (mode, rep) {
                 (Mode::Mut, Rep::Place(row)) => params.push(Param::Address {
                     place: scalar_abi::mut_place(&self.module.types, row),
                     loan: Loan::Mut,
                 }),
                 (Mode::Mut, _) => params.push(Param::Address {
-                    place: self.mut_place(p, t, ty, rep)?,
+                    place: self.mut_place(p, t, ty, rep).ok_or_else(|| no_abi(t, ty))?,
                     loan: Loan::Mut,
                 }),
                 (_, Rep::None) => {}
@@ -143,14 +166,17 @@ impl Emitter {
                 },
             }
         }
-        let dest = if self.rep(p, t, result).ok()? == Rep::None {
+        let dest = if self.rep(p, t, result).map_err(|_| no_abi(t, result))? == Rep::None {
             None
         } else {
-            Some(self.type_row(p, t, result)?)
+            Some(
+                self.type_row(p, t, result)
+                    .ok_or_else(|| no_abi(t, result))?,
+            )
         };
         let mut adapter = Signature::new(params, vec![], dest);
         adapter.never = result == NEVER;
-        Some(adapter)
+        Ok(adapter)
     }
 
     /// Emit a PACK-15 adapter function and PROG-9 descriptor for closed top-level

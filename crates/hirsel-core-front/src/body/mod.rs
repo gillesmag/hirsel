@@ -60,7 +60,7 @@ use editor::EditorType;
 mod exits;
 pub(crate) mod pack_export;
 mod pack_export_ops;
-mod pack_witness;
+pub(crate) mod pack_witness;
 use exits::{Frame, FrameKind};
 pub(crate) mod core_ops;
 pub(crate) mod flow;

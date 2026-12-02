@@ -1,6 +1,7 @@
 //! PACK-14/16 closed-type witnesses and frontend checking for `core.code`.
 //! PACK-16 source edges supplement the native type closure, which erases callable fields.
 use super::*;
+use crate::TypeDecl;
 use crate::identity::closed_type_text;
 use hirsel_core_ids::ContentHash;
 use std::collections::BTreeMap;
@@ -74,6 +75,133 @@ pub(super) fn pack_outputs_admitted(
     true
 }
 
+/// Why a callable or value type cannot produce a PACK-14/16 closed witness.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackWitnessError {
+    /// Closed PROG-9 spelling (or declaration path) of the failing or enclosing type, when known.
+    pub ty: Option<String>,
+    pub reason: PackWitnessReason,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackWitnessReason {
+    NotPlainCallable,
+    UnresolvedOrErrorType,
+    OpenTypeParameter,
+    InferredTypeHole,
+    NonHeaderRegion,
+    NoNativeLayout,
+    NoAbiRepresentation,
+    GraphEncodingOverflow,
+}
+
+impl std::fmt::Display for PackWitnessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let detail = match self.reason {
+            PackWitnessReason::NotPlainCallable => "is not a plain function",
+            PackWitnessReason::UnresolvedOrErrorType => "contains an unresolved or erroneous type",
+            PackWitnessReason::OpenTypeParameter => "contains an open type parameter",
+            PackWitnessReason::InferredTypeHole => "contains an inferred type hole",
+            PackWitnessReason::NonHeaderRegion => "contains a non-header region",
+            PackWitnessReason::NoNativeLayout => "has no compiled native layout",
+            PackWitnessReason::NoAbiRepresentation => "has no compiled ABI representation",
+            PackWitnessReason::GraphEncodingOverflow => "exceeds the witness graph encoding limit",
+        };
+        match &self.ty {
+            Some(ty) => write!(f, "`{ty}` {detail}"),
+            None if self.reason == PackWitnessReason::NotPlainCallable => {
+                write!(f, "callable {detail}")
+            }
+            None => write!(f, "signature {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for PackWitnessError {}
+
+fn non_closed_reason(
+    decls: &crate::Rows<TypeDecl>,
+    types: &impl TyRead,
+    ty: TyId,
+) -> PackWitnessReason {
+    match types.kind(ty) {
+        TyKind::Error => PackWitnessReason::UnresolvedOrErrorType,
+        TyKind::Param(_) => PackWitnessReason::OpenTypeParameter,
+        TyKind::Hole => PackWitnessReason::InferredTypeHole,
+        TyKind::Region(_) => PackWitnessReason::NonHeaderRegion,
+        TyKind::Adt(_, args) | TyKind::Tuple(args) => args
+            .iter()
+            .find_map(|&arg| {
+                closed_type_text(decls, types, arg)
+                    .is_none()
+                    .then(|| non_closed_reason(decls, types, arg))
+            })
+            .unwrap_or(PackWitnessReason::UnresolvedOrErrorType),
+        TyKind::Array(inner, _) | TyKind::View(inner) => non_closed_reason(decls, types, *inner),
+        TyKind::Anchored(inner, region) => {
+            if closed_type_text(decls, types, *inner).is_none() {
+                non_closed_reason(decls, types, *inner)
+            } else {
+                non_closed_reason(decls, types, *region)
+            }
+        }
+        TyKind::Fn(params, result, ..) => params
+            .iter()
+            .map(|&(_, ty)| ty)
+            .chain(std::iter::once(*result))
+            .find_map(|part| {
+                closed_type_text(decls, types, part)
+                    .is_none()
+                    .then(|| non_closed_reason(decls, types, part))
+            })
+            .unwrap_or(PackWitnessReason::UnresolvedOrErrorType),
+        TyKind::Unit | TyKind::Scalar(_) | TyKind::Never | TyKind::Vector(_) => {
+            PackWitnessReason::UnresolvedOrErrorType
+        }
+    }
+}
+
+fn fallback_type_name(
+    decls: &crate::Rows<TypeDecl>,
+    types: &impl TyRead,
+    ty: TyId,
+) -> Option<String> {
+    match types.kind(ty) {
+        TyKind::Adt(id, _) => Some(decls[id.index()].path.to_string()),
+        TyKind::Anchored(inner, _) | TyKind::View(inner) => {
+            fallback_type_name(decls, types, *inner)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn non_closed_error(
+    decls: &crate::Rows<TypeDecl>,
+    types: &impl TyRead,
+    enclosing: Option<&str>,
+    ty: TyId,
+) -> PackWitnessError {
+    PackWitnessError {
+        ty: enclosing
+            .map(str::to_owned)
+            .or_else(|| fallback_type_name(decls, types, ty)),
+        reason: non_closed_reason(decls, types, ty),
+    }
+}
+
+fn needs_node_native_hash(program: &Program, types: &impl TyRead, ty: TyId) -> bool {
+    !matches!(
+        types.kind(ty),
+        TyKind::Fn(.., Callable::Plain)
+            | TyKind::View(_)
+            | TyKind::Region(_)
+            | TyKind::Anchored(..)
+    ) && !matches!(
+        types.kind(ty),
+        TyKind::Adt(d, _) if program.decls[d.index()].role == Some(Role::Region)
+    )
+}
+
 impl Emitter {
     fn pack_native_hash(
         &mut self,
@@ -110,14 +238,25 @@ impl Emitter {
         types: &mut impl TyRead,
         root: TyId,
     ) -> Option<ContentHash> {
+        self.held_type_hash_checked(program, types, root).ok()
+    }
+
+    pub(super) fn held_type_hash_checked(
+        &mut self,
+        program: &Program,
+        types: &mut impl TyRead,
+        root: TyId,
+    ) -> Result<ContentHash, PackWitnessError> {
         let name = |types: &_, ty| closed_type_text(&program.decls, types, ty);
-        let root_text = name(types, root)?;
-        let native = self.pack_native_hash(program, types, root)?;
-        let mut nodes = BTreeMap::new();
+        let root_text =
+            name(types, root).ok_or_else(|| non_closed_error(&program.decls, types, None, root))?;
+        let mut seen = HashSet::default();
+        let mut discovered: Vec<(String, TyId, [Vec<String>; 4])> = Vec::new();
         let mut pending = vec![root];
         while let Some(ty) = pending.pop() {
-            let spelling = name(types, ty)?;
-            if nodes.contains_key(&spelling) {
+            let spelling =
+                name(types, ty).ok_or_else(|| non_closed_error(&program.decls, types, None, ty))?;
+            if !seen.insert(spelling.clone()) {
                 continue;
             }
             let mut edges: [Vec<TyId>; 4] = Default::default();
@@ -141,43 +280,76 @@ impl Emitter {
                 | TyKind::Never
                 | TyKind::Region(_)
                 | TyKind::Vector(_) => {}
-                TyKind::Param(_) | TyKind::Hole | TyKind::Error => return None,
-            }
-            let mut node = Vec::new();
-            text(&mut node, &spelling)?;
-            match types.kind(ty) {
-                TyKind::Fn(.., Callable::Plain)
-                | TyKind::View(_)
-                | TyKind::Region(_)
-                | TyKind::Anchored(..) => node.push(0),
-                TyKind::Adt(d, _) if program.decls[d.index()].role == Some(Role::Region) => {
-                    node.push(0);
-                }
-                _ => {
-                    node.push(1);
-                    let closure = if ty == root {
-                        native
-                    } else {
-                        self.pack_native_hash(program, types, ty)?
-                    };
-                    node.extend_from_slice(&closure.0);
+                TyKind::Param(_) | TyKind::Hole | TyKind::Error => {
+                    return Err(non_closed_error(&program.decls, types, None, ty));
                 }
             }
-            for list in &edges {
-                count(&mut node, list.len())?;
+            let mut edge_names: [Vec<String>; 4] = Default::default();
+            for (slot, list) in edges.iter().enumerate() {
+                edge_names[slot].reserve(list.len());
                 for &child in list {
-                    text(&mut node, &name(types, child)?)?;
+                    let child_name = name(types, child).ok_or_else(|| {
+                        non_closed_error(&program.decls, types, Some(&spelling), child)
+                    })?;
+                    edge_names[slot].push(child_name);
                 }
             }
             pending.extend(edges.into_iter().flatten().rev());
+            discovered.push((spelling, ty, edge_names));
+        }
+        // Compute native closures bottom-up so an unlayoutable inner type is
+        // blamed rather than an outer wrapper that reaches it.
+        let mut closures = vec![None; discovered.len()];
+        for (index, (spelling, ty, _)) in discovered.iter().enumerate().rev() {
+            if needs_node_native_hash(program, types, *ty) {
+                let hash =
+                    self.pack_native_hash(program, types, *ty)
+                        .ok_or_else(|| PackWitnessError {
+                            ty: Some(spelling.clone()),
+                            reason: PackWitnessReason::NoNativeLayout,
+                        })?;
+                closures[index] = Some(hash);
+            }
+        }
+        let native = match closures[0] {
+            Some(hash) => hash,
+            None => {
+                self.pack_native_hash(program, types, root)
+                    .ok_or_else(|| PackWitnessError {
+                        ty: Some(root_text.clone()),
+                        reason: PackWitnessReason::NoNativeLayout,
+                    })?
+            }
+        };
+        let overflow = |ty: Option<&str>| PackWitnessError {
+            ty: ty.map(str::to_owned),
+            reason: PackWitnessReason::GraphEncodingOverflow,
+        };
+        let mut nodes = BTreeMap::new();
+        for ((spelling, _, edge_names), closure) in discovered.into_iter().zip(closures) {
+            let mut node = Vec::new();
+            text(&mut node, &spelling).ok_or_else(|| overflow(Some(&spelling)))?;
+            match closure {
+                Some(closure) => {
+                    node.push(1);
+                    node.extend_from_slice(&closure.0);
+                }
+                None => node.push(0),
+            }
+            for list in &edge_names {
+                count(&mut node, list.len()).ok_or_else(|| overflow(Some(&spelling)))?;
+                for child in list {
+                    text(&mut node, child).ok_or_else(|| overflow(Some(&spelling)))?;
+                }
+            }
             nodes.insert(spelling, node);
         }
         let mut graph = Vec::new();
-        count(&mut graph, nodes.len())?;
+        count(&mut graph, nodes.len()).ok_or_else(|| overflow(Some(&root_text)))?;
         for node in nodes.into_values() {
             graph.extend(node);
         }
-        Some(ContentHash::of_parts(
+        Ok(ContentHash::of_parts(
             "hirsel.held-type.v1",
             [root_text.as_bytes(), &native.0, &graph],
         ))

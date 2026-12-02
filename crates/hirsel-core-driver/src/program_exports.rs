@@ -280,7 +280,7 @@ pub(crate) fn check(
         .collect();
     let replay_type = DefPath::from_full("runner@1/runner/ReplayEntry").unwrap();
     for (name, export) in exports {
-        let fail = |reason| io::Error::other(format!("program.exports.{name}: {reason}"));
+        let fail = |reason: &str| io::Error::other(format!("program.exports.{name}: {reason}"));
         if name.is_empty() || name == "main" || program.entry.as_ref() == Some(&export.path) {
             return Err(fail("main is reserved for the Serve export"));
         }
@@ -312,7 +312,11 @@ pub(crate) fn check(
                 }
                 hirsel_core_front::Emitter::new()
                     .replay_factory_digest(program, function.callable)
-                    .ok_or_else(|| fail("Replay requires a closed factory signature"))?
+                    .map_err(|reason| {
+                        fail(&format!(
+                            "Replay requires a closed factory signature: {reason}"
+                        ))
+                    })?
             }
             ProgramExportRole::Publish => {
                 if capabilities != 0 {

@@ -778,3 +778,141 @@ fn data_witness_follows_public_types_in_a_checked_dependency() {
         expected.bytes(),
     );
 }
+
+/// Lane 6394: `hirsel-lang/react` and `hirsel-lang/svelte` examples hit an opaque
+/// `Replay requires a closed factory signature` when `auth.Grant` referenced the
+/// removed `jwtbind.Grant` (leaving a `TyKind::Error` payload), hiding which type
+/// failed and why. Oracle: a resolved `ReplayEntry[Grant, Tables]` wrapping
+/// `MacGrant` (`Latest[Seed]`, `List[MacKey]` with `Secret`) and `Issuer`
+/// (`Secret`, `Clock`, `Random`) produces the PACK-14 `hirsel.pack-export.v1`
+/// digest; an unresolved payload, open parameter, nested unlayoutable cycle, or
+/// non-plain callable each reports the exact failing type and reason.
+#[test]
+fn replay_factory_digest_admits_mac_grant_and_diagnoses_non_closed_or_unlayoutable_types() {
+    let base = concat!(
+        "pub type Alg: key = Hs256 | EdDsa | Es256 | Rs256 | Hs384 | Hs512\n",
+        "pub type Allow: shareable + send { first: Alg, rest: List[Alg] }\n",
+        "type PublicMaterial: shareable + send = EdPoint(Bytes) | EcPoint(Bytes) | RsaPublic(Bytes, Bytes)\n",
+        "pub opaque type PublicKey: shareable + send { material: PublicMaterial, alg: Option[Alg], kid: Option[String] }\n",
+        "pub opaque type PublicKeys: shareable + send { keys: List[PublicKey] }\n",
+        "pub type JwtIssuer: shareable + send { iss: String, aud: String, typ: Option[String], issuer: u8, allow: Allow, leeway_s: u64, max_token: u64, max_life_s: u64 }\n",
+        "pub type Seed: shareable + send { issuer: JwtIssuer, clock: Clock, keys: Option[PublicKeys], good_until_mono_ns: u64, confirmed_until_mono_ns: u64 }\n",
+        "pub type MacKey: send { kid: String, key: Secret }\n",
+        "pub type MacGrant: send { seed: Latest[Seed], mac: List[MacKey] }\n",
+        "pub type Issuer: send { key: Secret, clock: Clock, random: Random }\n",
+        "pub type Cover: send { id: u64 }\n",
+        "pub type Claim[G: send]: shareable + send { f: StaticFn[fn(G, Bytes) -> Result[Bytes, ()] waits], headers: List[String] }\n",
+        "pub type Template[G: send]: shareable + send { keyed: Map[Bytes, Claim[G]] }\n",
+        "pub type Slot[G: send, H: shareable + send]: send = Compute(own[send] fn(Bytes) -> u64) | Granted(own[send] fn(Tasks, take G) -> Result[Task[u64], Capacity]) | Query(own[send] fn(H, Option[View[List[Cover]]]) -> u64 waits)\n",
+        "pub opaque type Registry[G: send, H: shareable + send]: send { t: Arc[Template[G]], slots: List[Slot[G, H]] }\n",
+        "pub opaque type Declare { tables: Map[u32, bool] }\n",
+        "pub opaque type ReplayEntry[G: send, H: shareable + send] { place: StaticFn[fn(mut Registry[G, H]) -> Result[(), u64]], schema: StaticFn[fn(mut Declare) -> Result[H, u64]], n_place: u64 }\n",
+        "pub type Tables: shareable + send { next_id: u64 }\n",
+    );
+    // 1. Resolved MacGrant + Issuer: admitted and matches PACK-14 framing oracle.
+    let resolved = format!(
+        "{base}\npub type Grant: send = Verify(MacGrant) | Issue(Issuer)\npub fn replay() -> ReplayEntry[Grant, Tables] {{ fail(\"x\") }}\n"
+    );
+    let (index, modules) = crate::tests::program_inputs(&resolved);
+    let p = Program::declare(&index, &modules);
+    assert!(
+        index.diagnostics.is_empty() && p.refusals.is_empty() && p.gaps.is_empty(),
+        "{:?} {:?} {:?}",
+        index.diagnostics,
+        p.refusals,
+        p.gaps
+    );
+    let replay = p.fns.iter().find(|fd| fd.path.0.name == "replay").unwrap();
+    let mut e = Emitter::new();
+    let got = e.replay_factory_digest(&p, replay.callable).unwrap();
+    let mut oracle_emitter = Emitter::new();
+    let mut t = Local::new(&p.types);
+    let held_result = oracle_emitter
+        .held_type_hash(&p, &mut t, replay.result)
+        .unwrap();
+    let adapter = oracle_emitter
+        .pack_call_signature(&p, &mut t, &[], replay.result)
+        .unwrap();
+    let abi_sig = hirsel_core_ir::normal::abi_signature(&oracle_emitter.module, &adapter);
+    let expected = ContentHash::of_parts(
+        "hirsel.pack-export.v1",
+        [
+            b"fn()->app@1/main/ReplayEntry[app@1/main/Grant,app@1/main/Tables]".as_slice(),
+            &held_result.0,
+            &abi_sig.0,
+        ],
+    );
+    assert_eq!(got, expected);
+
+    // 2. Unresolved variant payload (`jwtbind.Grant` after split): names `Grant` and reason.
+    let unresolved = format!(
+        "{base}\npub type Grant: send = Verify(MissingGrant) | Issue(Issuer)\npub fn replay() -> ReplayEntry[Grant, Tables] {{ fail(\"x\") }}\n"
+    );
+    let (index2, modules2) = crate::tests::program_inputs(&unresolved);
+    let p2 = Program::declare(&index2, &modules2);
+    let replay2 = p2.fns.iter().find(|fd| fd.path.0.name == "replay").unwrap();
+    let err = Emitter::new()
+        .replay_factory_digest(&p2, replay2.callable)
+        .unwrap_err();
+    assert_eq!(
+        err,
+        PackWitnessError {
+            ty: Some("app@1/main/Grant".into()),
+            reason: PackWitnessReason::UnresolvedOrErrorType,
+        }
+    );
+
+    // 3. Open type parameter in ReplayEntry type argument: names `ReplayEntry` and reason.
+    let open =
+        format!("{base}\npub fn replay[G: send]() -> ReplayEntry[G, Tables] {{ fail(\"x\") }}\n");
+    let (index3, modules3) = crate::tests::program_inputs(&open);
+    let p3 = Program::declare(&index3, &modules3);
+    let replay3 = p3.fns.iter().find(|fd| fd.path.0.name == "replay").unwrap();
+    let err3 = Emitter::new()
+        .replay_factory_digest(&p3, replay3.callable)
+        .unwrap_err();
+    assert_eq!(
+        err3,
+        PackWitnessError {
+            ty: Some("app@1/main/ReplayEntry".into()),
+            reason: PackWitnessReason::OpenTypeParameter,
+        }
+    );
+
+    // 4. Nested unlayoutable cycle: bottom-up check blames `Cycle`, not `Wrap` or `ReplayEntry`.
+    let cyclic = format!(
+        "{base}\ntype Cycle: send {{ next: Cycle }}\ntype Wrap: send {{ inner: Cycle }}\npub fn replay() -> ReplayEntry[Wrap, Tables] {{ fail(\"x\") }}\n"
+    );
+    let (index4, modules4) = crate::tests::program_inputs(&cyclic);
+    let p4 = Program::declare(&index4, &modules4);
+    let replay4 = p4.fns.iter().find(|fd| fd.path.0.name == "replay").unwrap();
+    let err4 = Emitter::new()
+        .replay_factory_digest(&p4, replay4.callable)
+        .unwrap_err();
+    assert_eq!(
+        err4,
+        PackWitnessError {
+            ty: Some("app@1/main/Cycle".into()),
+            reason: PackWitnessReason::NoNativeLayout,
+        }
+    );
+
+    // 5. Non-plain callable (`own fn`): names the callable type and reason.
+    let (index5, modules5) = crate::tests::program_inputs("fn take_cb(cb: own fn() -> u64) {}\n");
+    let p5 = Program::declare(&index5, &modules5);
+    let take_cb = p5
+        .fns
+        .iter()
+        .find(|fd| fd.path.0.name == "take_cb")
+        .unwrap();
+    let err5 = Emitter::new()
+        .replay_factory_digest(&p5, take_cb.params[0].ty)
+        .unwrap_err();
+    assert_eq!(
+        err5,
+        PackWitnessError {
+            ty: Some("own fn()->u64".into()),
+            reason: PackWitnessReason::NotPlainCallable,
+        }
+    );
+}
