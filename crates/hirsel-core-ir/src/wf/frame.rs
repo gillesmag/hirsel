@@ -207,11 +207,7 @@ fn drop_can_fail(rows: &[Row], ty: TypeId) -> bool {
 
     fn field(ty: &FieldTy, work: &mut Vec<TypeId>) -> bool {
         match ty {
-            FieldTy::Inline(row)
-            | FieldTy::Box(row)
-            | FieldTy::Rc(row)
-            | FieldTy::Arc(row)
-            | FieldTy::Shared(row) => {
+            FieldTy::Inline(row) | FieldTy::Box(row) => {
                 work.push(TypeId(row.0));
                 false
             }
@@ -219,37 +215,8 @@ fn drop_can_fail(rows: &[Row], ty: TypeId) -> bool {
                 field(item, work)
             }
             FieldTy::Map(key, value) => field(key, work) || field(value, work),
-            FieldTy::OwnFn | FieldTy::Handle(Handle::Task | Handle::Receiver | Handle::Held) => {
-                true
-            }
-            FieldTy::Scalar(_)
-            | FieldTy::Vector(_)
-            | FieldTy::RegionRef(_)
-            | FieldTy::Fn
-            | FieldTy::Borrow
-            | FieldTy::View(_)
-            | FieldTy::Handle(
-                Handle::Sender
-                | Handle::Latest
-                | Handle::Client
-                | Handle::Inbox
-                | Handle::Capability
-                | Handle::Causes
-                | Handle::HostFile
-                | Handle::Socket
-                | Handle::Flow
-                | Handle::Secret
-                | Handle::Media
-                | Handle::Code
-                | Handle::CodeSlot,
-            )
-            | FieldTy::Text
-            | FieldTy::FixedSpan(_)
-            | FieldTy::SeqSpan(_)
-            | FieldTy::IndexedSpan(_)
-            | FieldTy::Link(_)
-            | FieldTy::Locator(_)
-            | FieldTy::FrozenBytes => false,
+            FieldTy::Handle(Handle::Task | Handle::Receiver) => true,
+            _ => false,
         }
     }
 
