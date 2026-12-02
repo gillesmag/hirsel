@@ -236,12 +236,15 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("filegroup", name="native-host-release-archives", copy=False,
                            srcs={flag: target for flag, target in runtimes.items()
                                  if "standalone" in slots[flag]["features"]}))
-    helper_packages = {helper.get('package', 'platform') for helper in release_product(reads)['helpers'].values()}
-    helper_packages.update(member for helper in release_product(reads)['helpers'].values()
+    helpers = release_product(reads)['helpers'].values()
+    helper_packages = {helper.get('package', 'platform') for helper in helpers}
+    helper_packages.update(member for helper in helpers
                            for member in helper.get('source_workspace', []))
     helper_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]
     helper_patterns.extend(f"core/programs/{package}/**/{file}" for package in sorted(helper_packages)
                            for file in ("*.hirsel", "hirsel.hcfg"))
+    helper_patterns.extend(f"core/{helper['source_package']}/{file}" for helper in helpers
+                           if 'source_package' in helper for file in ("*.hirsel", "hirsel.hcfg", "hirsel.lock"))
     platform_sources = Raw(f'glob({helper_patterns!r}, exclude = ["core/core/tests/**", "core/std/tests/**"])')
     retain_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"] + [
         f"core/programs/{package}/**/*.{ext}"

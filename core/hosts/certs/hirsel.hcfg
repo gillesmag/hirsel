@@ -1,0 +1,23 @@
+pkg_v1.Package(
+    name: "local/certs_host",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("certs_host.hirsel", "certs_host")],
+    dependencies: [
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("certs", Published(
+            package: "hirsel.ai/certs",
+            major: 1,
+            root: "sha256:76815411358d69ab61980c1225f63a603ae3ff3a224c22e5ea2e1f14afb01053",
+            locator: Git(
+                url: "https://github.com/hirsel-lang/certs",
+                rev: "8fd041ffa4ce48729426b709c602e7182233e2a3",
+                reference: None,
+                dir: Some("certs"),
+            ),
+            authority: [Dir, Net, Clock, Random, Telemetry, Stderr, Process, Tasks, Args, Secret],
+        )),
+    ],
+)

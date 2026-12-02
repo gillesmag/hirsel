@@ -48,24 +48,23 @@ def run(command, **options):
     return result.stdout
 
 
-def toolchain_manifests(compiler):
+def toolchain_manifests(compiler, helpers):
     """The manifest of each in-tree package: every core/programs workspace member, host or
     toolchain, and each toolchain and helper package the toolchain build reads."""
     members = hcfg.read(PROGRAMS / "hirsel.hcfg", "pkg_v1.Workspace", compiler)["members"]
     inventory = hcfg.read(PROGRAMS / "toolchain-packages.hcfg", "toolchain_v1.Packages",
                           compiler)["packages"]
-    helpers = hcfg.product(ROOT / "tools/toolchain-dist/product.hcfg", compiler)["helpers"]
     names = set(members) | set(inventory) | {helper["package"] for helper in helpers.values()
                                              if "package" in helper}
     return [PROGRAMS / name / "hirsel.hcfg" for name in sorted(names)]
 
 
-def pins(compiler):
+def pins(compiler, manifests):
     """Each pinned identity `(package, major)` with its root, refusing two roots for one."""
     found = {}
     registry_manifest = REGISTRY / "hirsel.hcfg"
     registry = hcfg.read(registry_manifest, "pkg_v1.Workspace", compiler)
-    manifests = toolchain_manifests(compiler) + [DOC_CANARY / "hirsel.hcfg"]
+    manifests = [*manifests, DOC_CANARY / "hirsel.hcfg"]
     manifests += [REGISTRY / member / "hirsel.hcfg" for member in registry["members"]]
     packages = [(manifest, hcfg.read(manifest, "pkg_v1.Package", compiler)) for manifest in manifests]
     packages.append((registry_manifest, hcfg.option(registry["root_package"])))
@@ -120,12 +119,19 @@ def main(argv):
             run([compiler, "add", *source, *store], cwd=alone)
             shutil.copyfile(alone / "hirsel.hcfg", PROGRAMS / package / "hirsel.hcfg")
             run([compiler, "lock", PROGRAMS / package, "--libraries", ROOT / "core", *store])
-        pinned = pins(compiler)
+        helpers = hcfg.product(ROOT / "tools/toolchain-dist/product.hcfg", compiler)["helpers"]
+        standalone = sorted({PROGRAMS.parent / helper["source_package"] for helper in helpers.values()
+                             if "source_package" in helper})
+        manifests = toolchain_manifests(compiler, helpers)
+        manifests.extend(directory / "hirsel.hcfg" for directory in standalone)
+        pinned = pins(compiler, manifests)
         if not pinned:
             shutil.rmtree(VENDOR, ignore_errors=True)
             return
         for workspace in (PROGRAMS, REGISTRY, DOC_CANARY):
             run([compiler, "fetch", workspace, "--locked", "--libraries", ROOT / "core", *store])
+        for directory in standalone:
+            run([compiler, "fetch", directory, "--locked", *store])
         work = scratch / "cohort"
         cohort(work, pinned)
         run([compiler, "lock", ".", *store], cwd=work)

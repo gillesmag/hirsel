@@ -1,0 +1,32 @@
+// Describe answers here, then the launches that only work on the store. The host serves
+// through `serve`.
+pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
+    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
+    let Some(_) = runner.launch_factory(c, code.describe(place), code.describe(schema),
+        code.describe(serve))? else {
+        return Ok(())
+    }
+    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[certs.Grants,
+        certs.Tables, ()], runner.MainError] waits {
+        let mut made = certs.certs_host.setup(n, directory, c, random, tasks, a, errors,
+            trace_sink)?
+        made.place = code.describe(place)
+        made.schema = code.describe(schema)
+        Ok(take made)
+    })
+}
+
+fn place(mut registry: runner.Registry[certs.Grants, certs.Tables]) -> Result[(),
+    runner.RegisterError] {
+    certs.place(mut registry)
+}
+
+fn schema(mut declaration: store.Declare) -> Result[certs.Tables, store.Error] {
+    certs.schema(mut declaration)
+}
+
+fn serve(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process,
+    errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
+    certs.certs_host.serve(n, directory, c, random, tasks, a, process, errors, trace_sink,
+        code.describe(place), code.describe(schema))
+}

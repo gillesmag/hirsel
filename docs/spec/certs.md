@@ -11,6 +11,8 @@ deployment points the directory at their own ACME CA. The protocol itself (JWS, 
 directory, the order steps, renewal information) is the library `acme`, a pure step
 function over an order value with no state of its own. `certs@1` owns every row, every
 decision to send, and every time.
+The [certs workspace](https://github.com/hirsel-lang/certs) contains `hirsel.ai/certs`,
+`hirsel.ai/acme`, and its two DNS provider libraries.
 
 What `certs@1` uses in place of a cluster certificate manager's machinery:
 
@@ -393,10 +395,10 @@ A DNS request's `Unsent` is `DnsError.Unreached`, and its `Doubt` is
 
 ### CERT-9: The host starts `certs@1`
 
-`certs@1` is linked code of the platform, not a deployed release. Its serving child is a
-dedicated Execution of the installed helper `certs_host`, whose entry is
-`certs_host/main` of the certs package. The catalog host starts, stops and restarts it
-through the launcher as it does any group's serving child.
+`certs@1` is part of the platform installation. Its serving child is a dedicated
+Execution of the installed `certs_host` helper, which links `hirsel.ai/certs@1` at a
+vendored root. The catalog host starts, stops and restarts it through the launcher as
+it does any group's serving child.
 
 - **The group.** A host whose `host.edge.kek` lists a generation holds the group
   `certs@1` in its catalog from its first start, on the host's own Store under
@@ -489,7 +491,7 @@ Each law names the bug it catches, its oracle and the harness its cases join.
   is sent twice or by two hosts, the CA receives finalise for an order at most once, and
   a host that has lost the claim sends nothing. *Bug:* two hosts renew one name; a crash
   loop orders again. *Oracle:* the request log of a model CA. *Harness:*
-  `core/programs/certs/laws.hirsel`: `certs_one_sender` restarts one host on a disk
+  [certs laws](https://github.com/hirsel-lang/certs/blob/main/certs/laws.hirsel). `certs_one_sender` restarts one host on a disk
   Store, and `certs_one_sender_two_hosts` runs two hosts on one loopback bucket, the
   second taking the claim with the first's request unsent and with it delivered.
 - **`certs_carrier`** (CERT-8). On a live loopback TLS server with a test CA, a
@@ -500,7 +502,7 @@ Each law names the bug it catches, its oracle and the harness its cases join.
   request is that same request, not a lookup. *Bug:* a lost answer resent blind; an unsent
   request taken for a doubtful one; a date `Retry-After` ignored. *Oracle:* the bytes the
   server read, RFC 9110's example date against a fixed clock, and the request log of a
-  model CA. *Harness:* `core/programs/certs/laws.hirsel`: `certs_carrier_*` and
+  model CA. *Harness:* [certs laws](https://github.com/hirsel-lang/certs/blob/main/certs/laws.hirsel), `certs_carrier_*` and
   `certs_unsent_sends_again`.
 - **`edge_handshake_never_gaps`** (class-wide over certificate events: issued, renewed,
   renewal failed, no holder, and an install at each wait point of a handshake). Every
@@ -540,7 +542,7 @@ Each law names the bug it catches, its oracle and the harness its cases join.
   client, a generic local dial, a registered group on its own stream, and a client
   relayed across a pinned link each receive a refusal and no row.
   *Bug:* a group or a browser reads every certificate row and challenge. *Oracle:* the
-  grant rule of CERT-5. *Harness:* `core/programs/certs/laws.hirsel`.
+  grant rule of CERT-5. *Harness:* [certs laws](https://github.com/hirsel-lang/certs/blob/main/certs/laws.hirsel).
 - **`challenge_any_host`.** After `certs@1` marks a challenge ready, a validation that
   arrives at any host answers with the correct key authorisation. *Bug:* a validation
   from a second vantage point reaches a host without the token. *Oracle:* the key
@@ -556,7 +558,7 @@ Each law names the bug it catches, its oracle and the harness its cases join.
   key or of the account key. *Bug:* a key written unwrapped. *Oracle:* the two scalars
   read from the virtual stream the Place draws its keys from, each proved against its
   public point by signing, searched for in every object; the public points must be
-  found. *Harness:* `core/programs/certs/laws.hirsel`, on its loopback bucket.
+  found. *Harness:* the loopback bucket in the [certs laws](https://github.com/hirsel-lang/certs/blob/main/certs/laws.hirsel).
 - **Route events.** The Front's class-wide route law gains *challenge registered* and
   *challenge cleared*, with its permitted outcomes unchanged
   (`core/programs/platform/platform_front_laws.hirsel`).

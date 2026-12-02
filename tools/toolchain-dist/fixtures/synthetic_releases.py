@@ -92,7 +92,7 @@ def fixture_host(target):
              runtime: 0o644, helper: 0o755, link: 0o644, kit: 0o644}
     roles = dict(assembly=sorted(["hirsel", "bin/ld.lld", "bin/llvm-ar", "hirsel-core-toolchain.json",
                                   runtime, helper, link, kit, llvm]),
-                 certificates=["core-packages/acme-1.hpkg", "core-packages/certs-1.hpkg", "libexec/hirsel/certs_host"],
+                 certificates=["libexec/hirsel/certs_host"],
                  fleet=["libexec/hirsel/fleet_control", "libexec/hirsel/fleet_link"],
                  ingress=["core-packages/runner-1.hpkg", "hirsel"],
                  platform=["core-packages/platform-1.hpkg", "hirsel"],

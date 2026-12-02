@@ -26,8 +26,14 @@ def place(compiler, source, destination, libraries=None):
     return package['name'], package['version'].split('.')[0]
 
 
-def stage_helper(compiler, sources, work, package, members):
-    if members is None:
+def stage_helper(compiler, sources, work, package, members, source_package):
+    if source_package is not None:
+        staged = work / source_package
+        shutil.copytree(sources.parent / source_package, staged)
+        manifest = hcfg.package(staged, compiler)
+        bound, major = manifest['name'], manifest['version'].split('.')[0]
+        libraries = []
+    elif members is None:
         staged = work / package
         bound, major = place(compiler, sources / package, staged)
         libraries = []
@@ -185,14 +191,17 @@ class Helpers:
         helper = self.product['helpers'][name]
         package_name = helper.get('package', self.source.name)
         members = helper.get('source_workspace')
-        key = package_name, tuple(members or ())
+        source_package = helper.get('source_package')
+        key = package_name, tuple(members or ()), source_package
         if key not in self.staged:
-            self.staged[key] = stage_helper(self.root / 'hirsel', self.source.parent, self.work, package_name, members)
+            self.staged[key] = stage_helper(self.root / 'hirsel', self.source.parent, self.work,
+                                            package_name, members, source_package)
         staged, identity, libraries = self.staged[key]
         grants = helper_args(helper['grants'], self.values)
         default_limit = self.store_root if name in ('store_tool', 'store_desk', 'archive_tool', 'bucket_tool') else 1 << 30
         limit = helper.get('root_limit', default_limit)
         subprocess.run([self.root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
+                        *(['--frozen'] if source_package is not None else []),
                         *libraries, *grants, '--set', f'build.root_limit={limit}', '-o', image],
                        stdout=subprocess.DEVNULL, check=True)
         # The build writes the program's debug bundle beside it (docs/debug-bundle.md).

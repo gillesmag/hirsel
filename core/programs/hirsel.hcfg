@@ -1,18 +1,13 @@
 pkg_v1.Workspace(
     members: [
-        "acme",
         "checkbox",
         "checkbox_rules",
         "compute",
-        "certs",
-        "dns_cloudflare",
-        "dns_route53",
         "ffi_laws",
         "fleet",
         "fleet_kernel",
         "jwtbind",
         "lease_directory",
-        "mcp",
         "platform",
         "realtime_cohort",
         "replay",

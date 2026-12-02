@@ -23,6 +23,7 @@ class HostProduct(unittest.TestCase):
             'platform', 'ingress', 'serving-pack', 'certificates', 'fleet', 'storage', 'assembly',
         })
         self.assertEqual(roles['serving-pack'], ['libexec/hirsel/pack_host'])
+        self.assertEqual(roles['certificates'], ['libexec/hirsel/certs_host'])
         self.assertIn('hirsel', roles['assembly'])
         self.assertIn('bin/ld.lld', roles['assembly'])
         for target in ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'):

@@ -81,14 +81,7 @@ impl HostInventory {
         for (role, required) in [
             ("platform", &["hirsel", "core-packages/platform-1.hpkg"][..]),
             ("ingress", &["hirsel", "core-packages/runner-1.hpkg"][..]),
-            (
-                "certificates",
-                &[
-                    "libexec/hirsel/certs_host",
-                    "core-packages/certs-1.hpkg",
-                    "core-packages/acme-1.hpkg",
-                ][..],
-            ),
+            ("certificates", &["libexec/hirsel/certs_host"][..]),
             (
                 "fleet",
                 &["libexec/hirsel/fleet_control", "libexec/hirsel/fleet_link"][..],

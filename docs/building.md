@@ -48,8 +48,7 @@ and Fleet helpers, Store and Runner, and the inputs for bounded assembly jobs.
 and shared libraries the machine supplies. Host startup needs no downloads after
 the installer verifies and publishes the generation. See the [release contract](spec/release-statements.md#records).
 
-The toolchain packages are package archives in `core-packages/<name>-<major>.hpkg`: `store@1`
-and `runner@1`, `platform@1` and `mcp@1`.
+The toolchain packages are package archives in `core-packages/<name>-<major>.hpkg`: `store@1`, `runner@1`, and `platform@1`.
 
 Bind a bundled library by major version in `hirsel.hcfg`, for example
 `("runner", Toolchain(package: "runner", major: 1, authority: []))` in `dependencies`.
@@ -57,7 +56,9 @@ The installed prefix supplies its toolchain dependencies.
 
 The WebRTC stack, QUIC, WebTransport, MoQ, SFrame and the media packages are published from the
 [realtime repository](https://github.com/hirsel-lang/realtime) as `hirsel.ai/<name>@1`.
-Add [`hirsel.ai/cli`](https://github.com/hirsel-lang/cli) as a package dependency.
+Add [`hirsel.ai/cli`](https://github.com/hirsel-lang/cli),
+[`hirsel.ai/certs`](https://github.com/hirsel-lang/certs), and
+[`hirsel.ai/mcp`](https://github.com/hirsel-lang/mcp) as package dependencies.
 
 See section 2 of [Packages](spec/packages.md). `buck2 build //:hirsel-toolchain` packs
 each one from its directory under `core/programs/`, binding its dependencies by major.

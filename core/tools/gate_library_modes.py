@@ -391,14 +391,13 @@ def main():
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("platform", Toolchain(package: "platform", major: 1, authority: [])),
-        ("mcp", Toolchain(package: "mcp", major: 1, authority: [])),
         ("sframe", SFRAME_BINDING),
     ],
 )
 '''.replace('SFRAME_BINDING', binding))
                 (app / 'main.hirsel').write_text(
                     'pub fn main() -> Result[(), Exit] {\n'
-                    '    if !platform.launcher.grants_empty(platform.launcher.no_grants()) || list.len(mcp.client.versions()) == 0 {\n'
+                    '    if !platform.launcher.grants_empty(platform.launcher.no_grants()) {\n'
                     '        return Error(Exit(status: 4))\n'
                     '    }\n'
                     # RFC 9605 section 4.3: a KID of 256 takes two bytes after the config byte, and

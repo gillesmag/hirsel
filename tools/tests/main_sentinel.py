@@ -25,7 +25,7 @@ class Cycle(unittest.TestCase):
         'root//:hirsel-toolchain-base': '_toolchain_base',
         'root//:hirsel-toolchain-dist-base': '_toolchain_base',
         'root//:toolchain-packages': 'hirsel_toolchain_packages',
-        'root//:toolchain-package-certs': '_toolchain_package',
+        'root//:toolchain-package-store': '_toolchain_package',
         'root//:apple-check-aarch64-apple-darwin': 'apple_metadata_check',
         'root//:core-driver-runtime-pic': '_pic_staticlib',
         'root//:hirsel-core-driver': 'rust_library',
@@ -45,7 +45,7 @@ class Cycle(unittest.TestCase):
         '//:hirsel-toolchain-base',
         '//:hirsel-toolchain-dist',
         '//:hirsel-toolchain-dist-base',
-        '//:toolchain-package-certs',
+        '//:toolchain-package-store',
         '//:toolchain-packages',
         '//tools/toolchain-dist/link-probe:probe[check]',
     }

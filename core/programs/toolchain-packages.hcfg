@@ -9,11 +9,6 @@ toolchain_v1.Packages(
         "lease_directory",
         "replay",
         "platform",
-        "mcp",
-        "acme",
-        "dns_route53",
-        "dns_cloudflare",
-        "certs",
         "telemetry",
     ],
 )

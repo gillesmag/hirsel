@@ -2,34 +2,24 @@
 version = 2
 
 [[package]]
-id = "acme@1"
-version = "1.0.0"
-source = "member:acme"
-edges = ["std@1"]
-
-[[package]]
-id = "certs@1"
-version = "1.0.0"
-source = "member:certs"
-edges = ["acme@1", "dns_cloudflare@1", "dns_route53@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
-
-[[package]]
-id = "dns_cloudflare@1"
-version = "1.0.0"
-source = "member:dns_cloudflare"
-edges = ["std@1"]
-
-[[package]]
-id = "dns_route53@1"
-version = "1.0.0"
-source = "member:dns_route53"
-edges = ["hirsel.ai/s3@1", "std@1"]
-
-[[package]]
 id = "fleet_kernel@1"
 version = "1.0.0"
 source = "member:fleet_kernel"
 edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/acme@1"
+version = "1.0.0"
+root = "sha256:9ce1767651e11012fd71edd4d12da21361b1853e4e1ba19b303433cfbe2ac328"
+source = "via:hirsel.ai/certs@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/certs@1"
+version = "1.0.0"
+root = "sha256:76815411358d69ab61980c1225f63a603ae3ff3a224c22e5ea2e1f14afb01053"
+source = "git:https://github.com/hirsel-lang/certs#8fd041ffa4ce48729426b709c602e7182233e2a3/certs"
+edges = ["hirsel.ai/acme@1", "hirsel.ai/dns_cloudflare@1", "hirsel.ai/dns_route53@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/checkbox@1"
@@ -50,6 +40,20 @@ source = "member:compute"
 edges = ["std@1"]
 
 [[package]]
+id = "hirsel.ai/dns_cloudflare@1"
+version = "1.0.0"
+root = "sha256:6a4676e821e711362a4b4de044fc373f59fac76b8846128343ba513e4b6e04ea"
+source = "git:https://github.com/hirsel-lang/certs#8fd041ffa4ce48729426b709c602e7182233e2a3/dns_cloudflare"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/dns_route53@1"
+version = "1.0.0"
+root = "sha256:ed6644f849d24ac3dabdbe3397e2777e60dc7ed538e7ce9b4541b42bc823fa0f"
+source = "git:https://github.com/hirsel-lang/certs#8fd041ffa4ce48729426b709c602e7182233e2a3/dns_route53"
+edges = ["hirsel.ai/s3@1", "std@1"]
+
+[[package]]
 id = "hirsel.ai/dtls@1"
 version = "1.0.0"
 root = "sha256:085d84d9ae8454e0b89fad9f12faaea029d63ce447e0fc5c6e6a85bb3985e2ef"
@@ -66,7 +70,7 @@ edges = []
 id = "hirsel.ai/fleet@1"
 version = "1.0.0"
 source = "member:fleet"
-edges = ["certs@1", "dns_cloudflare@1", "dns_route53@1", "fleet_kernel@1", "hirsel.ai/compute@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "lease_directory@1", "platform@1", "runner@1", "std@1", "store@1"]
+edges = ["fleet_kernel@1", "hirsel.ai/certs@1", "hirsel.ai/compute@1", "hirsel.ai/dns_cloudflare@1", "hirsel.ai/dns_route53@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "lease_directory@1", "platform@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/h2@4"
@@ -245,12 +249,6 @@ id = "lease_directory@1"
 version = "1.0.0"
 source = "member:lease_directory"
 edges = ["std@1", "store@1"]
-
-[[package]]
-id = "mcp@1"
-version = "1.0.0"
-source = "member:mcp"
-edges = ["jwtbind@1", "std@1", "store@1"]
 
 [[package]]
 id = "platform@1"

@@ -93,7 +93,8 @@ def product_fields(data):
         data[field] = dict(data[field])
     for group, field in [('hosts', 'llvm_engine_dir'), ('hosts', 'linux_floor'), ('runtime_targets', 'slots'),
                          ('runtime_slots', 'crate_name'), ('helpers', 'package'),
-                         ('helpers', 'source_workspace'), ('helpers', 'root_limit')]:
+                         ('helpers', 'source_workspace'), ('helpers', 'source_package'),
+                         ('helpers', 'root_limit')]:
         for row in data[group].values():
             value = option(row.pop(field))
             if value is not None:

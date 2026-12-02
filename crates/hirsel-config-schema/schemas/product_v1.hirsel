@@ -56,5 +56,7 @@ pub type Helper: codec {
     embedded: bool = false,
     grants: List[Grant],
     source_workspace: Option[List[String]],
+    /// Path to a standalone helper package, relative to core/.
+    source_package: Option[String],
     root_limit: Option[u64],
 }

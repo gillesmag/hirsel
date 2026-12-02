@@ -1,0 +1,79 @@
+# hirsel.lock: written by hirsel; do not edit.
+version = 2
+
+[[package]]
+id = "hirsel.ai/acme@1"
+version = "1.0.0"
+root = "sha256:9ce1767651e11012fd71edd4d12da21361b1853e4e1ba19b303433cfbe2ac328"
+source = "via:hirsel.ai/certs@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/certs@1"
+version = "1.0.0"
+root = "sha256:76815411358d69ab61980c1225f63a603ae3ff3a224c22e5ea2e1f14afb01053"
+source = "git:https://github.com/hirsel-lang/certs#8fd041ffa4ce48729426b709c602e7182233e2a3/certs"
+edges = ["hirsel.ai/acme@1", "hirsel.ai/dns_cloudflare@1", "hirsel.ai/dns_route53@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "hirsel.ai/dns_cloudflare@1"
+version = "1.0.0"
+root = "sha256:6a4676e821e711362a4b4de044fc373f59fac76b8846128343ba513e4b6e04ea"
+source = "via:hirsel.ai/certs@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/dns_route53@1"
+version = "1.0.0"
+root = "sha256:ed6644f849d24ac3dabdbe3397e2777e60dc7ed538e7ce9b4541b42bc823fa0f"
+source = "via:hirsel.ai/certs@1"
+edges = ["hirsel.ai/s3@1", "std@1"]
+
+[[package]]
+id = "hirsel.ai/h2@4"
+version = "4.1.0"
+root = "sha256:bbf14fdc411a7a8e23323dfe9fb83a2794f6dda7efd66c0d4e1f439f31a977fc"
+source = "via:runner@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/h3@1"
+version = "1.0.0"
+root = "sha256:68e0e187fe9edd24d05ea9a1f47072bdc4f403c57fee6a2f9a195ad491bb81e4"
+source = "via:runner@1"
+edges = ["hirsel.ai/quic@1", "std@1"]
+
+[[package]]
+id = "hirsel.ai/quic@1"
+version = "1.0.0"
+root = "sha256:221216c7acc6a2cdc2396bad50bb2b204cfb3dae6f26614a32764fb934ce9c0f"
+source = "via:hirsel.ai/h3@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/s3@1"
+version = "1.0.0"
+root = "sha256:4d56ab6b0314f041cb9911078f6f592d4abc9fe9dbfa0286ce38fd9a95d44e40"
+source = "via:hirsel.ai/certs@1"
+edges = ["std@1"]
+
+[[package]]
+id = "local/certs_host@1"
+version = "1.0.0"
+source = "member:."
+edges = ["hirsel.ai/certs@1", "runner@1", "store@1"]
+
+[[package]]
+id = "runner@1"
+source = "toolchain"
+edges = ["hirsel.ai/h2@4", "hirsel.ai/h3@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "std@1", "store@1"]
+
+[[package]]
+id = "std@1"
+source = "toolchain"
+edges = []
+
+[[package]]
+id = "store@1"
+source = "toolchain"
+edges = ["hirsel.ai/s3@1", "std@1"]
