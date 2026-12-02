@@ -707,6 +707,7 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
             if let Some(template_at) = chosen {
                 template_touch(mut c, template_at)
                 g.class_template = clone(env.4)
+                g.class_root_limit = c.published[template_at].root_limit
             } else if let Some(built) = view c.image {
                 g.class_root_limit = built.selection.root_limit
                 g.class_binding = clone(built.selection.binding)

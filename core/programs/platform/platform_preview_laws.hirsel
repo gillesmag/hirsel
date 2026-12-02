@@ -1196,6 +1196,170 @@ fn open_upgrade_request(key: String, recipe: u8, all: u8) -> Bytes {
     body
 }
 
+fn cold_law_opened(at: u64) -> runner.HostReply {
+    PlaceOpened(runner.PlaceReady(version: at, store_hi: 1u64, store_lo: 2u64, release: release_at(
+        at), ready_ns: 0u64, ingress_sockets: 0u64, read: cutover_read(at),
+        describe: describe_answer()))
+}
+
+fn drain_open_child(mut r: Rig, name: String) waits {
+    op_wake(mut r, name)
+    let old = last(r, name)
+    old_says(mut r, old, cold_law_opened(1u64))
+    finish(mut r, old, Code(0i32), Some(Some(999999u64)))
+    expect(is_clean(r, name), "OLD must drain before the Hub requests the move")
+}
+
+fn cold_law_owner(r: Rig, name: String, witness: Option[u64]) -> launcher.Child {
+    let mut found: Option[launcher.Child] = None
+    for q in r.asked {
+        if let Start(l) = q {
+            if l.group.name == name {
+                if let StoreControlMode(gen, selected) = l.mode {
+                    if selected.witness == witness {
+                        expect(selected.store_id == (1u64, 2u64) && selected.activation == 1u64 &&
+                            selected.binding == result.unwrap(runner.identity_digest(describe_of(
+                            image()))) && selected.n_place == 1u64 && list.len(l.args) == 0u64 &&
+                            is_none(l.recording),
+                            "control launch used the wrong Store, binding, or application rights")
+                        found = Some(launcher.Child(group: clone(l.group), role: StoreControl(gen)))
+                    }
+                }
+            }
+        }
+    }
+    let Some(take owner) = take found else {
+        fail(
+            "cold upgrade did not start a Store-control owner at OLD's recorded StoreId and activation")
+    }
+    take owner
+}
+
+fn cold_law_export(mut r: Rig, owner: launcher.Child) -> launcher.Attempt waits {
+    old_says(mut r, owner, cold_law_opened(1u64))
+    let mut preview: Option[launcher.Attempt] = None
+    for q in r.asked {
+        if let Start(l) = q {
+            if l.group.name == owner.group.name {
+                match l.mode {
+                    PreviewMode(a, _) => {
+                        preview = Some(a)
+                    },
+                    DescribeMode(_) => fail("control launch invoked OLD's describe helper"),
+                    _ => (),
+                }
+            }
+        }
+    }
+    let a = option.unwrap(preview)
+    helper_answers(mut r, helper_child(owner, PreviewMode(a, list.new())), preview_answer(image(),
+        release_two()))
+    expect(list.any(r.asked, fn(q: launcher.Request) -> bool {
+        match q {
+            Command(c, HostExport(_, false)) => launcher.same_child(c, owner),
+            _ => false,
+        }
+    }), "export missed the control owner")
+    old_says(mut r, owner, PlaceExported(1u64, "export-1"))
+    a
+}
+
+fn cold_law_prepare(mut r: Rig, owner: launcher.Child, fate: Option[places.HeldFate]) ->
+    launcher.Attempt waits {
+    let a = cold_law_export(mut r, owner)
+    helper_answers(mut r, helper_child(owner, PrepareMode(a, "export-1", list.new())),
+        trigger_report_of(fate))
+    a
+}
+
+fn matches_cold_refusal(r: Rig, hub: launcher.Child, request: u64) -> bool {
+    let report = trigger_report_of(None)
+    let mut expected = bytes_of(1u64, 11u8)
+    list.put_word_le(mut expected, list.len(report))
+    list.append(mut expected, report)
+    open_place_answer(r, hub, request) == Some(take expected)
+}
+
+fn matches_cold_due(r: Rig, name: String) -> bool waits {
+    match wake_row(r.h, name) {
+        Some(WakeRow(wake: Clean(Some(999999u64)), ..)) => true,
+        _ => false,
+    }
+}
+
+@test
+fn cold_open_child_moves(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let hub = open_publish_hub(mut r, 2u32)
+    open_place_ask(mut r, hub, 1u64, open_publish_request("old"))
+    finish_open_publish(mut r, 81u8, 20u64)
+    open_place_ask(mut r, hub, 2u64, open_publish_request("new"))
+    finish_open_publish(mut r, 82u8, 20u64)
+    open_place_ask(mut r, hub, 3u64, open_on_request("child", 81u8))
+    let name = open_child_key(r, hub, 3u64)
+    open_place_ask(mut r, hub, 6u64, open_upgrade_request("child", 82u8, 0u8))
+    expect(open_place_answer(r, hub, 6u64) == Some(bytes_of(1u64, 10u8)),
+        "pre-genesis upgrade did not refuse Busy")
+    drain_open_child(mut r, name)
+    list.clear(mut r.asked)
+    open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 0u8))
+    let first = cold_law_owner(r, name, None)
+    let waiting = apply(mut r, Got(PlaceSought(string.from(name))))
+    expect(list.any(waiting, fn(q: launcher.Request) -> bool {
+        match q {
+            PlaceFound(_, Waking) => true,
+            _ => false,
+        }
+    }) && list.len(gens(r, name)) == 1u64 && is_none(open_place_answer(r, hub, 4u64)),
+        "arrival started OLD or lost the waiting Place route")
+    let _ = cold_law_prepare(mut r, first, None)
+    old_says(mut r, first, PlaceAborted)
+    finish(mut r, first, Code(0i32), None)
+    expect(matches_cold_refusal(r, hub, 4u64) && matches_cold_due(r, name),
+        "unsettled upgrade lost the report or failed to restore OLD's due wake")
+    drain_open_child(mut r, name)
+    list.clear(mut r.asked)
+    open_place_ask(mut r, hub, 5u64, open_upgrade_request("child", 82u8, 1u8))
+    let owner = cold_law_owner(r, name, None)
+    let a = cold_law_prepare(mut r, owner, Some(Release))
+    old_says(mut r, owner, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(),
+        changes: list.new())))
+    expect(list.any(r.asked, fn(q: launcher.Request) -> bool {
+        match q {
+            Command(child, HostCutover(id, digest, _, _)) => launcher.same_child(child, owner) &&
+                id == attempt_bytes(a) && digest == image_two(),
+            _ => false,
+        }
+    }), "cutover did not name the control owner's PREPARED digest")
+    let mut recovered = restart_bare(take r, 4u64)
+    let probe = cold_law_owner(recovered, name, Some(2u64))
+    expect(list.len(gens(recovered, name)) == 0u64,
+        "an application ran to resolve the uncertain install")
+    // Both releases use the same test Describe. Only this cut's prepared digest proves install.
+    let mut read = option.unwrap(read_place(cutover_read(2u64)))
+    read.binding = result.unwrap(runner.identity_digest(describe_of(image())))
+    let mut wrong: runner.PlaceRead = clone(read)
+    wrong.prepared = image()
+    old_says(mut recovered, probe, PlaceCurrent(2u64, plan_bytes(wrong)))
+    expect(list.len(gens(recovered, name)) == 0u64 && option.unwrap(must(group_row(recovered.h,
+        name), "child survives mismatched witness")).activation == 1u64,
+        "an unrelated digest selected NEW")
+    old_says(mut recovered, probe, PlaceCurrent(2u64, plan_bytes(read)))
+    finish(mut recovered, probe, Code(0i32), None)
+    let installed = option.unwrap(must(group_row(recovered.h, name), "child survives recovery"))
+    expect(installed.activation == 2u64 && installed.class_template == Some(bytes_of(32u64,
+        82u8)) && installed.assembly == bytes_of(32u64, 82u8), "the witness did not select NEW")
+    let indexed = result.unwrap(store.get(result.unwrap(store.reader(recovered.h.db, 0u64)),
+        store.snapshot(recovered.h.db), recovered.h.t.class_children, child_at(repos(), name)))
+    expect(option.unwrap(take indexed).template == installed.class_template,
+        "recovery left the child index on OLD")
+    let new = last(recovered, name)
+    old_says(mut recovered, new, cold_law_opened(2u64))
+    expect(launcher.routes_to(recovered.f, new), "NEW did not get its serving route")
+    unplug(mut recovered)
+    Ok(())
+}
+
 @test
 fn open_upgrade_settles_or_refuses(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1380,6 +1544,7 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     let old_name = open_child_key(r, hub, 4u64)
     let grant_name = open_child_key(r, hub, 5u64)
     let root_name = open_child_key(r, hub, 6u64)
+    drain_open_child(mut r, grant_name)
     open_place_ask(mut r, hub, 10u64, open_on_request("cleared", 81u8))
     let cleared_name = open_child_key(r, hub, 10u64)
     op_wake(mut r, cleared_name)
@@ -1439,9 +1604,23 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     open_narrowed_route(mut r, late)
     open_narrowed_route(mut r, grant_name)
     open_narrowed_route(mut r, root_name)
+    open_place_ask(mut r, hub, 20u64, open_upgrade_request("root", 81u8, 0u8))
+    expect(open_place_answer(r, hub, 20u64) == Some(bytes_of(1u64, 4u8)),
+        "a revoked pre-genesis child has no Store to open")
     open_place_ask(mut r, hub, 9u64, open_upgrade_request("grant", 81u8, 0u8))
-    expect(open_place_answer(r, hub, 9u64) == Some(bytes_of(1u64, 4u8)) && list.len(gens(r,
-        grant_name)) == 0u64, "upgrade booted a revoked OLD template")
+    let owner = cold_law_owner(r, grant_name, None)
+    let _ = cold_law_prepare(mut r, owner, None)
+    old_says(mut r, owner, PlaceAborted)
+    finish(mut r, owner, Code(0i32), None)
+    open_narrowed_route(mut r, grant_name)
+    expect(matches_cold_refusal(r, hub, 9u64) && matches_cold_due(r, grant_name),
+        "revoked refusal lost its trigger report or due wake")
+    open_place_ask(mut r, hub, 19u64, open_upgrade_request("grant", 81u8, 2u8))
+    let again = cold_law_owner(r, grant_name, None)
+    let cold_cut = cold_law_prepare(mut r, again, Some(Cancel))
+    open_install(mut r, again, cold_cut)
+    expect(open_place_answer(r, hub, 19u64) == Some(bytes_of(2u64, 0u8)),
+        "a revoked cold OLD could not move onto a held target")
     open_place_ask(mut r, hub, 8u64, open_upgrade_request("kept", 82u8, 0u8))
     expect(open_place_answer(r, hub, 8u64) == Some(bytes_of(1u64, 6u8)),
         "new moves must refuse an unpublished target after approval")
@@ -1450,7 +1629,7 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     old_says(mut r, old, PlaceAborted)
     let old_row = option.unwrap(must(group_row(r.h, old_name), "OLD remains registered"))
     expect(open_place_answer(r, hub, 7u64) == Some(bytes_of(1u64, 4u8)) && asked_of(r, 2u64) ==
-        1u64 && old_row.activation == 1u64 && old_row.class_template == Some(bytes_of(32u64, 81u8)),
+        2u64 && old_row.activation == 1u64 && old_row.class_template == Some(bytes_of(32u64, 81u8)),
         "a formerly allowed target cleared after its template and grant were revoked")
 }
 

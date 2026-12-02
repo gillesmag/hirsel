@@ -119,6 +119,18 @@ pub fn stop(take d: Driver) waits {
     let _ = arm(take mono, None)
 }
 
+// A revoked release cannot serve on a retry. Its fenced Store-control probe can
+// still resolve a cold cut while the deploy is undecided.
+fn retry_allowed(h: Host, name: String) -> bool waits {
+    if due_template_held(h, name) && !class_wake_failed(h, name) {
+        return true
+    }
+    match class_deploy_row(h, name) {
+        Ok(Some(DeployRow(outcome: Undecided(_), cold_due: Some(_), ..))) => true,
+        _ => false,
+    }
+}
+
 // The due-time wait follows the minimum of the due index without the queued rows; the
 // backoff timer follows the earliest retry (§14.3, §14.5).
 pub fn timers(h: Host) -> Timers waits {
@@ -151,7 +163,7 @@ pub fn timers(h: Host) -> Timers waits {
                 Some(m) => at < m,
                 None => true
             }
-            if earlier && due_template_held(h, name) && !class_wake_failed(h, name) {
+            if earlier && retry_allowed(h, name) {
                 mono = Some(at)
             }
         }

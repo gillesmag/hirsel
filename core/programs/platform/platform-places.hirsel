@@ -427,6 +427,7 @@ type HeldTemplate: codec + send {
     gate: launcher.Green,
     image_bytes: u64,
     recipe_bytes: u64,
+    root_limit: u64,
     describe: Bytes,
     used: u64
 }
@@ -809,7 +810,8 @@ fn publish_admitted(mut h: Host, a: launcher.Attempt, recipe: Bytes, summary: la
     }
     let held = HeldTemplate(recipe: clone(recipe), assembly: list.new(), source: clone(p.tree),
         grants: clone(summary.grants.added), roots: clone(roots), gate: clone(gate),
-        image_bytes: 0u64, recipe_bytes: 0u64, describe: list.new(), used: 0u64)
+        image_bytes: 0u64, recipe_bytes: 0u64, root_limit: summary.root_limit, describe: list.new(),
+        used: 0u64)
     if !template_allowed(held, row.grants, line.package_roots) {
         publish_finish(mut h, i, place_denied("the template exceeds the class line"), mut out)
         return

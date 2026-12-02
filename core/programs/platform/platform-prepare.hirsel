@@ -9,13 +9,13 @@ fn prepare(mut h: Host, name: String, request: Bytes, attempt: launcher.Attempt,
     image_digest: Bytes, target: String, n_place: u64, grants: launcher.Grants, fetch_ns: Option[
     u64], assemble_ns: Option[u64]) -> Result[List[launcher.Request], Refused] waits {
     prepare_release(mut h, name, Some((clone(request), attempt)), assembly, image_digest, target,
-        n_place, grants, fetch_ns, assemble_ns, None)
+        n_place, grants, fetch_ns, assemble_ns, None, None)
 }
 
 fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.Attempt)],
     assembly: Bytes, image_digest: Bytes, target: String, n_place: u64, grants: launcher.Grants,
-    fetch_ns: Option[u64], assemble_ns: Option[u64], rollout: Option[ClassSelection]) -> Result[
-    List[launcher.Request], Refused] waits {
+    fetch_ns: Option[u64], assemble_ns: Option[u64], rollout: Option[ClassSelection],
+    control: Option[runner.StoreControl]) -> Result[List[launcher.Request], Refused] waits {
     let (required, held) = match request {
         Some((d, _)) => (deploy_required_entries(h, d)?, deploy_held(h, d)?),
         None => (list.new(), runner.fate.none()),
@@ -28,28 +28,31 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
     if let Some(_) = g.retiring {
         return Error(Retiring)
     }
-    let Some(old) = run_gen(h, name) else {
-        return Error(Busy(0u64))
-    }
+    let serving = run_gen(h, name)
     let v = vol_read(h, name)
     if !is_none(v.cut) || !is_none(v.prep) || !is_none(v.backup) {
-        return Error(Busy(old))
+        return Error(Busy(match serving {
+            Some(gen) => gen,
+            None => 0u64
+        }))
     }
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(assemble_ns), store.copy_env(assembly),
             store.copy_env(rollout), store.copy_env(fetch_ns), store.copy_env(image_digest),
             store.copy_env(name), store.copy_env(request), store.copy_env(shown), store.copy_env(g),
-            store.copy_env(old), store.copy_env(t), h.policy.cutover_pause_ms), fn(mut tx,
-            call_env) -> Result[(launcher.Attempt, bool), Refused] {
+            store.copy_env(serving), store.copy_env(t), h.policy.cutover_pause_ms, !is_none(
+            control)), fn(mut tx, call_env) -> Result[(launcher.Attempt, bool, u64), Refused] {
             let Some(w) = st(store.fetch(tx, call_env.10 .wake, call_env.5))? else {
                 return Error(Unknown)
             }
-            let Dirty(old_gen) = w.wake else {
-                return Error(Busy(w.gen))
-            }
-            if old_gen != call_env.9 {
-                return Error(Busy(old_gen))
+            let (old_gen, prior_due): (u64, Option[Option[u64]]) = match w.wake {
+                Dirty(gen) if !call_env.12 && call_env.9 == Some(gen) => (gen, None),
+                Clean(due) if call_env.12 && is_none(call_env.9) => {
+                    let (_, gen) = mark_dirty(mut tx, call_env.10, call_env.5)?
+                    (gen, Some(due))
+                },
+                _ => return Error(Busy(w.gen)),
             }
             // An unresolved deploy's row is the only record of its NEW root.
             if let Some(prior) = st(store.fetch(tx, call_env.10 .deploys, call_env.5))? {
@@ -77,17 +80,17 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
             let row = DeployRow(request: take operator_request, class_rollout: clone(call_env.2),
                 attempt: attempt, assembly: clone(call_env.1), image: clone(call_env.4),
                 old_assembly: clone(call_env.8 .assembly), old_binding: None,
-                old_claim: claim_for_generation(call_env.8, old_gen), binding: None,
-                new_retained: retains(call_env.8, call_env.1), digest: list.new(),
-                release: list.new(), activation: 0u64, old: call_env.9, candidate: 0u64,
+                old_claim: claim_for_generation(call_env.8, old_gen), cold_due: prior_due,
+                binding: None, new_retained: retains(call_env.8, call_env.1), digest: list.new(),
+                release: list.new(), activation: 0u64, old: old_gen, candidate: 0u64,
                 outcome: take outcome, cutover_pause_ms: call_env.11, describe: list.new(),
                 retry_of: None, fetch_ns: call_env.3, assemble_ns: call_env.0, preview: clone(
                 call_env.7))
             put_deploy(mut tx, call_env.10, call_env.5, row, StoreClass)?
-            Ok((attempt, starts))
+            Ok((attempt, starts, old_gen))
         })
     }
-    let (attempt, starts) = decided(mut h, take made)?
+    let (attempt, starts, old) = decided(mut h, take made)?
     let mut out: List[launcher.Request] = list.new()
     if !starts {
         return Ok(take out)
@@ -98,13 +101,24 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
     if !is_none(fetch_ns) {
         list.push(mut out, Release(attempt))
     }
-    list.push(mut out, helper_launch(name, g, g.assembly, take mode))
-    let p = Prep(attempt: attempt, retry_of: None, incarnation: g.incarnation, old: old,
-        assembly: clone(assembly), image: clone(image_digest), target: string.from(target),
-        n_place: n_place, stage: Describing, describe: list.new(), release: list.new(),
-        helper: Some(take describer), aborting: false, discarded: None, old_exported: list.new(),
-        preview: take shown, scanned: false, required_entries: take required, old_binding: None,
-        held: take held, holding: false)
+    let helper = if let Some(selected) = view control {
+        list.push(mut out, helper_launch(name, g, g.assembly, StoreControlMode(old, clone(
+            selected))))
+        let mut state = vol_read(h, name)
+        state.control = Some(old)
+        vol_put(mut h, name, take state)
+        dequeue(mut h, name)
+        None
+    } else {
+        list.push(mut out, helper_launch(name, g, g.assembly, take mode))
+        Some(take describer)
+    }
+    let p = Prep(control: !is_none(control), attempt: attempt, retry_of: None,
+        incarnation: g.incarnation, old: old, assembly: clone(assembly), image: clone(image_digest),
+        target: string.from(target), n_place: n_place, stage: Describing, describe: list.new(),
+        release: list.new(), helper: take helper, aborting: false, discarded: None,
+        old_exported: list.new(), preview: take shown, scanned: false,
+        required_entries: take required, old_binding: None, held: take held, holding: false)
     set_prep(mut h, name, Some(take p))
     Ok(take out)
 }
@@ -127,10 +141,10 @@ fn prep_fail_as(mut h: Host, name: String, take p: Prep, why: String, class: ope
         Aborting(_, _) => true,
         _ => false
     }
-    q.aborting = exported && old_live
+    q.aborting = (exported || q.control) && old_live
     if q.aborting && !keep_why {
-        list.push(mut out, Command(child_of(name, q.incarnation, q.old), abort_command(q.attempt,
-            q.retry_of)))
+        list.push(mut out, Command(deploy_owner(name, q.incarnation, q.old, q.control),
+            abort_command(q.attempt, q.retry_of)))
     }
     if !keep_why {
         if let Some(c) = q.helper {
@@ -198,6 +212,42 @@ fn prep_finish(mut h: Host, name: String, take p: Prep) waits {
     set_prep(mut h, name, None)
 }
 
+fn prep_description(mut h: Host, name: String, g: GroupRow, take preparation: Prep, said: Bytes,
+    mut out: List[launcher.Request]) waits {
+    let mut p = take preparation
+    match old_entries(said) {
+        Some((entries, exported, old_binding)) => {
+            if p.control {
+                if !control_target_held(h, name, p.assembly) {
+                    prep_fail_as(mut h, name, take p, "the target template was revoked",
+                        DeniedClass, true, mut out)
+                    return
+                }
+                let Some(recorded) = view g.open_binding else {
+                    prep_fail(mut h, name, take p, "missing recorded OLD binding", true, mut out)
+                    return
+                }
+                if old_binding.identity != recorded.identity || old_binding.n_place !=
+                    recorded.n_place {
+                    prep_fail(mut h, name, take p, "OLD Describe differs from the recorded binding",
+                        true, mut out)
+                    return
+                }
+            }
+            let mode: launcher.Mode = PreviewMode(p.attempt, take entries)
+            p.helper = Some(launcher.Child(group: group_of(name, g.incarnation),
+                role: launcher.role_of(mode)))
+            p.stage = Previewing(list.len(exported))
+            p.old_exported = take exported
+            p.old_binding = Some(take old_binding)
+            list.push(mut out, helper_launch(name, g, p.assembly, take mode))
+            set_prep(mut h, name, Some(take p))
+        },
+        None => prep_fail(mut h, name, take p, "describe: OLD's answer is not a Describe", true,
+            mut out),
+    }
+}
+
 // A helper child of a Preparing deploy answered on its standard output.
 fn answered(mut h: Host, c: launcher.Child, said: Bytes, now: Now, mut out: List[
     launcher.Request]) waits {
@@ -216,19 +266,7 @@ fn answered(mut h: Host, c: launcher.Child, said: Bytes, now: Now, mut out: List
         return
     }
     match p.stage {
-        Describing => match old_entries(said) {
-            Some((entries, exported, old_binding)) => {
-                let mode: launcher.Mode = PreviewMode(p.attempt, take entries)
-                p.helper = Some(launcher.Child(group: clone(c.group), role: launcher.role_of(mode)))
-                p.stage = Previewing(list.len(exported))
-                p.old_exported = take exported
-                p.old_binding = Some(take old_binding)
-                list.push(mut out, helper_launch(name, g, p.assembly, take mode))
-                set_prep(mut h, name, Some(take p))
-            },
-            None => prep_fail(mut h, name, take p, "describe: OLD's answer is not a Describe", true,
-                mut out),
-        },
+        Describing => prep_description(mut h, name, g, take p, said, mut out),
         Previewing(count) => match previewed(said, p, count) {
             Ok((describe, release, exported)) => {
                 p.describe = describe
@@ -242,8 +280,8 @@ fn answered(mut h: Host, c: launcher.Child, said: Bytes, now: Now, mut out: List
                 }
                 p.helper = None
                 p.stage = Exporting
-                list.push(mut out, Command(child_of(name, p.incarnation, p.old), HostExport(
-                    attempt_bytes(p.attempt), false)))
+                list.push(mut out, Command(deploy_owner(name, p.incarnation, p.old, p.control),
+                    HostExport(attempt_bytes(p.attempt), false)))
                 set_prep(mut h, name, Some(take p))
             },
             Error(why) => prep_fail(mut h, name, take p, why, true, mut out),
@@ -311,8 +349,9 @@ fn helper_done(mut h: Host, c: launcher.Child, succeeded: bool, why: String, mut
                 list.new()
             }
             p.stage = Importing(head)
-            list.push(mut out, Command(child_of(name, p.incarnation, p.old), HostImport(clone(
-                p.describe), clone(p.release), clone(p.image), settlement_bytes(p.held, shown))))
+            list.push(mut out, Command(deploy_owner(name, p.incarnation, p.old, p.control),
+                HostImport(clone(p.describe), clone(p.release), clone(p.image), settlement_bytes(
+                p.held, shown))))
             set_prep(mut h, name, Some(take p))
         } else {
             prep_fail(mut h, name, take p, "prepare: \(why)", true, mut out)
@@ -342,6 +381,11 @@ fn prep_placed(mut h: Host, name: String, take p: Prep, reply: runner.HostReply,
                 let Some(held) = runner.fate.encode(q.held) else {
                     prep_fail(mut h, name, take q, "prepare: the fates do not encode", true,
                         mut out);
+                    return
+                }
+                if q.control && !control_target_held(h, name, q.assembly) {
+                    prep_fail_as(mut h, name, take q, "the target template was revoked",
+                        DeniedClass, true, mut out)
                     return
                 }
                 let mode: launcher.Mode = PrepareMode(q.attempt, string.from(export), take held)
@@ -464,7 +508,7 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
                 let Some(request) = st(store.fetch(tx, call_env.4 .requests, id))? else {
                     return Error(Missing("deploy request"))
                 }
-                upgrade_check(tx, call_env.4, request)?
+                upgrade_check(tx, call_env.4, request, call_env.5 .control)?
             }
             let c = w.gen + 1u64
             st(store.put(mut tx, call_env.4 .wake, call_env.1, WakeRow(wake: Dirty(a), gen: c)))?
@@ -504,15 +548,17 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
     let Ok(cfg) = host_config(h) else {
         return
     }
-    let cut = Cut(attempt: p.attempt, incarnation: g.incarnation, old: p.old, candidate: c,
-        activation: activation, old_end: None, old_ended: false, opened: false, candidate_end: None,
-        held: false, release: clone(p.release))
+    let cut = Cut(control: p.control, attempt: p.attempt, incarnation: g.incarnation, old: p.old,
+        candidate: c, activation: activation, old_end: None, old_ended: false, opened: false,
+        candidate_end: None, held: false, release: clone(p.release))
     let mut v = vol_read(h, name)
     v.cut = Some(cut)
     v.prep = None
     vol_put(mut h, name, take v)
-    list.push(mut out, serving_launch(name, g, c, activation, p.assembly, cfg.idle_ms, Some(p.old),
-        Some(activation), take seat))
-    list.push(mut out, cutover_command(name, g.incarnation, p.old, p.attempt, digest, pause_ms,
-        retried))
+    if !p.control {
+        list.push(mut out, serving_launch(name, g, c, activation, p.assembly, cfg.idle_ms, Some(
+            p.old), Some(activation), take seat))
+    }
+    list.push(mut out, cutover_command(name, g.incarnation, p.old, p.control, p.attempt, digest,
+        pause_ms, retried))
 }

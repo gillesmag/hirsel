@@ -149,6 +149,11 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                 g.activation = call_env.3 .version
             }
             if call_env.0 && g.activation == call_env.3 .version {
+                if !is_none(g.class_template) {
+                    if let Ok(description) = runner.decode_description(call_env.3 .describe) {
+                        g.open_binding = binding_of(description)
+                    }
+                }
                 stack_genesis_receipt(mut tx, call_env.4, g, call_env.5)?
                 g.recovery = None
                 if g.activation != 0u64 && list.len(g.assembly) != 0u64 {
@@ -326,6 +331,13 @@ fn select_release(mut tx: store.Tx, t: Tables, mut g: GroupRow, d: DeployRow, ac
     } else {
         clone(d.old_assembly)
     }
+    if !is_none(g.class_template) {
+        g.open_binding = if new {
+            clone(d.binding)
+        } else {
+            clone(d.old_binding)
+        }
+    }
     g.activation = activation
     // NEW's source becomes the installed manifest, which roots its blobs.
     if new {
@@ -433,7 +445,9 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                     if installed {
                         index_release(mut tx, call_env.6, g, d.activation, d.assembly)?
                     }
-                    let picked = if call_env.2 {
+                    let picked = if !is_none(d.cold_due) {
+                        Some(installed)
+                    } else if call_env.2 {
                         Some(call_env.3 .assembly == d.assembly)
                     } else {
                         pick_release(g, d, call_env.5, installed, false)
@@ -451,6 +465,9 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                         d.outcome = Installed
                         put_deploy(mut tx, call_env.6, call_env.1, d, StoreClass)?
                     } else {
+                        if let Some(due) = d.cold_due {
+                            let _ = mark_clean(mut tx, call_env.6, call_env.1, active, due)?
+                        }
                         d.outcome = Failed("not installed after recovery")
                         put_deploy(mut tx, call_env.6, call_env.1, d, NotInstalledClass)?
                     }
@@ -640,21 +657,25 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
     let Some(g) = current(h, c) else {
         return
     }
+    if let StoreControl(gen) = c.role {
+        control_placed(mut h, c, gen, g, reply, now, mut out)
+        return
+    }
     let Serving(gen) = c.role else {
         return
     }
     let name = string.from(c.group.name)
     if let PlaceOpened(ready) = reply {
-        if !due_template_held(h, name) {
-            list.push(mut out, SuspendServing(clone(c)))
-            return
-        }
         let is_current = run_gen(h, name) == Some(gen)
         let candidate = cut_of(h, name)
         let is_candidate = match candidate {
             Some(cut) => cut.candidate == gen && cut.activation == ready.version && cut.release ==
                 ready.release,
             None => false,
+        }
+        if !due_template_held(h, name) {
+            list.push(mut out, SuspendServing(clone(c)))
+            return
         }
         if !is_current {
             if !is_candidate {
@@ -715,7 +736,7 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
     }
     let preparing = prep_of(h, name)
     if let Some(take p) = take preparing {
-        if p.old == gen {
+        if !p.control && p.old == gen {
             prep_placed(mut h, name, take p, reply, mut out);
             return
         }
@@ -842,6 +863,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
         interrupted(mut h, name)
         let mut v = vol_read(h, name)
         v.run = None
+        v.control = None
         v.class_install = None
         v.cut = None
         v.prep = None
@@ -862,6 +884,48 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             if is_cold_class_install(h, c.group.name, gen) {
                 continue
             }
+        }
+        if let StoreControl(gen) = c.role {
+            let name = view c.group.name
+            let Ok(Some(d)) = class_deploy_row(h, name) else {
+                stop_or_ack(c, s.phase, mut out)
+                continue
+            }
+            let active = match d.outcome {
+                Preparing => d.old == gen,
+                Pending => d.old == gen,
+                Undecided(_) => match wake_row(h, name) {
+                    Some(WakeRow(wake: Dirty(active_gen), ..)) => active_gen == gen,
+                    _ => false,
+                },
+                _ => false,
+            }
+            if is_none(d.cold_due) || !active {
+                stop_or_ack(c, s.phase, mut out)
+                continue
+            }
+            let mut state = vol_read(h, name)
+            state.control = Some(gen)
+            vol_put(mut h, name, take state)
+            if let Pending = d.outcome {
+                let kept = list.any(held, fn(k: launcher.CutoverKey) -> bool {
+                    launcher.same_child(k.old, c) && same_attempt(k.attempt, d.attempt)
+                })
+                let cut = Cut(control: true, attempt: d.attempt, incarnation: group.incarnation,
+                    old: d.old, candidate: d.candidate, activation: d.activation, old_end: None,
+                    old_ended: false, opened: false, candidate_end: None, held: kept,
+                    release: clone(d.release))
+                set_cut(mut h, name, Some(take cut))
+            }
+            if let Undecided(_) = d.outcome {
+                if let Some(reply) = s.answer {
+                    list.push(mut answers, (clone(c), clone(reply)))
+                }
+            }
+            if let Exited(e) = s.phase {
+                list.push(mut ends, (clone(c), e, false))
+            }
+            continue
         }
         let Serving(gen) = c.role else {
             stop_or_ack(c, s.phase, mut out);
@@ -918,7 +982,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             let Some(d) = pending else {
                 continue
             }
-            let old_child = child_of(name, c.group.incarnation, d.old)
+            let old_child = deploy_owner(name, c.group.incarnation, d.old, !is_none(d.cold_due))
             let mut kept = false
             for k in held {
                 if launcher.same_child(k.old, old_child) && k.attempt.hi == d.attempt.hi &&
@@ -926,9 +990,10 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
                     kept = true
                 }
             }
-            let cut = Cut(attempt: d.attempt, incarnation: c.group.incarnation, old: d.old,
-                candidate: gen, activation: d.activation, old_end: None, old_ended: false,
-                opened: false, candidate_end: None, held: kept, release: clone(d.release))
+            let cut = Cut(control: !is_none(d.cold_due), attempt: d.attempt,
+                incarnation: c.group.incarnation, old: d.old, candidate: gen,
+                activation: d.activation, old_end: None, old_ended: false, opened: false,
+                candidate_end: None, held: kept, release: clone(d.release))
             set_cut(mut h, name, Some(cut))
         } else {
             stop_or_ack(c, s.phase, mut out);
@@ -974,7 +1039,8 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             continue
         }
         let v = vol_read(h, name)
-        let idle = is_none(v.run) && is_none(v.cut) && is_none(v.retry_at) && is_none(v.deposed)
+        let idle = is_none(v.control) && is_none(v.run) && is_none(v.cut) && is_none(v.retry_at) &&
+            is_none(v.deposed)
         if idle {
             let _ = launch_dirty(mut h, name, true, mut out)
         }
@@ -996,4 +1062,109 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
     // running for this incarnation is left as it is.
     h.link.running = false
     start_link(mut h, now.mono_ns, mut out)
+}
+
+// A new session resumes each Pending deploy row (§14.5). With the candidate known, the
+// identical cutover command is sent again: the launcher forwards it if it never did, stays
+// silent while OLD holds it, and otherwise returns OLD's saved answer or Uncertain. With
+// OLD running and no candidate, the candidate's Start goes out again first. With neither,
+// nothing proves the install: the row is Undecided and the group is probed. A cutover the
+// launcher holds for no Pending row is acknowledged.
+fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
+    launcher.Request]) waits {
+    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let mut rows: List[(String, DeployRow)] = list.new()
+    let mut preps: List[(String, DeployRow)] = list.new()
+    {
+        let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.deploys, Unbounded,
+            Unbounded) else {
+            return
+        }
+        let mut found = take scanned
+        while let Ok(Some((name, d))) = store.next(read_handle, mut found) {
+            match d.outcome {
+                Pending => list.push(mut rows, (string.from(name), clone(d))),
+                Preparing => list.push(mut preps, (string.from(name), clone(d))),
+                _ => (),
+            }
+        }
+    }
+    // A Preparing row proves no cutover was sent (ADVICE step 6). OLD, if it still runs, may
+    // hold the export or a kept import: it is sent HostAbort, and the row records the
+    // failure once OLD answers or ends. With OLD gone, nothing holds either.
+    for (name, d) in preps {
+        let Ok(Some(g)) = group_row(h, name) else {
+            continue
+        }
+        let p = Prep(control: !is_none(d.cold_due), attempt: d.attempt, retry_of: d.retry_of,
+            incarnation: g.incarnation, old: d.old, assembly: clone(d.assembly), image: clone(
+            d.image), target: string.new(), n_place: 0u64, stage: Aborting(
+            "interrupted before the cutover", InvalidClass), describe: list.new(),
+            release: list.new(), helper: None, aborting: run_gen(h, name) == Some(d.old) ||
+            vol_read(h, name).control == Some(d.old), discarded: None, old_exported: list.new(),
+            preview: clone(d.preview), scanned: false, required_entries: list.new(),
+            old_binding: clone(d.old_binding), held: runner.fate.none(), holding: false)
+        if p.aborting {
+            list.push(mut out, Command(deploy_owner(name, g.incarnation, d.old, !is_none(
+                d.cold_due)), abort_command(d.attempt, d.retry_of)))
+        }
+        prep_finish(mut h, name, take p)
+    }
+    let mut resumed: List[launcher.CutoverKey] = list.new()
+    for (name, d) in rows {
+        let Ok(Some(g)) = group_row(h, name) else {
+            continue
+        }
+        if let Some(_) = cut_of(h, name) {
+            list.push(mut out, cutover_command(name, g.incarnation, d.old, !is_none(d.cold_due),
+                d.attempt, d.digest, d.cutover_pause_ms, !is_none(d.retry_of)))
+        } else if run_gen(h, name) == Some(d.old) || vol_read(h, name).control == Some(d.old) {
+            let Ok(cfg) = host_config(h) else {
+                continue
+            }
+            let Ok(take seat) = group_seat(h, name) else {
+                continue
+            }
+            let cut = Cut(control: !is_none(d.cold_due), attempt: d.attempt,
+                incarnation: g.incarnation, old: d.old, candidate: d.candidate,
+                activation: d.activation, old_end: None, old_ended: false, opened: false,
+                candidate_end: None, held: false, release: clone(d.release))
+            set_cut(mut h, name, Some(cut))
+            if is_none(d.cold_due) {
+                list.push(mut out, serving_launch(name, g, d.candidate, d.activation, d.assembly,
+                    cfg.idle_ms, Some(d.old), Some(d.activation), take seat))
+            }
+            list.push(mut out, cutover_command(name, g.incarnation, d.old, !is_none(d.cold_due),
+                d.attempt, d.digest, d.cutover_pause_ms, !is_none(d.retry_of)))
+        } else {
+            let made = {
+                let t = view h.t
+                store.run(mut h.db, None, (store.copy_env(name), store.copy_env(t)), fn(mut tx,
+                    call_env) -> Result[(), Refused] {
+                    let Some(found_d) = st(store.fetch(tx, call_env.1 .deploys, call_env.0))? else {
+                        return Error(Missing("deploy"))
+                    }
+                    let mut row = found_d
+                    row.outcome = Undecided(ProbeNew)
+                    put_deploy(mut tx, call_env.1, call_env.0, row, StoreClass)
+                })
+            }
+            let _ = decided(mut h, take made)
+            continue
+        }
+        list.push(mut resumed, launcher.CutoverKey(old: deploy_owner(name, g.incarnation, d.old,
+            !is_none(d.cold_due)), attempt: d.attempt))
+    }
+    for k in held {
+        let mut live = false
+        for r in resumed {
+            if launcher.same_child(r.old, k.old) && r.attempt.hi == k.attempt.hi && r.attempt.lo ==
+                k.attempt.lo {
+                live = true
+            }
+        }
+        if !live {
+            list.push(mut out, CutoverAck(clone(k.old), k.attempt))
+        }
+    }
 }

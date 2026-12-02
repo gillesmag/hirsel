@@ -54,7 +54,7 @@ fn upgrade_target(row: RequestRow) -> Option[(ClassId, Bytes)] {
     }
 }
 
-fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow) -> Result[(), Refused] {
+fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow, control: bool) -> Result[(), Refused] {
     let Hub(class, previous) = view row.principal else {
         return Ok(())
     }
@@ -63,7 +63,7 @@ fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow) -> Result[(), Refused
     }
     if let Some(line) = st(store.fetch(tx, t.classes, class))? {
         if let OpenTemplate(allowed) = view line.template {
-            if is_none(line.ending) && !is_none(held_template(line, previous)) {
+            if is_none(line.ending) && (control || !is_none(held_template(line, previous))) {
                 if let Some(i) = held_template(line, recipe) {
                     if template_allowed(line.published[i], line.grants, allowed.package_roots) {
                         return Ok(())
@@ -316,19 +316,6 @@ fn continue_upgrade(mut h: Host, name: String, d: Bytes, mut out: List[launcher.
         fail_request(mut h, d, DeniedClass, "the class no longer holds the target template")
         return
     }
-    if !due_template_held(h, name) {
-        fail_request(mut h, d, DeniedClass, "the running template was revoked");
-        return
-    }
-    let child_state = vol_read(h, name)
-    let Some(run) = view child_state.run else {
-        fail_request(mut h, d, BusyClass, "the child needs a serving head to deploy");
-        return
-    }
-    let Ready(_) = run.phase else {
-        fail_request(mut h, d, BusyClass, "the child needs a serving head to deploy");
-        return
-    }
     if let Error(why) = start_upgrade(mut h, name, d, row, line.published[i], mut out) {
         fail_request(mut h, d, class_of(why), refused_text(why))
     }
@@ -339,12 +326,169 @@ fn start_upgrade(mut h: Host, name: String, d: Bytes, row: RequestRow, goal: Hel
     let Ok(description) = runner.decode_description(goal.describe) else {
         return Error(Missing("the held template has no description"))
     }
-    let asks = prepare(mut h, name, d, row.attempt, goal.assembly, description.digest,
-        description.target, description.n_place, row.approved, None, None)?
+    let state = vol_read(h, name)
+    let control: Option[runner.StoreControl] = match view state.run {
+        Some(run) => {
+            if !due_template_held(h, name) {
+                return Error(Denied("the running template was revoked"))
+            }
+            if let Ready(_) = run.phase {} else {
+                return Error(Busy(run.gen))
+            }
+            None
+        },
+        None => {
+            if !is_none(state.control) || !is_none(state.class_install) {
+                return Error(Busy(0u64))
+            }
+            let Some(group) = group_row(h, name)? else {
+                return Error(Unknown)
+            }
+            if is_none(group.store_id) {
+                if !open_child_runnable(h, group)? {
+                    return Error(Denied("the child has no Store and its template was revoked"))
+                }
+                return Error(Busy(0u64))
+            }
+            if !is_none(group_seat(h, name)?) || !is_none(group.store_claim) {
+                return Error(Denied("Store control requires a Directory Store"))
+            }
+            Some(control_selection(group, None)?)
+        },
+    }
+    let asks = prepare_release(mut h, name, Some((clone(d), row.attempt)), goal.assembly,
+        description.digest, description.target, description.n_place, row.approved, None, None, None,
+        control)?
     for take ask in take asks {
         list.push(mut out, take ask)
     }
     Ok(())
+}
+
+fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
+    let Some((_, request)) = active_upgrade(h, name) else {
+        return false
+    }
+    let Some((class, recipe)) = upgrade_target(request) else {
+        return false
+    }
+    let Ok(Some(line)) = class_catalog_row(h, class) else {
+        return false
+    }
+    let OpenTemplate(allowed) = view line.template else {
+        return false
+    }
+    let Some(i) = held_template(line, recipe) else {
+        return false
+    }
+    is_none(line.ending) && line.published[i].assembly == assembly && template_allowed(
+        line.published[i], line.grants, allowed.package_roots)
+}
+
+fn control_selection(group: GroupRow, witness: Option[u64]) -> Result[runner.StoreControl,
+    Refused] {
+    let Some(id) = group.store_id else {
+        return Error(Missing("child StoreId"))
+    }
+    let Some(binding) = view group.open_binding else {
+        return Error(Missing("the child has no recorded release binding"))
+    }
+    Ok(runner.StoreControl(activation: group.activation, store_id: id, binding: clone(
+        binding.identity), allowance: group.class_root_limit, n_place: binding.n_place,
+        witness: witness))
+}
+
+// A bare launcher has lost both ends of a pending cut. Read its witness under the same
+// Directory lock, including when OLD is revoked. Neither application runs for this read.
+fn probe_control(mut h: Host, name: String, g: GroupRow, d: DeployRow, mut out: List[
+    launcher.Request]) -> Result[(), Refused] waits {
+    let selected = control_selection(g, Some(d.activation))?
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(name)), fn(mut tx, env) ->
+            Result[u64, Refused] {
+            let (_, gen) = remark(mut tx, env.0, env.1)?
+            Ok(gen)
+        })
+    }
+    let gen = decided(mut h, take made)?
+    let mut state = vol_read(h, name)
+    state.control = Some(gen)
+    state.retry_at = None
+    state.cause = None
+    vol_put(mut h, name, take state)
+    list.push(mut out, helper_launch(name, g, g.assembly, StoreControlMode(gen, take selected)))
+    h.probes += 1u64
+    Ok(())
+}
+
+fn control_witness(mut h: Host, name: String, g: GroupRow, gen: u64, reply: runner.HostReply,
+    d: DeployRow, mut out: List[launcher.Request]) waits {
+    let selection = launcher.Selection(activation: g.activation, assembly: clone(g.assembly))
+    match reply {
+        PlaceCurrent(at, raw) => {
+            if let Some(read) = read_place(raw) {
+                if at == d.activation && list.len(d.digest) == 32u64 && read.witness_present &&
+                    read.prepared == d.digest && matches_binding(d.binding, read) {
+                    report_recovery(mut h, name, gen, at, selection, raw, false)
+                }
+            }
+        },
+        PlaceOpened(ready) => {
+            if let Some(read) = read_place(ready.read) {
+                if ready.version == g.activation && !read.witness_present && list.len(
+                    read.prepared) == 0u64 && matches_binding(d.old_binding, read) {
+                    report_recovery(mut h, name, gen, ready.version, selection, ready.read, true)
+                }
+            }
+            list.push(mut out, Command(deploy_owner(name, g.incarnation, gen, true), abort_command(
+                d.attempt, d.retry_of)))
+        },
+        _ => (),
+    }
+}
+
+fn control_placed(mut h: Host, c: launcher.Child, gen: u64, g: GroupRow, reply: runner.HostReply,
+    now: Now, mut out: List[launcher.Request]) waits {
+    let name = view c.group.name
+    let state = vol_read(h, name)
+    if state.control != Some(gen) {
+        return
+    }
+    if let Some(preparing) = view state.prep {
+        if preparing.old != gen || !preparing.control {
+            return
+        }
+        let p: Prep = clone(preparing)
+        if let Describing = p.stage {
+            match reply {
+                PlaceOpened(ready) if ready.version == g.activation && g.store_id == Some((
+                    ready.store_hi, ready.store_lo)) => prep_description(mut h, name, g, take p,
+                    ready.describe, mut out),
+                PlaceRefused(why) => prep_fail(mut h, name, take p, why, false, mut out),
+                _ => prep_fail(mut h, name, take p, "Store control opened another release", true,
+                    mut out),
+            }
+        } else {
+            prep_placed(mut h, name, take p, reply, mut out)
+        }
+        return
+    }
+    if let Ok(Some(d)) = class_deploy_row(h, name) {
+        if let Undecided(_) = d.outcome {
+            if !is_none(d.cold_due) {
+                control_witness(mut h, name, g, gen, reply, d, mut out)
+            }
+            return
+        }
+    }
+    if let Some(cut) = view state.cut {
+        if cut.control && cut.old == gen && !cut.held {
+            if let PlaceRefused(why) = reply {
+                abort_cut(mut h, name, g, clone(cut), why, now, mut out)
+            }
+        }
+    }
 }
 
 fn select_upgrade(mut tx: store.Tx, t: Tables, name: String, mut g: GroupRow, request: Option[
@@ -367,10 +511,20 @@ fn select_upgrade(mut tx: store.Tx, t: Tables, name: String, mut g: GroupRow, re
         clone(previous)
     }
     let key = child_at(class, name)
-    if let Some(found) = st(store.fetch(tx, t.class_children, key))? {
-        let mut child = found
-        child.template = Some(clone(recipe))
-        st(store.put(mut tx, t.class_children, key, take child))?
+    let Some(found) = st(store.fetch(tx, t.class_children, key))? else {
+        return Error(Missing("class child"))
+    }
+    let mut child = found
+    child.template = Some(clone(recipe))
+    st(store.put(mut tx, t.class_children, key, take child))?
+    if new {
+        let Some(line) = st(store.fetch(tx, t.classes, class))? else {
+            return Error(Unknown)
+        }
+        let Some(i) = held_template(line, recipe) else {
+            return Error(Missing("held target"))
+        }
+        g.class_root_limit = line.published[i].root_limit
     }
     g.class_template = Some(take recipe)
     Ok(())

@@ -2733,7 +2733,9 @@ again and joins the same request or reads `Current`. The request records the pri
 `Hub(class)`. The template is admitted and assembled, so the request starts at Preparing
 and follows the deploy steps of any group (RUNNER-SPEC §14.3). For a cold child,
 `upgrade` starts the Store-control owner at the recorded StoreId and activation. This
-also applies when OLD's template has been revoked. The host uses OLD's recorded
+also applies when OLD's template has been revoked. A registered child with no recorded
+StoreId cannot open a Store-control owner. Before genesis its upgrade answers `Busy`
+while the class holds OLD and `Denied` after revocation. The host uses OLD's recorded
 Describe for preview. NEW's prepare child and the owner then run the ordinary
 prepare, import, and cutover sequence. Arrival and due-time wakes stay behind the
 owner. On install, the catalog selects NEW and writes both child template references

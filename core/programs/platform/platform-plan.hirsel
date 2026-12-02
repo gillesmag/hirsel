@@ -602,7 +602,7 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         recovery: None, store_id: None, store_claim: None, claim_attempt: list.new(),
         moved: list.new(), incarnation: incarnation, retiring: None, args: clone(spec.args),
         record: clone(spec.record), packages: clone(spec.packages), source: None, class: None,
-        class_template: None, class_root_limit: 0u64, class_binding: list.new())
+        class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None)
 }
 
 // A drop records its approval before retiring any child. The Hub's own deploy
@@ -710,7 +710,12 @@ fn put_deploy(mut tx: store.Tx, t: Tables, name: String, row: DeployRow, class: 
     let done: Option[operator.Phase] = match row.outcome {
         Installed => Some(InstalledPhase(row.activation, clone(row.assembly), report_of(row,
             MeasurementLost))),
-        Failed(why) => Some(FailedPhase(class, string.from(why), report_of(row, NotStarted))),
+        Failed(why) => {
+            if let Some(due) = row.cold_due {
+                let _ = mark_clean(mut tx, t, name, row.old, due)?
+            }
+            Some(FailedPhase(class, string.from(why), report_of(row, NotStarted)))
+        },
         _ => None,
     }
     if let Some(p) = done {

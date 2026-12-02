@@ -74,6 +74,25 @@ fn refused(mut h: Host, c: launcher.Child, why: launcher.Refusal, now: Now, mut 
     let Some(_) = current(h, c) else {
         return
     }
+    if let StoreControl(gen) = c.role {
+        let name = view c.group.name
+        let mut v = vol_read(h, name)
+        if v.control != Some(gen) {
+            return
+        }
+        v.control = None
+        vol_put(mut h, name, take v)
+        if let Some(take p) = prep_of(h, name) {
+            if p.control && p.old == gen {
+                prep_fail(mut h, name, take p, refusal_text(why), false, mut out)
+            }
+        } else if let Ok(Some(d)) = class_deploy_row(h, name) {
+            if let Undecided(_) = d.outcome {
+                unsuccessful(mut h, name, refusal_text(why), true, now, mut out)
+            }
+        }
+        return
+    }
     if let Install(gen) = c.role {
         cold_class_ended(mut h, c.group.name, gen, now)
         return

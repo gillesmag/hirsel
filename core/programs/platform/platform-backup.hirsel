@@ -8,9 +8,9 @@
 // `PlaceSnapshot(bytes)` as `SnapshotAnswer`. A cold group's snapshot is refused with
 // its store path, which `hirsel store snapshot DIR --release EXE` reads offline.
 fn empty_vol() -> Vol {
-    Vol(run: None, class_install: None, cut: None, count: 0u64, retry_at: None, failing: false,
-        failed_before_ready: None, last: string.new(), reprobe: false, cause: None, deposed: None,
-        prep: None, admit: None, backup: None)
+    Vol(control: None, run: None, class_install: None, cut: None, count: 0u64, retry_at: None,
+        failing: false, failed_before_ready: None, last: string.new(), reprobe: false, cause: None,
+        deposed: None, prep: None, admit: None, backup: None)
 }
 
 // The volatile state of one group, by value: read it, change it, put it back.
