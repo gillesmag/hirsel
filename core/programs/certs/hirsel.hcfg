@@ -3,7 +3,7 @@ pkg_v1.Package(
     version: "1.0.0",
     charge: ChargeV1,
     sources: [("certs.hirsel", "certs"), ("carrier.hirsel", "certs"), ("dns.hirsel", "certs"),
-        ("leaf.hirsel", "certs"), ("certs-rewrap.hirsel", "certs"),
+        ("psl.hirsel", "certs"), ("psl_data.hirsel", "certs"), ("leaf.hirsel", "certs"), ("certs-rewrap.hirsel", "certs"),
         ("certs-host.hirsel", "certs_host")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),

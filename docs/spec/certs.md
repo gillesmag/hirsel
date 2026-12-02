@@ -155,7 +155,7 @@ dropped and no answer is changed: a held order runs when its window opens.
 | budget | key | counts | default | the CA limit it stays under |
 |---|---|---|---|---|
 | `Orders` | the account | new orders without `replaces` | 150 in 3 hours | 300 new orders per account per 3 hours |
-| `Domain` | the name's last two labels | new orders without `replaces` | 25 in 7 days | 50 new certificates per registered domain per 7 days |
+| `Domain` | the registered domain | new orders without `replaces` | 25 in 7 days | 50 new certificates per registered domain per 7 days |
 | `NameSet` | the name | new orders without `replaces` | 2 in 7 days | 5 new certificates per exact set of identifiers per 7 days |
 | `Failures` | the name | failed validations, with or without `replaces` | 3 in 1 hour | 5 authorization failures per identifier per account per hour |
 
@@ -170,10 +170,12 @@ dropped and no answer is changed: a held order runs when its window opens.
   `NameSet`. An order sent without `replaces` after the CA rejected the field is counted.
 - `Failures` counts every failed validation. A failed validation is a fault of this
   deployment, and a loop of them is the bug this budget exists to stop.
-- The `Domain` key is the name's last two labels. Every name of one registered domain
-  shares those labels, so the key never splits a registered domain and the CA's limit
-  cannot be passed. It needs no public-suffix list. Under a two-label public suffix it
-  groups more names than the CA does, which only defers.
+- The `Domain` key uses the registrable domain from the pinned Public Suffix List,
+  including its ICANN and PRIVATE rules. For example, `api.example.co.uk` and
+  `www.example.co.uk` share a budget, and each tenant of `github.io` has its own.
+  The key uses lowercase DNS A-labels. A wildcard certificate shares the budget of
+  its base name, and a trailing root dot leaves the budget unchanged. When the
+  name is itself a public suffix, its own canonical name is the key.
 - A trailing-window count at half a token bucket's capacity never empties that bucket,
   so a deployment alone on its account and domain meets the CA's limit at any arrival
   order.

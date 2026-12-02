@@ -1395,6 +1395,33 @@ fn key_never_clear_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
     Ok(())
 }
 
+// Inputs and expected registrable domains from publicsuffix/list tests/test_psl.txt.
+// uk.com is in its PRIVATE section. ck and kobe.jp have wildcard and exception rules.
+fn check_registered(name: String, expected: Option[String]) {
+    if certs.registered(name) != expected {
+        fail(clone(name))
+    }
+}
+
+@test
+fn public_suffix_domains() -> Result[(), ()] {
+    check_registered("www.test.ac.jp", Some("test.ac.jp"))
+    check_registered("a.b.example.example", Some("example.example"))
+    check_registered("WwW.example.COM", Some("example.com"))
+    check_registered("b.example.uk.com", Some("example.uk.com"))
+    check_registered("a.b.test.ck", Some("b.test.ck"))
+    check_registered("test.ck", None)
+    check_registered("www.www.ck", Some("www.ck"))
+    check_registered("www.city.kobe.jp", Some("city.kobe.jp"))
+    check_registered("www.test.k12.ak.us", Some("test.k12.ak.us"))
+    check_registered("www.xn--85x722f.xn--55qx5d.cn", Some("xn--85x722f.xn--55qx5d.cn"))
+    check_registered("www.食狮.公司.cn", Some("食狮.公司.cn"))
+    check_registered("公司.cn", None)
+    check_registered("uk.com", None)
+    check_registered(".example.com", None)
+    Ok(())
+}
+
 // ---- A-L4: the renewal budget ----
 const WINDOW_MS: u64 = 1500u64
 

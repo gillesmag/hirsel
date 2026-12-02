@@ -991,33 +991,13 @@ fn count(mut tx: store.Tx, h: Tables, key: String, limit: Limit, now: u64) -> Re
     stored(store.put(mut tx, h.budget, key, live))
 }
 
-// The name's last two labels: every name of one registered domain shares them.
-fn registered(name: String) -> String {
-    let raw = string.as_bytes(name)
-    let n = list.len(raw)
-    let mut from = 0u64
-    let mut dots = 0u64
-    let mut i = n
-    while i > 0u64 {
-        i -= 1u64
-        if raw[i] == 46u8 {
-            dots += 1u64
-            if dots == 2u64 {
-                from = i + 1u64
-                break
-            }
-        }
-    }
-    string.from(string.slice(name, from, n))
-}
-
 // The budget an order without `replaces` must pass before it starts.
 fn order_budget(tx: store.Tx, h: Tables, name: String, config: Config, now: u64) -> Result[Option[
     Deferred], Fault] {
     if let Some(until) = closed(tx, h, joined("orders/", config.directory), config.orders, now)? {
         return Ok(Some(Deferred(by: Orders, until_ms: until)))
     }
-    if let Some(until) = closed(tx, h, joined("domain/", registered(name)), config.domain, now)? {
+    if let Some(until) = closed(tx, h, domain_bucket(name), config.domain, now)? {
         return Ok(Some(Deferred(by: Domain, until_ms: until)))
     }
     if let Some(until) = closed(tx, h, joined("name/", name), config.name_set, now)? {
@@ -1029,7 +1009,7 @@ fn order_budget(tx: store.Tx, h: Tables, name: String, config: Config, now: u64)
 fn count_order(mut tx: store.Tx, h: Tables, name: String, config: Config, now: u64) -> Result[(),
     Fault] {
     count(mut tx, h, joined("orders/", config.directory), config.orders, now)?
-    count(mut tx, h, joined("domain/", registered(name)), config.domain, now)?
+    count(mut tx, h, domain_bucket(name), config.domain, now)?
     count(mut tx, h, joined("name/", name), config.name_set, now)
 }
 
