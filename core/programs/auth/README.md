@@ -85,18 +85,25 @@ verification: `exchange_oidc` sends the same token request and reads the same re
 2. On the redirect, `auth.claim_oauth2(mut tx, t, state, browser) -> Result[Claim, Error]`
    deletes the row. A second claim of the same state, a foreign browser or an expired state is
    `Rejected`. The state is spent before the code is disclosed.
-3. Outside the transaction, `auth.exchange_oauth2(take claim, code, client_secret, n, tasks,
-   clock, take trust, deadline_ns) -> Result[Grant, OAuth2Error]` POSTs `grant_type`,
+3. Create one `auth.exchanger(n, tasks, clock, take trust)` for the caller. Outside the
+   transaction, `auth.exchange_oauth2(exchanger, take claim, code, client_secret, deadline_ns)
+   -> Result[Grant, OAuth2Error]` POSTs `grant_type`,
    `client_id`, `redirect_uri`, `code`, `code_verifier` and, for a confidential client,
    `client_secret` (RFC 6749 §2.3.1 body form). The code, verifier and secret travel only as
    sealed segments to the token endpoint's TLS name, and the pool follows no redirect.
-4. `auth.refresh_oauth2(client, refresh_token: Secret, client_secret, n, tasks, clock,
-   take trust, deadline_ns) -> Result[Grant, OAuth2Error]` (RFC 6749 §6) sends
+4. `auth.refresh_oauth2(exchanger, client, refresh_token: Secret, client_secret, deadline_ns)
+   -> Result[Grant, OAuth2Error]` (RFC 6749 §6) sends
    `grant_type=refresh_token`, with the refresh token as a sealed segment.
 
 `client_secret` is an `Option[Secret]` whose uses allow `tls_send` to the token endpoint's
 name, from the same per-Place grant as the rest of the client configuration. It is never
-written to a table or a log; `None` is a public client.
+written to a table or a log. Pass `None` for a public client. OIDC confidential clients
+use `client_secret_post` (OpenID Connect Core §9) with the same sealed field.
+
+Parse trusted JWKS with `auth.parse_provider_jwks` before installing it with
+`auth.cache_provider`. Load it from a snapshot with `auth.load_provider_jwks` before
+opening the transaction for `auth.finish_oidc`. The latter checks that the installed
+JWKS still matches the parsed set and consumes the ceremony only after verification.
 
 A `Grant` holds `access_token: Secret`, `token_type`, `expires_at_ms: Option[u64]` (receipt
 time plus `expires_in`), `refresh_token: Option[Secret]` and `scope` (the requested scope when

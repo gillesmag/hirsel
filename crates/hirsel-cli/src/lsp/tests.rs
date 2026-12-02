@@ -252,7 +252,7 @@ fn body_edits_reuse_workspace_resolution() {
     write(&app, base);
     cli(&driver, &root, &root, &["lock"], 0);
 
-    let mut session = EditorSession::default();
+    let mut session = EditorSession::new(hirsel_compiler_id::IDENTITY);
     let mut resolutions = 0;
     let mut opened_resolutions = 0;
     for (generation, body) in [

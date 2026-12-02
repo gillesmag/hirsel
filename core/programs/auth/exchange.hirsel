@@ -203,12 +203,29 @@ fn token_form(endpoint: String, grant_type: Bytes, client_id: String) -> Result[
     Ok(take f)
 }
 
+/// Owns the token endpoint pool. Keep one exchanger for the caller's Net and
+/// TLS trust, and reuse it across OIDC, OAuth 2.0 and refresh requests.
+pub opaque type Exchanger {
+    pool: std.http_client.Pool,
+    clock: Clock
+}
+
+pub fn exchanger(n: Net, tasks: Tasks, clock: Clock, take trust: Trust) -> Result[Exchanger,
+    Error] {
+    let mut limits = std.http_client.limits(std.jwt.MAX_TOKEN * 2)
+    limits.redirects = Return
+    limits.conns_max = 1
+    limits.waiters_max = 1
+    let pool = std.http_client.pool(n, clock, tasks, take trust, limits) ?=> |_| Unavailable
+    Ok(Exchanger(pool: take pool, clock))
+}
+
 /// POSTs one token request. The pool never follows redirects. A 400 or 401
 /// with a §5.2 body is the provider's typed error. With `access`, the reply's
 /// access token is sealed to it and its refresh token to the endpoint's name;
 /// without it both are skipped.
-fn token_call(endpoint: String, take form: Form, take access: Option[String], n: Net, tasks: Tasks,
-    clock: Clock, take trust: Trust, deadline_ns: u64) -> Result[Reply, OAuth2Error] waits {
+fn token_call(x: Exchanger, endpoint: String, take form: Form, take access: Option[String],
+    deadline_ns: u64) -> Result[Reply, OAuth2Error] waits {
     let Form(open: take open, segments: take segments, uses: take refresh, ..) = take form
     let sealing = match take access {
         Some(take a) => Some(Sealing(access: take a, refresh: take refresh)),
@@ -225,13 +242,8 @@ fn token_call(endpoint: String, take form: Form, take access: Option[String], n:
         b"application/json")))
     let request = std.http_client.Fetch(method: "POST", url: clone(endpoint), headers: take headers,
         body: take body_segments)
-    let mut limits = std.http_client.limits(std.jwt.MAX_TOKEN * 2)
-    limits.redirects = Return
-    limits.conns_max = 1
-    limits.waiters_max = 1
-    let pool = std.http_client.pool(n, clock, tasks, take trust, limits) ?=> |_| Local(Unavailable)
     let mut body: Bytes = list.new()
-    let head = std.http_client.fetch_all(std.http_client.handle(pool), mut body, request,
+    let head = std.http_client.fetch_all(std.http_client.handle(x.pool), mut body, request,
         deadline_ns) ?=> |_| Local(Unavailable)
     let status = std.http_client.status(head)
     if status >= 500 {
@@ -256,10 +268,9 @@ fn token_call(endpoint: String, take form: Form, take access: Option[String], n:
 
 /// RFC 6749 §4.1.3 with the RFC 7636 verifier. The code and verifier travel
 /// only as sealed segments.
-fn code_grant(endpoint: String, client_id: String, redirect_uri: String, code_text: String,
-    verifier: String, client_secret: Option[Secret], take access: Option[String], n: Net,
-    tasks: Tasks, clock: Clock, take trust: Trust, deadline_ns: u64) -> Result[Reply,
-    OAuth2Error] waits {
+fn code_grant(x: Exchanger, endpoint: String, client_id: String, redirect_uri: String,
+    code_text: String, verifier: String, client_secret: Option[Secret], take access: Option[String],
+    deadline_ns: u64) -> Result[Reply, OAuth2Error] waits {
     if code_text == "" {
         return Error(Local(Rejected))
     }
@@ -268,15 +279,16 @@ fn code_grant(endpoint: String, client_id: String, redirect_uri: String, code_te
     form_secret(mut f, b"code", code_text) ?=> |e| Local(e)
     form_secret(mut f, b"code_verifier", verifier) ?=> |e| Local(e)
     form_client(mut f, client_secret) ?=> |e| Local(e)
-    token_call(endpoint, take f, take access, n, tasks, clock, take trust, deadline_ns)
+    token_call(x, endpoint, take f, take access, deadline_ns)
 }
 
 /// Reads the issuing Store before disclosing the code. `finish_oidc` consumes
-/// the state once the ID token verifies.
-pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, state: String,
-    browser: String, code_text: String, n: Net, tasks: Tasks, clock: Clock, take trust: Trust,
+/// the state once the ID token verifies. For confidential clients this uses
+/// OpenID Connect Core §9's client_secret_post authentication.
+pub fn exchange_oidc(x: Exchanger, reader: store.Reader, snap: store.Snapshot, t: Tables,
+    state: String, browser: String, code_text: String, client_secret: Option[Secret],
     deadline_ns: u64) -> Result[String, Error] waits {
-    let now = host.wall_ms(clock)
+    let now = host.wall_ms(x.clock)
     let found = store.get(reader, snap, t.ceremonies, state) ?=> |_| Unavailable
     let row = bound_ceremony(found, store.snapshot_identity(snap), now, browser)?
     let Oidc(issuer, client) = view row.purpose else {
@@ -289,10 +301,9 @@ pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, stat
     if now >= p.good_until_ms || client != p.config.client_id {
         return Error(Rejected)
     }
-    let none: Option[Secret] = None
     let unsealed: Option[String] = None
-    let reply = code_grant(p.config.token_endpoint, client, p.config.redirect_uri, code_text,
-        browser, none, take unsealed, n, tasks, clock, take trust, deadline_ns) ?=> |e| match e {
+    let reply = code_grant(x, p.config.token_endpoint, client, p.config.redirect_uri, code_text,
+        browser, client_secret, take unsealed, deadline_ns) ?=> |e| match e {
         Local(inner) => inner,
         Provider(_) => Rejected,
     }

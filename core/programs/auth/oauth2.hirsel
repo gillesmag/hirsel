@@ -183,31 +183,28 @@ fn grant_of(take reply: Reply, scope: String, take previous: Option[Secret], now
 }
 
 /// RFC 6749 §4.1.3. `client_secret` is None for a public client.
-pub fn exchange_oauth2(take claim: Claim, code_text: String, client_secret: Option[Secret], n: Net,
-    tasks: Tasks, clock: Clock, take trust: Trust, deadline_ns: u64) -> Result[Grant,
-    OAuth2Error] waits {
+pub fn exchange_oauth2(x: Exchanger, take claim: Claim, code_text: String, client_secret: Option[
+    Secret], deadline_ns: u64) -> Result[Grant, OAuth2Error] waits {
     let Claim(client: take client, verifier: take verifier) = take claim
     let access = access_uses(client) ?=> |e| Local(e)
-    let reply = code_grant(client.token_endpoint, client.client_id, client.redirect_uri, code_text,
-        verifier, client_secret, Some(take access), n, tasks, clock, take trust, deadline_ns)?
+    let reply = code_grant(x, client.token_endpoint, client.client_id, client.redirect_uri,
+        code_text, verifier, client_secret, Some(take access), deadline_ns)?
     let none: Option[Secret] = None
-    grant_of(take reply, scope_text(client.scopes), take none, host.wall_ms(clock))
+    grant_of(take reply, scope_text(client.scopes), take none, host.wall_ms(x.clock))
 }
 
 /// RFC 6749 §6. `refresh_token` must allow `tls_send` to the token endpoint's
 /// name, and travels only as a sealed segment. The returned Grant holds the
 /// provider's rotated refresh token, or a share of `refresh_token` when the
 /// provider kept it.
-pub fn refresh_oauth2(client: Client, refresh_token: Secret, client_secret: Option[Secret], n: Net,
-    tasks: Tasks, clock: Clock, take trust: Trust, deadline_ns: u64) -> Result[Grant,
-    OAuth2Error] waits {
+pub fn refresh_oauth2(x: Exchanger, client: Client, refresh_token: Secret, client_secret: Option[
+    Secret], deadline_ns: u64) -> Result[Grant, OAuth2Error] waits {
     let access = access_uses(client) ?=> |e| Local(e)
     let mut f = token_form(client.token_endpoint, b"refresh_token", client.client_id) ?=> |e| Local(
         e)
     form_sealed(mut f, b"refresh_token", refresh_token) ?=> |e| Local(e)
     form_client(mut f, client_secret) ?=> |e| Local(e)
-    let reply = token_call(client.token_endpoint, take f, Some(take access), n, tasks, clock,
-        take trust, deadline_ns)?
+    let reply = token_call(x, client.token_endpoint, take f, Some(take access), deadline_ns)?
     grant_of(take reply, scope_text(client.scopes), Some(secret.share(refresh_token)), host.wall_ms(
-        clock))
+        x.clock))
 }

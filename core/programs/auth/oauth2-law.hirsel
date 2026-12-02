@@ -71,11 +71,13 @@ fn holds(s: Secret, name: String, server_final: String, tasks: Tasks) -> bool wa
     verified
 }
 
-fn http_reply(status: String, json: String) -> String {
+fn http_reply(status: String, json: String, keep_alive: bool) -> String {
     let mut reply = string.from("HTTP/1.1 ")
     string.push(mut reply, status)
-    string.push(mut reply,
-        "\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ")
+    if !keep_alive {
+        string.push(mut reply, "\r\nConnection: close")
+    }
+    string.push(mut reply, "\r\nContent-Type: application/json\r\nContent-Length: ")
     std.string.push_uint(mut reply, string.byte_len(json), 10, 0, '0')
     string.push(mut reply, "\r\n\r\n")
     string.push(mut reply, json)
@@ -162,7 +164,8 @@ fn oauth2_code_exchange_pkce(r: Random, tasks: Tasks) -> Result[(), store.Error]
     }
     let claim = result.unwrap(claimed(mut b)?)
     let reply = http_reply("200 OK",
-        "{\"access_token\":\"gho_A\",\"token_type\":\"bearer\",\"expires_in\":3600,\"refresh_token\":\"r1\",\"scope\":\"repo\"}")
+        "{\"access_token\":\"gho_A\",\"token_type\":\"bearer\",\"expires_in\":3600,\"refresh_token\":\"r1\",\"scope\":\"repo\"}",
+        false)
     let mut expect: List[String] = list.new()
     list.push(mut expect, string.from(
         "grant_type=authorization_code&client_id=app&redirect_uri=https%3A%2F%2Fclient.test%2Fcb&code="))
@@ -170,9 +173,10 @@ fn oauth2_code_exchange_pkce(r: Random, tasks: Tasks) -> Result[(), store.Error]
     list.push(mut expect, string.from("&client_secret="))
     let (n, port) = provide.net(bytes 65536)
     let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply,
-        expect: take expect, secrets: 3), token_peer)
-    let grant = result.unwrap(auth.exchange_oauth2(take claim, "code", Some(app_secret()), n, tasks,
-        c, System, 1000000000))
+        expect: take expect, secrets: 3, requests: 1), token_peer)
+    let x = result.unwrap(auth.exchanger(n, tasks, c, System))
+    let grant = result.unwrap(auth.exchange_oauth2(x, take claim, "code", Some(app_secret()),
+        1000000000))
     let Some(_) = result.unwrap(task.join(take remote)) else {
         fail("token request form")
     }
@@ -213,13 +217,14 @@ fn oauth2_invalid_grant_is_typed(r: Random, tasks: Tasks) -> Result[(), store.Er
     let mut b = begun(c, r, r)?
     let claim = result.unwrap(claimed(mut b)?)
     let reply = http_reply("400 Bad Request",
-        "{\"error\":\"invalid_grant\",\"error_description\":\"code expired\"}")
+        "{\"error\":\"invalid_grant\",\"error_description\":\"code expired\"}", false)
     let (n, port) = provide.net(bytes 65536)
     let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply,
-        expect: list.new(), secrets: 2), token_peer)
+        expect: list.new(), secrets: 2, requests: 1), token_peer)
     let none: Option[Secret] = None
-    let Error(Provider(InvalidGrant)) = auth.exchange_oauth2(take claim, "code", none, n, tasks, c,
-        System, 1000000000) else {
+    let x = result.unwrap(auth.exchanger(n, tasks, c, System))
+    let Error(Provider(InvalidGrant)) = auth.exchange_oauth2(x, take claim, "code", none,
+        1000000000) else {
         fail("invalid_grant")
     }
     let _ = task.join(take remote)
@@ -232,22 +237,16 @@ fn oauth2_refresh_rotates(tasks: Tasks) -> Result[(), store.Error] waits {
     let r1 = result.unwrap(secret.seal(clone(b"r1"), "tls_send(issuer.test)"))
     let (c, take hand) = provide.clock(0, 1000000)
     let reply = http_reply("200 OK",
-        "{\"access_token\":\"a2\",\"token_type\":\"Bearer\",\"refresh_token\":\"r2\"}")
+        "{\"access_token\":\"a2\",\"token_type\":\"Bearer\",\"refresh_token\":\"r2\"}", true)
     let mut expect: List[String] = list.new()
     list.push(mut expect, string.from("grant_type=refresh_token&client_id=app&refresh_token="))
     list.push(mut expect, string.from("&client_secret="))
     let (n, port) = provide.net(bytes 65536)
     let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply,
-        expect: take expect, secrets: 2), token_peer)
-    let grant = result.unwrap(auth.refresh_oauth2(app_client(), r1, Some(app_secret()), n, tasks, c,
-        System, 1000000000))
-    // Two sealed slots, the refresh token's first: it went as a Sealed segment.
-    let Some(sent) = result.unwrap(task.join(take remote)) else {
-        fail("refresh form")
-    }
-    if !holds(sent[0], "issuer.test", V_R1, tasks) {
-        fail("sent refresh token")
-    }
+        expect: take expect, secrets: 2, requests: 2), token_peer)
+    let x = result.unwrap(auth.exchanger(n, tasks, c, System))
+    let grant = result.unwrap(auth.refresh_oauth2(x, app_client(), r1, Some(app_secret()),
+        1000000000))
     if grant.expires_at_ms != None || grant.scope != "repo read:user" {
         fail("rotated refresh")
     }
@@ -259,6 +258,15 @@ fn oauth2_refresh_rotates(tasks: Tasks) -> Result[(), store.Error] waits {
     }
     if !holds(rotated, "issuer.test", V_R2, tasks) {
         fail("rotated refresh token")
+    }
+    let repeat = result.unwrap(auth.refresh_oauth2(x, app_client(), rotated, Some(app_secret()),
+        1000000000))
+    let Some(sent) = result.unwrap(task.join(take remote)) else {
+        fail("refresh form")
+    }
+    if !holds(sent[0], "issuer.test", V_R1, tasks) || !holds(sent[2], "issuer.test", V_R2, tasks) ||
+        !holds(repeat.access_token, "api.test", V_A2, tasks) {
+        fail("refresh over the reused connection")
     }
     let _ = take hand
     Ok(())

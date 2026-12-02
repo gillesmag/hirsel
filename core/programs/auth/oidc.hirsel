@@ -29,19 +29,39 @@ fn https(value: String) -> bool {
         uri.fragment == None
 }
 
+/// Parsed keys and the source document they came from. Callers parse or load
+/// these before opening the Store transaction that installs or uses them.
+pub opaque type ProviderJwks: shareable + send {
+    document: String,
+    keys: std.jwt.PublicKeys
+}
+
+pub fn parse_provider_jwks(document: String) -> Result[ProviderJwks, Error] {
+    let keys = std.jwt.jwks_public(document) ?=> |_| Rejected
+    if std.jwt.public_len(keys) == 0 {
+        return Error(Rejected)
+    }
+    Ok(ProviderJwks(document: clone(document), keys: take keys))
+}
+
+pub fn load_provider_jwks(reader: store.Reader, snap: store.Snapshot, t: Tables, issuer: String) ->
+    Result[ProviderJwks, Error] waits {
+    let row = store.get(reader, snap, t.providers, issuer) ?=> |_| Unavailable
+    let Some(p) = view row else {
+        return Error(Rejected)
+    }
+    parse_provider_jwks(p.jwks)
+}
+
 /// Install only from a trusted issuer configuration and its granted JWKS refresh.
-pub fn cache_provider(mut tx: store.Tx, t: Tables, p: Provider, jwks: String, good_until_ms: u64) ->
-    Result[(), Error] {
+pub fn cache_provider(mut tx: store.Tx, t: Tables, p: Provider, jwks: ProviderJwks,
+    good_until_ms: u64) -> Result[(), Error] {
     let now = store.info(mut tx).at
     if !https(p.issuer) || !https(p.token_endpoint) || !https(p.redirect_uri) || p.client_id ==
         "" || good_until_ms <= now || good_until_ms - now > 86400000 {
         return Error(Rejected)
     }
-    let keys = std.jwt.jwks_public(jwks) ?=> |_| Rejected
-    if std.jwt.public_len(keys) == 0 {
-        return Error(Rejected)
-    }
-    let row = ProviderKeys(config: clone(p), jwks: clone(jwks), good_until_ms: good_until_ms)
+    let row = ProviderKeys(config: clone(p), jwks: clone(jwks.document), good_until_ms)
     store.put(mut tx, t.providers, p.issuer, row) ?=> |_| Unavailable
     Ok(())
 }
@@ -85,9 +105,8 @@ fn extras(s: String, mut c: std.json.Cursor) -> Result[Extra, std.json.Error] {
     })
 }
 
-fn verify_id(p: Provider, jwks: String, nonce: String, id_token: String, now_ms: u64) -> Result[
-    Identity, Error] {
-    let keys = std.jwt.jwks_public(jwks) ?=> |_| Unavailable
+fn verify_id(p: Provider, keys: std.jwt.PublicKeys, nonce: String, id_token: String, now_ms: u64) ->
+    Result[Identity, Error] {
     let mut other: List[std.jwt.Alg] = list.new()
     list.push(mut other, Es256)
     list.push(mut other, EdDsa)
@@ -109,9 +128,8 @@ fn verify_id(p: Provider, jwks: String, nonce: String, id_token: String, now_ms:
     Ok(Identity(issuer: clone(p.issuer), subject: clone(sub)))
 }
 
-pub fn finish_oidc_via(mut tx: store.Tx, t: Tables, state: String, browser: String,
-    id_token: String, verify_token: fn(Provider, String, String, String, u64) -> Result[Identity,
-    Error]) -> Result[Identity, Error] {
+pub fn finish_oidc(mut tx: store.Tx, t: Tables, state: String, browser: String, id_token: String,
+    jwks: ProviderJwks) -> Result[Identity, Error] {
     let row = pending(mut tx, t, state, browser)?
     let Oidc(issuer, client_id) = view row.purpose else {
         return Error(Rejected)
@@ -121,15 +139,10 @@ pub fn finish_oidc_via(mut tx: store.Tx, t: Tables, state: String, browser: Stri
         return Error(Rejected)
     }
     let now = store.info(mut tx).at
-    if p.good_until_ms <= now || p.config.client_id != client_id {
+    if p.good_until_ms <= now || p.config.client_id != client_id || p.jwks != jwks.document {
         return Error(Unavailable)
     }
-    let identity = verify_token(p.config, p.jwks, row.nonce, id_token, now)?
+    let identity = verify_id(p.config, jwks.keys, row.nonce, id_token, now)?
     consume(mut tx, t, state)?
     Ok(take identity)
-}
-
-pub fn finish_oidc(mut tx: store.Tx, t: Tables, state: String, browser: String, id_token: String) ->
-    Result[Identity, Error] {
-    finish_oidc_via(mut tx, t, state, browser, id_token, verify_id)
 }
