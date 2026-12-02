@@ -511,7 +511,7 @@ fn repos_class() -> operator.ClassLine {
     list.push(mut grants, "Clock")
     list.push(mut grants, "Tasks")
     operator.ClassLine(param: "repos", template: FixedTemplate(bytes_of(32u64, 13u8)),
-        grants: take grants, children: 5000u64, memory: Some(67108864u64))
+        grants: take grants, children: 5000u64, memory: Some(67108864u64), retire: KeepDisposal)
 }
 
 // Sends a Register of `spec` under request `d` on a new connection. Gives the connection.
@@ -862,7 +862,7 @@ fn open_class(templates: u32) -> operator.ClassLine {
     list.push(mut roots, bytes_of(32u64, 14u8))
     operator.ClassLine(param: "repos", template: OpenTemplate(operator.OpenLine(
         package_roots: take roots, templates: templates)), grants: take grants, children: 50000u64,
-        memory: Some(67108864u64))
+        memory: Some(67108864u64), retire: KeepDisposal)
 }
 
 // Group `name`, serving, with the approved `open_class(2000)` line recorded as its class row.

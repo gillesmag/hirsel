@@ -580,3 +580,59 @@ fn harness_run_reads_default_seed(seed: places.Seed) -> Result[(), ()] {
     expect(places.seed_key(seed) == b"", "default application key is not empty")
     Ok(())
 }
+
+@test
+fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut line = repos_class()
+    line.retire = DeleteDisposal
+    let mut lines: List[operator.ClassLine] = list.new()
+    list.push(mut lines, clone(line))
+    let d = request_id(61u64)
+    let mut spec = hub_with_class("hub", take lines)
+    spec.store = "/disk/hub"
+    let _ = propose(mut r, d, take spec)
+    let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
+        fail("the operator was not asked to approve the class")
+    }
+    expect(list.len(shown.grants.added) == 1u64 && string.ends_with(shown.grants.added[0u64],
+        "retire: Delete"), "the class approval did not show Delete")
+    let _ = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
+    let Some((a, Publication(template))) = last_admit(r) else {
+        fail("the host refused the approved Delete class")
+    }
+    template_grants(mut r, a, template, clone(line.grants))
+    template_built(mut r, a, image())
+    let Ok(PlaceCreated(old)) = ensure_of(mut r, "key", "old") else {
+        fail("the approved class did not create its child")
+    }
+    let before = must(subject_of(r.h, old), "first child")
+    let serving = start_child(mut r, old)
+    let scope: List[String] = list.new()
+    expect(replied(place_served(mut r, remove_request("key", scope)), 0u8),
+        "the class could not remove its child")
+    expect(owed(r) == "" && deleting(r) == "", "the live child's Store was erased before drain")
+    finish(mut r, serving, Code(0i32), None)
+    expect(owed(r) == old && deleting(r) == "\(old)=/disk/hub/\(old)",
+        "the drained child's Store was not handed to the Disk eraser")
+    let mut again = restart(take r, 4u64)
+    expect(deleting(again) == "\(old)=/disk/hub/\(old)", "restart lost the child's owed deletion")
+    let mut done: List[launcher.Event] = list.new()
+    list.push(mut done, StoreDeleted(string.from(old)))
+    feed(mut again, take done)
+    expect(owed(again) == "" && replied(place_served(mut again, ensure_request("key", "new",
+        scope)), 3u8), "the erased child lost its permanent tombstone")
+    let closing = must(class_end(mut again.h, repos()), "end the old class")
+    pump(mut again, take closing)
+    let _ = must(class_approve(mut again.h, repos(), approved_line(line, "/disk/hub")),
+        "re-create the class")
+    let Ok(PlaceCreated(fresh)) = ensure_of(mut again, "key", "new") else {
+        fail("the re-created class could not ensure the key")
+    }
+    let Some(child) = must(group_row(again.h, fresh), "new child") else {
+        fail("the new child has no group")
+    }
+    expect(fresh != old && child.incarnation > before.generation && child.store ==
+        "/disk/hub/\(fresh)", "the re-created class reused the removed child's identity or Store")
+    Ok(())
+}

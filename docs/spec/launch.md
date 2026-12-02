@@ -2258,8 +2258,7 @@ allow list, its preview line, its hold on change and the refusal of a change bet
 and `Open`). Of "Open classes", the program side is also built: `places.publish`, `on` and
 `upgrade` and their types over the `places` stream, with the host and the harness answering
 them as for a fixed class, and `tenants@1`'s part (TEN-2's template on each directory row and
-TEN-8's rollout). Not built: `retire: Delete` in a class line, and every host part of
-"Open classes".*
+TEN-8's rollout). The host part of "Open classes" remains unbuilt.*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a
@@ -2310,8 +2309,9 @@ grant set beneath it:
 - **No nesting.** A template that itself declares a `Places` parameter is refused at
   class approval, as `Error(Invalid)` naming the parameter.
 - **`retire`.** With `Keep`, a removed child's store stays where it is, detached from
-  every group, until the operator clears it. `Delete` is held pending Sam's F1 ruling,
-  and until then a class line that names it is refused.
+  every group, until the operator clears it. With `Delete`, the host drains the child
+  and frees its Store bytes. The operator approves this choice per class. A Hub may
+  pass on create-only authority with `places.ensure_only`.
 
 The operator still approves every grant that any process ever holds, before it is held.
 The unit of approval is a class of identical Places in place of each one.
@@ -2397,8 +2397,8 @@ tenant on again uses a new key.
 one row, and no operation removes that row. `remove` releases the child's charges, so
 neither the class bound nor the tenant quota limits the count of tombstones. A class that
 churns therefore grows the catalog by one row per removal, for ever: a class that removes
-10,000 children a day adds 10,000 rows a day. This cost stands until F1 (`retire: Delete`)
-is ruled.
+10,000 children a day adds 10,000 rows a day. The tombstone stays permanent under both
+`Keep` and `Delete`.
 
 `list(p, after, limit)` answers up to `limit` children of the class in ascending
 `PlaceKey` order, starting after `after`. It names registered children only, never a
@@ -2448,7 +2448,10 @@ ordinary group of its executor.
 2. The host drains a live child through `Retire(group, incarnation)`
    (RUNNER-SPEC §14.5).
 3. The store's disposition is the class line's `retire`. With `Keep` the store stays,
-   detached from every group, and its pending triggers never run.
+   detached from every group, and its pending triggers never run. With `Delete`, the
+   host records the owed Disk deletion in the transaction that removes the group rows
+   and retries until the Store is empty (RUNNER-SPEC §14.5). For a Fleet seat, only a
+   signed controller removal and its fenced head claim authorize erasure (FLT-10).
 4. The row is removed. The name generation stays as the tombstone.
 
 `remove` answers `Ok(())` after step 1. A host restart that finds the retiring mark goes

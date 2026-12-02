@@ -1,6 +1,8 @@
 //! Host configuration projected from the toolchain-owned data schemas.
 use super::{Error, finite::Failure};
-use crate::operator::{ClassLine, ClassTemplate, Forward, Front, OpenLine, Record, Registration};
+use crate::operator::{
+    ClassLine, ClassTemplate, Disposal, Forward, Front, OpenLine, Record, Registration,
+};
 use hirsel_config_schema::{
     Config,
     host_v1::{self as h, Grant as G, NetRule as N},
@@ -209,18 +211,16 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
             if classes.iter().any(|c| c.param == param) {
                 return Err(format!("two Place classes bind parameter `{param}`").into());
             }
-            if retire == h::Retire::Delete {
-                return Err(format!(
-                    "Place class `{param}`: retire: Delete is held pending a ruling; a class line that names it is refused"
-                )
-                .into());
-            }
             classes.push(ClassLine {
                 param,
                 template,
                 grants: lines(grants),
                 children,
                 memory,
+                retire: match retire {
+                    h::Retire::Keep => Disposal::Keep,
+                    h::Retire::Delete => Disposal::Delete,
+                },
             });
         }
         Ok((

@@ -5,6 +5,13 @@ use crate::operator::{
 };
 use hirsel_core_ids::hex;
 
+pub(super) fn disposal_name(disposal: Disposal) -> &'static str {
+    match disposal {
+        Disposal::Keep => "keep",
+        Disposal::Delete => "delete",
+    }
+}
+
 /// The decision a held request awaits, as `hirsel op decide` and State print it.
 pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
     let stage = match decision.stage {
@@ -16,8 +23,7 @@ pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
     };
     // What an approved retirement does with the group's store.
     let store = match decision.stage {
-        DecisionStage::Retirement(Disposal::Keep) => Some("keep"),
-        DecisionStage::Retirement(Disposal::Delete) => Some("delete"),
+        DecisionStage::Retirement(disposal) => Some(disposal_name(disposal)),
         _ => None,
     };
     let migration = decision.migration.as_ref().map(migration_json);

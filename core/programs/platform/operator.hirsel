@@ -48,14 +48,14 @@ pub type Front: codec + send {
 
 // One Place class of a Hub's group document (launch.md "Place classes"): the Hub's `Places`
 // entry parameter it binds, its template, the child's grant lines in full (the grant diff's
-// line form), the child bound and each child's release memory allowance. A removed child's
-// store is kept: `retire: Delete` is held and never reaches the wire.
+// line form), the child bound, the release memory allowance and the disposition at removal.
 pub type ClassLine: codec + send {
     param: String,
     template: ClassTemplate,
     grants: List[String],
     children: u64,
-    memory: Option[u64]
+    memory: Option[u64],
+    retire: Disposal
 }
 
 // A fixed class names its template recipe's 32-byte hash. An open class names none: the Hub

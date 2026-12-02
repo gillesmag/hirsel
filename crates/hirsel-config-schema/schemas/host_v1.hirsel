@@ -144,7 +144,7 @@ pub type PlaceClass = Class(param: String, template: String, grants: List[Grant]
     memory_bytes: Option[u64], retire: Retire) | Open(param: String, package_roots: List[String],
     grants: List[Grant], children: u64, templates: u32, memory_bytes: Option[u64], retire: Retire)
 
-/// What `remove` does with a child's store. Delete is held pending a ruling and refuses the document.
+/// What the approved class does with a removed child's store after it drains.
 pub type Retire = Keep | Delete
 
 pub type Front = Http(List[String]) | Stream(List[String]) | Turn(List[String], u32)

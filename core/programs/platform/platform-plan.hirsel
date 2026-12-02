@@ -194,7 +194,11 @@ fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: O
         Some(m) => "\(m:d)",
         None => string.from("none"),
     }
-    let tail = "    store: \(prefix)/<PlaceKey>/      memory: \(memory)      retire: Keep"
+    let retire = match c.retire {
+        KeepDisposal => "Keep",
+        DeleteDisposal => "Delete",
+    }
+    let tail = "    store: \(prefix)/<PlaceKey>/      memory: \(memory)      retire: \(retire)"
     match c.template {
         FixedTemplate(r) => {
             let mut template = string.new()
@@ -292,7 +296,8 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
 // store, and `class_refusal` bounded `children` before anything was reserved.
 fn approved_line(c: operator.ClassLine, prefix: String) -> ClassLine {
     ClassLine(template: clone(c.template), grants: clone(c.grants), children: int.narrow(
-        c.children), memory: c.memory, retire: Keep, prefix: string.from(prefix))
+        c.children), memory: c.memory, retire: disposition_of(c.retire), prefix: string.from(
+        prefix))
 }
 
 // The approved class lines of Hub `hub` whose store is `prefix`, each with a secret drawn
