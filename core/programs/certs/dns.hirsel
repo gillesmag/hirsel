@@ -30,6 +30,8 @@ pub type DnsError: codec + send =
     | Unreached
     | Overdue
     | Ungranted
+    | OutsideZone
+    | UnsupportedSet
 
 /// The provider entry the `dns` table names: an entry granted to the Place under `entry`.
 pub type DnsGrant: send {
@@ -68,6 +70,8 @@ fn route53_error(e: dns_route53.Error) -> DnsError {
         Refused(status, code) => Declined(status, clone(code)),
         Unreadable => Garbled,
         Signing => Unsigned,
+        OutsideZone => OutsideZone,
+        UnsupportedSet => UnsupportedSet,
     }
 }
 
@@ -76,6 +80,7 @@ fn cloudflare_error(e: dns_cloudflare.Error) -> DnsError {
         Refused(status, code) => Declined(status, clone(code)),
         Unreadable => Garbled,
         Crowded => Crowded,
+        OutsideZone => OutsideZone,
     }
 }
 
@@ -86,41 +91,48 @@ fn overdue(until: Until) -> bool {
     }
 }
 
-fn carry_dns(p: DnsProvider, take request: std.http_client.Fetch) -> Result[(u16, Bytes),
-    DnsError] waits {
+fn carry_dns(p: DnsProvider, take request: std.http_client.Fetch, until: Until) -> Result[(u16,
+    Bytes), DnsError] waits {
     let (to, from): (Sender[Carried], Receiver[Carried]) = channel.new(1u64)
     if let Error(_) = channel.send(p.carrier, DnsExchange(request: take request, reply: take to)) {
         return Error(Unreached)
     }
-    match channel.receive(from) {
+    match channel.receive_until(from, until) {
         Ok(Replied(take answered)) => {
             let Reply(status: status, body: take body, ..) = take answered
             Ok((status, take body))
         },
         Ok(Unsent) => Error(Unreached),
+        Error(Empty) => Error(Overdue),
         _ => Error(Unanswered),
     }
 }
 
 // Drives one provider call to its end: whether the value is at the name afterwards.
-fn drive(p: DnsProvider, op: TxtOp, name: String, value: String, until: Until) -> Result[bool,
-    DnsError] waits {
+fn drive(p: DnsProvider, op: TxtOp, name: String, value: String, address: Option[Ip],
+    until: Until) -> Result[bool, DnsError] waits {
     match view p.api {
         Route53(r) => {
-            let mut c = dns_route53.call(r, route53_op(op), name, value)
+            let mut c = match address {
+                Some(ip) => dns_route53.address(r, route53_op(op), name, ip),
+                None => dns_route53.call(r, route53_op(op), name, value),
+            }
             loop {
                 match dns_route53.next(r, c, p.clock) {
                     Done(found) => return Ok(found),
                     Failed(e) => return Error(route53_error(e)),
                     Send(take request, wait_ms) => {
                         if wait_ms > 0u64 {
-                            host.sleep_until(p.clock, int.saturating_add(host.mono_ns(p.clock),
-                                int.saturating_mul(wait_ms, 1000000u64)))
+                            let due = std.clock.deadline_after_ms(host.mono_ns(p.clock), wait_ms)
+                            match until {
+                                At(_, stop) if stop < due => return Error(Overdue),
+                                _ => host.sleep_until(p.clock, due),
+                            }
                         }
                         if overdue(until) {
                             return Error(Overdue)
                         }
-                        let (status, take body) = carry_dns(p, take request)?
+                        let (status, take body) = carry_dns(p, take request, until)?
                         let stepped = dns_route53.step(take c, status, take body)
                         c = take stepped
                     },
@@ -128,7 +140,10 @@ fn drive(p: DnsProvider, op: TxtOp, name: String, value: String, until: Until) -
             }
         },
         Cloudflare(f) => {
-            let mut c = dns_cloudflare.call(f, cloudflare_op(op), name, value)
+            let mut c = match address {
+                Some(ip) => dns_cloudflare.address(f, cloudflare_op(op), name, ip),
+                None => dns_cloudflare.call(f, cloudflare_op(op), name, value),
+            }
             loop {
                 match dns_cloudflare.next(f, c) {
                     Done(found) => return Ok(found),
@@ -137,7 +152,7 @@ fn drive(p: DnsProvider, op: TxtOp, name: String, value: String, until: Until) -
                         if overdue(until) {
                             return Error(Overdue)
                         }
-                        let (status, take body) = carry_dns(p, take request)?
+                        let (status, take body) = carry_dns(p, take request, until)?
                         let stepped = dns_cloudflare.step(take c, status, take body)
                         c = take stepped
                     },
@@ -152,7 +167,7 @@ fn drive(p: DnsProvider, op: TxtOp, name: String, value: String, until: Until) -
 /// writes only what is missing, so the record is never written twice.
 pub fn present(p: DnsProvider, name: String, value: String, until: Until) -> Result[(),
     DnsError] waits {
-    if drive(p, Publish, name, value, until)? {
+    if drive(p, Publish, name, value, None, until)? {
         Ok(())
     } else {
         Error(Garbled)
@@ -162,7 +177,7 @@ pub fn present(p: DnsProvider, name: String, value: String, until: Until) -> Res
 /// Removes the TXT record `value` at `name` and keeps every other value there.
 pub fn clear(p: DnsProvider, name: String, value: String, until: Until) -> Result[(),
     DnsError] waits {
-    if drive(p, Withdraw, name, value, until)? {
+    if drive(p, Withdraw, name, value, None, until)? {
         Error(Garbled)
     } else {
         Ok(())
@@ -173,5 +188,21 @@ pub fn clear(p: DnsProvider, name: String, value: String, until: Until) -> Resul
 /// `present` or `clear` (CERT-2).
 pub fn lookup(p: DnsProvider, name: String, value: String, until: Until) -> Result[bool,
     DnsError] waits {
-    drive(p, Inspect, name, value, until)
+    drive(p, Inspect, name, value, None, until)
+}
+
+/// Converges one address in the provider's granted zone, through the same HTTPS
+/// carrier as TXT challenges. Other addresses at the name are preserved.
+pub fn set_address(p: DnsProvider, name: String, ip: Ip, publish: bool, until: Until) -> Result[(),
+    DnsError] waits {
+    let have = drive(p, if publish {
+        Publish
+    } else {
+        Withdraw
+    }, name, "", Some(ip), until)?
+    if have == publish {
+        Ok(())
+    } else {
+        Error(Garbled)
+    }
 }

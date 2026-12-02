@@ -6,15 +6,26 @@
 /// deletes every TXT record of the value at the name. Lookup only reads.
 pub type Op: codec + key + send = Present | Clear | Lookup
 
+type Kind: codec + key + send = Txt | A | Aaaa
+
+fn kind_text(kind: Kind) -> String {
+    match kind {
+        Txt => "TXT",
+        A => "A",
+        Aaaa => "AAAA",
+    }
+}
+
 /// A Cloudflare refusal: the HTTP status and the first error's code, or "" when the body
 /// has none. Unreadable is a reply that is not the documented envelope. Crowded is a
 /// name whose TXT records span more than one page of the list.
-pub type Error: codec + send = Refused(u16, String) | Unreadable | Crowded
+pub type Error: codec + send = Refused(u16, String) | Unreadable | Crowded | OutsideZone
 
 /// The granted provider entry: the zone's identifier and an API token with DNS edit
 /// permission on it, as the operator's Secret grant.
 pub type Provider: send {
     zone_id: String,
+    address_zone: Option[String],
     token: Secret,
     ttl: u32
 }
@@ -25,14 +36,16 @@ const BASE: String = "https://api.cloudflare.com/client/v4"
 const PAGE: u64 = 5000000u64
 
 pub fn share(p: Provider) -> Provider {
-    Provider(zone_id: clone(p.zone_id), token: secret.share(p.token), ttl: p.ttl)
+    Provider(zone_id: clone(p.zone_id), address_zone: clone(p.address_zone), token: secret.share(
+        p.token), ttl: p.ttl)
 }
 
 type Phase: codec + send = Read | Create | Remove(String) | Finished(bool) | Broken(Error)
 
 /// One call in progress. `name` is the record's name without a final dot.
-pub type Call: codec + send {
+pub opaque type Call: codec + send {
     op: Op,
+    kind: Kind,
     name: String,
     value: String,
     ttl: u32,
@@ -48,14 +61,56 @@ pub fn call(p: Provider, op: Op, name: String, value: String) -> Call {
         Some(trimmed) => string.from(trimmed),
         None => string.from(name),
     }
-    Call(op: op, name: take bare, value: string.from(value), ttl: p.ttl, phase: Read)
+    Call(op: op, kind: Txt, name: take bare, value: string.from(value), ttl: p.ttl, phase: Read)
+}
+
+// A provider's address grant covers the zone apex and its descendants.
+fn in_address_zone(p: Provider, name: String) -> bool {
+    let Some(zone) = view p.address_zone else {
+        return false
+    }
+    let (Ok(parsed), Ok(scope)) = (std.dns.name(name), std.dns.name(zone)) else {
+        return false
+    }
+    let mut actual = string.new()
+    let mut suffix = string.from(".")
+    let _ = std.dns.name_text(parsed, mut actual)
+    let _ = std.dns.name_text(scope, mut suffix)
+    suffix != ".." && (actual == string.slice(suffix, 1u64, string.byte_len(suffix)) ||
+        std.string.ends_with(actual, suffix))
+}
+
+/// Add, remove or look up one address in the provider's granted DNS zone. The address
+/// determines the record type. Clear keeps every other address at the name.
+pub fn address(p: Provider, op: Op, name: String, ip: Ip) -> Call {
+    let mut record = call(p, op, name, "")
+    record.kind = match ip {
+        V4(..) => A,
+        V6(..) => Aaaa,
+    }
+    record.value = string.new()
+    std.net.push_ip(mut record.value, ip)
+    record
+}
+
+fn id_token(text: String) -> bool {
+    let raw = string.as_bytes(text)
+    if list.len(raw) == 0u64 {
+        return false
+    }
+    for b in raw {
+        if !int.is_ascii_alpha(b) && !int.is_ascii_digit(b) {
+            return false
+        }
+    }
+    true
 }
 
 // ---- requests ----
 fn records(p: Provider) -> String {
     let mut out = string.from(BASE)
     string.push(mut out, "/zones/")
-    string.push(mut out, p.zone_id)
+    std.uri.encode(mut out, string.as_bytes(p.zone_id), Segment)
     string.push(mut out, "/dns_records")
     out
 }
@@ -77,19 +132,26 @@ fn fetch(p: Provider, method: String, url: String, body: String) -> std.http_cli
 /// The request the call needs sent now, or where it ended. A fresh call first lists the
 /// name's TXT records; a create or a delete follows only from that list.
 pub fn next(p: Provider, c: Call) -> Next {
+    if !id_token(p.zone_id) || (c.kind != Txt && !in_address_zone(p, c.name)) {
+        return Failed(OutsideZone)
+    }
     match view c.phase {
         Finished(present) => Done(present),
         Broken(e) => Failed(clone(e)),
         Read => {
             let mut url = records(p)
-            string.push(mut url, "?type=TXT&name=")
+            string.push(mut url, "?type=")
+            string.push(mut url, kind_text(c.kind))
+            string.push(mut url, "&name=")
             std.uri.encode(mut url, string.as_bytes(c.name), QueryPart)
             string.push(mut url, "&per_page=")
             string.push_u64(mut url, PAGE)
             Send(fetch(p, "GET", url, ""))
         },
         Create => {
-            let mut body = string.from("{\"type\":\"TXT\",\"name\":")
+            let mut body = string.from("{\"type\":")
+            std.json.push_quoted(mut body, kind_text(c.kind))
+            string.push(mut body, ",\"name\":")
             std.json.push_quoted(mut body, c.name)
             string.push(mut body, ",\"content\":")
             std.json.push_quoted(mut body, c.value)
@@ -178,19 +240,21 @@ type Envelope {
     success: bool,
     errors: List[Problem],
     found: List[Record],
+    has_list: bool,
     pages: u64
 }
 
 fn read_envelope(s: String, mut c: std.json.Cursor) -> Result[Envelope, std.json.Error] {
     std.json.record_of(s, mut c, Envelope(success: true, errors: list.new(), found: list.new(),
-        pages: 1u64), fn(key: String, input: String, mut v: std.json.Cursor, mut e: Envelope) ->
-        Result[(), std.json.Error] {
+        has_list: false, pages: 1u64), fn(key: String, input: String, mut v: std.json.Cursor,
+        mut e: Envelope) -> Result[(), std.json.Error] {
         if key == "success" {
             e.success = std.json.read_bool(input, mut v)?
         } else if key == "errors" {
             std.json.list_of(mut e.errors, input, mut v, read_problem)?
         } else if key == "result" && std.json.peek(input, v)? == JsonArray {
             std.json.list_of(mut e.found, input, mut v, read_record)?
+            e.has_list = true
         } else if key == "result_info" && std.json.peek(input, v)? == JsonObject {
             e.pages = read_pages(input, mut v)?.total
         } else {
@@ -203,11 +267,17 @@ fn read_envelope(s: String, mut c: std.json.Cursor) -> Result[Envelope, std.json
 // A TXT record's content as Cloudflare returns it, with or without the quotes of a
 // character-string.
 fn holds(r: Record, c: Call) -> bool {
-    if r.kind != "TXT" || !std.string.eq_ignore_case(r.name, c.name) {
+    if r.kind != kind_text(c.kind) || !std.string.eq_ignore_case(r.name, c.name) {
         return false
     }
     if r.content == c.value {
         return true
+    }
+    if c.kind != Txt {
+        let Ok(ip) = std.net.parse_ip(c.value) else {
+            return false
+        }
+        return std.net.parse_ip(r.content) == Ok(ip)
     }
     let mut quoted = string.from("\"")
     string.push(mut quoted, c.value)
@@ -246,12 +316,19 @@ pub fn step(take c: Call, status: u16, take body: Bytes) -> Call {
     out.phase = match view out.phase {
         Read => {
             let mut id: Option[String] = None
+            let mut malformed = !envelope.has_list
             for r in envelope.found {
-                if id == None && holds(r, out) {
-                    id = Some(clone(r.id))
+                if holds(r, out) {
+                    if !id_token(r.id) {
+                        malformed = true
+                    } else if id == None {
+                        id = Some(clone(r.id))
+                    }
                 }
             }
-            if envelope.pages > 1u64 {
+            if malformed {
+                Broken(Unreadable)
+            } else if envelope.pages > 1u64 {
                 Broken(Crowded)
             } else {
                 match (out.op, take id) {

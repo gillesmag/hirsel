@@ -712,12 +712,78 @@ fn edge_route(routes: List[EdgeRoute], name: String) -> Option[EdgeForward] {
     }
 }
 
+// RFC 8738 uses reverse DNS notation in the SNI of an IP challenge. Parse exactly
+// four octets or 32 hexadecimal nibbles, then use the canonical IP as the challenge key.
+fn acme_reverse_ip(name: String) -> Option[String] {
+    let mut lower = string.from(name)
+    string.make_ascii_lower(mut lower)
+    let (labels, width) = if let Some(labels) = std.string.strip_suffix(lower, ".in-addr.arpa") {
+        (labels, 4u64)
+    } else if let Some(labels) = std.string.strip_suffix(lower, ".ip6.arpa") {
+        (labels, 32u64)
+    } else {
+        return None
+    }
+    let mut raw: Bytes = list.with_capacity(width)
+    let mut at = 0u64
+    while let Some((label, after)) = std.string.next_split(labels, at, ".") {
+        at = after
+        let radix = if width == 4u64 {
+            10u32
+        } else {
+            16u32
+        }
+        let size = string.byte_len(label)
+        if list.len(raw) == width || size == 0u64 || (width == 32u64 && size != 1u64) || (width ==
+            4u64 && size > 1u64 && string.as_bytes(label)[0u64] == b'0') {
+            return None
+        }
+        let Ok(value) = int.parse_uint(label, radix) else {
+            return None
+        }
+        let octet: u8 = int.try_narrow(value)?
+        list.push(mut raw, octet)
+    }
+    if list.len(raw) != width {
+        return None
+    }
+    let ip = if width == 4u64 {
+        V4(raw[3u64], raw[2u64], raw[1u64], raw[0u64])
+    } else {
+        let mut words: List[u16] = list.with_capacity(8u64)
+        for group in 0u64 .. 8u64 {
+            let nibble = 31u64 - 4u64 * group
+            let a: u16 = int.widen(raw[nibble])
+            let b: u16 = int.widen(raw[nibble - 1u64])
+            let c: u16 = int.widen(raw[nibble - 2u64])
+            let d: u16 = int.widen(raw[nibble - 3u64])
+            list.push(mut words, (a << 12u16) | (b << 8u16) | (c << 4u16) | d)
+        }
+        V6(words[0u64], words[1u64], words[2u64], words[3u64], words[4u64], words[5u64],
+            words[6u64], words[7u64])
+    }
+    let mut canonical = string.new()
+    std.net.push_ip(mut canonical, ip)
+    Some(take canonical)
+}
+
 // RFC 8737 §3: a self-signed certificate for the name carrying the critical
 // acmeIdentifier extension with the stored digest, under a key made for this one
 // handshake, accepted with ALPN acme-tls/1 and closed. No challenge drops the hello.
 fn answer_alpn_challenge(take hello: tls.Hello, name: String, routing: Option[FrontRouting],
     r: Random, clock: Clock, until: Until) waits {
-    let Some(digest) = resolve_challenge(routing, alpn_challenge_key(name)) else {
+    let mut owner = string.from(name)
+    let mut found: Option[Bytes] = None
+    if let Some(ip) = acme_reverse_ip(name) {
+        found = resolve_challenge(routing, alpn_challenge_key(ip))
+        if found != None {
+            owner = take ip
+        }
+    }
+    if found == None {
+        found = resolve_challenge(routing, alpn_challenge_key(name))
+    }
+    let Some(take digest) = take found else {
         return
     }
     let mut public: Bytes = list.with_capacity(65u64)
@@ -735,8 +801,8 @@ fn answer_alpn_challenge(take hello: tls.Hello, name: String, routing: Option[Fr
         return
     }
     let mut der: Bytes = list.new()
-    if let Error(_) = std.x509_build.acme_tls_alpn_p256(mut der, key, r, public, 1u64, name, digest,
-        not_before, not_after) {
+    if let Error(_) = std.x509_build.acme_tls_alpn_p256(mut der, key, r, public, 1u64, owner,
+        digest, not_before, not_after) {
         return
     }
     let mut chain: List[Bytes] = list.with_capacity(1u64)

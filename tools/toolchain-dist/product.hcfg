@@ -107,7 +107,7 @@ product_v1.Product(
             entry: "fleet_sim/main",
             grants: [Clock, Tasks, Stdout, Stderr],
             source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
-                "store", "runner", "platform"]),
+                "store", "runner", "platform", "certs", "acme", "dns_cloudflare", "dns_route53"]),
             root_limit: Some(536870912),
         )),
         ("fleet_control", Helper(
@@ -124,7 +124,9 @@ product_v1.Product(
                 Net(UdpSend(cidr: "::/0", first_port: 1, last_port: 65535)),
                 Net(UnixRoot(label: "fleet", path: "{cwd}")),
                 Net(UnixListen(label: "fleet", path: "fleet.sock")),
-                Env(["HIRSEL_FLEET_BUCKET_ENDPOINT", "HIRSEL_FLEET_BUCKET_REGION", "HIRSEL_FLEET_BUCKET_NAME", "HIRSEL_FLEET_BUCKET_PREFIX", "HIRSEL_FLEET_BUCKET_ACCESS"]),
+                Env(["HIRSEL_FLEET_BUCKET_ENDPOINT", "HIRSEL_FLEET_BUCKET_REGION", "HIRSEL_FLEET_BUCKET_NAME", "HIRSEL_FLEET_BUCKET_PREFIX", "HIRSEL_FLEET_BUCKET_ACCESS",
+                    "HIRSEL_FLEET_DNS_NAME", "HIRSEL_FLEET_DNS_PROVIDER", "HIRSEL_FLEET_DNS_ZONE",
+                    "HIRSEL_FLEET_DNS_ZONE_ID", "HIRSEL_FLEET_DNS_ACCESS"]),
                 Net(Resolve("*")),
                 Net(Connect(cidr: "0.0.0.0/0", first_port: 443, last_port: 443)),
                 Net(Connect(cidr: "::/0", first_port: 443, last_port: 443)),
@@ -134,7 +136,7 @@ product_v1.Product(
                 Dir("{cwd}/identity"),
             ],
             source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
-                "store", "runner", "platform"]),
+                "store", "runner", "platform", "certs", "acme", "dns_cloudflare", "dns_route53"]),
         )),
         ("fleet_ask", Helper(
             package: Some("fleet"),
@@ -147,7 +149,7 @@ product_v1.Product(
                 Net(UnixConnect(label: "fleet", path: "fleet.sock")),
             ],
             source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
-                "store", "runner", "platform"]),
+                "store", "runner", "platform", "certs", "acme", "dns_cloudflare", "dns_route53"]),
         )),
         ("fleet_link", Helper(
             package: Some("fleet"),
@@ -165,7 +167,7 @@ product_v1.Product(
                 ReadOnlyDir("{cwd}/fleet"),
             ],
             source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
-                "store", "runner", "platform"]),
+                "store", "runner", "platform", "certs", "acme", "dns_cloudflare", "dns_route53"]),
         )),
         ("store_tool", Helper(
             entry: "store_tool/main",

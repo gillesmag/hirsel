@@ -280,9 +280,9 @@ fn list_route53(held: bool) -> Exchange {
 fn route53(c: Clock) -> certs.DnsApi {
     let root = result.unwrap(secret.seal(string.into_bytes(
         "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"), "kdf"))
-    Route53(dns_route53.Provider(hosted_zone: "Z1D633PJN98FT9", credentials: std.cred.Credentials(
-        access_key_id: "AKIDEXAMPLE", secret: take root, session_token: "",
-        expires_ns: 18446744073709551615u64), ttl: 60u32, poll_ms: 0u64))
+    Route53(dns_route53.Provider(hosted_zone: "Z1D633PJN98FT9", address_zone: None,
+        credentials: std.cred.Credentials(access_key_id: "AKIDEXAMPLE", secret: take root,
+        session_token: "", expires_ns: 18446744073709551615u64), ttl: 60u32, poll_ms: 0u64))
 }
 
 // ---- Cloudflare ----
@@ -358,7 +358,7 @@ fn create_body() -> String {
 fn cloudflare() -> certs.DnsApi {
     let token = result.unwrap(secret.seal(string.into_bytes("cloudflare-law-token"), "redact(64)"))
     Cloudflare(dns_cloudflare.Provider(zone_id: "023e105f4ecef8ad9ca31a8372d0c353",
-        token: take token, ttl: 60u32))
+        address_zone: None, token: take token, ttl: 60u32))
 }
 
 // CERT-4 on the wire: present then lookup finds the record, clear then lookup finds none,

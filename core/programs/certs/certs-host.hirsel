@@ -106,15 +106,16 @@ fn grants_of(a: Args, rights: List[runner.SecretRight], carrier: Sender[certs.Dn
             Some(take held) => {
                 if fields == 2u64 {
                     Some(Cloudflare(dns_cloudflare.Provider(zone_id: string.from(zone),
-                        token: take held, ttl: TTL)))
+                        address_zone: None, token: take held, ttl: TTL)))
                 } else {
                     let Some(key_id) = args.get(a, i + 3u64) else {
                         return Error(usage)
                     }
                     Some(Route53(dns_route53.Provider(hosted_zone: string.from(zone),
-                        credentials: std.cred.Credentials(access_key_id: string.from(key_id),
-                        secret: take held, session_token: string.new(),
-                        expires_ns: 18446744073709551615u64), ttl: TTL, poll_ms: POLL_MS)))
+                        address_zone: None, credentials: std.cred.Credentials(
+                        access_key_id: string.from(key_id), secret: take held,
+                        session_token: string.new(), expires_ns: 18446744073709551615u64), ttl: TTL,
+                        poll_ms: POLL_MS)))
                 }
             },
         }

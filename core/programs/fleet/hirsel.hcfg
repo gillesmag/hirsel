@@ -13,6 +13,7 @@ pkg_v1.Package(
         ("directory_place.hirsel", "directory"),
         ("live_move.hirsel", "live"),
         ("live_control.hirsel", "live"),
+        ("steering.hirsel", "steering"),
         ("live_assign.hirsel", "live"),
         ("live_head.hirsel", "live"),
         ("scale_sim.hirsel", "scale_sim"),
@@ -25,6 +26,12 @@ pkg_v1.Package(
     dependencies: [
         ("fleet_kernel", Path(package: "fleet_kernel", major: 1, path: "../fleet_kernel",
             authority: [])),
+        ("certs", Path(package: "certs", major: 1, path: "../certs",
+            authority: [Dir, Net, Clock, Random, Telemetry, Stderr, Process, Tasks, Args, Secret])),
+        ("dns_cloudflare", Path(package: "dns_cloudflare", major: 1, path: "../dns_cloudflare",
+            authority: [Secret])),
+        ("dns_route53", Path(package: "dns_route53", major: 1, path: "../dns_route53",
+            authority: [Clock, Secret])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("lease_directory", Path(package: "lease_directory", major: 1, path: "../lease_directory",
             authority: [Dir, Clock, Random])),
@@ -54,6 +61,7 @@ pkg_v1.Package(
             ("directory_place_laws.hirsel", "laws"),
             ("cluster_laws.hirsel", "laws"),
             ("move_laws.hirsel", "laws"),
+            ("steering_laws.hirsel", "laws"),
             ("scale_sim_laws.hirsel", "laws"),
         ],
         root_limit: Some(134217728),
@@ -394,6 +402,19 @@ pkg_v1.Package(
                 ])),
             )),
             ("hirsel.ai/fleet@1/laws/fleet_operator_drain_receipt", TestRun(
+                root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Tasks,
+                    Net(Resolve("127.0.0.1")),
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/fleet_drain_withdraws_dns_first", TestRun(
                 root_limit: Some(268435456),
                 grant_change: Some(ReplaceNonDir([
                     Clock,

@@ -4,4 +4,6 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("route53.hirsel", "dns_route53")],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    tests: Some(Tests(sources: [("laws.hirsel", "laws")], root_limit: Some(67108864),
+        grants: [Clock], runs: [])),
 )

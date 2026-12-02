@@ -89,7 +89,7 @@ edges = []
 id = "hirsel.ai/fleet@1"
 version = "1.0.0"
 source = "member:fleet"
-edges = ["fleet_kernel@1", "hirsel.ai/compute@1", "lease_directory@1", "platform@1", "quic@1", "runner@1", "std@1", "store@1"]
+edges = ["certs@1", "dns_cloudflare@1", "dns_route53@1", "fleet_kernel@1", "hirsel.ai/compute@1", "lease_directory@1", "platform@1", "quic@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/h2@4"

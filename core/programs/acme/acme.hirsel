@@ -27,7 +27,8 @@ pub type Endpoints: codec + send {
     new_nonce: String,
     new_account: String,
     new_order: String,
-    renewal_info: Option[String]
+    renewal_info: Option[String],
+    profiles: List[String]
 }
 
 /// One account at one directory. url is the account URL once the CA has named it; an
@@ -61,6 +62,7 @@ pub type Answer: codec + send {
 pub type Order: codec + send {
     account: Account,
     names: List[String],
+    profile: Option[String],
     challenge: Challenge,
     csr: Bytes,
     replaces: Option[String],
@@ -117,6 +119,7 @@ pub type Failure: codec + send =
     | Validation(Option[Problem])
     | OrderInvalid(Option[Problem])
     | Unoffered
+    | ProfileUnavailable(String)
 
 /// What follows a reply: the next request with the reply's Retry-After, the issued chain
 /// as the CA sent it (PEM), or a failure.
@@ -133,16 +136,32 @@ pub type Fault: key =
     | ChallengeObject
     | RenewalInfo
 
-pub type Error = Malformed(Fault) | Jws(std.jwt.Error) | BadKey | Finished
+pub type Error = Malformed(Fault) | Jws(std.jwt.Error) | BadKey | Finished | IpDns01 | IpProfile
 
 /// A new order for names under account, answered with challenge. csr is the DER
 /// certification request finalize sends (std.x509_build.csr_p256). replaces names the
-/// certificate this order renews (certificate_id).
+/// certificate this order renews (certificate_id). A profile must be offered by the
+/// directory. An IP identifier defaults to the shortlived profile and requires it.
 pub fn order(take account: Account, take names: List[String], challenge: Challenge, take csr: Bytes,
-    take replaces: Option[String]) -> Order {
-    Order(account: take account, names: take names, challenge: challenge, csr: take csr,
-        replaces: take replaces, step: GetDirectory, nonce: None, endpoints: None, url: None,
-        authorizations: list.new(), cursor: 0, answer: None, finalize: None, certificate: None)
+    take replaces: Option[String], take profile: Option[String]) -> Order {
+    let selected = if profile == None && has_ip(names) {
+        Some(string.from("shortlived"))
+    } else {
+        take profile
+    }
+    Order(account: take account, names: take names, profile: take selected, challenge: challenge,
+        csr: take csr, replaces: take replaces, step: GetDirectory, nonce: None, endpoints: None,
+        url: None, authorizations: list.new(), cursor: 0, answer: None, finalize: None,
+        certificate: None)
+}
+
+fn has_ip(names: List[String]) -> bool {
+    for name in names {
+        if let Ok(_) = std.net.parse_ip(name) {
+            return true
+        }
+    }
+    false
 }
 
 /// The request the order sends next.
@@ -330,11 +349,25 @@ fn order_payload(o: Order) -> String {
             string.push(mut out, ",")
         }
         first = false
-        string.push(mut out, "{\"type\":\"dns\",\"value\":")
-        std.json.push_quoted(mut out, n)
+        match std.net.parse_ip(n) {
+            Ok(ip) => {
+                let mut canonical = string.new()
+                std.net.push_ip(mut canonical, ip)
+                string.push(mut out, "{\"type\":\"ip\",\"value\":")
+                std.json.push_quoted(mut out, canonical)
+            },
+            Error(_) => {
+                string.push(mut out, "{\"type\":\"dns\",\"value\":")
+                std.json.push_quoted(mut out, n)
+            },
+        }
         string.push(mut out, "}")
     }
     string.push(mut out, "]")
+    if let Some(profile) = view o.profile {
+        string.push(mut out, ",\"profile\":")
+        std.json.push_quoted(mut out, profile)
+    }
     if let Some(id) = view o.replaces {
         string.push(mut out, ",\"replaces\":")
         std.json.push_quoted(mut out, id)
@@ -359,6 +392,14 @@ fn post_to(o: Order, k: Key, r: Random, target: Option[String], fault: Fault, pa
 pub fn request(o: Order, k: Key, r: Random) -> Result[Request, Error] {
     let now = at(o)
     if now == GetDirectory {
+        if has_ip(o.names) {
+            if o.challenge == Dns01 {
+                return Error(IpDns01)
+            }
+            if !is(o.profile, "shortlived") {
+                return Error(IpProfile)
+            }
+        }
         return Ok(bare(Get, o.account.directory))
     }
     if now == Issued || now == Dead {
@@ -467,13 +508,37 @@ type EndpointsSeen {
     new_nonce: Option[String],
     new_account: Option[String],
     new_order: Option[String],
-    renewal_info: Option[String]
+    renewal_info: Option[String],
+    profiles: List[String]
+}
+
+fn read_meta(s: String, mut c: std.json.Cursor) -> Result[List[String], std.json.Error] {
+    let names: List[String] = list.new()
+    std.json.record_of(s, mut c, take names, fn(key: String, input: String, mut v: std.json.Cursor,
+        mut profiles: List[String]) -> Result[(), std.json.Error] {
+        if key == "profiles" {
+            profiles = read_profiles(input, mut v)?
+        } else {
+            std.json.skip_value(input, mut v)?
+        }
+        Ok(())
+    })
+}
+
+fn read_profiles(s: String, mut c: std.json.Cursor) -> Result[List[String], std.json.Error] {
+    let names: List[String] = list.new()
+    std.json.record_of(s, mut c, take names, fn(key: String, input: String, mut v: std.json.Cursor,
+        mut profiles: List[String]) -> Result[(), std.json.Error] {
+        let _ = read_text(input, mut v)?
+        list.push(mut profiles, string.from(key))
+        Ok(())
+    })
 }
 
 fn read_endpoints(s: String, mut c: std.json.Cursor) -> Result[EndpointsSeen, std.json.Error] {
     std.json.record_of(s, mut c, EndpointsSeen(new_nonce: None, new_account: None, new_order: None,
-        renewal_info: None), fn(key: String, input: String, mut v: std.json.Cursor,
-        mut e: EndpointsSeen) -> Result[(), std.json.Error] {
+        renewal_info: None, profiles: list.new()), fn(key: String, input: String,
+        mut v: std.json.Cursor, mut e: EndpointsSeen) -> Result[(), std.json.Error] {
         if key == "newNonce" {
             e.new_nonce = Some(read_text(input, mut v)?)
         } else if key == "newAccount" {
@@ -482,6 +547,8 @@ fn read_endpoints(s: String, mut c: std.json.Cursor) -> Result[EndpointsSeen, st
             e.new_order = Some(read_text(input, mut v)?)
         } else if key == "renewalInfo" {
             e.renewal_info = Some(read_text(input, mut v)?)
+        } else if key == "meta" {
+            e.profiles = read_meta(input, mut v)?
         } else {
             std.json.skip_value(input, mut v)?
         }
@@ -504,10 +571,11 @@ pub fn endpoints(take reply: Response) -> Result[Endpoints, Error] {
     let s = utf8(take body, Directory)?
     let seen = std.json.decode(s, read_endpoints) ?=> |_| Malformed(Directory)
     let EndpointsSeen(new_nonce: new_nonce, new_account: new_account, new_order: new_order,
-        renewal_info: renewal_info) = take seen
+        renewal_info: renewal_info, profiles: profiles) = take seen
     match (take new_nonce, take new_account, take new_order) {
         (Some(take a), Some(take b), Some(take c)) => Ok(Endpoints(new_nonce: take a,
-            new_account: take b, new_order: take c, renewal_info: take renewal_info)),
+            new_account: take b, new_order: take c, renewal_info: take renewal_info,
+            profiles: take profiles)),
         _ => Error(Malformed(Directory)),
     }
 }
@@ -571,12 +639,19 @@ fn read_challenge(s: String, mut c: std.json.Cursor) -> Result[ChallengeSeen, st
     })
 }
 
-fn read_identifier(s: String, mut c: std.json.Cursor) -> Result[Option[String], std.json.Error] {
-    let none: Option[String] = None
-    std.json.record_of(s, mut c, take none, fn(key: String, input: String, mut v: std.json.Cursor,
-        mut value: Option[String]) -> Result[(), std.json.Error] {
-        if key == "value" {
-            value = Some(read_text(input, mut v)?)
+type IdentifierSeen {
+    kind: Option[String],
+    value: Option[String]
+}
+
+fn read_identifier(s: String, mut c: std.json.Cursor) -> Result[IdentifierSeen, std.json.Error] {
+    std.json.record_of(s, mut c, IdentifierSeen(kind: None, value: None), fn(key: String,
+        input: String, mut v: std.json.Cursor, mut seen: IdentifierSeen) -> Result[(),
+        std.json.Error] {
+        if key == "type" {
+            seen.kind = Some(read_text(input, mut v)?)
+        } else if key == "value" {
+            seen.value = Some(read_text(input, mut v)?)
         } else {
             std.json.skip_value(input, mut v)?
         }
@@ -586,19 +661,22 @@ fn read_identifier(s: String, mut c: std.json.Cursor) -> Result[Option[String], 
 
 type AuthorizationSeen {
     status: Option[String],
-    name: Option[String],
+    identifier: Option[IdentifierSeen],
+    wildcard: bool,
     challenges: List[ChallengeSeen]
 }
 
 fn read_authorization(s: String, mut c: std.json.Cursor) -> Result[AuthorizationSeen,
     std.json.Error] {
-    std.json.record_of(s, mut c, AuthorizationSeen(status: None, name: None,
+    std.json.record_of(s, mut c, AuthorizationSeen(status: None, identifier: None, wildcard: false,
         challenges: list.new()), fn(key: String, input: String, mut v: std.json.Cursor,
         mut seen: AuthorizationSeen) -> Result[(), std.json.Error] {
         if key == "status" {
             seen.status = Some(read_text(input, mut v)?)
         } else if key == "identifier" {
-            seen.name = read_identifier(input, mut v)?
+            seen.identifier = Some(read_identifier(input, mut v)?)
+        } else if key == "wildcard" {
+            seen.wildcard = std.json.read_bool(input, mut v)?
         } else if key == "challenges" {
             seen.challenges = list.new()
             std.json.list_of(mut seen.challenges, input, mut v, read_challenge)?
@@ -674,11 +752,54 @@ fn settle(mut o: Order) {
 
 // RFC 8555 section 7.1.6, the authorization's status. A pending authorization whose
 // challenge has not been marked ready yields the proof and MarkReady.
+// A challenge must bind a typed identifier requested by this order (RFC 8555 section 7.5).
+// A wildcard authorization names the base domain and sets wildcard: true.
+fn authorization_name(o: Order, i: IdentifierSeen, wildcard: bool) -> Option[String] {
+    let Some(value) = view i.value else {
+        return None
+    }
+    if is(i.kind, "ip") && !wildcard {
+        let Ok(ip) = std.net.parse_ip(value) else {
+            return None
+        }
+        for name in o.names {
+            if std.net.parse_ip(name) == Ok(ip) {
+                let mut canonical = string.new()
+                std.net.push_ip(mut canonical, ip)
+                return Some(take canonical)
+            }
+        }
+    } else if is(i.kind, "dns") {
+        for name in o.names {
+            if let Ok(_) = std.net.parse_ip(name) {
+                continue
+            }
+            if wildcard {
+                if let Some(base) = std.string.strip_prefix(name, "*.") {
+                    if std.string.eq_ignore_case(base, value) {
+                        return Some(string.from(base))
+                    }
+                }
+            } else if std.string.eq_ignore_case(name, value) {
+                return Some(string.from(name))
+            }
+        }
+    }
+    None
+}
+
 fn authorization_moved(mut o: Order, public: Bytes, take body: Bytes, status: u16, retry: Option[
     u64]) -> Result[Moved, Error] {
     let s = utf8(take body, Authorization)?
     let seen = std.json.decode(s, read_authorization) ?=> |_| Malformed(Authorization)
-    let AuthorizationSeen(status: state, name: name, challenges: challenges) = take seen
+    let AuthorizationSeen(status: state, identifier: identifier, wildcard: wildcard,
+        challenges: challenges) = take seen
+    let Some(identified) = view identifier else {
+        return Error(Malformed(Authorization))
+    }
+    let Some(name) = authorization_name(o, identified, wildcard) else {
+        return Error(Malformed(Authorization))
+    }
     if is(state, "valid") {
         settle(mut o)
         return Ok(Go(None))
@@ -717,8 +838,7 @@ fn authorization_moved(mut o: Order, public: Bytes, take body: Bytes, status: u1
         return Ok(Stop(Unoffered))
     }
     let ChallengeSeen(kind: _, url: url, token: token, status: _, error: _) = take offered
-    let (Some(take challenge_url), Some(take challenge_token), Some(take identifier)) = (take url,
-        take token, take name) else {
+    let (Some(take challenge_url), Some(take challenge_token)) = (take url, take token) else {
         return Error(Malformed(Authorization))
     }
     if !is_token(challenge_token) {
@@ -727,8 +847,8 @@ fn authorization_moved(mut o: Order, public: Bytes, take body: Bytes, status: u1
     let Some(print) = thumbprint(public) else {
         return Error(BadKey)
     }
-    o.answer = Some(Answer(url: take challenge_url, proof: prove(o.challenge, identifier,
-        challenge_token, print), marked: false))
+    o.answer = Some(Answer(url: take challenge_url, proof: prove(o.challenge, name, challenge_token,
+        print), marked: false))
     o.step = MarkReady
     Ok(Go(None))
 }
@@ -784,8 +904,16 @@ fn advance(mut o: Order, public: Bytes, take reply: Response) -> Result[Moved, E
     }
     match was {
         GetDirectory => {
-            o.endpoints = Some(endpoints(Response(status: status, nonce: None, location: None,
-                retry_after_ms: None, body: take body))?)
+            let directory = endpoints(Response(status: status, nonce: None, location: None,
+                retry_after_ms: None, body: take body))?
+            if let Some(profile) = view o.profile {
+                if !std.list.contains(directory.profiles, profile) {
+                    let refused = string.from(profile)
+                    o.step = Dead
+                    return Ok(Stop(ProfileUnavailable(take refused)))
+                }
+            }
+            o.endpoints = Some(take directory)
             o.step = if o.account.url == None {
                 NewAccount
             } else {

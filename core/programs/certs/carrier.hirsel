@@ -78,6 +78,11 @@ pub fn carrier(take line: Line, tasks: Tasks, take ca: Receiver[Exchange], take 
 
 fn carry_dns_lane(take lane: DnsLane) waits {
     let DnsLane(line: take line, inbox: take inbox) = take lane
+    dns_carrier(take line, take inbox)
+}
+
+/// Carries only DNS provider requests over verified HTTPS.
+pub fn dns_carrier(take line: Line, take inbox: Receiver[DnsExchange]) waits {
     loop {
         let Ok(take x) = channel.receive(inbox) else {
             return

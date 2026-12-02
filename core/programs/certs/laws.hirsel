@@ -18,7 +18,16 @@ type OrderState: key = Pending | Ready | Processing | Valid | Invalid
 
 type AuthzState: key = Waiting | Checking | Proved | Refused
 
+const IP_NAME: String = "203.0.113.9"
+
+const IP_ORDER: String =
+    "{\"identifiers\":[{\"type\":\"ip\",\"value\":\"203.0.113.9\"}],\"profile\":\"shortlived\"}"
+
+const HOUR: u64 = 3600000u64
+
 type Ca {
+    short_start: Option[u64],
+    ari: bool,
     counter: u64,
     accounts: u64,
     // One entry per accepted new order: order N is index N - 1.
@@ -53,10 +62,11 @@ fn ca(r: Random, proved: bool, limit_ms: Option[u64]) -> Ca {
         Ok(take made) => take made,
         Error(_) => fail("certs law: no CA key"),
     }
-    Ca(counter: 0u64, accounts: 0u64, orders: list.new(), authz: list.new(), chains: list.new(),
-        sent: list.new(), proved: proved, dns01: false, published: false, limit_ms: limit_ms,
-        limited_at: None, early: false, order_times: list.new(), violation: None,
-        last: string.new(), key: take key, public: take public)
+    Ca(short_start: None, ari: false, counter: 0u64, accounts: 0u64, orders: list.new(),
+        authz: list.new(), chains: list.new(), sent: list.new(), proved: proved, dns01: false,
+        published: false, limit_ms: limit_ms, limited_at: None, early: false,
+        order_times: list.new(), violation: None, last: string.new(), key: take key,
+        public: take public)
 }
 
 fn answer(mut c: Ca, status: u16, body: String, take location: Option[String]) -> certs.Reply {
@@ -142,8 +152,18 @@ fn order_body(c: Ca, n: u64) -> String {
         Valid => "valid",
         Invalid => "invalid",
     })
-    string.push(mut out, "\",\"identifiers\":[{\"type\":\"dns\",\"value\":\"")
-    string.push(mut out, NAME)
+    string.push(mut out, "\",\"identifiers\":[{\"type\":\"")
+    string.push(mut out, if c.short_start == None {
+        "dns"
+    } else {
+        "ip"
+    })
+    string.push(mut out, "\",\"value\":\"")
+    string.push(mut out, if c.short_start == None {
+        NAME
+    } else {
+        IP_NAME
+    })
     string.push(mut out, "\"}],\"authorizations\":[\"")
     string.push(mut out, numbered("/authz/", n))
     string.push(mut out, "\"],\"finalize\":\"")
@@ -196,8 +216,18 @@ fn authz_body(c: Ca, n: u64) -> String {
         Proved => "valid",
         Refused => "invalid",
     })
-    string.push(mut out, "\",\"identifier\":{\"type\":\"dns\",\"value\":\"")
-    string.push(mut out, NAME)
+    string.push(mut out, "\",\"identifier\":{\"type\":\"")
+    string.push(mut out, if c.short_start == None {
+        "dns"
+    } else {
+        "ip"
+    })
+    string.push(mut out, "\",\"value\":\"")
+    string.push(mut out, if c.short_start == None {
+        NAME
+    } else {
+        IP_NAME
+    })
     string.push(mut out, "\"},\"challenges\":[")
     string.push(mut out, challenge_body(c, n))
     string.push(mut out, "]}")
@@ -223,11 +253,20 @@ fn issue(c: Ca, r: Random, serial: u64) -> Bytes {
     let issuer = std.x509_build.Issuer(key: secret.share(c.key), public: clone(c.public),
         common_name: "model CA")
     let mut names: List[std.x509_build.San] = list.new()
-    list.push(mut names, Dns(string.from(NAME)))
-    let from = option.unwrap(std.time.from_unix_ms(1767225600000u64))
-    let until = option.unwrap(std.time.from_unix_ms(2082758400000u64))
+    let (start_ms, end_ms, subject) = match c.short_start {
+        Some(start) => {
+            list.push(mut names, Address(V4(203, 0, 113, 9)))
+            (start, start + 160u64 * HOUR, IP_NAME)
+        },
+        None => {
+            list.push(mut names, Dns(string.from(NAME)))
+            (1767225600000u64, 2082758400000u64, NAME)
+        },
+    }
+    let from = option.unwrap(std.time.from_unix_ms(start_ms))
+    let until = option.unwrap(std.time.from_unix_ms(end_ms))
     let mut der: Bytes = list.new()
-    if let Error(_) = std.x509_build.leaf_p256(mut der, issuer, r, c.public, serial, NAME, names,
+    if let Error(_) = std.x509_build.leaf_p256(mut der, issuer, r, c.public, serial, subject, names,
         from, until) {
         fail("certs law: the model CA could not issue")
     }
@@ -263,14 +302,36 @@ fn serve(mut c: Ca, x: certs.Exchange, r: Random, now: u64) -> certs.Reply {
         list.push(mut c.sent, clone(x.id))
     }
     if x.verb == Fetch {
+        if let Some(start) = c.short_start {
+            if c.ari && std.string.starts_with(x.url, "https://ca.test/renewal-info/") {
+                if list.len(c.chains) == 0u64 || c.chains[0u64] == b"" {
+                    return violate(mut c, "ARI was requested before issuance")
+                }
+                let mut out = string.from("{\"suggestedWindow\":{\"start\":\"")
+                let from = option.unwrap(std.time.from_unix_ms(start + 72u64 * HOUR))
+                let until = option.unwrap(std.time.from_unix_ms(start + 73u64 * HOUR))
+                let _ = result.unwrap(std.time.push_rfc3339(mut out, from, 0i32, 0u8))
+                string.push(mut out, "\",\"end\":\"")
+                let _ = result.unwrap(std.time.push_rfc3339(mut out, until, 0i32, 0u8))
+                string.push(mut out, "\"}}")
+                return answer(mut c, 200u16, out, None)
+            }
+        }
         if x.url != path("/dir") {
             return violate(mut c, "GET of a resource that needs POST-as-GET")
         }
-        let mut body: Bytes = list.new()
-        list.append(mut body,
-            b"{\"newNonce\":\"https://ca.test/nonce\",\"newAccount\":\"https://ca.test/acct\",\"newOrder\":\"https://ca.test/order\",\"meta\":{\"termsOfService\":\"https://ca.test/terms\"}}")
+        let mut body = string.from(
+            "{\"newNonce\":\"https://ca.test/nonce\",\"newAccount\":\"https://ca.test/acct\",\"newOrder\":\"https://ca.test/order\"")
+        if c.ari {
+            string.push(mut body, ",\"renewalInfo\":\"https://ca.test/renewal-info\"")
+        }
+        if c.short_start != None {
+            string.push(mut body,
+                ",\"meta\":{\"profiles\":{\"shortlived\":\"Short-lived certificates\"}}")
+        }
+        string.push(mut body, "}")
         return certs.Reply(status: 200u16, nonce: None, location: None, retry_after_ms: None,
-            body: take body)
+            body: string.into_bytes(take body))
     }
     if x.verb == Probe {
         if x.url != path("/nonce") {
@@ -300,6 +361,9 @@ fn serve(mut c: Ca, x: certs.Exchange, r: Random, now: u64) -> certs.Reply {
     if x.url == path("/order") {
         if x.lookup {
             return violate(mut c, "a lookup asked for a new order")
+        }
+        if c.short_start != None && payload != IP_ORDER {
+            return violate(mut c, "certs law: an IP order did not request the shortlived profile")
         }
         list.push(mut c.order_times, now)
         if let Some(ms) = c.limit_ms {
@@ -352,6 +416,17 @@ fn serve(mut c: Ca, x: certs.Exchange, r: Random, now: u64) -> certs.Reply {
             if x.lookup || c.orders[n - 1u64] != Ready || !std.string.starts_with(payload,
                 "{\"csr\":\"") {
                 return violate(mut c, "finalize twice, by a lookup, or for an order not ready")
+            }
+            if c.short_start != None {
+                let whole = string.byte_len(payload)
+                let encoded = string.slice(payload, 8u64, whole - 2u64)
+                let mut der: Bytes = list.new()
+                if !std.base64.decode_url(mut der, string.as_bytes(encoded), false) {
+                    return violate(mut c, "certs law: finalize did not contain signed CSR bytes")
+                }
+                if !holds_bytes(der, b"\x87\x04\xcb\x00\x71\x09") {
+                    return violate(mut c, "certs law: the CSR lacks the binary IP SAN")
+                }
             }
             c.orders[n - 1u64] = Processing
             c.chains[n - 1u64] = issue(c, r, n)
@@ -563,8 +638,8 @@ fn settings_over(take backing: runner.Backing, sizes: store.Settings, c: Clock, 
     let token = result.unwrap(secret.seal(string.into_bytes("certs-law-token"), "redact(64)"))
     let mut grants: List[certs.DnsGrant] = list.new()
     list.push(mut grants, certs.DnsGrant(entry: "cf", provider: certs.DnsProvider(api: Cloudflare(
-        dns_cloudflare.Provider(zone_id: ZONE_ID, token: take token, ttl: 60u32)),
-        carrier: channel.sender(dns), clock: c)))
+        dns_cloudflare.Provider(zone_id: ZONE_ID, address_zone: None, token: take token,
+        ttl: 60u32)), carrier: channel.sender(dns), clock: c)))
     let seed = certs.Seed(carrier: channel.sender(carrier), dns: take grants, keks: take keks,
         random: provide.random(stream), clock: c, config: clone(config))
     let mut settings = match certs.place_config(take backing, sizes, take seed, c, r, tasks, n,
@@ -655,14 +730,15 @@ fn found(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, certs.Tab
 // The catalog's write of the front group's names: NAME, answered over HTTP-01, or over
 // DNS-01 with example.org's zone row naming the granted entry "cf".
 fn name_it(dir: Dir, c: Clock, r: Random, tasks: Tasks, challenge: acme.Challenge) -> () waits {
-    name_in(result.unwrap(store.open(tasks, dir, c, r, runner.triggers.law_options())), challenge)
+    name_in(result.unwrap(store.open(tasks, dir, c, r, runner.triggers.law_options())), NAME,
+        challenge)
 }
 
-fn name_in(take opened: store.Db, challenge: acme.Challenge) -> () waits {
+fn name_in(take opened: store.Db, name: String, challenge: acme.Challenge) -> () waits {
     let mut db = take opened
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, certs.schema))
     let mut names: List[certs.Named] = list.new()
-    list.push(mut names, certs.Named(name: string.from(NAME), challenge: Some(challenge)))
+    list.push(mut names, certs.Named(name: string.from(name), challenge: Some(challenge)))
     let arg = certs.SetNames(group: "front", names: take names)
     let zone = certs.SetDns(zone: "example.org", entry: Some("cf"))
     let made = store.run(mut db, None, (store.copy_env(h), store.copy_env(arg), store.copy_env(
@@ -684,18 +760,22 @@ fn served(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> Option[Bytes] waits {
 }
 
 fn served_in(take opened: store.Db) -> Option[Bytes] waits {
-    let mut db = take opened
-    let h = result.unwrap(store.bind_declaration(mut db, Open, certs.schema))
-    let read = store.run(mut db, None, store.copy_env(h), fn(mut tx, call_env) -> Result[Option[
-        certs.CertRow], store.Error] {
-        certs.certificate(tx, call_env, NAME)
-    })
-    let row = commit(mut db, take read)
-    result.unwrap(store.close(take db))
-    match take row {
+    match card_in(take opened, NAME) {
         Some(take cert) => Some(clone(cert.chain)),
         None => None,
     }
+}
+
+fn card_in(take opened: store.Db, name: String) -> Option[certs.CertRow] waits {
+    let mut db = take opened
+    let h = result.unwrap(store.bind_declaration(mut db, Open, certs.schema))
+    let read = store.run(mut db, None, (store.copy_env(h), store.copy_env(string.from(name))), fn(
+        mut tx, call_env) -> Result[Option[certs.CertRow], store.Error] {
+        certs.certificate(tx, call_env.0, call_env.1)
+    })
+    let row = commit(mut db, take read)
+    result.unwrap(store.close(take db))
+    take row
 }
 
 // Why no certificate is served: the pending order's attempts and last cause.
@@ -1007,6 +1087,80 @@ fn certs_unsent_sends_again(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
     Ok(())
 }
 
+fn refuse_ip_dns(d: Dir, c: Clock, r: Random, tasks: Tasks) waits {
+    let dir = fresh_dir(d)
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, runner.triggers.law_options()))
+    let h = result.unwrap(store.bind_declaration(mut db, Migrate, certs.schema))
+    let mut names: List[certs.Named] = list.new()
+    list.push(mut names, certs.Named(name: IP_NAME, challenge: Some(Dns01)))
+    let arg = certs.SetNames(group: "front", names: take names)
+    let denied = store.run(mut db, None, (store.copy_env(h), store.copy_env(arg)), fn(mut tx, e) ->
+        Result[(), certs.NameError] {
+        certs.write_names(mut tx, e.0, e.1)
+    })
+    let Ok(Aborted(store.Undone(value: ChallengeForIp(name), ..))) = view denied else {
+        fail("certs law: an IP declaration did not return the DNS-01 refusal")
+    }
+    if name != IP_NAME {
+        fail("certs law: the refusal named a different identifier")
+    }
+    result.unwrap(store.close(take db))
+}
+
+/// A shortlived IP issuance stores the IP chain and arms renewal in ARI's window,
+/// or around day four when the directory offers no ARI resource.
+@test
+fn shortlived_ip_renewal(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    refuse_ip_dns(d, c, r, tasks)
+    for ari in[false, true] {
+        let dir = fresh_dir(d)
+        name_in(result.unwrap(store.open(tasks, dir, c, r, runner.triggers.law_options())), IP_NAME,
+            Http01)
+        let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
+        let (dns, _): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
+        let mut model = ca(r, true, None)
+        let start = host.wall_ms(c) / 1000u64 * 1000u64
+        model.short_start = Some(start)
+        model.ari = ari
+        let place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, law_config(),
+            trace_sink))
+        let mut received_chain = false
+        let mut received_ari = false
+        while !received_chain || (ari && !received_ari) {
+            let Some(take x) = receive_within(inbox, c, 20000u64) else {
+                fail("certs law: the IP order stopped before the CA issued a chain and schedule")
+            }
+            received_chain = received_chain || x.url == numbered("/cert/", 1u64)
+            received_ari = received_ari || std.string.starts_with(x.url,
+                "https://ca.test/renewal-info/")
+            let replied = serve(mut model, x, r, host.mono_ns(c))
+            let _ = channel.send(x.reply, Replied(take replied))
+            if let Some(what) = view model.violation {
+                fail(clone(what))
+            }
+        }
+        let _ = receive_within(inbox, c, 500u64)
+        stop_place(take place)
+        let mut options = runner.triggers.law_options()
+        options.settings.create = Some(false)
+        let Some(cert) = card_in(result.unwrap(store.open(tasks, dir, c, r, options)),
+            IP_NAME) else {
+            fail("certs law: the CA's IP chain was never installed")
+        }
+        let (first, last) = if ari {
+            (72u64, 73u64)
+        } else {
+            (106u64, 115u64)
+        }
+        if cert.chain != model.chains[0u64] || cert.not_after != start + 160u64 * HOUR ||
+            cert.renew_at < start + first * HOUR || cert.renew_at >= start + last * HOUR {
+            fail("certs law: the IP chain or its renewal time is wrong")
+        }
+    }
+    Ok(())
+}
+
 // ---- A-L1 on objects@1: the claim moves between two live hosts ----
 type S3: send {
     listener: Listener,
@@ -1115,7 +1269,7 @@ fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move, trace_si
     found(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c, r, tasks, n, unused,
         dns, law_config(), 7u64, trace_sink))
     let _ = take closed
-    name_in(open_bucket(n, tasks, c, r, endpoint, key), Http01)
+    name_in(open_bucket(n, tasks, c, r, endpoint, key), NAME, Http01)
     let (to_first, from_first): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
         4u64)
     let (to_second, from_second): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
@@ -1368,7 +1522,7 @@ fn key_never_clear_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
     found(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c, r, tasks, n, unused,
         dns, law_config(), KEY_STREAM, trace_sink))
     let _ = take closed
-    name_in(open_bucket(n, tasks, c, r, endpoint, key), Http01)
+    name_in(open_bucket(n, tasks, c, r, endpoint, key), NAME, Http01)
     let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
     let running = start_place(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c,
         r, tasks, n, carrier, dns, law_config(), KEY_STREAM, trace_sink))

@@ -9,7 +9,7 @@ nothing. The caller carries each request, and in-tree that caller is `certs.pres
 ## The credential grant
 
 ```hirsel signatures dns_cloudflare/dns_cloudflare
-pub type Provider: send { zone_id: String, token: Secret, ttl: u32 }
+pub type Provider: send { zone_id: String, address_zone: Option[String], token: Secret, ttl: u32 }
 pub fn share(p: Provider) -> Provider
 ```
 
@@ -22,6 +22,7 @@ header, so its bytes never pass through this package.
 
 ```hirsel signatures dns_cloudflare/dns_cloudflare
 pub fn call(p: Provider, op: Op, name: String, value: String) -> Call
+pub fn address(p: Provider, op: Op, name: String, ip: Ip) -> Call
 pub fn next(p: Provider, c: Call) -> Next
 pub fn step(take c: Call, status: u16, take body: Bytes) -> Call
 ```
@@ -43,3 +44,11 @@ TXT records do not fit in one page. `step` reads the reply to the request `next`
 Because each call reads before it writes, a call sent twice creates nothing twice and
 deletes nothing that is not there. That is why `certs@1` can resolve a doubtful call by
 its lookup.
+
+## Address records
+
+`address` does the same three operations for an A or AAAA value selected by the
+IP family. The grant's `address_zone` must name the apex or enclose the record
+name. Missing or out-of-zone grants return `OutsideZone` before sending.
+Cloudflare creates or deletes a record by its address and keeps other addresses at
+the name.

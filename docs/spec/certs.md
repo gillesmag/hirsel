@@ -80,6 +80,13 @@ pub fn carrier(take line: Line, tasks: Tasks, take ca: Receiver[Exchange], take 
   issuance. The holder starts no order for this name and spends no order budget.
   Other names keep issuing, and a certificate already installed stays in the set. Adding the missing
   zone rechecks the declaration and makes it eligible without another catalog write.
+- **IP identifiers.** An IPv4 or IPv6 front name uses the ACME `ip` identifier and
+  an `iPAddress` subject alternative name in the CSR. The order requests
+  `profile: "shortlived"` and requires that profile in the directory's
+  `meta.profiles` before it orders. HTTP-01 and TLS-ALPN-01 are valid for IP names.
+  An IP declaration with DNS-01 returns `ChallengeForIp`. TLS-ALPN-01 validators
+  send the reverse IP name in SNI and receive a challenge certificate with the
+  binary IP address in its SAN (RFC 8738).
 - **The account.** The first order creates the account from
   `place.certs.directory`, `place.certs.contact` and `place.certs.terms_agreed`. The
   last two have no default. Without both, `certs@1` creates no account, starts no order,
@@ -133,6 +140,8 @@ takeover neither moves it nor redraws it:
   when the window changes.
 - Otherwise `renew_at` is `not_before` plus two thirds of the lifetime, plus a jitter
   drawn uniformly from the first twentieth of the lifetime.
+  For a 160-hour certificate, the fallback starts about four and a half days
+  after `not_before`.
 - **Emergency.** Inside the last twentieth of the lifetime a certificate renews at once,
   whatever the CA's window says, and its state is reported at the status root
   ([TLS-10](tls.md#tls-10-rotation), rule 5).

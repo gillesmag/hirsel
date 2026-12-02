@@ -380,11 +380,11 @@ fn challenge_subject() -> String noalloc {
     "ACME challenge"
 }
 
-/// Appends the DER self-signed certificate that answers a TLS-ALPN-01 challenge for domain
-/// (RFC 8737 section 3): one subjectAltName dNSName holding domain, and the critical
-/// id-pe-acmeIdentifier extension whose value is the OCTET STRING of digest, the SHA-256
-/// of the key authorisation. The subject is the common name "ACME challenge". domain is a DNS name without a wildcard, digest is 32 bytes,
-/// and serial, public and the times are checked as for self_signed_p256.
+/// Appends a DER self-signed TLS-ALPN-01 challenge certificate (RFC 8737 section 3
+/// and RFC 8738 section 6). It carries one DNS or IP subjectAltName and the critical
+/// id-pe-acmeIdentifier extension with the 32-byte SHA-256 digest of the key
+/// authorisation. Wildcard names are refused. The subject is "ACME challenge".
+/// The serial, public point and times are checked as for self_signed_p256.
 /// Fails: Invalid for a bad argument or signature and Sign for a refused key; out is unchanged.
 /// Alloc: the certificate, built in scratch of its own and appended in one reservation.
 pub fn acme_tls_alpn_p256(mut out: Bytes, key: Secret, r: Random, public: Bytes, serial: u64,
@@ -392,13 +392,16 @@ pub fn acme_tls_alpn_p256(mut out: Bytes, key: Secret, r: Random, public: Bytes,
     (), BuildError] {
     let (start, end) = checked_times(serial, public, challenge_subject(), not_before, not_after)?
     let encoded = string.as_bytes(domain)
-    if list.len(digest) != 32 || !dns_name(encoded) || encoded[0] == b'*' {
+    if list.len(digest) != 32 || (list.len(encoded) != 0u64 && encoded[0u64] == b'*') {
         return Error(Invalid)
     }
-    let mut general: Bytes = list.with_capacity(4 + list.len(encoded))
-    field(mut general, 0x82, encoded)
-    let mut alternatives: Bytes = list.with_capacity(4 + list.len(general))
-    field(mut alternatives, 0x30, general)
+    let san: San = match net.parse_ip(domain) {
+        Ok(ip) => Address(ip),
+        Error(_) => Dns(string.from(domain)),
+    }
+    let mut names: List[San] = list.with_capacity(1u64)
+    list.push(mut names, take san)
+    let alternatives = alternative_names(names)?
     let mut identifier: Bytes = list.with_capacity(34)
     field(mut identifier, 0x04, digest)
     let mut extensions: Bytes = list.with_capacity(80 + list.len(alternatives))

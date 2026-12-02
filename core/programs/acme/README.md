@@ -23,9 +23,14 @@ pub fn step(take o: Order, k: Key, r: Random, take reply: Response) -> Result[(O
   - `Send(request, wait_ms)`: send this next, after `wait_ms` when the CA gave a
     `Retry-After`;
   - `Issued(chain)`: the PEM chain; the order is at `Issued`;
-  - `Failed(failure)`: the CA refused. `Rejected` leaves the order at the refused step,
-    so the caller may retry it; `Validation`, `OrderInvalid` and `Unoffered` leave it
-    `Dead`.
+  - `Failed(failure)`: the order could not proceed. `Rejected` leaves the order at the
+    refused step so the caller may retry it. `Validation`, `OrderInvalid`, `Unoffered`
+    and `ProfileUnavailable` leave it `Dead`.
+
+An order can select a profile advertised in the directory's `meta.profiles`.
+A literal IP is sent as an `ip` identifier and requires the `shortlived` profile.
+An unadvertised profile ends the order with `ProfileUnavailable`. An IP order
+using DNS-01 returns `IpDns01` before contacting the CA.
 
 A `Response` is the status, the `Replay-Nonce`, `Location` and `Retry-After` headers and
 the body. `Key` is the account key as a std key handle with its public point: every

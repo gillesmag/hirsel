@@ -31,6 +31,7 @@ type MoveCluster {
     c: TestHost,
     db: store.Db,
     cell: store.Cell[fleet_kernel.roster.Roster],
+    dns_intents: store.Table[u64, bool],
     control: live.Control,
     deliveries: live.Deliveries,
     // Every order host 1 received, and the answer it gives to each, if any.
@@ -148,6 +149,7 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
     let cell = result.unwrap(host_links.declare(mut decl))
     let table = result.unwrap(live.control_declare(mut decl))
     let sent = result.unwrap(live.delivery_declare(mut decl))
+    let dns_intents = result.unwrap(steering.declare(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
     let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 0, pin: result.unwrap(
         host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0),
@@ -187,10 +189,11 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
     let w1 = live.open_worker(0, PLACES, tasks, fleet_bucket(network, at.port, key), 20000000)
     let w2 = live.open_worker(0, slots2, tasks, fleet_bucket(network, at.port, key), 20000000)
     let mut cl = MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,
-        control: take control, deliveries: take deliveries, orders1: list.new(), answer1: None,
-        moves1: list.new(), w1: take w1, w2: take w2, host2: None, child2: None, tasks,
-        port: at.port, key: take key, bucket: take bucket, replies: list.new(), nonce: 0,
-        pump_moves: true, offline1: false, spare_key: take spare_key, initial: take initial)
+        dns_intents: take dns_intents, control: take control, deliveries: take deliveries,
+        orders1: list.new(), answer1: None, moves1: list.new(), w1: take w1, w2: take w2,
+        host2: None, child2: None, tasks, port: at.port, key: take key, bucket: take bucket,
+        replies: list.new(), nonce: 0, pump_moves: true, offline1: false, spare_key: take spare_key,
+        initial: take initial)
     let reported = host.mono_ns(clock)
     while !map.contains(cl.control.witness, 1) || !map.contains(cl.control.witness, 2) {
         move_step(mut cl, clock, random)

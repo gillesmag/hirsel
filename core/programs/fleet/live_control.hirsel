@@ -65,6 +65,7 @@ pub type DrainStatus: codec + send {
     controller_incarnation: u64,
     accepted: bool,
     completed: bool,
+    dns: steering.Status,
     held: u64,
     incoming_permits: u64,
     places: List[PlaceDrain],
@@ -82,6 +83,7 @@ type HeadSource {
 /// The controller's Place table, keyed by Place number (fleet.md FLT-10): a Place number is
 /// never reused, and the table holds a row for each deployed Place, not a fixed set of slots.
 pub type Control {
+    dns: Option[steering.State],
     policy: fleet_kernel.move_kernel.Policy,
     me: u64,
     table: store.Table[u64, PlaceRow],
@@ -167,8 +169,8 @@ pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow
         }
         map.insert(mut rows, place, take saved)
     }
-    Ok(Control(policy, me, table: take table, rows: take rows, sent_at: map.new(), heads: map.new(),
-        read_at: map.new(), source: None, witness: map.new(), bucket: None))
+    Ok(Control(dns: None, policy, me, table: take table, rows: take rows, sent_at: map.new(),
+        heads: map.new(), read_at: map.new(), source: None, witness: map.new(), bucket: None))
 }
 
 /// Give the controller the bucket client it reads `place`'s head with. A Place
@@ -526,10 +528,14 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
         }
     }
     let accepted = m.status == Draining
+    let dns: steering.Status = match view c.dns {
+        Some(configured) => steering.status(configured, node),
+        None => Unconfigured,
+    }
     Some(DrainStatus(node, incarnation: m.incarnation, controller: host_links.local_node(hub),
         controller_incarnation: host_links.local_incarnation(hub), accepted, completed: accepted &&
-        held == 0 && incoming == 0, held, incoming_permits: incoming, places: take places,
-        as_of_ns: host_links.boot_now(hub)))
+        held == 0 && incoming == 0, dns: take dns, held, incoming_permits: incoming,
+        places: take places, as_of_ns: host_links.boot_now(hub)))
 }
 
 /// What an accepted drain returns: the node whose admission closed and the controller
@@ -558,6 +564,7 @@ pub type OperatorAnswer: codec + send =
     | StaleController(u64, u64)
     | UnknownNode(u64)
     | NotDrainable(u64)
+    | DrainDnsBlocked(DrainStatus)
     | NotController
     | Deployed(u64, u64)
     | DeployRefused(MoveError)
@@ -588,15 +595,41 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
             }
             FleetRecord(take all)
         },
-        DrainNode(node) => match host_links.configure(mut hub, mut db, cell, SetDrain(node, true)) {
-            Ok(_) => match drain_status(c, hub, node) {
-                Some(take status) => DrainAccepted(DrainReceipt(node, controller: me,
-                    controller_incarnation: incarnation), take status),
-                None => UnknownNode(node),
-            },
-            Error(Unknown) => UnknownNode(node),
-            Error(NotPinned) => NotController,
-            Error(_) => NotDrainable(node),
+        DrainNode(node) => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            let Some(member) = host_links.member(hub, node) else {
+                return UnknownNode(node)
+            }
+            if member.status != Serving && member.status != Draining {
+                return NotDrainable(node)
+            }
+            let withdrawn = match c.dns {
+                Some(mut configured) => steering.before_drain(mut configured, mut db, node),
+                None => true,
+            }
+            if !withdrawn {
+                return match drain_status(c, hub, node) {
+                    Some(take status) => DrainDnsBlocked(take status),
+                    None => UnknownNode(node),
+                }
+            }
+            match host_links.configure(mut hub, mut db, cell, SetDrain(node, true)) {
+                Ok(_) => {
+                    if let Some(mut configured) = c.dns {
+                        steering.after_drain(mut configured, mut db, node)
+                    }
+                    match drain_status(c, hub, node) {
+                        Some(take status) => DrainAccepted(DrainReceipt(node, controller: me,
+                            controller_incarnation: incarnation), take status),
+                        None => UnknownNode(node),
+                    }
+                },
+                Error(Unknown) => UnknownNode(node),
+                Error(NotPinned) => NotController,
+                Error(_) => NotDrainable(node),
+            }
         },
         DrainRecord(receipt) => {
             if receipt.controller != me || receipt.controller_incarnation != incarnation {

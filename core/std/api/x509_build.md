@@ -47,8 +47,9 @@ from that extension ([RFC 8555 §7.4](https://www.rfc-editor.org/rfc/rfc8555#sec
 not_before, not_after)` appends the self-signed certificate that answers a
 TLS-ALPN-01 challenge ([RFC 8737 §3](https://www.rfc-editor.org/rfc/rfc8737#section-3)):
 a subjectAltName holding only `domain` and a critical `id-pe-acmeIdentifier`
-extension holding `digest`, the SHA-256 of the key authorisation. A wildcard
-`domain` or a digest that is not 32 bytes is `Invalid`.
+extension holding `digest`, the SHA-256 of the key authorisation. An IP literal
+is encoded as an `iPAddress` SAN (RFC 8738 section 6). A wildcard domain or a
+digest that is not 32 bytes is `Invalid`.
 
 Both follow [Output buffers](../API.md#output-buffers): they append to `out`
 and leave it unchanged on failure.

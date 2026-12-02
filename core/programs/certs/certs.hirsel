@@ -420,6 +420,7 @@ pub type SetNames: codec + send {
 
 pub type NameError: codec + send =
     ChallengeForWildcard(String)
+    | ChallengeForIp(String)
     | NoDnsProvider(String)
     | Taken(String)
     | Rejected
@@ -464,6 +465,11 @@ pub fn write_names(mut tx: store.Tx, h: Tables, arg: SetNames) -> Result[(), Nam
         }
         if wildcard && answered != Dns01 {
             return Error(ChallengeForWildcard(clone(wanted.name)))
+        }
+        if answered == Dns01 {
+            if let Ok(_) = std.net.parse_ip(wanted.name) {
+                return Error(ChallengeForIp(clone(wanted.name)))
+            }
         }
         if answered == Dns01 && kept(zone_entry(tx, h, wanted.name))? == None {
             return Error(NoDnsProvider(clone(wanted.name)))
@@ -690,7 +696,11 @@ fn mint(p: Seed, take ask: MintAsk) -> Result[Minted, Fault] {
     let mut public: Bytes = list.with_capacity(65u64)
     let key = secret.sign_key(P256, p.random, "tls_serve sign(p256)", mut public) ?=> |_| Key
     let mut names: List[std.x509_build.San] = list.new()
-    list.push(mut names, Dns(take name))
+    let san: std.x509_build.San = match std.net.parse_ip(name) {
+        Ok(ip) => Address(ip),
+        Error(_) => Dns(take name),
+    }
+    list.push(mut names, take san)
     let mut csr: Bytes = list.new()
     std.x509_build.csr_p256(mut csr, key, p.random, public, names) ?=> |_| Csr
     let mut key_wrap: Bytes = list.with_capacity(WRAP_BYTES)
@@ -1177,7 +1187,7 @@ fn begin(mut tx: store.Tx, h: Tables, a: Begin) -> Result[Plan, Fault] {
     list.push(mut names, clone(a.name))
     let order = acme.order(acme.Account(directory: clone(a.config.directory),
         contact: take contacts, terms_agreed: true, url: clone(account.url)), take names,
-        named.challenge, clone(a.minted.csr), take replaces)
+        named.challenge, clone(a.minted.csr), take replaces, None)
     if let Some(take held) = gate(mut tx, h, a.name, order, a.config, now)? {
         return Ok(Stop(hold(mut tx, h, a.name, take row, take held)?))
     }
@@ -1310,6 +1320,7 @@ fn advance(mut tx: store.Tx, h: Tables, a: Advance) -> Result[Verdict, Fault] {
                 },
                 OrderInvalid(_) => string.from("orderInvalid"),
                 Unoffered => string.from("unoffered"),
+                ProfileUnavailable(_) => string.from("profileUnavailable"),
             }
             Ok(Done(failed(mut tx, h, a.name, a.config, row, None, cause, floor, no_replaces)?))
         },

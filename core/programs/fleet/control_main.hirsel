@@ -163,6 +163,97 @@ fn bucket_settings(vars: Env, keys: Dir) -> live.BucketSettings waits {
         access: setting(vars, "HIRSEL_FLEET_BUCKET_ACCESS"), key: take key)
 }
 
+type DnsLane: send {
+    line: certs.Line,
+    inbox: Receiver[certs.DnsExchange]
+}
+
+fn run_dns(take lane: DnsLane) waits {
+    let DnsLane(line: take line, inbox: take inbox) = take lane
+    certs.dns_carrier(take line, take inbox)
+}
+
+// Each dns.hosts line holds one roster node and one public address. Never derive the
+// public address from the Fleet link address: that may be private or bound to any IP.
+fn edge_addresses(keys: Dir) -> Option[List[steering.Edge]] waits {
+    let mut body: Bytes = list.new()
+    if let Error(_) = std.file.read(keys, mut body, "dns.hosts") {
+        return None
+    }
+    let Ok(text) = string.from_utf8(take body) else {
+        return None
+    }
+    let mut edges: List[steering.Edge] = list.new()
+    let mut seen: List[Ip] = list.new()
+    let mut at = 0u64
+    while let Some((raw_line, next)) = std.string.next_line(text, at) {
+        at = next
+        let line = std.string.trim_ascii(raw_line)
+        if line == "" {
+            continue
+        }
+        let Some((left, right)) = std.string.split_once(line, " ") else {
+            return None
+        }
+        let (Ok(node), Ok(ip)) = (int.parse_uint(left, 10u32), std.net.parse_ip(
+            std.string.trim_ascii(right))) else {
+            return None
+        }
+        if std.list.contains(seen, ip) {
+            return None
+        }
+        list.push(mut seen, ip)
+        let mut existing: Option[u64] = None
+        for i in 0u64 .. list.len(edges) {
+            if edges[i].node == node {
+                existing = Some(i)
+            }
+        }
+        if let Some(i) = existing {
+            list.push(mut edges[i].addresses, ip)
+        } else {
+            let mut addresses: List[Ip] = list.new()
+            list.push(mut addresses, ip)
+            list.push(mut edges, steering.Edge(node, addresses: take addresses))
+        }
+    }
+    Some(take edges)
+}
+
+fn dns_api(vars: Env, keys: Dir) -> Option[certs.DnsApi] waits {
+    let kind = setting(vars, "HIRSEL_FLEET_DNS_PROVIDER")?
+    let zone_id = setting(vars, "HIRSEL_FLEET_DNS_ZONE_ID")?
+    let zone = setting(vars, "HIRSEL_FLEET_DNS_ZONE")?
+    let mut raw: Bytes = list.new()
+    if let Error(_) = std.file.read(keys, mut raw, "dns.key") {
+        return None
+    }
+    while list.len(raw) != 0u64 && (raw[list.len(raw) - 1u64] == 10u8 || raw[list.len(raw) -
+        1u64] == 13u8) {
+        let _ = list.pop(mut raw)
+    }
+    if list.len(raw) == 0u64 {
+        return None
+    }
+    if kind == "cloudflare" {
+        let Ok(take token) = secret.seal(take raw, "tls_send(api.cloudflare.com)") else {
+            return None
+        }
+        Some(Cloudflare(dns_cloudflare.Provider(zone_id: take zone_id, address_zone: Some(
+            take zone), token: take token, ttl: 60u32)))
+    } else if kind == "route53" {
+        let access = setting(vars, "HIRSEL_FLEET_DNS_ACCESS")?
+        let Ok(take key) = secret.seal(take raw, "kdf") else {
+            return None
+        }
+        Some(Route53(dns_route53.Provider(hosted_zone: take zone_id, address_zone: Some(take zone),
+            credentials: std.cred.from_secret(take access, take key, ""), ttl: 60u32,
+            poll_ms: 200u64)))
+    } else {
+        None
+    }
+}
+
 pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, err: Stderr,
     vars: Env) -> Result[(), Exit] waits {
     let (Some(node_text), Some(listen_text)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
@@ -205,9 +296,10 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     }
     let mut decl = take first
     let words: std.codec.Codec[u64] = std.codec.of()
-    let (Ok(take cell), Ok(take table), Ok(take sent), Ok(take epoch)) = (host_links.declare(
-        mut decl), live.control_declare(mut decl), live.delivery_declare(mut decl),
-        store.declare_cell(mut decl, "fleet.controller_incarnation", take words)) else {
+    let (Ok(take cell), Ok(take table), Ok(take sent), Ok(take intents), Ok(take epoch)) = (
+        host_links.declare(mut decl), live.control_declare(mut decl), live.delivery_declare(
+        mut decl), steering.declare(mut decl), store.declare_cell(mut decl,
+        "fleet.controller_incarnation", take words)) else {
         return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
     }
     if let Error(_) = store.seal(mut db, take decl) {
@@ -258,6 +350,24 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
             return Error(refuse(err, "control", "cannot read the control table", 74u8))
         },
     }
+    let _dns = if let Some(take name) = setting(vars, "HIRSEL_FLEET_DNS_NAME") {
+        let (Some(take api), Some(take edges)) = (dns_api(vars, keys), edge_addresses(keys)) else {
+            return Error(refuse(err, "control", "invalid fleet DNS settings, dns.key or dns.hosts",
+                64u8))
+        }
+        let (send, inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
+            1u64)
+        let provider = certs.DnsProvider(api: take api, carrier: take send, clock: c)
+        let Ok(take configured) = steering.attach(db, take intents, take name, take provider,
+            take edges) else {
+            return Error(refuse(err, "control", "cannot read Fleet DNS withdrawal intents", 74u8))
+        }
+        control.dns = Some(take configured)
+        Some(task.spawn(tasks, bytes 8388608u64, DnsLane(line: certs.Line(net: n, clock: c,
+            trust: System, wait_ms: 1000u64), inbox: take inbox), run_dns))
+    } else {
+        None
+    }
     let Ok(take opened_deliveries) = live.delivery_open(db, take sent, take signer) else {
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
@@ -297,6 +407,9 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
                 PlaceMessage(..) => (),
                 Refused(_) => (),
             }
+        }
+        if let Some(mut configured) = control.dns {
+            steering.pump(mut configured, hub, c)
         }
         if let Error(Storage) = live.control_pump(mut control, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the control table failed", 74u8))
@@ -374,6 +487,19 @@ fn push_flag(mut out: String, name: String, value: bool) {
     })
 }
 
+fn dns_word(s: steering.Status) -> String {
+    match s {
+        Unconfigured => "unconfigured",
+        Pending => "pending",
+        Published => "published",
+        Withdrawing => "withdrawing",
+        Withdrawn => "withdrawn",
+        PublishFailed(_) => "publish-failed",
+        WithdrawFailed(_) => "withdraw-failed",
+        IntentFailed => "intent-failed",
+    }
+}
+
 fn push_node_json(mut out: String, s: live.DrainStatus) {
     string.push(mut out, "{")
     push_field(mut out, "node", s.node)
@@ -381,6 +507,8 @@ fn push_node_json(mut out: String, s: live.DrainStatus) {
     push_field(mut out, "incarnation", s.incarnation)
     string.push(mut out, ",\"state\":\"")
     string.push(mut out, state_word(s))
+    string.push(mut out, "\",\"dns\":\"")
+    string.push(mut out, dns_word(s.dns))
     string.push(mut out, "\",")
     push_flag(mut out, "accepted", s.accepted)
     string.push(mut out, ",")
@@ -412,6 +540,8 @@ fn push_node_text(mut out: String, s: live.DrainStatus) {
     string.push_u64(mut out, s.incarnation)
     string.push(mut out, "  ")
     string.push(mut out, state_word(s))
+    string.push(mut out, "  dns ")
+    string.push(mut out, dns_word(s.dns))
     string.push(mut out, "  places ")
     string.push_u64(mut out, s.held)
     string.push(mut out, "  incoming ")
@@ -497,6 +627,13 @@ fn refusal(a: live.OperatorAnswer) -> String {
         UnknownNode(node) => {
             string.push(mut out, "the roster has no node ")
             string.push_u64(mut out, node)
+        },
+        DrainDnsBlocked(status) => {
+            string.push(mut out, "DNS withdrawal has not completed for node ")
+            string.push_u64(mut out, status.node)
+            string.push(mut out, " (")
+            string.push(mut out, dns_word(status.dns))
+            string.push(mut out, "); retry the drain")
         },
         NotDrainable(node) => {
             string.push(mut out, "node ")

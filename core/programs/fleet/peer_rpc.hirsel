@@ -330,10 +330,14 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
     Ok(())
 }
 
+pub fn can_configure(h: HostLinks) -> bool {
+    h.local.node == h.local.controller
+}
+
 /// Apply a control Place edit and update the serving endpoint before returning.
 pub fn configure(mut h: HostLinks, mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster],
     change: Change) -> Result[fleet_kernel.roster.Member, fleet_kernel.roster.RosterError] waits {
-    if h.local.node != h.local.controller {
+    if !can_configure(h) {
         return Error(NotPinned)
     }
     let row = commit(mut db, cell, h.policy.members, change)?

@@ -1,0 +1,205 @@
+type SteeringCa: send {
+    from: Receiver[certs.DnsExchange],
+    events: Sender[String]
+}
+
+const EDGE_RECORDS: String =
+    "https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records"
+
+type AddressRecord {
+    id: String,
+    kind: String,
+    ip: String,
+    present: bool
+}
+
+fn record_json(mut body: String, record: AddressRecord) {
+    string.push(mut body, "{\"id\":")
+    std.json.push_quoted(mut body, record.id)
+    string.push(mut body, ",\"type\":")
+    std.json.push_quoted(mut body, record.kind)
+    string.push(mut body, ",\"name\":\"edge.example.org\",\"content\":")
+    std.json.push_quoted(mut body, record.ip)
+    string.push(mut body, "}")
+}
+
+fn writing(record: AddressRecord) -> Bytes {
+    let mut body = string.from("{\"type\":")
+    std.json.push_quoted(mut body, record.kind)
+    string.push(mut body, ",\"name\":\"edge.example.org\",\"content\":")
+    std.json.push_quoted(mut body, record.ip)
+    string.push(mut body, ",\"ttl\":60}")
+    string.into_bytes(take body)
+}
+
+fn note(events: Sender[String], operation: String, id: String) waits {
+    let mut message = string.from(operation)
+    string.push(mut message, id)
+    let _ = channel.send(events, take message)
+}
+
+fn dns_event(take job: SteeringCa) waits {
+    let mut records: List[AddressRecord] = list.new()
+    for (id, kind, ip) in[("one4", "A", "203.0.113.9"), ("one6", "AAAA", "2001:db8::9"), ("two4",
+        "A", "203.0.113.10"), ("two6", "AAAA", "2001:db8::10")] {
+        list.push(mut records, AddressRecord(id: string.from(id), kind: string.from(kind),
+            ip: string.from(ip), present: false))
+    }
+    let mut refused = false
+    while let Ok(take x) = channel.receive(job.from) {
+        let request = view x.request
+        let mut status = 200u16
+        let mut body = string.from("{\"success\":true,\"result\":{}}")
+        if request.method == "GET" {
+            let kind = if request.url ==
+                "https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records?type=A&name=edge.example.org&per_page=5000000" {
+                "A"
+            } else if request.url ==
+                "https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records?type=AAAA&name=edge.example.org&per_page=5000000" {
+                "AAAA"
+            } else {
+                fail("Fleet read an unrelated record")
+            }
+            body = string.from("{\"success\":true,\"result\":[")
+            let mut first = true
+            for record in records {
+                if record.present && record.kind == kind {
+                    if !first {
+                        string.push(mut body, ",")
+                    }
+                    first = false
+                    record_json(mut body, record)
+                }
+            }
+            string.push(mut body, "]}")
+        } else if request.method == "POST" && request.url == EDGE_RECORDS {
+            let Plain(payload) = view request.body[0u64] else {
+                fail("Fleet sent no Cloudflare record")
+            }
+            let mut wrote = false
+            for i in 0u64 .. list.len(records) {
+                if payload == writing(records[i]) {
+                    if records[i].present {
+                        fail("Fleet duplicated a surviving record")
+                    }
+                    records[i].present = true
+                    note(job.events, "publish ", records[i].id)
+                    wrote = true
+                }
+            }
+            if !wrote {
+                fail("Fleet published a foreign address")
+            }
+        } else if request.method == "DELETE" {
+            let i = if request.url ==
+                "https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records/one4" {
+                0u64
+            } else if request.url ==
+                "https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records/one6" {
+                1u64
+            } else {
+                fail("Fleet withdrew a record belonging to a different host")
+            }
+            if !records[i].present || !records[2u64].present || !records[3u64].present {
+                fail("Fleet withdrew a record before both hosts were serving")
+            }
+            if i == 1u64 && !refused {
+                refused = true
+                status = 503u16
+                note(job.events, "refuse ", records[i].id)
+            } else {
+                records[i].present = false
+                note(job.events, "withdraw ", records[i].id)
+            }
+        } else {
+            fail("Fleet used an unexpected DNS operation")
+        }
+        let _ = channel.send(x.reply, Replied(certs.Reply(status, nonce: None, location: None,
+            retry_after_ms: None, body: string.into_bytes(take body))))
+    }
+}
+
+fn saw(events: Receiver[String], want: String) -> bool {
+    match channel.try_receive(events) {
+        Ok(actual) => actual == want,
+        Error(_) => false,
+    }
+}
+
+/// A provider refusal keeps the node serving. Drain observes withdrawal before accepting
+/// the move, while the two-host record set retains the other host.
+@test
+fn fleet_drain_withdraws_dns_first(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 1)
+    let intents: store.Table[u64, bool] = clone(cl.dns_intents)
+    let (to, from): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
+    let (events, seen): (Sender[String], Receiver[String]) = channel.new(4u64)
+    let worker = task.spawn(tasks, bytes 1048576u64, SteeringCa(from: take from,
+        events: take events), dns_event)
+    let token = result.unwrap(secret.seal(b"law-token", "redact(64)"))
+    let provider = certs.DnsProvider(api: Cloudflare(dns_cloudflare.Provider(
+        zone_id: "023e105f4ecef8ad9ca31a8372d0c353", address_zone: Some("example.org"),
+        token: take token, ttl: 60u32)), carrier: take to, clock: clock)
+    let mut one: List[Ip] = list.new()
+    let mut two: List[Ip] = list.new()
+    list.push(mut one, V4(203, 0, 113, 9))
+    list.push(mut one, V6(0x2001, 0x0db8, 0, 0, 0, 0, 0, 9))
+    list.push(mut two, V4(203, 0, 113, 10))
+    list.push(mut two, V6(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x10))
+    let mut hosts: List[steering.Edge] = list.new()
+    list.push(mut hosts, steering.Edge(node: 1u64, addresses: take one))
+    list.push(mut hosts, steering.Edge(node: 2u64, addresses: take two))
+    cl.control.dns = Some(result.unwrap(steering.attach(cl.db, take intents, "edge.example.org",
+        take provider, take hosts)))
+    let ready = host.mono_ns(clock)
+    loop {
+        if let Some(mut configured) = cl.control.dns {
+            steering.pump(mut configured, cl.root.hub, clock)
+        }
+        let first = drain_of(cl, 1)
+        let second = drain_of(cl, 2)
+        if let (Published, Published) = (view first.dns, view second.dns) {
+            break
+        }
+        move_step(mut cl, clock, random)
+        check_time(clock, ready, "both serving hosts did not publish")
+    }
+    if !saw(seen, "publish one4") || !saw(seen, "publish one6") || !saw(seen, "publish two4") ||
+        !saw(seen, "publish two6") {
+        fail("the provider did not publish each host")
+    }
+    let DrainDnsBlocked(blocked) = operator_ask(mut cl, DrainNode(1)) else {
+        fail("drain ignored a DNS provider refusal")
+    }
+    if blocked.accepted || blocked.held != 1 || !saw(seen, "withdraw one4") || !saw(seen,
+        "refuse one6") {
+        fail("the refusal moved the Place or bypassed authoritative DNS")
+    }
+    move_step(mut cl, clock, random)
+    let DrainAccepted(receipt, first) = operator_ask(mut cl, DrainNode(1)) else {
+        fail("a successful DNS withdrawal did not release the drain")
+    }
+    if !first.accepted || first.completed || first.held != 1 || !saw(seen, "withdraw one6") {
+        fail("the move did not follow withdrawal")
+    }
+    let start = host.mono_ns(clock)
+    while !live.settled(cl.control, 1) || routed(cl, 1) != (2, 2) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "drain did not move the Place")
+    }
+    let DrainRecorded(done) = operator_ask(mut cl, DrainRecord(receipt)) else {
+        fail("the controller did not report the completed drain")
+    }
+    let second = drain_of(cl, 2)
+    if let (Withdrawn, Published) = (view done.dns, view second.dns) {
+        if !done.completed {
+            fail("the drained host still holds a Place")
+        }
+    } else {
+        fail("DNS report lost the withdrawn or surviving address")
+    }
+    let _ = task.cancel_join(take worker)
+    move_done(take cl)
+}

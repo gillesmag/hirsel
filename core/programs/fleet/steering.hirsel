@@ -1,0 +1,177 @@
+// The controller is the sole writer for one configured edge name. The roster decides
+// which configured addresses may be published. A durable withdrawal intent suppresses
+// re-publication while a refused or interrupted drain is retried.
+pub type Status: codec + send =
+    Unconfigured
+    | Pending
+    | Published
+    | Withdrawing
+    | Withdrawn
+    | PublishFailed(certs.DnsError)
+    | WithdrawFailed(certs.DnsError)
+    | IntentFailed
+
+pub type Edge: send {
+    node: u64,
+    addresses: List[Ip]
+}
+
+pub type State {
+    name: String,
+    provider: certs.DnsProvider,
+    edges: List[Edge],
+    intents: store.Table[u64, bool],
+    pending: Map[u64, bool],
+    status: Map[u64, Status],
+    next: u64,
+    cursor: u64
+}
+
+pub fn declare(mut d: store.Declare) -> Result[store.Table[u64, bool], store.Error] {
+    let co: std.codec.Codec[bool] = std.codec.of()
+    let decl = store.declare_table(mut d, "fleet.dns_withdrawal", std.codec.key_u64(), take co)?
+    store.finish(mut d, take decl)
+}
+
+pub fn attach(db: store.Db, take intents: store.Table[u64, bool], take name: String,
+    take provider: certs.DnsProvider, take edges: List[Edge]) -> Result[State, store.Error] waits {
+    let reader = store.reader(db, 1048576u64)?
+    let snap = store.snapshot(db)
+    let mut scan = store.scan(reader, snap, intents, Unbounded, Unbounded)?
+    let mut pending: Map[u64, bool] = map.new()
+    while let Some((node, mark)) = store.next(reader, mut scan)? {
+        map.insert(mut pending, node, mark)
+    }
+    Ok(State(name: take name, provider: take provider, edges: take edges, intents: take intents,
+        pending: take pending, status: map.new(), next: 0u64, cursor: 0u64))
+}
+
+fn edge_index(s: State, node: u64) -> Option[u64] {
+    for i in 0u64 .. list.len(s.edges) {
+        if s.edges[i].node == node {
+            return Some(i)
+        }
+    }
+    None
+}
+
+pub fn status(s: State, node: u64) -> Status {
+    if edge_index(s, node) == None {
+        return Unconfigured
+    }
+    match map.get(s.status, node) {
+        Some(found) => clone(found),
+        None => if map.contains(s.pending, node) {
+            Withdrawing
+        } else {
+            Pending
+        },
+    }
+}
+
+fn remember(mut s: State, mut db: store.Db, node: u64, pending: bool) -> bool waits {
+    let table: store.Table[u64, bool] = clone(s.intents)
+    let Ok(take ran) = store.run(mut db, None, store.copy_env((take table, node, pending)), fn(
+        mut tx, e) -> Result[(), store.Error] {
+        if e.2 {
+            store.put(mut tx, e.0, e.1, true)
+        } else {
+            let _ = store.delete(mut tx, e.0, e.1)?
+            Ok(())
+        }
+    }) else {
+        return false
+    }
+    let Committed(take done) = take ran else {
+        return false
+    }
+    if let Error(_) = store.durable(mut db, done.ticket) {
+        return false
+    }
+    if pending {
+        map.insert(mut s.pending, node, true)
+    } else {
+        let _ = map.remove(mut s.pending, node)
+    }
+    true
+}
+
+fn steer(mut s: State, i: u64, publish: bool) -> bool waits {
+    let node = s.edges[i].node
+    let clock = s.provider.clock
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 3500u64))
+    for ip in s.edges[i].addresses {
+        if let Error(take error) = certs.set_address(s.provider, s.name, ip, publish, until) {
+            let state: Status = if publish {
+                PublishFailed(take error)
+            } else {
+                WithdrawFailed(take error)
+            }
+            map.insert(mut s.status, node, take state)
+            return false
+        }
+    }
+    map.insert(mut s.status, node, if publish {
+        Published
+    } else {
+        Withdrawn
+    })
+    true
+}
+
+/// Returns false while the provider or Store refuses withdrawal. The node stays in
+/// Serving until the caller can commit its drain.
+pub fn before_drain(mut s: State, mut db: store.Db, node: u64) -> bool waits {
+    let Some(i) = edge_index(s, node) else {
+        return true
+    }
+    if !map.contains(s.pending, node) && !remember(mut s, mut db, node, true) {
+        map.insert(mut s.status, node, IntentFailed)
+        return false
+    }
+    if let Some(Withdrawn) = map.get(s.status, node) {
+        return true
+    }
+    steer(mut s, i, false)
+}
+
+pub fn after_drain(mut s: State, mut db: store.Db, node: u64) waits {
+    if map.contains(s.pending, node) {
+        let _ = remember(mut s, mut db, node, false)
+    }
+}
+
+/// Publishes at most one eligible host each turn. The cursor gives other hosts a chance
+/// when one update is refused. Draining and revoked members are never published.
+pub fn pump(mut s: State, hub: host_links.HostLinks, clock: Clock) waits {
+    let count = list.len(s.edges)
+    let now = host.mono_ns(clock)
+    if count == 0u64 || now < s.next {
+        return
+    }
+    for _ in 0u64 .. count {
+        let i = s.cursor
+        s.cursor = (i + 1u64) % count
+        let node = s.edges[i].node
+        let Some(member) = host_links.member(hub, node) else {
+            continue
+        }
+        let current = status(s, node)
+        let health = host_links.health(hub, node)
+        if member.status == Serving && health == Healthy && !map.contains(s.pending, node) {
+            if let Published = current {
+                continue
+            }
+            let _ = steer(mut s, i, true)
+        } else if member.status == Draining || member.status == Revoked || health == Suspect {
+            if let Withdrawn = current {
+                continue
+            }
+            let _ = steer(mut s, i, false)
+        } else {
+            continue
+        }
+        s.next = std.clock.deadline_after_ms(host.mono_ns(clock), 200u64)
+        return
+    }
+}

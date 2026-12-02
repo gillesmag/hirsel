@@ -51,6 +51,7 @@ type OrderState: key = Pending | Ready | Processing | Valid | Invalid
 type AuthzState: key = Waiting | Checking | Proved | Refused
 
 type Ca {
+    ip: bool,
     counter: u64,
     live: List[String],
     posts: u64,
@@ -76,8 +77,8 @@ type Ca {
 }
 
 fn ca() -> Ca {
-    Ca(counter: 0, live: list.new(), posts: 0, bad_nonce_at: 0, accounts: 0, orders: 0, marks: 0,
-        finalizes: 0, order: Pending, authz: Waiting, proved: true, processing: 0,
+    Ca(ip: false, counter: 0, live: list.new(), posts: 0, bad_nonce_at: 0, accounts: 0, orders: 0,
+        marks: 0, finalizes: 0, order: Pending, authz: Waiting, proved: true, processing: 0,
         reject_csr: false, replaces: None, already_replaced: false, violation: None)
 }
 
@@ -309,8 +310,13 @@ fn authz_body(c: Ca) -> String {
         Proved => "valid",
         Refused => "invalid",
     })
-    string.push(mut out,
-        "\",\"identifier\":{\"type\":\"dns\",\"value\":\"www.example.org\"},\"challenges\":[")
+    string.push(mut out, "\",\"identifier\":")
+    string.push(mut out, if c.ip {
+        "{\"type\":\"ip\",\"value\":\"203.0.113.9\"}"
+    } else {
+        "{\"type\":\"dns\",\"value\":\"www.example.org\"}"
+    })
+    string.push(mut out, ",\"challenges\":[")
     string.push(mut out, challenge_body(c, "http-01"))
     string.push(mut out, ",")
     string.push(mut out, challenge_body(c, "dns-01"))
@@ -354,8 +360,11 @@ fn new_account(mut c: Ca, s: Signed) -> acme.Response {
 }
 
 fn new_order(mut c: Ca, s: Signed) -> acme.Response {
-    let mut want = string.from(
-        "{\"identifiers\":[{\"type\":\"dns\",\"value\":\"www.example.org\"}]")
+    let mut want = string.from(if c.ip {
+        "{\"identifiers\":[{\"type\":\"ip\",\"value\":\"203.0.113.9\"}],\"profile\":\"shortlived\""
+    } else {
+        "{\"identifiers\":[{\"type\":\"dns\",\"value\":\"www.example.org\"}]"
+    })
     let mut carried = false
     if std.string.contains(s.payload, "\"replaces\"") {
         carried = true
@@ -385,8 +394,11 @@ fn serve(mut c: Ca, req: acme.Request) -> acme.Response {
             return violate(mut c, "GET of a resource that needs POST-as-GET")
         }
         let mut body: Bytes = list.new()
-        list.append(mut body,
-            b"{\"newNonce\":\"https://ca.test/nonce\",\"newAccount\":\"https://ca.test/acct\",\"newOrder\":\"https://ca.test/order\",\"renewalInfo\":\"https://ca.test/renewal-info\",\"meta\":{\"termsOfService\":\"https://ca.test/terms\"}}")
+        list.append(mut body, if c.ip {
+            b"{\"newNonce\":\"https://ca.test/nonce\",\"newAccount\":\"https://ca.test/acct\",\"newOrder\":\"https://ca.test/order\",\"meta\":{\"profiles\":{\"shortlived\":\"Short-lived certificates\"}}}"
+        } else {
+            b"{\"newNonce\":\"https://ca.test/nonce\",\"newAccount\":\"https://ca.test/acct\",\"newOrder\":\"https://ca.test/order\",\"renewalInfo\":\"https://ca.test/renewal-info\",\"meta\":{\"termsOfService\":\"https://ca.test/terms\"}}"
+        })
         return acme.Response(status: 200, nonce: None, location: None, retry_after_ms: None,
             body: take body)
     }
@@ -481,24 +493,28 @@ fn account_key() -> acme.Key {
 }
 
 fn order(challenge: acme.Challenge, take replaces: Option[String]) -> acme.Order {
+    order_for(NAME, challenge, take replaces)
+}
+
+fn order_for(name: String, challenge: acme.Challenge, take replaces: Option[String]) -> acme.Order {
     let mut contact: List[String] = list.new()
     list.push(mut contact, "mailto:cert-admin@example.org")
     list.push(mut contact, "mailto:admin@example.org")
     let mut names: List[String] = list.new()
-    list.push(mut names, string.from(NAME))
+    list.push(mut names, string.from(name))
     acme.order(acme.Account(directory: path("/dir"), contact: take contact, terms_agreed: true,
-        url: None), take names, challenge, request_der(), take replaces)
+        url: None), take names, challenge, request_der(), take replaces, None)
 }
 
 // The proof RFC 8555 section 8 and RFC 8737 section 3 require for TOKEN under the key.
-fn proves(o: acme.Order, challenge: acme.Challenge) -> bool {
+fn proves(o: acme.Order, challenge: acme.Challenge, expected: String) -> bool {
     let Some(answer) = view o.answer else {
         return false
     }
     match view answer.proof {
         HttpToken(token: token, key_authorization: text) => challenge == Http01 && token == TOKEN &&
             text == KEY_AUTHORIZATION,
-        AlpnDigest(name: name, digest: digest) => challenge == TlsAlpn01 && name == NAME &&
+        AlpnDigest(name: name, digest: digest) => challenge == TlsAlpn01 && name == expected &&
             digest == alpn_digest(),
         DnsRecord(name: name, value: value) => challenge == Dns01 && name ==
             "_acme-challenge.www.example.org" && value == DNS_VALUE,
@@ -526,7 +542,12 @@ fn drive(mut c: Ca, take start: acme.Order, challenge: acme.Challenge, take doub
     let mut req = result.unwrap(acme.request(o, k, r))
     for _ in 0u64 .. 200 {
         let now = acme.at(o)
-        if now == MarkReady && !proves(o, challenge) {
+        let identified = if c.ip {
+            "203.0.113.9"
+        } else {
+            NAME
+        }
+        if now == MarkReady && !proves(o, challenge, identified) {
             fail("the proof is not the RFC's for this challenge")
         }
         let lost: Option[Loss] = match view pending {
@@ -600,6 +621,39 @@ fn issues_with_each_challenge() -> Result[(), ()] {
         c.processing = 2
         let (o, end) = drive(mut c, order(challenge, None), challenge, None, provide.random(1))
         issued_once(c, o, take end)
+    }
+    Ok(())
+}
+
+/// An IP order sends the IP identifier and the directory's shortlived profile.
+@test
+fn shortlived_ip_order() -> Result[(), ()] {
+    let mut challenges: List[acme.Challenge] = list.new()
+    list.push(mut challenges, Http01)
+    list.push(mut challenges, TlsAlpn01)
+    for challenge in challenges {
+        let mut c = ca()
+        c.ip = true
+        let (o, end) = drive(mut c, order_for("203.0.113.9", challenge, None), challenge, None,
+            provide.random(17))
+        issued_once(c, o, take end)
+    }
+    let key = account_key()
+    let blocked = order_for("203.0.113.9", Dns01, None)
+    if let Error(IpDns01) = acme.request(blocked, key, provide.random(18)) {
+        ()
+    } else {
+        fail("ACME attempted DNS-01 for an IP identifier")
+    }
+    let mut directory = ca()
+    let (closed, refused) = drive(mut directory, order_for("203.0.113.9", Http01, None), Http01,
+        None, provide.random(19))
+    if let Stopped(ProfileUnavailable(profile)) = view refused {
+        if profile != "shortlived" || acme.at(closed) != Dead {
+            fail("the refusal lost the requested profile or the order stayed live")
+        }
+    } else {
+        fail("ACME ordered an unadvertised profile")
     }
     Ok(())
 }

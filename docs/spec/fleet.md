@@ -620,6 +620,27 @@ window:
   exits 75 when the receipt is refused as stale, when the controller stops answering for
   5 seconds, or when DURATION passes first; the same command then rereads the drain.
   A node the roster does not hold exits 1.
+- **Edge DNS steering.** With `HIRSEL_FLEET_DNS_NAME` set, the controller publishes
+  the configured public addresses of healthy, serving edge hosts for that name.
+  The operator sets `HIRSEL_FLEET_DNS_PROVIDER` to `cloudflare` or `route53` and
+  supplies `HIRSEL_FLEET_DNS_ZONE` and `HIRSEL_FLEET_DNS_ZONE_ID`. Route 53 also
+  requires `HIRSEL_FLEET_DNS_ACCESS`. The credential comes from
+  `DIR/identity/dns.key` and must grant edits only in the named zone. Each nonempty
+  line of `DIR/identity/dns.hosts` gives a roster node number and one public address,
+  separated by a space. An IPv4 address produces an A record and an IPv6 address
+  produces an AAAA record. Each address belongs to one node. Drain the old owner
+  before changing an address assignment. The controller uses 60 seconds for the
+  TTL of a new set or record. Route 53 keeps an existing set's TTL.
+  With no DNS name configured, the controller has no steering authority.
+- **Drain ordering.** For a configured edge host, the controller records a withdrawal
+  intent and removes every address of that host before it commits the roster's
+  drain state. When Route 53 returns a change ID, the controller waits for `INSYNC`.
+  A retry rereads the provider's record set. Other addresses at the same name stay
+  published. Provider errors leave the drain unaccepted and the
+  node's Places in service. Fleet status reports the DNS failure, and repeating
+  the drain retries the withdrawal. A controller restart preserves the withdrawal
+  intent, so reconciliation cannot publish the address again ahead of the retry.
+  DNS resolver caches can keep serving an old address until its TTL expires.
 - **Routing.** Durable intent travels over scoped `CoverSet` subscriptions; volatile placement
   snapshots and deltas carry `(issuer_epoch, seq)` plus per-key monotone range generations
   (`merge = max(parent_a, parent_b) + 1`), bounded redirect hops and full snapshot repair on

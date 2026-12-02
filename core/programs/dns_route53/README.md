@@ -8,7 +8,7 @@ request, and in-tree that caller is `certs.present`, `certs.clear` and `certs.lo
 ## The credential grant
 
 ```hirsel signatures dns_route53/dns_route53
-pub type Provider: send { hosted_zone: String, credentials: std.cred.Credentials, ttl: u32, poll_ms: u64 }
+pub type Provider: send { hosted_zone: String, address_zone: Option[String], credentials: std.cred.Credentials, ttl: u32, poll_ms: u64 }
 pub fn share(p: Provider) -> Provider
 ```
 
@@ -28,6 +28,7 @@ which is where the global Route 53 endpoint signs.
 
 ```hirsel signatures dns_route53/dns_route53
 pub fn call(p: Provider, op: Op, name: String, value: String) -> Call
+pub fn address(p: Provider, op: Op, name: String, ip: Ip) -> Call
 pub fn next(p: Provider, c: Call, clock: Clock) -> Next
 pub fn step(take c: Call, status: u16, take body: Bytes) -> Call
 ```
@@ -50,3 +51,11 @@ signing failure. `step` reads the reply to the request `next` returned.
 
 Because each call reads before it writes, a call sent twice changes nothing twice. That is
 why `certs@1` can resolve a doubtful call by its lookup.
+
+## Address records
+
+`address` does the same three operations for an A or AAAA value selected by the
+IP family. The grant's `address_zone` must name the apex or enclose the record
+name. Missing or out-of-zone grants return `OutsideZone` before sending.
+Route 53 atomically replaces a simple address set using its exact previous values
+and TTL. It refuses aliased or routed sets and polls accepted changes until `INSYNC`.

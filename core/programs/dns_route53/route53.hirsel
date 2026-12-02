@@ -8,14 +8,30 @@
 /// of the set. Lookup only reads.
 pub type Op: codec + key + send = Present | Clear | Lookup
 
+type Kind: codec + key + send = Txt | A | Aaaa
+
+fn kind_text(kind: Kind) -> String {
+    match kind {
+        Txt => "TXT",
+        A => "A",
+        Aaaa => "AAAA",
+    }
+}
+
 /// A Route 53 refusal: the HTTP status and the error document's Code, or "" when the body
 /// has none. Unreadable is a reply that is not the documented shape.
-pub type Error: codec + send = Refused(u16, String) | Unreadable | Signing
+pub type Error: codec + send =
+    Refused(u16, String)
+    | Unreadable
+    | Signing
+    | OutsideZone
+    | UnsupportedSet
 
 /// The granted provider entry. The credential is the operator's grant: an access key id
 /// with its secret access key as a Secret sealed for "kdf" and the session token, or "".
 pub type Provider: send {
     hosted_zone: String,
+    address_zone: Option[String],
     credentials: std.cred.Credentials,
     ttl: u32,
     poll_ms: u64
@@ -34,25 +50,27 @@ const API: String = "/2013-04-01"
 const XMLNS: String = "https://route53.amazonaws.com/doc/2013-04-01/"
 
 pub fn share(p: Provider) -> Provider {
-    Provider(hosted_zone: clone(p.hosted_zone), credentials: std.cred.Credentials(
-        access_key_id: clone(p.credentials.access_key_id), secret: secret.share(
-        p.credentials.secret), session_token: clone(p.credentials.session_token),
-        expires_ns: p.credentials.expires_ns), ttl: p.ttl, poll_ms: p.poll_ms)
+    Provider(hosted_zone: clone(p.hosted_zone), address_zone: clone(p.address_zone),
+        credentials: std.cred.Credentials(access_key_id: clone(p.credentials.access_key_id),
+        secret: secret.share(p.credentials.secret), session_token: clone(
+        p.credentials.session_token), expires_ns: p.credentials.expires_ns), ttl: p.ttl,
+        poll_ms: p.poll_ms)
 }
 
-type Action: codec + key + send = Upsert | Delete
+type Action: codec + key + send = Upsert | Delete | Create | Replace
 
 type Phase: codec + send =
     Read
-    | Write(Action, List[String], u32)
+    | Write(Action, List[String], u32, List[String])
     | Sync(String, u64)
     | Finished(bool)
     | Broken(Error)
 
 /// One call in progress. `name` is the record's absolute name with its final dot, and
 /// `value` the TXT character-string as Route 53 writes it, in quotes.
-pub type Call: codec + send {
+pub opaque type Call: codec + send {
     op: Op,
+    kind: Kind,
     name: String,
     value: String,
     ttl: u32,
@@ -72,8 +90,50 @@ pub fn call(p: Provider, op: Op, name: String, value: String) -> Call {
     let mut quoted = string.from("\"")
     string.push(mut quoted, value)
     string.push(mut quoted, "\"")
-    Call(op: op, name: take absolute, value: take quoted, ttl: p.ttl, poll_ms: p.poll_ms,
+    Call(op: op, kind: Txt, name: take absolute, value: take quoted, ttl: p.ttl, poll_ms: p.poll_ms,
         phase: Read)
+}
+
+// A provider's address grant covers the zone apex and its descendants.
+fn in_address_zone(p: Provider, name: String) -> bool {
+    let Some(zone) = view p.address_zone else {
+        return false
+    }
+    let (Ok(parsed), Ok(scope)) = (std.dns.name(name), std.dns.name(zone)) else {
+        return false
+    }
+    let mut actual = string.new()
+    let mut suffix = string.from(".")
+    let _ = std.dns.name_text(parsed, mut actual)
+    let _ = std.dns.name_text(scope, mut suffix)
+    suffix != ".." && (actual == string.slice(suffix, 1u64, string.byte_len(suffix)) ||
+        std.string.ends_with(actual, suffix))
+}
+
+/// Add, remove or look up one address in the provider's granted DNS zone. The address
+/// determines the record type. Clear keeps every other address at the name.
+pub fn address(p: Provider, op: Op, name: String, ip: Ip) -> Call {
+    let mut record = call(p, op, name, "")
+    record.kind = match ip {
+        V4(..) => A,
+        V6(..) => Aaaa,
+    }
+    record.value = string.new()
+    std.net.push_ip(mut record.value, ip)
+    record
+}
+
+fn id_token(text: String) -> bool {
+    let raw = string.as_bytes(text)
+    if list.len(raw) == 0u64 {
+        return false
+    }
+    for b in raw {
+        if !int.is_ascii_alpha(b) && !int.is_ascii_digit(b) {
+            return false
+        }
+    }
+    true
 }
 
 // ---- requests ----
@@ -90,18 +150,14 @@ fn escaped(mut out: String, text: String) {
     std.string.push_replaced(mut out, lt, ">", "&gt;")
 }
 
-fn change_body(c: Call, action: Action, values: List[String], ttl: u32) -> String {
-    let mut out = string.from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
-    string.push(mut out, "<ChangeResourceRecordSetsRequest xmlns=\"")
-    string.push(mut out, XMLNS)
-    string.push(mut out, "\"><ChangeBatch><Changes><Change><Action>")
-    string.push(mut out, match action {
-        Upsert => "UPSERT",
-        Delete => "DELETE",
-    })
+fn write_change(mut out: String, c: Call, action: String, values: List[String], ttl: u32) {
+    string.push(mut out, "<Change><Action>")
+    string.push(mut out, action)
     string.push(mut out, "</Action><ResourceRecordSet><Name>")
     escaped(mut out, c.name)
-    string.push(mut out, "</Name><Type>TXT</Type><TTL>")
+    string.push(mut out, "</Name><Type>")
+    string.push(mut out, kind_text(c.kind))
+    string.push(mut out, "</Type><TTL>")
     string.push_u64(mut out, int.widen(ttl))
     string.push(mut out, "</TTL><ResourceRecords>")
     for v in values {
@@ -109,8 +165,27 @@ fn change_body(c: Call, action: Action, values: List[String], ttl: u32) -> Strin
         escaped(mut out, v)
         string.push(mut out, "</Value></ResourceRecord>")
     }
-    string.push(mut out, "</ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch>")
-    string.push(mut out, "</ChangeResourceRecordSetsRequest>")
+    string.push(mut out, "</ResourceRecords></ResourceRecordSet></Change>")
+}
+
+fn change_body(c: Call, action: Action, values: List[String], ttl: u32, before: List[String]) ->
+    String {
+    let mut out = string.from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+    string.push(mut out, "<ChangeResourceRecordSetsRequest xmlns=\"")
+    string.push(mut out, XMLNS)
+    string.push(mut out, "\"><ChangeBatch><Changes>")
+    if action == Replace {
+        // The atomic batch changes nothing if our read is stale. DELETE must match the
+        // live set including TTL, and CREATE refuses an independently created set.
+        write_change(mut out, c, "DELETE", before, ttl)
+    }
+    write_change(mut out, c, match action {
+        Upsert => "UPSERT",
+        Delete => "DELETE",
+        Create => "CREATE",
+        Replace => "CREATE",
+    }, values, ttl)
+    string.push(mut out, "</Changes></ChangeBatch></ChangeResourceRecordSetsRequest>")
     out
 }
 
@@ -167,7 +242,7 @@ fn signed(p: Provider, clock: Clock, method: String, path: String, query: String
 fn zone_path(p: Provider, rest: String) -> String {
     let mut out = string.from(API)
     string.push(mut out, "/hostedzone/")
-    string.push(mut out, p.hosted_zone)
+    std.uri.encode(mut out, string.as_bytes(p.hosted_zone), Segment)
     string.push(mut out, rest)
     out
 }
@@ -175,6 +250,9 @@ fn zone_path(p: Provider, rest: String) -> String {
 /// The request the call needs sent now, or where it ended. A fresh call first reads the
 /// name's TXT set; every change is built from that read.
 pub fn next(p: Provider, c: Call, clock: Clock) -> Next {
+    if !id_token(p.hosted_zone) || (c.kind != Txt && !in_address_zone(p, c.name)) {
+        return Failed(OutsideZone)
+    }
     let made = match view c.phase {
         Finished(present) => return Done(present),
         Broken(e) => return Failed(clone(e)),
@@ -183,11 +261,12 @@ pub fn next(p: Provider, c: Call, clock: Clock) -> Next {
             // exactly when it exists. Parameters sorted for the canonical query.
             let mut query = string.from("maxitems=1&name=")
             std.uri.encode(mut query, string.as_bytes(c.name), QueryPart)
-            string.push(mut query, "&type=TXT")
+            string.push(mut query, "&type=")
+            string.push(mut query, kind_text(c.kind))
             signed(p, clock, "GET", zone_path(p, "/rrset"), query, "")
         },
-        Write(action, values, ttl) => signed(p, clock, "POST", zone_path(p, "/rrset/"), "",
-            change_body(c, action, values, ttl)),
+        Write(action, values, ttl, before) => signed(p, clock, "POST", zone_path(p, "/rrset/"), "",
+            change_body(c, action, values, ttl, before)),
         Sync(id, _) => {
             let mut path = string.from(API)
             string.push(mut path, id)
@@ -261,7 +340,8 @@ fn same_name(a: String, b: String) -> bool {
 
 type Set {
     values: List[String],
-    ttl: Option[u32]
+    ttl: Option[u32],
+    special: bool
 }
 
 // The name's TXT set from a ListResourceRecordSets reply: empty when the first set
@@ -269,19 +349,24 @@ type Set {
 fn read_set(c: Call, s: String) -> Option[Set] {
     let end = string.byte_len(s)
     let _ = std.string.find(s, 0u64, "<ListResourceRecordSetsResponse")?
-    let mut out = Set(values: list.new(), ttl: None)
+    let mut out = Set(values: list.new(), ttl: None, special: false)
     let Some(start) = std.string.find(s, 0u64, "<ResourceRecordSet>") else {
         return Some(take out)
     }
     let stop = std.string.find(s, start, "</ResourceRecordSet>")?
     let (name, _) = element(s, "Name", start, stop)?
     let (kind, _) = element(s, "Type", start, stop)?
-    if !same_name(name, c.name) || kind != "TXT" {
+    if !same_name(name, c.name) || kind != kind_text(c.kind) {
         return Some(take out)
     }
     if let Some((ttl, _)) = element(s, "TTL", start, stop) {
         if let Ok(n) = int.parse_uint(ttl, 10u32) {
             out.ttl = int.try_narrow(n)
+        }
+    }
+    for tag in["SetIdentifier", "AliasTarget", "HealthCheckId", "TrafficPolicyInstanceId"] {
+        if let Some(_) = element(s, tag, start, stop) {
+            out.special = true
         }
     }
     let mut at = start
@@ -290,6 +375,60 @@ fn read_set(c: Call, s: String) -> Option[Set] {
         at = after
     }
     Some(take out)
+}
+
+fn holds(c: Call, value: String) -> bool {
+    if c.kind == Txt {
+        return value == c.value
+    }
+    let Ok(ip) = std.net.parse_ip(c.value) else {
+        return false
+    }
+    std.net.parse_ip(value) == Ok(ip)
+}
+
+fn change(c: Call, s: Set) -> Phase {
+    if c.kind != Txt && (s.special || (list.len(s.values) != 0u64 && s.ttl == None)) {
+        return Broken(UnsupportedSet)
+    }
+    let mut found = false
+    let mut rest: List[String] = list.new()
+    for value in s.values {
+        if holds(c, value) {
+            found = true
+        } else {
+            list.push(mut rest, clone(value))
+        }
+    }
+    let ttl = match s.ttl {
+        Some(n) => n,
+        None => c.ttl,
+    }
+    match c.op {
+        Lookup => Finished(found),
+        Present if found => Finished(true),
+        Clear if !found => Finished(false),
+        Clear if list.len(rest) == 0u64 => Write(Delete, clone(s.values), ttl, list.new()),
+        _ => {
+            if c.op == Present {
+                list.push(mut rest, clone(c.value))
+            }
+            if c.kind == Txt {
+                Write(Upsert, take rest, ttl, list.new())
+            } else if list.len(s.values) == 0u64 {
+                Write(Create, take rest, ttl, list.new())
+            } else {
+                Write(Replace, take rest, ttl, clone(s.values))
+            }
+        },
+    }
+}
+
+fn change_id(id: String) -> bool {
+    let Some(value) = std.string.strip_prefix(id, "/change/") else {
+        return false
+    }
+    id_token(value)
 }
 
 /// Reads Route 53's reply to the request `next` returned and returns the call's next
@@ -307,50 +446,19 @@ pub fn step(take c: Call, status: u16, take body: Bytes) -> Call {
     out.phase = match view out.phase {
         Read => match read_set(out, s) {
             None => Broken(Unreadable),
-            Some(take set) => {
-                let has = std.list.contains(set.values, out.value)
-                let ttl = match set.ttl {
-                    Some(n) => n,
-                    None => out.ttl,
-                }
-                match out.op {
-                    Lookup => Finished(has),
-                    Present => if has {
-                        Finished(true)
-                    } else {
-                        let mut values: List[String] = clone(set.values)
-                        list.push(mut values, clone(out.value))
-                        Write(Upsert, take values, ttl)
-                    },
-                    Clear => if !has {
-                        Finished(false)
-                    } else if list.len(set.values) == 1u64 {
-                        // A DELETE names the set exactly as it stands.
-                        let values: List[String] = clone(set.values)
-                        Write(Delete, take values, ttl)
-                    } else {
-                        let mut rest: List[String] = list.new()
-                        for v in set.values {
-                            if v != out.value {
-                                list.push(mut rest, clone(v))
-                            }
-                        }
-                        Write(Upsert, take rest, ttl)
-                    },
-                }
-            },
+            Some(take set) => change(out, set),
         },
-        Write(_, _, _) => match element(s, "Id", 0u64, string.byte_len(s)) {
-            None => Broken(Unreadable),
-            Some((take id, _)) => if out.op == Present {
+        Write(..) => match element(s, "Id", 0u64, string.byte_len(s)) {
+            Some((take id, _)) if change_id(id) => if out.op == Present || out.kind != Txt {
                 Sync(take id, 0u64)
             } else {
                 Finished(false)
             },
+            _ => Broken(Unreadable),
         },
         Sync(id, _) => match element(s, "Status", 0u64, string.byte_len(s)) {
             Some((status_text, _)) => if status_text == "INSYNC" {
-                Finished(true)
+                Finished(out.op == Present)
             } else if status_text == "PENDING" {
                 Sync(clone(id), out.poll_ms)
             } else {
