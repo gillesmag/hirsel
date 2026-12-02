@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Check release inputs before building a profiled or rolling toolchain."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import compute_smoke
+import hcfg
+import product
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DIST = Path('tools/toolchain-dist')
+BUCK = '.buck2/bin/buck2'
+DECLARED_INPUTS = [
+    str(DIST), 'tools/buck2', 'tools/native-toolchain', 'crates/hirsel-config-schema',
+]
+INSTALLER_INPUTS = [
+    str(DIST), 'tools/native-toolchain/apple-targets.json', 'crates/hirsel-config-schema',
+]
+BUILD_INPUTS = [
+    'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'LICENSE', 'NOTICES.md', 'NOTICES-aarch64.md',
+    '.cargo', '.buckconfig', '.buckroot', 'core', 'crates', 'tools', 'third-party', 'sdk', 'editors',
+    'docs/PRIMER.md', 'docs/operator-settings.md', 'docs/spec/package-minimum-base',
+]
+COMPUTE_TARGETS = [
+    '//:hirsel-cli-bin-hirsel',
+    '//:wasm32-compute-kit',
+    '//:toolchain-package-store',
+    '//:toolchain-package-doc',
+]
+
+
+def run(*command, **kwargs):
+    return subprocess.run(command, cwd=ROOT, check=True, **kwargs)
+
+
+def refusal(check, inputs, path, detail=None):
+    if path is not None:
+        path.write_text(json.dumps({'check': check, 'inputs': inputs}) + '\n')
+    if detail:
+        print(f'release-gates: {check}: {detail}', file=sys.stderr)
+    return 2
+
+
+def check_command(command, check, inputs, path, refusal_status):
+    status = subprocess.run(command, cwd=ROOT).returncode
+    if status == refusal_status:
+        return refusal(check, inputs, path)
+    return 1 if status else 0
+
+
+def compute_sizes(work):
+    with tempfile.TemporaryDirectory(prefix='release-compute-', dir=work) as temporary:
+        work = Path(temporary)
+        built = run(BUCK, 'build', '--num-threads', '4', '--show-full-json-output',
+                    *COMPUTE_TARGETS, stdout=subprocess.PIPE)
+        outputs = json.loads(built.stdout)
+        compiler, kit, store, doc = (Path(outputs['root' + target]) for target in COMPUTE_TARGETS)
+        prefix = work / 'prefix'
+        run(compiler, 'std-product', '--install', prefix, env=dict(os.environ, HIRSEL_JOBS='1'))
+        shutil.copytree(kit, prefix / 'compute')
+        for package in (store, doc):
+            shutil.copyfile(package, prefix / 'core-packages' / package.name)
+        compute_smoke.check_sizes(prefix / 'hirsel', work)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--work', type=Path, required=True, help='existing scratch directory')
+    parser.add_argument('--tag', default='v2.0.0', help='tag to render into the test installer')
+    parser.add_argument('--failure', type=Path, help='write the check and its Git input pathspecs on a known failure')
+    parser.add_argument('--local', action='store_true', help='prepare Buck for a GitHub-hosted runner')
+    args = parser.parse_args()
+    if args.failure is not None:
+        args.failure.unlink(missing_ok=True)
+    if not args.work.is_dir():
+        parser.error('--work must name an existing directory')
+
+    try:
+        product.load()
+    except hcfg.ProjectionUnavailable:
+        run(sys.executable, 'tools/buck2/project_config.py')
+    print('release-gates: check notices for declared shipped files', flush=True)
+    if status := check_command([sys.executable, DIST / 'notices.py', '--check'],
+                               'declared notices', DECLARED_INPUTS, args.failure, 2):
+        return status
+
+    print('release-gates: exercise the rendered POSIX installer', flush=True)
+    if status := check_command(['dash', DIST / 'check-installer', 'dash', args.tag],
+                               'rendered installer', INSTALLER_INPUTS, args.failure, 42):
+        return status
+
+    run(os.environ.get('CARGO', 'cargo'), 'fetch', '--locked')
+    run(sys.executable, 'tools/buck2/prepare.py', *(['--local'] if args.local else []))
+    print('release-gates: check crate licence texts and notice records', flush=True)
+    if status := check_command([sys.executable, DIST / 'notices.py', '--check-crates'],
+                               'crate notices', BUILD_INPUTS, args.failure, 2):
+        return status
+
+    print('release-gates: check Wasm32 modules and the SDK loader size', flush=True)
+    try:
+        compute_sizes(args.work.resolve())
+    except compute_smoke.SizeRefusal as error:
+        return refusal('compute sizes', BUILD_INPUTS, args.failure, error)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f'release-gates: {error}')

@@ -2,6 +2,7 @@
 """Collect release notices from the configured link graph, pinned crate archives and native pins.
 
     notices.py --write [--bundle DIR]   rewrite every Linux host's record (NOTICES.md, NOTICES-aarch64.md)
+    notices.py --check                 check the notices for declared shipped files
     notices.py --check-crates           check crate texts and every Linux host's bundle-free inventory
 
 No SPDX-to-text substitution: retain the actual upstream texts, including nested
@@ -31,6 +32,10 @@ NOTICES = 'NOTICES.md'
 NATIVE_SKIP = {'test', 'tests', 'unittests', 'docs', 'utils'}
 # Written only by a PGO-use build.
 OPTIONAL_ENTRIES = {'hirsel.profdata'}
+
+
+class NoticeRefusal(ValueError):
+    """A notice policy violation in declared or checksum-verified inputs."""
 
 
 def notice_sources(target=None):
@@ -153,7 +158,7 @@ def crate_texts(archive, checksum, package, required=(), allow_empty=False):
             named = LICENSE_NAME.fullmatch(path.name) or relative == declared
             if named:
                 if not data.strip():
-                    raise ValueError('empty license: ' + relative)
+                    raise NoticeRefusal('empty license: ' + relative)
                 primary = True
             # Preserve full upstream files with embedded notices: extracting a
             # guessed comment prefix can truncate a copyright or permission grant.
@@ -164,7 +169,7 @@ def crate_texts(archive, checksum, package, required=(), allow_empty=False):
     if declared and declared not in texts:
         missing.add(declared)
     if missing or (not primary and not allow_empty):
-        raise ValueError(f"{prefix}missing license text: {sorted(missing) or 'no upstream license files'}")
+        raise NoticeRefusal(f"{prefix}missing license text: {sorted(missing) or 'no upstream license files'}")
     return texts, primary
 
 
@@ -478,7 +483,7 @@ def classify(path, sources):
         raise ValueError(f'{path}: cache-size estimate is runtime state, not shipped content')
     classes = [p for p in sources['files'] if fnmatch.fnmatchcase(path, p)]
     if len(classes) != 1:
-        raise ValueError(f'{path}: {"no notice covers this shipped file" if not classes else "classified twice: " + str(classes)}')
+        raise NoticeRefusal(f'{path}: {"no notice covers this shipped file" if not classes else "classified twice: " + str(classes)}')
     return classes[0]
 
 
@@ -722,7 +727,7 @@ def check_crates():
     counts = [bool(record.get('archive_omission')) for _, record, _ in crate_notices(darwin, mac_metadata, sources)]
     print(f'Darwin: verified {len(counts)} crate archives, {sum(counts)} upstream license fallbacks')
     if stale:
-        raise SystemExit(1)
+        raise NoticeRefusal('the checked-in notice records are stale')
 
 
 def write(bundle=None):
@@ -739,12 +744,18 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--write', action='store_true')
+    action.add_argument('--check', action='store_true')
     action.add_argument('--check-crates', action='store_true')
     parser.add_argument('--bundle', type=Path, help='check this installation before writing')
     args = parser.parse_args()
-    if args.check_crates:
-        if args.bundle is not None:
-            parser.error('--bundle requires --write')
-        check_crates()
-    else:
-        write(args.bundle)
+    if args.bundle is not None and not args.write:
+        parser.error('--bundle requires --write')
+    try:
+        if args.check:
+            check_declared()
+        elif args.check_crates:
+            check_crates()
+        else:
+            write(args.bundle)
+    except NoticeRefusal as error:
+        parser.exit(2, f'notices: {error}\n')

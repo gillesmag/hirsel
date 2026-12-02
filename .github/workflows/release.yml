@@ -46,14 +46,26 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check the plan runner has disk for the unprofiled compute build
+        run: |
+          df -h "$RUNNER_TEMP"
+          available=$(df -kP "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')
+          if (( available < 12 * 1024 * 1024 )); then
+            echo "::error::Release planning needs 12 GiB free on the runner."
+            exit 1
+          fi
+      - name: Prepare the product config exporter
+        run: |
+          rustup toolchain install --no-self-update
+          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
+      - name: Check release notices, installer and compute sizes
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.version }}
+        run: tools/toolchain-dist/release-gates --local --work "$RUNNER_TEMP" --tag "$RELEASE_TAG"
       - name: Resolve host targets and runners
         id: hosts
         run: |
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
-          export HIRSEL_CONFIG_EXPORTER
-          echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, subprocess
           entries = json.loads(subprocess.check_output(['python3', 'tools/toolchain-dist/product.py', 'matrix'], text=True))['include']
@@ -68,8 +80,6 @@ jobs:
           print(f'darwin_target={darwin}')
           print(f'darwin_runner={by_target[darwin]}')
           PY
-      - name: Check the POSIX bootstrap
-        run: dash tools/toolchain-dist/check-installer dash
 
   build-linux:
     needs: [plan]
@@ -344,7 +354,6 @@ jobs:
           cd "$RUNNER_TEMP/release"
           tools="$GITHUB_WORKSPACE/tools/toolchain-dist"
           python3 "$tools/product.py" installer "$RELEASE_TAG" "$PWD" > install.sh
-          dash -n install.sh
           "$tools/release-assets" "$RELEASE_TAG"
           # The hosts qualify this record before anything is published or signed.
           chmod +x "$RUNNER_TEMP/qualify/fault-worker"
@@ -484,7 +493,6 @@ jobs:
         run: |
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-          /bin/sh -n "$RUNNER_TEMP/release/install.sh"
           /bin/sh tools/toolchain-dist/check-installer /bin/sh
           python3 tools/toolchain-dist/candidate stage "$TARGET" "$RUNNER_TEMP/release" \
             "$RUNNER_TEMP/qualify/fault-worker" "$HIRSEL_CANDIDATE"

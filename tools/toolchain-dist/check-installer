@@ -17,6 +17,9 @@ export HOME="$work/home" HIRSEL_INSTALL_DIR="$work/a hirsel's prefix"
 export HIRSEL_VERSION=v1.2.3 HIRSEL_DOWNLOAD_BASE="file://$work/release"
 export TRACE="$work/trace" EXPECTED_PREFIX="$HIRSEL_INSTALL_DIR"
 export HOST_OS=Linux HOST_ARCH=x86_64 LIBC='glibc 2.28' MACOS=26.0 TRANSLATED=0
+tag=${2-v2.0.0}
+segment=$(printf '%s' "$tag" | sed 's/+/%2B/g')
+export BOOTSTRAP_URL="https://github.com/hirsel-lang/hirsel/releases/download/$segment/hirsel-install-x86_64-unknown-linux-gnu"
 driver_path=$PATH
 
 cat > "$work/bin/uname" <<'SH'
@@ -43,7 +46,7 @@ cat > "$work/bin/curl" <<'SH'
 #!/bin/sh
 [ "$1" = -q ] || exit 99
 shift
-[ "$*" = "--proto =https --proto-redir =https --tlsv1.2 --max-redirs 5 --connect-timeout 10 --speed-limit 1 --speed-time 60 -fsSL https://github.com/hirsel-lang/hirsel/releases/download/v2.0.0/hirsel-install-x86_64-unknown-linux-gnu" ] || exit 99
+[ "$*" = "--proto =https --proto-redir =https --tlsv1.2 --max-redirs 5 --connect-timeout 10 --speed-limit 1 --speed-time 60 -fsSL $BOOTSTRAP_URL" ] || exit 99
 printf '%s\n' 'TLS failed' >> "$TRACE"
 if [ -n "${CANCEL_READY-}" ]; then
     : > "$CANCEL_READY"
@@ -75,8 +78,14 @@ cp "$work/bin/worker" "$arm64"
 cp "$work/bin/worker" "$darwin"
 printf '%s\n' 'printf "%s\\n" "ARM64 worker" >> "$TRACE"' >> "$arm64"
 printf '%s\n' '# Darwin fixture' >> "$darwin"
-python3 "$tools/product.py" installer v2.0.0 "$work/release" > "$work/install.sh"
-"$shell" -n "$work/install.sh"
+python3 "$tools/product.py" installer "$tag" "$work/release" > "$work/install.sh"
+
+# Exit 42 for a failed assertion, distinct from fixture setup or tool failures.
+check() {
+    "$@" || exit 42
+}
+
+check "$shell" -n "$work/install.sh"
 export PATH="$work/bin:$driver_path"
 
 run() {
@@ -91,7 +100,7 @@ expect() {
     if [ "$actual" != "$expected" ]; then
         cat "$work/stdout" "$work/stderr" >&2
         printf 'Expected exit %s, got %s for %s (pin %s)\n' "$expected" "$actual" "$*" "${HIRSEL_VERSION-unset}" >&2
-        exit 1
+        exit 42
     fi
 }
 
@@ -114,39 +123,39 @@ done
 (HOST_ARCH=riscv64 expect 1)
 (HOST_OS=Darwin MACOS=25.9 expect 1)
 (HOST_OS=Darwin expect 1)
-test ! -e "$TRACE"
+check test ! -e "$TRACE"
 mkdir "$work/minimal"
 for utility in cat grep; do ln -s "$(command -v "$utility")" "$work/minimal/$utility"; done
 (PATH="$work/bin:$work/minimal" expect 1)
-grep -F 'install sha256sum, shasum or openssl' "$work/stderr"
-test ! -e "$TRACE"
+check grep -F 'install sha256sum, shasum or openssl' "$work/stderr"
+check test ! -e "$TRACE"
 
 (HOST_ARCH=aarch64 expect 0 --no-modify-path)
-grep -Fx 'ARM64 worker' "$TRACE"
-grep -Fx install "$TRACE"
+check grep -Fx 'ARM64 worker' "$TRACE"
+check grep -Fx install "$TRACE"
 : > "$TRACE"
 
 expect 1 --check
-grep -Fx -- '--check' "$TRACE"
+check grep -Fx -- '--check' "$TRACE"
 : > "$TRACE"
 expect 0 --dry-run
-grep -Fx -- '--dry-run' "$TRACE"
+check grep -Fx -- '--dry-run' "$TRACE"
 : > "$TRACE"
 expect 0 --no-modify-path
 # The script names one worker verb and passes the caller's choices through.
 printf '%s\n' install --prefix "$EXPECTED_PREFIX" --no-modify-path --version v1.2.3 \
-    --asset-base "$HIRSEL_DOWNLOAD_BASE" | cmp - "$TRACE"
+    --asset-base "$HIRSEL_DOWNLOAD_BASE" | check cmp - "$TRACE"
 
 : > "$TRACE"
 printf '\n: > "%s"\n' "$work/worker-executed" >> "$linux"
 expect 1
-grep -F 'worker checksum mismatch' "$work/stderr"
-test ! -e "$work/worker-executed"
+check grep -F 'worker checksum mismatch' "$work/stderr"
+check test ! -e "$work/worker-executed"
 cp "$work/bin/worker" "$linux"
-test ! -s "$TRACE"
+check test ! -s "$TRACE"
 
 (HOST_OS=Darwin TRANSLATED=1 expect 0)
-grep -Fx install "$TRACE"
+check grep -Fx install "$TRACE"
 
 : > "$TRACE"
 (
@@ -155,15 +164,15 @@ grep -Fx install "$TRACE"
     expect 0 --prune --quiesced
     expect 0 --uninstall --quiesced --no-modify-path
 )
-grep -Fx prune "$TRACE"
-grep -Fx uninstall "$TRACE"
+check grep -Fx prune "$TRACE"
+check grep -Fx uninstall "$TRACE"
 
 : > "$TRACE"
 (HIRSEL_DOWNLOAD_BASE='' expect 1)
-grep -Fx 'TLS failed' "$TRACE"
-grep -F 'cannot download pinned bootstrap worker' "$work/stderr"
+check grep -Fx 'TLS failed' "$TRACE"
+check grep -F 'cannot download pinned bootstrap worker' "$work/stderr"
 
-python3 - "$work" "$shell" <<'PYTEST'
+check python3 - "$work" "$shell" <<'PYTEST'
 import os
 from pathlib import Path
 import subprocess

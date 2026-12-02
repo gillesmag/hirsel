@@ -470,6 +470,16 @@ def check(compiler, work):
         scratch = Path(temporary)
         env = {'PATH': '', 'HOME': str(scratch), 'TMPDIR': str(scratch), 'HIRSEL_JOBS': '1'}
         parity(compiler, scratch, env)
+
+
+class SizeRefusal(ValueError):
+    """A built compute fixture exceeded its release budget."""
+
+
+def check_sizes(compiler, work):
+    with tempfile.TemporaryDirectory(prefix='compute-size-', dir=work) as temporary:
+        scratch = Path(temporary)
+        env = {'PATH': '', 'HOME': str(scratch), 'TMPDIR': str(scratch), 'HIRSEL_JOBS': '1'}
         for name, source, entry, deps, kib in FIXTURES:
             package = scratch / name
             package.mkdir()
@@ -485,7 +495,7 @@ def check(compiler, work):
                 subprocess.run([compiler, 'build', *selection, '-o', wasm], cwd=scratch, env=env, check=True)
                 size = wasm.stat().st_size
                 if size > kib * 1024:
-                    raise ValueError(f'{name} compute module is {size} bytes, over {kib} KiB')
+                    raise SizeRefusal(f'{name} compute module is {size} bytes, over {kib} KiB')
                 if name == 'scalar':
                     sdk = scratch / 'sdk'
                     subprocess.run([compiler, 'sdk', 'ts', *selection, '--output', sdk],
@@ -493,8 +503,9 @@ def check(compiler, work):
                     if wasm.read_bytes() != (sdk / 'compute.wasm').read_bytes():
                         raise ValueError('installed build and sdk ts emitted different compute bytes')
                     ceiling = int((ROOT / 'crates/hirsel-sdk/src/compute_loader_bytes').read_text())
-                    if sum((sdk / file).stat().st_size for file in ('index.js', 'codec.js')) >= ceiling:
-                        raise ValueError(f'scalar compute loader and codec reach {ceiling} bytes')
+                    loader_size = sum((sdk / file).stat().st_size for file in ('index.js', 'codec.js'))
+                    if loader_size >= ceiling:
+                        raise SizeRefusal(f'scalar compute loader and codec are {loader_size} bytes, ceiling {ceiling}')
                 print(f'dist: installed {name} compute module {size} bytes (ceiling {kib} KiB)', flush=True)
 
 
