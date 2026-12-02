@@ -90,7 +90,10 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         | HostOp::CallSecret
         | HostOp::NetJoin
         | HostOp::SharedRemove
-        | HostOp::SharedRemoveWriter => &["u64", "u64"],
+        | HostOp::SharedRemoveWriter
+        | HostOp::SharedForget => &["u64", "u64"],
+        HostOp::SharedWatch => &["u64", "ptr", "u64"],
+        HostOp::SharedReserve => &["u64", "ptr", "u64", "u64"],
         HostOp::SharedWritable => &["u64"],
         HostOp::SharedSend | HostOp::SharedCommit => &["u64", "u64", "ptr", "ptr"],
         HostOp::SharedReceive => &["ptr", "u64"],

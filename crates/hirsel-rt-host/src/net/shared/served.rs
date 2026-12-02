@@ -38,6 +38,11 @@ impl Completions {
     }
 }
 
+/// A token no operation and no other detached call has.
+pub(super) fn token() -> u64 {
+    DETACHED | TOKENS.fetch_add(1, Ordering::Relaxed)
+}
+
 /// One detached call and everything its request borrows, at one address
 /// from issue until its answer is collected.
 pub(super) struct Call {
@@ -116,6 +121,10 @@ impl Served {
         }
     }
 
+    pub(super) fn completions(&self) -> Arc<Completions> {
+        self.done.clone()
+    }
+
     /// Whether a take or a wake would find something.
     pub(super) fn pending(&self) -> bool {
         !self.readable.is_empty()
@@ -139,7 +148,7 @@ impl Served {
         mut bytes: Vec<u8>,
         owner: (bool, u64),
     ) -> Result<Box<Call>, Outcome> {
-        let token = DETACHED | TOKENS.fetch_add(1, Ordering::Relaxed);
+        let token = token();
         let buffer = Buffer {
             data: bytes.as_mut_ptr(),
             len: if op == SEND_PAIR { bytes.len() } else { 0 },
@@ -289,8 +298,8 @@ impl Set {
     }
 
     /// Hand each settled call's answer to its member. A token no member
-    /// holds is a removed member's: nothing.
-    fn settle_served(&mut self) {
+    /// holds is a local wake's or a removed member's.
+    pub(super) fn settle_served(&mut self) {
         let tokens = std::mem::take(
             &mut *self
                 .served
@@ -301,6 +310,7 @@ impl Set {
         );
         for token in tokens {
             let Some((writer, name)) = self.served.calls.remove(&token) else {
+                self.local.completed(token);
                 continue;
             };
             if writer {

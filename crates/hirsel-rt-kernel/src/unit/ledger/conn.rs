@@ -34,6 +34,7 @@ struct Waiter {
     sender: super::PortRef,
     item: Outgoing,
     bytes: u64,
+    hold: Option<reserve::Hold>,
     #[cfg(feature = "unit-check")]
     label: String,
 }
@@ -107,6 +108,9 @@ struct FreeArrivals {
     next: u32,
 }
 
+#[path = "reserve.rs"]
+mod reserve;
+pub use reserve::{Reservation, RoomWake};
 #[path = "taken.rs"]
 mod taken;
 pub use taken::{Taken, TakenQueue};
@@ -669,6 +673,12 @@ impl UnitCtx {
             if w & SEALED != 0 {
                 return Sent::Closed(item.rejected());
             }
+            if w & WAITERS != 0
+                && let Some(before) = c.claim(&mut s, &self.port, bytes)
+            {
+                Self::place(c, &mut s, before, item, bytes);
+                return Sent::Accepted;
+            }
             if w & WAITERS == 0
                 && let Some(updated) = c.room.admit_item(w, bytes)
             {
@@ -713,6 +723,7 @@ impl UnitCtx {
                     sender: self.port.clone(),
                     item,
                     bytes,
+                    hold: None,
                     #[cfg(feature = "unit-check")]
                     label: format!("{}.W{id}", self.label),
                 });
@@ -735,6 +746,9 @@ impl UnitCtx {
                     });
                 return;
             };
+            if head.hold.is_some() {
+                return c.offer(s);
+            }
             let bytes = head.bytes;
             let Ok(w) = c
                 .hot
@@ -850,6 +864,10 @@ impl UnitCtx {
             })
             .unwrap();
         for wt in s.waiters.take().into_iter().flat_map(|queue| *queue) {
+            if let Some(hold) = &wt.hold {
+                hold.closed();
+                continue;
+            }
             let a = named!(
                 wt.sender,
                 ArrivalRef::boxed(Body::Settlement(wt.id, Settle::Closed(wt.item.rejected()))),

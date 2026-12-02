@@ -216,6 +216,9 @@ pub enum HostOp {
     SharedSend = hirsel_core_ids::host_op::SHARED_SEND as isize,
     SharedCommit = hirsel_core_ids::host_op::SHARED_COMMIT as isize,
     SharedWritable = hirsel_core_ids::host_op::SHARED_WRITABLE as isize,
+    SharedWatch = hirsel_core_ids::host_op::SHARED_WATCH as isize,
+    SharedReserve = hirsel_core_ids::host_op::SHARED_RESERVE as isize,
+    SharedForget = hirsel_core_ids::host_op::SHARED_FORGET as isize,
     /// CAP-5: one request to the launcher's `places` service.
     PlacesCall = hirsel_core_ids::host_op::PLACES_CALL as isize,
     /// CAP-7: a narrower `Places` designation.
@@ -419,6 +422,9 @@ impl HostOp {
         HostOp::SharedSend,
         HostOp::SharedCommit,
         HostOp::SharedWritable,
+        HostOp::SharedWatch,
+        HostOp::SharedReserve,
+        HostOp::SharedForget,
         HostOp::PlacesCall,
         HostOp::PlacesNarrow,
         HostOp::SeedRead,
@@ -739,7 +745,10 @@ impl HostOp {
             | HostOp::CallSecret
             | HostOp::NetJoin
             | HostOp::SharedRemove
-            | HostOp::SharedRemoveWriter => (vec![V(u64_), V(u64_)], outcome),
+            | HostOp::SharedRemoveWriter
+            | HostOp::SharedForget => (vec![V(u64_), V(u64_)], outcome),
+            HostOp::SharedWatch => (vec![V(u64_), V(p), V(u64_)], outcome),
+            HostOp::SharedReserve => (vec![V(u64_), V(p), V(u64_), V(u64_)], outcome),
             HostOp::SharedWritable => (vec![V(u64_)], outcome),
             HostOp::SharedSend | HostOp::SharedCommit => {
                 (vec![V(u64_), V(u64_), V(p), V(p)], outcome)

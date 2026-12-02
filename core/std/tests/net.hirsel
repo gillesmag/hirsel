@@ -538,6 +538,130 @@ fn shared_receive_serves_a_provided_net(tasks: Tasks) -> bool waits {
     result.unwrap(task.join(take server))
 }
 
+type LocalPeer: cross {
+    main: Client[u64],
+    lone: Client[u64],
+    orders: Client[Client[u64]],
+    said: Client[u64],
+}
+
+// What the connection answered one attempt: 0 accepted, 1 Full, 2 Closed.
+fn local_try(c: Client[u64], x: u64) -> u64 {
+    match conn.try_send(c, x) {
+        Ok(()) => 0,
+        Error(Full(_)) => 1,
+        Error(Closed(_)) => 2,
+    }
+}
+
+// The next item, or 100 for Empty and 101 for Closed.
+fn local_next(i: Inbox[u64]) -> u64 {
+    match conn.try_receive(i) {
+        Ok(x) => x,
+        Error(Empty) => 100,
+        Error(Closed) => 101,
+        Error(Capacity(_)) => 102,
+    }
+}
+
+// The other unit of shared_receive_wakes_on_local_inboxes. At each go it makes the
+// one attempt the law names and says what the connection answered.
+fn local_peer(take input: LocalPeer) -> u64 waits {
+    let LocalPeer(main: main, lone: lone, orders: orders, said: said) = take input
+    let (go, going): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1, bytes 64))
+    result.unwrap(conn.send(orders, take go))
+    let _ = result.unwrap(conn.receive(going))
+    result.unwrap(conn.send(said, local_try(main, 5)))
+    let _ = result.unwrap(conn.receive(going))
+    result.unwrap(conn.send(said, local_try(main, 6)))
+    let _ = result.unwrap(conn.receive(going))
+    result.unwrap(conn.send(said, local_try(main, 6)))
+    let _ = result.unwrap(conn.receive(going))
+    let _ = take lone
+    result.unwrap(conn.send(said, 9))
+    result.unwrap(conn.receive(going))
+}
+
+// NET-20 on the unit's own connections, with another unit as the peer. A watched
+// inbox wakes its key once when the peer's item arrives, at once when one is already
+// there, and when its last client goes. Reserved room wakes its key when a receive
+// frees it and keeps the peer's later send out until the holder's own send takes the
+// place; a forgotten reservation keeps nobody out and wakes nothing; cleaning the
+// inbox wakes the reservation and its send is Closed. Oracle: the connection's own
+// answers (capacity one item) and the values sent, 5, 7, 8 and 6.
+// expect: run shared_receive_wakes_on_local_inboxes(tasks) = true
+fn shared_receive_wakes_on_local_inboxes(tasks: Tasks) -> bool waits {
+    let (c, i): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1, bytes 64))
+    let (lone, lonely): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1, bytes 64))
+    let (said, heard): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1, bytes 64))
+    let (orders, ordered): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1,
+        bytes 0))
+    let peer = result.unwrap(task.spawn_unit(tasks, bytes 8192, LocalPeer(main: conn.client(c),
+        lone: take lone, orders: take orders, said: take said), local_peer))
+    let go = result.unwrap(conn.receive(ordered))
+    let (notes, noted): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let mut shared = result.unwrap(host.shared_receive(notes, 7))
+    // Something to receive.
+    result.unwrap(host.shared_watch(mut shared, i, 1))
+    if !timed_out(host.shared_writable(mut shared)) {
+        return false
+    }
+    result.unwrap(conn.send(go, 1))
+    if result.unwrap(conn.receive(heard)) != 0 || !is_pair(lent_wake(mut shared, noted), 1, 0) ||
+        !timed_out(host.shared_writable(mut shared)) {
+        return false
+    }
+    result.unwrap(host.shared_watch(mut shared, i, 1))
+    if !is_pair(lent_wake(mut shared, noted), 1, 0) {
+        return false
+    }
+    // Room behind a full inbox: the receive frees it for the reservation alone.
+    result.unwrap(host.shared_reserve(mut shared, c, 64, 2))
+    if !timed_out(host.shared_writable(mut shared)) || local_next(i) != 5 || !is_pair(lent_wake(
+        mut shared, noted), 2, 0) {
+        return false
+    }
+    result.unwrap(conn.send(go, 1))
+    if result.unwrap(conn.receive(heard)) != 1 || local_try(c, 7) != 0 || local_next(i) != 7 {
+        return false
+    }
+    // A forgotten reservation holds no place.
+    if local_try(c, 8) != 0 {
+        return false
+    }
+    result.unwrap(host.shared_reserve(mut shared, c, 64, 3))
+    result.unwrap(host.shared_forget(mut shared, 3))
+    if local_next(i) != 8 {
+        return false
+    }
+    result.unwrap(conn.send(go, 1))
+    if result.unwrap(conn.receive(heard)) != 0 || !timed_out(host.shared_writable(mut shared)) {
+        return false
+    }
+    // The last client goes.
+    result.unwrap(host.shared_watch(mut shared, lonely, 4))
+    if !timed_out(host.shared_writable(mut shared)) {
+        return false
+    }
+    result.unwrap(conn.send(go, 1))
+    if result.unwrap(conn.receive(heard)) != 9 || !is_pair(lent_wake(mut shared, noted), 4, 0) ||
+        local_next(lonely) != 101 {
+        return false
+    }
+    // The inbox is cleaned under a reservation: the peer's 6 is still in it.
+    result.unwrap(host.shared_reserve(mut shared, c, 64, 5))
+    if !timed_out(host.shared_writable(mut shared)) {
+        return false
+    }
+    let _ = take i
+    if !is_pair(lent_wake(mut shared, noted), 5, 0) || local_try(c, 9) != 2 {
+        return false
+    }
+    result.unwrap(conn.send(go, 0))
+    let _ = take shared
+    result.unwrap(task.join(take peer)) == 0
+}
+
 fn follows_pattern(piece: Bytes, at: u64) -> bool {
     let mut i = 0u64
     while i < list.len(piece) {

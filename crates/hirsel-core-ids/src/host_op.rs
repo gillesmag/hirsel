@@ -207,6 +207,11 @@ host_ops! {
     SHARED_SEND = 205,
     SHARED_COMMIT = 206,
     SHARED_WRITABLE = 207,
+    /// NET-20: a wake for a local inbox that can be read, one for a
+    /// connection that has room, and the end of either.
+    SHARED_WATCH = 208,
+    SHARED_RESERVE = 209,
+    SHARED_FORGET = 210,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

@@ -19,7 +19,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             | HostOp::SharedRemoveWriter
             | HostOp::SharedSend
             | HostOp::SharedCommit
-            | HostOp::SharedWritable => self.runtime_shared(op, vals, result, n),
+            | HostOp::SharedWritable
+            | HostOp::SharedWatch
+            | HostOp::SharedReserve
+            | HostOp::SharedForget => self.runtime_shared(op, vals, result, n),
             HostOp::NetClass => self.runtime_net_class(f, vals, result, n),
             HostOp::NetDenials => self.runtime_net_denials(vals, result, n),
             _ => return None,
@@ -48,7 +51,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.consume(vals[1], n);
                 operands
             }
-            HostOp::SharedRemove | HostOp::SharedRemoveWriter | HostOp::SharedTake => {
+            HostOp::SharedRemove
+            | HostOp::SharedRemoveWriter
+            | HostOp::SharedTake
+            | HostOp::SharedForget => {
                 vec![self.runtime_key(vals[0]?, n), vals[1]?]
             }
             // The bytes are borrowed for the call: the run time keeps none.
@@ -56,6 +62,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 vec![self.runtime_key(vals[0]?, n), vals[1]?, vals[2]?, vals[3]?]
             }
             HostOp::SharedWritable => vec![self.runtime_key(vals[0]?, n)],
+            // The inbox or client is borrowed for the call.
+            HostOp::SharedWatch => vec![
+                self.runtime_key(vals[0]?, n),
+                self.runtime_handle(vals[1]?, n),
+                vals[2]?,
+            ],
+            HostOp::SharedReserve => vec![
+                self.runtime_key(vals[0]?, n),
+                self.runtime_handle(vals[1]?, n),
+                vals[2]?,
+                vals[3]?,
+            ],
             _ => unreachable!(),
         };
         let args = operands.into_iter().map(Arg::Value).collect::<Vec<_>>();

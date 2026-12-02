@@ -22,7 +22,11 @@ use hirsel_rt_kernel::tasks::shared_receives::SharedReceives;
 use hirsel_tape_format::Sent;
 use std::collections::BTreeMap;
 
+mod local;
 mod served;
+pub use local::{
+    hirsel_core_host_shared_forget, hirsel_core_host_shared_reserve, hirsel_core_host_shared_watch,
+};
 pub use served::Completions;
 
 /// The carrier tag of a shared receive: above every socket carrier and UDP
@@ -91,6 +95,7 @@ struct Set {
     members: BTreeMap<u64, Member>,
     writers: BTreeMap<u64, Writer>,
     served: served::Served,
+    local: local::Local,
 }
 
 /// A run's shared receives by ordinal. An ordinal is never reused, so a
@@ -123,7 +128,8 @@ impl SharedReceives for Sets {
                     .any(|member| member.done.is_none() && member.served.is_none())
                     || set.writers.values().any(|writer| {
                         (writer.blocked || writer.flushing) && writer.served.is_none()
-                    }))
+                    })
+                    || set.local.reserving())
                 && unsafe { hirsel_rt_kernel::channel::open(set.channel) }
         })
     }
@@ -159,7 +165,9 @@ impl SharedReceives for Sets {
             // SAFETY: the run pins its files; the set's sender pins the channel.
             unsafe {
                 if set.armed
-                    && ((*set.files).sockets.shared_pending(set.reactor) || set.served.pending())
+                    && ((*set.files).sockets.shared_pending(set.reactor)
+                        || set.served.pending()
+                        || set.local.pending())
                     && hirsel_rt_kernel::channel::deliver_note(set.channel, set.note)
                 {
                     set.armed = false;
@@ -302,6 +310,7 @@ pub unsafe extern "C" fn hirsel_core_host_shared_receive(
             members: BTreeMap::new(),
             writers: BTreeMap::new(),
             served: served::Served::new(),
+            local: Default::default(),
         };
         let sets = &mut (*sets).0;
         sets.push(Some(Box::new(set)));
@@ -867,11 +876,14 @@ pub unsafe extern "C" fn hirsel_core_host_shared_writable(
                     matches!(sent, Sent::Woke(_))
                 });
             let (key, _, frame) = due?;
-            let Some(writer) = set.writers.get_mut(&key) else {
-                crate::recording::shared_mismatch(group, &frame, "a wake of no lent half");
-                return None;
-            };
-            writer.blocked = false;
+            match set.writers.get_mut(&key) {
+                Some(writer) => writer.blocked = false,
+                None if set.local.replayed(key) => {}
+                None => {
+                    crate::recording::shared_mismatch(group, &frame, "a wake of no lent half");
+                    return None;
+                }
+            }
             Some(key)
         });
         #[cfg(not(feature = "record"))]
@@ -879,7 +891,7 @@ pub unsafe extern "C" fn hirsel_core_host_shared_writable(
         let woke = match replayed {
             Some(woke) => woke,
             None => {
-                let woke = writable_live(set);
+                let woke = set.local.wake().or_else(|| writable_live(set));
                 #[cfg(feature = "record")]
                 if let Some(name) = woke {
                     crate::recording::shared_sent(
@@ -933,6 +945,7 @@ pub(crate) unsafe fn drop_shared(key: u64) {
                 None => release_writer(set.files, writer.carrier),
             }
         }
+        set.local.clear();
         (*set.files).sockets.shared_close(set.reactor);
         hirsel_rt_kernel::channel::hirsel_core_sender_drop(set.channel);
     }

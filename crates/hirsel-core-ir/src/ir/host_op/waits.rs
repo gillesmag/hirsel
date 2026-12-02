@@ -90,6 +90,9 @@ impl HostOp {
                     | HostOp::SharedSend
                     | HostOp::SharedCommit
                     | HostOp::SharedWritable
+                    | HostOp::SharedWatch
+                    | HostOp::SharedReserve
+                    | HostOp::SharedForget
                     | HostOp::PlacesNarrow
                     | HostOp::SeedRead
             )

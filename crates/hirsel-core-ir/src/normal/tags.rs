@@ -712,6 +712,9 @@ tags!(HostOp {
     222 => SharedCommit,
     223 => SharedWritable,
     224 => SecretSignTlsServerVerify,
+    225 => SharedWatch,
+    226 => SharedReserve,
+    227 => SharedForget,
 });
 
 tags!(RaiseCause {

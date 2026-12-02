@@ -54,6 +54,7 @@ pub use inbox::{
 };
 pub mod crossing;
 pub mod ending;
+pub mod local;
 use crate::unit::spawn::SpawnEntry;
 use crossing::{TapeHelper, tape_group};
 pub(crate) use ending::{abandon, cancel};
@@ -122,6 +123,8 @@ pub struct LangUnit {
     /// this pump, so `inbox_drop` knows whether `on_released` ran at record.
     #[cfg(feature = "record")]
     last_released: Option<usize>,
+    /// NET-20: the inboxes a shared receive watches.
+    local: local::Local,
 }
 
 impl LangUnit {
@@ -190,6 +193,7 @@ impl LangUnit {
             files: ptr::null_mut(),
             #[cfg(feature = "record")]
             last_released: None,
+            local: Default::default(),
         }
     }
 }
@@ -234,6 +238,7 @@ pub(crate) unsafe fn on_take(
     unsafe {
         match took {
             Took::Item | Took::Close | Took::SealAnswer => {
+                local::took(u, id);
                 if let Some(h) = u.inbox_handle(id) {
                     if took == Took::Item {
                         take_sockets(u, &*h);

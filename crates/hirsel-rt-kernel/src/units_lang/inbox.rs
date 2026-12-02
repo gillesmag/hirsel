@@ -14,6 +14,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
         let h = &*owned.0;
         (*context).cancel_shield += 1;
         let u = unit();
+        local::inbox_unwatch(inbox.addr(), None);
         #[cfg(feature = "record")]
         takes::inbox_drop(u, inbox.addr());
         u.ctx.seal(&owned);
@@ -240,6 +241,7 @@ unsafe fn conn_receive<const REC: bool>(
             {
                 if crate::tasks::host_input::UnitArrival::single_item(u, c).is_some() {
                     take_sockets(u, &*inbox);
+                    local::took(u, inbox.addr());
                 } else {
                     crate::tasks::host_input::pump_unit(u, waited, None);
                 }

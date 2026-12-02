@@ -412,6 +412,9 @@ impl Machine<'_> {
             | HostOp::SharedTake
             | HostOp::SharedAddWriter
             | HostOp::SharedRemoveWriter
+            | HostOp::SharedWatch
+            | HostOp::SharedReserve
+            | HostOp::SharedForget
             | HostOp::SharedSend
             | HostOp::SharedCommit
             | HostOp::SharedWritable => error(1),

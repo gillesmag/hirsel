@@ -652,7 +652,9 @@ cancellation points ([CONC-7](#conc-7-cancellation-points)), and a send cancelle
 not accepted. Waiting sends are accepted oldest first, by the order in which they began
 waiting, and no send is accepted while an older one waits, even one that would fit. One
 large waiting send therefore holds back every smaller one behind it; a program that needs
-small items to pass a large one sends them on another connection.
+small items to pass a large one sends them on another connection. Room a shared receive
+reserved ([NET-20](net.md#net-20-shared-receives)) has a place in this order as a waiting
+send has, and only a send of the unit that reserved it takes that place.
 `conn.try_send(c, take x) -> Result[(), SendError[T]]` decides as `send` does, but never
 waits and is not a cancellation point: it returns `Full(x)` where `send` would wait.
 

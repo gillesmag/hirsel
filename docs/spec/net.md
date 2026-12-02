@@ -1740,6 +1740,9 @@ pub fn shared_remove_writer(mut s: SharedReceive, key: u64) -> Result[(), NetErr
 pub fn shared_send(mut s: SharedReceive, key: u64, prefix: Bytes, tail: Bytes) -> Result[u64, NetError]
 pub fn shared_commit(mut s: SharedReceive, key: u64, prefix: Bytes, tail: Bytes) -> Result[(), NetError]
 pub fn shared_writable(mut s: SharedReceive) -> Result[(u64, u64), NetError]
+pub fn shared_watch[T: cross](mut s: SharedReceive, i: Inbox[T], key: u64) -> Result[(), NetError]
+pub fn shared_reserve[T: cross](mut s: SharedReceive, c: Client[T], room: u64, key: u64) -> Result[(), NetError]
+pub fn shared_forget(mut s: SharedReceive, key: u64) -> Result[(), NetError]
 ```
 
 `shared_receive` makes an empty shared receive that keeps its own sender of `tx`'s channel
@@ -1820,6 +1823,35 @@ task waiting on them, on storage it owns, and each call's reply is its one compl
 A member's server is part of the program, so a served member is no outside wait: a run
 whose every task waits while a server holds such a call is deadlocked
 ([FAIL-15](failure.md)).
+
+**The unit's own connections.** The same `shared_writable` reports the holder's
+connections ([CONC-17](tasks.md#conc-17-connections)), so a holder that moves bytes
+between sockets and connections waits in one place. Their keys share the lent halves'
+names: the holder keeps them apart.
+
+- `shared_watch(s, i, key)` watches an inbox the holder's unit owns. `shared_writable`
+  returns `(key, 0)` once when `conn.try_receive(i)` would no longer return `Empty`: an
+  item is there, or the last client is gone. It is checked when the watch is set, so a
+  watch on such an inbox wakes at once. The watch ends with its wake and the holder sets
+  it again after it has drained the inbox. An inbox has one watch: a later one replaces
+  it. Cleaning the inbox ends its watch with no wake.
+- `shared_reserve(s, c, room, key)` reserves room for one send of at most `room` content
+  bytes, or the whole room if that is less, through any of the unit's clients of `c`'s
+  connection. The reservation waits in the connection's send order as a waiting send
+  does, and `shared_writable` returns `(key, 0)` once when it is the oldest and `room`
+  fits, or when the inbox is cleaned. From then until it ends, no other unit's send is
+  accepted: a `conn.try_send` behind it returns `Full` and a `conn.send` waits. The
+  reservation ends when a send of the holder's unit of at most `room` takes its place,
+  which is accepted without waiting, or when it is forgotten; the sends behind it are
+  then served. The holder sends after the wake: a send of its unit before it is behind
+  the reservation like any other. A `conn.try_send` that returned `Full` leaves nothing
+  behind and brings no wake by itself.
+- `shared_forget(s, key)` ends the watch or reservation under `key` with any wake it is
+  owed, and is `Ok(())` when there is none. Setting a watch or reservation under a key
+  first forgets what was there. Dropping the shared receive forgets every key.
+
+A watch is one of its unit's waits, and a reservation whose wake has not come is an
+outside wait of the run, as a lent half owed a wake is.
 
 **The note.** The holder learns that there is something to take from the channel: the
 scheduler sends `note` on it between tasks when a take would return a piece or

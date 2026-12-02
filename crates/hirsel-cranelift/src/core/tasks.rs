@@ -354,6 +354,9 @@ impl Function<'_, '_, '_> {
                     | HostOp::SharedSend
                     | HostOp::SharedCommit
                     | HostOp::SharedWritable
+                    | HostOp::SharedWatch
+                    | HostOp::SharedReserve
+                    | HostOp::SharedForget
                     | HostOp::ExecSpawn
                     | HostOp::ExecWait
                     | HostOp::ExecSignal

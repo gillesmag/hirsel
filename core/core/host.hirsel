@@ -113,6 +113,13 @@ pub fn shared_commit(mut s: SharedReceive, key: u64, prefix: Bytes, tail: Bytes)
 
 pub fn shared_writable(mut s: SharedReceive) -> Result[(u64, u64), NetError]
 
+pub fn shared_watch[T: cross](mut s: SharedReceive, i: Inbox[T], key: u64) -> Result[(), NetError]
+
+pub fn shared_reserve[T: cross](mut s: SharedReceive, c: Client[T], room: u64, key: u64) -> Result[
+    (), NetError]
+
+pub fn shared_forget(mut s: SharedReceive, key: u64) -> Result[(), NetError]
+
 pub fn connect_unix(n: Net, root: String, path: String, until: Until) -> Result[Socket,
     NetError] waits {
     if target.os == (Ios : target.Os) {
