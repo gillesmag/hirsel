@@ -1197,7 +1197,7 @@ struct Cx<'c, 'a, 'e> {
     /// Reused call workspaces, one for each active nesting level.
     call_scratch: Vec<calls::CallScratch>,
     diagnostic_callee: Option<calls::DiagnosticCallee>,
-    argument_discovery: Option<bool>,
+    discovery: calls::inference::DiscoveryState,
     /// The `if` or `match` whose arms are being typed (LANG-11).
     joining: Option<arm_join::Joining>,
     /// Completed array elements still owned separately during construction.
@@ -1378,7 +1378,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             patterns: patterns::Patterns::default(),
             call_scratch: vec![],
             diagnostic_callee: None,
-            argument_discovery: None,
+            discovery: calls::inference::DiscoveryState::default(),
             joining: None,
             array_parts: vec![],
             instance_rows: hashbrown::HashTable::new(),

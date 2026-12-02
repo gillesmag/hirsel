@@ -48,7 +48,7 @@ impl Cx<'_, '_, '_> {
             return (ERROR, None);
         }
         let ty = self.t.mk(TyKind::Tuple(scratch.tys.clone()));
-        if self.argument_discovery.is_some() && has_hole(&self.t, ty) {
+        if self.discovery.active.is_some() && has_hole(&self.t, ty) {
             self.call_scratch.push(scratch);
             return (ty, None);
         }

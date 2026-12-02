@@ -47,6 +47,8 @@ pub struct CoreCheck {
     /// The computed constants this body reads (LANG-20): their values enter its
     /// instances' record keys and its groups' constant slots, never its body.
     pub computed: std::collections::BTreeSet<DefPath>,
+    #[cfg(test)]
+    pub probe_clones: usize,
 }
 
 impl CoreCheck {

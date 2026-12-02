@@ -2,7 +2,7 @@ use super::*;
 mod codec;
 mod data_decode;
 mod emit;
-mod inference;
+pub(super) mod inference;
 mod numeric;
 mod substitution;
 use substitution::fill_call_type;
@@ -455,7 +455,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 continue;
             }
             if from_discovery
-                && self.argument_discovery.is_some()
+                && self.discovery.active.is_some()
                 && let Some(ty) = fixed
             {
                 self.arg_ty_rooted(pt, ty, e, found, roots);

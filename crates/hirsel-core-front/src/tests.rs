@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 mod inputs;
 mod work;
 pub(crate) use inputs::{inputs_for_package, inputs_with_std};
-use work::work;
 
 fn line_col(modules: &[ModuleInput], site: &Site) -> String {
     let m = modules
@@ -257,20 +256,7 @@ fn integer_and_float_bounds_imply_their_types_bounds() {
 /// or repeated visits to a parameter list break the law.
 #[test]
 fn doubling() {
-    for shape in [
-        "size",
-        "nesting",
-        "arity",
-        "chain",
-        "generic",
-        "generic-inferred",
-    ] {
-        // The resolver's nesting bound is above 64.
-        let (w1, b1) = work(shape, 32);
-        let (w2, b2) = work(shape, 64);
-        assert!(w2 * 100 <= w1 * 210, "{shape}: work {w1} then {w2}");
-        assert!(b2 * 100 <= b1 * 210, "{shape}: bytes {b1} then {b2}");
-    }
+    work::check_doubling();
 }
 
 /// Check parsing, resolution, formatting and type checking of the M1 corpus.

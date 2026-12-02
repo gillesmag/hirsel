@@ -40,7 +40,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// its arms join to when one of them leaves a hole that a sibling fills.
     fn arm_join(&mut self, n: NodeId, want: Option<Want>) -> Option<Want> {
         if want.is_some_and(|w| self.fixed_want(w))
-            || self.argument_discovery.is_some()
+            || self.discovery.active.is_some()
             || self.join_tail(n) != Tail::Open
         {
             return want;
@@ -70,7 +70,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         let joined = std::mem::replace(&mut self.joining, outer).expect("this join");
         match joined.ty {
-            Some(ty) if joined.opened && self.argument_discovery.is_some() => ((ty, v), true),
+            Some(ty) if joined.opened && self.discovery.active.is_some() => ((ty, v), true),
             _ => ((t, v), false),
         }
     }

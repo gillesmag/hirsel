@@ -814,7 +814,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         });
         let params = self.kids(self.kids(n)[0]);
         let Ok(inferred) = self.infer_closure_params(n, params, expected) else {
-            let ty = if self.argument_discovery == Some(true) {
+            let ty = if self.discovery.active == Some(true) {
                 HOLE
             } else {
                 ERROR

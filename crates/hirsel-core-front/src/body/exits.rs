@@ -149,10 +149,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let f = &mut self.frames[i];
         f.left = true;
-        if f.ty.is_none() && t != NEVER {
+        let frame_ty_set = f.ty.is_none() && t != NEVER;
+        if frame_ty_set {
             f.ty = Some(t);
         }
         let (exit, ty) = (f.exit, f.ty.unwrap_or(t));
+        if frame_ty_set {
+            self.discovery.open.clear();
+        }
         // The carried value goes to the exit's join; the rest is cleaned (FAIL-8, 9).
         self.consume(v, n);
         if let (Some(v), Ok(Rep::Place(id))) = (v, self.rep(ty))
