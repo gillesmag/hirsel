@@ -410,8 +410,14 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
             let p = reply_law_pending(mut rig.head.db, tables, result.unwrap(triggers.transact(
                 code.describe(reply_law_write))), ReplyLawInput(body: count))
             let got = match registered_entry(rig.head.r, key) {
-                Some(Checked(Transact(_, _, _, go))) => (go.trigger)(mut rig.head.db, rig.head.h,
-                    law_caller(1), tables, p),
+                Some(Checked(Transact(_, s, _, go))) => {
+                    let handles = arc.share(rig.head.h)
+                    store.run_draft_scoped(mut rig.head.db, Some(s), scoped fn(
+                        mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[
+                        TriggerSettlement, TriggerBodyError] {
+                        (go.trigger)(mut draft, writes, handles, law_caller(1), tables, p)
+                    })
+                },
                 Some(WriterOwned(Emitting(_, _, go))) => {
                     let ran = result.unwrap((go.trigger)(mut rig.head.db, writer_directory(go),
                         rig.head.h, law_caller(1), tables, p))

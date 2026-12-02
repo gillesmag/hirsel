@@ -428,11 +428,15 @@ fn law_call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random,
         if triggers.argument(pending) != argument_law_bytes(n) {
             fail("crash changed trigger bytes")
         }
-        let Some(Transact(_, _, _, go)) = registered_adapter(after.head.r, key) else {
+        let Some(Transact(_, s, _, go)) = registered_adapter(after.head.r, key) else {
             fail("missing trigger entry")
         }
-        if let Ok(Committed(_)) = (go.trigger)(mut after.head.db, after.head.h, law_caller(1),
-            opened_tables, pending) {} else {
+        let handles = arc.share(after.head.h)
+        if let Ok(Committed(_)) = store.run_draft_scoped(mut after.head.db, Some(s), scoped fn(
+            mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[TriggerSettlement,
+            TriggerBodyError] {
+            (go.trigger)(mut draft, writes, handles, law_caller(1), opened_tables, pending)
+        }) {} else {
             fail("reopened trigger did not commit")
         }
     }

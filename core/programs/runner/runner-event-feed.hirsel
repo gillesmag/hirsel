@@ -63,18 +63,15 @@ pub fn event[G: send, H: shareable + inert + send, K: codec, R: codec, P](mut r:
         Ok(described_result(mark, code.revision(definition.admit), Event, None, ca,
             take result_schema) ?=> |_| Bounds)
     })?
-    let go = fn(declarations: Slots[H], bindings: List[BoundSlot], access: PublisherReads,
-        reader: store.Reader, h: H, caller: Caller, arg: Bytes, newest: store.Snapshot,
-        prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
-        read_event_query(definition, n, s, declarations, bindings, access, reader, h, caller, arg,
-            newest, prior, rows, old)
+    let go = fn(h: H, caller: Caller, arg: Bytes, steps: u64, look: QueryLook) -> Queried waits {
+        run_feed_body(definition, h, caller, arg, steps, look)
     }
     let adapter: StaticFn[fn(BoundEvent[H, K, R, P], Slots[H], PackedRead[H]) -> Result[Queried,
         RegisterError] waits] = bound_adapter(bound_event)
     let row = packed_row(key, QueryAdapter(descriptor_word(adapter)), BoundEvent(feed: definition,
         n: n, s: s), n, s)
     insert(mut r, take key, mark, take description, Query(n, s, QueryEntry(by_caller: true,
-        bindings: None, ephemeral: None, slots: box.new(take declared), run: take go)), Some(
+        bindings: None, ephemeral: None, slots: box.new(take declared), run: Body(take go))), Some(
         checked_argument(ca, n, s)), take row)
 }
 
@@ -86,27 +83,21 @@ type BoundEvent[H, K, R, P]: send {
 
 fn bound_event[H: shareable + inert + send, K: codec, R: codec, P](capture: BoundEvent[H, K, R, P],
     declared: Slots[H], operands: PackedRead[H]) -> Result[Queried, RegisterError] waits {
-    let bindings = bind_slots(declared, operands.handles)?
-    Ok(read_event_query(capture.feed, capture.n, capture.s, declared, bindings, operands.access,
-        operands.reader, operands.handles, operands.author, operands.raw, operands.newest,
-        operands.prior, operands.rows, operands.old))
+    (operands.execute)(declared, operands.access, operands.reader, operands.handles,
+        operands.author, operands.raw, capture.n, capture.s, operands.newest, operands.prior,
+        operands.rows, operands.old, scoped fn(h: H, caller: Caller, raw: Bytes, steps: u64,
+        look: QueryLook) -> Queried waits {
+        run_feed_body(capture.feed, h, caller, raw, steps, look)
+    })
 }
 
-fn read_event_query[H: shareable + inert + send, K: codec, R: codec, P](definition: Feed[H, K, R,
-    P], n: u64, s: u64, declarations: Slots[H], bindings: List[BoundSlot], access: PublisherReads,
-    reader: store.Reader, h: H, caller: Caller, arg: Bytes, newest: store.Snapshot,
-    prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
-    let bounded = bound bytes n {
-        let env = FeedRead(definition: definition, handles: store.copy_env(h), caller: clone(
-            caller), topic: clone(arg), steps: s)
-        let looked = store.look(reader, newest, Some(s), env, read_feed)
-        query_projection(access, reader, take looked, s, declarations, bindings, newest, prior,
-            rows, old)
-    }
-    match take bounded {
-        Ok(take result) => take result,
-        Error(problem) => Stopped(Refused(Budget(capacity_room(problem)))),
-    }
+fn run_feed_body[H: shareable + inert + send, K: codec, R: codec, P](definition: Feed[H, K, R, P],
+    h: H, caller: Caller, raw: Bytes, steps: u64, look: QueryLook) -> Queried waits {
+    let env = FeedRead(definition: definition, handles: store.copy_env(h), caller: clone(caller),
+        topic: clone(raw), steps: steps)
+    look(scoped fn(tx: store.Tx) -> Result[Answer[Bytes], Outcome] {
+        read_feed(tx, env)
+    })
 }
 
 fn event_directory[G: send, H: shareable + inert + send](r: Registry[G, H]) -> EventDirectory {

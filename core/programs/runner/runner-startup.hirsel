@@ -402,35 +402,30 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
             Query(n, s, take entry) => {
                 let mut q = take entry
                 session = Some(SessionQuery(replace(mut q.ephemeral, None)))
-                q.run = fn(selectors: Slots[H], _bound: List[BoundSlot], access: PublisherReads,
-                    reader_handle: store.Reader, h: H, author: Caller, raw: Bytes,
-                    newest: store.Snapshot, prior: store.Snapshot, rows_log: Log[Row], old: Option[
-                    View[List[Cover]]]) -> Queried waits {
+                q.run = Installed(fn(selectors: Slots[H], _bound: List[BoundSlot],
+                    access: PublisherReads, reader_handle: store.Reader, h: H, author: Caller,
+                    raw: Bytes, newest: store.Snapshot, prior: store.Snapshot, rows_log: Log[Row],
+                    old: Option[View[List[Cover]]]) -> Queried waits {
                     let operands = PackedRead(access: view access, reader: view reader_handle,
                         handles: view h, author: view author, raw: view raw, newest: view newest,
-                        prior: view prior, rows: view rows_log, old)
+                        prior: view prior, rows: view rows_log, old, execute: execute_packed_query)
                     match installed_query(handle, ordinal, selectors, operands) {
                         Ok(take projected) => take projected,
                         Error(_) => Stopped(Refused(NoEntry)),
                     }
-                }
+                })
                 reader = Some(Query(n, s, take q))
             },
             Transact(n, s, take check, take drafts) => {
                 let local = !none(drafts.local)
-                writer = Some(Transact(n, s, take check, installed_writes(handle, ordinal, s,
-                    local)))
+                writer = Some(Transact(n, s, take check, installed_writes(handle, ordinal, local)))
             },
             Fenced(n, s, _) => {
-                writer = Some(Fenced(n, s, fn(mut db: store.Db, h: H, tables: triggers.Tables,
-                    active: triggers.Attempt, raw: Bytes) -> Result[store.Outcome[Outcome,
-                    FencedRefusal], store.Error] waits {
-                    store.run_draft_scoped(mut db, Some(s), scoped fn(mut draft: store.BodyDraft,
-                        indexes: store.WriteIndexes) -> Result[Outcome, FencedRefusal] {
-                        installed_fenced_attempt(handle, ordinal, mut draft, indexes, PackedAttempt(
-                            handles: view h, tables: view tables, active: view active,
-                            raw: view raw))
-                    })
+                writer = Some(Fenced(n, s, fn(mut draft: store.BodyDraft,
+                    indexes: store.WriteIndexes, h: H, tables: triggers.Tables,
+                    active: triggers.Attempt, raw: Bytes) -> Result[Outcome, FencedRefusal] {
+                    installed_fenced_attempt(handle, ordinal, mut draft, indexes, PackedAttempt(
+                        handles: view h, tables: view tables, active: view active, raw: view raw))
                 }))
             },
             SessionQuery(_) => fail("runner: expected a registered query"),
@@ -469,80 +464,42 @@ fn installed_grant_slot[G: send, H: shareable + inert + send](handle: u64, ordin
     })
 }
 
-type InstalledWrite[H: shareable + inert + send]: send {
-    handle: u64,
-    ordinal: u64,
-    handles: H,
-    author: Caller,
-    sent_by: Option[SessionId],
-    raw: Bytes,
-}
-
-fn serving_write[H: shareable + inert + send](mut draft: store.BodyDraft,
-    indexes: store.WriteIndexes, call_env: InstalledWrite[H]) -> Result[Bytes, Bytes] {
-    installed_transact_serve(call_env.handle, call_env.ordinal, mut draft, indexes, PackedWrite(
-        handles: view call_env.handles, author: view call_env.author,
-        sent_by: view call_env.sent_by, raw: view call_env.raw))
-}
-
-fn resumed_write[H: shareable + inert + send](mut draft: store.BodyDraft,
-    indexes: store.WriteIndexes, call_env: InstalledWrite[H]) -> Result[Bytes, Bytes] {
-    installed_transact_resume(call_env.handle, call_env.ordinal, mut draft, indexes, PackedWrite(
-        handles: view call_env.handles, author: view call_env.author,
-        sent_by: view call_env.sent_by, raw: view call_env.raw))
-}
-
-fn installed_writes[H: shareable + inert + send](handle: u64, ordinal: u64, steps: u64,
-    unrecovered: bool) -> TransactAdapters[H] {
-    let local_run: own[send] fn(mut store.Db, H, Caller, Option[SessionId], take Bytes) -> Result[
-        store.Outcome[Outcome, Outcome], store.Error] waits = fn(mut db: store.Db, h: H,
-        author: Caller, sent_by: Option[SessionId], take raw: Bytes) -> Result[store.Outcome[
-        Outcome, Outcome], store.Error] waits {
-        store.run_draft_scoped(mut db, Some(steps), scoped fn(mut draft: store.BodyDraft,
-            indexes: store.WriteIndexes) -> Result[Outcome, Outcome] {
-            installed_transact_local(handle, ordinal, mut draft, indexes, PackedWrite(
-                handles: view h, author: view author, sent_by: view sent_by, raw: view raw))
-        })
+fn installed_writes[H: shareable + inert + send](handle: u64, ordinal: u64, unrecovered: bool) ->
+    TransactAdapters[H] {
+    let local_run: own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, Caller, Option[
+        SessionId], Bytes) -> Result[Outcome, Outcome] = fn(mut draft: store.BodyDraft,
+        indexes: store.WriteIndexes, h: H, author: Caller, sent_by: Option[SessionId],
+        raw: Bytes) -> Result[Outcome, Outcome] {
+        installed_transact_local(handle, ordinal, mut draft, indexes, PackedWrite(handles: view h,
+            author: view author, sent_by: view sent_by, raw: view raw))
     }
     let local = if unrecovered {
         Some(take local_run)
     } else {
         None
     }
-    let serve_entry = fn(mut db: store.Db, take complete: store.Completion, plan: store.Plan, h: H,
-        author: Caller, sent_by: Option[SessionId], mut raw: Bytes) -> Result[store.Served,
-        store.ServeError] waits {
-        let env = InstalledWrite(handle, ordinal, handles: store.copy_env(h), author: clone(author),
-            sent_by, raw: replace(mut raw, list.new()))
-        let answer = store.serve_draft(mut db, take complete, plan, env, serving_write)
-        let InstalledWrite(raw: take held, ..) = take env
-        raw = take held
-        take answer
+    let serve_entry = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H,
+        author: Caller, sent_by: Option[SessionId], raw: Bytes) -> Result[Bytes, Bytes] {
+        installed_transact_serve(handle, ordinal, mut draft, indexes, PackedWrite(handles: view h,
+            author: view author, sent_by: view sent_by, raw: view raw))
     }
-    let resume_entry = fn(mut db: store.Db, take parked: store.Parked, h: H, author: Caller,
-        sent_by: Option[SessionId], raw: Bytes) -> Result[store.Served, store.ServeError] waits {
-        let env = InstalledWrite(handle, ordinal, handles: store.copy_env(h), author: clone(author),
-            sent_by, raw: clone(raw))
-        store.resume_draft(mut db, take parked, env, resumed_write)
+    let resume_entry = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H,
+        author: Caller, sent_by: Option[SessionId], raw: Bytes) -> Result[Bytes, Bytes] {
+        installed_transact_resume(handle, ordinal, mut draft, indexes, PackedWrite(handles: view h,
+            author: view author, sent_by: view sent_by, raw: view raw))
     }
-    let trigger = fn(mut db: store.Db, h: H, author: Caller, tables: triggers.Tables,
-        pending: triggers.Pending) -> Result[store.Outcome[TriggerSettlement, TriggerBodyError],
-        store.Error] waits {
-        store.run_draft_scoped(mut db, Some(steps), scoped fn(mut draft: store.BodyDraft,
-            indexes: store.WriteIndexes) -> Result[TriggerSettlement, TriggerBodyError] {
-            installed_transact_trigger(handle, ordinal, mut draft, indexes, PackedTrigger(
-                handles: view h, author: view author, tables: view tables, pending: view pending))
-        })
+    let trigger = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H, author: Caller,
+        tables: triggers.Tables, pending: triggers.Pending) -> Result[TriggerSettlement,
+        TriggerBodyError] {
+        installed_transact_trigger(handle, ordinal, mut draft, indexes, PackedTrigger(
+            handles: view h, author: view author, tables: view tables, pending: view pending))
     }
-    let attempt = fn(mut db: store.Db, h: H, author: Caller, tables: triggers.Tables,
-        active: triggers.Attempt, raw: Bytes) -> Result[store.Outcome[Outcome, FencedRefusal],
-        store.Error] waits {
-        store.run_draft_scoped(mut db, Some(steps), scoped fn(mut draft: store.BodyDraft,
-            indexes: store.WriteIndexes) -> Result[Outcome, FencedRefusal] {
-            installed_transact_attempt(handle, ordinal, mut draft, indexes, PackedTransactAttempt(
-                handles: view h, author: view author, tables: view tables, active: view active,
-                raw: view raw))
-        })
+    let attempt = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H, author: Caller,
+        tables: triggers.Tables, active: triggers.Attempt, raw: Bytes) -> Result[Outcome,
+        FencedRefusal] {
+        installed_transact_attempt(handle, ordinal, mut draft, indexes, PackedTransactAttempt(
+            handles: view h, author: view author, tables: view tables, active: view active,
+            raw: view raw))
     }
     TransactAdapters(local: take local, serve: take serve_entry, resume: take resume_entry,
         trigger: take trigger, attempt: take attempt)

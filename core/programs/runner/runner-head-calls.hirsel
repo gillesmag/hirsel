@@ -55,8 +55,15 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
             list.remove(mut hd.parked, i)
         note_park(span, CALL_UNPARK, facts)
         let run: HeadRun[store.Parked] = match registered_entry(hd.r, q.key) {
-            Some(Checked(Transact(_, _, _, go))) => Ran((go.resume)(mut hd.db, take parked_call,
-                hd.h, q.caller, reply_session(hd.r, q.origin), q.arg)),
+            Some(Checked(Transact(_, _, _, go))) => {
+                let handles = arc.share(hd.h)
+                let sent_by = reply_session(hd.r, q.origin)
+                Ran(store.resume_draft_scoped(mut hd.db, take parked_call, scoped fn(
+                    mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Bytes,
+                    Bytes] {
+                    (go.resume)(mut draft, writes, handles, q.caller, sent_by, q.arg)
+                }))
+            },
             Some(WriterOwned(Emitting(..))) => Emits(take parked_call),
             _ => fail("runner: a parked call's entry is registered"),
         }
@@ -86,8 +93,12 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
             let reply_max = hd.r.t.rows[option.unwrap(ordinal)].reply_max
             let plan = store.Plan(n_e: n, s_e: s, reply_max: reply_max - DONE_POSITION_BYTES,
                 trace: Some(std.telemetry.scope(hd.tel.t, Some(at))))
-            Ran((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, reply_session(hd.r,
-                q.origin), mut q.arg))
+            let handles = arc.share(hd.h)
+            let sent_by = reply_session(hd.r, q.origin)
+            Ran(store.serve_draft_scoped(mut hd.db, take complete, plan, scoped fn(
+                mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Bytes, Bytes] {
+                (go.serve)(mut draft, writes, handles, q.caller, sent_by, q.arg)
+            }))
         },
         Some(WriterOwned(Emitting(..))) => Emits(take complete),
         _ => Unlisted(store.untried(take complete)),
@@ -275,20 +286,29 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         (Refused(Deadline), None)
     } else if let Some(entry) = registered_entry(hd.r, key) {
         let ran = match entry {
-            Checked(Transact(_, _, _, adapters)) => {
+            Checked(Transact(_, s, _, adapters)) => {
                 let Some(run) = adapters.local else {
                     return Error(Missing("unrecovered transaction"))
                 }
-                run(mut hd.db, hd.h, caller, hooked_session(hd.r, tagged), take arg)?
+                let handles = arc.share(hd.h)
+                let sent_by = hooked_session(hd.r, tagged)
+                store.run_draft_scoped(mut hd.db, Some(s), scoped fn(mut draft: store.BodyDraft,
+                    writes: store.WriteIndexes) -> Result[Outcome, Outcome] {
+                    run(mut draft, writes, handles, caller, sent_by, arg)
+                })?
             },
-            WriterOwned(Participating(_, _, run)) => {
+            WriterOwned(Participating(_, s, run)) => {
                 let Some(session) = view hd.session else {
                     return Error(Missing("takeover session"))
                 }
                 // H6: one read per logical call. Store retries inside `run` reuse it.
                 let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
-                (run.go)(mut hd.db, hd.h, caller, hooked_session(hd.r, tagged), stamp, session,
-                    take arg)?
+                let handles = arc.share(hd.h)
+                let sent_by = hooked_session(hd.r, tagged)
+                store.run_draft_scoped(mut hd.db, Some(s), scoped fn(mut draft: store.BodyDraft,
+                    writes: store.WriteIndexes) -> Result[Outcome, Outcome] {
+                    (run.go)(mut draft, writes, handles, caller, sent_by, stamp, session, arg)
+                })?
             },
             WriterOwned(Emitting(_, _, go)) => {
                 let before = store.snapshot(hd.db)

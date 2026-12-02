@@ -310,7 +310,11 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
         run_alarm(mut db, h, entries, p)
     } else {
         match wire_slot {
-            Some(Checked(Transact(_, _, _, go))) => (go.trigger)(mut db, h, author, tables, p),
+            Some(Checked(Transact(_, s, _, go))) => store.run_draft_scoped(mut db, Some(s),
+                scoped fn(mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[
+                TriggerSettlement, TriggerBodyError] {
+                (go.trigger)(mut draft, writes, h, author, tables, p)
+            }),
             Some(WriterOwned(Emitting(_, _, go))) if go.recovery != Participating => {
                 let before = store.snapshot(db)
                 let result = (go.trigger)(mut db, writer_directory(go), h, author, tables, p)?
@@ -935,8 +939,16 @@ pub fn apply_attempt[G: send, H: shareable + inert + send](mut db: store.Db, reg
     H], h: H, trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes,
     arg: Bytes) -> Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits {
     match registered_adapter(registered, key) {
-        Some(Transact(_, _, _, go)) => (go.attempt)(mut db, h, author, trigger_tables, a, arg),
-        Some(Fenced(_, _, go)) => go(mut db, h, trigger_tables, a, arg),
+        Some(Transact(_, s, _, go)) => store.run_draft_scoped(mut db, Some(s), scoped fn(
+            mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Outcome,
+            FencedRefusal] {
+            (go.attempt)(mut draft, writes, h, author, trigger_tables, a, arg)
+        }),
+        Some(Fenced(_, s, go)) => store.run_draft_scoped(mut db, Some(s), scoped fn(
+            mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Outcome,
+            FencedRefusal] {
+            go(mut draft, writes, h, trigger_tables, a, arg)
+        }),
         _ => store.run(mut db, None, (store.copy_env(trigger_tables), store.copy_env(a)), fn(mut tx,
             env) -> Result[Outcome, FencedRefusal] {
             check_attempt(mut tx, env.0, env.1)?

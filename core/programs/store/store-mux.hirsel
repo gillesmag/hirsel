@@ -73,6 +73,12 @@ pub fn serve_draft[E: inert](mut db: Db, take complete: Completion, plan: Plan, 
     })
 }
 
+/// `serve_draft` for a caller-borrowed body (`run_draft_scoped`).
+pub fn serve_draft_scoped(mut db: Db, take complete: Completion, plan: Plan, body: scoped[view] fn(
+    mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
+    serve_with(mut db, take complete, plan, body)
+}
+
 fn serve_with(mut db: Db, take complete: Completion, plan: Plan, body: scoped[view] fn(
     mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
     // The admission that made `complete` drained the acks (STORE-SPEC §3.3).
@@ -106,6 +112,12 @@ pub fn resume_draft[E: inert](mut db: Db, take p: Parked, env: E, body: fn(mut B
         Bytes, Bytes] {
         body(mut draft, writes, env)
     })
+}
+
+/// `resume_draft` for a caller-borrowed body (`run_draft_scoped`).
+pub fn resume_draft_scoped(mut db: Db, take p: Parked, body: scoped[view] fn(mut BodyDraft,
+    WriteIndexes) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
+    resume_with(mut db, take p, body)
 }
 
 fn resume_with(mut db: Db, take p: Parked, body: scoped[view] fn(mut BodyDraft, WriteIndexes) ->

@@ -30,8 +30,8 @@ type Slot[G: send, H: shareable + inert + send]: send =
     | Granted(own[send] fn() -> GrantedLaunch[G])
     | Transact(u64, u64, own[send] fn(Bytes) -> Option[Refusal], TransactAdapters[H])
     | Query(u64, u64, QueryEntry[H])
-    | Fenced(u64, u64, own[send] fn(mut store.Db, H, triggers.Tables, triggers.Attempt, Bytes) ->
-        Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits)
+    | Fenced(u64, u64, own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, triggers.Tables,
+        triggers.Attempt, Bytes) -> Result[Outcome, FencedRefusal])
     | SessionQuery(Option[RoomEntry])
 
 type WriterHook[H: shareable + inert + send]: send =

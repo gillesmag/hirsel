@@ -1,12 +1,12 @@
 // RUNNER-SPEC H6 and H7: unrecovered entries that take the head's boot stamp and the
 // writer-open session, and the takeover hook that establishes that session.
 type StampedRun[H: shareable + inert + send]: send {
-    go: own[send] fn(mut store.Db, H, Caller, Option[SessionId], u64, Bytes, take Bytes) -> Result[
-        store.Outcome[Outcome, Outcome], store.Error] waits
+    go: own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, Caller, Option[SessionId], u64,
+        Bytes, Bytes) -> Result[Outcome, Outcome]
 }
 
 type TakeoverRun[H: shareable + inert + send]: send {
-    go: own[send] fn(mut store.Db, H, u64) -> Result[store.Outcome[Bytes, ()], store.Error] waits
+    go: own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, u64) -> Result[Bytes, ()]
 }
 
 type StampedEntry[H, S, Env: inert + send, A, R, E]: send {
@@ -92,14 +92,17 @@ pub fn transact_via_participating[G: send, H: shareable + inert + send, S: codec
     })?
     let entry = StampedEntry(run: run, env: store.copy_env(descriptor), session: cs, args: ca,
         reply: cr, error: ce, room: returned_room(r.reply_max))
-    let go: own[send] fn(mut store.Db, H, Caller, Option[SessionId], u64, Bytes, take Bytes) ->
-        Result[store.Outcome[Outcome, Outcome], store.Error] waits = fn(mut db: store.Db, h: H,
-        author: Caller, sent_by: Option[SessionId], boot_ns: u64, session: Bytes,
-        take raw: Bytes) -> Result[store.Outcome[Outcome, Outcome], store.Error] waits {
-        let body = StampedBody(entry: store.copy_env(entry), handles: store.copy_env(h),
-            caller: clone(author), sent_by, boot_ns: boot_ns, session: clone(session),
-            raw: take raw)
-        store.run(mut db, Some(s), (take body, n), run_stamped)
+    let go: own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, Caller, Option[SessionId], u64,
+        Bytes, Bytes) -> Result[Outcome, Outcome] = fn(mut draft: store.BodyDraft,
+        writes: store.WriteIndexes, h: H, author: Caller, sent_by: Option[SessionId], boot_ns: u64,
+        session: Bytes, raw: Bytes) -> Result[Outcome, Outcome] {
+        store.apply_body(mut draft, writes, scoped fn(mut tx: store.Tx) -> Result[Outcome,
+            Outcome] {
+            let body = StampedBody(entry: store.copy_env(entry), handles: store.copy_env(h),
+                caller: clone(author), sent_by, boot_ns: boot_ns, session: clone(session),
+                raw: clone(raw))
+            run_stamped(mut tx, (take body, n))
+        })
     }
     insert_writer(mut r, take key, code.identity(definition), take d, Participating(n, s,
         StampedRun(go: take go)), Some(checked_argument(ca, n, s)))
@@ -135,10 +138,12 @@ pub fn takeover[G: send, H: shareable + inert + send, S: codec, E](mut r: Regist
     }
     let cs: std.codec.Codec[S] = std.codec.of()
     let entry = TakeoverEntry(hook: hook, session: cs)
-    let go: own[send] fn(mut store.Db, H, u64) -> Result[store.Outcome[Bytes, ()],
-        store.Error] waits = fn(mut db: store.Db, h: H, boot_ns: u64) -> Result[store.Outcome[Bytes,
-        ()], store.Error] waits {
-        store.run(mut db, None, (store.copy_env(entry), store.copy_env(h), boot_ns), run_takeover)
+    let go: own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, u64) -> Result[Bytes, ()] = fn(
+        mut draft: store.BodyDraft, writes: store.WriteIndexes, h: H, boot_ns: u64) -> Result[Bytes,
+        ()] {
+        store.apply_body(mut draft, writes, scoped fn(mut tx: store.Tx) -> Result[Bytes, ()] {
+            run_takeover(mut tx, (store.copy_env(entry), store.copy_env(h), boot_ns))
+        })
     }
     r.takeover = Some(TakeoverRun(go: take go))
     Ok(())
@@ -162,7 +167,10 @@ fn open_takeover[G: send, H: shareable + inert + send](mut db: store.Db, r: Regi
         return Ok(None)
     }
     let boot_ns = std.clock.boot_ns(store.claim_clock(db))
-    let ran = (hook.go)(mut db, h, boot_ns) ?=> Store
+    let ran = store.run_draft_scoped(mut db, None, scoped fn(mut draft: store.BodyDraft,
+        writes: store.WriteIndexes) -> Result[Bytes, ()] {
+        (hook.go)(mut draft, writes, h, boot_ns)
+    }) ?=> Store
     match take ran {
         Committed(store.Done(value: take session, ticket: ticket, ..)) => {
             store.durable(mut db, ticket) ?=> Store

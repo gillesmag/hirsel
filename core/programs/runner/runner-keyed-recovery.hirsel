@@ -305,9 +305,14 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
             admitted_max, entry_reply_max(hd.r, entry) - DONE_POSITION_BYTES), trace: None)
         reserve_event_turn(mut hd, entry)?
         let decision: Effect = match registered_entry(hd.r, entry) {
-            Some(Checked(Transact(_, _, _, go))) => OrdinaryDecision((go.serve)(mut hd.db,
-                store.keyed_completion(take completion, plan.reply_max), plan, hd.h, run.caller,
-                None, mut run.arguments)),
+            Some(Checked(Transact(_, _, _, go))) => {
+                let handles = arc.share(hd.h)
+                OrdinaryDecision(store.serve_draft_scoped(mut hd.db, store.keyed_completion(
+                    take completion, plan.reply_max), plan, scoped fn(mut draft: store.BodyDraft,
+                    writes: store.WriteIndexes) -> Result[Bytes, Bytes] {
+                    (go.serve)(mut draft, writes, handles, run.caller, None, run.arguments)
+                }))
+            },
             Some(WriterOwned(Emitting(_, _, go))) if go.recovery == Recovered => {
                 let before = store.snapshot(hd.db)
                 let ran = (go.serve)(mut hd.db, store.keyed_completion(take completion,
@@ -498,8 +503,14 @@ fn resume_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> 
     } else {
         reserve_event_turn(mut hd, run.entry)?
         let decision: Effect = match registered_entry(hd.r, run.entry) {
-            Some(Checked(Transact(_, _, _, go))) => OrdinaryDecision((go.resume)(mut hd.db,
-                take parked_call, hd.h, run.caller, None, run.arguments)),
+            Some(Checked(Transact(_, _, _, go))) => {
+                let handles = arc.share(hd.h)
+                OrdinaryDecision(store.resume_draft_scoped(mut hd.db, take parked_call, scoped fn(
+                    mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Bytes,
+                    Bytes] {
+                    (go.resume)(mut draft, writes, handles, run.caller, None, run.arguments)
+                }))
+            },
             Some(WriterOwned(Emitting(_, _, go))) => {
                 let before = store.snapshot(hd.db)
                 let result = (go.resume)(mut hd.db, take parked_call, writer_directory(go), hd.h,

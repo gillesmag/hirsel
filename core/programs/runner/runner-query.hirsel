@@ -138,25 +138,39 @@ fn project_query_covers[H: send](access: PublisherReads, read_handle: store.Read
     Ok(take spans)
 }
 
-fn adapt_query[H: inert + send, Outer: send, Env: inert + send, A, R](body: QueryBody[H, Env, A, R],
-    ca: std.codec.Codec[A], cr: std.codec.Codec[R], declared: Slots[Outer], bindings: List[
-    BoundSlot], access: PublisherReads, read_handle: store.Reader, h: Outer, select: fn(Outer) -> H,
-    caller: Caller, arg: Bytes, n: u64, steps: u64, newest: store.Snapshot, prior: store.Snapshot,
-    rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
+type QueryRead = scoped[view] fn(store.Tx) -> Result[Answer[Bytes], Outcome]
+
+type QueryLook = scoped[view] fn(QueryRead) -> Queried waits
+
+type QueryRunner[H] = scoped[view] fn(H, Caller, Bytes, u64, QueryLook) -> Queried waits
+
+fn run_query_body[H: inert + send, Outer: send, Env: inert + send, A, R](body: QueryBody[H, Env, A,
+    R], ca: std.codec.Codec[A], cr: std.codec.Codec[R], h: Outer, select: fn(Outer) -> H,
+    caller: Caller, arg: Bytes, steps: u64, look: QueryLook) -> Queried waits {
+    let prepared = isolate(scoped fn() -> QueryAttempt[H, Env, A, R] {
+        QueryAttempt(body: store.copy_env(body), args: ca, value: cr, handles: select(h),
+            caller: store.copy_env(caller), arguments: store.copy_env(arg), steps: steps)
+    })
+    match take prepared {
+        Ok(Ok(take attempt)) => look(scoped fn(tx: store.Tx) -> Result[Answer[Bytes], Outcome] {
+            query_attempt(tx, attempt)
+        }),
+        Ok(Error(cs)) => Stopped(projection_cause(cs)),
+        Error(problem) => Stopped(Failed(OutOfBytes(capacity_room(problem)))),
+    }
+}
+
+fn adapt_query_body[Outer: send](body: QueryRunner[Outer], declared: Slots[Outer], bindings: List[
+    BoundSlot], access: PublisherReads, read_handle: store.Reader, h: Outer, caller: Caller,
+    arg: Bytes, n: u64, steps: u64, newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row],
+    old: Option[View[List[Cover]]]) -> Queried waits {
     let result = bound bytes n {
-        let prepared = isolate(scoped fn() -> QueryAttempt[H, Env, A, R] {
-            QueryAttempt(body: store.copy_env(body), args: ca, value: cr, handles: select(h),
-                caller: store.copy_env(caller), arguments: store.copy_env(arg), steps: steps)
+        // The application prepares once, then the publisher lends a Tx for each Store attempt.
+        body(h, caller, arg, steps, scoped fn(read: QueryRead) -> Queried waits {
+            let looked = store.look_scoped(read_handle, newest, Some(steps), read)
+            query_projection(access, read_handle, take looked, steps, declared, bindings, newest,
+                prior, rows, old)
         })
-        match take prepared {
-            Ok(Ok(take attempt)) => {
-                let looked = store.look(read_handle, newest, Some(steps), attempt, query_attempt)
-                query_projection(access, read_handle, take looked, steps, declared, bindings,
-                    newest, prior, rows, old)
-            },
-            Ok(Error(cs)) => Stopped(projection_cause(cs)),
-            Error(problem) => Stopped(Failed(OutOfBytes(capacity_room(problem)))),
-        }
     }
     match take result {
         Ok(take output) => take output,
@@ -164,13 +178,27 @@ fn adapt_query[H: inert + send, Outer: send, Env: inert + send, A, R](body: Quer
     }
 }
 
+fn execute_packed_query[Outer: send](declared: Slots[Outer], access: PublisherReads,
+    read_handle: store.Reader, h: Outer, caller: Caller, arg: Bytes, n: u64, steps: u64,
+    newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]],
+    body: QueryRunner[Outer]) -> Result[Queried, RegisterError] waits {
+    let bindings = bind_slots(declared, h)?
+    Ok(adapt_query_body(body, declared, bindings, access, read_handle, h, caller, arg, n, steps,
+        newest, prior, rows, old))
+}
+
+type QueryRun[H: send]: send =
+    Body(own[send] fn(H, Caller, Bytes, u64, QueryLook) -> Queried waits)
+    | Installed(own[send] fn(Slots[H], List[BoundSlot], PublisherReads, store.Reader, H, Caller,
+        Bytes, store.Snapshot, store.Snapshot, Log[Row], Option[View[List[Cover]]]) ->
+        Queried waits)
+
 type QueryEntry[H: send]: send {
     by_caller: bool,
     bindings: Option[List[BoundSlot]],
     ephemeral: Option[RoomEntry],
     slots: Box[Slots[H]],
-    run: own[send] fn(Slots[H], List[BoundSlot], PublisherReads, store.Reader, H, Caller, Bytes,
-        store.Snapshot, store.Snapshot, Log[Row], Option[View[List[Cover]]]) -> Queried waits
+    run: QueryRun[H]
 }
 
 pub fn query[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
@@ -225,11 +253,9 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
             take result) ?=> |_| Bounds)
     })?
     let kept = store.copy_env(body)
-    let go = fn(declared: Slots[Outer], bindings: List[BoundSlot], access: PublisherReads,
-        read_handle: store.Reader, h: Outer, caller: Caller, arg: Bytes, newest: store.Snapshot,
-        prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
-        adapt_query(kept, ca, cr, declared, bindings, access, read_handle, h, select, caller, arg,
-            n, s, newest, prior, rows, old)
+    let go = fn(h: Outer, caller: Caller, arg: Bytes, steps: u64, look: QueryLook) ->
+        Queried waits {
+        run_query_body(kept, ca, cr, h, select, caller, arg, steps, look)
     }
     let adapter: StaticFn[fn(BoundQuery[Outer, H, Env, A, R], Slots[Outer], PackedRead[Outer]) ->
         Result[Queried, RegisterError] waits] = bound_adapter(bound_query)
@@ -237,7 +263,7 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
         ca: ca, cr: cr, select: select, n: n, s: s), n, s)
     insert(mut r, take key, code.identity(definition), take d, Query(n, s, QueryEntry(
         by_caller: by_caller, bindings: None, ephemeral: take ephemeral, slots: box.new(
-        take registered_slots), run: take go)), Some(checked_argument(ca, n, s)), take row)
+        take registered_slots), run: Body(take go))), Some(checked_argument(ca, n, s)), take row)
 }
 
 // The typed capture of a packed query registration and its closed adapter (PACK-17).
@@ -253,10 +279,13 @@ type BoundQuery[Outer, H, Env: inert + send, A, R]: send {
 fn bound_query[Outer: shareable + inert + send, H: shareable + inert + send, Env: inert + send, A,
     R](capture: BoundQuery[Outer, H, Env, A, R], declared: Slots[Outer], operands: PackedRead[
     Outer]) -> Result[Queried, RegisterError] waits {
-    let bindings = bind_slots(declared, operands.handles)?
-    Ok(adapt_query(capture.body, capture.ca, capture.cr, declared, bindings, operands.access,
-        operands.reader, operands.handles, capture.select, operands.author, operands.raw, capture.n,
-        capture.s, operands.newest, operands.prior, operands.rows, operands.old))
+    (operands.execute)(declared, operands.access, operands.reader, operands.handles,
+        operands.author, operands.raw, capture.n, capture.s, operands.newest, operands.prior,
+        operands.rows, operands.old, scoped fn(h: Outer, caller: Caller, raw: Bytes, steps: u64,
+        look: QueryLook) -> Queried waits {
+        run_query_body(capture.body, capture.ca, capture.cr, h, capture.select, caller, raw, steps,
+            look)
+    })
 }
 
 fn bind_query_slots[G: send, H: shareable + inert + send](mut r: Registry[G, H], h: H) -> Result[(),
@@ -286,7 +315,7 @@ fn bind_query_entry[G: send, H: shareable + inert + send](mut entry: Slot[G, H],
     Ok(())
 }
 
-pub opaque scoped type PackedRead[H] {
+pub opaque scoped type PackedRead[H: send] {
     access: View[PublisherReads],
     reader: View[store.Reader],
     handles: View[H],
@@ -296,6 +325,9 @@ pub opaque scoped type PackedRead[H] {
     prior: View[store.Snapshot],
     rows: View[Log[Row]],
     old: Option[View[List[Cover]]],
+    execute: fn(Slots[H], PublisherReads, store.Reader, H, Caller, Bytes, u64, u64, store.Snapshot,
+        store.Snapshot, Log[Row], Option[View[List[Cover]]], QueryRunner[H]) -> Result[Queried,
+        RegisterError] waits,
 }
 
 /// Run an initial packed query against the supplied snapshot. The publisher
@@ -307,6 +339,6 @@ pub fn packed_query_at[H: send](read_handle: store.Reader, h: H, author: Caller,
     let rows = row_log() ?=> |c| Full(c)
     let result = invoke(PackedRead(access: view access, reader: view read_handle, handles: view h,
         author: view author, raw: view raw, newest: view snap, prior: view snap, rows: view rows,
-        old: None))?
+        old: None, execute: execute_packed_query))?
     Ok((take result, slot_rows(take rows)))
 }

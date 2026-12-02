@@ -542,14 +542,21 @@ fn owe(mut owes: Owes, who: u64, version: u64) -> u64 {
 fn run_query[G: send, H: shareable + inert + send](r: Registry[G, H], h: H, access: PublisherReads,
     read_handle: store.Reader, at: store.Snapshot, input: SubscriptionInput, prior: store.Snapshot,
     old: Option[View[List[Cover]]], rows: Log[Row]) -> Queried waits {
-    let Some(Query(_, _, registered)) = registered_adapter(r, input.key) else {
+    let Some(Query(n, s, registered)) = registered_adapter(r, input.key) else {
         return Stopped(Refused(NoEntry))
     }
     let Some(bindings) = view registered.bindings else {
         fail("runner: unbound query")
     }
-    (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg,
-        at, prior, rows, old)
+    match view registered.run {
+        Body(run) => adapt_query_body(scoped fn(handles: H, caller: Caller, arg: Bytes, steps: u64,
+            look: QueryLook) -> Queried waits {
+            run(handles, caller, arg, steps, look)
+        }, registered.slots, bindings, access, read_handle, h, input.caller, input.arg, n, s, at,
+            prior, rows, old),
+        Installed(run) => run(registered.slots, bindings, access, read_handle, h, input.caller,
+            input.arg, at, prior, rows, old),
+    }
 }
 
 fn projection_error(take e: store.Error, take dependencies: List[store.Read]) -> Queried {
