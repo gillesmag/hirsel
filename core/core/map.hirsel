@@ -271,7 +271,7 @@ fn commit_crowded[K: key, V](mut m: Map[K, V], k: K) {
 fn put_absent[K: key, V](mut m: Map[K, V], take k: K, take v: V, b: u64, p: u64, crowded: bool) ->
     u64 {
     let (bucket, word) = if slots(m) == capacity(m) {
-        make_room(mut m)
+        reserve(mut m, 1)
         let word = placement(m, k)
         match vacancy(m, word) {
             Some(bucket) => (bucket, word),
@@ -327,36 +327,42 @@ pub fn remove[K: key, V](mut m: Map[K, V], k: K) -> Option[V] {
     }
 }
 
+type Room = Ready | Compact | Grow(u64)
+
 pub fn reserve[K: key, V](mut m: Map[K, V], n: u64) {
-    let target = reserve_target(m, n)
-    if target != 0 {
-        regrow(mut m, target)
-        rebuild(mut m)
-    } else if int.saturating_add(slots(m), n) > capacity(m) {
-        compact(mut m)
-        rebuild(mut m)
+    match room(m, n) {
+        Ready => return,
+        Compact => compact(mut m),
+        Grow(target) => regrow(mut m, target),
     }
+    rebuild(mut m)
 }
 
 pub fn try_reserve[K: key, V](mut m: Map[K, V], n: u64) -> Result[(), Capacity] {
-    let target = reserve_target(m, n)
-    if target != 0 {
-        try_regrow(mut m, target)?
-        rebuild(mut m)
-    } else if int.saturating_add(slots(m), n) > capacity(m) {
-        compact(mut m)
-        rebuild(mut m)
+    match room(m, n) {
+        Ready => return Ok(()),
+        Compact => compact(mut m),
+        Grow(target) => try_regrow(mut m, target)?,
     }
+    rebuild(mut m)
     Ok(())
 }
 
-fn reserve_target[K: key, V](m: Map[K, V], n: u64) -> u64 {
+fn room[K: key, V](m: Map[K, V], n: u64) -> Room {
     let cap = capacity(m)
-    let needed = int.saturating_add(len(m), n)
-    if needed <= cap {
-        return 0
+    let used = slots(m)
+    if n <= cap - used {
+        return Ready
     }
-    growth_target(cap, needed)
+    let live = len(m)
+    let needed = int.saturating_add(live, n)
+    // Recover at least half the map's slots before paying to move entries
+    // in place. Otherwise double to make room for more insertions.
+    if needed <= cap && used - live >= cap - cap / 2 {
+        Compact
+    } else {
+        Grow(growth_target(cap, needed))
+    }
 }
 
 fn growth_target(cap: u64, needed: u64) -> u64 {
@@ -382,18 +388,6 @@ fn growth_target(cap: u64, needed: u64) -> u64 {
             grown
         }
     }
-}
-
-fn make_room[K: key, V](mut m: Map[K, V]) {
-    let cap = capacity(m)
-    let live = len(m)
-    if cap != 0 && live <= cap / 2 {
-        compact(mut m)
-    } else {
-        let target = growth_target(cap, int.wrapping_add(live, 1))
-        regrow(mut m, target)
-    }
-    rebuild(mut m)
 }
 
 // Core-private clone, with each completed pair available to cleanup before the

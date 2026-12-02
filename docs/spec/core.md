@@ -513,10 +513,11 @@ Outcome: success.
   so `f` cannot name `m` ([OWN-9](ownership.md#own-9-overlap)). `map.remove` drops the stored key
   and returns the value. `map.reserve(mut m, n)` makes room for `n` absent keys: after it
   returns, the next `n` insertions admit nothing, whatever removals, replacements and updates
-  come between. It grows by [MEM-24](budgets.md#mem-24-logical-charges) from a need of
-  `len + n`, admits nothing when the capacity already holds `len + n` (it drops removed
-  entries in place), and a refusal leaves `m` unchanged. `map.try_reserve(mut m, n)` does
-  the same and returns a refusal as `Error(c)`. A `Map` is cleaned entry by entry in insertion order, each key
+  come between. When the map's slots have room to append `n` more entries, it does nothing.
+  Otherwise, when removed entries fill at least half of its slots and the slots hold `len + n`
+  entries, it drops them in place and admits nothing; in every other case it grows by
+  [MEM-24](budgets.md#mem-24-logical-charges) from a need of `len + n`. A refusal leaves `m`
+  unchanged. `map.try_reserve(mut m, n)` does the same and returns a refusal as `Error(c)`. A `Map` is cleaned entry by entry in insertion order, each key
   before its value, and `for take (k, v) in m` consumes one entry by entry
   ([SEM-6](semantics.md#sem-6-iteration)).
 - **Index sets.** `map.index_set(source)` creates an empty `map.IndexSet[K]` that borrows

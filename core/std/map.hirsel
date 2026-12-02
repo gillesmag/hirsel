@@ -41,6 +41,9 @@ pub fn get_or_insert[K: key, V: plain](mut m: Map[K, V], take k: K, x: V) -> Res
     if let Some(v) = found {
         return Ok(v)
     }
+    if let Error(c) = map.try_reserve(mut m, 1) {
+        return Error((c, (take k, x)))
+    }
     map.insert(mut m, take k, x)
     Ok(x)
 }
