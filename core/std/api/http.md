@@ -8,7 +8,7 @@ connections and sockets per source IP. It sets a `http1.HEAD_MAX` (32 KiB) head
 bound, an 8 KiB output buffer, 64 fields, a 256 KiB handler budget, 16 refusal workers and a 64-event
 supervisor inbox. Upgrades and event streams are disabled.
 
-An `Ingress` names where connections come from. `Listeners(listeners)` serves plain HTTP. `TlsListeners(listeners, server)` serves HTTPS with an `https.Server`. `Sessions(front)` serves a Front session ingress. `serve_ingress` accepts the same `PromotionConfig` as `serve_with_promotion_context`.
+An `Ingress` names where connections come from. `Listeners(listeners)` serves plain HTTP. `TlsListeners(listeners, https.terminator(take server))` serves HTTPS with an `https.Server`. `Sessions(front)` serves a Front session ingress. `serve_ingress` accepts the same `PromotionConfig` as `serve_with_promotion_context`.
 
 Pass a `Stderr` grant after `Tasks` at each serving entry. The connection closes after a failed handler. If the final head has yet to start, the client receives an empty 500. Admission refusal before route selection gets an empty 503. The server reports the registered method and pattern, ordered cause kinds and sites, and budget counts on the diagnostic stream after closing the socket.
 
@@ -30,7 +30,7 @@ shortens active exchanges to that deadline. A promoted stream finishes
 its current output and closes. An upgraded protocol can read the deadline
 from its socket. At the deadline any remaining socket task is cancelled.
 
-`TlsListeners(take listeners, take server)` serves HTTP/1.1 over TLS 1.3 in
+`TlsListeners(take listeners, https.terminator(take server))` serves HTTP/1.1 over TLS 1.3 in
 every form that takes an `Ingress`. Each connection runs the handshake under
 its first-head deadline. It chooses the identity by the client's server name.
 The ingress requires `refuse_max` to be zero, since a refusal would be plaintext.
@@ -40,7 +40,7 @@ with no response. See [HTTPS identities](https.md).
 For HTTPS with per-connection state, pass the ingress to
 `serve_connection_ingress`. A CONNECT route there can hold a state that owns a
 channel end and still tunnel over TLS. The first argument is
-`TlsListeners(take listeners, take server)`, and the rest are the same as for
+`TlsListeners(take listeners, https.terminator(take server))`, and the rest are the same as for
 any other ingress.
 
 `serve_with_factory` uses the same supervisor and creates a sendable state

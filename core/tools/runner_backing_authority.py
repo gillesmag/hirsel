@@ -11,7 +11,7 @@ import tempfile
 
 LOCAL = ['Dir', 'Clock', 'Random', 'Tasks']
 BUCKET = ['Dir', 'Net', 'Clock', 'Random', 'Tasks', 'Secret', 'Cred']
-DISK_PLACE = ['Dir', 'Net', 'Clock', 'Random', 'Stderr', 'Process', 'Tasks', 'Args', 'Secret', 'Telemetry']
+DISK_PLACE = ['Dir', 'Net', 'Clock', 'Random', 'Stderr', 'Process', 'Tasks', 'Args', 'Telemetry']
 BACKINGS = {
     'memory_backing': ['Random'],
     'disk_backing': LOCAL,
@@ -247,7 +247,8 @@ def audit(work):
         reached = cards[package]
         assert all(row['unresolved'] is None for row in reached.values()), reached
         actual = {name: set(row['kinds']) for name, row in reached.items()}
-        assert actual == {name: set(kinds) for name, kinds in expected.items()}, (package, actual, expected)
+        assert actual == {name: set(kinds) for name, kinds in expected.items()}, (
+            package, actual, expected, {name: row.get('witness') for name, row in reached.items()})
 
 
 if __name__ == '__main__':

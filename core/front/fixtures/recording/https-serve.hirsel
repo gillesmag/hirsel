@@ -87,7 +87,7 @@ fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdou
     string.push_u64(mut line, int.widen(addr.port))
     string.push_char(mut line, '\n')
     result.unwrap(stdout.write(out, line))
-    result.unwrap(std.http.serve_with_stop(TlsListeners(take listeners, take tls), c, tasks,
+    result.unwrap(std.http.serve_with_stop(TlsListeners(take listeners, std.https.terminator(take tls)), c, tasks,
         budget_log, take cfg, take routes, (), take receive))
     let _ = task.join(take stopper)
     Ok(())

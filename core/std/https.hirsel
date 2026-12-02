@@ -98,6 +98,29 @@ pub fn share(s: Server) -> Server {
     Server(set: latest.handle(s.set), keys: take keys, keks: take keks, fallback: s.fallback)
 }
 
+/// The TLS end of a TlsListeners ingress: the server, and the share and
+/// handshake each accepted connection runs. terminator binds both where the
+/// server's holder builds the ingress, so std.http reaches a TLS key only
+/// through a terminator and a server over plain sockets or sessions reaches none.
+pub type Terminator: send {
+    server: Server,
+    share: fn(Server) -> Server,
+    handshake: fn(take Socket, Server, Until) -> Result[(ReadHalf, WriteHalf), NetError] waits
+}
+
+/// The terminator that serves `held` with this module's share and handshake.
+pub fn terminator(take held: Server) -> Terminator {
+    let holder: fn(Server) -> Server = share
+    let accept_one: fn(take Socket, Server, Until) -> Result[(ReadHalf, WriteHalf),
+        NetError] waits = handshake
+    Terminator(server: take held, share: holder, handshake: accept_one)
+}
+
+/// Another holder of `t`'s server, for one connection, through `t`'s own share.
+pub fn another(t: Terminator) -> Terminator {
+    Terminator(server: (t.share)(t.server), share: t.share, handshake: t.handshake)
+}
+
 // Whether a certificate name matches the client's name without regard to
 // ASCII case. A wildcard stands for exactly one leftmost label.
 fn wildcard_matches(pattern: Bytes, wanted: Bytes) -> bool {

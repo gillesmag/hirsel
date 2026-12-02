@@ -694,7 +694,7 @@ type LeasedServer: send {
     listener: Listener,
     c: Clock,
     tasks: Tasks,
-    tls: https.Server,
+    tls: https.Terminator,
     ports: Sender[u16]
 }
 
@@ -763,15 +763,15 @@ fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (closed, _) = result.unwrap(host.listen(n, net.localhost(0), 1))
     let mut unserved: List[Listener] = list.with_capacity(1)
     list.push(mut unserved, take closed)
-    match http.serve(TlsListeners(take unserved, take refused_tls), c, tasks, discard_diagnostics(),
-        take over_cap, result.unwrap(router.build(take empty)), ()) {
+    match http.serve(TlsListeners(take unserved, https.terminator(take refused_tls)), c, tasks,
+        discard_diagnostics(), take over_cap, result.unwrap(router.build(take empty)), ()) {
         Error(Configuration) => {},
         _ => return false,
     }
     let (ports, seen): (Sender[u16], Receiver[u16]) = channel.new(1)
     let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 1))
     let mut server = task.spawn(tasks, bytes 1048576, LeasedServer(listener: take listener, c,
-        tasks, tls: take served, ports: take ports), leased_server)
+        tasks, tls: https.terminator(take served), ports: take ports), leased_server)
     let deadline = after_ms(host.mono_ns(c), 5000)
     let socket = result.unwrap(host.connect(n, addr, At(c, deadline)))
     let none: List[String] = list.new()

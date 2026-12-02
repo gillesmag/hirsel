@@ -1897,7 +1897,7 @@ type ConnectionStart[S: send]: send {
     tasks: Tasks,
     reports: Sender[http_diagnostics.Note],
     socket: Socket,
-    tls: Option[https.Server],
+    tls: Option[https.Terminator],
     c: Clock,
     cfg: Arc[Config],
     peer: Ip,
@@ -1969,8 +1969,8 @@ fn plain_connection[S: send, E: send](take opening: ConnectionStart[S], take sta
     let mut completion = take notice
     completion.armed = true
     let (take r, take w) = match take tls {
-        Some(take server) => match https.handshake(take socket, server, At(c,
-            clock.deadline_after_ms(accepted, cfg.first_head_ms))) {
+        Some(take t) => match (t.handshake)(take socket, t.server, At(c, clock.deadline_after_ms(
+            accepted, cfg.first_head_ms))) {
             Ok(take halves) => take halves,
             Error(_) => return,
         },
@@ -2255,10 +2255,10 @@ pub fn front_request(data: Bytes, head: http1.Head, index: router.RouteIndex, bo
 }
 
 /// Where a server's connections come from. TlsListeners completes a TLS 1.3
-/// handshake (TLS-9) on each accepted socket before its first request.
+/// handshake (TLS-9) on each accepted socket through its https.Terminator.
 pub type Ingress: send =
     Listeners(List[Listener])
-    | TlsListeners(List[Listener], https.Server)
+    | TlsListeners(List[Listener], https.Terminator)
     | Sessions(http_front.Front)
 
 type SessionsJob: send {
@@ -3017,12 +3017,12 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
         let child = task.spawn(tasks, bytes 8256, take job, refusal_worker)
         list.push(mut group.refusals, RefusalSlot(child: take child, tx: take job_tx, busy: false))
     }
-    let mut tls: Option[https.Server] = None
+    let mut tls: Option[https.Terminator] = None
     match take ingress {
         Listeners(take listeners) => accept_on(mut group.acceptors, take listeners, c, tasks, tx),
-        TlsListeners(take listeners, take server) => {
+        TlsListeners(take listeners, take terminator) => {
             accept_on(mut group.acceptors, take listeners, c, tasks, tx)
-            tls = Some(take server)
+            tls = Some(take terminator)
         },
         Sessions(take front) => {
             let http_front.Front(routes: take publication, exchanges: take exchanges) = take front
@@ -3094,7 +3094,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                     let ConnectionPlan(state: take connection_state, retire: take retirement) =
                         take owned_state
                     let secure = match tls {
-                        Some(server) => Some(https.share(server)),
+                        Some(t) => Some(https.another(t)),
                         None => None,
                     }
                     let opening = ConnectionStart(tasks, reports: channel.sender(reports),
