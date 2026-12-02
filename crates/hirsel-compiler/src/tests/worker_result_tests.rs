@@ -259,28 +259,40 @@ fn guest_compiles_against_the_pinned_export() {
     )
     .unwrap();
     std::fs::write(guest.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/compiler_guest", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))], program: Some(Program(grants: Some([Compiler]))))"#).unwrap();
-    let out = Command::new(super::real_worker_path())
-        .current_dir(scratch.path())
-        .env("XDG_CACHE_HOME", scratch.path().join("cache"))
-        .env("XDG_DATA_HOME", scratch.path().join("data"))
-        .args([
-            "run",
-            "--source-core",
-            "--backend",
-            "cranelift",
-            // compile_guest.hirsel's report-cap law reads this cap.
-            "--set",
-            "host.registry.check.diagnostics_bytes=1000",
-            "--runtime",
-        ])
-        .arg(input("HIRSEL_CORE_RT_ARCHIVE"))
-        .arg(guest)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // A worker's memory under its grant must not grow with the host's CPU count: under
+    // one fixed grant the guest passes on one CPU, the reference, and on every CPU of
+    // the host, which a test action gives at least two. The guest's workers need 221 MiB
+    // on one CPU and 291 MiB on two when they are as wide as the host, so 256 MiB holds
+    // one and not the other. A host that cannot pin a CPU runs only the wide arm.
+    for one_cpu in [true, false] {
+        let mut command = Command::new(super::real_worker_path());
+        command
+            .current_dir(scratch.path())
+            .env("XDG_CACHE_HOME", scratch.path().join("cache"))
+            .env("XDG_DATA_HOME", scratch.path().join("data"))
+            .args([
+                "run",
+                "--source-core",
+                "--backend",
+                "cranelift",
+                // compile_guest.hirsel's report-cap law reads this cap.
+                "--set",
+                "host.registry.check.diagnostics_bytes=1000",
+                "--set",
+                "host.registry.check.memory_bytes=268435456",
+                "--runtime",
+            ])
+            .arg(input("HIRSEL_CORE_RT_ARCHIVE"))
+            .arg(&guest);
+        if one_cpu && !super::host::on_one_cpu(&mut command) {
+            continue;
+        }
+        let out = command.output().unwrap();
+        assert!(
+            out.status.success(),
+            "one CPU: {one_cpu}\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }

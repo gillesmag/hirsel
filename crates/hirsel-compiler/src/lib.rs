@@ -111,6 +111,16 @@ impl Caps {
             .default
             .unwrap() as usize,
     };
+
+    /// Clears `command`'s environment down to these caps' memory limit and one
+    /// job (PACK-3), so the memory a request needs is what it needs on one
+    /// thread, on every host whatever its CPU count.
+    pub(crate) fn environ(self, command: &mut Command) -> &mut Command {
+        command
+            .env_clear()
+            .env("HIRSEL_MEMORY_LIMIT", self.memory_bytes.to_string())
+            .env("HIRSEL_JOBS", "1")
+    }
 }
 
 /// One package's source files, by path relative to the package, and what to build.
@@ -401,9 +411,9 @@ impl Service {
                 Backend::Llvm => "llvm",
             })
             .args(["--emit", "module", "-o"])
-            .arg(&output)
-            .env_clear()
-            .env("HIRSEL_MEMORY_LIMIT", self.caps.memory_bytes.to_string())
+            .arg(&output);
+        self.caps
+            .environ(&mut command)
             // Compiled units are content-addressed, so every job shares them.
             .env("XDG_CACHE_HOME", self.scratch.join("cache"))
             .env("XDG_DATA_HOME", self.scratch.join("data"))

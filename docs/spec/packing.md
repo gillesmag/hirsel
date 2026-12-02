@@ -489,6 +489,9 @@ The local pack host reads `host_v1.PackSession` and accepts scoped `--set KEY=VA
   arena. If the allocator cannot represent the limit in whole arena blocks, the worker
   refuses to start and reports the block size. A refused allocation ends the worker with
   exit status 71.
+- **Threads.** The worker compiles on one thread (`HIRSEL_JOBS=1`) whatever the host's CPU
+  count, so a memory cap that holds a request on one host holds it on every host. The host's
+  parallelism is its worker seats.
 - **Output.** The kernel's file size limit (`RLIMIT_FSIZE`) is `output_bytes + 1`, and the
   supervisor refuses a module longer than [`host.compiler.output_bytes`](../launch-settings.md#host-compiler-output-bytes).
 - **Wall.** The supervisor kills the worker's process group at [`host.compiler.wall_ms`](../launch-settings.md#host-compiler-wall-ms).

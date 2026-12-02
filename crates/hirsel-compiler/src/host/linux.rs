@@ -28,6 +28,32 @@ pub(crate) fn disable_cgroup_for_test(disable: bool) {
     DISABLE_CGROUP_FOR_TEST.store(disable, Ordering::SeqCst);
 }
 
+/// Confines `command` to the first CPU this process may run on, so every pool
+/// in it and in its children is one thread wide. Returns whether it could.
+#[cfg(test)]
+pub(crate) fn on_one_cpu(command: &mut Command) -> bool {
+    // SAFETY: the closure makes async-signal-safe system calls on a stack value.
+    unsafe {
+        command.pre_exec(|| {
+            let mut set: libc::cpu_set_t = std::mem::zeroed();
+            let size = std::mem::size_of::<libc::cpu_set_t>();
+            if libc::sched_getaffinity(0, size, &mut set) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let first = (0..libc::CPU_SETSIZE as usize)
+                .find(|&cpu| libc::CPU_ISSET(cpu, &set))
+                .unwrap_or(0);
+            libc::CPU_ZERO(&mut set);
+            libc::CPU_SET(first, &mut set);
+            if libc::sched_setaffinity(0, size, &set) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    true
+}
+
 const LANDLOCK_CREATE_RULESET_VERSION: u32 = 1 << 0;
 const LANDLOCK_RULE_PATH_BENEATH: u32 = 1;
 

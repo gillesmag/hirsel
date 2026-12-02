@@ -17,6 +17,12 @@ pub(crate) fn missing_confinement() -> Option<&'static str> {
 #[cfg(test)]
 pub(crate) fn disable_cgroup_for_test(_disable: bool) {}
 
+/// Darwin has no CPU affinity, so it cannot hold `command` to one CPU.
+#[cfg(test)]
+pub(crate) fn on_one_cpu(_command: &mut Command) -> bool {
+    false
+}
+
 fn limit(resource: libc::c_int, soft: u64, hard: u64) -> io::Result<()> {
     let limit = libc::rlimit {
         rlim_cur: soft,

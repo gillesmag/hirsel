@@ -131,9 +131,7 @@ fn run_with(
         unsafe { command.pre_exec(move || host::confine(cpu, file)) };
         command
     };
-    command
-        .env_clear()
-        .env("HIRSEL_MEMORY_LIMIT", caps.memory_bytes.to_string())
+    caps.environ(&mut command)
         .env("XDG_CACHE_HOME", &cache)
         .env("XDG_DATA_HOME", &data)
         .env("XDG_RUNTIME_DIR", &runtime)
