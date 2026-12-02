@@ -1,43 +1,44 @@
 fn sum(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] { a + b }
-type Block { lanes: Simd[u8, 16] }
 fn wide(v: Simd[u64, 8]) -> u64 { 0 }
 fn pick(t: Simd[u16, 16], i: Simd[u8, 16]) -> Simd[u16, 16] { simd.swizzle(t, i) }
 fn float_lanes(v: Simd[f32, 2]) {}
 fn length_parameter[N](v: Simd[u8, N]) {}
 fn short(v: Simd[u8, 8]) {}
-fn tuple_type(v: (Simd[u8, 16], u8)) {}
-fn array_type(v: Inline[Simd[u8, 16], 2]) {}
-fn list_type(v: List[Simd[u8, 16]]) {}
-fn callable(v: fn(Simd[u8, 16])) {}
-fn inferred_tuple(v: Simd[u8, 16]) { let _ = (v, 0u8) }
-fn inferred_array(v: Simd[u8, 16]) { let _ = [v; 2] }
-fn identity[T: plain](v: T) -> T { v }
-fn inferred_generic(v: Simd[u8, 16]) { let _ = identity(v) }
-fn capture(v: Simd[u8, 16]) { let _ = scoped fn() -> bool { simd.any(v) } }
 fn mulhi_unsigned(a: Simd[u16, 8]) -> Simd[u16, 8] { simd.mulhi_i16(a, a) }
 fn madd_wide(a: Simd[i32, 4]) -> bool { simd.any(simd.madd_i16(a, a)) }
 fn pack_wide(a: Simd[i64, 2]) -> Simd[i32, 4] { simd.pack_saturating(a, a) }
 fn sign_mismatch(xs: List[u32]) -> Simd[i32, 4] { list.lanes(xs, 0) }
 fn width_mismatch(mut a: Inline[u16, 8], v: Simd[u8, 16]) { inline.set_lanes(mut a, 0, v) }
+@compact(u32) type CompactVec { v: Simd[u8, 16] }
+type FloatHolder { v: Simd[f32, 4] }
+@compact(u32) type CompactHolder { h: FloatHolder }
+fn span_vec(xs: FixedSpan[Simd[u8, 16]]) {}
+fn span_holder(xs: FixedSpan[FloatHolder]) {}
+fn region_anchor[in r](v: Simd[u8, 16] in r) {}
+type K: key { v: Simd[u8, 16] }
+type FloatHolderKey: key { h: FloatHolder }
+fn map_key(m: Map[Simd[u8, 16], u8]) {}
 
 // expect: refuse LANG-21 at 1:62
-// expect: refuse SEM-11 at 2:21
-// expect: refuse SEM-11 at 3:12
-// expect: refuse SEM-11 at 4:76
-// expect: refuse SEM-11 at 5:19
-// expect: refuse SEM-11 at 6:27
-// expect: refuse SEM-11 at 7:13
-// expect: refuse SEM-11 at 8:19
-// expect: refuse SEM-11 at 9:25
-// expect: refuse SEM-11 at 10:22
-// expect: refuse SEM-11 at 11:19
-// expect: refuse SEM-11 at 12:47
-// expect: refuse SEM-11 at 13:47
-// expect: refuse SEM-11 at 15:57
-// expect: refuse SEM-11 at 16:70
-// expect: refuse SEM-11 at 17:69
-// expect: refuse SEM-11 at 18:64
-// expect: refuse SEM-11 at 19:49
-// expect: refuse SEM-11 at 20:51
-// expect: refuse SEM-11 at 21:61
+// expect: refuse SEM-11 at 2:12
+// expect: refuse SEM-11 at 3:76
+// expect: refuse SEM-11 at 4:19
+// expect: refuse SEM-11 at 5:27
+// expect: refuse SEM-11 at 6:13
+// expect: refuse SEM-11 at 7:69
+// expect: refuse SEM-11 at 8:64
+// expect: refuse SEM-11 at 9:49
+// expect: refuse SEM-11 at 10:51
+// expect: refuse SEM-11 at 11:61
+// expect: refuse SEM-11 at 12:33
+// expect: refuse SEM-11 at 14:36
+// expect: refuse SEM-11 at 15:27
+// expect: refuse SEM-11 at 16:30
+// expect: refuse SEM-11 at 17:27
+// expect: refuse OWN-4 at 18:15
+// expect: refuse OWN-4 at 19:28
+// expect: refuse LANG-12 at 20:19
 // expect: compared LANG-21 at 1:62 | Simd[u8, 16] | an operand type of `+`
+// expect: compared OWN-4 at 18:15 | Simd[u8, 16] | key
+// expect: compared OWN-4 at 19:28 | app@1/main/FloatHolder | key
+// expect: compared LANG-12 at 20:19 | Simd[u8, 16] | key

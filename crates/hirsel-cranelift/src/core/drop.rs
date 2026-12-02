@@ -898,6 +898,7 @@ impl Glue<'_, '_, '_> {
                 self.failed = self.b.block_params(done)[0];
             }
             FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Fn
             | FieldTy::Borrow
@@ -965,6 +966,7 @@ impl Glue<'_, '_, '_> {
             FieldTy::Inline(t) => self.tables.layouts[t.index()].drop.is_some(),
             FieldTy::Array(e, n) => *n != 0 && self.element_needs_drop(e),
             FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Fn
             | FieldTy::Borrow

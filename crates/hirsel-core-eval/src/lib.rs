@@ -2758,7 +2758,9 @@ impl Machine<'_> {
             .call(t, f, args)
             .map(|()| std::mem::take(&mut self.results));
         let (rb, r) = (self.host.children[i].result, self.host.children[i].r);
-        if let (Ok(values), Carried::Value(ty)) = (&returned, self.m.types[r.index()].carried) {
+        if let (Ok(values), Carried::Value(ty)) = (&returned, self.m.types[r.index()].carried)
+            && !matches!(ty, Ty::Vector(_))
+        {
             self.store(rb, bytes_of(ty), values[0]);
         }
         let limit = t.limits.pop().unwrap();

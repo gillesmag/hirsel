@@ -167,12 +167,12 @@ impl Machine<'_> {
                 let xc = self.m.types[x.index()].carried;
                 let rc = self.m.types[r.index()].carried;
                 let mut args = Vec::with_capacity(3);
-                if matches!(rc, Carried::Address) {
+                if matches!(rc, Carried::Address | Carried::Value(Ty::Vector(_))) {
                     args.push(rb)
                 }
                 args.push(0); // A plain callable's environment.
                 match xc {
-                    Carried::Address => args.push(xb),
+                    Carried::Address | Carried::Value(Ty::Vector(_)) => args.push(xb),
                     Carried::Value(t) => args.push(self.load(xb, bytes_of(t))),
                     Carried::Nothing => {}
                 }

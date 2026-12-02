@@ -464,6 +464,9 @@ fn emit_prepared(
     release_sites: &mut Option<ReleaseSites>,
     sink: &mut dyn Sink,
 ) -> Result<Foreign> {
+    if module.has_stored_vectors() {
+        return Err(Error::Unsupported("stored vectors".into()));
+    }
     let member = |i: usize| members.is_none_or(|members| members[i]);
     // A partition's own bodies stay global for the others, never exported.
     let own = if members.is_some() {

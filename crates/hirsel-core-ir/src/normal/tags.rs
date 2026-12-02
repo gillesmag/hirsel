@@ -106,6 +106,7 @@ tags!(FieldTy {
     20 => FrozenBytes,
     21 => Shared(part0),
     22 => Columns(part0),
+    23 => Vector(part0),
 });
 
 tags!(hirsel_core_layout::Body {

@@ -454,7 +454,7 @@ fn spans(
         let size = match a.ty {
             PlaceTy::Value(Ty::Scalar(s)) => Some(s.size()),
             PlaceTy::Value(Ty::Ptr) => Some(8),
-            PlaceTy::Value(Ty::Vector(_)) => None,
+            PlaceTy::Value(Ty::Vector(v)) => Some(v.size()),
             // A resource or region place holds its pointer.
             PlaceTy::Declared(t)
                 if matches!(

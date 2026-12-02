@@ -118,6 +118,7 @@ use handle_names::HANDLE_NAMES;
 fn field_ty(f: &FieldTy) -> String {
     match f {
         FieldTy::Scalar(s) => s.name().into(),
+        FieldTy::Vector(v) => format!("v{}x{}", v.lanes(), v.lane().name()),
         FieldTy::Inline(t) => format!("t{}", t.0),
         FieldTy::Box(t) => format!("box t{}", t.0),
         FieldTy::Seq(e) => format!("seq {}", field_ty(e)),
@@ -942,16 +943,31 @@ impl<'a> Line<'a> {
                     "ownfn" => FieldTy::OwnFn,
                     "borrow" => FieldTy::Borrow,
                     "text" => FieldTy::Text,
-                    w => match (Scalar::from_name(w), w.strip_prefix('t').map(str::parse)) {
-                        (Some(s), _) => FieldTy::Scalar(s),
-                        (None, Some(Ok(n))) => FieldTy::Inline(hirsel_core_layout::TypeRef(n)),
-                        _ => FieldTy::Handle(
-                            HANDLE_NAMES
-                                .iter()
-                                .find_map(|&(name, kind)| (w == name).then_some(kind))
-                                .ok_or_else(|| format!("unknown field type `{w}`"))?,
-                        ),
-                    },
+                    w => {
+                        if let Some((lanes, lane)) =
+                            w.strip_prefix('v').and_then(|t| t.split_once('x'))
+                            && let Some(shape) = lanes
+                                .parse()
+                                .ok()
+                                .zip(Scalar::from_name(lane))
+                                .and_then(|(lanes, lane)| Vector::new(lane, lanes))
+                        {
+                            FieldTy::Vector(shape)
+                        } else {
+                            match (Scalar::from_name(w), w.strip_prefix('t').map(str::parse)) {
+                                (Some(s), _) => FieldTy::Scalar(s),
+                                (None, Some(Ok(n))) => {
+                                    FieldTy::Inline(hirsel_core_layout::TypeRef(n))
+                                }
+                                _ => FieldTy::Handle(
+                                    HANDLE_NAMES
+                                        .iter()
+                                        .find_map(|&(name, kind)| (w == name).then_some(kind))
+                                        .ok_or_else(|| format!("unknown field type `{w}`"))?,
+                                ),
+                            }
+                        }
+                    }
                 }
             }
         })

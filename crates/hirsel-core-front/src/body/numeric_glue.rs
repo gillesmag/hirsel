@@ -401,6 +401,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             scalar_abi::SignatureAbi {
                 params: vec![true; operands.len()],
                 result: !(op.optional() || matches!(op, NumericOp::ToInt | NumericOp::TotalOrder)),
+                indirect: false,
             },
         );
         self.e

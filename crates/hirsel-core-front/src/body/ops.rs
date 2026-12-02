@@ -115,11 +115,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             "view" => match self.place(e) {
                 // OWN-8: a temporary view, to the end of its statement unless bound.
                 Ok(Some(at)) => {
-                    if self.outside_vector(e, at.ty, "the target of a view") == ERROR
-                        && at.ty != ERROR
-                    {
-                        return (ERROR, None);
-                    }
                     self.use_place(at, Use::View(Hold::View(Extent::Temp)), n);
                     let t = match self.t.kind(at.ty) {
                         TyKind::View(_) => at.ty,

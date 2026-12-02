@@ -216,6 +216,7 @@ fn run(units: &Units, root: &Identity) -> Result<Arc<Value>, Arc<str>> {
     let ty = match (signature.dest, signature.results.first()) {
         (Some(t), _) => Some(FieldTy::Inline(hirsel_core_layout::TypeRef(t.0))),
         (None, Some(Ty::Scalar(s))) => Some(FieldTy::Scalar(*s)),
+        (None, Some(Ty::Vector(v))) => Some(FieldTy::Vector(*v)),
         _ => None,
     };
     let name = |f: hirsel_core_ir::FuncId| {
@@ -235,6 +236,13 @@ fn run(units: &Units, root: &Identity) -> Result<Arc<Value>, Arc<str>> {
                 }
                 (Some(ty @ FieldTy::Inline(_)), Some(bytes)) => {
                     hirsel_core_ir::static_data::read_value(ty, bytes, &module.types, &recipes)
+                }
+                (Some(ty @ FieldTy::Vector(v)), _) => {
+                    let mut bytes = Vec::with_capacity(v.size() as usize);
+                    for word in bits {
+                        bytes.extend_from_slice(&word.to_le_bytes());
+                    }
+                    hirsel_core_ir::static_data::read_value(ty, &bytes, &module.types, &recipes)
                 }
                 (Some(_), _) => StaticValue::Bits(bits.first().copied().unwrap_or(0)),
                 (None, _) => StaticValue::Fields {

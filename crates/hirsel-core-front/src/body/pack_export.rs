@@ -57,6 +57,7 @@ impl Emitter {
                 })
                 .collect(),
             result: false,
+            indirect: false,
         };
         self.sig_abi(adapter_sig, abi)
     }

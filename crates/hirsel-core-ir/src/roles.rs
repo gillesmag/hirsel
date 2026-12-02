@@ -64,7 +64,7 @@ pub fn carrier(m: &Module, t: TypeId) -> bool {
 /// clone body.
 fn plain(m: &Module, ty: &FieldTy) -> bool {
     match ty {
-        FieldTy::Scalar(_) => true,
+        FieldTy::Scalar(_) | FieldTy::Vector(_) => true,
         FieldTy::Array(e, _) => plain(m, e),
         FieldTy::Inline(r) => m.types.get(r.index()).is_some_and(|shape| {
             shape.repr == Repr::Own

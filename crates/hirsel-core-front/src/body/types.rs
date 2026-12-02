@@ -377,8 +377,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                                 let mode = crate::decls::callable_mode_of(self.kind(param));
                                 let ty_node = self.kids(param)[0];
                                 let ty = self.ty(ty_node);
-                                let ty =
-                                    self.outside_vector(ty_node, ty, "part of a callable type");
                                 if mode == Mode::Bytes && ty != scalar(Scalar::U64) && ty != ERROR {
                                     self.refuse(
                                         "LANG-5",
@@ -392,7 +390,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         NodeKind::ResultType => {
                             let node = self.kids(child)[0];
                             result = self.ty_result(node, true);
-                            result = self.outside_vector(node, result, "part of a callable type");
                             if callable == Callable::ScopedView
                                 && crate::decls::view_result_reserved(
                                     &self.p.decls,
@@ -456,10 +453,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             NodeKind::TupleType => {
                 let xs = c
                     .iter()
-                    .map(|&x| {
-                        let ty = self.ty_result(x, scoped_roots);
-                        self.outside_vector(x, ty, "a tuple element")
-                    })
+                    .map(|&x| self.ty_result(x, scoped_roots))
                     .collect::<Vec<_>>();
                 if xs.contains(&ERROR) {
                     return ERROR;
@@ -487,10 +481,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let lane = self.ty_result(c[1], scoped_roots);
                 let count = crate::decls::literal_length(self.p.item(self.at), c[2]);
                 match crate::decls::vector_shape(&self.t, lane, count) {
-                    Ok(shape) => {
-                        self.versioned = true;
-                        self.t.mk(TyKind::Vector(shape))
-                    }
+                    Ok(shape) => self.t.mk(TyKind::Vector(shape)),
                     Err(message) => {
                         if lane != ERROR {
                             self.refuse("SEM-11", n, message);
@@ -507,7 +498,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     return ERROR;
                 }
                 let element = self.ty_result(c[1], scoped_roots);
-                let element = self.outside_vector(c[1], element, "an array element");
                 if element == ERROR {
                     return ERROR;
                 }
@@ -546,7 +536,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let mut args = vec![];
                 for &a in &c[1..] {
                     let ty = self.ty_result(a, scoped_roots);
-                    args.push((self.outside_vector(a, ty, "a type argument"), a));
+                    args.push((ty, a));
                 }
                 if args.iter().any(|&(t, _)| t == ERROR) {
                     return ERROR;
@@ -696,6 +686,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let a = self.shown(t);
                 let message = "a scoped type is not a type argument of a generic other than Option and Result";
                 self.refuse_compared("OWN-19", at, a, "not scoped", message);
+                return ERROR;
+            }
+            if matches!(
+                decl.role,
+                Some(Role::FixedSpan | Role::SeqSpan | Role::IndexedSpan | Role::SeqIndex)
+            ) && crate::decls::holds_vector(&p.decls, &self.t, t)
+            {
+                self.refuse("SEM-11", at, "a vector cannot be an element of region data");
                 return ERROR;
             }
             let missing =

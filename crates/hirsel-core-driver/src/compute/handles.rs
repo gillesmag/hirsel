@@ -55,6 +55,7 @@ fn check_field(ty: &F) -> Result<(), String> {
         F::Shared(_) => Err("shared task-owned value".into()),
         // References point into the same retained table. Each row is checked once.
         F::Scalar(_)
+        | F::Vector(_)
         | F::Inline(_)
         | F::Box(_)
         | F::Rc(_)

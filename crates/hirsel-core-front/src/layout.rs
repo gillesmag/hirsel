@@ -148,6 +148,7 @@ impl<T: TyRead> Shapes<'_, T> {
         let (maker, args) = self.codecs.maker(&*self.types, d, args)?;
         if !self.module
             || has_param(&*self.types, ty)
+            || crate::decls::holds_vector(self.decls, &*self.types, ty)
             || crate::decls::missing_bounds(self.decls, &*self.types, ty, &[], crate::decls::CODEC)
                 != 0
         {
@@ -170,6 +171,7 @@ impl<T: TyRead> Shapes<'_, T> {
         if self.module
             && !self.codecs.rows_empty()
             && !has_param(&*self.types, ty)
+            && !crate::decls::holds_vector(self.decls, &*self.types, ty)
             && crate::decls::has_bounds(self.decls, &*self.types, ty, &[]) & crate::decls::CODEC
                 != 0
         {
@@ -230,6 +232,15 @@ impl<T: TyRead> Shapes<'_, T> {
                 }]),
                 None,
                 Some(FieldTy::Scalar(s)),
+            ),
+            TyKind::Vector(v) => (
+                LRepr::Own,
+                Body::Record(vec![Field {
+                    name: "0".into(),
+                    ty: FieldTy::Vector(v),
+                }]),
+                None,
+                Some(FieldTy::Vector(v)),
             ),
             // A rigid parameter is an opaque owned place until materialization.
             // A non-plain placeholder keeps every potential owner/drop edge alive;
@@ -631,6 +642,7 @@ impl<T: TyRead> Shapes<'_, T> {
     fn field_in(&mut self, ty: TyId, compact: bool) -> Option<FieldTy> {
         Some(match self.types.kind(ty) {
             TyKind::Scalar(s) => FieldTy::Scalar(*s),
+            TyKind::Vector(v) => FieldTy::Vector(*v),
             TyKind::Anchored(x, _) => self.field_in(*x, compact)?,
             TyKind::Adt(d, args) => match self.decls[d.index()].role {
                 Some(Role::Box) => FieldTy::Box(self.shape(args[0])?),

@@ -84,6 +84,7 @@ impl Derive<'_> {
                     field(types, k, seen, allow_hooks) || field(types, v, seen, allow_hooks)
                 }
                 FieldTy::Scalar(_)
+                | FieldTy::Vector(_)
                 | FieldTy::Fn
                 | FieldTy::OwnFn
                 | FieldTy::Borrow

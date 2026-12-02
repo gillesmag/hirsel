@@ -274,7 +274,11 @@ impl KeyOp {
             Self::Hash | Self::Place | Self::Strong | Self::Dim => (vec![true], true),
             Self::Fold => (vec![true], false),
         };
-        scalar_abi::SignatureAbi { params, result }
+        scalar_abi::SignatureAbi {
+            params,
+            result,
+            indirect: false,
+        }
     }
     /// The operation's address signature at `ty`, and the signature of its row: the
     /// address one sealed by [`Self::abi`]. Every row of a glue instance, in its own

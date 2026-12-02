@@ -170,8 +170,11 @@ impl Cx<'_, '_, '_> {
                 Rep::Scalar(hirsel_core_layout::Ty::Scalar(s)) => {
                     hirsel_core_layout::FieldTy::Scalar(s)
                 }
+                Rep::Scalar(hirsel_core_layout::Ty::Vector(v)) => {
+                    hirsel_core_layout::FieldTy::Vector(v)
+                }
                 _ => {
-                    self.gap(n, "a computed constant held as a vector is not built");
+                    self.gap(n, "a computed constant of this representation is not built");
                     return None;
                 }
             };

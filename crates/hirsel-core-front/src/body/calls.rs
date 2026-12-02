@@ -1156,9 +1156,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return;
             }
             // MEM-29 holds at every call, also for a parameter absent from the result.
-            if self.outside_vector(n, t, "a type argument") == ERROR && t != ERROR
-                || crate::element::parameter(&p.fns[f].path, i) && self.element_refused(n, t)
-            {
+            if crate::element::parameter(&p.fns[f].path, i) && self.element_refused(n, t) {
                 return;
             }
             if !p.fns[f].generics[i].region && self.type_kind(t) == Kind::Scoped {

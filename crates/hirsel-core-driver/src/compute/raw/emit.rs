@@ -338,6 +338,11 @@ pub(super) fn program(
     boundary: Boundary<'_>,
     revisions: &Revisions,
 ) -> Result<String> {
+    if module.has_stored_vectors() {
+        return Err(io::Error::other(
+            "unsupported: stored vectors are not yet implemented in wasm32",
+        ));
+    }
     let recipes = PHYSICAL
         .recipes(&module.types)
         .map_err(|e| io::Error::other(format!("wasm32 layout: {e:?}")))?;

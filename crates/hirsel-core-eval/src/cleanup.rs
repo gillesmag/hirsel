@@ -311,6 +311,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     ) -> X<bool> {
         match ty {
             FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::Fn
             | FieldTy::RegionRef(_)
             | FieldTy::Locator(_)

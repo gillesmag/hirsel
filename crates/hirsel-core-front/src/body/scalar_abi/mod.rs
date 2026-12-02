@@ -8,6 +8,9 @@ use super::*;
 pub struct SignatureAbi {
     pub params: Vec<bool>,
     pub result: bool,
+    /// Indirect callable signatures keep vector parameters by address and
+    /// vector results in `dest` (SEM-11), so every ISA variant shares one ABI.
+    pub indirect: bool,
 }
 
 /// The place a `mut` parameter at row `id` lends (#88): a value place of the
@@ -23,9 +26,10 @@ pub(super) fn mut_place(types: &[hirsel_core_layout::Row], id: TypeId) -> PlaceT
 pub(super) enum Change {
     Keep,
     Value(Ty, TypeId),
-    /// A `mut` parameter whose row is carried as `Ty`: still lent by address, as
-    /// a value place of it.
-    Place(Ty),
+    /// A parameter whose row is carried as `Ty` and stays by address (a `mut`
+    /// parameter, or a vector parameter of an indirect callable), as a value
+    /// place of it.
+    Place(Ty, Loan),
     Nothing,
 }
 
@@ -44,8 +48,9 @@ impl Plan {
             let change = match param {
                 Param::Address {
                     place: PlaceTy::Declared(id),
-                    ..
+                    loan,
                 } if abi.params.get(i) == Some(&true) => match module.types[id.index()].carried {
+                    Carried::Value(t @ Ty::Vector(_)) if abi.indirect => Change::Place(t, loan),
                     Carried::Value(t) => Change::Value(t, id),
                     Carried::Nothing => Change::Nothing,
                     Carried::Address => Change::Keep,
@@ -54,7 +59,7 @@ impl Plan {
                     place: PlaceTy::Declared(id),
                     loan: Loan::Mut,
                 } => match mut_place(&module.types, id) {
-                    PlaceTy::Value(t) => Change::Place(t),
+                    PlaceTy::Value(t) => Change::Place(t, Loan::Mut),
                     PlaceTy::Declared(_) => Change::Keep,
                 },
                 _ => Change::Keep,
@@ -63,9 +68,9 @@ impl Plan {
             let mapped = match change {
                 Change::Keep => Some(param),
                 Change::Value(t, _) => Some(Param::Value(t)),
-                Change::Place(t) => Some(Param::Address {
+                Change::Place(t, loan) => Some(Param::Address {
                     place: PlaceTy::Value(t),
-                    loan: Loan::Mut,
+                    loan,
                 }),
                 Change::Nothing => None,
             };
@@ -80,6 +85,7 @@ impl Plan {
         sig.params = new_params;
         let result = match sig.dest.filter(|_| abi.result) {
             Some(id) => match module.types[id.index()].carried {
+                Carried::Value(Ty::Vector(_)) if abi.indirect => Change::Keep,
                 Carried::Value(t) => {
                     sig.dest = None;
                     sig.results = vec![t];
@@ -388,7 +394,7 @@ fn convert(
     let mut params = Vec::with_capacity(entry.len());
     let mut index = usize::from(original.dest.is_some());
     let scalar_dest = match own.result {
-        Change::Place(_) => unreachable!("a result is never lent"),
+        Change::Place(..) => unreachable!("a result is never lent"),
         Change::Keep => {
             if original.dest.is_some() {
                 params.push(entry[0]);
@@ -408,7 +414,7 @@ fn convert(
         let old_value = entry[index];
         index += 1;
         match *change {
-            Change::Keep | Change::Place(_) => params.push(old_value),
+            Change::Keep | Change::Place(..) => params.push(old_value),
             Change::Nothing => c.emit(Inst::Const {
                 result: old_value,
                 bits: 0,
@@ -435,7 +441,7 @@ fn convert(
                 let mut k = usize::from(old_sig.dest.is_some());
                 let mut passed = Vec::with_capacity(args.len());
                 let output = match plan.result {
-                    Change::Place(_) => unreachable!("a result is never lent"),
+                    Change::Place(..) => unreachable!("a result is never lent"),
                     Change::Keep => {
                         if old_sig.dest.is_some() {
                             passed.push(args[0]);
@@ -456,7 +462,7 @@ fn convert(
                     k += 1;
                     match *change {
                         Change::Keep => passed.push(arg),
-                        Change::Place(t) => {
+                        Change::Place(t, _) => {
                             let Arg::Address(at) = arg else {
                                 unreachable!()
                             };

@@ -175,7 +175,7 @@ pub use roles::Role;
 pub(crate) use roles::{is_core_prelude, is_grant_type, nominal_bounds};
 pub(crate) use type_queries::LayoutKinds;
 use type_queries::kind_row;
-pub use type_queries::{Def, collect_roots, copyable, kind};
+pub use type_queries::{Def, collect_roots, copyable, holds_vector, kind};
 pub use validation::{SourceMapRow, ValidateHook, ValidationHook};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -901,7 +901,6 @@ impl Program<'_> {
                         if !opaque && fnode.kind != NodeKind::RemovedField {
                             self.check_exposed_type(at, tnode, visibility);
                         }
-                        let ty = self.outside_vector(at, tnode, ty, "a field");
                         let ty = if self.decls[d.index()].repr == Repr::Region {
                             self.default_field_root(ty, &generics)
                         } else {
@@ -980,7 +979,6 @@ impl Program<'_> {
                             if !opaque && vnode.kind != NodeKind::RemovedVariant {
                                 self.check_exposed_type(at, tnode, visibility);
                             }
-                            let ty = self.outside_vector(at, tnode, ty, "a field");
                             let ty = if self.decls[d.index()].repr == Repr::Region {
                                 self.default_field_root(ty, &generics)
                             } else {
@@ -1136,10 +1134,7 @@ impl Program<'_> {
             NodeKind::TupleType => {
                 let xs = children
                     .iter()
-                    .map(|&c| {
-                        let ty = self.lower_ty_result(at, c, generics, scoped_roots);
-                        self.outside_vector(at, c, ty, "a tuple element")
-                    })
+                    .map(|&c| self.lower_ty_result(at, c, generics, scoped_roots))
                     .collect::<Vec<_>>();
                 if xs.contains(&ERROR) {
                     return ERROR;
@@ -1185,7 +1180,6 @@ impl Program<'_> {
                     return ERROR;
                 }
                 let element = self.lower_ty_result(at, children[1], generics, scoped_roots);
-                let element = self.outside_vector(at, children[1], element, "an array element");
                 if element == ERROR {
                     return ERROR;
                 }
@@ -1212,7 +1206,6 @@ impl Program<'_> {
                 for &c in &children[1..] {
                     let pending = self.pending.len();
                     let t = self.lower_ty_result(at, c, generics, scoped_roots);
-                    let t = self.outside_vector(at, c, t, "a type argument");
                     if item.tree.node(c).kind == NodeKind::Anchor {
                         roots.extend(pending..self.pending.len());
                     }
@@ -1284,8 +1277,6 @@ impl Program<'_> {
                                 let mode = callable_mode_of(item.tree.node(p).kind);
                                 let ty_node = item.tree.children(p)[0];
                                 let t = self.lower_ty(at, ty_node, generics);
-                                let t =
-                                    self.outside_vector(at, ty_node, t, "part of a callable type");
                                 if mode == Mode::Bytes && t != scalar(Scalar::U64) && t != ERROR {
                                     self.refusals.push(refusal(
                                         "LANG-5",
@@ -1299,8 +1290,6 @@ impl Program<'_> {
                         NodeKind::ResultType => {
                             let node = item.tree.children(c)[0];
                             result = self.lower_ty_result(at, node, generics, true);
-                            result =
-                                self.outside_vector(at, node, result, "part of a callable type");
                             if callable == Callable::ScopedView
                                 && view_result_reserved(&self.decls, &self.types, result)
                             {
@@ -1435,7 +1424,10 @@ impl Program<'_> {
                     rule,
                 } => {
                     let have = has_bounds(&self.decls, &self.types, ty, &params);
-                    if have & bounds != bounds {
+                    if rule == "MEM-12" && holds_vector(&self.decls, &self.types, ty) {
+                        let message = "a vector cannot be an element of region data";
+                        self.refusals.push(refusal("SEM-11", site, message));
+                    } else if have & bounds != bounds {
                         let b = bound_names(bounds & !have);
                         self.refusals.push(
                             refusal(rule, site, format!("type argument is not {b}"))
@@ -1969,7 +1961,9 @@ impl Program<'_> {
                 ));
             }
             for f in decl.all_fields() {
-                if decl.repr == Repr::Region
+                if decl.repr == Repr::Region && holds_vector(&self.decls, &self.types, f.ty) {
+                    out.push(refusal("SEM-11", f.site, "a compact type holds no vector"));
+                } else if decl.repr == Repr::Region
                     && !region_field(&self.decls, &self.types, f.ty, &params)
                 {
                     let found = kind(&self.decls, &self.types, f.ty, &params).keyword();
@@ -2524,7 +2518,7 @@ fn bounds_inner<const ENCODING: bool>(
                 TyKind::Region(_) => 0,
                 TyKind::Anchored(x, _) => bounds_inner::<ENCODING>(decls, t, *x, params),
                 TyKind::Array(x, _) => meet(&[*x]),
-                TyKind::Vector(_) => PLAIN | SHAREABLE | SEND | CROSS,
+                TyKind::Vector(_) => PLAIN | SHAREABLE | SEND | CROSS | CODEC,
                 TyKind::View(x) => bounds_inner::<ENCODING>(decls, t, *x, params) & (KEY | ORDERED),
                 TyKind::Param(i) => params.get(*i as usize).copied().unwrap_or(0),
                 TyKind::Adt(d, args) => {

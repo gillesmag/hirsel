@@ -876,7 +876,10 @@ fn fill(
         &old_calls,
         &template.numeric_sites,
     )?;
-    s.module.functions[target.index()].versioned = s.module.functions[source.index()].versioned;
+    let target_sig = s.module.functions[target.index()].signature;
+    s.module.functions[target.index()].versioned = s.module.functions[source.index()].versioned
+        || s.module.signatures[target_sig.index()].has_vectors()
+        || body.values.iter().any(|t| matches!(t, Ty::Vector(_)));
     s.module.functions[target.index()].cold = s.module.functions[source.index()].cold;
     s.module.functions[target.index()].body = Some(body);
     Ok(())

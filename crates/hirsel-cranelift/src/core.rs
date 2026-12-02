@@ -678,6 +678,11 @@ fn emit(
     cache: Option<&mut dyn CleanupObjects>,
     observer: &impl profile::Observer,
 ) -> Result<Object> {
+    if input.has_stored_vectors() {
+        return Err(unsupported(
+            "stored vectors are not yet implemented in Cranelift",
+        ));
+    }
     let setup = observer.enter("module_setup");
     let native = c::native_layout::resolve(std::borrow::Cow::Borrowed(input), layouts);
     let native = c::extent::forward_inputs(native, layouts);

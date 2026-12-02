@@ -792,6 +792,7 @@ impl Emitter {
         let mut abi = scalar_abi::SignatureAbi {
             params: vec![],
             result: true,
+            indirect: false,
         };
         // Each source parameter's index in `params`, when it is passed by address.
         let mut at: Vec<Option<u32>> = vec![];
@@ -2036,12 +2037,23 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
         let v = match (self.dest, v) {
             (Some((dest, id)), Some(v)) => {
-                let to = self.return_place.unwrap_or_else(|| {
-                    self.address(AddressBase::Value(dest), &[], PlaceTy::Declared(id), n)
-                });
-                self.copy_to(to, v, id, n);
-                if self.e.runs_code(id) && !self.is_view(self.fd.result) {
-                    self.pending = Some((AddressBase::Address(to), id));
+                if let Ok(Rep::Scalar(t)) = self.rep(self.fd.result) {
+                    let to = self.address(AddressBase::Value(dest), &[], PlaceTy::Value(t), n);
+                    self.inst(
+                        Inst::Store {
+                            address: to,
+                            value: v,
+                        },
+                        n,
+                    );
+                } else {
+                    let to = self.return_place.unwrap_or_else(|| {
+                        self.address(AddressBase::Value(dest), &[], PlaceTy::Declared(id), n)
+                    });
+                    self.copy_to(to, v, id, n);
+                    if self.e.runs_code(id) && !self.is_view(self.fd.result) {
+                        self.pending = Some((AddressBase::Address(to), id));
+                    }
                 }
                 None
             }
@@ -2185,9 +2197,28 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let mut written_parameters = vec![];
         for (parameter_index, pd) in fd.params.iter().enumerate() {
             let carried = self.ir_ty(pd.ty).is_some() || pd.mode == Mode::Mut;
-            let v = (carried && k < entry_params.len()).then(|| {
+            let sig_param = (carried && k < entry_params.len()).then(|| {
+                let idx = k - usize::from(self.dest.is_some());
                 k += 1;
-                entry_params[k - 1]
+                (entry_params[k - 1], idx)
+            });
+            let v = sig_param.map(|(raw, idx)| {
+                if pd.mode != Mode::Mut
+                    && self.live()
+                    && let Some(sig) = self.emitted
+                    && let Some(Param::Address {
+                        place: place @ PlaceTy::Value(t),
+                        ..
+                    }) = self.e.module.signatures[sig.index()]
+                        .params
+                        .get(idx)
+                        .copied()
+                {
+                    let at = self.address(AddressBase::Value(raw), &[], place, body);
+                    self.read_bits(at, t, body)
+                } else {
+                    raw
+                }
             });
             let mut callable_ty = pd.ty;
             while let TyKind::Anchored(inner, _) | TyKind::View(inner) = self.t.kind(callable_ty) {
@@ -2292,6 +2323,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
         if let Some((dest, id)) = self.dest
             && !self.is_view(self.fd.result)
+            && !matches!(self.rep(self.fd.result), Ok(Rep::Scalar(_)))
             // A rigid numeric result has only a template destination. Every
             // closed signature returns it as a scalar.
             && !matches!(*self.t.kind(self.fd.result), TyKind::Param(i)
@@ -2373,8 +2405,12 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 patterns::erase_arms(&self.e.module.types, &mut self.b, &self.patterns.erasures);
                 scalar_abi::finish_closed(&self.e.module, &mut self.b, self.has_work_code);
             }
+            let sig_has_vectors = self.e.module.signatures
+                [self.e.module.functions[f.index()].signature.index()]
+            .has_vectors();
+            let body_has_vectors = self.b.values.iter().any(|t| matches!(t, Ty::Vector(_)));
             let function = &mut self.e.module.functions[f.index()];
-            function.versioned |= self.versioned;
+            function.versioned |= self.versioned || sig_has_vectors || body_has_vectors;
             function.cold = self.fd.cold;
             function.body = Some(std::mem::take(&mut self.b));
             if let Some(sig) = self.emitted {

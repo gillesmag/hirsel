@@ -70,6 +70,10 @@ pub(super) fn measure<'r>(
     let stable = holder == Repr::Region;
     Ok(match ty {
         FieldTy::Scalar(s) => (s.size(), s.size(), s.size()),
+        FieldTy::Vector(_) if stable => {
+            return Err(MeasureError::Field("region data holds no vector (SEM-11)"));
+        }
+        FieldTy::Vector(v) => (v.size(), v.lane().size(), v.size()),
         FieldTy::Inline(t) => {
             let inner = &shapes[t.index()];
             if matches!(inner.repr, Repr::Compact(_)) {

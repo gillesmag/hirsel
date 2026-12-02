@@ -206,6 +206,7 @@ fn plan_field(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64) -> N
             yields: Some(false),
         },
         FieldTy::Scalar(_)
+        | FieldTy::Vector(_)
         | FieldTy::RegionRef(_)
         | FieldTy::Fn
         | FieldTy::Borrow

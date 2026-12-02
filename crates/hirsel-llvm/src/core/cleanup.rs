@@ -22,6 +22,7 @@ fn flat_field(module: &Module, recipes: &[hirsel_core_layout::RecipeRow], field:
         FieldTy::Inline(t) => recipes[t.index()].drop.is_none(),
         FieldTy::Array(e, _) => flat_field(module, recipes, e),
         FieldTy::Scalar(_)
+        | FieldTy::Vector(_)
         | FieldTy::RegionRef(_)
         | FieldTy::Fn
         | FieldTy::Borrow
@@ -570,6 +571,7 @@ impl FunctionEmitter<'_> {
                 None
             }
             FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Fn
             | FieldTy::Borrow
@@ -867,6 +869,7 @@ pub(super) fn mechanical_count(
         FieldTy::Handle(hirsel_core_layout::Handle::Capability) => 0,
         FieldTy::Handle(_) | FieldTy::OwnFn => 1,
         FieldTy::Scalar(_)
+        | FieldTy::Vector(_)
         | FieldTy::Fn
         | FieldTy::RegionRef(_)
         | FieldTy::Borrow

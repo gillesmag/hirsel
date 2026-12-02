@@ -831,7 +831,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     for (i, &param) in params.iter().enumerate() {
                         let token = self.item.tree.node(param).token.unwrap();
                         let mode = crate::decls::callable_mode_of(self.kind(param));
-                        let (ty_node, ty) = if let Some(inferred) = inferred {
+                        let (_ty_node, ty) = if let Some(inferred) = inferred {
                             let TyKind::Fn(types, ..) = self.t.kind(inferred) else {
                                 unreachable!("parameter types come from a callable");
                             };
@@ -849,7 +849,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             let ty_node = self.kids(param)[0];
                             (ty_node, self.ty(ty_node))
                         };
-                        let ty = self.outside_vector(ty_node, ty, "part of a callable type");
                         if mode == Mode::Bytes && ty != scalar(Scalar::U64) && ty != ERROR {
                             self.refuse("LANG-5", param, "a `bytes` parameter has type `u64`");
                         }
@@ -873,8 +872,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     written_result = true;
                     let node = self.kids(child)[0];
                     callable_result = self.ty_result(node, true);
-                    callable_result =
-                        self.outside_vector(node, callable_result, "part of a callable type");
                     if expected_kind == Some(Callable::ScopedView)
                         && crate::decls::view_result_reserved(
                             &self.p.decls,
@@ -1594,13 +1591,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let owning = frame.owning;
         let index = frame.captures.len();
         let raw = crate::foreign::holds_raw_handle(&self.p.decls, &self.t, original.ty);
-        let vector = self.vector_shape(original.ty).is_some();
         // PROG-8: a binding of a refused construct has no value: check on, build nothing.
-        if raw || vector || mentions_error(&self.t, original.ty) {
+        if raw || mentions_error(&self.t, original.ty) {
             if raw {
                 self.refuse("FFI-6", n, "a raw handle cannot be captured");
-            } else if vector {
-                self.refuse("SEM-11", n, "a vector cannot be captured");
             }
             self.halt();
             self.vars[slot as usize] = Some(Var {

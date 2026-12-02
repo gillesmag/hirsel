@@ -37,7 +37,6 @@ impl Cx<'_, '_, '_> {
             };
             let fresh = self.expression_destination(n).is_none();
             let (ty, value) = self.expr_into_field(field, expected.and_then(expect), place, fresh);
-            let ty = self.outside_vector(field, ty, "a tuple element");
             scratch.tys.push(ty);
             scratch.vals.push(value);
             self.anchor_field(n, anchors::Component::Field(i as u32), field);

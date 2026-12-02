@@ -17,6 +17,7 @@ pub(crate) fn place_field(ty: PlaceTy) -> Option<FieldTy> {
     match ty {
         PlaceTy::Declared(t) => Some(FieldTy::Inline(TypeRef(t.0))),
         PlaceTy::Value(Ty::Scalar(s)) => Some(FieldTy::Scalar(s)),
+        PlaceTy::Value(Ty::Vector(v)) => Some(FieldTy::Vector(v)),
         _ => None,
     }
 }

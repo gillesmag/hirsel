@@ -98,6 +98,7 @@ fn unit(
         let write = match *row {
             Inst::Store { address, .. } => match body.addresses[address.index()].ty {
                 PlaceTy::Value(Ty::Scalar(s)) => Some(s.size()),
+                PlaceTy::Value(Ty::Vector(v)) => Some(v.size()),
                 _ => return Ok(None),
             },
             // One element's bytes, sized by the copied place's own type.

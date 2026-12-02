@@ -76,7 +76,6 @@ impl Program<'_> {
                 let type_node = kids[kids.len() - 1 - usize::from(initialised)];
                 let ty = self.lower_ty(at, type_node, &[]);
                 self.check_exposed_type(at, type_node, self.index.get(definition).visibility);
-                let ty = self.outside_vector(at, type_node, ty, "a constant");
                 let targets = (!initialised).then(|| self.toolchain(at, ty)).flatten();
                 let length = self.length_constant(definition).map(|_| ());
                 let id = self.constants.len() as u32;

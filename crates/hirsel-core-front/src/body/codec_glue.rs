@@ -206,6 +206,7 @@ impl CodecOp {
                 Self::Describe => vec![false, false],
             },
             result: self != Self::Encode || format == Format::Value,
+            indirect: false,
         }
     }
     pub fn signature(self, module: &Module, rows: &Rows) -> Signature {

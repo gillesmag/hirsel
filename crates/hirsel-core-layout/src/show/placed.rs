@@ -116,6 +116,11 @@ impl Placed<'_> {
         };
         let node = match ty {
             FieldTy::Scalar(scalar) => Node::Scalar(*scalar),
+            FieldTy::Vector(vector) => Node::Array {
+                element: self.add(Node::Scalar(vector.lane())),
+                stride: vector.lane().size(),
+                count: vector.lanes(),
+            },
             FieldTy::Inline(row) => return self.row(*row),
             FieldTy::Box(row) => Node::Boxed(self.row(*row)),
             FieldTy::View(inner) => return self.field(inner, hint),

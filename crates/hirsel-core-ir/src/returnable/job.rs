@@ -193,7 +193,13 @@ pub(super) fn transfer_job(
                     fields.push(k);
                     fields.push(v);
                 }
-                F::Scalar(_) | F::Fn | F::OwnFn | F::Handle(_) | F::Text | F::FrozenBytes => {}
+                F::Scalar(_)
+                | F::Vector(_)
+                | F::Fn
+                | F::OwnFn
+                | F::Handle(_)
+                | F::Text
+                | F::FrozenBytes => {}
             }
         }
     }

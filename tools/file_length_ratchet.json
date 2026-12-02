@@ -148,9 +148,9 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-eval/src/lib.rs": {
-    "lines": 5114,
-    "raise_revision": 18,
-    "reason": "tls9-mtls-build-9086"
+    "lines": 5092,
+    "raise_revision": 19,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/calls.rs": {
     "lines": 1707,
@@ -171,9 +171,9 @@
     "reason": "tls9-mtls-build-9086"
   },
   "crates/hirsel-core-front/src/body/key_glue.rs": {
-    "lines": 2875,
-    "raise_revision": 6,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 2852,
+    "raise_revision": 7,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/lists.rs": {
     "lines": 2295,
@@ -184,9 +184,9 @@
     "lines": 1325
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2881,
-    "raise_revision": 14,
-    "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
+    "lines": 2855,
+    "raise_revision": 15,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
     "lines": 2299,
@@ -199,9 +199,9 @@
     "reason": "dod-columns-soa-2533"
   },
   "crates/hirsel-core-front/src/body/templates.rs": {
-    "lines": 1300,
-    "raise_revision": 5,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 1206,
+    "raise_revision": 6,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/values.rs": {
     "lines": 1170,
@@ -255,9 +255,9 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-ir/src/text.rs": {
-    "lines": 2173,
-    "raise_revision": 16,
-    "reason": "telemetry-t1-sink-9026"
+    "lines": 2156,
+    "raise_revision": 17,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-ir/src/wf.rs": {
     "lines": 1842,
@@ -265,19 +265,19 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-layout/src/recipe.rs": {
-    "lines": 1965,
-    "raise_revision": 2,
-    "reason": "dod-columns-soa-2533"
+    "lines": 1593,
+    "raise_revision": 3,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-layout/src/tests.rs": {
-    "lines": 1467,
-    "raise_revision": 1,
-    "reason": "w3a-b-codec-changes-2008"
+    "lines": 1435,
+    "raise_revision": 2,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/src/cases.rs": {
-    "lines": 2731,
-    "raise_revision": 6,
-    "reason": "runner-place-provenance-2819"
+    "lines": 2509,
+    "raise_revision": 7,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/tests/llvm_source.rs": {
     "lines": 4698,
@@ -366,9 +366,9 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-cranelift/src/core/drop.rs": {
-    "lines": 1110,
-    "raise_revision": 2,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 1010,
+    "raise_revision": 3,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-cranelift/tests/core_native.rs": {
     "lines": 1602
@@ -382,14 +382,14 @@
     "lines": 1897
   },
   "crates/hirsel-llvm/src/core/cleanup.rs": {
-    "lines": 1585,
-    "raise_revision": 5,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 1557,
+    "raise_revision": 6,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {
-    "lines": 2266,
-    "raise_revision": 9,
-    "reason": "telemetry-t1-sink-9026"
+    "lines": 2258,
+    "raise_revision": 10,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-llvm/src/core/sink.rs": {
     "lines": 1148,

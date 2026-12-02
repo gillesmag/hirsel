@@ -37,6 +37,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let mut abi = scalar_abi::SignatureAbi {
             params: vec![],
             result: true,
+            indirect: true,
         };
         buffer.push(Param::Value(Ty::Ptr));
         abi.params.push(false);
@@ -53,6 +54,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             } else {
                 match rep {
                     Rep::None => continue,
+                    Rep::Scalar(t @ Ty::Vector(_)) => Param::Address {
+                        place: PlaceTy::Value(t),
+                        loan: loan(mode),
+                    },
                     Rep::Scalar(t) => Param::Value(t),
                     Rep::Place(id) => Param::Address {
                         place: PlaceTy::Declared(id),
@@ -60,12 +65,31 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     },
                 }
             };
-            abi.params
-                .push(mode != Mode::Mut && matches!(p, Param::Address { .. }));
+            abi.params.push(
+                mode != Mode::Mut
+                    && matches!(
+                        p,
+                        Param::Address {
+                            place: PlaceTy::Declared(_),
+                            ..
+                        }
+                    ),
+            );
             buffer.push(p);
         }
         let (results, dest) = match self.rep(result)? {
             Rep::None => (vec![], None),
+            Rep::Scalar(Ty::Vector(_)) => {
+                abi.result = false;
+                (
+                    vec![],
+                    Some(
+                        self.e
+                            .type_row(self.p, &mut self.t, result)
+                            .ok_or("callable vector result layout is not built")?,
+                    ),
+                )
+            }
             Rep::Scalar(t) => (vec![t], None),
             Rep::Place(id) => (vec![], Some(id)),
         };
@@ -205,16 +229,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if mentions_error(&self.t, g.callable) {
             self.inherited_refusal = true;
             self.halt();
-            return None;
-        }
-        if g.params.iter().any(|p| self.vector_shape(p.ty).is_some())
-            || self.vector_shape(g.result).is_some()
-        {
-            self.refuse(
-                "SEM-11",
-                n,
-                "a function with a vector parameter or result cannot be a callable value",
-            );
             return None;
         }
         if g.anchors

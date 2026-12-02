@@ -84,7 +84,21 @@ pub fn bound_static(ty: &FieldTy, value: StaticValue) -> Static {
                 bytes: bits.to_le_bytes()[..size].to_vec(),
             }
         }
-        _ => unreachable!("a computed constant is a scalar or a declared row"),
+        (FieldTy::Vector(v), StaticValue::Fields { case: None, fields }) => {
+            let lane = v.lane().size() as usize;
+            let mut bytes = Vec::with_capacity(v.size() as usize);
+            for field in fields {
+                let StaticValue::Bits(bits) = field else {
+                    unreachable!("a vector constant holds scalar lane bits");
+                };
+                bytes.extend_from_slice(&bits.to_le_bytes()[..lane]);
+            }
+            Static::Bytes {
+                align: lane as u32,
+                bytes,
+            }
+        }
+        _ => unreachable!("a computed constant is a scalar, vector or declared row"),
     }
 }
 
@@ -154,6 +168,16 @@ pub fn read_value(
                     .collect(),
             }
         }
+        FieldTy::Vector(v) => {
+            let lane = FieldTy::Scalar(v.lane());
+            let stride = v.lane().size() as usize;
+            StaticValue::Fields {
+                case: None,
+                fields: (0..v.lanes() as usize)
+                    .map(|i| read_value(&lane, &bytes[i * stride..], shapes, recipes))
+                    .collect(),
+            }
+        }
         _ => {
             let size = field_size(shapes, recipes, ty).0 as usize;
             let mut word = [0u8; 8];
@@ -200,6 +224,12 @@ pub fn value_bytes(
         (FieldTy::Array(item, _), StaticValue::Fields { fields, .. }) => {
             for value in fields {
                 value_bytes(item, value, shapes, recipes, out);
+            }
+        }
+        (FieldTy::Vector(v), StaticValue::Fields { fields, .. }) => {
+            let lane = FieldTy::Scalar(v.lane());
+            for value in fields {
+                value_bytes(&lane, value, shapes, recipes, out);
             }
         }
         (ty, StaticValue::Bits(bits)) => {
@@ -267,6 +297,20 @@ fn write(
                 );
             }
         }
+        (StaticValue::Fields { fields, .. }, FieldTy::Vector(v)) => {
+            let lane = FieldTy::Scalar(v.lane());
+            let stride = v.lane().size() as usize;
+            for (i, value) in fields.iter().enumerate() {
+                write(
+                    physical,
+                    value,
+                    &lane,
+                    &mut bytes[i * stride..],
+                    shapes,
+                    recipes,
+                );
+            }
+        }
         _ => unreachable!("a checked constant has its type's shape"),
     }
 }
@@ -292,6 +336,13 @@ pub fn value_closure(module: &crate::Module, ty: &FieldTy) -> Option<ContentHash
             SCALAR_CLOSURE_DOMAIN,
             [s.name().as_bytes()],
         )),
+        FieldTy::Vector(v) => {
+            let name = format!("Simd[{}, {}]", v.lane().name(), v.lanes());
+            Some(ContentHash::of_parts(
+                SCALAR_CLOSURE_DOMAIN,
+                [name.as_bytes()],
+            ))
+        }
         _ => None,
     }
 }
@@ -341,6 +392,10 @@ pub fn fits(ty: &FieldTy, value: &StaticValue, shapes: &[Row], recipes: &[Recipe
         }
         (FieldTy::Array(item, n), StaticValue::Fields { case: None, fields }) => {
             fields.len() as u64 == *n && fields.iter().all(|v| fits(item, v, shapes, recipes))
+        }
+        (FieldTy::Vector(v), StaticValue::Fields { case: None, fields }) => {
+            fields.len() as u64 == v.lanes()
+                && fields.iter().all(|f| matches!(f, StaticValue::Bits(_)))
         }
         _ => false,
     }

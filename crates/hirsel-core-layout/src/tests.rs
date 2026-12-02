@@ -4,6 +4,7 @@
 use crate::*;
 
 mod charge_spec;
+mod stored_vectors;
 
 fn field(name: &str, ty: FieldTy) -> Field {
     Field {

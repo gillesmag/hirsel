@@ -675,6 +675,7 @@ impl Sendable {
             | FieldTy::SeqSpan(_)
             | FieldTy::IndexedSpan(_)
             | FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::Fn
             | FieldTy::OwnFn
             | FieldTy::Arc(_)
@@ -705,6 +706,7 @@ fn owned_rows(shapes: &[Row], send: &mut Sendable, ty: &FieldTy, rows: &mut Vec<
             owned_rows(shapes, send, k, rows) && owned_rows(shapes, send, v, rows)
         }
         FieldTy::Scalar(_)
+        | FieldTy::Vector(_)
         | FieldTy::Fn
         | FieldTy::Borrow
         | FieldTy::View(_)
@@ -861,6 +863,7 @@ fn carries(shapes: &[Row], shape: &Shape) -> bool {
                 || s == Scalar::U64 && f.ty == FieldTy::Handle(Handle::Capability)
         }
         (Carried::Value(Ty::Ptr), [f]) => matches!(f.ty, FieldTy::Fn | FieldTy::Borrow),
+        (Carried::Value(Ty::Vector(v)), [f]) => f.ty == FieldTy::Vector(v),
         _ => false,
     }
 }
@@ -1463,6 +1466,9 @@ fn compact_size(
                 f,
                 "a compact type holds no inline array (MEM-9)",
             ));
+        }
+        FieldTy::Vector(_) => {
+            return Err(err(shape, f, "a compact type holds no vector (SEM-11)"));
         }
         FieldTy::FixedSpan(e) => match compact_size(shapes, shape, f, e, w, true, out)? {
             Size::Fixed(stride) => Size::FixedSpan { stride },

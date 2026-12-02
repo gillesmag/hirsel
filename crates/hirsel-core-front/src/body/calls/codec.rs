@@ -67,6 +67,10 @@ impl Cx<'_, '_, '_> {
         if let TyKind::Param(_) = self.t.kind(ty) {
             return None;
         }
+        if crate::decls::holds_vector(&self.p.decls, &self.t, ty) {
+            self.gap(n, "the codec of this type is not built");
+            return Some(None);
+        }
         // A declared codec type's maker is the derived `<Name>$codec` at its arguments.
         if let TyKind::Adt(d, args) = self.t.kind(ty).clone()
             && let Some(maker) = self.p.decls[d.index()].codec().and_then(|c| c.maker)
@@ -121,6 +125,9 @@ impl Cx<'_, '_, '_> {
         let mut ty = ty;
         while let TyKind::Anchored(x, _) | TyKind::View(x) = *self.t.kind(ty) {
             ty = x;
+        }
+        if crate::decls::holds_vector(&self.p.decls, &self.t, ty) {
+            return false;
         }
         match self.t.kind(ty).clone() {
             TyKind::Param(_) => true,

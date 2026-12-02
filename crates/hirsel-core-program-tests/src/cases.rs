@@ -136,6 +136,7 @@ fn concrete_rows_reaching_rigid(module: &Module) -> Vec<(String, String)> {
                 refs(v, out);
             }
             FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::Fn
             | FieldTy::OwnFn
             | FieldTy::Borrow
@@ -2482,6 +2483,7 @@ fn simd_sem_11_evaluator() {
     for name in [
         "fixtures/simd-operations.hirsel",
         "fixtures/simd-differential.hirsel",
+        "fixtures/simd-stored.hirsel",
         "cases/body/simd-refusals.hirsel",
     ] {
         let failures = run_case(&root().join(name));

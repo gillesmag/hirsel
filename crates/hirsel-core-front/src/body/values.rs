@@ -867,7 +867,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     } else {
                         self.expr(e, None)
                     };
-                    let at = self.outside_vector(e, at, "a field");
                     if at == ERROR {
                         return (ERROR, None);
                     }

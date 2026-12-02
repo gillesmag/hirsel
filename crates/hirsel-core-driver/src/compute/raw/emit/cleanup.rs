@@ -107,6 +107,7 @@ impl Plan {
     ) -> Result<()> {
         match field {
             FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::Fn
             | FieldTy::RegionRef(_)
             | FieldTy::Locator(_)
@@ -167,6 +168,7 @@ impl Plan {
     ) -> Result<()> {
         match field {
             FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::Fn
             | FieldTy::RegionRef(_)
             | FieldTy::Locator(_)

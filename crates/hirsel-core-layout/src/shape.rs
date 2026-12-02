@@ -110,6 +110,28 @@ pub enum Vector {
     F64x4,
 }
 impl Vector {
+    pub const ALL: [Self; 20] = [
+        Self::I8x16,
+        Self::I16x8,
+        Self::I32x4,
+        Self::I64x2,
+        Self::U8x16,
+        Self::U16x8,
+        Self::U32x4,
+        Self::U64x2,
+        Self::I8x32,
+        Self::I16x16,
+        Self::I32x8,
+        Self::I64x4,
+        Self::U8x32,
+        Self::U16x16,
+        Self::U32x8,
+        Self::U64x4,
+        Self::F32x4,
+        Self::F32x8,
+        Self::F64x2,
+        Self::F64x4,
+    ];
     pub fn new(lane: Scalar, lanes: u64) -> Option<Self> {
         use Scalar::*;
         Some(match (lane, lanes) {
@@ -315,6 +337,9 @@ pub enum Repr {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub enum FieldTy {
     Scalar(Scalar),
+    /// A SEM-11 vector stored in memory as the bytes of `Inline[T, n]`, aligned to
+    /// its lane type with no added padding.
+    Vector(Vector),
     /// The declared type stored by value (own/stable/scoped) or inline (compact).
     Inline(TypeRef),
     /// `Box[T]`: one own block.
@@ -396,6 +421,7 @@ impl FieldTy {
             | FieldTy::IndexedSpan(ty) => ty.names_row(),
             FieldTy::Map(k, v) => k.names_row() || v.names_row(),
             FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::Fn
             | FieldTy::OwnFn
             | FieldTy::Borrow
@@ -427,6 +453,7 @@ impl FieldTy {
                 v.map_refs(f);
             }
             FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
             | FieldTy::Fn
             | FieldTy::OwnFn
             | FieldTy::Borrow

@@ -206,3 +206,46 @@ pub enum Def {
     Type(DeclId),
     Fn(#[serde(with = "hirsel_core_ids::relocate::function")] u32),
 }
+
+/// Whether `ty` is a SEM-11 vector or holds one inline (through tuples, inline
+/// arrays, or declared record/variant fields). Used to refuse vectors in region
+/// data (SEM-11) and to gate unbuilt vector codecs until Slice D lands.
+pub fn holds_vector(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId) -> bool {
+    fn walk(
+        decls: &crate::Rows<TypeDecl>,
+        t: &impl TyRead,
+        ty: TyId,
+        seen: &mut Vec<DeclId>,
+    ) -> bool {
+        match t.kind(ty) {
+            TyKind::Vector(_) => true,
+            TyKind::Tuple(xs) => xs.iter().any(|&x| walk(decls, t, x, seen)),
+            TyKind::Array(x, _) | TyKind::Anchored(x, _) | TyKind::View(x) => {
+                walk(decls, t, *x, seen)
+            }
+            TyKind::Adt(d, args) => {
+                if args.iter().any(|&a| walk(decls, t, a, seen)) {
+                    return true;
+                }
+                let decl = &decls[d.index()];
+                if decl.role.is_some() && !decl.structural {
+                    return false;
+                }
+                if seen.contains(d) {
+                    return false;
+                }
+                seen.push(*d);
+                let found = match &decl.body {
+                    DeclBody::Alias(inner) => walk(decls, t, *inner, seen),
+                    DeclBody::Record(_) | DeclBody::Variant(_) => {
+                        decl.all_fields().any(|f| walk(decls, t, f.ty, seen))
+                    }
+                };
+                seen.pop();
+                found
+            }
+            _ => false,
+        }
+    }
+    walk(decls, t, ty, &mut Vec::new())
+}
