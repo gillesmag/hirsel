@@ -1,12 +1,15 @@
-//! Contract of the host inventory authenticated by the release archive digest.
+//! Version 1 of the inventory authenticated by the release archive digest.
 
 use super::{InventoryIndex, Registration};
 use crate::{Failure, MemberKind, Result};
-use serde::Deserialize;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+use hirsel_config_schema::{
+    Config, Limits,
+    product_v1::{HostInventoryV1, HostOs, HostPayload, PayloadEntry},
 };
+use serde::Deserialize;
+use std::{collections::BTreeMap, path::Path, sync::OnceLock};
+
+pub(super) const HOST_INVENTORY: &str = "hirsel-host.json";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,7 +17,7 @@ pub(super) struct HostInventory {
     version: u8,
     target: String,
     linux_floor: Option<LinuxFloor>,
-    roles: BTreeMap<String, Vec<PathBuf>>,
+    roles: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -25,8 +28,47 @@ struct LinuxFloor {
     shared_libraries: Vec<String>,
 }
 
-pub(super) const HOST_INVENTORY: &str = "hirsel-host.json";
-const PACK_HOST: &str = "libexec/hirsel/pack_host";
+fn contract_v1() -> &'static HostInventoryV1 {
+    static CONTRACT: OnceLock<HostInventoryV1> = OnceLock::new();
+    CONTRACT.get_or_init(|| {
+        HostInventoryV1::read(include_bytes!("host-inventory-v1.hcfg"), Limits::default())
+            .expect("built-in host inventory v1")
+    })
+}
+
+fn required_roles(payload: &HostPayload) -> [(&str, &[PayloadEntry]); 7] {
+    let HostPayload {
+        assembly,
+        certificates,
+        fleet,
+        ingress,
+        platform,
+        serving_pack,
+        storage,
+    } = payload;
+    [
+        ("assembly", assembly),
+        ("certificates", certificates),
+        ("fleet", fleet),
+        ("ingress", ingress),
+        ("platform", platform),
+        ("serving-pack", std::slice::from_ref(serving_pack)),
+        ("storage", storage),
+    ]
+}
+
+fn llvm_library(os: &HostOs, path: &str) -> bool {
+    let version = match os {
+        HostOs::Linux(_) => path.strip_prefix("lib/libLLVM.so."),
+        HostOs::Darwin => path
+            .strip_prefix("lib/libLLVM.")
+            .and_then(|s| s.strip_suffix(".dylib")),
+    };
+    version.is_some_and(|s| {
+        s.split('.')
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
 
 impl HostInventory {
     pub(super) fn check(
@@ -34,143 +76,132 @@ impl HostInventory {
         index: &InventoryIndex<'_>,
         registration: &Registration,
     ) -> Result<()> {
-        const ROLES: [&str; 7] = [
-            "assembly",
-            "certificates",
-            "fleet",
-            "ingress",
-            "platform",
-            "serving-pack",
-            "storage",
-        ];
-        let target = crate::host::HOST;
-        if self.version != 1
-            || self.target != target
-            || !self.roles.keys().map(String::as_str).eq(ROLES)
-        {
+        if self.version != 1 || self.target != crate::host::HOST {
             return Err(Failure::integrity("unsupported host inventory"));
         }
-        let loader = crate::host::LINUX_LOADER;
-        match (loader, &self.linux_floor) {
-            (None, None) => {}
-            (Some(loader), Some(floor))
-                if floor.interpreter == loader
-                    && floor.glibc == "2.28"
-                    && floor.shared_libraries.iter().map(String::as_str).eq([
-                        "libc.so.6",
-                        "libdl.so.2",
-                        "libgcc_s.so.1",
-                        "libm.so.6",
-                        "libpthread.so.0",
-                        "librt.so.1",
-                        "libstdc++.so.6",
-                        "libz.so.1",
-                    ]) => {}
+        let contract = contract_v1();
+        let target = &self.target;
+        let (_, os) = contract
+            .hosts
+            .iter()
+            .find(|(host, _)| host == target)
+            .ok_or_else(|| Failure::integrity("unsupported inventory host"))?;
+        match (os, &self.linux_floor) {
+            (HostOs::Darwin, None) => {}
+            (HostOs::Linux(required), Some(floor))
+                if required.glibc == floor.glibc
+                    && required.interpreter == floor.interpreter
+                    && required.shared_libraries == floor.shared_libraries => {}
             _ => return Err(Failure::integrity("unsupported host library floor")),
         }
-        let pack = Path::new(PACK_HOST);
+
+        let roles = required_roles(&contract.payload);
+        if !self
+            .roles
+            .keys()
+            .map(String::as_str)
+            .eq(roles.iter().map(|(name, _)| *name))
+        {
+            return Err(Failure::integrity("unsupported host inventory roles"));
+        }
+        let PayloadEntry::Executable(pack) = &contract.payload.serving_pack else {
+            unreachable!("v1 serving pack is executable")
+        };
         if !matches!(&self.roles["serving-pack"][..], [path] if path == pack)
-            || self.roles.iter().any(|(role, paths)| {
-                role != "serving-pack" && paths.iter().any(|path| path == pack)
-            })
+            || self
+                .roles
+                .iter()
+                .any(|(role, paths)| role != "serving-pack" && paths.contains(pack))
         {
             return Err(Failure::integrity(
                 "serving pack host overlaps another role",
             ));
         }
-        for (role, required) in [
-            ("platform", &["hirsel", "core-packages/platform-1.hpkg"][..]),
-            ("ingress", &["hirsel", "core-packages/runner-1.hpkg"][..]),
-            ("certificates", &["libexec/hirsel/certs_host"][..]),
-            (
-                "fleet",
-                &["libexec/hirsel/fleet_control", "libexec/hirsel/fleet_link"][..],
-            ),
-            (
-                "storage",
-                &["core-packages/store-1.hpkg", "core-packages/runner-1.hpkg"][..],
-            ),
-        ] {
-            if required
-                .iter()
-                .any(|name| !self.roles[role].iter().any(|path| path == Path::new(name)))
-            {
-                return Err(Failure::integrity(format!(
-                    "incomplete {role} host inventory"
-                )));
-            }
+
+        let certificates = &self.roles["certificates"];
+        let packages = &contract.certificate_packages;
+        if packages
+            .iter()
+            .any(|name| index.contains_key(Path::new(name)) || certificates.contains(name))
+            && !packages.iter().all(|name| certificates.contains(name))
+        {
+            return Err(Failure::integrity(
+                "incomplete bundled certificate packages",
+            ));
         }
-        let mut executables = BTreeMap::new();
-        for (role, paths) in &self.roles {
-            if paths.is_empty() || paths.windows(2).any(|pair| pair[0] >= pair[1]) {
+
+        let helper = registration.exec_helpers.get(target).map(|p| p.as_path());
+        for (role, required) in roles {
+            let paths = &self.roles[role];
+            if paths.windows(2).any(|pair| pair[0] >= pair[1]) {
                 return Err(Failure::integrity(format!("invalid host role {role}")));
             }
+            for entry in required {
+                let (PayloadEntry::Data(path) | PayloadEntry::Executable(path)) = entry;
+                if paths.binary_search(path).is_err() {
+                    return Err(Failure::integrity(format!(
+                        "incomplete {role} host inventory at {path}"
+                    )));
+                }
+            }
             for path in paths {
-                let display = path.to_string_lossy();
-                let executable = display == "hirsel"
-                    || display.starts_with("bin/")
-                    || display.starts_with("libexec/hirsel/")
-                    || display.ends_with("/hirsel-exec-helper");
-                match index.get(path.as_path()) {
-                    Some(MemberKind::File {
-                        executable: mode,
-                        sha256,
-                        ..
-                    }) if !executable || mode & 0o100 != 0 => {
-                        if executable {
-                            executables.insert(path.as_path(), *sha256);
-                        }
-                    }
-                    _ => {
-                        return Err(Failure::integrity(format!(
-                            "incomplete {role} host payload at {display}"
-                        )));
-                    }
+                if path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+                    return Err(Failure::integrity(format!(
+                        "invalid {role} host path {path}"
+                    )));
+                }
+                let file = Path::new(path);
+                let declared = required.iter().find_map(|e| match e {
+                    PayloadEntry::Executable(name) if name == path => Some(true),
+                    PayloadEntry::Data(name) if name == path => Some(false),
+                    _ => None,
+                });
+                let executable = helper == Some(file)
+                    || declared.unwrap_or_else(|| {
+                        path.starts_with("bin/")
+                            || path.starts_with("libexec/hirsel/")
+                            || path.ends_with("/hirsel-exec-helper")
+                    });
+                if !matches!(index.get(file), Some(MemberKind::File { executable: mode, .. }) if !executable || mode & 0o100 != 0)
+                {
+                    return Err(Failure::integrity(format!(
+                        "incomplete {role} host payload at {path}"
+                    )));
                 }
             }
         }
-        let assembly: BTreeSet<&Path> = self.roles["assembly"]
-            .iter()
-            .map(PathBuf::as_path)
-            .collect();
-        let required = [
-            "hirsel",
-            "bin/ld.lld",
-            "bin/llvm-ar",
-            "hirsel-core-toolchain.json",
-        ];
-        let runtimes: Vec<_> = registration
+        let executable_digest = |path: &str| match index.get(Path::new(path)) {
+            Some(MemberKind::File {
+                executable, sha256, ..
+            }) if executable & 0o100 != 0 => Some(*sha256),
+            _ => None,
+        };
+        let pack_digest = executable_digest(pack);
+        let assembly = &self.roles["assembly"];
+        let contains = |p: &Path| {
+            p.to_str().is_some_and(|s| {
+                assembly
+                    .binary_search_by(|name| name.as_str().cmp(s))
+                    .is_ok()
+            })
+        };
+        let mut runtimes = registration
             .runtimes
             .iter()
-            .filter(|row| row.target == target)
-            .collect();
-        let kit = format!("link/kit/{target}");
-        let llvm = if loader.is_some() {
-            "lib/libLLVM.so.23.1"
-        } else {
-            "lib/libLLVM.23.1.dylib"
-        };
-        if !required
-            .iter()
-            .all(|path| assembly.contains(Path::new(path)))
-            || !assembly.contains(Path::new(llvm))
+            .filter(|row| row.target == *target)
+            .peekable();
+        let kit = format!("link/kit/{target}/");
+        if !assembly.iter().any(|path| llvm_library(os, path))
             || !assembly.iter().any(|path| path.starts_with(&kit))
-            || !registration
-                .links
-                .get(target)
-                .is_some_and(|path| assembly.contains(path.as_path()))
-            || !registration
-                .exec_helpers
-                .get(target)
-                .is_some_and(|path| assembly.contains(path.as_path()))
-            || runtimes.is_empty()
-            || !runtimes
-                .into_iter()
-                .all(|row| assembly.contains(row.path.as_path()))
+            || !registration.links.get(target).is_some_and(|p| contains(p))
+            || !helper.is_some_and(contains)
+            || runtimes.peek().is_none()
+            || !runtimes.all(|row| contains(&row.path))
+            || executable_digest("hirsel") == executable_digest("bin/ld.lld")
             || assembly
                 .iter()
-                .filter_map(|path| executables.get(path))
-                .any(|digest| *digest == executables[pack])
+                .filter_map(|path| executable_digest(path))
+                .any(|digest| Some(digest) == pack_digest)
         {
             return Err(Failure::integrity(
                 "invalid or overlapping host assembly payload",

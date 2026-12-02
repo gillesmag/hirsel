@@ -6,7 +6,7 @@ pub type Product {
     runtime_slots: Map[String, Slot],
     sockets: Sockets,
     helpers: Map[String, Helper],
-    host_payload: Map[String, List[String]],
+    host_inventory: Inventory,
 }
 
 pub type Build {
@@ -23,7 +23,37 @@ pub type Host {
     runner: String,
     llvm_library: String,
     llvm_engine_dir: Option[String],
-    linux_floor: Option[LinuxFloor],
+}
+
+pub type Inventory {
+    version: u32,
+    /// Additional members required by this release.
+    additions: List[RoleEntry],
+}
+
+pub type RoleEntry = Platform(PayloadEntry) | Ingress(PayloadEntry) | Certificates(PayloadEntry)
+    | Fleet(PayloadEntry) | Storage(PayloadEntry) | Assembly(PayloadEntry)
+
+/// Minimum role memberships and host ABIs for signed inventory version 1.
+pub type HostInventoryV1 {
+    hosts: Map[String, HostOs],
+    payload: HostPayload,
+    /// A v1 host that ships certificate packages carries the complete group.
+    certificate_packages: List[String],
+}
+
+pub type HostOs = Linux(LinuxFloor) | Darwin
+
+pub type PayloadEntry = Executable(String) | Data(String)
+
+pub type HostPayload {
+    platform: List[PayloadEntry],
+    ingress: List[PayloadEntry],
+    serving_pack: PayloadEntry,
+    certificates: List[PayloadEntry],
+    fleet: List[PayloadEntry],
+    storage: List[PayloadEntry],
+    assembly: List[PayloadEntry],
 }
 
 pub type LinuxFloor {

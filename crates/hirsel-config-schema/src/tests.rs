@@ -92,7 +92,7 @@ fn launch_settings_law() {
         ("root_bytes: 287", 287),
     ] {
         let product = format!(
-            r#"product_v1.Product(build: Build(store_tool: StoreTool({field})), hosts: [], runtime_targets: [], runtime_slots: [], sockets: Sockets(launcher: "", operator: ""), helpers: [], host_payload: [])"#
+            r#"product_v1.Product(build: Build(store_tool: StoreTool({field})), hosts: [], runtime_targets: [], runtime_slots: [], sockets: Sockets(launcher: "", operator: ""), helpers: [], host_inventory: Inventory(version: 1, additions: []))"#
         );
         let root = product_v1::Product::read(product.as_bytes(), Limits::default())
             .unwrap()

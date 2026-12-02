@@ -505,7 +505,8 @@ def declared_files(product):
 
 def check_declared(product=None, hosts=None):
     """Each declared shipped file of every Linux host is in exactly one `files` class (check_bundle's rule)."""
-    product = product or hcfg.product(SOURCES.with_name('product.hcfg'))
+    from product import load
+    product = product or load()
     files = declared_files(product)
     for target in hosts or record_hosts():
         sources, _ = notice_sources(target)

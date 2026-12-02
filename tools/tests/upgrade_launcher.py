@@ -11,6 +11,7 @@ import tarfile
 
 from synthetic_releases import RESOURCE, write_release
 from upgrade_read import snapshot
+from product import inventory_v1, load, minimum_roles
 
 
 def signed_launcher_law(root, target, launcher, fault, worker, versions):
@@ -75,6 +76,15 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     pointer_grant = dict(role="pointer",scope="*",public_key=base64.b64encode(pointer_key[1]).decode())
     keys.write_text(authorization(1,[grant,pointer_grant]))
     embedded.write_bytes(keys.read_bytes())
+    # Certificate role in the v1 product that shipped the package-based host.
+    bundled_packages = [f"core-packages/{name}-1.hpkg" for name in
+                        ("certs", "acme", "dns_cloudflare", "dns_route53")]
+    def bundled_files(archive):
+        for name in bundled_packages:
+            archive.addfile(tarfile.TarInfo(name))
+    def bundled_role(inventory):
+        roles = inventory["roles"]
+        roles["certificates"] = sorted([*roles["certificates"], *bundled_packages])
     for version in (A, B, C):
         solo = root / version
         def native(archive):
@@ -87,7 +97,28 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
             member = tarfile.TarInfo("late-project/hirsel.hcfg")
             member.mode, member.size = 0o644, len(manifest)
             archive.addfile(member, io.BytesIO(manifest))
-        sums = write_release(solo, version, (target,), extra=native if version == A else None)
+        changes = {}
+        if version == A:
+            changes["extra"] = native
+        if version == C:
+            # A different v1 release can ship a different LLVM soname and extra role members.
+            host = load()["hosts"][target]
+            llvm = "lib/libLLVM.so.99" if "linux_floor" in host else "lib/libLLVM.99.dylib"
+            def extended_inventory(inventory):
+                assembly = inventory["roles"]["assembly"]
+                assembly.remove(host["llvm_library"])
+                inventory["roles"]["assembly"] = sorted([*assembly, llvm])
+                inventory["roles"]["platform"] = sorted([*inventory["roles"]["platform"], RESOURCE])
+                inventory["roles"]["fleet"].remove("libexec/hirsel/fleet_redeem")
+                bundled_role(inventory)
+            def library(archive):
+                data = b"Synthetic LLVM for a different release"
+                member = tarfile.TarInfo(llvm)
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+                bundled_files(archive)
+            changes.update(omit=[host["llvm_library"], "libexec/hirsel/fleet_redeem"], edit_inventory=extended_inventory, extra=library)
+        sums = write_release(solo, version, (target,), **changes)
         tag = f"v{version}"
         archive = next(solo.glob("*.tar.gz"))
         host = dict(name=archive.name, size=archive.stat().st_size, host=target, targets=[target],
@@ -120,11 +151,30 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     def install(home, *args, code=0, base=qualification, **env):
         return command([*base,"--as-worker","install","--prefix",home,"--no-modify-path",*args],code=code,**env)
     install(prefix,"--version",A)
+    def missing_memberships():
+        for number, (role, path) in enumerate(
+            (role, path) for role, entries in minimum_roles(inventory_v1()).items() for path in entries
+            if role != "serving-pack"
+        ):
+            def remove(inventory, role=role, path=path):
+                inventory["roles"][role].remove(path)
+            yield f"9.1.{number}", dict(edit_inventory=remove), f"incomplete {role} host inventory at {path}"
+
+        for number, path in enumerate(bundled_packages):
+            def remove_package(inventory, path=path):
+                bundled_role(inventory)
+                inventory["roles"]["certificates"].remove(path)
+            yield f"9.2.{number}", dict(extra=bundled_files, edit_inventory=remove_package), "incomplete bundled certificate packages"
+
     for version, changes, reason in (
         ("9.0.0", dict(omit=("libexec/hirsel/pack_host",)), "incomplete serving-pack host payload"),
         ("9.0.1", dict(edit_inventory=lambda inventory: inventory["roles"]["serving-pack"].append("hirsel")),
          "serving pack host overlaps another role"),
         ("9.0.2", dict(omit=("hirsel-host.json",)), "release is missing hirsel-host.json"),
+        ("9.0.3", dict(edit_inventory=lambda inventory: inventory.update(version=255)), "unsupported host inventory"),
+        ("9.0.4", dict(extra=lambda archive: archive.addfile(tarfile.TarInfo("core-packages/certs-1.hpkg"))),
+         "incomplete bundled certificate packages"),
+        *missing_memberships(),
     ):
         sums = write_release(assets, version, (target,), **changes)
         name = f"hirsel-v{version}-{target}.tar.gz"

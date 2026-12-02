@@ -11,28 +11,12 @@ product_v1.Product(
             runner: "ubuntu-24.04",
             llvm_library: "lib/libLLVM.so.23.1",
             llvm_engine_dir: Some("engine"),
-            linux_floor: Some(LinuxFloor(
-                glibc: "2.28",
-                interpreter: "/lib64/ld-linux-x86-64.so.2",
-                shared_libraries: [
-                    "libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6",
-                    "libpthread.so.0", "librt.so.1", "libstdc++.so.6", "libz.so.1",
-                ],
-            )),
         )),
         ("aarch64-unknown-linux-gnu", Host(
             platform: "Linux-aarch64",
             runner: "ubuntu-24.04-arm",
             llvm_library: "lib/libLLVM.so.23.1",
             llvm_engine_dir: Some("engine"),
-            linux_floor: Some(LinuxFloor(
-                glibc: "2.28",
-                interpreter: "/lib/ld-linux-aarch64.so.1",
-                shared_libraries: [
-                    "libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6",
-                    "libpthread.so.0", "librt.so.1", "libstdc++.so.6", "libz.so.1",
-                ],
-            )),
         )),
         ("aarch64-apple-darwin", Host(platform: "Darwin-arm64", runner: "macos-26", llvm_library: "lib/libLLVM.23.1.dylib")),
     ],
@@ -70,22 +54,9 @@ product_v1.Product(
         )),
     ],
     sockets: Sockets(launcher: "launcher.sock", operator: "operator.sock"),
-    host_payload: [
-        ("platform", ["hirsel", "core-packages/platform-1.hpkg", "libexec/hirsel/pin_reader"]),
-        ("ingress", ["hirsel", "core-packages/runner-1.hpkg"]),
-        ("serving-pack", ["libexec/hirsel/pack_host"]),
-        ("certificates", ["libexec/hirsel/certs_host"]),
-        ("fleet", [
-            "libexec/hirsel/fleet_control", "libexec/hirsel/fleet_ask", "libexec/hirsel/fleet_redeem", "libexec/hirsel/fleet_link",
-            "core-packages/fleet_kernel-1.hpkg",
-        ]),
-        ("storage", [
-            "core-packages/store-1.hpkg", "core-packages/runner-1.hpkg",
-            "libexec/hirsel/store_tool", "libexec/hirsel/store_desk", "libexec/hirsel/store_retain",
-            "libexec/hirsel/archive_tool", "libexec/hirsel/bucket_tool",
-        ]),
-        ("assembly", ["hirsel", "bin/ld.lld", "bin/llvm-ar", "hirsel-core-toolchain.json"]),
-    ],
+    host_inventory: Inventory(version: 1, additions: [
+        Fleet(Executable("libexec/hirsel/fleet_redeem")),
+    ]),
     helpers: [
         ("platform_main", Helper(
             entry: "platform_main/main",

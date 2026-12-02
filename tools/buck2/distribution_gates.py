@@ -355,12 +355,12 @@ def distribution_gates(out, call, Raw, reads, slots):
                             args=["sh"],
                             files_env={"HIRSEL_CONFIG_EXPORTER":"//:hirsel-config-export-bin-hirsel-config-export"},
                             data=["//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
-                                  "//tools/toolchain-dist:product.hcfg", "tools/native-toolchain/apple-targets.json"]))
+                                  "//tools/toolchain-dist:product.hcfg", "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg", "tools/native-toolchain/apple-targets.json"]))
     out.append("\n" + call("hirsel_script_test", name="test-host-dist-inventory", script="tools/tests/host_dist_inventory.py",
                             needs_llvm=False,
                             data=["//tools/toolchain-dist:product.py",
-                                  "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg",
-                                  "//tools/toolchain-dist:release_record.py"],
+                                  "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg", "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg",
+                                  "//tools/toolchain-dist:release_record.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
                             files_env={"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}))
     out.append("\n" + call("hirsel_script_test", name="gate-distribution-notices", script="tools/tests/distribution_notices.py",
                             args=["--present", *adapted_citations_present(reads)],
@@ -371,7 +371,7 @@ def distribution_gates(out, call, Raw, reads, slots):
                                   "//tools/buck2:apple_records.py", "//tools/buck2:generated.py",
                                   "tools/native-toolchain/apple-targets.json",
                                   "//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
-                                  "//tools/toolchain-dist:product.hcfg",
+                                  "//tools/toolchain-dist:product.hcfg", "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg",
                                   *(path.name for path in reads.glob(reads.root, "NOTICES*.md")), "Cargo.lock",
                                   "//tools/buck2:bootstrap_rust_toolchain.py", "//tools/buck2:bootstrap_store.py",
                                   *("tools/tests/fixtures/glibc-gate/" + name for name in ("strong-glibc239", "weak-dynsym", "weak-symtab")),

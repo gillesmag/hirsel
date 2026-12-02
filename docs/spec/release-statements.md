@@ -87,6 +87,11 @@ different release.
 
 The archive digest also authenticates `hirsel-host.json`. Its version 1 inventory names the
 host triple, the Linux shared-library floor or null, and sorted file paths by role.
+The version selects the minimum role memberships, their file kinds and the host ABI.
+A v1 inventory may add regular files to roles other than serving pack. Its assembly
+may name a different version of the host LLVM library and its own registered host resources.
+A standalone certificate host needs no certificate packages. A v1 archive that carries
+any of the bundled certificate packages lists the full set under the certificates role.
 The roles cover the platform and catalog, ingress, the serving pack host, certificates, Fleet,
 storage, and assembly. Assembly includes the compiler, linker and archive tools, the host
 link recipe and its kit, the registered host runtime archives and the Exec helper. The serving

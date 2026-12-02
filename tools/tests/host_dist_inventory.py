@@ -13,22 +13,39 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-di
 
 
 class HostProduct(unittest.TestCase):
-    def test_signed_host_payload_declares_every_role(self):
+    def test_synthetic_archives_conform_to_the_release_signer(self):
+        from fixtures.synthetic_releases import write_release
         from product import load
+        from release_record import targets
 
-        declaration = load()
-        self.assertTrue('host_payload' in declaration, 'the product has no host payload declaration')
-        roles = declaration['host_payload']
-        self.assertEqual(set(roles), {
-            'platform', 'ingress', 'serving-pack', 'certificates', 'fleet', 'storage', 'assembly',
-        })
-        self.assertEqual(roles['serving-pack'], ['libexec/hirsel/pack_host'])
-        self.assertEqual(roles['certificates'], ['libexec/hirsel/certs_host'])
-        self.assertIn('hirsel', roles['assembly'])
-        self.assertIn('bin/ld.lld', roles['assembly'])
-        for target in ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'):
-            with self.subTest(target=target):
-                self.assertEqual(declaration['hosts'][target]['linux_floor']['glibc'], '2.28')
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            write_release(directory, "1.0.0")
+            for target in load()["hosts"]:
+                with self.subTest(target=target):
+                    asset = directory / f"hirsel-v1.0.0-{target}.tar.gz"
+                    self.assertEqual(targets(asset, "v1.0.0", "0" * 40, target), [target])
+                    with tarfile.open(asset) as archive:
+                        manifest = json.load(archive.extractfile("hirsel-host.json"))
+                    roles = manifest["roles"]
+                    self.assertEqual(set(roles), {"platform", "ingress", "serving-pack", "certificates",
+                                                  "fleet", "storage", "assembly"})
+                    self.assertEqual(roles["serving-pack"], ["libexec/hirsel/pack_host"])
+                    self.assertEqual(roles["certificates"], ["libexec/hirsel/certs_host"])
+                    required = {
+                        "assembly": ["hirsel", "bin/ld.lld"],
+                        "platform": ["libexec/hirsel/pin_reader"],
+
+                        "fleet": ["libexec/hirsel/fleet_ask", "libexec/hirsel/fleet_redeem", "core-packages/fleet_kernel-1.hpkg"],
+                        "storage": ["libexec/hirsel/" + name for name in
+                                    ("store_tool", "store_desk", "store_retain", "archive_tool", "bucket_tool")],
+                    }
+                    for role, paths in required.items():
+                        self.assertFalse(set(paths) - set(roles[role]), (target, role, paths))
+                    if target.endswith("-linux-gnu"):
+                        self.assertEqual(manifest["linux_floor"]["glibc"], "2.28")
+                    else:
+                        self.assertIsNone(manifest["linux_floor"])
 
     def test_release_record_refuses_incomplete_host_payload(self):
         from product import HOST_INVENTORY, host_inventory, load, runtime_flavour, runtime_slots
@@ -59,7 +76,7 @@ class HostProduct(unittest.TestCase):
                 release = Path(work) / 'asset.tar.gz'
                 build = dict(version='1.0.0', commit='a' * 40, patch_sha256=hashlib.sha256(b'').hexdigest())
 
-                def write(excluded=(), inventory=manifest):
+                def write(excluded=(), inventory=manifest, alias=None):
                     documents = {'hirsel-core-toolchain.json': registration, 'hirsel-build.json': build,
                                  link: link_record, HOST_INVENTORY: inventory}
                     with tarfile.open(release, 'w:gz') as archive:
@@ -67,13 +84,19 @@ class HostProduct(unittest.TestCase):
                             if path in excluded:
                                 continue
                             data = json.dumps(documents[path]).encode() if path in documents else path.encode()
+                            if alias and path == alias[0]:
+                                data = alias[1].encode()
                             entry = tarfile.TarInfo(path)
                             entry.mode, entry.size = mode, len(data)
                             archive.addfile(entry, io.BytesIO(data))
 
                 write()
                 self.assertEqual(targets(release, 'v1.0.0', 'a' * 40, target), [target])
-                for path in (pack, kit_file, 'libexec/hirsel/fleet_link', 'libexec/hirsel/certs_host'):
+                for alias in [('bin/ld.lld', 'hirsel'), (helper, pack)]:
+                    write(alias=alias)
+                    with self.assertRaisesRegex(ValueError, 'overlapping host assembly'):
+                        targets(release, 'v1.0.0', 'a' * 40, target)
+                for path in (pack, kit_file, 'libexec/hirsel/fleet_link', 'libexec/hirsel/fleet_redeem', 'libexec/hirsel/certs_host'):
                     write(excluded=(path,))
                     with self.assertRaisesRegex(ValueError, 'missing'):
                         targets(release, 'v1.0.0', 'a' * 40, target)

@@ -40,8 +40,43 @@ def compiler_bolted(target):
     return target != 'aarch64-unknown-linux-gnu'
 
 
+def inventory_v1():
+    return hcfg.read(hcfg.ROOT / 'crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg',
+                     'product_v1.HostInventoryV1')
+
+
+def minimum_roles(contract):
+    roles = dict(contract['payload'])
+    pack = roles.pop('serving_pack')
+    if pack['case'] != 'Executable':
+        raise ValueError('serving-pack requires an executable')
+    roles['serving-pack'] = [pack]
+    return {role: {entry['fields'][0]: entry['case'] for entry in entries}
+            for role, entries in roles.items()}
+
+
 def load():
-    return hcfg.product(PRODUCT)
+    product = hcfg.product(PRODUCT)
+    inventory = product['host_inventory']
+    if inventory['version'] != 1:
+        raise ValueError('unsupported host inventory')
+    contract = inventory_v1()
+    hosts = dict(contract['hosts'])
+    for target, host in product['hosts'].items():
+        os = hosts[target]
+        if os['case'] == 'Linux':
+            host['linux_floor'], = os['fields']
+    product['certificate_packages'] = contract['certificate_packages']
+    roles = minimum_roles(contract)
+    for addition in inventory['additions']:
+        role = addition['case'].lower()
+        entry, = addition['fields']
+        path, = entry['fields']
+        if path in roles[role]:
+            raise ValueError(f'{role}: duplicate host payload entry {path}')
+        roles[role][path] = entry['case']
+    product['host_payload'] = roles
+    return product
 
 
 def projected():
@@ -56,12 +91,15 @@ def llvm_engine(host):
 def host_inventory(product, target, files, registration, recipe):
     """Resolve the target's declared roles against regular archive members and modes."""
     host = product['hosts'][target]
+    llvm_pattern = r'lib/libLLVM\.so\.(\d+(?:\.\d+)*)' if 'linux_floor' in host else r'lib/libLLVM\.(\d+(?:\.\d+)*)\.dylib'
+    if not re.fullmatch(llvm_pattern, host['llvm_library'], re.ASCII):
+        raise ValueError(f'{target}: invalid LLVM library path')
     roles = {role: set(paths) for role, paths in product['host_payload'].items()}
+    # A v1 archive can carry the bundled certificates stack or the standalone host.
+    packages = set(product['certificate_packages'])
+    if packages.intersection(files):
+        roles['certificates'].update(packages)
     pack, = roles['serving-pack']
-    if pack != 'libexec/hirsel/pack_host' or any(
-        pack in paths for role, paths in roles.items() if role != 'serving-pack'
-    ):
-        raise ValueError('serving-pack must name only its dedicated executable')
     rows = [row for row in registration['runtimes'] if row['target'] == target]
     runtimes = {(row['observation'], row['record'], row['embedded']): row['path'] for row in rows}
     expected = {runtime_flavour(row) for row in runtime_slots(product, target).values()}
@@ -73,16 +111,25 @@ def host_inventory(product, target, files, registration, recipe):
     required = {path for path in operands if path.startswith('link/kit/')}
     if recipe['target'] != target or not required or not required <= kit:
         raise ValueError(f'{target}: host link kit is missing registered operands')
-    roles['assembly'].update({link, registration['exec_helpers'][target], host['llvm_library'],
+    helper = registration['exec_helpers'][target]
+    roles['assembly'].update({link, helper, host['llvm_library'],
                               *runtimes.values(), *kit})
+    if any(
+        pack in paths for role, paths in roles.items() if role != 'serving-pack'
+    ):
+        raise ValueError('serving-pack must name only its dedicated executable')
     for role, paths in roles.items():
         for path in paths:
+            if any(part in ("", ".", "..") for part in path.split("/")):
+                raise ValueError(f"{role}: invalid host path {path}")
             if path not in files:
                 raise ValueError(f'{role}: host payload is missing {path}')
-            if (path == 'hirsel' or path.startswith(('bin/', 'libexec/hirsel/'))
-                    or path.endswith('/hirsel-exec-helper')) and not files[path] & 0o100:
+            declared = product['host_payload'][role].get(path)
+            executable = declared == 'Executable' or path == helper or (
+                declared is None and (path.startswith(('bin/', 'libexec/hirsel/')) or path.endswith('/hirsel-exec-helper')))
+            if executable and not files[path] & 0o100:
                 raise ValueError(f'{role}: {path} is not executable')
-    return dict(version=1, target=target, linux_floor=host.get('linux_floor'),
+    return dict(version=product['host_inventory']['version'], target=target, linux_floor=host.get('linux_floor'),
                 roles={role: sorted(paths) for role, paths in roles.items()})
 
 

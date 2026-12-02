@@ -10,10 +10,13 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import sys
 import tarfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from product import host_inventory, load, runtime_flavour, runtime_slots
+
 VERSIONS = ("1.0.0", "1.1.0-rc.10")
-TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin")
 RESOURCE = "core-packages/synthetic.txt"
 
 COMPILER = """#!/usr/bin/env python3
@@ -76,39 +79,25 @@ def _link(archive, path, target):
     archive.addfile(link)
 
 
-def fixture_host(target):
-    loader = {"x86_64-unknown-linux-gnu": "/lib64/ld-linux-x86-64.so.2",
-              "aarch64-unknown-linux-gnu": "/lib/ld-linux-aarch64.so.1"}.get(target)
-    floor = dict(glibc="2.28", interpreter=loader, shared_libraries=[
-        "libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6",
-        "libpthread.so.0", "librt.so.1", "libstdc++.so.6", "libz.so.1",
-    ]) if loader else None
-    runtime = f"runtime/{target}/fixture/libhirsel_core_rt.a"
+def fixture_host(product, target):
     helper = f"runtime/{target}/fixture/hirsel-exec-helper"
     link = f"link/{target}.json"
     kit = f"link/kit/{target}/fixture"
-    llvm = "lib/libLLVM.so.23.1" if loader else "lib/libLLVM.23.1.dylib"
-    files = {"bin/llvm-ar": 0o755, "libexec/hirsel/pack_host": 0o755,
-             runtime: 0o644, helper: 0o755, link: 0o644, kit: 0o644}
-    roles = dict(assembly=sorted(["hirsel", "bin/ld.lld", "bin/llvm-ar", "hirsel-core-toolchain.json",
-                                  runtime, helper, link, kit, llvm]),
-                 certificates=["libexec/hirsel/certs_host"],
-                 fleet=["libexec/hirsel/fleet_control", "libexec/hirsel/fleet_link"],
-                 ingress=["core-packages/runner-1.hpkg", "hirsel"],
-                 platform=["core-packages/platform-1.hpkg", "hirsel"],
-                 storage=["core-packages/runner-1.hpkg", "core-packages/store-1.hpkg"],
-                 **{"serving-pack": ["libexec/hirsel/pack_host"]})
-    for role, paths in roles.items():
-        if role != "assembly":
-            files.update({path: 0o755 if path.startswith("libexec/") else 0o644
-                          for path in paths if path != "hirsel"})
-    inventory = dict(version=1, target=target, linux_floor=floor, roles=roles)
-    registration = dict(runtimes=[dict(path=runtime, target=target)],
-                        exec_helpers={target: helper}, links={target: link})
-    return inventory, registration, files
+    recipe = dict(target=target, args=[kit], system={}, native_foreign=None)
+    rows = []
+    for slot, config in runtime_slots(product, target).items():
+        observation, record, embedded = runtime_flavour(config)
+        rows.append(dict(target=target, path=f"runtime/{target}/fixture/{slot}.a",
+                         observation=observation, record=record, embedded=embedded))
+    registration = dict(runtimes=rows, exec_helpers={target: helper}, links={target: link})
+    files = {path: 0o755 if kind == "Executable" else 0o644
+             for role in product["host_payload"].values() for path, kind in role.items()}
+    files.update({row["path"]: 0o644 for row in rows})
+    files.update({helper: 0o755, link: 0o644, kit: 0o644, product["hosts"][target]["llvm_library"]: 0o644})
+    return host_inventory(product, target, files, registration, recipe), registration, files, recipe
 
 
-def write_release(directory, version, targets=TARGETS, *, reported_version=None,
+def write_release(directory, version, targets=None, *, reported_version=None,
                   reported_target=None, smoke_failure=False, omit=(), extra=None, inventory_members=0,
                   edit_inventory=None):
     """Write the host archives and sums for one tag to an asset directory.
@@ -117,7 +106,8 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
     """
     directory.mkdir(parents=True, exist_ok=True)
     rows = []
-    for target in targets:
+    product = load()
+    for target in (product["hosts"] if targets is None else targets):
         compiler = COMPILER.format(version=reported_version or version,
                                    target=reported_target or target,
                                    smoke_failure=smoke_failure, resource=RESOURCE).encode()
@@ -131,15 +121,19 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
             member("hirsel", compiler, 0o755)
             member(RESOURCE, f"SYNTHETIC Hirsel {version} for {target}\n".encode())
             member("SYNTHETIC-RELEASE-FIXTURE", b"Test data only.\n")
-            build = dict(synthetic=True, version=version, commit="0" * 40,
+            build = dict(synthetic=True, version=version, commit="0" * 40, patch_sha256=hashlib.sha256(b"").hexdigest(),
                          hirsel_sha256=hashlib.sha256(compiler).hexdigest())
             member("hirsel-build.json", json.dumps(build).encode())
-            inventory, registered, host_files = fixture_host(target)
+            inventory, registered, host_files, recipe = fixture_host(product, target)
             if edit_inventory is not None:
                 edit_inventory(inventory)
             member("hirsel-host.json", json.dumps(inventory).encode())
             for path, mode in host_files.items():
-                member(path, f"Synthetic fixture for {path}\n".encode(), mode)
+                if path in ("hirsel", "hirsel-core-toolchain.json"):
+                    continue
+                data = (json.dumps(recipe).encode() if path == registered["links"][target]
+                        else f"Synthetic fixture for {path}\n".encode())
+                member(path, data, mode)
             registration = dict(version=9, prepared={}, synthetic=True, source_targets=[],
                                 products={name: f"products/{name}" for name in ("core", "std")},
                                 **registered)
@@ -147,11 +141,10 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
             for name in ("core", "std"):
                 member(f"products/{name}/SYNTHETIC", b"Test product.\n")
             # The original installer checks these bundle paths before laying out v0.
-            for name in ("bin/ld.lld", "compute/bin/clang", "compute/bin/wasm-ld"):
+            for name in ("compute/bin/clang", "compute/bin/wasm-ld"):
                 member(name, b"#!/bin/sh\nexit 0\n", 0o755)
             member("link/kit/SYNTHETIC", b"SYNTHETIC old-installer fixture\n", 0o664)
-            for name in ("compute/compute-rt.a", "lib/libLLVM.so.23.1", "lib/libLLVM.23.1.dylib"):
-                member(name, b"SYNTHETIC old-installer fixture\n")
+            member("compute/compute-rt.a", b"SYNTHETIC old-installer fixture\n")
             member("lib/libLLVM.so.23", b"SYNTHETIC LLVM\n")
             _link(archive, "lib/libLLVM.so", "libLLVM.so.23")
             if target == "aarch64-apple-darwin":

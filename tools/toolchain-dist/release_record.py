@@ -59,7 +59,7 @@ def targets(archive, tag, commit, host):
     docs = {}
     link = f"link/{host}.json"
     product = load()
-    executables = {"hirsel", "bin/ld.lld", *product["host_payload"]["serving-pack"]}
+    pack, = product["host_payload"]["serving-pack"]
     identities = {}
     with tarfile.open(archive, "r|gz") as bundle:
         for entry in bundle:
@@ -67,12 +67,15 @@ def targets(archive, tag, commit, host):
             if entry.isfile():
                 check(name not in files, f"duplicate archive member {name}")
                 files[name] = entry.mode
-                if name in executables:
-                    with bundle.extractfile(entry) as stream:
-                        identities[name] = hashlib.file_digest(stream, "sha256").digest()
                 if name in ("hirsel-core-toolchain.json", "hirsel-build.json", HOST_INVENTORY, link):
                     check(entry.size <= 4 << 20, f"oversized {name}")
-                    docs[name] = decode(bundle.extractfile(entry).read())
+                    body = bundle.extractfile(entry).read()
+                    docs[name] = decode(body)
+                    if entry.mode & 0o100:
+                        identities[name] = hashlib.sha256(body).digest()
+                elif entry.mode & 0o100:
+                    with bundle.extractfile(entry) as stream:
+                        identities[name] = hashlib.file_digest(stream, "sha256").digest()
     build = docs["hirsel-build.json"]
     check(build["commit"] == commit and build["patch_sha256"] == hashlib.sha256(b"").hexdigest(),
           "archive was built from a different source")
@@ -82,8 +85,10 @@ def targets(archive, tag, commit, host):
     check(docs["hirsel-core-toolchain.json"]["links"][host] == link, "invalid registered link path")
     check(docs[HOST_INVENTORY] == host_inventory(product, host, files, docs["hirsel-core-toolchain.json"], docs[link]),
           "archive differs from its declared host inventory")
-    check(len(set(identities.values())) == len(executables),
-          "serving pack host, compiler and linker must be distinct binaries")
+    assembly = docs[HOST_INVENTORY]["roles"]["assembly"]
+    check(identities["hirsel"] != identities["bin/ld.lld"]
+          and all(identities[pack] != identities[path] for path in assembly if path in identities),
+          "invalid or overlapping host assembly payload")
     return sorted({row["target"] for row in runtimes})
 
 

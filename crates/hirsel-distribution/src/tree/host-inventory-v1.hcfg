@@ -1,0 +1,64 @@
+// The v1 minimum is shared by release producers and installers across releases.
+product_v1.HostInventoryV1(
+    hosts: [
+        ("x86_64-unknown-linux-gnu", Linux(LinuxFloor(
+            glibc: "2.28",
+            interpreter: "/lib64/ld-linux-x86-64.so.2",
+            shared_libraries: [
+                "libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6",
+                "libpthread.so.0", "librt.so.1", "libstdc++.so.6", "libz.so.1",
+            ],
+        ))),
+        ("aarch64-unknown-linux-gnu", Linux(LinuxFloor(
+            glibc: "2.28",
+            interpreter: "/lib/ld-linux-aarch64.so.1",
+            shared_libraries: [
+                "libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6",
+                "libpthread.so.0", "librt.so.1", "libstdc++.so.6", "libz.so.1",
+            ],
+        ))),
+        ("aarch64-apple-darwin", Darwin),
+    ],
+    certificate_packages: [
+        "core-packages/certs-1.hpkg",
+        "core-packages/acme-1.hpkg",
+        "core-packages/dns_cloudflare-1.hpkg",
+        "core-packages/dns_route53-1.hpkg",
+    ],
+    payload: HostPayload(
+        platform: [
+            Executable("hirsel"),
+            Data("core-packages/platform-1.hpkg"),
+            Executable("libexec/hirsel/pin_reader"),
+        ],
+        ingress: [
+            Executable("hirsel"),
+            Data("core-packages/runner-1.hpkg"),
+        ],
+        serving_pack: Executable("libexec/hirsel/pack_host"),
+        certificates: [
+            Executable("libexec/hirsel/certs_host"),
+        ],
+        fleet: [
+            Executable("libexec/hirsel/fleet_control"),
+            Executable("libexec/hirsel/fleet_ask"),
+            Executable("libexec/hirsel/fleet_link"),
+            Data("core-packages/fleet_kernel-1.hpkg"),
+        ],
+        storage: [
+            Data("core-packages/store-1.hpkg"),
+            Data("core-packages/runner-1.hpkg"),
+            Executable("libexec/hirsel/store_tool"),
+            Executable("libexec/hirsel/store_desk"),
+            Executable("libexec/hirsel/store_retain"),
+            Executable("libexec/hirsel/archive_tool"),
+            Executable("libexec/hirsel/bucket_tool"),
+        ],
+        assembly: [
+            Executable("hirsel"),
+            Executable("bin/ld.lld"),
+            Executable("bin/llvm-ar"),
+            Data("hirsel-core-toolchain.json"),
+        ],
+    ),
+)

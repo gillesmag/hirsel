@@ -8,7 +8,8 @@ def python_gates(out, call, Raw, reads, root):
     perf_feed = ["tools/perf-board", "tools/perf_board/catalog.py", "tools/perf_board/store.py", "tools/perf_board/wire.py",
                  "tools/perf_board/projection.py", "tools/perf_board/reader.py", "tools/perf_board/freshness.py",
                  "tools/perf_board/retention.py", "bench/awfy/receipt_identity.py"]
-    product = ["//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg"]
+    inventory = "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg"
+    product = ["//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg", inventory]
     sync_test_sources = ["//tools/buck2:" + file for file in (
         "sync.py", "prepare.py", "cargo_units.py", "rust_environment.py", "generated.py",
         "action_sizes_from_log.py", "test_sizes_from_usage.py", "supply_chain.py", "bootstrap_store.py",
@@ -202,8 +203,8 @@ def python_gates(out, call, Raw, reads, root):
                            files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-cli-bin-hirsel"}))
     out.append("\n" + call("hirsel_script_test", name="test-upgrade-apply", script="tools/tests/upgrade_apply.py",
                            host=True, needs_llvm=False,
-                           data=["tools/tests/upgrade_read.py", "tools/tests/upgrade_launcher.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
-                           files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
+                           data=product + ["tools/tests/upgrade_read.py", "tools/tests/upgrade_launcher.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
+                           files_env={**exporter, "HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
                                       "HIRSEL_UPGRADE_TEST_WORKER": "//:hirsel-distribution-bin-hirsel-install",
                                       "HIRSEL_UPGRADE_TEST_LAUNCHER": "//:hirsel-distribution-bin-hirsel-launcher",
                                       "HIRSEL_UPGRADE_TEST_FAULT_WORKER": "//:hirsel-distribution-example-fault-worker"}))

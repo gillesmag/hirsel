@@ -21,7 +21,7 @@ pub const MODULES: &[(&str, &[&str], bool)] = &[
         true,
     ),
     ("exec_v1", &["Policy"], false),
-    ("product_v1", &["Product"], true),
+    ("product_v1", &["Product", "HostInventoryV1"], true),
     ("toolchain_v1", &["Packages"], false),
     ("workloads_v1", &["Config"], true),
 ];
