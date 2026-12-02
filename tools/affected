@@ -25,7 +25,8 @@ PACKAGE_LIST = 'core/programs/toolchain-packages.hcfg'
 PACKAGE_GATE = '//:toolchain-packages'
 PACK_INPUTS = {
     PACKAGE_LIST, 'tools/toolchain-dist/toolchain_programs.py', 'tools/toolchain-dist/BUCK',
-    'tools/buck2/compiler_source.py', 'tools/buck2/defs.bzl', 'tools/buck2/distribution_gates.py',
+    'tools/buck2/compiler_source.py', 'tools/buck2/defs.bzl', 'tools/buck2/runtime_archives.bzl',
+    'tools/buck2/rust_rules.bzl', 'tools/buck2/toolchain_dist.bzl', 'tools/buck2/distribution_gates.py',
     'crates/hirsel-host-tools/src/host/linux/install.rs', 'crates/hirsel-cli/src/request.rs',
     'crates/hirsel-cli/src/request/packages.rs', 'crates/hirsel-core-driver/src/std_release.rs',
 }

@@ -180,10 +180,15 @@ def selected(args, name):
 
 def ignored_buck_runners(root, rules):
     runners = defaultdict(list)
-    defs = root / 'tools/buck2/defs.bzl'
-    if not defs.is_file():
+    buck2 = root / 'tools/buck2'
+    if not buck2.is_dir():
         return runners
-    macros = {node.name: node for node in ast.parse(defs.read_text()).body if isinstance(node, ast.FunctionDef)}
+    macros = {
+        node.name: node
+        for path in sorted(buck2.glob('*.bzl'))
+        for node in ast.parse(path.read_text()).body
+        if isinstance(node, ast.FunctionDef)
+    }
     for rule, attrs in rules:
         if rule == 'hirsel_core_driver_native_test' and passes_ignored(macros[rule]):
             args = [literal(attrs, 'case_filter', 'native::tests::'), '--ignored']

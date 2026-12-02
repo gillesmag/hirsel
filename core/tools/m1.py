@@ -27,11 +27,9 @@ DARWIN_REALTIME = frozenset({
 })
 # Packages collected for the Mac-day corpus, including the foreign link refusals.
 DARWIN_HARVEST = (
-    'dtls', 'ffi_laws',
-    'jwtbind', 'mcp', 'media_bits', 'media_container', 'media_record', 'platform',
-    'rtp', 'rtp_jitter', 'runner', 'search', 'sframe',
-    'srtp', 'store', 'stun_ice', 'toml', 'turn', 'tz', 'vector',
-    'webrtc_sfu', 'xml', 'yaml',
+    'dtls', 'ffi_laws', 'jwtbind', 'media_bits', 'media_container', 'media_record',
+    'platform', 'rtp', 'rtp_jitter', 'runner', 'sframe', 'srtp', 'store',
+    'stun_ice', 'turn', 'webrtc_sfu',
 )
 
 
@@ -433,7 +431,7 @@ def darwin_links(compiler, runtime, engines, root, store, packages, cc=None, deb
         directory = (external if package in DARWIN_REALTIME else root / 'core/programs') / package
         try:
             tests = hcfg.package(directory, compiler=compiler).get('tests', {})
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
             rows.extend(dict(program=package, engine=engine, definition=None, linked=False,
                              stopped=str(error)) for engine in engines)
             continue

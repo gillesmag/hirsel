@@ -49,11 +49,6 @@
     "raise_revision": 7,
     "reason": "run-https-ingress-4218: the CONNECT over TLS lease law shares the server harness helpers"
   },
-  "core/tools/runner_tests.py": {
-    "lines": 1328,
-    "raise_revision": 2,
-    "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
-  },
   "core/twins/json/matched_float.rs": {
     "lines": 1263
   },
@@ -364,9 +359,5 @@
   },
   "crates/hirsel-rt-kernel/src/units_check.rs": {
     "lines": 1257
-  },
-  "tools/buck2/defs.bzl": {
-    "lines": 1725,
-    "reason": "spring-clean-p2a-5223: ratchet existing defs.bzl until V-R3 splits it"
   }
 }

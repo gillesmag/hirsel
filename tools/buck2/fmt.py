@@ -359,8 +359,10 @@ def run(argv):
             return status
     if changed_paths('crates/hirsel-core-ids/src/native_import.rs', 'crates/hirsel-core-rt/src/pack_rows.rs',
                      'crates/hirsel-pack/src', 'crates/hirsel-pack/Cargo.toml', 'crates/hirsel-mod/src/rows.rs',
-                     'tools/buck2/core_gates.py', 'tools/buck2/defs.bzl', 'tools/buck2/profile.bzl',
-                     'tools/buck2/sync.py', 'tools/buck2/distribution_gates.py', 'tools/toolchain-dist/product.hcfg'):
+                     'tools/buck2/core_gates.py', 'tools/buck2/defs.bzl', 'tools/buck2/runtime_archives.bzl',
+                     'tools/buck2/rust_rules.bzl', 'tools/buck2/toolchain_dist.bzl', 'tools/buck2/profile.bzl',
+                     'tools/buck2/sync.py', 'tools/buck2/starlark_emit.py', 'tools/buck2/distribution_gates.py',
+                     'tools/toolchain-dist/product.hcfg'):
         status = subprocess.run([str(BUCK2), 'build', '--target-platforms', '//tools/buck2:release',
                                  '--materializations', 'none', '//:native-host-release-archives'], cwd=ROOT).returncode
         if status:

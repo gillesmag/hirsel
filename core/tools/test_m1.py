@@ -9,7 +9,19 @@ import sys
 import tempfile
 import unittest
 
-from m1 import compare_case, census_table, gap_sites, gap_table, inputs_for, run, table
+from m1 import (
+    DARWIN_HARVEST,
+    DARWIN_REALTIME,
+    ROOT,
+    census_table,
+    compare_case,
+    darwin_links,
+    gap_sites,
+    gap_table,
+    inputs_for,
+    run,
+    table,
+)
 
 
 class Milestone(unittest.TestCase):
@@ -63,7 +75,7 @@ print(json.dumps({'result':{'accepted':True, 'native':{'executable':str(output)}
                    self.root, self.root / 'store')
 
     def test_darwin_reports_links_and_keeps_going_after_a_failed_package(self):
-        for package in ('ffi_laws', 'toml'):
+        for package in ('ffi_laws', 'jwtbind'):
             directory = self.root / 'core/programs' / package
             directory.mkdir(parents=True)
             (directory / 'hirsel.hcfg').write_text('pkg_v1.Package(name: "local/sample", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [], '
@@ -84,7 +96,7 @@ assert args[0] == 'test'
 assert '--link-only' in args
 assert args[args.index('--target')+1] == 'aarch64-apple-darwin'
 package = pathlib.Path(args[1]).name
-linked = package == 'toml'
+linked = package == 'jwtbind'
 print(json.dumps({'linked': linked, 'tests': [
     {'definition': f'hirsel.ai/{package}@1/tests/law', 'linked': linked,
      'stopped': None if linked else 'undefined symbol _fixture'}
@@ -95,17 +107,69 @@ raise SystemExit(not linked)
         result = subprocess.run(
             [sys.executable, str(Path(__file__).with_name('m1.py')), '--compiler', str(self.compiler),
              '--runtime', str(self.root / 'runtime.a'), '--root', str(self.root),
-             '--target', 'aarch64-apple-darwin', '--only', 'ffi_laws', 'toml',
+             '--target', 'aarch64-apple-darwin', '--only', 'ffi_laws', 'jwtbind',
              '--report', str(artifact)], capture_output=True, text=True,
             env=dict(os.environ, HIRSEL_CONFIG_EXPORTER=str(self.root / 'unavailable-exporter')))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(
             [(row['program'], row['engine'], row['linked']) for row in json.loads(artifact.read_text())],
             [('ffi_laws', 'cranelift', False), ('ffi_laws', 'llvm', False),
-             ('toml', 'cranelift', True), ('toml', 'llvm', True)],
+             ('jwtbind', 'cranelift', True), ('jwtbind', 'llvm', True)],
         )
         self.assertIn('hirsel.ai/ffi_laws@1/tests/law: undefined symbol _fixture', result.stdout)
-        self.assertIn('| toml | llvm | 1/1 |', result.stdout)
+        self.assertIn('| jwtbind | llvm | 1/1 |', result.stdout)
+
+    def test_darwin_harvest_packages_exist_in_core_or_realtime_cohort(self):
+        realtime_manifest = (ROOT / 'core/programs/realtime_cohort/hirsel.hcfg').read_text()
+        self.assertTrue(DARWIN_REALTIME <= set(DARWIN_HARVEST))
+        for package in DARWIN_HARVEST:
+            with self.subTest(package=package):
+                if package in DARWIN_REALTIME:
+                    self.assertIn(f'"{package}"', realtime_manifest)
+                else:
+                    self.assertTrue((ROOT / 'core/programs' / package / 'hirsel.hcfg').is_file(),
+                                    f'DARWIN_HARVEST lists missing core package {package}')
+
+    def test_darwin_links_reports_called_process_error_without_aborting(self):
+        good = self.root / 'core/programs/jwtbind'
+        good.mkdir(parents=True)
+        (good / 'hirsel.hcfg').write_text('pkg_v1.Package(name: "local/jwtbind", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [], dependencies: [])\n')
+        self.compiler.write_text('''#!/usr/bin/env python3
+import json, pathlib, sys
+args = sys.argv[1:]
+if args[:2] == ['config', 'export']:
+    manifest = pathlib.Path(args[2])
+    if not manifest.is_file():
+        print('hirsel: No such file or directory (os error 2)', file=sys.stderr)
+        raise SystemExit(2)
+    print(json.dumps({'version': 1, 'root': 'pkg_v1.Package', 'value': {
+        'sources': [], 'dependencies': [], 'program': {'case': 'None'},
+        'tests': {'case': 'Some', 'fields': [{'sources': [], 'grants': []}]},
+    }}))
+    raise SystemExit(0)
+package = pathlib.Path(args[1]).name
+print(json.dumps({'linked': True, 'tests': [
+    {'definition': f'hirsel.ai/{package}@1/tests/law', 'linked': True, 'stopped': None}
+]}))
+''')
+        previous = os.environ.get('HIRSEL_CONFIG_EXPORTER')
+        os.environ['HIRSEL_CONFIG_EXPORTER'] = str(self.root / 'unavailable-exporter')
+        try:
+            rows = darwin_links(self.compiler, self.root / 'runtime.a', ['cranelift', 'llvm'],
+                                self.root, self.root / 'store', ['departed', 'jwtbind'])
+        finally:
+            if previous is None:
+                os.environ.pop('HIRSEL_CONFIG_EXPORTER', None)
+            else:
+                os.environ['HIRSEL_CONFIG_EXPORTER'] = previous
+        self.assertEqual(
+            [(row['program'], row['engine'], row['linked']) for row in rows],
+            [('departed', 'cranelift', False), ('departed', 'llvm', False),
+             ('jwtbind', 'cranelift', True), ('jwtbind', 'llvm', True)],
+        )
+        for row in rows[:2]:
+            self.assertIsNone(row['definition'])
+            self.assertIn('exit status 2', row['stopped'])
 
     def test_debug_lines_choice_reaches_the_build_request(self):
         original = self.compiler.read_text()

@@ -2,8 +2,10 @@
 
 import tomllib
 
+from starlark_emit import Raw, call
 
-def python_gates(out, call, Raw, reads, root):
+
+def python_gates(out, reads, root):
     exporter = {"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}
     perf_feed = ["tools/perf-board", "tools/perf_board/catalog.py", "tools/perf_board/store.py", "tools/perf_board/wire.py",
                  "tools/perf_board/projection.py", "tools/perf_board/reader.py", "tools/perf_board/freshness.py",
@@ -11,7 +13,7 @@ def python_gates(out, call, Raw, reads, root):
     inventory = "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg"
     product = ["//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg", inventory]
     sync_test_sources = ["//tools/buck2:" + file for file in (
-        "sync.py", "prepare.py", "cargo_units.py", "rust_environment.py", "generated.py",
+        "sync.py", "starlark_emit.py", "prepare.py", "cargo_units.py", "rust_environment.py", "generated.py",
         "action_sizes_from_log.py", "test_sizes_from_usage.py", "supply_chain.py", "bootstrap_store.py",
         "bootstrap_llvm.py", "runner_gates.py", "test_inputs.py", "core_gates.py", "distribution_gates.py",
         "python_gates.py", "apple_records.py", "build_script_inputs.py", "compiler_source.py",

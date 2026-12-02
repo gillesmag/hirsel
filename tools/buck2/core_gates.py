@@ -127,7 +127,7 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
         driver_companion="foreign_archive::macho::tests::macho_foreign_archives_check_the_mach_o_rows_and_imports",
         data=archive_data, harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
     out.append("\n" + call("hirsel_script_test", name="test-core-m1-runner", script="core/tools/test_m1.py",
-                            data=["core/tools/m1.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/case_progress.py"]))
+                            data=Raw('glob(["core/programs/*/hirsel.hcfg"]) + ["core/tools/m1.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/case_progress.py"]')))
     # host: the installed-prefix case runs a program that opens a Dir, which needs the host's openat2.
     out.append("\n" + call("hirsel_script_test", name="core-library-modes", script="core/tools/gate_library_modes.py", host=True,
                             args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-library-modes/hirsel"],
