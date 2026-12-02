@@ -224,7 +224,9 @@ group's claim like a start:
 
 The host that owns a stream service drives this: the in-process host drains the service's
 asks at its idle poll and carries out those of its own groups that have no child
-(RUNNER-SPEC §14.9 "The stream janitor"). A fleet host's launcher owns no stream service.
+(RUNNER-SPEC §14.9 "The stream janitor"). On a Fleet host the
+[journal helper](#the-seats-journal-slot) owns the service and takes the row's attempt
+from the catalog host.
 
 The janitor records nothing on the row. When it wins `(e + 1, h_j)`, the head's `ORIGIN`
 names class `Continue` and `a`, so the group's next start, refused over `(e, h)`, adopts
@@ -1103,6 +1105,74 @@ credential per Place from the operator's identity service); coordinates or crede
 the group's own configuration (ambient to the group, and the host could not move it);
 credentials carried by a Fleet order (FLT-9: Fleet never carries a secret).
 
+### The seat's journal slot
+
+A Fleet host with a Bucket seat and `host.journal = Streamed(plan)` runs one journal
+helper for the host. The catalog host starts it through the launcher with the enrolled
+bucket coordinates and the host's stream plan. The launcher grants it the bucket
+credentials and endpoint access, clock and randomness. The helper owns the
+`store.JournalService` for that plan's host stream ID and deployment-wide stream root.
+The stream root must be disjoint from the Place prefixes (STORE-SPEC §12.11.1).
+`Standalone` seats use the ordinary Bucket journal and receive no slot.
+
+For each streamed serving launch, the catalog host names the child's identity
+(group, incarnation, generation and role) and the Place's exact enrolled prefix.
+The helper takes one ordinary `store.journal_slot` for that launch. The child receives
+one [journal slot right](launch.md#journal-slot-right) on its seat. Repeating a start of
+the same live child consumes no second slot. A failed transfer or launch returns the
+unused slot. A helper admission refusal, including `Full(Slots(c))` or `Full(Pins(c))`,
+refuses the streamed start before the child opens the Store.
+
+`runner.operate` consumes the right when it opens the seat's backing with
+`store.streamed`. The open presents the seat's move envelope, including the empty
+envelope at genesis. The serving child owns the Place head. The helper batches its
+frames with those of the other Places on this host. The child's attachment binds the
+StoreId and epoch to this slot at its assigned prefix. Its reports and the helper's
+answers apply only to that attachment. Only Store's batch and register decisions can
+acknowledge a commit (STORE-SPEC §12.11.4).
+
+**After the child ends.** A force-end, or the end of a child after lease lapse, closes
+its connection and frees the ordinary slot. A batch that the Place head still names
+remains pinned. The helper drains `journal_janitor_asks` at the stream's idle poll
+and presents the ask's prefix, StoreId and observed head pair to the catalog host on
+their private control connection. A lease timer alone cannot authorize an open.
+The host resolves the exact prefix against its enrolled coordinates and assignment.
+It admits cleanup only after confirming that the group has no live or starting child
+and that `platform.janitor_attempt` returns the row's attempt for that pair. It
+serializes the janitor open with starts of that group until the helper finishes or
+ends. The host's answer on that connection names the group, the ask and the
+attempt. A child slot has no operation to request cleanup. After a catalog restart
+the host reconciles the launcher's child inventory and any outstanding helper
+operation before admitting either. Other groups can still start.
+
+The helper calls `store.janitor_close` on its **reserved** slot with the Place's Bucket
+authority, the same opening settings as its serving launch, and the admitted attempt.
+The open charges the host's Place budget. Store rechecks the cause, expects the ask's
+StoreId and claims with `Continue(expect = observed pair, attempt = row attempt)`.
+A cause already gone gives `JanitorCleaned` with zero writes. A moved head gives
+`Superseded` with zero writes, and another Store at the prefix gives `Foreign`.
+On a win, close settles the Place and the service releases the pin under §12.11.8.
+The janitor writes no catalog claim. On the next serving start the host adopts the
+winning head under FLT-2, then relaunches. An ineligible ask can recur while its
+cause lasts.
+
+If the helper dies, its connections close. Outstanding tickets follow Store's
+undecided-outcome rules. The catalog host restarts the helper on the same stream ID
+and root. Store elects a new incarnation and rebuilds pins from the durable index and
+batches before advancing collection (§12.11.7–8). A new launch needs a fresh slot.
+
+A journal per child would lose cross-Place batching. Putting it under the Place prefix
+also violates Store's disjoint-root rule. A bucket claim fences a head write but
+cannot attest that a shared batch is safe to retire. Placing the service in the Rust
+launcher would give the launcher Store's batching, recovery and collection duties.
+
+**Fleet law.** With room for one ordinary pin and the reserved janitor pin, start a
+seated child through the launcher, record its `PlaceOpened`, and acknowledge a write.
+Force-end the child before close. Observe its batch still pinned and another ordinary
+admission refused for pins.
+Let the helper carry out the ask. Observe the pin clear, a new ordinary admission
+succeed, and the restarted group serve the acknowledged value after own-claim recovery.
+
 ### Removing a Place
 
 A Place's Store belongs to the Fleet. A host erases a Place's prefix only under a claim
@@ -1210,9 +1280,9 @@ Three points reach below Fleet, and each slice that depends on one names it.
 
 1. **Seat rights reach the runner, not the entry.** Taking a `Secret`, a `Cred` and a
    `Net` from the launch inside `runner.operate` is a way to receive authority that a
-   program's entry signature does not show, open to package `runner` alone. The
-   alternative that needs nothing new is the rejected one above: entry grants, with the
-   Fleet's whole bucket in the group's hands.
+   program's entry signature does not show, open to package `runner` alone. A streamed
+   seat also imports one launch-scoped journal slot into that Runner's backing. The
+   launcher transfers its descriptors and Store implements the slot protocol.
 2. **A head claim without an open.** The eraser writes an `ORIGIN` frame without opening
    the Store. Package `store` exposes that step by itself for the eraser, with the proof
    obligation that it is the step an open under `Permit` takes.

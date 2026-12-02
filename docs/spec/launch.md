@@ -3845,6 +3845,49 @@ operator's settings decide. A secret right can.
 *Reversible:* the descriptor is private to a host's launcher and its children and changes
 with one release of the platform host image.
 
+<a id="journal-slot-right"></a>
+
+**Journal slot right.** A streamed [Fleet seat](fleet.md#the-seats-journal-slot)
+carries two connected Unix stream descriptors as one right. The first carries the
+attachment and frame chunks. The second carries head, settle, fence and detach reports
+independently of a full frame queue, and carries the helper's grants, acknowledgements,
+polls, settle requests and terminal outcomes back to the child. The helper owns the
+ordinary slot's data, doorbell and report clients and rings the local doorbell. The
+wire carries Store records and frame bytes. Process-local clients stay in the helper.
+
+The launcher creates fresh unnamed socket pairs. Using the receiver- and
+transfer-number checks of "Ingress rights", it passes the helper ends on a private
+descriptor-transfer channel with the catalog-authorized child identity and Place
+prefix. The helper binds both to the same ordinary slot and answers admission before
+the launcher delivers the child ends. The helper supplies the stream ID, coordinates,
+root and Store slot limits for Runner to validate against the seat before open.
+The launcher closes its copies after transfer and participates in no
+slot traffic. An incomplete or refused transfer closes both pairs.
+
+A dedicated child inherits the pair in its seat. The seat record designates the two
+descriptor numbers. Before guest code, the runtime verifies the launcher parent, the
+streamed serving mode and two distinct, connected, unnamed Unix stream sockets,
+rejects collisions with other launch descriptors and takes both close-on-exec. For a
+packed child the pair travels with that child's authenticated start and belongs to
+that Execution alone. Runner takes it once from the sealed startup record. Only a
+streamed serving seat accepts this right. A missing, extra or malformed descriptor
+refuses the start. The secret-rights pipe still encodes only secret records. Neither
+the group's entry nor `runner.secret_rights()` can take a slot.
+
+The helper fixes the slot number and prefix from admission and refuses attachment to a
+different prefix or a second binding. Both ends bound record lengths before allocation
+and apply Store's chunk, queue and acknowledgement rules (§12.11.12 of STORE-SPEC).
+Transfer buffers are bounded per admitted slot and charged at admission. A stalled
+child can block only its own frames. Loss of either stream ends that slot. Socket
+writes and EOF never acknowledge a Store ticket or release a durable pin.
+
+The transport adapts Goose's separation of framed process traffic from its worker
+queue. PostgreSQL's single-reader, single-writer shared-memory queue would require
+shared mappings and process wakeups for each direction. The launcher's existing Unix
+descriptor transfer supplies both isolation and peer-death notification.
+[Goose LSP transport](https://github.com/aardappel/goose/blob/96bc6e2d0efaa1dd87ec1b645d9f6a799590c242/src/lsp_rpc.h)
+and [PostgreSQL `shm_mq`](https://github.com/postgres/postgres/blob/9ebc9a458c38465cd9609814cfc9ca3a2f46fef5/src/backend/storage/ipc/shm_mq.c).
+
 **The edge KEK.** The launcher reads each source that `host.edge.kek` lists at every
 start of the ingress and of the `certs@1` host, and passes the generations as secret
 rights of set 1. A running process takes no new generation.
