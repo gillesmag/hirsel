@@ -198,6 +198,15 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             "the host is reconciling with the launcher"),
         DeskAsk(name, incarnation, pin, read) => desk_ask(mut h, conn, name, incarnation, pin, read,
             mut out),
+        TapeCaptureAsk(_, _, 0u64) => refuse(mut h, conn, InvalidClass,
+            "tape capture requires a positive duration"),
+        TapeCaptureAsk(name, incarnation, _) => {
+            match selected_group(h, name, incarnation) {
+                Ok(_) => refuse(mut h, conn, CaptureUnsupportedClass,
+                    "the Runner selects recording at serving start and cannot capture for a duration"),
+                Error(e) => refuse(mut h, conn, class_of(e), refused_text(e)),
+            }
+        },
     }
     notify(mut h)
     notify_upgrades(mut h, mut out)

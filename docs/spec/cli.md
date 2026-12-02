@@ -1119,6 +1119,7 @@ rehearsal printed in its `rollback:` line.
 
 | Command | Result |
 |---|---|
+| `hirsel tape capture GROUP --for DURATION [--context NAME] [--json]` | Sends a duration and group selection to the pinned operator session. The current Runner returns `capture unsupported` because it chooses recording at serving start. |
 | `hirsel tape export TAPE --out FILE [--state DIR]` | Creates a [sealed tape](../recording.md#credentials). |
 | `hirsel tape inspect TAPE --include-credentials --out FILE` | Writes credential-bearing frame details to a private file. |
 | `hirsel tape replay FILE [--candidate DIR\|IMAGE] [--entry NAME] [--json]` | Returns the [desk replay verdict](../recording.md#desk-replay). A run left idle before an undeliverable frame ends `Different` with kind `Idle` at that frame ([replay verdicts](../recording.md#replay-verdicts)). |

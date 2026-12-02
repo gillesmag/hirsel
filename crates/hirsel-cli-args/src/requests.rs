@@ -396,6 +396,13 @@ pub enum TapeOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TapeCaptureOption {
+    CaptureFor(String),
+    Context(String),
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewOption {
     Lib,
     Place,

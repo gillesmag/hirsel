@@ -190,6 +190,9 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ReadContract::Rehearsal => ("store", "local", "migration preview completed", false),
             ReadContract::Execute => ("local_or_host_pin", "local", "guest or replay ended", false),
             ReadContract::TapeExport => ("file", "local", "private export written", false),
+            ReadContract::TapeCapture => {
+                ("host", "operator_uid", "recording request answered", false)
+            }
             ReadContract::Inspect => ("file", "local", "saved plan read", false),
             ReadContract::Operation => ("host", "operator_uid", "catalog row read", true),
             ReadContract::Check => ("workspace", "local", "package checked", false),
@@ -209,6 +212,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::NodeEnroll
             | ReadContract::PackageEdit => "submit",
             ReadContract::PreviewChange
+            | ReadContract::TapeCapture
             | ReadContract::TapeExport
             | ReadContract::DevStream
             | ReadContract::Execute

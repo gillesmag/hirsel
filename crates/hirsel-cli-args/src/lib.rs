@@ -409,8 +409,10 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "debug bundle", "debug bundle [package-dir] --out FILE [--entry DEFINITION] [--target TRIPLE]", "Write the debug bundle of an entry: its CoreIR, debug map and source.";
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, DebugOut, Entry, Target, Libraries, Store, HELP;
-    "tape", "tape <export|inspect|replay>", "Export or replay recordings.";
+    "tape", "tape <capture|export|inspect|replay>", "Request, export or replay recordings.";
         Simple(NoOption), Namespace: HELP;
+    "tape capture", "tape capture GROUP --for DURATION [--context NAME] [--json]", "Ask the selected host to record a group for the given duration.";
+        [TapeCapture] TapeCapture(TapeCaptureOption), One: HELP, CaptureFor as Once, Context as Once, Json as Once;
     "tape export", "tape export TAPE --out FILE [--state DIR] [--json]", "Seal a recording with the key in HIRSEL_TAPE_KEY_FILE.";
         [TapeExport] Tape(TapeOption), One: TapeOut, HostState, Json, HELP;
     "tape inspect", "tape inspect TAPE --include-credentials --out FILE [--json]", "Write credential-bearing frame details to a private file.";

@@ -92,6 +92,7 @@ flags! {
     Laws ["--laws"] => "Observe settled law verdicts in the recording build.";
     TestDebug ["--debug"] => "Run in the recording build and keep each failing determined test's tape in the test cache.";
     TapeOut ["--out"] "FILE" => "Create this private export file exclusively.";
+    CaptureFor ["--for"] "DURATION" => "Request recording for a positive duration in ms, s, m or h.";
     DebugOut ["--out"] "FILE" => "Write the debug bundle to this file.";
     After ["--after"] "POSITION" => "Resume after the reported position.";
     Ready ["--ready"] => "Require fresh positive serving evidence.";

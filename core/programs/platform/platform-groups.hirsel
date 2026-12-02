@@ -24,17 +24,35 @@ pub type RestoredLaunch: codec + send {
     accepted: bool
 }
 
-pub fn add_restored_group(mut h: Host, spec: NewGroup, restored: store.Restored,
-    description: runner.Describe) -> Result[List[launcher.Request], Refused] waits {
+pub fn add_restored_bucket_group(mut h: Host, spec: NewGroup, mut backing: std.object.Client,
+    op_ms: u64, restored: store.Restored, description: runner.Describe) -> Result[List[
+    launcher.Request], Refused] waits {
+    if spec.name == CERTS_GROUP {
+        return Error(Denied("certs@1 is the host's own group"))
+    }
     let selected = restored.point
+    if selected.activation == 0 {
+        return Error(Denied("Bucket child has no restored release"))
+    }
     let child = restored.child
     let intent = restored_launch(spec.assembly, spec.activation, selected.activation,
         selected.binding, description)?
-    let added = add_group_turn(mut h, spec, Some((child, take intent)), None, (), fn(
-        mut tx: store.Tx, unused: ()) -> Result[(), store.Error] {
-        Ok(())
-    })
+    let claim = st(store.verify_restored_bucket(mut backing, restored, op_ms))?
+    let tables: Tables = clone(h.t)
+    let added = add_group_turn(mut h, spec, Some((child, take intent)), Some(claim), (take tables,
+        selected.token.parent), check_bucket_predecessor)
     turned_result(mut h, take added)
+}
+
+fn check_bucket_predecessor(mut tx: store.Tx, input: (Tables, store.StoreId)) -> Result[(),
+    store.Error] {
+    let mut groups = store.range(tx, input.0 .groups, Unbounded, Unbounded)?
+    while let Some((_, group)) = store.next_in(tx, mut groups)? {
+        if group.store_id == Some((input.1 .hi, input.1 .lo)) {
+            return Error(Conflict("the restored Bucket's parent still has a Catalog owner"))
+        }
+    }
+    Ok(())
 }
 
 // Adds a group: `Clean(None)` at gen 0 under a new incarnation (§14.1 "A new group"),

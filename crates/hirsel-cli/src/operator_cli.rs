@@ -37,6 +37,7 @@ pub(crate) mod store_desk;
 pub(crate) mod store_process;
 pub(crate) mod store_served;
 mod submit;
+pub(crate) mod tape_capture;
 pub(crate) use decision::decide;
 pub(crate) use submit::deploy;
 mod conversation;
@@ -231,6 +232,7 @@ fn class_name(class: Class) -> &'static str {
         Class::UnknownRequest => "unknown request",
         Class::UnknownGroup => "unknown group",
         Class::UnknownActivation => "unknown activation",
+        Class::CaptureUnsupported => "capture unsupported",
         Class::Conflict => "conflict",
         Class::Busy => "busy",
         Class::Full => "full",

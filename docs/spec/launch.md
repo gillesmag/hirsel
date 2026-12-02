@@ -1537,6 +1537,13 @@ store. Grants are approved per group at each deploy.
   `Exec` grant and a recording build for source submitted by an untrusted author
   (FFI-1, EXEC-1).
 
+The Platform library's `add_restored_bucket_group` verifies a standalone Bucket successor with its
+caller's scoped object client. Enrollment refuses while the parent StoreId has a registered Catalog
+owner, including a group whose retirement is pending. The Catalog records the fresh StoreId,
+retained release binding, genesis claim pair and claim attempt before issuing the first Start.
+Route selection waits for a matching `PlaceOpened`, including the successor claim and its attempt.
+The caller supplies the launcher's Bucket backing.
+
 ### The platform host
 
 The **platform host** is a Hirsel program. It is itself a place with its own store, and it
@@ -1730,6 +1737,7 @@ answered `Error(Protocol)` and closes only that exchange.
 | 12 ObserveGroup(name), 13 Plan(D) | Return the observed precondition or the operation’s current plan and digest. |
 | 22 Snapshot(group) | Take the catalog snapshot of the group's store at its Ready serving place's head (STORE-SPEC §1.2 "The catalog snapshot"). It holds the group's backup slot: a deploy or backup in flight is `Error(Busy)`, and a cold group is `Error(Conflict)` naming its store directory. |
 | 24 Desk(group, incarnation, pin, frame) | One Store desk read frame for the group's served store ([RUNNER-SPEC §14.13](../../core/programs/runner/RUNNER-SPEC.md#1413-the-host-desk-service)). `incarnation` is optional, `pin` is 0 to pin the head or a pin an earlier answer gave, and `frame` is a `std.desk_frame` request body. It takes no slot: a deploy or backup in flight is `Error(Busy)`, a cold group `Error(Conflict)` naming its store directory, another incarnation `Error(UnknownGroup)`. |
+| 25 TapeCapture(group, incarnation, durationMs) | Checks the selected group and optional incarnation. Zero duration returns `Error(Invalid)`. The current Runner answers `Error(CaptureUnsupported)` (class 15) because a recording starts with the serving process. The request creates no pin, starts no generation and changes no recording setting. |
 
 | Host → operator | Payload and rule |
 |---|---|

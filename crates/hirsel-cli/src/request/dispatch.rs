@@ -357,6 +357,9 @@ pub(super) fn run(
             };
             conclude(Outcome::Exit(status))
         }
+        Invocation::TapeCapture(request) => {
+            conclude(Outcome::Exit(operator_cli::tape_capture::run(request)))
+        }
         Invocation::Tape(request) => {
             conclude(Outcome::Exit(operator_cli::finite::tape_export(request)))
         }

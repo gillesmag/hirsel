@@ -120,9 +120,8 @@ fn reserve_bucket_child(mut dst: std.object.Client, origin: manifest.RestoreOrig
     Ok((id, saved))
 }
 
-fn restore_bucket_published(mut dst: std.object.Client, origin: manifest.RestoreOrigin,
-    exact_retry: bool, op_ms: u64) -> Result[Option[(StoreId, manifest.RestoreOrigin)],
-    Error] waits {
+fn read_restore_bucket_head(mut dst: std.object.Client, op_ms: u64) -> Result[Option[
+    history.HistoryHead], Error] waits {
     let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let fetching = std.object.deadline_after_ms(dst, op_ms)
     match history.history_fetch_head(mut dst, mut body, fetching) {
@@ -132,13 +131,27 @@ fn restore_bucket_published(mut dst: std.object.Client, origin: manifest.Restore
     }
     let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(body))?
     failure_result_from_rep(history.history_check_namespace(capture, dst))?
-    let head = capture.head
+    Ok(Some(capture.head))
+}
+
+fn read_restore_bucket_checkpoint(mut dst: std.object.Client, head: history.HistoryHead,
+    op_ms: u64) -> Result[(history.HistoryMark, Bytes, manifest.PageManifest), Error] waits {
     let marking = std.object.deadline_after_ms(dst, op_ms)
-    let (take mark, _) = failure_result_from_rep(history.history_checkpoint(mut dst, head,
+    let (take mark, take entry) = failure_result_from_rep(history.history_checkpoint(mut dst, head,
         marking))?
     let reading = std.object.deadline_after_ms(dst, op_ms)
-    let m = failure_result_from_rep(history.history_read_manifest(mut dst, head.store, mark,
+    let take m = failure_result_from_rep(history.history_read_manifest(mut dst, head.store, mark,
         head.checkpoint.seq, reading))?
+    Ok((take mark, take entry, take m))
+}
+
+fn restore_bucket_published(mut dst: std.object.Client, origin: manifest.RestoreOrigin,
+    exact_retry: bool, op_ms: u64) -> Result[Option[(StoreId, manifest.RestoreOrigin)],
+    Error] waits {
+    let Some(head) = read_restore_bucket_head(mut dst, op_ms)? else {
+        return Ok(None)
+    }
+    let (_, _, take m) = read_restore_bucket_checkpoint(mut dst, head, op_ms)?
     let Some(saved) = m.origin else {
         return Error(Exists("head"))
     }
@@ -146,6 +159,46 @@ fn restore_bucket_published(mut dst: std.object.Client, origin: manifest.Restore
         return Error(Exists("head"))
     }
     Ok(Some((store_key_from_rep(head.store), saved)))
+}
+
+// Verify the published successor without taking a writer claim. Enrollment must use this
+// exact predecessor in its first claim CAS, which closes the race with a concurrent opener.
+pub fn verify_restored_bucket(mut dst: std.object.Client, receipt: Restored, op_ms: u64) -> Result[
+    Claim, Error] waits {
+    if std.object.bucket_config(dst).prefix == "" {
+        return Error(Missing("destination prefix"))
+    }
+    let Some(head) = read_restore_bucket_head(mut dst, op_ms)? else {
+        return Error(NotFound)
+    }
+    if head.pair.epoch != 1 || head.authority_kind != 1 || head.entry.seq != 1 ||
+        !history.history_ref_matches(head.entry, head.checkpoint) {
+        return Error(Exists("Bucket child is already claimed"))
+    }
+    if let Some(_) = head.origin {
+        return Error(Exists("Bucket child is already claimed"))
+    }
+    let point = receipt.point
+    if receipt.child != store_key_from_rep(head.store) || receipt.child == point.token.parent {
+        return Error(Foreign)
+    }
+    if head.activation != point.activation || head.binding != point.binding {
+        return Error(NotCurrent(point.activation))
+    }
+    let (take mark, take entry, take m) = read_restore_bucket_checkpoint(mut dst, head, op_ms)?
+    if !restore_same_origin(m, restore_origin_for(point, receipt.attempt)) {
+        return Error(Foreign)
+    }
+    if m.branches[0u64].version != point.main_version || m.branches[0u64].at != point.main_at {
+        return Error(NotCurrent(point.main_version))
+    }
+    let finding = std.object.deadline_after_ms(dst, op_ms)
+    let locator = failure_result_from_rep(history.history_locator(mut dst, head, mark, entry,
+        finding))?
+    let name = failure_result_from_rep(history.history_read_key("m-", mark.manifest))?
+    let _ = failure_result_from_rep(object_writer.validate_bucket_graph(mut dst, locator,
+        EachRequest(op_ms), head.store, name, take m, true, None))?
+    claim_from_pair(head.pair)
 }
 
 fn restore_emit_bucket(mut dst: std.object.Client, d: Dir, child: StoreId,

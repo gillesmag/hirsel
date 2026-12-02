@@ -4,6 +4,18 @@ fn restore_law_dir(d: Dir) -> Dir waits {
     result.unwrap(host.mkdtemp(d, mut name))
 }
 
+fn restored_rows(mut schema: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
+    let rows = store.declare_table(mut schema, "adoption.rows", std.codec.key_u64(),
+        std.codec.of_u64())?
+    store.finish(mut schema, take rows)
+}
+
+fn restored_client(sim: std.sim.bucket.Bucket, tasks: Tasks, seed: u64) -> std.object.Client waits {
+    let mut client = recovery_bucket_wire_client(sim.endpoint, sim.time, tasks, seed)
+    let _ = std.object.set_prefix(mut client, "restored/")
+    take client
+}
+
 fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
     desc: runner.Describe) -> store.Restored waits {
     let source = restore_law_dir(d)
@@ -11,6 +23,17 @@ fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.buck
     let mut opts = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     opts.settings.create = Some(true)
     let mut db = result.unwrap(store.open(tasks, source, c, rnd, opts))
+    let rows = result.unwrap(store.bind_declaration(mut db, Migrate, restored_rows))
+    for key in 0u64 .. 12u64 {
+        let wrote = result.unwrap(store.run(mut db, None, (store.copy_env(rows), key), fn(mut tx,
+            e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, e.1, e.1 * 17u64 + 3u64)
+        }))
+        let Committed(done) = wrote else {
+            fail("source write refused")
+        }
+        result.unwrap(store.durable(mut db, done.ticket))
+    }
     let binding = result.unwrap(runner.identity_digest(desc))
     let release = result.unwrap(runner.described_release(desc))
     let raw = result.unwrap(runner.encode_describe(desc))
@@ -26,8 +49,7 @@ fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.buck
     let _ = result.unwrap(store.export_copy(take job))
     store.release_export(mut db, nonce)
     result.unwrap(store.close(take db))
-    let mut bucket_client = recovery_bucket_wire_client(sim.endpoint, sim.time, tasks, 3347)
-    let _ = std.object.set_prefix(mut bucket_client, "restored/")
+    let mut bucket_client = restored_client(sim, tasks, 3347)
     let namespaces = store.RestoreNamespaces(source_place: None, host_stream: None)
     let scratch = restore_law_dir(d)
     match store.restore_to_bucket(tasks, StampedBackup(captured), mut bucket_client, "bucket",
@@ -54,10 +76,11 @@ fn saw_accept(requests: List[launcher.Request]) -> bool {
     false
 }
 
-fn restored_report(registered: store.Restored, desc: runner.Describe) -> runner.PlaceReady {
+fn restored_report(registered: store.Restored, desc: runner.Describe, claim: Option[
+    runner.PlaceClaim]) -> runner.PlaceReady {
     let read = runner.PlaceRead(store_hi: registered.child.hi, store_lo: registered.child.lo,
         binding: result.unwrap(runner.identity_digest(desc)), n_place: Some(desc.n_place),
-        prepared: list.new(), witness_present: true, claim: None)
+        prepared: list.new(), witness_present: true, claim: clone(claim))
     let mut payload: Bytes = list.new()
     let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
     result.unwrap(std.codec.encode(codec, mut payload, read))
@@ -76,12 +99,17 @@ fn restored_routed(h: Host) -> bool waits {
     false
 }
 
-fn start_restored(mut fixture: Rig, restored: store.Restored, desc: runner.Describe) waits {
-    let spec = NewGroup(name: "restored", tenant: "t", workdir: "group", author: Trusted,
+fn restore_group_spec(restored: store.Restored) -> NewGroup {
+    NewGroup(name: "restored", tenant: "t", workdir: "group", author: Trusted,
         listen: "127.0.0.1:8020", front: None, store: "restored/", memory: None, assembly: image(),
         activation: restored.point.activation, args: list.new(), record: None)
-    let added = must(add_restored_group(mut fixture.h, spec, restored, desc),
-        "restore registration")
+}
+
+fn start_restored(mut fixture: Rig, restored: store.Restored, desc: runner.Describe,
+    mut client: std.object.Client) -> store.ClaimAuth waits {
+    let spec = restore_group_spec(restored)
+    let added = must(add_restored_bucket_group(mut fixture.h, spec, mut client, 30000, restored,
+        desc), "restore registration")
     pump(mut fixture, take added)
     op_wake(mut fixture, "restored")
     let launch = view fixture.sent[list.len(fixture.sent) - 1]
@@ -91,6 +119,87 @@ fn start_restored(mut fixture: Rig, restored: store.Restored, desc: runner.Descr
     if selection.store_id != Some((restored.child.hi, restored.child.lo)) || selection.activation !=
         restored.point.activation || launch.assembly != spec.assembly {
         fail("first Start lacked the durable restore selection")
+    }
+    let c: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+    let Ok(auth) = std.codec.decode(c, selection.move_envelope) else {
+        fail("first Start lacked the checked Bucket claim")
+    }
+    {
+        let Some(pair) = view auth.expect else {
+            fail("first Start could claim a different predecessor")
+        }
+        expect(pair.epoch == 1 && list.len(pair.holder) == 16 && list.len(auth.attempt) == 16,
+            "first Start did not pin the restored genesis claim")
+    }
+    take auth
+}
+
+fn open_restored_claim(tasks: Tasks, rnd: Random, sim: std.sim.bucket.Bucket,
+    restored: store.Restored, auth: store.ClaimAuth) -> runner.PlaceClaim waits {
+    let client = restored_client(sim, tasks, 3358)
+    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let mut opts = store.writer_opening(Bucket(lanes), 2147483648u64, store.default_settings())
+    opts.expect = Some(restored.child)
+    opts.activation = Some(restored.point.activation)
+    opts.settings.create = Some(false)
+    opts.claim_auth = Some(clone(auth))
+    let Ok(take opened) = store.open_authority(tasks, store.object_authority(take client, "bucket",
+        30000), sim.time, rnd, opts) else {
+        fail("the verified predecessor did not open")
+    }
+    let mut db = take opened
+    result.unwrap(store.verify_restore_origin(db, restored))
+    let rows = result.unwrap(store.bind_declaration(mut db, Open, restored_rows))
+    let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let mut walked = result.unwrap(store.scan(read, store.snapshot(db), rows, Unbounded, Unbounded))
+    for key in 0u64 .. 12u64 {
+        expect(result.unwrap(store.next(read, mut walked)) == Some((key, key * 17u64 + 3u64)),
+            "Bucket child changed an acknowledged row")
+    }
+    expect(result.unwrap(store.next(read, mut walked)) == None,
+        "Bucket child added an unacknowledged row")
+    let pair = result.unwrap(store.claim_of(db))
+    let origin = option.unwrap(result.unwrap(store.origin_of(db)))
+    result.unwrap(store.close(take db))
+    runner.PlaceClaim(epoch: pair.epoch, holder: clone(pair.holder), attempt: clone(origin.attempt))
+}
+
+fn cannot_enroll_with_parent(mut fixture: Rig, restored: store.Restored, desc: runner.Describe,
+    mut client: std.object.Client) waits {
+    match add_restored_bucket_group(mut fixture.h, restore_group_spec(restored), mut client, 30000,
+        restored, desc) {
+        Error(Store(Conflict(_))) => (),
+        _ => fail("Catalog admitted a Bucket successor while its parent held a group"),
+    }
+    expect(!restored_routed(fixture.h), "a refused Bucket successor acquired a route")
+}
+
+fn finish_restored_parent(mut fixture: Rig, restored: store.Restored, desc: runner.Describe,
+    mut client: std.object.Client) waits {
+    add(mut fixture, "source", "t")
+    op_wake(mut fixture, "source")
+    let serving = last(fixture, "source")
+    let mut report = restored_report(restored, desc, None)
+    report.store_hi = restored.point.token.parent.hi
+    report.store_lo = restored.point.token.parent.lo
+    let replies = apply(mut fixture, Got(Placed(clone(serving), PlaceOpened(take report))))
+    pump(mut fixture, take replies)
+    let subject = must(subject_of(fixture.h, "source"), "parent subject")
+    {
+        let Some(owner) = view subject.store_id else {
+            fail("parent StoreId was never recorded")
+        }
+        expect(owner.hi == restored.point.token.parent.hi && owner.lo ==
+            restored.point.token.parent.lo, "parent StoreId disagrees with the verified capture")
+    }
+    cannot_enroll_with_parent(mut fixture, restored, desc, mut client)
+    let d = request_id(41u64)
+    send(mut fixture, 41u64, RetireAsk(clone(d), subject, KeepDisposal))
+    let _ = decide_on(mut fixture, d, launcher.no_grants(), Approve(runner.fate.none()))
+    cannot_enroll_with_parent(mut fixture, restored, desc, mut client)
+    finish(mut fixture, serving, Code(0i32), None)
+    let Some(RetiredPhase) = status_of(mut fixture, d) else {
+        fail("parent retirement did not reach its durable terminal phase")
     }
 }
 
@@ -103,10 +212,73 @@ fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Ta
     let sim = recovery_bucket_with(tasks, c, 33471, take holds)
     let desc = describe_of(image())
     let restored = restored_setup(d, c, rnd, tasks, sim, desc)
+    expect(restored.child != restored.point.token.parent, "restore kept the Directory StoreId")
+    let mut unverified: store.Restored = clone(restored)
+    unverified.attempt =[98; 16]
+    let mut rejected = rig(c, rnd, 2)
+    let mut refused_client = restored_client(sim, tasks, 3354)
+    match add_restored_bucket_group(mut rejected.h, restore_group_spec(restored),
+        mut refused_client, 30000, unverified, desc) {
+        Error(Store(Foreign)) => (),
+        _ => fail("Catalog admitted unverified Bucket provenance"),
+    }
+    let _ = take refused_client
+    unplug(mut rejected)
+    for case in 0u64 .. 4u64 {
+        let mut before = rig(c, rnd, 2)
+        let mut client = restored_client(sim, tasks, 3350 + case)
+        if case == 3 {
+            finish_restored_parent(mut before, restored, desc, mut client)
+        }
+        let mut after_retirement = restart(take before, 2)
+        let auth = start_restored(mut after_retirement, restored, desc, mut client)
+        let _ = take client
+        expect(!restored_routed(after_retirement.h), "restored group was routed before PlaceOpened")
+        let ch = last(after_retirement, "restored")
+        let mut fixture = restart(take after_retirement, 2)
+        let claim = if case == 3 {
+            Some(open_restored_claim(tasks, rnd, sim, restored, auth))
+        } else if case == 2 {
+            None
+        } else {
+            Some(runner.PlaceClaim(epoch: 2u64, holder: bytes_of(16u64, 1u8), attempt: clone(
+                auth.attempt)))
+        }
+        let mut report = restored_report(restored, desc, claim)
+        if case == 0 {
+            report.store_lo += 1
+        }
+        if case == 1 {
+            report.release = image_two()
+        }
+        let replies = apply(mut fixture, Got(Placed(clone(ch), PlaceOpened(clone(report)))))
+        expect(saw_accept(replies) == (case == 3),
+            "identity, release or claim acceptance after host restart")
+        expect(restored_routed(fixture.h) == (case == 3), "route did not follow durable acceptance")
+        if case == 3 {
+            let mut recovered_host = restart(take fixture, 2)
+            let replay = apply(mut recovered_host, Got(Placed(clone(ch), PlaceOpened(clone(
+                report)))))
+            expect(saw_accept(replay), "host lost durable acceptance of repeated PlaceOpened")
+            unplug(mut recovered_host)
+        }
+    }
+    let mut duplicate = rig(c, rnd, 2)
+    let mut client = restored_client(sim, tasks, 3355)
+    match add_restored_bucket_group(mut duplicate.h, restore_group_spec(restored), mut client,
+        30000, restored, desc) {
+        Error(Store(Exists(_))) => (),
+        _ => fail("Catalog admitted an already-claimed Bucket child"),
+    }
+    let _ = take client
+    unplug(mut duplicate)
     let events = std.sim.bucket.finish(take sim)
     let mut applied_genesis = false
     let mut readback = false
     for req in events.requests {
+        if req.key == "restored/restore-reservation" && req.method == "DELETE" {
+            break
+        }
         if req.key == "restored/head" && req.method == "PUT" && req.applied {
             applied_genesis = true
         }
@@ -115,29 +287,5 @@ fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Ta
         }
     }
     expect(readback, "genesis lost-reply schedule did not fire")
-    for case in 0u64 .. 3 {
-        let mut before = rig(c, rnd, 2)
-        start_restored(mut before, restored, desc)
-        expect(!restored_routed(before.h), "restored group was routed before PlaceOpened")
-        let ch = last(before, "restored")
-        let mut fixture = restart(take before, 2)
-        let mut report = restored_report(restored, desc)
-        if case == 0 {
-            report.store_lo += 1
-        }
-        if case == 1 {
-            report.release = image_two()
-        }
-        let replies = apply(mut fixture, Got(Placed(clone(ch), PlaceOpened(clone(report)))))
-        expect(saw_accept(replies) == (case == 2),
-            "identity or release acceptance after host restart")
-        expect(restored_routed(fixture.h) == (case == 2), "route did not follow durable acceptance")
-        if case == 2 {
-            let mut recovered_host = restart(take fixture, 2)
-            let replay = apply(mut recovered_host, Got(Placed(clone(ch), PlaceOpened(clone(
-                report)))))
-            expect(saw_accept(replay), "host lost durable acceptance of repeated PlaceOpened")
-        }
-    }
     Ok(())
 }

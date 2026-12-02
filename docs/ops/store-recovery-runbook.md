@@ -4,6 +4,8 @@ Quiesce new writes through the serving owner before changing production routing.
 
 If the release panicked, preserve its raw panic log, executable and detached debug data with the recovery evidence. Run [`hirsel prof symbolize PANIC-LOG IMAGE`](../building.md#symbolize-a-runtime-panic) offline against that exact executable.
 
+`hirsel tape capture GROUP --for 60s --context CONTEXT --json` returns `capture unsupported` on the current Runner. Recordings must be selected when a serving process starts. Preserve any tape from an explicitly recorded generation alongside its assembly pin.
+
 | Case | Evidence and action |
 | --- | --- |
 | R0. Writer holds LOCK or destination has EXPORT | For a served group, run `hirsel store backup --state STATE --group GROUP BACKUP`. For a stopped Directory, use `hirsel store backup DIR BACKUP`. Exit 75 means a writer holds the store. Keep a stamped backup read-only. For an interrupted restore, look up the original operation and resume its approved attempt. Leave its fence in place. |
@@ -90,7 +92,9 @@ Put the destination profile in an operator-owned file under a trusted directory.
 {"location":{"endpoint":"https://objects.example.org","region":"auto","bucket":"recovery","prefix":"children/drill/"},"level":"bucket","source_place":null,"host_stream":null}
 ```
 
-Set `HIRSEL_RESTORE_BUCKET_ACCESS_KEY_ID` and `HIRSEL_RESTORE_BUCKET_SECRET_ACCESS_KEY` for that prefix. Temporary credentials also need `HIRSEL_RESTORE_BUCKET_SESSION_TOKEN`. Use `--to @/absolute/path/to/bucket.json` with the same plan and decision commands. If the commit reply is lost, `op get` can identify the published child from the destination with its own credential. The process launcher currently admits Directory children. A streamed Bucket also requires host-owned credentials, a slot for the child, conditional ATTACH and acknowledgement of its current claim.
+Set `HIRSEL_RESTORE_BUCKET_ACCESS_KEY_ID` and `HIRSEL_RESTORE_BUCKET_SECRET_ACCESS_KEY` for that prefix. Temporary credentials also need `HIRSEL_RESTORE_BUCKET_SESSION_TOKEN`. Use `--to @/absolute/path/to/bucket.json` with the same plan and decision commands. If the commit reply is lost, `op get` can identify the published child from the destination with its own credential.
+
+A Platform embedding that supplies Bucket backing can enroll the published child with `add_restored_bucket_group`. Quiesce writes before capturing the source and verify the backup against the last acknowledged boundary. Complete retirement of any parent group in the same Catalog before enrollment. Supply a scoped client for the published prefix and the retained release description. Keep the publication receipt and leave the destination unopened by other writers before enrollment. The process launcher currently admits Directory children. A streamed Bucket also requires host-owned credentials, a slot for the child, conditional ATTACH and acknowledgement of its current claim.
 
 ## Retire the old incarnation
 

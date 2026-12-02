@@ -566,6 +566,17 @@ fn check_restored_launch(h: Host, g: GroupRow, ready: runner.PlaceReady, current
         ready.store_hi || read.store_lo != ready.store_lo {
         return Error(Denied("restored release mismatch"))
     }
+    if !intent.accepted {
+        if let Some((_, (epoch, _))) = g.store_claim {
+            let Some(claim) = view read.claim else {
+                return Error(Denied("restored Bucket open has no claim"))
+            }
+            if epoch == 18446744073709551615u64 || claim.epoch != epoch + 1u64 || claim.attempt !=
+                g.claim_attempt || list.len(claim.holder) != 16u64 {
+                return Error(Denied("restored Bucket claim mismatch"))
+            }
+        }
+    }
     Ok(!intent.accepted)
 }
 

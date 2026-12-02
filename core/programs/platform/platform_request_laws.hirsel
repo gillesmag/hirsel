@@ -56,6 +56,36 @@ fn ungated(input: operator.Input) -> operator.BeginInput {
     }
 }
 
+@test
+fn operator_capture_leaves_the_serving_generation_alone(c: Clock, rnd: Random) -> Result[(),
+    ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "g", "t")
+    op_wake(mut r, "g")
+    let serving = last(r, "g")
+    answer_opened(mut r, "g", 1u64)
+    let before = list.len(r.asked)
+    let catalog = store.identity(r.h.db)
+    // TapeCapture("g", Some(incarnation), 60000 ms), followed by an absent incarnation.
+    let mut capture: Bytes = list.new()
+    assert(std.hex.decode(mut capture,
+        b"19000000010000006701000000010000000000000060ea000000000000"))
+    let mut missing: Bytes = list.new()
+    assert(std.hex.decode(mut missing,
+        b"19000000010000006701000000020000000000000060ea000000000000"))
+    send(mut r, 100u64, PinnedAsk(catalog.hi, catalog.lo, clone(capture)))
+    send(mut r, 101u64, PinnedAsk(catalog.hi, catalog.lo, take missing))
+    send(mut r, 102u64, PinnedAsk(catalog.hi, catalog.lo ^ 1u64, take capture))
+    let refusal = option.unwrap(error_on(r, 100u64))
+    expect(class_bytes(refusal) == b"\x0f\x00\x00\x00", "expected a typed capture refusal")
+    expect(errored(r, 101u64, UnknownGroupClass), "capture did not pin the incarnation")
+    expect(errored(r, 102u64, ConflictClass), "capture reached a different catalog")
+    expect(list.len(r.asked) == before && launcher.same_child(last(r, "g"), serving),
+        "capture changed the serving generation")
+    unplug(mut r)
+    Ok(())
+}
+
 // The same private state path can acquire a new catalog while old receipts survive.
 // Check the guard at host dispatch, including a Begin that could otherwise reserve D.
 @test
