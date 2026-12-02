@@ -579,10 +579,10 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                     if frame and protocol_codec is None and typescript_override is None:
                         (work / 'package.json').write_text('{"type":"commonjs"}\n')
                         generated = output.with_name(output.stem + '-sdk') if output else work / 'sdk'
-                        probe = work / 'frame-schema.hirsel'
-                        probe.write_text(case.file.read_text())
+                        schema_source = work / 'frame-schema.hirsel'
+                        schema_source.write_text(case.file.read_text())
                         probe_inputs = work / 'frame-schema.json'
-                        probe_inputs.write_text(json.dumps(manifest(root, case, probe)))
+                        probe_inputs.write_text(json.dumps(manifest(root, case, schema_source)))
                         # The Runner's own encode_describe writes the Describe document the SDK binds.
                         described = resident.evaluate(probe_inputs, 'runner@1/tests/codec_frames/ts_frame_describe',
                                                       progress=progress)

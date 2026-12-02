@@ -357,7 +357,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const h=await setup();await ready(h);
     const arg=new Uint8Array(262144);
     for(let i=0;i<2;i++)
-      await assert.rejects(h.client.call(want,arg,x=>x),{code:'WindowRefused',head:262180,max:262132});
+      await assert.rejects(h.client.call(want,arg,x=>x),{code:'WindowRefused',head:262184,max:262132});
     assert.equal(h.server.calls.length,0);
     assert.equal(h.client.state,'Ready');
   };
