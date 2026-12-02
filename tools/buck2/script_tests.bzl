@@ -11,7 +11,7 @@ _script_binary = rule(impl = _script_binary_impl, attrs = {"script": attrs.sourc
 _TOOLS_LIB = ["//tools/lib:__init__.py", "//tools/lib:atomic.py", "//tools/lib:hashutil.py", "//tools/lib:hcfg.py"]
 HCFG_LIB = ["root//tools/lib:__init__.py", "root//tools/lib:hcfg.py"]
 
-def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_observer_bin_exes = {}, production = False, files_env = {}, host = False, native_tools = False, extra_env = {}, needs_llvm = True):
+def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_observer_bin_exes = {}, production = False, files_env = {}, host = False, native_tools = False, extra_env = {}, needs_llvm = True, labels = []):
     """A script harness with the same hermetic inputs as native Rust tests. `files_env` names
     further input files as env vars; `host` runs on the invoking host, never the pool."""
     data = data + [path for path in _TOOLS_LIB if path not in data]
@@ -33,7 +33,7 @@ def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_obser
         llvm = "root//tools/buck2/native-toolchain:llvm" if needs_llvm else None,
         llvm_libraries = "toolchains//:llvm-libraries" if needs_llvm else None,
         native_tools = native_tool_inputs() if native_tools else {},
-        labels = ["gate"],
+        labels = ["gate"] + labels,
         exec_compatible_with = [budget_constraint("host")] if host else _test_platform(name),
         pool = not (TESTS_ON_HOST or host),
         request = _request(name),

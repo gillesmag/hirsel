@@ -17,6 +17,8 @@ def main():
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--filter', action='append', default=[])
+    parser.add_argument('--cgroup', action='store_true',
+                        help='run the laws that launch a confined compiler worker')
     parser.add_argument('--node', default='node')
     parser.add_argument('--probe-native-only', action='store_true',
                         help='run only the budget and until exclusions through the evaluator')
@@ -29,14 +31,14 @@ def main():
 
     root = args.root.resolve()
     node_dist = os.environ.get('HIRSEL_SDK_NODE_DIST')
-    packed = not args.probe_native_only and (sdk_package.SELECTOR in args.filter or (node_dist and not args.filter))
-    filters = [selector for selector in args.filter if selector != sdk_package.SELECTOR]
+    packed = not args.cgroup and not args.probe_native_only and (sdk_package.SELECTOR in args.filter or (node_dist and not args.filter))
+    filters = args.filter if args.cgroup else [selector for selector in args.filter if selector != sdk_package.SELECTOR]
     if packed and (not node_dist or not args.compiler or not args.runtime):
         parser.error('the packed SDK check requires the Buck SDK toolchain, compiler and runtime')
 
     class Laws(unittest.TestCase):
         def test_every_evaluator_eligible_law(self):
-            if not args.filter or filters:
+            if args.cgroup or not args.filter or filters:
                 self.check_evaluator_laws()
             if packed:
                 tools = [Path(os.environ['HIRSEL_SDK_' + name]).resolve()
@@ -45,7 +47,7 @@ def main():
                 print(f'{sdk_package.SELECTOR}: PASS', flush=True)
 
         def check_evaluator_laws(self):
-            contracts = discover(root, filters)
+            contracts = [case for case in discover(root, filters) if case.requires_compiler_worker == args.cgroup]
             if args.probe_native_only:
                 contracts = [case for case in contracts if case.native_only and case.native_only.probe]
                 self.assertTrue(contracts, 'zero provisional native-only laws selected')

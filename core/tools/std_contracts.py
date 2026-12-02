@@ -52,6 +52,10 @@ class Contract:
     reviewed_source: str = ""
 
     @property
+    def requires_compiler_worker(self):
+        return '(compiler)' in self.call
+
+    @property
     def name(self):
         prefix = self.package + '.' if self.package != 'std' else ''
         name, _, inputs = self.call.partition('(')

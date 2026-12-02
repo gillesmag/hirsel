@@ -664,9 +664,9 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 else:
                     test_outputs = scratch / 'test-outputs'
                     command.extend(['--exact', entry, '--test-timeout', str(timeout), '--test-outputs', str(test_outputs)])
-                    if '(compiler)' not in case.call and case.reviewed_id is None:
+                    if not case.requires_compiler_worker and case.reviewed_id is None:
                         command.extend(['--dir', str(host)])
-                compiler_worker = (compiler or evaluator) if '(compiler)' in case.call else None
+                compiler_worker = (compiler or evaluator) if case.requires_compiler_worker else None
                 if evaluating:
                     law_started = time.monotonic()
                     result = resident.evaluate(inputs, entry, instructions=case.evaluator_instructions, progress=progress,
@@ -730,7 +730,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 # All engines read this manifest's checkout sources, as the
                 # resident evaluator does, including temporary @test bodies.
                 command.append('--source-core')
-                if '(compiler)' in case.call:
+                if case.requires_compiler_worker:
                     command.extend(['--grant', 'Compiler'])
                 if '(out)' in case.call or '(out, tasks)' in case.call:
                     command.extend(['--grant', 'Stdout'])

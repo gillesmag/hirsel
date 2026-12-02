@@ -255,20 +255,23 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
     emit(out, "hirsel_dev_fixture_cache", name="dev-fixture-cache", hirsel="//:hirsel-cli-bin-hirsel",
          runtime="//:core-driver-runtime-pic")
     emit_distribution_gates()
-    emit(out, "hirsel_script_test", name="core-evaluator", script="core/tools/gate_evaluator.py",
-         production=True, native_tools=True,
-         bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval",
-                   "hirsel": "//:hirsel-cli-bin-hirsel",
-                   "node": "//tools/buck2:sdk-node[bin/node]"},
-         args=["--evaluator", "buck-out/tmp/cargo-bin-exe/core-evaluator/hirsel-core-contract-eval",
-               "--compiler", "buck-out/tmp/cargo-bin-exe/core-evaluator/hirsel",
-               "--node", "buck-out/tmp/cargo-bin-exe/core-evaluator/node"],
-         files_env=REVIEWED_HTTP1 | {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-                    "HIRSEL_SDK_NODE_DIST": "//tools/buck2:sdk-node",
-                    "HIRSEL_SDK_TYPESCRIPT": "//tools/buck2:sdk-typescript",
-                    "HIRSEL_SDK_NODE_TYPES": "//tools/buck2:sdk-node-types",
-                    "HIRSEL_SDK_UNDICI_TYPES": "//tools/buck2:sdk-undici-types"},
-         data=Raw('glob(["core/core/**", "core/std/**", "core/programs/runner/tests/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "sdk/client/*.ts", "sdk/client/*.js", "sdk/client/protocol/**", "sdk/client/tests/*", "sdk/client/package.json", "sdk/client/tsconfig.json", "sdk/client/README.md", "core/tools/sdk_package.py", "core/tools/client_erasure.py", "core/tools/store_tests.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/std_native_owners.json"]) + ["crates/hirsel-sdk/src/sdk_codec.js", "core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/runner/frame-vectors.json", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg"] + ["core/tools/case_progress.py"]' + std_schema_vectors))
+    for name in ("core-evaluator", "core-evaluator-cgroup"):
+        cgroup = name == "core-evaluator-cgroup"
+        emit(out, "hirsel_script_test", name=name, host=cgroup,
+             labels=["local-execution", "requires-cgroup"] if cgroup else [], script="core/tools/gate_evaluator.py",
+             production=True, native_tools=True,
+             bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval",
+                       "hirsel": "//:hirsel-cli-bin-hirsel",
+                       "node": "//tools/buck2:sdk-node[bin/node]"},
+             args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel-core-contract-eval",
+                   "--compiler", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel",
+                   "--node", f"buck-out/tmp/cargo-bin-exe/{name}/node"] + (["--cgroup"] if cgroup else []),
+             files_env=REVIEWED_HTTP1 | {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                        "HIRSEL_SDK_NODE_DIST": "//tools/buck2:sdk-node",
+                        "HIRSEL_SDK_TYPESCRIPT": "//tools/buck2:sdk-typescript",
+                        "HIRSEL_SDK_NODE_TYPES": "//tools/buck2:sdk-node-types",
+                        "HIRSEL_SDK_UNDICI_TYPES": "//tools/buck2:sdk-undici-types"},
+             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/runner/tests/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "sdk/client/*.ts", "sdk/client/*.js", "sdk/client/protocol/**", "sdk/client/tests/*", "sdk/client/package.json", "sdk/client/tsconfig.json", "sdk/client/README.md", "core/tools/sdk_package.py", "core/tools/client_erasure.py", "core/tools/store_tests.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/std_native_owners.json"]) + ["crates/hirsel-sdk/src/sdk_codec.js", "core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/runner/frame-vectors.json", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg"] + ["core/tools/case_progress.py"]' + std_schema_vectors))
     # CONC-10 event order: the evaluator against native cranelift under the poll recorder's FIFO choice.
     emit(out, "hirsel_script_test", name="core-event-order", script="crates/hirsel-core-rt/test-event-order.py",
          native_tools=True,
