@@ -1000,19 +1000,16 @@ b0(v0: u64):
         assert!(plain.section_by_name(".debug_line").is_none());
         assert!(plain.section_by_name(".debug_info").is_none());
         // Row collection is a side product; the same code still reports sites.
-        for section in file
-            .sections()
-            .filter(|s| s.kind() == cranelift_object::object::SectionKind::Text)
-        {
-            assert_eq!(
-                section.data().unwrap(),
-                plain
-                    .section_by_name(section.name().unwrap())
-                    .unwrap()
-                    .data()
-                    .unwrap()
-            );
+        fn text_sections<'a>(
+            file: &cranelift_object::object::File<'a>,
+        ) -> Vec<(&'a str, &'a [u8])> {
+            file.sections()
+                .filter(|s| s.kind() == cranelift_object::object::SectionKind::Text)
+                .map(|s| (s.name().unwrap(), s.data().unwrap()))
+                .collect()
         }
+        // Per-function ELF sections can have identical names.
+        assert_eq!(text_sections(&file), text_sections(&plain));
         assert!(file.section_by_name(".debug_line").is_none());
         assert!(file.section_by_name(".debug_info").is_none());
         assert!(without_rows.debug.is_none());
@@ -1050,7 +1047,10 @@ b0(v0: u64):
             let name = module
                 .identity(hirsel_core_ir::InstanceId(index as u32))
                 .symbol();
-            let function = file.symbol_by_name(&name).unwrap();
+            let function = file.symbol_by_name(&format!("{name}.body")).unwrap();
+            let section = &debug.sections[sequence.range.section as usize];
+            let alias = file.symbol_by_name(&section.symbol).unwrap();
+            assert_eq!(alias.section_index(), function.section_index());
             assert_eq!(sequence.range.begin, function.address());
             assert_eq!(sequence.range.end - sequence.range.begin, function.size());
             assert!(sequence.rows.windows(2).all(|r| r[0].offset < r[1].offset));
@@ -1079,9 +1079,9 @@ b0(v0: u64):
                 })
             );
         }
-        assert!(
-            debug.sequences[1].range.begin > 0,
-            "second function rows must include its section offset"
+        assert_ne!(
+            debug.sequences[0].range.section,
+            debug.sequences[1].range.section
         );
         for (item, start) in [(0, 7), (0, 27), (1, 42)] {
             assert!(
@@ -1128,19 +1128,7 @@ b0(v0: u64):
             Some(&expected),
             "only aliases depend on supplied unit identity"
         );
-        for section in file
-            .sections()
-            .filter(|s| s.kind() == cranelift_object::object::SectionKind::Text)
-        {
-            assert_eq!(
-                section.data().unwrap(),
-                other_file
-                    .section_by_name(section.name().unwrap())
-                    .unwrap()
-                    .data()
-                    .unwrap()
-            );
-        }
+        assert_eq!(text_sections(&file), text_sections(&other_file));
     }
 }
 
