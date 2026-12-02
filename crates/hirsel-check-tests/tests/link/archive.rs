@@ -772,6 +772,8 @@ fn embedded_exec_laws() {
     let policy = work.join("exec.hcfg");
     let profile = |name: &str, image: &str, args: &str| {
         let terminal = name == "worker";
+        let image = Path::new(image).canonicalize().unwrap();
+        let image = path(&image);
         let digest = passed(Command::new("sha256sum").arg(image));
         let digest = String::from_utf8(digest).unwrap();
         format!(
