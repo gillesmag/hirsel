@@ -258,3 +258,70 @@ fn note_park(span: Option[CallSpan], name: u32, facts: CallFacts) {
         telemetry.emit(s.t, telemetry.Name(id: name), ParkRecord(span: s.id, entry: facts.entry))
     }
 }
+
+/// How a trigger attempt ended, the first byte of its `trigger.fire` record: its work
+/// committed, the business refused it or its launch was refused, its entry is gone, it waits
+/// for a retry, it was not yet due, a revision change held it, or its granted body failed.
+pub type FireTag: key = Settled | Refused | Gone | Retry | NotDue | Held | Failed
+
+// What a trigger attempt's record says beyond how it ended, read when the head picks its row:
+// the entry's registration ordinal, the row's attempt number, and how many ms after its due
+// time the head's clock read was.
+type FireFacts {
+    entry: u32,
+    attempt: u64,
+    lateness_ms: u64
+}
+
+fn fire_facts(at: Option[u64], attempt: u64, due_ms: u64, now_ms: u64) -> FireFacts noalloc {
+    let entry: u32 = match at {
+        Some(i) if i < 0xFFFFFFFF => int.narrow(i),
+        _ => 0xFFFFFFFF,
+    }
+    let lateness_ms = if now_ms > due_ms {
+        now_ms - due_ms
+    } else {
+        0
+    }
+    FireFacts(entry, attempt, lateness_ms)
+}
+
+// A trigger attempt's wide record: its FireTag, the facts and the retry delay in ms (0 when
+// it does not wait for a retry).
+type FireRecord {
+    result: u8,
+    entry: u32,
+    attempt: u64,
+    lateness_ms: u64,
+    retry_ms: u64
+}
+
+// An open `trigger.fire` span and its record's facts.
+type Fire {
+    span: Option[CallSpan],
+    facts: FireFacts
+}
+
+// Opens a trigger attempt's consumer span on a new root, and its context.
+fn open_fire(mut tel: HeadTelemetry, facts: FireFacts) -> (Fire, std.telemetry.Context) {
+    let at = trace_root(mut tel.ids)
+    (Fire(span: open_span(tel.t, at, TRIGGER_FIRE), facts), at)
+}
+
+// Closes a trigger attempt's span with its record. Refused, Gone, Retry and Failed carry the
+// failed bit.
+fn end_fire(take fire: Fire, tag: FireTag, retry_ms: u64) {
+    let Fire(span: take span, facts: facts) = take fire
+    let Some(take s) = take span else {
+        return
+    }
+    let (sink, id, name) = end_span(take s)
+    let named = match tag {
+        Settled => name,
+        NotDue => name,
+        Held => name,
+        _ => std.telemetry.failed(name),
+    }
+    telemetry.close(sink, id, named, FireRecord(result: int.narrow(telemetry.dim(tag)),
+        entry: facts.entry, attempt: facts.attempt, lateness_ms: facts.lateness_ms, retry_ms))
+}

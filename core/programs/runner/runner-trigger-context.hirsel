@@ -1,15 +1,24 @@
 // Module runner: authority for calls from a granted trigger attempt.
 pub opaque type TriggerContext: send {
     attempt: triggers.Attempt,
-    to: Sender[HeadInput]
+    to: Sender[HeadInput],
+    // The head's sink and the attempt's `trigger.fire` context.
+    t: Telemetry,
+    at: std.telemetry.Context
 }
 
 pub fn share_trigger_context(ctx: TriggerContext) -> TriggerContext {
-    TriggerContext(attempt: ctx.attempt, to: channel.sender(ctx.to))
+    TriggerContext(attempt: ctx.attempt, to: channel.sender(ctx.to), t: ctx.t, at: ctx.at)
 }
 
 pub fn trigger_attempt(ctx: TriggerContext) -> triggers.Attempt {
     ctx.attempt
+}
+
+/// The scope of a granted trigger attempt: the head's sink and the attempt's `trigger.fire`
+/// context. The body's `std.telemetry.event` and `count` calls go through it.
+pub fn trigger_scope(ctx: TriggerContext) -> std.telemetry.Scope {
+    std.telemetry.scope(ctx.t, Some(ctx.at))
 }
 
 pub fn use_trigger_tables[G: send, H: shareable + inert + send](mut r: Registry[G, H],

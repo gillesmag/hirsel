@@ -86,6 +86,8 @@ type TriggerDrive[G: send] {
     author: Caller,
     grants: Option[Sender[MintRequest[TriggerContext, G]]],
     active: Map[triggers.Id, Task[Outcome]],
+    // The `trigger.fire` span of each running granted attempt.
+    fires: Map[triggers.Id, Fire],
     deferred: Map[triggers.Id, ()],
     retries: Deque[(u64, triggers.Id)],
     retry_alarm: Option[ArmedTimer],
@@ -99,8 +101,8 @@ fn make_trigger_drive[G: send](take tables: triggers.Tables, clock: Clock, tasks
     let TriggerConfig(entries: take entries, author: take author) = take config
     let drive = TriggerDrive(tables: take tables, revision: take stamp, clock: clock, tasks: tasks,
         to: take to, entries: take entries, author: take author, grants: take grants,
-        active: map.new(), deferred: map.new(), retries: deque.new(), retry_alarm: None,
-        timer: None)
+        active: map.new(), fires: map.new(), deferred: map.new(), retries: deque.new(),
+        retry_alarm: None, timer: None)
     Ok(box.new(take drive))
 }
 
@@ -240,8 +242,9 @@ fn trigger_terminal(take outcome: Outcome) -> triggers.Terminal {
 }
 
 fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[
-    TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes]) -> Result[bool,
-    store.Error] waits {
+    TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes], facts: FireFacts) -> Result[
+    bool, store.Error] waits {
+    let (fire, _) = open_fire(mut hd.tel, facts)
     let admission = match key {
         Some(entry) if !triggers.is_alarm(p) => reserve_event_turn(mut hd, entry),
         _ => Ok(()),
@@ -259,17 +262,20 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G,
     }
     match take completed {
         TriggerPublished(ticket, take before, take tail) => {
+            end_fire(take fire, Settled, 0)
             seal_before_events(mut hd, take before)
             hd.last = Some(ticket)
             seal_event(mut hd, take tail)?;
             gate(mut hd)?
             return Ok(true)
         },
-        TriggerApplied(ticket, _) => {
+        TriggerApplied(ticket, applied) => {
+            end_fire(take fire, applied_tag(applied), 0)
             publish_trigger(mut hd, ticket)?;
             return Ok(true)
         },
         TriggerRetry => {
+            end_fire(take fire, Retry, hd.r.trigger_retry_ms)
             let retry = std.clock.deadline_after_ms(host.mono_ns(drive.clock),
                 hd.r.trigger_retry_ms)
             let id = triggers.pending_id(p)
@@ -281,6 +287,7 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G,
             return Ok(false)
         },
         TriggerNotDue => {
+            end_fire(take fire, NotDue, 0)
             arm_trigger_timer(mut drive, triggers.due_time(p))?;
             return Ok(false)
         },
@@ -292,6 +299,33 @@ type TriggerDraft =
     | TriggerApplied(store.Ticket, TriggerSettlement)
     | TriggerRetry
     | TriggerNotDue
+
+// The `trigger.fire` tag of a settlement its transaction committed.
+fn applied_tag(settled: TriggerSettlement) -> FireTag {
+    match settled {
+        WorkCommitted => Settled,
+        BusinessRefused => Refused,
+        TargetGone => Gone,
+    }
+}
+
+// The `trigger.fire` tag of a granted body's outcome.
+fn body_tag(outcome: Outcome) -> FireTag {
+    match outcome {
+        Returned(_) => Settled,
+        Refused(_) => Refused,
+        _ => Failed,
+    }
+}
+
+// The registration ordinal of a trigger's entry; None for a gone one.
+fn trigger_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], key: Option[Bytes]) ->
+    Option[u64] {
+    match key {
+        Some(wanted) => registered_ordinal(r, wanted),
+        None => None,
+    }
+}
 
 // The one transaction that runs a non-granted trigger: the head's and `run_due_triggers`'s.
 fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G,
@@ -462,7 +496,8 @@ fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables
         let Some(take p) = take next else {
             return Ok(settled)
         }
-        if store.next_call_info(hd.db).at < triggers.due_time(p) {
+        let now_ms = store.next_call_info(hd.db).at
+        if now_ms < triggers.due_time(p) {
             return Ok(settled)
         }
         map.insert(mut tried, triggers.pending_id(p), ())
@@ -474,7 +509,7 @@ fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables
             }
             ticket
         } else if triggers.is_granted(p) && !triggers.is_alarm(p) {
-            if run_due_granted(mut hd, p, inbox, published)? {
+            if run_due_granted(mut hd, p, inbox, published, now_ms)? {
                 settled += 1u64
             }
             continue
@@ -483,12 +518,26 @@ fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables
                 return Error(Missing("trigger drive"))
             }
             let key = trigger_entry_key(hd.r, p, drive.entries)?
+            let (fire, _) = open_fire(mut hd.tel, fire_facts(trigger_ordinal(hd.r, key),
+                triggers.attempts(p), triggers.due_time(p), now_ms))
             match invoke_trigger_transaction(mut hd.db, hd.r, hd.h, tables, drive.entries,
                 drive.author, p, key)? {
-                TriggerPublished(ticket, _, _) => ticket,
-                TriggerApplied(ticket, _) => ticket,
-                TriggerRetry => continue,
-                TriggerNotDue => continue,
+                TriggerPublished(ticket, _, _) => {
+                    end_fire(take fire, Settled, 0)
+                    ticket
+                },
+                TriggerApplied(ticket, applied) => {
+                    end_fire(take fire, applied_tag(applied), 0)
+                    ticket
+                },
+                TriggerRetry => {
+                    end_fire(take fire, Retry, 0)
+                    continue
+                },
+                TriggerNotDue => {
+                    end_fire(take fire, NotDue, 0)
+                    continue
+                },
             }
         }
         store.durable(mut hd.db, ticket)?
@@ -499,13 +548,18 @@ fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables
 // One due granted row through the head's start, then the head's answers to its body until
 // the body's watcher reports it done. True when the row settled.
 fn run_due_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], p: triggers.Pending,
-    inbox: Receiver[HeadInput], published: PublisherInbox) -> Result[bool, store.Error] waits {
+    inbox: Receiver[HeadInput], published: PublisherInbox, now_ms: u64) -> Result[bool,
+    store.Error] waits {
     let Some(take selected) = replace(mut hd.trigger_drive, None) else {
         return Error(Missing("trigger drive"))
     }
     let mut drive = take selected
     let started = match trigger_entry_key(hd.r, p, drive.entries) {
-        Ok(take key) => start_granted(mut hd, mut drive, p, take key),
+        Ok(take key) => {
+            let facts = fire_facts(trigger_ordinal(hd.r, key), triggers.attempts(p),
+                triggers.due_time(p), now_ms)
+            start_granted(mut hd, mut drive, p, take key, facts)
+        },
         Error(take problem) => Error(take problem),
     }
     hd.trigger_drive = Some(take drive)
@@ -591,7 +645,8 @@ fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
 }
 
 fn launch_trigger[G: send, H: shareable + inert + send](r: Registry[G, H], mut drive: Box[
-    TriggerDrive[G]], p: triggers.Pending, a: triggers.Attempt, key: Bytes) -> Result[(), Refusal] {
+    TriggerDrive[G]], p: triggers.Pending, a: triggers.Attempt, key: Bytes, t: Telemetry,
+    at: std.telemetry.Context) -> Result[(), Refusal] {
     let Some(Granted(launch)) = registered_adapter(r, key) else {
         return Error(NoEntry)
     }
@@ -601,7 +656,7 @@ fn launch_trigger[G: send, H: shareable + inert + send](r: Registry[G, H], mut d
         None => return Error(NoEntry),
     }
     map.reserve(mut drive.active, 1u64)
-    let context = TriggerContext(attempt: a, to: channel.sender(drive.to))
+    let context = TriggerContext(attempt: a, to: channel.sender(drive.to), t, at)
     let source = FromAttempt(take grant_to, take context)
     let raw: Bytes = match copy_bytes(triggers.argument(p)) {
         Ok(take payload) => take payload,
@@ -663,7 +718,8 @@ fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut
         return Ok(false)
     }
     let due = triggers.due_time(p)
-    if store.next_call_info(hd.db).at < due {
+    let now_ms = store.next_call_info(hd.db).at
+    if now_ms < due {
         arm_trigger_timer(mut drive, due)?
         return Ok(false)
     }
@@ -687,10 +743,11 @@ fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut
         return Ok(true)
     }
     let key = trigger_entry_key(hd.r, p, drive.entries)?
+    let facts = fire_facts(trigger_ordinal(hd.r, key), triggers.attempts(p), due, now_ms)
     if triggers.is_alarm(p) || !triggers.is_granted(p) {
-        return run_trigger_transaction(mut hd, mut drive, p, take key)
+        return run_trigger_transaction(mut hd, mut drive, p, take key, facts)
     }
-    match start_granted(mut hd, mut drive, p, take key)? {
+    match start_granted(mut hd, mut drive, p, take key, facts)? {
         GrantedNotDue => Ok(false),
         GrantedCut => Ok(false),
         GrantedHeld => Ok(true),
@@ -706,8 +763,9 @@ type GrantedStart = GrantedNotDue | GrantedCut | GrantedHeld | GrantedRunning | 
 // the task budget refuses, or a row whose entry is gone, settles at once (a refused
 // launch as `OutOfBytes`, like a body that failed for bytes).
 fn start_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[
-    TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes]) -> Result[GrantedStart,
-    store.Error] waits {
+    TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes], facts: FireFacts) -> Result[
+    GrantedStart, store.Error] waits {
+    let (fire, at) = open_fire(mut hd.tel, facts)
     let due = triggers.due_time(p)
     let revision: Bytes = clone(drive.revision)
     let ran = store.run(mut hd.db, None, (store.copy_env(drive.tables), store.copy_env(p),
@@ -716,6 +774,7 @@ fn start_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut d
     })
     let committed = match take ran {
         Ok(Aborted(store.Undone(value: NotDue, ..))) => {
+            end_fire(take fire, NotDue, 0)
             arm_trigger_timer(mut drive, due)?
             return Ok(GrantedNotDue)
         },
@@ -726,16 +785,23 @@ fn start_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut d
         return Ok(GrantedCut)
     }
     match committed.value {
-        Held => Ok(GrantedHeld),
+        Held => {
+            end_fire(take fire, Held, 0)
+            Ok(GrantedHeld)
+        },
         Body(a) => {
             if let Some(wanted) = key {
-                if let Error(take problem) = launch_trigger(hd.r, mut drive, p, a, wanted) {
+                if let Error(take problem) = launch_trigger(hd.r, mut drive, p, a, wanted, hd.tel.t,
+                    at) {
                     finish_trigger(mut hd, drive, a, trigger_terminal(Refused(take problem)))?
+                    end_fire(take fire, Refused, 0)
                     return Ok(GrantedSettled)
                 }
+                map.insert(mut drive.fires, triggers.run_id(a), take fire)
                 Ok(GrantedRunning)
             } else {
                 finish_trigger(mut hd, drive, a, Gone)?
+                end_fire(take fire, Gone, 0)
                 Ok(GrantedSettled)
             }
         },
@@ -760,9 +826,13 @@ fn trigger_done[G: send, H: shareable + inert + send](mut hd: Head[G, H], a: tri
     }
     let mut drive = take selected
     let watched = map.remove(mut drive.active, triggers.run_id(a))
+    let fire = map.remove(mut drive.fires, triggers.run_id(a))
     let completed = if let Some(take watcher) = take watched {
         let _ = task.join(take watcher)
         if let Some(take result) = take outcome {
+            if let Some(take open) = take fire {
+                end_fire(take open, body_tag(result), 0)
+            }
             if !closed {
                 finish_trigger(mut hd, drive, a, trigger_terminal(take result))
             } else {
