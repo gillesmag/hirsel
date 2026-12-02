@@ -140,6 +140,15 @@ evaluation or core-check-895 for checking/assembly. Do not exclude them. The
 existing evaluator-only fault marker and automatic execution on native selections
 are unchanged. Filters that match nothing fail on every backend.
 
+Declare other exclusions above the law's oracle with
+`// test-native-only: CLASS: REASON`. Use `host-capability` for a native host
+fixture, `timing` for a native timing oracle, `budget` for evaluator instruction
+exhaustion, and `until LANE` for a named evaluator gap. `// test-net: RULE`
+selects a native Net fixture and supplies a grant rule. Repeat it for each rule.
+Scheduled Linux CI runs the `budget` and `until` laws against their source
+oracles. The gate accepts the documented stop, fails with `XPASS` when the
+evaluator matches the oracle, and reports other outcomes as engine disagreements.
+
 Native adapters are PROG-4 `@test` functions returning `Result[(), ()]`. The
 original scalar helpers and `// expect: run` values remain the hand-derived
 oracles; the generated test compares the helper result and returns Error on a

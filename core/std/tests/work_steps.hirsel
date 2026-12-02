@@ -800,7 +800,7 @@ fn deep_walks_stop() -> bool {
 // bound, not a count, is the oracle: int.parse, the slowest per byte, may take at most
 // 8 times as long per step as memmove does. Parsing 4 × 1 MiB takes 262,144 steps;
 // 256 copy_within calls over 1 MiB take 65,536.
-// test-native-only: a timing ratio means nothing on the reference evaluator.
+// test-native-only: timing: a timing ratio means nothing on the reference evaluator.
 // expect: run parse_step_time_bound(clock) = true
 fn parse_step_time_bound(c: Clock) -> bool {
     let s = text(1048576, b'0')

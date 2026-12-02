@@ -183,6 +183,10 @@ fn serve_crossed_socket(take ready: Client[Client[Socket]]) waits {
     let _ = result.unwrap(host.send_pair(mut w, data, string.as_bytes(""), Never))
 }
 
+// test-native-only: until R8b: the evaluator refuses socket transfer into a receiving Unit.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
 // expect: run socket_served_by_receiving_unit(network) = true
 fn socket_served_by_receiving_unit(n: Net, clock: Clock, tasks: Tasks) -> bool waits {
     let (listening, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
@@ -216,6 +220,10 @@ fn socket_served_by_receiving_unit(n: Net, clock: Clock, tasks: Tasks) -> bool w
 }
 
 // The inbox cleans an unread socket at its seal. A peer sees EOF.
+// test-native-only: until R8b: the evaluator refuses socket transfer through the Unit inbox.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
 // expect: run inbox_seal_closes_socket(network) = true
 fn inbox_seal_closes_socket(n: Net, _clock: Clock, _tasks: Tasks) -> bool waits {
     let (listening, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
@@ -234,6 +242,10 @@ fn inbox_seal_closes_socket(n: Net, _clock: Clock, _tasks: Tasks) -> bool waits 
 
 // NET-20: one holder takes the bytes of two sockets, each in its own order,
 // and is told when there is something to take.
+// test-native-only: host-capability: exercises the native shared-receive queue.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
 // expect: run shared_receive_takes_each_socket_in_order(network) = true
 fn shared_receive_takes_each_socket_in_order(n: Net, _clock: Clock, _tasks: Tasks) -> bool waits {
     let (listening, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
@@ -541,6 +553,10 @@ fn follows_pattern(piece: Bytes, at: u64) -> bool {
 // NET-20: a lent write half reports the prefix it committed, and a blocked send is
 // owed one wake that a full note channel delays and never drops. Oracle: the peer
 // reads exactly the committed count of a position-derived pattern, in order.
+// test-native-only: host-capability: exercises the native shared-receive queue.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
 // expect: run shared_send_wake_outlives_a_full_note_channel(network) = true
 fn shared_send_wake_outlives_a_full_note_channel(n: Net, clock: Clock, _tasks: Tasks) ->
     bool waits {
@@ -681,7 +697,12 @@ fn shared_wake(mut shared: SharedReceive, noted: Receiver[u64], key: u64, c: Clo
 // once, across waits, through shared_send's prefixes and shared_commit's all-or-wait.
 // Oracle: the peer reads exactly the holder's cursor of a position-derived pattern. The
 // CA is websocket_over_tls's, drawn from the same seeded Random, so the loopback Tls rule
-// pins the same PEM (std_native.py LIVE_TLS_CASES).
+// pins the same PEM.
+// test-native-only: host-capability: requires the native TLS provider.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85
 // expect: run shared_tls_send_commits_each_byte_once(network) = true
 fn shared_tls_send_commits_each_byte_once(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let v = provide.random(6455)
@@ -777,6 +798,12 @@ fn shared_tls_send_commits_each_byte_once(n: Net, c: Clock, tasks: Tasks) -> boo
     result.unwrap(task.join(take peer)) == cursor
 }
 
+// test-native-only: host-capability: requires the native UDP socket runtime.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: UdpBind 127.0.0.0/8 1-65535
+// test-net: UdpSend 127.0.0.0/8 1-65535
 // expect: run udp_gro_first_truncates(network) = true
 fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let target = Addr(ip: V4(192, 0, 2, 7), port: 443)
@@ -869,6 +896,12 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     true
 }
 
+// test-native-only: host-capability: requires the native UDP socket runtime.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: UdpBind 127.0.0.0/8 1-65535
+// test-net: UdpSend 127.0.0.0/8 1-65535
 // expect: run udp_group_recycles_a_full_member_capture(network) = true
 fn udp_group_recycles_a_full_member_capture(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let opts = UdpOptions(slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
@@ -911,6 +944,12 @@ fn udp_room() -> u64 {
     }
 }
 
+// test-native-only: host-capability: requires the native UDP socket runtime.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: UdpBind 127.0.0.0/8 1-65535
+// test-net: UdpSend 127.0.0.0/8 1-65535
 // expect: run udp_group_retirement_is_an_input(network) = true
 fn udp_group_retirement_is_an_input(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let mut members: List[UdpSocket] = list.with_capacity(2)
@@ -934,6 +973,12 @@ fn udp_helper_bind(take n: Net) -> UdpSocket waits {
     take socket
 }
 
+// test-native-only: host-capability: requires the native UDP socket runtime.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: UdpBind 127.0.0.0/8 1-65535
+// test-net: UdpSend 127.0.0.0/8 1-65535
 // expect: run udp_pool_charge_outlives_its_helper(network) = true
 fn udp_pool_charge_outlives_its_helper(n: Net, _clock: Clock, tasks: Tasks) -> bool waits {
     let before = udp_room()
@@ -950,6 +995,12 @@ fn udp_pool_charge_outlives_its_helper(n: Net, _clock: Clock, tasks: Tasks) -> b
 
 // Bug caught: clamping a UDP kernel buffer request above host.udp.kernel_bytes
 // instead of refusing with Exhausted, or accepting > i32::MAX without EINVAL.
+// test-native-only: host-capability: requires the native UDP socket runtime.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: UdpBind 127.0.0.0/8 1-65535
+// test-net: UdpSend 127.0.0.0/8 1-65535
 // expect: run udp_buffer_over_allowance_is_refused(network) = true
 fn udp_buffer_over_allowance_is_refused(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let endpoint = net.localhost(0)
@@ -994,6 +1045,12 @@ fn udp_buffer_over_allowance_is_refused(n: Net, clock: Clock, _tasks: Tasks) -> 
 
 // Bug caught: a DSCP above 63 shifted into the traffic class byte unchecked (it wraps over
 // the ECN bits) or the valid packets before it sent; and 63, the top code point, refused.
+// test-native-only: host-capability: requires the native UDP socket runtime.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: UdpBind 127.0.0.0/8 1-65535
+// test-net: UdpSend 127.0.0.0/8 1-65535
 // expect: run udp_dscp_over_63_is_denied_with_nothing_sent(network) = true
 fn udp_dscp_over_63_is_denied_with_nothing_sent(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let opts = UdpOptions(slots: 4, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
@@ -1021,6 +1078,12 @@ fn udp_dscp_over_63_is_denied_with_nothing_sent(n: Net, clock: Clock, _tasks: Ta
 
 // Bug caught: udp_try_recv parking or arming readiness on an empty queue (the case never
 // returns), or dropping, duplicating or reordering the datagrams already queued.
+// test-native-only: host-capability: requires the native UDP socket runtime.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: UdpBind 127.0.0.0/8 1-65535
+// test-net: UdpSend 127.0.0.0/8 1-65535
 // expect: run udp_try_recv_drains_without_waiting(network) = true
 fn udp_try_recv_drains_without_waiting(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let opts = UdpOptions(slots: 8, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
@@ -1280,6 +1343,9 @@ fn preflight_refused(n: Net) -> bool waits {
 
 // NET-18 `public_connect_preflight` on the host, granted
 // `Connect 0.0.0.0/0 1-65535 public;Connect 10.0.0.5/32 5432-5432`.
+// test-native-only: host-capability: exercises the host public-connect policy.
+// test-net: Connect 0.0.0.0/0 1-65535 public
+// test-net: Connect 10.0.0.5/32 5432-5432
 // expect: run public_connect_preflight_host(network) = true
 fn public_connect_preflight_host(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let refused = preflight_refused(n)

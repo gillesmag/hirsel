@@ -723,13 +723,13 @@ fn leased_server(take job: LeasedServer) waits {
     }, fn(take _held: ()) {}, upgrade.no_session, None))
 }
 
-// HTTP-1 and HTTP-10: TLS belongs to the ingress, so a per-connection state serves
-// HTTPS. Each connection's Lease owns a channel sender, which is never shareable. The
-// CONNECT route reports its target port on that sender and tunnels. Oracle: the client
-// reads back the four bytes it sent after the head, over TLS, and the law receives 443
-// from the handler. A nonzero refuse_max under TlsListeners is Configuration. The CA is
-// websocket_over_tls's, drawn from the same seeded Random, so the loopback Tls rule
-// pins the same PEM (std_native.py LIVE_TLS_CASES).
+// HTTP-1 and HTTP-10: TLS ingress echoes four bytes. The connection's Lease owns an unshareable
+// sender that reports the CONNECT port 443. A nonzero refuse_max under TlsListeners is Configuration.
+// test-native-only: host-capability: native TLS pins the same seeded CA as websocket_over_tls.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85
 // expect: run http_connect_tls_lease(network) = true
 fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let v = provide.random(6455)

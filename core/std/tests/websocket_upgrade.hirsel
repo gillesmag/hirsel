@@ -773,6 +773,11 @@ fn wss_client(take job: WssClient) -> Result[Bytes, wsock.Error] waits {
 // client reads back exactly the bytes it sent. It runs on the host's loopback Net, whose
 // Tls rule pins the SHA-256 of this CA's PEM, drawn from the seeded virtual Random
 // (std_native.py LIVE_TLS_CASES).
+// test-native-only: host-capability: requires the native TLS provider.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85
 // expect: run websocket_over_tls(network) = Ok(())
 pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
     let v = provide.random(6455)

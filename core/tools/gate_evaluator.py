@@ -18,6 +18,8 @@ def main():
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--filter', action='append', default=[])
     parser.add_argument('--node', default='node')
+    parser.add_argument('--probe-native-only', action='store_true',
+                        help='run only the budget and until exclusions through the evaluator')
     # The combined core gate asks all harnesses for serial bodies. This harness
     # has one unittest body; accept exactly that same serial setting.
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
@@ -27,7 +29,7 @@ def main():
 
     root = args.root.resolve()
     node_dist = os.environ.get('HIRSEL_SDK_NODE_DIST')
-    packed = sdk_package.SELECTOR in args.filter or (node_dist and not args.filter)
+    packed = not args.probe_native_only and (sdk_package.SELECTOR in args.filter or (node_dist and not args.filter))
     filters = [selector for selector in args.filter if selector != sdk_package.SELECTOR]
     if packed and (not node_dist or not args.compiler or not args.runtime):
         parser.error('the packed SDK check requires the Buck SDK toolchain, compiler and runtime')
@@ -44,19 +46,26 @@ def main():
 
         def check_evaluator_laws(self):
             contracts = discover(root, filters)
+            if args.probe_native_only:
+                contracts = [case for case in contracts if case.native_only and case.native_only.probe]
+                self.assertTrue(contracts, 'zero provisional native-only laws selected')
             owners = json.loads(Path(__file__).with_name('std_native_owners.json').read_text())
             rows = run(root, args.compiler.resolve() if args.compiler else None,
                        args.runtime.resolve() if args.runtime else None, contracts, ['evaluator'], None, owners,
-                       evaluator=args.evaluator.resolve(), compare_revisions=args.compiler is not None, node=args.node)
+                       evaluator=args.evaluator.resolve(), compare_revisions=args.compiler is not None, node=args.node,
+                       probe_native_only=args.probe_native_only)
             eligible = [row for row in rows if row['applicable']]
-            self.assertTrue(eligible, 'zero evaluator-eligible laws selected')
+            if not args.probe_native_only:
+                self.assertTrue(eligible, 'zero evaluator-eligible laws selected')
             findings = [f"{row['file']}:{row['line']} {row['test']}: {row['cause']} "
-                        f"({row['seconds']:.3f}s, {row['instruction_budget']} instructions)"
+                        f"({row.get('seconds', 0):.3f}s, {row.get('instruction_budget', 0)} instructions)"
                         for row in eligible if not row['ran'] or not row['passed']]
             findings += [f"{row['test']}: native-only law was counted as a pass"
                          for row in rows if not row['applicable']
                          and (not row['native_only'] or row['passed'] is not None)]
             self.assertFalse(findings, '\n' + '\n'.join(findings))
+            if args.probe_native_only:
+                self.assertTrue(rows and all(row['ran'] for row in rows), 'a provisional law did not run')
 
     result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Laws))
     return int(not result.wasSuccessful())

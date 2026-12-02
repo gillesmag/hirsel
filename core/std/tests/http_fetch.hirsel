@@ -1384,7 +1384,7 @@ fn public_fetch_rebinding(tasks: Tasks) -> bool waits {
 // crates/hirsel-core-rt/testdata/tls/server: its CA, whose sha256 the loopback TlsClient
 // rule pins, and the alpha.test leaf and key it signed. The servers hold a leaf for
 // 127.0.0.1 and 127.0.0.2 from websocket_over_tls's seeded CA, whose PEM the loopback Tls
-// rule pins (std_native.py LIVE_TLS_CASES).
+// rule pins.
 fn unhex(mut out: Bytes, text: Bytes) {
     if !hex.decode(mut out, text) {
         fail("fixture hex")
@@ -1641,6 +1641,12 @@ fn fetched_body(cl: http_client.Client, url: String, end: u64) -> Bytes waits {
 // connection: two fetches to the verifying server are both answered with the fixture
 // leaf's name, alpha.test, and the server accepted one connection. Oracle: the
 // server's verifier and the name written in the fixture.
+// test-native-only: host-capability: requires the native TLS provider.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: Tls 127.0.0.1,127.0.0.2 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85
+// test-net: TlsClient alpha.test 0-65535 Roots=sha256:924ed5617f2b56749a7b1f2174d95109b7d9bddea17112055571e714f6dc7b4e
 // expect: run fetch_identity_presents(network) = true
 fn fetch_identity_presents(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (site, a) = tls_listener(n, 1)
@@ -1665,6 +1671,12 @@ fn fetch_identity_presents(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // pattern covers, it answers; on 127.0.0.1, which the entry covers, the fetch gives
 // Http(Connect(Tls(Unrequested))) and the server read no request byte. Oracle: TLS-1's
 // result table.
+// test-native-only: host-capability: requires the native TLS provider.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: Tls 127.0.0.1,127.0.0.2 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85
+// test-net: TlsClient alpha.test 0-65535 Roots=sha256:924ed5617f2b56749a7b1f2174d95109b7d9bddea17112055571e714f6dc7b4e
 // expect: run fetch_identity_off_pattern(network) = true
 fn fetch_identity_off_pattern(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (uncovered_site, uncovered) = tls_listener(n, 2)
@@ -1696,6 +1708,12 @@ fn fetch_identity_off_pattern(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // Uncertain(Receive(Tls(Protocol(116)))), and that server's accept_verified gave
 // Certificate(Absent). Oracle: the second server's verifier and RFC 8446 section 6.2's
 // certificate_required code.
+// test-native-only: host-capability: requires the native TLS provider.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: Tls 127.0.0.1,127.0.0.2 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85
+// test-net: TlsClient alpha.test 0-65535 Roots=sha256:924ed5617f2b56749a7b1f2174d95109b7d9bddea17112055571e714f6dc7b4e
 // expect: run fetch_identity_not_redirected(network) = true
 fn fetch_identity_not_redirected(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (first_site, first) = tls_listener(n, 1)

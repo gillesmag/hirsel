@@ -7,6 +7,16 @@ import re
 
 
 @dataclasses.dataclass(frozen=True)
+class NativeOnly:
+    kind: str
+    reason: str
+
+    @property
+    def probe(self):
+        return self.kind == 'budget' or self.kind.startswith('until ')
+
+
+@dataclasses.dataclass(frozen=True)
 class Contract:
     file: Path
     line: int
@@ -33,8 +43,8 @@ class Contract:
     run_env: tuple[tuple[str, str], ...] = ()
     # Exact child environment, also the grant names for laws that take Env.
     env_fixture: tuple[tuple[str, bytes | None], ...] = ()
-    # A per-law reason why the evaluator cannot run this native contract.
-    native_only: str | None = None
+    native_only: NativeOnly | None = None
+    net_grants: str | None = None
     argv: tuple[str, ...] | None = None
     arc_releases_after_capacity: str | None = None
 
@@ -160,6 +170,7 @@ def discover(root, filters):
         root_limit = 64 << 20
         evaluator_instructions = 1_000_000_000
         native_only = None
+        net_grants = []
         argv = None
         arc_releases_after_capacity = None
         for line, text in enumerate(source.splitlines(), 1):
@@ -176,9 +187,16 @@ def discover(root, filters):
                 if not 0 < evaluator_instructions < 1 << 64:
                     raise ValueError(f'{file}:{line}: evaluator instruction limit is outside u64')
             if text.startswith("// test-native-only:"):
-                native_only = text.removeprefix("// test-native-only:").strip()
-                if not native_only or evaluator_only:
-                    raise ValueError(f'{file}:{line}: native-only law needs a reason and cannot be evaluator-only')
+                marker = re.fullmatch(r'// test-native-only: (host-capability|budget|timing|until [\w-]+): (\S.*)',
+                                      text)
+                if not marker or native_only or evaluator_only:
+                    raise ValueError(f'{file}:{line}: expected one classed native-only reason on a native law')
+                native_only = NativeOnly(*marker.groups())
+            if text.startswith("// test-net:"):
+                rule = text.removeprefix("// test-net:").strip()
+                if not rule:
+                    raise ValueError(f'{file}:{line}: test-net requires a Net grant rule')
+                net_grants.append(rule)
             if text.startswith("// schedule: "):
                 words = text.removeprefix("// schedule: ").split()
                 if len(words) not in (2, 4) or words[0] != 'seeds' or words[2:3] not in ([], ['max_events']):
@@ -218,6 +236,8 @@ def discover(root, filters):
                 raise ValueError(f'{file}:{line}: Env law needs a fixture')
             if expected.startswith('fault ') and not reference_reason:
                 raise ValueError(f'{file}:{line}: fault oracle requires a reference-only run')
+            if net_grants and '(network)' not in call:
+                raise ValueError(f'{file}:{line}: test-net requires a network entry')
             if expected.startswith('fault '):
                 if not isinstance(json.loads(expected.removeprefix('fault ')), str):
                     raise ValueError(f'{file}:{line}: fault oracle must be an exact JSON string')
@@ -229,7 +249,8 @@ def discover(root, filters):
                 raise ValueError(f'{file}:{line}: no function for {call}')
             package = 'runner' if file.parent == root / 'core/programs/runner/tests' else file.relative_to(root).parts[1]
             case = Contract(file, line, call, expected, bool(re.search(r'\bwaits\b', header[1])), stdout, stderr, first_write, test_of, host_op, package, reference_reason, engine_fact, schedule, root_limit, evaluator_instructions, run_env, fixture,
-                            native_only=native_only, argv=tuple(argv or ()) if takes_args else None,
+                            native_only=native_only, net_grants=';'.join(net_grants) or None,
+                            argv=tuple(argv or ()) if takes_args else None,
                             arc_releases_after_capacity=arc_releases_after_capacity)
             argv = None
             arc_releases_after_capacity = None
@@ -237,6 +258,7 @@ def discover(root, filters):
             root_limit = 64 << 20
             evaluator_instructions = 1_000_000_000
             native_only = None
+            net_grants = []
             stdout = stderr = b""
             first_write = None
             host_op = 0

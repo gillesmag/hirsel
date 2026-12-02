@@ -97,6 +97,9 @@ jobs:
             //:core-m1-cranelift //:store-restore-directory //:store-archive-recovery //:store-host-recovery //:core-sdk-recovery
       - name: Apply and recheck driver diagnostic fixes
         run: "tools/test-filter -j 4 //:hirsel-core-driver-unittest -- tests::diagnostic_fixes::"
+      - name: Recheck provisional native-only laws on the evaluator
+        if: github.event_name == 'schedule'
+        run: .buck2/bin/buck2 test -j4 //:core-evaluator -- --test-arg=--probe-native-only
       - name: Check the scalar compute SDK release ceiling
         run: tools/test-filter //:hirsel-sdk-unittest -- tests::sdk_compute_loader_fits_release_ceiling --exact
       - name: Check formatting and source metadata

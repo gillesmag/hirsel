@@ -366,7 +366,7 @@ fn autobahn_closing() -> bool {
 // Section 9, all 54 cases: messages up to 16 MiB in one frame, 4 MiB messages
 // in fragments of 64 bytes to 4 MiB, 1 MiB frames in reads of 64 to 2048
 // bytes, and 1000 messages in a row, each arrive whole and byte-exact.
-// test-native-only: section 9 moves about 400 MiB through the decoder, past the evaluator's budget.
+// test-native-only: budget: section 9 moves about 400 MiB through the decoder, past the evaluator's budget.
 // expect: run autobahn_limits_and_performance() = true
 fn autobahn_limits_and_performance() -> bool {
     section("9.")

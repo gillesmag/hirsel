@@ -25,7 +25,7 @@ import tempfile
 import time
 import tomllib
 
-from std_contracts import (Contract, discover, evaluator_meter, host_parameter, matches_filter,
+from std_contracts import (Contract, NativeOnly, discover, evaluator_meter, host_parameter, matches_filter,
                            native_meter, reached_sites, test_module, contract_dir_fixture, native_compiler_contract)
 from case_progress import Case
 # library_sources and wait_load are re-exported for the bench scripts.
@@ -124,56 +124,32 @@ def network_case(case):
     return '(network)' in case.call
 
 
-LIVE_UDP_CASES = ('net:udp_gro_first_truncates', 'net:udp_group_recycles_a_full_member_capture',
-                  'net:udp_pool_charge_outlives_its_helper', 'net:udp_group_retirement_is_an_input',
-                  'net:udp_buffer_over_allowance_is_refused',
-                  'net:udp_try_recv_drains_without_waiting',
-                  'net:udp_dscp_over_63_is_denied_with_nothing_sent')
-
-
-# Cases that serve TLS on the host's loopback Net (the simulated Net has no TLS
-# provider), each with the Tls rule its client handshake needs.
-LIVE_TLS_CASES = {
-    # The PEM of the CA websocket_over_tls draws from provide.random(6455).
-    'websocket_upgrade:websocket_over_tls':
-        'Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
-    # The same CA, built in the same order from the same seed.
-    'http_connection:http_connect_tls_lease':
-        'Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
-    'net:shared_tls_send_commits_each_byte_once':
-        'Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
-    # HTTP-18 client identity: servers on 127.0.0.1 and 127.0.0.2 under that CA, and the
-    # TLS-9 fixture CA (crates/hirsel-core-rt/testdata/tls/server/ca.pem) for alpha.test.
-    **{f'http_fetch:{law}': ';'.join((
-        'Tls 127.0.0.1,127.0.0.2 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
-        'TlsClient alpha.test 0-65535 Roots=sha256:924ed5617f2b56749a7b1f2174d95109b7d9bddea17112055571e714f6dc7b4e'))
-       for law in ('fetch_identity_presents', 'fetch_identity_off_pattern', 'fetch_identity_not_redirected')},
-}
-
-
-def unit_socket_case(case):
-    return case.name in ('net:socket_served_by_receiving_unit', 'net:inbox_seal_closes_socket',
-                         'net:public_connect_preflight_host',
-                         'net:shared_receive_takes_each_socket_in_order',
-                         'net:shared_send_wake_outlives_a_full_note_channel', *LIVE_UDP_CASES,
-                         *LIVE_TLS_CASES)
-
-
 def simulated_network_case(case, evaluating=False):
-    return (network_case(case) and not unit_socket_case(case)
-            and (evaluating or case.call != 'net_parity(network)'))
+    return network_case(case) and (evaluating or (case.net_grants is None and case.call != 'net_parity(network)'))
 
 
 def loopback_grants(case):
-    rules = LOOPBACK_RULES
-    if case.name == 'net:public_connect_preflight_host':
-        # NET-18's public_connect_preflight grant.
-        rules = ('Connect 0.0.0.0/0 1-65535 public', 'Connect 10.0.0.5/32 5432-5432')
-    if case.name in LIVE_UDP_CASES:
-        rules += ('UdpBind 127.0.0.0/8 1-65535', 'UdpSend 127.0.0.0/8 1-65535')
-    if case.name in LIVE_TLS_CASES:
-        rules += (LIVE_TLS_CASES[case.name],)
-    return ['--grant', 'Net=' + ';'.join(rules), '--grant', 'Clock', '--grant', 'Tasks']
+    return ['--grant', 'Net=' + (case.net_grants or ';'.join(LOOPBACK_RULES)),
+            '--grant', 'Clock', '--grant', 'Tasks']
+
+
+def evaluator_exclusion(case):
+    if case.native_only:
+        return case.native_only
+    if not network_case(case):
+        parameters, _ = host_parameter(case)
+        capabilities = [parameter.split(':')[1] for parameter in parameters.split(',') if parameter]
+        host = [kind for kind in capabilities if kind not in ('Tasks', 'Clock', 'Compiler')]
+        if host:
+            return NativeOnly('host-capability', f"entry takes {', '.join(host)}")
+    return None
+
+
+def still_excluded(marker, report):
+    outcome = report.get('outcome')
+    if marker.kind == 'budget':
+        return outcome == {'kind': 'fault', 'message': 'evaluator instruction budget exhausted'}
+    return marker.kind == 'until R8b' and outcome == {'kind': 'stopped', 'name': 'UnitSocket'}
 
 def exec_fixture_digest(profiles):
     """Encode the fixture profiles: one empty argument form, no env, one work directory."""
@@ -523,7 +499,7 @@ def save_row(rows, row, output):
         output.write_text(json.dumps(rows, indent=2) + '\n')
 
 
-def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, timeout=30, evaluator=None, target=None, emulator=None, sysroot=None, compare_revisions=False, typescript=None, node='node', schedule_runtime=None, record_runtime=None, llvm_profile='release', replay=False, agree=False):
+def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, timeout=30, evaluator=None, target=None, emulator=None, sysroot=None, compare_revisions=False, typescript=None, node='node', schedule_runtime=None, record_runtime=None, llvm_profile='release', replay=False, agree=False, probe_native_only=False):
     rows = []
     contracts = list(reviewed_cases(root, contracts))
     requested_engines = set(engines)
@@ -562,37 +538,23 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                            cause=None, owner=None, native_only=False)
                 if case.reviewed_id is not None:
                     row['cohort'] = dataclasses.replace(case, reviewed_id=None).name
-                if engine == 'evaluator' and case.native_only:
-                    row.update(applicable=False, passed=None, native_only=True, cause=case.native_only)
+                evaluating = engine == 'evaluator'
+                exclusion = evaluator_exclusion(case) if evaluating else None
+                probe = exclusion is not None and exclusion.probe and probe_native_only
+                if exclusion and not probe:
+                    row.update(applicable=False, passed=None, native_only=True,
+                               cause=f'{exclusion.kind}: {exclusion.reason}')
                     save_row(rows, row, output)
                     continue
-                # The evaluator models tasks and the clock (virtual time); a law
-                # whose entry takes another host capability runs natively only.
-                if (engine == 'evaluator' or emulator) and '(exec, tasks)' in case.call:
+                if emulator and '(exec, tasks)' in case.call:
                     row.update(applicable=False, passed=None, native_only=True,
-                               cause='native-only: sealed Exec image oracle')
-                    save_row(rows, row, output)
-                    continue
-                if engine == 'evaluator' and '(unix, dir, tasks)' in case.call:
-                    row.update(applicable=False, passed=None, native_only=True,
-                               cause='native-only: Unix socket and directory oracle')
-                    save_row(rows, row, output)
-                    continue
-                if engine == 'evaluator' and unit_socket_case(case):
-                    row.update(applicable=False, passed=None, native_only=True,
-                               cause='stay on host walker until R8b')
-                    save_row(rows, row, output)
-                    continue
-                if engine == 'evaluator' and host_parameter(case)[0] and not host_parameter(case)[0].endswith((':Tasks', ':Clock', ':Compiler')):
-                    row.update(applicable=False, passed=None, native_only=True,
-                               cause='native-only: entry takes a host capability')
+                               cause='host-capability: sealed Exec image oracle')
                     save_row(rows, row, output)
                     continue
                 if engine != 'evaluator' and case.evaluator_only:
                     row.update(applicable=False, passed=None, cause=case.evaluator_only)
                     save_row(rows, row, output)
                     continue
-                evaluating = engine == 'evaluator'
                 metering = (agree and determined(case) and not case.native_only
                             and not case.expected.startswith(('stop ', 'fault '))
                             and not host_parameter(case)[0])
@@ -705,11 +667,23 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                                                events=case.arc_releases_after_capacity is not None)
                     row['ran'], row['cause'] = evaluator_observation(case, result)
                     try:
-                        row['revision'] = json.loads(result.stdout).get('revision')
+                        report = json.loads(result.stdout)
                     except ValueError:
-                        row['revision'] = None
+                        report = {}
+                    row['revision'] = report.get('revision')
                     row['seconds'] = round(time.monotonic() - law_started, 3)
-                    if compare_revisions:
+                    row['instruction_budget'] = case.evaluator_instructions
+                    if probe:
+                        row['native_only'] = True
+                        if row['cause'] is None:
+                            row['cause'] = f'XPASS ({exclusion.kind}): evaluator matched the oracle; remove the marker'
+                        elif row['ran'] and still_excluded(exclusion, report):
+                            row.update(applicable=False, passed=None, cause=f'{exclusion.kind}: {exclusion.reason}')
+                            save_row(rows, row, output)
+                            continue
+                        else:
+                            row['cause'] = 'engine disagreement: ' + row['cause']
+                    if compare_revisions and not probe:
                         grants = [capability for capability in ('Tasks', 'Clock', 'Compiler')
                                   if simulated and capability == 'Tasks' or not simulated and ':' + capability in host_parameter(case)[0]]
                         built = native_build(compiler, runtime, inputs, entry, 'cranelift', work / 'revision-store',
@@ -729,9 +703,8 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                                                      f'build exited {built.returncode}: {built.stdout!r} {built.stderr!r}')
                             row['cause'] = (row['cause'] + '; L1: ' + row['revision_cause']) if row['cause'] else row['revision_cause']
                         (scratch / 'revision-program').unlink(missing_ok=True)
-                    row['instruction_budget'] = case.evaluator_instructions
                     row['passed'] = row['cause'] is None
-                    if row['cause']:
+                    if row['cause'] and not row['cause'].startswith('XPASS'):
                         row['owner'] = ('core-ops-914' if any(message in row['cause'] for message in ('external functions do not run here', 'duplicate closed type rows')) else
                                         'core-check-895' if not row['ran'] else 'core-form-883')
                     save_row(rows, row, output)

@@ -345,6 +345,44 @@ class Walker(unittest.TestCase):
             self.assertIn('Result[(),()]', wrapper(cases[0]))
             self.assertNotIn('->u64', wrapper(cases[0]))
 
+    def test_provisional_native_only_laws_reject_xpass_and_disagreement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tests = root / 'core/std/tests'
+            tests.mkdir(parents=True)
+            (root / 'core/core').mkdir()
+            evaluator = root / 'eval'
+            for kind, allowed in (
+                ('budget', {'kind': 'fault', 'message': 'evaluator instruction budget exhausted'}),
+                ('until R8b', {'kind': 'stopped', 'name': 'UnitSocket'}),
+            ):
+                (tests / 'probe.hirsel').write_text(
+                    f'// test-native-only: {kind}: pending evaluator support\n'
+                    '// expect: run law() = true\nfn law()->bool {true}\n')
+                case, = discover(root, ['probe:law'])
+                for response, finding in (
+                    (allowed, None),
+                    ({'kind': 'returned', 'values': [1]}, 'XPASS'),
+                    ({'kind': 'returned', 'values': [0]}, 'engine disagreement'),
+                ):
+                    with self.subTest(kind=kind, response=response):
+                        answer = json.dumps({'outcome': response, 'used': 0})
+                        evaluator.write_text(f'#!{sys.executable}\nimport sys\n'
+                                             f'for line in sys.stdin:\n print({answer!r}, flush=True)\n')
+                        evaluator.chmod(0o755)
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            row, = run(root, None, None, [case], ['evaluator'], None, [], evaluator=evaluator,
+                                       probe_native_only=True)
+                        self.assertTrue(row['ran'])
+                        self.assertTrue(row['native_only'])
+                        if finding is None:
+                            self.assertFalse(row['applicable'])
+                            self.assertIsNone(row['passed'])
+                        else:
+                            self.assertTrue(row['applicable'])
+                            self.assertFalse(row['passed'])
+                            self.assertIn(finding, row['cause'])
+
     def test_evaluator_disagreement_is_a_finding_not_an_inapplicable_law(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
