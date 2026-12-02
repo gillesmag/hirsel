@@ -20,7 +20,7 @@ impl RustlsStream {
             rx: Slot::bulk(),
             tx: Slot::new(MAX_WIRE * 2),
             offered: 0,
-            plaintext: Slot::new(0),
+            plaintext: Slot::bulk(),
             read_end: None,
             write_error: None,
         }
@@ -70,12 +70,7 @@ impl RustlsStream {
                 Ok(ConnectionState::ReadTraffic(mut data)) if !handshake => {
                     let record = data.next_record().unwrap().map_err(protocol_error)?;
                     let discard = record.discard;
-                    if self.plaintext.bytes.is_empty() {
-                        self.plaintext = Slot::new(RECORD);
-                    }
-                    let len = record.payload.len();
-                    self.plaintext.bytes[..len].copy_from_slice(record.payload);
-                    self.plaintext.end = len;
+                    self.plaintext.fill(record.payload);
                     self.rx.consume(discard);
                     self.offered -= discard;
                     return Ok(Ok(()));
@@ -256,6 +251,7 @@ impl SecureStream for RustlsStream {
             .min(self.plaintext.end - self.plaintext.start);
         plaintext[..n].copy_from_slice(&self.plaintext.bytes[self.plaintext.start..][..n]);
         self.plaintext.consume(n);
+        self.plaintext.release();
         Some(count(n))
     }
 

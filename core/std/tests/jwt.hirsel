@@ -485,6 +485,51 @@ fn jwt_rsa_modulus_law() -> u64 {
     }
 }
 
+fn bad_p256_key(x: String, y: String) -> bool {
+    match jwt.p256_key(unhex(x), unhex(y)) {
+        Error(BadKey) => {},
+        _ => return false,
+    }
+    let mut text = string.from("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"")
+    base64.encode_url(mut text, unhex(x), false)
+    string.push(mut text, "\",\"y\":\"")
+    base64.encode_url(mut text, unhex(y), false)
+    string.push(mut text, "\"}")
+    match jwt.jwks_public(jwks_document(text)) {
+        Error(BadKey) => true,
+        _ => false,
+    }
+}
+
+// SEC 1 v2.0 section 3.2.2.1: a public key has both coordinates below p and
+// satisfies y^2 = x^3 - 3x + b. ZERO_ROOT is the square root of b, so
+// (0, ZERO_ROOT) is on the curve (the x = 0 edge-case key in Wycheproof's
+// ecdh_secp256r1_test.json) and (p, ZERO_ROOT) is the same point with a
+// noncanonical x. The off-curve point is RFC 7515 A.3's key with y's low bit flipped.
+// expect: run jwt_p256_key_law() = 0
+fn jwt_p256_key_law() -> u64 {
+    let zero = "0000000000000000000000000000000000000000000000000000000000000000"
+    let p = "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff"
+    let zero_root = "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+    let a3_x = "7fcdce2770f6c45d4183cbee6fdb4b7b580733357be9ef13bacf6e3c7bd15445"
+    let Ok(_) = jwt.p256_key(unhex(zero), unhex(zero_root)) else {
+        return 1
+    }
+    if !bad_p256_key(zero, zero) {
+        return 2
+    }
+    if !bad_p256_key(p, zero_root) {
+        return 3
+    }
+    if !bad_p256_key(a3_x, "c7f144cd1bbd9b7e872cdfedb9eeb9f4b3695d6ea90b24ad8a4623288588e5ac") {
+        return 4
+    }
+    if !bad_p256_key(a3_x, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff") {
+        return 5
+    }
+    0
+}
+
 // expect: run jwt_private_jwk_law() = 0
 fn jwt_private_jwk_law() -> u64 {
     // Either reader refuses the set: jwks_hmac must not skip a leaked private key as

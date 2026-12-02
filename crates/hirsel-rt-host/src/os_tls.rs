@@ -185,6 +185,11 @@ pub fn seed_test_slot(tail: u8) -> usize {
 }
 
 #[cfg(feature = "unit-check")]
+pub fn inspect_test_slots(inspect: impl FnOnce(&[Box<[u8]>])) {
+    FREE.with_borrow(|free| inspect(free));
+}
+
+#[cfg(feature = "unit-check")]
 pub fn inspect_test_slot(address: usize, inspect: impl FnOnce(Option<&[u8]>)) {
     FREE.with_borrow(|free| {
         let slot = free.iter().find(|slot| slot.as_ptr().addr() == address);
@@ -202,8 +207,8 @@ struct Slot {
     lazy_capacity: Option<usize>,
     start: usize,
     end: usize,
-    /// The furthest a socket read wrote. Compaction and in-place decryption
-    /// can leave plaintext above the current cursor.
+    /// The furthest a socket read or `fill` wrote. Compaction and in-place
+    /// decryption can leave plaintext above the current cursor.
     rx_written: usize,
 }
 
@@ -291,6 +296,14 @@ impl Slot {
         self.end += n;
         self.rx_written = self.rx_written.max(self.end);
         Ok(n)
+    }
+
+    /// Replaces an empty slot's contents with one decrypted record.
+    fn fill(&mut self, record: &[u8]) {
+        self.acquire();
+        self.bytes[..record.len()].copy_from_slice(record);
+        self.end = record.len();
+        self.rx_written = self.rx_written.max(self.end);
     }
 
     fn flush(&mut self, socket: &mut SocketIo) -> io::Result<bool> {

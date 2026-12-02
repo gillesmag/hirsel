@@ -14,7 +14,10 @@ certificate framing. It can locate the field regardless of its key algorithm.
 
 `std.x509_key.dns_names(der)` returns the `dNSName` entries of the
 certificate's `subjectAltName` extension in order, an empty list when the
-extension is absent, or `None` on malformed framing or a name that is not UTF-8.
+certificate has no extensions, or `None` on malformed framing, extensions outside
+a version 3 certificate, a `critical` flag that is not DER, a second
+`subjectAltName`, or a name that is not an IA5String or holds a NUL (RFC 5280
+§4.1.2.1, §4.2 and §4.2.1.6).
 
 `Invalid` covers malformed framing, including non-minimal lengths and trailing
 bytes, and unsupported key encodings. The reader treats other certificate field

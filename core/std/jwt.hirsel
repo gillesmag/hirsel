@@ -213,13 +213,90 @@ fn ed25519_material(take x: Bytes) -> Result[PublicMaterial, Error] {
     Ok(EdPoint(take x))
 }
 
-/// A P-256 public key from its 32-byte affine coordinates.
+/// A P-256 public key from its 32-byte affine coordinates, which must name a
+/// point on the curve (SEC 1 section 3.2.2.1).
 pub fn p256_key(x: Bytes, y: Bytes) -> Result[PublicKey, Error] {
     Ok(PublicKey(material: p256_material(x, y)?, alg: None, kid: None))
 }
 
+// P-256 field elements are eight 32-bit limbs, least significant first.
+const P256_P: Inline[u64, 8] =[0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0, 1, 0xffffffff]
+
+const P256_B: Inline[u64, 8] =[0x27d2604b, 0x3bce3c3e, 0xcc53b0f6, 0x651d06b0, 0x769886bc, 0xb3ebbd55,
+    0xaa3a93e7, 0x5ac635d8]
+
+fn p256_limbs(b: Bytes) -> Inline[u64, 8] {
+    let mut out: Inline[u64, 8] = [0; 8]
+    for i in 0u64 .. 8 {
+        let mut limb = 0u64
+        for j in 0u64 .. 4 {
+            let byte: u64 = int.widen(b[(7 - i) * 4 + j])
+            limb = (limb << 8) | byte
+        }
+        out[i] = limb
+    }
+    out
+}
+
+fn p256_below_p(a: Inline[u64, 8]) -> bool {
+    for i in 0u64 .. 8 {
+        if a[7 - i] != P256_P[7 - i] {
+            return a[7 - i] < P256_P[7 - i]
+        }
+    }
+    false
+}
+
+// a + b mod p, for a and b below p.
+fn p256_add(a: Inline[u64, 8], b: Inline[u64, 8]) -> Inline[u64, 8] {
+    let mut sum: Inline[u64, 8] = [0; 8]
+    let mut carry = 0u64
+    for i in 0u64 .. 8 {
+        let limb = a[i] + b[i] + carry
+        sum[i] = limb & 0xffffffff
+        carry = limb >> 32
+    }
+    if carry == 0 && p256_below_p(sum) {
+        return sum
+    }
+    let mut borrow = 0u64
+    for i in 0u64 .. 8 {
+        let limb = (1u64 << 32) + sum[i] - P256_P[i] - borrow
+        sum[i] = limb & 0xffffffff
+        borrow = 1 - (limb >> 32)
+    }
+    sum
+}
+
+// a * b mod p by double-and-add over b's bits; a public key is not secret.
+fn p256_mul(a: Inline[u64, 8], b: Inline[u64, 8]) -> Inline[u64, 8] {
+    let mut out: Inline[u64, 8] = [0; 8]
+    for i in 0u64 .. 256 {
+        let bit = 255 - i
+        out = p256_add(out, out)
+        if ((b[bit / 32] >> (bit % 32)) & 1) == 1 {
+            out = p256_add(out, a)
+        }
+    }
+    out
+}
+
+// SEC 1 v2.0 section 3.2.2.1: both coordinates are below p and satisfy
+// y^2 = x^3 - 3x + b, checked as y^2 + 3x = x^3 + b. The group has prime order,
+// so every such point is a valid key; (0, 0) is not on the curve.
+fn p256_on_curve(x: Bytes, y: Bytes) -> bool {
+    let fx = p256_limbs(x)
+    let fy = p256_limbs(y)
+    if !p256_below_p(fx) || !p256_below_p(fy) {
+        return false
+    }
+    let left = p256_add(p256_add(p256_mul(fy, fy), fx), p256_add(fx, fx))
+    let right = p256_add(p256_mul(p256_mul(fx, fx), fx), P256_B)
+    left == right
+}
+
 fn p256_material(x: Bytes, y: Bytes) -> Result[PublicMaterial, Error] {
-    if list.len(x) != 32 || list.len(y) != 32 {
+    if list.len(x) != 32 || list.len(y) != 32 || !p256_on_curve(x, y) {
         return Error(BadKey)
     }
     let mut point: Bytes = list.with_capacity(65)

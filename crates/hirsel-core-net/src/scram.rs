@@ -161,7 +161,7 @@ impl<'a> Transcript<'a> {
     /// The returned proof is for the provider's send buffer. Report only the
     /// verdict of comparing the retained server signature to the final message.
     /// Every value derived from the password is zeroed before it returns.
-    pub fn derive(&self, password: &[u8]) -> (Vec<u8>, [u8; 32]) {
+    pub fn derive(&self, password: &[u8]) -> (Zeroizing<Vec<u8>>, Zeroizing<[u8; 32]>) {
         let mut password = normalize(password);
         let mut salted = Zeroizing::new([0; 32]);
         pbkdf2::derive(
@@ -182,27 +182,35 @@ impl<'a> Transcript<'a> {
         let mut cbind = Vec::with_capacity(self.header.len() + self.binding.len());
         cbind.extend_from_slice(self.header);
         cbind.extend_from_slice(self.binding);
-        let mut message = Vec::with_capacity(self.final_len());
+        // The capacity is exact, so the proof is never left behind by a regrowth.
+        let mut message = Zeroizing::new(Vec::with_capacity(self.final_len()));
         message.extend_from_slice(b"c=");
         message.extend_from_slice(STANDARD.encode(cbind).as_bytes());
         message.extend_from_slice(b",r=");
         message.extend_from_slice(self.nonce);
 
-        let sign = |key: &[u8]| -> [u8; 32] {
+        let sign = |key: &[u8]| -> Zeroizing<[u8; 32]> {
             let key = Wiped::new(hmac::Key::new(hmac::HMAC_SHA256, key));
             let mut auth = Wiped::new(hmac::Context::with_key(key.get()));
             for part in [self.bare, b",", self.server, b",", &message] {
                 auth.get_mut().update(part);
             }
-            auth.read().sign().as_ref().try_into().unwrap()
+            let tag = Wiped::new(auth.read().sign());
+            let mut out = Zeroizing::new([0; 32]);
+            out.copy_from_slice(tag.get().as_ref());
+            out
         };
         let signature = sign(server.get().as_ref());
         let mut proof = sign(stored.get().as_ref());
         for (proof, client) in proof.iter_mut().zip(client.get().as_ref()) {
             *proof ^= client;
         }
+        let mut encoded = Zeroizing::new([0; 44]);
+        STANDARD
+            .encode_slice(proof.as_ref(), encoded.as_mut())
+            .unwrap();
         message.extend_from_slice(b",p=");
-        message.extend_from_slice(STANDARD.encode(proof).as_bytes());
+        message.extend_from_slice(encoded.as_ref());
         (message, signature)
     }
 }
@@ -277,7 +285,7 @@ pub(crate) mod laws {
         if !verify(&signature, last) {
             return Err("ServerSignature".into());
         }
-        let message = String::from_utf8(message).expect("the client-final message is text");
+        let message = std::str::from_utf8(&message).expect("the client-final message is text");
         Ok(format!(
             "iterations={} final={message}",
             transcript.iterations()

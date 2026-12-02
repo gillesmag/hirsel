@@ -45,9 +45,10 @@ fn optional_field(data: Bytes, mut at: u64, end: u64, tag: u8) -> Result[(), ()]
     Ok(())
 }
 
-// The certificate's subjectPublicKeyInfo, its range, and the body of its
-// extensions field, empty when absent.
-fn subject_public_key_info(data: Bytes) -> Result[(Body, SpkiRange, Body), ()] {
+// The certificate's subjectPublicKeyInfo, its range, the body of its
+// extensions field, empty when absent, and the body of its version field,
+// empty when absent.
+fn subject_public_key_info(data: Bytes) -> Result[(Body, SpkiRange, Body, Body), ()] {
     let end = list.len(data)
     let mut at = 0u64
     let cert = field(data, mut at, end, 0x30)?
@@ -62,7 +63,11 @@ fn subject_public_key_info(data: Bytes) -> Result[(Body, SpkiRange, Body), ()] {
         return Error(())
     }
     at = tbs.start
-    optional_field(data, mut at, tbs.end, 0xa0)? // version
+    let version = if at < tbs.end && data[at] == 0xa0 {
+        field(data, mut at, tbs.end, 0xa0)?
+    } else {
+        Body(start: at, end: at)
+    }
     let _ = field(data, mut at, tbs.end, 0x02)? // serialNumber
     let _ = field(data, mut at, tbs.end, 0x30)? // signature
     let _ = field(data, mut at, tbs.end, 0x30)? // issuer
@@ -81,14 +86,19 @@ fn subject_public_key_info(data: Bytes) -> Result[(Body, SpkiRange, Body), ()] {
     if at != tbs.end {
         return Error(())
     }
-    Ok((take spki, range, take extensions))
+    Ok((take spki, range, take extensions, take version))
 }
 
 fn subject_dns_names(data: Bytes, mut out: List[String]) -> Result[(), ()] {
-    let (_, _, outer) = subject_public_key_info(data)?
+    let (_, _, outer, version) = subject_public_key_info(data)?
     if outer.start == outer.end {
         return Ok(())
     }
+    // RFC 5280 section 4.1.2.1: extensions appear only in version 3, INTEGER 2.
+    if list.slice(data, version.start, version.end) != b"\x02\x01\x02" {
+        return Error(())
+    }
+    let mut seen = false
     let mut at = outer.start
     let all = field(data, mut at, outer.end, 0x30)?
     if at != outer.end {
@@ -99,7 +109,14 @@ fn subject_dns_names(data: Bytes, mut out: List[String]) -> Result[(), ()] {
         let extension = field(data, mut at, all.end, 0x30)?
         let mut inner = extension.start
         let oid = field(data, mut inner, extension.end, 0x06)?
-        optional_field(data, mut inner, extension.end, 0x01)? // critical
+        // X.690 sections 11.1 and 11.5: critical is absent when FALSE, its
+        // default, and TRUE is the single octet ff.
+        if inner < extension.end && data[inner] == 0x01 {
+            let critical = field(data, mut inner, extension.end, 0x01)?
+            if critical.end - critical.start != 1 || data[critical.start] != 0xff {
+                return Error(())
+            }
+        }
         let value = field(data, mut inner, extension.end, 0x04)?
         if inner != extension.end {
             return Error(())
@@ -108,6 +125,11 @@ fn subject_dns_names(data: Bytes, mut out: List[String]) -> Result[(), ()] {
         if list.slice(data, oid.start, oid.end) != b"\x55\x1d\x11" {
             continue
         }
+        // RFC 5280 section 4.2: at most one instance of an extension.
+        if seen {
+            return Error(())
+        }
+        seen = true
         let mut name_at = value.start
         let names = field(data, mut name_at, value.end, 0x30)?
         if name_at != value.end {
@@ -118,6 +140,13 @@ fn subject_dns_names(data: Bytes, mut out: List[String]) -> Result[(), ()] {
             let tag = data[name_at]
             if tag == 0x82 {
                 let dns = field(data, mut name_at, names.end, 0x82)?
+                // RFC 5280 section 4.2.1.6: an IA5String, which a NUL never
+                // belongs to as part of a name.
+                for i in dns.start .. dns.end {
+                    if data[i] == 0 || data[i] >= 128u8 {
+                        return Error(())
+                    }
+                }
                 let mut text: Bytes = list.with_capacity(dns.end - dns.start)
                 list.append(mut text, list.slice(data, dns.start, dns.end))
                 match string.from_utf8(take text) {
@@ -133,7 +162,7 @@ fn subject_dns_names(data: Bytes, mut out: List[String]) -> Result[(), ()] {
 }
 
 fn read_spki(data: Bytes) -> Result[PublicKey, ()] {
-    let (spki, _, _) = subject_public_key_info(data)?
+    let (spki, _, _, _) = subject_public_key_info(data)?
     let mut at = spki.start
     let algorithm = field(data, mut at, spki.end, 0x30)?
     let bits = field(data, mut at, spki.end, 0x03)?
@@ -184,14 +213,16 @@ pub fn read(der: Bytes) -> PublicKey {
 /// Locate the complete DER SubjectPublicKeyInfo, including its tag and length.
 pub fn spki_range(der: Bytes) -> Option[SpkiRange] {
     match subject_public_key_info(der) {
-        Ok((_, range, _)) => Some(range),
+        Ok((_, range, _, _)) => Some(range),
         Error(_) => None,
     }
 }
 
 /// The dNSName entries of the certificate's subjectAltName extension, in
-/// order, or None on malformed framing or a name that is not UTF-8. A
-/// certificate without the extension gives an empty list.
+/// order. A certificate without extensions gives an empty list. None on
+/// malformed framing, extensions outside a version 3 certificate, a critical
+/// flag that is not DER, a second subjectAltName, or a name that is not an
+/// IA5String or holds a NUL (RFC 5280 sections 4.1.2.1, 4.2 and 4.2.1.6).
 pub fn dns_names(der: Bytes) -> Option[List[String]] {
     let mut names: List[String] = list.new()
     match subject_dns_names(der, mut names) {

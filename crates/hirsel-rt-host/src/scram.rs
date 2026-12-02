@@ -8,6 +8,7 @@ use crate::{
 };
 use hirsel_core_net::scram::{self, Binding, Transcript};
 use hirsel_rt_kernel::{Context, funding::Payer, provider::*};
+use zeroize::Zeroizing;
 
 pub(crate) const CLOSE_SCRAM: u8 = u8::MAX;
 pub(crate) const SIGNATURE_BYTES: u64 = 32;
@@ -22,8 +23,8 @@ pub struct ScramRequest<'a> {
     pub server_first: &'a [u8],
     transcript: Transcript<'a>,
     password: Option<&'a [u8]>,
-    message: Vec<u8>,
-    signature: Option<[u8; 32]>,
+    message: Zeroizing<Vec<u8>>,
+    signature: Option<Zeroizing<[u8; 32]>>,
 }
 
 impl ScramRequest<'_> {
@@ -53,7 +54,7 @@ impl Drop for Charge {
 }
 
 struct State {
-    signature: Option<[u8; 32]>,
+    signature: Option<Zeroizing<[u8; 32]>>,
     #[cfg(feature = "record")]
     taped: Option<u64>,
     _charge: Charge,
@@ -196,7 +197,6 @@ pub unsafe extern "C" fn hirsel_core_scram_sha256(
                 return net::DENIED;
             };
             let (message, signature) = transcript.derive(password);
-            let message = zeroize::Zeroizing::new(message);
             let sent = served_proof(
                 context,
                 key,
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn hirsel_core_scram_sha256(
             server_first,
             transcript,
             password,
-            message: Vec::new(),
+            message: Zeroizing::new(Vec::new()),
             signature: None,
         };
         let request = Request {
@@ -267,7 +267,7 @@ pub unsafe extern "C" fn hirsel_core_scram_sha256(
             return net_error(outcome);
         }
         let state = Box::new(State {
-            signature: scram.signature,
+            signature: scram.signature.take(),
             #[cfg(feature = "record")]
             taped: (*files).net_tape.is_some().then_some(outcome.value),
             _charge: charge,
@@ -295,7 +295,7 @@ unsafe fn served_proof(
     [until_kind, clock, deadline_ns, site]: [u64; 4],
 ) -> Result<(), Outcome> {
     unsafe {
-        let mut joined = zeroize::Zeroizing::new(parts.concat());
+        let mut joined = Zeroizing::new(parts.concat());
         let mut at = 0;
         while at < joined.len() {
             let left = joined.len() - at;
@@ -372,9 +372,7 @@ pub unsafe extern "C" fn hirsel_core_scram_verify(
                 path: state
                     .signature
                     .as_ref()
-                    .map_or(std::ptr::null(), |signature| {
-                        std::ptr::from_ref(signature).cast()
-                    }),
+                    .map_or(std::ptr::null(), |signature| signature.as_ptr()),
                 path_len: 0,
                 buffer: *server_final,
                 site,

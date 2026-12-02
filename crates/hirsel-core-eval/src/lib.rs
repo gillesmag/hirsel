@@ -258,7 +258,7 @@ struct World {
     client_checks: BTreeMap<usize, net::ClientCheck>,
     verified_names: BTreeMap<usize, Vec<u8>>,
     next_scram: u64,
-    scrams: BTreeMap<u64, ([u8; 32], Limit)>,
+    scrams: BTreeMap<u64, (Zeroizing<[u8; 32]>, Limit)>,
     redactors: BTreeMap<u64, secret_redact::EvalRedactor>,
     /// `provide` cells: cell `i`'s capability and its hand or trigger are both
     /// `CELL_BASE + i` (native hirsel-core-rt `provide`).

@@ -118,7 +118,9 @@ header has been fully admitted, and claims are read only after the signature ver
 - An `oct` key must be at least 32 bytes (RFC 7518 §3.2). A pinned `alg` outside the key's
   family is `BadKey`. RSA moduli are odd, have 2048 to 8192 significant bits and
   use minimal unsigned encodings. RSA exponents are odd and at least 3. Ed25519
-  keys with small order give `BadKey`.
+  keys with small order give `BadKey`. P-256 coordinates are below the field
+  prime and name a point on the curve (SEC 1 §3.2.2.1); any other pair gives
+  `BadKey`.
 - Signing keys are `Secret`s: `signer(alg, random, key)` takes a sealed HMAC key or PKCS#8 private
   key. A use missing from the secret's policy gives `Denied`.
 

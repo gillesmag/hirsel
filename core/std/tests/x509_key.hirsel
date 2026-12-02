@@ -87,3 +87,83 @@ fn rfc8410_ed25519_spki_range() -> bool {
     cert[26] = 1
     rejects(cert) && rejects(null_parameters)
 }
+
+fn tlv(tag: u8, body: Bytes) -> Bytes {
+    assert(list.len(body) < 128)
+    let mut out: Bytes = list.new()
+    list.push(mut out, tag)
+    list.push(mut out, int.truncate(list.len(body)))
+    list.append(mut out, body)
+    out
+}
+
+// subjectAltName (2.5.29.17) holding names, with critical between its OID and value.
+fn san(critical: Bytes, names: Bytes) -> Bytes {
+    let mut body = b"\x06\x03\x55\x1d\x11"
+    list.append(mut body, critical)
+    list.append(mut body, tlv(0x04, tlv(0x30, names)))
+    tlv(0x30, body)
+}
+
+// A certificate framed as in rfc8410_ed25519_spki_range, with the given
+// version field and extensions.
+fn certificate(version: Bytes, extensions: Bytes) -> Bytes {
+    let mut tbs: Bytes = list.new()
+    list.append(mut tbs, version)
+    list.append(mut tbs, b"\x02\x01\x01\x30\x00\x30\x00\x30\x00\x30\x00")
+    assert(hex.decode(mut tbs,
+        b"302a300506032b657003210019bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1"))
+    list.append(mut tbs, tlv(0xa3, tlv(0x30, extensions)))
+    let mut cert = tlv(0x30, tbs)
+    list.append(mut cert, b"\x30\x00\x03\x01\x00")
+    tlv(0x30, cert)
+}
+
+fn no_names(version: Bytes, extensions: Bytes) -> bool {
+    match x509_key.dns_names(certificate(version, extensions)) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+// RFC 5280: extensions appear only in version 3 (4.1.2.1), an extension appears at
+// most once (4.2), and a dNSName is an IA5String (4.2.1.6), which has no byte
+// above 127 and names no NUL label. X.690: a DER BOOLEAN TRUE is the one octet ff
+// (11.1) and a component equal to its DEFAULT, here critical FALSE, is absent (11.5).
+// A nonzero result names the first case that failed.
+// expect: run subject_alt_name_strict_der() = 0
+fn subject_alt_name_strict_der() -> u64 {
+    let v3 = b"\xa0\x03\x02\x01\x02"
+    let a_test = b"\x82\x06a.test"
+    // a.test, b and the iPAddress 127.0.0.1, after a critical basicConstraints.
+    let mut valid = b"\x30\x0f\x06\x03\x55\x1d\x13\x01\x01\xff\x04\x05\x30\x03\x01\x01\xff"
+    list.append(mut valid, san(b"\x01\x01\xff", b"\x82\x06a.test\x82\x01b\x87\x04\x7f\x00\x00\x01"))
+    match x509_key.dns_names(certificate(v3, valid)) {
+        Some(names) if list.len(names) == 2 && names[0] == "a.test" && names[1] == "b" => {},
+        _ => return 1,
+    }
+    let mut twice = san(b"", a_test)
+    list.append(mut twice, san(b"", b"\x82\x01b"))
+    if !no_names(v3, twice) {
+        return 2
+    }
+    if !no_names(v3, san(b"", b"\x82\x03a\x00b")) {
+        return 3
+    }
+    // U+00E9 in UTF-8.
+    if !no_names(v3, san(b"", b"\x82\x02\xc3\xa9")) {
+        return 4
+    }
+    if !no_names(v3, san(b"\x01\x01\x00", a_test)) || !no_names(v3, san(b"\x01\x01\x01", a_test)) {
+        return 5
+    }
+    let mut other = b"\x30\x0f\x06\x03\x55\x1d\x13\x01\x01\x01\x04\x05\x30\x03\x01\x01\xff"
+    list.append(mut other, san(b"", a_test))
+    if !no_names(v3, other) {
+        return 6
+    }
+    if !no_names(b"", san(b"", a_test)) || !no_names(b"\xa0\x03\x02\x01\x01", san(b"", a_test)) {
+        return 7
+    }
+    0
+}
