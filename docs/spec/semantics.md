@@ -698,7 +698,11 @@ tombstones, so data whose writer removed a variant resolves against a reader tha
 it.
 
 **Encoding.** A count that exceeds the format's u32 field returns
-`Error(CountOverflow(count))` before writing the count. Refused admission raises
+`Error(CountOverflow(count))` before writing the count. A `List` whose element encodes to
+zero bytes (`()`, an empty record, `Inline[T, 0]`, and tuples and records of only such
+fields) has no encoding: encode returns `Error(CountOverflow(count))` for any count and
+decode is `Invalid` at the list (the `list` family's rule version 2); a `Map` of
+zero-byte keys and values reserves nothing and its second entry is `Duplicate`. Refused admission raises
 `Capacity` ([MEM-21](budgets.md#mem-21-admission)). Allocation refusal on append
 leaves the prefix whose writes completed.
 

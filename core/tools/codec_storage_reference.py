@@ -62,6 +62,8 @@ def nominal(family, path, *entries):
     return node(family, text(path) + u32(len(entries)) + b"".join(entries))
 
 
+# SEM-10 list rule 2: a List of zero-byte elements has no encoding.
+LIST = 2
 U8 = outside(builtin("u8"))
 U64 = outside(builtin("u64"))
 I64 = outside(builtin("i64"))
@@ -82,7 +84,7 @@ def tree(path):
     tree_id, list_id = order.index(named), order.index(wrapped)
     members = {
         named: nominal("record", named, field("label", U64), field("kids", inside(list_id))),
-        wrapped: node("list", inside(tree_id)),
+        wrapped: node("list", inside(tree_id), LIST),
     }
     values = group(*(members[name] for name in order))
     return values[tree_id], values[list_id]
@@ -101,7 +103,7 @@ def expression(path):
             "sum", expr, variant("StorageLit", I64),
             variant("StorageCall", STRING, inside(order.index(args))),
         ),
-        args: node("list", inside(order.index(arg))),
+        args: node("list", inside(order.index(arg)), LIST),
         optional: node("option", inside(order.index(expr))),
     }
     values = group(*(members[name] for name in order))
@@ -132,7 +134,7 @@ def vectors():
         "tree_list": list_value,
         "arg": arg,
         "expr": expr,
-        "bytes": builtin("list", U8),
+        "bytes": builtin("list", U8, LIST),
         "key_string_1": builtin("key.string", key=True),
         "key_string_2": builtin("key.string", version=2, key=True),
         "key_desc": builtin("key.desc", outside(builtin("key.string", key=True)), key=True),

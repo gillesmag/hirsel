@@ -24,3 +24,157 @@ fn value_determined() -> bool {
         _ => false
     }
 }
+
+// Bytes from hex digits; spaces are ignored.
+fn unhex(s: String) -> Bytes {
+    let mut digits = string.new()
+    string.push_replaced(mut digits, s, " ", "")
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, string.as_bytes(digits)))
+    out
+}
+
+// A decode error as kind * 1000 + offset, codec.hirsel's legend; 0 is success.
+fn code(e: codec.DecodeError) -> u64 {
+    match e {
+        Truncated(i) => 1000 + i,
+        Invalid(i) => 2000 + i,
+        Utf8(i) => 3000 + i,
+        Duplicate(i) => 4000 + i,
+        Trailing(i) => 5000 + i,
+        Schema(i) => 6000 + i,
+        Value(i) => 7000 + i
+    }
+}
+
+fn outcome[T](c: codec.Codec[T], b: Bytes) -> u64 {
+    decode_outcome(codec.decode(c, b))
+}
+
+fn decode_outcome[T](r: Result[T, codec.DecodeError]) -> u64 {
+    match r {
+        Ok(_) => 0,
+        Error(e) => code(e),
+    }
+}
+
+type EmptyUnit: codec + key {}
+
+fn skip_with_schema(s: codec.Schema, b: Bytes) -> u64 {
+    let mut pos = 0u64
+    match codec_walk.skip_value(s, codec.schema_root(s), 0, b, mut pos) {
+        Ok(()) => 0,
+        Error(e) => code(e),
+    }
+}
+
+// S10-F2: zero-byte List elements are refused in encode, decode, transcode, and
+// codec_walk with Invalid(start) / CountOverflow; zero-byte Map keys never pre-reserve
+// an unbounded count and refuse ff ff ff ff with Duplicate(4) within bounded memory and steps.
+// expect: run zero_width_list_and_map() = true
+fn zero_width_list_and_map() -> bool {
+    let bomb = unhex("ffffffff")
+    let zero_count = unhex("00000000")
+    let one_count = unhex("01000000")
+    let two_count = unhex("02000000")
+    let pair_bomb = unhex("0100000000000000 ffffffff")
+    let list_unit: codec.Codec[List[()]] = codec.of()
+    let list_empty: codec.Codec[List[EmptyUnit]] = codec.of()
+    let list_inline0: codec.Codec[List[Inline[u8, 0]]] = codec.of()
+    let list_pair: codec.Codec[(u64, List[()])] = codec.of()
+    let list_never: codec.Codec[List[Never]] = codec.of()
+    let map_unit: codec.Codec[Map[(), ()]] = codec.of()
+    let map_empty: codec.Codec[Map[EmptyUnit, EmptyUnit]] = codec.of()
+    let map_never: codec.Codec[Map[Never, Never]] = codec.of()
+    let map_unit_schema = result.unwrap(codec.describe(map_unit))
+    let list_unit_schema = result.unwrap(codec.describe(list_unit))
+    let list_empty_schema = result.unwrap(codec.describe(list_empty))
+    let list_never_schema = result.unwrap(codec.describe(list_never))
+    // Bounded decode on Map[(), ()] and Map[EmptyUnit, EmptyUnit]: no 4.29B pre-reserve.
+    let map_bomb_ok = match isolate(fn() -> Result[Result[u64, OutOfTime], Capacity] {
+        bound bytes 4096 {
+            bound steps 10000 {
+                outcome(map_unit, bomb)
+            }
+        }
+    }) {
+        Ok(Ok(Ok(Ok(4004)))) => true,
+        _ => false,
+    }
+    let map_empty_bomb_ok = match isolate(fn() -> Result[Result[u64, OutOfTime], Capacity] {
+        bound bytes 4096 {
+            bound steps 10000 {
+                outcome(map_empty, bomb)
+            }
+        }
+    }) {
+        Ok(Ok(Ok(Ok(4004)))) => true,
+        _ => false,
+    }
+    let map_never_ok = match isolate(fn() -> Result[u64, Capacity] {
+        bound bytes 0 {
+            outcome(map_never, bomb)
+        }
+    }) {
+        Ok(Ok(Ok(2004))) => true,
+        _ => false,
+    }
+    let map_valid_ok = match (codec.decode(map_unit, zero_count), codec.decode(map_unit, one_count),
+        outcome(map_unit, two_count)) {
+        (Ok(m0), Ok(m1), 4004) => map.len(m0) == 0 && map.len(m1) == 1,
+        _ => false,
+    }
+    let map_walk_ok = match (bound bytes 4096 {
+        bound steps 10000 {
+            skip_with_schema(map_unit_schema, bomb)
+        }
+    }) {
+        Ok(Ok(4004)) => true,
+        _ => false,
+    }
+    // List of zero-byte elements: refused in decode, encode, encoded_len, transcode, and walk.
+    let list_decode_ok = match (bound bytes 0 {
+        bound steps 10000 {
+            outcome(list_unit, bomb) == 2000 && outcome(list_unit, zero_count) == 2000 && outcome(
+                list_empty, bomb) == 2000 && outcome(list_inline0, bomb) == 2000 && outcome(
+                list_pair, pair_bomb) == 2008 && outcome(list_never, zero_count) == 0 && outcome(
+                list_never, bomb) == 2004
+        }
+    }) {
+        Ok(Ok(true)) => true,
+        _ => false,
+    }
+    let empty_units: List[()] = list.new()
+    let mut one_unit: List[()] = list.new()
+    list.push(mut one_unit, ())
+    let mut out: Bytes = list.new()
+    let list_encode_ok = match (codec.encode(list_unit, mut out, empty_units), codec.encode(
+        list_unit, mut out, one_unit), codec.encoded_len(list_unit, one_unit)) {
+        (Error(CountOverflow(0)), Error(CountOverflow(1)), Error(CountOverflow(1))) => list.len(
+            out) == 0,
+        _ => false,
+    }
+    let list_walk_ok = match (bound bytes 0 {
+        bound steps 10000 {
+            skip_with_schema(list_unit_schema, bomb) == 2000 && skip_with_schema(list_empty_schema,
+                bomb) == 2000 && skip_with_schema(list_never_schema, zero_count) == 0 &&
+                skip_with_schema(list_never_schema, bomb) == 2004
+        }
+    }) {
+        Ok(Ok(true)) => true,
+        _ => false,
+    }
+    // Force a non-same transcode plan over List[()] by adding an unused empty record definition.
+    let writer_with_extra = unhex("03 01000000 01000000 58 00000000 00 00000000 0e 00")
+    let reader_unit = result.unwrap(codec.resolve(list_unit, writer_with_extra))
+    let transcode_ok = match (bound bytes 4096 {
+        bound steps 10000 {
+            decode_outcome(codec.read(reader_unit, bomb))
+        }
+    }) {
+        Ok(Ok(2000)) => true,
+        _ => false,
+    }
+    map_bomb_ok && map_empty_bomb_ok && map_never_ok && map_valid_ok && map_walk_ok &&
+        list_decode_ok && list_encode_ok && list_walk_ok && transcode_ok
+}

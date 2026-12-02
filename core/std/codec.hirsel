@@ -23,7 +23,8 @@ fn duplicate_at(at: u64) -> DecodeError {
     Duplicate(at)
 }
 
-/// An encoder could not represent a count in the format's u32 field.
+/// An encoder could not represent a count: above the format's u32 field, or any count of a
+/// List whose element encodes to zero bytes (SEM-10).
 pub type EncodeError = CountOverflow(u64)
 
 /// Bounded encoding identifies the refused value or the space its bytes require.
@@ -419,6 +420,9 @@ fn take_payload[T](b: Bytes, mut at: u64, c: Codec[T], start: u64) -> Result[T, 
 }
 
 pub fn emit_list[T](xs: List[T], c: Codec[T], out: Sink) -> Result[(), EncodeError] {
+    if zero_width(c) {
+        return Error(CountOverflow(list.len(xs)))
+    }
     codec_sink.write_u32(codec_sink.checked_count(list.len(xs))?, out)
     for x in xs {
         (code.callable(c.encoder))(x, out)?
@@ -427,7 +431,8 @@ pub fn emit_list[T](xs: List[T], c: Codec[T], out: Sink) -> Result[(), EncodeErr
 }
 
 /// A List's or Map's count, Truncated at the count when n items of at least `least`
-/// bytes each cannot fit in what remains. A frame loop calls it for a recursive field.
+/// bytes each cannot fit in what remains. A size of 0 bounds nothing, so its caller
+/// never reserves on the count. A frame loop calls it for a recursive field.
 pub fn take_count(b: Bytes, mut at: u64, size: u64) -> Result[u64, DecodeError] {
     let start = at
     let n: u64 = int.widen(take_u32(b, mut at)?)
@@ -442,10 +447,23 @@ pub fn room[T](n: u64) -> List[T] {
     list.with_capacity(n)
 }
 
+// Whether every encoding of c is zero bytes: LEAST 0 and some value to encode.
+fn zero_width[T](c: Codec[T]) -> bool {
+    c.smallest == 0 && !c.empty
+}
+
 /// The count, then the elements. A count no remaining bytes could hold is Truncated at
 /// the list before anything is admitted, so the list's storage is admitted once, exactly.
+/// A List of zero-byte elements has no encoding: Invalid at the list (SEM-10).
 pub fn take_list[T](b: Bytes, mut at: u64, c: Codec[T]) -> Result[List[T], DecodeError] {
+    let start = at
+    if zero_width(c) {
+        return Error(Invalid(start))
+    }
     let n = take_count(b, mut at, c.smallest)?
+    if c.empty && n != 0 {
+        return Error(Invalid(at))
+    }
     let mut xs: List[T] = room(n)
     let mut i: u64 = 0
     while i < n {
@@ -467,12 +485,16 @@ pub fn emit_map[K: key, V](m: Map[K, V], ck: Codec[K], cv: Codec[V], out: Sink) 
 }
 
 /// The count, then key and value per entry in insertion order; a key equal to an earlier
-/// one is Duplicate at the key.
+/// one is Duplicate at the key. Zero-byte entries bound no count, so nothing is reserved
+/// and the second entry is Duplicate.
 pub fn take_map[K: key, V](b: Bytes, mut at: u64, ck: Codec[K], cv: Codec[V]) -> Result[Map[K, V],
     DecodeError] {
-    let n = take_count(b, mut at, ck.smallest + cv.smallest)?
+    let size = ck.smallest + cv.smallest
+    let n = take_count(b, mut at, size)?
     let mut m: Map[K, V] = map.new()
-    map.reserve(mut m, n)
+    if size != 0 {
+        map.reserve(mut m, n)
+    }
     let mut i: u64 = 0
     while i < n {
         let key_at = at
@@ -1293,7 +1315,7 @@ pub fn schema_of[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
     (code.callable(c.describer))(mut s, c)
 }
 
-const LIST_RULE: u32 = 1
+const LIST_RULE: u32 = 2
 
 pub fn schema_list[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
     schema_atom(mut s, 14, "list", LIST_RULE, "", 0)
@@ -2733,10 +2755,15 @@ fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64
                 leaf(ops[next + 1], b, mut at, mut o.raw)?
                 grow(mut o, lo)
             } else if k == 1 || k == 2 {
+                let list_at = at
                 let n: u64 = int.widen(take_u32(b, mut at)?)
                 word(mut o, n, at)?
                 if n > 0 {
-                    push_frame(mut stack, frame(k, next, n, 0))
+                    push_frame(mut stack, frame(k, next, n, if k == 1 {
+                        list_at
+                    } else {
+                        0
+                    }))
                 }
             } else if k == 3 || k == 4 {
                 let tag_at = at
@@ -2792,8 +2819,14 @@ fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64
             None => return Ok(at)
         }
         if f.kind == 1 {
+            // A List of zero-byte elements has no encoding (SEM-10); its first element
+            // shows it, before a count of them can run.
+            if f.i == 1 && at == f.key_at {
+                return Error(Invalid(f.before))
+            }
             if f.i < f.n {
                 f.i += 1
+                f.key_at = at
                 next = ops[f.node + 1]
                 starting = true
                 push_frame(mut stack, take f)

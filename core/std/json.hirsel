@@ -168,13 +168,14 @@ pub type TreeValue[T] =
 /// grammar and error offsets as size. Calls before in preorder, before reading
 /// each node, and make after reading its children. Object keys are validated
 /// before allocation. Duplicate keys keep their first position and last value.
-/// Fails: before's first error, or wrap of the first syntax, number or Capacity error.
+/// Fails: before's first error, or wrap of the first syntax, number, Capacity or
+/// Depth error; Depth at the first container beyond size's 128-container limit.
 /// Alloc: owned strings, lists and maps as consumed by make. Cost: O(input bytes)
 /// plus callbacks and map insertions.
 pub fn parse_tree[T, E](s: String, before: scoped fn() -> Result[(), E], make: scoped fn(
     take TreeValue[T]) -> T, wrap: scoped fn(take Error) -> E) -> Result[T, E] {
     let mut i: u64 = 0
-    let value = tree_value(s, mut i, before, make, wrap)?
+    let value = tree_value(s, mut i, 0, before, make, wrap)?
     skip(s, mut i)
     if i != string.byte_len(s) {
         return Error(wrap(Syntax(i)))
@@ -182,12 +183,17 @@ pub fn parse_tree[T, E](s: String, before: scoped fn() -> Result[(), E], make: s
     Ok(take value)
 }
 
-fn tree_value[T, E](s: String, mut i: u64, before: scoped fn() -> Result[(), E], make: scoped fn(
-    take TreeValue[T]) -> T, wrap: scoped fn(take Error) -> E) -> Result[T, E] {
+// depth counts the containers open around this value; size's MAX_DEPTH rule.
+fn tree_value[T, E](s: String, mut i: u64, depth: u64, before: scoped fn() -> Result[(), E],
+    make: scoped fn(take TreeValue[T]) -> T, wrap: scoped fn(take Error) -> E) -> Result[T, E] {
     before()?
     skip(s, mut i)
     let value_at = i
-    let node: TreeValue[T] = match result.map_err(value_start(s, mut i), wrap)? {
+    let kind = result.map_err(value_start(s, mut i), wrap)?
+    if depth == MAX_DEPTH && (kind == JsonArray || kind == JsonObject) {
+        return Error(wrap(Depth))
+    }
+    let node: TreeValue[T] = match kind {
         JsonNull => Null,
         JsonBool => if at(s, value_at) == b't' {
             True
@@ -208,7 +214,7 @@ fn tree_value[T, E](s: String, mut i: u64, before: scoped fn() -> Result[(), E],
             let mut values: List[T] = list.new()
             if !ends(s, mut i, b']') {
                 loop {
-                    let value = tree_value(s, mut i, before, make, wrap)?
+                    let value = tree_value(s, mut i, depth + 1, before, make, wrap)?
                     list.push(mut values, take value)
                     if result.map_err(after_item(s, mut i, b']'), wrap)? {
                         break
@@ -223,7 +229,7 @@ fn tree_value[T, E](s: String, mut i: u64, before: scoped fn() -> Result[(), E],
                 loop {
                     let (start, _, _) = result.map_err(member_name(s, mut i), wrap)?
                     let key = result.map_err(decode_string(s, start), wrap)?
-                    let value = tree_value(s, mut i, before, make, wrap)?
+                    let value = tree_value(s, mut i, depth + 1, before, make, wrap)?
                     map.insert(mut members, take key, take value)
                     if result.map_err(after_item(s, mut i, b'}'), wrap)? {
                         break

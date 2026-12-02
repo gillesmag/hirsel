@@ -638,6 +638,83 @@ fn json_nesting_129() -> bool {
     refuses_depth_before_admission(nested_json_input("[", 129, closing))
 }
 
+fn parse_tree_depth(input: String) -> Result[u64, json.Error] {
+    json.parse_tree(input, fn() -> Result[(), json.Error] {
+        Ok(())
+    }, fn(take node: json.TreeValue[u64]) -> u64 {
+        match node {
+            Arr(xs) => if list.len(xs) == 0 {
+                1
+            } else {
+                xs[0] + 1
+            },
+            Obj(ms) => match map.get(ms, "a") {
+                Some(d) => d + 1,
+                None => 1,
+            },
+            _ => 0,
+        }
+    }, fn(take e: json.Error) -> json.Error {
+        take e
+    })
+}
+
+fn parse_tree_refuses_depth(input: String) -> bool {
+    match parse_tree_depth(input) {
+        Error(Depth) => true,
+        _ => false,
+    }
+}
+
+// S10-F1: parse_tree shares MAX_DEPTH = 128 and Error(Depth) with size/parse across
+// arrays, objects, 100000-deep payloads, and the JSONTestSuite deep fixtures.
+// expect: run parse_tree_nesting() = true
+fn parse_tree_nesting() -> bool {
+    let mut close_128 = string.new()
+    string.push_repeat(mut close_128, "]", 128)
+    let mut close_129 = string.new()
+    string.push_repeat(mut close_129, "]", 129)
+    let mut close_obj_128 = string.new()
+    string.push_repeat(mut close_obj_128, "}", 128)
+    let mut close_obj_129 = string.new()
+    string.push_repeat(mut close_obj_129, "}", 129)
+    let arr_129 = nested_json_input("[", 129, close_129)
+    let arr_129_refused = result.unwrap(bound bytes 0 {
+        parse_tree_refuses_depth(arr_129)
+    })
+    if !arr_129_refused {
+        return false
+    }
+    let obj_129_refused = parse_tree_refuses_depth(nested_json_input("{\"a\":", 128,
+        nested_json_input("{", 1, close_obj_129)))
+    if !obj_129_refused {
+        return false
+    }
+    let arr_100k = nested_json_input("[", 100000, "")
+    let arr_100k_refused = result.unwrap(bound bytes 0 {
+        parse_tree_refuses_depth(arr_100k)
+    })
+    if !arr_100k_refused {
+        return false
+    }
+    for row in json_test_suite_deep_data() {
+        let (name, unit, count, tail) = row
+        if !parse_tree_refuses_depth(nested_json_input(unit, count, tail)) {
+            fail(string.from(name))
+        }
+    }
+    let arr_128_ok = match parse_tree_depth(nested_json_input("[", 128, close_128)) {
+        Ok(128u64) => true,
+        _ => false,
+    }
+    let obj_128_ok = match parse_tree_depth(nested_json_input("{\"a\":", 127, nested_json_input("{",
+        1, close_obj_128))) {
+        Ok(128u64) => true,
+        _ => false,
+    }
+    arr_128_ok && obj_128_ok
+}
+
 type ProfileSum: codec = Empty | Single(char) | Multiple(u8, bool)
 
 type ProfileRow: codec {

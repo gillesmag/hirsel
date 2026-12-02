@@ -108,7 +108,9 @@ Opcode 20 is Never, which has no valid encoding. Opcode 21, in key schemas only,
 bytes and fingerprint as before, so the version stays 04). A tag whose payload requires
 a Never fails with Invalid at the start of the tag.
 The full format is in `codec.hirsel`. Counts above u32::MAX return
-`Error(CountOverflow(count))` before writing the count.
+`Error(CountOverflow(count))` before writing the count. A List of zero-byte elements
+(LEAST 0, not Never) has no encoding: any count is `CountOverflow` to encode and `Invalid`
+at the list to decode, walk or read (list rule 2).
 There is no reader for the earlier widths.
 
 **Schema consumers.** `describe(c)` retains the root, nominal definitions, and

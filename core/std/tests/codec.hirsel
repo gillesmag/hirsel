@@ -2102,8 +2102,7 @@ fn was_reads_earlier_names() -> ((u64, u64, i64), u64, bool, (bool, bool, bool))
         Ok(x) => (x.id, string.byte_len(x.name), x.score),
         Error(k) => (k, 0, 0)
     }
-    let b = match through(shape, codec_schema(shape_old), unhex(
-        "01000000 0700000000000000")) {
+    let b = match through(shape, codec_schema(shape_old), unhex("01000000 0700000000000000")) {
         Ok(Round(n)) => n,
         Ok(Dot) => 0,
         Error(k) => k
@@ -3045,7 +3044,7 @@ fn storage_fingerprints() -> bool {
     let byte_list: codec.Codec[List[u8]] = codec.of_list()
     let desc: codec.Codec[codec.Desc[String]] = codec.of()
     let desc_key: codec.Key[codec.Desc[String]] = codec.key_of()
-    let expected_bytes = unhex("94b65eb6b734757702eb7b7c708630df85875c694acf9c0fbf3806b3532e0949")
+    let expected_bytes = unhex("28495dc5d0ca621476bae9d3cb0142e7741be1387e2ce8b145958d4d47c9fee2")
     let key_v1 = unhex("2b2a718bbe0a1d5603f193dd95c26cb1401ae281920cdd347a7d59b92387e55c")
     let key_v2 = unhex("227d393fde0e3b5ed7179ebe4b7191598bd8f2f56914b4c8d469e64628d33409")
     let default_7 = unhex("ffc66687bda7256b0016d3b592bc317b53ccc9b54e875bfc17c3fbd69f99dd5c")
@@ -3055,13 +3054,13 @@ fn storage_fingerprints() -> bool {
         codec.fingerprint(sum)) == Some(unhex(
         "3cc7e5c3e9c4ffc795f0aaf387f789e3c48527d4ebf13cead7f7c90052bd577a")) && digest(
         codec.fingerprint(tree)) == Some(unhex(
-        "03ddacf991924c5bc08b8b0b92604db7e7cfa38d7b5547f33c14967a87b400fb")) && digest(
+        "30134ded7d681cd394b6d4ce010ac64667221fea8a1bfaf18d41b3da13f4dd10")) && digest(
         codec.fingerprint(tree_list)) == Some(unhex(
-        "993c86878204a15b884ba24f40669436f2a4936d490d1f209654355e9a223f4c")) && digest(
+        "70809617fabd28287f4d5faa31f34efed23b29931a8bf412759b28ac04c5741b")) && digest(
         codec.fingerprint(arg)) == Some(unhex(
-        "e332cacede6161bc22c3dbe395c36804a84faa22c96be239f39c85a3ade132c5")) && digest(
+        "6d21f53561c8006a32dff1487ca8756b8325b8ecadde9accfcd9321b02655016")) && digest(
         codec.fingerprint(expr)) == Some(unhex(
-        "a7e22caab1941ca96b93e12ea1960ca5ef5742fb073c79c3b616892ae377f30f")) && digest(
+        "0cb94dea80b889da46daa270275b3e6ffee6907a4297a53d3b00e51e106cb259")) && digest(
         codec.fingerprint(desc)) == Some(unhex(
         "f6b05ee3949ad54684cf58ffbb902dd7cc710117d66bd92d02a8ba69102b283d")) && digest(
         codec.key_fingerprint(desc_key)) == Some(unhex(

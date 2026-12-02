@@ -102,6 +102,9 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
     let child = at + 1
     match op {
         14 => {
+            if zero_width(s, expr, child, 0) {
+                return Error(Malformed(Invalid(pos)))
+            }
             let n: u64 = int.widen(codec.take_u32(b, mut pos) ?=> Malformed)
             if expr[child] == 3 {
                 codec.need(b, pos, n) ?=> Malformed
@@ -118,8 +121,16 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
             let n: u64 = int.widen(codec.take_u32(b, mut pos) ?=> Malformed)
             let value = codec.schema_next(expr, child)
             visit(Pairs(n)) ?=> Stopped
+            let mut keys: Map[Bytes, ()] = map.new()
             for _ in 0u64 .. n {
+                let key_at = pos
                 walk_at(s, expr, child, b, mut pos, visit, depth + 1)?
+                let mut key: Bytes = list.new()
+                let _ = list.append(mut key, list.slice(b, key_at, pos))
+                if map.contains(keys, key) {
+                    return Error(Malformed(Duplicate(key_at)))
+                }
+                map.insert(mut keys, take key, ())
                 walk_at(s, expr, value, b, mut pos, visit, depth + 1)?
             }
         },
@@ -158,6 +169,51 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
     }
     visit(Close) ?=> Stopped
     Ok(())
+}
+
+// Whether every encoding of the type at `at` is zero bytes: (), and tuples and records
+// of such fields. Never and a sum are not; past WALK_DEPTH neither is, and the walk then
+// stops there.
+fn zero_width(s: codec.Schema, expr: Bytes, at: u64, depth: u64) -> bool {
+    if depth == WALK_DEPTH {
+        return false
+    }
+    let op = expr[at]
+    if op == 0 {
+        return true
+    }
+    if op == 18 {
+        let n = codec.schema_word(expr, at + 1)
+        let mut item = at + 5
+        for _ in 0u64 .. n {
+            if !zero_width(s, expr, item, depth + 1) {
+                return false
+            }
+            item = codec.schema_next(expr, item)
+        }
+        return true
+    }
+    if op != 19 {
+        return false
+    }
+    let def_bytes = codec.schema_definition(s, codec.schema_word(expr, at + 1))
+    if def_bytes[0] == 2 {
+        return zero_width(s, def_bytes, 1, depth + 1)
+    }
+    if def_bytes[0] != 0 {
+        return false
+    }
+    let n = codec.schema_word(def_bytes, 1)
+    let mut field = 5u64
+    for _ in 0u64 .. n {
+        let label = field + 1
+        let item = label + 4 + codec.schema_word(def_bytes, label)
+        if def_bytes[field] == 0 && !zero_width(s, def_bytes, item, depth + 1) {
+            return false
+        }
+        field = codec.schema_next(def_bytes, item)
+    }
+    true
 }
 
 fn walk_definition[E](s: codec.Schema, def: u64, b: Bytes, mut pos: u64, visit: scoped fn(Step) ->
