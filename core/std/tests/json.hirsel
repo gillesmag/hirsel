@@ -279,8 +279,8 @@ fn equal_keys_order_by_ordinal() -> bool {
 // expect: run print_nested_round_trip() = true
 fn print_nested_round_trip() -> bool {
     region r {
-        let doc = result.unwrap(json.parse(r,
-            " {\"b\": [null, false, true, -0.50e+2], \"b\":{}, \"a\": []} "))
+        let doc = result.unwrap(
+            json.parse(r, " {\"b\": [null, false, true, -0.50e+2], \"b\":{}, \"a\": []} "))
         let mut out = string.from("prefix:")
         let _ = json.push_json(mut out, doc)
         let expected = "{\"b\":[null,false,true,-0.50e+2],\"b\":{},\"a\":[]}"
@@ -296,8 +296,8 @@ fn print_nested_round_trip() -> bool {
 // expect: run print_escapes_round_trip() = true
 fn print_escapes_round_trip() -> bool {
     region r {
-        let doc = result.unwrap(json.parse(r,
-            "{\"\\u0000\\u001f\":\"é\\b\\t\\n\\f\\r\\\"\\\\/😀\"}"))
+        let doc = result.unwrap(
+            json.parse(r, "{\"\\u0000\\u001f\":\"é\\b\\t\\n\\f\\r\\\"\\\\/😀\"}"))
         let mut out = string.new()
         let _ = json.push_json(mut out, doc)
         let expected = "{\"\\u0000\\u001f\":\"é\\b\\t\\n\\f\\r\\\"\\\\/😀\"}"
@@ -468,8 +468,8 @@ fn decode_json_fixture(hex: String) -> Bytes {
     let n = string.byte_len(hex)
     let mut input: Bytes = list.with_capacity(n / 2)
     for i in 0u64 .. n / 2 {
-        let byte: u8 = int.narrow(result.unwrap(int.parse_uint(string.slice(hex, 2 * i, 2 * i + 2),
-            16)))
+        let byte: u8 = int.narrow(
+            result.unwrap(int.parse_uint(string.slice(hex, 2 * i, 2 * i + 2), 16)))
         list.push(mut input, byte)
     }
     take input
@@ -507,7 +507,7 @@ fn json_test_suite() -> bool {
 // Source: serde_json tests/test.rs, f51fa15a7015c7d02817a46d2db44c899a0016e8, MIT.
 // expect: run serde_json_numbers() = true
 fn serde_json_numbers() -> bool {
-    let valid: Inline[(String, u64), 10] =[
+    let valid: Inline[(String, u64), 10] = [
         ("-0", 0x8000000000000000),
         ("-0.0", 0x8000000000000000),
         ("-0e2", 0x8000000000000000),
@@ -528,7 +528,7 @@ fn serde_json_numbers() -> bool {
             Error(_) => fail(string.from(input)),
         }
     }
-    let invalid: Inline[(String, JsonTestExpectation), 9] =[
+    let invalid: Inline[(String, JsonTestExpectation), 9] = [
         ("00", RefuseJsonSyntax),
         ("0x80", RefuseJsonSyntax),
         (".0", RefuseJsonSyntax),
@@ -649,8 +649,8 @@ fn parse_tree_nesting() -> bool {
     if !arr_129_refused {
         return false
     }
-    let obj_129_refused = parse_tree_refuses_depth(nested_json_input("{\"a\":", 128,
-        nested_json_input("{", 1, close_obj_129)))
+    let obj_129_refused = parse_tree_refuses_depth(
+        nested_json_input("{\"a\":", 128, nested_json_input("{", 1, close_obj_129)))
     if !obj_129_refused {
         return false
     }
@@ -671,8 +671,8 @@ fn parse_tree_nesting() -> bool {
         Ok(128u64) => true,
         _ => false,
     }
-    let obj_128_ok = match parse_tree_depth(nested_json_input("{\"a\":", 127, nested_json_input("{",
-        1, close_obj_128))) {
+    let obj_128_ok = match parse_tree_depth(
+        nested_json_input("{\"a\":", 127, nested_json_input("{", 1, close_obj_128))) {
         Ok(128u64) => true,
         _ => false,
     }
@@ -682,7 +682,9 @@ fn parse_tree_nesting() -> bool {
 fn wire_utf8_offset(plan: json.JsonPlan, binary: Bytes) -> Option[u64] waits {
     let mut out: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(16)
-    let len_offset = match json.wire_length(plan, plan.root, binary) {
+    let measure: fn(json.JsonPlan, u64, Bytes) -> Result[u64, json.TypedWriteError] noalloc =
+        json.wire_length
+    let len_offset = match measure(plan, plan.root, binary) {
         Error(Binary(Utf8(offset))) => Some(offset),
         _ => None,
     }
@@ -1120,15 +1122,15 @@ fn interop_ignored_members(format: json.Format[InteropRecord]) -> bool {
 }
 
 fn interop_record_commas(format: json.Format[InteropRecord]) -> bool {
-    let value = result.unwrap(json.from_string(format,
-        "{\"d\":false,\"c\":null,\"b\":7,\"x\":{\"b\":true}}", 65536))
+    let value = result.unwrap(
+        json.from_string(format, "{\"d\":false,\"c\":null,\"b\":7,\"x\":{\"b\":true}}", 65536))
     typed_text(format, value) == "{\"b\":7,\"d\":false}"
 }
 
 fn interop_numbers_and_maps() -> bool {
     let map_format: json.Format[Map[String, u64]] = result.unwrap(json.interop())
-    let value = result.unwrap(json.from_string(map_format, "{\"z\":18446744073709551615,\"a\":0}",
-        65536))
+    let value = result.unwrap(
+        json.from_string(map_format, "{\"z\":18446744073709551615,\"a\":0}", 65536))
     let encoded = typed_text(map_format, value)
     let decoded = match (map.get(value, "z"), map.get(value, "a")) {
         (Some(z), Some(a)) => z == 18446744073709551615 && a == 0,
@@ -1594,7 +1596,7 @@ fn check_schema_member_cases(format: json.Format[SchemaMembers], admits_extra: b
     let source = result.unwrap(string.from_utf8(take out))
     region r {
         let schema = result.unwrap(json.parse(r, source))
-        let cases: Inline[(String, bool), 5] =[
+        let cases: Inline[(String, bool), 5] = [
             ("{\"left\":{\"flag\":true},\"right\":{\"flag\":false}}", true),
             ("{\"left\":{\"flag\":true},\"right\":{\"flag\":false},\"extra\":{}}", admits_extra),
             ("{\"left\":{\"flag\":true,\"extra\":[]},\"right\":{\"flag\":false}}", admits_extra),

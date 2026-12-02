@@ -1,0 +1,214 @@
+// The longest fixed JSON spelling is a negative f64 with 17 digits and five
+// leading fractional zeros. Strings and Bytes do not use this scratch.
+pkg type Glyphs {
+    data: Inline[u8, 25],
+    len: u64
+}
+
+scoped type GlyphWriter {
+    byte: scoped fn(u8) noalloc
+}
+
+fn glyph(w: GlyphWriter, b: u8) -> Result[(), json.TypedWriteError] noalloc {
+    (w.byte)(b)
+    Ok(())
+}
+
+fn glyphs(w: GlyphWriter, s: String) -> Result[(), json.TypedWriteError] noalloc {
+    for b in string.as_bytes(s) {
+        (w.byte)(b)
+    }
+    Ok(())
+}
+
+pkg fn scalar(profile: json.Profile, op: u8, binary: Bytes, mut pos: u64) -> Result[Glyphs,
+    json.TypedWriteError] noalloc {
+    let mut g = Glyphs(data: [0; 25], len: 0)
+    render_scalar(profile, op, binary, mut pos, GlyphWriter(byte: scoped fn(b: u8) {
+        g.data[g.len] = b
+        g.len += 1
+    }))?
+    Ok(g)
+}
+
+fn render_scalar(profile: json.Profile, op: u8, binary: Bytes, mut pos: u64, w: GlyphWriter) ->
+    Result[(), json.TypedWriteError] noalloc {
+    match op {
+        0 => glyphs(w, "null"),
+        1 => if json.binary_read(codec.take_bool(binary, mut pos))? {
+            glyphs(w, "true")
+        } else {
+            glyphs(w, "false")
+        },
+        2 => write_char(w, json.binary_read(codec.take_char(binary, mut pos))?),
+        3 => write_unsigned(w, int.widen(json.binary_read(codec.take_u8(binary, mut pos))?)),
+        4 => write_unsigned(w, int.widen(json.binary_read(codec.take_u16(binary, mut pos))?)),
+        5 => write_unsigned(w, int.widen(json.binary_read(codec.take_u32(binary, mut pos))?)),
+        6 => {
+            let value = json.binary_read(codec.take_u64(binary, mut pos))?
+            if profile == Interop {
+                write_unsigned(w, value)
+            } else {
+                glyph(w, b'"')?
+                write_unsigned(w, value)?
+                glyph(w, b'"')
+            }
+        },
+        7 => write_signed(w, int.widen(json.binary_read(codec.take_i8(binary, mut pos))?)),
+        8 => write_signed(w, int.widen(json.binary_read(codec.take_i16(binary, mut pos))?)),
+        9 => write_signed(w, int.widen(json.binary_read(codec.take_i32(binary, mut pos))?)),
+        10 => {
+            let value = json.binary_read(codec.take_i64(binary, mut pos))?
+            if profile == Interop {
+                write_signed(w, value)
+            } else {
+                glyph(w, b'"')?
+                write_signed(w, value)?
+                glyph(w, b'"')
+            }
+        },
+        11 => {
+            let v = json.binary_read(codec.take_f32(binary, mut pos))?
+            let widened = float.widen(v)
+            if float.is_finite(widened) {
+                let (coefficient, exponent) = float.shortest32(v)
+                write_decimal(w, float.to_bits32(v) >> 31 != 0, coefficient, exponent)
+            } else {
+                write_nonfinite(profile, w, widened)
+            }
+        },
+        12 => {
+            let v = json.binary_read(codec.take_f64(binary, mut pos))?
+            if float.is_finite(v) {
+                let (coefficient, exponent) = float.shortest64(v)
+                write_decimal(w, float.to_bits64(v) >> 63 != 0, coefficient, exponent)
+            } else {
+                write_nonfinite(profile, w, v)
+            }
+        },
+        20 => Error(Binary(Invalid(pos))),
+        _ => fail("render_scalar needs a fixed-width JSON spelling"),
+    }
+}
+
+fn write_unsigned(w: GlyphWriter, n: u64) -> Result[(), json.TypedWriteError] noalloc {
+    let mut digits: Inline[u8, 64] = [0; 64]
+    let first = int.radix_digits(n, 10, mut digits)
+    for i in first .. 64u64 {
+        glyph(w, digits[i])?
+    }
+    Ok(())
+}
+
+fn write_signed(w: GlyphWriter, n: i64) -> Result[(), json.TypedWriteError] noalloc {
+    if n < 0 {
+        glyph(w, b'-')?
+        let m: u64 = int.narrow(-(n + 1))
+        write_unsigned(w, m + 1)
+    } else {
+        write_unsigned(w, int.narrow(n))
+    }
+}
+
+fn write_nonfinite(profile: json.Profile, w: GlyphWriter, v: f64) -> Result[(),
+    json.TypedWriteError] noalloc {
+    if profile == Interop {
+        return Error(NonFinite)
+    }
+    let bits = float.to_bits64(v)
+    glyphs(w, if bits & 0xfffffffffffff != 0 {
+        "\"NaN\""
+    } else if bits >> 63 != 0 {
+        "\"-Infinity\""
+    } else {
+        "\"Infinity\""
+    })
+}
+
+// ECMA-262 Number::toString's decimal layout, with the source width's
+// shortest digits. Keep the sign bit when the coefficient is zero.
+fn write_decimal(w: GlyphWriter, negative: bool, coefficient: u64, exponent: i64) -> Result[(),
+    json.TypedWriteError] noalloc {
+    if negative {
+        glyph(w, b'-')?
+    }
+    let mut digits: Inline[u8, 64] = [0; 64]
+    let first = int.radix_digits(coefficient, 10, mut digits)
+    let width: i64 = int.narrow(64 - first)
+    let point = width + exponent
+    if point > 0 && point <= 21 {
+        let slot: u64 = int.narrow(point)
+        for i in 0u64 .. slot {
+            if first + i < 64 {
+                glyph(w, digits[first + i])?
+            } else {
+                glyph(w, b'0')?
+            }
+        }
+        if point < width {
+            glyph(w, b'.')?
+            for i in first + slot .. 64u64 {
+                glyph(w, digits[i])?
+            }
+        }
+        return Ok(())
+    }
+    if point <= 0 && point > -6 {
+        glyphs(w, "0.")?
+        let zeros: u64 = int.narrow(-point)
+        for _ in 0u64 .. zeros {
+            glyph(w, b'0')?
+        }
+        for i in first .. 64u64 {
+            glyph(w, digits[i])?
+        }
+        return Ok(())
+    }
+    glyph(w, digits[first])?
+    if width > 1 {
+        glyph(w, b'.')?
+        for i in first + 1 .. 64u64 {
+            glyph(w, digits[i])?
+        }
+    }
+    glyph(w, b'e')?
+    let e = point - 1
+    if e >= 0 {
+        glyph(w, b'+')?
+    }
+    write_signed(w, e)
+}
+
+fn write_char(w: GlyphWriter, c: char) -> Result[(), json.TypedWriteError] noalloc {
+    glyph(w, b'"')?
+    let cp = char.to_u32(c)
+    if cp < 0x80 {
+        let b: u8 = int.narrow(cp)
+        let width = json.quoted_byte_size(b)
+        if width == 6 {
+            let (hi, lo) = hex.encode_byte(b, true)
+            glyphs(w, "\\u00")?
+            glyph(w, hi)?
+            glyph(w, lo)?
+        } else {
+            if width == 2 {
+                glyph(w, b'\\')?
+            }
+            glyph(w, b)?
+        }
+    } else {
+        if cp < 0x800 {
+            glyph(w, int.narrow(0xc0 | (cp >> 6)))?
+        } else {
+            if cp < 0x10000 {
+                glyph(w, int.narrow(0xe0 | (cp >> 12)))?
+            } else {
+                glyph(w, int.narrow(0xf0 | (cp >> 18)))?
+                glyph(w, int.narrow(0x80 | ((cp >> 12) & 63)))?
+            }
+            glyph(w, int.narrow(0x80 | ((cp >> 6) & 63)))?
+        }
+        glyph(w, int.narrow(0x80 | (cp & 63)))?
+    }
+    glyph(w, b'"')
+}
