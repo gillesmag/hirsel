@@ -49,15 +49,23 @@ http_file(
     visibility = ["PUBLIC"],
 )
 
-# SQLite 3.54.1's sqlite3.h, byte-identical to the amalgamation core/programs/sqlite/build.sh
-# pins, for its native laws: crates.io serves it reliably, sqlite.org refused this host (503).
-http_archive(
-    name = "sqlite-header",
-    urls = ["https://static.crates.io/crates/libsqlite3-sys/0.40.0/download"],
-    type = "tar.gz",
-    sha256 = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215",
-    strip_prefix = "libsqlite3-sys-0.40.0",
-    sub_targets = ["sqlite3/sqlite3.h"],
+# Compiler tests qualify the exact reviewed archive and reject unreviewed archive bytes.
+
+http_file(
+    name = "sqlite-test-x86",
+    urls = ["https://raw.githubusercontent.com/hirsel-lang/sqlite/eea43d16cce46071abd8e9a912789f17f59b2b5c/libhirsel_sqlite.a"],
+    out = "libhirsel_sqlite.a",
+    sha256 = "58dd46a5c705d254b17afc00b53c9c7423051f4f29d424027bef9a2e7c031962",
+    size_bytes = 1600658,
+    visibility = ["PUBLIC"],
+)
+
+http_file(
+    name = "sqlite-test-arm",
+    urls = ["https://raw.githubusercontent.com/hirsel-lang/sqlite/eea43d16cce46071abd8e9a912789f17f59b2b5c/libhirsel_sqlite-aarch64-unknown-linux-gnu.a"],
+    out = "libhirsel_sqlite-aarch64-unknown-linux-gnu.a",
+    sha256 = "c486f43c48b9fcfd1426c9dd587c4b3a7304e46fb9a7d078fc3184e72d03e7d3",
+    size_bytes = 1538314,
     visibility = ["PUBLIC"],
 )
 

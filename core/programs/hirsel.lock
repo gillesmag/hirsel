@@ -118,12 +118,6 @@ source = "git:https://github.com/hirsel-lang/markdown#7fad57d9be0b9326bc8073dd9a
 edges = ["std@1"]
 
 [[package]]
-id = "hirsel.ai/postgres@1"
-version = "1.0.0"
-source = "member:postgres"
-edges = ["std@1"]
-
-[[package]]
 id = "hirsel.ai/registry@1"
 version = "1.0.0"
 source = "member:registry"
@@ -152,12 +146,6 @@ id = "hirsel.ai/shadow_log@1"
 version = "1.0.0"
 source = "member:shadow_log"
 edges = ["std@1", "store@1"]
-
-[[package]]
-id = "hirsel.ai/sqlite@1"
-version = "1.0.0"
-source = "member:sqlite"
-edges = []
 
 [[package]]
 id = "hirsel.ai/ssh@1"

@@ -158,7 +158,7 @@ operator-approved launch profiles, spawning, waiting, signalling, killing a drop
 and served Exec; the Net chapter defines Unix-domain socket rules, NET-12 to NET-14.
 
 The [foreign calls specification](foreign.md) defines foreign modules over pinned native
-archives, the `Foreign[I]` capability, the call ABI and its handles, and the `sqlite` package.
+archives, the `Foreign[I]` capability, the call ABI and its handles. The [`sqlite` package](https://github.com/hirsel-lang/sqlite/blob/main/SPEC.md) documents the SQLite adapter.
 
 ## Glossary
 

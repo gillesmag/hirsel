@@ -112,7 +112,7 @@ _toolchain_proof = rule(impl = _proof, attrs = {
     "_ios_symbols": attrs.dict(attrs.string(), attrs.source(), default = IOS_SYMBOLS),
     "_system_proof": attrs.source(default = "//tools/buck2/native-toolchain:system_proof.py"),
     "_system_fixture": attrs.source(default = "root//:ffi-system-libraries-c"),
-    "_sqlite": attrs.source(default = "root//:ffi-system-sqlite-archive"),
+    "_sqlite": attrs.source(default = "root//tools/buck2:sqlite-test-x86"),
     "_glibc_symbols": attrs.source(default = LINUX_SYMBOLS["glibc"]),
     "_xkb_symbols": attrs.source(default = LINUX_SYMBOLS["xkbcommon"]),
 })

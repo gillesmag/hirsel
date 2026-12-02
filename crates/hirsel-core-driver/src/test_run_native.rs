@@ -1147,8 +1147,6 @@ foreign: Some([("native", Native(symbols: "{symbols}", archives: [
     assert!(!law.path("linked-program").exists());
 }
 
-include!("test_run_sqlite_native.rs");
-
 #[test]
 fn foreign_archive_refusals_precede_the_linker() {
     use crate::code_store::ObjectKind;

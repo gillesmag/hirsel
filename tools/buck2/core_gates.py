@@ -1,4 +1,4 @@
-"""Build targets for the core script gates: M1, M2b, check cost and the SQLite native laws."""
+"""Build targets for the core script gates: M1, M2b and check cost."""
 
 from test_inputs import TEST_FILES_ENV
 
@@ -181,13 +181,6 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
                             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/m1/**", "core/langarena/**"]) + ["core/tools/request_cost.py", "core/tools/langarena.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/m1.py", "core/tools/measure.py", "tools/capped", "crates/hirsel-core-front/check-cost.py", "crates/hirsel-core-front/front-cost-ceilings.json", "tools/native-toolchain/llvm-23.lock"] + ["core/tools/case_progress.py"]')))
     out.append("\n" + call("hirsel_script_test", name="core-check-cost-unit", script="crates/hirsel-core-front/test-check-cost.py", host=True,
                             data=["crates/hirsel-core-front/test-check-cost.py", "crates/hirsel-core-front/check-cost.py", "crates/hirsel-core-front/front-cost.py", "core/tools/request_cost.py", "core/tools/measure.py"]))
-    # host: the -shm allocation law needs a 64 KiB tmpfs, which only the host launcher's bwrap mounts.
-    out.append("\n" + call("hirsel_script_test", name="core-sqlite-native-laws", script="tools/tests/sqlite_native_laws.sh", host=True,
-                            args=["buck-out/tmp/cargo-bin-exe/core-sqlite-native-laws/hirsel"],
-                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
-                            files_env={"SQLITE_HEADER": "//tools/buck2:sqlite-header[sqlite3/sqlite3.h]"},
-                            extra_env={"HIRSEL_TEST_SMALL_TMPFS": "65536"},
-                            data=Raw('glob(["core/core/**", "core/std/**", "core/programs/sqlite/**"])')))
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-backend-native", case_filter="",
                            exclude=["contracts::computed_static_bytes_on_both_native_engines"],
                            harness="hirsel-driver-tests-test-native", cwd="crates/hirsel-driver-tests",

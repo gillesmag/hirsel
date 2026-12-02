@@ -23,8 +23,8 @@ DARWIN_TARGET = 'aarch64-apple-darwin'
 DARWIN_HARVEST = (
     'dtls', 'ffi_laws',
     'jwtbind', 'mcp', 'media_bits', 'media_container', 'media_record', 'platform',
-    'postgres', 'rtp', 'rtp_jitter', 'runner', 'search', 'sframe',
-    'sqlite', 'srtp', 'store', 'stun_ice', 'toml', 'turn', 'tz', 'vector',
+    'rtp', 'rtp_jitter', 'runner', 'search', 'sframe',
+    'srtp', 'store', 'stun_ice', 'toml', 'turn', 'tz', 'vector',
     'webrtc_sfu', 'xml', 'yaml',
 )
 

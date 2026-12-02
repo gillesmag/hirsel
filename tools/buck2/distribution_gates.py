@@ -216,11 +216,8 @@ def distribution_gates(out, call, Raw, reads, slots):
         for path in reads.glob(reads.root / "tools/native-toolchain" / family, "*.symbols"):
             out.append("\n" + call("export_file", name=f"{family}-{path.stem.lower()}-symbols",
                                    src=path.relative_to(reads.root).as_posix(), visibility=["PUBLIC"]))
-    for name, path in (
-        ("ffi-system-libraries-c", "core/programs/ffi_laws/system_libraries.c"),
-        ("ffi-system-sqlite-archive", "core/programs/sqlite/libhirsel_sqlite.a"),
-    ):
-        out.append("\n" + call("export_file", name=name, src=path, visibility=["PUBLIC"]))
+    out.append("\n" + call("export_file", name="ffi-system-libraries-c",
+                           src="core/programs/ffi_laws/system_libraries.c", visibility=["PUBLIC"]))
     out.append("\n" + call("hirsel_core_runtime_archives", name="hirsel-core-rt-ios-embed-archives",
                             library="//:hirsel-core-rt-embed", archive_name="libhirsel_core_rt.a",
                             embed=True))

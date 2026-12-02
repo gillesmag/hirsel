@@ -42,7 +42,6 @@ SDK_INPUTS = ("//:core-driver-runtime-pic", "//tools/buck2:sdk-node", "//tools/b
               "//tools/buck2:sdk-node-types", "//tools/buck2:sdk-undici-types")
 FOREIGN_GRANTS = {
     "ffi_laws": ("Foreign=hirsel.ai/ffi_laws@1/laws/Laws",),
-    "sqlite": ("Foreign=hirsel.ai/sqlite@1/sqlite/Sqlite",),
 }
 SHUTDOWN_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 

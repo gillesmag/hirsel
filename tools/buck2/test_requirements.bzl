@@ -254,7 +254,6 @@ OPENAT2_TEST_CASES = {
         "native::tests::host_ready_wait_replays_exactly",
         "native::tests::recording_cli_replays",
         "native::tests::parallel_test_cli_preserves_rows_and_isolates_shared_directory",
-        "native::tests::sqlite_directory_recovery_locking_and_sync",
         "native::tests::recording_switch_preserves_native_observations",
         "native::tests::profiler_replay_memory_peaks_match_the_runtime_metrics",
         "native::tests::profiler_replays_an_explicit_inputs_entry_and_checks_its_identity",

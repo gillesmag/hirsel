@@ -195,15 +195,7 @@ fn data_error(error: DataParseError) -> String {
 }
 
 /// The libraries a fence may name; each brings its dependencies.
-const LIBRARIES: [&str; 7] = [
-    "std",
-    "store",
-    "runner",
-    "auth",
-    "search",
-    "rtp_jitter",
-    "sqlite",
-];
+const LIBRARIES: [&str; 6] = ["std", "store", "runner", "auth", "search", "rtp_jitter"];
 
 /// The registry of gated documents; `tools/doc_gate.py` checks that it is complete.
 const REGISTRY: &str = "docs/gated-documents.txt";

@@ -136,17 +136,15 @@ fn foreign_link(
             .identity,
         recipe.identity
     );
-    let archive = match target {
-        Target::X86_64Linux => "libhirsel_sqlite.a",
-        Target::Aarch64Linux => "libhirsel_sqlite-aarch64-unknown-linux-gnu.a",
-        Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => unreachable!(),
-    };
-    let mut bytes = std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../core/programs/sqlite")
-            .join(archive),
-    )
-    .unwrap();
+    let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(
+        std::env::var_os(match target {
+            Target::X86_64Linux => "HIRSEL_SQLITE_TEST_X86",
+            Target::Aarch64Linux => "HIRSEL_SQLITE_TEST_ARM",
+            Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => unreachable!(),
+        })
+        .unwrap(),
+    );
+    let mut bytes = std::fs::read(&archive).unwrap();
     // Change only the ar index member's timestamp. The objects remain
     // linkable, but this is a different, unreviewed SHA-256 on either target.
     assert_eq!(bytes[24], b'0');
@@ -169,7 +167,7 @@ fn foreign_link(
             pin,
             &leaf,
             target.triple(),
-            Some(archive),
+            archive.file_name().and_then(|name| name.to_str()),
             &Debit::unlimited(),
             || Ok(bytes),
         )

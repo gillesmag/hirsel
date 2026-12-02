@@ -46,25 +46,20 @@ fn audited_closures_match_traced_launch() {
     for review in crate::foreign_archive::late_load::reviewed_pins(target.triple()) {
         let (archive, module, symbols, source) = match review {
             "ec5823989814d3ab5a0554b291f00720d91e3bcd9a4c952b01a02d9208cea7db" => (
-                "ffi_laws/libffi_laws.a",
+                root.join("core/programs/ffi_laws/libffi_laws.a"),
                 "ffi_laws@1/native",
                 "hfl_",
                 include_str!("foreign_wait.c"),
             ),
             "58dd46a5c705d254b17afc00b53c9c7423051f4f29d424027bef9a2e7c031962" => (
-                "sqlite/libhirsel_sqlite.a",
+                input("HIRSEL_SQLITE_TEST_X86"),
                 "sqlite@1/native",
                 "hsq_",
                 include_str!("foreign_sql.c"),
             ),
             pin => panic!("reviewed closure {pin} lacks a launch probe"),
         };
-        let bytes = std::fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../core/programs")
-                .join(archive),
-        )
-        .unwrap();
+        let bytes = std::fs::read(&archive).unwrap();
         let object = ObjectRef {
             hash: crate::code_store::ObjectKind::ForeignArchive.hash(&bytes),
             len: bytes.len() as u64,
@@ -85,7 +80,7 @@ fn audited_closures_match_traced_launch() {
                 object,
                 &leaf,
                 target.triple(),
-                Some(archive),
+                archive.file_name().and_then(|name| name.to_str()),
                 &Debit::unlimited(),
                 || Ok(bytes),
             )

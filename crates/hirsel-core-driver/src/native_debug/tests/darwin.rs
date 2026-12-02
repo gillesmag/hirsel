@@ -1,16 +1,10 @@
 //! The Darwin cross-link of a foreign archive, through FFI-3 and the driver's
 //! Mach-O link.
 
-/// macOS S10 gate: sqlite's `aarch64-apple-darwin` archive, as `build.sh`
-/// pins it, passes FFI-3's Mach-O rows and its import check against the link
-/// kit's libSystem stub, and the driver's Mach-O link of a caller of
-/// `hsq_close` with it and that stub is an arm64 executable of the §8.1
-/// structure laws. Bugs: the Darwin row importing a name the libSystem
-/// allowlist leaves out (`fsync`, `syscall`, `__errno_location`), which ld64
-/// would leave unresolved; a non-`hsq_` external, which collides with the
-/// runtime's names; and a member ld64 cannot link.
+/// Admit a Mach-O archive under FFI-3 and link a caller against the
+/// shipped libSystem stub. Then check the executable structure under §8.1.
 #[test]
-fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
+fn darwin_archive_admits_and_links_against_the_kit() {
     use crate::code_store::ObjectKind;
     use crate::foreign_archive::LinkArchives;
     use crate::tool_inputs::{LinkRecipe, RecipeFile, RecipeStat, Trust};
@@ -24,16 +18,16 @@ fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
 
     let apple = Target::Aarch64Darwin.apple().unwrap();
     let target = apple.triple;
-    let sqlite = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../core/programs/sqlite/libhirsel_sqlite-aarch64-apple-darwin.a");
-    let bytes = std::fs::read(&sqlite).unwrap();
+    let archive = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../core/programs/ffi_laws/libffi_laws-aarch64-apple-darwin.a");
+    let bytes = std::fs::read(&archive).unwrap();
     let object = ObjectRef {
         hash: ObjectKind::ForeignArchive.hash(&bytes),
         len: bytes.len() as u64,
     };
     let leaf = ForeignLeaf {
-        module: DefPath::from_full("sqlite@1/native").unwrap(),
-        symbols: "hsq_".into(),
+        module: DefPath::from_full("hirsel.ai/ffi_laws@1/native").unwrap(),
+        symbols: "hfl_".into(),
         code: hirsel_core_ir::release_recipe::ForeignCode::Native {
             thread: hirsel_core_ids::ForeignThread::Any,
             targets: vec![],
@@ -46,7 +40,7 @@ fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
             object,
             &leaf,
             target,
-            Some("libhirsel_sqlite-aarch64-apple-darwin.a"),
+            Some("libffi_laws-aarch64-apple-darwin.a"),
             &Debit::unlimited(),
             || Ok(bytes),
         )
@@ -115,7 +109,7 @@ fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
     };
     let entry = std::fs::read(compile(
         "entry",
-        "extern int hsq_close(void *);\nint hirsel_entry(void) { return hsq_close(0); }\n",
+        "extern unsigned long long hfl_freed(void);\nint hirsel_entry(void) { return hfl_freed() > 0; }\n",
     ))
     .unwrap();
     let held = crate::native::link_input::Bundle::of(
@@ -128,7 +122,7 @@ fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
     staged
         .append_link_inputs(&mut inputs, &[], &runtime, &recipe)
         .unwrap();
-    let image = dir.path().join("sqlite");
+    let image = dir.path().join("foreign");
     crate::native::direct_link(&recipe, &inputs, Some(&bundle), &image, true, false, false)
         .unwrap();
     let bytes = std::fs::read(&image).unwrap();

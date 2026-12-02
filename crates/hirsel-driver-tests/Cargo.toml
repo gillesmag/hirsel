@@ -14,7 +14,6 @@ hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 libc = { version = "0.2", default-features = false }
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
