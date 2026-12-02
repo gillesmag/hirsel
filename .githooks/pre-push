@@ -1,6 +1,6 @@
 #!/bin/sh
 # main is pushed only by the land script (hirsel-briefs/tools/land-main.sh), which
-# holds the host's land lock and refuses while the main sentinel says main is red.
+# holds the host's land lock.
 [ "$HIRSEL_LAND" = 1 ] && exit 0
 while read -r _local _sha remote _old; do
   if [ "$remote" = refs/heads/main ]; then

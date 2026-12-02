@@ -1,6 +1,0 @@
-#!/bin/sh
-# Revert the commit that broke main, by hand: the sentinel's own revert (revert,
-# rebuild, land), for when the sentinel is down or did not act.
-#   tools/main-red <sha>
-[ $# -eq 1 ] || { echo "usage: tools/main-red <sha>" >&2; exit 2; }
-exec python3 -B "$(dirname "$0")/main-sentinel" revert "$1"

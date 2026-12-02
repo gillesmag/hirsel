@@ -1,6 +1,6 @@
 # Installed by tools/main-sentinel install.
 [Unit]
-Description=Build main, record its compile state and revert the commit that breaks it
+Description=Periodically check origin/main HEAD and record compile state for fix-forward alerts
 
 [Service]
 Type=oneshot
@@ -8,13 +8,9 @@ Nice=19
 CPUWeight=20
 IOWeight=20
 CPUQuota=400%
-# The checkout's Buck2 daemon outlives a cycle so the next one starts warm; it
-# stays in this unit's control group, under the limits above.
-KillMode=process
+KillMode=control-group
 Environment=TMPDIR=/dev/shm/hirsel-main-sentinel
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 TimeoutStartSec=4h
-# A cycle stopped while bisecting leaves the checkout on an old commit.
-ExecStartPre=-/usr/bin/git -C %h/.local/share/hirsel-main-sentinel/checkout checkout --quiet --force --detach refs/hirsel-main-sentinel/main
 ExecStart=/usr/bin/python3 %h/.local/share/hirsel-main-sentinel/checkout/tools/main-sentinel tick

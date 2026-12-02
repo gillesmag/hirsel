@@ -1,73 +1,19 @@
 #!/usr/bin/env python3
-"""Watch main's compile state from this host, close the tree while it is red, and
-revert the commit that broke it; judge the perf canary's inputs beside it.
+"""Check origin/main's current HEAD every 30 minutes and report build failures.
 
-    main-sentinel install       install and start hirsel-main-sentinel.{service,timer}
-    main-sentinel uninstall     stop and remove the units and stop the Buck2 daemons
-    main-sentinel tick          one cycle (the unit runs this)
-    main-sentinel revert SHA    revert SHA on main by hand, from the current checkout
-                                (tools/main-red SHA)
-    main-sentinel canary SHA    judge SHA's canary inputs (a cycle starts this in its own unit)
+    main-sentinel install      install and start hirsel-main-sentinel.{service,timer}
+    main-sentinel uninstall    stop and remove the units
+    main-sentinel tick         check a snapshot of origin/main
+    main-sentinel worker       run an asynchronous build started by a tick
 
-A cycle fetches origin/main into one fixed checkout (CHECKOUT). When main has
-moved it prepares the checkout if its generated inputs are stale and builds
-TARGET first. One census of rule kinds under FIRST_PARTY then divides the
-remaining builds between the aggregate and the distribution build. The aggregate
-checks first-party Rust libraries and binaries and builds package sets, packages,
-Apple checks and PIC runtimes. Distribution bundles and bases build in parallel
-in the canary checkout. Both builds run on the pool with nothing materialized.
-Their combined verdict goes to STATE (`state.json` in SHARE), replaced atomically:
-
-    {sha, state: green|red|unknown, checked_at, last_green_sha, first_red_sha, errors,
-     canary_green_sha, canary_red_sha, canary_first_red_sha, canary_errors}
-
-`red` is a failed build action. A build that fails any other way (the pool, the
-network, preparation) is `unknown` and closes nothing. `checked_at` is renewed
-every cycle, so an old one means the sentinel is not running.
-
-The canary stage judges CANARY (the perf canary's inputs, a release build) on
-toolchain-green heads. Once a cycle has written its toolchain verdict it collects
-the finished canary build, if any, and starts at most one more: the newest green
-head not yet judged, else the next step of the canary search. The build runs in a
-second checkout (`canary-checkout` in SHARE) in its own transient unit. A lock
-serializes builds in that checkout. Newer heads can start their toolchain
-builds while a perf canary is in flight.
-
-A canary red never closes the tree: `state`, `first_red_sha` and `errors` describe
-the toolchain stage alone. The canary fields carry it instead. `canary_green_sha` is
-the newest head judged green on both stages, and stays there while the canary is red
-(the perf board measures it); `canary_red_sha` is the head found red, and
-`canary_errors` what failed. Its first red commit, `canary_first_red_sha`, is
-bisected between `canary_green_sha` and the red head, and an alert names it with
-its author and subject so its owner can fix it forward; nothing is reverted. A
-search probe is judged on the toolchain first; a commit red there cannot be judged
-on its canary inputs and is skipped. When skipped commits hide the first red, the
-alert says so and names the oldest red known. The next head green on both stages
-clears the canary fields.
-
-The land script (hirsel-briefs/tools/land-main.sh) reads STATE and refuses to
-push while it says red with a `last_green_sha`, unless the pushed commit reverts
-`first_red_sha` or `HIRSEL_LAND_FIX` names it. `last_green_sha` is the last head
-of main this sentinel built green, so a main it has only ever seen red closes
-nothing.
-
-A cycle builds a head it has not judged, then takes at most one step of the
-search for `first_red_sha`: a bisection of the commits since `last_green_sha`,
-or, with no such green, steps back from the head, doubling, through at most
-BOOTSTRAP commits. Verdicts are kept between cycles, so a moving main delays the
-search but never the head's own verdict.
-
-The revert is armed only by a green build of main's own head. Then, on red, the
-sentinel reverts `first_red_sha` on main's head, rebuilds what failed and lands
-the revert through the land script. One commit, once: a conflict, an offender
-that is itself a revert, or a rebuild that is not green leaves the tree closed
-and writes an alert (the journal and `alerts.log` beside STATE). The next green arms it again.
-
-Operator settings: HIRSEL_MAIN_SENTINEL_AGGREGATE=off drops the aggregate,
-HIRSEL_MAIN_SENTINEL_REVERT=off records and closes without reverting.
+The primary result describes //:hirsel-toolchain. The aggregate checks first-party
+Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
+The perf canary checks its release inputs on toolchain-green heads. Both workers
+use separate checkouts and update their own fields in state.json when they finish.
+A failed build action writes a fix-forward alert. Preparation and pool failures
+are unknown verdicts.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -77,7 +23,6 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -85,26 +30,23 @@ HOME = Path.home()
 SHARE = HOME / ".local/share/hirsel-main-sentinel"
 UNITS = HOME / ".config/systemd/user"
 REPOSITORY = Path("/workspace/code/hirsellang")
-LAND = Path("/workspace/code/hirsel-briefs/tools/land-main.sh")
 NAMES = ("hirsel-main-sentinel.service", "hirsel-main-sentinel.timer")
 MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
 CANARY = "//:fast-perf-canary-inputs"
 RELEASE = "//tools/buck2:release"
-CANARY_MAIN = "refs/hirsel-main-sentinel/canary"
-CANARY_SCRATCH = "/dev/shm/hirsel-main-sentinel-canary"
+WORKERS = ("aggregate", "canary")
+SCRATCH = Path("/dev/shm/hirsel-main-sentinel")
 FIRST_PARTY = "//... - //third-party/..."
 CHECKED = {"rust_library", "rust_binary"}
-BUILT = {"hirsel_toolchain_packages", "_toolchain_package", "apple_metadata_check", "_pic_staticlib"}
-DIST = {"hirsel_toolchain_bundle", "_toolchain_base"}
-BOOTSTRAP = 64
+BUILT = {"hirsel_toolchain_packages", "_toolchain_package", "apple_metadata_check", "_pic_staticlib",
+         "hirsel_toolchain_bundle", "_toolchain_base"}
 # A change to any of these since the last preparation reruns it (config projections
 # and pins); generated.stale() covers the generator and everything it reads. A build
 # that still fails without a failed action is prepared and built once more.
 PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/[^/]*\.json$|^tools/native-toolchain/|^rust-toolchain\.toml$"
                          r"|^\.buckconfig$)")
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
-REVERTS = re.compile(r"^This reverts commit ([0-9a-f]{40})", re.M)
 
 
 def now():
@@ -167,6 +109,10 @@ class Checkout:
     def at(self, commit):
         self.git("checkout", "--quiet", "--force", "--detach", commit)
 
+    def fetch_main(self):
+        self.git("fetch", "--quiet", "origin", f"+refs/heads/main:{MAIN}")
+        return self.git("rev-parse", MAIN)
+
     def stale(self, prepared):
         """Whether Buck2 would refuse this tree until it is prepared again."""
         if not (self.root / ".buck2/bin/buck2").exists() or not (self.root / ".buckconfig.local").exists():
@@ -190,69 +136,41 @@ class Checkout:
         return None
 
     def census(self):
-        """Partition the remaining first-party targets between the aggregate and distribution."""
-        if os.environ.get("HIRSEL_MAIN_SENTINEL_AGGREGATE") == "off":
-            return [], []
+        """Select first-party Rust checks and build targets for the aggregate."""
         listed = subprocess.run([str(self.root / ".buck2/bin/buck2"), "uquery", "--output-attribute", "buck.type",
                                  FIRST_PARTY], cwd=self.root, env=self.build_env(), capture_output=True, text=True)
         if listed.returncode:
-            return None
-        aggregate, dist = [], []
+            return []
+        targets = []
         for name, attributes in sorted(json.loads(listed.stdout).items()):
             name, kind = name.removeprefix("root"), attributes["buck.type"]
             if kind in CHECKED:
-                aggregate.append(f"{name}[check]")
-            elif kind in BUILT:
-                aggregate.append(name)
-            elif kind in DIST and name != TARGET:
-                dist.append(name)
-        return aggregate, dist
+                targets.append(f"{name}[check]")
+            elif kind in BUILT and name != TARGET:
+                targets.append(name)
+        return targets
 
-    def build(self, prepared, targets=None, distribute=None):
-        """Build this tree: (`green`|`red`|`unknown`, errors, failed targets, prepared commit).
-        Without `targets`, build the toolchain first, then the rest of the census.
-        `self.took` holds the seconds each step took."""
-        head, self.took = self.git("rev-parse", "HEAD"), {}
+    def build(self, prepared, track):
+        """Return the verdict, errors, failed targets and prepared commit."""
+        head = self.git("rev-parse", "HEAD")
         fresh = self.stale(prepared)
         while True:
             if fresh:
-                started = time.monotonic()
-                failed = self.prepare()
-                self.took["prepare"] = round(time.monotonic() - started)
-                if failed:
-                    return "unknown", failed, [], None
+                errors = self.prepare()
+                if errors:
+                    return "unknown", errors, [], None
                 prepared = head
-            state, errors, failed = self.groups(targets, distribute)
+            if track == "aggregate":
+                targets = self.census()
+                state, errors, failed = (self.buck(targets) if targets else
+                                         ("unknown", ["buck2 uquery returned no aggregate targets"], []))
+            elif track == "canary":
+                state, errors, failed = self.buck([CANARY], RELEASE)
+            else:
+                state, errors, failed = self.buck([TARGET])
             if state != "unknown" or fresh:
                 return state, errors, failed, prepared
             fresh = True
-
-    def groups(self, targets, distribute):
-        def timed(name, group, build):
-            started = time.monotonic()
-            result = build(group) if group else ("green", [], [])
-            self.took[name] = round(time.monotonic() - started)
-            return result
-
-        if targets:
-            return timed("given", targets, lambda group: self.buck(group, RELEASE if CANARY in group else None))
-        toolchain = timed("toolchain", [TARGET], self.buck)
-        if toolchain[0] != "green":
-            return toolchain
-        census = self.census()
-        if census is None:
-            return "unknown", ["buck2 uquery of the aggregate failed"], []
-        aggregate, dist = census
-        if distribute is None or not dist:
-            serial = timed("aggregate", aggregate, self.buck)
-            return timed("dist", dist, self.buck) if dist and serial[0] == "green" else serial
-        with ThreadPoolExecutor(max_workers=1) as builds:
-            pending = builds.submit(timed, "dist", dist, distribute)
-            serial = timed("aggregate", aggregate, self.buck)
-            distribution = pending.result()
-        if serial[0] == "green" or (serial[0] == "unknown" and distribution[0] == "red"):
-            return distribution
-        return serial
 
     def buck(self, targets, platform=None):
         env = self.build_env()
@@ -277,406 +195,109 @@ class Checkout:
         return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed
 
 
-def land_script(root):
-    return subprocess.run(["bash", str(LAND)], cwd=root, capture_output=True, text=True)
+def publish(share, track, sha, verdict, errors, failed):
+    """Update one track under the state lock. No build holds this lock."""
+    path = share / "state.json"
+    with (share / "state.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        before = read_json(path)
+        state = {key: before[key] for key in ("sha", "state", "checked_at", "last_green_sha", "errors")
+                 if key in before}
+        for worker in WORKERS:
+            for field, default in (("green_sha", None), ("red_sha", None), ("errors", [])):
+                key = f"{worker}_{field}"
+                state[key] = before.get(key, default)
+        if track == "toolchain":
+            green = sha if verdict == "green" else before.get("last_green_sha")
+            state.update(sha=sha, state=verdict, checked_at=now(), last_green_sha=green, errors=errors)
+        else:
+            if verdict == "green":
+                state.update({f"{track}_green_sha": sha, f"{track}_red_sha": None, f"{track}_errors": []})
+            elif verdict == "red":
+                state.update({f"{track}_red_sha": sha, f"{track}_errors": errors})
+        write_json(path, state)
+        if verdict == "red":
+            targets = ", ".join(failed) or track
+            message = f"{targets} failed at {sha[:12]}. Fix forward. {' | '.join(errors)}"
+            alert = dict(at=now(), kind=f"{track}-red", sha=sha, targets=failed, errors=errors, message=message)
+            with (share / "alerts.log").open("a") as alerts:
+                alerts.write(json.dumps(alert, sort_keys=True) + "\n")
+            log(f"ALERT {message}")
+    return state
 
 
-def bisect(back, known):
-    """One step towards the first red commit of `back` (newest first) from the `known`
-    verdicts: green, red, or skip for a commit that cannot be judged.
-    ("first", commit, hidden): found, `hidden` when skipped commits sit between it and the green.
-    ("probe", commit, False): judge this commit next.
-    (None, None, False): no green within reach of `back`."""
-    first_green = next((index for index, commit in enumerate(back) if known.get(commit) == "green"), None)
-    bound = len(back) if first_green is None else first_green
-    last_red = max(index for index in range(bound) if known.get(back[index]) == "red")
-    if first_green is not None:
-        unjudged = [index for index in range(last_red + 1, first_green) if known.get(back[index]) != "skip"]
-        if not unjudged:
-            return "first", back[last_red], first_green > last_red + 1
-        middle = (last_red + first_green) // 2
-        return "probe", back[min(unjudged, key=lambda index: abs(index - middle))], False
-    # Without a green, step back from the red, doubling.
-    reach = [index for index in range(min(2 * last_red + 1, len(back) - 1), len(back)) if back[index] not in known]
-    return ("probe", back[reach[0]], False) if reach else (None, None, False)
-
-
-class CanaryUnit:
-    """Share one checkout between distribution builds and transient perf canary units."""
-
-    def __init__(self, share):
-        self.lock = Path(share) / "canary.lock"
-
-    def running(self):
-        with self.lock.open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return True
-        return False
-
-    def build_dist(self, sha, targets):
-        share = self.lock.parent
-        try:
-            with self.lock.open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                checkout = canary_checkout(share, CANARY_SCRATCH)
-                checkout.at(sha)
-                return build_secondary(checkout, share, targets)
-        except (OSError, subprocess.CalledProcessError) as error:
-            return "unknown", [f"distribution checkout: {error}"], []
-
-    def start(self, sha, full, token):
-        done = subprocess.run(
-            ["systemd-run", "--user", "--quiet", "--collect", f"--unit=hirsel-main-sentinel-canary-{sha[:12]}",
-             "--nice=19", "--property=CPUWeight=20", "--property=IOWeight=20", "--property=CPUQuota=400%",
-             "--property=RuntimeMaxSec=4h", f"--setenv=TMPDIR={CANARY_SCRATCH}",
-             "--setenv=PYTHONDONTWRITEBYTECODE=1", "--setenv=PATH=/usr/local/bin:/usr/bin:/bin",
-             sys.executable, str(HERE / "main-sentinel"), "canary", sha, "--token", token, *(["--full"] if full else [])],
-            capture_output=True, text=True)
-        return None if done.returncode == 0 else (done.stderr or done.stdout).strip()[-300:]
-
-
-def build_secondary(checkout, share, targets=None):
-    """Record which Git tree last prepared this checkout, under the canary lock."""
-    path = Path(share) / "canary-prepared.json"
+def judge(checkout, share, track, sha):
+    checkout.at(sha)
+    path = share / f"{track}-prepared.json"
     prepared = read_json(path).get("prepared")
     path.unlink(missing_ok=True)
-    state, errors, failed, prepared = checkout.build(prepared, targets)
+    verdict, errors, failed, prepared = checkout.build(prepared, track)
     write_json(path, dict(prepared=prepared))
-    return state, errors, failed
+    log(f"{track} at {sha[:12]} is {verdict}" + (f": {errors[0]}" if verdict == "unknown" and errors else ""))
+    return publish(share, track, sha, verdict, errors, failed)
 
 
-def judge_canary(checkout, share, sha, full, token):
-    """Judge `sha`'s canary inputs in `checkout` and write the verdict to `canary.json`.
-    `full` judges the toolchain first, and a toolchain red is a skip."""
-    path = Path(share) / "canary.json"
-    checkout.git("fetch", "--quiet", "origin", f"+refs/heads/main:{CANARY_MAIN}")
-    checkout.at(sha)
-    state, errors, failed = "green", [], []
-    if full:
-        state, errors, failed = build_secondary(checkout, share)
-        state = "skip" if state == "red" else state
-    if state == "green":
-        state, errors, failed = build_secondary(checkout, share, [CANARY])
-    log(f"canary inputs of {sha[:8]} are {state}")
-    write_json(path, dict(sha=sha, token=token, state=state, errors=list(errors)[:20], failed=failed,
-                          finished_at=now()))
+def unit_name(track):
+    return f"hirsel-main-sentinel-{track}.service"
 
 
-class Sentinel:
-    def __init__(self, checkout, share, land=land_script, journal=log, canary=None):
-        self.checkout, self.share, self.land, self.journal = checkout, Path(share), land, journal
-        self.canary = canary or CanaryUnit(share)
-        self.state_path, self.work_path = self.share / "state.json", self.share / "work.json"
-        self.work = read_json(self.work_path)
+def start_worker(track, sha):
+    unit = unit_name(track)
+    active = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", unit],
+                            capture_output=True, text=True)
+    if active.returncode == 0 and active.stdout.strip() not in ("inactive", "failed"):
+        return
+    done = subprocess.run(
+        ["systemd-run", "--user", "--quiet", "--collect", "--no-block", f"--unit={unit}",
+         "--nice=19", "--property=CPUWeight=20", "--property=IOWeight=20", "--property=CPUQuota=400%",
+         "--property=RuntimeMaxSec=4h", "--property=KillMode=control-group",
+         "--setenv=PYTHONDONTWRITEBYTECODE=1", "--setenv=PATH=/usr/local/bin:/usr/bin:/bin",
+         sys.executable, str(HERE / "main-sentinel"), "worker", track, sha],
+        capture_output=True, text=True)
+    if done.returncode:
+        log(f"{track} at {sha[:12]} did not start: {(done.stderr or done.stdout).strip()}")
 
-    # Records -----------------------------------------------------------------
-
-    def record(self, sha, state, last_green, first_red, errors):
-        """The toolchain verdict, kept in `work.json` and published with the canary stage's."""
-        self.remember(toolchain=dict(sha=sha, state=state, last_green_sha=last_green, first_red_sha=first_red,
-                                     errors=list(errors)[:20]))
-        self.publish()
-
-    def publish(self):
-        """STATE: the toolchain verdict, which alone opens or closes the tree, and the canary fields."""
-        red = self.work.get("canary_red") or {}
-        write_json(self.state_path, dict(self.work["toolchain"], checked_at=now(),
-                                         canary_green_sha=self.work.get("canary_green"),
-                                         canary_red_sha=red.get("sha"), canary_first_red_sha=red.get("first_red"),
-                                         canary_errors=red.get("errors", [])[:20]))
-
-    def remember(self, **values):
-        self.work.update(values)
-        write_json(self.work_path, self.work)
-
-    def alert(self, kind, message, sha=None, first_red=None, **details):
-        line = dict(at=now(), kind=kind, sha=sha, first_red_sha=first_red, message=message, **details)
-        with (self.share / "alerts.log").open("a") as alerts:
-            alerts.write(json.dumps(line, sort_keys=True) + "\n")
-        text = f"ALERT {kind}: {message}"
-        self.journal(text)
-        if "JOURNAL_STREAM" not in os.environ and shutil.which("logger"):
-            subprocess.run(["logger", "-t", "hirsel-main-sentinel", "-p", "user.err", text], check=False)
-
-    def build(self, commit, targets=None):
-        self.checkout.at(commit)
-        sha = self.checkout.git("rev-parse", "HEAD")
-        state, errors, failed, prepared = self.checkout.build(
-            self.work.get("prepared"), targets, distribute=lambda dist: self.canary.build_dist(sha, dist))
-        if prepared != self.work.get("prepared"):
-            self.remember(prepared=prepared)
-        took = ", ".join(f"{name} {seconds} s" for name, seconds in getattr(self.checkout, "took", {}).items())
-        self.journal(f"{self.checkout.git('rev-parse', '--short=8', 'HEAD')} is {state}" + (f" ({took})" if took else ""))
-        return state, errors, failed
-
-    # The cycle ---------------------------------------------------------------
-
-    def tick(self, head):
-        """One cycle: the toolchain stage, then the canary stage."""
-        self.toolchain(head)
-        self.canary_stage()
-
-    def toolchain(self, head):
-        """Build a head not yet judged, then take at most one step of the search for the
-        first red commit, so a moved main is never left unbuilt for longer than two builds."""
-        git = self.checkout.git
-        before = self.work.get("toolchain", {})
-        last_green = before.get("last_green_sha")
-        if last_green and git("merge-base", "--is-ancestor", last_green, head, check=False).returncode:
-            last_green = None
-        if before.get("sha") == head and before.get("state") == "green":
-            self.record(head, "green", head, None, [])
-            return
-        if before.get("sha") == head and before.get("state") == "red":
-            errors, first_red = before.get("errors", []), before.get("first_red_sha")
-            if first_red:
-                self.record(head, "red", last_green, first_red, errors)
-                return
-        else:
-            state, errors, failed = self.build(head)
-            if state == "green":
-                self.remember(armed=True, failed=[], verdicts={})
-                self.record(head, "green", head, None, [])
-                return
-            if state == "unknown":
-                self.record(head, "unknown", last_green, None, errors)
-                return
-            self.remember(failed=failed)
-            carried = before.get("first_red_sha") if before.get("state") == "red" else None
-            if carried and git("merge-base", "--is-ancestor", carried, head, check=False).returncode == 0:
-                # Still red since an earlier cycle: the first red stands and nothing is reverted twice.
-                self.record(head, "red", last_green, carried, errors)
-                return
-            self.record(head, "red", last_green, None, errors)  # Known red before the search goes on.
-        first_red = self.search(last_green, head)
-        self.checkout.at(head)
-        self.record(head, "red", last_green, first_red, errors)
-        if first_red is None:
-            return
-        self.journal(f"first red commit is {first_red[:8]}")
-        if not self.work.get("armed"):
-            self.journal("not armed (no green head observed since the last red): no revert")
-            return
-        self.remember(armed=False)
-        if os.environ.get("HIRSEL_MAIN_SENTINEL_REVERT") == "off":
-            self.alert("revert-off", f"{first_red[:8]} broke main; reverting is switched off", head, first_red)
-            return
-        self.revert(first_red, self.work.get("failed"))
-
-    def search(self, green, head):
-        """One step towards the first red commit of `green..head`; the commit once it is
-        known. Verdicts are kept between cycles, so the search survives a moving head.
-        Without a green (a main first seen red), step back from `head`, doubling."""
-        back = self.back(green, head)
-        known = {commit: verdict for commit, verdict in self.work.get("verdicts", {}).items() if commit in back}
-        known[head] = "red"
-        if green:
-            known[green] = "green"
-        stepped = False
-        while True:
-            kind, commit, _ = bisect(back, known)
-            if kind == "first":
-                self.remember(verdicts=known)
-                return commit
-            if kind is None or stepped:
-                break  # No green within reach, or this cycle's step is taken.
-            state, _, _ = self.build(commit)
-            stepped = True
-            if state == "unknown":
-                break
-            known[commit] = state
-        self.remember(verdicts=known)
-        return None
-
-    def back(self, green, head):
-        """First-parent commits from `head` back to `green`, or BOOTSTRAP of them without one."""
-        if green:
-            return self.checkout.git("rev-list", "--first-parent", f"{green}..{head}").split() + [green]
-        return self.checkout.git("rev-list", "--first-parent", f"--max-count={BOOTSTRAP + 1}", head).split()
-
-    # The canary stage --------------------------------------------------------
-
-    def canary_stage(self):
-        """Collect the finished canary build, then start at most one: the newest toolchain-green
-        head not yet judged, else the next step of the search for the first canary red."""
-        if not self.work.get("toolchain"):
-            return
-        run = self.work.get("canary_run")
-        if run:
-            result = read_json(self.share / "canary.json")
-            if result.get("token") != run["token"]:
-                if self.canary.running():
-                    self.publish()
-                    return  # In flight: the toolchain stage goes on without it.
-                result = read_json(self.share / "canary.json")
-            self.remember(canary_run=None)
-            if result.get("token") == run["token"]:
-                self.canary_verdict(run, result)
-            else:
-                self.journal(f"the canary build of {run['sha'][:8]} ended without a verdict")
-        verdicts = self.work.get("canary_verdicts", {})
-        green = self.work["toolchain"].get("last_green_sha")
-        if green and verdicts.get(green) == "green" and green != self.work.get("canary_green"):
-            # A head green on both stages closes every canary red before it.
-            self.remember(canary_green=green, canary_red=None, canary_verdicts={green: "green"})
-        self.publish()
-        if green and green not in self.work.get("canary_verdicts", {}):
-            self.start_canary(green, full=False)
-            return
-        red = self.work.get("canary_red")
-        if red and not red.get("first_red"):
-            self.canary_search(red)
-
-    def canary_verdict(self, run, result):
-        state = result.get("state")
-        if state not in ("green", "red", "skip"):
-            self.journal(f"the canary build of {run['sha'][:8]} is {state}: {(result.get('errors') or [''])[0]}")
-            return
-        self.remember(canary_verdicts={**self.work.get("canary_verdicts", {}), run["sha"]: state})
-        if state == "red" and not run["full"] and not self.work.get("canary_red"):
-            # A head red on its canary inputs: the first red is searched from here.
-            self.remember(canary_red=dict(sha=run["sha"], first_red=None, hidden=False, errors=result.get("errors", [])))
-
-    def canary_search(self, red):
-        """One step of the search for the first canary red: start a probe, or record the
-        commit and alert its owner."""
-        git = self.checkout.git
-        green = self.work.get("canary_green")
-        if green and git("merge-base", "--is-ancestor", green, red["sha"], check=False).returncode:
-            green = None
-        back = self.back(green, red["sha"])
-        known = {commit: verdict for commit, verdict in self.work.get("canary_verdicts", {}).items() if commit in back}
-        known[red["sha"]] = "red"
-        if green:
-            known[green] = "green"
-        kind, commit, hidden = bisect(back, known)
-        if kind == "probe":
-            self.start_canary(commit, full=True)
-        if kind != "first":
-            return
-        self.remember(canary_red=dict(red, first_red=commit, hidden=hidden))
-        self.publish()
-        author, subject = git("log", "-1", "--format=%an <%ae>%x00%s", commit).split("\0", 1)
-        where = (f"at or before {commit[:8]}, behind commits red on the toolchain" if hidden else f"at {commit[:8]}")
-        self.alert("canary-hidden" if hidden else "canary-red",
-                   f"{CANARY} broke {where} ({subject}; {author}); the perf board stays at canary_green_sha "
-                   f"{str(self.work.get('canary_green'))[:8]} until it is fixed", red["sha"], commit,
-                   author=author, subject=subject)
-
-    def start_canary(self, sha, full):
-        token = f"{now()}-{sha[:12]}"
-        failed = self.canary.start(sha, full, token)
-        if failed:
-            self.alert("canary-not-started", f"the canary build of {sha[:8]} did not start: {failed}", sha)
-            return
-        self.remember(canary_run=dict(sha=sha, full=full, token=token))
-        self.journal(f"judging the canary inputs of {sha[:8]}" + (" (a search step)" if full else ""))
-
-    # The revert --------------------------------------------------------------
-
-    def revert(self, offender, failed=None):
-        """Revert `offender` on main's head, rebuild what failed and land. True when landed."""
-        git = self.checkout.git
-        base = git("rev-parse", "HEAD")
-        message = git("log", "-1", "--format=%B", offender)
-        if message.startswith('Revert "') or REVERTS.search(message):
-            self.alert("revert-of-revert", f"{offender[:8]} broke main and is itself a revert; the tree stays closed",
-                       base, offender)
-            return False
-        if git("revert", "--no-edit", offender, check=False).returncode:
-            git("revert", "--abort", check=False)
-            self.checkout.at(base)
-            self.alert("revert-conflict", f"reverting {offender[:8]} on {base[:8]} conflicts; the tree stays closed",
-                       base, offender)
-            return False
-        state, errors, _ = self.build("HEAD", failed or None)
-        if state != "green":
-            self.checkout.at(base)
-            self.alert("revert-still-red", f"main is {state} with {offender[:8]} reverted on {base[:8]}: "
-                       + (errors[0] if errors else "no error text"), base, offender)
-            return False
-        landed = self.land(self.checkout.root)
-        if landed.returncode:
-            self.alert("revert-not-landed", f"the revert of {offender[:8]} built green and the land script exited "
-                       f"{landed.returncode}: {(landed.stderr or landed.stdout).strip()[-300:]}", base, offender)
-            return False
-        self.journal(f"reverted {offender[:8]} on main as {git('rev-parse', '--short=8', 'HEAD')}")
-        return True
-
-
-# Entry points -----------------------------------------------------------------
 
 def fixed_checkout():
     path = SHARE / "checkout"
     if not (path / ".git").exists():
-        SHARE.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "-C", str(REPOSITORY), "worktree", "add", "--detach", str(path), "HEAD"], check=True)
-        # The unit runs this file from the checkout, so start it on main.
-        for command in (("fetch", "--quiet", "origin", f"+refs/heads/main:{MAIN}"),
-                        ("checkout", "--quiet", "--force", "--detach", MAIN)):
-            subprocess.run(["git", "-C", str(path), *command], check=True)
-    return Checkout(path, Path(os.environ.get("TMPDIR") or "/dev/shm/hirsel-main-sentinel"))
+    return Checkout(path, SCRATCH)
 
 
-def canary_checkout(share, scratch):
-    path = Path(share) / "canary-checkout"
-    if not (path / ".git").exists():
-        subprocess.run(["git", "-C", str(REPOSITORY), "worktree", "add", "--detach", str(path), "HEAD"], check=True)
-    return Checkout(path, scratch)
-
-
-def canary(args):
-    """The perf canary build a cycle started in a transient unit."""
-    with CanaryUnit(SHARE).lock.open("a") as lock:
+def worker(args):
+    with (SHARE / f"{args.track}.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            log("another canary build holds the lock")
+            log(f"another {args.track} build is running")
             return 0
-        checkout = canary_checkout(SHARE, os.environ.get("TMPDIR") or CANARY_SCRATCH)
-        judge_canary(checkout, SHARE, args.sha, args.full, args.token)
+        path = SHARE / f"{args.track}-checkout"
+        if not (path / ".git").exists():
+            subprocess.run(["git", "-C", str(REPOSITORY), "worktree", "add", "--detach", str(path), args.sha],
+                           check=True)
+        checkout = Checkout(path, SCRATCH.with_name(f"{SCRATCH.name}-{args.track}"))
+        judge(checkout, SHARE, args.track, args.sha)
     return 0
 
 
 def tick(_args):
-    checkout = fixed_checkout()
+    SHARE.mkdir(parents=True, exist_ok=True)
     with (SHARE / "lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             log("another cycle holds the lock")
             return 0
-        checkout.git("fetch", "--quiet", "origin", f"+refs/heads/main:{MAIN}")
-        head = checkout.git("rev-parse", MAIN)
-        try:
-            Sentinel(checkout, SHARE).tick(head)
-        finally:
-            # The unit starts this file from the checkout, so never leave it on a bisected commit.
-            checkout.git("checkout", "--quiet", "--force", "--detach", head, check=False)
+        checkout = fixed_checkout()
+        sha = checkout.fetch_main()
+        state = judge(checkout, SHARE, "toolchain", sha)
+        for track in WORKERS:
+            if track == "canary" and state["state"] != "green":
+                continue
+            if sha not in (state[f"{track}_green_sha"], state[f"{track}_red_sha"]):
+                start_worker(track, sha)
     return 0
-
-
-def revert(args):
-    """The sentinel's revert, by hand: from the current clean checkout, on main's head."""
-    root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
-    scratch = Path(os.environ.get("TMPDIR") or "/dev/shm") / "hirsel-main-red"
-    checkout = Checkout(root, scratch)
-    if checkout.git("status", "--porcelain", "--untracked-files=no"):
-        log("refusing to revert in a checkout with uncommitted changes")
-        return 2
-    offender = checkout.git("rev-parse", "--verify", args.sha + "^{commit}")
-    checkout.git("fetch", "--quiet", "origin", "main")
-    checkout.at(checkout.git("rev-parse", "FETCH_HEAD"))
-    SHARE.mkdir(parents=True, exist_ok=True)
-    # A commit named by hand is the fix for whatever red the state file holds.
-    recorded = read_json(SHARE / "state.json")
-    os.environ.setdefault("HIRSEL_LAND_FIX", recorded.get("first_red_sha") or recorded.get("sha") or offender)
-    sentinel = Sentinel(checkout, SHARE)
-    landed = sentinel.revert(offender)
-    shutil.rmtree(scratch, ignore_errors=True)
-    return 0 if landed else 1
 
 
 def systemctl(*args, check=True):
@@ -684,44 +305,44 @@ def systemctl(*args, check=True):
 
 
 def install(_args):
-    fixed_checkout()
-    UNITS.mkdir(parents=True, exist_ok=True)
-    for name in NAMES:
-        shutil.copyfile(HERE / name, UNITS / name)
-    systemctl("daemon-reload")
-    systemctl("enable", "--now", NAMES[1])
+    SHARE.mkdir(parents=True, exist_ok=True)
+    with (SHARE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        checkout = fixed_checkout()
+        checkout.at(checkout.fetch_main())
+        UNITS.mkdir(parents=True, exist_ok=True)
+        for name in NAMES:
+            shutil.copyfile(HERE / name, UNITS / name)
+        systemctl("daemon-reload")
+        systemctl("enable", "--now", NAMES[1])
     log("installed; the timer is on")
     return 0
 
 
 def uninstall(_args):
     systemctl("disable", "--now", NAMES[1], check=False)
-    systemctl("stop", NAMES[0], "hirsel-main-sentinel-canary-*", check=False)
+    systemctl("stop", NAMES[0], *(unit_name(track) for track in WORKERS), check=False)
     for name in NAMES:
         (UNITS / name).unlink(missing_ok=True)
     systemctl("daemon-reload")
-    for checkout in (SHARE / "checkout", SHARE / "canary-checkout"):
+    for checkout in (SHARE / "checkout", *(SHARE / f"{track}-checkout" for track in WORKERS)):
         for pinned in sorted((checkout / ".buck2/bin").glob("buck2-*")):
             subprocess.run([str(pinned), "kill"], cwd=checkout, check=False)
-    for scratch in ("/dev/shm/hirsel-main-sentinel", CANARY_SCRATCH):
+    for scratch in (SCRATCH, *(SCRATCH.with_name(f"{SCRATCH.name}-{track}") for track in WORKERS)):
         shutil.rmtree(scratch, ignore_errors=True)
-    log("removed the units and stopped the Buck2 daemons; the state file is kept")
+    log("removed the units and stopped the Buck2 daemons")
     return 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, run in (("install", install), ("uninstall", uninstall), ("tick", tick), ("revert", revert),
-                      ("canary", canary)):
+    for name, run in (("install", install), ("uninstall", uninstall), ("tick", tick), ("worker", worker)):
         command = commands.add_parser(name)
         command.set_defaults(run=run)
-        if name == "revert":
-            command.add_argument("sha", help="the commit that broke main")
-        if name == "canary":
-            command.add_argument("sha", help="the commit to judge")
-            command.add_argument("--token", required=True, help="names the run in canary.json")
-            command.add_argument("--full", action="store_true", help="judge the toolchain first")
+        if name == "worker":
+            command.add_argument("track", choices=WORKERS)
+            command.add_argument("sha", help="the main head selected by the tick")
     args = parser.parse_args()
     return args.run(args)
 
