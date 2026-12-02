@@ -3,17 +3,18 @@
 //!
 //! A band is divided into chunks. Each chunk has one immutable sorted array of the
 //! rows that overlap it, reached through a directory. A writer builds new arrays and
-//! swaps directory entries; a reader names the array it searches in a hazard slot, so
-//! it allocates nothing and takes no lock, and a signal handler may be one.
+//! swaps directory entries; a reader counts itself in one of two reader counts before
+//! it loads an entry, and a writer frees a replaced array only after both counts have
+//! drained once since the swap. A reader never waits, allocates nothing and takes no
+//! lock, so any number of readers may search at once and a signal handler may be one,
+//! even one that interrupts another reader or the writer on its own thread.
 
 use super::Image;
 use std::ptr::null_mut;
 use std::sync::Weak;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 const CHUNK: usize = 2 << 20;
-/// How many readers can search at once without one waiting for another's slot.
-const HAZARDS: usize = 64;
 
 /// A row of a band table: a range of the band and what a reader learns from it.
 pub(crate) trait Row: Clone {
@@ -68,7 +69,10 @@ pub(crate) struct Table<R> {
     base: usize,
     bytes: usize,
     chunks: Box<[Rows<R>]>,
-    hazards: [Rows<R>; HAZARDS],
+    /// Which of `readers` a reader that starts now counts itself in (its low bit).
+    phase: AtomicUsize,
+    /// The readers searching now, by the phase each started in.
+    readers: [AtomicUsize; 2],
 }
 
 impl<R: Row> Table<R> {
@@ -79,13 +83,14 @@ impl<R: Row> Table<R> {
             chunks: (0..bytes.div_ceil(CHUNK))
                 .map(|_| Rows::default())
                 .collect(),
-            hazards: [const { Rows::new(null_mut()) }; HAZARDS],
+            phase: AtomicUsize::new(0),
+            readers: [const { AtomicUsize::new(0) }; 2],
         }
     }
 
     /// What `with` makes of the row that holds all of `[at, at + length)` and of the
-    /// range's offset in that row. `with` runs while the hazard slot names the row's
-    /// array, so the writer that removes the row has not returned. Async-signal-safe
+    /// range's offset in that row. `with` runs while this reader is counted, so the
+    /// writer that removes the row has not returned. Wait-free, and async-signal-safe
     /// when `with` is.
     pub(crate) fn find<T>(
         &self,
@@ -97,54 +102,32 @@ impl<R: Row> Table<R> {
             .checked_sub(self.base)
             .filter(|offset| *offset < self.bytes)?;
         let entry = &self.chunks[offset / CHUNK];
-        let mut rows = entry.load(Ordering::SeqCst);
-        let slot = loop {
-            if rows.is_null() {
-                return None;
-            }
-            let free = self.hazards.iter().find(|slot| {
-                slot.compare_exchange(null_mut(), rows, Ordering::SeqCst, Ordering::SeqCst)
-                    .is_ok()
-            });
-            if let Some(slot) = free {
-                break slot;
-            }
-            std::hint::spin_loop();
-            rows = entry.load(Ordering::SeqCst);
-        };
-        // The slot must name the array the directory holds after the slot was written:
-        // a writer frees an array only once it is out of the directory and of every slot.
-        loop {
-            let current = entry.load(Ordering::SeqCst);
-            if current == rows {
-                break;
-            }
-            rows = current;
-            slot.store(rows, Ordering::SeqCst);
-            if rows.is_null() {
-                return None;
-            }
-        }
-        // SAFETY: the array was in the directory while the slot named it, so no writer
-        // frees it before the slot is cleared.
-        let held = unsafe { &*rows };
-        let after = held.partition_point(|row| row.range().0 as usize <= offset);
-        let found = after
-            .checked_sub(1)
-            .map(|at| (&held[at], offset - held[at].range().0 as usize))
-            .filter(|(row, inside)| {
-                inside
-                    .checked_add(length)
-                    .is_some_and(|end| end <= row.range().1 as usize)
-            })
-            .map(|(row, inside)| with(row, inside));
-        slot.store(null_mut(), Ordering::SeqCst);
+        let count = &self.readers[self.phase.load(Ordering::SeqCst) & 1];
+        count.fetch_add(1, Ordering::SeqCst);
+        let rows = entry.load(Ordering::SeqCst);
+        // SAFETY: this reader was counted before it loaded the entry. A writer frees an
+        // array only after taking it out of the directory and then seeing each count
+        // at zero; if it saw this reader's count at zero, it did so before the count
+        // above, so the load above found the array that replaced it.
+        let found = unsafe { rows.as_ref() }.and_then(|held| {
+            let after = held.partition_point(|row| row.range().0 as usize <= offset);
+            after
+                .checked_sub(1)
+                .map(|at| (&held[at], offset - held[at].range().0 as usize))
+                .filter(|(row, inside)| {
+                    inside
+                        .checked_add(length)
+                        .is_some_and(|end| end <= row.range().1 as usize)
+                })
+                .map(|(row, inside)| with(row, inside))
+        });
+        count.fetch_sub(1, Ordering::SeqCst);
         found
     }
 
     /// Replace the rows that start in `[from, to)` of the band with `rows`, which lie
     /// in it. One writer runs at a time; it returns when no reader holds an array it
-    /// replaced.
+    /// replaced. A signal handler must not be the writer.
     pub(crate) fn change(&self, (from, to): (usize, usize), rows: &[R]) {
         if to <= from {
             return;
@@ -176,16 +159,20 @@ impl<R: Row> Table<R> {
                 replaced.push(held);
             }
         }
-        for held in replaced {
-            while self
-                .hazards
-                .iter()
-                .any(|slot| slot.load(Ordering::SeqCst) == held)
-            {
+        if replaced.is_empty() {
+            return;
+        }
+        // Readers that start after a flip count in the other phase, so each phase
+        // drains even while new readers keep arriving.
+        for _ in 0..2 {
+            let drained = self.phase.fetch_add(1, Ordering::SeqCst) & 1;
+            while self.readers[drained].load(Ordering::SeqCst) != 0 {
                 std::thread::yield_now();
             }
-            // SAFETY: the array left the directory above and no slot names it, and a
-            // reader names an array only while the directory holds it.
+        }
+        for held in replaced {
+            // SAFETY: the array left the directory above, and every reader counted
+            // before that has finished: both counts reached zero since.
             drop(unsafe { Box::from_raw(held) });
         }
     }
@@ -200,5 +187,41 @@ impl<R> Drop for Table<R> {
                 drop(unsafe { Box::from_raw(held) });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    fn nest(table: &Table<DataRow>, depth: usize, at: usize) -> Option<usize> {
+        match depth {
+            0 => table.find(at, 1, |row, offset| row.ro_base + offset),
+            _ => table.find(at, 1, |_, _| nest(table, depth - 1, at))?,
+        }
+    }
+
+    /// A fault or sampling handler may interrupt a reader on its own thread while every
+    /// other reader is busy: a find nested inside any number of finds still returns.
+    #[test]
+    fn nested_find_never_waits_for_an_outer_reader() {
+        let base = 0x1000_0000usize;
+        let table = Arc::new(Table::<DataRow>::new(base, CHUNK));
+        let row = DataRow {
+            start: 0,
+            length: 64,
+            owner: 7,
+            ro_base: 0x2000,
+        };
+        table.change((0, 64), &[row]);
+        let probe = Arc::clone(&table);
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || tx.send(nest(&probe, 256, base + 12)));
+        let found = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a nested Table::find waited on its own thread");
+        assert_eq!(found, Some(0x2000 + 12));
     }
 }

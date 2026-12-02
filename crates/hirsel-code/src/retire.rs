@@ -142,7 +142,7 @@ impl Shared {
             self.data_table.change((from, from + bytes), &[]);
         }
         if let (Some(handle), Some(ops)) = (record.cause_data, &self.config.cause_data) {
-            // SAFETY: the image's data-table row is gone and no hazard reader holds it;
+            // SAFETY: the image's data-table row is gone and no reader holds it;
             // this is the image's one count (surviving causes hold their own).
             unsafe { (ops.release)(handle.owner) };
         }

@@ -110,7 +110,7 @@ pub struct CauseDataHandle {
 pub struct CauseDataOps {
     /// Establish an independent R/NX data owner before publishing an entry.
     pub create: fn(literals: &[u8], sites: &[u8]) -> Option<CauseDataHandle>,
-    /// Retain one count on `owner` while pinned under hazard protection.
+    /// Retain one count on `owner` while a table reader holds its row.
     pub retain: unsafe fn(owner: usize),
     /// Release the image's count on `owner` after its data-table row is gone.
     pub release: unsafe fn(owner: usize),
@@ -534,7 +534,7 @@ impl Loader {
         let ops = self.0.config.cause_data?;
         self.0.data_table.find(ptr, len, |row, offset| {
             // SAFETY: the row's image holds a count on its owner until the row is out
-            // of the table and of every hazard slot.
+            // of the table and every reader that could see it has finished.
             unsafe { (ops.retain)(row.owner) };
             (row.owner, row.ro_base + offset)
         })
