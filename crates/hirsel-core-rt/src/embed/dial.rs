@@ -27,11 +27,10 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-/// `std.wsock.LOCAL_CHUNK` (16 KiB).
+/// Maximum chunk the host adapter buffers per session.
 pub(super) const LOCAL_CHUNK: usize = 16 * 1024;
-/// `std.wsock.LOCAL_ITEMS` (8 slots).
+/// Slots and bytes reserved in the host's receive connection.
 pub(super) const LOCAL_ITEMS: u64 = 8;
-/// `std.wsock.LOCAL_ROOM` (64 KiB).
 pub(super) const LOCAL_ROOM: u64 = 64 * 1024;
 
 /// `Bytes` crossing rows: `[0, SEQ, 1, 1]`, flat size 24 (`[ptr, len, cap]`).
@@ -814,6 +813,13 @@ fn pump_outbound(
     let Some(to) = &sio.to_place else {
         return;
     };
+    // The Place chooses the receive connection's room. Each send occupies
+    // a whole number of eight-byte words in it.
+    let limit = (to.0.room() & !7).min(LOCAL_CHUNK as u64) as usize;
+    if limit == 0 {
+        sio.fail_write(unit, pending_takes);
+        return;
+    }
     while let Some(frame) = sio.outbound.front_mut() {
         if frame.offset == frame.bytes.len() {
             if frame.data {
@@ -825,7 +831,7 @@ fn pump_outbound(
             continue;
         }
         let chunk = &frame.bytes[frame.offset..];
-        let len = chunk.len().min(LOCAL_CHUNK);
+        let len = chunk.len().min(limit);
         let carrier = Box::new([chunk.as_ptr() as u64, len as u64, len as u64]);
         // SAFETY: the outbound frame owns this allocation until completion or withdrawal.
         let sent = unsafe {
