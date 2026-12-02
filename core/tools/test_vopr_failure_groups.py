@@ -119,6 +119,27 @@ class FailureGroups(unittest.TestCase):
         for rows in split:
             self.assertEqual(len({group(row) for row in rows}), len(rows), rows)
 
+    def test_each_history_anomaly_is_new_on_its_first_night(self):
+        # These are the anomaly names emitted by std.sim.history.check.
+        anomalies = ("freshness", "output-gate", "non-monotone", "read-your-writes",
+                     "stale-follower", "retry-duplicate", "retry-lost", "retry-result",
+                     "model-mismatch")
+        with tempfile.TemporaryDirectory() as directory:
+            for night, classes in enumerate((("freshness",), anomalies)):
+                run = Path(directory) / str(night)
+                run.mkdir()
+                with gzip.open(run / "batch.jsonl.gz", "wt") as stream:
+                    for seed, anomaly in enumerate(classes, start=night + 1):
+                        row = red(f'Fail("sim.history violation seed={seed} class={anomaly} '
+                                  'expected=7 observed=5") at std@1/sim/history.hirsel:153:5\n')
+                        row["seed"] = seed
+                        row["failure_class"] = sim_campaign.failure_class(row)
+                        print(json.dumps(row), file=stream)
+                self.assertEqual(publish(run), 0)
+                findings = [json.loads(line) for line in (run / "failure-groups.jsonl").read_text().splitlines()]
+                self.assertEqual({row["group"][2]: row["new"] for row in findings},
+                                 {f"history:{name}": night == 0 or name != "freshness" for name in classes})
+
     def test_a_replay_past_the_bound_is_a_timeout_and_the_night_moves_on(self):
         with tempfile.TemporaryDirectory() as held:
             root = Path(held)
@@ -274,7 +295,7 @@ if seed == 2:
             self.assertEqual(ran.returncode, 1, ran.stderr)
             rows = [json.loads(line) for line in (root / "night.jsonl").read_text().splitlines()]
             self.assertEqual([(row["seed"], row["status"], row["failure_class"]) for row in rows],
-                             [(1, 0, None), (2, 101, "history_violation")])
+                             [(1, 0, None), (2, 101, "history:output-gate")])
             self.assertNotIn("sem8_tape", rows[0])
             tape_name = rows[1]["sem8_tape"]
             tapes = root / "night.tapes"
@@ -287,7 +308,7 @@ if seed == 2:
             groups = [json.loads(line) for line in (root / "failure-groups.jsonl").read_text().splitlines()]
             self.assertEqual(len(groups), 1)
             self.assertEqual(groups[0]["group"], [
-                "runner@1/runner/test_sim_release_uses_strongest", "seed_red", "history_violation"
+                "runner@1/runner/test_sim_release_uses_strongest", "seed_red", "history:output-gate"
             ])
             self.assertEqual(groups[0]["seed"], 2)
             self.assertEqual(groups[0]["sem8_tape"], tape_name)

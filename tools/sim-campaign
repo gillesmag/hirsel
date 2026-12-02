@@ -26,7 +26,8 @@ import time
 
 TRACE = re.compile(r"^trace (\S+)$", re.MULTILINE)
 REPLAY_VERDICT = re.compile(r"^replay: (\S+)", re.MULTILINE)
-HISTORY_VIOLATION = b"sim.history violation seed="
+HISTORY_ANOMALY = re.compile(r"sim\.history violation seed=\d+ class=([a-z-]+) expected=")
+BOUNDED_PROGRESS_SITE = re.compile(r'^Fail\("bounded progress: .*"\) at (\S+)$', re.MULTILINE)
 # A raw coverage file's header is finished once its end mark is written
 # (docs/coverage.md, "The raw file"); a run killed before then is unobserved.
 RAW_MAGIC, RAW_END_MARK = b"HIRSELCV", 0x45444F4E
@@ -132,20 +133,21 @@ def outcome(ran, observation):
             "stderr": ran.stderr.decode(errors="replace"), "witnesses": read_witnesses(observation)}
 
 
-# A law's message names its class; the exit contract stays nonzero for any red.
-# "bounded progress:" is the VP2 post-heal convergence epilogue
-# (core/programs/store/follower_laws.hirsel).
-FAILURE_CLASSES = (("bounded progress:", "bounded_progress"),
-                   (HISTORY_VIOLATION.decode(), "history_violation"))
-
-
 def failure_class(row):
     if row.get("timed_out"):
         return "timeout"
     if row["status"] == 0:
         return None
-    text = row["stdout"] + row["stderr"]
-    return next((name for marker, name in FAILURE_CLASSES if marker in text), None)
+    text = f"{row['stderr']}\n{row['stdout']}"
+    if anomaly := HISTORY_ANOMALY.search(text):
+        return f"history:{anomaly[1]}"
+    if progress := BOUNDED_PROGRESS_SITE.search(text):
+        return f"bounded_progress:{progress[1]}"
+    return None
+
+
+def is_history_failure(classification):
+    return classification is not None and classification.startswith("history:")
 
 
 def run_timed(command, timeout, **inputs):
@@ -207,8 +209,9 @@ def record_and_replay(row, recording, seed, root, directory, live, timeout, tape
     if divergence is not None:
         row["tape_divergence"] = divergence
         mark(row, "replay_red", divergence)
-    if row["failure_class"] == "history_violation":
-        if HISTORY_VIOLATION in ran.stdout + ran.stderr and tape.is_file() and tape.stat().st_size:
+    if is_history_failure(row["failure_class"]):
+        recorded_class = failure_class(outcome(ran, root / "recorded-laws"))
+        if recorded_class == row["failure_class"] and tape.is_file() and tape.stat().st_size:
             tape_path.parent.mkdir(parents=True, exist_ok=True)
             with tape.open("rb") as source, tape_path.open("wb") as target:
                 shutil.copyfileobj(source, target)
@@ -251,7 +254,7 @@ def run_seed(executable, seed, diagnose_red=False, recording=None, seed_timeout=
                 tape_path = Path("tapes") / f"{Path(executable).name}-{seed}.tape"
             record_and_replay(row, recording, seed, root, directory, (ran.returncode, ran.stdout, ran.stderr),
                               seed_timeout, tape_path)
-        elif row["failure_class"] == "history_violation":
+        elif is_history_failure(row["failure_class"]):
             row["sem8_tape_error"] = "no recording executable supplied"
     return row
 
@@ -279,7 +282,8 @@ def seed_zero_failed(db, campaign, law, results, tapes):
     verdict = law.seed_zero if law.seed_zero is not None else run_seed(law.binary, 0)
     if verdict["status"] == 0:
         return False
-    if failure_class(verdict) == "history_violation":
+    classification = failure_class(verdict)
+    if is_history_failure(classification):
         if law.recording is not None:
             repro = run_seed(law.binary, 0, recording=law.recording,
                              tape_path=tapes / f"{law.binary.name}-0.tape")
@@ -288,7 +292,7 @@ def seed_zero_failed(db, campaign, law, results, tapes):
             verdict = {**verdict, "sem8_tape_error": "no recording executable supplied"}
     row = {**verdict, "law": law.name, "build": law.build, "digest": law.digest, "seed": 0,
            "kind": "deterministic_red",
-           "failure_class": failure_class(verdict)}
+           "failure_class": classification}
     line = json.dumps(row)
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS deterministic_reds (
@@ -624,7 +628,7 @@ def reds_first(manifest, run, dry_run, seed_timeout=SEED_TIMEOUT_SECONDS):
                 continue
             verdict = None
             if law is not None:
-                needs_tape = law.seed_zero is not None and failure_class(law.seed_zero) == "history_violation"
+                needs_tape = law.seed_zero is not None and is_history_failure(failure_class(law.seed_zero))
                 verdict = (run_seed(law.binary, seed, recording=law.recording, seed_timeout=seed_timeout,
                                     tape_path=run / "reds-first.tapes" / f"{law.binary.name}-{seed}.tape")
                            if seed or law.seed_zero is None or needs_tape else law.seed_zero)
