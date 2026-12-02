@@ -247,8 +247,15 @@ type CreditPeer: send {
 
 type PlaceCredit: send {
     peers: Map[u64, CreditPeer],
+    // Live peers in join order. A departed epoch stays until departures are half the list.
     orders: List[u64],
-    waiting: List[(u64, u64, bool)],
+    departed: u64,
+    // Waiting peers as (stamp, epoch) in the order they began waiting, those waiting for a head
+    // in the first queue. Stamps grow, so each queue is in stamp order. An entry whose stamp is no
+    // longer its peer's `wait_since` is stale and is skipped.
+    head_waiting: Deque[(u64, u64)],
+    plain_waiting: Deque[(u64, u64)],
+    waiters: u64,
     callers: Map[Bytes, u64],
     demand: CreditAmount,
     held: CreditAmount,
@@ -263,14 +270,17 @@ type PlaceCredit: send {
     next_epoch: u64,
     next_wait: u64,
     reclaiming_head: u64,
+    // Queue and order entries walked, for the work laws.
+    scanned: u64,
 }
 
 fn place_credit(limit: CreditAmount, caller_max: u64, backing_max: u64, session_max: u64) ->
     PlaceCredit {
-    PlaceCredit(peers: map.new(), orders: list.new(), waiting: list.new(), callers: map.new(),
-        demand: NO_CREDIT, held: NO_CREDIT, limit, caller_max, backing_max, backing: 0u64,
-        session_max, scratch: 0u64, reader_scratch: map.new(), live_count: 0u64, next_epoch: 0u64,
-        next_wait: 0u64, reclaiming_head: 0u64)
+    PlaceCredit(peers: map.new(), orders: list.new(), departed: 0u64, head_waiting: deque.new(),
+        plain_waiting: deque.new(), waiters: 0u64, callers: map.new(), demand: NO_CREDIT,
+        held: NO_CREDIT, limit, caller_max, backing_max, backing: 0u64, session_max, scratch: 0u64,
+        reader_scratch: map.new(), live_count: 0u64, next_epoch: 0u64, next_wait: 0u64,
+        reclaiming_head: 0u64, scanned: 0u64)
 }
 
 fn wire_scratch_held(book: PlaceCredit, epoch: u64) -> u64 {
@@ -453,11 +463,11 @@ fn credit_wait_status(book: PlaceCredit, epoch: u64) -> (bool, bool, Option[u64]
 
 fn credit_mark_waiting(mut book: PlaceCredit, epoch: u64) {
     let (waiting, needs_head, marked, was_head) = credit_wait_status(book, epoch)
-    if let Some(stamp) = marked {
+    if let Some(_) = marked {
         if waiting && needs_head == was_head {
             return
         }
-        credit_unmark(mut book, epoch, stamp)
+        credit_unmark(mut book, epoch)
     }
     if waiting {
         book.next_wait += 1u64
@@ -469,55 +479,96 @@ fn credit_mark_waiting(mut book: PlaceCredit, epoch: u64) {
                 changed.fifo_age = stamp
             }
         })
-        list.push(mut book.waiting, (stamp, epoch, needs_head))
+        book.waiters += 1u64
+        if needs_head {
+            deque.push_back(mut book.head_waiting, (stamp, epoch))
+        } else {
+            deque.push_back(mut book.plain_waiting, (stamp, epoch))
+        }
+        credit_compact_waiting(mut book)
     }
 }
 
-fn credit_unmark(mut book: PlaceCredit, epoch: u64, stamp: u64) {
+// The peer stops waiting. Its queue entry goes stale.
+fn credit_unmark(mut book: PlaceCredit, epoch: u64) {
     let _ = map.update(mut book.peers, epoch, scoped fn(mut changed: CreditPeer) {
         changed.wait_since = None
         changed.waits_for_head = false
     })
-    for i in 0u64 .. list.len(book.waiting) {
-        let (queued, _, _) = book.waiting[i]
-        if queued == stamp {
-            let _ = list.swap_remove(mut book.waiting, i)
-            return
+    book.waiters -= 1u64
+}
+
+fn credit_entry_live(book: PlaceCredit, stamp: u64, epoch: u64) -> bool {
+    match map.get(book.peers, epoch) {
+        Some(peer) => peer.wait_since == Some(stamp),
+        None => false,
+    }
+}
+
+// The front live entry of one queue, with the stale entries ahead of it dropped.
+fn credit_queue_front(mut book: PlaceCredit, head: bool) -> Option[(u64, u64)] {
+    loop {
+        let popped = if head {
+            deque.pop_front(mut book.head_waiting)
+        } else {
+            deque.pop_front(mut book.plain_waiting)
+        }
+        let Some((stamp, epoch)) = popped else {
+            return None
+        }
+        book.scanned += 1u64
+        if credit_entry_live(book, stamp, epoch) {
+            if head {
+                deque.push_front(mut book.head_waiting, (stamp, epoch))
+            } else {
+                deque.push_front(mut book.plain_waiting, (stamp, epoch))
+            }
+            return Some((stamp, epoch))
         }
     }
 }
 
-fn credit_oldest(book: PlaceCredit) -> u64 {
-    let mut oldest = 0u64
-    let (first, _, first_head) = book.waiting[oldest]
-    let mut stamp = first
-    let mut needs_head = first_head
-    for i in 1u64 .. list.len(book.waiting) {
-        let (queued, _, head) = book.waiting[i]
-        if (head && !needs_head) || (head == needs_head && queued < stamp) {
-            oldest = i
-            stamp = queued
-            needs_head = head
+// The oldest waiting peer as (stamp, epoch): a peer waiting for a head before any other.
+fn credit_oldest(mut book: PlaceCredit) -> Option[(u64, u64)] {
+    match credit_queue_front(mut book, true) {
+        Some(front) => Some(front),
+        None => credit_queue_front(mut book, false),
+    }
+}
+
+fn credit_live_entries(mut book: PlaceCredit, take from: Deque[(u64, u64)]) -> Deque[(u64, u64)] {
+    let mut rest = take from
+    let mut kept: Deque[(u64, u64)] = deque.new()
+    while let Some((stamp, epoch)) = deque.pop_front(mut rest) {
+        book.scanned += 1u64
+        if credit_entry_live(book, stamp, epoch) {
+            deque.push_back(mut kept, (stamp, epoch))
         }
     }
-    oldest
+    take kept
+}
+
+// Stale entries are dropped once the queues hold twice the waiting peers, so a queue entry is
+// walked a bounded number of times however long a head blocks the front.
+fn credit_compact_waiting(mut book: PlaceCredit) {
+    if deque.len(book.head_waiting) + deque.len(book.plain_waiting) <= 2u64 * book.waiters + 16u64 {
+        return
+    }
+    let head = replace(mut book.head_waiting, deque.new())
+    let plain = replace(mut book.plain_waiting, deque.new())
+    let live_head = credit_live_entries(mut book, take head)
+    let live_plain = credit_live_entries(mut book, take plain)
+    book.head_waiting = take live_head
+    book.plain_waiting = take live_plain
 }
 
 fn credit_raises(mut book: PlaceCredit) -> List[(u64, CallCredit)] {
     let mut grants: List[(u64, CallCredit)] = list.new()
-    while list.len(book.waiting) != 0u64 {
-        let at = credit_oldest(book)
-        let (stamp, epoch, _) = book.waiting[at]
+    while let Some((_, epoch)) = credit_oldest(mut book) {
         let Some(take found) = map.remove(mut book.peers, epoch) else {
-            let _ = list.swap_remove(mut book.waiting, at)
-            continue
+            break
         }
         let mut peer = take found
-        if peer.wait_since != Some(stamp) {
-            map.insert(mut book.peers, epoch, take peer)
-            let _ = list.swap_remove(mut book.waiting, at)
-            continue
-        }
         let caller_held = credit_caller_held(book, peer.caller)
         let available = CreditAmount(calls: order.min(book.limit.calls - book.held.calls,
             book.caller_max - caller_held), byte_count: book.limit.byte_count -
@@ -541,7 +592,12 @@ fn credit_raises(mut book: PlaceCredit) -> List[(u64, CallCredit)] {
                     }
                     list.push(mut grants, (epoch, credit_totals(peer.window)))
                 }
-                let _ = list.swap_remove(mut book.waiting, at)
+                if peer.waits_for_head {
+                    let _ = deque.pop_front(mut book.head_waiting)
+                } else {
+                    let _ = deque.pop_front(mut book.plain_waiting)
+                }
+                book.waiters -= 1u64
                 peer.wait_since = None
                 peer.waits_for_head = false
                 map.insert(mut book.peers, epoch, take peer)
@@ -588,8 +644,8 @@ fn credit_finished(mut book: PlaceCredit, epoch: u64, amount: CreditAmount, maxi
 }
 
 fn credit_leave(mut book: PlaceCredit, epoch: u64) {
-    if let (_, _, Some(stamp), _) = credit_wait_status(book, epoch) {
-        credit_unmark(mut book, epoch, stamp)
+    if let (_, _, Some(_), _) = credit_wait_status(book, epoch) {
+        credit_unmark(mut book, epoch)
     }
     let Some(take found) = map.remove(mut book.peers, epoch) else {
         return
@@ -608,13 +664,30 @@ fn credit_leave(mut book: PlaceCredit, epoch: u64) {
     if credit_outstanding(peer.window) != NO_CREDIT {
         map.insert(mut book.peers, epoch, take peer)
     }
-    for i in 0u64 .. list.len(book.orders) {
-        if book.orders[i] == epoch {
-            let _ = list.remove(mut book.orders, i)
-            break
+    book.departed += 1u64
+    credit_compact_orders(mut book)
+    let _ = credit_change_demand(mut book, epoch, demand, NO_CREDIT)
+}
+
+fn credit_in_order(book: PlaceCredit, epoch: u64) -> bool {
+    match map.get(book.peers, epoch) {
+        Some(peer) => peer.live,
+        None => false,
+    }
+}
+
+fn credit_compact_orders(mut book: PlaceCredit) {
+    if 2u64 * book.departed <= list.len(book.orders) {
+        return
+    }
+    let all = replace(mut book.orders, list.new())
+    for epoch in all {
+        book.scanned += 1u64
+        if credit_in_order(book, epoch) {
+            list.push(mut book.orders, epoch)
         }
     }
-    let _ = credit_change_demand(mut book, epoch, demand, NO_CREDIT)
+    book.departed = 0u64
 }
 
 type WindowUpdate: key + send = InvalidWindow | UpdatedWindow | DividedWindow
@@ -826,7 +899,12 @@ fn credit_reclaim_plans(book: PlaceCredit, owners: Map[u64, CreditOwner], oldest
     }
     let mut holders: List[CreditHolder] = list.new()
     for epoch in book.orders {
-        let peer = option.unwrap(map.get(book.peers, epoch))
+        let Some(peer) = map.get(book.peers, epoch) else {
+            continue
+        }
+        if !peer.live {
+            continue
+        }
         let unused = credit_left(peer.window.granted, peer.window.arrived)
         if epoch == oldest || unused == NO_CREDIT {
             continue
@@ -875,6 +953,9 @@ fn credit_publish_shares(book: PlaceCredit, owners: Map[u64, CreditOwner], oldes
         let Some(peer) = map.get(book.peers, epoch) else {
             continue
         }
+        if !peer.live {
+            continue
+        }
         let Some(owner) = map.get(owners, epoch) else {
             continue
         }
@@ -889,11 +970,9 @@ fn credit_publish_shares(book: PlaceCredit, owners: Map[u64, CreditOwner], oldes
 fn credit_publish_raises(mut book: PlaceCredit, owners: Map[u64, CreditOwner], refresh: bool) ->
     bool {
     let increases = credit_raises(mut book)
-    let oldest = if list.len(book.waiting) == 0u64 {
-        0u64
-    } else {
-        let (_, epoch, _) = book.waiting[credit_oldest(book)]
-        epoch
+    let oldest = match credit_oldest(mut book) {
+        Some((_, epoch)) => epoch,
+        None => 0u64,
     }
     let all = refresh || oldest != 0u64 || book.reclaiming_head != 0u64
     if all {

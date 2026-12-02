@@ -298,6 +298,61 @@ fn call_window_share_falls_with_calls_outstanding() -> Result[(), String] {
     Ok(())
 }
 
+fn credit_law_caller(i: u64) -> Bytes {
+    let mut key: Bytes = list.with_capacity(8u64)
+    std.codec.put_u64(mut key, i)
+    key
+}
+
+// Raising credit for W waiting peers, and those peers leaving, walk each wait entry and order
+// a bounded number of times, not once per other peer.
+@test
+fn credit_queue_work_grows_linearly() -> Result[(), String] {
+    let peers = 1000u64
+    let want = WindowWant(calls: 1u32, byte_count: 100u64, head_bytes: 0u32)
+    let grant = CreditAmount(calls: 1u64, byte_count: 100u64)
+    let limit = CreditAmount(calls: 2u64 * peers, byte_count: 200u64 * peers)
+    let mut book = place_credit(limit, 1u64, 4294967296u64, WIRE_SESSION_CEILING)
+    for i in 0u64 .. peers {
+        let _ = credit_join(mut book, credit_law_caller(i), want, one_reply_bound(
+            DEFAULT_REPLY_MAX))
+    }
+    let grants = credit_raises(mut book)
+    if list.len(grants) != peers || !credit_window_balanced(book) {
+        return Error("every waiting peer fits the limit and must be raised")
+    }
+    for i in 0u64 .. peers {
+        let (epoch, given) = grants[i]
+        if epoch != i + 1u64 || given.calls != grant.calls || given.byte_count != grant.byte_count {
+            return Error("peers were not raised once each in the order they began waiting")
+        }
+    }
+    for epoch in 1u64 .. peers + 1u64 {
+        credit_leave(mut book, epoch)
+    }
+    if book.held != NO_CREDIT {
+        return Error("leaving did not return the unused grants")
+    }
+    for i in peers .. 2u64 * peers {
+        let _ = credit_join(mut book, credit_law_caller(i), want, one_reply_bound(
+            DEFAULT_REPLY_MAX))
+    }
+    let mut epoch = 2u64 * peers
+    while epoch > peers {
+        credit_leave(mut book, epoch)
+        epoch -= 1u64
+    }
+    if list.len(credit_raises(mut book)) != 0u64 || book.held != NO_CREDIT {
+        return Error("a departed peer was raised")
+    }
+    // 2,000 joins and 2,000 leaves: four walked entries each is linear; main walked about
+    // two million.
+    if book.scanned > 16u64 * peers {
+        return Error("credit queue work grew with the number of waiting peers")
+    }
+    Ok(())
+}
+
 @test
 fn call_window_removed_keys() -> Result[(), String] {
     for input in[
