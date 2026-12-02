@@ -928,6 +928,11 @@ use publisher credit and have no producer task or producer-owned event.
 
 ## 3. Runner bindings
 
+The Front reads a single W3C `traceparent` version `00` and forwards its context on
+the logical Open. A duplicate field, malformed value or all-zero trace or span ID
+supplies no context. Outbound `std.http_client` requests carry only the trace
+headers the application supplies.
+
 ### B-1: The sealed handler context
 
 The runner's generated handler takes opaque connection state `HttpConnection[G,H]`. The
