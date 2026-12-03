@@ -957,10 +957,14 @@ headers the application supplies.
 ### B-1: The sealed handler context
 
 The runner's generated handler takes opaque connection state `HttpConnection[G, H, A]`.
-`A` is typed read-only app state (`shareable + send`; `()` when unused). A raw route
-reaches it through `runner.http_app(conn) -> View[A] in conn`. The
+`A` is typed per-connection app state (`A: send`, built by `PlaceHttp.app: HttpApp[A]`; `()` when
+unused). A raw route reaches it through `runner.http_app(conn) -> View[A] in conn`. The
 matched route tag selects the registered binding and its entry for admission (B-2).
-An application-defined managed handler receives a request-scoped `runner.Ctx`.
+An application-defined managed handler (`HttpHandlerRoute[A]`) selects its callback shape
+explicitly per route via `HttpHandler[A]`: `Scoped` receives only the request-scoped `runner.Ctx`
+with no access to `A`, while `WithApp` explicitly opts that route into also receiving a read-only
+view of the connection's `A` (carrying caller-supplied host capabilities such as `Net` or `Secret`)
+alongside `runner.Ctx` without self-dialing loopback or adding ambient authority to `Ctx`.
 `ctx.caller` returns the admitted Caller, and `ctx.random` (`runner.context_random`)
 returns the Place's `Random` capability (`noalloc`, zero Store writes) for per-request
 entropy such as nonces or tokens without starting a transaction or introducing ambient

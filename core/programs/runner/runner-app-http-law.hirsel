@@ -380,8 +380,8 @@ fn app_http_law_managed_query(req: std.http.Request, _scratch: Region, mut resp:
     ctx.read(context, resp, take key, list.new())
 }
 
-fn app_http_law_handler(path: String, take calls: List[Bytes]) -> HttpHandlerRoute {
-    HttpHandlerRoute(method: "POST", path: string.from(path), handler: app_http_law_managed,
+fn app_http_law_handler(path: String, take calls: List[Bytes]) -> HttpHandlerRoute[()] {
+    HttpHandlerRoute(method: "POST", path: string.from(path), handler: Scoped(app_http_law_managed),
         calls: take calls, reads: list.new(), subscriptions: list.new(), renderer: None,
         stream_bytes: None, arg_max: 4096u64, body_max: Some(0u64), steps: None)
 }
@@ -397,11 +397,11 @@ fn app_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n: Ne
     let mut reads: List[Bytes] = list.new()
     list.push(mut reads, app_http_law_query_key())
     list.push(mut app.managed, HttpHandlerRoute(method: "GET", path: "/managed-read",
-        handler: app_http_law_managed_query, calls: list.new(), reads: clone(reads),
+        handler: Scoped(app_http_law_managed_query), calls: list.new(), reads: clone(reads),
         subscriptions: list.new(), renderer: None, stream_bytes: None, arg_max: 4096u64,
         body_max: Some(0u64), steps: None))
     list.push(mut app.managed, HttpHandlerRoute(method: "GET", path: "/managed-events",
-        handler: app_http_law_managed_query, calls: list.new(), reads: list.new(),
+        handler: Scoped(app_http_law_managed_query), calls: list.new(), reads: list.new(),
         subscriptions: take reads, renderer: None, stream_bytes: None, arg_max: 4096u64,
         body_max: Some(0u64), steps: None))
     let mut config = app_http_law_config(c, r, tasks, n, take app, trace_sink)
@@ -772,8 +772,8 @@ fn unrec_http_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: PlaceH
 
 fn unrec_http_route(method: String, path: String, handler: fn(std.http.Request, Region,
     mut std.http.Responder, Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits,
-    take calls: List[Bytes], body_max: Option[u64]) -> HttpHandlerRoute {
-    HttpHandlerRoute(method: string.from(method), path: string.from(path), handler,
+    take calls: List[Bytes], body_max: Option[u64]) -> HttpHandlerRoute[()] {
+    HttpHandlerRoute(method: string.from(method), path: string.from(path), handler: Scoped(handler),
         calls: take calls, reads: list.new(), subscriptions: list.new(), renderer: None,
         stream_bytes: None, arg_max: 4096u64, body_max, steps: None)
 }
@@ -950,7 +950,7 @@ fn app_http_nonce_config(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: 
     PlaceConfig[(), SseLawTables, (), ()] {
     let mut app = app_http_law_app(app_http_law_http())
     list.push(mut app.managed, HttpHandlerRoute(method: "GET", path: "/nonce",
-        handler: app_http_law_nonce, calls: list.new(), reads: list.new(),
+        handler: Scoped(app_http_law_nonce), calls: list.new(), reads: list.new(),
         subscriptions: list.new(), renderer: None, stream_bytes: None, arg_max: 4096u64,
         body_max: Some(0u64), steps: None))
     app_http_law_config(c, r, tasks, n, take app, trace_sink)
@@ -1029,5 +1029,252 @@ fn app_http_managed_ctx_random(c: Clock, tasks: Tasks, n: Net, trace_sink: Telem
     if other_reply.status != 200u16 || other_reply.body == r1.body {
         fail("ctx.random did not change when given a different Place Random provider")
     }
+    Ok(())
+}
+
+type CapLawUpstreamJob: send {
+    listener: Listener,
+    clock: Clock,
+    hits: Sender[u64],
+}
+
+fn cap_law_upstream_serve(take job: CapLawUpstreamJob) waits {
+    let CapLawUpstreamJob(listener: take raw_listener, clock, hits: take hits) = take job
+    let mut listener = take raw_listener
+    let mut count = 0u64
+    loop {
+        let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 4000u64))
+        let Ok((take sock, _)) = host.accept(mut listener, until) else {
+            break
+        }
+        let (take rd, take wr) = net.split(take sock)
+        let mut input = take rd
+        let mut output = take wr
+        let mut req: Bytes = list.with_capacity(512u64)
+        let _ = host.recv_bounded(mut input, mut req, 512u64, until)
+        count += 1u64
+        let _ = channel.try_send(hits, count)
+        let reply = if count == 1u64 {
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n4"
+        } else {
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n6"
+        }
+        let _ = host.send_pair(mut output, reply, b"", until)
+    }
+}
+
+type CapLawApp: send {
+    net: Net,
+    clock: Clock,
+    upstream: Addr,
+    hmac_key: Secret,
+}
+
+fn cap_law_connect(seed: CapLawApp) -> CapLawApp {
+    CapLawApp(net: seed.net, clock: seed.clock, upstream: seed.upstream,
+        hmac_key: secret.share(seed.hmac_key))
+}
+
+fn cap_law_hmac_hex(key: Secret, data: Bytes) -> String {
+    let tag = result.unwrap(secret.hmac_sha256(key, data))
+    let mut raw: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut raw, tag[i])
+    }
+    let mut hex_out = string.new()
+    std.hex.encode(mut hex_out, raw)
+    take hex_out
+}
+
+fn cap_law_exchange(req: std.http.Request, _scratch: Region, mut resp: std.http.Responder,
+    context: Ctx, app: CapLawApp) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let mut body: Bytes = list.new()
+    let Ok(()) = std.http.read_body(mut resp, mut body) else {
+        return std.http.empty_reply(400u16, false)
+    }
+    let Some(sig_hex) = std.http.field(req, b"x-sig") else {
+        return std.http.empty_reply(401u16, false)
+    }
+    let mut sig_raw: Bytes = list.with_capacity(32u64)
+    if !std.hex.decode(mut sig_raw, sig_hex) {
+        return std.http.empty_reply(403u16, false)
+    }
+    let Ok(valid) = secret.verify_hmac_sha256(app.hmac_key, body, sig_raw) else {
+        return std.http.empty_reply(500u16, false)
+    }
+    if !valid {
+        return std.http.empty_reply(403u16, false)
+    }
+    // WithApp still enforces Ctx route entry attenuation: undeclared entries return NotAllowed.
+    if let Refused(NotAllowed) = ctx.call_unrecovered(context, unrec_http_revoke_key(), list.new(),
+        1000u32) {} else {
+        fail("WithApp managed handler bypassed Ctx entry attenuation")
+    }
+    // Outbound Net call to upstream peer using explicitly attached narrowed Net.
+    let upstream_reply = http_law_exchange(app.net, app.clock, app.upstream,
+        b"GET /grant HTTP/1.1\r\nHost: upstream\r\nConnection: close\r\n\r\n")
+    if upstream_reply.status != 200u16 {
+        return std.http.empty_reply(502u16, false)
+    }
+    let Some(parsed) = http_law_decimal(upstream_reply.body) else {
+        return std.http.empty_reply(502u16, false)
+    }
+    let delta: u32 = int.narrow(parsed)
+    // Direct in-process Store commit via Ctx with zero loopback self-dial.
+    let outcome = ctx.call_unrecovered(context, unrec_http_add_key(), unrec_encode_u32(delta),
+        1000u32)
+    let Returned(raw) = outcome else {
+        return std.http.empty_reply(500u16, false)
+    }
+    let Ok(total) = unrec_decode_total(raw) else {
+        return std.http.empty_reply(500u16, false)
+    }
+    let receipt = string.from("total=\(total)")
+    let receipt_mac = cap_law_hmac_hex(app.hmac_key, string.as_bytes(receipt))
+    let mut out = string.from(receipt)
+    string.push(mut out, "|")
+    string.push(mut out, receipt_mac)
+    Ok(Reply(std.http.response(201u16, string.into_bytes(take out), false)?))
+}
+
+/// bug: managed HTTP routes could not opt into Place-supplied host capabilities (`Net`/`Secret`)
+/// alongside `runner.Ctx`, forcing handlers needing both outbound I/O or sealed secrets and Place
+/// reads/writes to self-dial loopback from raw routes.
+/// oracle: RUNNER-SPEC §12.1 & docs/spec/http.md B-1: `HttpHandler.WithApp` delivers a read-only
+/// view of `PlaceHttp.app` (`A: send`, supporting both plain `Net` and resource `Secret` via
+/// `HttpApp.connect`) alongside `runner.Ctx` so an opted-in route verifies/signs with `Secret`,
+/// dials an upstream peer with a narrowed `Net` that refuses connecting to the Place listener,
+/// and commits to Place Store via `ctx.call_unrecovered` with zero loopback self-dial; undeclared
+/// entries still refuse `NotAllowed` inside `WithApp`, and sibling `HttpHandler.Scoped` routes
+/// remain strictly attenuated with no `A` parameter.
+@test
+fn app_http_managed_with_app_host_caps(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    let (take upstream_listener, upstream_addr) = result.unwrap(
+        host.listen(n, std.net.localhost(0u16), 8u16))
+    let (hits_tx, hits_rx): (Sender[u64], Receiver[u64]) = channel.new(8u64)
+    let upstream_task = task.spawn(tasks, bytes 262144u64,
+        CapLawUpstreamJob(listener: take upstream_listener, clock: c, hits: take hits_tx),
+        cap_law_upstream_serve)
+    // Narrow the Net handed to PlaceHttp.app to ONLY the upstream port (never the Place listener).
+    let mut rules: List[Rule] = list.new()
+    list.push(mut rules, Rule(dir: Connect, prefix: V4(127, 0, 0, 1), bits: 32, ports: (
+        upstream_addr.port, upstream_addr.port), reach: Any))
+    let app_net = result.unwrap(net.narrow(n, take rules))
+    let hmac_key = result.unwrap(
+        secret.seal(string.into_bytes(string.from("cap-law-secret-material-32-bytes")), "mac"))
+    let app_seed = CapLawApp(net: app_net, clock: c, upstream: upstream_addr,
+        hmac_key: secret.share(hmac_key))
+    let mut managed: List[HttpHandlerRoute[CapLawApp]] = list.new()
+    let mut exchange_calls: List[Bytes] = list.new()
+    list.push(mut exchange_calls, unrec_http_add_key())
+    list.push(mut managed, HttpHandlerRoute(method: "POST", path: "/exchange",
+        handler: WithApp(cap_law_exchange), calls: take exchange_calls, reads: list.new(),
+        subscriptions: list.new(), renderer: None, stream_bytes: None, arg_max: 4096u64,
+        body_max: Some(64u64), steps: None))
+    let mut read_calls: List[Bytes] = list.new()
+    list.push(mut read_calls, unrec_http_read_key())
+    list.push(mut managed, HttpHandlerRoute(method: "GET", path: "/session",
+        handler: Scoped(unrec_http_session_get), calls: take read_calls, reads: list.new(),
+        subscriptions: list.new(), renderer: None, stream_bytes: None, arg_max: 4096u64,
+        body_max: Some(0u64), steps: None))
+    list.push(mut managed, HttpHandlerRoute(method: "GET", path: "/scoped-denied",
+        handler: Scoped(unrec_http_undeclared), calls: list.new(), reads: list.new(),
+        subscriptions: list.new(), renderer: None, stream_bytes: None, arg_max: 4096u64,
+        body_max: Some(0u64), steps: None))
+    let raw: std.router.Builder[HttpConnection[SseLawTables, SseLawTables, CapLawApp]] =
+        std.router.builder()
+    let app_http: PlaceHttp[SseLawTables, SseLawTables, CapLawApp] = PlaceHttp(raw: take raw,
+        app: HttpApp(seed: take app_seed, connect: cap_law_connect, drive: None),
+        managed: take managed, http: app_http_law_http(), err: http_law_log(),
+        relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
+        server_bytes: Some(16777216u64), state_bytes: Some(2097152u64),
+        request_bytes: Some(65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64),
+        stream_queue: Some(4u64))
+    let mint = Mint(seed: (), mint: unrec_http_watch_mint, mint_bytes: 65536u64,
+        mint_steps: DEFAULT_STEPS)
+    let config: PlaceConfig[SseLawTables, SseLawTables, (), CapLawApp] = PlaceConfig(startup: None,
+        backing: memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
+        place: code.describe(unrec_http_place), n_place: HTTP_LAW_PLACE_BYTES,
+        schema: code.describe(sse_law_schema),
+        session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
+        proxies: list.new(), publisher_bytes: Some(8388608u64),
+        listen: Network(std.net.localhost(0u16)), net: n, tasks, clock: c, random: r,
+        telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 2000u64), wire: Some(watched_wire(
+        code.describe(unrec_http_watch_bind), code.describe(unrec_http_watch_live), 65536u64,
+        DEFAULT_STEPS)),
+        grants: Some(Grants(attempt: None, call: None, claim: None, bind: Some(take mint))),
+        triggers: None, idle: None, http: Some(take app_http), members: None)
+    let served = result.unwrap(fixture.start(take config, 5000u64))
+    let addr = app_http_law_addr(served)
+    // Prove the app's narrowed Net genuinely cannot connect to the Place's own listener.
+    match host.connect(app_net, addr, At(c, std.clock.deadline_after_ms(host.mono_ns(c),
+        1000u64))) {
+        Error(Denied) => (),
+        Ok(take s) => {
+            let _ = take s
+            fail("narrowed app Net unexpectedly allowed connecting to the Place listener")
+        },
+        Error(_) => fail("expected Net Denied when dialing Place listener with narrowed app Net"),
+    }
+    // 1. Binding failure (401) stops before running the WithApp handler or touching upstream.
+    let unauth = http_law_exchange(n, c, addr,
+        b"POST /exchange HTTP/1.1\r\nHost: a\r\nAuthorization: wrong\r\nContent-Length: 4\r\nConnection: close\r\n\r\npay1")
+    if unauth.status != 401u16 {
+        fail("WithApp route did not enforce Place binding before running")
+    }
+    // 2. Bad HMAC is refused 403 by attached Secret without hitting upstream or mutating Store.
+    let bad_mac = http_law_exchange(n, c, addr,
+        b"POST /exchange HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nX-Sig: 0000000000000000000000000000000000000000000000000000000000000000\r\nContent-Length: 4\r\nConnection: close\r\n\r\npay1")
+    if bad_mac.status != 403u16 {
+        fail("WithApp route did not reject forged HMAC using attached Secret")
+    }
+    if let Ok(_) = channel.try_receive(hits_rx) {
+        fail("refused WithApp requests unexpectedly contacted upstream")
+    }
+    // 3. Valid signed request #1: verifies Secret, dials upstream over narrowed Net, commits via Ctx.
+    let sig1 = cap_law_hmac_hex(hmac_key, b"pay1")
+    let mut req1 = string.from(
+        "POST /exchange HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nX-Sig: ")
+    string.push(mut req1, sig1)
+    string.push(mut req1, "\r\nContent-Length: 4\r\nConnection: close\r\n\r\npay1")
+    let res1 = http_law_exchange(n, c, addr, string.into_bytes(take req1))
+    let mut expected1 = string.from("total=4|")
+    string.push(mut expected1, cap_law_hmac_hex(hmac_key, b"total=4"))
+    if res1.status != 201u16 || res1.body != string.as_bytes(expected1) {
+        fail("first WithApp request did not combine Secret, outbound Net, and Ctx commit")
+    }
+    if let Ok(1u64) = channel.try_receive(hits_rx) {} else {
+        fail("first WithApp request did not dial upstream peer exactly once")
+    }
+    // 4. Valid signed request #2 on a second connection exercises HttpApp.connect (secret.share).
+    let sig2 = cap_law_hmac_hex(hmac_key, b"pay2")
+    let mut req2 = string.from(
+        "POST /exchange HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nX-Sig: ")
+    string.push(mut req2, sig2)
+    string.push(mut req2, "\r\nContent-Length: 4\r\nConnection: close\r\n\r\npay2")
+    let res2 = http_law_exchange(n, c, addr, string.into_bytes(take req2))
+    let mut expected2 = string.from("total=10|")
+    string.push(mut expected2, cap_law_hmac_hex(hmac_key, b"total=10"))
+    if res2.status != 201u16 || res2.body != string.as_bytes(expected2) {
+        fail("second WithApp request did not commit through HttpApp.connect")
+    }
+    if let Ok(2u64) = channel.try_receive(hits_rx) {} else {
+        fail("second WithApp request did not dial upstream peer")
+    }
+    // 5. Sibling ordinary Scoped route reads durable state committed by WithApp route.
+    let read = http_law_exchange(n, c, addr,
+        b"GET /session HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if read.status != 200u16 || read.body != b"<p>total=10</p>" {
+        fail("sibling Scoped route did not observe durable state committed by WithApp route")
+    }
+    // 6. Sibling ordinary Scoped route with empty calls stays attenuated (403).
+    let denied = http_law_exchange(n, c, addr,
+        b"GET /scoped-denied HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    if denied.status != 403u16 {
+        fail("sibling Scoped route did not remain attenuated")
+    }
+    app_http_law_end(take served)
+    let _ = task.cancel_join(take upstream_task)
     Ok(())
 }

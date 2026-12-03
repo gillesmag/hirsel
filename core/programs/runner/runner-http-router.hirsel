@@ -13,7 +13,7 @@ type HttpOperation: shareable + send {
 pub opaque type HttpRoutes: shareable + send {
     operations: List[HttpOperation],
     queries: List[HttpQueryPlan],
-    handlers: List[HttpHandlerRoute],
+    handlers: List[HttpHandlerPlan],
     policy: operator.HttpPolicy,
     managed_stream_bytes: u64,
     openapi: Arc[Bytes],
@@ -23,6 +23,7 @@ pub opaque type HttpRoutes: shareable + send {
 pub opaque type HttpConnection[G: send, H: shareable + inert + send, A: send]: send {
     registered: Registry[G, H],
     routes: Arc[HttpRoutes],
+    managed: Option[Arc[List[HttpHandler[A]]]],
     app: A,
     producer: Option[Sender[A]],
     wire: Option[BindGrant[G]],
@@ -45,10 +46,10 @@ pub fn http_connection[G: send, H: shareable + inert + send, A: send](take regis
     for (key, maximum) in routes.gone {
         result.unwrap(retain_gone_bound(mut registry_copy, std.http.copy_bytes(key), maximum))
     }
-    HttpConnection(registered: take registry_copy, routes: take routes, app: take app,
-        producer: None, wire: take supplied, grants: None, relay: take relay, random: random,
-        clock: clock, tasks: tasks, budget: budget, reads: None, retire: latest.new(arc.new(None)),
-        sessions: None)
+    HttpConnection(registered: take registry_copy, routes: take routes, managed: None,
+        app: take app, producer: None, wire: take supplied, grants: None, relay: take relay,
+        random: random, clock: clock, tasks: tasks, budget: budget, reads: None,
+        retire: latest.new(arc.new(None)), sessions: None)
 }
 
 /// The app state `PlaceHttp.app` made for this connection, read by a raw route handler.
@@ -247,20 +248,22 @@ pub fn http_router_with_retirements[G: send, H: shareable + inert + send, A: sen
     registered: Registry[G, H], previous: Option[Describe], retired: HttpRetirements,
     take routes: std.router.Builder[HttpConnection[G, H, A]]) -> Result[(std.router.Router[
     HttpConnection[G, H, A]], Arc[HttpRoutes]), BindError] {
-    http_router_with_policy(registered, previous, retired, take routes, list.new(),
-        operator.http_defaults(), 0xffffffffffffffffu64)
+    let (take router, take plan, _) = http_router_with_policy(registered, previous, retired,
+        take routes, list.new(), operator.http_defaults(), 0xffffffffffffffffu64)?
+    Ok((take router, take plan))
 }
 
 fn http_router_with_policy[G: send, H: shareable + inert + send, A: send](registered: Registry[G,
     H], previous: Option[Describe], retired: HttpRetirements, take routes: std.router.Builder[
-    HttpConnection[G, H, A]], take handlers: List[HttpHandlerRoute],
+    HttpConnection[G, H, A]], take handlers: List[HttpHandlerRoute[A]],
     http_policy: operator.HttpPolicy, managed_stream_bytes: u64) -> Result[(std.router.Router[
-    HttpConnection[G, H, A]], Arc[HttpRoutes]), BindError] {
+    HttpConnection[G, H, A]], Arc[HttpRoutes], Arc[List[HttpHandler[A]]]), BindError] {
     let mut builder = take routes
     std.router.clear_tags(mut builder)
     let mut plan = HttpRoutes(operations: list.new(), queries: list.new(), handlers: list.new(),
         policy: clone(http_policy), managed_stream_bytes, openapi: arc.new(list.new()),
         gone: list.new())
+    let mut callbacks: List[HttpHandler[A]] = list.new()
     for saved in registered.t.bindings {
         let index = find_binding_entry(registered.t.exported,
             saved.binding.entry) ?=> |_| BindError(op: string.from(saved.binding.op),
@@ -301,7 +304,7 @@ fn http_router_with_policy[G: send, H: shareable + inert + send, A: send](regist
         }
     }
     for take handler in take handlers {
-        add_http_handler(mut builder, mut plan, registered, take handler)?
+        add_http_handler(mut builder, mut plan, mut callbacks, registered, take handler)?
     }
     plan.openapi = arc.new(http_openapi(plan.operations, plan.queries, http_policy))
     let openapi_route: std.router.Route[HttpConnection[G, H, A]] = std.router.raw(
@@ -309,7 +312,7 @@ fn http_router_with_policy[G: send, H: shareable + inert + send, A: send](regist
     std.router.add(mut builder, "GET", OPENAPI_PATH, take openapi_route) ?=> |_| BindError(
         op: string.new(), check: Route)
     let router = std.router.build(take builder) ?=> |_| BindError(op: string.new(), check: Route)
-    Ok((take router, arc.new(take plan)))
+    Ok((take router, arc.new(take plan), arc.new(take callbacks)))
 }
 
 fn http_read_finished[G: send, H: shareable + inert + send, A: send](state: HttpConnection[G, H,

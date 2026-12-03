@@ -141,12 +141,12 @@ fn raw_route_reads_place_http_app_state(d: Dir, clock: Clock, random: Random, ta
     let mut raw: std.router.Builder[runner.HttpConnection[Probe, Hd, Arc[RawAppState]]] =
         std.router.builder()
     result.unwrap(std.router.add(mut raw, "GET", "/page", std.router.raw(raw_app_route)))
-    let runner.PlaceHttp(app: _, raw: _, managed: take managed, http: take limits, err, relay,
-        server_bytes, state_bytes, request_bytes, subscription_read_bytes, frame_bytes,
-        stream_queue) = shared_http("GET", "/unused")
+    let runner.PlaceHttp(app: _, raw: _, managed: _, http: take limits, err, relay, server_bytes,
+        state_bytes, request_bytes, subscription_read_bytes, frame_bytes, stream_queue) =
+        shared_http("GET", "/unused")
     let state = arc.new(RawAppState(page: loaded_page(d)))
     let app = runner.HttpApp(seed: take state, connect: arc.share, drive: None)
-    let app_http = runner.PlaceHttp(raw: take raw, app: take app, managed: take managed,
+    let app_http = runner.PlaceHttp(raw: take raw, app: take app, managed: list.new(),
         http: take limits, err, relay, server_bytes, state_bytes, request_bytes,
         subscription_read_bytes, frame_bytes, stream_queue)
     let runner.PlaceConfig(startup: take startup, backing: take backing, sizes: take sizes,

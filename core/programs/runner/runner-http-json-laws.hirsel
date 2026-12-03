@@ -398,18 +398,19 @@ fn key_wire_mint(_seed: (), _h: KeyWireTables, _request: ()) -> Result[(), Capac
 @test
 fn http_renderer_rows_carry_ordered_store_keys(c: Clock, r: Random, tasks: Tasks, n: Net,
     trace_sink: Telemetry) -> Result[(), ()] waits {
-    let mut managed: List[HttpHandlerRoute] = list.new()
+    let mut managed: List[HttpHandlerRoute[()]] = list.new()
     let mut calls: List[Bytes] = list.new()
     list.push(mut calls, key_wire_insert_key())
-    list.push(mut managed, HttpHandlerRoute(method: "POST", path: "/insert", handler: key_wire_post,
-        calls: take calls, reads: list.new(), subscriptions: list.new(), renderer: None,
-        stream_bytes: None, arg_max: 4096u64, body_max: Some(0u64), steps: None))
+    list.push(mut managed, HttpHandlerRoute(method: "POST", path: "/insert",
+        handler: Scoped(key_wire_post), calls: take calls, reads: list.new(),
+        subscriptions: list.new(), renderer: None, stream_bytes: None, arg_max: 4096u64,
+        body_max: Some(0u64), steps: None))
     let mut watched: List[Bytes] = list.new()
     list.push(mut watched, key_wire_query_key())
     let renderer = HttpRenderer(allowance: 4096u64, steps: DEFAULT_STEPS, render: key_wire_render,
         withdraw: arc.new(std.http.copy_bytes(b"event: reset\ndata: withdrawn\n\n")))
     list.push(mut managed, HttpHandlerRoute(method: "GET", path: "/keys",
-        handler: key_wire_subscribe, calls: list.new(), reads: list.new(),
+        handler: Scoped(key_wire_subscribe), calls: list.new(), reads: list.new(),
         subscriptions: take watched, renderer: Some(take renderer), stream_bytes: None,
         arg_max: 4096u64, body_max: Some(0u64), steps: None))
     let mint = Mint(seed: (), mint: key_wire_mint, mint_bytes: 8192u64, mint_steps: DEFAULT_STEPS)

@@ -10,13 +10,24 @@ pub opaque scoped type Ctx {
         std.http.HandlerError] waits,
 }
 
+/// Handler callback for a managed HTTP route.
+/// - `Scoped`: receives only the request-scoped `Ctx` (attenuated to the route's declared entries
+///   and Place `Random`; cannot access `PlaceHttp.app` or host capabilities).
+/// - `WithApp`: explicitly opts in to also receive a read-only view of `PlaceHttp.app`'s
+///   per-connection state `A` (carrying caller-supplied host capabilities such as `Net` or
+///   `Secret`) alongside `Ctx`.
+pub type HttpHandler[A: send]: shareable + send =
+    Scoped(fn(std.http.Request, Region, mut std.http.Responder, Ctx) -> Result[std.http.Outcome,
+        std.http.HandlerError] waits)
+    | WithApp(fn(std.http.Request, Region, mut std.http.Responder, Ctx, A) -> Result[
+        std.http.Outcome, std.http.HandlerError] waits)
+
 /// Registers a handler with explicit entry keys and request bounds.
 /// Reads name Query entries. Subscriptions can also name Event entries.
-pub type HttpHandlerRoute: shareable + send {
+pub type HttpHandlerRoute[A: send]: shareable + send {
     method: String,
     path: String,
-    handler: fn(std.http.Request, Region, mut std.http.Responder, Ctx) -> Result[std.http.Outcome,
-        std.http.HandlerError] waits,
+    handler: HttpHandler[A],
     calls: List[Bytes],
     reads: List[Bytes],
     subscriptions: List[Bytes],
@@ -26,6 +37,14 @@ pub type HttpHandlerRoute: shareable + send {
     arg_max: u64,
     body_max: Option[u64],
     steps: Option[u64],
+}
+
+type HttpHandlerPlan: shareable + send {
+    calls: List[Bytes],
+    reads: List[Bytes],
+    subscriptions: List[Bytes],
+    renderer: Option[HttpRenderer],
+    arg_max: u64,
 }
 
 pub fn context_caller(context: Ctx) -> Caller {
@@ -99,8 +118,8 @@ fn add_http_query(mut queries: List[HttpQueryPlan], key: Bytes, entry: Exported)
 }
 
 fn add_http_handler[G: send, H: shareable + inert + send, A: send](mut builder: std.router.Builder[
-    HttpConnection[G, H, A]], mut plan: HttpRoutes, registered: Registry[G, H],
-    take route: HttpHandlerRoute) -> Result[(), BindError] {
+    HttpConnection[G, H, A]], mut plan: HttpRoutes, mut callbacks: List[HttpHandler[A]],
+    registered: Registry[G, H], take route: HttpHandlerRoute[A]) -> Result[(), BindError] {
     let invalid = scoped fn(take check: BindCheck) -> BindError {
         BindError(op: string.from(route.path), check: take check)
     }
@@ -139,7 +158,11 @@ fn add_http_handler[G: send, H: shareable + inert + send, A: send](mut builder: 
     }
     std.router.add_with_finish(mut builder, route.method, route.path, tag, take entry,
         Some(http_read_finished)) ?=> |_| invalid(Route)
-    list.push(mut plan.handlers, take route)
+    let HttpHandlerRoute(handler, calls: take calls, reads: take reads, subscriptions: take subs,
+        renderer: take renderer, arg_max, ..) = take route
+    list.push(mut plan.handlers, HttpHandlerPlan(calls: take calls, reads: take reads,
+        subscriptions: take subs, renderer: take renderer, arg_max))
+    list.push(mut callbacks, handler)
     Ok(())
 }
 
@@ -303,7 +326,13 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.
     }
     let access = Ctx(caller: view context.caller, random: state.random, invoke, invoke_unrecovered,
         read, subscribe)
-    (route.handler)(req, scratch, mut resp, access)
+    let Some(callbacks) = view state.managed else {
+        fail("managed HTTP handler table was not installed")
+    }
+    match callbacks[handler_index] {
+        Scoped(run) => run(req, scratch, mut resp, access),
+        WithApp(run) => run(req, scratch, mut resp, access, state.app),
+    }
 }
 
 fn http_context_query[G: send, H: shareable + inert + send, A: send](state: HttpConnection[G, H, A],
