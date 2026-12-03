@@ -183,6 +183,23 @@ fn checkbox_caller(_seed: (), supplied: Bytes) -> Result[runner.BindAnswer[runne
         expires_at_ms: None)))
 }
 
+fn checkbox_wire_caller(seed: (), supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
+    let length = list.len(supplied)
+    if (length != 23u64 && length != 39u64) || list.slice(supplied, 0u64, 7u64) != b"Bearer " {
+        return Error(Rejected)
+    }
+    let token = list.slice(supplied, 7u64, length)
+    if length == 23u64 {
+        return checkbox_caller(seed, token)
+    }
+    let mut raw: Bytes = list.with_capacity(16u64)
+    if !std.hex.decode(mut raw, token) {
+        return Error(Rejected)
+    }
+    checkbox_caller(seed, raw)
+}
+
 fn checkbox_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Capacity] {
     Ok(())
 }
@@ -212,7 +229,7 @@ fn serving(take setup: runner.PlaceSetup[(), Handles, ()], a: Args) -> Result[ru
     let bind = runner.Mint(seed: (), mint: checkbox_bind_mint, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
     Ok(runner.place_config(take p,
-        Some(runner.wire(code.describe(checkbox_caller), 4096u64, 65536u64)),
+        Some(runner.wire(code.describe(checkbox_wire_caller), 4096u64, 65536u64)),
         Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind)))))
 }
 

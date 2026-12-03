@@ -26,9 +26,11 @@ const noCalls = {calls: 0, byte_count: 0n, head_bytes: 0};
 
 // A credential rides the upgrade as one `hirsel.bearer.` subprotocol entry in unpadded
 // base64url (RUNNER-SPEC "Upgrade credential").
-async function openSocket(credential) {
-  const socket = new WebSocket(url, credential
-    ? [subprotocol, 'hirsel.bearer.' + Buffer.from(credential).toString('base64url')] : subprotocol);
+async function openSocket(credential, authorization) {
+  const protocols = credential
+    ? [subprotocol, 'hirsel.bearer.' + Buffer.from(credential).toString('base64url')] : [subprotocol];
+  const socket = new WebSocket(url, authorization === undefined
+    ? protocols : {protocols, headers: {Authorization: authorization}});
   sockets.add(socket);
   socket.binaryType = 'arraybuffer';
   await new Promise((ready, reject) => {
@@ -38,8 +40,8 @@ async function openSocket(credential) {
   return socket;
 }
 
-async function raw(credential = randomBytes(16), entries = want, demand = oneCall) {
-  const socket = await openSocket(credential);
+async function raw(credential = randomBytes(16), entries = want, demand = oneCall, authorization) {
+  const socket = await openSocket(credential, authorization);
   const queue = [];
   let wake;
   let creditWake;
@@ -196,6 +198,31 @@ async function bit_pixels() {
   }
 }
 
+async function bearer_binding() {
+  const credential = Buffer.from('checkbox-legacy!');
+  const savedCaller = {issuer: 2, subject: Uint8Array.from(Buffer.from('ae90d0b7b8708922145eabaea91780c4', 'hex'))};
+  const browser = await raw(credential, [], noCalls);
+  const native = await raw(null, [], noCalls, 'Bearer ' + credential.toString('hex'));
+  for (const peer of [browser, native]) {
+    const answer = await peer.next();
+    assert.equal(answer.tag, 'Welcome');
+    assert.deepEqual(answer.values[0], savedCaller);
+    peer.socket.close();
+  }
+  for (const [token, authorization] of [
+    [null, undefined],
+    [null, 'Basic abcdefghij'],
+    [null, 'Bearer 123456789'],
+    [null, 'Bearer ' + '0'.repeat(31)],
+    [null, 'Bearer ' + '0'.repeat(31) + 'z'],
+    [Buffer.alloc(15), undefined],
+    [Buffer.alloc(17), undefined],
+  ]) {
+    const refused = await raw(token, [], noCalls, authorization);
+    assert.deepEqual(await refused.next(), {tag: 'Close', value: 1008});
+  }
+}
+
 async function toggle_no_rerun() {
   const credential = randomBytes(16);
   const subscribers = await Promise.all(Array.from({length: 8}, () => welcome(credential)));
@@ -293,7 +320,7 @@ async function pending_limit_503() {
   await refusedWhileHeld(held, 'pending sockets');
 }
 
-const laws = {toggle_smoke, bit_pixels, toggle_no_rerun, owner_limit_503, pending_limit_503};
+const laws = {bearer_binding, toggle_smoke, bit_pixels, toggle_no_rerun, owner_limit_503, pending_limit_503};
 try {
   assert(laws[name], `unknown law: ${name}`);
   await laws[name]();

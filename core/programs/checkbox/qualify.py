@@ -26,7 +26,7 @@ PROGRAMS = ROOT / "core/programs"
 
 WIRE = {
     "bit_pixels", "toggle_smoke", "toggle_no_rerun", "owner_limit_503",
-    "pending_limit_503",
+    "pending_limit_503", "bearer_binding",
 }
 SERVER_EDITS = {
     "bit_order_msb": ("main", "1u8 << int.narrow(bit & 7u32)", "128u8 >> int.narrow(bit & 7u32)"),
