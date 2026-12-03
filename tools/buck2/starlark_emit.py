@@ -281,58 +281,106 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
                    "hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
          files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-scripted-runtime-pic"},
          data=Raw('glob(["core/core/**", "crates/hirsel-core-rt/fixtures/order/**", "crates/hirsel-core-rt/include/**"]) + ["crates/hirsel-core-rt/fixtures/polls/recorder.c", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py"] + ["core/tools/case_progress.py"]'))
-    emit(out, "hirsel_script_test", name="core-store-s1", script="core/tools/store_tests.py",
-         host=True,
-         args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-store-s1/hirsel",
-               "--evaluator", "buck-out/tmp/cargo-bin-exe/core-store-s1/hirsel-core-contract-eval"],
-         bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel",
-                   "hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
-         files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-                    "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic"},
-         data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**"]) + ["core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/std_schedule.c"] + ["core/tools/case_progress.py"]'))
+    store_common_data = (
+        'glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/store/corpus/**", '
+        '"core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", '
+        '"core/programs/runner/refusals/*.hirsel", "core/programs/runner/tests/*.hirsel", "core/programs/platform/*.hirsel", '
+        '"core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**"]) + '
+        '["core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", '
+        '"core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", '
+        '"core/tools/store_tests.py", "core/tools/std_native.py", "core/tools/contract_exec.py", '
+        '"core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/case_progress.py"]'
+    )
+    store_crash_data = store_common_data + ' + ["core/tools/store_crash_tests.py", "core/tools/store_crash.c"]'
+    emit(out, "hirsel_script_test", name="core-store-s1-checker", script="core/tools/store_tests.py",
+         args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-store-s1-checker/hirsel", "--checker-only"],
+         bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+         data=Raw(store_common_data + ' + ["core/tools/std_schedule.c"]'))
+    for shard in range(1, 9):
+        target = f"core-store-s1-eval-{shard}"
+        emit(out, "hirsel_script_test", name=target, script="core/tools/store_tests.py",
+             args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel-core-contract-eval",
+                   "--backend", "evaluator", "--no-checker", "--eval-shard", f"{shard}/8"],
+             bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
+             data=Raw(store_common_data + ' + ["core/tools/std_schedule.c"]'))
+    for backend in ("cranelift", "llvm", "llvm-release"):
+        target = f"core-store-s1-{backend}"
+        emit(out, "hirsel_script_test", name=target, script="core/tools/store_tests.py",
+             host=True,
+             args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--no-checker"],
+             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                        "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic"},
+             data=Raw(store_common_data + ' + ["core/tools/std_schedule.c"]'))
     emit(out, "hirsel_library", name="core-store-crash-provider", crate="store_crash_bridge",
          crate_root="core/tools/store_crash_bridge.rs",
          srcs=["core/tools/store_crash_bridge.rs", "core/tools/store_crash_late.rs", "core/tools/store_crash_reach.rs", "core/tools/store_crash_snapshot.rs", "core/tools/store_crash_staged.rs", "core/tools/store_crash_sync.rs", "core/tools/store_crash_window.rs"],
          features=[], deps=["//:hirsel-rt-crash-model"], manifest_dir="core/tools",
          package_name="store-crash-bridge", version="0.1.0", edition="2024")
-    emit(out, "hirsel_script_test", name="core-store-s2", script="core/tools/store_disk_tests.py",
-         host=True,
-         args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-store-s2/hirsel",
-               "--evaluator", "buck-out/tmp/cargo-bin-exe/core-store-s2/hirsel-core-contract-eval"],
-         bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel",
-                   "hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
-         files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-scripted-runtime-pic",
-                    "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"},
-         data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**"]) + ["core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/store_tests.py", "core/tools/store_crash_tests.py", "core/tools/store_crash.c"] + ["core/tools/case_progress.py"]'))
-    emit(out, "hirsel_script_test", name="core-store-s3", script="core/tools/store_journal_tests.py",
-         host=True,
-         args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-store-s3/hirsel",
-               "--evaluator", "buck-out/tmp/cargo-bin-exe/core-store-s3/hirsel-core-contract-eval"],
-         bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel",
-                   "hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
-         files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-scripted-runtime-pic",
-                    "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"},
-         data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**"]) + ["core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/store_tests.py", "core/tools/store_crash_tests.py", "core/tools/store_crash.c"] + ["core/tools/case_progress.py"]'))
+    # store_crash.c runs the W2 crash model in memory without host openat2, so all backends fan out on RE.
+    emit(out, "hirsel_script_test", name="core-store-s2-eval", script="core/tools/store_disk_tests.py",
+         args=["--evaluator", "buck-out/tmp/cargo-bin-exe/core-store-s2-eval/hirsel-core-contract-eval", "--backend", "evaluator"],
+         bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
+         data=Raw(store_crash_data))
+    for backend in ("cranelift", "llvm", "llvm-release"):
+        for part in ("a", "b", "c", "tiered"):
+            target = f"core-store-s2-{backend}-{part}"
+            emit(out, "hirsel_script_test", name=target, script="core/tools/store_disk_tests.py",
+                 args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--part", part],
+                 bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                 files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-scripted-runtime-pic",
+                            "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"},
+                 data=Raw(store_crash_data))
+    for part in ("eval-store-a", "eval-store-b", "eval-frame", "eval-runner"):
+        target = f"core-store-s3-{part}"
+        emit(out, "hirsel_script_test", name=target, script="core/tools/store_journal_tests.py",
+             args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel-core-contract-eval", "--backend", "evaluator", "--part", part],
+             bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
+             data=Raw(store_crash_data))
+    for backend in ("cranelift", "llvm", "llvm-release"):
+        for part in ("cuts", "late", "steps"):
+            target = f"core-store-s3-{backend}-{part}"
+            emit(out, "hirsel_script_test", name=target, script="core/tools/store_journal_tests.py",
+                 args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--part", part],
+                 bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                 files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-scripted-runtime-pic",
+                            "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"},
+                 data=Raw(store_crash_data))
     emit_runner_gates()
+    observe_eval_data = (
+        'glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", '
+        '"core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", '
+        '"core/programs/runner/tests/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", '
+        '"core/programs/jwtbind/*.hirsel", "core/programs/runner/observe/models/*.py"]) + ["core/programs/hirsel.hcfg", '
+        '"core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", '
+        '"core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/observe_tests.py", '
+        '"core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", '
+        '"core/tools/store_tests.py", "core/tools/runner_tests.py", "core/tools/runner_host_laws.py", '
+        '"core/tools/frame_vectors.py", "core/tools/runner_host.py", "core/tools/operator_fixture.py", '
+        '"core/tools/runner_rest.py", "core/tools/store_crash_tests.py", "core/tools/case_progress.py"]'
+    )
     # Trace observers use private copies of the law fixtures.
     emit(out, "hirsel_script_test", name="core-observe-runner", script="core/tools/observe_tests.py",
          host=True,
          args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-observe-runner/hirsel", "--evaluator", "buck-out/tmp/cargo-bin-exe/core-observe-runner/hirsel-core-contract-eval"],
          bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel", "hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
          files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
-         data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/runner/observe/models/*.py", "crates/hirsel-core-rt/include/**"]) + ["core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/store_tests.py", "core/tools/runner_tests.py", "core/tools/runner_host_laws.py", "core/tools/frame_vectors.py", "core/tools/runner_host.py", "core/tools/operator_fixture.py", "core/tools/runner_rest.py", "core/tools/store_crash_tests.py", "core/tools/runner_count.c"] + ["core/tools/case_progress.py"]'))
-    emit(out, "hirsel_script_test", name="core-observe-drive", script="core/tools/observe_drive_tests.py",
-         host=True,
-         args=["--evaluator", "buck-out/tmp/cargo-bin-exe/core-observe-drive/hirsel-core-contract-eval"],
-         bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
-         data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/runner/observe/models/*.py"]) + ["core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/observe_tests.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/store_tests.py", "core/tools/runner_tests.py", "core/tools/runner_host_laws.py", "core/tools/frame_vectors.py", "core/tools/runner_host.py", "core/tools/operator_fixture.py", "core/tools/runner_rest.py", "core/tools/store_crash_tests.py"] + ["core/tools/case_progress.py"]'))
-    for model in ("calls", "store", "subs"):
-        target = "core-observe-model-" + model
-        emit(out, "hirsel_script_test", name=target, script="core/tools/observe_model_tests.py",
-             host=True,
-             args=["--evaluator", "buck-out/tmp/cargo-bin-exe/" + target + "/hirsel-core-contract-eval", "--model", model],
+         data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "core/programs/runner/observe/models/*.py", "crates/hirsel-core-rt/include/**"]) + ["core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/store_tests.py", "core/tools/runner_tests.py", "core/tools/runner_host_laws.py", "core/tools/frame_vectors.py", "core/tools/runner_host.py", "core/tools/operator_fixture.py", "core/tools/runner_rest.py", "core/tools/store_crash_tests.py", "core/tools/runner_count.c", "core/tools/case_progress.py"]'))
+    # Pure evaluator observer suites run on Kiln RE; observe-drive fans out 64 seeds across 12 shards (5-6 seeds each).
+    for shard in range(1, 13):
+        target = f"core-observe-drive-{shard}"
+        emit(out, "hirsel_script_test", name=target, script="core/tools/observe_drive_tests.py",
+             args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel-core-contract-eval", "--shard", f"{shard}/12"],
              bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
-             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/runner/observe/models/*.py"]) + ["core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/observe_tests.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/store_tests.py", "core/tools/runner_tests.py", "core/tools/runner_host_laws.py", "core/tools/frame_vectors.py", "core/tools/runner_host.py", "core/tools/operator_fixture.py", "core/tools/runner_rest.py", "core/tools/store_crash_tests.py"] + ["core/tools/case_progress.py"]'))
+             data=Raw(observe_eval_data))
+    for model, shards in (("calls", 3), ("store", 2), ("subs", 4)):
+        for shard in range(1, shards + 1):
+            target = f"core-observe-model-{model}-{shard}"
+            emit(out, "hirsel_script_test", name=target, script="core/tools/observe_model_tests.py",
+                 args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel-core-contract-eval",
+                       "--model", model, "--shard", f"{shard}/{shards}"],
+                 bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
+                 data=Raw(observe_eval_data))
     # The native laws run on the invoking host for the Dir laws' openat2.
     for engine in ("cranelift", "llvm"):
         name = "core-native-laws-" + engine

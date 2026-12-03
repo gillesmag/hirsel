@@ -14,7 +14,7 @@ import tempfile
 
 from std_native import ROOT, Evaluator
 from store_tests import crash_inputs
-from store_crash_tests import JOURNAL_SCENARIOS as SCENARIOS, checked, late_writes, run_crashes, sector_images, tail_subsets
+from store_crash_tests import JOURNAL_SCENARIOS as SCENARIOS, build_crash, checked, late_writes, run_crashes, sector_images, tail_subsets
 
 # Evaluator instructions measured on the unchanged stress law, plus 25% rounded up.
 INSTRUCTION_ALLOWANCES = {'frame_size_boundary': 1_892_798_149}  # measured 1_514_238_519
@@ -33,6 +33,16 @@ LAW_GROUPS = {
     'runner': ('trigger_transact', 'trigger_granted', 'trigger_snapshot', 'trigger_cancel'),
     'steps': STEP_LAWS,
 }
+S3_EVAL_STORE_A = ('end', 'payload', 'segment', 'apply', 'recovery', 'bootstrap', 'worker', 'db', 'end_storage')
+S3_EVAL_STORE_B = ('options', 'call_vector', 'rotation', 'changes_checkpoint', 'drop', 'ack_channel', 'streams', 'step_stop', 'place_idle')
+S3_EVAL_FRAME = ('frame_size_boundary', 'frame_oversize')
+S3_EVAL_PARTS = {
+    'eval-store-a': (('store', S3_EVAL_STORE_A),),
+    'eval-store-b': (('store', S3_EVAL_STORE_B),),
+    'eval-frame': (('store', S3_EVAL_FRAME),),
+    'eval-runner': (('triggers', LAW_GROUPS['triggers']), ('runner', LAW_GROUPS['runner']), ('steps', LAW_GROUPS['steps'])),
+}
+S3_NATIVE_PARTS = ('cuts', 'late', 'steps')
 FORK_IMAGES = ('journal-fork-ack-cut', 'journal-fork-complete', 'journal-fork-torn', 'journal-fork-bad-end',
                'journal-fork-child-unwritten')
 FAILURES = ('poison-segment', 'poison-end', 'poison-pack', 'poison-write', 'poison-cut',
@@ -106,6 +116,8 @@ def main():
     parser.add_argument('--bridge', type=Path, default=os.environ.get('HIRSEL_STORE_CRASH_BRIDGE'))
     parser.add_argument('--cc', type=Path)
     parser.add_argument('--backend', action='append', choices=['evaluator', 'cranelift', 'llvm', 'llvm-release'])
+    parser.add_argument('--part', choices=(*S3_EVAL_PARTS, *S3_NATIVE_PARTS),
+                        help='balanced evaluator or native journal test partition')
     parser.add_argument('--report', type=Path)
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = parser.parse_args()
@@ -121,11 +133,15 @@ def main():
             libraries.insert(0, str(args.bridge.resolve().parent))
         env['LD_LIBRARY_PATH'] = ':'.join(libraries + [env.get('LD_LIBRARY_PATH', '')])
         evaluator = resources.enter_context(Evaluator(args.evaluator.resolve())) if args.evaluator else None
-        for engine in args.backend or ['evaluator', 'cranelift', 'llvm', 'llvm-release']:
+        default_engines = (['evaluator'] if args.part in S3_EVAL_PARTS
+                           else ['cranelift', 'llvm', 'llvm-release'] if args.part in S3_NATIVE_PARTS
+                           else ['evaluator', 'cranelift', 'llvm', 'llvm-release'])
+        for engine in args.backend or default_engines:
             if engine == 'evaluator':
                 if args.evaluator is None:
                     parser.error('evaluator backend requires --evaluator')
-                for module, group in LAW_GROUPS.items():
+                groups = S3_EVAL_PARTS[args.part] if args.part in S3_EVAL_PARTS else LAW_GROUPS.items()
+                for module, group in groups:
                     for name in group:
                         result = evaluator.evaluate(manifest, f'{"store" if module == "store" else "runner"}@1/{module}/journal_law_{name}',
                                                     instructions=INSTRUCTION_ALLOWANCES.get(name))
@@ -140,31 +156,38 @@ def main():
             if args.compiler is None or args.runtime is None or args.bridge is None:
                 parser.error('native backends require compiler, runtime and bridge')
             try:
-                # run_crashes builds with the same native toolchain, then executes
-                # the immutable binary once at every W2 mutation cut.
-                cuts = run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc,
-                                   manifest, work, engine, entry='store@1/store/journal_crash_main',
-                                   scenarios=(*SCENARIOS, 'journal-keyed', *CADENCE_CUTS), environment=env,
-                                   count_only=('orphan-end', *FORK_IMAGES))
-                rows.append(dict(engine=engine, passed=True, crashes=cuts))
-                late = late_writes(work / (engine + '-crash') / 'store', engine, env)
-                rows.append(dict(engine=engine, passed=True, late_writes=late))
-                checks = provider_checks(work / (engine + '-crash') / 'store', engine, env)
-                rows.append(dict(engine=engine, passed=True, providers=checks))
-                step_work = work / 'steps'
-                step_work.mkdir(exist_ok=True)
-                step_cuts = run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc,
-                                       manifest, step_work, engine, entry='runner@1/steps/journal_steps_main',
-                                       scenarios=(), environment=env, count_only=('poison-segment', 'steps-park'))
-                rows.append(dict(engine=engine, passed=True, step_cuts=step_cuts))
-                # A platform host turn: answered implies durable at every cut, and a
-                # failed sync answers nothing and leaves no decision after restart.
-                platform_work = work / 'platform'
-                platform_work.mkdir(exist_ok=True)
-                platform_cuts = run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc,
-                                           manifest, platform_work, engine, entry='hirsel.ai/store_crash@1/platform_crash/platform_crash_main',
-                                           scenarios=('platform-turn',), environment=env, count_only=('poison-segment',))
-                rows.append(dict(engine=engine, passed=True, platform_cuts=platform_cuts))
+                if args.part in (None, 'cuts'):
+                    # run_crashes builds with the same native toolchain, then executes
+                    # the immutable binary once at every W2 mutation cut.
+                    cuts = run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc,
+                                       manifest, work, engine, entry='store@1/store/journal_crash_main',
+                                       scenarios=(*SCENARIOS, 'journal-keyed', *CADENCE_CUTS), environment=env,
+                                       count_only=('orphan-end', *FORK_IMAGES))
+                    rows.append(dict(engine=engine, passed=True, crashes=cuts))
+                    checks = provider_checks(work / (engine + '-crash') / 'store', engine, env)
+                    rows.append(dict(engine=engine, passed=True, providers=checks))
+                if args.part in (None, 'late'):
+                    executable = (work / (engine + '-crash') / 'store' if args.part is None
+                                  else build_crash(root, args.compiler, args.runtime, args.bridge, args.cc,
+                                                   manifest, work, engine, 'store@1/store/journal_crash_main',
+                                                   env, 'store_crash.c'))
+                    late = late_writes(executable, engine, env)
+                    rows.append(dict(engine=engine, passed=True, late_writes=late))
+                if args.part in (None, 'steps'):
+                    step_work = work / 'steps'
+                    step_work.mkdir(exist_ok=True)
+                    step_cuts = run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc,
+                                           manifest, step_work, engine, entry='runner@1/steps/journal_steps_main',
+                                           scenarios=(), environment=env, count_only=('poison-segment', 'steps-park'))
+                    rows.append(dict(engine=engine, passed=True, step_cuts=step_cuts))
+                    # A platform host turn: answered implies durable at every cut, and a
+                    # failed sync answers nothing and leaves no decision after restart.
+                    platform_work = work / 'platform'
+                    platform_work.mkdir(exist_ok=True)
+                    platform_cuts = run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc,
+                                               manifest, platform_work, engine, entry='hirsel.ai/store_crash@1/platform_crash/platform_crash_main',
+                                               scenarios=('platform-turn',), environment=env, count_only=('poison-segment',))
+                    rows.append(dict(engine=engine, passed=True, platform_cuts=platform_cuts))
             except RuntimeError as error:
                 rows.append(dict(engine=engine, passed=False, provider_failure=str(error)))
         if args.report:

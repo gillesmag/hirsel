@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import shlex
 import shutil
 import sys
@@ -27,7 +28,10 @@ from case_progress import run_case
 from frame_vectors import frame_module
 from runner_host import runner_idle_stop
 from runner_host_laws import HOST_LAWS, host_law, install_child_law
-from runner_rest import crash_part, no_jwt_at_rest, no_secret_at_rest
+from runner_rest import (
+    ADMISSION_PART_GROUPS, ALL_PARTS, EVAL_ONLY_PARTS, NATIVE_ENGINES, R1_CRASH_LAWS,
+    build_partitions, crash_part, no_jwt_at_rest, no_secret_at_rest, split_eval_calls, split_subs,
+)
 from std_native import ROOT, simulation_support
 from store_crash_tests import checked, run_crashes
 from store_tests import crash_inputs, place_fixture, runner_inputs, runner_manifest as manifest, split_entry
@@ -161,7 +165,8 @@ def charged(args, root, work, engine, module, modes, figure, cc=None, entry=None
     for mode, label in modes:
         charges.unlink(missing_ok=True)
         command = [str(binary), mode]
-        if module == 'runner_rss':
+        use_time = module == 'runner_rss' and Path('/usr/bin/time').is_file()
+        if use_time:
             peak = work / f'{module}_{engine}_{label}.rss'
             command = ['/usr/bin/time', '-f', '%M', '-o', str(peak), *command]
         run = run_case(f'{module}:{label}', engine, command, capture_output=True)
@@ -169,7 +174,7 @@ def charged(args, root, work, engine, module, modes, figure, cc=None, entry=None
         if run.returncode:
             figures.setdefault('errors', {})[label] = run.stderr.decode(errors='replace')[-2000:]
         if module == 'runner_rss':
-            rss[label] = int(peak.read_text().splitlines()[-1])
+            rss[label] = int(peak.read_text().splitlines()[-1]) if use_time else resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     if rss:
         figures['rss_kib'] = rss
     return figures, None
@@ -341,7 +346,7 @@ POISON = 'poison-segment'
 STOP_CASES = ('runner-deadline', 'runner-stop-early', 'runner-stop-twice')
 
 
-def crashes(args, root, work, engine, name):
+def crashes(args, root, work, engine, name, scenarios=CRASHES, include_poison=True):
     """L1 at every cut of each scenario, then POISON once; raises on the first failure."""
     inputs_path = manifest(root, work, 'crash_' + name, crash=True)
     env = dict(os.environ)
@@ -351,9 +356,10 @@ def crashes(args, root, work, engine, name):
     build = work / f'crash_{name}'
     build.mkdir()
     rows = run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc, inputs_path, build, engine,
-                       entry='hirsel.ai/store_crash@1/runner_crash/main', scenarios=CRASHES, environment=env,
+                       entry='hirsel.ai/store_crash@1/runner_crash/main', scenarios=scenarios, environment=env,
                        adapter='runner_crash.c')
-    checked([str(build / (engine + '-crash') / 'store'), POISON, 'count'], env, engine=engine)
+    if include_poison:
+        checked([str(build / (engine + '-crash') / 'store'), POISON, 'count'], env, engine=engine)
     return rows
 
 def drain_deadline(args, root, work, engine, name, runner=None, part='deadline'):
@@ -516,12 +522,12 @@ RELEASE_LAWS = ('dropped_keeps_outcomes', 'removal_waits_for_writer')
 REPAIR_LAWS = ('repair_coalesced', 'repair_one_unsent', 'join_waits')
 
 
-def admission_laws(args, root, work, engines, row):
+def admission_laws(args, root, work, engines, row, selected_laws=None):
     # runner_inputs includes both packages' declared test sources.
     selected = manifest(root, work, 'admission-laws')
     durable = ('gone_slot_v5', 'request_mismatch_wire', 'history_below_latest', 'reply_over_done_max')
     state = ('unread_client', 'hello_and_slots', 'join_cleanup', 'full_head_waits')
-    names = args.admission_law or (*state, *durable, 'wire_replacement_generation', *ARGUMENT_LAWS, *SETTLEMENT_LAWS, *RELEASE_LAWS, *REPAIR_LAWS)
+    names = args.admission_law or selected_laws or (*state, *durable, 'wire_replacement_generation', *ARGUMENT_LAWS, *SETTLEMENT_LAWS, *RELEASE_LAWS, *REPAIR_LAWS)
     if 'evaluator' in engines:
         for name in names:
             value, report = evaluate(args.evaluator.resolve(), selected, 'runner@1/runner/law_' + name)
@@ -555,10 +561,11 @@ def socket_laws(args, root, work, engines, row):
             and all(r.get('passed') for r in cases), result=(run.stdout + run.stderr)[-4000:])
 
 
-def l12_values(evaluator, root, work, tag):
-    """The fingerprint per variant (base twice), or None where a run did not return."""
+def l12_values(evaluator, root, work, tag, variants=None):
+    """The fingerprint per variant (base twice by default), or None where a run did not return."""
+    selected = variants if variants is not None else L12 + (('base_again',) + L12[0][1:],)
     values = {}
-    for v in L12 + (('base_again',) + L12[0][1:],):
+    for v in selected:
         mod = work / f'runner_l12_{tag}_{v[0]}.hirsel'
         l12_module(mod, v)
         m = manifest(root, work, f'l12_{tag}_{v[0]}', extra=[(mod, 'runner_l12')])
@@ -566,10 +573,11 @@ def l12_values(evaluator, root, work, tag):
     return values
 
 
-def l12_revisions(evaluator, root, work):
+def l12_revisions(evaluator, root, work, variants=None):
     """ea's revision fingerprint per variant, over l12_values(.., 'tree')'s manifests."""
+    selected = variants if variants is not None else L12 + (('base_again',),)
     return {v[0]: evaluate(evaluator, work / f'l12_tree_{v[0]}.json', 'runner@1/runner_l12/law_l12_revision')[0]
-            for v in L12 + (('base_again',),)}
+            for v in selected}
 
 
 def revision_holds(revisions):
@@ -621,14 +629,15 @@ def dir_for(store):
     return host
 
 
-def native_run(args, engine, inputs_path, store, prefix, cc=None, runtime=None, output=None):
+def native_run(args, engine, inputs_path, store, prefix, cc=None, runtime=None, output=None, use_dir=True):
     runtime = runtime or args.runtime
     command = [str(args.compiler.resolve()), 'test', '--inputs', str(inputs_path), '--source-core',
                '--source-std', '--backend', engine, '--runtime', str(runtime.resolve()),
                '--store', str(store), '--json', '--filter', prefix,
                '--set', f'tests.root_limit={64 * 1024 * 1024}', '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random', '--grant', 'Telemetry',
-               '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
-               '--dir', str(dir_for(store))]
+               '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535']
+    if use_dir:
+        command += ['--dir', str(dir_for(store))]
     if output is not None:
         command += ['-o', str(output)]
     if engine == 'llvm':
@@ -656,6 +665,12 @@ def matched_launch(args, root, work, engine, inputs, name, label):
     return images[0], native
 
 
+# Exact coverage partitions for Buck2 targets (verified by tools/tests/runner_partition.py).
+R0_PARTITION, R1_PARTITION = build_partitions(
+    SESSION_LAWS, LAWS, SUBS, CALLS, NATIVE_ONLY_CALLS, PERSISTENT_PLACE_CALLS, COUNTS, PLACEMENT_OBSERVERS,
+)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root', type=Path, default=ROOT)
@@ -677,9 +692,10 @@ def main():
     p.add_argument('--session-law', action='append', choices=SESSION_LAWS)
     p.add_argument('--admission-law', action='append', choices=['wire_replacement_generation', 'unread_client', 'hello_and_slots', 'join_cleanup',
                    'full_head_waits', 'gone_slot_v5', 'request_mismatch_wire', 'history_below_latest', 'reply_over_done_max', *ARGUMENT_LAWS, *SETTLEMENT_LAWS, *RELEASE_LAWS, *REPAIR_LAWS])
-    p.add_argument('--part', choices=['r0', 'r1', 'wire', 'session', 'admission', 'socket', 'calls', 'deadline', 'activation', 'l61-crash', 'rc1', 'host', 'idle-stop', 'shared-views'])
+    p.add_argument('--part', choices=ALL_PARTS)
     args = p.parse_args()
-    if args.part == 'host':
+    part = args.part
+    if part == 'host':
         if not args.host_law or not args.compiler or len(args.backend or []) != 1 or args.backend == ['evaluator']:
             p.error('host requires an installed --compiler, one native --backend, and --host-law')
         with tempfile.TemporaryDirectory(prefix='hirsel-host-law-', dir=os.environ.get('HIRSEL_OPERATOR_TEST_ROOT')) as tmp:
@@ -688,21 +704,59 @@ def main():
         return 0
     if args.host_law:
         p.error('--host-law requires --part host')
-    if not args.evaluator:
+    if args.stop_case and part not in ('deadline', 'r1-crash'):
+        p.error('--stop-case requires --part deadline or r1-crash')
+    r0_all, r1_all = part in (None, 'r0'), part in (None, 'r1')
+    do_r0_eval_session = r0_all or part in ('r0-eval', 'r0-eval-session')
+    do_r0_eval_laws = r0_all or part in ('r0-eval', 'r0-eval-laws')
+    do_r0_eval_l12 = r0_all or part in ('r0-eval', 'r0-eval-l12')
+    do_r0_eval_l10 = r0_all or part in ('r0-eval', 'r0-eval-l10')
+    do_r0_l12_shared = r0_all or part in ('r0-l12', 'r0-l12-shared')
+    do_r0_l12_fresh = r0_all or part in ('r0-l12', 'r0-l12-fresh')
+    do_r0_l12 = do_r0_l12_shared or do_r0_l12_fresh
+    do_r0_p19_shared = r0_all or part in ('r0-p19', 'r0-p19-shared')
+    do_r0_p19_fresh = r0_all or part in ('r0-p19', 'r0-p19-fresh')
+    do_r0_p19 = do_r0_p19_shared or do_r0_p19_fresh
+    do_r0_rss = r0_all or part == 'r0-rss'
+    do_r0_l20_cover = r0_all or part in ('r0-l20', 'r0-l20-cover')
+    do_r0_l20_tail = r0_all or part in ('r0-l20', 'r0-l20-tail')
+    do_r0_l20 = do_r0_l20_cover or do_r0_l20_tail
+    do_r0_crash_cross = r0_all or part in ('r0-crash', 'r0-crash-cross')
+    do_r0_crash_order = r0_all or part in ('r0-crash', 'r0-crash-order')
+    do_r0_crash = do_r0_crash_cross or do_r0_crash_order
+    do_r1_admission = r1_all or part == 'r1-admission' or part in ADMISSION_PART_GROUPS
+    do_r1_mint = r1_all or part in ('r1-admission', 'r1-admission-state')
+    subs_shards = split_subs(SUBS)
+    do_r1_subs = r1_all or part == 'r1-admission' or part == 'r1-subs' or part in subs_shards
+    eval_call_shards = split_eval_calls(CALLS, NATIVE_ONLY_CALLS, PERSISTENT_PLACE_CALLS)
+    do_r1_calls_eval = r1_all or part in ('calls', 'r1-calls-eval') or part in eval_call_shards
+    do_r1_calls_persistent = r1_all or part in ('calls', 'r1-calls-native', 'r1-calls-persistent')
+    do_r1_calls_counts = r1_all or part in ('calls', 'r1-calls-native', 'r1-calls-counts')
+    do_r1_calls_placement = r1_all or part in ('calls', 'r1-calls-native', 'r1-calls-placement')
+    do_idle_core = r1_all or part in ('idle-stop', 'idle-stop-core')
+    do_wake_report = r1_all or part in ('idle-stop', 'wake-report')
+    do_r1_rc1_secret = r1_all or part in ('rc1', 'rc1-secret')
+    do_r1_rc1_jwt = r1_all or part in ('rc1', 'rc1-jwt')
+    active_crashes = {k: v for k, v in R1_CRASH_LAWS.items()
+                      if r1_all or part == k or (part == 'r1-crash' and k in ('deadline', 'activation'))
+                      or (part == 'l61-crash' and k in ('l61-staged', 'l61-events', 'l61-sessions'))}
+    default_engines = ['evaluator'] if part in EVAL_ONLY_PARTS else ['evaluator', 'cranelift', 'llvm']
+    engines = args.backend or default_engines
+    natives = [e for e in engines if e != 'evaluator']
+    needs_eval = (do_r0_eval_session or do_r0_eval_laws or do_r0_eval_l12 or do_r0_eval_l10 or do_r0_l12
+                  or do_r1_admission or do_r1_subs or do_r1_calls_eval or part in ('session', 'admission')
+                  or ('evaluator' in engines and (do_r1_calls_persistent or part == 'shared-views')))
+    if needs_eval and not args.evaluator:
         p.error('--evaluator is required')
-    if args.stop_case and args.part != 'deadline':
-        p.error('--stop-case requires --part deadline')
-    r0, r1 = args.part in (None, 'r0'), args.part in (None, 'r1', 'calls')
-    selected_calls = args.call_law or CALLS
+    selected_calls = args.call_law or (eval_call_shards[part] if part in eval_call_shards else CALLS)
     root = args.root.resolve()
-    evaluator = args.evaluator.resolve()
-    engines = args.backend or ['evaluator', 'cranelift', 'llvm']
+    evaluator = args.evaluator.resolve() if args.evaluator else None
     if engines == ['evaluator'] and NATIVE_ONLY_CALLS.intersection(args.call_law or ()):
         p.error('drain_reopened and lag_window require a native backend')
     retired = sorted(set(args.call_law or ()) - set(COUNTS) - set(PLACEMENT_OBSERVERS))
     if retired and engines != ['evaluator']:
         p.error(f'{", ".join(retired)} run natively under `hirsel test core/programs/runner`; pass --backend evaluator')
-    if args.part == 'rc1' and (not args.compiler or not args.runtime or engines == ['evaluator']):
+    if part in ('rc1', 'rc1-secret', 'rc1-jwt') and (not args.compiler or not args.runtime or not natives):
         p.error('RC1 requires a native backend, --compiler and --runtime')
     rows = []
 
@@ -712,91 +766,100 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix='hirsel-runner-laws-', dir=os.environ.get('HIRSEL_OPERATOR_TEST_ROOT')) as tmp:
         work = Path(tmp)
-        if r0 or args.part == 'shared-views':
+        if do_r0_eval_session or do_r0_l12_fresh or part == 'shared-views':
             inputs = manifest(root, work, 'shared-views')
-            for engine in engines:
-                if engine == 'evaluator':
-                    value, report = evaluate(evaluator, inputs, 'runner@1/runner/law_shared_view_once')
-                    sites = report.get('event_sources', [])
-                    events = report.get('events', [])
-                    runs = sum(e[0] == 7 and site == 'runner@1/runner/shared_count_query'
-                               for e, site in zip(events, sites))
-                    passed = value == 1 and len(sites) == len(events) and runs == 2
-                    row(engine=engine, law='shared_view_once', passed=passed, result={'value': value, 'runs': runs, 'error': report.get('error')})
-                else:
+            if 'evaluator' in engines and (do_r0_eval_session or part == 'shared-views'):
+                value, report = evaluate(evaluator, inputs, 'runner@1/runner/law_shared_view_once')
+                sites, events = report.get('event_sources', []), report.get('events', [])
+                runs = sum(e[0] == 7 and site == 'runner@1/runner/shared_count_query' for e, site in zip(events, sites))
+                passed = value == 1 and len(sites) == len(events) and runs == 2
+                row(engine='evaluator', law='shared_view_once', passed=passed,
+                    result={'value': value, 'runs': runs, 'error': report.get('error')})
+            if natives and (do_r0_l12_fresh or part == 'shared-views'):
+                for engine in natives:
                     cc = counting_cc(args, root, inputs, 'shared_view_once')
                     code, report = native_run(args, engine, inputs, work / 'shared-view-store',
-                                              'runner@1/runner/test_shared_view_once', cc)
+                                              'runner@1/runner/test_shared_view_once', cc, use_dir=False)
                     tests = report.get('tests', [])
-                    passed = (code == 0 and len(tests) == 1 and tests[0]['passed'])
-                    row(engine=engine, law='shared_view_once', passed=passed, result=report)
-            if args.part == 'shared-views':
+                    row(engine=engine, law='shared_view_once',
+                        passed=code == 0 and len(tests) == 1 and tests[0]['passed'], result=report)
+            if part == 'shared-views':
                 if args.report:
                     args.report.write_text(json.dumps(rows, indent=2) + '\n')
                 return int(any(not result['passed'] for result in rows))
-        if args.part in (None, 'r1', 'idle-stop'):
-            if args.part == 'idle-stop' and engines == ['evaluator']:
+        if do_idle_core or do_wake_report:
+            if part in ('idle-stop', 'idle-stop-core', 'wake-report') and not natives:
                 p.error('idle-stop requires a native backend')
-            if any(engine != 'evaluator' for engine in engines):
+            if natives:
                 if not args.compiler or not args.runtime:
                     p.error('native backends require --compiler and --runtime')
-                runner_idle_stop(args, work, engines, row, manifest(root, work, 'idle-stop'), native_run, dir_for)
-            if args.part == 'idle-stop':
+                runner_idle_stop(args, work, natives, row, manifest(root, work, 'idle-stop'), native_run, dir_for,
+                                 include_core=do_idle_core, include_wake=do_wake_report)
+            if part in ('idle-stop', 'idle-stop-core', 'wake-report'):
                 if args.report:
                     args.report.write_text(json.dumps(rows, indent=2) + '\n')
                 for r in rows:
                     if not r['passed']:
                         print('FAIL', json.dumps(r)[:4000])
                 return int(not rows or any(not result['passed'] for result in rows))
-        crash_laws = {'deadline': 'one_drain_deadline', 'activation': 'atomic_activation', 'l61-crash': 'release_after_durable_sigkill'}
-        for part, law in crash_laws.items():
-            if args.part not in (None, 'r1', part):
-                continue
-            for engine in (name for name in engines if name != 'evaluator'):
+        for crash_part_name, law in active_crashes.items():
+            for engine in natives:
                 try:
                     row(engine=engine, law=law, passed=True,
-                        result=drain_deadline(args, root, work, engine, f'{law}-{engine}', part=part))
+                        result=drain_deadline(args, root, work, engine, f'{law}-{engine}', part=crash_part_name))
                 except RuntimeError as error:
                     row(engine=engine, law=law, passed=False, result=str(error))
-        if args.part in crash_laws:
+        if part in (*R1_CRASH_LAWS, 'r1-crash', 'l61-crash'):
             if args.report:
                 args.report.write_text(json.dumps(rows, indent=2) + '\n')
+            for r in rows:
+                if not r['passed']:
+                    print('FAIL', json.dumps(r)[:2000])
             return int(not rows or any(not result['passed'] for result in rows))
-        if args.part == 'admission' or (r1 and args.part != 'calls'):
-            admission_laws(args, root, work, engines, row)
-        if r0 or args.part == 'session':
+        if part == 'admission' or do_r1_admission:
+            admission_laws(args, root, work, engines, row, selected_laws=ADMISSION_PART_GROUPS.get(part))
+        if do_r0_eval_session or part == 'session':
             session_laws(args, root, work, engines, row)
-        if r0:
+        if do_r0_eval_session:
             frame_vectors(args, root, work, engines, row)
-        if args.part in ('wire', 'socket'):
+        if part in ('wire', 'socket'):
             socket_laws(args, root, work, engines, row)
-        if args.part in (None, 'r1', 'rc1'):
-            for engine in (e for e in engines if e != 'evaluator'):
-                no_secret_at_rest(args, work, engine, manifest(root, work, 'no_secret_at_rest', crash=True), row)
-                no_jwt_at_rest(args, work, engine, manifest(root, work, 'no_jwt_at_rest', crash=True), row)
-        if args.part in ('wire', 'session', 'admission', 'socket', 'rc1'):
+        if do_r1_rc1_secret or do_r1_rc1_jwt:
+            for engine in natives:
+                if do_r1_rc1_secret:
+                    no_secret_at_rest(args, work, engine, manifest(root, work, 'no_secret_at_rest', crash=True), row)
+                if do_r1_rc1_jwt:
+                    no_jwt_at_rest(args, work, engine, manifest(root, work, 'no_jwt_at_rest', crash=True), row)
+        if part in ('wire', 'session', 'admission', 'socket', 'rc1', 'rc1-secret', 'rc1-jwt'):
             if args.report:
                 args.report.write_text(json.dumps(rows, indent=2) + '\n')
             for r in rows:
                 if not r['passed']:
                     print('FAIL', json.dumps(r)[:2000])
             return int(any(not r['passed'] for r in rows))
-        if r1 and 'granted_copied' in selected_calls and args.compiler is not None:
+        if (do_r1_mint or (part == 'calls' and 'granted_copied' in selected_calls)) and args.compiler is not None:
             mint_waits(args, root, work, row)
         base = manifest(root, work, 'inputs')
-        if r0:
+        values = revisions = None
+        if do_r0_eval_l12:
             values = l12_values(evaluator, root, work, 'tree')
             row(engine='evaluator', law='l12', passed=l12_holds(values), result=values)
             revisions = l12_revisions(evaluator, root, work)
             row(engine='evaluator', law='l12_revision', passed=revision_holds(revisions), result=revisions)
+        elif do_r0_l12 and natives:
+            oracle_variants = L12[:2] if do_r0_l12_shared else (L12[1],)
+            values = l12_values(evaluator, root, work, 'tree', variants=oracle_variants)
+            revisions = l12_revisions(evaluator, root, work, variants=oracle_variants)
+        if do_r0_eval_l10:
             l10 = l10_values(evaluator, root, work, 'tree')
             row(engine='evaluator', law='l10_e_only', passed=l10_holds(l10), result=l10)
         p19 = work / 'runner_p19.hirsel'
-        p19_module(p19)
-        if 'evaluator' in engines and r0:
-            value, report = evaluate(evaluator, base, 'runner@1/runner/law_live_byte_grant',
-                                     root_limit=67108864)
+        if do_r0_eval_laws or do_r0_p19:
+            p19_module(p19)
+        if 'evaluator' in engines and do_r0_eval_session:
+            value, report = evaluate(evaluator, base, 'runner@1/runner/law_live_byte_grant', root_limit=67108864)
             row(engine='evaluator', law='live_byte_grant', passed=value == 1, result=report)
+        if 'evaluator' in engines and do_r0_eval_laws:
             for name in LAWS:
                 value, report = evaluate(evaluator, base, 'runner@1/runner_laws/law_' + name)
                 row(engine='evaluator', law=name, passed=value == 1, result=report)
@@ -804,11 +867,12 @@ def main():
                                      'runner@1/runner_p19/law_p19_place_twice')
             row(engine='evaluator', law='p19_place_twice', passed=value == 1, result=report)
         launch_pairs = {}
-        launch_engine = next((e for e in engines if e != 'evaluator'), 'cranelift')
-        if 'evaluator' in engines and r1:
-            for name in selected_calls:
-                if name in NATIVE_ONLY_CALLS:
-                    continue
+        launch_engine = natives[0] if natives else 'cranelift'
+        if 'evaluator' in engines and (do_r1_calls_eval or do_r1_calls_persistent):
+            eval_calls = [n for n in selected_calls if n not in NATIVE_ONLY_CALLS
+                          and ((do_r1_calls_eval and n not in PERSISTENT_PLACE_CALLS)
+                               or (do_r1_calls_persistent and n in PERSISTENT_PLACE_CALLS))]
+            for name in eval_calls:
                 definition = 'runner@1/runner_calls/law_' + name
                 image = None
                 if name in PERSISTENT_PLACE_CALLS:
@@ -824,38 +888,48 @@ def main():
                         result={'base': report, 'body_edit': edited})
                 else:
                     row(engine='evaluator', law=name, passed=value == 1 and counted(name, report), result=report)
-            for name in (() if args.part == 'calls' else SUBS):
+        if 'evaluator' in engines and do_r1_subs:
+            for name in subs_shards.get(part, SUBS):
                 value, report = evaluate(evaluator, base, 'runner@1/runner/law_' + name)
                 row(engine='evaluator', law=name, passed=value == 1, result=report)
-        natives = [e for e in engines if e != 'evaluator']
-        if natives:
-            if args.compiler is None or args.runtime is None or args.observed is None or (r0 and args.bridge is None):
-                p.error('native backends require --compiler, --runtime, --observed and --bridge')
-            l12 = work / 'runner_l12.hirsel'
-            if r0:
-                l12_module(l12, L12[0], values['base'], revisions['base'])
-            # The same module with another `place` list (registrations permuted), built after
-            # the base list in one store and again in a fresh store: the runner is the
-            # heaviest user of code.identity, whose dispatch a store once reused across
-            # manifests (reuse-history-fault-1031). The oracle is the evaluator's value.
-            permuted = work / 'runner_l12_permuted.hirsel'
-            if r0:
-                l12_module(permuted, L12[1], values['permuted'], revisions['permuted'])
+        need_native = natives and any((do_r0_l12, do_r0_p19, do_r0_rss, do_r0_l20, do_r0_crash,
+                                       do_r1_calls_persistent, do_r1_calls_counts, do_r1_calls_placement))
+        if need_native:
+            if args.compiler is None:
+                p.error('native backends require --compiler')
+            if any((do_r0_l12, do_r0_p19, do_r0_crash, do_r1_calls_persistent,
+                    do_r1_calls_counts, do_r1_calls_placement)) and args.runtime is None:
+                p.error('native backends require --runtime')
+            if (do_r0_rss or do_r0_l20) and args.observed is None:
+                p.error('retention laws require --observed')
+            if do_r0_crash and args.bridge is None:
+                p.error('crash laws require --bridge')
             l12_want = {'runner@1/runner_l12/test_l12_describe', 'runner@1/runner_l12/test_l12_revision'}
-            # p19's place builds as its own program, in the store the laws primed and in a
-            # fresh one: at 10,000 entries it reaches over 10,000 functions, each described.
-            groups = () if not r0 else (
-                      ('l12', [(l12, 'runner_l12')], 'runner@1/runner_l12/', 'shared', l12_want),
-                      ('p19', [(p19, 'runner_p19')], 'runner@1/runner_p19/', 'shared',
-                       {'runner@1/runner_p19/test_p19_place_twice'}),
-                      ('p19_fresh', [(p19, 'runner_p19')], 'runner@1/runner_p19/', 'fresh',
-                       {'runner@1/runner_p19/test_p19_place_twice'}),
-                      ('l12_permuted', [(permuted, 'runner_l12')], 'runner@1/runner_l12/', 'shared', l12_want),
-                      ('l12_permuted_fresh', [(permuted, 'runner_l12')], 'runner@1/runner_l12/', 'fresh', l12_want))
+            groups = []
+            if do_r0_l12_shared:
+                l12 = work / 'runner_l12.hirsel'
+                permuted = work / 'runner_l12_permuted.hirsel'
+                l12_module(l12, L12[0], values['base'], revisions['base'])
+                l12_module(permuted, L12[1], values['permuted'], revisions['permuted'])
+                groups.append(('l12', [(l12, 'runner_l12')], 'runner@1/runner_l12/', 'shared', l12_want))
+            if do_r0_p19_shared:
+                groups.append(('p19', [(p19, 'runner_p19')], 'runner@1/runner_p19/', 'shared',
+                               {'runner@1/runner_p19/test_p19_place_twice'}))
+            if do_r0_p19_fresh:
+                groups.append(('p19_fresh', [(p19, 'runner_p19')], 'runner@1/runner_p19/', 'fresh',
+                               {'runner@1/runner_p19/test_p19_place_twice'}))
+            if do_r0_l12_shared:
+                groups.append(('l12_permuted', [(permuted, 'runner_l12')], 'runner@1/runner_l12/', 'shared', l12_want))
+            if do_r0_l12_fresh:
+                permuted = work / 'runner_l12_permuted.hirsel'
+                if not permuted.exists():
+                    l12_module(permuted, L12[1], values['permuted'], revisions['permuted'])
+                groups.append(('l12_permuted_fresh', [(permuted, 'runner_l12')], 'runner@1/runner_l12/', 'fresh', l12_want))
             for engine in natives:
                 for group, extra, prefix, store, want in groups:
                     native = manifest(root, work, 'native_' + group, None, extra)
-                    code, report = native_run(args, engine, native, work / f'store-{engine}-{group if store == "fresh" else store}', prefix)
+                    code, report = native_run(args, engine, native, work / f'store-{engine}-{group if store == "fresh" else store}',
+                                              prefix, use_dir=False)
                     tests = report.get('tests', [])
                     for t in tests:
                         row(engine=engine, test=t['definition'], passed=bool(t.get('passed')), result=t)
@@ -863,32 +937,44 @@ def main():
                     row(engine=engine, group=group, selection=f'{len(selected & want)}/{len(want)}',
                         passed=code == 0 and selected == want,
                         result=sorted(want ^ selected) or report.get('stderr', ''))
-                # The other calls laws run in the package under `hirsel test`.
-                for name in (n for n in selected_calls if n in COUNTS or n in PLACEMENT_OBSERVERS) if r1 else ():
+                native_calls = [
+                    n for n in selected_calls
+                    if (do_r1_calls_counts and n in COUNTS)
+                    or (do_r1_calls_placement and n in PLACEMENT_OBSERVERS
+                        and not (part == 'r1-calls-placement' and engine == 'cranelift' and n in PERSISTENT_PLACE_CALLS))
+                    or (part == 'r1-calls-persistent' and engine == launch_engine
+                        and n in launch_pairs and n in PLACEMENT_OBSERVERS)
+                ]
+                for name in native_calls:
                     definition = f'runner@1/runner_calls/test_{name}'
-                    cc = counting_cc(args, root, base, name) if name in COUNTS or name in PLACEMENT_OBSERVERS else None
+                    cc = counting_cc(args, root, base, name)
                     runtime = args.schedule_runtime if name == 'calls_deadline_hung' else args.runtime
                     if runtime is None:
                         p.error('calls_deadline_hung requires --schedule-runtime')
                     if engine == launch_engine and name in launch_pairs:
                         code, report = launch_pairs[name]
                     else:
-                        code, report = native_run(args, engine, base, work / f'store-{engine}-shared', definition, cc, runtime)
+                        code, report = native_run(args, engine, base, work / f'store-{engine}-shared', definition, cc, runtime,
+                                                  use_dir=name in ('ready_after_activation', 'lag_window'))
                     tests = report.get('tests', [])
                     row(engine=engine, law=name,
                         passed=code == 0 and [t['definition'] for t in tests] == [definition]
                         and all(t.get('passed') for t in tests),
                         result=tests or report)
-                if r0:
+                if do_r0_rss:
                     held, figures = l4_retained(args, root, work, engine)
                     row(engine=engine, law='l4_peak_retained', passed=held, result=figures)
+                if do_r0_l20_cover:
                     held, figures = l20_retained(args, root, work, engine)
                     row(engine=engine, law='l20_cover_only_retention', passed=bool(held), result=figures)
+                if do_r0_l20_tail:
                     held, figures = l20_retained(args, root, work, engine, (('0', 'short'), ('1', 'long'), ('2', 'wide')), 'runner/slot_image_retention')
                     row(engine=engine, law='l20_tail_retention', passed=bool(held), result=figures)
+                if do_r0_crash:
+                    scenarios = tuple(s for s, on in (('runner-cross', do_r0_crash_cross), ('runner-order', do_r0_crash_order)) if on)
                     try:
                         row(engine=engine, law='l1_crash', passed=True,
-                            result=crashes(args, root, work, engine, engine))
+                            result=crashes(args, root, work, engine, engine, scenarios=scenarios, include_poison=do_r0_crash_cross))
                     except RuntimeError as error:
                         row(engine=engine, law='l1_crash', passed=False, result=str(error)[-2000:])
     if args.report:

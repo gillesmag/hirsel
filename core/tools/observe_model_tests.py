@@ -9,12 +9,26 @@ from std_native import ROOT
 from observe_tests import check_traces, shown_key
 
 
+MODEL_SHARDS = {'store': 2, 'calls': 3, 'subs': 4}
+
+
+def parse_shard(spec):
+    parts = spec.split('/')
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise argparse.ArgumentTypeError(f'expected I/N shard spec, got {spec!r}')
+    index, total = int(parts[0]), int(parts[1])
+    if total < 1 or not 1 <= index <= total:
+        raise argparse.ArgumentTypeError(f'shard index must be in 1..{total}, got {index}')
+    return index, total
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--evaluator', type=Path, required=True)
     parser.add_argument('--model', choices=('calls', 'store', 'subs'), required=True)
     parser.add_argument('--case', help='one named sample-N, mutant, or boundary case')
+    parser.add_argument('--shard', type=parse_shard, help='run 1-based shard I/N of differential bodies')
     parser.add_argument('--artifacts', type=Path, default=Path('buck-out/observe-models'))
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = parser.parse_args()
@@ -23,7 +37,7 @@ def main():
     import export
     import handoffs
     modules = dict(calls=export.calls, store=export.store, subs=export.subs)
-    work = args.artifacts / args.model
+    work = args.artifacts / (f'{args.model}-s{args.shard[0]}of{args.shard[1]}' if args.shard else args.model)
     work.mkdir(parents=True, exist_ok=True)
     data = modules[args.model].export_obs(work / 'model-traces.json')
     if len(data['samples']) != 200:
@@ -53,6 +67,11 @@ def main():
         add(ce['mutant'], ce['trace'], clause, observer, 'D1')
     for boundary in data['boundaries']:
         add(boundary['name'], boundary['trace'], boundary['clause'], boundary['observer'], 'control')
+    if args.shard:
+        index, total = args.shard
+        selected = selected[index - 1::total]
+        plans = plans[index - 1::total]
+        expected = expected[index - 1::total]
     if not plans:
         parser.error('the selection has no differential bodies')
     passed, failures, clocks = 0, 0, 0
@@ -92,8 +111,9 @@ def main():
                     print(f'OBSERVER {observer} FAILED clause={v["clause"]} key={shown_key(v["key"])} '
                           f'obs #{v["start"]}..#{v["end"]} case={name} trace={trace} expected={bool(clause)} matched={good}', flush=True)
     names = dict(calls=('join', 'wake', 'cancel'), store=('admit', 'reply'), subs=('publication',))[args.model]
-    inventory = handoffs.check(names=names)
-    failures += not inventory
+    if args.shard is None or args.shard[0] == 1:
+        inventory = handoffs.check(names=names)
+        failures += not inventory
     print('HELD: ' + ', '.join(f'{c}({n})' for c, n in sorted(coverage.items())))
     print('VACUOUS: ' + ', '.join(sorted(c for c in all_clauses if c not in exercised and not any(u[0] == c for u in unavailable))))
     print('UNAVAILABLE: ' + ', '.join(f'{c}({needs})' for c, needs in sorted(unavailable)))

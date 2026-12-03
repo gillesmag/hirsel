@@ -654,20 +654,22 @@ def wake_child(child, mode, scratch):
         return os.waitstatus_to_exitcode(status), reports, errors.read().decode(errors='replace')
 
 
-def runner_idle_stop(args, work, engines, row, base, native_run, dir_for):
+def runner_idle_stop(args, work, engines, row, base, native_run, dir_for, include_core=True, include_wake=True):
     """Run the managed drain and feed its report to the catalog wake driver."""
     for engine in engines:
         if engine == 'evaluator':
             continue
         store = work / f'idle-stop-store-{engine}'
-        for law in ('idle_keeps_runs', 'stop_unstarted'):
-            definition = f'runner@1/runner_calls/test_{law}'
-            code, report = native_run(args, engine, base, store, definition)
-            tests = report.get('tests', [])
-            row(engine=engine, law=law,
-                passed=code == 0 and [test['definition'] for test in tests] == [definition]
-                and all(test.get('passed') for test in tests), result=report)
-        runner_wake_report(args, work, engine, row, base, store, dir_for)
+        if include_core:
+            for law in ('idle_keeps_runs', 'stop_unstarted'):
+                definition = f'runner@1/runner_calls/test_{law}'
+                code, report = native_run(args, engine, base, store, definition)
+                tests = report.get('tests', [])
+                row(engine=engine, law=law,
+                    passed=code == 0 and [test['definition'] for test in tests] == [definition]
+                    and all(test.get('passed') for test in tests), result=report)
+        if include_wake:
+            runner_wake_report(args, work, engine, row, base, store, dir_for)
 
 
 def runner_wake_report(args, work, engine, row, base, store, dir_for):

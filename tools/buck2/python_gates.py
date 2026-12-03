@@ -307,6 +307,15 @@ def python_gates(out, reads, root):
          ["//tools/buck2:bootstrap_reindeer.py", "//tools/buck2:bootstrap_store.py"]),
         ("test-store-crash-sim-gate", "tools/tests/test_store_crash_sim_gate.py",
          ["tools/tests/store_crash_sim_gate.py"]),
+        ("test-runner-partition", "tools/tests/runner_partition.py",
+         ["core/tools/runner_tests.py", "core/tools/runner_host_laws.py", "core/tools/runner_host.py",
+          "core/tools/runner_rest.py", "core/tools/frame_vectors.py", "core/tools/operator_fixture.py",
+          "core/tools/store_tests.py", "core/tools/store_disk_tests.py", "core/tools/store_journal_tests.py",
+          "core/tools/store_crash_tests.py", "core/tools/observe_drive_tests.py",
+          "core/tools/observe_model_tests.py", "core/tools/observe_tests.py",
+          "//tools/buck2:runner_gates.py", "//tools/buck2:starlark_emit.py",
+          "//tools/buck2:action_sizes_from_log.py", "//tools/buck2:cargo_units.py",
+          "//tools/buck2:test_inputs.py", "//tools/buck2:rust_environment.py"] + std_inputs),
     ]
     for target, script, inputs in python_units:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))

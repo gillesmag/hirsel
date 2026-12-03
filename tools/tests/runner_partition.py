@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Verify 100% coverage partition (zero omissions, zero duplicates) of split Buck2 runner/store/observe gates."""
+
+from collections import Counter
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "core/tools"))
+sys.path.insert(0, str(ROOT / "tools/buck2"))
+
+import observe_drive_tests
+import observe_model_tests
+import runner_gates
+import runner_tests
+import starlark_emit
+import store_crash_tests
+import store_disk_tests
+import store_journal_tests
+import store_tests
+
+
+class RunnerPartitionTest(unittest.TestCase):
+    def test_r0_partition_covers_every_law_without_omissions_or_duplicates(self):
+        expected = [
+            ("evaluator", "shared_view_once"),
+            *(("evaluator", law) for law in runner_tests.SESSION_LAWS),
+            ("evaluator", "frame_vectors_current"),
+            ("evaluator", "frame_vectors"),
+            ("evaluator", "l12"),
+            ("evaluator", "l12_revision"),
+            ("evaluator", "l10_e_only"),
+            ("evaluator", "live_byte_grant"),
+            *(("evaluator", law) for law in runner_tests.LAWS),
+            ("evaluator", "p19_place_twice"),
+            *(
+                (engine, item)
+                for engine in runner_tests.NATIVE_ENGINES
+                for item in (
+                    "shared_view_once",
+                    "l12",
+                    "p19",
+                    "p19_fresh",
+                    "l12_permuted",
+                    "l12_permuted_fresh",
+                    "l4_peak_retained",
+                    "l20_cover_only_retention",
+                    "l20_tail_retention",
+                    "l1_crash_cross",
+                    "l1_crash_order",
+                )
+            ),
+        ]
+        flattened = [entry for entries in runner_tests.R0_PARTITION.values() for entry in entries]
+        dupes = [item for item, count in Counter(flattened).items() if count > 1]
+        self.assertEqual(dupes, [], f"duplicate R0 laws across sub-parts: {dupes}")
+        self.assertEqual(set(flattened), set(expected), "R0 partition does not match full R0 law set")
+
+    def test_r0_buck_targets_match_r0_partition_exactly(self):
+        covered = []
+        for name, part, backends, _host, _comp, _ev, _env, _extra in runner_gates.RUNNER_R0_SPLITS:
+            self.assertIn(part, runner_tests.ALL_PARTS, name)
+            subparts = ("r0-p19-shared", "r0-p19-fresh") if part == "r0-p19" else (part,)
+            for sub in subparts:
+                self.assertIn(sub, runner_tests.R0_PARTITION, name)
+                if sub.startswith("r0-eval"):
+                    self.assertEqual(backends, (), name)
+                    covered.extend(runner_tests.R0_PARTITION[sub])
+                else:
+                    for backend in backends:
+                        covered.extend(
+                            (eng, item)
+                            for eng, item in runner_tests.R0_PARTITION[sub]
+                            if eng == backend
+                        )
+        expected = [entry for entries in runner_tests.R0_PARTITION.values() for entry in entries]
+        self.assertEqual(len(covered), len(set(covered)), "duplicate R0 coverage across Buck targets")
+        self.assertEqual(set(covered), set(expected), "Buck R0 targets miss or add laws")
+
+    def test_r1_partition_covers_every_law_without_omissions_or_duplicates(self):
+        all_admission = (
+            *runner_tests.ADMISSION_PART_GROUPS["r1-admission-state"],
+            *runner_tests.ADMISSION_PART_GROUPS["r1-admission-durable"],
+            *runner_tests.ARGUMENT_LAWS,
+            *runner_tests.SETTLEMENT_LAWS,
+            *runner_tests.RELEASE_LAWS,
+            *runner_tests.REPAIR_LAWS,
+        )
+        expected = [
+            *(("evaluator", law) for law in all_admission),
+            ("checker", "mint_waits"),
+            *(("evaluator", law) for law in runner_tests.SUBS),
+            *(("evaluator", call) for call in runner_tests.CALLS if call not in runner_tests.NATIVE_ONLY_CALLS),
+            *(
+                (engine, call)
+                for engine in runner_tests.NATIVE_ENGINES
+                for call in runner_tests.CALLS
+                if call in runner_tests.COUNTS or call in runner_tests.PLACEMENT_OBSERVERS
+            ),
+            *((engine, "idle_stop_core") for engine in runner_tests.NATIVE_ENGINES),
+            *((engine, "wake_report") for engine in runner_tests.NATIVE_ENGINES),
+            *(
+                (engine, law)
+                for engine in runner_tests.NATIVE_ENGINES
+                for law in runner_tests.R1_CRASH_LAWS.values()
+            ),
+            *(
+                (engine, law)
+                for engine in runner_tests.NATIVE_ENGINES
+                for law in ("no_secret_at_rest", "no_jwt_at_rest")
+            ),
+        ]
+        flattened = [entry for entries in runner_tests.R1_PARTITION.values() for entry in entries]
+        dupes = [item for item, count in Counter(flattened).items() if count > 1]
+        self.assertEqual(dupes, [], f"duplicate R1 laws across sub-parts: {dupes}")
+        self.assertEqual(set(flattened), set(expected), "R1 partition does not match full R1 law set")
+
+    def test_r1_buck_targets_match_r1_partition_exactly(self):
+        covered = []
+        for name, part, backends, _host, _comp, _ev, _env, extra in runner_gates.RUNNER_R1_SPLITS:
+            self.assertIn(part, runner_tests.ALL_PARTS, name)
+            self.assertIn(part, runner_tests.R1_PARTITION, name)
+            only_calls = {extra[i + 1] for i in range(len(extra) - 1) if extra[i] == "--call-law"}
+            if part in runner_tests.EVAL_ONLY_PARTS:
+                self.assertEqual(backends, (), name)
+                covered.extend(runner_tests.R1_PARTITION[part])
+            else:
+                for backend in backends:
+                    covered.extend(
+                        (eng, item)
+                        for eng, item in runner_tests.R1_PARTITION[part]
+                        if eng == backend and (not only_calls or item in only_calls)
+                    )
+        expected = [entry for entries in runner_tests.R1_PARTITION.values() for entry in entries]
+        self.assertEqual(len(covered), len(set(covered)), "duplicate R1 coverage across Buck targets")
+        self.assertEqual(set(covered), set(expected), "Buck R1 targets miss or add laws")
+
+    def test_observe_drive_shards_partition_all_64_seeds_and_all_mixes(self):
+        shards = [
+            observe_drive_tests.shard_seeds(index, observe_drive_tests.DRIVE_SHARDS)
+            for index in range(1, observe_drive_tests.DRIVE_SHARDS + 1)
+        ]
+        flattened = [seed for shard in shards for seed in shard]
+        self.assertEqual(len(flattened), len(set(flattened)), "duplicate observe-drive seeds")
+        self.assertEqual(sorted(flattened), list(range(observe_drive_tests.TOTAL_SEEDS)))
+        for index, shard in enumerate(shards, 1):
+            mixes = {observe_drive_tests.MIXES[seed % len(observe_drive_tests.MIXES)] for seed in shard}
+            self.assertEqual(mixes, set(observe_drive_tests.MIXES), f"shard {index} missing mixes")
+
+    def test_store_disk_and_journal_parts_partition_all_laws_and_scenarios(self):
+        s1_eval_combined = [
+            law
+            for index in range(1, store_tests.S1_EVAL_SHARDS + 1)
+            for law in store_tests.eval_shard_laws(index, store_tests.S1_EVAL_SHARDS)
+        ]
+        self.assertEqual(len(s1_eval_combined), len(set(s1_eval_combined)), "duplicate store-s1 eval laws")
+        self.assertEqual(set(s1_eval_combined), set(store_tests.BYTE_LAWS))
+
+        disk_combined = (
+            list(store_disk_tests.DISK_PART_A)
+            + list(store_disk_tests.DISK_PART_B)
+            + list(store_disk_tests.DISK_PART_C)
+        )
+        self.assertEqual(len(disk_combined), len(set(disk_combined)), "duplicate store-s2 crash scenarios")
+        self.assertEqual(set(disk_combined), set(store_crash_tests.SCENARIOS))
+
+        s3_eval_covered = [
+            (module, law)
+            for groups in store_journal_tests.S3_EVAL_PARTS.values()
+            for module, laws in groups
+            for law in laws
+        ]
+        s3_eval_expected = [
+            (module, law)
+            for module, laws in store_journal_tests.LAW_GROUPS.items()
+            for law in laws
+        ]
+        self.assertEqual(len(s3_eval_covered), len(set(s3_eval_covered)), "duplicate store-s3 eval laws")
+        self.assertEqual(set(s3_eval_covered), set(s3_eval_expected), "store-s3 eval parts mismatch LAW_GROUPS")
+
+    def test_starlark_emit_splits_store_and_observe_targets(self):
+        emitted = []
+        starlark_emit.emit_core_and_tool_script_gates(
+            emitted, "", lambda: None, lambda: runner_gates.runner_gates(emitted),
+        )
+        text = "\n".join(emitted)
+        self.assertIn('name = "core-store-s1-checker"', text)
+        for shard in range(1, store_tests.S1_EVAL_SHARDS + 1):
+            self.assertIn(f'name = "core-store-s1-eval-{shard}"', text)
+        for suffix in ("cranelift", "llvm", "llvm-release"):
+            self.assertIn(f'name = "core-store-s1-{suffix}"', text)
+        self.assertNotIn('name = "core-store-s1"', text)
+        self.assertIn('name = "core-store-s2-eval"', text)
+        for backend in ("cranelift", "llvm", "llvm-release"):
+            for part in store_disk_tests.DISK_NATIVE_PARTS:
+                self.assertIn(f'name = "core-store-s2-{backend}-{part}"', text)
+        self.assertNotIn('name = "core-store-s2"', text)
+        for part in store_journal_tests.S3_EVAL_PARTS:
+            self.assertIn(f'name = "core-store-s3-{part}"', text)
+        for backend in ("cranelift", "llvm", "llvm-release"):
+            for part in store_journal_tests.S3_NATIVE_PARTS:
+                self.assertIn(f'name = "core-store-s3-{backend}-{part}"', text)
+        self.assertNotIn('name = "core-store-s3"', text)
+        for shard in range(1, observe_drive_tests.DRIVE_SHARDS + 1):
+            self.assertIn(f'name = "core-observe-drive-{shard}"', text)
+        self.assertNotIn('name = "core-observe-drive"', text)
+        for model, shards in observe_model_tests.MODEL_SHARDS.items():
+            for shard in range(1, shards + 1):
+                self.assertIn(f'name = "core-observe-model-{model}-{shard}"', text)
+            self.assertNotIn(f'name = "core-observe-model-{model}"', text)
+        self.assertNotIn('name = "core-runner-r0"', text)
+        self.assertNotIn('name = "core-runner-r1"', text)
+
+
+if __name__ == "__main__":
+    unittest.main()

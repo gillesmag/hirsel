@@ -7,6 +7,137 @@ from starlark_emit import Raw, call
 # manifest and listed sources, and the lock.
 WORKSPACE = '"core/programs/hirsel.hcfg", "core/programs/hirsel.lock", "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel"'
 
+RUNNER_BASE_DATA = (
+    'glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", '
+    '"core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", '
+    '"core/programs/runner/tests/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", '
+    '"core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**"]) + ["core/tools/runner_host_laws.py", '
+    '"core/tools/frame_vectors.py", "core/tools/runner_host.py", "core/tools/operator_fixture.py", "core/tools/runner_rest.py", '
+    '"core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", '
+    '"core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", '
+    '"core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", '
+    '"core/tools/store_tests.py", "core/tools/runner_count.c", "core/tools/store_crash_tests.py", '
+    '"core/tools/runner_crash.c", "core/tools/case_progress.py"]'
+)
+RUNNER_R0_DATA = RUNNER_BASE_DATA + ' + ["core/programs/runner/frame-vectors.json", "core/tools/runner_mark.c", "core/tools/store_crash.c"]'
+
+# Split specs: (name, part, backends, host, need_compiler, need_eval, files_env, extra_args)
+RUNNER_R0_SPLITS = (
+    ("core-runner-r0-eval-session", "r0-eval-session", (), False, True, True, {}, ()),
+    ("core-runner-r0-eval-laws", "r0-eval-laws", (), False, False, True, {}, ()),
+    ("core-runner-r0-eval-l12", "r0-eval-l12", (), False, False, True, {}, ()),
+    ("core-runner-r0-eval-l10", "r0-eval-l10", (), False, False, True, {}, ()),
+    *(
+        (f"core-runner-r0-l12-{sub}-{eng}", f"r0-l12-{sub}", (eng,), False, True, True,
+         {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ())
+        for sub in ("shared", "fresh")
+        for eng in ("cranelift", "llvm")
+    ),
+    ("core-runner-r0-p19-cranelift", "r0-p19", ("cranelift",), False, True, False,
+     {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ()),
+    *(
+        (f"core-runner-r0-p19-{sub}-llvm", f"r0-p19-{sub}", ("llvm",), False, True, False,
+         {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ())
+        for sub in ("shared", "fresh")
+    ),
+    *(
+        (f"core-runner-r0-rss-{eng}", "r0-rss", (eng,), False, True, False,
+         {"HIRSEL_CORE_RT_OBSERVED_ARCHIVES": "//:hirsel-core-rt-observed-archives"}, ())
+        for eng in ("cranelift", "llvm")
+    ),
+    *(
+        (f"core-runner-r0-l20-{sub}-{eng}", f"r0-l20-{sub}", (eng,), False, True, False,
+         {"HIRSEL_CORE_RT_OBSERVED_ARCHIVES": "//:hirsel-core-rt-observed-archives"}, ())
+        for sub in ("cover", "tail")
+        for eng in ("cranelift", "llvm")
+    ),
+    *(
+        (f"core-runner-r0-crash-{sub}-{eng}", f"r0-crash-{sub}", (eng,), True, True, False,
+         {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+          "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"}, ())
+        for sub in ("cross", "order")
+        for eng in ("cranelift", "llvm")
+    ),
+)
+
+RUNNER_R1_SPLITS = (
+    ("core-runner-r1-admission-state", "r1-admission-state", (), False, True, True, {}, ()),
+    ("core-runner-r1-admission-durable", "r1-admission-durable", (), False, False, True, {}, ()),
+    ("core-runner-r1-admission-args", "r1-admission-args", (), False, False, True, {}, ()),
+    ("core-runner-r1-admission-release", "r1-admission-release", (), False, False, True, {}, ()),
+    ("core-runner-r1-subs-a", "r1-subs-a", (), False, False, True, {}, ()),
+    ("core-runner-r1-subs-b", "r1-subs-b", (), False, False, True, {}, ()),
+    *(
+        (f"core-runner-{part}", part, (), False, False, True, {}, ())
+        for part in ("r1-calls-eval-1", "r1-calls-eval-2", "r1-calls-eval-3", "r1-calls-eval-4",
+                     "r1-calls-eval-refusals", "r1-calls-eval-charge")
+    ),
+    ("core-runner-r1-calls-persistent", "r1-calls-persistent", ("evaluator", "cranelift"), True, True, True,
+     {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ()),
+    ("core-runner-r1-calls-counts-cranelift", "r1-calls-counts", ("cranelift",), False, True, False,
+     {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+      "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic"}, ()),
+    *(
+        (f"core-runner-r1-calls-{slug}-llvm", "r1-calls-counts", ("llvm",), False, True, False,
+         {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+          "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic"},
+         ("--call-law", law))
+        for slug, law in (("runs-once", "calls_runs_once"), ("deadline-hung", "calls_deadline_hung"))
+    ),
+    ("core-runner-r1-calls-placement-cranelift", "r1-calls-placement", ("cranelift",), True, True, False,
+     {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ()),
+    *(
+        (f"core-runner-r1-calls-{slug}-llvm", "r1-calls-placement", ("llvm",), True, True, False,
+         {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
+         ("--call-law", law))
+        for slug, law in (("ready", "ready_after_activation"), ("lag", "lag_window"))
+    ),
+    *(
+        (f"core-runner-r1-idle-stop-{eng}", "idle-stop-core", (eng,), True, True, False,
+         {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ())
+        for eng in ("cranelift", "llvm")
+    ),
+    *(
+        (f"core-runner-r1-wake-report-{eng}", "wake-report", (eng,), True, True, False,
+         {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ())
+        for eng in ("cranelift", "llvm")
+    ),
+    *(
+        (f"core-runner-r1-{part}-{eng}", part, (eng,), True, True, False,
+         {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+          "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"}, ())
+        for part in ("deadline", "activation", "l61-staged", "l61-events", "l61-sessions")
+        for eng in ("cranelift", "llvm")
+    ),
+    *(
+        (f"core-runner-r1-{part}-{eng}", part, (eng,), True, True, False,
+         {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"}, ())
+        for part in ("rc1-secret", "rc1-jwt")
+        for eng in ("cranelift", "llvm")
+    ),
+)
+
+
+def _emit_runner_splits(out, splits, data_expr):
+    for name, part, backends, host, need_compiler, need_eval, files_env, extra_args in splits:
+        args = []
+        bin_exes = {}
+        if need_compiler:
+            args += ["--compiler", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel"]
+            bin_exes["hirsel"] = "//:hirsel-cli-bin-hirsel"
+        if need_eval:
+            args += ["--evaluator", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel-core-contract-eval"]
+            bin_exes["hirsel-core-contract-eval"] = "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"
+        args += ["--part", part]
+        for backend in backends:
+            args += ["--backend", backend]
+        args += list(extra_args)
+        kwargs = {"host": True} if host else {}
+        if files_env:
+            kwargs["files_env"] = files_env
+        out.append("\n" + call("hirsel_script_test", name=name, script="core/tools/runner_tests.py",
+                               args=args, bin_exes=bin_exes, data=Raw(data_expr), **kwargs))
+
 
 def runner_gates(out):
     out.append("\n" + call("hirsel_script_test", name="core-runner-backing-authority",
@@ -60,28 +191,10 @@ def runner_gates(out):
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel"]) + ["sdk/client/package.json", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/runner/frame-schema.bin", "core/tools/store_tests.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "core/tools/case_progress.py", "tools/loopback_peer.py"]')))
     # R1 exercises durable calls, runs-once and store refusal across the evaluator
-    # and native engines. R0 includes crash cuts.
-    out.append("\n" + call("hirsel_script_test", name="core-runner-r1", script="core/tools/runner_tests.py",
-                            host=True,
-                            args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-runner-r1/hirsel",
-                                  "--evaluator", "buck-out/tmp/cargo-bin-exe/core-runner-r1/hirsel-core-contract-eval", "--part", "r1"],
-                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel",
-                                      "hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
-                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-                                       "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
-                                       "HIRSEL_CORE_RT_OBSERVED_ARCHIVES": "//:hirsel-core-rt-observed-archives",
-                                       "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"},
-                            data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**"]) + ["core/tools/runner_host_laws.py", "core/tools/frame_vectors.py", "core/tools/runner_host.py", "core/tools/operator_fixture.py", "core/tools/runner_rest.py", "core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/store_tests.py", "core/tools/runner_count.c", "core/tools/store_crash_tests.py", "core/tools/runner_crash.c"] + ["core/tools/case_progress.py"]')))
-    out.append("\n" + call("hirsel_script_test", name="core-runner-r0", script="core/tools/runner_tests.py",
-                            host=True,
-                            args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-runner-r0/hirsel",
-                                  "--evaluator", "buck-out/tmp/cargo-bin-exe/core-runner-r0/hirsel-core-contract-eval", "--part", "r0"],
-                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel",
-                                      "hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
-                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-                                       "HIRSEL_CORE_RT_OBSERVED_ARCHIVES": "//:hirsel-core-rt-observed-archives",
-                                       "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"},
-                            data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**"]) + ["core/tools/runner_host_laws.py", "core/tools/frame_vectors.py", "core/tools/runner_host.py", "core/tools/operator_fixture.py", "core/tools/runner_rest.py", "core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/programs/runner/frame-vectors.json", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/store_tests.py", "core/tools/runner_count.c", "core/tools/runner_mark.c", "core/tools/store_crash_tests.py", "core/tools/store_crash.c", "core/tools/runner_crash.c"] + ["core/tools/case_progress.py"]')))
+    # and native engines. R0 includes crash cuts and memory retention laws.
+    # Both split into <=5 min sub-targets, with pure evaluator/non-Dir parts on RE.
+    _emit_runner_splits(out, RUNNER_R1_SPLITS, RUNNER_BASE_DATA)
+    _emit_runner_splits(out, RUNNER_R0_SPLITS, RUNNER_R0_DATA)
     out.append("\n" + call("hirsel_script_test", name="core-runner-wire", script="core/tools/runner_tests.py",
                             host=True,
                             args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-runner-wire/hirsel",

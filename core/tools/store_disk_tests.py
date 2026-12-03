@@ -31,6 +31,11 @@ ASSEMBLY_OWNER = 'core-ops-914'
 LIVE_READ_SCENARIOS = ('follower-durable', 'follower-boundary', 'read-only-durable', 'read-only-creation', 'follower-polls',
                        'follower-poison', 'follower-restart', 'follower-cut')
 KNOWN_ASSEMBLY = frozenset({'opening', 'db', 'db_refusal', 'schema_refusal', 'pack_bound'})
+# Balanced four-way crash partition so each RE backend target finishes in <= 5 min.
+DISK_PART_B = ('index-build',)
+DISK_PART_C = ('catch-up',)
+DISK_PART_A = tuple(s for s in SCENARIOS if s not in (*DISK_PART_B, *DISK_PART_C))
+DISK_NATIVE_PARTS = ('a', 'b', 'c', 'tiered')
 
 
 def known_assembly(row):
@@ -51,6 +56,7 @@ def main():
     selector = p.add_mutually_exclusive_group()
     selector.add_argument('--crash-scenario', choices=SCENARIOS + TIERED_SCENARIOS + LIVE_READ_SCENARIOS + WINDOW_FAILURES)
     selector.add_argument('--directory-eio', action='store_true', help='run only the Directory EIO sweep')
+    selector.add_argument('--part', choices=DISK_NATIVE_PARTS, help='balanced native crash partition (a, b, c, or tiered)')
     p.add_argument('--report', type=Path)
     p.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = p.parse_args()
@@ -85,21 +91,33 @@ def main():
                 if args.compiler is None or args.runtime is None or args.bridge is None:
                     p.error('native backends require --compiler, --runtime and --bridge')
                 try:
-                    tiered = () if args.directory_eio else (args.crash_scenario,) if args.crash_scenario in TIERED_SCENARIOS else () if args.crash_scenario else TIERED_SCENARIOS
-                    if args.crash_scenario in TIERED_SCENARIOS:
+                    tiered = (() if args.directory_eio or args.part in ('a', 'b', 'c')
+                              else (args.crash_scenario,) if args.crash_scenario in TIERED_SCENARIOS
+                              else () if args.crash_scenario else TIERED_SCENARIOS)
+                    if args.crash_scenario in TIERED_SCENARIOS or args.part == 'tiered':
                         cuts = []
                     else:
                         count = args.crash_scenario in LIVE_READ_SCENARIOS + WINDOW_FAILURES
-                        cases = () if count else (args.crash_scenario,) if args.crash_scenario else SCENARIOS
-                        count_only = (args.crash_scenario,) if count else () if args.crash_scenario else (
-                            'checkpoint-reopen', 'checkpoint-reopen-sync-failure', 'install-refusals',
-                            'watermark-absent', 'watermark-torn', *LIVE_READ_SCENARIOS, *WINDOW_FAILURES)
-                        if args.crash_scenario == 'window':
-                            count_only = WINDOW_FAILURES
+                        if args.part == 'a':
+                            cases = DISK_PART_A
+                            count_only = ('checkpoint-reopen', 'checkpoint-reopen-sync-failure', 'install-refusals',
+                                          'watermark-absent', 'watermark-torn', *LIVE_READ_SCENARIOS, *WINDOW_FAILURES)
+                            sectors = ('window',)
+                        elif args.part == 'b':
+                            cases, count_only, sectors = DISK_PART_B, (), ()
+                        elif args.part == 'c':
+                            cases, count_only, sectors = DISK_PART_C, (), ()
+                        else:
+                            cases = () if count else (args.crash_scenario,) if args.crash_scenario else SCENARIOS
+                            count_only = (args.crash_scenario,) if count else () if args.crash_scenario else (
+                                'checkpoint-reopen', 'checkpoint-reopen-sync-failure', 'install-refusals',
+                                'watermark-absent', 'watermark-torn', *LIVE_READ_SCENARIOS, *WINDOW_FAILURES)
+                            if args.crash_scenario == 'window':
+                                count_only = WINDOW_FAILURES
+                            sectors = ('window',) if args.crash_scenario in (None, 'window') else ()
                         cuts = run_crashes(args.root.resolve(), args.compiler, args.runtime, args.bridge,
                                            args.cc, crash_manifest, work, engine, scenarios=cases,
-                                           count_only=count_only, receipts=True,
-                                           sectors=('window',) if args.crash_scenario in (None, 'window') else (),
+                                           count_only=count_only, receipts=True, sectors=sectors,
                                            eio_only=args.directory_eio)
                     if tiered:
                         cuts += run_crashes(args.root.resolve(), args.compiler, args.runtime, args.bridge,

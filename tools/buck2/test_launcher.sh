@@ -41,7 +41,7 @@ case "${HIRSEL_TEST_DEDICATED_CASE:-}|${1:-}" in
   *\|*/fleet_link_grant.py | *\|fleet_link_grant.py | \
   *\|*/core_store_no_sync.py | *\|core_store_no_sync.py | \
   *\|*/runner_tests.py | *\|runner_tests.py)
-    if [ -z "${HIRSEL_OPERATOR_TEST_ROOT:-}" ]; then
+    if [ -z "${HIRSEL_OPERATOR_TEST_ROOT:-}" ] && [ -z "${HIRSEL_TEST_POOL:-}" ]; then
       set -- sh "$0" "$@"
       for entry in /*; do
         set -- --dev-bind "$entry" "$entry" "$@"

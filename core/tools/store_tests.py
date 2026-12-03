@@ -427,6 +427,23 @@ def checker_controls(root, compiler, work, controls=CHECKER_CONTROLS):
     return rows
 
 
+S1_EVAL_SHARDS = 8
+
+
+def parse_eval_shard(spec):
+    parts = spec.split('/')
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise argparse.ArgumentTypeError(f'expected I/N shard spec, got {spec!r}')
+    index, total = int(parts[0]), int(parts[1])
+    if total < 1 or not 1 <= index <= total:
+        raise argparse.ArgumentTypeError(f'shard index must be in 1..{total}, got {index}')
+    return index, total
+
+
+def eval_shard_laws(index, total):
+    return BYTE_LAWS[index - 1::total]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root', type=Path, default=ROOT)
@@ -436,22 +453,26 @@ def main():
     p.add_argument('--schedule-runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_SCRIPTED_ARCHIVE'))
     p.add_argument('--cc', type=Path)
     p.add_argument('--backend', action='append', choices=['evaluator', 'cranelift', 'llvm', 'llvm-release'])
+    p.add_argument('--no-checker', action='store_true', help='skip checker_controls when covered by another target')
+    p.add_argument('--checker-only', action='store_true', help='run only checker_controls')
+    p.add_argument('--eval-shard', type=parse_eval_shard, help='run 1-based shard I/N of evaluator BYTE_LAWS')
     p.add_argument('--report', type=Path)
     p.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = p.parse_args()
-    engines = args.backend or ['evaluator', 'cranelift', 'llvm', 'llvm-release']
+    engines = () if args.checker_only else (args.backend or ['evaluator', 'cranelift', 'llvm', 'llvm-release'])
     rows = []
     with tempfile.TemporaryDirectory(prefix='hirsel-store-laws-') as tmp:
         work = Path(tmp)
         manifest = work / 'inputs.json'
         manifest.write_text(json.dumps(inputs(args.root.resolve(), tests=True)))
-        if args.compiler is not None:
+        if args.compiler is not None and not args.no_checker:
             rows.extend(checker_controls(args.root.resolve(), args.compiler.resolve(), work))
         for engine in engines:
             if engine == 'evaluator':
                 if args.evaluator is None:
                     p.error('evaluator backend requires --evaluator')
-                for name in BYTE_LAWS:
+                laws = eval_shard_laws(*args.eval_shard) if args.eval_shard else BYTE_LAWS
+                for name in laws:
                     command = [str(args.evaluator.resolve()), str(manifest), 'store@1/store/law_' + name]
                     result = run_case(name, engine, command, capture_output=True, text=True)
                     try:
